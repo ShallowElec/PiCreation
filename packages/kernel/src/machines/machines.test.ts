@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
-import { createServer as createHttpServer } from 'node:http'
+import { createServer as createHttpServer, type ServerResponse } from 'node:http'
 import { createServer, connect, type Server as TcpServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { BackendCatalog, JobState, Made } from '@picreation/plugin-api'
+import type { BackendCatalog, Cost, JobState, Made } from '@picreation/plugin-api'
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
 import { Backends, type BackendCalls, type GenerateHooks, type Job } from '../backend'
 import { codec } from '../codec'
@@ -19,6 +19,7 @@ import type { MachineInfo, MachinesState } from '../shared/calls/machines'
 import type { JobEvent, JobSummary } from '../shared/calls/worker'
 import type { DownloadsState, LibraryEntry, NetSettings } from '../shared/models'
 import { DEFAULT_NET } from '../shared/prefs'
+import { KernelError } from '../shared/rpc'
 import { defaultRecipe, type Recipe } from '../shared/image'
 import { WORKER_PROTOCOL } from '../worker'
 import { Machines } from './machines'
@@ -128,6 +129,16 @@ interface Client {
   mirrors: NetSettings['mirrors']
   /** The machines as pages were last told them. */
   told: () => MachinesState | undefined
+  /** The project open, which runs ending now are part of; what each spend asked of the gate cost; and whether it refuses. */
+  project: string | undefined
+  weighed: Cost[][]
+  refuse: boolean
+  /** Holds each answer of the spend gate until it settles, and how many it let through. */
+  hold: Promise<void> | undefined
+  approved: number
+  /** The standing time charged, to which project. */
+  charged: { project: string | undefined; title: string; cost: Cost[] }[]
+  budget: Cost | null
   close(): Promise<void>
 }
 
@@ -192,6 +203,16 @@ async function client(name: string, data?: string, enabled = () => true): Promis
     held: (machine, models) => (models ? held.set(machine, models) : held.delete(machine)),
     model: (id) => library.find((m) => m.id === id),
     mirrors: () => made.mirrors,
+    project: () => made.project,
+    charge: async (project, spend) => void made.charged.push({ project, title: spend.title, cost: (await spend.spend()) ?? [] }),
+    approve: async (spend) => {
+      made.weighed.push(await spend.estimate())
+      await made.hold
+      if (made.refuse) throw new KernelError('refused', '没有连接：没有同意这笔花费')
+      await spend.spend()
+      made.approved++
+    },
+    budget: () => made.budget,
     downloadsChanged: () => undefined,
     name,
     enabled,
@@ -221,6 +242,13 @@ async function client(name: string, data?: string, enabled = () => true): Promis
     answer: { action: 'accept', values: {} },
     mirrors: 'auto',
     told: () => told,
+    project: undefined,
+    weighed: [],
+    refuse: false,
+    hold: undefined,
+    approved: 0,
+    charged: [],
+    budget: null,
     async close() {
       open.splice(open.indexOf(made), 1)
       await machines.close()
@@ -357,6 +385,252 @@ it.each([
   const { ran, done } = generate(c, job(2), { made })
   await done.catch(() => undefined)
   expect(await listed(await ran.handed)).toBe(left)
+})
+
+/** Adds the worker to `c` as a machine billed at ¥6 an hour, with `more` of its settings, as the add flow does. */
+function billedMachine(c: Client, more: Pick<MachineInfo, 'cap' | 'idleMinutes' | 'idleShutdown'> = {}): Promise<MachineInfo> {
+  const rate = { amount: 6, currency: 'CNY' }
+  return c.machines.add({ name: '机房', transport: { kind: 'direct', url: relay.url, token: TOKEN }, billed: true, rate, ...more })
+}
+
+it('prices a run on a billed machine at its rate for the time the run held the GPU', async () => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  const machine = await billedMachine(c)
+  await reaches(c, machine.id, 'connected')
+  await c.backends.runOn(MODEL, `fake@${machine.id}`)
+  const { ran, done } = generate(c, job(2))
+  await done
+  const [made] = ran.made
+  expect(made?.cost).toEqual({ amount: (6 * (made?.gpuSeconds ?? NaN)) / 3600, currency: 'CNY' })
+})
+
+it('connects a billed machine only once the spend gate let it, weighed at its start and idle time', async () => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  c.refuse = true
+  const machine = await billedMachine(c, { idleMinutes: 10 })
+  await expect(c.machines.connect(machine.id)).rejects.toThrow('没有同意这笔花费')
+  expect(c.machines.list()[0]?.state).toEqual({ state: 'disconnected' })
+  // ¥6 an hour, for the 2 minutes a start takes and the 10 idle ones before shutdown.
+  expect(c.weighed).toEqual([[{ amount: 1.2, currency: 'CNY' }], [{ amount: 1.2, currency: 'CNY' }]])
+})
+
+it('refuses a new run on a machine at its cap, offering to raise the cap on its card', async () => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  const machine = await billedMachine(c, { cap: { amount: 0, currency: 'CNY' } })
+  await reaches(c, machine.id, 'connected')
+  await c.backends.runOn(MODEL, `fake@${machine.id}`)
+  const refused = generate(c, job(2)).done
+  await expect(refused).rejects.toThrow('机房 已到花费上限（¥0.00）')
+  await expect(refused).rejects.toMatchObject({ fixes: [{ label: '提高上限', action: { kind: 'machineCard', machine: machine.id } }] })
+})
+
+it('keeps trying to reach a machine its worker began to shut down once the connection goes, not calling it disconnected', async () => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  const machine = await billedMachine(c, { cap: { amount: 0, currency: 'CNY' }, idleShutdown: true })
+  await vi.waitFor(() => expect(c.machines.list()[0]?.idle?.shutdown).toBeDefined(), WAIT)
+  relay.cut()
+  await reaches(c, machine.id, 'lost')
+  expect(c.machines.list()[0]?.session).toBeDefined()
+})
+
+it('keeps the session of a machine whose shutdown never happened once the connection is back, showing why', async () => {
+  const c = await client('A')
+  const liar = await lyingWorker([])
+  relay = await startRelay(Number(new URL(liar.url).port))
+  try {
+    const machine = await billedMachine(c)
+    await reaches(c, machine.id, 'connected')
+    const { startedAt } = c.machines.list()[0]?.session ?? {}
+    liar.send('idle', { since: 0, shutdownAt: 0, shutdown: { at: 1 } })
+    await vi.waitFor(() => expect(c.machines.list()[0]?.idle?.shutdown?.at).toBe(1), WAIT)
+    relay.cut()
+    await reaches(c, machine.id, 'lost')
+    const state = liar.answers['/rpc/workerState'] as object
+    liar.answers['/rpc/workerState'] = { ...state, idle: { since: 0, shutdownAt: 2, shutdown: { at: 1, failed: 'Access denied' } } }
+    relay.restore()
+    await reaches(c, machine.id, 'connected')
+    expect(c.machines.list()[0]?.session?.startedAt).toBe(startedAt)
+    expect(c.machines.list()[0]?.idle?.shutdown?.failed).toBe('Access denied')
+  } finally {
+    await liar.close()
+  }
+})
+
+it('does not connect a billed machine whose spend gate is answered after the preference was turned off', async () => {
+  relay = await startRelay(server.port)
+  const first = await client('A')
+  await billedMachine(first)
+  await first.close()
+  let on = false
+  const again = await client('A', first.folder, () => on)
+  let release = () => {}
+  again.hold = new Promise<void>((resolve) => (release = resolve))
+  on = true
+  await again.machines.sync()
+  const [machine] = again.machines.list()
+  const held = again.machines.machine(machine?.id ?? '')
+  await vi.waitFor(() => expect(again.weighed).toHaveLength(1), WAIT)
+  on = false
+  await again.machines.sync()
+  release()
+  await vi.waitFor(() => expect(again.approved).toBe(1), WAIT)
+  expect(held.info().state).toEqual({ state: 'disconnected' })
+})
+
+it('continues the session of a machine left on while the kernel was stopped, charging the gap to its project', async () => {
+  const HOUR = 60 * 60_000
+  vi.useFakeTimers({ toFake: ['Date'], now: 0 })
+  const liar = await lyingWorker([])
+  relay = await startRelay(Number(new URL(liar.url).port))
+  try {
+    const first = await client('A')
+    const machine = await billedMachine(first)
+    await reaches(first, machine.id, 'connected')
+    const { startedAt } = first.machines.list()[0]?.session ?? {}
+    await first.close()
+    // The project that last ran something there, as a run on it would have noted.
+    const file = join(first.folder, 'machines.json')
+    const saved = JSON.parse(await readFile(file, 'utf8')) as { machines: object[] }
+    await writeFile(file, JSON.stringify({ ...saved, machines: saved.machines.map((m) => ({ ...m, lastProject: '/proj' })) }))
+    vi.setSystemTime(3 * HOUR)
+    const again = await client('A', first.folder)
+    expect(again.machines.list()[0]?.session?.startedAt).toBe(startedAt)
+    await reaches(again, machine.id, 'connected')
+    // ¥6 an hour for the 3 hours, as the machine stayed up the whole time.
+    await vi.waitFor(() => expect(again.charged).toEqual([expect.objectContaining({ project: '/proj' })]), WAIT)
+    expect(again.charged[0]?.cost[0]?.amount).toBeCloseTo(18, 1)
+    expect(again.machines.list()[0]?.session?.startedAt).toBe(startedAt)
+  } finally {
+    vi.useRealTimers()
+    await liar.close()
+  }
+})
+
+it('ends the session of a machine that started again while the kernel was stopped where it was last heard, and begins a new one', async () => {
+  const HOUR = 60 * 60_000
+  vi.useFakeTimers({ toFake: ['Date'], now: 0 })
+  const liar = await lyingWorker([])
+  relay = await startRelay(Number(new URL(liar.url).port))
+  try {
+    const first = await client('A')
+    const machine = await billedMachine(first)
+    await reaches(first, machine.id, 'connected')
+    const { startedAt } = first.machines.list()[0]?.session ?? {}
+    vi.setSystemTime(HOUR / 4)
+    liar.send('idle', { since: 1, shutdownAt: null })
+    await vi.waitFor(() => expect(first.machines.list()[0]?.idle?.since).toBe(1), WAIT)
+    vi.setSystemTime(HOUR)
+    relay.cut()
+    await first.close()
+    const again = await client('A', first.folder)
+    // Kept while it is not known whether the machine ran on, as far as it was heard: ¥6 an hour for the 15 minutes.
+    expect(again.machines.list()[0]?.session?.startedAt).toBe(startedAt)
+    expect(again.machines.list()[0]?.session?.cost?.amount).toBeCloseTo(1.5)
+    vi.setSystemTime(5 * HOUR)
+    const hello = liar.answers['/rpc/workerHello'] as object
+    liar.answers['/rpc/workerHello'] = { ...hello, bootedAt: 4 * HOUR, now: 5 * HOUR }
+    relay.restore()
+    await reaches(again, machine.id, 'connected')
+    expect(again.machines.list()[0]?.session?.startedAt).toBeGreaterThanOrEqual(5 * HOUR)
+    expect(again.charged.every((charge) => (charge.cost[0]?.amount ?? 0) < 0.01)).toBe(true)
+  } finally {
+    vi.useRealTimers()
+    await liar.close()
+  }
+})
+
+it('keeps the session of a machine its worker could not shut down', async () => {
+  const c = await client('A')
+  const liar = await lyingWorker([])
+  relay = await startRelay(Number(new URL(liar.url).port))
+  try {
+    const machine = await billedMachine(c)
+    await reaches(c, machine.id, 'connected')
+    liar.send('idle', { since: 0, shutdownAt: 0, shutdown: { at: 1 } })
+    liar.send('idle', { since: 0, shutdownAt: 2, shutdown: { at: 1, failed: 'Access denied' } })
+    await vi.waitFor(() => expect(c.machines.list()[0]?.idle?.shutdown?.failed).toBe('Access denied'), WAIT)
+    relay.cut()
+    await reaches(c, machine.id, 'lost')
+    expect(c.machines.list()[0]?.session).toBeDefined()
+    expect(c.charged).toEqual([])
+  } finally {
+    await liar.close()
+  }
+})
+
+it('counts a lost machine’s time up to its idle shutdown, and ends that session once it is back having started again', async () => {
+  const HOUR = 60 * 60_000
+  vi.useFakeTimers({ toFake: ['Date'], now: 0 })
+  const c = await client('A')
+  const liar = await lyingWorker([])
+  const state = liar.answers['/rpc/workerState'] as object
+  liar.answers['/rpc/workerState'] = { ...state, idle: { since: 0, shutdownAt: HOUR / 4 } }
+  relay = await startRelay(Number(new URL(liar.url).port))
+  try {
+    const machine = await billedMachine(c)
+    await reaches(c, machine.id, 'connected')
+    relay.cut()
+    await reaches(c, machine.id, 'lost')
+    vi.setSystemTime(5 * HOUR)
+    // ¥6 an hour for the 15 minutes until it shut itself down, not the 5 hours it was not heard from.
+    expect(c.machines.list()[0]?.session?.cost?.amount).toBeCloseTo(1.5)
+    const hello = liar.answers['/rpc/workerHello'] as object
+    liar.answers['/rpc/workerHello'] = { ...hello, bootedAt: 4 * HOUR, now: 5 * HOUR }
+    liar.answers['/rpc/workerState'] = { ...state, idle: { since: 5 * HOUR, shutdownAt: null } }
+    relay.restore()
+    await reaches(c, machine.id, 'connected')
+    await vi.waitFor(() => expect(c.charged.map((charge) => charge.cost[0]?.amount)).toEqual([expect.closeTo(1.5)]), WAIT)
+    expect(c.machines.list()[0]?.session?.startedAt).toBeGreaterThanOrEqual(5 * HOUR)
+  } finally {
+    vi.useRealTimers()
+    await liar.close()
+  }
+})
+
+it.each([
+  ['a cap in money of another currency', { cap: { amount: 3, currency: 'USD' } }],
+  ['a rate in another currency than the cap’s', { rate: { amount: 1, currency: 'USD' } }],
+])('refuses %s', async (_, changes) => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  const machine = await billedMachine(c, { cap: { amount: 3, currency: 'CNY' } })
+  await expect(c.machines.settings(machine.id, changes)).rejects.toThrow('花费上限的币种（')
+  expect(c.machines.list()[0]).toMatchObject({ rate: { amount: 6, currency: 'CNY' }, cap: { amount: 3, currency: 'CNY' } })
+})
+
+it('reconnects a billed machine as the kernel starts only once the spend gate let it', async () => {
+  relay = await startRelay(server.port)
+  const first = await client('A')
+  const machine = await billedMachine(first)
+  await reaches(first, machine.id, 'connected')
+  await first.close()
+  let on = false
+  const again = await client('A', first.folder, () => on)
+  again.refuse = true
+  on = true
+  await again.machines.sync()
+  await vi.waitFor(() => expect(again.weighed).toHaveLength(1), WAIT)
+  expect(again.machines.list()[0]?.state).toEqual({ state: 'disconnected' })
+})
+
+it.each([
+  ['counts', 'CNY', undefined],
+  ['does not count', 'USD', false],
+])('%s a rate in the currency %s toward the budget in CNY', async (_, currency, counted) => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  c.budget = { amount: 100, currency: 'CNY' }
+  await c.machines.add({
+    name: '机房',
+    transport: { kind: 'direct', url: relay.url, token: TOKEN },
+    billed: true,
+    rate: { amount: 1, currency },
+  })
+  expect(c.machines.list()[0]?.budgetCounted).toBe(counted)
 })
 
 it('waits while the connection is gone, then picks the run up from the events it missed', async () => {
@@ -607,15 +881,24 @@ it('ends a run waiting for its machine to come back when the machine is removed'
   await worker.dispatch('jobsCancel', [jobOf(handed)], {})
 })
 
-/** A worker that offers backend `fake`, and `escape`, whose plugin id is a path; any job of its makes `outputs`. */
-async function lyingWorker(outputs: unknown[]): Promise<{ url: string; fetched: string[]; close(): Promise<void> }> {
+/**
+ * A worker that offers backend `fake`, and `escape`, whose plugin id is a path; any job of its makes `outputs`. A test may
+ * change its `answers`, and `send` it an event.
+ */
+async function lyingWorker(outputs: unknown[]): Promise<{
+  url: string
+  fetched: string[]
+  answers: Record<string, unknown>
+  send(type: string, data: unknown): void
+  close(): Promise<void>
+}> {
   const bytes = Buffer.from('not what it seems')
   const sha256 = createHash('sha256').update(bytes).digest('hex')
   const fetched: string[] = []
   const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
   const backend = (id: string, plugin: string) => ({ id, name: id, plugin, ready: true, offers })
   const answers: Record<string, unknown> = {
-    '/rpc/workerHello': { protocol: WORKER_PROTOCOL, version: '1.2.3', gpus: [], free: 0, size: 0 },
+    '/rpc/workerHello': { protocol: WORKER_PROTOCOL, version: '1.2.3', gpus: [], free: 0, size: 0, bootedAt: 0, now: Date.now() },
     '/rpc/workerClaim': { ok: true },
     '/rpc/workerState': {
       backend: {
@@ -627,15 +910,22 @@ async function lyingWorker(outputs: unknown[]): Promise<{ url: string; fetched: 
       models: { models: [], folders: [], found: [], busy: false },
       downloads: { downloads: [], net: DEFAULT_NET, upstreams: [] },
       gpu: { devices: [], holders: [], others: [], pressure: 'ok' },
+      idle: { since: 0, shutdownAt: null },
     },
+    '/rpc/idleSettings': null,
     '/rpc/storeHas': [],
     '/rpc/jobsSubmit': { job: 'j-0000000000000000' },
   }
+  const streams = new Set<ServerResponse>()
   const http = createHttpServer((req, res) => {
     req.resume()
     const url = req.url ?? ''
     if (url in answers) return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(answers[url]))
-    if (url === '/events') return res.writeHead(200, { 'content-type': 'text/event-stream' }).write(':\n\n')
+    if (url === '/events') {
+      streams.add(res.writeHead(200, { 'content-type': 'text/event-stream' }))
+      res.on('close', () => streams.delete(res))
+      return res.write(':\n\n')
+    }
     if (url.startsWith('/jobs/j-0000000000000000/events')) {
       const done = {
         seq: 0,
@@ -654,6 +944,10 @@ async function lyingWorker(outputs: unknown[]): Promise<{ url: string; fetched: 
   return {
     url: `http://127.0.0.1:${(http.address() as { port: number }).port}`,
     fetched,
+    answers,
+    send: (type, data) => {
+      for (const res of streams) res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`)
+    },
     close: () => {
       http.closeAllConnections()
       return new Promise((resolve) => http.close(() => resolve()))
@@ -758,7 +1052,7 @@ it('tells a second computer that the machine is in use, lets it take over, and k
   const machine = await b.machines.add({ name: '机房', transport: { kind: 'direct', url: relay.url, token: TOKEN }, billed: false })
   await reaches(b, machine.id, 'in_use')
   expect(b.machines.list()[0]?.state).toEqual({ state: 'in_use', by: 'A' })
-  b.machines.connect(machine.id, true)
+  await b.machines.connect(machine.id, true)
   await reaches(b, machine.id, 'connected')
 
   await expect(generate(a, job(2)).done).rejects.toThrow('B')
@@ -1058,7 +1352,7 @@ it('forgets a model the worker no longer lists once the machine connects again',
   await forget()
   await vi.waitFor(() => expect(c.held.get(machine.id)).toContainEqual(expect.objectContaining({ sha256, present: false })), WAIT)
   await c.machines.disconnect(machine.id)
-  c.machines.connect(machine.id)
+  await c.machines.connect(machine.id)
   await reaches(c, machine.id, 'connected')
   expect(c.held.get(machine.id)?.map((m) => m.sha256)).not.toContain(sha256)
 })

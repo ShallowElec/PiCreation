@@ -33,6 +33,8 @@ type FixAction =
   | { kind: 'recipe'; recipe: Partial<Pick<Recipe, 'width' | 'height' | 'duration'>> }
   /** A run on a remote machine that lacks its model: the machine downloads it (`machines/models.ts`), `size` bytes. */
   | { kind: 'machineDownload'; machine: string; model: string; size: number }
+  /** A run refused at a remote machine's cap: the page opens the machine's card, where the person changes it. */
+  | { kind: 'machineCard'; machine: string }
 
 export interface Fix {
   label: string

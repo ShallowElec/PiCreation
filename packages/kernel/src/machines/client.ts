@@ -14,7 +14,7 @@ import { KernelError, STATUS, type ErrorCode } from '../shared/rpc'
  * How long a stream may stay silent before it counts as lost. The worker sends a keepalive every 25 s; a connection that
  * died without a reset, such as one through a network that went away, sends nothing more and never closes.
  */
-const SILENT_MS = 90_000
+export const SILENT_MS = 90_000
 
 /** The worker could not be reached, or the connection to it ended. */
 export class Unreachable extends Error {
@@ -52,11 +52,17 @@ export class WorkerClient {
   readonly #auth: { authorization: string }
   /** Aborts, with an `Unreachable`, when the connection this client is for ends: what it still waits for then fails. */
   readonly #connection: AbortSignal
+  #heardAt = 0
 
   constructor(baseUrl: string, token: string, connection: AbortSignal) {
     this.#base = baseUrl
     this.#auth = { authorization: `Bearer ${token}` }
     this.#connection = connection
+  }
+
+  /** When the worker was last heard from, an answer or a stream's bytes, keepalives included; 0 before it was. */
+  get heardAt(): number {
+    return this.#heardAt
   }
 
   /** The caller's `signal` and the connection's together. */
@@ -79,6 +85,7 @@ export class WorkerClient {
     } catch (error) {
       throw this.#failure(init.signal, error, '连不上远程机器')
     }
+    this.#heardAt = Date.now()
     if (!res.ok) throw await refusal(res)
     return res
   }
@@ -125,6 +132,7 @@ export class WorkerClient {
     try {
       for await (const chunk of body) {
         timer.refresh()
+        this.#heardAt = Date.now()
         buffer += decoder.decode(chunk, { stream: true })
         for (let end = buffer.indexOf('\n'); end >= 0; end = buffer.indexOf('\n')) {
           const line = buffer.slice(0, end).replace(/\r$/, '')

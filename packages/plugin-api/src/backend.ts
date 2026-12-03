@@ -106,10 +106,13 @@ export interface ModelChoice extends Choice {
   prices?: Price[]
 }
 
-/** What a run of a model costs at a tier: per run, per second of video, or per megapixel (1024 × 1024 pixels). */
+/**
+ * What a run of a model costs at a tier: per run, per second of video, or per megapixel (1024 × 1024 pixels); or what
+ * an hour of a machine rented by the time costs.
+ */
 export interface Price extends Cost {
   tier: string
-  per: 'run' | 'second' | 'megapixel'
+  per: 'run' | 'second' | 'megapixel' | 'hour'
 }
 
 /** A control adapter, with the kinds of control image it understands (e.g. depth, color). */

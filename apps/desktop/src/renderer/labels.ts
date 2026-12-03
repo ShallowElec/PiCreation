@@ -106,7 +106,7 @@ export function byFamily<T extends Choice>(
 /** What a run under way costs, to follow its state: ` · 约 ¥0.30`; a run with no price says nothing. */
 export const costText = ({ cost }: { cost?: Cost }): string => (cost ? ` · 约 ${money(cost)}` : '')
 
-const PER: Record<Price['per'], string> = { run: '次', second: '秒', megapixel: '百万像素' }
+const PER: Record<Price['per'], string> = { run: '次', second: '秒', megapixel: '百万像素', hour: '小时' }
 
 /** A model's price as the user reads it: US$0.04/次, ¥0.99/秒. */
 export const priceText = (price: Price): string => `${money(price)}/${PER[price.per]}`

@@ -37,6 +37,7 @@ import { pluginsCalls } from './calls/plugins'
 import { projectCalls } from './calls/project'
 import { runtimesCalls } from './calls/runtimes'
 import { machinesCalls, type MachineInstallStep, type MachinesState } from './calls/machines'
+import type { IdleState } from './calls/worker'
 import { sitesCalls } from './calls/sites'
 import { viewCalls } from './calls/view'
 import type { ExportProgress, ShareInfo } from './delivery'
@@ -174,8 +175,11 @@ export type RunState =
       vram?: { usedBytes: number; totalBytes: number }
       machine?: string
     }
-  /** `fixes` are what the kernel can do about the failure, each `applyFix(node, index)` away, then the run goes again. */
-  | { node: string; state: 'failed'; message: string; fixes?: { label: string }[] }
+  /**
+   * `fixes` are what the kernel can do about the failure, each `applyFix(node, index)` away, then the run goes again;
+   * one with a `machine` is the person's to do on that machine's card, which the page opens instead.
+   */
+  | { node: string; state: 'failed'; message: string; fixes?: { label: string; machine?: string }[] }
 
 /**
  * What a picture would run as now, to read and copy: the request its backend would be sent for its first picture, with
@@ -703,6 +707,8 @@ export const EVENTS = {
   machines: event<MachinesState>('manage'),
   /** Each step of installing the worker on a machine being added, as it begins, ends or fails (`machineInstall`). */
   machineInstall: event<MachineInstallStep>('manage'),
+  /** A worker's idle time, for its client, after each change; a kernel that is no worker never sends it. */
+  idle: event<IdleState>('manage'),
   /** The questions waiting for an answer, after one is asked or ends; each page shows those for it. */
   asks: event<PendingAsk[]>('edit'),
   /**
