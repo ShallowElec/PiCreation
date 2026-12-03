@@ -1,7 +1,8 @@
 /**
- * The 引擎与平台 place: the machine's GPU, a card for each backend that runs on this machine and for each cloud
- * platform, what the project spent and may spend, and the runtimes the engines share. Ready cards come first; each card
- * that is not ready says what to do next.
+ * The 引擎与平台 place: the machine's GPU, a card for each backend that runs on this machine, for each remote machine
+ * while the preference `remoteMachines` is on, and for each cloud platform, what the project spent and may spend, and
+ * the runtimes the engines share. Ready cards come first; each card that is not ready says what to do next. Adding a
+ * machine takes the place's page over until it is done.
  */
 import { useCallback, useState, type ClipboardEvent } from 'react'
 import type { ProjectDocument } from '@picreation/core'
@@ -20,9 +21,11 @@ import { shell } from '../../shell'
 import { useStore, type Store } from '../../store'
 import { Card, Chip, Empty, Stat, Status, type Tone } from '../../ui/labels'
 import { Meter, SegmentedProgress } from '../../ui/meters'
+import { AddMachine } from './AddMachine'
 import { ComponentList } from './Components'
 import { LogPanel } from '../LogPanel'
 import { LibraryRow } from './libraryRow'
+import { RemoteMachines } from './Machines'
 import { CredentialRow, PluginSettingRow } from './pluginFields'
 import { bytes, Foot, Group, Row, typedAmount, usePreferences } from './primitives'
 import { SettingsText } from './sections'
@@ -103,8 +106,11 @@ export function Engines({ store }: { store: Store }) {
   // Opened for one plugin, such as a model whose platform needs its key: its card comes into view.
   const wanted = useStore(store, (s) => s.place.plugin)
   const inView = useCallback((el: HTMLElement | null) => el?.scrollIntoView({ block: 'nearest' }), [])
+  const remote = useStore(store, (s) => s.preferences.remoteMachines)
+  const [adding, setAdding] = useState(false)
+  // A machine's backends show on its own card, not as this machine's engines.
   const local = readyFirst(
-    backend.backends.filter((b) => !b.cloud),
+    backend.backends.filter((b) => !b.cloud && b.machine === undefined),
     (b) => b.ready,
   )
   const cloud = readyFirst(
@@ -113,6 +119,7 @@ export function Engines({ store }: { store: Store }) {
   )
   const pluginOf = (b: BackendSummary) => plugins.find((p) => p.id === b.plugin)
   const finding = backend.starting && backend.backends.length === 0
+  if (remote && adding) return <AddMachine store={store} onDone={() => setAdding(false)} />
   return (
     <>
       <GpuHead gpu={gpu} />
@@ -136,6 +143,7 @@ export function Engines({ store }: { store: Store }) {
           ))}
         </div>
       </section>
+      {remote && <RemoteMachines store={store} onAdd={() => setAdding(true)} />}
       <section className="engines-part" aria-label="云端平台">
         <h3>云端平台</h3>
         {finding && <p className="quiet">正在查找云端平台…</p>}

@@ -24,6 +24,7 @@ import type {
 } from '@picreation/kernel/shared/api'
 import type { AgentState } from '@picreation/kernel/shared/agent'
 import type { PendingAsk } from '@picreation/kernel/shared/ask'
+import type { MachinesState } from '@picreation/kernel/shared/calls/machines'
 import type { Presence, PrincipalInfo, Scope } from '@picreation/kernel/shared/auth'
 import type { DownloadsState, ModelsState } from '@picreation/kernel/shared/models'
 import type { UpdateState } from '../shared/shell'
@@ -57,6 +58,11 @@ export interface State {
   /** The app's model library: every model file and folder it downloaded or was pointed at. */
   models: ModelsState
   downloads: DownloadsState
+  /**
+   * The remote machines, which the session leaves out as they are the kernel's, not the project's: null until a page
+   * that shows them asked (`machinesList`) or the kernel told.
+   */
+  machines: MachinesState | null
   /** The kernel's questions still waiting for an answer, to every page; each tab shows those for it (ask/asks.ts). */
   asks: PendingAsk[]
   /** Warnings and errors in the log the user has not seen. */
@@ -136,6 +142,7 @@ const SLICES: { [C in Channel]?: (payload: Events[C]) => Partial<State> } = {
   gpu: (gpu) => ({ gpu }),
   models: (models) => ({ models }),
   downloads: (downloads) => ({ downloads }),
+  machines: (machines) => ({ machines }),
   asks: (asks) => ({ asks }),
   log: ({ unseen }) => ({ unseenLogs: unseen }),
   agent: (agent) => ({ agent }),
@@ -187,6 +194,7 @@ export class Store {
     this.#state = {
       ...fromSession(session),
       updates,
+      machines: null,
       clients: [],
       online: true,
       onlyLiked: false,
@@ -272,7 +280,8 @@ export class Store {
     // commands made before, and commands from here on count anew.
     sent = 0
     try {
-      this.set(fromSession(await api.session()))
+      // The machines too may have changed while the connection was lost: a page that shows them asks again.
+      this.set({ ...fromSession(await api.session()), machines: null })
       // Missed with the rest while the connection was lost.
       void this.takeAgent().catch((error: unknown) => console.error('[agent] could not read its state:', error))
     } finally {

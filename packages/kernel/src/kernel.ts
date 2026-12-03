@@ -542,6 +542,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     downloadsChanged: () => emit('downloads', downloads()),
     name: hostname(),
     enabled: () => preferences().remoteMachines,
+    emit: (state) => emit('machines', state),
     log: (message) => logs.add('kernel', 'warn', message),
   })
   const machineModels = new MachineModels({

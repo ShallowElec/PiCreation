@@ -15,7 +15,7 @@ import type { HeldModel } from '../modelLibrary'
 import { RequestFolders } from '../requestFolders'
 import type { BackendInfo } from '../shared/api'
 import type { AskAnswer, AskRequest } from '../shared/ask'
-import type { MachineInfo } from '../shared/calls/machines'
+import type { MachineInfo, MachinesState } from '../shared/calls/machines'
 import type { JobEvent, JobSummary } from '../shared/calls/worker'
 import type { DownloadsState, LibraryEntry, NetSettings } from '../shared/models'
 import { DEFAULT_NET } from '../shared/prefs'
@@ -126,6 +126,8 @@ interface Client {
   answer: AskAnswer
   /** Whether its downloads go through mirrors. */
   mirrors: NetSettings['mirrors']
+  /** The machines as pages were last told them. */
+  told: () => MachinesState | undefined
   close(): Promise<void>
 }
 
@@ -179,6 +181,7 @@ async function client(name: string, data?: string, enabled = () => true): Promis
   backends.catalog('local', LOCAL)
   const held = new Map<string, HeldModel[]>()
   const library: LibraryEntry[] = []
+  let told: MachinesState | undefined
   const machines = new Machines({
     file: join(folder, 'machines.json'),
     tokens: vaultOf(folder),
@@ -192,6 +195,7 @@ async function client(name: string, data?: string, enabled = () => true): Promis
     downloadsChanged: () => undefined,
     name,
     enabled,
+    emit: (state) => (told = state),
     log: () => undefined,
     retryMs: () => 20,
   })
@@ -216,6 +220,7 @@ async function client(name: string, data?: string, enabled = () => true): Promis
     asked: [],
     answer: { action: 'accept', values: {} },
     mirrors: 'auto',
+    told: () => told,
     async close() {
       open.splice(open.indexOf(made), 1)
       await machines.close()
@@ -372,6 +377,44 @@ it('waits while the connection is gone, then picks the run up from the events it
   await done
   expect(ran.phases).toContain('连接中断，任务在远程继续')
   expect(ran.made).toHaveLength(1)
+})
+
+it('tells pages a connected machine with its engine, GPU, disk and models', async () => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  const machine = await added(c)
+  await vi.waitFor(() => expect(c.told()?.machines[0]?.state).toEqual({ state: 'connected' }), WAIT)
+  const told = c.told()?.machines[0]
+  expect(told).toMatchObject({ id: machine.id, name: '机房', engines: [{ id: `fake@${machine.id}`, name: '演示后端', ready: true }] })
+  expect(told?.gpus).toEqual(expect.any(Array))
+  expect(told?.disk?.size).toBeGreaterThanOrEqual(told?.disk?.free ?? Infinity)
+  expect(told?.models).toEqual(expect.any(Number))
+})
+
+it('tells pages how often a lost connection was tried again and when it is tried next', async () => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  const machine = await added(c)
+  relay.cut()
+  await vi.waitFor(() => {
+    const state = c.told()?.machines[0]?.state
+    expect(state).toMatchObject({ state: 'lost', retries: expect.any(Number), retryAt: expect.any(Number) })
+    expect(state?.state === 'lost' && state.retries).toBeGreaterThan(0)
+  }, WAIT)
+  // While it is away, its engine is offered as not ready, as last heard.
+  expect(c.told()?.machines[0]?.engines).toEqual([expect.objectContaining({ id: `fake@${machine.id}`, ready: false })])
+  relay.restore()
+  await vi.waitFor(() => expect(c.told()?.machines[0]?.state).toEqual({ state: 'connected' }), WAIT)
+})
+
+it('tells pages no machine once the preference is turned off', async () => {
+  relay = await startRelay(server.port)
+  let on = true
+  const c = await client('A', undefined, () => on)
+  await added(c)
+  on = false
+  await c.machines.sync()
+  await vi.waitFor(() => expect(c.told()?.machines).toEqual([]), WAIT)
 })
 
 it('sends a cancel made while the connection was gone first once it is back', async () => {
@@ -572,7 +615,7 @@ async function lyingWorker(outputs: unknown[]): Promise<{ url: string; fetched: 
   const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
   const backend = (id: string, plugin: string) => ({ id, name: id, plugin, ready: true, offers })
   const answers: Record<string, unknown> = {
-    '/rpc/workerHello': { protocol: WORKER_PROTOCOL, version: '1.2.3', gpus: [], free: 0 },
+    '/rpc/workerHello': { protocol: WORKER_PROTOCOL, version: '1.2.3', gpus: [], free: 0, size: 0 },
     '/rpc/workerClaim': { ok: true },
     '/rpc/workerState': {
       backend: {
@@ -583,6 +626,7 @@ async function lyingWorker(outputs: unknown[]): Promise<{ url: string; fetched: 
       plugins: { plugins: [] },
       models: { models: [], folders: [], found: [], busy: false },
       downloads: { downloads: [], net: DEFAULT_NET, upstreams: [] },
+      gpu: { devices: [], holders: [], others: [], pressure: 'ok' },
     },
     '/rpc/storeHas': [],
     '/rpc/jobsSubmit': { job: 'j-0000000000000000' },
