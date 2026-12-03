@@ -49,3 +49,51 @@ export async function mayQuit(d: QuitDeps): Promise<boolean> {
     return false
   }
 }
+
+export interface QuestionDeps {
+  /** Asks about the machines and does what was chosen (`mayQuit`): whether the app may quit. */
+  ask(): Promise<boolean>
+  /** Quits the app again, now that it may. */
+  quit(): void
+  /** Whether the app's window is open. */
+  hasWindow(): boolean
+  openWindow(): void
+  log(message: string): void
+}
+
+/**
+ * The question asked once before the app quits. Closing the window, which quits the app on Linux and Windows, asks it
+ * too, while the window is still there to come back to; staying never leaves the app running with no window, as the
+ * machine would then go on billing with nothing on screen to show it or shut it down.
+ */
+export class QuitQuestion {
+  readonly #d: QuestionDeps
+  /** The question being asked, or true once it was answered yes. */
+  #answer: Promise<boolean> | true | null = null
+
+  constructor(deps: QuestionDeps) {
+    this.#d = deps
+  }
+
+  /** Whether the app may quit now; if not, the question is asked, only once while it is open, and a yes quits again. */
+  answered(): boolean {
+    if (this.#answer === true) return true
+    if (this.#answer) return false
+    const asking = this.#d.ask()
+    this.#answer = asking
+    asking.then(
+      (quit) => {
+        this.#answer = quit ? true : null
+        if (quit) this.#d.quit()
+        else if (!this.#d.hasWindow()) this.#d.openWindow()
+      },
+      // The question could not be shown: quitting goes on as it did before there was one.
+      (error: unknown) => {
+        this.#d.log(`could not ask about the remote machines: ${error instanceof Error ? error.message : String(error)}`)
+        this.#answer = true
+        this.#d.quit()
+      },
+    )
+    return false
+  }
+}

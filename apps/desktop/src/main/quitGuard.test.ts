@@ -1,6 +1,6 @@
 import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { expect, it } from 'vitest'
-import { mayQuit, type QuitAnswer } from './quitGuard'
+import { mayQuit, QuitQuestion, type QuitAnswer } from './quitGuard'
 
 const BILLING: MachineInfo = {
   id: 'm-aaaaaaaaaa',
@@ -66,4 +66,40 @@ it('stays open, saying why, when a machine could not be told to shut down', asyn
   const { quits, failed } = await quit([BILLING], 'shutdown', new Error('连接中断'))
   expect(quits).toBe(false)
   expect(failed).toEqual(['没能让远程机器关机：连接中断'])
+})
+
+/** The question before quitting, answered as `answer` settles, with the window open while `window` is. */
+function question(answer: Promise<boolean>, window = true) {
+  const did = { asked: 0, quits: 0, opened: 0 }
+  const q = new QuitQuestion({
+    ask: () => (did.asked++, answer),
+    quit: () => did.quits++,
+    hasWindow: () => window,
+    openWindow: () => did.opened++,
+    log: () => undefined,
+  })
+  return { q, did }
+}
+
+it.each<[string, () => Promise<boolean>, boolean, { quits: number; opened: number }]>([
+  ['quits again on a yes', async () => true, true, { quits: 1, opened: 0 }],
+  ['quits again when the question could not be shown', () => Promise.reject(new Error('no display')), true, { quits: 1, opened: 0 }],
+  ['stays with its window on a no', async () => false, true, { quits: 0, opened: 0 }],
+  ['opens the window again on a no when none is left', async () => false, false, { quits: 0, opened: 1 }],
+])('the question before quitting %s', async (_, answer, window, done) => {
+  const asked = answer()
+  const { q, did } = question(asked, window)
+  expect(q.answered()).toBe(false)
+  await asked.catch(() => undefined)
+  expect(did).toMatchObject(done)
+})
+
+it('asks once while the question is open, and lets the app quit once it was answered yes', async () => {
+  let answer = (_: boolean) => {}
+  const { q, did } = question(new Promise((resolve) => (answer = resolve)))
+  expect([q.answered(), q.answered()]).toEqual([false, false])
+  answer(true)
+  await Promise.resolve()
+  expect(q.answered()).toBe(true)
+  expect(did.asked).toBe(1)
 })

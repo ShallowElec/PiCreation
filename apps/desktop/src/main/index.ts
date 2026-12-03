@@ -20,7 +20,7 @@ import { shellChannels, type LocalPort, type UpdatePreferences } from '../shared
 import { siteBrowser } from './browser'
 import { readLocalPort, saveLocalPort } from './localPort'
 import { trackSessions } from './proxy'
-import { mayQuit, QUIT_CHOICES } from './quitGuard'
+import { mayQuit, QUIT_CHOICES, QuitQuestion } from './quitGuard'
 import { ownAppImage, security, type AdminCalls } from './remote'
 import { Updates, type RollbackKernel } from './updates'
 import icon from '../../build/icon.png?asset'
@@ -32,8 +32,6 @@ if (home) app.setPath('userData', join(home, 'user-data'))
 let window: BrowserWindow | null = null
 let kernel: ChildProcess | null = null
 let quitting = false
-/** Asking whether to quit while a remote machine would go on billing (`quitGuard.ts`); answered yes once it is true. */
-let quitAsked: Promise<boolean> | true | null = null
 let port = 0
 let local: LocalPort
 const token = randomBytes(32).toString('base64url')
@@ -315,6 +313,10 @@ async function openWindow(port: number, token: string): Promise<void> {
   const opened = window
   opened.once('ready-to-show', () => opened.show())
   opened.on('closed', () => sites.close())
+  // Closing the window quits the app on Linux and Windows, so it asks first about machines left billing, over the window.
+  opened.on('close', (event) => {
+    if (process.platform !== 'darwin' && kernel && !quitQuestion.answered()) event.preventDefault()
+  })
   // The window only ever shows our own page: no pop-ups, no navigating away. Loading that page again is allowed, since
   // the page reloads itself when another project opens.
   // A link the page opens, such as NVIDIA's driver page, goes to the user's browser; the app never opens a web window.
@@ -379,7 +381,7 @@ const askQuit = () =>
         cancelId: QUIT_CHOICES.length - 1,
         noLink: true,
       }
-      // Closing the last window quits the app on Linux and Windows, so the question may have no window to sit on.
+      // On macOS the app goes on with its window closed, so the question may have no window to sit on.
       const parent = window && !window.isDestroyed() ? window : null
       const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options)
       return QUIT_CHOICES[response]?.answer ?? 'cancel'
@@ -389,30 +391,21 @@ const askQuit = () =>
     log: (message) => console.error(`[quit] ${message}`),
   })
 
+const quitQuestion = new QuitQuestion({
+  ask: askQuit,
+  quit: () => app.quit(),
+  hasWindow: () => BrowserWindow.getAllWindows().length > 0,
+  openWindow: () => {
+    if (kernel) void openWindow(port, token)
+  },
+  log: (message) => console.error(`[quit] ${message}`),
+})
+
 // Quitting waits for the kernel, which stops after its last save, and first asks about machines left billing.
 app.on('before-quit', (event) => {
   if (!kernel) return
   event.preventDefault()
-  if (quitting) return
-  if (quitAsked !== true) {
-    // Quitting again while the question is open asks nothing more.
-    if (quitAsked) return
-    const asking = askQuit()
-    quitAsked = asking
-    void asking.then(
-      (quit) => {
-        quitAsked = quit ? true : null
-        if (quit) app.quit()
-      },
-      // The question could not be shown: quitting goes on as it did before there was one.
-      (error: unknown) => {
-        console.error('[quit] could not ask about the remote machines:', error)
-        quitAsked = true
-        app.quit()
-      },
-    )
-    return
-  }
+  if (quitting || !quitQuestion.answered()) return
   quitting = true
   kernel.once('exit', () => app.quit())
   // A kernel that already lost its channel is on its way out by itself.
