@@ -1,9 +1,11 @@
 /**
- * Running the system's OpenSSH (`ssh`, `scp`) on a machine: the same options every time, so a connection trusts only
- * the host key pinned for that machine, signs only through the kernel's agent and asks only through its askpass helper,
- * and its failures sorted into what a caller does about them.
+ * Running the system's OpenSSH (`ssh`) on a machine: the same options every time, so a connection trusts only the host
+ * key pinned for that machine, signs only through the kernel's agent and asks only through its askpass helper, and its
+ * failures sorted into what a caller does about them.
  */
 import { spawn } from 'node:child_process'
+import { createReadStream } from 'node:fs'
+import type { Readable } from 'node:stream'
 import { pluginEnvironment } from '../processes'
 import type { Ask, Askpass } from './askpass'
 
@@ -61,7 +63,7 @@ const FAILURES: [SshFailure, RegExp][] = [
   ],
 ]
 
-/** Sorts a failed `ssh` or `scp`; both exit with 255 when ssh itself failed, and otherwise with the remote's code. */
+/** Sorts a failed `ssh`, which exits with 255 when ssh itself failed, and otherwise with the remote's code. */
 export function classify(code: number, stderr: string): SshFailure {
   if (code !== 255) return 'other'
   return FAILURES.find(([, pattern]) => pattern.test(stderr))?.[0] ?? 'other'
@@ -77,7 +79,7 @@ function configPath(path: string): string {
 }
 
 /**
- * The options both programs take. The agent is named by `SSH_AUTH_SOCK`, not by path: a Windows pipe path's
+ * The options every run takes. The agent is named by `SSH_AUTH_SOCK`, not by path: a Windows pipe path's
  * backslashes would be read as escapes in an `-o` value. No `IdentitiesOnly`, so a key in the person's own files or
  * agent still works.
  *
@@ -129,11 +131,11 @@ export interface Ran {
   stderr: string
 }
 
-/** Runs `program` to its end, feeding it `input`. */
+/** Runs `program` to its end, feeding it `input`; one that cannot be read fails the run, which is then stopped. */
 export function run(
   program: string,
   args: readonly string[],
-  options: { env?: Record<string, string | undefined>; input?: string } = {},
+  options: { env?: Record<string, string | undefined>; input?: string | Readable } = {},
 ): Promise<Ran> {
   return new Promise((resolve, reject) => {
     const child = spawn(program, args, { env: options.env ?? pluginEnvironment(), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
@@ -143,22 +145,30 @@ export function run(
     child.stderr.on('data', (chunk: Buffer) => err.push(chunk))
     // A program that exits before reading all of its input closes the pipe under us; its exit code tells why.
     child.stdin.on('error', () => undefined)
+    let unread: unknown
     child.on('error', reject)
-    child.on('close', (code, signal) =>
+    child.on('close', (code, signal) => {
+      if (unread !== undefined) return reject(unread)
       resolve({
         code: code ?? (signal ? 128 : 1),
         stdout: Buffer.concat(out).toString('utf8'),
         stderr: Buffer.concat(err).toString('utf8'),
-      }),
-    )
-    child.stdin.end(options.input ?? '')
+      })
+    })
+    const { input = '' } = options
+    if (typeof input === 'string') return void child.stdin.end(input)
+    input.once('error', (error) => {
+      unread = error
+      child.kill()
+    })
+    input.pipe(child.stdin)
   })
 }
 
-async function runSsh(connection: Connection, program: 'ssh' | 'scp', args: readonly string[], input?: string): Promise<string> {
+async function runSsh(connection: Connection, args: readonly string[], input?: string | Readable): Promise<string> {
   const grant = connection.askpass.grant(connection.ask)
   try {
-    const ran = await run(program, [...options(connection), ...args], { env: environment(connection, grant.env), input })
+    const ran = await run('ssh', [...options(connection), ...args], { env: environment(connection, grant.env), input })
     if (ran.code !== 0) throw new SshError(classify(ran.code, ran.stderr), ran.code, ran.stderr)
     return ran.stdout
   } finally {
@@ -172,30 +182,23 @@ export function shellQuote(word: string): string {
 }
 
 /** Runs `command` on the machine through its login shell, and returns what it printed. */
-export function ssh(connection: Connection, command: readonly string[], input?: string): Promise<string> {
-  return runSsh(connection, 'ssh', ['-T', '--', connection.target.host, command.map(shellQuote).join(' ')], input)
+export function ssh(connection: Connection, command: readonly string[], input?: string | Readable): Promise<string> {
+  return runSsh(connection, ['-T', '--', connection.target.host, command.map(shellQuote).join(' ')], input)
 }
 
 /**
- * What scp prints when the server has no SFTP subsystem, which scp speaks since OpenSSH 9.0; dropbear and stripped-down
- * images have none.
+ * Copies local file `from` to `to` on the machine through the session's own channel, a `cat` there writing what it
+ * reads, and tells `sent` the bytes sent so far as they go. It needs no SFTP or scp server, which dropbear and
+ * stripped-down images may lack, and the bytes are counted here, which scp does not tell a program.
  */
-const NO_SFTP = /subsystem request failed|sftp-server: not found|sftp-server: No such file/i
-
-/**
- * Copies local file `from` to `to` on the machine. A server without SFTP gets the file over the old scp protocol
- * (`-O`) instead, which every scp server speaks.
- */
-export async function scp(connection: Connection, from: string, to: string): Promise<void> {
-  // An IPv6 address needs brackets, or its colons would be read as the one before the path.
-  const host = connection.target.host.includes(':') ? `[${connection.target.host}]` : connection.target.host
-  const args = ['-q', '--', from, `${host}:${to}`]
-  try {
-    await runSsh(connection, 'scp', args)
-  } catch (error) {
-    if (!(error instanceof SshError && NO_SFTP.test(error.stderr))) throw error
-    await runSsh(connection, 'scp', ['-O', ...args])
-  }
+export async function sendFile(connection: Connection, from: string, to: string, sent?: (bytes: number) => void): Promise<void> {
+  const file = createReadStream(from)
+  let bytes = 0
+  file.on('data', (chunk) => {
+    bytes += chunk.length
+    sent?.(bytes)
+  })
+  await ssh(connection, ['sh', '-c', 'cat > "$1"', 'sh', to], file)
 }
 
 export interface Forward {

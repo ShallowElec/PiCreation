@@ -1,9 +1,10 @@
+import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { expect, it, vi } from 'vitest'
-import { classify, scp, ssh, type Connection } from './command'
+import { classify, sendFile, ssh, type Connection } from './command'
 
 // Lines OpenSSH 10.6 and the R0 spike's SSHPiper front printed.
 it.each([
@@ -74,15 +75,12 @@ it.skipIf(process.platform === 'win32')(
   },
 )
 
-it.skipIf(process.platform === 'win32')('copies over the old scp protocol to a server without SFTP', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'scp-'))
+it.skipIf(process.platform === 'win32')('copies a file byte for byte through ssh’s own channel, telling the bytes sent', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'send-'))
   try {
-    // scp as OpenSSH 9 runs it against a server with no SFTP subsystem, unless told to use the old protocol.
-    await writeFile(
-      join(dir, 'scp'),
-      `#!/bin/sh\necho "$*" >> '${join(dir, 'calls')}'\ncase " $* " in *' -O '*) exit 0 ;; esac\necho 'subsystem request failed on channel 0' >&2\necho 'scp: Connection closed' >&2\nexit 255\n`,
-    )
-    await chmod(join(dir, 'scp'), 0o755)
+    // ssh that runs the remote command here, as the machine's login shell would, on what it is fed.
+    await writeFile(join(dir, 'ssh'), '#!/bin/sh\nfor last; do :; done\neval "exec $last"\n')
+    await chmod(join(dir, 'ssh'), 0o755)
     vi.stubEnv('PATH', `${dir}${delimiter}${process.env.PATH ?? ''}`)
     const connection: Connection = {
       target: { host: 'box.example', port: 22, user: 'root', alias: 'm-test000000', knownHosts: join(dir, 'known_hosts') },
@@ -90,12 +88,16 @@ it.skipIf(process.platform === 'win32')('copies over the old scp protocol to a s
       askpass: { helper: join(dir, 'askpass'), grant: () => ({ env: {}, revoke: () => undefined }) },
       ask: async () => null,
     }
+    const bytes = randomBytes(300 * 1024)
+    await writeFile(join(dir, 'bundle.tar'), bytes)
+    const sent: number[] = []
 
-    await scp(connection, '/bundle.tar', '/data/bundle.tar')
+    // A space in the name, as the remote command must quote it.
+    await sendFile(connection, join(dir, 'bundle.tar'), join(dir, 'up loaded.tar'), (n) => sent.push(n))
 
-    const calls = (await readFile(join(dir, 'calls'), 'utf8')).trim().split('\n')
-    expect(calls).toHaveLength(2)
-    expect(calls[1]).toMatch(/ -O -q -- \/bundle\.tar box\.example:\/data\/bundle\.tar$/)
+    expect((await readFile(join(dir, 'up loaded.tar'))).equals(bytes)).toBe(true)
+    expect(sent.at(-1)).toBe(bytes.length)
+    expect(sent).toEqual([...sent].sort((a, b) => a - b))
   } finally {
     vi.unstubAllEnvs()
     await rm(dir, { recursive: true, force: true })

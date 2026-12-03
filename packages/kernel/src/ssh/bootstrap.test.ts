@@ -5,7 +5,7 @@ import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, 
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { authorize, install, probe, start, status, stop, type Remote } from './bootstrap'
+import { authorize, install, probe, removeBundles, start, status, stop, type Remote } from './bootstrap'
 import { run } from './command'
 
 /** The programs the scripts use that a machine has anyway; each test adds the fakes of the rest. */
@@ -194,11 +194,13 @@ describe('install', () => {
     return { remote, node, bundle, dataDir, options }
   }
 
-  it('fetches Node from the first source that works, keeps only bin/node, and unpacks the bundle', async () => {
+  it('fetches Node from the first source that works, telling each it tries, keeps only bin/node, and unpacks the bundle', async () => {
     const { remote, node, bundle, dataDir, options } = await setUp()
+    const sources: string[] = []
 
-    const installed = await install(remote, options)
+    const installed = await install(remote, options, { source: (url) => sources.push(url) })
 
+    expect(sources).toEqual(options.nodeUrls)
     expect(installed).toEqual({ node: `${dataDir}/node/${node.sha256}/bin/node`, worker: `${dataDir}/worker/${bundle.sha256}` })
     expect(await readdir(join(dataDir, 'node', node.sha256), { recursive: true })).toEqual(['bin', 'bin/node'])
     expect(await readFile(join(installed.worker, 'dist/cli.js'), 'utf8')).toBe('kernel')
@@ -220,6 +222,17 @@ describe('install', () => {
     expect((await readFile(join(root, 'bin', 'curl.log'), 'utf8')).trim().split('\n')).toHaveLength(2)
     expect(remote.uploads).toHaveLength(1)
   })
+
+  it('removes every bundle but the one kept, and leaves an upload or unpacking under way', async () => {
+    const [kept, old] = ['a'.repeat(64), 'b'.repeat(64)]
+    const dataDir = join(root, 'data')
+    for (const name of [kept, old, '.part.x1y2z3']) await mkdir(join(dataDir, 'worker', name), { recursive: true })
+    await writeFile(join(dataDir, 'worker', `.${old}.upload`), '')
+
+    await removeBundles(await machine([]), dataDir, kept)
+
+    expect((await readdir(join(dataDir, 'worker'))).sort()).toEqual([`.${old}.upload`, '.part.x1y2z3', kept])
+  })
 })
 
 // The scripts read /proc, which only Linux has; remote machines are Linux.
@@ -234,7 +247,8 @@ describe.skipIf(process.platform !== 'linux')('start, status and stop (Linux onl
     'sh',
     '-c',
     `${WRITE_WORKER_FILE}; trap 'kill $! 2>/dev/null; exit' TERM; sleep 300 & wait`,
-    'worker',
+    // In its argv where the kernel's script is, so the bundle it runs is told by it.
+    `${bundle}/dist/cli.js`,
     '--data',
     data,
   ]
@@ -243,17 +257,19 @@ describe.skipIf(process.platform !== 'linux')('start, status and stop (Linux onl
     existsSync(`/proc/${pid}/stat`) && readFileSync(`/proc/${pid}/stat`, 'utf8').replace(/.*\) /s, '')[0] !== 'Z'
   let remote: Remote
   let data: string
+  let bundle: string
   beforeEach(async () => {
+    bundle = join(root, 'worker', 'c'.repeat(64))
     remote = await machine([])
     data = join(root, 'worker data')
   })
   afterEach(() => stop(remote, data))
 
-  it('starts the worker detached, so it runs on after the script, and stops it', async () => {
+  it('starts the worker detached, so it runs on after the script, tells the bundle it runs, and stops it', async () => {
     const started = await start(remote, data, worker(data))
 
     expect(started).toMatchObject({ port: 4242, token: 't' })
-    expect(await status(remote, data)).toEqual(started)
+    expect(await status(remote, data)).toEqual({ ...started, bundle })
     await stop(remote, data)
     expect(await status(remote, data)).toBeNull()
   })

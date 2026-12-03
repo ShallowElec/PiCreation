@@ -3,6 +3,7 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
+import { KeychainNeeded } from '../secrets'
 import { Unreachable } from './client'
 import { SshTransport } from './sshTransport'
 
@@ -41,4 +42,16 @@ it.skipIf(process.platform === 'win32')('tries a machine it cannot reach again f
     await transport.close()
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+it('fails for good, saying why, when the app’s key is locked in a keychain this start has not got', async () => {
+  const transport = new SshTransport(
+    { kind: 'ssh', host: '127.0.0.1', port: 22, user: 'root', dataDir: '/data', node: '/data/node', worker: '/data/worker' },
+    { connection: () => Promise.reject(new KeychainNeeded()), workerArgs: [] },
+  )
+
+  const failed = await transport.connect().catch((error: unknown) => error)
+
+  expect(failed).not.toBeInstanceOf(Unreachable)
+  expect(failed).toMatchObject({ message: new KeychainNeeded().message })
 })

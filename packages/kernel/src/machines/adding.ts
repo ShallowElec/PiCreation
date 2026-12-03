@@ -19,6 +19,8 @@ import { workerArgv, workerData } from './sshTransport'
 
 /** How long a draft is kept: long enough to read a provider's page for the fingerprint and type a password. */
 const DRAFT_MS = 30 * 60 * 1000
+/** How often, in ms, the bundle's upload tells how far it is, as the download queue tells its own. */
+const SENT_EVERY_MS = 250
 
 const HOST = /^[A-Za-z0-9.:_-]{1,253}$/
 const USER = /^[A-Za-z0-9._][A-Za-z0-9._-]{0,63}$/
@@ -288,7 +290,8 @@ export class MachineDrafts {
 
   /**
    * Installs Node and the worker bundle in `options.dataDir` on the machine and starts the worker there, telling each
-   * step as it begins and ends, then adds the machine under the draft's id.
+   * step as it begins and ends, which source Node comes from and how far the bundle's upload is, then adds the machine
+   * under the draft's id.
    */
   async install(id: string, options: Pick<MachineInfo, 'rate' | 'cap'> & { dataDir: string; idleMinutes: number }): Promise<MachineInfo> {
     const draft = await this.#trusted(id)
@@ -296,23 +299,44 @@ export class MachineDrafts {
     if (!found) throw new KernelError('refused', '先检查这台机器')
     if (draft.installing) throw new KernelError('conflict', '这台机器正在安装')
     draft.installing = true
-    const steps: { current: { step: MachineInstallStep['step']; at: number } | null } = { current: null }
+    /** The step under way, and what its events keep telling: its size, and where Node comes from. */
+    type Current = { step: MachineInstallStep['step']; at: number; kept: Pick<MachineInstallStep, 'size' | 'source'> }
+    const steps: { current: Current | null; told: number } = { current: null, told: 0 }
     const finish = () => {
       const { current } = steps
-      if (current) this.#d.progress({ draft: id, step: current.step, state: 'done', seconds: (this.#now() - current.at) / 1000 })
+      if (current)
+        this.#d.progress({ draft: id, step: current.step, state: 'done', ...current.kept, seconds: (this.#now() - current.at) / 1000 })
       steps.current = null
+    }
+    const running = (more: Partial<MachineInstallStep> = {}) => {
+      const { current } = steps
+      if (current) this.#d.progress({ draft: id, step: current.step, state: 'running', ...current.kept, ...more })
     }
     const begin = (step: MachineInstallStep['step'], size?: number) => {
       finish()
-      steps.current = { step, at: this.#now() }
-      this.#d.progress({ draft: id, step, state: 'running', ...(size === undefined ? {} : { size }) })
+      steps.current = { step, at: this.#now(), kept: size === undefined ? {} : { size } }
+      running()
+    }
+    const source = (url: string) => {
+      if (steps.current) steps.current.kept = { ...steps.current.kept, source: new URL(url).host || url }
+      running()
+    }
+    const sent = (bytes: number, size: number) => {
+      const now = this.#now()
+      if (bytes < size && now - steps.told < SENT_EVERY_MS) return
+      steps.told = now
+      const seconds = (now - (steps.current?.at ?? now)) / 1000
+      // Over the first second the speed says little, as the first bytes only fill buffers.
+      running({ sent: bytes, ...(seconds >= 1 ? { bytesPerSecond: bytes / seconds } : {}) })
     }
     let config: SshTransportConfig
     try {
       const remote = sshRemote(await this.#connection(draft))
       const [node, bundle] = await Promise.all([this.#d.node(found.arch), this.#d.bundle()])
-      const installed = await install(remote, { dataDir: options.dataDir, nodeUrls: node.urls, nodeSha256: node.sha256, bundle }, (step) =>
-        begin(step, step === 'bundle' ? bundle.size : undefined),
+      const installed = await install(
+        remote,
+        { dataDir: options.dataDir, nodeUrls: node.urls, nodeSha256: node.sha256, bundle },
+        { step: (step) => begin(step, step === 'bundle' ? bundle.size : undefined), source, sent: (bytes) => sent(bytes, bundle.size) },
       )
       config = { kind: 'ssh', ...draft.target, dataDir: options.dataDir, node: installed.node, worker: installed.worker }
       begin('start')
