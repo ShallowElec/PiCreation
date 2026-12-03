@@ -232,6 +232,9 @@ export const workerCalls = {
       .min(1)
       .max(24 * 60),
   ).returns(),
-  /** Shuts the machine down as soon as no job runs or waits, as when it reached its cost cap; only with idle shutdown on. */
+  /**
+   * Shuts the machine down as soon as no job runs or waits, as when it reached its cost cap or the person quit the app
+   * asking for it, whether or not idle shutdown is on; turning idle shutdown off calls it off.
+   */
   idleShutdown: call('manage').returns(),
 } satisfies CallTable

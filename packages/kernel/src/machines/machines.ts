@@ -304,6 +304,10 @@ export class Machines {
     return this.#get(id).keep(minutes)
   }
 
+  shutdown(id: string): Promise<void> {
+    return this.#get(id).shutdown()
+  }
+
   disconnect(id: string): Promise<void> {
     return this.#get(id).stop()
   }

@@ -75,7 +75,10 @@ export class IdleShutdown {
   #since: number | null
   /** The person asked to keep the machine on until then (`keep`). */
   #keptUntil = 0
-  /** The machine reached its cost cap: it shuts down as soon as no job runs, whatever the idle minutes. */
+  /**
+   * The machine reached its cost cap, or the person asked for it to be shut down: it shuts down as soon as no job runs,
+   * whatever the idle minutes, and also with idle shutdown off, until that is set again.
+   */
   #soon = false
   #timer: NodeJS.Timeout | undefined
   #shutdown: IdleState['shutdown']
@@ -100,9 +103,9 @@ export class IdleShutdown {
     return { since: this.#since, shutdownAt: this.#deadline(), ...(this.#shutdown ? { shutdown: this.#shutdown } : {}) }
   }
 
-  /** When the machine is shut down if no job comes first; null while a job runs or idle shutdown is off. */
+  /** When the machine is shut down if no job comes first; null while a job runs, or while idle shutdown is off and none was asked for. */
   #deadline(): number | null {
-    if (!this.#settings.shutdown || this.#since === null) return null
+    if (this.#since === null || !(this.#settings.shutdown || this.#soon)) return null
     const idle = this.#soon ? this.#since : this.#since + this.#settings.minutes * 60_000
     return Math.max(idle, this.#keptUntil)
   }

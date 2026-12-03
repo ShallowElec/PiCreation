@@ -1,6 +1,7 @@
 /**
  * 远程机器 in 引擎与平台: a card for each machine whose GPU runs pictures through its worker, with where the connection
- * stands, what the machine has and what can be done with it, and the tile that starts adding one (AddMachine.tsx).
+ * stands, what the machine has, what it costs and how it is billed (MachineBilling.tsx), and what can be done with it,
+ * and the tile that starts adding one (AddMachine.tsx).
  * The kernel tells the machines on the channel `machines`; a part that shows them asks once when the page has none yet
  * (`useMachines`), as 运行于, the model library and a run on a machine do too.
  */
@@ -16,6 +17,7 @@ import { isEnter } from '../../keys'
 import { useStore, type Store } from '../../store'
 import { Card, Chip, CountBadge, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
+import { BillingChips, BillingSettings, MachineSession } from './MachineBilling'
 
 /** How a machine's state shows: the tone of its dot and its words. A lost connection counts down to its next try at `now`. */
 export function machineLook(state: MachineState, now: number): { tone: Tone; label: string } {
@@ -83,7 +85,8 @@ export function useMachines(store: Store, wanted = true) {
 
 export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }) {
   const { machines, error, again } = useMachines(store)
-  const now = useNow(machines?.machines.some((m) => m.state.state === 'lost') ?? false)
+  // A countdown to the next try, or a session whose time and cost go on.
+  const now = useNow(machines?.machines.some((m) => m.state.state === 'lost' || (m.billed && m.session)) ?? false)
   const list = machines?.machines ?? []
   return (
     <section className="engines-part" aria-label="远程机器">
@@ -104,7 +107,7 @@ export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }
       ) : (
         <div className="engine-grid">
           {list.map((m) => (
-            <MachineCard key={m.id} m={m} keyProtection={machines.keyProtection} now={now} />
+            <MachineCard key={m.id} m={m} keyProtection={machines.keyProtection} now={now} store={store} />
           ))}
           <button className="machine-add" onClick={onAdd}>
             <Plus />
@@ -121,14 +124,15 @@ export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }
 /** Where a machine is reached, as its card names it. */
 const hostOf = (t: MachineInfo['transport']) => (t.kind === 'ssh' ? t.host : new URL(t.url).host)
 
-function MachineCard({ m, keyProtection, now }: { m: MachineInfo; keyProtection: KeyProtection; now: number }) {
+function MachineCard({ m, keyProtection, now, store }: { m: MachineInfo; keyProtection: KeyProtection; now: number; store: Store }) {
   const [removing, setRemoving] = useState(false)
   const look = machineLook(m.state, now)
   const connected = m.state.state === 'connected'
   const gpu = m.gpus?.[0]
   return (
     <Card className={`machine-card ${m.state.state}`}>
-      <header className="engine-card-head">
+      {/* Where the billing pill and a fix take the page (`machineCard`). */}
+      <header className="engine-card-head" data-setting={m.id}>
         <span className="machine-title">
           <MachineName m={m} />
           <span className="machine-host ui-mono">
@@ -155,6 +159,7 @@ function MachineCard({ m, keyProtection, now }: { m: MachineInfo; keyProtection:
         {gpu && <Chip icon={<EngineIcon />}>{gpu.name}</Chip>}
         <RateChip m={m} />
         {m.cap && <Chip>上限 {'hours' in m.cap ? `${m.cap.hours} 小时` : money(m.cap)}</Chip>}
+        <BillingChips m={m} />
         {keyProtection === 'vault' && (
           <span
             className="machine-tip"
@@ -164,6 +169,8 @@ function MachineCard({ m, keyProtection, now }: { m: MachineInfo; keyProtection:
           </span>
         )}
       </span>
+      {m.idle?.shutdown?.failed && <p className="engine-problem bad">关机失败：{m.idle.shutdown.failed}</p>}
+      <MachineSession m={m} now={now} />
       {gpu && <Vram gpu={gpu} connected={connected} />}
       {m.engines.length > 0 && (
         <span className="machine-part">
@@ -191,6 +198,7 @@ function MachineCard({ m, keyProtection, now }: { m: MachineInfo; keyProtection:
           />
         )}
       </span>
+      <BillingSettings m={m} store={store} />
       {m.transport.kind === 'ssh' && (
         <Stat label="数据文件夹" mono>
           <span className="machine-folder">

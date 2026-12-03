@@ -538,6 +538,10 @@ export class Machine {
           kind: 'spend',
           title: `连接「${name}」`,
           estimate: async () => [costOf(rate, (STARTING_MINUTES + idleMinutes) * 60)],
+          parts: [
+            { label: `连接（约 ${STARTING_MINUTES} 分钟）`, cost: [costOf(rate, STARTING_MINUTES * 60)] },
+            { label: `空闲等待（${idleMinutes} 分钟）`, cost: [costOf(rate, idleMinutes * 60)] },
+          ],
           spend: async () => {
             // The answer may come after the machine was stopped, hidden or removed, as when the preference was turned off.
             if (asked === this.#stops) this.start(takeOver)
@@ -1034,6 +1038,14 @@ export class Machine {
   /** Keeps the machine on `minutes` longer than idle shutdown would; refused while it is not connected. */
   async keep(minutes: number): Promise<void> {
     await this.call('idleKeep', [minutes])
+  }
+
+  /**
+   * Has the worker shut the machine down as soon as no job runs or waits there, idle shutdown on or not, as the person
+   * asks when quitting the app would leave it billing; refused while it is not connected.
+   */
+  async shutdown(): Promise<void> {
+    await this.call('idleShutdown', [])
   }
 
   /** Once the session reached its cap, a worker that shuts down when idle does so after its jobs; told once a session. */

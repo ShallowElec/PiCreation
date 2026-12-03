@@ -20,6 +20,7 @@ import type { JobEvent, JobSummary } from '../shared/calls/worker'
 import type { DownloadsState, LibraryEntry, NetSettings } from '../shared/models'
 import { DEFAULT_NET } from '../shared/prefs'
 import { KernelError } from '../shared/rpc'
+import type { Spend } from '../spend'
 import { defaultRecipe, type Recipe } from '../shared/image'
 import { WORKER_PROTOCOL } from '../worker'
 import { Machines } from './machines'
@@ -132,6 +133,8 @@ interface Client {
   /** The project open, which runs ending now are part of; what each spend asked of the gate cost; and whether it refuses. */
   project: string | undefined
   weighed: Cost[][]
+  /** What each spend said its estimate is made of. */
+  parts: Spend['parts'][]
   refuse: boolean
   /** Holds each answer of the spend gate until it settles, and how many it let through. */
   hold: Promise<void> | undefined
@@ -207,6 +210,7 @@ async function client(name: string, data?: string, enabled = () => true): Promis
     charge: async (project, spend) => void made.charged.push({ project, title: spend.title, cost: (await spend.spend()) ?? [] }),
     approve: async (spend) => {
       made.weighed.push(await spend.estimate())
+      made.parts.push(spend.parts)
       await made.hold
       if (made.refuse) throw new KernelError('refused', '没有连接：没有同意这笔花费')
       await spend.spend()
@@ -244,6 +248,7 @@ async function client(name: string, data?: string, enabled = () => true): Promis
     told: () => told,
     project: undefined,
     weighed: [],
+    parts: [],
     refuse: false,
     hold: undefined,
     approved: 0,
@@ -405,7 +410,7 @@ it('prices a run on a billed machine at its rate for the time the run held the G
   expect(made?.cost).toEqual({ amount: (6 * (made?.gpuSeconds ?? NaN)) / 3600, currency: 'CNY' })
 })
 
-it('connects a billed machine only once the spend gate let it, weighed at its start and idle time', async () => {
+it('connects a billed machine only once the spend gate let it, weighed at its start and idle time, each a part', async () => {
   relay = await startRelay(server.port)
   const c = await client('A')
   c.refuse = true
@@ -414,6 +419,10 @@ it('connects a billed machine only once the spend gate let it, weighed at its st
   expect(c.machines.list()[0]?.state).toEqual({ state: 'disconnected' })
   // ¥6 an hour, for the 2 minutes a start takes and the 10 idle ones before shutdown.
   expect(c.weighed).toEqual([[{ amount: 1.2, currency: 'CNY' }], [{ amount: 1.2, currency: 'CNY' }]])
+  expect(c.parts[0]).toEqual([
+    { label: '连接（约 2 分钟）', cost: [{ amount: 0.2, currency: 'CNY' }] },
+    { label: '空闲等待（10 分钟）', cost: [{ amount: 1, currency: 'CNY' }] },
+  ])
 })
 
 it('refuses a new run on a machine at its cap, offering to raise the cap on its card', async () => {
