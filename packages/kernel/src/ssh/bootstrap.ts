@@ -1,0 +1,347 @@
+/**
+ * Setting a machine up over SSH: what it has (`probe`), Node and the worker bundle on it (`install`), and the worker's
+ * life (`start`, `status`, `stop`). Each step is a POSIX shell script fed to `sh -s` on the machine, so it needs nothing
+ * there but a shell, coreutils, tar and curl or wget; rented boxes are containers without systemd, which is why the
+ * worker is started detached and found again by its `worker.json`. Linux only, as remote machines are: the scripts
+ * read `/proc`.
+ */
+import { workerFileSchema, type WorkerFile } from '../worker'
+import { scp, ssh, type Connection } from './command'
+
+/** A machine to run scripts on: through ssh, or in tests this machine's own `sh`. */
+export interface Remote {
+  /** Runs `script` with `sh -s`, `args` as its parameters; returns what it printed, rejecting when it fails. */
+  sh(script: string, args?: readonly string[]): Promise<string>
+  upload(from: string, to: string): Promise<void>
+}
+
+export function sshRemote(connection: Connection): Remote {
+  return {
+    sh: (script, args = []) => ssh(connection, ['sh', '-s', '--', ...args], script),
+    upload: (from, to) => scp(connection, from, to),
+  }
+}
+
+/** Fetches with curl or else wget, as images come with one or the other; `fetch <url> <file>`. */
+const FETCH = `
+fetcher() { if command -v curl >/dev/null 2>&1; then echo curl; elif command -v wget >/dev/null 2>&1; then echo wget; fi; }
+fetch() {
+  case $(fetcher) in
+    curl) curl -fsSL --retry 2 -o "$2" "$1" ;;
+    wget) wget -q -O "$2" "$1" ;;
+    *) echo "neither curl nor wget is installed" >&2; return 1 ;;
+  esac
+}
+sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+`
+
+/**
+ * Prints one tab-separated line per fact. The caller's `url:` and `path:` parameters are checked too: which sources the
+ * machine reaches and which platform's folders it has, both of which plugins know and this file does not.
+ */
+const PROBE = `${FETCH}
+say() { printf '%s\\t%s\\n' "$1" "$2"; }
+say arch "$(uname -m)"
+say kernel "$(uname -r)"
+say glibc "$(getconf GNU_LIBC_VERSION 2>/dev/null)"
+say fetch "$(fetcher)"
+if command -v nvidia-smi >/dev/null 2>&1; then
+  # compute_cap is a field of drivers from 510 on; an older one refuses the whole query with it.
+  { nvidia-smi --query-gpu=name,memory.total,driver_version,compute_cap --format=csv,noheader,nounits 2>/dev/null ||
+    nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader,nounits; } |
+    while IFS= read -r line; do say gpu "$line"; done
+  say cuda "$(nvidia-smi | sed -n 's/.*CUDA Version: *\\([0-9.]*\\).*/\\1/p' | head -n 1)"
+fi
+df -Pk | tail -n +2 | while IFS= read -r line; do say disk "$line"; done
+py=$(command -v python3 || command -v python || true)
+if [ -n "$py" ]; then
+  say python "$("$py" --version 2>&1)"
+  say torch "$("$py" -c 'import torch; print(torch.__version__, torch.version.cuda or "")' 2>/dev/null)"
+fi
+if command -v uv >/dev/null 2>&1; then say uv "$(uv --version)"; fi
+for arg; do
+  case $arg in
+    url:*)
+      url=\${arg#url:}
+      case $(fetcher) in
+        # One byte is enough to know the source answers, and how fast.
+        curl) got=$(curl -sS -o /dev/null -r 0-0 -L -m 10 -w '%{http_code}\\t%{time_total}' "$url" 2>/dev/null) || true ;;
+        wget) if wget -q -T 10 -O /dev/null --header 'Range: bytes=0-0' "$url" 2>/dev/null; then got='200\\t-'; else got='000\\t-'; fi ;;
+        *) got='000\\t-' ;;
+      esac
+      printf 'url\\t%b\\t%s\\n' "$got" "$url" ;;
+    path:*)
+      if [ -e "\${arg#path:}" ]; then there=yes; else there=no; fi
+      printf 'path\\t%s\\t%s\\n' "$there" "\${arg#path:}" ;;
+  esac
+done
+`
+
+export interface Probe {
+  /** As `uname -m` says it: `x86_64`, `aarch64`. */
+  arch: string
+  kernel: string
+  glibc: string | null
+  fetch: 'curl' | 'wget' | null
+  gpus: { name: string; memoryMiB: number; driver: string; computeCap: string | null }[]
+  /** The highest CUDA the driver runs, from nvidia-smi's banner. */
+  cuda: string | null
+  /** In bytes. */
+  disks: { filesystem: string; mount: string; size: number; free: number }[]
+  python: string | null
+  torch: { version: string; cuda: string | null } | null
+  uv: string | null
+  urls: { url: string; reachable: boolean; seconds: number | null }[]
+  paths: { path: string; exists: boolean }[]
+}
+
+function parseProbe(output: string): Probe {
+  const probe: Probe = {
+    arch: '',
+    kernel: '',
+    glibc: null,
+    fetch: null,
+    gpus: [],
+    cuda: null,
+    disks: [],
+    python: null,
+    torch: null,
+    uv: null,
+    urls: [],
+    paths: [],
+  }
+  for (const line of output.split('\n')) {
+    const [tag = '', ...fields] = line.split('\t')
+    const value = fields.join('\t').trim()
+    switch (tag) {
+      case 'arch':
+      case 'kernel':
+        probe[tag] = value
+        break
+      case 'glibc':
+        probe.glibc = value.replace(/^glibc\s*/, '') || null
+        break
+      case 'fetch':
+        probe.fetch = value === 'curl' || value === 'wget' ? value : null
+        break
+      case 'gpu': {
+        const [name = '', memory = '', driver = '', computeCap] = value.split(',').map((field) => field.trim())
+        probe.gpus.push({ name, memoryMiB: Number(memory), driver, computeCap: computeCap ?? null })
+        break
+      }
+      case 'cuda':
+        probe.cuda = value || null
+        break
+      case 'disk': {
+        const [filesystem = '', size, , free, , ...mount] = value.split(/\s+/)
+        probe.disks.push({ filesystem, mount: mount.join(' '), size: Number(size) * 1024, free: Number(free) * 1024 })
+        break
+      }
+      case 'python':
+        probe.python = value.replace(/^Python\s*/, '') || null
+        break
+      case 'torch': {
+        const [version, cuda] = value.split(/\s+/)
+        probe.torch = version ? { version, cuda: cuda || null } : null
+        break
+      }
+      case 'uv':
+        probe.uv = value.split(/\s+/)[1] ?? null
+        break
+      case 'url': {
+        const [code = '000', seconds = '-', url = ''] = fields
+        probe.urls.push({ url, reachable: code !== '000', seconds: seconds === '-' ? null : Number(seconds) })
+        break
+      }
+      case 'path': {
+        const [there, path = ''] = fields
+        probe.paths.push({ path, exists: there === 'yes' })
+        break
+      }
+    }
+  }
+  return probe
+}
+
+/** What the machine has, and which of `urls` it reaches and which of `paths` exist on it. */
+export async function probe(
+  remote: Remote,
+  { urls = [], paths = [] }: { urls?: readonly string[]; paths?: readonly string[] } = {},
+): Promise<Probe> {
+  return parseProbe(await remote.sh(PROBE, [...urls.map((url) => `url:${url}`), ...paths.map((path) => `path:${path}`)]))
+}
+
+/**
+ * Node from the first of the URLs that gives an archive with the sha256 asked for, of which only `bin/node` is kept
+ * (the rest is 200 MB the worker does not use). It is kept under its sha256, moved there whole, so one found there is
+ * complete; prints the path of `node`.
+ */
+const INSTALL_NODE = `set -eu
+${FETCH}
+data=$1 sum=$2
+shift 2
+dir=$data/node/$sum
+if [ ! -x "$dir/bin/node" ]; then
+  mkdir -p "$data/node"
+  tmp=$(mktemp -d "$data/node/.part.XXXXXX")
+  trap 'rm -rf "$tmp"' EXIT
+  for url; do
+    if fetch "$url" "$tmp/archive" && [ "$(sha "$tmp/archive")" = "$sum" ]; then break; fi
+    echo "$url gave no archive with sha256 $sum" >&2
+    rm -f "$tmp/archive"
+  done
+  [ -f "$tmp/archive" ] || exit 1
+  mkdir "$tmp/all" "$tmp/kept" "$tmp/kept/bin"
+  tar -xf "$tmp/archive" -C "$tmp/all"
+  mv "$tmp"/all/*/bin/node "$tmp/kept/bin/node"
+  mv "$tmp/kept" "$dir"
+fi
+echo "$dir/bin/node"
+`
+
+/** Whether the bundle with this sha256 is unpacked, making its folder's parent for the upload. */
+const HAS_BUNDLE = `set -eu
+mkdir -p "$1/worker"
+if [ -d "$1/worker/$2" ]; then echo yes; else echo no; fi
+`
+
+/** Checks the uploaded bundle and unpacks it, moving the folder into place whole. */
+const UNPACK_BUNDLE = `set -eu
+${FETCH}
+data=$1 sum=$2 file=$3
+tmp=
+trap 'rm -rf "$file" "$tmp"' EXIT
+if [ "$(sha "$file")" != "$sum" ]; then echo "the uploaded bundle's sha256 is not $sum" >&2; exit 1; fi
+tmp=$(mktemp -d "$data/worker/.part.XXXXXX")
+tar -xf "$file" -C "$tmp"
+mv "$tmp" "$data/worker/$sum"
+`
+
+export interface Installed {
+  /** The remote's `node`. */
+  node: string
+  /** The folder the bundle is unpacked in, `<dataDir>/worker/<sha256>`. */
+  worker: string
+}
+
+/**
+ * Puts Node and the worker bundle (a tar archive of the kernel and its plugins) under `dataDir` on the machine. Each is
+ * kept under its sha256, so running it again only checks: Node is not fetched, the bundle not uploaded, twice.
+ */
+export async function install(
+  remote: Remote,
+  options: { dataDir: string; nodeUrls: readonly string[]; nodeSha256: string; bundle: { file: string; sha256: string } },
+): Promise<Installed> {
+  const { dataDir, bundle } = options
+  const node = (await remote.sh(INSTALL_NODE, [dataDir, options.nodeSha256, ...options.nodeUrls])).trim()
+  if ((await remote.sh(HAS_BUNDLE, [dataDir, bundle.sha256])).trim() !== 'yes') {
+    const uploaded = `${dataDir}/worker/.${bundle.sha256}.upload`
+    await remote.upload(bundle.file, uploaded)
+    await remote.sh(UNPACK_BUNDLE, [dataDir, bundle.sha256, uploaded])
+  }
+  return { node, worker: `${dataDir}/worker/${bundle.sha256}` }
+}
+
+/**
+ * Whether a pid runs (a zombie does not; no pid neither, which would read /proc//stat, the system's); the pid in a
+ * worker folder's `worker.json`; and whether that pid is the worker of the folder, its argv holding `--data <folder>`.
+ * A worker.json outlives a worker that crashed, and a container that restarted counts its pids from 1 again, so the pid
+ * alone may by now be someone else's process.
+ */
+const PROCESSES = `
+running() {
+  [ -n "$1" ] || return 1
+  state=$(sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | cut -d' ' -f1)
+  [ -n "$state" ] && [ "$state" != Z ]
+}
+pid() { if [ -f "$1/worker.json" ]; then sed -n 's/.*"pid":\\([0-9][0-9]*\\).*/\\1/p' "$1/worker.json"; fi; }
+worker() {
+  p=$(pid "$1")
+  running "$p" || return 1
+  tr '\\0' '\\n' 2>/dev/null <"/proc/$p/cmdline" | {
+    previous=
+    while IFS= read -r arg; do
+      if [ "$previous" = --data ] && [ "$arg" = "$1" ]; then exit 0; fi
+      previous=$arg
+    done
+    exit 1
+  }
+}
+`
+
+/**
+ * Starts the command after the folder unless a worker runs there, and prints its `worker.json` once it has written it.
+ * The whole command line has its three streams redirected and its own session: anything left on the ssh session's
+ * streams or in its process group dies with the session.
+ */
+const START = `set -eu
+${PROCESSES}
+data=$1
+shift
+mkdir -p "$data"
+worker "$data" && exec cat "$data/worker.json"
+rm -f "$data/worker.json"
+setsid nohup "$@" </dev/null >"$data/worker.log" 2>&1 &
+started=$!
+waited=0
+until [ -s "$data/worker.json" ]; do
+  if ! running "$started"; then echo "it exited before it was ready:" >&2; tail -n 20 "$data/worker.log" >&2; exit 1; fi
+  # The kernel starts its plugins before it listens: seconds, on a slow disk tens of them.
+  waited=$((waited + 1))
+  if [ "$waited" -gt 120 ]; then echo "not ready after 120 s, see $data/worker.log" >&2; exit 1; fi
+  sleep 1
+done
+cat "$data/worker.json"
+`
+
+const STATUS = `set -eu
+${PROCESSES}
+if worker "$1"; then cat "$1/worker.json"; fi
+`
+
+/**
+ * Asks the worker to stop, as it then stops its plugins and engines in order; one still there after the grace period is
+ * killed with its whole process group, which it leads as `setsid` started it, since a SIGKILL leaves it no time to stop
+ * its engines and they would hold the GPU's memory and their ports. One gone meanwhile has nothing left to kill.
+ */
+const STOP = `set -eu
+${PROCESSES}
+data=$1 grace=$2
+if worker "$data"; then
+  p=$(pid "$data")
+  kill -TERM "$p"
+  waited=0
+  while running "$p"; do
+    waited=$((waited + 1))
+    if [ "$waited" -gt "$grace" ]; then kill -s KILL -- "-$p" 2>/dev/null || true; break; fi
+    sleep 1
+  done
+fi
+rm -f "$data/worker.json"
+`
+
+const workerFile = (text: string): WorkerFile => workerFileSchema.parse(JSON.parse(text))
+
+/**
+ * Starts `argv` (the worker, `node <worker>/cli.js --worker --data <workerData> …`) on the machine, detached so that
+ * it outlives the session, unless a worker already runs on `workerData`; either way returns that worker's `worker.json`.
+ * `--data` and `workerData` must be two words of `argv`, as the worker is told from other processes by them.
+ */
+export async function start(remote: Remote, workerData: string, argv: readonly string[]): Promise<WorkerFile> {
+  const at = argv.indexOf('--data')
+  if (at < 0 || argv[at + 1] !== workerData) {
+    throw new Error(`the worker's command line must hold --data ${workerData}`)
+  }
+  return workerFile(await remote.sh(START, [workerData, ...argv]))
+}
+
+/** The `worker.json` of the worker running on `workerData`; null when none runs. */
+export async function status(remote: Remote, workerData: string): Promise<WorkerFile | null> {
+  const text = await remote.sh(STATUS, [workerData])
+  return text.trim() ? workerFile(text) : null
+}
+
+/** Stops the worker running on `workerData`, killing it after `graceSeconds`. */
+export async function stop(remote: Remote, workerData: string, graceSeconds = 30): Promise<void> {
+  await remote.sh(STOP, [workerData, String(graceSeconds)])
+}
