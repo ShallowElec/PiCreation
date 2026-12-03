@@ -4,8 +4,8 @@
  * under a key always holds those bytes. Files are written and read as streams: a video is gigabytes.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { createWriteStream, type ReadStream } from 'node:fs'
-import { access, mkdir, open, rename, rm, statfs } from 'node:fs/promises'
+import { createReadStream, createWriteStream, type ReadStream } from 'node:fs'
+import { access, mkdir, open, readdir, rename, rm, stat, statfs } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { KernelError } from './shared/rpc'
@@ -14,6 +14,10 @@ import { KernelError } from './shared/rpc'
 const STORE_KEY = /^[0-9a-f]{64}$/
 /** What a put leaves free on the disk, so a run's outputs, the journal and the system still have room. */
 const RESERVE = 2 * 1024 ** 3
+/** How long a file no job names is kept: long enough for a client to send a run's inputs and then the run. */
+const UNREFERENCED_MS = 24 * 3600_000
+/** How long a put's own file may be left: one that old was left by a put that stopped, not one still receiving. */
+const PART_MS = 3600_000
 
 const GIB = 1024 ** 3
 const gib = (bytes: number) => (bytes / GIB).toFixed(1)
@@ -67,6 +71,50 @@ export class FileStore {
     } finally {
       // Gone already once renamed; left by a refusal or a sender that went away.
       await rm(temp, { force: true })
+    }
+  }
+
+  /** Where the file `sha256` is, for a backend that reads it. */
+  path(sha256: string): string {
+    return join(this.#root, keyOf(sha256))
+  }
+
+  /**
+   * Moves `file`, which must be on the store's disk, into the store under the hash of its bytes, and answers that hash
+   * and its size: how a run's outputs are kept until its client has them.
+   */
+  async keep(file: string): Promise<{ sha256: string; size: number }> {
+    const hash = createHash('sha256')
+    for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer)
+    const sha256 = hash.digest('hex')
+    const { size } = await stat(file)
+    await mkdir(this.#root, { recursive: true })
+    await rename(file, join(this.#root, sha256))
+    return { sha256, size }
+  }
+
+  /**
+   * Removes the files of no use any more, as of `now`: those `referenced` does not name that are older than a day, and
+   * puts' own files left for an hour.
+   */
+  async sweep(referenced: ReadonlySet<string>, now: number): Promise<void> {
+    const names = await readdir(this.#root).catch((error: unknown) => {
+      if (missing(error)) return []
+      throw error
+    })
+    for (const name of names) {
+      const kept = STORE_KEY.test(name)
+      if ((kept && referenced.has(name)) || (!kept && !name.endsWith('.part'))) continue
+      const file = join(this.#root, name)
+      // A put that ended meanwhile removed its file already.
+      const changed = await stat(file).then(
+        ({ mtimeMs }) => mtimeMs,
+        (error: unknown) => {
+          if (missing(error)) return null
+          throw error
+        },
+      )
+      if (changed !== null && now - changed > (kept ? UNREFERENCED_MS : PART_MS)) await rm(file, { force: true })
     }
   }
 
