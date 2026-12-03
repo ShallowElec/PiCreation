@@ -140,6 +140,11 @@ export interface BackendCalls {
    * machine's worker keeps them until it hears this. Absent where nothing waits for it.
    */
   taken?(backend: string, state: JobState): Promise<void>
+  /**
+   * Why `backend` cannot run `model`, which it was chosen for and does not have, with what would get the model there, as
+   * a machine's worker downloading it. Absent where nothing would.
+   */
+  lacking?(backend: string, model: string): Error
 }
 
 /** A backend a plugin's manifest declares. */
@@ -1229,12 +1234,20 @@ export class Backends {
   #ready(model: string, handed = false): Ready {
     const place = this.#placeOf(model)
     if (place === undefined) throw new Error(this.#unplaced(model))
-    const ready = this.#reach(place, handed)
     const now = this.#now('model', model)
-    if (!ready.catalog.models.some((m) => m.id === now)) {
-      throw new Error(`「${this.#declared.find((d) => d.id === place)?.name ?? place}」现在没有模型「${this.#nameOf(now)}」`)
-    }
+    const lacks = () => !this.#catalogOf(place).models.some((m) => m.id === now)
+    // Before whether the place is ready, and only where something would get the model there: that connects a machine
+    // too. Anywhere else, a place that has not reported says so rather than that it lacks the model.
+    const lacking = this.#proxies.get(place)?.lacking
+    if (!handed && lacking && lacks()) throw lacking(place, now)
+    const ready = this.#reach(place, handed)
+    if (lacks()) throw this.#lacking(place, now)
     return ready
+  }
+
+  /** Why `place`, chosen for `model`, cannot run it: it does not have it now. */
+  #lacking(place: string, model: string): Error {
+    return new Error(`「${this.#declared.find((d) => d.id === place)?.name ?? place}」现在没有模型「${this.#nameOf(model)}」`)
   }
 
   /**

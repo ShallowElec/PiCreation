@@ -2,6 +2,7 @@ import { actorOf, requireScope } from '../auth'
 import type { Contributions } from '../contributions'
 import type { GpuArbiter } from '../gpu/arbiter'
 import type { GpuMonitor } from '../gpu/monitor'
+import type { MachineModels } from '../machines/models'
 import type { PluginManager } from '../pluginManager'
 import type { PythonEnvs } from '../pythonEnvs'
 import type { RunQueue } from '../runs'
@@ -18,6 +19,7 @@ export function runtimesRoutes({
   current,
   plugins,
   spend,
+  machineModels,
 }: {
   envs: Pick<PythonEnvs, 'list' | 'install' | 'cancel' | 'remove' | 'repair' | 'rollback'>
   contributions: Pick<Contributions, 'get'>
@@ -26,6 +28,7 @@ export function runtimesRoutes({
   current(): { runs: Pick<RunQueue, 'fix'>; execute: Session['execute'] }
   plugins: Pick<PluginManager, 'saveSetting'>
   spend: Pick<SpendGate, 'run'>
+  machineModels: Pick<MachineModels, 'download'>
 }): Handlers<typeof runtimesCalls> {
   const known = (plugin: string, id: string) => {
     const info = envs.list().find((e) => e.plugin === plugin && e.id === id)
@@ -70,6 +73,8 @@ export function runtimesRoutes({
       if (!fix) throw new KernelError('not-found', '这个修复已经不能用了')
       const { action } = fix
       requireScope(ctx.principal, action.kind === 'recipe' ? 'edit' : 'manage')
+      // The model takes a while to get there, so the run is not tried again now; the download shows in the list.
+      if (action.kind === 'machineDownload') return void (await machineModels.download(action.machine, action.model))
       if (action.kind === 'free') await gpuArbiter.free(action.plugin)
       else if (action.kind === 'setting') await plugins.saveSetting(action.plugin, action.setting, action.value)
       else {

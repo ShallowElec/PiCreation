@@ -8,8 +8,7 @@ import { DEFAULT_NET } from '../shared/prefs'
 
 /** `takeNotice` hands over, once, what the user should hear about when a page first loads. */
 export function documentRoutes(parts: KernelParts, takeNotice: () => string | undefined): Handlers<typeof documentCalls> {
-  const { current, backends, plugins, contributions, components, envs, library, queue, asks, logs, workspace, version, principals, spend } =
-    parts
+  const { current, backends, plugins, contributions, components, envs, library, asks, logs, workspace, version, principals, spend } = parts
   const undoing: UndoParts = { bus: () => current().bus, ask: (request) => asks.ask(request) }
   return {
     async session(ctx): Promise<Session> {
@@ -34,9 +33,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         envs: envs.list(),
         gpu: hears('gpu') ? parts.gpuMonitor.state() : { devices: [], holders: [], others: [], pressure: 'ok' },
         models: { ...library.state(), updates: parts.updates.current() },
-        downloads: hears('downloads')
-          ? { downloads: queue.groups(library.dir), net: parts.net(), upstreams: parts.network.status() }
-          : { downloads: [], net: DEFAULT_NET, upstreams: [] },
+        downloads: hears('downloads') ? parts.downloads() : { downloads: [], net: DEFAULT_NET, upstreams: [] },
         asks: hears('asks') ? asks.pending(ctx.principal) : [],
         unseenLogs: hears('log') ? logs.unseen : 0,
         app: { name: 'PiCreation', version, projects: scopes.includes('manage') ? workspace.projects : '' },

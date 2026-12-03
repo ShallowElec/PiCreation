@@ -12,8 +12,11 @@ import { KernelError } from './shared/rpc'
 
 /** A key: a SHA-256 in lowercase hex, which is also a file's name, so nothing else can name a path. */
 const STORE_KEY = /^[0-9a-f]{64}$/
-/** What a put leaves free on the disk, so a run's outputs, the journal and the system still have room. */
-const RESERVE = 2 * 1024 ** 3
+/**
+ * What a put, or a model sent or downloaded to a worker, leaves free on the disk, so a run's outputs, the journal and the
+ * system still have room.
+ */
+export const RESERVE = 2 * 1024 ** 3
 /** How long a file no job names is kept: long enough for a client to send a run's inputs and then the run. */
 const UNREFERENCED_MS = 24 * 3600_000
 /** How long a put's own file may be left: one that old was left by a put that stopped, not one still receiving. */

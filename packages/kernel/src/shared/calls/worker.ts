@@ -176,4 +176,15 @@ export const workerCalls = {
   backendCheck: call('manage', z.string().min(1), askedRequestSchema).returns<CheckResult>(),
   /** Backend `backend`'s own form of `request`; null when it has none. */
   backendDescribe: call('manage', z.string().min(1), askedRequestSchema).returns<RequestDescription | null>(),
+  /**
+   * Queues a download into the worker's own model library, a `DownloadRequest` its client made from a model of its
+   * library (checked by the worker as a plugin's is, `into` the models only); answers the download's id, or null when
+   * the library has the file's bytes already. Through the worker's queue, so its own mirror rules and network apply.
+   */
+  downloadsStart: call('manage', json).returns<string | null>(),
+  /**
+   * Lists the store's file `sha256`, which the client sent as a model of its library that has no source to download
+   * from, in the worker's library as `file` of its models folder, with what the client's library says of it.
+   */
+  libraryFromStore: call('manage', z.string().regex(/^[0-9a-f]{64}$/), z.string().min(1).max(500), json).returns(),
 } satisfies CallTable

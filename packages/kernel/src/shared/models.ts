@@ -214,6 +214,8 @@ export interface DownloadGroup {
   path?: string
   /** Once done: when, in ms since the epoch. */
   ended?: number
+  /** The remote machine downloading it, by id, into its own library; absent for this machine's (`path` then too). */
+  machine?: string
 }
 
 export interface DownloadsState {

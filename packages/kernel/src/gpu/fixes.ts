@@ -31,6 +31,8 @@ type FixAction =
   | { kind: 'free'; plugin: string }
   | { kind: 'setting'; plugin: string; setting: string; value: string }
   | { kind: 'recipe'; recipe: Partial<Pick<Recipe, 'width' | 'height' | 'duration'>> }
+  /** A run on a remote machine that lacks its model: the machine downloads it (`machines/models.ts`), `size` bytes. */
+  | { kind: 'machineDownload'; machine: string; model: string; size: number }
 
 export interface Fix {
   label: string

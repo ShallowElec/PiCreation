@@ -13,10 +13,13 @@ export type Need = FileNeed | PluginNeed
 
 /**
  * A file the recipe names that it does not use yet. `here` is `offered` when a backend here offers it, for the recipe
- * to take; `library` when this machine has the file but no running backend offers it, so it is not fetched again;
- * `none` when only a site or a remote machine may have it, found by its hashes.
+ * to take; `remote` when only backends of remote machines offer the model, `model` by its id there, which the recipe
+ * takes as it is sent to run on one of `machines`; `library` when this machine has the file but no running backend
+ * offers it, so it is not fetched again; `none` when only a site or a remote machine may have it, found by its hashes.
  */
-type FileNeed = { kind: ModelRef['kind']; ref: ModelRef; here: 'offered' | 'library' | 'none' }
+type FileNeed = { kind: ModelRef['kind']; ref: ModelRef } & (
+  { here: 'offered' | 'library' | 'none' } | { here: 'remote'; model: string; machines: { machine: string; backend: string }[] }
+)
 /** The plugin whose backend made the picture, as it is on this machine: `missing` when it is not installed. */
 type PluginNeed = {
   kind: 'plugin'
@@ -37,6 +40,15 @@ export type Readiness = { ready: true } | { checking: true } | { needs: Need[]; 
 type PluginState = Pick<PluginInfo, 'id' | 'name' | 'enabled' | 'state'>
 
 const offered = (info: Offering, model: string) => info.models.some((m) => m.id === model)
+
+/** The remote machines whose backends offer `model`, each with that backend; none when a backend of this machine does. */
+function machinesOnly(info: Offering, model: string): { machine: string; backend: string }[] {
+  if (!('backends' in info)) return []
+  const places = info.models
+    .filter((m) => m.id === model)
+    .map((m) => ({ backend: m.backend, machine: info.backends.find((b) => b.id === m.backend)?.machine }))
+  return places.every((p) => p.machine !== undefined) ? (places as { machine: string; backend: string }[]) : []
+}
 
 /** Plugin `id` when it is not there to run its backend; `starting` while it may yet. */
 function pluginNeed(id: string, plugins: readonly PluginState[]): PluginNeed | 'starting' | undefined {
@@ -72,19 +84,22 @@ export function readiness(
     const known = sha256 ? libraryFile({ kind: 'model', name: recipe.model, sha256 }, models)?.card.name : undefined
     refs.unshift({ kind: 'model', name: used?.name ?? known ?? recipe.model, ...(sha256 ? { sha256 } : {}) })
   }
-  const { unresolved } = resolveRefs(refs, info, models, recipe.model)
+  const { unresolved, model } = resolveRefs(refs, info, models, recipe.model)
   // A copy only a remote machine holds is not one here: the file is still to be fetched to this machine.
   const local = models.filter((m) => pathsOf(m).length > 0)
-  const files = refs.map((ref): FileNeed => ({
-    kind: ref.kind,
-    ref,
-    here: !unresolved.includes(ref) ? 'offered' : libraryFile(ref, local) ? 'library' : 'none',
-  }))
+  const files = refs.map((ref): FileNeed => {
+    if (unresolved.includes(ref)) return { kind: ref.kind, ref, here: libraryFile(ref, local) ? 'library' : 'none' }
+    const machines = ref.kind === 'model' && model !== undefined ? machinesOnly(info, model) : []
+    return machines.length && model !== undefined
+      ? { kind: ref.kind, ref, here: 'remote', model, machines }
+      : { kind: ref.kind, ref, here: 'offered' }
+  })
+  const taken = (f: FileNeed) => f.here === 'offered' || f.here === 'remote'
   // Until every plugin has started, a file no backend offers yet may be one a backend is about to.
-  if (plugins.some((p) => p.state === 'starting') && files.some((f) => f.here !== 'offered')) return { checking: true }
+  if (plugins.some((p) => p.state === 'starting') && files.some((f) => !taken(f))) return { checking: true }
   const needs: Need[] = owner ? [owner, ...files] : files
   if (!needs.length) return recipe.model ? { ready: true } : null
-  if (!files.some((f) => f.here === 'offered')) return { needs }
+  if (!files.some(taken)) return { needs }
   const filled = applyRefs({ ...recipe, refs }, info, models)
   // The recipe keeps the refs it had that are still not in place; the file a picture made here used never was one.
   const kept = recipe.refs.filter((r) => !refs.includes(r) || filled.refs.includes(r))

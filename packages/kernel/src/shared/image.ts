@@ -52,7 +52,11 @@ const makers: Record<MediaKind, Capability[]> = {
 export type Offering = (Pick<BackendCatalog, 'capabilities'> & Offers & { models: (ModelChoice & { backend?: string })[] }) | AllOffered
 
 /** Every backend's models, each with the backend it is listed for and what it can do, and what each backend offers. */
-type AllOffered = { models: (ModelChoice & { backend: string; capabilities: Capability[] })[]; backends: { id: string; offers: Offers }[] }
+type AllOffered = {
+  models: (ModelChoice & { backend: string; capabilities: Capability[] })[]
+  /** A backend of a remote machine says which, by id. */
+  backends: { id: string; offers: Offers; machine?: string }[]
+}
 
 /** What tells what a model can do: one backend's catalog, or every backend's models with their capabilities. */
 type Catalog = Pick<BackendCatalog, 'models' | 'capabilities'> | AllOffered

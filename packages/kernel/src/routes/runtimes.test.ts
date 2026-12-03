@@ -17,6 +17,7 @@ const FIXES: Fix[] = [
   { label: '释放「ComfyUI」占用的 1.0 GB 并重试', action: { kind: 'free', plugin: 'picreation.comfyui' } },
   { label: '改用省显存模式（较慢）后重试', action: { kind: 'setting', plugin: 'picreation.diffusers', setting: 'vram', value: 'low' } },
   { label: '改为 1728×1728 后重试', action: { kind: 'recipe', recipe: { width: 1728, height: 1728 } } },
+  { label: '连接并下载', action: { kind: 'machineDownload', machine: 'm-aaaaaaaaaa', model: 'sha256:abc', size: 1 } },
 ]
 
 /**
@@ -58,11 +59,13 @@ function serve(enabled = true) {
   }
   const plugins = { saveSetting: vi.fn(async () => {}) }
   const spend = { run: vi.fn(async () => ({})) }
+  const machineModels = { download: vi.fn(async () => 'd1') }
   const { dispatch } = bindCalls(
     runtimesCalls,
-    runtimesRoutes({ envs, contributions, gpuArbiter, gpuMonitor, current: () => session, plugins, spend }),
+    runtimesRoutes({ envs, contributions, gpuArbiter, gpuMonitor, current: () => session, plugins, spend, machineModels }),
   )
   return {
+    machineModels,
     envs,
     gpuArbiter,
     session,
@@ -151,9 +154,16 @@ describe('runtimes routes', () => {
     expect(spend.run).toHaveBeenCalledOnce()
   })
 
+  it('applyFix of a machine that lacks the model starts its download there and does not run the picture yet', async () => {
+    const { machineModels, spend, call } = serve()
+    await call('applyFix', 'n', 3)
+    expect(machineModels.download.mock.calls).toEqual([['m-aaaaaaaaaa', 'sha256:abc']])
+    expect(spend.run).not.toHaveBeenCalled()
+  })
+
   it('applyFix refuses a fix the run no longer offers as not found, and starts nothing', async () => {
     const { spend, call } = serve()
-    await expect(call('applyFix', 'n', 3)).rejects.toMatchObject({ code: 'not-found' })
+    await expect(call('applyFix', 'n', FIXES.length)).rejects.toMatchObject({ code: 'not-found' })
     await expect(call('applyFix', 'm', 0)).rejects.toMatchObject({ code: 'not-found' })
     expect(spend.run).not.toHaveBeenCalled()
   })

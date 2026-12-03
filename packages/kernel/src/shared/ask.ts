@@ -21,7 +21,7 @@ export type AskDetail =
 
 /** Who asks and why, in words for the user; `node` is the picture the question is about. */
 export interface AskOrigin {
-  kind: 'budget' | 'agent' | 'plan' | 'undo' | 'login' | 'plugin' | 'provider' | 'external'
+  kind: 'budget' | 'agent' | 'plan' | 'undo' | 'login' | 'plugin' | 'provider' | 'external' | 'machine'
   label: string
   node?: string
 }

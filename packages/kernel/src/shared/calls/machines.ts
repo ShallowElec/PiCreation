@@ -179,4 +179,16 @@ export const machinesCalls = {
         .max(24 * 60),
     }),
   ).returns<MachineInfo>(),
+  /**
+   * Has machine `machine` download model `model` of the library from where it came from, as this machine would, through
+   * its own queue and mirror rules; its site's login goes along only once the person agreed for that machine and site.
+   * Answers the download's id, or null when the machine has the model already. Refused when it would not fit.
+   */
+  machineDownload: call('manage', machineId, z.string().min(1)).returns<string | null>(),
+  /**
+   * Starts sending model `model`, a file of this machine's with no source to download from, to machine `machine`'s
+   * library, once the person agreed to its size and expected time, and answers the id the downloads list shows it by;
+   * null when the machine holds it already. Refused when it would not fit.
+   */
+  machineUpload: call('manage', machineId, z.string().min(1)).returns<string | null>(),
 } satisfies CallTable

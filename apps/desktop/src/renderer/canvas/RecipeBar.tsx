@@ -9,7 +9,7 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { Cost, ModelRef } from '@picreation/plugin-api'
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { Fragment, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { assetUrl, thumbUrl, type BackendInfo, type RunState } from '@picreation/kernel/shared/api'
 import {
   canMake,
@@ -547,6 +547,7 @@ const shortHash = (ref: ModelRef) => ref.autov2 ?? (ref.sha256 ? autoV2(ref.sha2
  */
 function NeedRow({ store, need, onUse }: { store: Store; need: Need; onUse: () => void }) {
   const [note, setNote] = useState<string | null>(null)
+  const backend = useStore(store, (s) => s.backend)
   const hash = need.kind === 'plugin' ? undefined : shortHash(need.ref)
   const get = async (ref: ModelRef) => {
     setNote('查找中…')
@@ -569,6 +570,18 @@ function NeedRow({ store, need, onUse }: { store: Store; need: Need; onUse: () =
       )
     ) : need.here === 'offered' ? (
       link('使用本机文件', onUse)
+    ) : need.here === 'remote' ? (
+      <>
+        {need.machines.map(({ backend: place }) => (
+          <Fragment key={place}>
+            {link(`改到 ${placeName(backend, place).name} 上运行`, () => {
+              onUse()
+              void api.runOn(need.model, place).catch(act.failed)
+            })}
+          </Fragment>
+        ))}
+        {hash && link('下载', () => void get(need.ref))}
+      </>
     ) : need.here === 'library' ? (
       quiet('本机已有，后端尚未提供')
     ) : hash ? (

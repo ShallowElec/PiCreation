@@ -33,6 +33,7 @@ import { Logs } from './logs'
 import { MachineDrafts, nodeRelease, probeTargets } from './machines/adding'
 import { makeBundle } from './machines/bundle'
 import { Machines } from './machines/machines'
+import { MachineModels } from './machines/models'
 import { SshHome } from './machines/ssh'
 import { mcpHandler } from './mcp/server'
 import { skillsIn } from './mcp/skills'
@@ -89,7 +90,8 @@ import { SpendGate } from './spend'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { CALLS, type Api, type Channel, type Events, type History, type Settings } from './shared/api'
 import { isPictureAsset, newPictureRecipe, runnableModels } from './shared/image'
-import type { NetSettings } from './shared/models'
+import type { DownloadsState, NetSettings } from './shared/models'
+import { onHosts } from './shared/sites'
 import { DEFAULT_NET, defaultPreferences, defaultSettings, renamedSettings } from './shared/prefs'
 import { KernelError, type CallContext, type Handlers } from './shared/rpc'
 import type { ThumbWidth } from './shared/thumbs'
@@ -332,8 +334,14 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const network = new Net({
     rules: () => mirrorRules.rules(),
     settings: net,
-    changed: (upstreams) => emit('downloads', { downloads: queue.groups(library.dir), net: net(), upstreams }),
+    changed: () => emit('downloads', downloads()),
     error: (message) => logs.add('kernel', 'error', message),
+  })
+  // A worker has no machines, so its client hears its own queue's.
+  const downloads = (): DownloadsState => ({
+    downloads: [...queue.groups(library.dir), ...machines.downloads()],
+    net: net(),
+    upstreams: network.status(),
   })
   // One probe for the runtimes and the plugins, so the driver is asked once for both.
   const gpu = new Gpu(thisMachine)
@@ -397,9 +405,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const queue = new Downloads(
     join(dataDir, 'downloads.json'),
     {
-      changed: (downloads) => {
-        emit('downloads', { downloads: queue.groups(library.dir), net: net(), upstreams: network.status() })
-        plugins.downloads(downloads)
+      changed: (list) => {
+        emit('downloads', downloads())
+        plugins.downloads(list)
       },
       finished: async ({ file, urls, sha256, model, folder }, served) => {
         // One queued before the person moved downloads elsewhere finishes where it was queued for.
@@ -529,9 +537,25 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ssh,
     backends,
     held: (machine, models) => library.held(machine, models),
+    model: (id) => library.state().models.find((m) => m.id === id),
+    mirrors: () => net().mirrors,
+    downloadsChanged: () => emit('downloads', downloads()),
     name: hostname(),
     enabled: () => preferences().remoteMachines,
     log: (message) => logs.add('kernel', 'warn', message),
+  })
+  const machineModels = new MachineModels({
+    machine: (id) => machines.machine(id),
+    models: () => library.state().models,
+    dir: () => library.dir,
+    async login(site, url) {
+      const entry = (await sites.sites()).find((s) => s.rule.id === site)
+      // Only to the site's own hosts, as a download on this machine signs in.
+      if (!entry || !onHosts(url, entry.rule.hosts)) return null
+      const headers = await siteReader(network, plugins).signIn(entry)
+      return headers ? { site: entry.rule.name, headers } : null
+    },
+    ask: (request) => asks.ask(request),
   })
   const adding = new MachineDrafts({
     ...ssh,
@@ -729,6 +753,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     backends,
     machines,
     adding,
+    machineModels,
+    downloads,
     library,
     queue,
     shares,
@@ -807,10 +833,12 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
               jobs,
               backends,
               checks: join(requests.root, 'check'),
+              library,
+              queue,
               state: () => ({
                 backend: listedByWorker(backends.info(), library.list()),
                 models: { ...library.state(), updates: updates.current() },
-                downloads: { downloads: queue.groups(library.dir), net: net(), upstreams: network.status() },
+                downloads: downloads(),
                 components: components.list(),
                 envs: envs.list(),
                 gpu: gpuMonitor.state(),
