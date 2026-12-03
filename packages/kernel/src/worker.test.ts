@@ -5,12 +5,13 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import type { Choice, ModelEntry } from '@picreation/plugin-api'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
 import type { BackendInfo } from './shared/api'
 import type { JobEvent, JobRequest, WorkerState } from './shared/calls/worker'
-import { lockWorker, publishWorker, sweepTakeovers, WORKER_PROTOCOL, workerRefusal } from './worker'
+import { listedByWorker, lockWorker, publishWorker, sweepTakeovers, WORKER_PROTOCOL, workerRefusal } from './worker'
 
 // A worker's machine may have no sharp that loads, so starting one must not load it.
 const sharp = vi.hoisted(() => ({ loaded: false }))
@@ -155,6 +156,59 @@ it('tells its client its backends, library, downloads, runtimes and GPU in one a
     components: expect.any(Array),
     gpu: expect.any(Object),
   })
+})
+
+it.each<[string, Pick<Choice, 'file' | 'fileName'>, string | null]>([
+  ['a choice of a hashed file with its SHA-256', { file: '/w/a.safetensors' }, 'a'.repeat(64)],
+  ['a choice known by its file’s name only with the SHA-256 of the one file of that name', { fileName: 'a.safetensors' }, 'a'.repeat(64)],
+  ['no choice of a file not hashed yet', { file: '/w/b.safetensors' }, null],
+  ['no choice of a file its library does not hold', { file: '/w/elsewhere.safetensors' }, null],
+])('lists to its client %s, among the models and the offers alike', (_, file, sha256) => {
+  const library = [
+    { id: `sha256:${'a'.repeat(64)}`, sha256: 'a'.repeat(64), path: '/w/a.safetensors' },
+    { id: 'path:/w/b.safetensors', path: '/w/b.safetensors' },
+  ].map((e): ModelEntry => ({
+    ...e,
+    copies: [],
+    kind: 'lora',
+    format: 'safetensors',
+    size: 1,
+    modified: 0,
+    downloaded: false,
+    source: {},
+    card: { name: 'x' },
+  }))
+  const choice = { id: 'x', name: 'x', ...file }
+  const info = {
+    models: [{ ...choice, tiers: [], backend: 'b', capabilities: [] }],
+    runsOn: {},
+    backends: [
+      {
+        id: 'b',
+        name: 'b',
+        plugin: 'p',
+        ready: true,
+        offers: { vaes: [choice], loras: [choice], controls: [], samplers: [], schedulers: [] },
+      },
+    ],
+  } satisfies BackendInfo
+  const listed = listedByWorker(info, library)
+  const hashes = (choices: Choice[] = []) => choices.map((c) => c.sha256)
+  const shown = sha256 === null ? [] : [sha256]
+  expect([hashes(listed.models), hashes(listed.backends[0]?.offers.vaes), hashes(listed.backends[0]?.offers.loras)]).toEqual([
+    shown,
+    shown,
+    shown,
+  ])
+})
+
+it('lists to its client a choice of no file, such as a workflow, as it is', () => {
+  const info = {
+    models: [{ id: 'flow', name: 'flow', tiers: [], backend: 'b', capabilities: [] }],
+    runsOn: {},
+    backends: [],
+  } satisfies BackendInfo
+  expect(listedByWorker(info, []).models).toEqual(info.models)
 })
 
 it.each(['/', '/s/share?k=key', '/mcp', '/thumbs/64/a.png'])('serves nothing at %s', async (path) => {

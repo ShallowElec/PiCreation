@@ -74,7 +74,7 @@ const inHidden = (dir: string, home: string) =>
 export function modelsRoutes({ library, backends, queue, updates, plugins, dataDir }: KernelParts): Handlers<typeof modelsCalls> {
   const models = () =>
     libraryModels({
-      entries: library.list(),
+      entries: library.state().models,
       about: (id) => library.about(id),
       info: backends.info(),
       libraries: backends.libraries(),

@@ -7,18 +7,20 @@
 import { randomUUID } from 'node:crypto'
 import { link, mkdir, readdir, readFile, rm, statfs, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import type { GenerateRequest } from '@picreation/plugin-api'
+import type { Choice, GenerateRequest, ModelEntry } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { Backends } from './backend'
 import type { FileStore } from './fileStore'
 import type { Gpu } from './gpu/probe'
 import { writeAtomic } from './project'
+import type { BackendInfo } from './shared/api'
 import { backendsCalls } from './shared/calls/backends'
 import { componentsCalls } from './shared/calls/components'
 import { downloadsCalls } from './shared/calls/downloads'
 import { modelsCalls } from './shared/calls/models'
 import { runtimesCalls } from './shared/calls/runtimes'
 import { mapInputs, workerCalls, type AskedRequest, type WorkerState } from './shared/calls/worker'
+import { entryOf } from './shared/models'
 import { KernelError, type CallContext, type Handlers } from './shared/rpc'
 import type { WorkerJobs } from './workerJobs'
 
@@ -64,6 +66,28 @@ export function workerDispatch(own: Dispatch, kernel: Dispatch): Dispatch {
     if (Object.hasOwn(workerCalls, name)) return own(name, args, ctx)
     if (SERVED.has(name)) return kernel(name, args, ctx)
     throw new KernelError('not-found', `a worker has no call ${name}`)
+  }
+}
+
+/**
+ * `info` as a worker lists it to its client: each choice of a file carries the SHA-256 its model library worked out,
+ * which the client knows the model by wherever its copies are; one whose file the library has not hashed, or does not
+ * hold, is left out until it has, as a path of the worker's would otherwise name the model in the client's recipes.
+ */
+export function listedByWorker(info: BackendInfo, models: ModelEntry[]): BackendInfo {
+  const listed = <C extends Choice>(choices: C[]): C[] =>
+    choices.flatMap((c) => {
+      if (c.file === undefined && c.fileName === undefined) return [c]
+      const sha256 = entryOf(c, models)?.sha256
+      return sha256 === undefined ? [] : [{ ...c, sha256 }]
+    })
+  return {
+    ...info,
+    models: listed(info.models),
+    backends: info.backends.map((b) => ({
+      ...b,
+      offers: { ...b.offers, vaes: listed(b.offers.vaes), loras: listed(b.offers.loras), controls: listed(b.offers.controls) },
+    })),
   }
 }
 

@@ -5,7 +5,7 @@
  * was sent.
  */
 import { sep } from 'node:path'
-import type { Capability, Choice, LibraryState, ModelEntry } from '@picreation/plugin-api'
+import type { Capability, Choice, LibraryState, ModelKind } from '@picreation/plugin-api'
 import type { Part } from './classify'
 import type { About } from './modelLibrary'
 import type { BackendInfo } from './shared/api'
@@ -21,16 +21,18 @@ import {
   type ModelUpdate,
   entryOf,
   listedCloudModels,
+  pathsOf,
+  type LibraryEntry,
 } from './shared/models'
 
 /** What the 模型库 is made from: the library, the backends, the downloads under way and the sites' newer versions. */
 export interface Holdings {
-  entries: ModelEntry[]
+  entries: LibraryEntry[]
   about(id: string): About
   info: BackendInfo
   /** The backends' libraries, whose downloads may fetch a part a model lacks. */
   libraries: [string, LibraryState][]
-  incoming: { path: string; name: string; kind?: ModelEntry['kind']; bytes: number; size?: number }[]
+  incoming: { path: string; name: string; kind?: ModelKind; bytes: number; size?: number }[]
   updates: Record<string, ModelUpdate>
 }
 
@@ -77,7 +79,11 @@ export function libraryModels(h: Holdings): LibraryModel[] {
 
   const local = h.entries.map((entry): LibraryModel => {
     const about = h.about(entry.id)
-    const locations = [entry.path, ...entry.copies]
+    const locations = pathsOf(entry)
+    const machines = [
+      ...(entry.path === undefined ? [] : [{ machine: null, present: true }]),
+      ...Object.entries(entry.machines ?? {}).map(([machine, { present }]) => ({ machine, present })),
+    ]
     const download = locations.map((l) => downloading.get(l)).find((d) => d !== undefined)
     const offered = offering(entry.id)
     // What a file holds says nothing once the person called it a LoRA or a ControlNet.
@@ -103,6 +109,7 @@ export function libraryModels(h: Holdings): LibraryModel[] {
       state,
       source: entry.downloaded ? 'downloaded' : entry.source.tool ? 'shared' : 'imported',
       locations,
+      machines,
       size: entry.size,
       ...offered,
       ...(missing.length ? { missing } : {}),
@@ -123,6 +130,7 @@ export function libraryModels(h: Holdings): LibraryModel[] {
       state: 'downloading',
       source: 'downloaded',
       locations: [d.path],
+      machines: [],
       size: d.size ?? 0,
       runsOn: [],
       capabilities: [],
@@ -141,6 +149,7 @@ export function libraryModels(h: Holdings): LibraryModel[] {
       state: 'ready',
       source: 'cloud',
       locations: [],
+      machines: [],
       size: 0,
       runsOn: [m.backend],
       capabilities: m.capabilities,

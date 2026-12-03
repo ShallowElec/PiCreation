@@ -3,7 +3,7 @@
  * it, signing out of one, and what the sites say of models: a newer version of a library's model to update to, which
  * model a file is, and where to get one a recipe names that the library lacks.
  */
-import { autoV2 } from '@picreation/kernel/shared/models'
+import { autoV2, type LibraryEntry } from '@picreation/kernel/shared/models'
 import { onHosts, type SiteOffer, type SiteShellRule } from '@picreation/kernel/shared/sites'
 import type { ModelEntry, ModelRef } from '@picreation/plugin-api'
 import { api } from '../bridge'
@@ -36,10 +36,13 @@ const pattern = (name: string) =>
  * file of the same type and kind, else, of those, the one named alike but for its numbers. Undefined when it is not
  * clear, for the user to pick.
  */
-function newerFile(model: ModelEntry, offer: SiteOffer): Choice | undefined {
+function newerFile(model: LibraryEntry, offer: SiteOffer): Choice | undefined {
   if (model.format === 'folder') return offer.groups.length === 1 ? { group: offer.groups[0]!.id } : undefined
-  const alike = offer.files.filter((f) => extension(f.name) === extension(model.path) && (f.kind ?? model.kind) === model.kind)
-  const named = alike.length === 1 ? alike : alike.filter((f) => pattern(f.name) === pattern(model.path))
+  // One only remote machines hold has no file here whose name tells which is its newer version.
+  const { path } = model
+  if (path === undefined) return undefined
+  const alike = offer.files.filter((f) => extension(f.name) === extension(path) && (f.kind ?? model.kind) === model.kind)
+  const named = alike.length === 1 ? alike : alike.filter((f) => pattern(f.name) === pattern(path))
   return named.length === 1 ? { file: named[0]!.id } : undefined
 }
 
@@ -98,7 +101,7 @@ export const sites = {
    * Updates `model` to the newer version its site has on `page`: the page is read, and the file that is plainly the
    * model's newer version is queued; when none or several could be, the page's files come back to pick from.
    */
-  update: async (model: ModelEntry, page: string): Promise<Updated> => {
+  update: async (model: LibraryEntry, page: string): Promise<Updated> => {
     const found = await sites.look(page)
     if (!('offer' in found)) return found
     const choice = newerFile(model, found.offer)

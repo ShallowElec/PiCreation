@@ -11,6 +11,7 @@ import { Backends, type BackendCalls, type GenerateHooks, type Job } from '../ba
 import { codec } from '../codec'
 import { serve, type Server } from '../http'
 import { createKernel, type Kernel } from '../kernel'
+import type { HeldModel } from '../modelLibrary'
 import { RequestFolders } from '../requestFolders'
 import type { BackendInfo } from '../shared/api'
 import type { MachineInfo } from '../shared/calls/machines'
@@ -109,6 +110,8 @@ interface Client {
   folder: string
   backends: Backends
   machines: Machines
+  /** What each machine holds, as the model library was last told. */
+  held: Map<string, HeldModel[]>
   close(): Promise<void>
 }
 
@@ -150,9 +153,11 @@ async function client(name: string, data?: string): Promise<Client> {
   backends.remember({}, async () => undefined)
   backends.attach([{ id: 'local', name: '本机', plugin: 'local', version: '1' }], local)
   backends.catalog('local', LOCAL)
+  const held = new Map<string, HeldModel[]>()
   const machines = new Machines({
     file: join(folder, 'machines.json'),
     backends,
+    held: (machine, models) => (models ? held.set(machine, models) : held.delete(machine)),
     name,
     enabled: () => true,
     log: () => undefined,
@@ -163,6 +168,7 @@ async function client(name: string, data?: string): Promise<Client> {
     folder,
     backends,
     machines,
+    held,
     async close() {
       open.splice(open.indexOf(made), 1)
       await machines.close()
@@ -485,6 +491,7 @@ async function lyingWorker(outputs: unknown[]): Promise<{ url: string; fetched: 
         runsOn: {},
       },
       plugins: { plugins: [] },
+      models: { models: [], folders: [], found: [], busy: false },
     },
     '/rpc/storeHas': [],
     '/rpc/jobsSubmit': { job: 'j-0000000000000000' },
@@ -545,6 +552,58 @@ it('offers no backend of a worker whose plugin id is a path', async () => {
     expect(c.backends.info().backends.map((b) => b.id)).not.toContain(`escape@${machine.id}`)
   } finally {
     await liar.close()
+  }
+})
+
+/**
+ * Puts a model file in the worker's library and resolves with its hash once client `c` heard machine `machine` holds
+ * it; `forget` takes it out of the library again.
+ */
+async function holding(c: Client, machine: string): Promise<{ sha256: string; forget(): Promise<void> }> {
+  const tensors = Buffer.from(JSON.stringify({ 'lora_unet_down.weight': { dtype: 'U8', shape: [1], data_offsets: [0, 1] } }))
+  const length = Buffer.alloc(8)
+  length.writeBigUInt64LE(BigInt(tensors.length))
+  const bytes = Buffer.concat([length, tensors, Buffer.alloc(1)])
+  const file = join(dir, 'worker-models', 'film.safetensors')
+  await mkdir(join(file, '..'), { recursive: true })
+  await writeFile(file, bytes)
+  const sha256 = createHash('sha256').update(bytes).digest('hex')
+  await worker.dispatch('importModels', [[file]], {})
+  await vi.waitFor(() => expect(c.held.get(machine)).toEqual([expect.objectContaining({ sha256, present: true })]), WAIT)
+  return { sha256, forget: () => worker.dispatch('forgetModels', [file], {}).then(() => undefined) }
+}
+
+it('hears the models the worker’s library has hashed, without the paths they have there', async () => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  const machine = await added(c)
+  const { forget } = await holding(c, machine.id)
+  try {
+    expect(JSON.stringify(c.held.get(machine.id))).not.toContain(dir)
+  } finally {
+    await forget()
+  }
+})
+
+it('keeps a model the worker no longer lists as one the machine no longer holds', async () => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  const machine = await added(c)
+  const { sha256, forget } = await holding(c, machine.id)
+  await forget()
+  await vi.waitFor(() => expect(c.held.get(machine.id)).toEqual([expect.objectContaining({ sha256, present: false })]), WAIT)
+})
+
+it('takes what a machine holds out of the model library when the machine is removed', async () => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  const machine = await added(c)
+  const { forget } = await holding(c, machine.id)
+  try {
+    await c.machines.remove(machine.id)
+    expect(c.held.has(machine.id)).toBe(false)
+  } finally {
+    await forget()
   }
 })
 

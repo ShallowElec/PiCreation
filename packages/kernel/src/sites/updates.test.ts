@@ -4,10 +4,10 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { API_VERSION, type ModelEntry } from '@picreation/plugin-api'
+import { API_VERSION } from '@picreation/plugin-api'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createKernel, type Kernel, type KernelOptions } from '../kernel'
-import { autoV2, type ModelsState } from '../shared/models'
+import { autoV2, type LibraryEntry, type ModelsState } from '../shared/models'
 
 const SITE = 'https://hub.example'
 const sha = (text: string) => createHash('sha256').update(text).digest('hex')
@@ -136,7 +136,7 @@ afterAll(async () => {
 })
 
 /** The library's entry `found` holds for, once it is listed. */
-const listed = (found: (m: ModelEntry) => boolean) =>
+const listed = (found: (m: LibraryEntry) => boolean) =>
   vi.waitFor(() => {
     const entry = latest?.models.find(found)
     if (!entry) throw new Error('not listed yet')
@@ -144,7 +144,7 @@ const listed = (found: (m: ModelEntry) => boolean) =>
   })
 
 /** Downloads the version of model `id` its page offers now, and resolves with its library entry. */
-async function download(id: string): Promise<ModelEntry> {
+async function download(id: string): Promise<LibraryEntry> {
   const page = await kernel.siteOffer(`${SITE}/m/${id}`)
   if (!('offer' in page)) throw new Error(`no offer for model ${id}`)
   await kernel.downloadModel({ offer: page.offer.id, files: [page.offer.files[0]!.id] })
@@ -152,7 +152,7 @@ async function download(id: string): Promise<ModelEntry> {
 }
 
 /** Imports a file of the user's and resolves with its entry once its hash is worked out. */
-async function imported(name: string): Promise<ModelEntry> {
+async function imported(name: string): Promise<LibraryEntry> {
   const path = join(dir, 'local', name)
   await kernel.importModels([path])
   return listed((m) => m.path === path && m.sha256 !== undefined)

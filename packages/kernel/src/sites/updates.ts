@@ -7,7 +7,7 @@
 import { readFile } from 'node:fs/promises'
 import type { ModelEntry, SiteLookup } from '@picreation/plugin-api'
 import { writeAtomic } from '../project'
-import { autoV2, type ModelsState, type ModelUpdate } from '../shared/models'
+import { autoV2, type LibraryEntry, type ModelsState, type ModelUpdate } from '../shared/models'
 import { KernelError } from '../shared/rpc'
 import { lookupStep, type Found } from './kit'
 import type { SiteReader } from './reader'
@@ -33,7 +33,7 @@ export interface SiteUpdatesOptions {
  * Whether the library has the newer version: a model downloaded from that page of the site at that version, as another
  * model's versions may be named alike.
  */
-const has = (models: ModelEntry[], siteId: string | undefined, { version, page }: ModelUpdate) =>
+const has = (models: LibraryEntry[], siteId: string | undefined, { version, page }: ModelUpdate) =>
   models.some((m) => m.source.siteId === siteId && m.source.page === page && m.source.version === version)
 
 export class SiteUpdates {

@@ -21,10 +21,12 @@ import type {
 } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { BackendCalls, Backends, Call } from '../backend'
+import type { HeldModel } from '../modelLibrary'
 import type { BackendInfo, Plugins } from '../shared/api'
 import type { MachineInfo, MachineState, NewMachine, TransportConfig } from '../shared/calls/machines'
 import { inputsOf, mapInputs, type WorkerClaim, type WorkerHello, type WorkerState } from '../shared/calls/worker'
 import { ASSET_TYPES } from '../shared/image'
+import { cardSchema, kindSchema, type ModelsState } from '../shared/models'
 import { KernelError } from '../shared/rpc'
 import { WORKER_PROTOCOL } from '../worker'
 import { Unreachable, WorkerClient } from './client'
@@ -54,6 +56,8 @@ export interface MachineRecord extends Omit<NewMachine, 'transport'> {
   transport: TransportConfig
   known?: KnownBackend[]
   pending?: Pending[]
+  /** The models its worker's library listed, as last heard. */
+  models?: HeldModel[]
 }
 
 /** What a run on a machine hands over (`submitted`), so the kernel picks it up after a restart. */
@@ -64,6 +68,8 @@ interface Handed {
 
 export interface MachineDeps {
   backends: Pick<Backends, 'declare' | 'undeclare' | 'library'>
+  /** The models the machine holds, which the model library lists as held there; `null` once it is not offered. */
+  held(machine: string, models: HeldModel[] | null): void
   /** This kernel, as workers know it: an id of its own, and the name another computer reads. */
   client: { id: string; name: string }
   transport(config: TransportConfig): Transport
@@ -101,7 +107,8 @@ const extensionOf = (mime: string) => Object.entries(ASSET_TYPES).find(([, type]
  * rented one is, and its numbers and ids go into names of files and folders here.
  */
 const count = z.int().nonnegative()
-const jobFile = z.object({ index: count, sha256: z.string().regex(/^[0-9a-f]{64}$/), size: count })
+const hex256 = z.string().regex(/^[0-9a-f]{64}$/)
+const jobFile = z.object({ index: count, sha256: hex256, size: count })
 const mime = z.enum(Object.values(ASSET_TYPES))
 const size = { width: z.number().positive(), height: z.number().positive() }
 const timed = { duration: z.number().nonnegative() }
@@ -130,20 +137,64 @@ const jobEvent = z.discriminatedUnion('type', [
   z.object({ seq: count, type: z.enum(['failed', 'interrupted']), reason: z.string() }),
   z.object({ seq: count, type: z.enum(['queued', 'running', 'preview', 'cancelled', 'acked']) }),
 ])
+/**
+ * A model of the worker's library, without its paths there, which mean nothing here; one not hashed yet has no
+ * `sha256`, and is not listed until it has.
+ */
+const listedModel = z.object({
+  sha256: hex256.optional(),
+  kind: kindSchema,
+  architecture: z.string().min(1).optional(),
+  format: z.enum(['safetensors', 'gguf', 'ckpt', 'folder']),
+  size: count,
+  modified: z.number(),
+  source: z.object({
+    url: z.string().optional(),
+    servedFrom: z.string().optional(),
+    mirror: z.string().optional(),
+    site: z.string().optional(),
+    page: z.string().optional(),
+    siteId: z.string().optional(),
+    ref: z.record(z.string(), z.string()).optional(),
+    version: z.string().optional(),
+    tool: z.string().optional(),
+  }),
+  card: cardSchema.extend({ name: z.string() }),
+})
 /** A backend of the worker's, by ids of the forms a manifest allows: the plugin's names a folder of its calls here. */
 const remoteBackend = z.object({ id: z.string().regex(/^[a-z0-9-]+$/), plugin: z.string().regex(/^[a-z0-9-]+\.[a-z0-9-]+$/) })
 
-/** `data`, an event's, as `schema` reads it; refused, saying the worker sent what it should not, when it is not that. */
-function heard<T>(schema: z.ZodType<T>, data: string): T {
-  const read = schema.safeParse(JSON.parse(data))
+/** `value`, something the worker sent, as `schema` reads it; refused, saying the worker sent what it should not, when it is not that. */
+function checked<T>(schema: z.ZodType<T>, value: unknown): T {
+  const read = schema.safeParse(value)
   if (!read.success) throw new Error(`远程机器发来的消息不对：${z.prettifyError(read.error)}`)
   return read.data
 }
 
-/** A choice as offered here: the worker's paths of its files mean nothing on this machine, and its names match none here. */
-function here<C extends { file?: string; fileName?: string }>(choice: C): C {
-  const { file: _file, fileName: _fileName, ...rest } = choice
-  return rest as C
+/** `data`, an event's, as `schema` reads it (`checked`). */
+const heard = <T>(schema: z.ZodType<T>, data: string): T => checked(schema, JSON.parse(data))
+
+/**
+ * A choice as offered here: the worker's paths of its files mean nothing on this machine, and its names match none
+ * here; the SHA-256 the worker gives its file is what it is known by here, once it is one.
+ */
+function here<C extends { file?: string; fileName?: string; sha256?: string }>(choice: C): C {
+  const { file: _file, fileName: _fileName, sha256: hash, ...rest } = choice
+  return (hash !== undefined && hex256.safeParse(hash).success ? { ...rest, sha256: hash } : rest) as C
+}
+
+/**
+ * The models a machine holds once its worker listed `listed` at `now`: those it lists that are hashed, and, no longer
+ * present, those it held `before` that it lists no more.
+ */
+function heldNow(before: HeldModel[], listed: ModelsState['models'], now: number): HeldModel[] {
+  const models = new Map<string, HeldModel>()
+  for (const read of checked(z.array(listedModel), listed)) {
+    const { sha256: hash, ...model } = read
+    if (hash !== undefined) models.set(hash, { ...model, sha256: hash, present: true, checkedAt: now })
+  }
+  const gone = before.filter((m) => !models.has(m.sha256)).map((m) => ({ ...m, present: false, checkedAt: now }))
+  return [...models.values(), ...gone]
 }
 
 /** The worker's backends that run on its machine, in the terms this kernel offers them in. */
@@ -161,7 +212,7 @@ function knownOf(info: BackendInfo, plugins: Plugins | undefined): KnownBackend[
         ...(b.problem ? { problem: b.problem } : b.starting ? { problem: '远程机器上的后端还在启动' } : {}),
         ...(b.engine ? { engine: b.engine } : {}),
         // Each model carries its capabilities, as `Backends.info` lists them.
-        models: info.models.filter((m) => m.backend === b.id).map(({ backend: _backend, sha256: _sha256, ...m }) => here(m)),
+        models: info.models.filter((m) => m.backend === b.id).map(({ backend: _backend, ...m }) => here(m)),
         capabilities: [],
         vaes: b.offers.vaes.map(here),
         loras: b.offers.loras.map(here),
@@ -235,7 +286,7 @@ export class Machine {
   }
 
   info(): MachineInfo {
-    const { known: _known, pending: _pending, transport, ...shown } = this.#record
+    const { known: _known, pending: _pending, models: _models, transport, ...shown } = this.#record
     return { ...shown, transport: { kind: transport.kind, url: transport.url }, state: this.#state }
   }
 
@@ -247,6 +298,7 @@ export class Machine {
   /** Connects, and keeps the connection up until `stop`; with `takeOver`, also when another computer uses the worker. */
   start(takeOver = false): void {
     this.#gone = null
+    this.#d.held(this.id, this.#record.models ?? [])
     this.#loop?.abort()
     const loop = new AbortController()
     this.#loop = loop
@@ -289,6 +341,7 @@ export class Machine {
     await this.stop()
     for (const id of this.#declared) this.#d.backends.undeclare(id, forget)
     this.#declared.clear()
+    this.#d.held(this.id, null)
   }
 
   /** Stops as the kernel stops: the runs on it that it picks up at the next start do not cancel their jobs. */
@@ -387,6 +440,10 @@ export class Machine {
     const follow = (async () => {
       for await (const { type, data } of events) {
         if (!state) continue
+        if (type === 'models') {
+          this.#hold((JSON.parse(data) as ModelsState).models)
+          continue
+        }
         if (type === 'backend') state = { ...state, backend: JSON.parse(data) as BackendInfo }
         else if (type === 'plugins') state = { ...state, plugins: JSON.parse(data) as Plugins }
         else continue
@@ -399,7 +456,7 @@ export class Machine {
     try {
       state = await client.call<WorkerState>('workerState', [])
       this.#record = { ...this.#record, known: knownOf(state.backend, state.plugins) }
-      this.#d.changed()
+      this.#hold(state.models.models)
       this.#client = client
       this.#set({ state: 'connected' })
       await follow
@@ -412,6 +469,14 @@ export class Machine {
     } finally {
       if (this.#client === client) this.#client = null
     }
+  }
+
+  /** The worker's library lists `listed` now: the model library hears what the machine holds, and the record keeps it. */
+  #hold(listed: ModelsState['models']): void {
+    const models = heldNow(this.#record.models ?? [], listed, Date.now())
+    this.#record = { ...this.#record, models }
+    this.#d.held(this.id, models)
+    this.#d.changed()
   }
 
   /** The connection through `client` was found gone: the loop makes it again, and runs wait for it meanwhile. */
