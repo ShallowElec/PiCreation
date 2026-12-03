@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { IdleShutdown } from './idleShutdown'
+import { IdleShutdown, underway, type Underway } from './idleShutdown'
 
 const MINUTE = 60_000
 
@@ -87,15 +87,39 @@ it('shuts down right after the job running when the machine reached its cap', as
   expect(halts).toEqual([5 * MINUTE])
 })
 
-it('says why a shutdown failed and tries again only after the next idle minutes', async () => {
-  const { idle, halts, job } = await idleAfter(15, () => Promise.reject(new Error('Access denied')))
+it('says why a shutdown failed and tries again each time its idle minutes pass', async () => {
+  const { idle, halts } = await idleAfter(15, () => Promise.reject(new Error('Access denied')))
   await vi.advanceTimersByTimeAsync(15 * MINUTE)
-  expect(idle.state()).toEqual({ since: null, shutdownAt: null, shutdown: { at: 15 * MINUTE, failed: 'Access denied' } })
+  expect(idle.state()).toEqual({ since: 0, shutdownAt: 30 * MINUTE, shutdown: { at: 15 * MINUTE, failed: 'Access denied' } })
+  await vi.advanceTimersByTimeAsync(30 * MINUTE)
+  expect(halts).toEqual([15 * MINUTE, 30 * MINUTE, 45 * MINUTE])
+})
+
+const none: Underway = { jobs: false, uploads: 0, downloads: [], components: [], envs: [] }
+
+it.each<[string, Partial<Underway>, boolean]>([
+  ['a job', { jobs: true }, true],
+  ['an upload', { uploads: 1 }, true],
+  ['a download running', { downloads: [{ state: 'running' }] }, true],
+  ['a download queued', { downloads: [{ state: 'queued' }] }, true],
+  ['a runtime downloading', { components: [{ state: 'downloading' }] }, true],
+  ['an environment installing', { envs: [{ state: 'installing' }] }, true],
+  ['only a paused download', { downloads: [{ state: 'paused' }] }, false],
+])('keeps the machine on only while something is under way: %s', async (_, more, kept) => {
+  const halts: number[] = []
+  const idle = new IdleShutdown({
+    file: join(dir, 'idle.json'),
+    busy: () => underway({ ...none, ...more }),
+    now: Date.now,
+    halt: async () => void halts.push(Date.now()),
+    changed: () => undefined,
+    log: () => undefined,
+  })
+  made.push(idle)
+  await idle.load()
+  await idle.set({ shutdown: true, minutes: 15 })
   await vi.advanceTimersByTimeAsync(60 * MINUTE)
-  expect(halts).toHaveLength(1)
-  job()()
-  await vi.advanceTimersByTimeAsync(15 * MINUTE)
-  expect(halts).toHaveLength(2)
+  expect(halts.length === 0).toBe(kept)
 })
 
 it('keeps its settings for the next start, with no client there to send them', async () => {

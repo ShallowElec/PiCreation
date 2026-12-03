@@ -111,7 +111,7 @@ import { ToolRegistry } from './tools/registry'
 import { Views } from './views'
 import { listedByWorker, sweepTakeovers, workerDispatch, workerRoutes } from './worker'
 import { WorkerJobs } from './workerJobs'
-import { haltMachine, IdleShutdown } from './idleShutdown'
+import { haltMachine, IdleShutdown, underway } from './idleShutdown'
 import { workerCalls } from './shared/calls/worker'
 import { NEW_PROJECT, recordInstall, Workspace } from './workspace'
 
@@ -272,7 +272,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   let session: Session | null = null
   // A worker's outputs outlive a restart, as its client may fetch them later, and sit on the data folder's disk.
   const requests = await RequestFolders.create(options.worker ? join(dataDir, 'requests') : undefined)
-  const files = options.worker ? new FileStore(join(dataDir, 'store')) : null
+  const files = options.worker ? new FileStore(join(dataDir, 'store'), () => idle?.activity()) : null
   // Made before the GPU's arbiter, which tells it whose turn it is, and given the backends, made later, when it runs a job.
   const jobs = files
     ? new WorkerJobs({
@@ -289,7 +289,14 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const idle = jobs
     ? new IdleShutdown({
         file: join(dataDir, 'idle.json'),
-        busy: () => jobs.busy(),
+        busy: () =>
+          underway({
+            jobs: jobs.busy(),
+            uploads: files?.putting ?? 0,
+            downloads: queue.list(),
+            components: components.list(),
+            envs: envs.list(),
+          }),
         now: Date.now,
         // Tests and the E2E run workers with the fake backend on the developer's own computer, which must stay on.
         halt: options.fakeBackend ? async () => logs.add('kernel', 'info', 'a test worker does not shut its computer down') : haltMachine,
@@ -364,7 +371,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const components = new Components(
     join(dataDir, 'components'),
     network,
-    (list) => emit('components', list),
+    (list) => {
+      emit('components', list)
+      idle?.activity()
+    },
     // Only a plugin's `need` waits for a plugin, and none runs before `plugins` is made below.
     { declared: () => contributions.list('components', { enabled: true }), settled: (plugin) => plugins.settled(plugin) },
     thisMachine,
@@ -387,6 +397,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     changed: (list) => {
       emit('envs', list)
       plugins.envs(list)
+      idle?.activity()
     },
     warn: (message) => logs.add('kernel', 'warn', message),
   })
@@ -424,6 +435,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       changed: (list) => {
         emit('downloads', downloads())
         plugins.downloads(list)
+        idle?.activity()
       },
       finished: async ({ file, urls, sha256, model, folder }, served) => {
         // One queued before the person moved downloads elsewhere finishes where it was queued for.

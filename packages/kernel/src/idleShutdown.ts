@@ -1,14 +1,16 @@
 /**
- * A worker shutting its machine down once it has had no job for a while, which the person turns on per machine: the
- * worker does it, not its client, so it happens while the client's computer sleeps or is gone. Idle means no job running
- * or waiting; a client being connected does not count, so an open app does not keep a machine billing all night. It
- * never shuts down during a job.
+ * A worker shutting its machine down once it has had nothing to do for a while, which the person turns on per machine:
+ * the worker does it, not its client, so it happens while the client's computer sleeps or is gone. Idle means no job,
+ * download, install or upload under way or waiting (`underway`); a client being connected does not count, so an open
+ * app does not keep a machine billing all night. It never shuts down during any of them.
  */
 import { execFile } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { promisify } from 'node:util'
+import type { DownloadInfo } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { writeAtomic } from './project'
+import type { ComponentInfo, EnvInfo } from './shared/api'
 import type { IdleSettings, IdleState } from './shared/calls/worker'
 
 const settingsSchema = z.object({ shutdown: z.boolean(), minutes: z.int().min(1) }) satisfies z.ZodType<IdleSettings>
@@ -16,10 +18,27 @@ const settingsSchema = z.object({ shutdown: z.boolean(), minutes: z.int().min(1)
 /** As a machine is added with: off, and 15 minutes once turned on. */
 const DEFAULT: IdleSettings = { shutdown: false, minutes: 15 }
 
+/** What a worker has under way that shutting its machine down would cut short, losing it and the time paid for it. */
+export interface Underway {
+  jobs: boolean
+  uploads: number
+  downloads: Pick<DownloadInfo, 'state'>[]
+  components: Pick<ComponentInfo, 'state'>[]
+  envs: Pick<EnvInfo, 'state'>[]
+}
+
+/** Whether anything is under way: a paused, failed or finished download is not. */
+export const underway = (u: Underway): boolean =>
+  u.jobs ||
+  u.uploads > 0 ||
+  u.downloads.some((d) => d.state === 'queued' || d.state === 'running') ||
+  u.components.some((c) => c.state === 'downloading') ||
+  u.envs.some((e) => e.state === 'installing')
+
 export interface IdleDeps {
   /** Where the settings are kept, so they hold after the worker restarts with no client there. */
   file: string
-  /** Whether a job runs or waits. */
+  /** Whether anything is under way (`underway`); first asked by `load`. */
   busy(): boolean
   now(): number
   /** Shuts the machine down; rejects, saying why, when it could not. */
@@ -52,7 +71,7 @@ export async function haltMachine(): Promise<void> {
 export class IdleShutdown {
   readonly #d: IdleDeps
   #settings: IdleSettings = DEFAULT
-  /** Since when no job has run or waited; null while one does. */
+  /** Since when nothing has been under way; null while something is. */
   #since: number | null
   /** The person asked to keep the machine on until then (`keep`). */
   #keptUntil = 0
@@ -63,7 +82,7 @@ export class IdleShutdown {
 
   constructor(deps: IdleDeps) {
     this.#d = deps
-    this.#since = deps.busy() ? null : deps.now()
+    this.#since = deps.now()
   }
 
   /** Reads the settings kept from before; none kept leaves idle shutdown off. */
@@ -73,6 +92,7 @@ export class IdleShutdown {
       throw error
     })
     if (text !== null) this.#settings = settingsSchema.parse(JSON.parse(text))
+    if (this.#d.busy()) this.#since = null
     this.#schedule()
   }
 
@@ -87,7 +107,7 @@ export class IdleShutdown {
     return Math.max(idle, this.#keptUntil)
   }
 
-  /** A job was queued, started or ended: the idle time starts again once none runs or waits. */
+  /** Something was queued, started or ended: the idle time starts again once nothing is under way. */
   activity(): void {
     const busy = this.#d.busy()
     if (busy === (this.#since === null)) return
@@ -142,9 +162,10 @@ export class IdleShutdown {
       const failed = error instanceof Error ? error.message : String(error)
       this.#d.log(`could not shut the machine down: ${failed}`)
       this.#shutdown = { at, failed }
-      // Not tried again until the machine is idle once more, so a refused command is not run again every moment.
-      this.#since = null
-      this.#d.changed(this.state())
+      // Tried again after the idle minutes, not at once, so a refused command is not run every moment; the person can
+      // put it right meanwhile, as the failure shows on the machine's card.
+      this.#keptUntil = at + this.#settings.minutes * 60_000
+      this.#schedule()
     }
   }
 }

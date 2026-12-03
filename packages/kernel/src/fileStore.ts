@@ -30,9 +30,18 @@ const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'E
 
 export class FileStore {
   readonly #root: string
+  /** Told when a put begins and ends, as one under way keeps the worker's machine on (`idleShutdown.ts`). */
+  readonly #changed: () => void
+  #putting = 0
 
-  constructor(root: string) {
+  constructor(root: string, changed: () => void = () => undefined) {
     this.#root = root
+    this.#changed = changed
+  }
+
+  /** How many files are being put now. */
+  get putting(): number {
+    return this.#putting
   }
 
   /**
@@ -50,6 +59,8 @@ export class FileStore {
     const hash = createHash('sha256')
     let received = 0
     const temp = join(this.#root, `${randomUUID()}.part`)
+    this.#putting += 1
+    this.#changed()
     try {
       await pipeline(
         body,
@@ -70,6 +81,8 @@ export class FileStore {
     } finally {
       // Gone already once renamed; left by a refusal or a sender that went away.
       await rm(temp, { force: true })
+      this.#putting -= 1
+      this.#changed()
     }
   }
 
