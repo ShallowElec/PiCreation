@@ -625,7 +625,8 @@ describe('Backends', () => {
       controls: [],
     })
     /** The backends `a` and `b`, offering what `offers` says, with `choices` saved. */
-    function places(offers: { a: string[]; b: string[]; bReady?: boolean }, choices: Record<string, string> = {}) {
+    /** `b: null` is a backend that has not reported yet. */
+    function places(offers: { a: string[]; b: string[] | null; bReady?: boolean }, choices: Record<string, string> = {}) {
       const check = vi.fn(async (_backend: string) => ({ ok: true }))
       const backends = new Backends(
         () => ({ fields: [], values: {} }),
@@ -641,7 +642,7 @@ describe('Backends', () => {
         { check } as unknown as BackendCalls,
       )
       backends.catalog('a', catalogOf(offers.a))
-      backends.catalog('b', catalogOf(offers.b, offers.bReady ?? true))
+      if (offers.b) backends.catalog('b', catalogOf(offers.b, offers.bReady ?? true))
       return { backends, check }
     }
 
@@ -654,6 +655,7 @@ describe('Backends', () => {
         '「B」现在没有模型「M」',
       ],
       ['the backend chosen for it, though that one is not ready', [{ a: ['m'], b: ['m'], bReady: false }, { m: 'b' }], '引擎没有安装'],
+      ['the backend chosen for it, though that one has not reported yet', [{ a: ['m'], b: null }, { m: 'b' }], '后端还在启动'],
       ['nowhere while several offer it and none is chosen', [{ a: ['m'], b: ['m'] }], '「M」可以在A、B运行，请先在「运行于」中选一处'],
       ['nowhere when none offers it', [{ a: [], b: [] }], '没有后端提供模型「m」'],
     ])('a run goes to %s', async (_, [offers, choices], where) => {

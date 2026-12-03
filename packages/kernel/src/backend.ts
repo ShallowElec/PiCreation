@@ -1236,8 +1236,10 @@ export class Backends {
     if (place === undefined) throw new Error(this.#unplaced(model))
     const now = this.#now('model', model)
     const lacks = () => !this.#catalogOf(place).models.some((m) => m.id === now)
-    // Before whether the place is ready: what gets the model to a machine connects it too.
-    if (!handed && lacks()) throw this.#proxies.get(place)?.lacking?.(place, now) ?? this.#lacking(place, now)
+    // Before whether the place is ready, and only where something would get the model there: that connects a machine
+    // too. Anywhere else, a place that has not reported says so rather than that it lacks the model.
+    const lacking = this.#proxies.get(place)?.lacking
+    if (!handed && lacking && lacks()) throw lacking(place, now)
     const ready = this.#reach(place, handed)
     if (lacks()) throw this.#lacking(place, now)
     return ready
