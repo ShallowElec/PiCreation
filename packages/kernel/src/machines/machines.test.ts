@@ -19,6 +19,7 @@ import type { JobEvent, JobSummary } from '../shared/calls/worker'
 import { defaultRecipe, type Recipe } from '../shared/image'
 import { WORKER_PROTOCOL } from '../worker'
 import { Machines } from './machines'
+import { SshHome } from './ssh'
 
 const TOKEN = 'client-token'
 const MODEL = 'moss-image-sft'
@@ -139,8 +140,18 @@ const local: BackendCalls = {
   },
 }
 
-/** Client `name`, the computer with that id, on data folder `data` (a new one unless given). */
-async function client(name: string, data?: string): Promise<Client> {
+/** Each client folder's key vault, which outlives the client as the vault outlives a kernel. */
+const vaults = new Map<string, Record<string, string>>()
+const vaultOf = (folder: string) => ({
+  get: async () => ({ ...vaults.get(folder) }),
+  set: async (entries: Record<string, string>) => void vaults.set(folder, entries),
+})
+
+/**
+ * Client `name`, the computer with that id, on data folder `data` (a new one unless given), with the preference
+ * `remoteMachines` as `enabled` says.
+ */
+async function client(name: string, data?: string, enabled = () => true): Promise<Client> {
   const folder = data ?? (await mkdtemp(join(dir, 'client-')))
   // Its id as workers know it is fixed, so a test can name it.
   if (!data) await writeFile(join(folder, 'machines.json'), JSON.stringify({ client: name, machines: [] }))
@@ -156,10 +167,14 @@ async function client(name: string, data?: string): Promise<Client> {
   const held = new Map<string, HeldModel[]>()
   const machines = new Machines({
     file: join(folder, 'machines.json'),
+    tokens: vaultOf(folder),
+    keyProtection: 'vault',
+    // No machine of these tests is reached over SSH, so the agent is never started.
+    ssh: { home: new SshHome(join(folder, 'ssh'), vaultOf(join(folder, 'ssh'))), workerArgs: [] },
     backends,
     held: (machine, models) => (models ? held.set(machine, models) : held.delete(machine)),
     name,
-    enabled: () => true,
+    enabled,
     log: () => undefined,
     retryMs: () => 20,
   })
@@ -446,6 +461,48 @@ it('cancels a task’s job as the kernel stops, and leaves a picture’s running
   expect((await cancelled).at(-1)?.type).toBe('cancelled')
   expect(await listed({ job: pictureJob })).toBe('running')
   await worker.dispatch('jobsCancel', [pictureJob], {})
+})
+
+it('cancels the job of a run ended by turning machines off while disconnected, once they are on and connected again', async () => {
+  relay = await startRelay(server.port)
+  let on = true
+  const c = await client('A', undefined, () => on)
+  const machine = await added(c)
+  let cut = false
+  const { ran, done } = generate(c, job(400), {
+    progress: () => {
+      if (cut) return
+      cut = true
+      relay.cut()
+    },
+  })
+  await reaches(c, machine.id, 'lost')
+  const events = ended(jobOf(await ran.handed))
+
+  on = false
+  await c.machines.sync()
+  await expect(done).rejects.toThrow('远程机器已关闭')
+  relay.restore()
+  on = true
+  await c.machines.sync()
+
+  expect((await events).at(-1)?.type).toBe('cancelled')
+})
+
+it('keeps a worker’s token in the vault, taking it out of a machines.json that still has it', async () => {
+  relay = await startRelay(server.port)
+  const folder = await mkdtemp(join(dir, 'client-'))
+  const old = { id: 'm-aaaaaaaaaa', name: '机房', transport: { kind: 'direct', url: relay.url, token: TOKEN }, billed: false }
+  await writeFile(join(folder, 'machines.json'), JSON.stringify({ client: 'A', machines: [old] }))
+
+  const c = await client('A', folder)
+
+  await reaches(c, old.id, 'connected')
+  expect(await readFile(join(folder, 'machines.json'), 'utf8')).not.toContain(TOKEN)
+  expect(vaults.get(folder)).toEqual({ [old.id]: TOKEN })
+  await c.close()
+  // Read back from the vault at the next start.
+  await reaches(await client('A', folder), old.id, 'connected')
 })
 
 it('ends a run and cancels its job when its machine is removed', async () => {

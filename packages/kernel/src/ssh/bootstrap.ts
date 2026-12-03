@@ -5,6 +5,7 @@
  * worker is started detached and found again by its `worker.json`. Linux only, as remote machines are: the scripts
  * read `/proc`.
  */
+import type { MachineProbe } from '../shared/calls/machines'
 import { workerFileSchema, type WorkerFile } from '../worker'
 import { scp, ssh, type Connection } from './command'
 
@@ -43,6 +44,7 @@ const PROBE = `${FETCH}
 say() { printf '%s\\t%s\\n' "$1" "$2"; }
 say arch "$(uname -m)"
 say kernel "$(uname -r)"
+say home "$HOME"
 say glibc "$(getconf GNU_LIBC_VERSION 2>/dev/null)"
 say fetch "$(fetcher)"
 if command -v nvidia-smi >/dev/null 2>&1; then
@@ -52,16 +54,24 @@ if command -v nvidia-smi >/dev/null 2>&1; then
     while IFS= read -r line; do say gpu "$line"; done
   say cuda "$(nvidia-smi | sed -n 's/.*CUDA Version: *\\([0-9.]*\\).*/\\1/p' | head -n 1)"
 fi
-df -Pk | tail -n +2 | while IFS= read -r line; do say disk "$line"; done
+# Whether this user may write there, in the mount itself or in a home folder on it: a read-only mount, or another
+# user's, is no place for the data folder.
+df -Pk | tail -n +2 | while read -r fs size used free capacity mount; do
+  writable=no
+  if [ -w "$mount" ]; then writable=yes; fi
+  case "$HOME/" in "\${mount%/}"/*) if [ -w "$HOME" ]; then writable=yes; fi ;; esac
+  printf 'disk\t%s\t%s %s %s %s\n' "$writable" "$fs" "$size" "$free" "$mount"
+done
 py=$(command -v python3 || command -v python || true)
 if [ -n "$py" ]; then
   say python "$("$py" --version 2>&1)"
   say torch "$("$py" -c 'import torch; print(torch.__version__, torch.version.cuda or "")' 2>/dev/null)"
 fi
 if command -v uv >/dev/null 2>&1; then say uv "$(uv --version)"; fi
+# The sources are asked at once, each within 10 s, so many of them take no longer than one; each prints one short line.
 for arg; do
   case $arg in
-    url:*)
+    url:*) (
       url=\${arg#url:}
       case $(fetcher) in
         # One byte is enough to know the source answers, and how fast.
@@ -69,29 +79,20 @@ for arg; do
         wget) if wget -q -T 10 -O /dev/null --header 'Range: bytes=0-0' "$url" 2>/dev/null; then got='200\\t-'; else got='000\\t-'; fi ;;
         *) got='000\\t-' ;;
       esac
-      printf 'url\\t%b\\t%s\\n' "$got" "$url" ;;
+      printf 'url\\t%b\\t%s\\n' "$got" "$url" ) & ;;
     path:*)
       if [ -e "\${arg#path:}" ]; then there=yes; else there=no; fi
       printf 'path\\t%s\\t%s\\n' "$there" "\${arg#path:}" ;;
   esac
 done
+wait
 `
 
-export interface Probe {
-  /** As `uname -m` says it: `x86_64`, `aarch64`. */
-  arch: string
-  kernel: string
-  glibc: string | null
+/** What `probe` finds: what a page is shown (`MachineProbe`), and what only the kernel uses. */
+export interface Probe extends Omit<MachineProbe, 'dataDir'> {
+  /** The login's home folder. */
+  home: string
   fetch: 'curl' | 'wget' | null
-  gpus: { name: string; memoryMiB: number; driver: string; computeCap: string | null }[]
-  /** The highest CUDA the driver runs, from nvidia-smi's banner. */
-  cuda: string | null
-  /** In bytes. */
-  disks: { filesystem: string; mount: string; size: number; free: number }[]
-  python: string | null
-  torch: { version: string; cuda: string | null } | null
-  uv: string | null
-  urls: { url: string; reachable: boolean; seconds: number | null }[]
   paths: { path: string; exists: boolean }[]
 }
 
@@ -99,6 +100,7 @@ function parseProbe(output: string): Probe {
   const probe: Probe = {
     arch: '',
     kernel: '',
+    home: '',
     glibc: null,
     fetch: null,
     gpus: [],
@@ -116,6 +118,7 @@ function parseProbe(output: string): Probe {
     switch (tag) {
       case 'arch':
       case 'kernel':
+      case 'home':
         probe[tag] = value
         break
       case 'glibc':
@@ -133,8 +136,15 @@ function parseProbe(output: string): Probe {
         probe.cuda = value || null
         break
       case 'disk': {
-        const [filesystem = '', size, , free, , ...mount] = value.split(/\s+/)
-        probe.disks.push({ filesystem, mount: mount.join(' '), size: Number(size) * 1024, free: Number(free) * 1024 })
+        const [writable, line = ''] = fields
+        const [filesystem = '', size, free, ...mount] = line.split(' ')
+        probe.disks.push({
+          filesystem,
+          mount: mount.join(' '),
+          size: Number(size) * 1024,
+          free: Number(free) * 1024,
+          writable: writable === 'yes',
+        })
         break
       }
       case 'python':
@@ -168,7 +178,28 @@ export async function probe(
   remote: Remote,
   { urls = [], paths = [] }: { urls?: readonly string[]; paths?: readonly string[] } = {},
 ): Promise<Probe> {
-  return parseProbe(await remote.sh(PROBE, [...urls.map((url) => `url:${url}`), ...paths.map((path) => `path:${path}`)]))
+  const found = parseProbe(await remote.sh(PROBE, [...urls.map((url) => `url:${url}`), ...paths.map((path) => `path:${path}`)]))
+  // In the order asked for, as the sources answer in the order they finish.
+  return { ...found, urls: found.urls.sort((a, b) => urls.indexOf(a.url) - urls.indexOf(b.url)) }
+}
+
+/**
+ * Puts the line in `$1` into the authorized_keys file `$2` (from the home folder) once, making the folder and the file
+ * readable by the user only, as sshd's StrictModes wants. A file that does not end its last line gets one first, or the
+ * key would join that line.
+ */
+const AUTHORIZE = `set -eu
+umask 077
+file=$2
+mkdir -p "$(dirname "$file")"
+touch "$file"
+if [ -s "$file" ] && [ -n "$(tail -c 1 "$file")" ]; then echo >> "$file"; fi
+grep -qxF "$1" "$file" || printf '%s\\n' "$1" >> "$file"
+`
+
+/** Lets `key`, an authorized_keys line, log in to the machine, adding it to `file` unless it is there. */
+export async function authorize(remote: Remote, key: string, file = '.ssh/authorized_keys'): Promise<void> {
+  await remote.sh(AUTHORIZE, [key, file])
 }
 
 /**
@@ -226,14 +257,18 @@ export interface Installed {
 
 /**
  * Puts Node and the worker bundle (a tar archive of the kernel and its plugins) under `dataDir` on the machine. Each is
- * kept under its sha256, so running it again only checks: Node is not fetched, the bundle not uploaded, twice.
+ * kept under its sha256, so running it again only checks: Node is not fetched, the bundle not uploaded, twice. `step`
+ * hears each of the two begin.
  */
 export async function install(
   remote: Remote,
   options: { dataDir: string; nodeUrls: readonly string[]; nodeSha256: string; bundle: { file: string; sha256: string } },
+  step: (step: 'node' | 'bundle') => void = () => undefined,
 ): Promise<Installed> {
   const { dataDir, bundle } = options
+  step('node')
   const node = (await remote.sh(INSTALL_NODE, [dataDir, options.nodeSha256, ...options.nodeUrls])).trim()
+  step('bundle')
   if ((await remote.sh(HAS_BUNDLE, [dataDir, bundle.sha256])).trim() !== 'yes') {
     const uploaded = `${dataDir}/worker/.${bundle.sha256}.upload`
     await remote.upload(bundle.file, uploaded)

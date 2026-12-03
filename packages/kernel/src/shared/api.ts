@@ -36,7 +36,7 @@ import { modelsCalls } from './calls/models'
 import { pluginsCalls } from './calls/plugins'
 import { projectCalls } from './calls/project'
 import { runtimesCalls } from './calls/runtimes'
-import { machinesCalls } from './calls/machines'
+import { machinesCalls, type MachineInstallStep } from './calls/machines'
 import { sitesCalls } from './calls/sites'
 import { viewCalls } from './calls/view'
 import type { ExportProgress, ShareInfo } from './delivery'
@@ -697,6 +697,8 @@ export const EVENTS = {
   models: event<ModelsState>('view'),
   /** The queue, a few times a second at most while something downloads. */
   downloads: event<DownloadsState>('manage'),
+  /** Each step of installing the worker on a machine being added, as it begins, ends or fails (`machineInstall`). */
+  machineInstall: event<MachineInstallStep>('manage'),
   /** The questions waiting for an answer, after one is asked or ends; each page shows those for it. */
   asks: event<PendingAsk[]>('edit'),
   /**

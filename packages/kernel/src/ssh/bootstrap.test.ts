@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { install, probe, start, status, stop, type Remote } from './bootstrap'
+import { authorize, install, probe, start, status, stop, type Remote } from './bootstrap'
 import { run } from './command'
 
 /** The programs the scripts use that a machine has anyway; each test adds the fakes of the rest. */
@@ -29,6 +29,9 @@ const BASE = [
   'nohup',
   'sleep',
   'tr',
+  'dirname',
+  'touch',
+  'grep',
 ]
 
 const FAKES = {
@@ -36,7 +39,8 @@ const FAKES = {
   *--query-gpu*) printf 'NVIDIA GeForce RTX 4090, 24564, 550.54.14, 8.9\\nNVIDIA A100-SXM4-80GB, 81920, 550.54.14, 8.0\\n' ;;
   *) printf '| NVIDIA-SMI 550.54.14    Driver Version: 550.54.14    CUDA Version: 12.4     |\\n' ;;
 esac`,
-  df: `printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\noverlay 104857600 52428800 52428800 50%% /\\n/dev/nvme0n1p1 2147483648 0 2147483648 0%% /root/autodl-tmp\\n'`,
+  // The second disk is mounted on the fakes' own folder, which the test may write to.
+  df: `printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\noverlay 104857600 52428800 52428800 50%% /\\n/dev/nvme0n1p1 2147483648 0 2147483648 0%% %s\\n' "\${0%/*}"`,
   python3: `case "$1" in --version) echo 'Python 3.10.12' ;; -c) echo '2.4.0+cu121 12.1' ;; esac`,
   uv: `echo 'uv 0.5.1 (f399a5271 2024-11-08)'`,
   // Logs its calls; serves file:// URLs, fails every other download, and answers a probe unless the host says it would not.
@@ -104,7 +108,7 @@ describe('probe', () => {
       cuda: '12.4',
       disks: [
         { filesystem: 'overlay', mount: '/', size: 100 * 2 ** 30, free: 50 * 2 ** 30 },
-        { filesystem: '/dev/nvme0n1p1', mount: '/root/autodl-tmp', size: 2 * 2 ** 40, free: 2 * 2 ** 40 },
+        { filesystem: '/dev/nvme0n1p1', mount: join(root, 'bin'), size: 2 * 2 ** 40, free: 2 * 2 ** 40, writable: true },
       ],
       python: '3.10.12',
       torch: { version: '2.4.0+cu121', cuda: '12.1' },
@@ -127,6 +131,34 @@ describe('probe', () => {
 
     expect(found).toMatchObject({ fetch: null, gpus: [], cuda: null, python: null, torch: null, uv: null, urls: [{ reachable: false }] })
   })
+})
+
+describe('authorize', () => {
+  it.each([
+    ['a file that does not exist yet', null, 'KEY\n'],
+    ['the end of a file whose last line ends', 'OTHER\n', 'OTHER\nKEY\n'],
+    ['a line of its own in a file whose last line does not end', 'OTHER', 'OTHER\nKEY\n'],
+    ['nothing in a file that has the key already', 'KEY\nOTHER\n', 'KEY\nOTHER\n'],
+  ])('adds the key to %s', async (_, before, after) => {
+    const remote = await machine([])
+    const file = join(root, 'home', '.ssh', 'authorized_keys')
+    if (before !== null) {
+      await mkdir(join(file, '..'), { recursive: true })
+      await writeFile(file, before)
+    }
+
+    await authorize(remote, 'KEY', file)
+
+    expect(await readFile(file, 'utf8')).toBe(after)
+  })
+})
+
+it('makes the folder and the file it adds the key to readable by the user only, as sshd wants', async () => {
+  const file = join(root, 'home', '.ssh', 'authorized_keys')
+
+  await authorize(await machine([]), 'KEY', file)
+
+  expect([(await stat(join(file, '..'))).mode & 0o777, (await stat(file)).mode & 0o777]).toEqual([0o700, 0o600])
 })
 
 describe('install', () => {

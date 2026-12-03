@@ -20,9 +20,10 @@ import { PluginManager, type PluginManagerOptions } from './pluginManager'
 import { PrefsStore } from './prefs'
 import { ProcessSupervisor, READY_TIMEOUT_MS } from './processes'
 import { RequestFolders } from './requestFolders'
-import type { SecretStore, Secrets } from './secrets'
+import { keychainVault, vaultWithoutKeychain, type Keychain, type SecretStore, type Secrets } from './secrets'
 import type { PluginEvent, Plugins } from './shared/api'
 import { DEFAULT_NET } from './shared/prefs'
+import { appKey } from './ssh/keys'
 import { Workspace } from './workspace'
 
 let dir: string
@@ -459,6 +460,22 @@ export function activate(context) {
     const { plugins } = await start({ keys: 'export function activate() {}' }, { vault })
     await plugins.loadSecrets()
     expect(plugins.credentialHint(plugin, key)).toBeNull()
+  })
+
+  it('a start without the keychain that keeps the secrets says so, and makes no new SSH key over them', async () => {
+    const keychain: Keychain = {
+      encrypt: async (text) => Buffer.from(Buffer.from(text).map((byte) => 255 - byte)),
+      decrypt: async (data) => Buffer.from(data.map((byte) => 255 - byte)).toString(),
+    }
+    const [sealed, file] = [join(dir, 'credentials.keychain'), join(dir, 'credentials.bin')]
+    await keychainVault(sealed, keychain, file).save({ 'picreation.ssh.key': { privateKey: 'PEM' } })
+    const { plugins } = await start({ keys: 'export function activate() {}' }, { vault: vaultWithoutKeychain(file, sealed) })
+
+    const notice = await plugins.loadSecrets()
+
+    expect(notice).toContain('系统钥匙串')
+    await expect(appKey(plugins.sshVault('key'), 'PiCreation@test')).rejects.toMatchObject({ code: 'refused' })
+    expect(await keychainVault(sealed, keychain, file).load()).toEqual({ 'picreation.ssh.key': { privateKey: 'PEM' } })
   })
 
   it('a plugin in a folder whose name only starts with the built-in folder’s is not built in', async () => {

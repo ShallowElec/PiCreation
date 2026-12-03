@@ -459,11 +459,14 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
           : []
       const models = found.slice(0, MAX_MODELS).map((m) => {
         const b = backends.get(m.backend)
+        const places = placesOf(info, m.id)
+        const place = placeOf(info, m.id)
         return [
           `${excerpt(m.id, 100)} 「${excerpt(m.name)}」`,
           `${excerpt(b?.name ?? m.backend, 40)} (${b?.cloud ? 'cloud' : 'this machine'})`,
           b?.ready ? 'ready' : b?.missing ? `needs ${excerpt(b.missing, 40)}` : 'not ready',
-          ...(placesOf(info, m.id).length > 1 ? [runsOnText(placeOf(info, m.id), m.backend)] : []),
+          // Also of one place that is not taken unasked, as a billed machine is: the agent must pass runsOn for it.
+          ...(places.length > 1 || (places.length && place === undefined) ? [runsOnText(place, m.backend)] : []),
           ...(m.family ? [`base ${excerpt(m.family, 40)}`] : []),
           `tiers ${excerpt(m.tiers.join(', '))}`,
           `can ${excerpt(m.capabilities.join(', '), 100)}`,

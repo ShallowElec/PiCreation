@@ -1,34 +1,47 @@
 /**
  * The remote machines this kernel runs pictures on, kept in `<data>/machines.json` with this kernel's id as their
- * workers know it. Everything here waits behind the preference `remoteMachines`: while it is off, no machine is
- * connected or offered, and every call about machines is refused.
+ * workers know it, and their workers' tokens in the key vault, never in the file. Everything here waits behind the
+ * preference `remoteMachines`: while it is off, no machine is connected or offered, and every call about machines is
+ * refused.
  */
 import { randomBytes, randomUUID } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import type { Backends } from '../backend'
 import { writeAtomic } from '../project'
-import type { MachineInfo, NewMachine } from '../shared/calls/machines'
+import type { KeyProtection, MachineInfo } from '../shared/calls/machines'
 import { KernelError } from '../shared/rpc'
+import type { KeyVault } from '../ssh/keys'
 import { Machine, type MachineDeps, type MachineRecord } from './machine'
-import { transportOf } from './transport'
+import { transportOf, type SshDeps } from './transport'
 
-/** What `machines.json` holds. The transports' tokens are in it, so only the user may read it. */
+/**
+ * What `machines.json` holds, readable by the user only. A record's token is left out, as the vault keeps it; a file
+ * written before that has it, and gives it to the vault when read.
+ */
 interface MachinesFile {
   /** This kernel's id, as each worker knows the client it works for. */
   client: string
   machines: MachineRecord[]
 }
 
+/** A machine as `add` takes it: what the person or the add flow decided. */
+type NewRecord = Omit<MachineRecord, 'id' | 'known' | 'pending'>
+
 const BASE32 = 'abcdefghijklmnopqrstuvwxyz234567'
 
 /** A new machine id, `m-` and 10 base32 digits; 256 is a multiple of 32, so each digit is as likely as any. */
-const machineId = () => `m-${[...randomBytes(10)].map((byte) => BASE32[byte % 32]).join('')}`
+export const newMachineId = () => `m-${[...randomBytes(10)].map((byte) => BASE32[byte % 32]).join('')}`
 
 /** Waits longer after each failed try in a row, from a second up to half a minute. */
 const backoff = (attempt: number) => Math.min(30_000, 1000 * 2 ** (attempt - 1))
 
 export interface MachinesDeps {
   file: string
+  /** The workers' tokens, by machine id. */
+  tokens: KeyVault
+  /** Where `tokens` are kept, as the machines list shows. */
+  keyProtection: KeyProtection
+  ssh: SshDeps
   backends: MachineDeps['backends'] & Pick<Backends, 'pinPlaces'>
   held: MachineDeps['held']
   /** This computer's name, which another computer that finds a machine in use reads. */
@@ -45,6 +58,8 @@ export class Machines {
   readonly #machines = new Map<string, Machine>()
   #on = false
   #saving: Promise<void> = Promise.resolve()
+  /** The tokens as the vault has them, so a save that changed none of them does not write it. */
+  #savedTokens = '{}'
 
   constructor(deps: MachinesDeps) {
     this.#d = deps
@@ -69,10 +84,28 @@ export class Machines {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
         throw error
       })
-      this.#file = read === null ? { client: randomUUID(), machines: [] } : (JSON.parse(read) as MachinesFile)
-      for (const record of this.#file.machines) this.#machines.set(record.id, this.#machine(record))
+      const file = read === null ? { client: randomUUID(), machines: [] } : (JSON.parse(read) as MachinesFile)
+      const tokens = await this.#d.tokens.get()
+      this.#savedTokens = JSON.stringify(tokens)
+      const inFile = file.machines.some((m) => m.transport.kind === 'direct' && m.transport.token)
+      // Before the machines are made, as they are given this kernel's id from it.
+      this.#file = file
+      for (const record of file.machines) {
+        if (record.transport.kind === 'direct')
+          record.transport = { ...record.transport, token: record.transport.token || (tokens[record.id] ?? '') }
+        this.#machines.set(record.id, this.#machine(record))
+      }
+      // The vault first: a save that fails between the two leaves the tokens in both, not in neither.
+      if (inFile) await this.#save()
     }
     return [...this.#machines.values()]
+  }
+
+  /** The workers' tokens, by machine. */
+  #tokens(): Record<string, string> {
+    return Object.fromEntries(
+      [...this.#machines.values()].flatMap(({ id, record }) => (record.transport.kind === 'direct' ? [[id, record.transport.token]] : [])),
+    )
   }
 
   #machine(record: MachineRecord): Machine {
@@ -80,21 +113,33 @@ export class Machines {
       backends: this.#d.backends,
       held: this.#d.held,
       client: { id: this.#file?.client ?? '', name: this.#d.name },
-      transport: transportOf,
+      transport: (config) => transportOf(config, record.id, this.#d.ssh),
       changed: () => void this.#save(),
       log: this.#d.log,
       retryMs: this.#d.retryMs ?? backoff,
     })
   }
 
-  /** Writes the machines as they are now, one write after the other; one that fails is logged, the next tries again. */
+  /**
+   * Writes the machines as they are now, their tokens to the vault and the rest to the file, one write after the other;
+   * one that fails is logged, the next tries again.
+   */
   #save(): Promise<void> {
     this.#saving = this.#saving.then(async () => {
       if (!this.#file) return
-      const file: MachinesFile = { client: this.#file.client, machines: [...this.#machines.values()].map((m) => m.record) }
-      await writeAtomic(this.#d.file, JSON.stringify(file), 0o600).catch((error: unknown) =>
-        this.#d.log(`could not save the machines: ${error instanceof Error ? error.message : String(error)}`),
+      const machines = [...this.#machines.values()].map(({ record }) =>
+        record.transport.kind === 'direct' ? { ...record, transport: { kind: record.transport.kind, url: record.transport.url } } : record,
       )
+      const tokens = this.#tokens()
+      try {
+        if (JSON.stringify(tokens) !== this.#savedTokens) {
+          await this.#d.tokens.set(tokens)
+          this.#savedTokens = JSON.stringify(tokens)
+        }
+        await writeAtomic(this.#d.file, JSON.stringify({ client: this.#file.client, machines }), 0o600)
+      } catch (error) {
+        this.#d.log(`could not save the machines: ${error instanceof Error ? error.message : String(error)}`)
+      }
     })
     return this.#saving
   }
@@ -115,26 +160,35 @@ export class Machines {
     return [...this.#machines.values()].map((machine) => machine.info())
   }
 
+  get keyProtection(): KeyProtection {
+    return this.#d.keyProtection
+  }
+
   /**
-   * Adds a machine and connects to it. Before the first, every model with one place to run keeps it as chosen: a
-   * machine that has the same model would otherwise leave it to the person to pick one.
+   * Adds a machine and connects to it, under `id` when one was given to it while it was set up. Before the first, every
+   * model with one place to run keeps it as chosen: a machine that has the same model would otherwise leave it to the
+   * person to pick one.
    */
-  async add(machine: NewMachine): Promise<MachineInfo> {
+  async add(machine: NewRecord, id = newMachineId()): Promise<MachineInfo> {
     this.#enabled()
     if (!this.#machines.size) await this.#d.backends.pinPlaces()
-    const added = this.#machine({ id: machineId(), ...machine })
+    const added = this.#machine({ id, ...machine })
     this.#machines.set(added.id, added)
     await this.#save()
     added.start()
     return added.info()
   }
 
-  /** Removes a machine, ending the runs on it (`Machine.hide`); what it could not tell the worker is dropped with it. */
+  /**
+   * Removes a machine, ending the runs on it (`Machine.hide`); what it could not tell the worker is dropped with it, and
+   * so are the host keys pinned for it, as no machine has its id again.
+   */
   async remove(id: string): Promise<void> {
     const machine = this.#get(id)
     await machine.hide('远程机器已移除', true)
     this.#machines.delete(id)
     await this.#save()
+    await rm(this.#d.ssh.home.knownHosts(id), { force: true })
   }
 
   async rename(id: string, name: string): Promise<void> {

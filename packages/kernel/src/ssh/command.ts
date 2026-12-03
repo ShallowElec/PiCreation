@@ -25,6 +25,12 @@ export interface Connection {
   askpass: Pick<Askpass, 'helper' | 'grant'>
   /** Where this machine's password and passphrase prompts go. */
   ask: Ask
+  /**
+   * Whether ssh may log in with a password, asking `ask` once. Only a run given one does: otherwise ssh would send the
+   * server an empty password for each prompt `ask` declines, and servers penalise an address for failed logins
+   * (OpenSSH's PerSourcePenalties), which would then refuse the logins that follow.
+   */
+  password?: boolean
 }
 
 /**
@@ -80,7 +86,7 @@ function configPath(path: string): string {
  * app's key, a shared master skips this run's host key check, a run of ours left as a master holds that agent, and
  * updated host keys break the pinned file. Forwardings in general stay allowed, as a tunnel needs `-L`.
  */
-function options({ target }: Connection): string[] {
+function options({ target, password }: Connection): string[] {
   return [
     `UserKnownHostsFile=${configPath(target.knownHosts)}`,
     `HostKeyAlias=${target.alias}`,
@@ -96,6 +102,7 @@ function options({ target }: Connection): string[] {
     'ConnectTimeout=15',
     // Lets ssh ask through the helper; ssh's retries are ours to make, so it never asks a terminal.
     'BatchMode=no',
+    ...(password ? ['NumberOfPasswordPrompts=1'] : ['PasswordAuthentication=no', 'KbdInteractiveAuthentication=no']),
     `Port=${target.port}`,
     `User=${target.user}`,
   ].flatMap((option) => ['-o', option])
@@ -169,9 +176,66 @@ export function ssh(connection: Connection, command: readonly string[], input?: 
   return runSsh(connection, 'ssh', ['-T', '--', connection.target.host, command.map(shellQuote).join(' ')], input)
 }
 
-/** Copies local file `from` to `to` on the machine. */
+/**
+ * What scp prints when the server has no SFTP subsystem, which scp speaks since OpenSSH 9.0; dropbear and stripped-down
+ * images have none.
+ */
+const NO_SFTP = /subsystem request failed|sftp-server: not found|sftp-server: No such file/i
+
+/**
+ * Copies local file `from` to `to` on the machine. A server without SFTP gets the file over the old scp protocol
+ * (`-O`) instead, which every scp server speaks.
+ */
 export async function scp(connection: Connection, from: string, to: string): Promise<void> {
   // An IPv6 address needs brackets, or its colons would be read as the one before the path.
   const host = connection.target.host.includes(':') ? `[${connection.target.host}]` : connection.target.host
-  await runSsh(connection, 'scp', ['-q', '--', from, `${host}:${to}`])
+  const args = ['-q', '--', from, `${host}:${to}`]
+  try {
+    await runSsh(connection, 'scp', args)
+  } catch (error) {
+    if (!(error instanceof SshError && NO_SFTP.test(error.stderr))) throw error
+    await runSsh(connection, 'scp', ['-O', ...args])
+  }
+}
+
+export interface Forward {
+  /** Ends with the code ssh exited with and what it printed to stderr, as `classify` takes them. */
+  exited: Promise<{ code: number; stderr: string }>
+  /** Ends the forwarding, and with it the connection. */
+  kill(): void
+}
+
+/** How much of a forwarding's stderr is kept: its last lines say why it ended, and it may run for weeks. */
+const MAX_STDERR = 16 * 1024
+
+/**
+ * Forwards `127.0.0.1:<local>` on this computer to `127.0.0.1:<remote>` on the machine, through one ssh connection that
+ * runs no command (`-N`) until it is killed or fails. ssh refuses to start without its listener
+ * (`ExitOnForwardFailure`), and opens it only once logged in, so a connection to it means the login is done. It asks
+ * through `connection.ask` for as long as it runs.
+ */
+export function forward(connection: Connection, local: number, remote: number): Forward {
+  const grant = connection.askpass.grant(connection.ask)
+  const args = [
+    ...options(connection),
+    ...['-o', 'ExitOnForwardFailure=yes', '-N', '-T', '-L', `127.0.0.1:${local}:127.0.0.1:${remote}`],
+    ...['--', connection.target.host],
+  ]
+  const child = spawn('ssh', args, { env: environment(connection, grant.env), stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true })
+  let stderr = ''
+  child.stderr.setEncoding('utf8')
+  child.stderr.on('data', (chunk: string) => (stderr = (stderr + chunk).slice(-MAX_STDERR)))
+  const exited = new Promise<{ code: number; stderr: string }>((resolve) => {
+    const end = (code: number) => {
+      grant.revoke()
+      resolve({ code, stderr })
+    }
+    // A program that cannot start fails as ssh does when it cannot connect, with 255.
+    child.once('error', (error) => {
+      stderr += error.message
+      end(255)
+    })
+    child.once('close', (code, signal) => end(code ?? (signal ? 128 : 1)))
+  })
+  return { exited, kill: () => void child.kill() }
 }
