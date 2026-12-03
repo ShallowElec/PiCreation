@@ -219,7 +219,8 @@ function StepField({
               onChange={onChange}
             />
           </Field>
-          {places.length > 1 && (
+          {/* Also for one place the person must choose first: a machine billed by the time (`resolvePlace`). */}
+          {(places.length > 1 || (places.length === 1 && placeOf(models, id) === undefined)) && (
             <Field label="运行于">
               <Choice
                 value={placeOf(models, id) ?? ''}

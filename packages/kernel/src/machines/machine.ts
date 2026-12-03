@@ -19,18 +19,11 @@ import type {
   Progress,
   RequestDescription,
 } from '@picreation/plugin-api'
+import { z } from 'zod'
 import type { BackendCalls, Backends, Call } from '../backend'
 import type { BackendInfo, Plugins } from '../shared/api'
 import type { MachineInfo, MachineState, NewMachine, TransportConfig } from '../shared/calls/machines'
-import {
-  inputsOf,
-  mapInputs,
-  type JobEvent,
-  type JobFile,
-  type WorkerClaim,
-  type WorkerHello,
-  type WorkerState,
-} from '../shared/calls/worker'
+import { inputsOf, mapInputs, type WorkerClaim, type WorkerHello, type WorkerState } from '../shared/calls/worker'
 import { ASSET_TYPES } from '../shared/image'
 import { KernelError } from '../shared/rpc'
 import { WORKER_PROTOCOL } from '../worker'
@@ -103,6 +96,50 @@ const problemOf = (state: MachineState) => PROBLEMS[state.state](state)
 /** A picture's file name for a media type, so whoever reads it by name sees its format. */
 const extensionOf = (mime: string) => Object.entries(ASSET_TYPES).find(([, type]) => type === mime)?.[0] ?? ''
 
+/*
+ * What the worker says is checked before the kernel acts on it: the machine is outside what the person trusts, as a
+ * rented one is, and its numbers and ids go into names of files and folders here.
+ */
+const count = z.int().nonnegative()
+const jobFile = z.object({ index: count, sha256: z.string().regex(/^[0-9a-f]{64}$/), size: count })
+const mime = z.enum(Object.values(ASSET_TYPES))
+const size = { width: z.number().positive(), height: z.number().positive() }
+const timed = { duration: z.number().nonnegative() }
+const jobOutput = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('image'), mime, ...size, ...jobFile.shape }),
+  z.object({ kind: z.literal('video'), mime, ...size, ...timed, fps: z.number().positive(), ...jobFile.shape, poster: jobFile.optional() }),
+  z.object({ kind: z.literal('audio'), mime, ...timed, ...jobFile.shape }),
+])
+/** The events of a job a run follows. */
+const jobEvent = z.discriminatedUnion('type', [
+  z.object({
+    seq: count,
+    type: z.literal('progress'),
+    fraction: z.number().optional(),
+    phase: z.string().optional(),
+    etaSeconds: z.number().optional(),
+  }),
+  z.object({
+    seq: count,
+    type: z.literal('done'),
+    outputs: z.array(jobOutput),
+    seed: z.number().optional(),
+    cost: z.object({ amount: z.number(), currency: z.string() }).optional(),
+    gpuSeconds: z.number().nonnegative(),
+  }),
+  z.object({ seq: count, type: z.enum(['failed', 'interrupted']), reason: z.string() }),
+  z.object({ seq: count, type: z.enum(['queued', 'running', 'preview', 'cancelled', 'acked']) }),
+])
+/** A backend of the worker's, by ids of the forms a manifest allows: the plugin's names a folder of its calls here. */
+const remoteBackend = z.object({ id: z.string().regex(/^[a-z0-9-]+$/), plugin: z.string().regex(/^[a-z0-9-]+\.[a-z0-9-]+$/) })
+
+/** `data`, an event's, as `schema` reads it; refused, saying the worker sent what it should not, when it is not that. */
+function heard<T>(schema: z.ZodType<T>, data: string): T {
+  const read = schema.safeParse(JSON.parse(data))
+  if (!read.success) throw new Error(`远程机器发来的消息不对：${z.prettifyError(read.error)}`)
+  return read.data
+}
+
 /** A choice as offered here: the worker's paths of its files mean nothing on this machine, and its names match none here. */
 function here<C extends { file?: string; fileName?: string }>(choice: C): C {
   const { file: _file, fileName: _fileName, ...rest } = choice
@@ -113,7 +150,7 @@ function here<C extends { file?: string; fileName?: string }>(choice: C): C {
 function knownOf(info: BackendInfo, plugins: Plugins | undefined): KnownBackend[] {
   // Its cloud platforms bill an account of the worker's from the worker's network, which is no use from here.
   return info.backends
-    .filter((b) => !b.cloud)
+    .filter((b) => !b.cloud && remoteBackend.safeParse(b).success)
     .map((b) => ({
       id: b.id,
       name: b.name,
@@ -177,8 +214,12 @@ export class Machine {
   #declared = new Set<string>()
   /** Runs waiting for the machine to be connected. */
   readonly #waiting = new Set<() => void>()
-  /** The kernel is stopping: the runs it keeps for the next start must not cancel their jobs as they stop. */
+  /** The kernel is stopping: the runs it picks up at the next start must not cancel their jobs as they stop. */
   #closing = false
+  /** Why the machine is no longer offered, as when it was removed: runs on it end rather than wait for it. */
+  #gone: string | null = null
+  /** The jobs of the runs following them now. */
+  readonly #following = new Set<string>()
 
   constructor(record: MachineRecord, deps: MachineDeps) {
     this.#record = record
@@ -205,6 +246,7 @@ export class Machine {
 
   /** Connects, and keeps the connection up until `stop`; with `takeOver`, also when another computer uses the worker. */
   start(takeOver = false): void {
+    this.#gone = null
     this.#loop?.abort()
     const loop = new AbortController()
     this.#loop = loop
@@ -227,14 +269,29 @@ export class Machine {
     await transport?.close()
   }
 
-  /** Stops and takes its backends away; with `forget`, the models chosen to run there no longer are. */
-  async hide(forget = false): Promise<void> {
+  /**
+   * Takes the machine away, for `reason`; with `forget`, the models chosen to run there no longer are. What waited for
+   * the worker is told it first while connected, and the jobs of runs on it are cancelled, as no run follows them any
+   * more: each ends saying `reason`.
+   */
+  async hide(reason: string, forget = false): Promise<void> {
+    this.#gone = reason
+    const client = this.#client
+    if (client) {
+      try {
+        await this.#flush(client)
+        for (const job of this.#following) await this.#tell(client, { op: 'cancel', job })
+      } catch (error) {
+        if (!(error instanceof Unreachable)) throw error
+        this.#d.log(`machine ${this.id}: the connection went before the worker heard what was left to tell it`)
+      }
+    }
     await this.stop()
     for (const id of this.#declared) this.#d.backends.undeclare(id, forget)
     this.#declared.clear()
   }
 
-  /** Stops as the kernel stops: the runs on it are kept for the next start, so their jobs are not cancelled. */
+  /** Stops as the kernel stops: the runs on it that it picks up at the next start do not cancel their jobs. */
   async close(): Promise<void> {
     this.#closing = true
     await this.stop()
@@ -374,6 +431,7 @@ export class Machine {
   async #reconnected(signal: AbortSignal): Promise<WorkerClient> {
     while (!this.#client) {
       if (signal.aborted) throw signal.reason
+      if (this.#gone !== null) throw new Error(this.#gone)
       await new Promise<void>((resolve) => {
         const wake = () => {
           this.#waiting.delete(wake)
@@ -408,7 +466,6 @@ export class Machine {
 
   /** Tells the worker `pending` now, or once the machine is connected again. */
   async #send(pending: Pending): Promise<void> {
-    if (this.#closing && pending.op === 'cancel') return
     const client = this.#client
     if (client) {
       try {
@@ -490,12 +547,16 @@ export class Machine {
    */
   async #follow(job: string, request: GenerateRequest, call: Call): Promise<Made> {
     const { signal } = call
-    const cancel = () => void this.#send({ op: 'cancel', job })
+    // A run the kernel picks up after a restart leaves its job running as the kernel stops.
+    const cancel = () => {
+      if (!(this.#closing && call.resumes)) void this.#send({ op: 'cancel', job })
+    }
     if (signal.aborted) {
       cancel()
       throw signal.reason
     }
     signal.addEventListener('abort', cancel, { once: true })
+    this.#following.add(job)
     let from = 0
     let last: Progress = {}
     try {
@@ -505,15 +566,16 @@ export class Machine {
         try {
           for await (const { type, data } of await client.stream(`/jobs/${job}/events?from=${from}`, signal)) {
             if (type !== 'job') continue
-            const event = JSON.parse(data) as JobEvent
+            const event = heard(jobEvent, data)
             if (event.type === 'progress') {
-              const { type: _type, seq: _seq, at: _at, ...progress } = event
+              const { type: _type, seq: _seq, ...progress } = event
               last = progress
               call.progress(progress)
             } else if (event.type === 'preview') await this.#preview(client, job, request, last, call)
             else if (event.type === 'done') return await this.#outputs(client, job, event, request, signal)
             else if (event.type === 'failed' || event.type === 'interrupted') throw new Error(event.reason)
-            else if (event.type === 'cancelled') throw new Error('远程机器上的任务被取消了')
+            // A job cancelled as the machine was taken away ends its run with the reason for that.
+            else if (event.type === 'cancelled') throw new Error(this.#gone ?? '远程机器上的任务被取消了')
             // Only once it was handled: what was cut off in the middle is asked for again.
             from = event.seq + 1
           }
@@ -527,6 +589,7 @@ export class Machine {
       }
     } finally {
       signal.removeEventListener('abort', cancel)
+      this.#following.delete(job)
     }
   }
 
@@ -539,25 +602,30 @@ export class Machine {
     call.progress({ ...last, preview: true })
   }
 
-  /** Fetches what the job made into the request's folder, under names of the kernel's own, each checked by its hash. */
+  /**
+   * Fetches what the job made into the request's folder, each checked by its hash, under names of the kernel's own: the
+   * worker's numbers only say which of the job's files to ask for.
+   */
   async #outputs(
     client: WorkerClient,
     job: string,
-    done: Extract<JobEvent, { type: 'done' }>,
+    done: z.infer<typeof jobEvent> & { type: 'done' },
     request: GenerateRequest,
     signal: AbortSignal,
   ): Promise<Made> {
-    const fetched = async (file: JobFile, extension: string) => {
-      const to = join(request.dir, `${file.index}${extension}`)
+    const fetched = async (file: z.infer<typeof jobFile>, name: string) => {
+      const to = join(request.dir, name)
       await client.download(`/jobs/${job}/${file.index}`, to, file, signal)
       return to
     }
     const outputs: Output[] = []
-    for (const { index, sha256, size, poster, ...output } of done.outputs) {
-      const file = await fetched({ index, sha256, size }, extensionOf(output.mime))
-      outputs.push(
-        output.kind === 'video' && poster ? { ...output, file, poster: await fetched(poster, '') } : ({ ...output, file } as Output),
-      )
+    for (const [i, { index, sha256, size, ...output }] of done.outputs.entries()) {
+      const file = await fetched({ index, sha256, size }, `out-${i}${extensionOf(output.mime)}`)
+      if (output.kind !== 'video') outputs.push({ ...output, file })
+      else {
+        const { poster, ...video } = output
+        outputs.push({ ...video, file, ...(poster ? { poster: await fetched(poster, `out-${i}-poster`) } : {}) })
+      }
     }
     return {
       outputs,

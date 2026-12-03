@@ -191,6 +191,8 @@ export class WorkerClient {
         try {
           for await (const chunk of chunks) {
             received += chunk.byteLength
+            // More than the worker said is refused as it comes, so a worker cannot fill the disk here.
+            if (received > size) break
             hash.update(chunk)
             yield chunk
           }

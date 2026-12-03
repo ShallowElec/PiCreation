@@ -121,6 +121,11 @@ export interface Call {
   progress(progress: Progress): void
   submitted(state: JobState): void
   state?: JobState
+  /**
+   * The kernel keeps what `submitted` hands over and picks the request up after a restart, so the kernel stopping leaves
+   * it running; one it would run again instead is cancelled then, so it is not paid for twice.
+   */
+  resumes?: boolean
 }
 
 /** How to reach backends: the plugin host, or a stand-in in tests. */
@@ -726,7 +731,7 @@ export class Backends {
   /** The backend `model` runs on, under any id a recipe may name it by; see resolvePlace. */
   #placeOf(model: string): string | undefined {
     const now = this.#now('model', model)
-    return resolvePlace(this.#offering(now), this.#choices[now])
+    return resolvePlace(this.#offering(now), this.#choices[now], (id) => this.#billed(id))
   }
 
   info(): BackendInfo {
@@ -1071,8 +1076,8 @@ export class Backends {
         await this.#request(ready.backend, ready.calls, request, {
           credentials: ready.credentials,
           signal,
-          // A task runs again after a restart rather than being picked up, as an edit step does, so there is nothing to
-          // keep but what lets its files go once they are moved.
+          // A task runs again after a restart rather than being picked up, as an edit step does: nothing is kept but what
+          // lets its files go once they are moved, and the request is cancelled as the kernel stops.
           submitted: (state) => (handed = state),
           progress: (p) => {
             const now = estimated(p, (Date.now() - started) / 1000, model.seconds, last)
@@ -1190,10 +1195,8 @@ export class Backends {
     // A machine billed by the time runs only what the person sent there: a task is never moved onto one.
     const where = (cloud: boolean) =>
       this.#declared.filter((d) => !d.billed && !!this.#catalogs.get(d.id)?.cloud === cloud).map((d) => d.id)
-    const recipePlace = this.#placeOf(call.recipe.model)
-    const chosen = recipePlace !== undefined && this.#choices[this.#now('model', call.recipe.model)] === recipePlace
     const tries: [string | undefined, string?][] = [
-      [this.#billed(recipePlace) && !chosen ? undefined : recipePlace, call.recipe.model],
+      [this.#placeOf(call.recipe.model), call.recipe.model],
       ...[...where(false), ...where(true)].map((id): [string] => [id]),
     ]
     // A backend that could do the task but cannot run now says what would let it, so the user is not left at a dead end.
@@ -1211,7 +1214,7 @@ export class Backends {
   }
 
   /** Whether `backend` is a machine's that is paid for by the time. */
-  #billed(backend: string | undefined): boolean {
+  #billed(backend: string): boolean {
     return this.#declared.some((d) => d.id === backend && d.billed)
   }
 
@@ -1235,13 +1238,15 @@ export class Backends {
     return ready
   }
 
-  /** Why `model` runs nowhere: several backends offer it and none was chosen, or none offers it. */
+  /**
+   * Why `model` runs nowhere: several backends offer it and none was chosen, only a machine billed by the time does and
+   * the person has not sent it there, or none offers it.
+   */
   #unplaced(model: string): string {
     const offering = this.#offering(model)
-    if (offering.length > 1) {
-      const names = offering.map((id) => this.#declared.find((d) => d.id === id)?.name ?? id).join('、')
-      return `「${this.#nameOf(model)}」可以在${names}运行，请先在「运行于」中选一处`
-    }
+    const names = offering.map((id) => this.#declared.find((d) => d.id === id)?.name ?? id).join('、')
+    if (offering.length > 1) return `「${this.#nameOf(model)}」可以在${names}运行，请先在「运行于」中选一处`
+    if (offering.length === 1) return `「${this.#nameOf(model)}」只能在按时计费的${names}运行，请先在「运行于」中选它`
     if (this.#starting()) return '后端还在启动'
     return `没有后端提供模型「${model}」`
   }
@@ -1323,6 +1328,7 @@ export class Backends {
           credentials,
           signal,
           ...(state === undefined ? {} : { state }),
+          resumes: true,
           submitted: (s) => {
             kept = s
             hooks.submitted(i, s)
@@ -1374,8 +1380,8 @@ export class Backends {
         await this.#request(backend, calls, request, {
           credentials,
           signal,
-          // An edit step runs again after a restart rather than being picked up, so there is nothing to keep but what
-          // lets its files go once they are read.
+          // An edit step runs again after a restart rather than being picked up: nothing is kept but what lets its files
+          // go once they are read, and the request is cancelled as the kernel stops.
           submitted: (state) => (handed = state),
           progress,
         }),

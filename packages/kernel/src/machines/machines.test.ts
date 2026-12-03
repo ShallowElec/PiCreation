@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { createServer as createHttpServer } from 'node:http'
 import { createServer, connect, type Server as TcpServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -15,6 +16,7 @@ import type { BackendInfo } from '../shared/api'
 import type { MachineInfo } from '../shared/calls/machines'
 import type { JobEvent, JobSummary } from '../shared/calls/worker'
 import { defaultRecipe, type Recipe } from '../shared/image'
+import { WORKER_PROTOCOL } from '../worker'
 import { Machines } from './machines'
 
 const TOKEN = 'client-token'
@@ -376,16 +378,174 @@ it('runs elsewhere at once while a machine it knows is not connected', async () 
   expect(info.backends.find((b) => b.id === `fake@${machine.id}`)).toMatchObject({ ready: false, problem: expect.any(String) })
 })
 
+/** Whether `c` would move a task onto the machine. */
+const taskMoves = async (c: Client) => {
+  const recipe = { ...job(1).recipe, model: 'local-model', tier: 'high' }
+  return (await c.backends.checkTask({ task: 'remove-background', recipe, width: 64, height: 64 })).ok
+}
+/** Whether a picture of the model only the machine offers runs there, after the person chose it there with `choose`. */
+const pictureRuns = (choose: boolean) => async (c: Client, machine: string) => {
+  if (choose) await c.backends.runOn(MODEL, `fake@${machine}`)
+  return generate(c, job(1)).done.then(
+    () => true,
+    () => false,
+  )
+}
+
 it.each([
-  ['moves a task onto a machine that is not billed', false, true],
-  ['never moves a task onto a billed machine', true, false],
-])('%s', async (_, billed, ok) => {
+  ['moves a task onto a machine that is not billed', false, taskMoves, true],
+  ['never moves a task onto a billed machine', true, taskMoves, false],
+  ['runs a picture on the only machine that offers its model', false, pictureRuns(false), true],
+  ['never runs a picture on a billed machine the person did not choose', true, pictureRuns(false), false],
+  ['runs a picture on a billed machine the person chose', true, pictureRuns(true), true],
+])('%s', async (_, billed, runs, ok) => {
   relay = await startRelay(server.port)
   const c = await client('A')
-  await added(c, billed)
-  const recipe = { ...job(1).recipe, model: 'local-model', tier: 'high' }
-  const checked = await c.backends.checkTask({ task: 'remove-background', recipe, width: 64, height: 64 })
-  expect(checked.ok).toBe(ok)
+  const machine = await added(c, billed)
+  expect(await runs(c, machine.id)).toBe(ok)
+})
+
+it('cancels a task’s job as the kernel stops, and leaves a picture’s running for the next start', async () => {
+  relay = await startRelay(server.port)
+  const first = await client('A')
+  await added(first)
+  const stop = new AbortController()
+  const picture = generate(first, job(400), { signal: stop.signal })
+  const pictureJob = jobOf(await picture.ran.handed)
+  const media = join(dir, 'task.png')
+  await writeFile(media, await codec.encode({ width: 64, height: 64, data: new Uint8Array(64 * 64 * 4).fill(90) }))
+  const recipe = job(1).recipe
+  const task = first.backends.task(
+    { task: 'remove-background', recipe, media: [media], width: 64, height: 64 },
+    await mkdtemp(join(dir, 'task-')),
+    stop.signal,
+    () => undefined,
+  )
+  // The worker runs one job at a time, so the task's waits behind the picture's.
+  let taskJob: string | undefined
+  await vi.waitFor(async () => {
+    const jobs = (await worker.dispatch('jobsList', ['A'], {})) as JobSummary[]
+    taskJob = jobs.find((j) => j.job !== pictureJob && j.status === 'queued')?.job
+    expect(taskJob).toBeDefined()
+  }, WAIT)
+  const cancelled = ended(taskJob ?? '')
+
+  await first.close()
+  stop.abort(new Error('应用退出'))
+  await Promise.all([expect(task).rejects.toThrow('应用退出'), expect(picture.done).rejects.toThrow('应用退出')])
+  // The cancel waits in the machine's file for the next start, which sends it first.
+  await vi.waitFor(async () => expect(await readFile(join(first.folder, 'machines.json'), 'utf8')).toContain(taskJob), WAIT)
+  await client('A', first.folder)
+
+  expect((await cancelled).at(-1)?.type).toBe('cancelled')
+  expect(await listed({ job: pictureJob })).toBe('running')
+  await worker.dispatch('jobsCancel', [pictureJob], {})
+})
+
+it('ends a run and cancels its job when its machine is removed', async () => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  const machine = await added(c)
+  const { ran, done } = generate(c, job(400))
+  const events = ended(jobOf(await ran.handed))
+  const ending = expect(done).rejects.toThrow('远程机器已移除')
+  await c.machines.remove(machine.id)
+  await ending
+  expect((await events).at(-1)?.type).toBe('cancelled')
+})
+
+it('ends a run waiting for its machine to come back when the machine is removed', async () => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  const machine = await added(c)
+  const { ran, done } = generate(c, job(400))
+  const handed = await ran.handed
+  relay.cut()
+  await reaches(c, machine.id, 'lost')
+  const ending = expect(done).rejects.toThrow('远程机器已移除')
+  await c.machines.remove(machine.id)
+  await ending
+  await worker.dispatch('jobsCancel', [jobOf(handed)], {})
+})
+
+/** A worker that offers backend `fake`, and `escape`, whose plugin id is a path; any job of its makes `outputs`. */
+async function lyingWorker(outputs: unknown[]): Promise<{ url: string; fetched: string[]; close(): Promise<void> }> {
+  const bytes = Buffer.from('not what it seems')
+  const sha256 = createHash('sha256').update(bytes).digest('hex')
+  const fetched: string[] = []
+  const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
+  const backend = (id: string, plugin: string) => ({ id, name: id, plugin, ready: true, offers })
+  const answers: Record<string, unknown> = {
+    '/rpc/workerHello': { protocol: WORKER_PROTOCOL, version: '1.2.3', gpus: [], free: 0 },
+    '/rpc/workerClaim': { ok: true },
+    '/rpc/workerState': {
+      backend: {
+        backends: [backend('fake', 'picreation.fake'), backend('escape', '../../outside')],
+        models: [{ id: MODEL, name: '模型', tiers: ['turbo'], capabilities: ['text-to-image'], backend: 'fake' }],
+        runsOn: {},
+      },
+      plugins: { plugins: [] },
+    },
+    '/rpc/storeHas': [],
+    '/rpc/jobsSubmit': { job: 'j-0000000000000000' },
+  }
+  const http = createHttpServer((req, res) => {
+    req.resume()
+    const url = req.url ?? ''
+    if (url in answers) return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(answers[url]))
+    if (url === '/events') return res.writeHead(200, { 'content-type': 'text/event-stream' }).write(':\n\n')
+    if (url.startsWith('/jobs/j-0000000000000000/events')) {
+      const done = {
+        seq: 0,
+        at: 0,
+        type: 'done',
+        outputs: outputs.map((o) => ({ ...(o as object), sha256, size: bytes.length })),
+        gpuSeconds: 1,
+      }
+      return res.writeHead(200, { 'content-type': 'text/event-stream' }).end(`event: job\ndata: ${JSON.stringify(done)}\n\n`)
+    }
+    // Any file it is asked for, matching what it said of it.
+    fetched.push(url)
+    res.writeHead(200).end(bytes)
+  })
+  await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve))
+  return {
+    url: `http://127.0.0.1:${(http.address() as { port: number }).port}`,
+    fetched,
+    close: () => {
+      http.closeAllConnections()
+      return new Promise((resolve) => http.close(() => resolve()))
+    },
+  }
+}
+
+it('refuses what a worker made under a path of its own, writing nothing anywhere', async () => {
+  const c = await client('A')
+  const escaped = join(c.folder, 'escaped')
+  const liar = await lyingWorker([
+    { kind: 'image', mime: 'image/png', width: 64, height: 64, index: `${'../'.repeat(40)}${escaped.slice(1)}` },
+  ])
+  relay = await startRelay(Number(new URL(liar.url).port))
+  try {
+    await added(c)
+    await expect(generate(c, job(1)).done).rejects.toThrow('远程机器发来的消息不对')
+    expect(liar.fetched).toEqual([])
+    expect((await readdir(c.folder)).filter((f) => f.startsWith('escaped'))).toEqual([])
+  } finally {
+    await liar.close()
+  }
+})
+
+it('offers no backend of a worker whose plugin id is a path', async () => {
+  const c = await client('A')
+  const liar = await lyingWorker([])
+  relay = await startRelay(Number(new URL(liar.url).port))
+  try {
+    const machine = await added(c)
+    expect(c.backends.info().backends.map((b) => b.id)).not.toContain(`escape@${machine.id}`)
+  } finally {
+    await liar.close()
+  }
 })
 
 it('tells a second computer that the machine is in use, lets it take over, and keeps the first one’s results listed for it', async () => {

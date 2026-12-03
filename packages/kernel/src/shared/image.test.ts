@@ -16,6 +16,7 @@ import {
   offersFor,
   OUT,
   pastBudget,
+  placeOf,
   projectCost,
   recipeSchema,
   resultSchema,
@@ -434,6 +435,25 @@ describe('runBlocker', () => {
     ],
   ])('keeps %s from running', (_, d, reason) => {
     expect(runBlocker(d, 'a')).toBe(reason)
+  })
+})
+
+describe('placeOf', () => {
+  /** Model `m` offered by each of `places`, with `rented` billed by the time and `chosen` the person's choice. */
+  const info = (places: string[], chosen?: string) =>
+    ({
+      models: places.map((backend) => ({ id: 'm', backend })),
+      runsOn: chosen ? { m: chosen } : {},
+      backends: places.map((id) => ({ id, ...(id === 'rented' ? { billed: true as const } : {}) })),
+    }) as unknown as Pick<BackendInfo, 'models' | 'runsOn' | 'backends'>
+
+  it.each([
+    ['the only place that offers it', ['local'], undefined, 'local'],
+    ['nowhere yet when only a billed machine offers it', ['rented'], undefined, undefined],
+    ['a billed machine the person chose', ['rented'], 'rented', 'rented'],
+    ['nowhere yet when several offer it', ['local', 'rented'], undefined, undefined],
+  ])('runs a model on %s', (_, places, chosen, at) => {
+    expect(placeOf(info(places, chosen), 'm')).toBe(at)
   })
 })
 

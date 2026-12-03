@@ -55,7 +55,7 @@ export class Machines {
     if (on === this.#on) return
     this.#on = on
     if (!on) {
-      await Promise.all([...this.#machines.values()].map((machine) => machine.hide()))
+      await Promise.all([...this.#machines.values()].map((machine) => machine.hide('远程机器已关闭')))
       return
     }
     for (const machine of await this.#load()) machine.start()
@@ -127,9 +127,10 @@ export class Machines {
     return added.info()
   }
 
+  /** Removes a machine, ending the runs on it (`Machine.hide`); what it could not tell the worker is dropped with it. */
   async remove(id: string): Promise<void> {
     const machine = this.#get(id)
-    await machine.hide(true)
+    await machine.hide('远程机器已移除', true)
     this.#machines.delete(id)
     await this.#save()
   }
