@@ -420,11 +420,19 @@ export const anyCanRun = (info: Pick<BackendInfo, 'backends'>): boolean => info.
 
 /**
  * Where a model runs, from the backends that offer it and the one the person chose for it: the chosen one, whether or
- * not it can run the model now, since a run never moves elsewhere behind their back; else the only one that offers it.
- * Undefined when several offer it and none was chosen, or none does, so the person picks before it runs.
+ * not it can run the model now, since a run never moves elsewhere behind their back; else the only one that offers it,
+ * unless that one is `billed` by the time, which only the person sends runs to. Undefined when the person picks first:
+ * several offer it and none was chosen, or only a billed one does; or when none does.
  */
-export const resolvePlace = (places: readonly string[], chosen: string | undefined): string | undefined =>
-  chosen ?? (places.length === 1 ? places[0] : undefined)
+export function resolvePlace(
+  places: readonly string[],
+  chosen: string | undefined,
+  billed: (backend: string) => boolean,
+): string | undefined {
+  if (chosen !== undefined) return chosen
+  const [only] = places
+  return places.length === 1 && only !== undefined && !billed(only) ? only : undefined
+}
 
 /** The backends that offer `model`, each once, in the order `info` lists them. */
 export const placesOf = (info: Pick<BackendInfo, 'models'>, model: string): string[] => [
@@ -432,8 +440,8 @@ export const placesOf = (info: Pick<BackendInfo, 'models'>, model: string): stri
 ]
 
 /** Where `model` runs, as `info` tells it; see resolvePlace. */
-export const placeOf = (info: Pick<BackendInfo, 'models' | 'runsOn'>, model: string): string | undefined =>
-  resolvePlace(placesOf(info, model), info.runsOn[model])
+export const placeOf = (info: Pick<BackendInfo, 'models' | 'runsOn' | 'backends'>, model: string): string | undefined =>
+  resolvePlace(placesOf(info, model), info.runsOn[model], (id) => !!info.backends.find((b) => b.id === id)?.billed)
 
 /**
  * The recipe a new picture starts from: `defaultRecipe` over only the models that can run now, so the user's default

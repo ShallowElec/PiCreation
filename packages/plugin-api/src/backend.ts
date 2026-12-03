@@ -220,6 +220,11 @@ export interface Made {
   seed?: number
   /** What the run cost. */
   cost?: Cost
+  /**
+   * How long it held the GPU, in seconds, waiting for it not counted, when the app measured it: a run on a remote
+   * machine, which is billed by the time.
+   */
+  gpuSeconds?: number
 }
 
 export interface Progress {

@@ -36,6 +36,7 @@ import { modelsCalls } from './calls/models'
 import { pluginsCalls } from './calls/plugins'
 import { projectCalls } from './calls/project'
 import { runtimesCalls } from './calls/runtimes'
+import { machinesCalls } from './calls/machines'
 import { sitesCalls } from './calls/sites'
 import { viewCalls } from './calls/view'
 import type { ExportProgress, ShareInfo } from './delivery'
@@ -133,6 +134,10 @@ export interface BackendSummary {
   key?: KeyCheck
   /** What it offers to go with its own models, which a recipe of one of them picks from (`offersFor`). */
   offers: Offers
+  /** The remote machine it runs on, by id; absent for one on the kernel's machine. */
+  machine?: string
+  /** It is on a machine paid for by the time, which runs only what the person sends there. */
+  billed?: true
 }
 
 /**
@@ -230,6 +235,8 @@ export interface Preferences {
   keys: Record<string, string[]>
   /** The person has read that a plugin not built in has the app's rights, which the 插件 place says until then. */
   pluginsNoticed: boolean
+  /** Runs pictures on remote machines too (`machinesList` and the rest); off until they are billed as they run. */
+  remoteMachines: boolean
 }
 
 export interface AgentPreferences {
@@ -637,6 +644,7 @@ export const CALLS = {
   ...logsCalls,
   ...askCalls,
   ...accessCalls,
+  ...machinesCalls,
   ...sitesCalls,
   ...viewCalls,
 } satisfies CallTable

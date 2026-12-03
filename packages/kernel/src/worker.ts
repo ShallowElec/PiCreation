@@ -6,8 +6,10 @@
  */
 import { randomUUID } from 'node:crypto'
 import { link, mkdir, readdir, readFile, rm, statfs, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
+import type { GenerateRequest } from '@picreation/plugin-api'
 import { z } from 'zod'
+import type { Backends } from './backend'
 import type { FileStore } from './fileStore'
 import type { Gpu } from './gpu/probe'
 import { writeAtomic } from './project'
@@ -16,7 +18,7 @@ import { componentsCalls } from './shared/calls/components'
 import { downloadsCalls } from './shared/calls/downloads'
 import { modelsCalls } from './shared/calls/models'
 import { runtimesCalls } from './shared/calls/runtimes'
-import { workerCalls, type WorkerState } from './shared/calls/worker'
+import { mapInputs, workerCalls, type AskedRequest, type WorkerState } from './shared/calls/worker'
 import { KernelError, type CallContext, type Handlers } from './shared/rpc'
 import type { WorkerJobs } from './workerJobs'
 
@@ -71,26 +73,39 @@ export function workerRoutes({
   gpu,
   files,
   jobs,
+  backends,
+  checks,
   state,
 }: {
   version: string
   dataDir: string
   gpu: Pick<Gpu, 'devices'>
   files: Pick<FileStore, 'has'>
-  jobs: Pick<WorkerJobs, 'submit' | 'cancel' | 'ack' | 'list'>
+  jobs: Pick<WorkerJobs, 'claim' | 'submit' | 'cancel' | 'ack' | 'list'>
+  backends: Pick<Backends, 'checkOn' | 'describeOn'>
+  /** A folder no request is made in, which a request only asked about names as its own. */
+  checks: string
   state: () => WorkerState
 }): Handlers<typeof workerCalls> {
+  // Nothing reads the inputs of a request only asked about, so they are named in a folder of the worker's own.
+  const asked = (request: AskedRequest): GenerateRequest => ({
+    ...mapInputs(request, (name) => join(checks, basename(name))),
+    dir: checks,
+  })
   return {
     async workerHello() {
       const { bavail, bsize } = await statfs(dataDir)
       return { protocol: WORKER_PROTOCOL, version, gpus: await gpu.devices(), free: bavail * bsize }
     },
+    workerClaim: (client, name, takeOver) => jobs.claim(client, name, takeOver),
     workerState: state,
     storeHas: (sha256s) => files.has(sha256s),
     jobsSubmit: async (backend, request, client) => ({ job: await jobs.submit(backend, request, client) }),
     jobsCancel: (job) => jobs.cancel(job),
     jobsAck: (job) => jobs.ack(job),
     jobsList: (client) => jobs.list(client),
+    backendCheck: (backend, request) => backends.checkOn(backend, asked(request)),
+    backendDescribe: (backend, request) => backends.describeOn(backend, asked(request)),
   }
 }
 

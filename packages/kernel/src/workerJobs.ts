@@ -5,12 +5,14 @@
  * the worker keeps in its store until the client acknowledges it, and a day longer.
  */
 import { randomBytes } from 'node:crypto'
-import { mkdir, open, readdir, readFile, rm, truncate } from 'node:fs/promises'
+import { link, mkdir, open, readdir, readFile, rm, truncate } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { Made, Progress } from '@picreation/plugin-api'
+import type { GenerateRequest, Made, Progress } from '@picreation/plugin-api'
 import type { FileStore } from './fileStore'
 import { KernelError } from './shared/rpc'
 import {
+  inputsOf,
+  mapInputs,
   STORED,
   type JobEvent,
   type JobFile,
@@ -18,6 +20,7 @@ import {
   type JobRequest,
   type JobStatus,
   type JobSummary,
+  type WorkerClaim,
 } from './shared/calls/worker'
 
 /** How long a job and its files are kept once its client acknowledged it. */
@@ -32,10 +35,10 @@ export interface JobsDeps {
   /** The folder of the journals. */
   dir: string
   store: Pick<FileStore, 'path' | 'keep' | 'has' | 'sweep'>
-  /** Runs a request on a backend of the worker's (`Backends.run`). */
+  /** Runs a request on a backend of the worker's (`Backends.run`), made in the folder of the run. */
   run<T>(
     backend: string,
-    request: JobRequest,
+    request: (dir: string) => Promise<Omit<GenerateRequest, 'dir' | 'preview'>>,
     call: { signal: AbortSignal; progress(progress: Progress): void; preview(png: Uint8Array): void },
     take: (made: Made) => Promise<T>,
   ): Promise<T>
@@ -76,30 +79,8 @@ interface Running {
   preview?: Uint8Array
 }
 
-/** `request` with each of the store's files it reads, `store:<sha256>`, replaced by `map` of it. */
-function mapInputs(request: JobRequest, map: (ref: string) => string): JobRequest {
-  const { media, init, mask, references, control, firstFrame, lastFrame } = request
-  return {
-    ...request,
-    ...(media ? { media: media.map(map) } : {}),
-    ...(init ? { init: { ...init, path: map(init.path) } } : {}),
-    ...(mask !== undefined ? { mask: map(mask) } : {}),
-    ...(references ? { references: references.map(map) } : {}),
-    ...(control ? { control: { ...control, path: map(control.path) } } : {}),
-    ...(firstFrame !== undefined ? { firstFrame: map(firstFrame) } : {}),
-    ...(lastFrame !== undefined ? { lastFrame: map(lastFrame) } : {}),
-  }
-}
-
 /** The SHA-256s of the store's files `request` reads. */
-function inputsOf(request: JobRequest): string[] {
-  const found: string[] = []
-  mapInputs(request, (ref) => {
-    found.push(ref.match(STORED)?.[1] ?? '')
-    return ref
-  })
-  return found
-}
+const storedIn = (request: JobRequest): string[] => inputsOf(request).map((ref) => ref.match(STORED)?.[1] ?? '')
 
 /** The files a job's `done` names, by index. */
 function filesOf(outputs: JobOutput[]): string[] {
@@ -115,6 +96,8 @@ export class WorkerJobs {
   #running: Running | undefined
   #n = 0
   #closed = false
+  /** The client the worker works for at present (`claim`), which alone may submit. */
+  #client: { id: string; name: string } | undefined
 
   constructor(deps: JobsDeps) {
     this.#deps = deps
@@ -223,9 +206,21 @@ export class WorkerJobs {
     return job
   }
 
+  /**
+   * Makes `client` the one the worker works for, unless another is and `takeOver` is not asked: one computer at a time
+   * runs on a machine, and the one taken over from learns it at its next submit.
+   */
+  claim(client: string, name: string, takeOver: boolean): WorkerClaim {
+    if (this.#client && this.#client.id !== client && !takeOver) return { ok: false, by: this.#client.name }
+    this.#client = { id: client, name }
+    return { ok: true }
+  }
+
   /** Queues `request` on `backend` for `client`; its inputs must be in the store already. */
   async submit(backend: string, request: JobRequest, client: string): Promise<string> {
-    const inputs = inputsOf(request)
+    const other = this.#client
+    if (other && other.id !== client) throw new KernelError('conflict', `远程机器正在被另一台电脑（${other.name}）使用`)
+    const inputs = storedIn(request)
     const held = new Set(await this.#deps.store.has(inputs))
     const missing = inputs.filter((sha256) => !held.has(sha256))
     if (missing.length) throw new KernelError('refused', `远程机器上没有这些输入文件：${missing.join(', ')}`)
@@ -280,7 +275,7 @@ export class WorkerJobs {
     try {
       made = await this.#deps.run(
         job.backend,
-        mapInputs(job.request, (ref) => this.#deps.store.path(ref.match(STORED)?.[1] ?? '')),
+        (dir) => this.#inputsIn(job.request, dir),
         {
           signal,
           progress: (progress) => this.#noted(job, { type: 'progress', ...progress }),
@@ -296,6 +291,23 @@ export class WorkerJobs {
       return this.#record(job, { type: 'failed', reason: error instanceof Error ? error.message : String(error), gpuSeconds: gpuSeconds() })
     }
     await this.#record(job, { type: 'done', ...made, gpuSeconds: gpuSeconds() })
+  }
+
+  /**
+   * `request` with each of the store's files it reads linked into `dir`, the run's folder, under its hash and the
+   * extension the client gave it: a backend may tell a format by the extension, which the store's names lack. The store
+   * and the requests' folders are both in the data folder, so a link costs no copy.
+   */
+  async #inputsIn(request: JobRequest, dir: string): Promise<JobRequest> {
+    const linked = new Map<string, string>()
+    for (const ref of inputsOf(request)) {
+      if (linked.has(ref)) continue
+      const [, sha256 = '', extension = ''] = ref.match(STORED) ?? []
+      const name = join(dir, `${sha256}${extension}`)
+      await link(this.#deps.store.path(sha256), name)
+      linked.set(ref, name)
+    }
+    return mapInputs(request, (ref) => linked.get(ref) ?? ref)
   }
 
   /** Records an event the run goes on without, such as its progress: one that cannot be written is only logged. */
@@ -414,7 +426,7 @@ export class WorkerJobs {
       await job.writing
       await rm(this.#file(job.id), { force: true })
     }
-    const referenced = new Set([...this.#jobs.values()].flatMap((job) => [...inputsOf(job.request), ...job.files]))
+    const referenced = new Set([...this.#jobs.values()].flatMap((job) => [...storedIn(job.request), ...job.files]))
     await this.#deps.store.sweep(referenced, now)
   }
 
