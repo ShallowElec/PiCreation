@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import type * as FsPromises from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
@@ -13,6 +14,19 @@ const sharp = vi.hoisted(() => ({ loaded: false }))
 vi.mock('sharp', () => {
   sharp.loaded = true
   return { default: () => undefined }
+})
+
+// Lets a test hold a removal back, to run two workers' steps in a chosen order.
+const fs = vi.hoisted(() => ({ beforeRm: undefined as ((path: string) => Promise<void>) | undefined }))
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof FsPromises>()
+  return {
+    ...actual,
+    rm: async (...args: Parameters<typeof actual.rm>) => {
+      await fs.beforeRm?.(String(args[0]))
+      return actual.rm(...args)
+    },
+  }
 })
 
 const TOKEN = 'client-token'
@@ -134,4 +148,47 @@ it('takes over the lock of a worker that died', async () => {
   const unlock = await lockWorker(data)
   expect(await readFile(join(data, 'worker.pid'), 'utf8')).toBe(String(process.pid))
   await unlock()
+})
+
+it('lets one of two workers taking over a dead one’s lock at once have it', async () => {
+  const data = await mkdtemp(join(dir, 'race-'))
+  const { pid } = spawnSync(process.execPath, ['-e', ''])
+  await writeFile(join(data, 'worker.pid'), String(pid))
+  // The lock's second removal waits until one worker has it: a worker that read the dead pid and removes the lock
+  // only then would take it from that worker.
+  let locked = (): void => undefined
+  const gate = new Promise<void>((resolve) => (locked = resolve))
+  let removals = 0
+  fs.beforeRm = async (path) => {
+    if (path.endsWith('worker.pid') && ++removals === 2) await gate
+  }
+  const attempts = [lockWorker(data), lockWorker(data)]
+  void Promise.race(attempts).then(locked, locked)
+  const results = await Promise.allSettled(attempts)
+  fs.beforeRm = undefined
+  const won = results.filter((result) => result.status === 'fulfilled')
+  expect(won).toHaveLength(1)
+  expect(results.find((result) => result.status === 'rejected')?.reason).toMatchObject({
+    message: expect.stringContaining(`pid ${process.pid}`),
+  })
+  expect(await readdir(data)).toEqual(['worker.pid'])
+  await won[0]?.value()
+})
+
+it('takes over the lock of a worker that died while taking over a dead one’s', async () => {
+  const data = await mkdtemp(join(dir, 'stale-takeover-'))
+  const [first, second] = [spawnSync(process.execPath, ['-e', '']).pid, spawnSync(process.execPath, ['-e', '']).pid]
+  await writeFile(join(data, 'worker.pid'), String(first))
+  await writeFile(join(data, `worker.pid.takeover-${first}`), String(second))
+  const unlock = await lockWorker(data)
+  expect(await readdir(data)).toEqual(['worker.pid'])
+  await unlock()
+})
+
+it('leaves a lock another worker took when it unlocks', async () => {
+  const data = await mkdtemp(join(dir, 'taken-'))
+  const unlock = await lockWorker(data)
+  await writeFile(join(data, 'worker.pid'), String(process.ppid))
+  await unlock()
+  expect(await readFile(join(data, 'worker.pid'), 'utf8')).toBe(String(process.ppid))
 })

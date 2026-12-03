@@ -112,26 +112,52 @@ export async function lockWorker(dataDir: string): Promise<() => Promise<void>> 
   const mine = `${lock}.${randomUUID()}`
   await writeFile(mine, String(process.pid), { mode: 0o600 })
   try {
-    for (;;) {
-      try {
-        await link(mine, lock)
-        return () => rm(lock, { force: true })
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-      }
-      const held = await readFile(lock, 'utf8').catch((error: unknown) => {
-        // Its worker stopped meanwhile.
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
-        throw error
-      })
-      if (held === null) continue
-      const pid = Number(held)
-      if (alive(pid)) throw new Error(`another worker (pid ${pid}) is running on ${dataDir}`)
-      await rm(lock, { force: true })
-    }
+    await hold(lock, mine, dataDir)
   } finally {
     await rm(mine, { force: true })
   }
+  return () => release(lock)
+}
+
+/**
+ * Links `mine` to the name `lock`. A lock whose holder died is removed only under a second lock named after that pid,
+ * and only while it still holds that pid: of several workers taking it over at once, one removes it and links its own,
+ * and the others find that one's pid. The second lock is taken over the same way if its holder died meanwhile.
+ */
+async function hold(lock: string, mine: string, dataDir: string): Promise<void> {
+  for (;;) {
+    try {
+      await link(mine, lock)
+      return
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    }
+    const pid = await holder(lock)
+    if (pid === null) continue
+    if (alive(pid)) throw new Error(`another worker (pid ${pid}) is running on ${dataDir}`)
+    const takeover = `${lock}.takeover-${pid}`
+    await hold(takeover, mine, dataDir)
+    try {
+      if ((await holder(lock)) === pid) await rm(lock, { force: true })
+    } finally {
+      await release(takeover)
+    }
+  }
+}
+
+/** The pid in lock file `lock`; null when there is none. */
+async function holder(lock: string): Promise<number | null> {
+  const held = await readFile(lock, 'utf8').catch((error: unknown) => {
+    // Its worker stopped meanwhile.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  })
+  return held === null ? null : Number(held)
+}
+
+/** Removes lock file `lock` if this process holds it, so a lock another worker took is left alone. */
+async function release(lock: string): Promise<void> {
+  if ((await holder(lock)) === process.pid) await rm(lock, { force: true })
 }
 
 /** Writes `<data>/worker.json` for the worker listening on `port`; the function returned removes it. */
