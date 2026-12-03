@@ -122,7 +122,8 @@ it('getting models onto a machine has it download one it can fetch itself, and s
 
 it.each([
   ['holds them already', ROOM, [{ machine: ROOM.id, present: true }], '已在这里'],
-  ['has no room for them', machine('m-bbbbbbbbbb', '小机器', 5e9), undefined, '还差 15.0 GB'],
+  ['has no room for them', machine('m-bbbbbbbbbb', '小机器', 5e9), undefined, '还差 17.1 GB'],
+  ['would have less than the reserve left', machine('m-bbbbbbbbbb', '小机器', 21e9), undefined, '还差 1.1 GB'],
 ] as [string, MachineInfo, LibraryModel['machines'] | undefined, string][])(
   'a machine that %s cannot be picked to get models onto, and says why',
   async (_, m, on, why) => {

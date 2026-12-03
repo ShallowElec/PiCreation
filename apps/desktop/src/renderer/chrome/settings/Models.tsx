@@ -6,7 +6,7 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type RefObject } from 'react'
 import type { BackendInfo, Contribution } from '@picreation/kernel/shared/api'
-import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
+import { RESERVE, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { money } from '@picreation/kernel/shared/image'
 import {
   LIBRARY_FAMILIES,
@@ -856,8 +856,9 @@ function SelectionBar({
 }
 
 /**
- * The machines `models` can be got onto, each with its state, its rate and its disk's free space once they are there;
- * one that holds them all or has no room for them cannot be picked. A model the library knows where it came from the
+ * The machines `models` can be got onto, each with its state, its rate and its disk's free space once they are there
+ * and the worker's reserve is kept; one that holds them all or has no room for them with that reserve cannot be picked,
+ * as the kernel would refuse it. A model the library knows where it came from the
  * machine downloads itself; any other is sent from this machine.
  */
 export function DownloadTo({ models, machines, close }: { models: LibraryModel[]; machines: MachineInfo[]; close(): void }) {
@@ -866,7 +867,7 @@ export function DownloadTo({ models, machines, close }: { models: LibraryModel[]
       <div className="menu-head">下载到</div>
       {machines.map((m) => {
         const need = models.filter((x) => !x.machines.some((p) => p.machine === m.id && p.present))
-        const after = m.disk && m.disk.free - need.reduce((sum, x) => sum + x.size, 0)
+        const after = m.disk && m.disk.free - RESERVE - need.reduce((sum, x) => sum + x.size, 0)
         const why = !need.length
           ? '已在这里'
           : after !== undefined && after < 0

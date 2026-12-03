@@ -6,9 +6,9 @@
  */
 import { basename, extname, relative, sep } from 'node:path'
 import type { DownloadRequest } from '@picreation/plugin-api'
-import { RESERVE } from '../fileStore'
 import { RunFailure } from '../runs'
 import type { AskAnswer, AskRequest } from '../shared/ask'
+import { RESERVE } from '../shared/calls/machines'
 import { sourceOf, type LibraryEntry } from '../shared/models'
 import { KernelError } from '../shared/rpc'
 import type { Machine } from './machine'
