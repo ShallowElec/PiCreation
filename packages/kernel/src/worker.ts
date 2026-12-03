@@ -7,6 +7,7 @@
 import { randomUUID } from 'node:crypto'
 import { link, mkdir, readdir, readFile, rm, statfs, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { z } from 'zod'
 import type { FileStore } from './fileStore'
 import type { Gpu } from './gpu/probe'
 import { writeAtomic } from './project'
@@ -27,14 +28,15 @@ const WORKER_FILE = 'worker.json'
 /** Holds the pid of the worker running on a data folder, so a second one is refused. */
 const LOCK_FILE = 'worker.pid'
 
-/** What `<data>/worker.json` holds while a worker runs. */
-interface WorkerFile {
-  port: number
-  token: string
-  protocol: number
-  version: string
-  pid: number
-}
+/** What `<data>/worker.json` holds while a worker runs; its client reads it back through ssh (`ssh/bootstrap.ts`). */
+export const workerFileSchema = z.object({
+  port: z.number(),
+  token: z.string(),
+  protocol: z.number(),
+  version: z.string(),
+  pid: z.number(),
+})
+export type WorkerFile = z.infer<typeof workerFileSchema>
 
 /**
  * The calls of `CALLS` a worker answers: those on what its machine has. Projects, documents, views, delivery, the
