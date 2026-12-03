@@ -177,6 +177,19 @@ it('keeps what a job made until a day after its client acknowledged it, then rem
   expect(await readdir(join(dir, 'jobs'))).toEqual([])
 })
 
+it.each([
+  [0, ['queued', 'running', 'done', 'acked']],
+  [3, ['acked']],
+])('ends the events of an acknowledged job, asked from %i', async (from, types) => {
+  const jobs = await start()
+  const id = await jobs.submit('b', REQUEST, 'c')
+  const ended = events(jobs, id)
+  await (await run(0)).make('picture')
+  await ended
+  await jobs.ack(id)
+  expect((await events(jobs, id, from)).map((event) => event.type)).toEqual(types)
+})
+
 it('ends a job that was running when the worker stopped as interrupted, saying why', async () => {
   const jobs = await start()
   const id = await jobs.submit('b', REQUEST, 'c')

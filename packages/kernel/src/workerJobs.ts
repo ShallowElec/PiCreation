@@ -349,8 +349,8 @@ export class WorkerJobs {
     const job = this.#jobs.get(id)
     if (!job) return null
     for (const event of job.events) if (event.seq >= from) listener(event)
-    const last = job.events.at(-1)
-    if (last && ENDED.has(last.type as JobStatus)) {
+    // From the events written, not the status, which changes before its event is: an acknowledgement follows the end.
+    if (job.events.some((event) => ENDED.has(event.type as JobStatus))) {
       ended()
       return () => undefined
     }
