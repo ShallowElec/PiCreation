@@ -4,6 +4,9 @@
  * `--data`, and `picreation-kernel pair …` makes a code a device pairs with, both through its admin channel. `picreation-kernel mcp` is an external agent's MCP
  * over stdio, proxied to the running kernel's `/mcp` (see `mcp/stdio.ts`).
  *
+ * `--worker` runs it as a worker instead (see `worker.ts`): on 127.0.0.1 only, without projects, page, admin channel or
+ * MCP, and it writes `<data>/worker.json` once it listens.
+ *
  * `--host` and `--port` are where the kernel always listens, or with `--next-free-port` the next free port above a taken
  * one; turning on remote access through the admin channel adds a second listener for the network (see `remote.ts`). `--tls-cert` and `--tls-key` make the first one HTTPS.
  *
@@ -24,6 +27,8 @@ import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
 import { mcpCommand, publishMcp } from './mcp/stdio'
 import { CATALOG_URL } from './pluginCatalog'
+import type { TlsFiles } from './shared/admin'
+import { lockWorker, publishWorker, workerRefusal } from './worker'
 
 /** What the kernel tells the shell that started it. */
 export type KernelReport =
@@ -39,6 +44,9 @@ const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1
   [--sample-board <file.picreation>]
   [--allow-unlisted-plugins] [--plugin-catalog <url|path>]
   [--plugin-catalog-key <public-key.pem>] [--fake-backend] [--fake-agent] [--app-version <version>]
+picreation-kernel --worker --data <dir> [--port 0 [--next-free-port]] [--builtin-plugins <dir>] [--plugins <dir>]...
+  [--allow-unlisted-plugins] [--plugin-catalog <url|path>] [--plugin-catalog-key <public-key.pem>] [--fake-backend]
+  [--app-version <version>], with its client's token in PICREATION_TOKEN (random without it)
 picreation-kernel tokens create|list|revoke --data <dir> ...
 picreation-kernel pair --data <dir> --role editor|viewer|--scopes <scopes> --expires <n>d|<n>h|never
 picreation-kernel mcp --data <dir> | --url <url>, with an agent's token in PICREATION_MCP_TOKEN
@@ -97,14 +105,21 @@ const { values } = parseArgs({
     'fake-backend': { type: 'boolean', default: false },
     'fake-agent': { type: 'boolean', default: false },
     'app-version': { type: 'string' },
+    worker: { type: 'boolean', default: false },
   },
 })
 /** Settles once the message is on its way, so the kernel can exit right after without losing it. */
 const report = (message: KernelReport) =>
   new Promise<void>((resolve) => (process.send ? process.send(message, undefined, {}, () => resolve()) : resolve()))
 
-if (!values.data || !values.projects || !values['tls-cert'] !== !values['tls-key']) {
+const { worker } = values
+if (!values.data || (!worker && !values.projects) || !values['tls-cert'] !== !values['tls-key']) {
   console.error(USAGE)
+  process.exit(2)
+}
+const notWorker = worker && workerRefusal(values)
+if (notWorker) {
+  console.error(notWorker)
   process.exit(2)
 }
 const tls = values['tls-cert'] && values['tls-key'] ? { cert: resolve(values['tls-cert']), key: resolve(values['tls-key']) } : null
@@ -116,14 +131,26 @@ const dataDir = resolve(values.data)
 const secret = adminSecret()
 const mcpUrl = (served: Server) => new URL('mcp', served.url).href
 
+// Taken before the kernel reads anything of the data folder, which a second worker would share.
+let unlock: () => Promise<void> = async () => undefined
+if (worker) {
+  try {
+    unlock = await lockWorker(dataDir)
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error))
+    process.exit(1)
+  }
+}
+
 let kernel: Kernel
 let server: Server
+/** Removes what the kernel wrote for others to find it by. */
 let unpublish: () => Promise<void>
-let unpublishMcp: () => Promise<void>
 try {
   kernel = await createKernel({
     dataDir,
-    projectsDir: resolve(values.projects),
+    // Only a worker comes without `--projects`: the options were refused above otherwise.
+    ...(values.projects === undefined ? { worker: true as const } : { projectsDir: resolve(values.projects) }),
     ...(values['builtin-plugins'] ? { builtInPlugins: resolve(values['builtin-plugins']) } : {}),
     pluginDirs: values.plugins.map((dir) => resolve(dir)),
     ...(values['sample-board'] ? { sampleBoard: resolve(values['sample-board']) } : {}),
@@ -136,9 +163,19 @@ try {
     token,
     // Without an IPC channel there is no shell to tell, and `report` sends nothing.
     proxyChanged: (proxy) => void report({ type: 'proxy', proxy }),
-    // The network gets the same web UI and no admin channel, which only this machine may use.
-    listen: (served, host, port, remoteTls) =>
-      serve(served, { host, port, ...(remoteTls ? { tls: remoteTls } : {}), ...(values.web ? { webRoot: resolve(values.web) } : {}) }),
+    // The network gets the same web UI and no admin channel, which only this machine may use. A worker gets no
+    // listener, so not even a `remote.json` in its data folder can put it on a network.
+    ...(worker
+      ? {}
+      : {
+          listen: (served: Kernel, host: string, port: number, remoteTls: TlsFiles | null) =>
+            serve(served, {
+              host,
+              port,
+              ...(remoteTls ? { tls: remoteTls } : {}),
+              ...(values.web ? { webRoot: resolve(values.web) } : {}),
+            }),
+        }),
     // Asked for by the admin channel, which `server` below serves, so it listens by then. This process's own Node and
     // file, both absolute, run the stdio proxy whatever started the kernel, a shell or a person at a terminal.
     mcpLaunch: () => ({ url: mcpUrl(server), command: process.execPath, args: [fileURLToPath(import.meta.url)], dataDir }),
@@ -147,12 +184,19 @@ try {
     host: values.host,
     port: Number(values.port),
     nextFree: values['next-free-port'],
-    adminSecret: secret,
+    ...(worker ? {} : { adminSecret: secret }),
     ...(tls ? { tls } : {}),
     ...(values.web ? { webRoot: resolve(values.web) } : {}),
   })
-  unpublish = await publishAdmin(dataDir, server.port, tls !== null, secret)
-  unpublishMcp = await publishMcp(dataDir, mcpUrl(server))
+  if (worker) unpublish = await publishWorker(dataDir, server.port, token, kernel.version)
+  else {
+    const unpublishAdmin = await publishAdmin(dataDir, server.port, tls !== null, secret)
+    const unpublishMcp = await publishMcp(dataDir, mcpUrl(server))
+    unpublish = async () => {
+      await unpublishMcp()
+      await unpublishAdmin()
+    }
+  }
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error)
   console.error('[kernel] could not start:', error)
@@ -160,18 +204,21 @@ try {
   process.exit(1)
 }
 
-// A shell keeps the token to itself; its log need not have it.
-console.log(`[kernel] PiCreation ${kernel.version} on ${process.send ? server.url : `${server.url}?token=${encodeURIComponent(token)}`}`)
+// A shell keeps the token to itself, and a worker's client reads it from worker.json; their logs need not have it.
+console.log(
+  `[kernel] PiCreation ${kernel.version} on ${process.send || worker ? server.url : `${server.url}?token=${encodeURIComponent(token)}`}`,
+)
 await report({ type: 'ready', port: server.port })
 
 let stopping = false
 async function stop(): Promise<void> {
   if (stopping) return
   stopping = true
-  await unpublishMcp()
   await unpublish()
   await server.close()
   await kernel.close()
+  // Only now may another worker use the data folder.
+  await unlock()
   process.exit(0)
 }
 process.on('SIGINT', () => void stop())
