@@ -22,8 +22,8 @@ import type {
 import { z } from 'zod'
 import type { BackendCalls, Backends, Call } from '../backend'
 import type { HeldModel } from '../modelLibrary'
-import type { BackendInfo, Plugins } from '../shared/api'
-import type { MachineInfo, MachineState, NewMachine, TransportConfig } from '../shared/calls/machines'
+import type { BackendInfo, GpuState, Plugins } from '../shared/api'
+import type { MachineHardware, MachineInfo, MachineState, NewMachine, TransportConfig } from '../shared/calls/machines'
 import { inputsOf, mapInputs, type WorkerClaim, type WorkerHello, type WorkerState } from '../shared/calls/worker'
 import { ASSET_TYPES } from '../shared/image'
 import {
@@ -60,7 +60,7 @@ export interface Pending {
 }
 
 /** A machine as `machines.json` keeps it, with its token, which the file does not hold. */
-export interface MachineRecord extends Omit<NewMachine, 'transport'>, Pick<MachineInfo, 'cap' | 'idleMinutes'> {
+export interface MachineRecord extends Omit<NewMachine, 'transport'>, Pick<MachineInfo, 'cap' | 'idleMinutes'>, MachineHardware {
   id: string
   transport: TransportConfig
   known?: KnownBackend[]
@@ -94,6 +94,8 @@ export interface MachineDeps {
   transport(config: TransportConfig): Transport
   /** The machine's record changed: its known backends or its pending messages. */
   changed(): void
+  /** What pages see of the machine changed (`info`): its state, name, backends, models or hardware. */
+  shown(): void
   log(message: string): void
   /** How long to wait before trying to reconnect the `attempt`th time in a row, from 1. */
   retryMs(attempt: number): number
@@ -210,6 +212,17 @@ function checked<T>(schema: z.ZodType<T>, value: unknown): T {
 
 /** `data`, an event's, as `schema` reads it (`checked`). */
 const heard = <T>(schema: z.ZodType<T>, data: string): T => checked(schema, JSON.parse(data))
+
+const diskSchema = z.object({ free: z.number().nonnegative(), size: z.number().nonnegative() })
+/** The worker's GPUs, which pages show as they are: names and figures only. */
+const gpuDevices = z.array(
+  z.object({
+    index: count,
+    name: z.string().max(200),
+    totalBytes: z.number().nonnegative(),
+    usedBytes: z.number().nonnegative().optional(),
+  }),
+)
 
 /**
  * A choice as offered here: the worker's paths of its files mean nothing on this machine, and its names match none
@@ -329,10 +342,21 @@ export class Machine {
   }
 
   info(): MachineInfo {
-    const { known: _known, pending: _pending, models: _models, logins: _logins, upload: _upload, transport: t, ...shown } = this.#record
+    const { known, pending: _pending, models, logins: _logins, upload: _upload, transport: t, ...shown } = this.#record
     const transport: MachineInfo['transport'] =
       t.kind === 'direct' ? { kind: t.kind, url: t.url } : { kind: t.kind, host: t.host, port: t.port, user: t.user, dataDir: t.dataDir }
-    return { ...shown, transport, state: this.#state }
+    const connected = this.#connectedNow()
+    const engines = (known ?? []).map((b) => ({
+      id: `${b.id}@${this.id}`,
+      name: b.name,
+      ready: connected && b.catalog.ready,
+      ...(b.catalog.problem ? { problem: b.catalog.problem } : {}),
+    }))
+    return { ...shown, transport, state: this.#state, engines, models: (models ?? []).filter((m) => m.present).length }
+  }
+
+  #connectedNow(): boolean {
+    return this.#client !== null && this.#state.state === 'connected'
   }
 
   get name(): string {
@@ -444,7 +468,7 @@ export class Machine {
 
   /** Offers each backend the worker was last known to have, ready only while connected, and takes away the others. */
   #declare(): void {
-    const connected = this.#client !== null && this.#state.state === 'connected'
+    const connected = this.#connectedNow()
     const known = this.#record.known ?? []
     const ids = new Set(known.map((b) => `${b.id}@${this.id}`))
     for (const id of this.#declared) if (!ids.has(id)) this.#d.backends.undeclare(id)
@@ -466,6 +490,7 @@ export class Machine {
       this.#d.backends.library(id, connected ? (b.library ?? null) : null)
     }
     this.#declared = ids
+    this.#d.shown()
   }
 
   /** Keeps the connection up: tries again after a temporary failure, waiting longer each time, until stopped. */
@@ -473,8 +498,9 @@ export class Machine {
     let claim = takeOver
     for (let attempt = 0; !signal.aborted; attempt++) {
       if (attempt > 0) {
-        this.#set({ state: 'lost' })
-        await pause(this.#d.retryMs(attempt), signal)
+        const wait = this.#d.retryMs(attempt)
+        this.#set({ state: 'lost', retries: attempt - 1, retryAt: Date.now() + wait })
+        await pause(wait, signal)
         if (signal.aborted) return
       } else this.#set({ state: 'connecting' })
       try {
@@ -514,6 +540,7 @@ export class Machine {
     const client = new WorkerClient(baseUrl, token, signal)
     const hello = await client.call<WorkerHello>('workerHello', [])
     if (hello.protocol !== WORKER_PROTOCOL) throw new Error(`远程机器上的 PiCreation ${hello.version} 和这台电脑上的版本不兼容`)
+    this.#record = { ...this.#record, disk: checked(diskSchema, { free: hello.free, size: hello.size }) }
     const claim = await client.call<WorkerClaim>('workerClaim', [this.#d.client.id, this.#d.client.name, takeOver])
     if (!claim.ok) {
       if (this.#loop?.signal === loop) await this.stop({ state: 'in_use', by: claim.by })
@@ -535,6 +562,10 @@ export class Machine {
           this.#heardDownloads(downloads, net)
           continue
         }
+        if (type === 'gpu') {
+          this.#gpus(JSON.parse(data) as GpuState)
+          continue
+        }
         if (type === 'backend') state = { ...state, backend: JSON.parse(data) as BackendInfo }
         else if (type === 'plugins') state = { ...state, plugins: JSON.parse(data) as Plugins }
         else continue
@@ -547,6 +578,7 @@ export class Machine {
     try {
       state = await client.call<WorkerState>('workerState', [])
       this.#record = { ...this.#record, known: knownOf(state.backend, state.plugins) }
+      this.#gpus(state.gpu)
       this.#hold(state.models.models, true)
       this.#heardDownloads(state.downloads.downloads, state.downloads.net)
       await this.#mirror(client)
@@ -565,6 +597,16 @@ export class Machine {
   }
 
   /**
+   * The worker's GPUs, as its monitor tells them; kept with the record, which is saved with its next change, so a page
+   * shows them while the machine is away too.
+   */
+  #gpus(gpu: GpuState): void {
+    const devices = checked(gpuDevices, gpu.devices)
+    this.#record = { ...this.#record, gpus: devices }
+    this.#d.shown()
+  }
+
+  /**
    * The worker's library lists `listed` now: the model library hears what the machine holds, and the record keeps it.
    * A model it no longer lists stays, not present, until the next `full` list, which a connection starts with.
    */
@@ -573,6 +615,7 @@ export class Machine {
     this.#record = { ...this.#record, models }
     this.#d.held(this.id, models)
     this.#d.changed()
+    this.#d.shown()
   }
 
   /** The worker's downloads are `downloads` now, and its network settings `net` when told. */

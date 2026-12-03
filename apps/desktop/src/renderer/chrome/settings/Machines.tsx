@@ -1,0 +1,274 @@
+/**
+ * 远程机器 in 引擎与平台: a card for each machine whose GPU runs pictures through its worker, with where the connection
+ * stands, what the machine has and what can be done with it, and the tile that starts adding one (AddMachine.tsx).
+ * The kernel tells the machines on the channel `machines`; this part asks once for them when the page has none yet.
+ */
+import { useEffect, useState, type KeyboardEvent } from 'react'
+import type { GpuState } from '@picreation/kernel/shared/api'
+import type { KeyProtection, MachineInfo, MachineState } from '@picreation/kernel/shared/calls/machines'
+import { gb } from '@picreation/kernel/shared/gpu'
+import { money } from '@picreation/kernel/shared/image'
+import * as act from '../../actions'
+import { api } from '../../bridge'
+import { Again, Engine as EngineIcon, Folder, IconButton, Link, Machine as MachineIcon, Plus, Terminal, Trash, Unlink } from '../../icons'
+import { isEnter } from '../../keys'
+import { useStore, type Store } from '../../store'
+import { Card, Chip, CountBadge, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
+import { Meter } from '../../ui/meters'
+
+/** How a machine's state shows: the tone of its dot and its words. A lost connection counts down to its next try at `now`. */
+export function machineLook(state: MachineState, now: number): { tone: Tone; label: string } {
+  switch (state.state) {
+    case 'connecting':
+      return { tone: 'info', label: '正在连接' }
+    case 'connected':
+      return { tone: 'ok', label: '已连接' }
+    case 'disconnected':
+      return { tone: 'neutral', label: '已断开' }
+    case 'failed':
+      return { tone: 'danger', label: '连接失败' }
+    case 'in_use':
+      return { tone: 'warn', label: `正在被 ${state.by} 使用` }
+    case 'lost': {
+      const seconds = Math.ceil((state.retryAt - now) / 1000)
+      const next = seconds > 0 ? `下次 ${seconds} 秒后` : '正在重连'
+      return { tone: 'warn', label: state.retries > 0 ? `连接中断（重试 ${state.retries} 次，${next}）` : `连接中断（${next}）` }
+    }
+  }
+}
+
+/** The time, again each second while `ticking`, so a countdown moves. */
+function useNow(ticking: boolean): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!ticking) return
+    setNow(Date.now())
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [ticking])
+  return now
+}
+
+/** The machines, asked for once while the page has none, and again after a failed ask on request. */
+function useMachines(store: Store) {
+  const machines = useStore(store, (s) => s.machines)
+  const [error, setError] = useState<string | null>(null)
+  const [asked, setAsked] = useState(0)
+  useEffect(() => {
+    if (machines !== null) return
+    let gone = false
+    setError(null)
+    api.machinesList().then(
+      // The channel may have told a newer list meanwhile, which stays.
+      (list) => !gone && store.state.machines === null && store.set({ machines: list }),
+      (error: unknown) => !gone && setError(act.reason(error)),
+    )
+    return () => {
+      gone = true
+    }
+  }, [machines, store, asked])
+  return { machines, error, again: () => setAsked(asked + 1) }
+}
+
+export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }) {
+  const { machines, error, again } = useMachines(store)
+  const now = useNow(machines?.machines.some((m) => m.state.state === 'lost') ?? false)
+  const list = machines?.machines ?? []
+  return (
+    <section className="engines-part" aria-label="远程机器">
+      <h3 className="machines-title">
+        远程机器
+        {list.length > 0 && <CountBadge count={list.length} />}
+      </h3>
+      {/* A list the kernel told since the ask failed is newer than the failure. */}
+      {machines === null && error ? (
+        <p className="engine-problem bad machines-error">
+          读不到远程机器：{error}
+          <button className="link" onClick={again}>
+            重试
+          </button>
+        </p>
+      ) : machines === null ? (
+        <p className="quiet">正在读取远程机器…</p>
+      ) : (
+        <div className="engine-grid">
+          {list.map((m) => (
+            <MachineCard key={m.id} m={m} keyProtection={machines.keyProtection} now={now} />
+          ))}
+          <button className="machine-add" onClick={onAdd}>
+            <Plus />
+            <span>添加机器</span>
+            {list.length === 0 && <small>用你自己的或租用的 Linux 机器的显卡生成，通过 SSH 连接。</small>}
+            <Chip icon={<Terminal />}>ssh</Chip>
+          </button>
+        </div>
+      )}
+    </section>
+  )
+}
+
+/** Where a machine is reached, as its card names it. */
+const hostOf = (t: MachineInfo['transport']) => (t.kind === 'ssh' ? t.host : new URL(t.url).host)
+
+function MachineCard({ m, keyProtection, now }: { m: MachineInfo; keyProtection: KeyProtection; now: number }) {
+  const [removing, setRemoving] = useState(false)
+  const look = machineLook(m.state, now)
+  const connected = m.state.state === 'connected'
+  const gpu = m.gpus?.[0]
+  return (
+    <Card className={`machine-card ${m.state.state}`}>
+      <header className="engine-card-head">
+        <span className="machine-title">
+          <MachineName m={m} />
+          <span className="machine-host ui-mono">
+            <Terminal />
+            {hostOf(m.transport)}
+          </span>
+        </span>
+        <Status tone={look.tone}>{look.label}</Status>
+      </header>
+      {m.state.state === 'failed' && <p className="engine-problem bad">{m.state.reason}</p>}
+      <span className="engine-chips">
+        {gpu && <Chip icon={<EngineIcon />}>{gpu.name}</Chip>}
+        {m.rate && <Chip tone="warn">{money(m.rate)}/时</Chip>}
+        {m.cap && <Chip>上限 {'hours' in m.cap ? `${m.cap.hours} 小时` : money(m.cap)}</Chip>}
+        {keyProtection === 'vault' && (
+          <span
+            className="machine-tip"
+            data-tip="没有可用的系统钥匙串，密钥存在 PiCreation 的数据文件夹里，能以你的身份运行程序的人都能读到"
+          >
+            <Chip tone="warn">密钥未放进系统钥匙串</Chip>
+          </span>
+        )}
+      </span>
+      {gpu && <Vram gpu={gpu} connected={connected} />}
+      {m.engines.length > 0 && (
+        <span className="machine-part">
+          <span className="machine-label">{connected ? '引擎' : '引擎，上次所见'}</span>
+          <span className="engine-chips">
+            {m.engines.map((e) => (
+              <Chip key={e.id} icon={<StatusDot tone={e.ready ? 'ok' : connected && e.problem ? 'warn' : 'neutral'} />}>
+                {e.name}
+              </Chip>
+            ))}
+          </span>
+        </span>
+      )}
+      <span className="machine-part">
+        <span className="machine-label">
+          {connected ? '模型' : '模型，上次所见'}
+          <CountBadge count={m.models} />
+        </span>
+        {m.disk && m.disk.size > 0 && (
+          <Meter
+            max={m.disk.size}
+            label="磁盘"
+            valueText={`${gb(m.disk.size - m.disk.free)} / ${gb(m.disk.size)}`}
+            segments={[{ value: m.disk.size - m.disk.free }]}
+          />
+        )}
+      </span>
+      {m.transport.kind === 'ssh' && (
+        <Stat label="数据文件夹" mono>
+          <span className="machine-folder">
+            <Folder />
+            {m.transport.dataDir}
+          </span>
+        </Stat>
+      )}
+      {removing ? (
+        <div className="machine-remove">
+          <p>移除后，在这台机器上运行的任务会被取消，这台电脑不再连接它。</p>
+          <button className="pill danger" onClick={() => void api.machinesRemove(m.id).catch(act.failed)}>
+            移除
+          </button>
+          <button className="pill" onClick={() => setRemoving(false)}>
+            取消
+          </button>
+        </div>
+      ) : (
+        <div className="engine-actions">
+          <ConnectButton m={m} />
+          <IconButton label="移除" onClick={() => setRemoving(true)}>
+            <Trash />
+          </IconButton>
+        </div>
+      )}
+    </Card>
+  )
+}
+
+/** The machine's first GPU's memory, as last heard while it is not connected. */
+function Vram({ gpu, connected }: { gpu: GpuState['devices'][number]; connected: boolean }) {
+  const label = connected ? '显存' : '显存，上次所见'
+  if (gpu.usedBytes === undefined || !connected)
+    return <Meter max={gpu.totalBytes} label={label} valueText={gb(gpu.totalBytes)} value={0} />
+  return <Meter max={gpu.totalBytes} label={label} valueText={`${gb(gpu.usedBytes)} / ${gb(gpu.totalBytes)}`} value={gpu.usedBytes} />
+}
+
+/** What connecting to the machine needs now: stop, start again, try again, or take it over from the other computer. */
+function ConnectButton({ m }: { m: MachineInfo }) {
+  const connect = (takeOver?: boolean) => void api.machinesConnect(m.id, takeOver).catch(act.failed)
+  switch (m.state.state) {
+    case 'disconnected':
+      return (
+        <IconButton label="连接" onClick={() => connect()}>
+          <Link />
+        </IconButton>
+      )
+    case 'failed':
+      return (
+        <IconButton label="重试" onClick={() => connect()}>
+          <Again />
+        </IconButton>
+      )
+    case 'in_use':
+      return (
+        <IconButton label="接管这台机器" onClick={() => connect(true)}>
+          <Link />
+        </IconButton>
+      )
+    case 'connected':
+    case 'connecting':
+    case 'lost':
+      return (
+        <IconButton label="断开" onClick={() => void api.machinesDisconnect(m.id).catch(act.failed)}>
+          <Unlink />
+        </IconButton>
+      )
+  }
+}
+
+/** The machine's name, which a click turns into a field: Enter or leaving it saves, Escape keeps the name. */
+function MachineName({ m }: { m: MachineInfo }) {
+  const [editing, setEditing] = useState(false)
+  if (!editing)
+    return (
+      <button className="machine-name" aria-label={`重命名 ${m.name}`} data-tip="重命名" onClick={() => setEditing(true)}>
+        <MachineIcon />
+        {m.name}
+      </button>
+    )
+  const save = (name: string) => {
+    setEditing(false)
+    if (name.trim() && name.trim() !== m.name) void api.machinesRename(m.id, name.trim()).catch(act.failed)
+  }
+  const key = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (isEnter(e)) e.currentTarget.blur()
+    if (e.key !== 'Escape') return
+    // The name, not the place, takes this Escape.
+    e.stopPropagation()
+    setEditing(false)
+  }
+  return (
+    <input
+      className="machine-name-field"
+      aria-label="机器名称"
+      defaultValue={m.name}
+      maxLength={80}
+      autoFocus
+      onKeyDown={key}
+      onBlur={(e) => editing && save(e.currentTarget.value)}
+    />
+  )
+}

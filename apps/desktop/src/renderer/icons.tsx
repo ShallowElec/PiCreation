@@ -146,6 +146,53 @@ export const Engine = () => (
   </Icon>
 )
 
+/** A remote machine: a server's two units, each with its light. */
+export const Machine = () => (
+  <Icon>
+    <rect x="3.5" y="4" width="17" height="7" rx="1.8" />
+    <rect x="3.5" y="13" width="17" height="7" rx="1.8" />
+    <path d="M7.5 7.5h.01M7.5 16.5h.01" strokeWidth={2.6} />
+  </Icon>
+)
+
+/** A shell on another machine: a prompt and its cursor, as an ssh address is reached. */
+export const Terminal = () => (
+  <Icon>
+    <rect x="3" y="4.5" width="18" height="15" rx="2" />
+    <path d="m7 9.5 3 2.5-3 2.5M12.5 15.5h4" />
+  </Icon>
+)
+
+/** Add one more. */
+export const Plus = () => (
+  <Icon>
+    <path d="M12 5v14M5 12h14" />
+  </Icon>
+)
+
+/** Connect: two links joined. */
+export const Link = () => (
+  <Icon>
+    <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1" />
+    <path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />
+  </Icon>
+)
+
+/** Disconnect: the links apart. */
+export const Unlink = () => (
+  <Icon>
+    <path d="M14.5 9.5 18.7 5.3M9.5 14.5l-4.2 4.2" />
+    <path d="M13 6.3l.7-.7a4 4 0 0 1 5.7 5.7l-.7.7M11 17.7l-.7.7a4 4 0 0 1-5.7-5.7l.7-.7" />
+  </Icon>
+)
+
+/** Done, or checked and fine. */
+export const Check = () => (
+  <Icon>
+    <path d="m5 12.5 4.5 4.5L19 7.5" />
+  </Icon>
+)
+
 /** The model sites: a globe. */
 export const Globe = () => (
   <Icon>

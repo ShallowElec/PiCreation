@@ -4246,6 +4246,400 @@ input.number {
   width: 240px;
 }
 
+/* ---- 远程机器 in 引擎与平台: a card per machine, laid out as an engine's, and the tile that adds one ---- */
+
+.machines-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.machines-error {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.machine-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 20px;
+}
+
+.machine-card:is(.connected, .connecting, .lost) {
+  background: oklch(0.975 0.014 85 / 0.06);
+}
+
+/* A long state, such as a lost connection's countdown, takes a line of its own under the name. */
+.machine-card .engine-card-head {
+  flex-wrap: wrap;
+}
+
+.machine-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.machine-name {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  color: var(--sr-t1);
+  font-size: 17px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.machine-name svg {
+  flex: none;
+  color: var(--sr-t3);
+}
+
+.machine-name-field {
+  width: 12em;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 8px;
+  outline: none;
+  background: oklch(0.975 0.014 85 / 0.1);
+  color: var(--sr-t1);
+  font-size: 15px;
+}
+
+.machine-host,
+.machine-folder {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--sr-t3);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.machine-host {
+  white-space: nowrap;
+}
+
+.machine-host svg,
+.machine-folder svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.machine-tip {
+  position: relative;
+  display: inline-flex;
+}
+
+.machine-part {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.machine-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--sr-t3);
+  font-size: 12px;
+}
+
+.machine-remove {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+}
+
+.machine-remove p {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--sr-t2);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.machine-add {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 220px;
+  padding: 24px;
+  border-radius: 16px;
+  background: oklch(0.975 0.014 85 / 0.028);
+  color: var(--sr-t2);
+  font-size: 14px;
+  text-align: center;
+  transition: background var(--sr-quick);
+}
+
+.machine-add:hover {
+  background: oklch(0.975 0.014 85 / 0.06);
+  color: var(--sr-t1);
+}
+
+.machine-add > svg {
+  width: 28px;
+  height: 28px;
+}
+
+.machine-add small {
+  max-width: 28ch;
+  color: var(--sr-t4);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+/* ---- adding a machine: its three steps abreast as wide as the page allows, each opening once the one before is done ---- */
+
+.add-machine-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.add-machine-head h3 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 500;
+}
+
+.add-machine-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  align-items: start;
+  gap: 18px;
+  margin-top: 20px;
+}
+
+.add-step {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px;
+  box-sizing: border-box;
+}
+
+.add-step.open {
+  background: oklch(0.975 0.014 85 / 0.06);
+}
+
+.add-step-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.add-step-n {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: oklch(0.975 0.014 85 / 0.12);
+  color: var(--sr-t2);
+  font-size: 12.5px;
+}
+
+.add-step.open .add-step-n {
+  background: var(--sr-star);
+  color: var(--sr-star-ink);
+}
+
+.add-field-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--sr-t3);
+  font-size: 12px;
+}
+
+.add-field-label svg {
+  width: 14px;
+  height: 14px;
+}
+
+.add-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.add-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--sr-ok-soft);
+  overflow-wrap: anywhere;
+}
+
+.add-field .add-field-label svg {
+  margin-left: auto;
+  color: var(--sr-ok);
+}
+
+.add-input {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.add-input input,
+.add-input-box {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 10px;
+  outline: none;
+  background: oklch(0.975 0.014 85 / 0.05);
+  color: var(--sr-t1);
+  font-size: 13px;
+}
+
+.add-input-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.add-input-box svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--sr-t3);
+}
+
+.add-input .add-input-box input {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  background: none;
+}
+
+.add-input input:focus,
+.add-input-box:focus-within {
+  background: oklch(0.975 0.014 85 / 0.1);
+}
+
+.add-keys {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.add-keys .ui-chip {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.add-confirm {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--sr-t2);
+  font-size: 13px;
+}
+
+.add-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.add-actions .pill.primary {
+  flex: 1;
+}
+
+.add-actions .pill:disabled {
+  opacity: 0.45;
+  box-shadow: none;
+}
+
+.add-disk {
+  display: grid;
+  grid-template-columns: minmax(6em, auto) 1fr;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  color: var(--sr-t2);
+  font-size: 13px;
+  text-align: left;
+  transition: background var(--sr-quick);
+}
+
+.add-disk:not(:disabled):hover,
+.add-disk.chosen {
+  background: oklch(0.975 0.014 85 / 0.08);
+}
+
+.add-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.add-row .add-input {
+  flex: 1;
+}
+
+.add-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.add-install-part {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.add-done {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+  background: var(--sr-ok-soft);
+}
+
+.add-done h4 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.add-done h4 svg {
+  color: var(--sr-ok);
+}
+
 /* A paragraph in a group where a setting would be: what to do elsewhere, with the commands to type. */
 .settings-text {
   margin: 0;
