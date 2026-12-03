@@ -77,7 +77,8 @@ export class IdleShutdown {
   #keptUntil = 0
   /**
    * The machine reached its cost cap, or the person asked for it to be shut down: it shuts down as soon as no job runs,
-   * whatever the idle minutes, and also with idle shutdown off, until that is set again.
+   * whatever the idle minutes, and also with idle shutdown off, until the settings are set again. The client tells it
+   * again after setting them while that still holds, so a raised cap brings the idle minutes back.
    */
   #soon = false
   #timer: NodeJS.Timeout | undefined
@@ -122,7 +123,7 @@ export class IdleShutdown {
     const read = settingsSchema.parse(settings)
     await writeAtomic(this.#d.file, JSON.stringify(read))
     this.#settings = read
-    if (!read.shutdown) this.#soon = false
+    this.#soon = false
     this.#schedule()
   }
 

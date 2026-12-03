@@ -800,6 +800,8 @@ export class Machine {
       this.#client = client
       this.#set({ state: 'connected' })
       this.#began()
+      // The idle settings just sent undid a shutdown at the cap the worker was told of in this session.
+      this.#capCheck()
       const update = this.#update
       if (update) void this.#prepare(update)
       await follow
@@ -999,11 +1001,15 @@ export class Machine {
     return this.#billing.end(at)
   }
 
-  /** Tells the worker whether and when to shut the machine down once idle, as the person set it here. */
+  /**
+   * Tells the worker whether and when to shut the machine down once idle, as the person set it here. That undoes a
+   * shutdown at the cap, so the cap is told again by the next `#capCheck` if the machine is still at it.
+   */
   async #idleSettings(client: WorkerClient): Promise<void> {
     const settings = { shutdown: this.#record.idleShutdown === true, minutes: this.#record.idleMinutes ?? IDLE_MINUTES }
     try {
       await client.call('idleSettings', [settings])
+      this.#capTold = false
     } catch (error) {
       // The machine still runs pictures; it is not shut down when idle, which its card shows, and the next connect tries again.
       if (!(error instanceof KernelError)) throw error
