@@ -1,11 +1,14 @@
 import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
+import type { MachineInfo, MachineState } from '@picreation/kernel/shared/calls/machines'
+import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
+import type { LibraryEntry } from '@picreation/kernel/shared/models'
 import { useState } from 'react'
 import { expect, it, vi } from 'vitest'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
-import { DraftBar } from './RecipeBar'
+import { DraftBar, NodeBar } from './RecipeBar'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test. An open menu listens
@@ -205,6 +208,73 @@ it('keeps where a model runs once it is chosen', async () => {
   expect(runOn).toHaveBeenCalledWith('sketch', 'other')
 })
 
+const ROOM = 'm-aaaaaaaaaa'
+
+/**
+ * `sketch` here and on remote machine 机房 in `state`, which is billed at a rate and connected or not, with the chooser
+ * of where it runs open.
+ */
+async function remotely(state: MachineState) {
+  noFavourites()
+  const store = firstRun()
+  const machine: MachineInfo = {
+    id: ROOM,
+    name: '机房',
+    transport: { kind: 'direct', url: 'http://127.0.0.1:9' },
+    billed: true,
+    rate: { amount: 2.6, currency: 'CNY' },
+    state,
+    engines: [{ id: `gpu@${ROOM}`, name: '演示后端', ready: state.state === 'connected' }],
+    models: 1,
+  }
+  store.set({ machines: { keyProtection: 'keychain', machines: [machine] } })
+  const info = reported(true)
+  const backend = {
+    ...info,
+    models: [...info.models, model('sketch', `gpu@${ROOM}`)],
+    backends: [
+      ...info.backends,
+      {
+        id: `gpu@${ROOM}`,
+        name: '演示后端（机房）',
+        plugin: 'r',
+        machine: ROOM,
+        billed: true,
+        ready: state.state === 'connected',
+        offers: offered,
+      },
+    ],
+  } as unknown as BackendInfo
+  const { page } = drafting(store)
+  await page.settle(() => store.set({ backend }))
+  await page.click('模型sketch')
+  await page.click('sketch')
+  return page
+}
+
+it('a remote machine’s place says which machine, with its rate, and runs there once chosen', async () => {
+  const runOn = vi.spyOn(api, 'runOn').mockResolvedValue(undefined)
+  const page = await remotely({ state: 'connected' })
+  expect(page.text()).toContain('演示后端机房¥2.60/时')
+  await page.click('演示后端（机房）')
+  expect(runOn).toHaveBeenCalledWith('sketch', `gpu@${ROOM}`)
+})
+
+it.each<[string, MachineState, string, string]>([
+  ['disconnected', { state: 'disconnected' }, '已断开', '连接'],
+  ['failed to connect', { state: 'failed', reason: '主机密钥变了' }, '连接失败：主机密钥变了', '重试连接'],
+])('a remote machine’s place cannot be chosen while it is %s, says why and connects it', async (_, state, why, connect) => {
+  const runOn = vi.spyOn(api, 'runOn').mockClear()
+  const connecting = vi.spyOn(api, 'machinesConnect').mockResolvedValue(undefined)
+  const page = await remotely(state)
+  expect(page.text()).toContain(why)
+  expect(page.tagged('button').find((b) => b['aria-label'] === '演示后端（机房）')).toHaveProperty('disabled')
+  await page.click('演示后端（机房）')
+  expect(runOn).not.toHaveBeenCalled()
+  await page.click(connect)
+  expect(connecting).toHaveBeenCalledWith(ROOM)
+})
+
 it('the chooser of where a model runs shows no time where it has none to go by', async () => {
   const page = await picking(twice())
   expect(page.text()).toContain('「sketch」在哪里运行？')
@@ -220,4 +290,86 @@ it('picking another model drops the ref of a model dragged from the 模型库', 
   await page.click('模型sdxl-base')
   await page.click('sketch')
   expect(seen.draft?.recipe).toMatchObject({ model: 'sketch', refs: [] })
+})
+
+const HELD = 'c'.repeat(64)
+
+/**
+ * Picture `n`, whose recipe names a model by its hash that only remote machine 机房 holds, offered there by a backend
+ * for each of `engines`, with its bar's list of what it lacks open.
+ */
+async function heldRemotely(engines: string[]) {
+  const store = firstRun()
+  const machine: MachineInfo = {
+    id: ROOM,
+    name: '机房',
+    transport: { kind: 'direct', url: 'http://127.0.0.1:9' },
+    billed: false,
+    state: { state: 'connected' },
+    engines: engines.map((e) => ({ id: `${e}@${ROOM}`, name: e, ready: true })),
+    models: 1,
+  }
+  const info = reported(true)
+  const backend = {
+    ...info,
+    models: [...info.models, ...engines.map((e) => ({ ...model(`sha256:${HELD}`, `${e}@${ROOM}`), sha256: HELD }))],
+    backends: [
+      ...info.backends,
+      ...engines.map((e) => ({ id: `${e}@${ROOM}`, name: `${e}（机房）`, plugin: e, machine: ROOM, ready: true, offers: offered })),
+    ],
+  } as unknown as BackendInfo
+  const recipe = {
+    ...defaultRecipe({ model: '', tier: 'high', width: 1024, height: 1024, count: 1 }, backend),
+    model: 'held',
+    refs: [{ kind: 'model' as const, name: '远程模型', sha256: HELD }],
+  }
+  const params = { name: '海', recipe, results: [], current: 0, size: 260 }
+  const held = {
+    id: `sha256:${HELD}`,
+    format: 'safetensors',
+    sha256: HELD,
+    copies: [],
+    source: {},
+    card: { name: '远程模型' },
+    machines: { [ROOM]: { present: true, checkedAt: 1 } },
+  } as unknown as LibraryEntry
+  store.set({
+    backend,
+    models: { ...store.state.models, models: [held] },
+    machines: { keyProtection: 'keychain', machines: [machine] },
+    doc: { nodes: { n: { id: 'n', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} },
+  })
+  const none = () => undefined
+  const page = mount(
+    <NodeBar
+      store={store}
+      id="n"
+      tab={null}
+      onTab={none}
+      onVariant={none}
+      onOpen={none}
+      onDraw={none}
+      onEdit={undefined}
+      also={[]}
+      setAlso={none}
+      onModels={none}
+      onSweep={none}
+      onReview={none}
+    />,
+  )
+  await page.settle()
+  await page.click('缺 1 项')
+  return page
+}
+
+it.each<[string, string[], string[]]>([
+  ['by the machine’s name where one backend there offers it', ['gpu'], ['改到 机房 上运行']],
+  ['by each backend’s name where two on that machine offer it', ['gpu', 'cpu'], ['改到 gpu（机房） 上运行', '改到 cpu（机房） 上运行']],
+])('a picture whose model only a remote machine holds offers to run there %s, and runs there once chosen', async (_, engines, offers) => {
+  const runOn = vi.spyOn(api, 'runOn').mockResolvedValue(undefined)
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const page = await heldRemotely(engines)
+  expect(page.said().filter((s) => s.startsWith('改到'))).toEqual(offers)
+  await page.click(offers.at(-1)!)
+  expect(runOn).toHaveBeenCalledExactlyOnceWith(`sha256:${HELD}`, `${engines.at(-1)}@${ROOM}`)
 })

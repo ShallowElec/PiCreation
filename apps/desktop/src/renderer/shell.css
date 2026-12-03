@@ -648,6 +648,14 @@ button:disabled {
   flex-wrap: wrap;
 }
 
+/* A run on a remote machine whose connection is lost: the state, the retries, the machine and what it still costs. */
+.run-away {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
 .below .status.bad,
 .bar-status.bad,
 .bad {
@@ -1090,8 +1098,14 @@ fieldset.bar-fields {
   white-space: normal;
 }
 
-.picker-row:disabled {
+.picker-row:disabled,
+.place-pick:disabled {
   opacity: 0.55;
+}
+
+/* A machine to get the selected models onto, in the model library's 下载到… menu. */
+.download-to {
+  align-items: center;
 }
 
 .picker-thumb {

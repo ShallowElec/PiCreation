@@ -1,7 +1,8 @@
 /**
  * 远程机器 in 引擎与平台: a card for each machine whose GPU runs pictures through its worker, with where the connection
  * stands, what the machine has and what can be done with it, and the tile that starts adding one (AddMachine.tsx).
- * The kernel tells the machines on the channel `machines`; this part asks once for them when the page has none yet.
+ * The kernel tells the machines on the channel `machines`; a part that shows them asks once when the page has none yet
+ * (`useMachines`), as 运行于, the model library and a run on a machine do too.
  */
 import { useEffect, useState, type KeyboardEvent } from 'react'
 import type { GpuState } from '@picreation/kernel/shared/api'
@@ -37,8 +38,18 @@ export function machineLook(state: MachineState, now: number): { tone: Tone; lab
   }
 }
 
+/** A machine's name with its state's dot, as the places that name one show it. */
+export const MachineChip = ({ m }: { m: MachineInfo }) => <Chip icon={<StatusDot tone={machineLook(m.state, 0).tone} />}>{m.name}</Chip>
+
+/** What an hour of a machine costs, when the person entered it; a machine without a rate shows no money. */
+export const RateChip = ({ m }: { m: MachineInfo }) => (m.rate ? <Chip tone="warn">{money(m.rate)}/时</Chip> : null)
+
+/** Why a machine that is not connected runs nothing now, in words, with the countdown of a lost one at `now`. */
+export const awayReason = (m: MachineInfo, now: number) =>
+  m.state.state === 'failed' ? `连接失败：${m.state.reason}` : machineLook(m.state, now).label
+
 /** The time, again each second while `ticking`, so a countdown moves. */
-function useNow(ticking: boolean): number {
+export function useNow(ticking: boolean): number {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     if (!ticking) return
@@ -49,13 +60,13 @@ function useNow(ticking: boolean): number {
   return now
 }
 
-/** The machines, asked for once while the page has none, and again after a failed ask on request. */
-function useMachines(store: Store) {
+/** The machines, asked for once while the page has none and `wanted` them, and again after a failed ask on request. */
+export function useMachines(store: Store, wanted = true) {
   const machines = useStore(store, (s) => s.machines)
   const [error, setError] = useState<string | null>(null)
   const [asked, setAsked] = useState(0)
   useEffect(() => {
-    if (machines !== null) return
+    if (machines !== null || !wanted) return
     let gone = false
     setError(null)
     api.machinesList().then(
@@ -66,7 +77,7 @@ function useMachines(store: Store) {
     return () => {
       gone = true
     }
-  }, [machines, store, asked])
+  }, [machines, store, asked, wanted])
   return { machines, error, again: () => setAsked(asked + 1) }
 }
 
@@ -142,7 +153,7 @@ function MachineCard({ m, keyProtection, now }: { m: MachineInfo; keyProtection:
           </span>
         )}
         {gpu && <Chip icon={<EngineIcon />}>{gpu.name}</Chip>}
-        {m.rate && <Chip tone="warn">{money(m.rate)}/时</Chip>}
+        <RateChip m={m} />
         {m.cap && <Chip>上限 {'hours' in m.cap ? `${m.cap.hours} 小时` : money(m.cap)}</Chip>}
         {keyProtection === 'vault' && (
           <span

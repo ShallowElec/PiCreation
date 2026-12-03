@@ -67,6 +67,12 @@ export type MachineState =
 /** A billed machine's limit, in money or in hours since it was started; RC billing stops it there. */
 const capSchema = z.union([money, z.strictObject({ hours: z.number().positive() })])
 
+/**
+ * What a put, or a model sent or downloaded to a worker, leaves free on the disk, so a run's outputs, the journal and the
+ * system still have room.
+ */
+export const RESERVE = 2 * 1024 ** 3
+
 /** A machine's hardware as its worker last told it, which pages show while it is not connected too. */
 export interface MachineHardware {
   gpus?: GpuState['devices']

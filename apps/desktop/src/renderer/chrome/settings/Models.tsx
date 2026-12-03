@@ -1,10 +1,12 @@
 /**
  * The 模型库's 模型 tab: every model the kernel's library query finds, searched and counted there (modelQuery.ts),
  * as cards or a dense list, with the facets to narrow it, the unrecognised files folded away, a bar for what is
- * selected, and the folders the library reads. A card dragged onto the canvas drafts a picture with its model.
+ * selected, and the folders the library reads. A card dragged onto the canvas drafts a picture with its model. With
+ * remote machines on, a model a machine holds says where its copies are, and the bar gets selected models onto one.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type RefObject } from 'react'
 import type { BackendInfo, Contribution } from '@picreation/kernel/shared/api'
+import { RESERVE, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { money } from '@picreation/kernel/shared/image'
 import {
   LIBRARY_FAMILIES,
@@ -15,12 +17,14 @@ import {
   type ModelFolder,
   type ModelState,
   type ModelsPage,
+  sourceOf,
 } from '@picreation/kernel/shared/models'
 import type { ModelCard, ModelKind, Price } from '@picreation/plugin-api'
 import * as act from '../../actions'
+import { api } from '../../bridge'
 import { Choice, IconMenu, MenuAction } from '../../canvas/controls'
 import { MODEL_TYPE, type DraggedModel } from '../../canvas/incoming'
-import { Again, Close, FolderOpen, Globe, Heart, IconButton, Import, Pencil, Trash } from '../../icons'
+import { Again, Close, Download, FolderOpen, Globe, Heart, IconButton, Import, Pencil, Trash } from '../../icons'
 import { isEnter } from '../../keys'
 import { capabilityName } from '../../labels'
 import { CANVAS, placeAt, type Where } from '../../places/places'
@@ -30,6 +34,7 @@ import { SearchField, Switch } from '../../ui/inputs'
 import { Chip, CountBadge, Empty, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
 import { LibraryRow } from './libraryRow'
+import { awayReason, MachineChip, RateChip, useMachines } from './Machines'
 import { ModelSiteInfo } from './ModelSiteInfo'
 import { bytes, Group, Row } from './primitives'
 
@@ -81,10 +86,11 @@ const FACET_GROUPS: { facet: Facet; title: string; label(value: string, names: N
   { facet: 'favourite', title: '收藏', label: () => '已收藏' },
 ]
 
-/** The names of the backends and of the model families, by id. */
+/** The names of the backends and of the model families, by id, and the remote machines. */
 interface Names {
   backends: ReadonlyMap<string, string>
   families: ReadonlyMap<string, string>
+  machines: ReadonlyMap<string, MachineInfo>
 }
 type Facets = ModelSearch['facets']
 
@@ -187,6 +193,20 @@ function RunsOn({ model, backends }: { model: LibraryModel; backends: Names['bac
   )
 }
 
+/** Where its copies are once a remote machine holds one: 本机 and each machine, with how its connection stands. */
+function Places({ model, machines }: { model: LibraryModel; machines: Names['machines'] }) {
+  const held = model.machines.filter((p) => p.present)
+  if (!held.some((p) => p.machine !== null)) return null
+  return (
+    <>
+      {held.map(({ machine }) => {
+        const m = machine === null ? undefined : machines.get(machine)
+        return m ? <MachineChip key={m.id} m={m} /> : <Chip key={machine ?? ''}>{machine === null ? '本机' : '远程机器'}</Chip>
+      })}
+    </>
+  )
+}
+
 /** A part the model lacks that a backend's library offers to download. */
 const fetchable = (model: LibraryModel) => model.missing?.[0]?.offers[0] !== undefined
 
@@ -270,6 +290,7 @@ export function ModelTile({ model, names, selected, onSelect, onDragStart }: Pic
             {!fetchable(model) && (
               <>
                 <RunsOn model={model} backends={names.backends} />
+                <Places model={model} machines={names.machines} />
                 <Location model={model} />
               </>
             )}
@@ -298,6 +319,7 @@ function ModelLine({ model, names, selected, onSelect, onDragStart }: Pickable) 
       <Chips model={model} families={names.families} />
       <span className="model-runs">
         {model.state === 'partial' ? <Fill model={model} /> : <RunsOn model={model} backends={names.backends} />}
+        <Places model={model} machines={names.machines} />
       </span>
       <span className="ui-mono model-size">{priceOf(model) ?? bytes(model.size)}</span>
       <Location model={model} />
@@ -413,11 +435,22 @@ export const familyNames = (entries: readonly Contribution[]): Names['families']
     ...entries.flatMap((e) => (e.kind === 'modelFamilies' && e.enabled ? [[e.id, e.data.name] as const] : [])),
   ])
 
-/** The names of the backends and of the families. */
+/** The names of the backends and of the families, and the remote machines while they are on. */
 function useNames(store: Store): Names {
   const backends = useStore(store, (s) => s.backend.backends)
   const { entries } = useStore(store, (s) => s.contributions)
-  return useMemo(() => ({ backends: new Map(backends.map((b) => [b.id, b.name])), families: familyNames(entries) }), [backends, entries])
+  const { machines } = useMachines(
+    store,
+    useStore(store, (s) => s.preferences.remoteMachines),
+  )
+  return useMemo(
+    () => ({
+      backends: new Map(backends.map((b) => [b.id, b.name])),
+      families: familyNames(entries),
+      machines: new Map((machines?.machines ?? []).map((m) => [m.id, m])),
+    }),
+    [backends, entries, machines],
+  )
 }
 
 /** The 模型 tab. */
@@ -606,6 +639,7 @@ export function Models({ store }: { store: Store }) {
             <SelectionBar
               store={store}
               models={[...selected.values()]}
+              machines={[...names.machines.values()]}
               onChanged={() => setTries((t) => t + 1)}
               onClear={() => setSelected(new Map())}
             />
@@ -707,7 +741,19 @@ const intoFolders = (folders: ModelFolder[]) =>
  * What the selected models can have done to them together, with deleting confirmed first. `onChanged` follows a change
  * the library does not announce, a favourite.
  */
-function SelectionBar({ store, models, onChanged, onClear }: { store: Store; models: LibraryModel[]; onChanged(): void; onClear(): void }) {
+function SelectionBar({
+  store,
+  models,
+  machines,
+  onChanged,
+  onClear,
+}: {
+  store: Store
+  models: LibraryModel[]
+  machines: MachineInfo[]
+  onChanged(): void
+  onClear(): void
+}) {
   const [confirming, setConfirming] = useState(false)
   const [files, setFiles] = useState(false)
   const [details, setDetails] = useState(false)
@@ -718,6 +764,8 @@ function SelectionBar({ store, models, onChanged, onClear }: { store: Store; mod
   const local = models.filter((m) => m.source !== 'cloud').map((m) => m.id)
   const favourite = models.every((m) => m.favourite)
   const into = intoFolders(folders)
+  // What a machine can be given: a model the library has an entry for, which a platform's or one downloading has not.
+  const movable = models.filter((m) => m.source !== 'cloud' && m.entry)
   return (
     <div className="models-selection">
       {details && one?.entry && (
@@ -784,6 +832,11 @@ function SelectionBar({ store, models, onChanged, onClear }: { store: Store; mod
                 <FolderOpen />
               </IconButton>
             )}
+            {machines.length > 0 && movable.length > 0 && (
+              <IconMenu label="下载到…" icon={<Download />}>
+                {(close) => <DownloadTo models={movable} machines={machines} close={close} />}
+              </IconMenu>
+            )}
             {one?.entry && (
               <IconButton label={details ? '收起资料' : '资料'} onClick={() => setDetails(!details)}>
                 <Pencil />
@@ -799,6 +852,60 @@ function SelectionBar({ store, models, onChanged, onClear }: { store: Store; mod
         )}
       </div>
     </div>
+  )
+}
+
+/**
+ * The machines `models` can be got onto, each with its state, its rate and its disk's free space once they are there
+ * and the worker's reserve is kept; one that holds them all or has no room for them with that reserve cannot be picked,
+ * as the kernel would refuse it. A model the library knows where it came from the
+ * machine downloads itself; any other is sent from this machine.
+ */
+export function DownloadTo({ models, machines, close }: { models: LibraryModel[]; machines: MachineInfo[]; close(): void }) {
+  return (
+    <>
+      <div className="menu-head">下载到</div>
+      {machines.map((m) => {
+        const need = models.filter((x) => !x.machines.some((p) => p.machine === m.id && p.present))
+        const after = m.disk && m.disk.free - RESERVE - need.reduce((sum, x) => sum + x.size, 0)
+        const why = !need.length
+          ? '已在这里'
+          : after !== undefined && after < 0
+            ? `还差 ${bytes(-after)}`
+            : m.state.state === 'in_use'
+              ? awayReason(m, 0)
+              : undefined
+        const send = (x: LibraryModel) =>
+          (x.entry && sourceOf(x.entry) !== undefined ? api.machineDownload(m.id, x.id) : api.machineUpload(m.id, x.id)).catch(act.failed)
+        return (
+          <button
+            key={m.id}
+            className="menu-item download-to"
+            role="menuitem"
+            aria-label={m.name}
+            disabled={why !== undefined}
+            onClick={() => {
+              close()
+              need.forEach((x) => void send(x))
+            }}
+          >
+            <span className="place-name">
+              <MachineChip m={m} />
+              <RateChip m={m} />
+            </span>
+            {why ? (
+              <span className="quiet-inline">{why}</span>
+            ) : (
+              after !== undefined && (
+                <Stat label="下完后剩" mono>
+                  {bytes(after)}
+                </Stat>
+              )
+            )}
+          </button>
+        )
+      })}
+    </>
   )
 }
 

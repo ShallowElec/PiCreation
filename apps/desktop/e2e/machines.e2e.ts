@@ -4,7 +4,7 @@ import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, type Page } from '@playwright/test'
-import { launch, newHome, test } from './app'
+import { draftAt, launch, newHome, test } from './app'
 
 const workspace = fileURLToPath(new URL('../../..', import.meta.url))
 const TOKEN = 'machines-e2e-token'
@@ -23,16 +23,16 @@ function freePort(): Promise<number> {
 
 /**
  * A worker of the built kernel on this machine, as an SSH tunnel would reach one, with only the fake backend, whose
- * runs need no GPU; resolves once it listens.
+ * runs need no GPU and take `stepMs` a sampling step; resolves once it listens.
  */
-function startWorker(data: string, plugins: string, port: number): Promise<ChildProcess> {
+function startWorker(data: string, plugins: string, port: number, stepMs = 0): Promise<ChildProcess> {
   const worker = spawn(
     process.execPath,
     [
       join(workspace, 'packages/kernel/dist/cli.js'),
       ...['--worker', '--data', data, '--port', String(port), '--plugins', plugins, '--fake-backend'],
     ],
-    { env: { ...process.env, PICREATION_TOKEN: TOKEN, PICREATION_MOCK_STEP_MS: '0' }, stdio: ['ignore', 'pipe', 'inherit'] },
+    { env: { ...process.env, PICREATION_TOKEN: TOKEN, PICREATION_MOCK_STEP_MS: String(stepMs) }, stdio: ['ignore', 'pipe', 'inherit'] },
   )
   // A test that times out never reaches its `finally`; the worker still ends with the test's process.
   const orphan = () => worker.kill('SIGKILL')
@@ -52,6 +52,31 @@ async function stopWorker(worker: ChildProcess) {
   await exited
 }
 
+/** A worker's folder of plugins in `home`, with only the fake backend. */
+function workerPlugins(home: string): string {
+  const plugins = join(home, 'worker-plugins')
+  mkdirSync(plugins)
+  symlinkSync(join(workspace, 'plugins/fake-backend'), join(plugins, 'fake-backend'))
+  return plugins
+}
+
+/**
+ * Adds the worker on `port` as machine 测试机 and answers its id. The test reaches its worker directly, as a tunnel the
+ * person keeps open would; adding over SSH needs a real host.
+ */
+function addMachine(window: Page, port: number): Promise<string> {
+  return window.evaluate(async (url) => {
+    const machine = { name: '测试机', transport: { kind: 'direct', url, token: 'machines-e2e-token' }, billed: false }
+    const res = await fetch('/rpc/machinesAdd', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify([machine]),
+    })
+    if (!res.ok) throw new Error(await res.text())
+    return ((await res.json()) as { id: string }).id
+  }, `http://127.0.0.1:${port}`)
+}
+
 /** Turns remote machines on in 设置, as a person does, and goes back to the canvas. */
 async function turnOnMachines(window: Page) {
   await window.getByRole('button', { name: '菜单' }).click()
@@ -60,6 +85,8 @@ async function turnOnMachines(window: Page) {
   await toggle.click()
   await expect(toggle).toHaveAttribute('aria-checked', 'true')
   await window.keyboard.press('Escape')
+  // The canvas takes no double-click until 设置 has slid away.
+  await expect(window.locator('.place')).toHaveCount(0)
 }
 
 /** Opens 引擎与平台 from the ✦ row, which stays unfolded after coming back from a place, and returns the place. */
@@ -72,9 +99,7 @@ async function engines(window: Page) {
 
 test('a machine added with remote machines on shows connected with its engine, lost while its worker is away, and connected again', async () => {
   const home = newHome()
-  const plugins = join(home, 'worker-plugins')
-  mkdirSync(plugins)
-  symlinkSync(join(workspace, 'plugins/fake-backend'), join(plugins, 'fake-backend'))
+  const plugins = workerPlugins(home)
   const port = await freePort()
   let worker = await startWorker(join(home, 'worker'), plugins, port)
   const app = await launch(home)
@@ -83,17 +108,7 @@ test('a machine added with remote machines on shows connected with its engine, l
     await turnOnMachines(window)
     const place = await engines(window)
     await expect(place.getByRole('button', { name: '添加机器' })).toBeVisible()
-    // The test reaches its worker directly, as a tunnel the person keeps open would; adding over SSH needs a real host.
-    const added = await window.evaluate(async (url) => {
-      const machine = { name: '测试机', transport: { kind: 'direct', url, token: 'machines-e2e-token' }, billed: false }
-      const res = await fetch('/rpc/machinesAdd', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify([machine]),
-      })
-      return res.ok
-    }, `http://127.0.0.1:${port}`)
-    expect(added).toBe(true)
+    await addMachine(window, port)
 
     const card = place.locator('.machine-card', { hasText: '测试机' })
     await expect(card.locator('.ui-status')).toHaveText('已连接')
@@ -128,5 +143,56 @@ test('adding a machine reads a pasted ssh command into its host, port and user',
     await expect(adding.locator('.add-field')).toHaveCount(0)
   } finally {
     await app.close()
+  }
+})
+
+test('a machine’s place in 运行于 connects inline and runs there, and a run whose connection drops says it goes on there', async () => {
+  const home = newHome()
+  const port = await freePort()
+  // Slow enough steps that the run is still going when its worker goes away.
+  const worker = await startWorker(join(home, 'worker'), workerPlugins(home), port, 500)
+  const app = await launch(home)
+  try {
+    const window = await app.firstWindow()
+    await turnOnMachines(window)
+    const machine = await addMachine(window, port)
+    // The ✦ row stays unfolded after 设置, and a click on the canvas first folds it.
+    const menu = window.getByRole('button', { name: '菜单' })
+    await menu.click()
+    await expect(menu).toHaveAttribute('aria-expanded', 'false')
+    await draftAt(window, [0.5, 0.4])
+    const bar = window.locator('.bar')
+    await bar.locator('.chip', { hasText: '运行于' }).click()
+    const remote = window.locator('.place-row', { hasText: '测试机' })
+    const pick = remote.getByRole('menuitemradio', { name: '演示后端（测试机）' })
+    await expect(pick).toBeEnabled({ timeout: 15_000 })
+
+    await window.evaluate(async (id) => {
+      const res = await fetch('/rpc/machinesDisconnect', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify([id]),
+      })
+      if (!res.ok) throw new Error(await res.text())
+    }, machine)
+    await expect(pick).toBeDisabled()
+    await expect(remote).toContainText('已断开')
+    await remote.getByRole('button', { name: '连接', exact: true }).click()
+    await expect(pick).toBeEnabled({ timeout: 15_000 })
+    await pick.click()
+    await expect(bar.locator('.chip', { hasText: '运行于' })).toHaveText('运行于演示后端（测试机）')
+
+    await bar.locator('.prompt').click()
+    await window.keyboard.type('灯塔')
+    await window.keyboard.press('Enter')
+    await expect(window.locator('.run-status', { hasText: '%' }).first()).toBeVisible({ timeout: 15_000 })
+    await stopWorker(worker)
+    const away = window.locator('.run-away').first()
+    await expect(away).toContainText('连接中断，任务在远程继续')
+    await expect(away).toContainText('测试机')
+    await expect(away).toContainText('已重试')
+  } finally {
+    await app.close()
+    await stopWorker(worker)
   }
 })

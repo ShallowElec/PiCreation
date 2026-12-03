@@ -84,9 +84,9 @@ export interface TaskCall {
 
 /**
  * A run's progress as the queue shows it: the share done is always known, estimated when the backend did not say. A run
- * on this machine's GPU also says how much of its memory is in use.
+ * on this machine's GPU also says how much of its memory is in use; one on a remote machine says which, by id.
  */
-export type RunProgress = Omit<Progress, 'fraction'> & { fraction: number; vram?: Vram }
+export type RunProgress = Omit<Progress, 'fraction'> & { fraction: number; vram?: Vram; machine?: string }
 
 /** The memory in use on the GPU a run uses, and all it has. */
 interface Vram {

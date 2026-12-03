@@ -42,8 +42,12 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
             const now = backends.current('model', id) ?? id
             const model = info.models.find((m) => m.id === now)
             if (!model) return undefined
-            const cloud = !!info.backends.find((b) => b.id === model.backend)?.cloud
-            return { cloud, ...(model.limits ? { limits: model.limits } : {}) }
+            const backend = info.backends.find((b) => b.id === model.backend)
+            return {
+              cloud: !!backend?.cloud,
+              ...(backend?.machine ? { machine: backend.machine } : {}),
+              ...(model.limits ? { limits: model.limits } : {}),
+            }
           },
           settings: (plugin) => parts.plugins.settingsOf(plugin),
           gpu: () => parts.gpuMonitor.state(),
