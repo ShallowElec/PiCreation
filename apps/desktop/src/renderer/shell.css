@@ -4493,8 +4493,8 @@ input.number {
   font-size: 13px;
 }
 
-/* The machine is paid for while the pill shows: its dot breathes, as a recording light does. */
-.billing-pill-main > .ui-dot {
+/* The machine is paid for while the pill shows: its dot breathes, as a recording light does, while it is connected. */
+.billing-pill-main > .ui-dot.ui-ok {
   animation: billing-pulse 1.6s ease-in-out infinite;
 }
 
@@ -4504,7 +4504,7 @@ input.number {
   }
 }
 
-:root[data-motion='off'] .billing-pill-main > .ui-dot {
+:root[data-motion='off'] .billing-pill-main > .ui-dot.ui-ok {
   animation: none;
   box-shadow: 0 0 0 4px var(--sr-ok-soft);
 }

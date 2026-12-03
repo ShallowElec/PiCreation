@@ -103,6 +103,13 @@ it('shows a failed shutdown on the pill', () => {
   expect(shown.text()).toContain('关机失败')
 })
 
+it('says a billed machine the app lost the connection to is out of reach, not running', () => {
+  const { shown } = pills([{ ...MACHINE, state: { state: 'lost', retries: 0, retryAt: NOW + 5000 }, idle: undefined }])
+  expect(shown.text()).toContain('连接中断（下次 5 秒后）')
+  expect(shown.text()).not.toContain('运行中')
+  expect(shown.tagged('span').map((a) => a.class)).toContain('ui-dot ui-warn')
+})
+
 it('shows two pills at most, then how many more', () => {
   const ids = ['m-aaaaaaaaaa', 'm-bbbbbbbbbb', 'm-cccccccccc', 'm-dddddddddd']
   const { shown } = pills(ids.map((id, i) => ({ ...MACHINE, id, name: `机器${i + 1}` })))

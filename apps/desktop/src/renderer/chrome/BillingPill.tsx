@@ -1,9 +1,10 @@
 /**
  * While a remote machine paid for by the time is in a session, a pill beside ✦ for it, so what it costs is never out
- * of sight: a pulsing dot, its name, this session's cost, and the idle countdown, 任务中 while a job holds it, with
- * 保持开机 +15 分钟 beside it. Two pills at most, then how many more. A pill takes the page to its machine's card in
- * 引擎与平台. In a browser, leaving the page while a machine would go on billing with nothing to shut it down asks first;
- * the desktop app asks natively as it quits (main/quitGuard.ts).
+ * of sight: a dot that pulses while the machine is connected, its name under how its connection stands, this session's
+ * cost, and the idle countdown, 任务中 while a job holds it, with 保持开机 +15 分钟 beside it. Two pills at most, then
+ * how many more. A pill takes the page to its machine's card in 引擎与平台. In a browser, leaving the page while a
+ * machine would go on billing with nothing to shut it down asks first; the desktop app asks natively as it quits
+ * (main/quitGuard.ts).
  */
 import { useEffect } from 'react'
 import { staysBilling, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
@@ -16,7 +17,7 @@ import { shell } from '../shell'
 import { isReloading, useStore, type Store } from '../store'
 import { Chip, CountBadge, Stat, StatusDot } from '../ui/labels'
 import { idleLook, IdleCountdown, machineCard, sessionNow } from './settings/MachineBilling'
-import { useMachines, useNow } from './settings/Machines'
+import { machineLook, useMachines, useNow } from './settings/Machines'
 import { timeLeft } from './settings/primitives'
 
 /** Pills shown side by side; the rest are counted. */
@@ -56,11 +57,13 @@ function Pill({ m, now, store }: { m: MachineInfo; now: number; store: Store }) 
   const session = sessionNow(m, now)
   const idle = idleLook(m, now)
   const failed = m.idle?.shutdown?.failed
+  // A machine the app lost goes on billing out of its reach, which the pill says instead of calling it running.
+  const look = m.state.state === 'connected' ? { tone: 'ok' as const, label: '运行中' } : machineLook(m.state, now)
   return (
     <div className="billing-pill" role="group" aria-label={`${m.name} 计费中`}>
       <button className="billing-pill-main" data-tip="在引擎与平台中查看这台机器" onClick={() => store.set({ place: machineCard(m.id) })}>
-        <StatusDot tone="ok" />
-        <Stat label="运行中">{m.name}</Stat>
+        <StatusDot tone={look.tone} />
+        <Stat label={look.label}>{m.name}</Stat>
         {session?.cost ? (
           <Stat label="本次花费" mono>
             {money(session.cost)}
