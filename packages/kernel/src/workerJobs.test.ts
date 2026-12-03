@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -188,6 +188,19 @@ it.each([
   await ended
   await jobs.ack(id)
   expect((await events(jobs, id, from)).map((event) => event.type)).toEqual(types)
+})
+
+it('cuts off a line the worker stopped while writing, so the job loads and its journal goes on in whole lines', async () => {
+  const jobs = await start()
+  const id = await jobs.submit('b', REQUEST, 'c')
+  await run(0)
+  const journal = join(dir, 'jobs', `${id}.jsonl`)
+  await appendFile(journal, '{"type":"progress","fraction":0.')
+  const again = await restart(jobs)
+  expect(again.list('c')).toMatchObject([{ job: id, status: 'interrupted' }])
+  const lines = (await readFile(journal, 'utf8')).split('\n')
+  expect(lines.pop()).toBe('')
+  expect(lines.map((line) => (JSON.parse(line) as JobEvent).type)).toEqual(['queued', 'running', 'interrupted'])
 })
 
 it('ends a job that was running when the worker stopped as interrupted, saying why', async () => {
