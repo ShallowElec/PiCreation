@@ -15,6 +15,7 @@ function billing(cap?: MachineCap) {
   const bill = new MachineBilling(
     {
       now: () => clock.now,
+      upTo: () => clock.now,
       machine: () => ({ name: '机房', rate: yuan(6), ...(cap ? { cap } : {}) }),
       charge: async (project, spend) => void charged.push({ project, title: spend.title, cost: (await spend.spend()) ?? [] }),
       log: () => undefined,
@@ -55,7 +56,6 @@ it('counts a run’s time on the GPU as the run’s, and its time under way as s
 it.each<[string, MachineCap, number, string | null]>([
   ['money, below it', yuan(3), 29 * MINUTE, null],
   ['money, at it', yuan(3), 30 * MINUTE, '机房 已到花费上限（¥3.00）'],
-  ['money in another currency', { amount: 3, currency: 'USD' }, 120 * MINUTE, null],
   ['hours, at them', { hours: 1 }, 60 * MINUTE, '机房 已到时长上限（1 小时）'],
 ])('refuses new runs at the cap in %s', (_, cap, at, refused) => {
   const { bill, clock } = billing(cap)
@@ -97,6 +97,7 @@ it('keeps standing time it could not charge, as with no project open, and charge
   let open = false
   const bill = new MachineBilling({
     now: () => clock.now,
+    upTo: () => clock.now,
     machine: () => ({ name: '机房', rate: yuan(6) }),
     charge: projectCharge({
       open: () => (open ? '/projects/海边' : undefined),

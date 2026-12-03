@@ -15,6 +15,9 @@ export interface WorkerHello {
   free: number
   /** The size of that disk, in bytes. */
   size: number
+  /** When its machine started, and the time now, on the worker's clock: a client tells a machine that was down by the first. */
+  bootedAt: number
+  now: number
 }
 
 /** Whether a worker shuts its machine down once it has had no job for `minutes` (`idleShutdown.ts`). */

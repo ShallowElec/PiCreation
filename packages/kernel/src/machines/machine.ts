@@ -49,8 +49,8 @@ import {
 import { KernelError } from '../shared/rpc'
 import type { Spend } from '../spend'
 import { WORKER_PROTOCOL } from '../worker'
-import { costOf, INCREMENT_MS, MachineBilling } from './billing'
-import { Unreachable, WorkerClient } from './client'
+import { checkCap, costOf, INCREMENT_MS, MachineBilling } from './billing'
+import { SILENT_MS, Unreachable, WorkerClient } from './client'
 import { lacking } from './models'
 import type { Transport, WorkerUpdates } from './transport'
 
@@ -93,6 +93,8 @@ export interface MachineRecord
 const IDLE_MINUTES = 15
 /** About how long a machine takes to start and be reached, which connecting to one is estimated with. */
 const STARTING_MINUTES = 2
+/** How far two hellos' boot times of one machine may differ, as the worker works them out from its uptime and clock. */
+const BOOT_SLACK_MS = 60_000
 
 /**
  * Bringing the machine's worker to this app's version, from finding it older until the new one is connected. It is
@@ -396,6 +398,14 @@ export class Machine {
   #idle: IdleState | null = null
   /** The worker was told to shut down after its jobs, as the session reached its cap. */
   #capTold = false
+  /** When the worker was last heard from over a connection that ended, on this computer's clock. */
+  #heardAt = 0
+  /** The worker's clock less this computer's, as its last hello told. */
+  #offset = 0
+  /** When the machine started, on the worker's clock, as its last hello told: a later start means it was down between. */
+  #bootedAt: number | null = null
+  /** The worker began shutting its machine down over this connection, so the connection ending is the machine going down. */
+  #halting = false
 
   constructor(record: MachineRecord, deps: MachineDeps) {
     this.#record = record
@@ -403,6 +413,7 @@ export class Machine {
     this.#billing = new MachineBilling(
       {
         now: Date.now,
+        upTo: () => this.#upTo(),
         machine: () => this.#record,
         charge: (project, spend) => this.#d.charge(project, spend),
         log: (message) => this.#d.log(`machine ${this.id}: ${message}`),
@@ -534,6 +545,7 @@ export class Machine {
    * if the connection went: a run waits for the machine to come back, and what it would have told the worker waits too.
    */
   async stop(state: MachineState = { state: 'disconnected' }): Promise<void> {
+    const upTo = this.#upTo()
     this.#loop?.abort(new Unreachable(problemOf(state)))
     this.#loop = null
     this.#client = null
@@ -546,9 +558,8 @@ export class Machine {
     const transport = this.#transport
     this.#transport = null
     await transport?.close()
-    clearInterval(this.#increments)
     this.#idle = null
-    await this.#billing.end()
+    await this.#endSession(upTo)
     this.#d.shown()
   }
 
@@ -660,6 +671,11 @@ export class Machine {
         attempt = 0
       } catch (error) {
         if (signal.aborted) return
+        // The connection went with the machine its worker was shutting down: the session ends, and so does connecting.
+        if (error instanceof Unreachable && this.#halting) {
+          if (this.#loop?.signal === signal) await this.stop()
+          return
+        }
         if (!(error instanceof Unreachable)) {
           const reason = error instanceof Error ? error.message : String(error)
           this.#d.log(`machine ${this.id}: ${reason}`)
@@ -688,7 +704,10 @@ export class Machine {
     }
     const { baseUrl, token } = await this.#transport.connect()
     const client = new WorkerClient(baseUrl, token, signal)
+    this.#halting = false
+    const sent = Date.now()
     const hello = await client.call<WorkerHello>('workerHello', [])
+    this.#hello(hello, sent)
     const { updates } = this.#transport
     const incompatible = hello.protocol !== WORKER_PROTOCOL
     if (incompatible && !updates) throw new Error(`远程机器上的 PiCreation ${hello.version} 和这台电脑上的版本不兼容`)
@@ -760,6 +779,7 @@ export class Machine {
       throw error
     } finally {
       if (this.#client === client) this.#client = null
+      this.#heardAt = Math.max(this.#heardAt, client.heardAt)
     }
   }
 
@@ -906,19 +926,46 @@ export class Machine {
   }
 
   /**
-   * The worker's idle time changed. A shutdown it began in this session ends the session then, and the connection: the
-   * machine is going down, and the person connects again once it is back.
+   * The worker's idle time changed. An attempt at shutting the machine down is told again with each later change, so
+   * only one of another time is new; the machine is going down until the attempt failed or something runs there again.
    */
   #idleHeard(idle: IdleState): void {
+    const attempt = idle.shutdown
+    if (attempt && attempt.at !== this.#idle?.shutdown?.at) this.#halting = attempt.failed === undefined
+    else if (attempt?.failed !== undefined || idle.since === null) this.#halting = false
     this.#idle = idle
-    const { shutdown } = idle
-    const session = this.#billing.info()
-    if (shutdown && shutdown.failed === undefined && session && shutdown.at >= session.startedAt) {
-      void this.#billing.end(shutdown.at)
-      void this.stop()
-      return
-    }
     this.#d.shown()
+  }
+
+  /**
+   * The latest moment the machine is known to have been up: now while its worker is heard from, a keepalive at least
+   * every 25 s; else when it last was, or when its idle shutdown was due if that has passed since.
+   */
+  #upTo(): number {
+    const now = Date.now()
+    const heard = Math.max(this.#heardAt, this.#client?.heardAt ?? 0)
+    if (this.#client && now - heard <= SILENT_MS) return now
+    const due = this.#idle?.shutdownAt
+    const shutDown = due === null || due === undefined ? 0 : due - this.#offset
+    return Math.max(heard, shutDown <= now ? shutDown : 0)
+  }
+
+  /**
+   * Reads the worker's clock from its hello, asked at `sent`. A machine that started since the session's last hello was
+   * down in between, as when it shut itself down while this computer slept: that session ends when the machine was last
+   * known up, and a new one begins once it is connected.
+   */
+  #hello(hello: WorkerHello, sent: number): void {
+    const upTo = this.#upTo()
+    if (this.#bootedAt !== null && Math.abs(hello.bootedAt - this.#bootedAt) > BOOT_SLACK_MS) void this.#endSession(upTo)
+    this.#bootedAt = hello.bootedAt
+    this.#offset = hello.now - (sent + Date.now()) / 2
+  }
+
+  /** Ends the session at `at`, charging what is left of it. */
+  #endSession(at: number): Promise<void> {
+    clearInterval(this.#increments)
+    return this.#billing.end(at)
   }
 
   /** Tells the worker whether and when to shut the machine down once idle, as the person set it here. */
@@ -941,6 +988,7 @@ export class Machine {
     const { rate: _rate, cap: _cap, ...record } = this.#record
     const rate = changes.rate === undefined ? _rate : (changes.rate ?? undefined)
     const cap = changes.cap === undefined ? _cap : (changes.cap ?? undefined)
+    checkCap(rate, cap)
     this.#record = {
       ...record,
       ...(changes.idleMinutes === undefined ? {} : { idleMinutes: changes.idleMinutes }),

@@ -1,6 +1,7 @@
 /**
  * What a remote machine costs while this kernel knows it running: a session from its worker first being reached after
- * a connect until it is shut down or lost for good, a lost connection inside its grace window included. Its runs cost
+ * a connect until it is shut down or lost for good, a lost connection inside its grace window included as far as the
+ * machine is known to have been up (`upTo`). Its runs cost
  * their time on the GPU at the machine's rate, which each run's result records (`Made.cost`). The rest of the session,
  * standing time (starting, idle, installs, downloads), is charged through the spend gate to the project that last ran
  * something there, in increments and at the end, so a crash loses at most one increment of it. A machine without a
@@ -10,7 +11,17 @@ import type { Cost } from '@picreation/plugin-api'
 import type { Ledger } from '../ledger'
 import type { MachineCap, MachineSession } from '../shared/calls/machines'
 import { money } from '../shared/image'
+import { KernelError } from '../shared/rpc'
 import type { Spend } from '../spend'
+
+/**
+ * Refuses a cap in money of another currency than the rate's, which would never be reached, as no currency is
+ * converted: the cap is the person's hard stop, so it must not be off without their knowing.
+ */
+export function checkCap(rate: Cost | undefined, cap: MachineCap | undefined): void {
+  if (rate && cap && 'currency' in cap && cap.currency !== rate.currency)
+    throw new KernelError('refused', `花费上限的币种（${cap.currency}）要和价格的币种（${rate.currency}）一样`)
+}
 
 /** How often standing time is charged while a session lasts (`settle`). */
 export const INCREMENT_MS = 15 * 60_000
@@ -27,6 +38,11 @@ interface Billed {
 
 export interface BillingDeps {
   now(): number
+  /**
+   * The latest moment the machine is known to have been up: now while its worker is heard from. A machine not heard
+   * from may have been off, as when it shut itself down while this computer slept, so its time is counted only up to then.
+   */
+  upTo(): number
   machine(): Billed
   /** Charges `spend` to the project in folder `project`, or the open one when undefined; rejects when it could not. */
   charge(project: string | undefined, spend: Spend): Promise<void>
@@ -90,9 +106,9 @@ export class MachineBilling {
     const session = this.#session
     if (!session) return undefined
     const { rate } = this.#d.machine()
-    const now = this.#d.now()
-    const standingSeconds = this.#standing(session, now)
-    const seconds = Math.max((now - session.startedAt) / 1000, session.runSeconds + standingSeconds)
+    const upTo = this.#d.upTo()
+    const standingSeconds = this.#standing(session, upTo)
+    const seconds = Math.max((upTo - session.startedAt) / 1000, session.runSeconds + standingSeconds)
     return {
       startedAt: session.startedAt,
       runSeconds: session.runSeconds,
@@ -103,20 +119,20 @@ export class MachineBilling {
 
   /** Why the machine takes no new run, as its session reached its cap; null while it has not. */
   capped(): string | null {
-    const { name, cap, rate } = this.#d.machine()
+    const { name, cap } = this.#d.machine()
     const session = this.info()
     if (!cap || !session) return null
     if ('hours' in cap)
-      return (this.#d.now() - session.startedAt) / 3_600_000 >= cap.hours ? `${name} 已到时长上限（${cap.hours} 小时）` : null
-    // A cap in another currency than the rate's cannot be weighed, as none is converted.
+      return (this.#d.upTo() - session.startedAt) / 3_600_000 >= cap.hours ? `${name} 已到时长上限（${cap.hours} 小时）` : null
+    // In the rate's currency, as `checkCap` refuses any other.
     const cost = session.cost
-    if (!cost || rate?.currency !== cap.currency || cost.amount < cap.amount) return null
+    if (!cost || cost.amount < cap.amount) return null
     return `${name} 已到花费上限（${money(cap)}）`
   }
 
   /** Charges the standing time not yet charged; what cannot be charged now is tried again next time. */
   settle(): Promise<void> {
-    return this.#session ? this.#settle(this.#session, this.#d.now()) : this.#charging
+    return this.#session ? this.#settle(this.#session, this.#d.upTo()) : this.#charging
   }
 
   /** Charges the standing time of `session` not yet charged, up to `at`, once the charge before is done. */
@@ -144,7 +160,7 @@ export class MachineBilling {
   }
 
   /** Ends the session at `at`, charging what is left of its standing time; one already ended stays so. */
-  end(at = this.#d.now()): Promise<void> {
+  end(at = this.#d.upTo()): Promise<void> {
     const session = this.#session
     if (!session) return this.#charging
     this.#session = null

@@ -80,7 +80,10 @@ export class Machines {
     this.#d = deps
   }
 
-  /** Connects and offers the machines once the preference is turned on, and stops and hides them once it is off. */
+  /**
+   * Connects and offers the machines once the preference is turned on, a billed one through the spend gate as the person
+   * connecting it would, and stops and hides them once it is off.
+   */
   async sync(): Promise<void> {
     const on = this.#d.enabled()
     if (on === this.#on) return
@@ -90,7 +93,11 @@ export class Machines {
       this.#tell()
       return
     }
-    for (const machine of await this.#load()) machine.start()
+    // Not awaited, as the spend gate may wait for the person's answer about a billed machine; one refused stays disconnected.
+    for (const machine of await this.#load())
+      machine.connect().catch((error: unknown) => {
+        this.#d.log(`machine ${machine.id} was not connected: ${error instanceof Error ? error.message : String(error)}`)
+      })
     this.#tell()
   }
 

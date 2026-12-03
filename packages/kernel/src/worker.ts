@@ -7,6 +7,7 @@
 import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { copyFile, link, mkdir, readdir, readFile, rm, stat, statfs, writeFile } from 'node:fs/promises'
+import { uptime } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import type { Choice, GenerateRequest, ModelEntry } from '@picreation/plugin-api'
 import { z } from 'zod'
@@ -156,7 +157,16 @@ export function workerRoutes({
   return {
     async workerHello() {
       const { bavail, blocks, bsize } = await statfs(dataDir)
-      return { protocol: WORKER_PROTOCOL, version, gpus: await gpu.devices(), free: bavail * bsize, size: blocks * bsize }
+      const now = Date.now()
+      return {
+        protocol: WORKER_PROTOCOL,
+        version,
+        gpus: await gpu.devices(),
+        free: bavail * bsize,
+        size: blocks * bsize,
+        bootedAt: now - uptime() * 1000,
+        now,
+      }
     },
     workerClaim: (client, name, takeOver) => jobs.claim(client, name, takeOver),
     workerState: state,

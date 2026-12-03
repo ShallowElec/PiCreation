@@ -12,6 +12,7 @@ import { KernelError } from '../shared/rpc'
 import { authorize, install, probe, start, sshRemote, type Probe } from '../ssh/bootstrap'
 import { ssh, SshError } from '../ssh/command'
 import { pinHostKeys, scanHostKeys, type HostKey } from '../ssh/hostKeys'
+import { checkCap } from './billing'
 import type { Bundle } from './bundle'
 import { newMachineId, type Machines } from './machines'
 import type { SshHome } from './ssh'
@@ -297,6 +298,7 @@ export class MachineDrafts {
     id: string,
     options: Pick<MachineInfo, 'rate' | 'cap' | 'idleShutdown'> & { dataDir: string; idleMinutes: number },
   ): Promise<MachineInfo> {
+    checkCap(options.rate, options.cap)
     const draft = await this.#trusted(id)
     const found = draft.probe
     if (!found) throw new KernelError('refused', '先检查这台机器')
