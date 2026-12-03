@@ -1018,6 +1018,45 @@ export class Backends {
     }
   }
 
+  /**
+   * Runs `request` on `backend` as it is, for a worker's client, which chose the backend and resolved the recipe
+   * already: in a new folder of the backend's own, with its preview file there. `take` takes what it made before the
+   * folder is removed. A backend still starting is waited for, as a run asked for at launch is.
+   */
+  async run<T>(
+    backend: string,
+    request: Omit<GenerateRequest, 'dir' | 'preview'>,
+    call: { signal: AbortSignal; progress(progress: Progress): void; preview(png: Uint8Array): void },
+    take: (made: Made) => Promise<T>,
+  ): Promise<T> {
+    const { signal } = call
+    await this.#settled(signal, () => this.#catalogOf(backend).ready)
+    const { calls, credentials } = this.#reach(backend)
+    const dir = await this.#folder(backend, 'job')
+    try {
+      const out = join(dir, 'out')
+      await mkdir(out)
+      const asked: GenerateRequest = { ...request, dir: out, preview: join(dir, 'preview') }
+      const made = await this.#request(backend, calls, asked, {
+        credentials,
+        signal,
+        // A job a worker's restart stopped is reported interrupted rather than picked up, so there is nothing to keep.
+        submitted: () => undefined,
+        progress: ({ preview: rewritten, ...p }) => {
+          call.progress(p)
+          // Read at once, before the next preview replaces the file; one that cannot be read is only a missed look.
+          if (rewritten)
+            readFile(join(dir, 'preview')).then(call.preview, (error: unknown) =>
+              console.warn(`[jobs] could not read a preview: ${String(error)}`),
+            )
+        },
+      })
+      return await take(validOutputs(made, out))
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
+
   /** A new folder for one call of `backend`, in its plugin's folder of calls. */
   #folder(backend: string, kind: string): Promise<string> {
     const plugin = this.#declared.find((d) => d.id === backend)?.plugin

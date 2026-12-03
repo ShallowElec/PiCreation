@@ -5,7 +5,7 @@
  * with which token in `<data>/worker.json`, which only its user can read.
  */
 import { randomUUID } from 'node:crypto'
-import { link, mkdir, readFile, rm, statfs, writeFile } from 'node:fs/promises'
+import { link, mkdir, readdir, readFile, rm, statfs, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { FileStore } from './fileStore'
 import type { Gpu } from './gpu/probe'
@@ -15,8 +15,9 @@ import { componentsCalls } from './shared/calls/components'
 import { downloadsCalls } from './shared/calls/downloads'
 import { modelsCalls } from './shared/calls/models'
 import { runtimesCalls } from './shared/calls/runtimes'
-import { workerCalls } from './shared/calls/worker'
+import { workerCalls, type WorkerState } from './shared/calls/worker'
 import { KernelError, type CallContext, type Handlers } from './shared/rpc'
+import type { WorkerJobs } from './workerJobs'
 
 /** The worker's calls and files as a client sees them; a client and a worker that differ in it do not talk. */
 export const WORKER_PROTOCOL = 1
@@ -67,18 +68,27 @@ export function workerRoutes({
   dataDir,
   gpu,
   files,
+  jobs,
+  state,
 }: {
   version: string
   dataDir: string
   gpu: Pick<Gpu, 'devices'>
   files: Pick<FileStore, 'has'>
+  jobs: Pick<WorkerJobs, 'submit' | 'cancel' | 'ack' | 'list'>
+  state: () => WorkerState
 }): Handlers<typeof workerCalls> {
   return {
     async workerHello() {
       const { bavail, bsize } = await statfs(dataDir)
       return { protocol: WORKER_PROTOCOL, version, gpus: await gpu.devices(), free: bavail * bsize }
     },
+    workerState: state,
     storeHas: (sha256s) => files.has(sha256s),
+    jobsSubmit: async (backend, request, client) => ({ job: await jobs.submit(backend, request, client) }),
+    jobsCancel: (job) => jobs.cancel(job),
+    jobsAck: (job) => jobs.ack(job),
+    jobsList: (client) => jobs.list(client),
   }
 }
 
@@ -153,6 +163,19 @@ async function holder(lock: string): Promise<number | null> {
     throw error
   })
   return held === null ? null : Number(held)
+}
+
+/**
+ * Removes the second locks (see `hold`) left in `dataDir` by workers that died while taking over a dead one's lock. Run
+ * by the worker holding the lock, which every other is refused at, so none is taking over meanwhile.
+ */
+export async function sweepTakeovers(dataDir: string): Promise<void> {
+  for (const name of await readdir(dataDir)) {
+    if (!name.startsWith(`${LOCK_FILE}.takeover-`)) continue
+    const takeover = join(dataDir, name)
+    const pid = await holder(takeover)
+    if (pid !== null && !alive(pid)) await rm(takeover, { force: true })
+  }
 }
 
 /** Removes lock file `lock` if this process holds it, so a lock another worker took is left alone. */

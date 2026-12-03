@@ -1,0 +1,422 @@
+/**
+ * A worker's jobs: the runs its client submits, one at a time in the order they came, each with a journal
+ * `<jobs>/<job>.jsonl` of what happened to it. The journal outlives the client going away, the client restarting and
+ * the worker restarting: a client replays a job from the first event it missed and fetches what the job made, which
+ * the worker keeps in its store until the client acknowledges it, and a day longer.
+ */
+import { randomBytes } from 'node:crypto'
+import { mkdir, open, readdir, readFile, rm, truncate } from 'node:fs/promises'
+import { join } from 'node:path'
+import type { Made, Progress } from '@picreation/plugin-api'
+import type { FileStore } from './fileStore'
+import { KernelError } from './shared/rpc'
+import {
+  STORED,
+  type JobEvent,
+  type JobFile,
+  type JobOutput,
+  type JobRequest,
+  type JobStatus,
+  type JobSummary,
+} from './shared/calls/worker'
+
+/** How long a job and its files are kept once its client acknowledged it. */
+const ACKED_MS = 24 * 3600_000
+const ENDED: ReadonlySet<JobStatus> = new Set(['done', 'failed', 'cancelled', 'interrupted'])
+const INTERRUPTED = '远程机器重启时任务正在运行，已中断'
+
+/** An event as it is recorded, before it has its number and time. */
+type Happened = JobEvent extends infer E ? (E extends JobEvent ? Omit<E, 'seq' | 'at'> : never) : never
+
+export interface JobsDeps {
+  /** The folder of the journals. */
+  dir: string
+  store: Pick<FileStore, 'path' | 'keep' | 'has' | 'sweep'>
+  /** Runs a request on a backend of the worker's (`Backends.run`). */
+  run<T>(
+    backend: string,
+    request: JobRequest,
+    call: { signal: AbortSignal; progress(progress: Progress): void; preview(png: Uint8Array): void },
+    take: (made: Made) => Promise<T>,
+  ): Promise<T>
+  /** The plugin of a backend, whose turns on the GPU a job on it holds. */
+  pluginOf(backend: string): string | undefined
+  /** The plugin whose turn on the GPU it is (`GpuArbiter`); `gpuChanged` says when that changes. */
+  turn(): string | undefined
+  now(): number
+  log(message: string): void
+}
+
+interface Job {
+  id: string
+  n: number
+  client: string
+  backend: string
+  request: JobRequest
+  at: number
+  status: JobStatus
+  acked?: number
+  /** The store's files of what it made, by their index. */
+  files: string[]
+  /** What was written of its journal, in order. */
+  events: JobEvent[]
+  next: number
+  /** Its journal's writes, one after the other. */
+  writing: Promise<void>
+  listeners: Set<(event: JobEvent) => void>
+}
+
+/** The job running now, and its time on the GPU so far. */
+interface Running {
+  job: Job
+  stop: AbortController
+  plugin: string | undefined
+  gpuMs: number
+  /** When its current turn on the GPU began. */
+  since?: number
+  preview?: Uint8Array
+}
+
+/** `request` with each of the store's files it reads, `store:<sha256>`, replaced by `map` of it. */
+function mapInputs(request: JobRequest, map: (ref: string) => string): JobRequest {
+  const { media, init, mask, references, control, firstFrame, lastFrame } = request
+  return {
+    ...request,
+    ...(media ? { media: media.map(map) } : {}),
+    ...(init ? { init: { ...init, path: map(init.path) } } : {}),
+    ...(mask !== undefined ? { mask: map(mask) } : {}),
+    ...(references ? { references: references.map(map) } : {}),
+    ...(control ? { control: { ...control, path: map(control.path) } } : {}),
+    ...(firstFrame !== undefined ? { firstFrame: map(firstFrame) } : {}),
+    ...(lastFrame !== undefined ? { lastFrame: map(lastFrame) } : {}),
+  }
+}
+
+/** The SHA-256s of the store's files `request` reads. */
+function inputsOf(request: JobRequest): string[] {
+  const found: string[] = []
+  mapInputs(request, (ref) => {
+    found.push(ref.match(STORED)?.[1] ?? '')
+    return ref
+  })
+  return found
+}
+
+/** The files a job's `done` names, by index. */
+function filesOf(outputs: JobOutput[]): string[] {
+  const files: string[] = []
+  for (const o of outputs) for (const f of [o, o.poster]) if (f) files[f.index] = f.sha256
+  return files
+}
+
+export class WorkerJobs {
+  readonly #deps: JobsDeps
+  readonly #jobs = new Map<string, Job>()
+  #queue: Job[] = []
+  #running: Running | undefined
+  #n = 0
+  #closed = false
+
+  constructor(deps: JobsDeps) {
+    this.#deps = deps
+  }
+
+  /**
+   * Reads the journals: a job that was running is ended as interrupted, as its backend went with the worker, and those
+   * queued run again in the order they were submitted.
+   */
+  async open(): Promise<void> {
+    await mkdir(this.#deps.dir, { recursive: true })
+    const loaded: Job[] = []
+    for (const name of await readdir(this.#deps.dir)) {
+      if (!name.endsWith('.jsonl')) continue
+      const file = join(this.#deps.dir, name)
+      // One journal that cannot be read costs its own job, not the worker.
+      await this.#load(file, name.slice(0, -'.jsonl'.length)).then(
+        (job) => loaded.push(job),
+        (error: unknown) => this.#deps.log(`could not read the job journal ${file}: ${String(error)}`),
+      )
+    }
+    loaded.sort((a, b) => a.n - b.n)
+    for (const job of loaded) {
+      this.#jobs.set(job.id, job)
+      this.#n = Math.max(this.#n, job.n + 1)
+      if (job.status === 'running') await this.#record(job, { type: 'interrupted', reason: INTERRUPTED })
+      if (job.status === 'queued') this.#queue.push(job)
+    }
+    this.#pump()
+  }
+
+  /** A job as its journal tells it; a line cut off by the worker stopping mid-write is cut from the file. */
+  async #load(file: string, id: string): Promise<Job> {
+    const text = await readFile(file, 'utf8')
+    const lines = text.split('\n')
+    // Each line ends with its newline, so anything after the last one is a line the worker did not finish writing.
+    const tail = lines.pop() ?? ''
+    if (tail) await truncate(file, Buffer.byteLength(text) - Buffer.byteLength(tail))
+    const events = lines.map((line) => JSON.parse(line) as JobEvent)
+    const first = events[0]
+    if (first?.type !== 'queued') throw new Error(`job journal ${file} does not begin with its request`)
+    const job: Job = {
+      id,
+      n: first.n,
+      client: first.client,
+      backend: first.backend,
+      request: first.request,
+      at: first.at,
+      status: 'queued',
+      files: [],
+      events: [],
+      next: 0,
+      writing: Promise.resolve(),
+      listeners: new Set(),
+    }
+    for (const event of events) this.#apply(job, event)
+    job.events = events
+    job.next = (events.at(-1)?.seq ?? -1) + 1
+    return job
+  }
+
+  /** What `event` changes of `job`. */
+  #apply(job: Job, event: JobEvent): void {
+    if (event.type === 'acked') job.acked = event.at
+    else if (event.type === 'done') {
+      job.status = 'done'
+      job.files = filesOf(event.outputs)
+    } else if (event.type === 'running' || ENDED.has(event.type as JobStatus)) job.status = event.type as JobStatus
+  }
+
+  /**
+   * Numbers `happened` and appends it to `job`'s journal, then tells those listening: a client never hears an event
+   * the journal could lose. A change of state is synced to the disk. The job's status changes at once, so a call
+   * right after sees it.
+   */
+  #record(job: Job, happened: Happened): Promise<void> {
+    const event = { ...happened, seq: job.next++, at: this.#deps.now() } as JobEvent
+    this.#apply(job, event)
+    const sync = event.type !== 'progress' && event.type !== 'preview'
+    const written = job.writing.then(async () => {
+      // A run that ends because the worker is stopping stays running in the journal, so the next start says it was
+      // interrupted rather than failed.
+      if (this.#closed) return
+      const handle = await open(this.#file(job.id), 'a', 0o600)
+      try {
+        await handle.appendFile(`${JSON.stringify(event)}\n`)
+        if (sync) await handle.datasync()
+      } finally {
+        await handle.close()
+      }
+      job.events.push(event)
+      for (const listener of job.listeners) listener(event)
+    })
+    // The next write goes ahead after one that failed; that one's caller hears why.
+    job.writing = written.catch(() => undefined)
+    return written
+  }
+
+  #file(id: string): string {
+    return join(this.#deps.dir, `${id}.jsonl`)
+  }
+
+  #job(id: string): Job {
+    const job = this.#jobs.get(id)
+    if (!job) throw new KernelError('not-found', `远程机器上没有任务 ${id}`)
+    return job
+  }
+
+  /** Queues `request` on `backend` for `client`; its inputs must be in the store already. */
+  async submit(backend: string, request: JobRequest, client: string): Promise<string> {
+    const inputs = inputsOf(request)
+    const held = new Set(await this.#deps.store.has(inputs))
+    const missing = inputs.filter((sha256) => !held.has(sha256))
+    if (missing.length) throw new KernelError('refused', `远程机器上没有这些输入文件：${missing.join(', ')}`)
+    const id = `j-${randomBytes(8).toString('hex')}`
+    const job: Job = {
+      id,
+      n: this.#n++,
+      client,
+      backend,
+      request,
+      at: this.#deps.now(),
+      status: 'queued',
+      files: [],
+      events: [],
+      next: 0,
+      writing: Promise.resolve(),
+      listeners: new Set(),
+    }
+    this.#jobs.set(id, job)
+    await this.#record(job, { type: 'queued', n: job.n, client, backend, request }).catch((error: unknown) => {
+      this.#jobs.delete(id)
+      throw error
+    })
+    this.#queue.push(job)
+    this.#pump()
+    return id
+  }
+
+  #pump(): void {
+    if (this.#running || this.#closed) return
+    const job = this.#queue.shift()
+    if (!job) return
+    void this.#run(job)
+      .catch((error: unknown) => this.#deps.log(`job ${job.id} could not be recorded: ${String(error)}`))
+      .finally(() => {
+        this.#running = undefined
+        this.#pump()
+      })
+  }
+
+  async #run(job: Job): Promise<void> {
+    const running: Running = { job, stop: new AbortController(), plugin: this.#deps.pluginOf(job.backend), gpuMs: 0 }
+    this.#running = running
+    this.gpuChanged()
+    await this.#record(job, { type: 'running' })
+    const { signal } = running.stop
+    const gpuSeconds = () => {
+      this.#endTurn(running)
+      return running.gpuMs / 1000
+    }
+    let made: { outputs: JobOutput[]; seed?: number; cost?: Made['cost'] }
+    try {
+      made = await this.#deps.run(
+        job.backend,
+        mapInputs(job.request, (ref) => this.#deps.store.path(ref.match(STORED)?.[1] ?? '')),
+        {
+          signal,
+          progress: (progress) => this.#noted(job, { type: 'progress', ...progress }),
+          preview: (png) => {
+            if (job.status === 'running') running.preview = png
+            this.#noted(job, { type: 'preview' })
+          },
+        },
+        (made) => this.#keep(made),
+      )
+    } catch (error) {
+      if (signal.aborted) return this.#record(job, { type: 'cancelled', gpuSeconds: gpuSeconds() })
+      return this.#record(job, { type: 'failed', reason: error instanceof Error ? error.message : String(error), gpuSeconds: gpuSeconds() })
+    }
+    await this.#record(job, { type: 'done', ...made, gpuSeconds: gpuSeconds() })
+  }
+
+  /** Records an event the run goes on without, such as its progress: one that cannot be written is only logged. */
+  #noted(job: Job, happened: Happened): void {
+    // A preview read after the run ended belongs to no event.
+    if (job.status !== 'running') return
+    this.#record(job, happened).catch((error: unknown) =>
+      this.#deps.log(`job ${job.id}: could not record ${happened.type}: ${String(error)}`),
+    )
+  }
+
+  /** Puts what a run made into the store, numbering its files in order, a video's poster after the video. */
+  async #keep(made: Made): Promise<{ outputs: JobOutput[]; seed?: number; cost?: Made['cost'] }> {
+    let index = 0
+    const keep = async (file: string): Promise<JobFile> => ({ index: index++, ...(await this.#deps.store.keep(file)) })
+    const outputs: JobOutput[] = []
+    for (const { file, ...output } of made.outputs) {
+      const kept = await keep(file)
+      if (output.kind === 'video' && output.poster) {
+        const { poster, ...video } = output
+        outputs.push({ ...video, ...kept, poster: await keep(poster) })
+      } else outputs.push({ ...output, ...kept } as JobOutput)
+    }
+    return { outputs, ...(made.seed !== undefined ? { seed: made.seed } : {}), ...(made.cost ? { cost: made.cost } : {}) }
+  }
+
+  /** The GPU's turn changed: the running job's time on it counts while its backend's plugin has the turn. */
+  gpuChanged(): void {
+    const running = this.#running
+    if (!running) return
+    const held = running.plugin !== undefined && this.#deps.turn() === running.plugin
+    if (held && running.since === undefined) running.since = this.#deps.now()
+    else if (!held) this.#endTurn(running)
+  }
+
+  #endTurn(running: Running): void {
+    if (running.since === undefined) return
+    running.gpuMs += this.#deps.now() - running.since
+    delete running.since
+  }
+
+  /**
+   * Sends `listener` the events of `job` from number `from` on, then each as it happens, until the function returned
+   * is called; `ended` is called once the job has ended and its last event was sent. Null for no such job.
+   */
+  events(id: string, from: number, listener: (event: JobEvent) => void, ended: () => void): (() => void) | null {
+    const job = this.#jobs.get(id)
+    if (!job) return null
+    for (const event of job.events) if (event.seq >= from) listener(event)
+    const last = job.events.at(-1)
+    if (last && ENDED.has(last.type as JobStatus)) {
+      ended()
+      return () => undefined
+    }
+    const live = (event: JobEvent) => {
+      listener(event)
+      if (ENDED.has(event.type as JobStatus)) ended()
+    }
+    job.listeners.add(live)
+    return () => job.listeners.delete(live)
+  }
+
+  /** The newest preview of a running job; null when there is none. */
+  preview(id: string): Uint8Array | null {
+    return this.#running?.job.id === id ? (this.#running.preview ?? null) : null
+  }
+
+  /** The SHA-256 of file `index` of what job `id` made; null when it made no such file. */
+  output(id: string, index: number): string | null {
+    return this.#jobs.get(id)?.files[index] ?? null
+  }
+
+  /** Removes a queued job, journal and all; stops a running one, which then ends as cancelled. */
+  async cancel(id: string): Promise<void> {
+    const job = this.#job(id)
+    if (this.#running?.job === job) return this.#running.stop.abort(new Error('已取消'))
+    if (job.status !== 'queued') return
+    this.#queue = this.#queue.filter((queued) => queued !== job)
+    this.#jobs.delete(id)
+    // Its first line may still be on its way to the disk.
+    await job.writing
+    await rm(this.#file(id), { force: true })
+    // Those following it hear it end; the journal that would number the event is gone.
+    const event: JobEvent = { type: 'cancelled', gpuSeconds: 0, seq: job.next, at: this.#deps.now() }
+    for (const listener of job.listeners) listener(event)
+  }
+
+  /** The client has what job `id` made: it is kept 24 hours more. */
+  async ack(id: string): Promise<void> {
+    const job = this.#job(id)
+    if (!ENDED.has(job.status)) throw new KernelError('conflict', '任务还没结束')
+    if (job.acked === undefined) await this.#record(job, { type: 'acked' })
+  }
+
+  /** Client `client`'s jobs it has not acknowledged, in the order they were submitted. */
+  list(client: string): JobSummary[] {
+    return [...this.#jobs.values()]
+      .filter((job) => job.client === client && job.acked === undefined)
+      .sort((a, b) => a.n - b.n)
+      .map((job) => ({ job: job.id, backend: job.backend, status: job.status, seq: job.events.at(-1)?.seq ?? -1, at: job.at }))
+  }
+
+  /**
+   * Removes jobs acknowledged a day ago with their journals, then the store's files no job names any more (see
+   * `FileStore.sweep`).
+   */
+  async sweep(): Promise<void> {
+    const now = this.#deps.now()
+    for (const job of [...this.#jobs.values()]) {
+      if (job.acked === undefined || now - job.acked <= ACKED_MS) continue
+      this.#jobs.delete(job.id)
+      await job.writing
+      await rm(this.#file(job.id), { force: true })
+    }
+    const referenced = new Set([...this.#jobs.values()].flatMap((job) => [...inputsOf(job.request), ...job.files]))
+    await this.#deps.store.sweep(referenced, now)
+  }
+
+  /** Stops recording: the worker is stopping, and what is running is reported interrupted at the next start. */
+  close(): void {
+    this.#closed = true
+  }
+}

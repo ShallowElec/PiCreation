@@ -1,0 +1,262 @@
+import { createHash } from 'node:crypto'
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Readable } from 'node:stream'
+import type { Made, Progress } from '@picreation/plugin-api'
+import { afterEach, beforeEach, expect, it } from 'vitest'
+import { FileStore } from './fileStore'
+import type { JobEvent, JobRequest } from './shared/calls/worker'
+import { WorkerJobs } from './workerJobs'
+
+const HOUR = 3600_000
+const REQUEST: JobRequest = {
+  kind: 'image',
+  prompt: '灯塔',
+  negative: '',
+  model: 'm',
+  tier: '',
+  vae: '',
+  loras: [],
+  sampler: '',
+  scheduler: '',
+  steps: 4,
+  cfg: 1,
+  shift: 0,
+  seed: 1,
+  width: 64,
+  height: 64,
+}
+
+/** A run the test ends: what it was asked, and how to make it end. */
+interface Asked {
+  backend: string
+  request: JobRequest
+  signal: AbortSignal
+  progress(progress: Progress): void
+  /** Writes a file into a folder of its own and hands it over as an image the run made. */
+  make(bytes: string): Promise<void>
+  fail(error: Error): void
+}
+
+let dir: string
+let store: FileStore
+let clock: number
+let turn: string | undefined
+let asked: Asked[]
+let woken: () => void
+const open: WorkerJobs[] = []
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'picreation-jobs-'))
+  store = new FileStore(join(dir, 'store'))
+  clock = Date.now()
+  turn = undefined
+  asked = []
+  woken = () => undefined
+})
+
+afterEach(async () => {
+  for (const jobs of open.splice(0)) jobs.close()
+  await rm(dir, { recursive: true, force: true })
+})
+
+/** The jobs of a worker on the test's folders, its backend `b` on plugin `p`, read from its journals. */
+async function start(): Promise<WorkerJobs> {
+  const jobs = new WorkerJobs({
+    dir: join(dir, 'jobs'),
+    store,
+    run: (backend, request, { signal, progress }, take) =>
+      new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason as Error), { once: true })
+        asked.push({
+          backend,
+          request,
+          signal,
+          progress,
+          async make(bytes) {
+            const file = join(await mkdtemp(join(dir, 'out-')), 'picture.png')
+            await writeFile(file, bytes)
+            const made: Made = { outputs: [{ kind: 'image', file, mime: 'image/png', width: 64, height: 64 }], seed: 7 }
+            take(made).then(resolve, reject)
+          },
+          fail: reject,
+        })
+        woken()
+      }),
+    pluginOf: (backend) => (backend === 'b' ? 'p' : undefined),
+    turn: () => turn,
+    now: () => clock,
+    log: () => undefined,
+  })
+  open.push(jobs)
+  await jobs.open()
+  return jobs
+}
+
+/** The `n`th run asked for, once it is. */
+async function run(n: number): Promise<Asked> {
+  while (!asked[n]) await new Promise<void>((resolve) => (woken = resolve))
+  return asked[n]
+}
+
+/** The events of job `id` from number `from` until it ends. */
+function events(jobs: WorkerJobs, id: string, from = 0): Promise<JobEvent[]> {
+  const got: JobEvent[] = []
+  return new Promise((resolve, reject) => {
+    if (
+      !jobs.events(
+        id,
+        from,
+        (event) => got.push(event),
+        () => resolve(got),
+      )
+    )
+      reject(new Error(`no job ${id}`))
+  })
+}
+
+/** Stops `jobs` as a worker stopping does, and starts another on the same folders. */
+async function restart(jobs: WorkerJobs): Promise<WorkerJobs> {
+  jobs.close()
+  open.splice(open.indexOf(jobs), 1)
+  return start()
+}
+
+const sha = (text: string) => createHash('sha256').update(text).digest('hex')
+
+it('replays a job from the event a client asks for, then sends what happens next', async () => {
+  const jobs = await start()
+  const id = await jobs.submit('b', REQUEST, 'c')
+  const running = await run(0)
+  running.progress({ fraction: 0.5 })
+  const all = await new Promise<JobEvent[]>((resolve) => {
+    const seen: JobEvent[] = []
+    jobs.events(
+      id,
+      0,
+      (event) => {
+        seen.push(event)
+        if (event.type === 'progress') resolve(seen)
+      },
+      () => undefined,
+    )
+  })
+  expect(all.map((event) => event.type)).toEqual(['queued', 'running', 'progress'])
+  const replayed = events(jobs, id, 1)
+  await running.make('picture')
+  expect((await replayed).map((event) => [event.seq, event.type])).toEqual([
+    [1, 'running'],
+    [2, 'progress'],
+    [3, 'done'],
+  ])
+})
+
+it('keeps what a job made until a day after its client acknowledged it, then removes it', async () => {
+  const jobs = await start()
+  const id = await jobs.submit('b', REQUEST, 'c')
+  const ended = events(jobs, id)
+  await (await run(0)).make('picture')
+  await ended
+  // Not acknowledged, it is kept however long the client is away.
+  clock += 48 * HOUR
+  await jobs.sweep()
+  expect(jobs.output(id, 0)).toBe(sha('picture'))
+  await jobs.ack(id)
+  expect(jobs.list('c')).toEqual([])
+  clock += 23 * HOUR
+  await jobs.sweep()
+  expect(jobs.output(id, 0)).toBe(sha('picture'))
+  clock += 2 * HOUR
+  await jobs.sweep()
+  expect(jobs.output(id, 0)).toBeNull()
+  expect(await store.has([sha('picture')])).toEqual([])
+  expect(await readdir(join(dir, 'jobs'))).toEqual([])
+})
+
+it('ends a job that was running when the worker stopped as interrupted, saying why', async () => {
+  const jobs = await start()
+  const id = await jobs.submit('b', REQUEST, 'c')
+  await run(0)
+  const again = await restart(jobs)
+  expect(again.list('c')).toMatchObject([{ job: id, status: 'interrupted' }])
+  expect((await events(again, id, 2))[0]).toMatchObject({ seq: 2, type: 'interrupted', reason: expect.stringContaining('重启') })
+})
+
+it('runs the jobs that were queued when the worker stopped, in the order they came', async () => {
+  const jobs = await start()
+  await jobs.submit('b', REQUEST, 'c')
+  await run(0)
+  await jobs.submit('b', { ...REQUEST, prompt: '第二张' }, 'c')
+  await jobs.submit('b', { ...REQUEST, prompt: '第三张' }, 'c')
+  const again = await restart(jobs)
+  await (await run(1)).make('second')
+  expect((await run(2)).request.prompt).toBe('第三张')
+  expect(asked[1]?.request.prompt).toBe('第二张')
+  expect(again.list('c').map((job) => job.status)).toEqual(['interrupted', 'done', 'running'])
+})
+
+it('removes a queued job that is cancelled, journal and all', async () => {
+  const jobs = await start()
+  await jobs.submit('b', REQUEST, 'c')
+  await run(0)
+  const queued = await jobs.submit('b', REQUEST, 'c')
+  await jobs.cancel(queued)
+  expect(jobs.list('c').map((job) => job.job)).not.toContain(queued)
+  expect(await readdir(join(dir, 'jobs'))).toHaveLength(1)
+})
+
+it('stops a running job that is cancelled, which ends as cancelled', async () => {
+  const jobs = await start()
+  const id = await jobs.submit('b', REQUEST, 'c')
+  const running = await run(0)
+  const ended = events(jobs, id)
+  await jobs.cancel(id)
+  expect(running.signal.aborted).toBe(true)
+  expect((await ended).at(-1)).toMatchObject({ type: 'cancelled' })
+})
+
+it('refuses a job whose input the store does not hold', async () => {
+  const jobs = await start()
+  await expect(jobs.submit('b', { ...REQUEST, references: [`store:${sha('elsewhere')}`] }, 'c')).rejects.toMatchObject({
+    code: 'refused',
+  })
+})
+
+it('runs a job on its inputs where the store keeps them', async () => {
+  const jobs = await start()
+  const key = sha('input')
+  await store.put(key, 5, Readable.from([Buffer.from('input')]))
+  await jobs.submit('b', { ...REQUEST, init: { path: `store:${key}`, strength: 0.5 } }, 'c')
+  expect((await run(0)).request.init?.path).toBe(store.path(key))
+})
+
+it('hands out what a job made by the job and its index only', async () => {
+  const jobs = await start()
+  const id = await jobs.submit('b', REQUEST, 'c')
+  const ended = events(jobs, id)
+  await (await run(0)).make('picture')
+  expect((await ended).at(-1)).toMatchObject({ type: 'done', outputs: [{ index: 0, sha256: sha('picture'), size: 7 }] })
+  expect(jobs.output(id, 0)).toBe(sha('picture'))
+  expect(jobs.output(id, 1)).toBeNull()
+  expect(jobs.output('j-0000000000000000', 0)).toBeNull()
+})
+
+it('counts the time a job held the GPU, not the time it waited for it', async () => {
+  const jobs = await start()
+  const id = await jobs.submit('b', REQUEST, 'c')
+  const running = await run(0)
+  // Another plugin's turn, then the job's own.
+  turn = 'other'
+  clock += 5000
+  jobs.gpuChanged()
+  turn = 'p'
+  jobs.gpuChanged()
+  clock += 3000
+  turn = undefined
+  jobs.gpuChanged()
+  clock += 2000
+  const ended = events(jobs, id)
+  await running.make('picture')
+  expect((await ended).at(-1)).toMatchObject({ type: 'done', gpuSeconds: 3 })
+})
