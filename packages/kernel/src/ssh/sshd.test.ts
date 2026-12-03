@@ -123,9 +123,9 @@ describe.skipIf(process.platform !== 'linux' || !sshd)('ssh against a real sshd 
   it('starts a command that runs on after its ssh session has closed', async () => {
     const remote = sshRemote(connection)
     const data = join(dir, 'worker data')
-    const command = `printf '{"port":4242,"token":"t","protocol":1,"version":"0.1.0","pid":%s}' $$ > "$0/worker.json"; exec sleep 300`
+    const command = `printf '{"port":4242,"token":"t","protocol":1,"version":"0.1.0","pid":%s}' $$ > "$2/worker.json"; trap 'kill $! 2>/dev/null; exit' TERM; sleep 300 & wait`
     try {
-      const started = await start(remote, data, ['sh', '-c', command, data])
+      const started = await start(remote, data, ['sh', '-c', command, 'worker', '--data', data])
 
       expect(await status(remote, data)).toEqual(started)
     } finally {

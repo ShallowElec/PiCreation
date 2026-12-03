@@ -243,8 +243,10 @@ export async function install(
 }
 
 /**
- * Whether a pid runs (a zombie does not; no pid neither, which would read /proc//stat, the system's), and the pid in a
- * worker folder's `worker.json`.
+ * Whether a pid runs (a zombie does not; no pid neither, which would read /proc//stat, the system's); the pid in a
+ * worker folder's `worker.json`; and whether that pid is the worker of the folder, its argv holding `--data <folder>`.
+ * A worker.json outlives a worker that crashed, and a container that restarted counts its pids from 1 again, so the pid
+ * alone may by now be someone else's process.
  */
 const PROCESSES = `
 running() {
@@ -253,6 +255,18 @@ running() {
   [ -n "$state" ] && [ "$state" != Z ]
 }
 pid() { if [ -f "$1/worker.json" ]; then sed -n 's/.*"pid":\\([0-9][0-9]*\\).*/\\1/p' "$1/worker.json"; fi; }
+worker() {
+  p=$(pid "$1")
+  running "$p" || return 1
+  tr '\\0' '\\n' 2>/dev/null <"/proc/$p/cmdline" | {
+    previous=
+    while IFS= read -r arg; do
+      if [ "$previous" = --data ] && [ "$arg" = "$1" ]; then exit 0; fi
+      previous=$arg
+    done
+    exit 1
+  }
+}
 `
 
 /**
@@ -265,7 +279,7 @@ ${PROCESSES}
 data=$1
 shift
 mkdir -p "$data"
-running "$(pid "$data")" && exec cat "$data/worker.json"
+worker "$data" && exec cat "$data/worker.json"
 rm -f "$data/worker.json"
 setsid nohup "$@" </dev/null >"$data/worker.log" 2>&1 &
 started=$!
@@ -282,23 +296,28 @@ cat "$data/worker.json"
 
 const STATUS = `set -eu
 ${PROCESSES}
-if running "$(pid "$1")"; then cat "$1/worker.json"; fi
+if worker "$1"; then cat "$1/worker.json"; fi
 `
 
-/** Asks the worker to stop, as it then stops its plugins and engines; one still there after 30 s is killed. */
+/**
+ * Asks the worker to stop, as it then stops its plugins and engines in order; one still there after the grace period is
+ * killed with its whole process group, which it leads as `setsid` started it, since a SIGKILL leaves it no time to stop
+ * its engines and they would hold the GPU's memory and their ports. One gone meanwhile has nothing left to kill.
+ */
 const STOP = `set -eu
 ${PROCESSES}
-p=$(pid "$1")
-if running "$p"; then
+data=$1 grace=$2
+if worker "$data"; then
+  p=$(pid "$data")
   kill -TERM "$p"
   waited=0
   while running "$p"; do
     waited=$((waited + 1))
-    if [ "$waited" -gt 30 ]; then kill -KILL "$p"; break; fi
+    if [ "$waited" -gt "$grace" ]; then kill -s KILL -- "-$p" 2>/dev/null || true; break; fi
     sleep 1
   done
 fi
-rm -f "$1/worker.json"
+rm -f "$data/worker.json"
 `
 
 const workerFile = (text: string): WorkerFile => workerFileSchema.parse(JSON.parse(text))
@@ -306,8 +325,13 @@ const workerFile = (text: string): WorkerFile => workerFileSchema.parse(JSON.par
 /**
  * Starts `argv` (the worker, `node <worker>/cli.js --worker --data <workerData> …`) on the machine, detached so that
  * it outlives the session, unless a worker already runs on `workerData`; either way returns that worker's `worker.json`.
+ * `--data` and `workerData` must be two words of `argv`, as the worker is told from other processes by them.
  */
 export async function start(remote: Remote, workerData: string, argv: readonly string[]): Promise<WorkerFile> {
+  const at = argv.indexOf('--data')
+  if (at < 0 || argv[at + 1] !== workerData) {
+    throw new Error(`the worker's command line must hold --data ${workerData}`)
+  }
   return workerFile(await remote.sh(START, [workerData, ...argv]))
 }
 
@@ -317,6 +341,7 @@ export async function status(remote: Remote, workerData: string): Promise<Worker
   return text.trim() ? workerFile(text) : null
 }
 
-export async function stop(remote: Remote, workerData: string): Promise<void> {
-  await remote.sh(STOP, [workerData])
+/** Stops the worker running on `workerData`, killing it after `graceSeconds`. */
+export async function stop(remote: Remote, workerData: string, graceSeconds = 30): Promise<void> {
+  await remote.sh(STOP, [workerData, String(graceSeconds)])
 }

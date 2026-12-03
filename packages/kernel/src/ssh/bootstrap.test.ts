@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
 import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { install, probe, start, status, stop, type Remote } from './bootstrap'
 import { run } from './command'
 
@@ -27,6 +28,7 @@ const BASE = [
   'setsid',
   'nohup',
   'sleep',
+  'tr',
 ]
 
 const FAKES = {
@@ -190,13 +192,23 @@ describe('install', () => {
 
 // The scripts read /proc, which only Linux has; remote machines are Linux.
 describe.skipIf(process.platform !== 'linux')('start, status and stop (Linux only, as they read /proc)', () => {
-  /** A stand-in for the worker: writes its worker.json as the kernel does once it listens, then runs on. */
+  /** Writes the stand-in's worker.json, with its pid, as the kernel does once it listens. */
+  const WRITE_WORKER_FILE = `printf '{"port":4242,"token":"t","protocol":1,"version":"0.1.0","pid":%s}' $$ > "$2/worker.json"`
+  /**
+   * A stand-in for the worker, with `--data <data>` in its argv as the kernel has: writes its worker.json, then runs
+   * until TERM, which it passes on to its child.
+   */
   const worker = (data: string) => [
     'sh',
     '-c',
-    `printf '{"port":4242,"token":"t","protocol":1,"version":"0.1.0","pid":%s}' $$ > "$0/worker.json"; exec sleep 300`,
+    `${WRITE_WORKER_FILE}; trap 'kill $! 2>/dev/null; exit' TERM; sleep 300 & wait`,
+    'worker',
+    '--data',
     data,
   ]
+  /** Whether process `pid` runs; a zombie, killed but not yet reaped, does not. */
+  const alive = (pid: number) =>
+    existsSync(`/proc/${pid}/stat`) && readFileSync(`/proc/${pid}/stat`, 'utf8').replace(/.*\) /s, '')[0] !== 'Z'
   let remote: Remote
   let data: string
   beforeEach(async () => {
@@ -220,7 +232,42 @@ describe.skipIf(process.platform !== 'linux')('start, status and stop (Linux onl
     expect(await start(remote, data, worker(data))).toEqual(first)
   })
 
+  it('takes a worker.json whose pid another process now has for no worker, and leaves that process be', async () => {
+    const other = spawn('sleep', ['300'], { stdio: 'ignore' })
+    const leftBehind = () =>
+      writeFile(join(data, 'worker.json'), JSON.stringify({ port: 1, token: 'old', protocol: 1, version: '0.1.0', pid: other.pid }))
+    try {
+      await mkdir(data, { recursive: true })
+      await leftBehind()
+
+      expect(await status(remote, data)).toBeNull()
+      await stop(remote, data)
+      expect(alive(other.pid ?? 0)).toBe(true)
+      await leftBehind()
+      expect(await start(remote, data, worker(data))).toMatchObject({ token: 't' })
+    } finally {
+      other.kill()
+    }
+  })
+
+  it('kills the worker with the processes it started when it ignores TERM past the grace period', async () => {
+    const child = join(root, 'child.pid')
+    const stubborn = ['sh', '-c', `trap '' TERM; sleep 300 & echo $! > "$3"; ${WRITE_WORKER_FILE}; wait`, 'worker', '--data', data, child]
+    await start(remote, data, stubborn)
+    const sleeper = Number(await readFile(child, 'utf8'))
+    try {
+      await stop(remote, data, 1)
+
+      await vi.waitFor(() => expect(alive(sleeper)).toBe(false))
+      expect(await status(remote, data)).toBeNull()
+    } finally {
+      await run('kill', ['-KILL', String(sleeper)])
+    }
+  })
+
   it('refuses with the end of its log when the worker exits before it is ready', async () => {
-    await expect(start(remote, data, ['sh', '-c', 'echo "no GPU driver" >&2; exit 3'])).rejects.toThrow(/no GPU driver/)
+    const failing = ['sh', '-c', 'echo "no GPU driver" >&2; exit 3', 'worker', '--data', data]
+
+    await expect(start(remote, data, failing)).rejects.toThrow(/no GPU driver/)
   })
 })
