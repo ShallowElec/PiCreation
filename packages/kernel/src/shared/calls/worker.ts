@@ -21,7 +21,7 @@ export interface WorkerHello {
  */
 export type WorkerState = Pick<Session, 'backend' | 'models' | 'downloads' | 'components' | 'envs' | 'gpu' | 'plugins'>
 
-/** Whether a client is the one a worker works for now (`workerClaim`), or which other one is. */
+/** Whether a client is the one a worker works for at present (`workerClaim`), or which other one is. */
 export type WorkerClaim = { ok: true } | { ok: false; by: string }
 
 /**

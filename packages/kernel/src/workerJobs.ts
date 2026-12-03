@@ -96,7 +96,7 @@ export class WorkerJobs {
   #running: Running | undefined
   #n = 0
   #closed = false
-  /** The client the worker works for now (`claim`), which alone may submit. */
+  /** The client the worker works for at present (`claim`), which alone may submit. */
   #client: { id: string; name: string } | undefined
 
   constructor(deps: JobsDeps) {
