@@ -242,6 +242,18 @@ it('removes a queued job that is cancelled, journal and all', async () => {
   expect(await readdir(join(dir, 'jobs'))).toHaveLength(1)
 })
 
+it('lists every client’s jobs not acknowledged when no client is named, and only its own when one is', async () => {
+  const jobs = await start()
+  const first = await jobs.submit('b', REQUEST, 'c')
+  await run(0)
+  const second = await jobs.submit('b', REQUEST, 'd')
+  expect(jobs.list().map((job) => [job.job, job.status])).toEqual([
+    [first, 'running'],
+    [second, 'queued'],
+  ])
+  expect(jobs.list('d').map((job) => job.job)).toEqual([second])
+})
+
 it('stops a running job that is cancelled, which ends as cancelled', async () => {
   const jobs = await start()
   const id = await jobs.submit('b', REQUEST, 'c')

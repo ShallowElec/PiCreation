@@ -7,19 +7,20 @@
  */
 import type { MachineProbe } from '../shared/calls/machines'
 import { workerFileSchema, type WorkerFile } from '../worker'
-import { scp, ssh, type Connection } from './command'
+import { sendFile, ssh, SshError, type Connection } from './command'
 
 /** A machine to run scripts on: through ssh, or in tests this machine's own `sh`. */
 export interface Remote {
   /** Runs `script` with `sh -s`, `args` as its parameters; returns what it printed, rejecting when it fails. */
   sh(script: string, args?: readonly string[]): Promise<string>
-  upload(from: string, to: string): Promise<void>
+  /** Copies local file `from` to `to` there, telling `sent` the bytes sent so far as they go. */
+  upload(from: string, to: string, sent?: (bytes: number) => void): Promise<void>
 }
 
 export function sshRemote(connection: Connection): Remote {
   return {
     sh: (script, args = []) => ssh(connection, ['sh', '-s', '--', ...args], script),
-    upload: (from, to) => scp(connection, from, to),
+    upload: (from, to, sent) => sendFile(connection, from, to, sent),
   }
 }
 
@@ -203,31 +204,29 @@ export async function authorize(remote: Remote, key: string, file = '.ssh/author
 }
 
 /**
- * Node from the first of the URLs that gives an archive with the sha256 asked for, of which only `bin/node` is kept
- * (the rest is 200 MB the worker does not use). It is kept under its sha256, moved there whole, so one found there is
- * complete; prints the path of `node`.
+ * Node with the sha256 asked for, from the URL given, if any, unless it is there already; only `bin/node` is kept (the
+ * rest is 200 MB the worker does not use). It is kept under its sha256, moved there whole, so one found there is
+ * complete. Prints the path of `node` once it is there, nothing when it is not and no URL was given.
  */
 const INSTALL_NODE = `set -eu
 ${FETCH}
 data=$1 sum=$2
-shift 2
 dir=$data/node/$sum
-if [ ! -x "$dir/bin/node" ]; then
+if [ ! -x "$dir/bin/node" ] && [ $# -gt 2 ]; then
+  url=$3
   mkdir -p "$data/node"
   tmp=$(mktemp -d "$data/node/.part.XXXXXX")
   trap 'rm -rf "$tmp"' EXIT
-  for url; do
-    if fetch "$url" "$tmp/archive" && [ "$(sha "$tmp/archive")" = "$sum" ]; then break; fi
+  if ! fetch "$url" "$tmp/archive" || [ "$(sha "$tmp/archive")" != "$sum" ]; then
     echo "$url gave no archive with sha256 $sum" >&2
-    rm -f "$tmp/archive"
-  done
-  [ -f "$tmp/archive" ] || exit 1
+    exit 1
+  fi
   mkdir "$tmp/all" "$tmp/kept" "$tmp/kept/bin"
   tar -xf "$tmp/archive" -C "$tmp/all"
   mv "$tmp"/all/*/bin/node "$tmp/kept/bin/node"
   mv "$tmp/kept" "$dir"
 fi
-echo "$dir/bin/node"
+if [ -x "$dir/bin/node" ]; then echo "$dir/bin/node"; fi
 `
 
 /** Whether the bundle with this sha256 is unpacked, making its folder's parent for the upload. */
@@ -248,6 +247,23 @@ tar -xf "$file" -C "$tmp"
 mv "$tmp" "$data/worker/$sum"
 `
 
+/**
+ * Removes the bundles under the data folder `$1` but the one named `$2`: only folders named by a sha256, as bundles are,
+ * so an upload or unpacking under way, whose names start with a dot, is left alone.
+ */
+const REMOVE_BUNDLES = `set -eu
+keep=$2
+for found in "$1"/worker/*; do
+  name=\${found##*/}
+  if [ "$name" = "$keep" ] || [ \${#name} -ne 64 ] || [ ! -d "$found" ]; then continue; fi
+  case $name in *[!0-9a-f]*) continue ;; esac
+  rm -rf "$found"
+done
+`
+
+/** The folder bundle `sha256` is unpacked in, under the data folder `dataDir`. */
+export const bundleFolder = (dataDir: string, sha256: string) => `${dataDir}/worker/${sha256}`
+
 export interface Installed {
   /** The remote's `node`. */
   node: string
@@ -255,26 +271,68 @@ export interface Installed {
   worker: string
 }
 
+/** What an install tells as it goes. */
+export interface InstallProgress {
+  /** Step `step` begins: Node, then the bundle. */
+  step(step: 'node' | 'bundle'): void
+  /** Node is being fetched from `url`. */
+  source(url: string): void
+  /** `bytes` of the bundle have been sent. */
+  sent(bytes: number): void
+}
+
 /**
- * Puts Node and the worker bundle (a tar archive of the kernel and its plugins) under `dataDir` on the machine. Each is
- * kept under its sha256, so running it again only checks: Node is not fetched, the bundle not uploaded, twice. `step`
- * hears each of the two begin.
+ * Puts the worker bundle (a tar archive of the kernel and its plugins) under `dataDir` on the machine unless it is
+ * there, as it is kept under its sha256; answers its folder. `sent` hears an upload's bytes as they go.
+ */
+export async function putBundle(
+  remote: Remote,
+  dataDir: string,
+  bundle: { file: string; sha256: string },
+  sent?: (bytes: number) => void,
+): Promise<string> {
+  if ((await remote.sh(HAS_BUNDLE, [dataDir, bundle.sha256])).trim() !== 'yes') {
+    const uploaded = `${dataDir}/worker/.${bundle.sha256}.upload`
+    await remote.upload(bundle.file, uploaded, sent)
+    await remote.sh(UNPACK_BUNDLE, [dataDir, bundle.sha256, uploaded])
+  }
+  return bundleFolder(dataDir, bundle.sha256)
+}
+
+/** Removes the bundles under `dataDir` on the machine but `keep`'s, as no worker runs them once `keep`'s runs. */
+export async function removeBundles(remote: Remote, dataDir: string, keep: string): Promise<void> {
+  await remote.sh(REMOVE_BUNDLES, [dataDir, keep])
+}
+
+/**
+ * Puts Node and the worker bundle under `dataDir` on the machine. Each is kept under its sha256, so running it again
+ * only checks: Node is not fetched, the bundle not uploaded, twice. Node comes from the first of `nodeUrls` that gives
+ * an archive with its sha256, each tried in its own run so `progress` hears which one is being fetched from.
  */
 export async function install(
   remote: Remote,
   options: { dataDir: string; nodeUrls: readonly string[]; nodeSha256: string; bundle: { file: string; sha256: string } },
-  step: (step: 'node' | 'bundle') => void = () => undefined,
+  progress: Partial<InstallProgress> = {},
 ): Promise<Installed> {
   const { dataDir, bundle } = options
-  step('node')
-  const node = (await remote.sh(INSTALL_NODE, [dataDir, options.nodeSha256, ...options.nodeUrls])).trim()
-  step('bundle')
-  if ((await remote.sh(HAS_BUNDLE, [dataDir, bundle.sha256])).trim() !== 'yes') {
-    const uploaded = `${dataDir}/worker/.${bundle.sha256}.upload`
-    await remote.upload(bundle.file, uploaded)
-    await remote.sh(UNPACK_BUNDLE, [dataDir, bundle.sha256, uploaded])
+  progress.step?.('node')
+  const node = async (url?: string) => (await remote.sh(INSTALL_NODE, [dataDir, options.nodeSha256, ...(url ? [url] : [])])).trim()
+  let installed = await node()
+  const failures: string[] = []
+  for (const url of options.nodeUrls) {
+    if (installed) break
+    progress.source?.(url)
+    try {
+      installed = await node(url)
+    } catch (error) {
+      // ssh's own failure is the machine's, not the source's: the next source would fail the same way.
+      if (error instanceof SshError && error.kind !== 'other') throw error
+      failures.push(error instanceof Error ? error.message : String(error))
+    }
   }
-  return { node, worker: `${dataDir}/worker/${bundle.sha256}` }
+  if (!installed) throw new Error(failures.join('\n') || 'no source to fetch Node from')
+  progress.step?.('bundle')
+  return { node: installed, worker: await putBundle(remote, dataDir, bundle, progress.sent) }
 }
 
 /**
@@ -290,6 +348,8 @@ running() {
   [ -n "$state" ] && [ "$state" != Z ]
 }
 pid() { if [ -f "$1/worker.json" ]; then sed -n 's/.*"pid":\\([0-9][0-9]*\\).*/\\1/p' "$1/worker.json"; fi; }
+# The bundle pid $1 runs: the folder of the <bundle>/dist/cli.js in its argv.
+bundle() { tr '\\0' '\\n' 2>/dev/null <"/proc/$1/cmdline" | sed -n 's#/dist/cli\\.js$##p' | head -n 1; }
 worker() {
   p=$(pid "$1")
   running "$p" || return 1
@@ -329,9 +389,14 @@ done
 cat "$data/worker.json"
 `
 
+/** Prints the worker's worker.json, then on a line of its own the bundle it runs. */
 const STATUS = `set -eu
 ${PROCESSES}
-if worker "$1"; then cat "$1/worker.json"; fi
+if worker "$1"; then
+  cat "$1/worker.json"
+  echo
+  bundle "$(pid "$1")"
+fi
 `
 
 /**
@@ -370,10 +435,14 @@ export async function start(remote: Remote, workerData: string, argv: readonly s
   return workerFile(await remote.sh(START, [workerData, ...argv]))
 }
 
-/** The `worker.json` of the worker running on `workerData`; null when none runs. */
-export async function status(remote: Remote, workerData: string): Promise<WorkerFile | null> {
-  const text = await remote.sh(STATUS, [workerData])
-  return text.trim() ? workerFile(text) : null
+/**
+ * The `worker.json` of the worker running on `workerData`, with the folder of the bundle it runs (null when its argv
+ * names none); null when none runs.
+ */
+export async function status(remote: Remote, workerData: string): Promise<(WorkerFile & { bundle: string | null }) | null> {
+  const [file = '', ...rest] = (await remote.sh(STATUS, [workerData])).trim().split('\n')
+  if (!file) return null
+  return { ...workerFile(file), bundle: rest.map((line) => line.trim()).find(Boolean) ?? null }
 }
 
 /** Stops the worker running on `workerData`, killing it after `graceSeconds`. */

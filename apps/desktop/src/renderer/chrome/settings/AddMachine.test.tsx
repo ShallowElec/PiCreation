@@ -139,7 +139,8 @@ it('shows a refused trust in the kernel’s words on 连接 and keeps 检查 clo
   expect(shown.said()).not.toContain('安装')
 })
 
-it('fills the install’s parts as the kernel tells them, then shows the machine 完成', async () => {
+/** The add flow at 安装, which the kernel tells the parts of (`tell`) until it `finish`es. */
+async function installing() {
   const heard = new Set<(part: MachineInstallStep) => void>()
   vi.spyOn(api, 'on').mockImplementation(((channel: string, listener: (part: MachineInstallStep) => void) => {
     if (channel !== 'machineInstall') return () => undefined
@@ -153,9 +154,15 @@ it('fills the install’s parts as the kernel tells them, then shows the machine
   await trust('hunter2')
   await shown.click('安装')
   const tell = (part: Omit<MachineInstallStep, 'draft'>) => shown.settle(() => heard.forEach((h) => h({ draft: DRAFT, ...part })))
+  const progress = () => Number(shown.tagged('span').find((s) => s.role === 'progressbar')?.['aria-valuenow'])
+  return { shown, tell, progress, finish: (machine: MachineInfo) => finish(machine) }
+}
+
+it('fills the install’s parts as the kernel tells them, then shows the machine 完成', async () => {
+  const { shown, tell, progress, finish } = await installing()
   await tell({ step: 'node', state: 'done', seconds: 12 })
   await tell({ step: 'bundle', state: 'running' })
-  expect(Number(shown.tagged('span').find((s) => s.role === 'progressbar')?.['aria-valuenow'])).toBe(50)
+  expect(progress()).toBe(50)
   expect(shown.text()).toContain('12 秒')
   await shown.settle(() =>
     finish({
@@ -172,4 +179,14 @@ it('fills the install’s parts as the kernel tells them, then shows the machine
   )
   expect(shown.text()).toContain('机房')
   expect(shown.said()).toContain('完成')
+})
+
+it('fills the bundle’s part by the bytes sent, with their speed and the time left, and names where Node came from', async () => {
+  const { shown, tell, progress } = await installing()
+  await tell({ step: 'node', state: 'done', seconds: 12, source: 'npmmirror.com' })
+  await tell({ step: 'bundle', state: 'running', size: 8e6, sent: 6e6, bytesPerSecond: 1e6 })
+
+  // Node done, three quarters of the bundle sent, the start not begun: (1 + 0.75 + 0) / 3.
+  expect(progress()).toBe(58)
+  for (const told of ['npmmirror.com', '6 MB', '1 MB/s', '2 秒']) expect(shown.text()).toContain(told)
 })

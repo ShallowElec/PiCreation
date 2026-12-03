@@ -3,6 +3,7 @@
  * at which address of this machine the worker then answers, and with which token.
  */
 import type { TransportConfig } from '../shared/calls/machines'
+import type { Bundle } from './bundle'
 import type { SshHome } from './ssh'
 import { SshTransport } from './sshTransport'
 
@@ -16,6 +17,25 @@ export interface Transport {
   close(): Promise<void>
   /** Hears the way's state change; the function returned stops it. */
   onState(listener: (state: TransportState) => void): () => void
+  /** How the worker is brought to this app's version, for a transport that installed it; none for one that did not. */
+  updates?: WorkerUpdates
+}
+
+/**
+ * Bringing the worker a transport installed to this app's bundle. One data folder holds one worker, so the new one
+ * starts in the old one's place on the same folder, keeping its library, store, models and journal; the machine
+ * decides when (`Machine`), as the old one has to finish its jobs first.
+ */
+export interface WorkerUpdates {
+  /** Whether the worker running there, as the last connect found it, runs another bundle than this app's. */
+  stale(): Promise<boolean>
+  /** Puts this app's bundle on the machine, unless it is there. */
+  upload(): Promise<void>
+  /**
+   * Stops the worker and starts this app's bundle in its place, then removes the bundles no worker runs; answers the
+   * transport as it now is, which the machine's record keeps. The worker is then reached by connecting again.
+   */
+  replace(): Promise<TransportConfig>
 }
 
 /**
@@ -49,10 +69,16 @@ export interface SshDeps {
   home: SshHome
   /** What the worker is started with besides its folders, such as `--fake-backend` in tests. */
   workerArgs: readonly string[]
+  /** This app's worker bundle, which workers are updated to; without it, as a kernel not started from its build, none is. */
+  bundle?: () => Promise<Bundle>
 }
 
 /** The transport `config` describes, for machine `machine`. */
 export function transportOf(config: TransportConfig, machine: string, ssh: SshDeps): Transport {
   if (config.kind === 'direct') return new DirectTransport(config.url, config.token)
-  return new SshTransport(config, { connection: () => ssh.home.connection(machine, config), workerArgs: ssh.workerArgs })
+  return new SshTransport(config, {
+    connection: () => ssh.home.connection(machine, config),
+    workerArgs: ssh.workerArgs,
+    ...(ssh.bundle ? { bundle: ssh.bundle } : {}),
+  })
 }

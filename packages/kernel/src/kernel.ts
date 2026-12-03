@@ -31,7 +31,7 @@ import { Gpu, probeProcesses } from './gpu/probe'
 import { ImageFormats } from './imageFormats'
 import { Logs } from './logs'
 import { MachineDrafts, nodeRelease, probeTargets } from './machines/adding'
-import { makeBundle } from './machines/bundle'
+import { makeBundle, type Bundle } from './machines/bundle'
 import { Machines } from './machines/machines'
 import { MachineModels } from './machines/models'
 import { SshHome } from './machines/ssh'
@@ -481,6 +481,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
           logs.add('kernel', 'error', `could not apply the plugin catalog: ${error instanceof Error ? error.message : String(error)}`),
         ),
   })
+  /** The worker bundle as last made, which the enabled plugins are part of: made again once they changed. */
+  let bundled: Promise<Bundle> | null = null
+  /** The plugins were looked for, which the bundle waits for: machines connect before, and one made then would lack them. */
+  const discovered = Promise.withResolvers<void>()
   const plugins: PluginManager = new PluginManager({
     dataDir,
     builtIn: options.builtInPlugins,
@@ -517,6 +521,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ask: (request, signal) => asks.ask(request, signal),
     spend: { run: (request, allowance) => spend.run(request, allowance) },
     changed: (info) => {
+      bundled = null
       // A plugin's tools are offered while its process runs, which is what changed here, and edit_picture lists the
       // edit steps of the plugins turned on.
       pluginTools.sync()
@@ -525,10 +530,25 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     },
     event: (event) => emit('plugin', event),
   })
+  const kernelDist = options.kernelDist
+  /** This app's worker bundle, which machines are installed and updated with; none for a kernel not started from its build. */
+  const bundle = kernelDist
+    ? () => {
+        const made = (bundled ??= discovered.promise.then(() =>
+          makeBundle(join(dataDir, 'ssh'), { kernel: kernelDist, plugins: plugins.workerPlugins() }),
+        ))
+        // One that failed is made again the next time it is asked for.
+        made.catch(() => {
+          if (bundled === made) bundled = null
+        })
+        return made
+      }
+    : undefined
   const ssh = {
     home: new SshHome(join(dataDir, 'ssh'), plugins.sshVault('key')),
     // A worker of the tests' makes pictures with the demo backend, as they do here.
     workerArgs: options.fakeBackend ? ['--fake-backend'] : [],
+    ...(bundle ? { bundle } : {}),
   }
   const machines = new Machines({
     file: join(dataDir, 'machines.json'),
@@ -576,9 +596,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         sources: async (url, sha256) => expand([url], await mirrorRules.rules(), net(), { sha256 }).map((source) => source.url),
       }),
     bundle: () => {
-      const kernel = options.kernelDist
-      if (!kernel) throw new KernelError('unavailable', '这个内核不是从打包好的文件启动的，没有可以装到远程机器上的运行包')
-      return makeBundle(join(dataDir, 'ssh'), { kernel, plugins: plugins.workerPlugins() })
+      if (!bundle) throw new KernelError('unavailable', '这个内核不是从打包好的文件启动的，没有可以装到远程机器上的运行包')
+      return bundle()
     },
     progress: (step) => emit('machineInstall', step),
     enabled: () => preferences().remoteMachines,
@@ -956,6 +975,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   // The library's first scan reads the declarations of the plugins turned on, so they are indexed before it.
   const found = plugins.discover()
   await found.catch(() => undefined)
+  discovered.resolve()
   // The queue first, so the library's first scan knows which model folders are still downloading; a download that
   // finishes meanwhile waits for the library to have read what it keeps.
   await queue.load()

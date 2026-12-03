@@ -127,7 +127,8 @@ describe.skipIf(process.platform !== 'linux' || !sshd)('ssh against a real sshd 
     try {
       const started = await start(remote, data, ['sh', '-c', command, 'worker', '--data', data])
 
-      expect(await status(remote, data)).toEqual(started)
+      // A command that is no bundle's `dist/cli.js` runs no bundle.
+      expect(await status(remote, data)).toEqual({ ...started, bundle: null })
     } finally {
       await stop(remote, data)
     }

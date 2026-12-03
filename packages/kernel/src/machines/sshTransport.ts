@@ -2,14 +2,17 @@
  * A machine's worker reached through SSH: the worker listens on 127.0.0.1 on the machine only, and one ssh process per
  * machine forwards a free port of this computer's loopback to it for as long as the machine is connected. Each connect
  * reads the worker's port and token from its `worker.json` over ssh, and starts the worker first when none runs, so a
- * machine that restarted, or a worker that crashed, needs nothing of the person.
+ * machine that restarted, or a worker that crashed, needs nothing of the person. It updates the worker too: this app's
+ * bundle uploaded beside the old one, then started in its place (`updates`).
  */
 import { connect as connectTcp, createServer } from 'node:net'
 import type { SshTransportConfig } from '../shared/calls/machines'
-import { sshRemote, start, status, type Remote } from '../ssh/bootstrap'
+import { KeychainNeeded } from '../secrets'
+import { bundleFolder, putBundle, removeBundles, sshRemote, start, status, stop, type Remote } from '../ssh/bootstrap'
 import { classify, forward, SshError, type Connection, type Forward } from '../ssh/command'
+import type { Bundle } from './bundle'
 import { Unreachable } from './client'
-import type { Transport } from './transport'
+import type { Transport, WorkerUpdates } from './transport'
 
 /** How long temporary failures in a row are tried again before the machine counts as gone: a rented box rebooting, a network down for a while. */
 const GRACE_MS = 3 * 60 * 60 * 1000
@@ -56,6 +59,8 @@ export interface SshTransportDeps {
   connection(): Promise<Connection>
   /** What the worker is started with besides its folders, such as `--fake-backend` in tests. */
   workerArgs: readonly string[]
+  /** This app's worker bundle; without it the worker is never updated. */
+  bundle?(): Promise<Bundle>
   now?(): number
 }
 
@@ -68,8 +73,10 @@ interface Tunnel {
 type Listener = Parameters<Transport['onState']>[0]
 
 export class SshTransport implements Transport {
-  readonly #config: SshTransportConfig
+  #config: SshTransportConfig
   readonly #d: SshTransportDeps
+  /** The bundle folder of the worker the last connect found running, or started. */
+  #running: string | null = null
   #tunnel: Tunnel | null = null
   readonly #listeners = new Set<Listener>()
   /** When the temporary failures in a row began; null while connected. */
@@ -77,9 +84,13 @@ export class SshTransport implements Transport {
   /** How many times the transport was closed: a connect that a close overtook sees it changed and opens no tunnel. */
   #closes = 0
 
+  /** Brings the worker to this app's bundle; none without a bundle to update to. */
+  readonly updates: WorkerUpdates | undefined
+
   constructor(config: SshTransportConfig, deps: SshTransportDeps) {
     this.#config = config
     this.#d = deps
+    this.updates = deps.bundle ? this.#updates(deps.bundle) : undefined
   }
 
   #now(): number {
@@ -97,9 +108,11 @@ export class SshTransport implements Transport {
 
   /**
    * A failure as the machine takes it: `auth` and `hostKey` need the person, and so does a machine down for longer than
-   * the grace period; anything else is tried again (`Unreachable`).
+   * the grace period, or the app's key locked in a keychain this start has not got, which no retry brings; anything
+   * else is tried again (`Unreachable`).
    */
   #failure(error: unknown): Error {
+    if (error instanceof KeychainNeeded) return error
     if (error instanceof SshError && (error.kind === 'auth' || error.kind === 'hostKey')) {
       return new Error(
         error.kind === 'auth' ? `远程机器不再接受这台电脑的密钥：${error.message}` : `远程机器的主机密钥变了：${error.message}`,
@@ -122,10 +135,12 @@ export class SshTransport implements Transport {
       const connection = await this.#d.connection()
       closed()
       const remote = sshRemote(connection)
-      let worker = await status(remote, workerData(this.#config))
+      const found = await status(remote, workerData(this.#config))
       closed()
-      worker ??= await this.#start(remote)
+      const worker = found ?? (await this.#start(remote))
       closed()
+      // A worker that runs from a folder its argv does not tell is not one of this app's bundles, and is replaced too.
+      this.#running = found ? found.bundle : this.#config.worker
       if (this.#tunnel?.remote !== worker.port) await this.#open(connection, worker.port, closed)
       this.#failingSince = null
       return { baseUrl: `http://127.0.0.1:${this.#tunnel?.local}`, token: worker.token }
@@ -134,8 +149,44 @@ export class SshTransport implements Transport {
     }
   }
 
-  #start(remote: Remote) {
-    return start(remote, workerData(this.#config), workerArgv(this.#config, this.#d.workerArgs))
+  #start(remote: Remote, config = this.#config) {
+    return start(remote, workerData(config), workerArgv(config, this.#d.workerArgs))
+  }
+
+  #updates(bundle: () => Promise<Bundle>): WorkerUpdates {
+    const remote = async () => sshRemote(await this.#d.connection())
+    return {
+      stale: async () => this.#running !== bundleFolder(this.#config.dataDir, (await bundle()).sha256),
+      upload: async () => {
+        const made = await bundle()
+        try {
+          await putBundle(await remote(), this.#config.dataDir, made)
+        } catch (error) {
+          throw this.#failure(error)
+        }
+      },
+      replace: async () => {
+        const made = await bundle()
+        const next = { ...this.#config, worker: bundleFolder(this.#config.dataDir, made.sha256) }
+        let machine: Remote
+        try {
+          machine = await remote()
+          await stop(machine, workerData(this.#config))
+          // The config stays the old one until the new worker runs: a connect after a failure here starts the old one.
+          await this.#start(machine, next)
+        } catch (error) {
+          if (!(error instanceof SshError && error.kind === 'other')) throw this.#failure(error)
+          throw new Error(`远程机器上的新版本没有启动：${error.message}`, { cause: error })
+        }
+        this.#config = next
+        this.#running = next.worker
+        // Old bundles only take space: one that cannot be removed now is removed after the next update.
+        await removeBundles(machine, next.dataDir, made.sha256).catch((error: unknown) => {
+          if (!(error instanceof SshError)) throw error
+        })
+        return next
+      },
+    }
   }
 
   /** Replaces the tunnel with one to the worker's `remote` port, and waits until it has logged in. */
