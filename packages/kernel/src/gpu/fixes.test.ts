@@ -137,24 +137,26 @@ describe('gpuRunner', () => {
     submitted: () => undefined,
     made: async () => undefined,
   })
-  const wrap = (runner: Runner, cloud: boolean) => gpuRunner(runner, { model: () => ({ cloud }), settings: () => [vram()], gpu: () => GPU })
+  const wrap = (runner: Runner, place: { cloud: boolean; machine?: string }) =>
+    gpuRunner(runner, { model: () => place, settings: () => [vram()], gpu: () => GPU })
 
   it.each([
-    [false, { usedBytes: 14 * GiB, totalBytes: 16 * GiB }],
-    [true, undefined],
-  ])('reports the GPU memory in use with the progress of a local run only (at a provider: %s)', async (cloud, expected) => {
+    ['on this machine', { cloud: false }, { usedBytes: 14 * GiB, totalBytes: 16 * GiB }, undefined],
+    ['at a provider', { cloud: true }, undefined, undefined],
+    ['on a remote machine', { cloud: false, machine: 'm-aaaaaaaaaa' }, undefined, 'm-aaaaaaaaaa'],
+  ])('a run %s reports this GPU’s memory only when it uses it, and the machine it is on', async (_, place, vram, machine) => {
     const seen: unknown[] = []
-    const runner = wrap({ generate: async (_, h) => h.progress({ fraction: 0.5 }) }, cloud)
+    const runner = wrap({ generate: async (_, h) => h.progress({ fraction: 0.5 }) }, place)
     await runner.generate(
       job,
-      hooks((p) => seen.push(p.vram)),
+      hooks((p) => seen.push([p.vram, p.machine])),
     )
-    expect(seen).toEqual([expected])
+    expect(seen).toEqual([[vram, machine]])
   })
 
   it('fails a run whose plugin said why with the fixes for it, and passes any other failure on as it is', async () => {
     const failing = (error: Error) =>
-      wrap({ generate: () => Promise.reject(error) }, false).generate(
+      wrap({ generate: () => Promise.reject(error) }, { cloud: false }).generate(
         job,
         hooks(() => undefined),
       )

@@ -1,10 +1,12 @@
 /**
  * The model library's 下载 section. Each download is a row that says at a glance what it is, how far each of its files
- * is, how long it still takes and where it comes from, and pauses, resumes, cancels or retries from another source.
+ * is, how long it still takes, where it comes from and, for a remote machine's, which machine it goes to, and pauses,
+ * resumes, cancels or retries from another source.
  * Above the rows are the speed of all of them and the disk they fill; how downloads reach the network is 网络's, in
  * settings, which an icon there opens.
  */
 import { useEffect, useState, type ReactNode } from 'react'
+import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import type { DownloadGroup, DownloadPart, DownloadStage } from '@picreation/kernel/shared/models'
 import type { ModelKind } from '@picreation/plugin-api'
 import * as act from '../../actions'
@@ -14,6 +16,7 @@ import { shell } from '../../shell'
 import { useStore, type Store } from '../../store'
 import { Card, Chip, Empty, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
 import { Meter, SegmentedProgress, Sparkline } from '../../ui/meters'
+import { MachineChip, useMachines } from './Machines'
 import { KINDS, OFFERED } from './Models'
 import { bytes, Foot, timeLeft } from './primitives'
 
@@ -74,8 +77,11 @@ const partTone = (part: DownloadPart): Tone =>
       ? 'accent'
       : 'neutral'
 
-/** One download: what it is, how far each file is, its figures, and what can be done to it now. */
-export function DownloadRow({ g }: { g: DownloadGroup }) {
+/**
+ * One download: what it is, how far each file is, its figures, and what can be done to it now. `machine` is the remote
+ * machine it goes to, as far as the page has heard of it.
+ */
+export function DownloadRow({ g, machine }: { g: DownloadGroup; machine?: MachineInfo | undefined }) {
   const [cancelling, setCancelling] = useState(false)
   const { tone, label } = STATES[g.state]
   const status = g.state === 'queued' && g.position ? `排队第 ${g.position}` : label
@@ -162,6 +168,7 @@ export function DownloadRow({ g }: { g: DownloadGroup }) {
               <Chip icon={<Globe />}>{g.source}</Chip>
             </Stat>
           )}
+          {g.machine !== undefined && <Stat label="下载到">{machine ? <MachineChip m={machine} /> : <Chip>远程机器</Chip>}</Stat>}
         </div>
         <div className="download-actions">{actions}</div>
       </Card>
@@ -239,8 +246,13 @@ function doneLabel(done: DownloadGroup[], now: Date): string {
   return done.every((g) => today(g.ended)) ? `今天下完 ${done.length} 个` : `已下完 ${done.length} 个`
 }
 
+/** A download's row, with the remote machine it goes to among `machines`. */
+const rowOf = (g: DownloadGroup, machines: readonly MachineInfo[]) => (
+  <DownloadRow key={g.id} g={g} machine={machines.find((m) => m.id === g.machine)} />
+)
+
 /** The finished downloads, folded into one line until asked for. */
-function Finished({ done }: { done: DownloadGroup[] }) {
+function Finished({ done, machines }: { done: DownloadGroup[]; machines: readonly MachineInfo[] }) {
   const [open, setOpen] = useState(false)
   return (
     <div className="downloads-done">
@@ -251,13 +263,7 @@ function Finished({ done }: { done: DownloadGroup[] }) {
           {open ? '收起' : '展开'}
         </button>
       </div>
-      {open && (
-        <ul className="downloads">
-          {done.map((g) => (
-            <DownloadRow key={g.id} g={g} />
-          ))}
-        </ul>
-      )}
+      {open && <ul className="downloads">{done.map((g) => rowOf(g, machines))}</ul>}
     </div>
   )
 }
@@ -272,6 +278,11 @@ export function DownloadList({ store }: { store: Store }) {
     .sort((a, b) => RANK[a.state] - RANK[b.state] || (a.position ?? 0) - (b.position ?? 0))
   const done = listed.filter((g) => g.state === 'done')
   const ended = downloads.some((g) => g.state === 'done' || g.state === 'failed' || g.state === 'cancelled')
+  const machines =
+    useMachines(
+      store,
+      downloads.some((g) => g.machine !== undefined),
+    ).machines?.machines ?? []
   return (
     <>
       {/* Each download is a card of its own, so the queue sits on the page rather than in a group's card. */}
@@ -290,12 +301,8 @@ export function DownloadList({ store }: { store: Store }) {
           </Empty>
         ) : (
           <>
-            <ul className="downloads">
-              {rows.map((g) => (
-                <DownloadRow key={g.id} g={g} />
-              ))}
-            </ul>
-            {done.length > 0 && <Finished done={done} />}
+            <ul className="downloads">{rows.map((g) => rowOf(g, machines))}</ul>
+            {done.length > 0 && <Finished done={done} machines={machines} />}
           </>
         )}
       </section>

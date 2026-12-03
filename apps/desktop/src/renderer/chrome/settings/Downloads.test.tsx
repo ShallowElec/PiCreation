@@ -1,4 +1,5 @@
 import type { Session } from '@picreation/kernel/shared/api'
+import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import type { DownloadGroup, DownloadPart, DownloadStage } from '@picreation/kernel/shared/models'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
@@ -80,6 +81,14 @@ it('names each file of a download in parts by its kind, with how far it is', () 
   ]
   const { text } = said(download('running', { kind: 'video', parts }))
   for (const legend of ['视频模型 已完成', '文本编码器 46%', 'VAE 排队']) expect(text).toContain(legend)
+})
+
+it.each([
+  ['named as the page has heard of it', { id: 'm-aaaaaaaaaa', name: '机房', state: { state: 'connected' } }, '下载到机房'],
+  ['not heard of yet as a remote machine', undefined, '下载到远程机器'],
+] as [string, MachineInfo | undefined, string][])('a download onto a remote machine names its machine, %s', (_, machine, says) => {
+  const html = renderToStaticMarkup(<DownloadRow g={download('running', { machine: 'm-aaaaaaaaaa' })} machine={machine} />)
+  expect(html.replace(/<[^>]+>/g, '')).toContain(says)
 })
 
 /** The 下载 tab with nothing downloading. */

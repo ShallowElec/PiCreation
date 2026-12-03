@@ -1,11 +1,15 @@
 /**
  * A picture's status line as its card, its recipe bar and its detail cards all show it, so the three cannot drift
- * apart: the status, the GPU's memory while a local run nears full, and a failed run's fixes as chips.
+ * apart: the status, the GPU's memory while a local run nears full, a run on a remote machine while the connection to
+ * it is lost, and a failed run's fixes as chips.
  */
 import type { RunState } from '@picreation/kernel/shared/api'
+import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { gb } from '@picreation/kernel/shared/gpu'
+import { MachineChip, useMachines, useNow } from '../chrome/settings/Machines'
 import { SettingsText } from '../chrome/settings/sections'
 import type { Store } from '../store'
+import { Chip, Stat, Status } from '../ui/labels'
 
 /** From this share of the GPU's memory in use, a run is near running out, so its picture says how near. */
 const VRAM_SHOWN = 0.8
@@ -36,9 +40,14 @@ export function RunStatus({
   store: Store
 }) {
   const vram = vramLine(run)
+  const away = useAway(store, run?.state === 'running' ? run.machine : undefined)
   return (
     <div className="run-status">
-      <span className={`${className}${status?.bad ? ' bad' : ''}`}>{status && <SettingsText store={store} text={status.text} />}</span>
+      {away ? (
+        <Away m={away} />
+      ) : (
+        <span className={`${className}${status?.bad ? ' bad' : ''}`}>{status && <SettingsText store={store} text={status.text} />}</span>
+      )}
       {vram && <span className="run-vram">{vram}</span>}
       {onFix &&
         run?.state === 'failed' &&
@@ -48,5 +57,40 @@ export function RunStatus({
           </button>
         ))}
     </div>
+  )
+}
+
+/** Remote machine `machine`, which a run is on, while the connection to it is not up; undefined while it is, or for none. */
+function useAway(store: Store, machine: string | undefined): MachineInfo | undefined {
+  const { machines } = useMachines(store, machine !== undefined)
+  const m = machines?.machines.find((x) => x.id === machine)
+  return m && m.state.state !== 'connected' ? m : undefined
+}
+
+/**
+ * A run whose machine is not connected: the job goes on there, the app tries again as the machine's state says, and on
+ * a machine paid for by the time, what it made waits there while the time is still paid for.
+ */
+function Away({ m }: { m: MachineInfo }) {
+  const lost = m.state.state === 'lost' ? m.state : undefined
+  const now = useNow(lost !== undefined)
+  const seconds = lost ? Math.ceil((lost.retryAt - now) / 1000) : 0
+  return (
+    <span className="run-away">
+      <Status tone="warn">连接中断，任务在远程继续</Status>
+      {lost && lost.retries > 0 && (
+        <Stat label="已重试" mono>
+          {lost.retries} 次
+        </Stat>
+      )}
+      {lost && (
+        <Stat label="下次" mono>
+          {seconds > 0 ? `${seconds} 秒后` : '正在重连'}
+        </Stat>
+      )}
+      <MachineChip m={m} />
+      {m.billed && <Chip>结果留在远程</Chip>}
+      {m.billed && <Chip tone="warn">仍在计费</Chip>}
+    </span>
   )
 }

@@ -90,14 +90,16 @@ describe('RunQueue', () => {
     expect(runs.fix('a', 0)).toBeUndefined()
   })
 
-  it('shows the GPU memory in use that a running run reports with its progress', () => {
+  it.each([
+    ['the GPU memory in use', { vram: { usedBytes: 14 * 2 ** 30, totalBytes: 16 * 2 ** 30 } }],
+    ['the remote machine it is on', { machine: 'm-aaaaaaaaaa' }],
+  ])('shows %s that a running run reports with its progress', (_, reported) => {
     const { runs, states } = queue()
-    const vram = { usedBytes: 14 * 2 ** 30, totalBytes: 16 * 2 ** 30 }
     runs.add('a', (_signal, progress) => {
-      progress({ fraction: 0.5, vram })
+      progress({ fraction: 0.5, ...reported })
       return new Promise(() => undefined)
     })
-    expect(states()).toEqual([{ node: 'a', state: 'running', progress: 0.5, vram }])
+    expect(states()).toEqual([{ node: 'a', state: 'running', progress: 0.5, ...reported }])
   })
 
   it('cancels a running node without reporting a failure, and moves on', async () => {

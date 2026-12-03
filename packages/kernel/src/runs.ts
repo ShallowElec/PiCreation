@@ -96,6 +96,7 @@ export class RunQueue {
         ...(preview ? { preview: preview.count } : {}),
         ...(job.cost ? { cost: job.cost.cost } : {}),
         ...(progress.vram ? { vram: progress.vram } : {}),
+        ...(progress.machine ? { machine: progress.machine } : {}),
       })
     }
     for (const job of this.#waiting) states.push({ node: job.node, state: 'queued', ...(job.cost ? { cost: job.cost.cost } : {}) })

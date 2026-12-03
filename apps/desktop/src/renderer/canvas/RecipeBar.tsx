@@ -39,6 +39,7 @@ import type { Cell } from '@picreation/kernel/shared/sweep'
 import { addTriggers, dropTriggers, hasTrigger, recipeTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
 import { api } from '../bridge'
+import { useMachines } from '../chrome/settings/Machines'
 import { PLUGIN_STATE } from '../chrome/settings/Plugins'
 import { CancelButton, Heart, IconButton, Import, Layers, Pencil, RunButton, Stack, Variant } from '../icons'
 import { costText, modelName, priceText, runSeconds, tierName } from '../labels'
@@ -339,6 +340,7 @@ function Bar({
           <Chip label={<Named name="模型">{model?.name ?? (recipe.model || '未选')}</Named>} title="模型" wide>
             {(close) => (
               <ModelMenu
+                store={store}
                 doc={doc}
                 info={backend}
                 library={library}
@@ -360,6 +362,7 @@ function Bar({
             >
               {(close) => (
                 <PlaceChooser
+                  store={store}
                   info={backend}
                   doc={doc}
                   library={library}
@@ -542,12 +545,19 @@ const shortHash = (ref: ModelRef) => ref.autov2 ?? (ref.sha256 ? autoV2(ref.sha2
 
 /**
  * One thing a recipe lacks, with what gets it: a file a backend here offers taken into the recipe, one only a site may
- * have found by its hash and queued, the plugin installed from the catalog, turned back on or allowed to run. What came
- * of a lookup shows in the row, as the menu stays open.
+ * have found by its hash and queued, the plugin installed from the catalog, turned back on or allowed to run, or the
+ * model run on a remote machine that holds it. What came of a lookup shows in the row, as the menu stays open.
  */
 function NeedRow({ store, need, onUse }: { store: Store; need: Need; onUse: () => void }) {
   const [note, setNote] = useState<string | null>(null)
   const backend = useStore(store, (s) => s.backend)
+  const remote = need.kind !== 'plugin' && need.here === 'remote' ? need.machines : []
+  const { machines } = useMachines(store, remote.length > 0)
+  /** A remote place by its machine's name, or by its backend's where that machine has two that offer the model. */
+  const placeOn = (machine: string, place: string) => {
+    const m = machines?.machines.find((x) => x.id === machine)
+    return m && remote.filter((r) => r.machine === machine).length === 1 ? m.name : placeName(backend, place).name
+  }
   const hash = need.kind === 'plugin' ? undefined : shortHash(need.ref)
   const get = async (ref: ModelRef) => {
     setNote('查找中…')
@@ -572,9 +582,9 @@ function NeedRow({ store, need, onUse }: { store: Store; need: Need; onUse: () =
       link('使用本机文件', onUse)
     ) : need.here === 'remote' ? (
       <>
-        {need.machines.map(({ backend: place }) => (
+        {need.machines.map(({ machine, backend: place }) => (
           <Fragment key={place}>
-            {link(`改到 ${placeName(backend, place).name} 上运行`, () => {
+            {link(`改到 ${placeOn(machine, place)} 上运行`, () => {
               onUse()
               void api.runOn(need.model, place).catch(act.failed)
             })}

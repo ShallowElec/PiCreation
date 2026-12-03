@@ -160,7 +160,8 @@ export type RunState =
   | { node: string; state: 'queued'; cost?: Cost }
   /**
    * `phase` is what the backend is doing, in words, e.g. 加载模型. `preview` counts the previews so far; the newest is
-   * at `previewUrl(node, preview)` until the run ends. `vram` is the GPU's memory in use, for a run on this machine.
+   * at `previewUrl(node, preview)` until the run ends. `vram` is the GPU's memory in use, for a run on this machine;
+   * `machine` the remote machine a run is on, by id, which pages tell from its state while the connection is lost.
    */
   | {
       node: string
@@ -171,6 +172,7 @@ export type RunState =
       preview?: number
       cost?: Cost
       vram?: { usedBytes: number; totalBytes: number }
+      machine?: string
     }
   /** `fixes` are what the kernel can do about the failure, each `applyFix(node, index)` away, then the run goes again. */
   | { node: string; state: 'failed'; message: string; fixes?: { label: string }[] }

@@ -1,4 +1,5 @@
 import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
+import type { MachineInfo, MachineState } from '@picreation/kernel/shared/calls/machines'
 import { useState } from 'react'
 import { expect, it, vi } from 'vitest'
 import * as act from '../actions'
@@ -203,6 +204,73 @@ it('keeps where a model runs once it is chosen', async () => {
   const page = await picking(twice())
   await page.click('另一处')
   expect(runOn).toHaveBeenCalledWith('sketch', 'other')
+})
+
+const ROOM = 'm-aaaaaaaaaa'
+
+/**
+ * `sketch` here and on remote machine 机房 in `state`, which is billed at a rate and connected or not, with the chooser
+ * of where it runs open.
+ */
+async function remotely(state: MachineState) {
+  noFavourites()
+  const store = firstRun()
+  const machine: MachineInfo = {
+    id: ROOM,
+    name: '机房',
+    transport: { kind: 'direct', url: 'http://127.0.0.1:9' },
+    billed: true,
+    rate: { amount: 2.6, currency: 'CNY' },
+    state,
+    engines: [{ id: `gpu@${ROOM}`, name: '演示后端', ready: state.state === 'connected' }],
+    models: 1,
+  }
+  store.set({ machines: { keyProtection: 'keychain', machines: [machine] } })
+  const info = reported(true)
+  const backend = {
+    ...info,
+    models: [...info.models, model('sketch', `gpu@${ROOM}`)],
+    backends: [
+      ...info.backends,
+      {
+        id: `gpu@${ROOM}`,
+        name: '演示后端（机房）',
+        plugin: 'r',
+        machine: ROOM,
+        billed: true,
+        ready: state.state === 'connected',
+        offers: offered,
+      },
+    ],
+  } as unknown as BackendInfo
+  const { page } = drafting(store)
+  await page.settle(() => store.set({ backend }))
+  await page.click('模型sketch')
+  await page.click('sketch')
+  return page
+}
+
+it('a remote machine’s place says which machine, with its rate, and runs there once chosen', async () => {
+  const runOn = vi.spyOn(api, 'runOn').mockResolvedValue(undefined)
+  const page = await remotely({ state: 'connected' })
+  expect(page.text()).toContain('演示后端机房¥2.60/时')
+  await page.click('演示后端（机房）')
+  expect(runOn).toHaveBeenCalledWith('sketch', `gpu@${ROOM}`)
+})
+
+it.each<[string, MachineState, string, string]>([
+  ['disconnected', { state: 'disconnected' }, '已断开', '连接'],
+  ['failed to connect', { state: 'failed', reason: '主机密钥变了' }, '连接失败：主机密钥变了', '重试连接'],
+])('a remote machine’s place cannot be chosen while it is %s, says why and connects it', async (_, state, why, connect) => {
+  const runOn = vi.spyOn(api, 'runOn').mockClear()
+  const connecting = vi.spyOn(api, 'machinesConnect').mockResolvedValue(undefined)
+  const page = await remotely(state)
+  expect(page.text()).toContain(why)
+  expect(page.tagged('button').find((b) => b['aria-label'] === '演示后端（机房）')).toHaveProperty('disabled')
+  await page.click('演示后端（机房）')
+  expect(runOn).not.toHaveBeenCalled()
+  await page.click(connect)
+  expect(connecting).toHaveBeenCalledWith(ROOM)
 })
 
 it('the chooser of where a model runs shows no time where it has none to go by', async () => {

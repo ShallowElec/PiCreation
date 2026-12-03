@@ -34,6 +34,14 @@ export interface LibraryEntry extends Omit<ModelEntry, 'path'> {
 /** The places on this machine that hold an entry's bytes: none for one held only by remote machines. */
 export const pathsOf = (m: LibraryEntry): string[] => (m.path === undefined ? m.copies : [m.path, ...m.copies])
 
+/**
+ * The address model `m` can be downloaded from again: the one it came from, for a file known by its hash, which a remote
+ * machine downloads it from itself; one without is sent there from this machine. A model folder has none of its own,
+ * only its files had.
+ */
+export const sourceOf = (m: LibraryEntry): string | undefined =>
+  m.format !== 'folder' && m.sha256 !== undefined ? m.source.url : undefined
+
 /** The library's entry for a file or folder, which may be listed under another of its copies. */
 export const entryFor = <E extends LibraryEntry>(models: E[], file: string): E | undefined =>
   models.find((m) => m.path === file || m.copies.includes(file))

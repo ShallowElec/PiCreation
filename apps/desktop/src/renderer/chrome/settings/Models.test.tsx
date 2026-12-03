@@ -1,5 +1,6 @@
 import type { BackendInfo, Contribution, Session } from '@picreation/kernel/shared/api'
-import type { LibraryModel, ModelsPage } from '@picreation/kernel/shared/models'
+import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
+import type { LibraryEntry, LibraryModel, ModelsPage } from '@picreation/kernel/shared/models'
 import type { LibraryState } from '@picreation/plugin-api'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
@@ -8,7 +9,7 @@ import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
 import { placeAt } from '../../places/places'
-import { draggedOf, FacetColumn, familyNames, Models, ModelTile, OFFERED, Offered } from './Models'
+import { DownloadTo, draggedOf, FacetColumn, familyNames, Models, ModelTile, OFFERED, Offered } from './Models'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
 // checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -22,7 +23,24 @@ vi.hoisted(() => {
 const family = (id: string, name: string, enabled = true) =>
   ({ plugin: 'p', version: '1', enabled, builtIn: false, kind: 'modelFamilies', id, data: { name, kind: 'image' } }) as Contribution
 
-const NAMES = { backends: new Map([['comfyui', 'ComfyUI']]), families: familyNames([family('flux', 'Flux'), family('sdxl', 'SDXL')]) }
+/** A remote machine, connected, with `free` bytes left on the disk of its data folder. */
+const machine = (id: string, name: string, free = 300e9): MachineInfo => ({
+  id,
+  name,
+  transport: { kind: 'direct', url: 'http://127.0.0.1:9' },
+  billed: false,
+  state: { state: 'connected' },
+  engines: [],
+  models: 0,
+  disk: { free, size: 500e9 },
+})
+const ROOM = machine('m-aaaaaaaaaa', '机房')
+
+const NAMES = {
+  backends: new Map([['comfyui', 'ComfyUI']]),
+  families: familyNames([family('flux', 'Flux'), family('sdxl', 'SDXL')]),
+  machines: new Map([[ROOM.id, ROOM]]),
+}
 
 const model = (patch: Partial<LibraryModel>): LibraryModel => ({
   id: 'm',
@@ -62,6 +80,60 @@ it.each([
   const html = renderToStaticMarkup(<ModelTile model={model(patch)} names={NAMES} selected={false} onSelect={() => undefined} />)
   for (const text of shown) expect(html).toContain(text)
 })
+
+it.each([
+  ['only here names no place', [{ machine: null, present: true }], []],
+  [
+    'here and on a remote machine names both',
+    [
+      { machine: null, present: true },
+      { machine: ROOM.id, present: true },
+    ],
+    ['本机', '机房'],
+  ],
+  ['only on a remote machine names that machine', [{ machine: ROOM.id, present: true }], ['机房']],
+] as [string, LibraryModel['machines'], string[]][])('a card of a model %s', (_, machines, places) => {
+  const html = renderToStaticMarkup(<ModelTile model={model({ machines })} names={NAMES} selected={false} onSelect={() => undefined} />)
+  for (const place of ['本机', '机房']) expect(html.includes(place)).toBe(places.includes(place))
+})
+
+/** A model of the library with an entry, which came from `url` when one is given. */
+const held = (id: string, url?: string, on: LibraryModel['machines'] = [{ machine: null, present: true }]) =>
+  model({
+    id,
+    machines: on,
+    size: 20e9,
+    entry: { id, format: 'safetensors', sha256: 'a'.repeat(64), source: url ? { url } : {}, card: { name: id } } as unknown as LibraryEntry,
+  })
+
+it('getting models onto a machine has it download one it can fetch itself, and sends one with no source from here', async () => {
+  const download = vi.spyOn(api, 'machineDownload').mockResolvedValue('d1')
+  const upload = vi.spyOn(api, 'machineUpload').mockResolvedValue('u1')
+  const close = vi.fn()
+  const shown = mount(
+    <DownloadTo models={[held('flux', 'https://huggingface.co/flux.safetensors'), held('mine')]} machines={[ROOM]} close={close} />,
+  )
+  expect(shown.text()).toContain('下完后剩')
+  await shown.click('机房')
+  expect(close).toHaveBeenCalled()
+  expect(download).toHaveBeenCalledExactlyOnceWith(ROOM.id, 'flux')
+  expect(upload).toHaveBeenCalledExactlyOnceWith(ROOM.id, 'mine')
+})
+
+it.each([
+  ['holds them already', ROOM, [{ machine: ROOM.id, present: true }], '已在这里'],
+  ['has no room for them', machine('m-bbbbbbbbbb', '小机器', 5e9), undefined, '还差 15.0 GB'],
+] as [string, MachineInfo, LibraryModel['machines'] | undefined, string][])(
+  'a machine that %s cannot be picked to get models onto, and says why',
+  async (_, m, on, why) => {
+    const download = vi.spyOn(api, 'machineDownload').mockClear()
+    const shown = mount(<DownloadTo models={[held('flux', 'https://example.com/f', on)]} machines={[m]} close={() => undefined} />)
+    expect(shown.text()).toContain(why)
+    expect(shown.tagged('button').find((b) => b['aria-label'] === m.name)).toHaveProperty('disabled')
+    await shown.click(m.name)
+    expect(download).not.toHaveBeenCalled()
+  },
+)
 
 it('a card shows a non-commercial licence before its family and what it can make, which two lines may not hold', () => {
   const html = renderToStaticMarkup(
@@ -204,6 +276,7 @@ it('an empty library offers each way in: the recommended models, a folder to imp
     models: { models: [], folders: [], found: [{ tool: 'ComfyUI', path: '/home/me/ComfyUI/models' }] },
     downloads: { downloads: [] },
     contributions: { entries: [] },
+    preferences: { remoteMachines: false },
   }
   const shown = mount(<Models store={new Store(session as unknown as Session, { state: 'idle' })} />)
   await shown.settle()
@@ -225,6 +298,7 @@ it.each([
     models: { models: [model({})], folders: [], found: [] },
     downloads: { downloads: [] },
     contributions: { entries: [] },
+    preferences: { remoteMachines: false },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   store.set({ place: where })

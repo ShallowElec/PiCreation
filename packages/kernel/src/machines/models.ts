@@ -9,7 +9,7 @@ import type { DownloadRequest } from '@picreation/plugin-api'
 import { RESERVE } from '../fileStore'
 import { RunFailure } from '../runs'
 import type { AskAnswer, AskRequest } from '../shared/ask'
-import type { LibraryEntry } from '../shared/models'
+import { sourceOf, type LibraryEntry } from '../shared/models'
 import { KernelError } from '../shared/rpc'
 import type { Machine } from './machine'
 
@@ -33,12 +33,6 @@ const timeText = (seconds: number) =>
     : seconds < 3600
       ? `${Math.round(seconds / 60)} 分钟`
       : `${(seconds / 3600).toFixed(1)} 小时`
-
-/**
- * The address model `m` can be downloaded from again: the one it came from, for a file known by its hash. A model
- * folder has none of its own, only its files had.
- */
-const sourceOf = (m: LibraryEntry): string | undefined => (m.format !== 'folder' && m.sha256 !== undefined ? m.source.url : undefined)
 
 /**
  * Why `machine` cannot run `model`, which it does not hold, with the fix that has it download the model there when

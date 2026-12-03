@@ -2,9 +2,10 @@
  * Choosing a recipe's model and where it runs. The model picker lists each model once, however many backends offer it,
  * with what it can do and where it can run; the ones that cannot run now are folded away, each with its reason. The
  * place chooser lists every backend that offers a model, with what a run costs there and about how long it takes, and
- * on this machine whether the model fits the graphics card. A model several backends offer asks the first time it is
- * used, and keeps the answer; one with a single backend uses it without asking. A run never moves to another backend
- * on its own: when the chosen one cannot run, the run button says why.
+ * on this machine or a remote one whether the model fits that graphics card. A remote machine's places say how its
+ * connection stands; one not connected cannot be chosen until it is. A model several backends offer asks the first
+ * time it is used, and keeps the answer; one with a single backend uses it without asking. A run never moves to
+ * another backend on its own: when the chosen one cannot run, the run button says why.
  */
 import type { ProjectDocument } from '@picreation/core'
 import { useEffect, useState, type KeyboardEvent } from 'react'
@@ -24,7 +25,10 @@ import {
 import { entryOf, type LibraryEntry } from '@picreation/kernel/shared/models'
 import * as act from '../actions'
 import { api } from '../bridge'
+import { awayReason, MachineChip, RateChip, useMachines, useNow } from '../chrome/settings/Machines'
+import { Again, IconButton, Link } from '../icons'
 import { capabilityTags, familyName, priceText, runSeconds } from '../labels'
+import type { Store } from '../store'
 import { SearchField } from '../ui/inputs'
 import { Chip, Stat } from '../ui/labels'
 import { Meter } from '../ui/meters'
@@ -237,10 +241,13 @@ function ModelRow({
 
 /**
  * Where `model` can run, each backend that offers it: what a run there costs and about how long it takes, and on this
- * machine its file's size against the graphics card's memory. The quickest one is marked; one whose platform has no
- * key yet links to where it is filled in. `choose` makes one the model's own.
+ * machine or a remote one its file's size against that graphics card's memory. The quickest one is marked; one whose
+ * platform has no key yet links to where it is filled in. A remote machine's shows its state and rate, and while it is
+ * not connected cannot be chosen, saying why, with 连接 when connecting is what it waits for. `choose` makes one the
+ * model's own.
  */
 export function PlaceChooser({
+  store,
   info,
   doc,
   library,
@@ -251,6 +258,7 @@ export function PlaceChooser({
   choose,
   onKeys,
 }: {
+  store: Store
   info: BackendInfo
   doc: ProjectDocument
   library: LibraryEntry[]
@@ -270,17 +278,28 @@ export function PlaceChooser({
   const timed = entries.filter((m) => seconds.get(m.backend) !== undefined && !placeBlocker(info, model, m.backend))
   const fastest =
     timed.length > 1 ? timed.reduce((a, b) => ((seconds.get(b.backend) ?? 0) < (seconds.get(a.backend) ?? 0) ? b : a)) : undefined
-  const vram = gpu.devices[0]?.totalBytes
+  const machineOf = (backend: string) => info.backends.find((b) => b.id === backend)?.machine
+  const remote = entries.some((m) => machineOf(m.backend) !== undefined)
+  const { machines } = useMachines(store, remote)
+  const now = useNow(machines?.machines.some((m) => m.state.state === 'lost') ?? false)
   return (
     <div className="places">
       <div className="menu-head">「{name}」在哪里运行？</div>
       {ask && <p className="places-note">第一次用这个模型时问一次，之后记住。随时可以在「运行于」中改。</p>}
       {entries.map((m) => {
         const { name: where, cloud } = placeName(info, m.backend)
+        const id = machineOf(m.backend)
+        const machine = id === undefined ? undefined : machines?.machines.find((x) => x.id === id)
+        const away = machine && machine.state.state !== 'connected' ? awayReason(machine, now) : undefined
         const blocker = placeBlocker(info, model, m.backend)
+        const why = away ?? (blocker && blocker.fix !== 'key' ? blocker.reason : undefined)
         const price = m.prices?.find((p) => p.tier === tier) ?? m.prices?.[0]
+        // A machine's rate is its chip; one not heard of yet may have one.
+        const cost = price ? priceText(price) : cloud ? '未标价' : id === undefined || (machine && !machine.rate) ? '免费' : undefined
         const s = seconds.get(m.backend)
         const size = entryOf(m, library)?.size
+        const vram = id === undefined ? gpu.devices[0]?.totalBytes : machine?.gpus?.[0]?.totalBytes
+        const connect = machine && (machine.state.state === 'disconnected' || machine.state.state === 'failed')
         return (
           <div key={m.backend} className="place-row">
             <button
@@ -288,16 +307,22 @@ export function PlaceChooser({
               role="menuitemradio"
               aria-checked={m.backend === at}
               aria-label={where}
-              title={blocker?.reason}
+              title={away ?? blocker?.reason}
+              disabled={away !== undefined}
               onClick={() => choose(m.backend)}
             >
               <span className="place-name">
-                {where}
-                <Chip tone={cloud ? 'info' : 'neutral'}>{cloud ? '云端' : '本机'}</Chip>
+                {machine?.engines.find((e) => e.id === m.backend)?.name ?? where}
+                {machine ? (
+                  <MachineChip m={machine} />
+                ) : (
+                  <Chip tone={cloud ? 'info' : 'neutral'}>{cloud ? '云端' : id === undefined ? '本机' : '远程机器'}</Chip>
+                )}
+                {machine && <RateChip m={machine} />}
                 {m === fastest && <Chip tone="accent">最快</Chip>}
               </span>
               <span className="place-stats">
-                <Stat label="花费">{price ? priceText(price) : cloud ? '未标价' : '免费'}</Stat>
+                {cost && <Stat label="花费">{cost}</Stat>}
                 {s !== undefined && (
                   <Stat label="约" mono>
                     {`${Math.max(1, Math.round(s))} 秒`}
@@ -312,8 +337,16 @@ export function PlaceChooser({
                   />
                 )}
               </span>
-              {blocker && blocker.fix !== 'key' && <span className="picker-why">{blocker.reason}</span>}
+              {why && <span className="picker-why">{why}</span>}
             </button>
+            {connect && (
+              <IconButton
+                label={machine.state.state === 'failed' ? '重试连接' : '连接'}
+                onClick={() => void api.machinesConnect(machine.id).catch(act.failed)}
+              >
+                {machine.state.state === 'failed' ? <Again /> : <Link />}
+              </IconButton>
+            )}
             {blocker?.fix === 'key' && blocker.plugin && (
               <button className="link" onClick={() => onKeys(blocker.plugin ?? '')}>
                 填密钥
@@ -331,6 +364,7 @@ export function PlaceChooser({
  * for where it runs, in its place. `fit` brings the recipe within the model picked.
  */
 export function ModelMenu({
+  store,
   doc,
   info,
   library,
@@ -341,6 +375,7 @@ export function ModelMenu({
   close,
   onKeys,
 }: {
+  store: Store
   doc: ProjectDocument
   info: BackendInfo
   library: LibraryEntry[]
@@ -355,6 +390,7 @@ export function ModelMenu({
   if (asking) {
     return (
       <PlaceChooser
+        store={store}
         info={info}
         doc={doc}
         library={library}
