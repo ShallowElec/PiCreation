@@ -93,6 +93,16 @@ it('warns on each card when the keys are not in the system keychain', async () =
   expect(shown.text()).toContain('密钥未放进系统钥匙串')
 })
 
+it.each([
+  ['waiting', '待更新'],
+  ['switching', '正在更新'],
+] as const)('marks a machine whose worker is being updated (%s) 「%s」', async (update, label) => {
+  vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [{ ...MACHINE, update }] })
+  const { shown } = place()
+  await shown.settle()
+  expect(shown.text()).toContain(label)
+})
+
 it('removes a machine only once its card asked again', async () => {
   vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [MACHINE] })
   const removed = vi.spyOn(api, 'machinesRemove').mockResolvedValue(undefined)

@@ -5,7 +5,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
@@ -19,7 +19,7 @@ import { RequestFolders } from '../requestFolders'
 import type { BackendInfo } from '../shared/api'
 import type { MachineInstallStep } from '../shared/calls/machines'
 import { defaultRecipe } from '../shared/image'
-import { sshRemote, stop } from '../ssh/bootstrap'
+import { sshRemote, status, stop } from '../ssh/bootstrap'
 import { run } from '../ssh/command'
 import { parseKnownHosts, repinHostKeys } from '../ssh/hostKeys'
 import { MachineDrafts } from './adding'
@@ -177,7 +177,11 @@ sleep 600 & wait
     })
     backends.catalog('local', LOCAL)
     home = new SshHome(join(dir, 'ssh'), vaultOf('key'))
-    const ssh = { home, workerArgs: ['--fake-backend'] }
+    const ssh = {
+      home,
+      workerArgs: ['--fake-backend'],
+      bundle: () => makeBundle(join(dir, 'bundles'), { kernel: join(dir, 'kernel'), plugins: [] }),
+    }
     await writeFile(join(dir, 'machines.json'), JSON.stringify({ client: 'A', machines: [] }))
     machines = new Machines({
       file: join(dir, 'machines.json'),
@@ -201,7 +205,6 @@ sleep 600 & wait
       machines,
       probeUrls: async () => [],
       node: async () => ({ urls: [`file://${nodeArchive}`], sha256: nodeSha256 }),
-      bundle: () => makeBundle(join(dir, 'bundles'), { kernel: join(dir, 'kernel'), plugins: [] }),
       progress: (step) => steps.push(step),
       enabled: () => true,
       authorizedKeys: join(dir, 'authorized_keys'),
@@ -282,7 +285,9 @@ sleep 600 & wait
 
     expect(found.arch).toBe((await run('uname', ['-m'])).stdout.trim())
     expect(added).toMatchObject({ id: draft, transport: { kind: 'ssh', host: '127.0.0.1', port }, billed: false, idleMinutes: 15 })
-    expect(steps.map((s) => `${s.step} ${s.state}`)).toEqual([
+    // Each step begins and ends, and tells on the way where Node comes from and how much of the bundle was sent.
+    const told = steps.map((s) => `${s.step} ${s.state}`)
+    expect(told.filter((s, i) => s !== told[i - 1])).toEqual([
       'node running',
       'node done',
       'bundle running',
@@ -290,6 +295,9 @@ sleep 600 & wait
       'start running',
       'start done',
     ])
+    expect(steps.find((s) => s.step === 'node' && s.state === 'done')?.source).toContain('node.tar.gz')
+    const size = steps.find((s) => s.step === 'bundle')?.size
+    expect(steps.filter((s) => s.step === 'bundle' && s.sent !== undefined).at(-1)).toMatchObject({ sent: size, size })
     await vi.waitFor(() => expect(backends.info().backends.find((b) => b.id === `fake@${draft}`)?.ready).toBe(true), WAIT)
     expect(await tunnels()).toHaveLength(1)
     const { made, done } = generate()
@@ -326,6 +334,24 @@ sleep 600 & wait
     await writeFile(pinned, kept)
     machines.connect(machineId)
     await vi.waitFor(() => expect(state()).toEqual({ state: 'connected' }), WAIT)
+  })
+
+  it('replaces the worker with this app’s new bundle once it has no job, removing the old bundle', async () => {
+    const dataDir = join(dir, 'persist', 'picreation')
+    await machines.disconnect(machineId)
+    // The app was updated: its kernel, and so its bundle, are not those the machine runs.
+    await writeFile(join(dir, 'kernel', 'cli.js'), '// 2')
+    const { sha256 } = await makeBundle(join(dir, 'bundles'), { kernel: join(dir, 'kernel'), plugins: [] })
+
+    machines.connect(machineId)
+
+    await vi.waitFor(async () => expect(await readdir(join(dataDir, 'worker'))).toEqual([sha256]), WAIT)
+    await vi.waitFor(() => expect([state(), machines.list()[0]?.update]).toEqual([{ state: 'connected' }, undefined]), WAIT)
+    const running = await status(sshRemote(await home.connection(machineId, target())), workerData({ dataDir }))
+    expect(running?.bundle).toBe(join(dataDir, 'worker', sha256))
+    const { made, done } = generate()
+    await done
+    expect(made).toHaveLength(1)
   })
 
   it('leaves no tunnel running once the kernel stops', async () => {

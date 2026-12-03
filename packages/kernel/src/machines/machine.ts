@@ -2,7 +2,8 @@
  * One remote machine as the kernel sees it: the connection to its worker, kept up while the machine is wanted, and the
  * proxy that offers each of the worker's backends here as `<backend>@<machine>`. A run sent there puts its input files
  * in the worker's store, is submitted as a job, follows the job's events and fetches what it made; the job goes on when
- * the connection goes, and the run picks it up where it left off once the machine is back, after a restart too.
+ * the connection goes, and the run picks it up where it left off once the machine is back, after a restart too. A worker
+ * that is not this app's version is replaced by it once no job would be cut short.
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
@@ -24,7 +25,7 @@ import type { BackendCalls, Backends, Call } from '../backend'
 import type { HeldModel } from '../modelLibrary'
 import type { BackendInfo, GpuState, Plugins } from '../shared/api'
 import type { MachineHardware, MachineInfo, MachineState, NewMachine, TransportConfig } from '../shared/calls/machines'
-import { inputsOf, mapInputs, type WorkerClaim, type WorkerHello, type WorkerState } from '../shared/calls/worker'
+import { inputsOf, mapInputs, type JobSummary, type WorkerClaim, type WorkerHello, type WorkerState } from '../shared/calls/worker'
 import { ASSET_TYPES } from '../shared/image'
 import {
   cardSchema,
@@ -39,7 +40,7 @@ import { KernelError } from '../shared/rpc'
 import { WORKER_PROTOCOL } from '../worker'
 import { Unreachable, WorkerClient } from './client'
 import { lacking } from './models'
-import type { Transport } from './transport'
+import type { Transport, WorkerUpdates } from './transport'
 
 /** A backend of the worker's, as last heard: what is offered here while the machine is not connected. */
 interface KnownBackend {
@@ -72,6 +73,28 @@ export interface MachineRecord extends Omit<NewMachine, 'transport'>, Pick<Machi
   /** How fast a file of a run or a model last went to the worker, in bytes per second: what an upload's time is told by. */
   upload?: number
 }
+
+/**
+ * Bringing the machine's worker to this app's version, from finding it older until the new one is connected. It is
+ * uploaded first (`ready`); the old worker is replaced once nothing would be cut short (`switching`).
+ */
+interface Update {
+  updates: WorkerUpdates
+  /** The old worker speaks another protocol: it takes no new jobs, it only finishes and hands back what it has. */
+  incompatible: boolean
+  ready: boolean
+  switching: boolean
+}
+
+/** Why a connection is ended on purpose: to put this app's worker in the old one's place. */
+const SWITCH = new Unreachable('正在更新远程机器')
+/** What a run waiting for an update says. */
+const UPDATING = '正在更新远程机器'
+/**
+ * How often an update waiting on jobs no run here follows, such as another computer's, looks again whether they ended;
+ * the runs here say when theirs end.
+ */
+const UPDATE_POLL_MS = 30_000
 
 /** What a run on a machine hands over (`submitted`), so the kernel picks it up after a restart. */
 interface Handed {
@@ -327,6 +350,11 @@ export class Machine {
   /** The model files sent from here, by their download id, until the list is cleared. */
   readonly #uploads = new Map<string, Upload>()
   #uploadTimer: NodeJS.Timeout | undefined
+  #update: Update | null = null
+  /** Runs submitting a job now, and jobs whose results were fetched but not yet acknowledged: an update waits for both. */
+  #submitting = 0
+  readonly #handing = new Set<string>()
+  #updatePoll: NodeJS.Timeout | undefined
 
   constructor(record: MachineRecord, deps: MachineDeps) {
     this.#record = record
@@ -352,7 +380,14 @@ export class Machine {
       ready: connected && b.catalog.ready,
       ...(b.catalog.problem ? { problem: b.catalog.problem } : {}),
     }))
-    return { ...shown, transport, state: this.#state, engines, models: (models ?? []).filter((m) => m.present).length }
+    return {
+      ...shown,
+      transport,
+      state: this.#state,
+      engines,
+      models: (models ?? []).filter((m) => m.present).length,
+      ...(this.#update ? { update: this.#update.switching ? ('switching' as const) : ('waiting' as const) } : {}),
+    }
   }
 
   #connectedNow(): boolean {
@@ -415,6 +450,9 @@ export class Machine {
     this.#loop?.abort(new Unreachable(problemOf(state)))
     this.#loop = null
     this.#client = null
+    // The next connection finds out again whether the worker needs it.
+    this.#update = null
+    clearTimeout(this.#updatePoll)
     this.#set(state)
     this.#stopTransport?.()
     this.#stopTransport = null
@@ -463,18 +501,32 @@ export class Machine {
   #set(state: MachineState): void {
     this.#state = state
     this.#declare()
+    this.#wake()
+  }
+
+  /** Wakes what waits for the machine to change (`#changed`). */
+  #wake(): void {
     for (const wake of this.#waiting) wake()
   }
 
-  /** Offers each backend the worker was last known to have, ready only while connected, and takes away the others. */
+  /** Whether new runs wait for the worker being updated: it is being replaced, or speaks another protocol. */
+  #holding(): boolean {
+    return this.#update !== null && (this.#update.incompatible || this.#update.switching)
+  }
+
+  /**
+   * Offers each backend the worker was last known to have, ready only while connected, and takes away the others. While
+   * the worker is being replaced they stay ready: a run sent there waits for the new one.
+   */
   #declare(): void {
     const connected = this.#connectedNow()
+    const offered = connected || this.#update?.switching === true
     const known = this.#record.known ?? []
     const ids = new Set(known.map((b) => `${b.id}@${this.id}`))
     for (const id of this.#declared) if (!ids.has(id)) this.#d.backends.undeclare(id)
     for (const b of known) {
       const id = `${b.id}@${this.id}`
-      const catalog = connected ? b.catalog : { ...b.catalog, ready: false, problem: problemOf(this.#state) }
+      const catalog = offered ? b.catalog : { ...b.catalog, ready: false, problem: problemOf(this.#state) }
       this.#d.backends.declare(
         {
           id,
@@ -507,6 +559,12 @@ export class Machine {
         const ended = await this.#connect(claim, signal)
         claim = false
         if (ended === 'in_use') return
+        if (ended === 'switch') {
+          await this.#switch()
+          // The new worker is connected to at once.
+          attempt = -1
+          continue
+        }
         // It was connected, so the next try is the first of a new series.
         attempt = 0
       } catch (error) {
@@ -523,9 +581,10 @@ export class Machine {
 
   /**
    * One connection: says hello, claims the worker, sends what waited for it, then follows its events and offers its
-   * backends until the connection ends. Resolves `in_use` when another computer has the worker.
+   * backends until the connection ends. Resolves `in_use` when another computer has the worker, and `switch` when it is
+   * to be replaced by this app's. A worker that speaks another protocol is only followed for the jobs it has.
    */
-  async #connect(takeOver: boolean, loop: AbortSignal): Promise<'lost' | 'in_use'> {
+  async #connect(takeOver: boolean, loop: AbortSignal): Promise<'lost' | 'in_use' | 'switch'> {
     const connection = new AbortController()
     this.#connection = connection
     const signal = AbortSignal.any([loop, connection.signal])
@@ -539,7 +598,11 @@ export class Machine {
     const { baseUrl, token } = await this.#transport.connect()
     const client = new WorkerClient(baseUrl, token, signal)
     const hello = await client.call<WorkerHello>('workerHello', [])
-    if (hello.protocol !== WORKER_PROTOCOL) throw new Error(`远程机器上的 PiCreation ${hello.version} 和这台电脑上的版本不兼容`)
+    const { updates } = this.#transport
+    const incompatible = hello.protocol !== WORKER_PROTOCOL
+    if (incompatible && !updates) throw new Error(`远程机器上的 PiCreation ${hello.version} 和这台电脑上的版本不兼容`)
+    const stale = updates !== undefined && (incompatible || (await updates.stale()))
+    this.#update = stale ? { updates, incompatible, ready: false, switching: false } : null
     this.#record = { ...this.#record, disk: checked(diskSchema, { free: hello.free, size: hello.size }) }
     const claim = await client.call<WorkerClaim>('workerClaim', [this.#d.client.id, this.#d.client.name, takeOver])
     if (!claim.ok) {
@@ -576,24 +639,101 @@ export class Machine {
     // Awaited below; until then, a connection that ends early is not left unheard.
     follow.catch(() => undefined)
     try {
-      state = await client.call<WorkerState>('workerState', [])
-      this.#record = { ...this.#record, known: knownOf(state.backend, state.plugins) }
-      this.#gpus(state.gpu)
-      this.#hold(state.models.models, true)
-      this.#heardDownloads(state.downloads.downloads, state.downloads.net)
-      await this.#mirror(client)
+      // What a worker of another protocol says of its state may not read as this app's: its backends stay as last heard.
+      if (!incompatible) {
+        state = await client.call<WorkerState>('workerState', [])
+        this.#record = { ...this.#record, known: knownOf(state.backend, state.plugins) }
+        this.#gpus(state.gpu)
+        this.#hold(state.models.models, true)
+        this.#heardDownloads(state.downloads.downloads, state.downloads.net)
+        await this.#mirror(client)
+      }
       this.#client = client
       this.#set({ state: 'connected' })
+      const update = this.#update
+      if (update) void this.#prepare(update)
       await follow
       throw new Unreachable('远程机器结束了连接')
     } catch (error) {
       // The events stop too, so this connection leaves nothing behind.
       connection.abort(error)
       await follow.catch(() => undefined)
+      if (connection.signal.reason === SWITCH) return 'switch'
       throw error
     } finally {
       if (this.#client === client) this.#client = null
     }
+  }
+
+  /**
+   * Puts this app's bundle on the machine, then replaces the worker as soon as nothing would be cut short. A failed
+   * upload is tried again by the next connection; until then an old worker that speaks this app's protocol runs on, and
+   * one that does not runs nothing new, so the machine fails, saying why, rather than leave runs waiting for it.
+   */
+  async #prepare(update: Update): Promise<void> {
+    try {
+      await update.updates.upload()
+    } catch (error) {
+      if (this.#update !== update || error instanceof Unreachable) return
+      const reason = `没能把新版本传到远程机器：${error instanceof Error ? error.message : String(error)}`
+      this.#d.log(`machine ${this.id}: ${reason}`)
+      if (update.incompatible) await this.stop({ state: 'failed', reason })
+      return
+    }
+    if (this.#update !== update) return
+    update.ready = true
+    await this.#tryUpdate()
+  }
+
+  /** Whether a run here is submitting a job, following one, or has its results not yet acknowledged. */
+  #busy(): boolean {
+    return this.#submitting > 0 || this.#following.size > 0 || this.#handing.size > 0
+  }
+
+  /**
+   * Replaces the worker once its update is uploaded and nothing would be cut short: no run here is busy with a job
+   * (`#busy`), and the worker has none queued or running, another computer's included. New runs wait from before the
+   * worker is asked, so none slips in between; the connection is then ended for the switch (`#connect`, `#switch`).
+   */
+  async #tryUpdate(): Promise<void> {
+    const update = this.#update
+    const client = this.#client
+    if (!update?.ready || update.switching || !client || this.#busy()) return
+    clearTimeout(this.#updatePoll)
+    update.switching = true
+    let jobs: JobSummary[]
+    try {
+      jobs = await client.call<JobSummary[]>('jobsList', [])
+    } catch (error) {
+      update.switching = false
+      this.#wake()
+      // A connection that went looks again once it is back.
+      if (!(error instanceof Unreachable)) this.#d.log(`machine ${this.id}: could not list the worker's jobs: ${String(error)}`)
+      return
+    }
+    if (this.#update !== update || this.#client !== client) return
+    const running = jobs.some((job) => job.status === 'queued' || job.status === 'running')
+    if (running || this.#busy()) {
+      update.switching = false
+      this.#wake()
+      if (!this.#busy()) this.#updatePoll = setTimeout(() => void this.#tryUpdate(), UPDATE_POLL_MS).unref()
+      return
+    }
+    this.#d.shown()
+    this.#connection?.abort(SWITCH)
+  }
+
+  /**
+   * Stops the old worker and starts this app's in its place, keeping how the machine is now reached; runs sent there
+   * meanwhile wait for the new one, which the machine then connects to.
+   */
+  async #switch(): Promise<void> {
+    const update = this.#update
+    if (!update) return
+    this.#set({ state: 'connecting' })
+    const transport = await update.updates.replace()
+    this.#record = { ...this.#record, transport }
+    this.#d.changed()
   }
 
   /**
@@ -872,7 +1012,12 @@ export class Machine {
     balance: () => Promise.resolve(null),
     libraryCall: (backend, method, args) => this.#connected().call('libraryCall', [method, args, this.#remote(backend)]),
     generate: (backend, request, call) => this.#generate(this.#remote(backend), request, call),
-    taken: (_backend, state) => this.#send({ op: 'ack', job: jobOf(state) }),
+    taken: async (_backend, state) => {
+      const job = jobOf(state)
+      await this.#send({ op: 'ack', job })
+      this.#handing.delete(job)
+      void this.#tryUpdate()
+    },
     lacking: (_backend, model) =>
       lacking({ id: this.id, name: this.#record.name, connected: this.#client !== null }, model, this.#d.model(model)),
   }
@@ -890,13 +1035,31 @@ export class Machine {
 
   async #generate(remote: string, request: GenerateRequest, call: Call): Promise<Made> {
     let job = call.state === undefined ? undefined : jobOf(call.state)
-    if (job === undefined) {
-      // A new run is refused at once while the machine is not connected; one handed over waits for it below.
-      const client = this.#connected()
-      job = await this.#submit(client, remote, request, call.signal)
-      call.submitted({ machine: this.id, job } satisfies Handed)
+    try {
+      if (job === undefined) {
+        // A worker being updated takes no new job: the run waits for the new one.
+        while (this.#holding()) {
+          call.progress({ phase: UPDATING })
+          await this.#changed(call.signal)
+          if (call.signal.aborted) throw call.signal.reason
+        }
+        // A new run is refused at once while the machine is not connected; one handed over waits for it below.
+        const client = this.#connected()
+        this.#submitting += 1
+        try {
+          job = await this.#submit(client, remote, request, call.signal)
+        } finally {
+          this.#submitting -= 1
+        }
+        call.submitted({ machine: this.id, job } satisfies Handed)
+      }
+      const made = await this.#follow(job, request, call)
+      // Its job is acknowledged once the kernel stored what it made (`taken`), which an update waits for.
+      this.#handing.add(job)
+      return made
+    } finally {
+      void this.#tryUpdate()
     }
-    return this.#follow(job, request, call)
   }
 
   /** Puts `request`'s files into the worker's store, skipping those it has, and submits it; resolves with its job. */

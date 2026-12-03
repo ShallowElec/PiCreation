@@ -96,6 +96,11 @@ export interface MachineInfo extends Omit<NewMachine, 'transport'>, MachineHardw
   engines: MachineEngine[]
   /** How many models its worker holds, as last heard. */
   models: number
+  /**
+   * Its worker is not this app's version: the new one waits on the machine for the old one's jobs to end (`waiting`), or
+   * is taking its place (`switching`).
+   */
+  update?: 'waiting' | 'switching'
 }
 
 /**
@@ -119,6 +124,11 @@ export interface MachineInstallStep {
   state: 'running' | 'done' | 'failed'
   /** The bundle's size in bytes. */
   size?: number
+  /** Of the bundle's upload: the bytes sent so far, and how fast they go, in bytes per second. */
+  sent?: number
+  bytesPerSecond?: number
+  /** The host Node is being fetched from on the machine, or was. */
+  source?: string
   /** How long a step that ended took. */
   seconds?: number
   /** Why a step failed, in words for the user. */

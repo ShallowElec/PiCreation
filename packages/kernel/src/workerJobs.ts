@@ -406,10 +406,10 @@ export class WorkerJobs {
     if (job.acked === undefined) await this.#record(job, { type: 'acked' })
   }
 
-  /** Client `client`'s jobs it has not acknowledged, in the order they were submitted. */
-  list(client: string): JobSummary[] {
+  /** Client `client`'s jobs it has not acknowledged, or with no `client` every client's, in the order they were submitted. */
+  list(client?: string): JobSummary[] {
     return [...this.#jobs.values()]
-      .filter((job) => job.client === client && job.acked === undefined)
+      .filter((job) => (client === undefined || job.client === client) && job.acked === undefined)
       .sort((a, b) => a.n - b.n)
       .map((job) => ({ job: job.id, backend: job.backend, status: job.status, seq: job.events.at(-1)?.seq ?? -1, at: job.at }))
   }

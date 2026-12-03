@@ -172,8 +172,11 @@ export const workerCalls = {
   jobsCancel: call('manage', jobId).returns(),
   /** The client has what an ended job made: it is kept 24 hours more, then removed with its files. */
   jobsAck: call('manage', jobId).returns(),
-  /** The jobs of client `client` it has not acknowledged, in the order they were submitted. */
-  jobsList: call('manage', z.string().min(1)).returns<JobSummary[]>(),
+  /**
+   * The jobs of client `client` it has not acknowledged, in the order they were submitted; without `client`, every
+   * client's, as a client that replaces the worker needs to know that none runs or waits.
+   */
+  jobsList: call('manage', z.string().min(1).optional()).returns<JobSummary[]>(),
   /** Whether backend `backend` would run `request`, as its `check` says. */
   backendCheck: call('manage', z.string().min(1), askedRequestSchema).returns<CheckResult>(),
   /** Backend `backend`'s own form of `request`; null when it has none. */

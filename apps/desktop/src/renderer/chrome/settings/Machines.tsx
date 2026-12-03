@@ -129,6 +129,18 @@ function MachineCard({ m, keyProtection, now }: { m: MachineInfo; keyProtection:
       </header>
       {m.state.state === 'failed' && <p className="engine-problem bad">{m.state.reason}</p>}
       <span className="engine-chips">
+        {m.update && (
+          <span
+            className="machine-tip"
+            data-tip={
+              m.update === 'waiting'
+                ? '这台机器上的远程程序不是这个版本的 PiCreation，等它的任务结束后自动换成新版本'
+                : '正在换成这个版本的 PiCreation，发到这台机器的任务等换好后运行'
+            }
+          >
+            <Chip tone="info">{m.update === 'waiting' ? '待更新' : '正在更新'}</Chip>
+          </span>
+        )}
         {gpu && <Chip icon={<EngineIcon />}>{gpu.name}</Chip>}
         {m.rate && <Chip tone="warn">{money(m.rate)}/时</Chip>}
         {m.cap && <Chip>上限 {'hours' in m.cap ? `${m.cap.hours} 小时` : money(m.cap)}</Chip>}

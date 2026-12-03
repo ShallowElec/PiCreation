@@ -10,12 +10,12 @@ import { money } from '@picreation/kernel/shared/image'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
-import { Back, Check, Engine as EngineIcon, Folder, IconButton, Terminal } from '../../icons'
+import { Back, Check, Engine as EngineIcon, Folder, Globe, IconButton, Terminal } from '../../icons'
 import { useStore, type Store } from '../../store'
 import { Switch } from '../../ui/inputs'
 import { Card, Chip, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
 import { Meter, SegmentedProgress } from '../../ui/meters'
-import { bytes, typedAmount } from './primitives'
+import { bytes, timeLeft, typedAmount } from './primitives'
 
 type Step = 'connect' | 'check' | 'install' | 'done'
 const ORDER: Step[] = ['connect', 'check', 'install', 'done']
@@ -576,8 +576,9 @@ function Install({
 }) {
   const failed = error !== null || PARTS.some((p) => steps[p.step]?.state === 'failed')
   const tone = (s: MachineInstallStep | undefined): Tone => (s?.state === 'failed' ? 'danger' : s?.state === 'done' ? 'ok' : 'info')
-  // The kernel tells when a part begins and ends, not how far it is: one under way shows half done.
-  const progress = (s: MachineInstallStep | undefined) => (s === undefined ? 0 : s.state === 'running' ? 0.5 : 1)
+  // The kernel tells how far the bundle's upload is; of another part only when it begins and ends, so it shows half done.
+  const progress = (s: MachineInstallStep | undefined) =>
+    s === undefined ? 0 : s.state !== 'running' ? 1 : s.size && s.sent !== undefined ? Math.min(1, s.sent / s.size) : 0.5
   const parts = PARTS.map((p) => ({ key: p.step, size: 1, progress: progress(steps[p.step]), legend: p.name, tone: tone(steps[p.step]) }))
   if (added)
     return (
@@ -629,6 +630,12 @@ function Install({
                   {bytes(s.size)}
                 </Stat>
               )}
+              {s?.state === 'running' && <Moving s={s} />}
+              {s?.source !== undefined && (
+                <Stat label="来源">
+                  <Chip icon={<Globe />}>{s.source}</Chip>
+                </Stat>
+              )}
               {s?.seconds !== undefined && (
                 <Stat label="用时" mono>
                   {seconds(s.seconds)}
@@ -650,6 +657,30 @@ function Install({
         </div>
       )}
     </StepCard>
+  )
+}
+
+/** How far a part under way is: what was sent, how fast, and how long the rest takes at that speed. */
+function Moving({ s }: { s: MachineInstallStep }) {
+  const { sent, size, bytesPerSecond: speed } = s
+  return (
+    <>
+      {sent !== undefined && (
+        <Stat label="已传" mono>
+          {bytes(sent)}
+        </Stat>
+      )}
+      {speed !== undefined && (
+        <Stat label="速度" mono>
+          {bytes(speed)}/s
+        </Stat>
+      )}
+      {speed && size !== undefined && sent !== undefined && (
+        <Stat label="还要" mono>
+          {timeLeft((size - sent) / speed)}
+        </Stat>
+      )}
+    </>
   )
 }
 
