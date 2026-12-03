@@ -2,7 +2,7 @@ import type { KernelParts } from '../parts'
 import type { machinesCalls } from '../shared/calls/machines'
 import type { Handlers } from '../shared/rpc'
 
-export function machinesRoutes({ machines, adding }: KernelParts): Handlers<typeof machinesCalls> {
+export function machinesRoutes({ machines, adding, machineModels }: KernelParts): Handlers<typeof machinesCalls> {
   return {
     machinesList: () => ({ keyProtection: machines.keyProtection, machines: machines.list() }),
     machinesAdd: (machine) => machines.add(machine),
@@ -15,5 +15,7 @@ export function machinesRoutes({ machines, adding }: KernelParts): Handlers<type
     machineTrust: (draft, password) => adding.trust(draft, password),
     machineProbe: (draft) => adding.probe(draft),
     machineInstall: (draft, options) => adding.install(draft, options),
+    machineDownload: (machine, model) => machineModels.download(machine, model),
+    machineUpload: (machine, model) => machineModels.upload(machine, model),
   }
 }

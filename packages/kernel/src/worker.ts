@@ -5,13 +5,16 @@
  * with which token in `<data>/worker.json`, which only its user can read.
  */
 import { randomUUID } from 'node:crypto'
-import { link, mkdir, readdir, readFile, rm, statfs, writeFile } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { constants } from 'node:fs'
+import { copyFile, link, mkdir, readdir, readFile, rm, stat, statfs, writeFile } from 'node:fs/promises'
+import { basename, dirname, join } from 'node:path'
 import type { Choice, GenerateRequest, ModelEntry } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { Backends } from './backend'
+import { requestSchema, within, type Downloads } from './downloads'
 import type { FileStore } from './fileStore'
 import type { Gpu } from './gpu/probe'
+import { toldSchema, type ModelLibrary } from './modelLibrary'
 import { writeAtomic } from './project'
 import type { BackendInfo } from './shared/api'
 import { backendsCalls } from './shared/calls/backends'
@@ -53,10 +56,30 @@ const SERVED: ReadonlySet<string> = new Set([
   ...Object.keys(componentsCalls),
   // A fix restarts a picture of a project.
   ...Object.keys(runtimesCalls).filter((name) => name !== 'applyFix'),
-  // Of the plugins' calls, those that only read.
+  // Of the plugins' calls, those that only read, and those that set a plugin up for this machine, as its settings and
+  // credentials are its own: offloading fit for 8 GB is wrong for 48, and a ComfyUI's address is that machine's.
   'pluginCatalog',
   'credentialHint',
+  'savePluginSetting',
+  'saveCredential',
+  'enablePlugin',
 ])
+
+/** Who a worker's downloads are for, as its queue lists them: its client, which asked for them. */
+const CLIENT = 'client'
+
+/** What the client asks the worker to download: a request as a plugin's is checked, into the model library only. */
+const downloadSchema = requestSchema.refine((r) => r.into === 'models', {
+  message: 'a client downloads into the models only',
+  path: ['into'],
+})
+
+/** `value`, what the client sent, as `schema` reads it; refused as invalid otherwise. */
+function read<T>(schema: z.ZodType<T>, value: unknown): T {
+  const read = schema.safeParse(value)
+  if (!read.success) throw new KernelError('invalid', z.prettifyError(read.error))
+  return read.data
+}
 
 type Dispatch = (name: string, args: unknown, ctx: CallContext) => Promise<unknown>
 
@@ -100,22 +123,33 @@ export function workerRoutes({
   backends,
   checks,
   state,
+  library,
+  queue,
 }: {
   version: string
   dataDir: string
   gpu: Pick<Gpu, 'devices'>
-  files: Pick<FileStore, 'has'>
+  files: Pick<FileStore, 'has' | 'path'>
   jobs: Pick<WorkerJobs, 'claim' | 'submit' | 'cancel' | 'ack' | 'list'>
   backends: Pick<Backends, 'checkOn' | 'describeOn'>
   /** A folder no request is made in, which a request only asked about names as its own. */
   checks: string
   state: () => WorkerState
+  library: Pick<ModelLibrary, 'dir' | 'list' | 'downloaded'>
+  queue: Pick<Downloads, 'add'>
 }): Handlers<typeof workerCalls> {
   // Nothing reads the inputs of a request only asked about, so they are named in a folder of the worker's own.
   const asked = (request: AskedRequest): GenerateRequest => ({
     ...mapInputs(request, (name) => join(checks, basename(name))),
     dir: checks,
   })
+  const held = (sha256: string | undefined) => sha256 !== undefined && library.list().some((m) => m.sha256 === sha256)
+  /** Where the client's `file` goes in the models folder; refused when a file is there, which may be the person's own. */
+  const target = async (file: string) => {
+    const to = within(library.dir, file)
+    if (await stat(to).catch(() => null)) throw new KernelError('conflict', `远程机器的模型库中已有同名文件 ${file}，没有覆盖`)
+    return to
+  }
   return {
     async workerHello() {
       const { bavail, bsize } = await statfs(dataDir)
@@ -130,6 +164,24 @@ export function workerRoutes({
     jobsList: (client) => jobs.list(client),
     backendCheck: (backend, request) => backends.checkOn(backend, asked(request)),
     backendDescribe: (backend, request) => backends.describeOn(backend, asked(request)),
+    async downloadsStart(request) {
+      const { file, into: _into, ...wanted } = read(downloadSchema, request)
+      if (held(wanted.sha256)) return null
+      return queue.add(CLIENT, { ...wanted, file: await target(file) })
+    },
+    async libraryFromStore(sha256, file, told) {
+      const model = read(toldSchema, told)
+      if (held(sha256)) return
+      if (!(await files.has([sha256])).length) throw new KernelError('not-found', '远程机器没有收到这个文件')
+      const to = await target(file)
+      await mkdir(dirname(to), { recursive: true })
+      // A second name for the store's bytes, which the store drops a day later; a copy when the library is on another disk.
+      await link(files.path(sha256), to).catch(async (error: unknown) => {
+        if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error
+        await copyFile(files.path(sha256), to, constants.COPYFILE_EXCL)
+      })
+      await library.downloaded(to, { sha256, ...model })
+    },
   }
 }
 

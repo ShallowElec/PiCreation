@@ -4,7 +4,7 @@
  * in the worker's store, is submitted as a job, follows the job's events and fetches what it made; the job goes on when
  * the connection goes, and the run picks it up where it left off once the machine is back, after a restart too.
  */
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
@@ -26,10 +26,19 @@ import type { BackendInfo, Plugins } from '../shared/api'
 import type { MachineInfo, MachineState, NewMachine, TransportConfig } from '../shared/calls/machines'
 import { inputsOf, mapInputs, type WorkerClaim, type WorkerHello, type WorkerState } from '../shared/calls/worker'
 import { ASSET_TYPES } from '../shared/image'
-import { cardSchema, kindSchema, type ModelsState } from '../shared/models'
+import {
+  cardSchema,
+  kindSchema,
+  type DownloadGroup,
+  type DownloadsState,
+  type LibraryEntry,
+  type ModelsState,
+  type NetSettings,
+} from '../shared/models'
 import { KernelError } from '../shared/rpc'
 import { WORKER_PROTOCOL } from '../worker'
 import { Unreachable, WorkerClient } from './client'
+import { lacking } from './models'
 import type { Transport } from './transport'
 
 /** A backend of the worker's, as last heard: what is offered here while the machine is not connected. */
@@ -58,6 +67,10 @@ export interface MachineRecord extends Omit<NewMachine, 'transport'>, Pick<Machi
   pending?: Pending[]
   /** The models its worker's library listed, as last heard. */
   models?: HeldModel[]
+  /** Whether the person agreed to send each site's login to the machine, by the site's id, as they answered once. */
+  logins?: Record<string, boolean>
+  /** How fast a file of a run or a model last went to the worker, in bytes per second: what an upload's time is told by. */
+  upload?: number
 }
 
 /** What a run on a machine hands over (`submitted`), so the kernel picks it up after a restart. */
@@ -70,6 +83,12 @@ export interface MachineDeps {
   backends: Pick<Backends, 'declare' | 'undeclare' | 'library'>
   /** The models the machine holds, which the model library lists as held there; `null` once it is not offered. */
   held(machine: string, models: HeldModel[] | null): void
+  /** The library's model `id`, wherever its copies are. */
+  model(id: string): LibraryEntry | undefined
+  /** Whether downloads here go through mirrors, which the worker's downloads then do too. */
+  mirrors(): NetSettings['mirrors']
+  /** The machine's downloads changed (`downloads`). */
+  downloadsChanged(): void
   /** This kernel, as workers know it: an id of its own, and the name another computer reads. */
   client: { id: string; name: string }
   transport(config: TransportConfig): Transport
@@ -98,6 +117,24 @@ const PROBLEMS: Record<MachineState['state'], (state: MachineState) => string> =
 
 /** Why a machine in `state` runs nothing now, in words for the user. */
 const problemOf = (state: MachineState) => PROBLEMS[state.state](state)
+
+/**
+ * The smallest file whose put tells how fast files go to the worker: a smaller one takes about as long as a request
+ * there and back, whatever its size.
+ */
+const TIMED_PUT = 8 * 2 ** 20
+
+/** How often, in ms, an upload's progress is passed on, as the download queue passes on its own. */
+const UPLOAD_EVERY_MS = 250
+
+/** A model file sent from here to the worker's store, listed among the machine's downloads. */
+interface Upload {
+  group: DownloadGroup
+  sha256: string
+  abort: AbortController
+  /** Sends it again, as `resumeDownload` on it does once it failed. */
+  again(): void
+}
 
 /** A picture's file name for a media type, so whoever reads it by name sees its format. */
 const extensionOf = (mime: string) => Object.entries(ASSET_TYPES).find(([, type]) => type === mime)?.[0] ?? ''
@@ -271,6 +308,12 @@ export class Machine {
   #gone: string | null = null
   /** The jobs of the runs following them now. */
   readonly #following = new Set<string>()
+  /** The worker's downloads as last heard, and its network settings, which its mirror choice is sent within. */
+  #downloads: DownloadGroup[] = []
+  #net: NetSettings | null = null
+  /** The model files sent from here, by their download id, until the list is cleared. */
+  readonly #uploads = new Map<string, Upload>()
+  #uploadTimer: NodeJS.Timeout | undefined
 
   constructor(record: MachineRecord, deps: MachineDeps) {
     this.#record = record
@@ -286,10 +329,43 @@ export class Machine {
   }
 
   info(): MachineInfo {
-    const { known: _known, pending: _pending, models: _models, transport: t, ...shown } = this.#record
+    const { known: _known, pending: _pending, models: _models, logins: _logins, upload: _upload, transport: t, ...shown } = this.#record
     const transport: MachineInfo['transport'] =
       t.kind === 'direct' ? { kind: t.kind, url: t.url } : { kind: t.kind, host: t.host, port: t.port, user: t.user, dataDir: t.dataDir }
     return { ...shown, transport, state: this.#state }
+  }
+
+  get name(): string {
+    return this.#record.name
+  }
+
+  get connected(): boolean {
+    return this.#client !== null
+  }
+
+  /**
+   * The worker's downloads as last heard, without paths of the worker's, then the uploads from here, each saying it is
+   * this machine's.
+   */
+  get downloads(): DownloadGroup[] {
+    const groups = [...this.#downloads.map(({ path: _path, ...group }) => group), ...[...this.#uploads.values()].map((u) => u.group)]
+    return groups.map((group) => ({ ...group, machine: this.id }))
+  }
+
+  /** Whether the person agreed to send site `site`'s login to the machine; undefined until they answered. */
+  login(site: string): boolean | undefined {
+    return this.#record.logins?.[site]
+  }
+
+  /** Keeps the person's answer to sending site `site`'s login to the machine. */
+  rememberLogin(site: string, send: boolean): void {
+    this.#record = { ...this.#record, logins: { ...this.#record.logins, [site]: send } }
+    this.#d.changed()
+  }
+
+  /** How fast files last went to the worker, in bytes per second; undefined before one big enough to tell did. */
+  get uploadSpeed(): number | undefined {
+    return this.#record.upload
   }
 
   rename(name: string): void {
@@ -349,6 +425,9 @@ export class Machine {
     for (const id of this.#declared) this.#d.backends.undeclare(id, forget)
     this.#declared.clear()
     this.#d.held(this.id, null)
+    for (const upload of this.#uploads.values()) upload.abort.abort()
+    this.#uploads.clear()
+    this.#heardDownloads([])
   }
 
   /** Stops as the kernel stops: the runs on it that it picks up at the next start do not cancel their jobs. */
@@ -448,7 +527,12 @@ export class Machine {
       for await (const { type, data } of events) {
         if (!state) continue
         if (type === 'models') {
-          this.#hold((JSON.parse(data) as ModelsState).models)
+          this.#hold((JSON.parse(data) as ModelsState).models, false)
+          continue
+        }
+        if (type === 'downloads') {
+          const { downloads, net } = JSON.parse(data) as DownloadsState
+          this.#heardDownloads(downloads, net)
           continue
         }
         if (type === 'backend') state = { ...state, backend: JSON.parse(data) as BackendInfo }
@@ -463,7 +547,9 @@ export class Machine {
     try {
       state = await client.call<WorkerState>('workerState', [])
       this.#record = { ...this.#record, known: knownOf(state.backend, state.plugins) }
-      this.#hold(state.models.models)
+      this.#hold(state.models.models, true)
+      this.#heardDownloads(state.downloads.downloads, state.downloads.net)
+      await this.#mirror(client)
       this.#client = client
       this.#set({ state: 'connected' })
       await follow
@@ -478,12 +564,190 @@ export class Machine {
     }
   }
 
-  /** The worker's library lists `listed` now: the model library hears what the machine holds, and the record keeps it. */
-  #hold(listed: ModelsState['models']): void {
-    const models = heldNow(this.#record.models ?? [], listed, Date.now())
+  /**
+   * The worker's library lists `listed` now: the model library hears what the machine holds, and the record keeps it.
+   * A model it no longer lists stays, not present, until the next `full` list, which a connection starts with.
+   */
+  #hold(listed: ModelsState['models'], full: boolean): void {
+    const models = heldNow(full ? [] : (this.#record.models ?? []), listed, Date.now())
     this.#record = { ...this.#record, models }
     this.#d.held(this.id, models)
     this.#d.changed()
+  }
+
+  /** The worker's downloads are `downloads` now, and its network settings `net` when told. */
+  #heardDownloads(downloads: DownloadGroup[], net?: NetSettings): void {
+    if (net) this.#net = net
+    if (JSON.stringify(downloads) === JSON.stringify(this.#downloads)) return
+    this.#downloads = downloads
+    this.#d.downloadsChanged()
+  }
+
+  /**
+   * Has the worker's downloads go through mirrors as they do here, or not. Only that is sent of the network settings:
+   * a proxy here is of this machine's network, and which mirror is fastest is measured from the worker's.
+   */
+  async #mirror(client: WorkerClient): Promise<void> {
+    const mirrors = this.#d.mirrors()
+    if (!this.#net || this.#net.mirrors === mirrors) return
+    try {
+      await client.call('saveNetSettings', [{ ...this.#net, mirrors }])
+      this.#net = { ...this.#net, mirrors }
+    } catch (error) {
+      // The machine still runs pictures; its downloads keep its own choice, and the next connection tries again.
+      if (!(error instanceof KernelError)) throw error
+      this.#d.log(`machine ${this.id}: the worker refused the mirror choice: ${error.message}`)
+    }
+  }
+
+  /** The mirror choice here changed: a connected worker follows it now, any other once connected. */
+  async mirrorsChanged(): Promise<void> {
+    try {
+      if (this.#client) await this.#mirror(this.#client)
+    } catch (error) {
+      // The choice here is saved all the same, and the next connection sends it.
+      if (!(error instanceof Unreachable)) throw error
+    }
+  }
+
+  /** Makes call `name` of the worker's while connected; refused, saying why, otherwise. */
+  call<T>(name: string, args: unknown[]): Promise<T> {
+    return this.#connected().call<T>(name, args)
+  }
+
+  /**
+   * The worker, connecting to the machine first when nothing is: what a person's asking for something on it means.
+   * Rejects, saying why, once connecting failed, the machine works for another computer, or `signal` aborts.
+   */
+  async reach(signal: AbortSignal): Promise<WorkerClient> {
+    if (!this.#client && !this.#loop) this.start()
+    while (!this.#client) {
+      const { state } = this.#state
+      if (this.#gone !== null) throw new KernelError('unavailable', this.#gone)
+      if (state === 'failed' || state === 'in_use' || state === 'disconnected') throw new KernelError('unavailable', problemOf(this.#state))
+      if (signal.aborted) throw new KernelError('unavailable', `连不上「${this.#record.name}」：${problemOf(this.#state)}`)
+      await this.#changed(signal)
+    }
+    return this.#client
+  }
+
+  /**
+   * Sends `file`, `size` bytes hashing to `sha256`, into the worker's store, and keeps how fast it went when the file
+   * was big enough for that to say more than the time a request takes to go there and back.
+   */
+  async put(
+    client: WorkerClient,
+    sha256: string,
+    file: string,
+    size: number,
+    signal?: AbortSignal,
+    sent?: (bytes: number) => void,
+  ): Promise<void> {
+    const started = performance.now()
+    await client.put(sha256, file, size, signal, sent)
+    const seconds = (performance.now() - started) / 1000
+    if (size < TIMED_PUT || seconds <= 0) return
+    this.#record = { ...this.#record, upload: size / seconds }
+    this.#d.changed()
+  }
+
+  /**
+   * Sends model file `file`, `size` bytes hashing to `sha256`, into the worker's store, then has `stored` put it where
+   * it belongs, listed among the machine's downloads as `name` meanwhile: how far it got and how long it has left.
+   * `cancelDownload` on it stops it, and `resumeDownload` sends it again once it failed. Answers its id at once; a file
+   * still on its way there is not sent twice, its upload's id is answered.
+   */
+  upload(
+    model: { sha256: string; file: string; size: number; name: string; kind?: DownloadGroup['kind'] },
+    stored: (client: WorkerClient) => Promise<void>,
+  ): string {
+    const running = this.uploading(model.sha256)
+    if (running !== undefined) return running
+    const id = `upload-${randomUUID()}`
+    const { sha256, file, size, name, kind } = model
+    const part = { id, name, ...(kind ? { kind } : {}), size }
+    const set = (state: DownloadGroup['state'], bytes: number, more: Partial<DownloadGroup> = {}): DownloadGroup => ({
+      ...part,
+      state,
+      bytes,
+      parts: [{ ...part, state, bytes }],
+      source: '这台电脑',
+      ...more,
+    })
+    const send = () => {
+      const abort = new AbortController()
+      const upload: Upload = { group: set('running', 0), sha256, abort, again: send }
+      this.#uploads.set(id, upload)
+      this.#uploadsChanged(true)
+      const started = performance.now()
+      // The read stream can still deliver a chunk after the upload ended; that must not bring a dead row back to running.
+      let over = false
+      const sent = (bytes: number) => {
+        if (over) return
+        const seconds = (performance.now() - started) / 1000
+        // Over its first second it has not said how fast it goes, as the first bytes only fill buffers.
+        const speed = seconds >= 1 ? bytes / seconds : this.uploadSpeed
+        upload.group = set('running', bytes, speed ? { bytesPerSecond: speed, etaSeconds: Math.max(0, (size - bytes) / speed) } : {})
+        this.#uploadsChanged(false)
+      }
+      const ended = (group: DownloadGroup) => {
+        over = true
+        upload.group = group
+        this.#uploadsChanged(true)
+      }
+      const run = async () => {
+        const client = this.#connected()
+        await this.put(client, sha256, file, size, abort.signal, sent)
+        await stored(client)
+      }
+      run().then(
+        () => ended(set('done', size, { ended: Date.now() })),
+        (error: unknown) => {
+          const problem = error instanceof Error ? error.message : String(error)
+          ended(abort.signal.aborted ? set('cancelled', upload.group.bytes) : set('failed', upload.group.bytes, { problem }))
+        },
+      )
+    }
+    send()
+    return id
+  }
+
+  /** The id of the upload of the file hashing to `sha256` while it is on its way to the worker. */
+  uploading(sha256: string): string | undefined {
+    for (const [id, u] of this.#uploads) if (u.sha256 === sha256 && u.group.state === 'running') return id
+    return undefined
+  }
+
+  /**
+   * Makes `call` on download `id` of the machine's: on the worker for its own, here for an upload, which can only be
+   * cancelled, or sent again once it failed.
+   */
+  async downloadCall(call: 'pauseDownload' | 'resumeDownload' | 'cancelDownload' | 'downloadFirst', id: string): Promise<void> {
+    const upload = this.#uploads.get(id)
+    if (!upload) return void (await this.call(call, [id]))
+    if (call === 'cancelDownload') return upload.abort.abort()
+    if (call === 'resumeDownload' && upload.group.state === 'failed') return upload.again()
+    if (call !== 'resumeDownload') throw new KernelError('refused', '上传不能暂停或调整顺序，只能取消')
+  }
+
+  /** Drops the uploads that ended from the list, as clearing the downloads does. */
+  clearUploads(): void {
+    for (const [id, u] of this.#uploads) if (u.group.state !== 'running') this.#uploads.delete(id)
+    this.#uploadsChanged(true)
+  }
+
+  /** Passes the list on, at once when an upload started or ended, else at most every UPLOAD_EVERY_MS. */
+  #uploadsChanged(now: boolean): void {
+    if (now) {
+      clearTimeout(this.#uploadTimer)
+      this.#uploadTimer = undefined
+      this.#d.downloadsChanged()
+      return
+    }
+    this.#uploadTimer ??= setTimeout(() => {
+      this.#uploadTimer = undefined
+      this.#d.downloadsChanged()
+    }, UPLOAD_EVERY_MS)
   }
 
   /** The connection through `client` was found gone: the loop makes it again, and runs wait for it meanwhile. */
@@ -504,17 +768,22 @@ export class Machine {
     while (!this.#client) {
       if (signal.aborted) throw signal.reason
       if (this.#gone !== null) throw new Error(this.#gone)
-      await new Promise<void>((resolve) => {
-        const wake = () => {
-          this.#waiting.delete(wake)
-          signal.removeEventListener('abort', wake)
-          resolve()
-        }
-        this.#waiting.add(wake)
-        signal.addEventListener('abort', wake, { once: true })
-      })
+      await this.#changed(signal)
     }
     return this.#client
+  }
+
+  /** Resolves once the machine's state changes, or `signal` aborts. */
+  #changed(signal: AbortSignal): Promise<void> {
+    return new Promise<void>((resolve) => {
+      const wake = () => {
+        this.#waiting.delete(wake)
+        signal.removeEventListener('abort', wake)
+        resolve()
+      }
+      this.#waiting.add(wake)
+      signal.addEventListener('abort', wake, { once: true })
+    })
   }
 
   /** Sends what waited for the machine to be connected, in the order it happened, before anything else. */
@@ -561,6 +830,8 @@ export class Machine {
     libraryCall: (backend, method, args) => this.#connected().call('libraryCall', [method, args, this.#remote(backend)]),
     generate: (backend, request, call) => this.#generate(this.#remote(backend), request, call),
     taken: (_backend, state) => this.#send({ op: 'ack', job: jobOf(state) }),
+    lacking: (_backend, model) =>
+      lacking({ id: this.id, name: this.#record.name, connected: this.#client !== null }, model, this.#d.model(model)),
   }
 
   /** The worker's id of backend `backend` here. */
@@ -593,7 +864,7 @@ export class Machine {
       const held = new Set(await client.call<string[]>('storeHas', [[...new Set([...files.values()].map((f) => f.sha256))]], signal))
       for (const [file, { sha256, size }] of files) {
         if (held.has(sha256)) continue
-        await client.put(sha256, file, size, signal)
+        await this.put(client, sha256, file, size, signal)
         held.add(sha256)
       }
       // The extension tells the worker what to name its copy, as a backend may know a format by it.

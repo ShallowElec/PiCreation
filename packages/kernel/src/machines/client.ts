@@ -149,13 +149,20 @@ export class WorkerClient {
     }
   }
 
-  /** Sends `file`, `size` bytes hashing to `sha256`, into the worker's store, as a stream: a video is gigabytes. */
-  async put(sha256: string, file: string, size: number, caller?: AbortSignal): Promise<void> {
+  /**
+   * Sends `file`, `size` bytes hashing to `sha256`, into the worker's store, as a stream: a video is gigabytes. `sent`
+   * hears how many bytes went so far.
+   */
+  async put(sha256: string, file: string, size: number, caller?: AbortSignal, sent?: (bytes: number) => void): Promise<void> {
     const signal = this.#either(caller)
+    const read = createReadStream(file)
+    const body = Readable.toWeb(read) as ReadableStream<Uint8Array>
+    let bytes = 0
+    if (sent) read.on('data', (chunk) => sent((bytes += chunk.length)))
     const init: RequestInit & { signal: AbortSignal; duplex: 'half' } = {
       method: 'PUT',
       headers: { 'content-length': String(size) },
-      body: Readable.toWeb(createReadStream(file)) as ReadableStream<Uint8Array>,
+      body,
       // A body that streams goes one way at a time, as fetch requires to be said.
       duplex: 'half',
       signal,
