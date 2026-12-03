@@ -39,9 +39,11 @@
  * `GET /s/<id>/data` (the share as viewer `v` sees it), `GET /s/<id>/p/<n>` and `/t/<n>` (its pictures, full and small)
  * and `POST /s/<id>/like`, each with `k`, and the files the share page itself loads.
  *
- * A worker (`Kernel.files`) serves its client alone: `GET /hello`, calls, events, and its files by SHA-256 as
- * `PUT /files/<sha256>` with the bytes and `GET /files/<sha256>`, both streamed and needing `manage`. Every other
- * route, the page, share links, pairing, the admin channel and MCP among them, is 404.
+ * A worker (`Kernel.files`) serves its client alone: `GET /hello`, calls, events, the inputs of its jobs as
+ * `PUT /files/<sha256>` with the bytes, and of each job (see `workerJobs.ts`) its events as Server-Sent Events from
+ * number `from` on at `GET /jobs/<job>/events?from=<n>`, its newest preview at `GET /jobs/<job>/preview` and the files
+ * it made at `GET /jobs/<job>/<index>`, all needing `manage`; files are streamed. Every other route, the page, share
+ * links, pairing, the admin channel and MCP among them, is 404.
  */
 import { createReadStream, watch } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
@@ -56,6 +58,7 @@ import { BUNDLE_LIMIT } from './bundle'
 import { refusal } from './auth'
 import type { FileStore } from './fileStore'
 import type { Kernel } from './kernel'
+import type { WorkerJobs } from './workerJobs'
 import { sendFetchResponse, toFetchRequest } from './mcp/fetch'
 import { mcpRefusal } from './mcp/server'
 import type { TlsFiles } from './shared/admin'
@@ -542,29 +545,87 @@ export async function serve(kernel: Kernel, { host, port, nextFree, adminSecret,
   }
 
   /**
-   * A worker's file by its SHA-256: `PUT` keeps the body, as long as its Content-Length says, and `GET` sends it. Both
-   * stream, as a video is gigabytes.
+   * A worker's file by its SHA-256: `PUT` keeps the body, as long as its Content-Length says, streamed, as a video is
+   * gigabytes. A file is sent back only as what a job made (`job`).
    */
   async function storeFile(req: IncomingMessage, res: ServerResponse, files: FileStore, key: string, principal: Principal) {
     if (!allowed(res, principal, 'manage')) return
+    if (req.method !== 'PUT') return fail(res, 405, 'not allowed')
+    const length = req.headers['content-length']
+    // The length is what the disk is checked for, before a byte is written.
+    if (length === undefined) return failCall(res, 411, 'invalid', 'a file is sent with its Content-Length')
     try {
-      if (req.method === 'PUT') {
-        const length = req.headers['content-length']
-        // The length is what the disk is checked for, before a byte is written.
-        if (length === undefined) return failCall(res, 411, 'invalid', 'a file is sent with its Content-Length')
-        await files.put(key, Number(length), req)
-        return json(res, 200, null)
-      }
-      if (req.method !== 'GET') return fail(res, 405, 'not allowed')
-      const file = await files.get(key)
-      if (!file) return failCall(res, 404, 'not-found', `no file ${key}`)
-      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': file.size, 'cache-control': IMMUTABLE })
-      await pipeline(file.stream, res)
+      await files.put(key, Number(length), req)
+      return json(res, 200, null)
     } catch (error) {
       // A client that went away mid-file is not a failure of the worker's.
       if (res.destroyed) return
       if (error instanceof KernelError) return failCall(res, STATUS[error.code], error.code, error.message)
       throw error
+    }
+  }
+
+  /** A worker's job: its events from number `from` on, then as they happen, its newest preview, or a file it made. */
+  async function job(
+    req: IncomingMessage,
+    res: ServerResponse,
+    url: URL,
+    jobs: WorkerJobs,
+    files: FileStore,
+    path: string,
+    principal: Principal,
+  ) {
+    if (!allowed(res, principal, 'manage')) return
+    if (req.method !== 'GET') return fail(res, 405, 'not allowed')
+    const [id = '', what = ''] = path.split('/')
+    if (what === 'events') {
+      const from = Number(url.searchParams.get('from') ?? 0)
+      if (!Number.isSafeInteger(from) || from < 0)
+        return failCall(res, 400, 'invalid', `from=${url.searchParams.get('from')} is not an event's number`)
+      const start = () => {
+        if (res.headersSent) return
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
+        res.write(': connected\n\n')
+      }
+      const stop = jobs.events(
+        id,
+        from,
+        (event) => {
+          start()
+          res.write(`event: job\ndata: ${JSON.stringify(event)}\n\n`)
+        },
+        // The client asks again from the next number for anything after the end, such as the job being acknowledged.
+        () => {
+          start()
+          res.end()
+        },
+      )
+      if (!stop) return failCall(res, 404, 'not-found', `no job ${id}`)
+      start()
+      if (res.writableEnded) return
+      const beat = setInterval(() => res.write(': keepalive\n\n'), KEEPALIVE_MS)
+      track(res, principal)
+      res.on('close', () => {
+        clearInterval(beat)
+        stop()
+      })
+      return
+    }
+    if (what === 'preview') {
+      const png = jobs.preview(id)
+      if (!png) return fail(res, 404, 'no preview')
+      return res.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' }).end(png)
+    }
+    const index = /^\d+$/.test(what) ? Number(what) : -1
+    const key = jobs.output(id, index)
+    const file = key === null ? null : await files.get(key)
+    if (!file) return failCall(res, 404, 'not-found', `job ${id} made no file ${what}`)
+    res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': file.size, 'cache-control': IMMUTABLE })
+    try {
+      await pipeline(file.stream, res)
+    } catch (error) {
+      // A client that went away mid-file is not a failure of the worker's.
+      if (!res.destroyed) throw error
     }
   }
 
@@ -690,7 +751,7 @@ export async function serve(kernel: Kernel, { host, port, nextFree, adminSecret,
     if (get && pathname === '/hello')
       return json(res, 200, { app: 'PiCreation', version: kernel.version, protocol: PROTOCOL } satisfies Hello)
     const [, first, rest] = pathname.match(/^\/([^/]+)(?:\/(.*))?$/) ?? []
-    if (kernel.files && !['rpc', 'events', 'files'].includes(first ?? '')) return fail(res, 404, 'not found')
+    if (kernel.files && !['rpc', 'events', 'files', 'jobs'].includes(first ?? '')) return fail(res, 404, 'not found')
     // The browser extension calls from its own origin. With the host permission it asks for, the browser lets it read
     // the answers anyway; without it, these headers do, for pairing and the calls its token may make and nothing else.
     // No site's page is let in: the origin must be an extension's, and no cookie is ever allowed along.
@@ -737,6 +798,7 @@ export async function serve(kernel: Kernel, { host, port, nextFree, adminSecret,
     // channel, and do so from any machine the kernel listens to.
     if (principal.kind === 'agent') return refuse(req, res, MCP_ONLY)
     if (first === 'files' && kernel.files) return storeFile(req, res, kernel.files, rest ?? '', principal)
+    if (first === 'jobs' && kernel.jobs && kernel.files) return job(req, res, url, kernel.jobs, kernel.files, rest ?? '', principal)
     if (req.method === 'POST' && first === 'rpc' && rest) return rpc(rest, req, res, principal)
     if (req.method === 'POST' && pathname === '/assets') {
       if (!allowed(res, principal, 'edit')) return

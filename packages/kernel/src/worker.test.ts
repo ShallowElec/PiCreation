@@ -1,13 +1,16 @@
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import type * as FsPromises from 'node:fs/promises'
-import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
-import { lockWorker, publishWorker, WORKER_PROTOCOL, workerRefusal } from './worker'
+import type { BackendInfo } from './shared/api'
+import type { JobEvent, JobRequest, WorkerState } from './shared/calls/worker'
+import { lockWorker, publishWorker, sweepTakeovers, WORKER_PROTOCOL, workerRefusal } from './worker'
 
 // A worker's machine may have no sharp that loads, so starting one must not load it.
 const sharp = vi.hoisted(() => ({ loaded: false }))
@@ -34,12 +37,44 @@ let dir: string
 let worker: Kernel
 let server: Server
 let base: string
+/** What the fake backend is asked to draw. */
+let request: JobRequest
 
 beforeAll(async () => {
+  // Short steps, so a job ends within the test.
+  process.env['PICREATION_MOCK_STEP_MS'] = '5'
   dir = await mkdtemp(join(tmpdir(), 'picreation-worker-'))
-  worker = await createKernel({ dataDir: join(dir, 'data'), worker: true, version: '1.2.3', token: TOKEN })
+  await mkdir(join(dir, 'plugins'))
+  await symlink(fileURLToPath(new URL('../../../plugins/fake-backend', import.meta.url)), join(dir, 'plugins', 'fake-backend'))
+  worker = await createKernel({
+    dataDir: join(dir, 'data'),
+    worker: true,
+    version: '1.2.3',
+    token: TOKEN,
+    pluginDirs: [join(dir, 'plugins')],
+    fakeBackend: true,
+  })
+  const ready = new Promise<BackendInfo>((resolve) => worker.on('backend', (b) => b.backends.some((x) => x.ready) && resolve(b)))
   server = await serve(worker, { host: '127.0.0.1', port: 0 })
   base = `http://127.0.0.1:${server.port}`
+  const model = (await ready).models.find((m) => m.backend === 'fake')?.id ?? ''
+  request = {
+    kind: 'image',
+    prompt: '灯塔',
+    negative: '',
+    model,
+    tier: 'turbo',
+    vae: '',
+    loras: [],
+    sampler: '',
+    scheduler: '',
+    steps: 4,
+    cfg: 1,
+    shift: 0,
+    seed: 1,
+    width: 64,
+    height: 64,
+  }
 })
 
 afterAll(async () => {
@@ -78,14 +113,48 @@ it('answers the calls on its machine', async () => {
   await expect(worker.dispatch('libraryDisk', [], {})).resolves.toMatchObject({ free: expect.any(Number) })
 })
 
-it('keeps a file sent to it and sends it back, only with the token', async () => {
+it('keeps a file sent to it only with the token, and sends none back by its hash', async () => {
   const body = Buffer.from('an input of a run')
   const key = createHash('sha256').update(body).digest('hex')
   expect((await fetch(`${base}/files/${key}`, { method: 'PUT', body })).status).toBe(401)
   expect((await fetch(`${base}/files/${key}`, { method: 'PUT', headers: bearer, body })).status).toBe(200)
   expect(await worker.dispatch('storeHas', [[key, 'f'.repeat(64)]], {})).toEqual([key])
-  const got = await fetch(`${base}/files/${key}`, { headers: bearer })
-  expect(Buffer.from(await got.arrayBuffer())).toEqual(body)
+  expect((await fetch(`${base}/files/${key}`, { headers: bearer })).status).toBe(405)
+})
+
+/** The events of job `job` from number `from`, sent until it ends. */
+async function events(job: string, from = 0): Promise<JobEvent[]> {
+  const text = await (await fetch(`${base}/jobs/${job}/events?from=${from}`, { headers: bearer })).text()
+  return [...text.matchAll(/^data: (.*)$/gm)].map(([, data]) => JSON.parse(data ?? '') as JobEvent)
+}
+
+it('runs a job on a backend of its own and hands out what it made by the job and the file’s index', async () => {
+  const { job } = (await worker.dispatch('jobsSubmit', ['fake', request, 'client'], {})) as { job: string }
+  const done = (await events(job)).at(-1)
+  if (done?.type !== 'done') throw new Error(`the job ended ${JSON.stringify(done)}`)
+  const [made] = done.outputs
+  const got = Buffer.from(await (await fetch(`${base}/jobs/${job}/0`, { headers: bearer })).arrayBuffer())
+  expect(createHash('sha256').update(got).digest('hex')).toBe(made?.sha256)
+  expect(got.byteLength).toBe(made?.size)
+  expect((await fetch(`${base}/jobs/${job}/1`, { headers: bearer })).status).toBe(404)
+})
+
+it.each([
+  ['a path on the worker', '/etc/passwd', 'invalid'],
+  ['a file its store does not hold', `store:${'f'.repeat(64)}`, 'refused'],
+])('refuses a job whose input is %s', async (_, path, code) => {
+  await expect(worker.dispatch('jobsSubmit', ['fake', { ...request, references: [path] }, 'client'], {})).rejects.toMatchObject({ code })
+})
+
+it('tells its client its backends, library, downloads, runtimes and GPU in one answer', async () => {
+  const state = (await worker.dispatch('workerState', [], {})) as WorkerState
+  expect(state.backend.backends.map((b) => b.id)).toContain('fake')
+  expect(state).toMatchObject({
+    models: expect.any(Object),
+    downloads: expect.any(Object),
+    components: expect.any(Array),
+    gpu: expect.any(Object),
+  })
 })
 
 it.each(['/', '/s/share?k=key', '/mcp', '/thumbs/64/a.png'])('serves nothing at %s', async (path) => {
@@ -191,4 +260,13 @@ it('leaves a lock another worker took when it unlocks', async () => {
   await writeFile(join(data, 'worker.pid'), String(process.ppid))
   await unlock()
   expect(await readFile(join(data, 'worker.pid'), 'utf8')).toBe(String(process.ppid))
+})
+
+it('removes the second locks of workers that died taking over a lock, and keeps a live one’s', async () => {
+  const data = await mkdtemp(join(dir, 'takeovers-'))
+  const { pid } = spawnSync(process.execPath, ['-e', ''])
+  await writeFile(join(data, 'worker.pid.takeover-1'), String(pid))
+  await writeFile(join(data, 'worker.pid.takeover-2'), String(process.pid))
+  await sweepTakeovers(data)
+  expect(await readdir(data)).toEqual(['worker.pid.takeover-2'])
 })

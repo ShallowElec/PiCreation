@@ -97,7 +97,8 @@ import { registerReadTools } from './tools/read'
 import { registerRunTools } from './tools/run'
 import { ToolRegistry } from './tools/registry'
 import { Views } from './views'
-import { workerDispatch, workerRoutes } from './worker'
+import { sweepTakeovers, workerDispatch, workerRoutes } from './worker'
+import { WorkerJobs } from './workerJobs'
 import { workerCalls } from './shared/calls/worker'
 import { NEW_PROJECT, recordInstall, Workspace } from './workspace'
 
@@ -173,6 +174,8 @@ export interface Kernel extends Api {
   readonly version: string
   /** A worker's file store, `<data>/store`; null for a kernel that is not a worker, which `serve` gives no files routes. */
   readonly files: FileStore | null
+  /** A worker's jobs, journaled in `<data>/jobs`; null for a kernel that is not a worker. */
+  readonly jobs: WorkerJobs | null
   /** Answers a call that came over HTTP, by name, with its arguments as they arrived; the calls above go through it too. */
   dispatch(name: string, args: unknown, ctx: CallContext): Promise<unknown>
   /** The file of one of the open project's assets; null for anything that is not an asset id. */
@@ -227,6 +230,8 @@ export interface Kernel extends Api {
 
 /** How often, in ms, the kernel asks whether the runtimes it downloaded have newer versions. */
 const COMPONENT_CHECK_MS = 6 * 60 * 60 * 1000
+/** How often a worker removes what it keeps no longer: acknowledged jobs, files no job names, puts left half done. */
+const SWEEP_MS = 60 * 60 * 1000
 /** The built-in plugin that brings the demo backend tests make pictures with. */
 const FAKE_PLUGIN = 'picreation.fake-backend'
 
@@ -248,6 +253,18 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   // A worker's outputs outlive a restart, as its client may fetch them later, and sit on the data folder's disk.
   const requests = await RequestFolders.create(options.worker ? join(dataDir, 'requests') : undefined)
   const files = options.worker ? new FileStore(join(dataDir, 'store')) : null
+  // Made before the GPU's arbiter, which tells it whose turn it is, and given the backends, made later, when it runs a job.
+  const jobs = files
+    ? new WorkerJobs({
+        dir: join(dataDir, 'jobs'),
+        store: files,
+        run: (backend, request, call, take) => backends.run(backend, request, call, take),
+        pluginOf: (backend) => backends.pluginOf(backend),
+        turn: () => gpuArbiter.holders().find((holder) => holder.busy)?.plugin,
+        now: Date.now,
+        log: (message) => logs.add('kernel', 'warn', message),
+      })
+    : null
   /** Something the user should hear about when a page first loads, such as why their last project did not open. */
   let notice: string | undefined
 
@@ -407,7 +424,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     },
     stop: (plugin) => processes.stopGpu(plugin),
     log: (level, message) => logs.add('kernel', level, message),
-    changed: () => gpuMonitor.changed(),
+    changed: () => {
+      gpuMonitor.changed()
+      jobs?.gpuChanged()
+    },
   })
   const gpuMonitor: GpuMonitor = new GpuMonitor({
     devices: () => gpu.devices(),
@@ -706,9 +726,30 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...viewRoutes(parts),
   } satisfies Handlers<typeof CALLS>
   const { calls, dispatch } = bindCalls(CALLS, handlers)
-  const answer = files
-    ? workerDispatch(bindCalls(workerCalls, workerRoutes({ version, dataDir, gpu, files })).dispatch, dispatch)
-    : dispatch
+  const answer =
+    files && jobs
+      ? workerDispatch(
+          bindCalls(
+            workerCalls,
+            workerRoutes({
+              version,
+              dataDir,
+              gpu,
+              files,
+              jobs,
+              state: () => ({
+                backend: backends.info(),
+                models: { ...library.state(), updates: updates.current() },
+                downloads: { downloads: queue.groups(library.dir), net: net(), upstreams: network.status() },
+                components: components.list(),
+                envs: envs.list(),
+                gpu: gpuMonitor.state(),
+              }),
+            }),
+          ).dispatch,
+          dispatch,
+        )
+      : dispatch
   const admin = bindCalls(
     ADMIN_CALLS,
     adminRoutes(parts, async () => session?.project.saved(), options.mcpLaunch),
@@ -724,6 +765,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     },
     ...calls,
     files,
+    jobs,
     dispatch: answer,
     importImage: importImage(parts),
     uploadProject: uploadProject(parts),
@@ -754,6 +796,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     log: (level, message) => logs.add('kernel', level, message),
     admin: (name, args) => admin.dispatch(name, args, {}),
     async close() {
+      // Before the plugins stop, so the jobs they were running are found interrupted at the next start, not failed.
+      jobs?.close()
+      clearInterval(sweeping)
       await remote.close()
       clearInterval(checking)
       catalog.close()
@@ -830,5 +875,13 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     .catch((error: unknown) =>
       logs.add('kernel', 'error', `could not load the plugins: ${error instanceof Error ? error.message : String(error)}`),
     )
+  // Its queued jobs wait for their backends to start.
+  await jobs?.open()
+  const sweep = () =>
+    Promise.all([jobs?.sweep(), files && sweepTakeovers(dataDir)]).catch((error: unknown) =>
+      logs.add('kernel', 'warn', `could not remove a worker's old files: ${error instanceof Error ? error.message : String(error)}`),
+    )
+  if (jobs) void sweep()
+  const sweeping = jobs ? setInterval(() => void sweep(), SWEEP_MS).unref() : undefined
   return kernel
 }

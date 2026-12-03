@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
@@ -66,4 +66,20 @@ it('refuses a file larger than the disk has room for before reading any of it', 
     throw new Error('read')
   }
   await expect(store.put('a'.repeat(64), Number.MAX_SAFE_INTEGER, unread())).rejects.toMatchObject({ code: 'refused' })
+})
+
+it.each([
+  ['removes a file no job names, older than a day', 'a'.repeat(64), 25, false, false],
+  ['keeps a file no job names, from today', 'a'.repeat(64), 23, false, true],
+  ['keeps a file a job names, however old', 'a'.repeat(64), 100, true, true],
+  ['removes what a put left an hour ago', `${'b'.repeat(8)}.part`, 1.5, false, false],
+  ['keeps what a put is still receiving', `${'b'.repeat(8)}.part`, 0.5, false, true],
+] as const)('on a sweep, %s', async (_, name, hours, referenced, kept) => {
+  await mkdir(join(dir, 'store'))
+  const file = join(dir, 'store', name)
+  await writeFile(file, 'x')
+  const then = new Date(Date.now() - hours * 3600_000)
+  await utimes(file, then, then)
+  await store.sweep(new Set(referenced ? [name] : []), Date.now())
+  expect(await readdir(join(dir, 'store'))).toEqual(kept ? [name] : [])
 })
