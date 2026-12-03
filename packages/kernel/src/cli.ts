@@ -12,11 +12,13 @@
  *
  * A shell that starts it with an IPC channel (`child_process.fork`) hears `{ type: 'ready', port }` once it listens, or
  * `{ type: 'failed', message }`, and `{ type: 'proxy', proxy }` with the user's proxy at start and whenever it changes; it
- * shuts down after the last save when told `{ type: 'shutdown' }` or when the shell goes away.
+ * shuts down after the last save when told `{ type: 'shutdown' }` or when the shell goes away. Started with
+ * `--keychain`, the kernel keeps its secrets with the shell's OS keychain, asking it `{ type: 'keychain', id, op, data }`
+ * to encrypt or decrypt and hearing `{ type: 'keychain', id, data }` or `{ type: 'keychain', id, error }` back.
  */
 import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
 import { stdin, stdout } from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -25,6 +27,7 @@ import { adminSecret, pairCommand, publishAdmin, tokensCommand } from './admin'
 import { fakeAgentModels } from './fakeAgent'
 import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
+import type { Keychain } from './secrets'
 import { mcpCommand, publishMcp } from './mcp/stdio'
 import { CATALOG_URL } from './pluginCatalog'
 import type { TlsFiles } from './shared/admin'
@@ -36,12 +39,14 @@ export type KernelReport =
   | { type: 'failed'; message: string }
   /** The proxy the user set, empty for none. */
   | { type: 'proxy'; proxy: string }
+  /** Asks the keychain to encrypt text (`data`), answered in base64, or to decrypt base64 (`data`), answered as text. */
+  | { type: 'keychain'; id: number; op: 'encrypt' | 'decrypt'; data: string }
 /** What a shell tells the kernel it started. */
-export type ShellMessage = { type: 'shutdown' }
+export type ShellMessage = { type: 'shutdown' } | { type: 'keychain'; id: number; data?: string; error?: string }
 
 const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1] [--port 0 [--next-free-port]] [--token <token>, or PICREATION_TOKEN]
   [--tls-cert <cert.pem> --tls-key <key.pem>] [--web <dir>] [--builtin-plugins <dir>] [--plugins <dir>]...
-  [--sample-board <file.picreation>]
+  [--sample-board <file.picreation>] [--keychain]
   [--allow-unlisted-plugins] [--plugin-catalog <url|path>]
   [--plugin-catalog-key <public-key.pem>] [--fake-backend] [--fake-agent] [--app-version <version>]
 picreation-kernel --worker --data <dir> [--port 0 [--next-free-port]] [--builtin-plugins <dir>] [--plugins <dir>]...
@@ -106,11 +111,38 @@ const { values } = parseArgs({
     'fake-agent': { type: 'boolean', default: false },
     'app-version': { type: 'string' },
     worker: { type: 'boolean', default: false },
+    keychain: { type: 'boolean', default: false },
   },
 })
 /** Settles once the message is on its way, so the kernel can exit right after without losing it. */
 const report = (message: KernelReport) =>
   new Promise<void>((resolve) => (process.send ? process.send(message, undefined, {}, () => resolve()) : resolve()))
+
+/**
+ * The shell's OS keychain, over the IPC channel: the kernel's secrets never pass through it, only their encrypted form
+ * one way and the plain one the other, between this process and the one that started it.
+ */
+function shellKeychain(): Keychain {
+  const waiting = new Map<number, { resolve(data: string): void; reject(error: Error): void }>()
+  let next = 0
+  process.on('message', (message: ShellMessage) => {
+    if (message.type !== 'keychain') return
+    const asked = waiting.get(message.id)
+    waiting.delete(message.id)
+    if (message.data === undefined) asked?.reject(new Error(`the keychain refused: ${message.error ?? 'no answer'}`))
+    else asked?.resolve(message.data)
+  })
+  const ask = (op: 'encrypt' | 'decrypt', data: string) =>
+    new Promise<string>((resolve, reject) => {
+      const id = next++
+      waiting.set(id, { resolve, reject })
+      void report({ type: 'keychain', id, op, data })
+    })
+  return {
+    encrypt: async (text) => Buffer.from(await ask('encrypt', text), 'base64'),
+    decrypt: (data) => ask('decrypt', data.toString('base64')),
+  }
+}
 
 const { worker } = values
 if (!values.data || (!worker && !values.projects) || !values['tls-cert'] !== !values['tls-key']) {
@@ -161,6 +193,10 @@ try {
     fakeBackend: values['fake-backend'],
     ...(values['fake-agent'] ? { agentModels: fakeAgentModels } : {}),
     token,
+    // Only a shell that started it can be its keychain.
+    ...(values.keychain && process.send ? { keychain: shellKeychain() } : {}),
+    // The built kernel is the folder of this file; run from source, it is no folder a worker could run.
+    ...(import.meta.url.endsWith('/dist/cli.js') ? { kernelDist: dirname(fileURLToPath(import.meta.url)) } : {}),
     // Without an IPC channel there is no shell to tell, and `report` sends nothing.
     proxyChanged: (proxy) => void report({ type: 'proxy', proxy }),
     // The network gets the same web UI and no admin channel, which only this machine may use. A worker gets no

@@ -5,8 +5,9 @@
  * answered with nothing. The answer is passed through, never logged.
  */
 import { randomBytes } from 'node:crypto'
-import { writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { existsSync } from 'node:fs'
+import { mkdir, rename, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { z } from 'zod'
 import { run, shellQuote } from './command'
 import { serveAt, type PrivateFolder } from './folder'
@@ -34,11 +35,14 @@ export interface Askpass {
  * which parses the whole command line, the server's keyboard-interactive prompt in it, and a `"` in the prompt ends
  * cmd's quoting and lets the rest run as commands on this computer. Nor will a copy of node.exe, which takes a prompt
  * that starts with `-` for one of its own options, such as `--require` of a file on a share. The built executable
- * hands every argument to the helper as it is, and reads no Node options from the environment either.
+ * hands every argument to the helper as it is, and reads no Node options from the environment either. Building it copies
+ * all of Node, so it is built once per Node version into a folder the caller keeps and found there at later starts;
+ * nothing of one start is in it, as the socket it asks on comes in each ssh run's environment.
  */
 type HelperKind = 'script' | 'executable'
 
 const TOKEN = 'PICREATION_ASKPASS_TOKEN'
+const ENDPOINT = 'PICREATION_ASKPASS_ENDPOINT'
 /** A prompt is a line from ssh; anything longer is not one. */
 const MAX_REQUEST = 64 * 1024
 
@@ -46,8 +50,8 @@ const MAX_REQUEST = 64 * 1024
  * The helper itself, in CommonJS as an executable's must be: it exits with 1, which ssh takes for a cancel, when there
  * is no answer. ssh's prompt is its first argument in either kind.
  */
-const helperScript = (endpoint: string) => `const { connect } = require('node:net')
-const socket = connect(${JSON.stringify(endpoint)})
+const HELPER = `const { connect } = require('node:net')
+const socket = connect(process.env.${ENDPOINT} ?? '')
 let reply = ''
 socket.setEncoding('utf8')
 socket.on('data', (chunk) => (reply += chunk))
@@ -60,18 +64,31 @@ socket.on('error', () => process.exit(1))
 socket.write(JSON.stringify({ token: process.env.${TOKEN}, prompt: process.argv[2] ?? '' }) + '\\n')
 `
 
-async function writeHelper(dir: string, endpoint: string, kind: HelperKind): Promise<string> {
+/**
+ * Builds the helper into `executable`, whole or not at all: a half-written one found at a later start would not run.
+ * It is built beside where it goes, as a rename does not cross from the private folder's disk to the data folder's.
+ */
+async function buildExecutable(dir: string, executable: string): Promise<void> {
   const script = join(dir, 'askpass.cjs')
-  await writeFile(script, helperScript(endpoint), { mode: 0o600 })
+  const built = `${executable}.${randomBytes(4).toString('hex')}.part`
+  const config = join(dir, 'askpass.json')
+  await writeFile(script, HELPER, { mode: 0o600 })
+  const sea = { main: script, output: built, disableExperimentalSEAWarning: true, execArgvExtension: 'none' }
+  await writeFile(config, JSON.stringify(sea), { mode: 0o600 })
+  await mkdir(dirname(executable), { recursive: true })
+  const ran = await run(process.execPath, ['--build-sea', config])
+  if (ran.code !== 0) throw new Error(`could not build the askpass helper: ${ran.stderr.trim()}`)
+  await rename(built, executable)
+}
+
+async function writeHelper(dir: string, kind: HelperKind, cache: string): Promise<string> {
   if (kind === 'executable') {
-    const helper = join(dir, process.platform === 'win32' ? 'askpass.exe' : 'askpass')
-    const config = join(dir, 'askpass.json')
-    const sea = { main: script, output: helper, disableExperimentalSEAWarning: true, execArgvExtension: 'none' }
-    await writeFile(config, JSON.stringify(sea), { mode: 0o600 })
-    const built = await run(process.execPath, ['--build-sea', config])
-    if (built.code !== 0) throw new Error(`could not build the askpass helper: ${built.stderr.trim()}`)
-    return helper
+    const executable = join(cache, `askpass-${process.versions.node}${process.platform === 'win32' ? '.exe' : ''}`)
+    if (!existsSync(executable)) await buildExecutable(dir, executable)
+    return executable
   }
+  const script = join(dir, 'askpass.cjs')
+  await writeFile(script, HELPER, { mode: 0o600 })
   const helper = join(dir, 'askpass')
   await writeFile(helper, `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(script)} "$@"\n`, { mode: 0o700 })
   return helper
@@ -90,9 +107,13 @@ function parse(line: string): z.infer<typeof requestSchema> | null {
   return requestSchema.safeParse(json).data ?? null
 }
 
-/** Starts the socket the helper asks on, in `folder`, and writes the helper there. */
+/**
+ * Starts the socket the helper asks on, in `folder`, and writes the helper there, or for an executable finds or builds
+ * it in `cache`, a folder of the kernel's data.
+ */
 export async function startAskpass(
   folder: PrivateFolder,
+  cache: string,
   kind: HelperKind = process.platform === 'win32' ? 'executable' : 'script',
 ): Promise<Askpass> {
   const asks = new Map<string, Ask>()
@@ -114,11 +135,11 @@ export async function startAskpass(
   })
   try {
     return {
-      helper: await writeHelper(folder.dir, endpoint, kind),
+      helper: await writeHelper(folder.dir, kind, cache),
       grant(ask) {
         const token = randomBytes(32).toString('hex')
         asks.set(token, ask)
-        return { env: { [TOKEN]: token }, revoke: () => void asks.delete(token) }
+        return { env: { [TOKEN]: token, [ENDPOINT]: endpoint }, revoke: () => void asks.delete(token) }
       },
       close: () => server.close(),
     }

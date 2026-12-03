@@ -1,0 +1,182 @@
+/**
+ * A machine's worker reached through SSH: the worker listens on 127.0.0.1 on the machine only, and one ssh process per
+ * machine forwards a free port of this computer's loopback to it for as long as the machine is connected. Each connect
+ * reads the worker's port and token from its `worker.json` over ssh, and starts the worker first when none runs, so a
+ * machine that restarted, or a worker that crashed, needs nothing of the person.
+ */
+import { connect as connectTcp, createServer } from 'node:net'
+import type { SshTransportConfig } from '../shared/calls/machines'
+import { sshRemote, start, status, type Remote } from '../ssh/bootstrap'
+import { classify, forward, SshError, type Connection, type Forward } from '../ssh/command'
+import { Unreachable } from './client'
+import type { Transport } from './transport'
+
+/** How long temporary failures in a row are tried again before the machine counts as gone: a rented box rebooting, a network down for a while. */
+const GRACE_MS = 3 * 60 * 60 * 1000
+/** How long the tunnel has to log in before it is given up as a temporary failure, as ssh's own `ConnectTimeout` twice. */
+const READY_MS = 30_000
+
+/** The folder the worker keeps its data in, `--data` of its command line. */
+export const workerData = (config: Pick<SshTransportConfig, 'dataDir'>) => `${config.dataDir}/worker-data`
+
+/** The worker's command line on the machine; `--data` and its folder as two words, as `bootstrap.start` finds it by them. */
+export function workerArgv(config: Pick<SshTransportConfig, 'dataDir' | 'node' | 'worker'>, extra: readonly string[]): string[] {
+  return [
+    config.node,
+    `${config.worker}/dist/cli.js`,
+    '--worker',
+    ...['--data', workerData(config)],
+    ...['--builtin-plugins', `${config.worker}/plugins`],
+    ...extra,
+  ]
+}
+
+/** A port of this computer's loopback that is free now; ssh refuses to start when another takes it first. */
+async function freePort(): Promise<number> {
+  const server = createServer()
+  await new Promise<void>((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve))
+  const { port } = server.address() as { port: number }
+  await new Promise<void>((resolve) => server.close(() => resolve()))
+  return port
+}
+
+/** Whether something accepts a connection on `port` of the loopback now. */
+const accepts = (port: number) =>
+  new Promise<boolean>((resolve) => {
+    const socket = connectTcp(port, '127.0.0.1')
+    socket.once('connect', () => {
+      socket.destroy()
+      resolve(true)
+    })
+    socket.once('error', () => resolve(false))
+  })
+
+export interface SshTransportDeps {
+  /** How ssh reaches the machine. */
+  connection(): Promise<Connection>
+  /** What the worker is started with besides its folders, such as `--fake-backend` in tests. */
+  workerArgs: readonly string[]
+  now?(): number
+}
+
+interface Tunnel {
+  forward: Forward
+  local: number
+  remote: number
+}
+
+type Listener = Parameters<Transport['onState']>[0]
+
+export class SshTransport implements Transport {
+  readonly #config: SshTransportConfig
+  readonly #d: SshTransportDeps
+  #tunnel: Tunnel | null = null
+  readonly #listeners = new Set<Listener>()
+  /** When the temporary failures in a row began; null while connected. */
+  #failingSince: number | null = null
+  #closed = false
+
+  constructor(config: SshTransportConfig, deps: SshTransportDeps) {
+    this.#config = config
+    this.#d = deps
+  }
+
+  #now(): number {
+    return this.#d.now?.() ?? Date.now()
+  }
+
+  #tell(state: Parameters<Listener>[0]): void {
+    for (const listener of this.#listeners) listener(state)
+  }
+
+  onState(listener: Listener): () => void {
+    this.#listeners.add(listener)
+    return () => void this.#listeners.delete(listener)
+  }
+
+  /**
+   * A failure as the machine takes it: `auth` and `hostKey` need the person, and so does a machine down for longer than
+   * the grace period; anything else is tried again (`Unreachable`).
+   */
+  #failure(error: unknown): Error {
+    if (error instanceof SshError && (error.kind === 'auth' || error.kind === 'hostKey')) {
+      return new Error(
+        error.kind === 'auth' ? `远程机器不再接受这台电脑的密钥：${error.message}` : `远程机器的主机密钥变了：${error.message}`,
+      )
+    }
+    const reason = error instanceof Error ? error.message : String(error)
+    const now = this.#now()
+    this.#failingSince ??= now
+    if (now - this.#failingSince >= GRACE_MS) return new Error(`三小时内一直连不上远程机器：${reason}`)
+    return new Unreachable(`连不上远程机器：${reason}`, { cause: error })
+  }
+
+  async connect(): Promise<{ baseUrl: string; token: string }> {
+    this.#closed = false
+    try {
+      const connection = await this.#d.connection()
+      const remote = sshRemote(connection)
+      const worker = (await status(remote, workerData(this.#config))) ?? (await this.#start(remote))
+      if (this.#tunnel?.remote !== worker.port) await this.#open(connection, worker.port)
+      this.#failingSince = null
+      return { baseUrl: `http://127.0.0.1:${this.#tunnel?.local}`, token: worker.token }
+    } catch (error) {
+      throw this.#failure(error)
+    }
+  }
+
+  #start(remote: Remote) {
+    return start(remote, workerData(this.#config), workerArgv(this.#config, this.#d.workerArgs))
+  }
+
+  /** Replaces the tunnel with one to the worker's `remote` port, and waits until it has logged in. */
+  async #open(connection: Connection, remote: number): Promise<void> {
+    this.#end()
+    const local = await freePort()
+    const tunnel: Tunnel = { forward: forward(connection, local, remote), local, remote }
+    this.#tunnel = tunnel
+    let exited: { code: number; stderr: string } | null = null
+    let ready = false
+    void tunnel.forward.exited.then((ended) => {
+      exited = ended
+      if (this.#tunnel !== tunnel) return
+      this.#tunnel = null
+      // One that never opened fails the connect it was opened for, below.
+      if (!ready) return
+      // Gone for a reason trying again would not mend, or else lost: the machine connects again.
+      const kind = classify(ended.code, ended.stderr)
+      if (kind === 'auth' || kind === 'hostKey')
+        this.#tell({ state: 'failed', reason: this.#failure(new SshError(kind, ended.code, ended.stderr)).message })
+      else this.#tell({ state: 'lost' })
+    })
+    // ssh says nothing once its listener is open, which it opens only after logging in, so the listener is watched for:
+    // a connection is accepted as soon as it is there, and the time waited is bounded by how long a login may take.
+    const until = this.#now() + READY_MS
+    while (!(await accepts(local))) {
+      const ended = exited as { code: number; stderr: string } | null
+      if (ended) throw new SshError(classify(ended.code, ended.stderr), ended.code, ended.stderr)
+      if (this.#closed) throw new Unreachable('已断开')
+      if (this.#now() > until) {
+        this.#end()
+        throw new Unreachable('通道在 30 秒内没有建立')
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    ready = true
+  }
+
+  /** Ends the tunnel without telling anyone: whoever ends it knows. */
+  #end(): void {
+    const tunnel = this.#tunnel
+    this.#tunnel = null
+    tunnel?.forward.kill()
+  }
+
+  /** Ends the tunnel and waits for its ssh to exit, so none is left behind. */
+  async close(): Promise<void> {
+    this.#closed = true
+    const tunnel = this.#tunnel
+    this.#end()
+    await tunnel?.forward.exited
+  }
+}

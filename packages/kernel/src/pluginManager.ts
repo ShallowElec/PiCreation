@@ -40,6 +40,7 @@ import { discoverPlugins, fileInside, type FoundPlugin, type PluginProblem } fro
 import type { PrefsStore } from './prefs'
 import { newer } from './runtimes'
 import type { SecretStore, Secrets } from './secrets'
+import type { KeyVault } from './ssh/keys'
 import type {
   CatalogPlugin,
   Contribution,
@@ -70,6 +71,8 @@ const MAX_TOPIC_LENGTH = 128
 const CHECK_TIMEOUT_MS = READY_TIMEOUT_MS + INVOKE_TIMEOUT_MS
 /** Where in the vault the built-in agent's namespaces are. */
 const AGENT_SECRETS = 'picreation.agent.'
+/** Where in the vault the kernel's SSH secrets are (`sshVault`). */
+const SSH_SECRETS = 'picreation.ssh.'
 /** The shortest secret whose last four characters are shown: of a shorter one, four would be too large a part. */
 const HINT_MIN_LENGTH = 12
 /**
@@ -822,6 +825,33 @@ export class PluginManager {
         await this.#save((secrets) => ({ ...secrets, [key]: entries }))
       },
     }
+  }
+
+  /**
+   * Part `part` of the kernel's SSH secrets in the vault, over the same copy and saves as the plugins' credentials:
+   * the app's key or the workers' tokens. Its namespaces have three parts (`picreation.ssh.*`), as the agent's do, so no
+   * plugin is ever handed one of them.
+   */
+  sshVault(part: 'key' | 'tokens'): KeyVault {
+    const key = `${SSH_SECRETS}${part}`
+    return {
+      get: async () => ({ ...this.#secrets[key] }),
+      set: async (entries) => {
+        await this.#save((secrets) => ({ ...secrets, [key]: entries }))
+      },
+    }
+  }
+
+  /**
+   * The plugins a worker runs, by id and folder: those turned on that run engines on a machine or tell where to
+   * download from (`backends`, `mirrors`, `sites`). The others are this computer's: its pages, its agent, its exports.
+   */
+  workerPlugins(): { id: string; dir: string }[] {
+    const off = new Set(this.#o.prefs.value.disabledPlugins)
+    return this.#found
+      .filter(({ manifest }) => !off.has(manifest.id) && !this.#blocked.has(manifest.id))
+      .filter(({ manifest: { contributes: c } }) => !!(c?.backends?.length || c?.mirrors?.length || c?.sites?.length))
+      .map(({ manifest, dir }) => ({ id: manifest.id, dir }))
   }
 
   /** Saves the vault changed by `change`, after the saves before it; the copy in memory follows once it is on disk. */

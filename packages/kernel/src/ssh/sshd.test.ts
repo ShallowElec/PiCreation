@@ -75,7 +75,7 @@ describe.skipIf(process.platform !== 'linux' || !sshd)('ssh against a real sshd 
     server = await startSshd(config)
     folder = await privateFolder()
     agent = await startAgent(folder.endpoint('agent'), [key])
-    askpass = await startAskpass(folder)
+    askpass = await startAskpass(folder, dir)
     const target = { host: '127.0.0.1', port, user: userInfo().username, alias: 'm-test000000', knownHosts: join(dir, 'known_hosts') }
     await pinHostKeys(target.knownHosts, target.alias, await scanHostKeys(target.host, target.port))
     connection = { target, agent: agent.endpoint, askpass, ask }

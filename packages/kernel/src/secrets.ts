@@ -1,11 +1,11 @@
 /**
- * Where the kernel keeps what plugins need to reach their providers (API keys, tokens, regions), apart from the
- * projects and the preferences, which get copied, synced and shared. `SecretStore` is the seam: a shell with an OS
- * keychain (Electron's safeStorage, for one) can pass its own to the kernel; without one, `machineVault` keeps an
- * encrypted file in the data folder.
+ * Where the kernel keeps what plugins need to reach their providers (API keys, tokens, regions), and its own SSH key
+ * and workers' tokens, apart from the projects and the preferences, which get copied, synced and shared. `SecretStore`
+ * is the seam: with a shell's OS keychain (Electron's safeStorage), `keychainVault` keeps a file only the keychain
+ * opens; without one, `machineVault` keeps an encrypted file in the data folder.
  */
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID, scryptSync } from 'node:crypto'
-import { readFile, rename, writeFile } from 'node:fs/promises'
+import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir, hostname, userInfo } from 'node:os'
 import { z } from 'zod'
 
@@ -65,6 +65,35 @@ export function machineVault(file: string, seed: () => Promise<string> = machine
       const temp = `${file}.${randomUUID()}.tmp`
       await writeFile(temp, Buffer.concat([Buffer.of(VERSION), salt, iv, cipher.getAuthTag(), body]), { mode: 0o600 })
       await rename(temp, file)
+    },
+  }
+}
+
+/** An OS keychain's encryption, as a shell offers it: only this user, on this computer, can decrypt what it made. */
+export interface Keychain {
+  encrypt(text: string): Promise<Buffer>
+  decrypt(data: Buffer): Promise<string>
+}
+
+/**
+ * The secrets in `file`, encrypted by `keychain`. Until it is first saved, they are read from the vault file `legacy`
+ * that the kernel kept without a keychain, which is removed once they are saved here, so no weaker copy stays behind.
+ */
+export function keychainVault(file: string, keychain: Keychain, legacy: string): SecretStore {
+  return {
+    async load() {
+      const data = await readFile(file).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return null
+        throw error
+      })
+      if (!data) return machineVault(legacy).load()
+      return secretsSchema.parse(JSON.parse(await keychain.decrypt(data)))
+    },
+    async save(secrets) {
+      const temp = `${file}.${randomUUID()}.tmp`
+      await writeFile(temp, await keychain.encrypt(JSON.stringify(secrets)), { mode: 0o600 })
+      await rename(temp, file)
+      await rm(legacy, { force: true })
     },
   }
 }

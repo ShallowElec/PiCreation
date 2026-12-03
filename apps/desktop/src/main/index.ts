@@ -9,7 +9,7 @@ import { copyFileSync, mkdirSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { delimiter, extname, isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, session, shell } from 'electron'
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, safeStorage, session, shell } from 'electron'
 import type { KernelReport, ShellMessage } from '@picreation/kernel'
 import kernelPackage from '@picreation/kernel/package.json' with { type: 'json' }
 import type { Calls, Install } from '@picreation/kernel/shared/api'
@@ -122,6 +122,30 @@ async function checkNode(node: string): Promise<void> {
 const localPortFile = () => join(app.getPath('userData'), 'local-port.json')
 
 /**
+ * Whether the system has a keychain the kernel can keep its secrets with. Linux without a keyring falls back to a key
+ * written in the app's own files (`basic_text`), no better than the kernel's own vault, which then stays.
+ */
+async function hasKeychain(): Promise<boolean> {
+  if (!(await safeStorage.isAsyncEncryptionAvailable())) return false
+  return process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text'
+}
+
+/** Encrypts or decrypts for the kernel with the keychain; the answer goes back to it alone, over its IPC channel. */
+async function answerKeychain(child: ChildProcess, ask: Extract<KernelReport, { type: 'keychain' }>): Promise<void> {
+  let answer: ShellMessage
+  try {
+    const data =
+      ask.op === 'encrypt'
+        ? (await safeStorage.encryptStringAsync(ask.data)).toString('base64')
+        : (await safeStorage.decryptStringAsync(Buffer.from(ask.data, 'base64'))).result
+    answer = { type: 'keychain', id: ask.id, data }
+  } catch (error) {
+    answer = { type: 'keychain', id: ask.id, error: error instanceof Error ? error.message : String(error) }
+  }
+  if (child.connected) child.send(answer)
+}
+
+/**
  * Starts the kernel on a Node of its own, never on Electron's: sharp, which the kernel decodes pictures with, crashes
  * inside Electron on Linux (electron/electron#46323), and the kernel is meant to run the same without any shell. The
  * plugin host it forks runs on the same Node. Resolves with its port once it listens: `asked`, or the next free one
@@ -152,6 +176,7 @@ async function startKernel(token: string, asked: number): Promise<number> {
     ...(process.env['PICREATION_FAKE_BACKEND'] === '1' ? ['--fake-backend'] : []),
     // and run the agent on a scripted model.
     ...(process.env['PICREATION_FAKE_AGENT'] === '1' ? ['--fake-agent'] : []),
+    ...((await hasKeychain()) ? ['--keychain'] : []),
     ...['--app-version', app.getVersion()],
   ]
   // The token goes in the environment, which only this user can read, not in the arguments, which anyone can list.
@@ -168,6 +193,7 @@ async function startKernel(token: string, asked: number): Promise<number> {
     child.on('message', (report: KernelReport) => {
       if (report.type === 'ready') resolve(report.port)
       else if (report.type === 'failed') reject(new Error(report.message))
+      else if (report.type === 'keychain') void answerKeychain(child, report)
       else applyProxy(report.proxy).catch((error: unknown) => console.error('[proxy] could not apply the proxy:', error))
     })
     child.once('exit', (code, signal) => {

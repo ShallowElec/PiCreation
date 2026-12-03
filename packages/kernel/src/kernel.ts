@@ -30,10 +30,14 @@ import { GpuMonitor } from './gpu/monitor'
 import { Gpu, probeProcesses } from './gpu/probe'
 import { ImageFormats } from './imageFormats'
 import { Logs } from './logs'
+import { MachineDrafts, nodeRelease, probeTargets } from './machines/adding'
+import { makeBundle } from './machines/bundle'
 import { Machines } from './machines/machines'
+import { SshHome } from './machines/ssh'
 import { mcpHandler } from './mcp/server'
 import { skillsIn } from './mcp/skills'
 import { ModelLibrary } from './modelLibrary'
+import { expand } from './net/mirrors'
 import { RuleFiles } from './net/rules'
 import { Net } from './net/service'
 import { NodeTypes } from './nodeTypes'
@@ -74,7 +78,7 @@ import { runtimesRoutes } from './routes/runtimes'
 import { sitesRoutes } from './routes/sites'
 import { viewRoutes } from './routes/view'
 import { thisMachine } from './runtimes'
-import { machineVault, type SecretStore } from './secrets'
+import { keychainVault, machineVault, type Keychain, type SecretStore } from './secrets'
 import type { Session } from './session'
 import { Shares, type Access } from './shares'
 import { siteReader } from './sites/reader'
@@ -135,8 +139,15 @@ interface CommonOptions {
   fakeBackend?: boolean
   /** The built-in agent's models instead of those of the login providers, as tests do with a scripted one. */
   agentModels?(providers: readonly LoginProvider[]): AgentModels
-  /** Where plugins' credentials are kept; an encrypted file in `dataDir` unless the shell has a keychain to offer. */
+  /** Where plugins' credentials are kept; an encrypted file in `dataDir` unless `keychain` is given. Tests pass their own. */
   secrets?: SecretStore
+  /** The OS keychain the shell offers, which the secrets are then kept with (`keychainVault`). */
+  keychain?: Keychain
+  /**
+   * The kernel's built folder (`dist/`) it runs from, which the worker bundle for remote machines is made of; without
+   * it, as when run from source, no machine can be set up over SSH.
+   */
+  kernelDist?: string
   /**
    * The launch token: the owner's, which opens everything and never expires. A kernel that is never served needs none;
    * it then makes one that only its own process knows.
@@ -307,14 +318,6 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     health,
     (backend) => prefs.value.engineUpdates?.[backend] ?? 'notify',
   )
-  const machines = new Machines({
-    file: join(dataDir, 'machines.json'),
-    backends,
-    held: (machine, models) => library.held(machine, models),
-    name: hostname(),
-    enabled: () => preferences().remoteMachines,
-    log: (message) => logs.add('kernel', 'warn', message),
-  })
   const settings = (): Settings => prefs.value.settings ?? defaultSettings(runnableModels(backends.info()))
   /** The default model for new pictures follows its id as the backends' choices of where models run do (`Backends.current`). */
   const renameDefaultModel = () => {
@@ -481,7 +484,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     health,
     requests,
     catalog,
-    vault: options.secrets ?? machineVault(join(dataDir, 'credentials.bin')),
+    vault:
+      options.secrets ??
+      (options.keychain
+        ? keychainVault(join(dataDir, 'credentials.keychain'), options.keychain, join(dataDir, 'credentials.bin'))
+        : machineVault(join(dataDir, 'credentials.bin'))),
     prefs,
     logs,
     components,
@@ -509,6 +516,47 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       emit('plugins', info)
     },
     event: (event) => emit('plugin', event),
+  })
+  const ssh = {
+    home: new SshHome(join(dataDir, 'ssh'), plugins.sshVault('key')),
+    // A worker of the tests' makes pictures with the demo backend, as they do here.
+    workerArgs: options.fakeBackend ? ['--fake-backend'] : [],
+  }
+  const machines = new Machines({
+    file: join(dataDir, 'machines.json'),
+    tokens: plugins.sshVault('tokens'),
+    keyProtection: options.keychain ? 'keychain' : 'vault',
+    ssh,
+    backends,
+    held: (machine, models) => library.held(machine, models),
+    name: hostname(),
+    enabled: () => preferences().remoteMachines,
+    log: (message) => logs.add('kernel', 'warn', message),
+  })
+  const adding = new MachineDrafts({
+    ...ssh,
+    machines,
+    probeUrls: async () =>
+      probeTargets(
+        await mirrorRules.rules(),
+        (await sites.sites()).map((site) => site.rule.home),
+      ),
+    node: (arch) =>
+      nodeRelease(process.versions.node, arch, {
+        text: async (url) => {
+          const response = await network.fetch(url)
+          if (!response.ok) throw new Error(`${new URL(url).host} 回答 HTTP ${response.status}`)
+          return response.text()
+        },
+        sources: async (url, sha256) => expand([url], await mirrorRules.rules(), net(), { sha256 }).map((source) => source.url),
+      }),
+    bundle: () => {
+      const kernel = options.kernelDist
+      if (!kernel) throw new KernelError('unavailable', '这个内核不是从打包好的文件启动的，没有可以装到远程机器上的运行包')
+      return makeBundle(join(dataDir, 'ssh'), { kernel, plugins: plugins.workerPlugins() })
+    },
+    progress: (step) => emit('machineInstall', step),
+    enabled: () => preferences().remoteMachines,
   })
   const shares = new Shares(join(dataDir, 'shares'), (project) => {
     if (session?.project.dir === project) emit('shares', shares.list(project))
@@ -680,6 +728,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     gpuMonitor,
     backends,
     machines,
+    adding,
     library,
     queue,
     shares,
@@ -831,7 +880,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       // The plugins and the machines stop first, so no backend hears its runs cancelled: they are kept and picked up at
       // the next start. The session closes in the same tick, before its runs hear their requests fail, so it keeps them
       // rather than forgetting them as failed.
-      const disconnected = machines.close()
+      const disconnected = machines.close().then(() => ssh.home.close())
       const stopped = plugins.stop()
       const closing = session?.close(true)
       await stopped
