@@ -74,7 +74,8 @@ export class SshTransport implements Transport {
   readonly #listeners = new Set<Listener>()
   /** When the temporary failures in a row began; null while connected. */
   #failingSince: number | null = null
-  #closed = false
+  /** How many times the transport was closed: a connect that a close overtook sees it changed and opens no tunnel. */
+  #closes = 0
 
   constructor(config: SshTransportConfig, deps: SshTransportDeps) {
     this.#config = config
@@ -112,12 +113,20 @@ export class SshTransport implements Transport {
   }
 
   async connect(): Promise<{ baseUrl: string; token: string }> {
-    this.#closed = false
+    const closes = this.#closes
+    // A close while ssh ran reaches no tunnel yet, so each step after one checks for it before going on.
+    const closed = () => {
+      if (this.#closes !== closes) throw new Unreachable('已断开')
+    }
     try {
       const connection = await this.#d.connection()
+      closed()
       const remote = sshRemote(connection)
-      const worker = (await status(remote, workerData(this.#config))) ?? (await this.#start(remote))
-      if (this.#tunnel?.remote !== worker.port) await this.#open(connection, worker.port)
+      let worker = await status(remote, workerData(this.#config))
+      closed()
+      worker ??= await this.#start(remote)
+      closed()
+      if (this.#tunnel?.remote !== worker.port) await this.#open(connection, worker.port, closed)
       this.#failingSince = null
       return { baseUrl: `http://127.0.0.1:${this.#tunnel?.local}`, token: worker.token }
     } catch (error) {
@@ -130,9 +139,10 @@ export class SshTransport implements Transport {
   }
 
   /** Replaces the tunnel with one to the worker's `remote` port, and waits until it has logged in. */
-  async #open(connection: Connection, remote: number): Promise<void> {
+  async #open(connection: Connection, remote: number, closed: () => void): Promise<void> {
     this.#end()
     const local = await freePort()
+    closed()
     const tunnel: Tunnel = { forward: forward(connection, local, remote), local, remote }
     this.#tunnel = tunnel
     let exited: { code: number; stderr: string } | null = null
@@ -155,7 +165,8 @@ export class SshTransport implements Transport {
     while (!(await accepts(local))) {
       const ended = exited as { code: number; stderr: string } | null
       if (ended) throw new SshError(classify(ended.code, ended.stderr), ended.code, ended.stderr)
-      if (this.#closed) throw new Unreachable('已断开')
+      // The close ended this tunnel already, as it was open by then.
+      closed()
       if (this.#now() > until) {
         this.#end()
         throw new Unreachable('通道在 30 秒内没有建立')
@@ -174,7 +185,7 @@ export class SshTransport implements Transport {
 
   /** Ends the tunnel and waits for its ssh to exit, so none is left behind. */
   async close(): Promise<void> {
-    this.#closed = true
+    this.#closes += 1
     const tunnel = this.#tunnel
     this.#end()
     await tunnel?.forward.exited

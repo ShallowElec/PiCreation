@@ -24,9 +24,10 @@ import { run } from '../ssh/command'
 import { parseKnownHosts, repinHostKeys } from '../ssh/hostKeys'
 import { MachineDrafts } from './adding'
 import { makeBundle } from './bundle'
+import { Unreachable } from './client'
 import { Machines } from './machines'
 import { SshHome } from './ssh'
-import { workerData } from './sshTransport'
+import { SshTransport, workerData } from './sshTransport'
 
 const sshd = ['/usr/sbin/sshd', '/usr/bin/sshd'].find((path) => existsSync(path))
 const TOKEN = 'ssh-client-token'
@@ -41,14 +42,17 @@ async function freePort(): Promise<number> {
   return port
 }
 
-/** The ssh processes this process started that forward a port: the machines' tunnels. */
-async function tunnels(): Promise<number[]> {
+/** The ssh processes this process started whose command line matches `args`. */
+async function sshChildren(args: RegExp): Promise<number[]> {
   const listed = await run('ps', ['-o', 'pid=,args=', '--ppid', String(process.pid)])
   return listed.stdout
     .split('\n')
-    .filter((line) => / ssh .* -N .*-L 127\.0\.0\.1:/.test(` ${line.trim()}`))
+    .filter((line) => args.test(` ${line.trim()}`))
     .map((line) => Number(line.trim().split(/\s+/)[0]))
 }
+
+/** The ssh processes this process started that forward a port: the machines' tunnels. */
+const tunnels = () => sshChildren(/ ssh .* -N .*-L 127\.0\.0\.1:/)
 
 const LOCAL: BackendCatalog = {
   ready: true,
@@ -324,6 +328,26 @@ sleep 600 & wait
 
     await machines.close()
 
+    expect(await tunnels()).toEqual([])
+  })
+
+  it('opens no tunnel for a connect that a disconnect overtook while ssh was reading the worker’s state', async () => {
+    const transport = new SshTransport(
+      { kind: 'ssh', ...target(), dataDir: join(dir, 'persist', 'picreation'), node: 'node', worker: 'worker' },
+      { connection: () => home.connection(machineId, target()), workerArgs: [] },
+    )
+    // A stopped sshd holds ssh at its greeting, so the close comes while the connect still waits on status().
+    sshdProcess?.kill('SIGSTOP')
+    try {
+      const connecting = transport.connect().catch((error: unknown) => error)
+      await vi.waitFor(async () => expect(await sshChildren(/ ssh .* -T -- /)).not.toEqual([]), WAIT)
+      await transport.close()
+      sshdProcess?.kill('SIGCONT')
+
+      expect(await connecting).toBeInstanceOf(Unreachable)
+    } finally {
+      sshdProcess?.kill('SIGCONT')
+    }
     expect(await tunnels()).toEqual([])
   })
 })
