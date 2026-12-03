@@ -4554,6 +4554,13 @@ input.number {
   overflow-wrap: anywhere;
 }
 
+.add-scan-failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
 .add-confirm {
   display: flex;
   align-items: center;

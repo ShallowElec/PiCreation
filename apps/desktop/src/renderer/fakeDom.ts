@@ -131,10 +131,27 @@ export function mount(first: ReactNode) {
         elements().find((n) => n.attrs.class?.split(' ').includes(name)) ?? elements().find((n) => n.attrs['aria-label'] === name)
       for (const listener of page.listeners[type] ?? []) listener({ type, target, timeStamp: 0, ...init })
     })
+  /**
+   * Types `text` into the field read out by `name`, or else the one with `name` as its hint. React hears typing through
+   * a browser's input events, which this DOM does not have, so the field's own change handler gets the text, as React
+   * would hand it over.
+   */
+  const type = (name: string, text: string) =>
+    act(async () => {
+      const field = elements().find(
+        (n) => (n.nodeName === 'INPUT' || n.nodeName === 'TEXTAREA') && (n.attrs['aria-label'] ?? n.attrs.placeholder) === name,
+      )
+      const props = Object.entries(field ?? {}).find(([key]) => key.startsWith('__reactProps$'))?.[1] as
+        | { onChange?(event: object): void }
+        | undefined
+      if (!field || !props?.onChange) throw new Error(`No field to type in is read out as ${name}`)
+      Object.assign(field, { value: text })
+      props.onChange({ type: 'change', target: field, currentTarget: field })
+    })
   /** Makes `change`, such as to the page's store, lets the promises the mounted parts wait on settle, and draws the result. */
   const settle = (change?: () => void) => act(async () => change?.())
   /** The attributes of each element brought into view so far, and how often it was. */
   const scrolled = () => elements().flatMap((n) => (n.scrolledIntoView ? [{ attrs: n.attrs, times: n.scrolledIntoView }] : []))
   show(first)
-  return { show, said, links, tagged, text, click, fire, settle, scrolled }
+  return { show, said, links, tagged, text, click, fire, type, settle, scrolled }
 }

@@ -196,16 +196,42 @@ function Connect({
   const [trustError, setTrustError] = useState<string | null>(null)
   // Only the answer to the latest command counts: an earlier one may come back after it.
   const typed = useRef(0)
+  // The machine whose host keys are shown or being read, so an edit that reaches the same one keeps them; and the latest
+  // reading, as only its answer counts.
+  const scanned = useRef<string | null>(null)
+  const scanning = useRef(0)
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(timer.current), [])
+
+  const scanKeys = (found: SshTarget) => {
+    const at = ++scanning.current
+    setScanError(null)
+    api.machineScan({ name: name.trim() || found.host, host: found.host, port: found.port, user: found.user }).then(
+      (keys) => at === scanning.current && setScan(keys),
+      (error: unknown) => at === scanning.current && setScanError(act.reason(error)),
+    )
+  }
+
+  /** Reads the host keys of the machine `found` names once typing has paused on it, unless they are those of the last one. */
+  const reach = (found: SshTarget | null) => {
+    const machine = found && `${found.user}@${found.host}:${found.port}`
+    if (machine !== null && machine === scanned.current) return
+    scanned.current = machine
+    scanning.current++
+    clearTimeout(timer.current)
+    setScan(null)
+    setSame(false)
+    setScanError(null)
+    if (found) timer.current = setTimeout(() => scanKeys(found), SCAN_AFTER_MS)
+  }
 
   const read = (text: string) => {
     setCommand(text)
     const at = ++typed.current
-    setScan(null)
-    setSame(false)
-    setScanError(null)
     if (!text.trim()) {
       setTarget(null)
       setParseError(null)
+      reach(null)
       return
     }
     api.machineParse(text).then(
@@ -213,29 +239,16 @@ function Connect({
         if (at !== typed.current) return
         setTarget(found)
         setParseError(null)
+        reach(found)
       },
       (error: unknown) => {
         if (at !== typed.current) return
         setTarget(null)
         setParseError(act.reason(error))
+        reach(null)
       },
     )
   }
-
-  // The host keys of the machine the command reaches, once typing has paused on it.
-  const host = target && `${target.user}@${target.host}:${target.port}`
-  useEffect(() => {
-    if (!target || !open) return
-    const at = typed.current
-    const timer = setTimeout(() => {
-      api.machineScan({ name: name.trim() || target.host, host: target.host, port: target.port, user: target.user }).then(
-        (found) => at === typed.current && setScan(found),
-        (error: unknown) => at === typed.current && setScanError(act.reason(error)),
-      )
-    }, SCAN_AFTER_MS)
-    return () => clearTimeout(timer)
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `host` is what the keys depend on; a new name alone is set once the machine is added
-  }, [host, open])
 
   const trust = () => {
     if (!scan) return
@@ -274,7 +287,7 @@ function Connect({
             placeholder="ssh -p 10309 root@主机"
             spellCheck={false}
             autoComplete="off"
-            disabled={!open}
+            disabled={!open || trusting}
             onChange={(e) => read(e.target.value)}
           />
         </span>
@@ -317,7 +330,12 @@ function Connect({
               ))}
             </span>
           ) : scanError ? (
-            <Problem text={scanError} />
+            <div className="add-scan-failed">
+              <Problem text={scanError} />
+              <button className="link" disabled={!open} onClick={() => scanKeys(target)}>
+                重试
+              </button>
+            </div>
           ) : (
             <p className="quiet">正在读取主机指纹…</p>
           )}
