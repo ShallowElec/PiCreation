@@ -2,6 +2,7 @@ import type { ModelEntry } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
 import { libraryModels, type Holdings } from './modelQuery'
 import type { BackendInfo, BackendModel } from './shared/api'
+import type { LibraryEntry, LibraryModel } from './shared/models'
 
 const lora: ModelEntry = {
   id: 'sha256:aa',
@@ -79,6 +80,25 @@ describe('libraryModels', () => {
       missing: [{ kind: 'vae', offers: [{ backend: 'local', item: 'ae' }] }],
     })
     expect(libraryModels({ ...lacking, entries: [{ ...flux, kind: 'lora' }] })[0]).toMatchObject({ state: 'ready' })
+  })
+
+  it.each<[string, LibraryEntry, LibraryModel['machines']]>([
+    [
+      'one held only by a remote machine',
+      { ...lora, path: undefined, machines: { 'm-a': { present: true, checkedAt: 1 } } },
+      [{ machine: 'm-a', present: true }],
+    ],
+    [
+      'one held here and by a remote machine that no longer lists it',
+      { ...lora, machines: { 'm-a': { present: false, checkedAt: 1 } } },
+      [
+        { machine: null, present: true },
+        { machine: 'm-a', present: false },
+      ],
+    ],
+  ])('lists the machines that hold %s, this one first', (_, entry, machines) => {
+    const held: Holdings = { ...holdings, entries: [entry], incoming: [], updates: {} }
+    expect(libraryModels(held)[0]).toMatchObject({ id: lora.id, machines })
   })
 
   it.each([

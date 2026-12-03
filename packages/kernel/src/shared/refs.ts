@@ -2,9 +2,9 @@
  * Which of the backends' choices an imported recipe's models are. A ref names a model, LoRA or VAE as the tool that
  * made the picture named it, with a hash where the file gave one; the same file here may go by another name.
  */
-import type { Choice, ModelEntry, ModelRef } from '@picreation/plugin-api'
+import type { Choice, ModelRef } from '@picreation/plugin-api'
 import { offersFor, type Offering, type Recipe, type RecipeRef } from './image'
-import { autoV2, entryOf, familyOf } from './models'
+import { autoV2, entryOf, familyOf, type LibraryEntry } from './models'
 
 export interface Resolved {
   model?: string
@@ -25,7 +25,7 @@ const loose = (name: string) =>
     .replace(/[^\p{L}\p{N}]+/gu, '')
 
 /** The library's file or folder that `ref` names by its SHA-256 or AutoV2, else one of its alternates. */
-export const libraryFile = (ref: RecipeRef, models: ModelEntry[]): ModelEntry | undefined =>
+export const libraryFile = (ref: RecipeRef, models: LibraryEntry[]): LibraryEntry | undefined =>
   models.find((m) => m.sha256 && (m.sha256 === ref.sha256 || (ref.autov2 !== undefined && autoV2(m.sha256) === ref.autov2))) ??
   models.find((m) => ref.alternates?.includes(m.id))
 
@@ -34,7 +34,7 @@ export const libraryFile = (ref: RecipeRef, models: ModelEntry[]): ModelEntry | 
  * else one of the ref's family whose name matches loosely. InvokeAI's BLAKE3 and A1111's AutoV3 are hashes the
  * library does not work out, so those refs go by name.
  */
-function pick(ref: ModelRef, choices: Choice[], models: ModelEntry[]): Choice | undefined {
+function pick(ref: ModelRef, choices: Choice[], models: LibraryEntry[]): Choice | undefined {
   const entry = libraryFile(ref, models)
   const byHash = entry && choices.find((c) => entryOf(c, models) === entry)
   if (byHash) return byHash
@@ -49,7 +49,7 @@ function pick(ref: ModelRef, choices: Choice[], models: ModelEntry[]): Choice | 
  * VAE among what the backend of that model offers. Without a model ref that resolves, that model is `current`, the one
  * the recipe has, so its LoRAs are not looked for on another backend.
  */
-export function resolveRefs(refs: ModelRef[], info: Offering, models: ModelEntry[], current = ''): Resolved {
+export function resolveRefs(refs: ModelRef[], info: Offering, models: LibraryEntry[], current = ''): Resolved {
   const unresolved: ModelRef[] = []
   const found = (ref: ModelRef, choices: Choice[]) => {
     const choice = pick(ref, choices, models)
@@ -73,7 +73,7 @@ export function resolveRefs(refs: ModelRef[], info: Offering, models: ModelEntry
  * A model no choice answers to keeps its name, so the recipe shows it as unavailable. A LoRA the recipe already has
  * keeps its strength: it was picked since, as while the file downloaded.
  */
-export function applyRefs(recipe: Recipe, info: Offering, models: ModelEntry[]): Recipe {
+export function applyRefs(recipe: Recipe, info: Offering, models: LibraryEntry[]): Recipe {
   const r = resolveRefs(recipe.refs, info, models, recipe.model)
   const loras = [...recipe.loras, ...r.loras.filter((l) => !recipe.loras.some((had) => had.id === l.id))]
   return { ...recipe, model: r.model ?? recipe.model, loras, vae: r.vae ?? recipe.vae, refs: r.unresolved }

@@ -68,6 +68,12 @@ export interface Choice {
    * machine: the app takes it to be the model library's one file of that name, if exactly one has it.
    */
   fileName?: string
+  /**
+   * The SHA-256 of its file or folder in lowercase hex (a folder's as the model library works it out), when known: the
+   * app takes it to be the model library's entry of that hash before it looks at `file` or `fileName`, so the same
+   * model on another machine is the same entry.
+   */
+  sha256?: string
   /** The base-model family it is or is made for (sd1, sdxl, flux, moss-image…), when the plugin knows without a file. */
   family?: string
 }

@@ -105,8 +105,12 @@ function refsOf(document: ProjectDocument): Ref[] {
 export function hasModel(model: Pick<NeededModel, 'ref' | 'sha256' | 'alternates'>, info: BackendInfo, library: ModelEntry[]): boolean {
   if (library.some((e) => model.alternates?.includes(e.id))) return true
   if (model.sha256) return library.some((e) => e.sha256 === model.sha256)
+  // A remote machine's backend offers what that machine has.
+  const here = new Set(info.backends.filter((b) => b.machine === undefined).map((b) => b.id))
   const offered = (o: Offers) => [...o.loras, ...o.vaes].some((c) => c.id === model.ref)
-  return info.models.some((m) => m.id === model.ref) || info.backends.some((b) => offered(b.offers))
+  return (
+    info.models.some((m) => here.has(m.backend) && m.id === model.ref) || info.backends.some((b) => here.has(b.id) && offered(b.offers))
+  )
 }
 
 /** What the document's recipes need, told from the backends' choices and the model library's entries for their files. */

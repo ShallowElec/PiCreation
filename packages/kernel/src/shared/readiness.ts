@@ -3,9 +3,9 @@
  * backend made it when that plugin is not installed, turned off or not running. Each need says what gets it, so a
  * picture brought in from elsewhere says what it takes instead of failing when it runs.
  */
-import type { ModelEntry, ModelRef } from '@picreation/plugin-api'
+import type { ModelRef } from '@picreation/plugin-api'
 import type { PluginInfo } from './api'
-import { refHash } from './models'
+import { pathsOf, refHash, type LibraryEntry } from './models'
 import { applyRefs, libraryFile, resolveRefs } from './refs'
 import type { Offering, Provenance, Recipe } from './image'
 
@@ -13,8 +13,8 @@ export type Need = FileNeed | PluginNeed
 
 /**
  * A file the recipe names that it does not use yet. `here` is `offered` when a backend here offers it, for the recipe
- * to take; `library` when the library has the file but no running backend offers it, so it is not fetched again;
- * `none` when only a site may have it, found by its hashes.
+ * to take; `library` when this machine has the file but no running backend offers it, so it is not fetched again;
+ * `none` when only a site or a remote machine may have it, found by its hashes.
  */
 type FileNeed = { kind: ModelRef['kind']; ref: ModelRef; here: 'offered' | 'library' | 'none' }
 /** The plugin whose backend made the picture, as it is on this machine: `missing` when it is not installed. */
@@ -55,7 +55,7 @@ function pluginNeed(id: string, plugins: readonly PluginState[]): PluginNeed | '
 export function readiness(
   recipe: Recipe,
   info: Offering,
-  models: ModelEntry[],
+  models: LibraryEntry[],
   plugins: readonly PluginState[],
   made?: Provenance,
 ): Readiness {
@@ -73,10 +73,12 @@ export function readiness(
     refs.unshift({ kind: 'model', name: used?.name ?? known ?? recipe.model, ...(sha256 ? { sha256 } : {}) })
   }
   const { unresolved } = resolveRefs(refs, info, models, recipe.model)
+  // A copy only a remote machine holds is not one here: the file is still to be fetched to this machine.
+  const local = models.filter((m) => pathsOf(m).length > 0)
   const files = refs.map((ref): FileNeed => ({
     kind: ref.kind,
     ref,
-    here: !unresolved.includes(ref) ? 'offered' : libraryFile(ref, models) ? 'library' : 'none',
+    here: !unresolved.includes(ref) ? 'offered' : libraryFile(ref, local) ? 'library' : 'none',
   }))
   // Until every plugin has started, a file no backend offers yet may be one a backend is about to.
   if (plugins.some((p) => p.state === 'starting') && files.some((f) => f.here !== 'offered')) return { checking: true }

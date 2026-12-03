@@ -312,6 +312,47 @@ describe('Backends', () => {
     ])
   })
 
+  it('takes a remote machine’s model of a hash to be the library’s entry of it, with the family the library made of it', () => {
+    const backends = new Backends(
+      () => ({ fields: [], values: {} }),
+      () => undefined,
+      requests,
+    )
+    backends.attach([{ id: 'local', name: '本地', plugin: 'p', version: '1.0.0' }], {} as BackendCalls)
+    const empty = { capabilities: [], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
+    const sha256 = 'a'.repeat(64)
+    backends.catalog('local', {
+      ...empty,
+      ready: true,
+      models: [{ id: '/m/a.safetensors', name: 'a', tiers: [], file: '/m/a.safetensors' }],
+    })
+    backends.declare({ id: 'diffusers@m-a', name: '机房', plugin: 'p', version: '1.0.0', machine: 'm-a' }, {} as BackendCalls, {
+      ...empty,
+      ready: true,
+      models: [{ id: 'worker-own-id', name: 'a', tiers: [], sha256, family: 'flux' }],
+    })
+    backends.libraryModels([
+      {
+        id: `sha256:${sha256}`,
+        sha256,
+        path: '/m/a.safetensors',
+        copies: [],
+        kind: 'model',
+        architecture: 'sd1',
+        format: 'safetensors',
+        size: 1,
+        modified: 0,
+        downloaded: false,
+        source: {},
+        card: { name: 'a' },
+      },
+    ])
+    expect(backends.info().models.map((m) => [m.id, m.backend, m.family])).toEqual([
+      [`sha256:${sha256}`, 'local', 'sd1'],
+      [`sha256:${sha256}`, 'diffusers@m-a', 'sd1'],
+    ])
+  })
+
   it('says a job is made by the backend owning its model, with its plugin’s version, its engine and the hashes of the files it uses', () => {
     const backends = new Backends(
       () => ({ fields: [], values: {} }),

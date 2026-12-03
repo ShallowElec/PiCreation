@@ -8,7 +8,7 @@
  * recipe without being able to change it, and one that may not run gets no run button.
  */
 import type { ProjectDocument } from '@picreation/core'
-import type { Cost, ModelEntry, ModelRef } from '@picreation/plugin-api'
+import type { Cost, ModelRef } from '@picreation/plugin-api'
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { assetUrl, thumbUrl, type BackendInfo, type RunState } from '@picreation/kernel/shared/api'
 import {
@@ -33,7 +33,7 @@ import {
   type Recipe,
   type Role,
 } from '@picreation/kernel/shared/image'
-import { autoV2 } from '@picreation/kernel/shared/models'
+import { autoV2, type LibraryEntry } from '@picreation/kernel/shared/models'
 import { readiness, type Need, type Readiness } from '@picreation/kernel/shared/readiness'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import { addTriggers, dropTriggers, hasTrigger, recipeTriggers } from '@picreation/kernel/shared/triggers'
@@ -99,7 +99,7 @@ interface BarProps {
   details?: ReactNode
   backend: BackendInfo
   /** The model library, whose cards hold the trigger words of the recipe's LoRAs. */
-  library: ModelEntry[]
+  library: LibraryEntry[]
   set(patch: Partial<Recipe>): void
   /**
    * The description as last written, which can be newer than `recipe.prompt` while a change is on its way, so a trigger

@@ -21,7 +21,10 @@ import {
   entryFor,
   kindSchema,
   MODEL_FORMATS,
+  pathsOf,
   type FoundFolder,
+  type LibraryEntry,
+  type MachineCopy,
   type ModelFolder,
   type ModelsState,
   type ModelType,
@@ -39,6 +42,10 @@ export const ruleSchema = z
     folder: z.array(z.string().min(1)).min(1).optional(),
   })
   .refine((r) => r.tensors || r.folder, 'a rule needs tensors or a folder')
+
+/** A model a remote machine's worker lists, as the library takes it in: known by its hash, with no path of the worker's. */
+export type HeldModel = Pick<ModelEntry, 'kind' | 'architecture' | 'format' | 'size' | 'modified' | 'source' | 'card'> &
+  MachineCopy & { sha256: string }
 
 /** A file's SHA-256, while its size and time of change stay the same. */
 interface Hashed {
@@ -200,6 +207,8 @@ export function folderIdentity(files: { path: string; sha256?: string | undefine
   return createHash('sha256').update(lines.join('')).digest('hex')
 }
 
+const byName = (a: { card: ModelCard }, b: { card: ModelCard }) => a.card.name.localeCompare(b.card.name)
+
 export class ModelLibrary {
   #dir: string
   /** The folder downloads go to until the person moves them, in the data folder, made whenever it is not there. */
@@ -227,6 +236,10 @@ export class ModelLibrary {
   /** Files that could not be read to hash this session. */
   readonly #unhashable = new Set<string>()
   #entries: ModelEntry[] = []
+  /** What each remote machine holds, by machine id, as its worker last listed it. */
+  readonly #held = new Map<string, HeldModel[]>()
+  /** `#entries` with the machines holding each, and the models only remote machines hold. */
+  #all: LibraryEntry[] = []
   #running: Promise<void> = Promise.resolve()
   #queued: Promise<void> | null = null
   /** Whether the next scan also looks for other tools' folders. */
@@ -279,7 +292,7 @@ export class ModelLibrary {
     const count = (path: string) => this.#seen.filter((s) => inside(s.path, path)).length
     const scanned = this.#seen.length > 0 || !this.#scanning
     return {
-      models: this.#entries,
+      models: this.#all,
       folders: [
         ...[{ path: this.dir, own: true as const }, ...this.#saved.imports].map((i): ModelFolder => ({
           ...i,
@@ -292,8 +305,21 @@ export class ModelLibrary {
     }
   }
 
+  /** The models on this machine, which its plugins can use. */
   list(): ModelEntry[] {
     return this.#entries
+  }
+
+  /**
+   * What remote machine `machine` holds, as its worker lists it; `null` once it is no longer offered. A model of the
+   * same hash as one here is that entry; one only machines hold is an entry of its own, which goes with the last
+   * machine that has it among its models.
+   */
+  held(machine: string, models: HeldModel[] | null): void {
+    if (models) this.#held.set(machine, models)
+    else if (!this.#held.delete(machine)) return
+    this.#merge()
+    this.#emit()
   }
 
   /**
@@ -490,13 +516,13 @@ export class ModelLibrary {
    * only the marks kept under it.
    */
   about(id: string): About {
-    const entry = this.#entries.find((e) => e.id === id)
+    const entry = this.#all.find((e) => e.id === id)
     const { kind, architecture, ...marks } = this.#saved.marks[entry ? this.#keyOf(entry) : id] ?? {}
     if (!entry) return marks
-    const known = [entry.path, ...entry.copies].map((p) => this.#saved.known[p])
+    const known = pathsOf(entry).map((p) => this.#saved.known[p])
     const added = Math.min(...known.map((k) => k?.added ?? Infinity))
-    const lacks = this.#saved.known[entry.path]?.lacks
-    const identifying = entry.format === 'folder' && !entry.sha256 && !this.#unhashable.has(entry.path)
+    const lacks = entry.path === undefined ? undefined : this.#saved.known[entry.path]?.lacks
+    const identifying = entry.format === 'folder' && !entry.sha256 && entry.path !== undefined && !this.#unhashable.has(entry.path)
     return {
       ...marks,
       ...(lacks ? { lacks } : {}),
@@ -509,7 +535,7 @@ export class ModelLibrary {
   /** Marks models as favourites or not; the mark of an id the library does not list, a platform's model, is kept by that id. */
   async favourite(ids: string[], on: boolean): Promise<void> {
     for (const id of ids) {
-      const entry = this.#entries.find((e) => e.id === id)
+      const entry = this.#all.find((e) => e.id === id)
       this.#mark(entry ? this.#keyOf(entry) : id, { favourite: on ? true : undefined })
     }
     await this.#save()
@@ -589,8 +615,9 @@ export class ModelLibrary {
   }
 
   /** What a model's card and marks are kept by: its bytes once hashed, so they follow it to wherever it is. */
-  #keyOf(entry: ModelEntry): string {
-    return entry.sha256 ?? entry.path
+  #keyOf(entry: LibraryEntry): string {
+    // One only remote machines hold is always hashed, as a worker lists no other.
+    return entry.sha256 ?? entry.path ?? entry.id
   }
 
   /** Changes the marks kept under `key`; a field set to undefined is cleared. */
@@ -924,8 +951,36 @@ export class ModelLibrary {
       if (k.sha256) bySha.set(k.sha256, entry)
       entries.push(entry)
     }
-    this.#entries = entries.sort((a, b) => a.card.name.localeCompare(b.card.name))
+    this.#entries = entries.sort(byName)
+    this.#merge()
     this.#emit()
+  }
+
+  /** Puts together `#all`: the entries here, each with the machines that hold the same bytes, then those only machines hold. */
+  #merge(): void {
+    const machines = new Map<string, Record<string, MachineCopy>>()
+    const elsewhere = new Map<string, Omit<HeldModel, keyof MachineCopy>>()
+    for (const [machine, models] of this.#held) {
+      for (const { present, checkedAt, ...model } of models) {
+        machines.set(model.sha256, { ...machines.get(model.sha256), [machine]: { present, checkedAt } })
+        if (!elsewhere.has(model.sha256)) elsewhere.set(model.sha256, model)
+      }
+    }
+    const here = this.#entries.map((e) => {
+      if (e.sha256 === undefined) return e
+      elsewhere.delete(e.sha256)
+      const held = machines.get(e.sha256)
+      return held ? { ...e, machines: held } : e
+    })
+    const remote = [...elsewhere.values()].map(({ sha256, ...model }): LibraryEntry => ({
+      id: `sha256:${sha256}`,
+      sha256,
+      copies: [],
+      downloaded: false,
+      ...model,
+      machines: machines.get(sha256) ?? {},
+    }))
+    this.#all = remote.length ? [...here, ...remote].sort(byName) : here
   }
 
   #emit(): void {

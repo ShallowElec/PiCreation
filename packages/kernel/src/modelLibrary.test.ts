@@ -4,13 +4,14 @@ import { readFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { API_VERSION, type Contributes, type Manifest, type ModelEntry } from '@picreation/plugin-api'
+import { API_VERSION, type Contributes, type Manifest } from '@picreation/plugin-api'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { APP_MANIFEST } from './appManifest'
 import { Contributions } from './contributions'
 import { createKernel, type Kernel } from './kernel'
-import { folderIdentity, ModelLibrary } from './modelLibrary'
+import { folderIdentity, ModelLibrary, type HeldModel } from './modelLibrary'
 import type * as Classify from './classify'
+import type { LibraryEntry } from './shared/models'
 
 /** While set, a scan opening a file waits on it, which lets a test act while a scan is under way. */
 const reading = vi.hoisted(() => ({ wait: undefined as ((path: string) => Promise<void>) | undefined }))
@@ -502,6 +503,61 @@ describe('ModelLibrary', () => {
   })
 })
 
+describe('models held on remote machines', () => {
+  /** A model of the worker of machine `m-a`, as its library lists it. */
+  const held = (sha256: string, architecture = 'sdxl'): HeldModel => ({
+    sha256,
+    kind: 'lora',
+    architecture,
+    format: 'safetensors',
+    size: 9,
+    modified: 1,
+    source: {},
+    card: { name: 'remote film' },
+    present: true,
+    checkedAt: 5,
+  })
+  const REMOTE = 'a'.repeat(64)
+
+  it('lists a model only a remote machine holds as one entry with that machine, and none of its plugins sees it', async () => {
+    const library = await open()
+    library.held('m-a', [held(REMOTE)])
+    expect(library.state().models).toEqual([
+      expect.objectContaining({
+        id: `sha256:${REMOTE}`,
+        kind: 'lora',
+        architecture: 'sdxl',
+        format: 'safetensors',
+        size: 9,
+        machines: { 'm-a': { present: true, checkedAt: 5 } },
+      }),
+    ])
+    expect(library.state().models[0]).not.toHaveProperty('path')
+    expect(library.list()).toEqual([])
+  })
+
+  it('takes a remote machine’s model of a file’s hash here to be that file’s entry, keeping what the library made of it', async () => {
+    const lora = await safetensors(join(dir, 'mine/film.safetensors'), LORA)
+    const library = await open()
+    await library.import([lora])
+    await library.idle()
+    const [here] = library.list()
+    library.held('m-a', [held(here!.sha256!, 'flux')])
+    expect(library.state().models).toEqual([{ ...here, machines: { 'm-a': { present: true, checkedAt: 5 } } }])
+  })
+
+  it('forgets what a machine held once it is not offered: its key goes from every entry, and an entry only it held goes', async () => {
+    const lora = await safetensors(join(dir, 'mine/film.safetensors'), LORA)
+    const library = await open()
+    await library.import([lora])
+    await library.idle()
+    const [here] = library.list()
+    library.held('m-a', [held(here!.sha256!), held(REMOTE)])
+    library.held('m-a', null)
+    expect(library.state().models).toEqual([here])
+  })
+})
+
 describe('the 模型库 query', () => {
   let kernel: Kernel | undefined
   afterEach(async () => {
@@ -765,7 +821,7 @@ describe('the download folder', () => {
     }
     const k = await start([failed])
     await k.setDownloadFolder(join(dir, 'disk/models'))
-    const listed = new Promise<ModelEntry>((resolve) =>
+    const listed = new Promise<LibraryEntry>((resolve) =>
       k.on('models', ({ models }) => {
         const entry = models.find((m) => m.path === file && m.source.url)
         if (entry) resolve(entry)

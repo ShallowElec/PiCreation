@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { ModelEntry, ModelRef } from '@picreation/plugin-api'
+import type { LibraryEntry } from './models'
 import type { PluginInfo } from './api'
 import { defaultRecipe, type Offering, type Provenance, type Recipe } from './image'
 import { readiness, type Readiness } from './readiness'
 
 const SHA = 'a1b2c3d4e5'.padEnd(64, '0')
 const KEPT = 'f6e5d4c3b2'.padEnd(64, '0')
+const REMOTE = '9a8b7c6d5e'.padEnd(64, '0')
 const nothing = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
 const info: Offering = {
   capabilities: ['text-to-image'],
@@ -32,7 +34,12 @@ const entry = (path: string, sha256: string): ModelEntry => ({
   source: {},
   card: { name: path },
 })
-const library = [entry('/models/base.safetensors', SHA), { ...entry('/models/kept.safetensors', KEPT), card: { name: 'Kept' } }]
+const { path: _, ...remoteOnly } = entry('/worker/remote.safetensors', REMOTE)
+const library: LibraryEntry[] = [
+  entry('/models/base.safetensors', SHA),
+  { ...entry('/models/kept.safetensors', KEPT), card: { name: 'Kept' } },
+  { ...remoteOnly, card: { name: 'Remote' }, machines: { 'm-a': { present: true, checkedAt: 1 } } },
+]
 const base = defaultRecipe({ model: 'local:base', tier: '', width: 1024, height: 1024, count: 1 }, info)
 const recipe = (patch: Partial<Recipe>): Recipe => ({ ...base, ...patch })
 
@@ -129,6 +136,14 @@ describe('readiness', () => {
       undefined,
       plugins,
       { needs: [{ kind: 'model', ref: { kind: 'model', name: 'Kept', sha256: KEPT }, here: 'library' }] },
+    ],
+    [
+      'a model named by its file’s hash, which only a remote machine holds, still to be fetched here',
+      recipe({ model: `sha256:${REMOTE}` }),
+      info,
+      undefined,
+      plugins,
+      { needs: [{ kind: 'model', ref: { kind: 'model', name: 'Remote', sha256: REMOTE }, here: 'none' }] },
     ],
     [
       'the plugin of the backend that made it, not installed',

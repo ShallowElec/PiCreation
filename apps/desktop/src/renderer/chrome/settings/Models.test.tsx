@@ -31,6 +31,7 @@ const model = (patch: Partial<LibraryModel>): LibraryModel => ({
   state: 'ready',
   source: 'imported',
   locations: ['/models/flux.safetensors'],
+  machines: [{ machine: null, present: true }],
   size: 23.8e9,
   runsOn: ['comfyui'],
   capabilities: ['text-to-image'],

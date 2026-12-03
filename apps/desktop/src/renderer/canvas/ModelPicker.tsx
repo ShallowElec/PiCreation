@@ -7,7 +7,6 @@
  * on its own: when the chosen one cannot run, the run button says why.
  */
 import type { ProjectDocument } from '@picreation/core'
-import type { ModelEntry } from '@picreation/plugin-api'
 import { useEffect, useState, type KeyboardEvent } from 'react'
 import { thumbUrl, type BackendInfo, type BackendModel, type GpuState } from '@picreation/kernel/shared/api'
 import { gb } from '@picreation/kernel/shared/gpu'
@@ -22,7 +21,7 @@ import {
   type Recipe,
   type Role,
 } from '@picreation/kernel/shared/image'
-import { entryOf } from '@picreation/kernel/shared/models'
+import { entryOf, type LibraryEntry } from '@picreation/kernel/shared/models'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { capabilityTags, familyName, priceText, runSeconds } from '../labels'
@@ -254,7 +253,7 @@ export function PlaceChooser({
 }: {
   info: BackendInfo
   doc: ProjectDocument
-  library: ModelEntry[]
+  library: LibraryEntry[]
   gpu: GpuState
   model: string
   tier: string
@@ -344,7 +343,7 @@ export function ModelMenu({
 }: {
   doc: ProjectDocument
   info: BackendInfo
-  library: ModelEntry[]
+  library: LibraryEntry[]
   gpu: GpuState
   recipe: Recipe
   roles: readonly Role[]

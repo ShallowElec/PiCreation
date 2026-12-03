@@ -6,7 +6,7 @@
  * (`routes/<domain>.ts`), so a new domain adds a line here rather than code.
  */
 import { SKILLS_DIR } from '@picreation/agent/skills'
-import type { LoginProvider, LogLevel } from '@picreation/plugin-api'
+import type { LoginProvider, LogLevel, ModelEntry } from '@picreation/plugin-api'
 import { SYSTEM_PROMPT, type AgentModels } from '@picreation/agent'
 import { mkdir } from 'node:fs/promises'
 import { hostname } from 'node:os'
@@ -100,7 +100,7 @@ import { registerReadTools } from './tools/read'
 import { registerRunTools } from './tools/run'
 import { ToolRegistry } from './tools/registry'
 import { Views } from './views'
-import { sweepTakeovers, workerDispatch, workerRoutes } from './worker'
+import { listedByWorker, sweepTakeovers, workerDispatch, workerRoutes } from './worker'
 import { WorkerJobs } from './workerJobs'
 import { workerCalls } from './shared/calls/worker'
 import { NEW_PROJECT, recordInstall, Workspace } from './workspace'
@@ -296,7 +296,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const backends = new Backends(
     (plugin) => plugins.credentialsOf(plugin),
     (info) => {
-      emit('backend', info)
+      emit('backend', options.worker ? listedByWorker(info, library.list()) : info)
       // A model's id follows its file once the library knows the file, as each backend reports it or the file is hashed.
       session?.renameModels()
       renameDefaultModel()
@@ -310,6 +310,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const machines = new Machines({
     file: join(dataDir, 'machines.json'),
     backends,
+    held: (machine, models) => library.held(machine, models),
     name: hostname(),
     enabled: () => preferences().remoteMachines,
     log: (message) => logs.add('kernel', 'warn', message),
@@ -363,6 +364,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     warn: (message) => logs.add('kernel', 'warn', message),
   })
 
+  /** This machine's models as the plugins were last sent them. */
+  let shared: { dir: string; models: ModelEntry[] } = { dir: '', models: [] }
   const library = new ModelLibrary(
     join(dataDir, 'library.json'),
     join(dataDir, 'models'),
@@ -370,7 +373,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       updates.modelsChanged(state)
       emit('models', { ...state, updates: updates.current() })
       backends.libraryModels(state.models)
-      plugins.models(library.dir, state.models)
+      // A change of what a remote machine holds leaves this machine's models, which are all plugins see, as they were.
+      if (library.list() !== shared.models || library.dir !== shared.dir) {
+        shared = { dir: library.dir, models: library.list() }
+        plugins.models(shared.dir, shared.models)
+      }
     },
     (message) => logs.add('kernel', 'warn', message),
     contributions,
@@ -752,7 +759,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
               backends,
               checks: join(requests.root, 'check'),
               state: () => ({
-                backend: backends.info(),
+                backend: listedByWorker(backends.info(), library.list()),
                 models: { ...library.state(), updates: updates.current() },
                 downloads: { downloads: queue.groups(library.dir), net: net(), upstreams: network.status() },
                 components: components.list(),
