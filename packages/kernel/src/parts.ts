@@ -10,6 +10,7 @@ import type { GpuArbiter } from './gpu/arbiter'
 import type { GpuMonitor } from './gpu/monitor'
 import type { ImageFormats } from './imageFormats'
 import type { Logs } from './logs'
+import type { MachineDrafts } from './machines/adding'
 import type { Machines } from './machines/machines'
 import type { Grants } from './permissions'
 import type { ModelLibrary } from './modelLibrary'
@@ -56,6 +57,8 @@ export interface KernelParts {
   backends: Backends
   /** The remote machines pictures run on too, while the preference `remoteMachines` is on. */
   machines: Machines
+  /** Machines being added over SSH, before they are machines. */
+  adding: MachineDrafts
   library: ModelLibrary
   queue: Downloads
   shares: Shares

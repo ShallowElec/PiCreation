@@ -3,6 +3,8 @@
  * at which address of this machine the worker then answers, and with which token.
  */
 import type { TransportConfig } from '../shared/calls/machines'
+import type { SshHome } from './ssh'
+import { SshTransport } from './sshTransport'
 
 /** The way's own state, as far as it knows it: a tunnel's process may end, or refuse for good (`failed`). */
 type TransportState = { state: 'connecting' | 'connected' | 'lost' } | { state: 'failed'; reason: string }
@@ -42,7 +44,15 @@ class DirectTransport implements Transport {
   }
 }
 
-/** The transport `config` describes. */
-export function transportOf(config: TransportConfig): Transport {
-  return new DirectTransport(config.url, config.token)
+/** What an SSH machine's transport needs of the kernel. */
+export interface SshDeps {
+  home: SshHome
+  /** What the worker is started with besides its folders, such as `--fake-backend` in tests. */
+  workerArgs: readonly string[]
+}
+
+/** The transport `config` describes, for machine `machine`. */
+export function transportOf(config: TransportConfig, machine: string, ssh: SshDeps): Transport {
+  if (config.kind === 'direct') return new DirectTransport(config.url, config.token)
+  return new SshTransport(config, { connection: () => ssh.home.connection(machine, config), workerArgs: ssh.workerArgs })
 }

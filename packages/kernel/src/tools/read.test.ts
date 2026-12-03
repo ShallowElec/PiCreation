@@ -314,6 +314,26 @@ describe('find_models', () => {
     ).toEqual(said)
   })
 
+  it('says of a model only a billed machine offers that no backend is chosen yet, as it runs there only when chosen', async () => {
+    const machine = {
+      id: 'fake@m-aaaaaaaaaa',
+      name: 'Fake（机房）',
+      plugin: 'fake',
+      ready: true,
+      machine: 'm-aaaaaaaaaa',
+      billed: true as const,
+      offers,
+    }
+    const models = [model('remote', machine.id, ['text-to-image'])]
+    const { text } = await tools(undefined, { ...info, models, backends: [...info.backends, machine] })('find_models')
+    expect(
+      text
+        .split('\n')
+        .find((line) => line.startsWith('remote '))
+        ?.split(' · ')[3],
+    ).toBe('no backend chosen yet: pass runsOn')
+  })
+
   it('lists at most 40 of many local checkpoints, saying first which backends it cannot list and how to narrow', async () => {
     const checkpoints = Array.from({ length: 200 }, (_, i) =>
       model(`checkpoints/sdxl/a-long-checkpoint-name-${i}.safetensors`, 'moss', ['text-to-image']),

@@ -50,8 +50,8 @@ export interface Pending {
   job: string
 }
 
-/** A machine as `machines.json` keeps it. */
-export interface MachineRecord extends Omit<NewMachine, 'transport'> {
+/** A machine as `machines.json` keeps it, with its token, which the file does not hold. */
+export interface MachineRecord extends Omit<NewMachine, 'transport'>, Pick<MachineInfo, 'cap' | 'idleMinutes'> {
   id: string
   transport: TransportConfig
   known?: KnownBackend[]
@@ -286,8 +286,10 @@ export class Machine {
   }
 
   info(): MachineInfo {
-    const { known: _known, pending: _pending, models: _models, transport, ...shown } = this.#record
-    return { ...shown, transport: { kind: transport.kind, url: transport.url }, state: this.#state }
+    const { known: _known, pending: _pending, models: _models, transport: t, ...shown } = this.#record
+    const transport: MachineInfo['transport'] =
+      t.kind === 'direct' ? { kind: t.kind, url: t.url } : { kind: t.kind, host: t.host, port: t.port, user: t.user, dataDir: t.dataDir }
+    return { ...shown, transport, state: this.#state }
   }
 
   rename(name: string): void {
@@ -324,19 +326,24 @@ export class Machine {
   /**
    * Takes the machine away, for `reason`; with `forget`, the models chosen to run there no longer are. What waited for
    * the worker is told it first while connected, and the jobs of runs on it are cancelled, as no run follows them any
-   * more: each ends saying `reason`.
+   * more: each ends saying `reason`. What the worker could not be told now waits with the machine for its next connection.
    */
   async hide(reason: string, forget = false): Promise<void> {
     this.#gone = reason
     const client = this.#client
-    if (client) {
-      try {
-        await this.#flush(client)
-        for (const job of this.#following) await this.#tell(client, { op: 'cancel', job })
-      } catch (error) {
-        if (!(error instanceof Unreachable)) throw error
-        this.#d.log(`machine ${this.id}: the connection went before the worker heard what was left to tell it`)
+    const cancels = [...this.#following].map((job): Pending => ({ op: 'cancel', job }))
+    try {
+      if (!client) throw new Unreachable(problemOf(this.#state))
+      await this.#flush(client)
+      while (cancels.length) {
+        await this.#tell(client, cancels[0] as Pending)
+        cancels.shift()
       }
+    } catch (error) {
+      if (!(error instanceof Unreachable)) throw error
+      // No run follows these jobs any more, so they are cancelled once the machine is connected again, if it ever is.
+      this.#record = { ...this.#record, pending: [...(this.#record.pending ?? []), ...cancels] }
+      this.#d.changed()
     }
     await this.stop()
     for (const id of this.#declared) this.#d.backends.undeclare(id, forget)

@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
-import { writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { startAskpass, type Askpass } from './askpass'
@@ -16,15 +17,18 @@ const KINDS = (['script', 'executable'] as const).filter((kind) =>
 
 describe.each(KINDS)('the %s helper', (kind) => {
   let folder: PrivateFolder
+  let cache: string
   let askpass: Askpass
   // Building the executable copies all of Node.
   beforeAll(async () => {
     folder = await privateFolder()
-    askpass = await startAskpass(folder, kind)
+    cache = await mkdtemp(join(tmpdir(), 'askpass-cache-'))
+    askpass = await startAskpass(folder, cache, kind)
   }, 60_000)
   afterAll(async () => {
     await askpass.close()
     await folder.remove()
+    await rm(cache, { recursive: true, force: true })
   })
 
   /**
@@ -74,5 +78,21 @@ describe.each(KINDS)('the %s helper', (kind) => {
     ['it has no token', () => ({})],
   ])('exits with 1, a cancel to ssh, when %s', async (_name, env) => {
     expect(await helper(env())).toMatchObject({ code: 1, stdout: '' })
+  })
+
+  it.skipIf(kind === 'script')('is built once for this Node and found again at the next start', async () => {
+    const built = await stat(askpass.helper)
+    const other = await privateFolder()
+    const again = await startAskpass(other, cache, kind)
+    try {
+      expect(again.helper).toBe(askpass.helper)
+      expect((await stat(again.helper)).mtimeMs).toBe(built.mtimeMs)
+      expect(await run(again.helper, ['?'], { env: { ...process.env, ...again.grant(async () => 'it works').env } })).toMatchObject({
+        stdout: 'it works\n',
+      })
+    } finally {
+      await again.close()
+      await other.remove()
+    }
   })
 })

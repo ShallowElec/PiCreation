@@ -4,7 +4,8 @@
  * never replaced on the way: a different one is refused until the person repins. A machine behind an SSH proxy shows
  * the proxy's key, which a re-image does not change, so nothing is inferred from a key staying the same.
  */
-import { readFile } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
 import { writeAtomic } from '../project'
 import { run } from './command'
 import { fingerprint } from './keys'
@@ -68,6 +69,7 @@ const same = (a: HostKey[], b: HostKey[]) => {
 /** Replaces the keys pinned in `file` with `keys`, under `alias`: only on the person's word. */
 export async function repinHostKeys(file: string, alias: string, keys: HostKey[]): Promise<void> {
   if (!keys.length) throw new Error('no host key to pin')
+  await mkdir(dirname(file), { recursive: true })
   await writeAtomic(file, keys.map(({ type, key }) => `${alias} ${type} ${key}\n`).join(''))
 }
 

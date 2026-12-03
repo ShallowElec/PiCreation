@@ -10,15 +10,36 @@ export const MACHINE_ID = /^m-[a-z2-7]{10}$/
 const machineId = z.string().regex(MACHINE_ID, 'not a machine')
 
 /**
- * How the kernel reaches a machine's worker. `direct`: at an address it already answers on from here, such as the
- * local end of a tunnel the person keeps open, with the token in its `worker.json`.
+ * How the kernel reaches a machine's worker that a page may add. `direct`: at an address it already answers on from
+ * here, such as the local end of a tunnel the person keeps open, with the token in its `worker.json`.
  */
 export const transportSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('direct'), url: z.url({ protocol: /^https?$/ }), token: z.string().min(1) }),
 ])
-export type TransportConfig = z.infer<typeof transportSchema>
+
+/** A machine as SSH reaches it. */
+export interface SshTarget {
+  host: string
+  port: number
+  user: string
+}
+
+/**
+ * `ssh`: through a tunnel the kernel keeps open with the system's ssh, to the worker it installed in `dataDir` on the
+ * machine (`node` and the bundle's folder `worker` there), and starts when it does not run. Only adding a machine over
+ * SSH (`machineInstall`) makes one: its host keys are pinned and the app's key installed first.
+ */
+export interface SshTransportConfig extends SshTarget {
+  kind: 'ssh'
+  dataDir: string
+  node: string
+  worker: string
+}
+
+export type TransportConfig = z.infer<typeof transportSchema> | SshTransportConfig
 
 const machineName = z.string().trim().min(1).max(80)
+const money = z.strictObject({ amount: z.number().nonnegative(), currency: z.string().min(1) })
 
 export const newMachineSchema = z.strictObject({
   name: machineName,
@@ -26,7 +47,7 @@ export const newMachineSchema = z.strictObject({
   /** Paid for by the time it runs, as a rented machine is. */
   billed: z.boolean(),
   /** What an hour of it costs, as the person entered it. */
-  rate: z.strictObject({ amount: z.number().nonnegative(), currency: z.string().min(1) }).optional(),
+  rate: money.optional(),
 })
 export type NewMachine = z.infer<typeof newMachineSchema>
 
@@ -38,15 +59,83 @@ export type NewMachine = z.infer<typeof newMachineSchema>
 export type MachineState =
   { state: 'connecting' | 'connected' | 'lost' | 'disconnected' } | { state: 'failed'; reason: string } | { state: 'in_use'; by: string }
 
+/** A billed machine's limit, in money or in hours since it was started; RC billing stops it there. */
+const capSchema = z.union([money, z.strictObject({ hours: z.number().positive() })])
+
 /** A machine as pages see it: its transport without the token. */
 export interface MachineInfo extends Omit<NewMachine, 'transport'> {
   id: string
-  transport: { kind: TransportConfig['kind']; url: string }
+  transport: { kind: 'direct'; url: string } | ({ kind: 'ssh'; dataDir: string } & SshTarget)
+  cap?: z.infer<typeof capSchema>
+  /** Minutes without a job after which a billed machine is shut down. */
+  idleMinutes?: number
   state: MachineState
 }
 
+/**
+ * Where the app's SSH key and the workers' tokens are kept: the OS keychain the shell offers, or else the kernel's own
+ * vault file, which anyone who can run programs as this user can read.
+ */
+export type KeyProtection = 'keychain' | 'vault'
+
+/** A step of installing the worker on a machine being added, as `machineInstall` goes through them. */
+export interface MachineInstallStep {
+  /** The draft being installed. */
+  draft: string
+  /** Node fetched on the machine, the worker bundle uploaded, the worker started. */
+  step: 'node' | 'bundle' | 'start'
+  state: 'running' | 'done' | 'failed'
+  /** The bundle's size in bytes. */
+  size?: number
+  /** How long a step that ended took. */
+  seconds?: number
+  /** Why a step failed, in words for the user. */
+  error?: string
+}
+
+/** A machine's host key as the person compares it with what the provider shows. */
+export interface HostKeyInfo {
+  type: string
+  fingerprint: string
+}
+
+/** What `machineProbe` found on a machine, and the data folder it suggests. */
+export interface MachineProbe {
+  /** As `uname -m` says it: `x86_64`, `aarch64`. */
+  arch: string
+  kernel: string
+  glibc: string | null
+  gpus: { name: string; memoryMiB: number; driver: string; computeCap: string | null }[]
+  /** The highest CUDA the driver runs, from nvidia-smi's banner. */
+  cuda: string | null
+  /** In bytes; `writable` by the login. */
+  disks: { filesystem: string; mount: string; size: number; free: number; writable: boolean }[]
+  python: string | null
+  torch: { version: string; cuda: string | null } | null
+  uv: string | null
+  /** The sources the mirror and site plugins name, and whether the machine reaches them. */
+  urls: { url: string; reachable: boolean; seconds: number | null }[]
+  /** Where the worker would keep everything: a folder on the writable disk with the most free space. */
+  dataDir: string | null
+}
+
+const draftId = z.string().regex(MACHINE_ID, 'not a machine being added')
+const port = z.int().min(1).max(65535)
+/** A user name ssh takes, with no option or shell word in it. */
+const sshUser = z.string().regex(/^[A-Za-z0-9._][A-Za-z0-9._-]{0,63}$/, 'not a user name')
+/** A host name or an address, with no option or shell word in it; an IPv6 address comes without its brackets. */
+const sshHost = z
+  .string()
+  .regex(/^[A-Za-z0-9.:_-]{1,253}$/, 'not a host')
+  .refine((host) => !host.startsWith('-'), 'not a host')
+/** A folder on the machine, absolute; a line break would split the worker's arguments as the scripts read them back. */
+const remoteFolder = z
+  .string()
+  .max(500)
+  .regex(/^\/[^\0\n\r]*$/, 'not an absolute folder')
+
 export const machinesCalls = {
-  machinesList: call('manage').returns<MachineInfo[]>(),
+  machinesList: call('manage').returns<{ keyProtection: KeyProtection; machines: MachineInfo[] }>(),
   /** Adds a machine and connects to it. The first one added keeps where each model runs now, as if chosen. */
   machinesAdd: call('manage', newMachineSchema).returns<MachineInfo>(),
   /** Disconnects from a machine and forgets it; the models chosen to run there run where the app finds them again. */
@@ -56,4 +145,38 @@ export const machinesCalls = {
   machinesConnect: call('manage', machineId, z.boolean().optional()).returns(),
   /** Stops talking to a machine; what runs there goes on, and its results are fetched once it is connected again. */
   machinesDisconnect: call('manage', machineId).returns(),
+  /**
+   * Adding a machine over SSH, in the order of its screens. `machineParse` reads a pasted command such as
+   * `ssh -p 10309 root@host`, `ssh root@host -p 10309` or `ssh://root@host:10309`.
+   */
+  machineParse: call('manage', z.string().max(2000)).returns<SshTarget & { note?: string }>(),
+  /** Reads the machine's host keys, for the person to compare, and starts a draft that lasts 30 minutes. */
+  machineScan: call('manage', z.strictObject({ name: machineName, host: sshHost, port, user: sshUser })).returns<{
+    draft: string
+    keys: HostKeyInfo[]
+  }>(),
+  /**
+   * Pins the host keys scanned and installs the app's key on the machine, logging in once with `password`, which is
+   * neither kept nor logged; then proves that the key alone logs in. A machine that already takes the key needs none.
+   */
+  machineTrust: call('manage', draftId, z.string().max(1024).optional()).returns(),
+  /** What the machine has, with the sources it reaches, and the data folder suggested. */
+  machineProbe: call('manage', draftId).returns<MachineProbe>(),
+  /**
+   * Installs the worker in `dataDir` (Node, the bundle, a start), telling each step on the channel `machineInstall`,
+   * and adds the machine; with `rate` it is billed.
+   */
+  machineInstall: call(
+    'manage',
+    draftId,
+    z.strictObject({
+      dataDir: remoteFolder,
+      rate: money.optional(),
+      cap: capSchema.optional(),
+      idleMinutes: z
+        .int()
+        .min(1)
+        .max(24 * 60),
+    }),
+  ).returns<MachineInfo>(),
 } satisfies CallTable
