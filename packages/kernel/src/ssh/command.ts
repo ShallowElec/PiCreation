@@ -74,13 +74,24 @@ function configPath(path: string): string {
  * The options both programs take. The agent is named by `SSH_AUTH_SOCK`, not by path: a Windows pipe path's
  * backslashes would be read as escapes in an `-o` value. No `IdentitiesOnly`, so a key in the person's own files or
  * agent still works.
+ *
+ * The person's ssh config is still read, for its jump hosts, and an `-o` wins over it, so each option it could turn on
+ * against us is turned off here: a forwarded agent would let the machine sign logins to every other machine with the
+ * app's key, a shared master skips this run's host key check, a run of ours left as a master holds that agent, and
+ * updated host keys break the pinned file. Forwardings in general stay allowed, as a tunnel needs `-L`.
  */
 function options({ target }: Connection): string[] {
   return [
     `UserKnownHostsFile=${configPath(target.knownHosts)}`,
     `HostKeyAlias=${target.alias}`,
     'StrictHostKeyChecking=yes',
+    'UpdateHostKeys=no',
     'IdentityAgent=SSH_AUTH_SOCK',
+    'ForwardAgent=no',
+    'ForwardX11=no',
+    'ControlMaster=no',
+    'ControlPath=none',
+    'PermitLocalCommand=no',
     'ServerAliveInterval=15',
     'ConnectTimeout=15',
     // Lets ssh ask through the helper; ssh's retries are ours to make, so it never asks a terminal.
