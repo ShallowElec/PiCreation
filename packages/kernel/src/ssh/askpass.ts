@@ -1,7 +1,6 @@
 /**
  * How ssh asks the person for a password or a passphrase without a terminal: `SSH_ASKPASS` names a helper the kernel
- * writes to its private folder, which hands ssh's prompt (on Windows only the question, see `writeHelper`) to the kernel
- * over a socket there and prints the answer back.
+ * writes to its private folder, which hands ssh's prompt to the kernel over a socket there and prints the answer back.
  * Each ssh run gets a token of its own, so the helper of a run that ended, or a program that found the socket, is
  * answered with nothing. The answer is passed through, never logged.
  */
@@ -9,14 +8,11 @@ import { randomBytes } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { shellQuote } from './command'
+import { run, shellQuote } from './command'
 import { serveAt, type PrivateFolder } from './folder'
 
-/**
- * Asks the person `prompt`; null when they decline. The prompt is null on Windows, where ssh's own cannot reach the
- * kernel safely (see `writeHelper`), so the caller asks for the machine's password or passphrase in its own words.
- */
-export type Ask = (prompt: string | null) => Promise<string | null>
+/** Asks the person `prompt`; null when they decline. */
+export type Ask = (prompt: string) => Promise<string | null>
 
 interface Grant {
   /** What the ssh run's environment adds, its token among it. */
@@ -32,12 +28,25 @@ export interface Askpass {
   close(): Promise<void>
 }
 
+/**
+ * What ssh runs: a shell script that starts the helper with this Node, or this Node built into one executable with the
+ * helper (`node --build-sea`), the default on Windows. There a batch file will not do: ssh starts it through cmd.exe,
+ * which parses the whole command line, the server's keyboard-interactive prompt in it, and a `"` in the prompt ends
+ * cmd's quoting and lets the rest run as commands on this computer. Nor will a copy of node.exe, which takes a prompt
+ * that starts with `-` for one of its own options, such as `--require` of a file on a share. The built executable
+ * hands every argument to the helper as it is, and reads no Node options from the environment either.
+ */
+type HelperKind = 'script' | 'executable'
+
 const TOKEN = 'PICREATION_ASKPASS_TOKEN'
 /** A prompt is a line from ssh; anything longer is not one. */
 const MAX_REQUEST = 64 * 1024
 
-/** The helper itself, run by the kernel's own Node: it exits with 1, which ssh takes for a cancel, when there is no answer. */
-const helperScript = (endpoint: string) => `import { connect } from 'node:net'
+/**
+ * The helper itself, in CommonJS as an executable's must be: it exits with 1, which ssh takes for a cancel, when there
+ * is no answer. ssh's prompt is its first argument in either kind.
+ */
+const helperScript = (endpoint: string) => `const { connect } = require('node:net')
 const socket = connect(${JSON.stringify(endpoint)})
 let reply = ''
 socket.setEncoding('utf8')
@@ -48,23 +57,19 @@ socket.on('end', () => {
   process.stdout.write(answer + '\\n')
 })
 socket.on('error', () => process.exit(1))
-socket.write(JSON.stringify({ token: process.env.${TOKEN}, prompt: process.argv[2] ?? null }) + '\\n')
+socket.write(JSON.stringify({ token: process.env.${TOKEN}, prompt: process.argv[2] ?? '' }) + '\\n')
 `
 
-/** `%` doubled, as cmd.exe expands it even inside quotes. */
-const batchLiteral = (text: string) => text.replaceAll('%', '%%')
-
-/**
- * The file ssh can execute: a shell script, or on Windows a batch file, that runs the helper with this Node. The batch
- * file does not pass ssh's prompt on: the server chooses a keyboard-interactive prompt, ssh quotes it in a way cmd.exe
- * does not read, and a `"` in it would end cmd's quoting and let the rest run as commands on this computer.
- */
-async function writeHelper(dir: string, endpoint: string): Promise<string> {
-  const script = join(dir, 'askpass.mjs')
+async function writeHelper(dir: string, endpoint: string, kind: HelperKind): Promise<string> {
+  const script = join(dir, 'askpass.cjs')
   await writeFile(script, helperScript(endpoint), { mode: 0o600 })
-  if (process.platform === 'win32') {
-    const helper = join(dir, 'askpass.cmd')
-    await writeFile(helper, `@setlocal DisableDelayedExpansion\r\n@"${batchLiteral(process.execPath)}" "${batchLiteral(script)}"\r\n`)
+  if (kind === 'executable') {
+    const helper = join(dir, process.platform === 'win32' ? 'askpass.exe' : 'askpass')
+    const config = join(dir, 'askpass.json')
+    const sea = { main: script, output: helper, disableExperimentalSEAWarning: true, execArgvExtension: 'none' }
+    await writeFile(config, JSON.stringify(sea), { mode: 0o600 })
+    const built = await run(process.execPath, ['--build-sea', config])
+    if (built.code !== 0) throw new Error(`could not build the askpass helper: ${built.stderr.trim()}`)
     return helper
   }
   const helper = join(dir, 'askpass')
@@ -72,7 +77,7 @@ async function writeHelper(dir: string, endpoint: string): Promise<string> {
   return helper
 }
 
-const requestSchema = z.object({ token: z.string(), prompt: z.string().nullable() })
+const requestSchema = z.object({ token: z.string(), prompt: z.string() })
 
 /** The helper's request; null for anything else, which gets no answer. */
 function parse(line: string): z.infer<typeof requestSchema> | null {
@@ -86,7 +91,10 @@ function parse(line: string): z.infer<typeof requestSchema> | null {
 }
 
 /** Starts the socket the helper asks on, in `folder`, and writes the helper there. */
-export async function startAskpass(folder: PrivateFolder): Promise<Askpass> {
+export async function startAskpass(
+  folder: PrivateFolder,
+  kind: HelperKind = process.platform === 'win32' ? 'executable' : 'script',
+): Promise<Askpass> {
   const asks = new Map<string, Ask>()
   const endpoint = folder.endpoint('ask')
   const server = await serveAt(endpoint, (socket) => {
@@ -104,13 +112,19 @@ export async function startAskpass(folder: PrivateFolder): Promise<Askpass> {
       void answered.then((answer) => socket.end(JSON.stringify({ answer })))
     })
   })
-  return {
-    helper: await writeHelper(folder.dir, endpoint),
-    grant(ask) {
-      const token = randomBytes(32).toString('hex')
-      asks.set(token, ask)
-      return { env: { [TOKEN]: token }, revoke: () => void asks.delete(token) }
-    },
-    close: () => server.close(),
+  try {
+    return {
+      helper: await writeHelper(folder.dir, endpoint, kind),
+      grant(ask) {
+        const token = randomBytes(32).toString('hex')
+        asks.set(token, ask)
+        return { env: { [TOKEN]: token }, revoke: () => void asks.delete(token) }
+      },
+      close: () => server.close(),
+    }
+  } catch (error) {
+    // Without a helper nothing can reach the socket, so it is not left listening.
+    await server.close()
+    throw error
   }
 }

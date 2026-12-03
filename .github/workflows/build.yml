@@ -40,7 +40,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # The kernel's ssh agent on a named pipe, as Windows' own OpenSSH reaches it (packages/kernel/src/ssh/agent.ts),
-      # and the askpass batch file run through cmd.exe as that ssh runs it; the other unit tests run on Linux only.
+      # and the askpass executable run with a server's hostile prompt as that ssh runs it; the other unit tests run on Linux only.
       - name: SSH agent and askpass with Windows OpenSSH
         if: runner.os == 'Windows'
         run: pnpm test:unit packages/kernel/src/ssh/agent.test.ts packages/kernel/src/ssh/askpass.test.ts
