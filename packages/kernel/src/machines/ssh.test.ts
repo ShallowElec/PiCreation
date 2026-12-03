@@ -185,6 +185,7 @@ sleep 600 & wait
       keyProtection: 'vault',
       ssh,
       backends,
+      held: () => undefined,
       name: 'A',
       enabled: () => true,
       log: () => undefined,
