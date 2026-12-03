@@ -29,6 +29,10 @@ export class RunFailure extends Error {
   }
 }
 
+/** A fix as a page sees it: its label, and the machine whose card the page opens for one the person does there. */
+const shownFix = ({ label, action }: Fix): { label: string; machine?: string } =>
+  action.kind === 'machineCard' ? { label, machine: action.machine } : { label }
+
 /** Who started a run, and in which agent turn or task, so what it spends is put down to them. */
 export interface RunOrigin {
   actor: Actor
@@ -101,7 +105,7 @@ export class RunQueue {
     }
     for (const job of this.#waiting) states.push({ node: job.node, state: 'queued', ...(job.cost ? { cost: job.cost.cost } : {}) })
     for (const [node, { message, fixes }] of this.#failed)
-      states.push({ node, state: 'failed', message, ...(fixes.length ? { fixes: fixes.map(({ label }) => ({ label })) } : {}) })
+      states.push({ node, state: 'failed', message, ...(fixes.length ? { fixes: fixes.map(shownFix) } : {}) })
     return states
   }
 

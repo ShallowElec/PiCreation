@@ -7,6 +7,7 @@
 import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { copyFile, link, mkdir, readdir, readFile, rm, stat, statfs, writeFile } from 'node:fs/promises'
+import { uptime } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import type { Choice, GenerateRequest, ModelEntry } from '@picreation/plugin-api'
 import { z } from 'zod'
@@ -14,6 +15,7 @@ import type { Backends } from './backend'
 import { requestSchema, within, type Downloads } from './downloads'
 import type { FileStore } from './fileStore'
 import type { Gpu } from './gpu/probe'
+import type { IdleShutdown } from './idleShutdown'
 import { toldSchema, type ModelLibrary } from './modelLibrary'
 import { writeAtomic } from './project'
 import type { BackendInfo } from './shared/api'
@@ -125,6 +127,7 @@ export function workerRoutes({
   state,
   library,
   queue,
+  idle,
 }: {
   version: string
   dataDir: string
@@ -137,6 +140,7 @@ export function workerRoutes({
   state: () => WorkerState
   library: Pick<ModelLibrary, 'dir' | 'list' | 'downloaded'>
   queue: Pick<Downloads, 'add'>
+  idle: Pick<IdleShutdown, 'set' | 'keep' | 'soon'>
 }): Handlers<typeof workerCalls> {
   // Nothing reads the inputs of a request only asked about, so they are named in a folder of the worker's own.
   const asked = (request: AskedRequest): GenerateRequest => ({
@@ -153,7 +157,16 @@ export function workerRoutes({
   return {
     async workerHello() {
       const { bavail, blocks, bsize } = await statfs(dataDir)
-      return { protocol: WORKER_PROTOCOL, version, gpus: await gpu.devices(), free: bavail * bsize, size: blocks * bsize }
+      const now = Date.now()
+      return {
+        protocol: WORKER_PROTOCOL,
+        version,
+        gpus: await gpu.devices(),
+        free: bavail * bsize,
+        size: blocks * bsize,
+        bootedAt: now - uptime() * 1000,
+        now,
+      }
     },
     workerClaim: (client, name, takeOver) => jobs.claim(client, name, takeOver),
     workerState: state,
@@ -182,6 +195,9 @@ export function workerRoutes({
       })
       await library.downloaded(to, { sha256, ...model })
     },
+    idleSettings: (settings) => idle.set(settings),
+    idleKeep: (minutes) => idle.keep(minutes),
+    idleShutdown: () => idle.soon(),
   }
 }
 

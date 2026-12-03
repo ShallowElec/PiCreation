@@ -32,7 +32,7 @@ import type { Step } from '../shared/steps'
 import { tidyMoves } from '../shared/tidy'
 import type { Views } from '../views'
 import { handle } from './handles'
-import type { ToolContext, ToolDef, ToolResult } from './registry'
+import type { Confirm, ToolContext, ToolDef, ToolResult } from './registry'
 
 export interface EditToolsOptions {
   views: Pick<Views, 'of' | 'active' | 'command'>
@@ -42,6 +42,8 @@ export interface EditToolsOptions {
   newRecipe(prompt: string): Recipe
   /** Runs `model` on `backend` from now on, for the person too, as the 运行于 control does. */
   runOn(model: string, backend: string): Promise<void>
+  /** The name of `backend` when it runs on a machine billed by the time; undefined for any other. */
+  billed(backend: string): string | undefined
   /** Makes ids for edit steps. */
   newId(): string
   /** The edit steps of the plugins turned on. */
@@ -335,6 +337,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     input: createInput,
     source: 'builtin',
     targets: ({ beside }) => beside ?? [],
+    confirm: ({ pictures: wanted }) => billedPlaces(wanted.map((p) => p.runsOn)),
     async run({ pictures: wanted, beside }, ctx) {
       const doc = ctx.session.bus.document
       const offering = catalog()
@@ -416,6 +419,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     input: editInput,
     source: 'builtin',
     targets: ({ items }) => items,
+    confirm: ({ runsOn }) => billedPlaces([runsOn]),
     async run({ items, prompt, runsOn, ...fields }, ctx) {
       const offering = catalog()
       const placed = new Map<string, string>()
@@ -437,6 +441,15 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       })
       return { ...result, text: result.text + (await runOn(placed)) }
     },
+  }
+
+  /**
+   * The question before a model is sent to run on a machine billed by the time, which costs money for as long as it
+   * runs: only the person sends runs there unasked.
+   */
+  function billedPlaces(places: (string | undefined)[]): Confirm | undefined {
+    const names = [...new Set(places.flatMap((place) => (place === undefined ? [] : (options.billed(place) ?? []))))]
+    return names.length ? { title: `改到按时计费的「${names.join('」「')}」上运行`, accept: '允许', danger: true } : undefined
   }
 
   /** Keeps where each model of `placed` runs, and says so. */

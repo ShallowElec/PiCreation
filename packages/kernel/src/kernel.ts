@@ -8,7 +8,7 @@
 import { SKILLS_DIR } from '@picreation/agent/skills'
 import type { LoginProvider, LogLevel, ModelEntry } from '@picreation/plugin-api'
 import { SYSTEM_PROMPT, type AgentModels } from '@picreation/agent'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, stat } from 'node:fs/promises'
 import { hostname } from 'node:os'
 import { basename, join } from 'node:path'
 import { APP_MANIFEST, APP_NODE_TYPES } from './appManifest'
@@ -32,6 +32,8 @@ import { ImageFormats } from './imageFormats'
 import { Logs } from './logs'
 import { MachineDrafts, nodeRelease, probeTargets } from './machines/adding'
 import { makeBundle, type Bundle } from './machines/bundle'
+import { LEDGER, Ledger } from './ledger'
+import { projectCharge } from './machines/billing'
 import { Machines } from './machines/machines'
 import { MachineModels } from './machines/models'
 import { SshHome } from './machines/ssh'
@@ -49,6 +51,7 @@ import { CATALOG_URL, PluginCatalog } from './pluginCatalog'
 import { PluginManager } from './pluginManager'
 import { ProcessSupervisor } from './processes'
 import { PrefsStore } from './prefs'
+import { PROJECT_FILE } from './project'
 import { Projects } from './projects'
 import { ProviderHealth } from './providerHealth'
 import { PythonEnvs } from './pythonEnvs'
@@ -108,6 +111,7 @@ import { ToolRegistry } from './tools/registry'
 import { Views } from './views'
 import { listedByWorker, sweepTakeovers, workerDispatch, workerRoutes } from './worker'
 import { WorkerJobs } from './workerJobs'
+import { haltMachine, IdleShutdown, underway } from './idleShutdown'
 import { workerCalls } from './shared/calls/worker'
 import { NEW_PROJECT, recordInstall, Workspace } from './workspace'
 
@@ -268,7 +272,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   let session: Session | null = null
   // A worker's outputs outlive a restart, as its client may fetch them later, and sit on the data folder's disk.
   const requests = await RequestFolders.create(options.worker ? join(dataDir, 'requests') : undefined)
-  const files = options.worker ? new FileStore(join(dataDir, 'store')) : null
+  const files = options.worker ? new FileStore(join(dataDir, 'store'), () => idle?.activity()) : null
   // Made before the GPU's arbiter, which tells it whose turn it is, and given the backends, made later, when it runs a job.
   const jobs = files
     ? new WorkerJobs({
@@ -279,6 +283,25 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         turn: () => gpuArbiter.holders().find((holder) => holder.busy)?.plugin,
         now: Date.now,
         log: (message) => logs.add('kernel', 'warn', message),
+        activity: () => idle?.activity(),
+      })
+    : null
+  const idle = jobs
+    ? new IdleShutdown({
+        file: join(dataDir, 'idle.json'),
+        busy: () =>
+          underway({
+            jobs: jobs.busy(),
+            uploads: files?.putting ?? 0,
+            downloads: queue.list(),
+            components: components.list(),
+            envs: envs.list(),
+          }),
+        now: Date.now,
+        // Tests and the E2E run workers with the fake backend on the developer's own computer, which must stay on.
+        halt: options.fakeBackend ? async () => logs.add('kernel', 'info', 'a test worker does not shut its computer down') : haltMachine,
+        changed: (state) => emit('idle', state),
+        log: (message) => logs.add('kernel', 'info', message),
       })
     : null
   /** Something the user should hear about when a page first loads, such as why their last project did not open. */
@@ -348,7 +371,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const components = new Components(
     join(dataDir, 'components'),
     network,
-    (list) => emit('components', list),
+    (list) => {
+      emit('components', list)
+      idle?.activity()
+    },
     // Only a plugin's `need` waits for a plugin, and none runs before `plugins` is made below.
     { declared: () => contributions.list('components', { enabled: true }), settled: (plugin) => plugins.settled(plugin) },
     thisMachine,
@@ -371,6 +397,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     changed: (list) => {
       emit('envs', list)
       plugins.envs(list)
+      idle?.activity()
     },
     warn: (message) => logs.add('kernel', 'warn', message),
   })
@@ -408,6 +435,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       changed: (list) => {
         emit('downloads', downloads())
         plugins.downloads(list)
+        idle?.activity()
       },
       finished: async ({ file, urls, sha256, model, folder }, served) => {
         // One queued before the person moved downloads elsewhere finishes where it was queued for.
@@ -564,6 +592,24 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     enabled: () => preferences().remoteMachines,
     emit: (state) => emit('machines', state),
     log: (message) => logs.add('kernel', 'warn', message),
+    project: () => session?.project.dir,
+    charge: projectCharge({
+      open: () => session?.project.dir,
+      gate: (s) => spend.run({ ...s, actor: 'user' }).then(() => undefined),
+      ledger: async (project) => {
+        const there = await stat(join(project, PROJECT_FILE)).catch((error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT') return null
+          throw error
+        })
+        return there && Ledger.open(join(project, LEDGER), (message) => logs.add('kernel', 'warn', message))
+      },
+    }),
+    // With no project open there is no budget to weigh against, as the budget holds each project.
+    approve: async (s, client) => {
+      if (session) await spend.run({ ...s, actor: 'user', ...(client === undefined ? {} : { client }) })
+      else await s.spend()
+    },
+    budget: () => preferences().budget,
   })
   const machineModels = new MachineModels({
     machine: (id) => machines.machine(id),
@@ -685,6 +731,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     catalog: () => backends.info(),
     newRecipe: (prompt) => newPictureRecipe(settings(), backends.info(), prompt),
     runOn: (model, backend) => backends.runOn(model, backend),
+    billed: (backend) => backends.info().backends.find((b) => b.id === backend && b.billed)?.name,
     newId: randomUUID,
     steps: () => contributions.list('editSteps', { enabled: true }),
   }))
@@ -841,7 +888,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   } satisfies Handlers<typeof CALLS>
   const { calls, dispatch } = bindCalls(CALLS, handlers)
   const answer =
-    files && jobs
+    files && jobs && idle
       ? workerDispatch(
           bindCalls(
             workerCalls,
@@ -855,6 +902,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
               checks: join(requests.root, 'check'),
               library,
               queue,
+              idle,
               state: () => ({
                 backend: listedByWorker(backends.info(), library.list()),
                 models: { ...library.state(), updates: updates.current() },
@@ -863,6 +911,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
                 envs: envs.list(),
                 gpu: gpuMonitor.state(),
                 plugins: plugins.info(),
+                idle: idle.state(),
               }),
             }),
           ).dispatch,
@@ -917,6 +966,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     async close() {
       // Before the plugins stop, so the jobs they were running are found interrupted at the next start, not failed.
       jobs?.close()
+      idle?.close()
       clearInterval(sweeping)
       await remote.close()
       clearInterval(checking)
@@ -999,6 +1049,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     .catch((error: unknown) =>
       logs.add('kernel', 'error', `could not load the plugins: ${error instanceof Error ? error.message : String(error)}`),
     )
+  await idle?.load()
   // Its queued jobs wait for their backends to start.
   await jobs?.open()
   const sweep = () =>

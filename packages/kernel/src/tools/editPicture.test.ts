@@ -159,7 +159,7 @@ async function setup(answers: AskAnswer['action'][] = []) {
   const newId = () => `step-${++ids}`
   editPicture({ registry, steps: () => steps, newId }).sync()
   const views = { of: unused, active: unused, command: unused }
-  for (const tool of editTools({ views, catalog: unused, newRecipe: unused, runOn: unused, newId, steps: () => steps }))
+  for (const tool of editTools({ views, catalog: unused, newRecipe: unused, runOn: unused, billed: unused, newId, steps: () => steps }))
     registry.register(tool)
   const spend = new SpendGate({ session: () => session, budget: () => null, ask, warn: unused })
   const dispatcher = new Dispatcher({
