@@ -205,11 +205,7 @@ it.each([
   await writeFile(join(dir, 'data', 'prefs.json'), JSON.stringify({ preferences }))
   const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })
   try {
-    const listed = await kernel.machinesList().then(
-      () => true,
-      () => false,
-    )
-    expect(listed).toBe(offered)
+    await expect(kernel.machinesList())[offered ? 'resolves' : 'rejects'].toMatchObject(offered ? {} : { code: 'refused' })
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })
