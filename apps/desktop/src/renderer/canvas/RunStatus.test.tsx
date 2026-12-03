@@ -1,13 +1,14 @@
 import type { RunState, Session } from '@picreation/kernel/shared/api'
+import type { MachineInfo, MachineState } from '@picreation/kernel/shared/calls/machines'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import type { ReactNode } from 'react'
-import { expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { useCardContent } from './Layers'
 import { NodeBar } from './RecipeBar'
-import { vramLine } from './RunStatus'
+import { RunStatus, vramLine } from './RunStatus'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -99,4 +100,52 @@ it.each(Object.keys(PLACES))('the %s offers no fixes to a page that may not run'
   const page = mount(PLACES[place]!(storeWith(['view'])))
   expect(page.text()).toContain('生成失败：显存不足')
   expect(page.said()).not.toContain('改用 768×768')
+})
+
+const NOW = 1_000_000
+
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+/** The status of a run 40 % through on remote machine 机房, which is in `state` and billed or not. */
+function shown(state: MachineState, billed: boolean) {
+  vi.useFakeTimers({ now: NOW, toFake: ['Date'] })
+  const machine: MachineInfo = {
+    id: 'm-aaaaaaaaaa',
+    name: '机房',
+    transport: { kind: 'direct', url: 'http://127.0.0.1:9' },
+    billed,
+    state,
+    engines: [],
+    models: 0,
+  }
+  const session = { runs: [], backend: { backends: [] }, contributions: { entries: [] }, principal: { scopes: ['view', 'manage'] } }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  store.set({ machines: { keyProtection: 'keychain', machines: [machine] } })
+  const run: RunState = { node: 'n', state: 'running', progress: 0.4, phase: '连接中断，任务在远程继续', machine: machine.id }
+  return mount(<RunStatus store={store} status={{ text: '生成中 40%', bad: false }} run={run} className="bar-status" />).text()
+}
+
+it.each<[string, MachineState, boolean, string[], string[]]>([
+  ['connected shows how far it is', { state: 'connected' }, true, ['生成中 40%'], ['连接中断', '仍在计费']],
+  [
+    'lost says the job goes on there, how often and when it is tried again',
+    { state: 'lost', retries: 2, retryAt: NOW + 8000 },
+    false,
+    ['连接中断，任务在远程继续', '已重试2 次', '下次8 秒后', '机房'],
+    ['生成中 40%', '结果留在远程', '仍在计费'],
+  ],
+  [
+    'lost and billed by the time says too that its results wait there and the time is still paid for',
+    { state: 'lost', retries: 0, retryAt: NOW + 1000 },
+    true,
+    ['连接中断，任务在远程继续', '下次1 秒后', '结果留在远程', '仍在计费'],
+    ['已重试'],
+  ],
+  ['disconnected by the person says the job goes on there', { state: 'disconnected' }, false, ['连接中断，任务在远程继续'], ['已重试']],
+])('a run on a remote machine that is %s', (_, state, billed, says, not) => {
+  const text = shown(state, billed)
+  for (const words of says) expect(text).toContain(words)
+  for (const words of not) expect(text).not.toContain(words)
 })

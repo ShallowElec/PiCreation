@@ -115,8 +115,11 @@ function shorterDuration(duration: number, limits: Limits | undefined): number |
 }
 
 export interface GpuRunDeps {
-  /** Whether `model` runs at a provider, and the limits its catalog gives it; undefined when no backend offers it. */
-  model(model: string): { cloud: boolean; limits?: Limits } | undefined
+  /**
+   * Whether `model` runs at a provider or on a remote machine (by id), and the limits its catalog gives it; undefined
+   * when no backend offers it.
+   */
+  model(model: string): { cloud: boolean; machine?: string; limits?: Limits } | undefined
   /** The settings `plugin` declares, with what the user set. */
   settings(plugin: string): PluginSetting[]
   /** Who holds the GPU's memory, as last looked. */
@@ -124,14 +127,17 @@ export interface GpuRunDeps {
 }
 
 /**
- * `runner` with the GPU in view: a run on this machine reports the memory in use on the GPU with its progress, and a
- * run whose plugin failed with a code fails with the fixes for it.
+ * `runner` with the GPU in view: a run on this machine reports the memory in use on the GPU with its progress, one on a
+ * remote machine which machine it is on, and a run whose plugin failed with a code fails with the fixes for it.
  */
 export function gpuRunner(runner: Runner, deps: GpuRunDeps): Runner {
   return {
     generate: async (job, hooks) => {
-      const local = deps.model(job.recipe.model)?.cloud === false
+      const place = deps.model(job.recipe.model)
+      const machine = place?.machine
+      const local = place?.cloud === false && machine === undefined
       const progress: typeof hooks.progress = (p) => {
+        if (machine !== undefined) return hooks.progress({ ...p, machine })
         const device = local ? deps.gpu().devices[0] : undefined
         const used = device?.usedBytes
         hooks.progress(device && used !== undefined ? { ...p, vram: { usedBytes: used, totalBytes: device.totalBytes } } : p)
