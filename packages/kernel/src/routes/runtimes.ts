@@ -75,6 +75,7 @@ export function runtimesRoutes({
       requireScope(ctx.principal, action.kind === 'recipe' ? 'edit' : 'manage')
       // The model takes a while to get there, so the run is not tried again now; the download shows in the list.
       if (action.kind === 'machineDownload') return void (await machineModels.download(action.machine, action.model))
+      if (action.kind === 'machineCard') throw new KernelError('refused', '这个修复要在机器的卡片上改')
       if (action.kind === 'free') await gpuArbiter.free(action.plugin)
       else if (action.kind === 'setting') await plugins.saveSetting(action.plugin, action.setting, action.value)
       else {

@@ -12,6 +12,7 @@ import { extname, join } from 'node:path'
 import type {
   BackendCatalog,
   CheckResult,
+  Cost,
   GenerateRequest,
   JobState,
   LibraryState,
@@ -23,9 +24,18 @@ import type {
 import { z } from 'zod'
 import type { BackendCalls, Backends, Call } from '../backend'
 import type { HeldModel } from '../modelLibrary'
+import { RunFailure } from '../runs'
 import type { BackendInfo, GpuState, Plugins } from '../shared/api'
-import type { MachineHardware, MachineInfo, MachineState, NewMachine, TransportConfig } from '../shared/calls/machines'
-import { inputsOf, mapInputs, type JobSummary, type WorkerClaim, type WorkerHello, type WorkerState } from '../shared/calls/worker'
+import type { MachineCap, MachineHardware, MachineInfo, MachineState, NewMachine, TransportConfig } from '../shared/calls/machines'
+import {
+  inputsOf,
+  mapInputs,
+  type IdleState,
+  type JobSummary,
+  type WorkerClaim,
+  type WorkerHello,
+  type WorkerState,
+} from '../shared/calls/worker'
 import { ASSET_TYPES } from '../shared/image'
 import {
   cardSchema,
@@ -37,7 +47,9 @@ import {
   type NetSettings,
 } from '../shared/models'
 import { KernelError } from '../shared/rpc'
+import type { Spend } from '../spend'
 import { WORKER_PROTOCOL } from '../worker'
+import { costOf, INCREMENT_MS, MachineBilling } from './billing'
 import { Unreachable, WorkerClient } from './client'
 import { lacking } from './models'
 import type { Transport, WorkerUpdates } from './transport'
@@ -61,7 +73,8 @@ export interface Pending {
 }
 
 /** A machine as `machines.json` keeps it, with its token, which the file does not hold. */
-export interface MachineRecord extends Omit<NewMachine, 'transport'>, Pick<MachineInfo, 'cap' | 'idleMinutes'>, MachineHardware {
+export interface MachineRecord
+  extends Omit<NewMachine, 'transport'>, Pick<MachineInfo, 'cap' | 'idleMinutes' | 'idleShutdown'>, MachineHardware {
   id: string
   transport: TransportConfig
   known?: KnownBackend[]
@@ -72,7 +85,14 @@ export interface MachineRecord extends Omit<NewMachine, 'transport'>, Pick<Machi
   logins?: Record<string, boolean>
   /** How fast a file of a run or a model last went to the worker, in bytes per second: what an upload's time is told by. */
   upload?: number
+  /** The folder of the project that last ran something on it, which its standing time is charged to. */
+  lastProject?: string
 }
+
+/** Idle minutes a machine is added with, and assumed for one that has none. */
+const IDLE_MINUTES = 15
+/** About how long a machine takes to start and be reached, which connecting to one is estimated with. */
+const STARTING_MINUTES = 2
 
 /**
  * Bringing the machine's worker to this app's version, from finding it older until the new one is connected. It is
@@ -122,6 +142,14 @@ export interface MachineDeps {
   log(message: string): void
   /** How long to wait before trying to reconnect the `attempt`th time in a row, from 1. */
   retryMs(attempt: number): number
+  /** The open project's folder, which a run on the machine ending now was part of; undefined while none is open. */
+  project(): string | undefined
+  /** Charges a spend to the project in folder `project`, or the open one (`billing.ts`). */
+  charge(project: string | undefined, spend: Spend): Promise<void>
+  /** Puts `spend` through the spend gate as the person's, asking page `client`; rejects when it is refused. */
+  approve(spend: Spend, client?: string): Promise<void>
+  /** The project budget, whose currency a rate counts toward only if it is the same. */
+  budget(): Cost | null
 }
 
 /** The job a run handed over names. */
@@ -237,6 +265,12 @@ function checked<T>(schema: z.ZodType<T>, value: unknown): T {
 const heard = <T>(schema: z.ZodType<T>, data: string): T => checked(schema, JSON.parse(data))
 
 const diskSchema = z.object({ free: z.number().nonnegative(), size: z.number().nonnegative() })
+const instant = z.number().nonnegative()
+const idleSchema = z.object({
+  since: instant.nullable(),
+  shutdownAt: instant.nullable(),
+  shutdown: z.object({ at: instant, failed: z.string().max(2000).optional() }).optional(),
+}) satisfies z.ZodType<IdleState>
 /** The worker's GPUs, which pages show as they are: names and figures only. */
 const gpuDevices = z.array(
   z.object({
@@ -355,10 +389,26 @@ export class Machine {
   #submitting = 0
   readonly #handing = new Set<string>()
   #updatePoll: NodeJS.Timeout | undefined
+  readonly #billing: MachineBilling
+  /** Charges the standing time as the session goes on. */
+  #increments: NodeJS.Timeout | undefined
+  /** The worker's idle time while connected. */
+  #idle: IdleState | null = null
+  /** The worker was told to shut down after its jobs, as the session reached its cap. */
+  #capTold = false
 
   constructor(record: MachineRecord, deps: MachineDeps) {
     this.#record = record
     this.#d = deps
+    this.#billing = new MachineBilling(
+      {
+        now: Date.now,
+        machine: () => this.#record,
+        charge: (project, spend) => this.#d.charge(project, spend),
+        log: (message) => this.#d.log(`machine ${this.id}: ${message}`),
+      },
+      record.lastProject,
+    )
   }
 
   get id(): string {
@@ -370,7 +420,16 @@ export class Machine {
   }
 
   info(): MachineInfo {
-    const { known, pending: _pending, models, logins: _logins, upload: _upload, transport: t, ...shown } = this.#record
+    const {
+      known,
+      pending: _pending,
+      models,
+      logins: _logins,
+      upload: _upload,
+      lastProject: _project,
+      transport: t,
+      ...shown
+    } = this.#record
     const transport: MachineInfo['transport'] =
       t.kind === 'direct' ? { kind: t.kind, url: t.url } : { kind: t.kind, host: t.host, port: t.port, user: t.user, dataDir: t.dataDir }
     const connected = this.#connectedNow()
@@ -380,6 +439,8 @@ export class Machine {
       ready: connected && b.catalog.ready,
       ...(b.catalog.problem ? { problem: b.catalog.problem } : {}),
     }))
+    const session = this.#billing.info()
+    const budget = this.#d.budget()
     return {
       ...shown,
       transport,
@@ -387,6 +448,9 @@ export class Machine {
       engines,
       models: (models ?? []).filter((m) => m.present).length,
       ...(this.#update ? { update: this.#update.switching ? ('switching' as const) : ('waiting' as const) } : {}),
+      ...(session ? { session } : {}),
+      ...(this.#idle && connected ? { idle: this.#idle } : {}),
+      ...(budget && shown.rate && shown.rate.currency !== budget.currency ? { budgetCounted: false as const } : {}),
     }
   }
 
@@ -432,6 +496,29 @@ export class Machine {
     this.#declare()
   }
 
+  /**
+   * Connects as the person asks: a machine billed at a rate is first weighed by the spend gate at what starting it and
+   * waiting out its idle time cost, asking page `client` past the budget, and stays disconnected when that is refused.
+   * One already connected or being reconnected is in a session, which this does not begin again.
+   */
+  async connect(takeOver = false, client?: string): Promise<void> {
+    const { rate, billed, name, idleMinutes = IDLE_MINUTES } = this.#record
+    if (!billed || !rate || this.#loop) return this.start(takeOver)
+    await this.#d.approve(
+      {
+        kind: 'spend',
+        title: `连接「${name}」`,
+        estimate: async () => [costOf(rate, (STARTING_MINUTES + idleMinutes) * 60)],
+        spend: async () => {
+          this.start(takeOver)
+          // What the machine costs is charged as it runs (`billing.ts`), not here.
+          return []
+        },
+      },
+      client,
+    )
+  }
+
   /** Connects, and keeps the connection up until `stop`; with `takeOver`, also when another computer uses the worker. */
   start(takeOver = false): void {
     this.#gone = null
@@ -459,6 +546,10 @@ export class Machine {
     const transport = this.#transport
     this.#transport = null
     await transport?.close()
+    clearInterval(this.#increments)
+    this.#idle = null
+    await this.#billing.end()
+    this.#d.shown()
   }
 
   /**
@@ -629,6 +720,10 @@ export class Machine {
           this.#gpus(JSON.parse(data) as GpuState)
           continue
         }
+        if (type === 'idle') {
+          this.#idleHeard(heard(idleSchema, data))
+          continue
+        }
         if (type === 'backend') state = { ...state, backend: JSON.parse(data) as BackendInfo }
         else if (type === 'plugins') state = { ...state, plugins: JSON.parse(data) as Plugins }
         else continue
@@ -647,9 +742,12 @@ export class Machine {
         this.#hold(state.models.models, true)
         this.#heardDownloads(state.downloads.downloads, state.downloads.net)
         await this.#mirror(client)
+        this.#idle = checked(idleSchema.nullable(), state.idle ?? null)
+        await this.#idleSettings(client)
       }
       this.#client = client
       this.#set({ state: 'connected' })
+      this.#began()
       const update = this.#update
       if (update) void this.#prepare(update)
       await follow
@@ -793,6 +891,89 @@ export class Machine {
     }
   }
 
+  /** A session begins once the worker is first reached after a connect, with its standing time charged as it goes. */
+  #began(): void {
+    if (this.#billing.info()) return
+    this.#capTold = false
+    this.#billing.begin()
+    this.#capCheck()
+    this.#increments = setInterval(() => {
+      void this.#billing.settle()
+      this.#capCheck()
+    }, INCREMENT_MS)
+    this.#increments.unref()
+    this.#d.shown()
+  }
+
+  /**
+   * The worker's idle time changed. A shutdown it began in this session ends the session then, and the connection: the
+   * machine is going down, and the person connects again once it is back.
+   */
+  #idleHeard(idle: IdleState): void {
+    this.#idle = idle
+    const { shutdown } = idle
+    const session = this.#billing.info()
+    if (shutdown && shutdown.failed === undefined && session && shutdown.at >= session.startedAt) {
+      void this.#billing.end(shutdown.at)
+      void this.stop()
+      return
+    }
+    this.#d.shown()
+  }
+
+  /** Tells the worker whether and when to shut the machine down once idle, as the person set it here. */
+  async #idleSettings(client: WorkerClient): Promise<void> {
+    const settings = { shutdown: this.#record.idleShutdown === true, minutes: this.#record.idleMinutes ?? IDLE_MINUTES }
+    try {
+      await client.call('idleSettings', [settings])
+    } catch (error) {
+      // The machine still runs pictures; it is not shut down when idle, which its card shows, and the next connect tries again.
+      if (!(error instanceof KernelError)) throw error
+      this.#d.log(`machine ${this.id}: the worker refused the idle settings: ${error.message}`)
+    }
+  }
+
+  /**
+   * Changes how the machine is billed and shut down: with a rate it is billed by the time, without one it is not. A
+   * connected worker hears the idle settings at once.
+   */
+  async settings(changes: { rate?: Cost | null; cap?: MachineCap | null; idleMinutes?: number; idleShutdown?: boolean }): Promise<void> {
+    const { rate: _rate, cap: _cap, ...record } = this.#record
+    const rate = changes.rate === undefined ? _rate : (changes.rate ?? undefined)
+    const cap = changes.cap === undefined ? _cap : (changes.cap ?? undefined)
+    this.#record = {
+      ...record,
+      ...(changes.idleMinutes === undefined ? {} : { idleMinutes: changes.idleMinutes }),
+      ...(changes.idleShutdown === undefined ? {} : { idleShutdown: changes.idleShutdown }),
+      billed: rate !== undefined,
+      ...(rate ? { rate } : {}),
+      ...(cap ? { cap } : {}),
+    }
+    this.#d.changed()
+    // Whether it is billed decides whether a run lands there unasked.
+    this.#declare()
+    if (this.#client) await this.#idleSettings(this.#client)
+    this.#capCheck()
+  }
+
+  /** Keeps the machine on `minutes` longer than idle shutdown would; refused while it is not connected. */
+  async keep(minutes: number): Promise<void> {
+    await this.call('idleKeep', [minutes])
+  }
+
+  /** Once the session reached its cap, a worker that shuts down when idle does so after its jobs; told once a session. */
+  #capCheck(): void {
+    const client = this.#client
+    if (this.#capTold || !client || !this.#record.idleShutdown || this.#billing.capped() === null) return
+    this.#capTold = true
+    client.call('idleShutdown', []).catch((error: unknown) => {
+      this.#capTold = false
+      this.#d.log(
+        `machine ${this.id}: could not have the worker shut down at its cap: ${error instanceof Error ? error.message : String(error)}`,
+      )
+    })
+  }
+
   /** The mirror choice here changed: a connected worker follows it now, any other once connected. */
   async mirrorsChanged(): Promise<void> {
     try {
@@ -813,7 +994,7 @@ export class Machine {
    * Rejects, saying why, once connecting failed, the machine works for another computer, or `signal` aborts.
    */
   async reach(signal: AbortSignal): Promise<WorkerClient> {
-    if (!this.#client && !this.#loop) this.start()
+    if (!this.#client && !this.#loop) await this.connect()
     while (!this.#client) {
       const { state } = this.#state
       if (this.#gone !== null) throw new KernelError('unavailable', this.#gone)
@@ -1053,6 +1234,9 @@ export class Machine {
           await this.#changed(call.signal)
           if (call.signal.aborted) throw call.signal.reason
         }
+        // A job already running finishes past the cap; only new ones are refused.
+        const capped = this.#billing.capped()
+        if (capped) throw new RunFailure(capped, [{ label: '提高上限', action: { kind: 'machineCard', machine: this.id } }])
         // A new run is refused at once while the machine is not connected; one handed over waits for it below.
         const client = this.#connected()
         this.#submitting += 1
@@ -1063,12 +1247,34 @@ export class Machine {
         }
         call.submitted({ machine: this.id, job } satisfies Handed)
       }
-      const made = await this.#follow(job, request, call)
-      // Its job is acknowledged once the kernel stored what it made (`taken`), which an update waits for.
-      this.#handing.add(job)
-      return made
+      return await this.#followed(job, request, call)
     } finally {
       void this.#tryUpdate()
+    }
+  }
+
+  /**
+   * Follows job `job` to its end, as `#follow`, counting its time on the GPU in the session; a billed machine's rate
+   * makes that what the run cost. Its standing time goes to the project open as it ends from then on.
+   */
+  async #followed(job: string, request: GenerateRequest, call: Call): Promise<Made> {
+    this.#billing.runStarted()
+    let gpuSeconds = 0
+    try {
+      const made = await this.#follow(job, request, call)
+      gpuSeconds = made.gpuSeconds ?? 0
+      // Its job is acknowledged once the kernel stored what it made (`taken`), which an update waits for.
+      this.#handing.add(job)
+      const { billed, rate } = this.#record
+      return billed && rate ? { ...made, cost: costOf(rate, gpuSeconds) } : made
+    } finally {
+      this.#billing.runEnded(gpuSeconds, this.#d.project())
+      if (this.#billing.project !== this.#record.lastProject) {
+        this.#record = { ...this.#record, ...(this.#billing.project === undefined ? {} : { lastProject: this.#billing.project }) }
+        this.#d.changed()
+      }
+      this.#capCheck()
+      this.#d.shown()
     }
   }
 

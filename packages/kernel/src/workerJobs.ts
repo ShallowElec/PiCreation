@@ -48,6 +48,8 @@ export interface JobsDeps {
   turn(): string | undefined
   now(): number
   log(message: string): void
+  /** A job was queued, started or ended, or a queued one removed: whether the worker is `busy` may have changed. */
+  activity?(): void
 }
 
 interface Job {
@@ -246,7 +248,13 @@ export class WorkerJobs {
     })
     this.#queue.push(job)
     this.#pump()
+    this.#deps.activity?.()
     return id
+  }
+
+  /** Whether a job runs or waits its turn. */
+  busy(): boolean {
+    return this.#running !== undefined || this.#queue.length > 0
   }
 
   #pump(): void {
@@ -258,6 +266,7 @@ export class WorkerJobs {
       .finally(() => {
         this.#running = undefined
         this.#pump()
+        this.#deps.activity?.()
       })
   }
 
@@ -391,6 +400,7 @@ export class WorkerJobs {
     if (job.status !== 'queued') return
     this.#queue = this.#queue.filter((queued) => queued !== job)
     this.#jobs.delete(id)
+    this.#deps.activity?.()
     // Its first line may still be on its way to the disk.
     await job.writing
     await rm(this.#file(id), { force: true })

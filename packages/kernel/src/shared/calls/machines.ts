@@ -3,8 +3,10 @@
  * refused while the preference `remoteMachines` is off.
  */
 import { z } from 'zod'
+import type { Cost } from '@picreation/plugin-api'
 import type { GpuState } from '../api'
 import { call, type CallTable } from '../rpc'
+import type { IdleState } from './worker'
 
 /** A machine's id: `m-` and 10 base32 digits the kernel picks, so renaming a machine changes no place a recipe runs on. */
 export const MACHINE_ID = /^m-[a-z2-7]{10}$/
@@ -64,8 +66,30 @@ export type MachineState =
   | { state: 'failed'; reason: string }
   | { state: 'in_use'; by: string }
 
-/** A billed machine's limit, in money or in hours since it was started; RC billing stops it there. */
+/**
+ * A billed machine's limit, in money or in hours since its session began: once there, it runs no new job, and shuts
+ * down after the one running when idle shutdown is on.
+ */
 const capSchema = z.union([money, z.strictObject({ hours: z.number().positive() })])
+export type MachineCap = z.infer<typeof capSchema>
+
+/** Minutes without a job after which idle shutdown turns a machine off, and how long 「保持开机」 keeps it on. */
+const minutes = z
+  .int()
+  .min(1)
+  .max(24 * 60)
+
+/**
+ * A machine's billing session, from its worker first being reached after a connect until it is shut down or lost for
+ * good: the time its runs held the GPU, the rest (starting, idle, installs, downloads), and what both cost at its rate,
+ * none without a rate.
+ */
+export interface MachineSession {
+  startedAt: number
+  runSeconds: number
+  standingSeconds: number
+  cost?: Cost
+}
 
 /**
  * What a put, or a model sent or downloaded to a worker, leaves free on the disk, so a run's outputs, the journal and the
@@ -94,9 +118,17 @@ export interface MachineEngine {
 export interface MachineInfo extends Omit<NewMachine, 'transport'>, MachineHardware {
   id: string
   transport: { kind: 'direct'; url: string } | ({ kind: 'ssh'; dataDir: string } & SshTarget)
-  cap?: z.infer<typeof capSchema>
-  /** Minutes without a job after which a billed machine is shut down. */
+  cap?: MachineCap
+  /** Minutes without a job after which the machine is shut down, with `idleShutdown` on. */
   idleMinutes?: number
+  /** Its worker shuts it down after `idleMinutes` without a job; off unless the person turned it on. */
+  idleShutdown?: boolean
+  /** Its billing session while there is one. */
+  session?: MachineSession
+  /** Its worker's idle time, as last heard while connected. */
+  idle?: IdleState
+  /** Its rate does not count toward the project budget, being in another currency, which is never converted. */
+  budgetCounted?: false
   state: MachineState
   /** Its worker's backends, as last heard. */
   engines: MachineEngine[]
@@ -221,12 +253,26 @@ export const machinesCalls = {
       dataDir: remoteFolder,
       rate: money.optional(),
       cap: capSchema.optional(),
-      idleMinutes: z
-        .int()
-        .min(1)
-        .max(24 * 60),
+      idleMinutes: minutes,
+      idleShutdown: z.boolean().optional(),
     }),
   ).returns<MachineInfo>(),
+  /**
+   * Changes how machine `machine` is billed and shut down; null takes a rate or a cap away. A machine with a rate is
+   * billed by the time.
+   */
+  machineSettings: call(
+    'manage',
+    machineId,
+    z.strictObject({
+      rate: money.nullable().optional(),
+      cap: capSchema.nullable().optional(),
+      idleMinutes: minutes.optional(),
+      idleShutdown: z.boolean().optional(),
+    }),
+  ).returns(),
+  /** Keeps machine `machine` on `minutes` longer than idle shutdown would: the billing pill's 「保持开机 +15 分钟」. */
+  machineKeep: call('manage', machineId, minutes).returns(),
   /**
    * Has machine `machine` download model `model` of the library from where it came from, as this machine would, through
    * its own queue and mirror rules; its site's login goes along only once the person agreed for that machine and site.

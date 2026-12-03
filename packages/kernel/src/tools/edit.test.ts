@@ -53,6 +53,7 @@ const catalog: Offering = {
   ...offers,
   models: [
     { id: 'm1', name: 'M1', tiers: ['high'], backend: 'local' },
+    { id: 'm1', name: 'M1', tiers: ['high'], backend: 'fake@m-aaaaaaaaaa' },
     { id: 'plain', name: 'Plain', tiers: ['high'], capabilities: ['text-to-image'] },
   ],
 }
@@ -107,6 +108,8 @@ async function setup(answer: AskAnswer['action'] = 'accept') {
     catalog: () => catalog,
     newRecipe: (prompt) => defaultRecipe(settings, catalog, prompt),
     runOn: async (model, backend) => void placed.push([model, backend]),
+    // The remote machine 机房 is rented by the hour.
+    billed: (backend) => (backend === 'fake@m-aaaaaaaaaa' ? '演示后端（机房）' : undefined),
     newId,
     steps: () => steps,
   })
@@ -217,6 +220,18 @@ describe('edit tools', () => {
     const refused = await call('edit_recipes', { items: ['p1'], runsOn: 'cloud' })
     expect(refused).toMatchObject({ isError: true, text: expect.stringContaining('Backend cloud does not offer m1') })
     expect(placed).toEqual([['m1', 'local']])
+  })
+
+  it.each([
+    ['create_pictures', { pictures: [{ prompt: '灯塔', runsOn: 'fake@m-aaaaaaaaaa' }] }],
+    ['edit_recipes', { items: ['p1'], runsOn: 'fake@m-aaaaaaaaaa' }],
+  ])('asks the person before %s sends a model to a machine billed by the time', async (tool, args) => {
+    const { call, asked, placed } = await setup('decline')
+    await call('create_pictures', { pictures: [{ prompt: '海浪' }] })
+    const refused = await call(tool, args)
+    expect(refused.isError).toBe(true)
+    expect(asked).toEqual([expect.objectContaining({ title: '改到按时计费的「演示后端（机房）」上运行', danger: true })])
+    expect(placed).toEqual([])
   })
 
   it('places new pictures in the view of the page the agent acts for, clear of the pictures there', async () => {

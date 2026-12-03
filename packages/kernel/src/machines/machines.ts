@@ -8,7 +8,8 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { readFile, rm } from 'node:fs/promises'
 import type { Backends } from '../backend'
 import { writeAtomic } from '../project'
-import type { KeyProtection, MachineInfo, MachinesState } from '../shared/calls/machines'
+import type { Cost } from '@picreation/plugin-api'
+import type { KeyProtection, MachineCap, MachineInfo, MachinesState } from '../shared/calls/machines'
 import type { DownloadGroup } from '../shared/models'
 import { KernelError } from '../shared/rpc'
 import type { KeyVault } from '../ssh/keys'
@@ -48,6 +49,10 @@ export interface MachinesDeps {
   held: MachineDeps['held']
   model: MachineDeps['model']
   mirrors: MachineDeps['mirrors']
+  project: MachineDeps['project']
+  charge: MachineDeps['charge']
+  approve: MachineDeps['approve']
+  budget: MachineDeps['budget']
   /** A machine's downloads changed (`downloads`). */
   downloadsChanged(): void
   /** This computer's name, which another computer that finds a machine in use reads. */
@@ -140,6 +145,10 @@ export class Machines {
       held: this.#d.held,
       model: this.#d.model,
       mirrors: this.#d.mirrors,
+      project: this.#d.project,
+      charge: this.#d.charge,
+      approve: this.#d.approve,
+      budget: this.#d.budget,
       downloadsChanged: this.#d.downloadsChanged,
       client: { id: this.#file?.client ?? '', name: this.#d.name },
       transport: (config) => transportOf(config, record.id, this.#d.ssh),
@@ -237,7 +246,7 @@ export class Machines {
   /**
    * Adds a machine and connects to it, under `id` when one was given to it while it was set up. Before the first, every
    * model with one place to run keeps it as chosen: a machine that has the same model would otherwise leave it to the
-   * person to pick one.
+   * person to pick one. A billed machine whose connecting the spend gate refused is added all the same, not connected.
    */
   async add(machine: NewRecord, id = newMachineId()): Promise<MachineInfo> {
     this.#enabled()
@@ -245,7 +254,10 @@ export class Machines {
     const added = this.#machine({ id, ...machine })
     this.#machines.set(added.id, added)
     await this.#save()
-    added.start()
+    await added.connect().catch((error: unknown) => {
+      if (!(error instanceof KernelError)) throw error
+      this.#d.log(`machine ${id} was added and not connected: ${error.message}`)
+    })
     return added.info()
   }
 
@@ -268,8 +280,21 @@ export class Machines {
     await this.#save()
   }
 
-  connect(id: string, takeOver = false): void {
-    this.#get(id).start(takeOver)
+  /** Connects to machine `id`, once the spend gate let a billed one connect, asking page `client` if it must. */
+  connect(id: string, takeOver = false, client?: string): Promise<void> {
+    return this.#get(id).connect(takeOver, client)
+  }
+
+  async settings(
+    id: string,
+    changes: { rate?: Cost | null; cap?: MachineCap | null; idleMinutes?: number; idleShutdown?: boolean },
+  ): Promise<void> {
+    await this.#get(id).settings(changes)
+    await this.#save()
+  }
+
+  keep(id: string, minutes: number): Promise<void> {
+    return this.#get(id).keep(minutes)
   }
 
   disconnect(id: string): Promise<void> {

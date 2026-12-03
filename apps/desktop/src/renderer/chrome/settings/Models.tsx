@@ -70,7 +70,7 @@ const SHOWN_STATES: ModelState[] = ['ready', 'partial', 'downloading', 'identify
 
 const PARTS = { vae: 'VAE', 'text-encoder': '文本编码器' }
 
-const PER: Record<Price['per'], string> = { run: '张', second: '秒', megapixel: '百万像素' }
+const PER: Record<Price['per'], string> = { run: '张', second: '秒', megapixel: '百万像素', hour: '小时' }
 
 /** A licence that forbids commercial use, by the words the common ones are named with (FLUX.1 dev's, CC BY-NC). */
 const NON_COMMERCIAL = /non[-_ ]?commercial|(^|[^a-z])nc([^a-z]|$)|非商用/i

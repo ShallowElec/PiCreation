@@ -486,7 +486,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
 const runsOnText = (place: string | undefined, backend: string) =>
   place === backend ? 'runs here' : place === undefined ? 'no backend chosen yet: pass runsOn' : `runs on ${excerpt(place, 40)}`
 
-const PER: Record<Price['per'], string> = { run: 'run', second: 'second', megapixel: 'megapixel' }
+const PER: Record<Price['per'], string> = { run: 'run', second: 'second', megapixel: 'megapixel', hour: 'hour' }
 const priceText = (price: Price) => `${money(price)} per ${PER[price.per]} at ${price.tier}`
 
 /** Thumbnails of the project the call began in, by asset. */

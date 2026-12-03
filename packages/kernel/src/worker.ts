@@ -14,6 +14,7 @@ import type { Backends } from './backend'
 import { requestSchema, within, type Downloads } from './downloads'
 import type { FileStore } from './fileStore'
 import type { Gpu } from './gpu/probe'
+import type { IdleShutdown } from './idleShutdown'
 import { toldSchema, type ModelLibrary } from './modelLibrary'
 import { writeAtomic } from './project'
 import type { BackendInfo } from './shared/api'
@@ -125,6 +126,7 @@ export function workerRoutes({
   state,
   library,
   queue,
+  idle,
 }: {
   version: string
   dataDir: string
@@ -137,6 +139,7 @@ export function workerRoutes({
   state: () => WorkerState
   library: Pick<ModelLibrary, 'dir' | 'list' | 'downloaded'>
   queue: Pick<Downloads, 'add'>
+  idle: Pick<IdleShutdown, 'set' | 'keep' | 'soon'>
 }): Handlers<typeof workerCalls> {
   // Nothing reads the inputs of a request only asked about, so they are named in a folder of the worker's own.
   const asked = (request: AskedRequest): GenerateRequest => ({
@@ -182,6 +185,9 @@ export function workerRoutes({
       })
       await library.downloaded(to, { sha256, ...model })
     },
+    idleSettings: (settings) => idle.set(settings),
+    idleKeep: (minutes) => idle.keep(minutes),
+    idleShutdown: () => idle.soon(),
   }
 }
 

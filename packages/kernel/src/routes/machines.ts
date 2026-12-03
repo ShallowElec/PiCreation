@@ -8,7 +8,7 @@ export function machinesRoutes({ machines, adding, machineModels }: KernelParts)
     machinesAdd: (machine) => machines.add(machine),
     machinesRemove: (id) => machines.remove(id),
     machinesRename: (id, name) => machines.rename(id, name),
-    machinesConnect: (id, takeOver) => machines.connect(id, takeOver),
+    machinesConnect: (id, takeOver, ctx) => machines.connect(id, takeOver, ctx.client),
     machinesDisconnect: (id) => machines.disconnect(id),
     machineParse: (command) => adding.parse(command),
     machineScan: (target) => adding.scan(target),
@@ -17,5 +17,7 @@ export function machinesRoutes({ machines, adding, machineModels }: KernelParts)
     machineInstall: (draft, options) => adding.install(draft, options),
     machineDownload: (machine, model) => machineModels.download(machine, model),
     machineUpload: (machine, model) => machineModels.upload(machine, model),
+    machineSettings: (machine, changes) => machines.settings(machine, changes),
+    machineKeep: (machine, minutes) => machines.keep(machine, minutes),
   }
 }

@@ -17,11 +17,29 @@ export interface WorkerHello {
   size: number
 }
 
+/** Whether a worker shuts its machine down once it has had no job for `minutes` (`idleShutdown.ts`). */
+export interface IdleSettings {
+  shutdown: boolean
+  minutes: number
+}
+
+/** A worker's idle time, as the channel `idle` tells it after each change. */
+export interface IdleState {
+  /** Since when no job has run or waited; null while one does. */
+  since: number | null
+  /** When it shuts the machine down unless a job comes first; null when it will not. */
+  shutdownAt: number | null
+  /** Its last try at shutting the machine down: when, and why that failed if it did. */
+  shutdown?: { at: number; failed?: string }
+}
+
 /**
  * What a client starts from, as a page starts from `session`, which a worker has none of: its backends, library,
- * downloads, runtimes, GPU and plugins. The events of the same names keep it current.
+ * downloads, runtimes, GPU, plugins and idle time. The events of the same names keep it current.
  */
-export type WorkerState = Pick<Session, 'backend' | 'models' | 'downloads' | 'components' | 'envs' | 'gpu' | 'plugins'>
+export type WorkerState = Pick<Session, 'backend' | 'models' | 'downloads' | 'components' | 'envs' | 'gpu' | 'plugins'> & {
+  idle: IdleState
+}
 
 /** Whether a client is the one a worker works for at present (`workerClaim`), or which other one is. */
 export type WorkerClaim = { ok: true } | { ok: false; by: string }
@@ -192,4 +210,25 @@ export const workerCalls = {
    * from, in the worker's library as `file` of its models folder, with what the client's library says of it.
    */
   libraryFromStore: call('manage', z.string().regex(/^[0-9a-f]{64}$/), z.string().min(1).max(500), json).returns(),
+  /** Turns shutting the machine down when idle on or off, and after how many minutes; kept on the worker's disk. */
+  idleSettings: call(
+    'manage',
+    z.strictObject({
+      shutdown: z.boolean(),
+      minutes: z
+        .int()
+        .min(1)
+        .max(24 * 60),
+    }),
+  ).returns(),
+  /** Keeps the machine on `minutes` longer than idle shutdown would. */
+  idleKeep: call(
+    'manage',
+    z
+      .int()
+      .min(1)
+      .max(24 * 60),
+  ).returns(),
+  /** Shuts the machine down as soon as no job runs or waits, as when it reached its cost cap; only with idle shutdown on. */
+  idleShutdown: call('manage').returns(),
 } satisfies CallTable

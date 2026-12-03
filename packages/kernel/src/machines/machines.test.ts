@@ -5,7 +5,7 @@ import { createServer, connect, type Server as TcpServer, type Socket } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { BackendCatalog, JobState, Made } from '@picreation/plugin-api'
+import type { BackendCatalog, Cost, JobState, Made } from '@picreation/plugin-api'
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
 import { Backends, type BackendCalls, type GenerateHooks, type Job } from '../backend'
 import { codec } from '../codec'
@@ -19,6 +19,7 @@ import type { MachineInfo, MachinesState } from '../shared/calls/machines'
 import type { JobEvent, JobSummary } from '../shared/calls/worker'
 import type { DownloadsState, LibraryEntry, NetSettings } from '../shared/models'
 import { DEFAULT_NET } from '../shared/prefs'
+import { KernelError } from '../shared/rpc'
 import { defaultRecipe, type Recipe } from '../shared/image'
 import { WORKER_PROTOCOL } from '../worker'
 import { Machines } from './machines'
@@ -128,6 +129,13 @@ interface Client {
   mirrors: NetSettings['mirrors']
   /** The machines as pages were last told them. */
   told: () => MachinesState | undefined
+  /** The project open, which runs ending now are part of; what each spend asked of the gate cost; and whether it refuses. */
+  project: string | undefined
+  weighed: Cost[][]
+  refuse: boolean
+  /** The standing time charged, to which project. */
+  charged: { project: string | undefined; title: string; cost: Cost[] }[]
+  budget: Cost | null
   close(): Promise<void>
 }
 
@@ -192,6 +200,14 @@ async function client(name: string, data?: string, enabled = () => true): Promis
     held: (machine, models) => (models ? held.set(machine, models) : held.delete(machine)),
     model: (id) => library.find((m) => m.id === id),
     mirrors: () => made.mirrors,
+    project: () => made.project,
+    charge: async (project, spend) => void made.charged.push({ project, title: spend.title, cost: (await spend.spend()) ?? [] }),
+    approve: async (spend) => {
+      made.weighed.push(await spend.estimate())
+      if (made.refuse) throw new KernelError('refused', '没有连接：没有同意这笔花费')
+      await spend.spend()
+    },
+    budget: () => made.budget,
     downloadsChanged: () => undefined,
     name,
     enabled,
@@ -221,6 +237,11 @@ async function client(name: string, data?: string, enabled = () => true): Promis
     answer: { action: 'accept', values: {} },
     mirrors: 'auto',
     told: () => told,
+    project: undefined,
+    weighed: [],
+    refuse: false,
+    charged: [],
+    budget: null,
     async close() {
       open.splice(open.indexOf(made), 1)
       await machines.close()
@@ -357,6 +378,71 @@ it.each([
   const { ran, done } = generate(c, job(2), { made })
   await done.catch(() => undefined)
   expect(await listed(await ran.handed)).toBe(left)
+})
+
+/** Adds the worker to `c` as a machine billed at ¥6 an hour, with `more` of its settings, as the add flow does. */
+function billedMachine(c: Client, more: Pick<MachineInfo, 'cap' | 'idleMinutes' | 'idleShutdown'> = {}): Promise<MachineInfo> {
+  const rate = { amount: 6, currency: 'CNY' }
+  return c.machines.add({ name: '机房', transport: { kind: 'direct', url: relay.url, token: TOKEN }, billed: true, rate, ...more })
+}
+
+it('prices a run on a billed machine at its rate for the time the run held the GPU', async () => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  const machine = await billedMachine(c)
+  await reaches(c, machine.id, 'connected')
+  await c.backends.runOn(MODEL, `fake@${machine.id}`)
+  const { ran, done } = generate(c, job(2))
+  await done
+  const [made] = ran.made
+  expect(made?.cost).toEqual({ amount: (6 * (made?.gpuSeconds ?? NaN)) / 3600, currency: 'CNY' })
+})
+
+it('connects a billed machine only once the spend gate let it, weighed at its start and idle time', async () => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  c.refuse = true
+  const machine = await billedMachine(c, { idleMinutes: 10 })
+  await expect(c.machines.connect(machine.id)).rejects.toThrow('没有同意这笔花费')
+  expect(c.machines.list()[0]?.state).toEqual({ state: 'disconnected' })
+  // ¥6 an hour, for the 2 minutes a start takes and the 10 idle ones before shutdown.
+  expect(c.weighed).toEqual([[{ amount: 1.2, currency: 'CNY' }], [{ amount: 1.2, currency: 'CNY' }]])
+})
+
+it('refuses a new run on a machine at its cap, offering to raise the cap on its card', async () => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  const machine = await billedMachine(c, { cap: { amount: 0, currency: 'CNY' } })
+  await reaches(c, machine.id, 'connected')
+  await c.backends.runOn(MODEL, `fake@${machine.id}`)
+  const refused = generate(c, job(2)).done
+  await expect(refused).rejects.toThrow('机房 已到花费上限（¥0.00）')
+  await expect(refused).rejects.toMatchObject({ fixes: [{ label: '提高上限', action: { kind: 'machineCard', machine: machine.id } }] })
+})
+
+it('ends the session and the connection once the worker shuts its machine down at the cap', async () => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  const machine = await billedMachine(c, { cap: { amount: 0, currency: 'CNY' }, idleShutdown: true })
+  await reaches(c, machine.id, 'disconnected')
+  expect(c.machines.list()[0]?.session).toBeUndefined()
+  await vi.waitFor(() => expect(c.charged).toEqual([expect.objectContaining({ title: '机房 空闲和准备' })]), WAIT)
+})
+
+it.each([
+  ['counts', 'CNY', undefined],
+  ['does not count', 'USD', false],
+])('%s a rate in the currency %s toward the budget in CNY', async (_, currency, counted) => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  c.budget = { amount: 100, currency: 'CNY' }
+  await c.machines.add({
+    name: '机房',
+    transport: { kind: 'direct', url: relay.url, token: TOKEN },
+    billed: true,
+    rate: { amount: 1, currency },
+  })
+  expect(c.machines.list()[0]?.budgetCounted).toBe(counted)
 })
 
 it('waits while the connection is gone, then picks the run up from the events it missed', async () => {
@@ -627,7 +713,9 @@ async function lyingWorker(outputs: unknown[]): Promise<{ url: string; fetched: 
       models: { models: [], folders: [], found: [], busy: false },
       downloads: { downloads: [], net: DEFAULT_NET, upstreams: [] },
       gpu: { devices: [], holders: [], others: [], pressure: 'ok' },
+      idle: { since: 0, shutdownAt: null },
     },
+    '/rpc/idleSettings': null,
     '/rpc/storeHas': [],
     '/rpc/jobsSubmit': { job: 'j-0000000000000000' },
   }
@@ -758,7 +846,7 @@ it('tells a second computer that the machine is in use, lets it take over, and k
   const machine = await b.machines.add({ name: '机房', transport: { kind: 'direct', url: relay.url, token: TOKEN }, billed: false })
   await reaches(b, machine.id, 'in_use')
   expect(b.machines.list()[0]?.state).toEqual({ state: 'in_use', by: 'A' })
-  b.machines.connect(machine.id, true)
+  await b.machines.connect(machine.id, true)
   await reaches(b, machine.id, 'connected')
 
   await expect(generate(a, job(2)).done).rejects.toThrow('B')
@@ -1058,7 +1146,7 @@ it('forgets a model the worker no longer lists once the machine connects again',
   await forget()
   await vi.waitFor(() => expect(c.held.get(machine.id)).toContainEqual(expect.objectContaining({ sha256, present: false })), WAIT)
   await c.machines.disconnect(machine.id)
-  c.machines.connect(machine.id)
+  await c.machines.connect(machine.id)
   await reaches(c, machine.id, 'connected')
   expect(c.held.get(machine.id)?.map((m) => m.sha256)).not.toContain(sha256)
 })

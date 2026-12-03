@@ -293,7 +293,10 @@ export class MachineDrafts {
    * step as it begins and ends, which source Node comes from and how far the bundle's upload is, then adds the machine
    * under the draft's id.
    */
-  async install(id: string, options: Pick<MachineInfo, 'rate' | 'cap'> & { dataDir: string; idleMinutes: number }): Promise<MachineInfo> {
+  async install(
+    id: string,
+    options: Pick<MachineInfo, 'rate' | 'cap' | 'idleShutdown'> & { dataDir: string; idleMinutes: number },
+  ): Promise<MachineInfo> {
     const draft = await this.#trusted(id)
     const found = draft.probe
     if (!found) throw new KernelError('refused', '先检查这台机器')
@@ -349,9 +352,17 @@ export class MachineDrafts {
       throw failed
     }
     this.#drafts.delete(id)
-    const { rate, cap, idleMinutes } = options
+    const { rate, cap, idleMinutes, idleShutdown } = options
     return this.#d.machines.add(
-      { name: draft.name, transport: config, billed: rate !== undefined, ...(rate ? { rate } : {}), ...(cap ? { cap } : {}), idleMinutes },
+      {
+        name: draft.name,
+        transport: config,
+        billed: rate !== undefined,
+        ...(rate ? { rate } : {}),
+        ...(cap ? { cap } : {}),
+        idleMinutes,
+        ...(idleShutdown ? { idleShutdown } : {}),
+      },
       id,
     )
   }

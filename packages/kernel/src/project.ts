@@ -16,7 +16,8 @@ import { KernelError } from './shared/rpc'
 import { downgrade, FORMAT, migrate, type RawProject } from './formats'
 import { emptyTrash, newBatch } from './trash'
 
-const FILE = 'project.json'
+/** The file in a project's folder that makes it one. */
+export const PROJECT_FILE = 'project.json'
 const ASSETS = 'assets'
 const TRASH = 'trash'
 
@@ -75,7 +76,7 @@ export async function writeAtomic(path: string, data: string | Uint8Array, mode?
 }
 
 async function readDown(dir: string, to: number): Promise<{ text: string; from: number; file: RawProject; lost: string[] }> {
-  const text = await readFile(join(dir, FILE), 'utf8')
+  const text = await readFile(join(dir, PROJECT_FILE), 'utf8')
   const raw = JSON.parse(text) as RawProject
   return { text, from: raw.version, ...downgrade(raw, to) }
 }
@@ -137,7 +138,7 @@ export class Project {
     await mkdir(join(dir, ASSETS), { recursive: true })
     let text: string
     try {
-      text = await readFile(join(dir, FILE), 'utf8')
+      text = await readFile(join(dir, PROJECT_FILE), 'utf8')
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       const project = new Project(dir, name, emptyDocument(), app)
@@ -148,7 +149,7 @@ export class Project {
     const file = parseProjectFile(raw)
     const project = new Project(dir, file.name, file.document, app)
     if (raw.version !== FORMAT) {
-      await copyFile(join(dir, FILE), join(dir, `project.v${raw.version}.json`))
+      await copyFile(join(dir, PROJECT_FILE), join(dir, `project.v${raw.version}.json`))
       await project.save(project.document)
     }
     await project.#openTrash(warn)
@@ -191,7 +192,7 @@ export class Project {
     const { text, from, file, lost } = await readDown(dir, to)
     if (from <= to) return lost
     await writeAtomic(join(dir, `project.v${from}.json`), text)
-    await writeAtomic(join(dir, FILE), JSON.stringify(file, null, 2))
+    await writeAtomic(join(dir, PROJECT_FILE), JSON.stringify(file, null, 2))
     return lost
   }
 
@@ -201,7 +202,7 @@ export class Project {
    */
   save(document: ProjectDocument): Promise<void> {
     const data = JSON.stringify({ version: FORMAT, app: this.#app, name: this.name, document }, null, 2)
-    const saved = this.#saving.then(() => writeAtomic(join(this.dir, FILE), data))
+    const saved = this.#saving.then(() => writeAtomic(join(this.dir, PROJECT_FILE), data))
     this.#saving = saved.catch(() => undefined)
     return saved
   }

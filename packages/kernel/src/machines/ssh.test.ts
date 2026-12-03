@@ -192,6 +192,10 @@ sleep 600 & wait
       held: () => undefined,
       model: () => undefined,
       mirrors: () => 'auto',
+      project: () => undefined,
+      charge: async () => undefined,
+      approve: async (spend) => void (await spend.spend()),
+      budget: () => null,
       downloadsChanged: () => undefined,
       name: 'A',
       enabled: () => true,
@@ -327,12 +331,12 @@ sleep 600 & wait
     await run('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', join(dir, 'other_key')])
     await repinHostKeys(pinned, machineId, parseKnownHosts(`server ${await readFile(join(dir, 'other_key.pub'), 'utf8')}`))
 
-    machines.connect(machineId)
+    await machines.connect(machineId)
 
     await vi.waitFor(() => expect(state()).toMatchObject({ state: 'failed', reason: expect.stringContaining('主机密钥') }), WAIT)
     expect(await tunnels()).toEqual([])
     await writeFile(pinned, kept)
-    machines.connect(machineId)
+    await machines.connect(machineId)
     await vi.waitFor(() => expect(state()).toEqual({ state: 'connected' }), WAIT)
   })
 
@@ -343,7 +347,7 @@ sleep 600 & wait
     await writeFile(join(dir, 'kernel', 'cli.js'), '// 2')
     const { sha256 } = await makeBundle(join(dir, 'bundles'), { kernel: join(dir, 'kernel'), plugins: [] })
 
-    machines.connect(machineId)
+    await machines.connect(machineId)
 
     await vi.waitFor(async () => expect(await readdir(join(dataDir, 'worker'))).toEqual([sha256]), WAIT)
     await vi.waitFor(() => expect([state(), machines.list()[0]?.update]).toEqual([{ state: 'connected' }, undefined]), WAIT)
