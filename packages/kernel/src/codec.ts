@@ -1,9 +1,10 @@
 /** Picture files in and out of raw pixels, and thumbnails, by sharp (libvips). */
-import sharp, { type Sharp } from 'sharp'
+import type { Sharp } from 'sharp'
 import type { Bitmap, Codec } from './edits'
+import { loadSharp } from './loadSharp'
 import type { ThumbWidth } from './shared/thumbs'
 
-const raw = ({ width, height, data }: Bitmap) => sharp(data, { raw: { width, height, channels: 4 } })
+const raw = async ({ width, height, data }: Bitmap) => (await loadSharp())(data, { raw: { width, height, channels: 4 } })
 
 /** Every picture as sRGB with alpha, so gray or alpha-less files give the four bytes a pixel the edits expect. */
 async function pixels(image: Sharp): Promise<Bitmap> {
@@ -13,18 +14,19 @@ async function pixels(image: Sharp): Promise<Bitmap> {
 
 /** Writes `bitmap` to `path`, in the format its extension names, such as .png or .webp. */
 export async function writePicture(bitmap: Bitmap, path: string): Promise<void> {
-  await raw(bitmap).toFile(path)
+  await (await raw(bitmap)).toFile(path)
 }
 
 export const codec: Codec & { write: typeof writePicture } = {
-  read: (path) => pixels(sharp(path)),
-  encode: async (bitmap) => new Uint8Array(await raw(bitmap).png().toBuffer()),
-  resize: (bitmap, width, height) => pixels(raw(bitmap).resize(width, height, { fit: 'fill', kernel: 'lanczos3' })),
+  read: async (path) => pixels((await loadSharp())(path)),
+  encode: async (bitmap) => new Uint8Array(await (await raw(bitmap)).png().toBuffer()),
+  resize: async (bitmap, width, height) => pixels((await raw(bitmap)).resize(width, height, { fit: 'fill', kernel: 'lanczos3' })),
   write: writePicture,
 }
 
 /** A picture file's size as it shows, turned as its EXIF says. */
 export async function pictureSize(path: string): Promise<{ width: number; height: number }> {
+  const sharp = await loadSharp()
   const { width, height } = (await sharp(path).metadata()).autoOrient
   return { width, height }
 }
@@ -34,6 +36,7 @@ export async function pictureSize(path: string): Promise<{ width: number; height
  * may be in colour, carry alpha, or come at the size its model works at. Transparency counts as not selected.
  */
 export async function grayMask(path: string, width: number, height: number): Promise<Uint8Array> {
+  const sharp = await loadSharp()
   const gray = sharp(path).flatten({ background: '#000' }).resize(width, height, { fit: 'fill' }).toColourspace('b-w')
   return new Uint8Array(await gray.png().toBuffer())
 }
@@ -43,5 +46,6 @@ export async function grayMask(path: string, width: number, height: number): Pro
  * cut-out, which a JPEG would fill.
  */
 export async function thumbnail(path: string, width: ThumbWidth): Promise<Uint8Array> {
+  const sharp = await loadSharp()
   return new Uint8Array(await sharp(path).resize({ width, withoutEnlargement: true }).webp({ quality: 80 }).toBuffer())
 }

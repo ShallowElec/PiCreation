@@ -38,6 +38,10 @@
  * A share link, `/s/<id>?k=<key>`, opens the share page with the share's own key, which opens nothing else:
  * `GET /s/<id>/data` (the share as viewer `v` sees it), `GET /s/<id>/p/<n>` and `/t/<n>` (its pictures, full and small)
  * and `POST /s/<id>/like`, each with `k`, and the files the share page itself loads.
+ *
+ * A worker (`Kernel.files`) serves its client alone: `GET /hello`, calls, events, and its files by SHA-256 as
+ * `PUT /files/<sha256>` with the bytes and `GET /files/<sha256>`, both streamed and needing `manage`. Every other
+ * route, the page, share links, pairing, the admin channel and MCP among them, is 404.
  */
 import { createReadStream, watch } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
@@ -50,6 +54,7 @@ import { acceptsAdmin } from './admin'
 import { shownTo } from './ask'
 import { BUNDLE_LIMIT } from './bundle'
 import { refusal } from './auth'
+import type { FileStore } from './fileStore'
 import type { Kernel } from './kernel'
 import { sendFetchResponse, toFetchRequest } from './mcp/fetch'
 import { mcpRefusal } from './mcp/server'
@@ -536,6 +541,33 @@ export async function serve(kernel: Kernel, { host, port, nextFree, adminSecret,
     })
   }
 
+  /**
+   * A worker's file by its SHA-256: `PUT` keeps the body, as long as its Content-Length says, and `GET` sends it. Both
+   * stream, as a video is gigabytes.
+   */
+  async function storeFile(req: IncomingMessage, res: ServerResponse, files: FileStore, key: string, principal: Principal) {
+    if (!allowed(res, principal, 'manage')) return
+    try {
+      if (req.method === 'PUT') {
+        const length = req.headers['content-length']
+        // The length is what the disk is checked for, before a byte is written.
+        if (length === undefined) return failCall(res, 411, 'invalid', 'a file is sent with its Content-Length')
+        await files.put(key, Number(length), req)
+        return json(res, 200, null)
+      }
+      if (req.method !== 'GET') return fail(res, 405, 'not allowed')
+      const file = await files.get(key)
+      if (!file) return failCall(res, 404, 'not-found', `no file ${key}`)
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': file.size, 'cache-control': IMMUTABLE })
+      await pipeline(file.stream, res)
+    } catch (error) {
+      // A client that went away mid-file is not a failure of the worker's.
+      if (res.destroyed) return
+      if (error instanceof KernelError) return failCall(res, STATUS[error.code], error.code, error.message)
+      throw error
+    }
+  }
+
   /** A thumbnail, or 404 when there is none; its address names its picture by hash, so it is kept for good. */
   function thumb(res: ServerResponse, bytes: Uint8Array | null) {
     if (!bytes) return fail(res, 404, 'no such picture')
@@ -658,6 +690,7 @@ export async function serve(kernel: Kernel, { host, port, nextFree, adminSecret,
     if (get && pathname === '/hello')
       return json(res, 200, { app: 'PiCreation', version: kernel.version, protocol: PROTOCOL } satisfies Hello)
     const [, first, rest] = pathname.match(/^\/([^/]+)(?:\/(.*))?$/) ?? []
+    if (kernel.files && !['rpc', 'events', 'files'].includes(first ?? '')) return fail(res, 404, 'not found')
     // The browser extension calls from its own origin. With the host permission it asks for, the browser lets it read
     // the answers anyway; without it, these headers do, for pairing and the calls its token may make and nothing else.
     // No site's page is let in: the origin must be an extension's, and no cookie is ever allowed along.
@@ -703,6 +736,7 @@ export async function serve(kernel: Kernel, { host, port, nextFree, adminSecret,
     // Past the dispatcher an agent could run commands it would be asked about, answer its own questions on the `asks`
     // channel, and do so from any machine the kernel listens to.
     if (principal.kind === 'agent') return refuse(req, res, MCP_ONLY)
+    if (first === 'files' && kernel.files) return storeFile(req, res, kernel.files, rest ?? '', principal)
     if (req.method === 'POST' && first === 'rpc' && rest) return rpc(rest, req, res, principal)
     if (req.method === 'POST' && pathname === '/assets') {
       if (!allowed(res, principal, 'edit')) return

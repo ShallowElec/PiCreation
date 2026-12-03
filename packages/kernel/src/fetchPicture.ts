@@ -3,7 +3,7 @@
  * run on another machine than the page, gets the bytes itself. Only http and https, within a size and a time limit;
  * what comes back must be a picture, which a GIF, AVIF, HEIF or TIFF becomes by turning into a PNG of its first frame.
  */
-import sharp from 'sharp'
+import { loadSharp } from './loadSharp'
 
 export interface FetchLimits {
   /** The most bytes taken; a larger picture is refused, by its Content-Length or as it arrives. */
@@ -67,6 +67,7 @@ export async function fetchPicture(url: string, limits: FetchLimits = FETCH_LIMI
   }
   const bytes = Buffer.concat(chunks)
   if (stored(bytes)) return new Uint8Array(bytes)
+  const sharp = await loadSharp()
   const format = await sharp(bytes)
     .metadata()
     .then((m) => m.format as string)

@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises'
-import sharp from 'sharp'
 import type { AssetFile } from '../assetUsage'
 import { embeddedRecipe } from '../embedded'
 import { fetchPicture } from '../fetchPicture'
+import { loadSharp } from '../loadSharp'
 import type { KernelParts } from '../parts'
 import { Project } from '../project'
 import type { assetsCalls } from '../shared/calls/assets'
@@ -27,7 +27,7 @@ export function assetsRoutes({ current, backends, settings, shares, formats, lib
     async pictureInfo(asset) {
       const path = current().project.assetPath(asset)
       if (!path) throw new KernelError('not-found', `no asset ${asset}`)
-      const meta = await sharp(path).metadata()
+      const meta = await (await loadSharp())(path).metadata()
       // Turned as EXIF says, which is how the page shows it.
       const { width, height } = meta.autoOrient
       const backend = backends.info()
