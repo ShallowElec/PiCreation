@@ -278,6 +278,7 @@ it('an empty library offers each way in: the recommended models, a folder to imp
     downloads: { downloads: [] },
     contributions: { entries: [] },
     preferences: { remoteMachines: false },
+    principal: { scopes: ['view', 'manage'] },
   }
   const shown = mount(<Models store={new Store(session as unknown as Session, { state: 'idle' })} />)
   await shown.settle()
@@ -300,6 +301,7 @@ it.each([
     downloads: { downloads: [] },
     contributions: { entries: [] },
     preferences: { remoteMachines: false },
+    principal: { scopes: ['view', 'manage'] },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   store.set({ place: where })
