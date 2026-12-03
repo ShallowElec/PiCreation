@@ -186,8 +186,9 @@ export const machinesCalls = {
    */
   machineDownload: call('manage', machineId, z.string().min(1)).returns<string | null>(),
   /**
-   * Sends model `model`, a file of this machine's with no source to download from, to machine `machine`'s library,
-   * once the person agreed to its size and expected time. Refused when it would not fit.
+   * Starts sending model `model`, a file of this machine's with no source to download from, to machine `machine`'s
+   * library, once the person agreed to its size and expected time, and answers the id the downloads list shows it by;
+   * null when the machine holds it already. Refused when it would not fit.
    */
-  machineUpload: call('manage', machineId, z.string().min(1)).returns(),
+  machineUpload: call('manage', machineId, z.string().min(1)).returns<string | null>(),
 } satisfies CallTable

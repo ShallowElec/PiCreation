@@ -4,7 +4,7 @@
  * in the worker's store, is submitted as a job, follows the job's events and fetches what it made; the job goes on when
  * the connection goes, and the run picks it up where it left off once the machine is back, after a restart too.
  */
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { extname, join } from 'node:path'
@@ -123,6 +123,18 @@ const problemOf = (state: MachineState) => PROBLEMS[state.state](state)
  * there and back, whatever its size.
  */
 const TIMED_PUT = 8 * 2 ** 20
+
+/** How often, in ms, an upload's progress is passed on, as the download queue passes on its own. */
+const UPLOAD_EVERY_MS = 250
+
+/** A model file sent from here to the worker's store, listed among the machine's downloads. */
+interface Upload {
+  group: DownloadGroup
+  sha256: string
+  abort: AbortController
+  /** Sends it again, as `resumeDownload` on it does once it failed. */
+  again(): void
+}
 
 /** A picture's file name for a media type, so whoever reads it by name sees its format. */
 const extensionOf = (mime: string) => Object.entries(ASSET_TYPES).find(([, type]) => type === mime)?.[0] ?? ''
@@ -299,6 +311,9 @@ export class Machine {
   /** The worker's downloads as last heard, and its network settings, which its mirror choice is sent within. */
   #downloads: DownloadGroup[] = []
   #net: NetSettings | null = null
+  /** The model files sent from here, by their download id, until the list is cleared. */
+  readonly #uploads = new Map<string, Upload>()
+  #uploadTimer: NodeJS.Timeout | undefined
 
   constructor(record: MachineRecord, deps: MachineDeps) {
     this.#record = record
@@ -328,9 +343,13 @@ export class Machine {
     return this.#client !== null
   }
 
-  /** The worker's downloads as last heard, each saying it is this machine's, without paths of the worker's. */
+  /**
+   * The worker's downloads as last heard, without paths of the worker's, then the uploads from here, each saying it is
+   * this machine's.
+   */
   get downloads(): DownloadGroup[] {
-    return this.#downloads.map(({ path: _path, ...group }) => ({ ...group, machine: this.id }))
+    const groups = [...this.#downloads.map(({ path: _path, ...group }) => group), ...[...this.#uploads.values()].map((u) => u.group)]
+    return groups.map((group) => ({ ...group, machine: this.id }))
   }
 
   /** Whether the person agreed to send site `site`'s login to the machine; undefined until they answered. */
@@ -406,6 +425,8 @@ export class Machine {
     for (const id of this.#declared) this.#d.backends.undeclare(id, forget)
     this.#declared.clear()
     this.#d.held(this.id, null)
+    for (const upload of this.#uploads.values()) upload.abort.abort()
+    this.#uploads.clear()
     this.#heardDownloads([])
   }
 
@@ -614,13 +635,115 @@ export class Machine {
    * Sends `file`, `size` bytes hashing to `sha256`, into the worker's store, and keeps how fast it went when the file
    * was big enough for that to say more than the time a request takes to go there and back.
    */
-  async put(client: WorkerClient, sha256: string, file: string, size: number, signal?: AbortSignal): Promise<void> {
+  async put(
+    client: WorkerClient,
+    sha256: string,
+    file: string,
+    size: number,
+    signal?: AbortSignal,
+    sent?: (bytes: number) => void,
+  ): Promise<void> {
     const started = performance.now()
-    await client.put(sha256, file, size, signal)
+    await client.put(sha256, file, size, signal, sent)
     const seconds = (performance.now() - started) / 1000
     if (size < TIMED_PUT || seconds <= 0) return
     this.#record = { ...this.#record, upload: size / seconds }
     this.#d.changed()
+  }
+
+  /**
+   * Sends model file `file`, `size` bytes hashing to `sha256`, into the worker's store, then has `stored` put it where
+   * it belongs, listed among the machine's downloads as `name` meanwhile: how far it got and how long it has left.
+   * `cancelDownload` on it stops it, and `resumeDownload` sends it again once it failed. Answers its id at once; a file
+   * still on its way there is not sent twice, its upload's id is answered.
+   */
+  upload(
+    model: { sha256: string; file: string; size: number; name: string; kind?: DownloadGroup['kind'] },
+    stored: (client: WorkerClient) => Promise<void>,
+  ): string {
+    const running = this.uploading(model.sha256)
+    if (running !== undefined) return running
+    const id = `upload-${randomUUID()}`
+    const { sha256, file, size, name, kind } = model
+    const part = { id, name, ...(kind ? { kind } : {}), size }
+    const set = (state: DownloadGroup['state'], bytes: number, more: Partial<DownloadGroup> = {}): DownloadGroup => ({
+      ...part,
+      state,
+      bytes,
+      parts: [{ ...part, state, bytes }],
+      source: '这台电脑',
+      ...more,
+    })
+    const send = () => {
+      const abort = new AbortController()
+      const upload: Upload = { group: set('running', 0), sha256, abort, again: send }
+      this.#uploads.set(id, upload)
+      this.#uploadsChanged(true)
+      const started = performance.now()
+      const sent = (bytes: number) => {
+        const seconds = (performance.now() - started) / 1000
+        // Over its first second it has not said how fast it goes, as the first bytes only fill buffers.
+        const speed = seconds >= 1 ? bytes / seconds : this.uploadSpeed
+        upload.group = set('running', bytes, speed ? { bytesPerSecond: speed, etaSeconds: Math.max(0, (size - bytes) / speed) } : {})
+        this.#uploadsChanged(false)
+      }
+      const ended = (group: DownloadGroup) => {
+        upload.group = group
+        this.#uploadsChanged(true)
+      }
+      const run = async () => {
+        const client = this.#connected()
+        await this.put(client, sha256, file, size, abort.signal, sent)
+        await stored(client)
+      }
+      run().then(
+        () => ended(set('done', size, { ended: Date.now() })),
+        (error: unknown) => {
+          const problem = error instanceof Error ? error.message : String(error)
+          ended(abort.signal.aborted ? set('cancelled', upload.group.bytes) : set('failed', upload.group.bytes, { problem }))
+        },
+      )
+    }
+    send()
+    return id
+  }
+
+  /** The id of the upload of the file hashing to `sha256` while it is on its way to the worker. */
+  uploading(sha256: string): string | undefined {
+    for (const [id, u] of this.#uploads) if (u.sha256 === sha256 && u.group.state === 'running') return id
+    return undefined
+  }
+
+  /**
+   * Makes `call` on download `id` of the machine's: on the worker for its own, here for an upload, which can only be
+   * cancelled, or sent again once it failed.
+   */
+  async downloadCall(call: 'pauseDownload' | 'resumeDownload' | 'cancelDownload' | 'downloadFirst', id: string): Promise<void> {
+    const upload = this.#uploads.get(id)
+    if (!upload) return void (await this.call(call, [id]))
+    if (call === 'cancelDownload') return upload.abort.abort()
+    if (call === 'resumeDownload' && upload.group.state === 'failed') return upload.again()
+    if (call !== 'resumeDownload') throw new KernelError('refused', '上传不能暂停或调整顺序，只能取消')
+  }
+
+  /** Drops the uploads that ended from the list, as clearing the downloads does. */
+  clearUploads(): void {
+    for (const [id, u] of this.#uploads) if (u.group.state !== 'running') this.#uploads.delete(id)
+    this.#uploadsChanged(true)
+  }
+
+  /** Passes the list on, at once when an upload started or ended, else at most every UPLOAD_EVERY_MS. */
+  #uploadsChanged(now: boolean): void {
+    if (now) {
+      clearTimeout(this.#uploadTimer)
+      this.#uploadTimer = undefined
+      this.#d.downloadsChanged()
+      return
+    }
+    this.#uploadTimer ??= setTimeout(() => {
+      this.#uploadTimer = undefined
+      this.#d.downloadsChanged()
+    }, UPLOAD_EVERY_MS)
   }
 
   /** The connection through `client` was found gone: the loop makes it again, and runs wait for it meanwhile. */

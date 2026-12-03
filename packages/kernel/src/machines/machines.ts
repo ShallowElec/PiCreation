@@ -186,16 +186,17 @@ export class Machines {
   async forward(call: 'pauseDownload' | 'resumeDownload' | 'cancelDownload' | 'downloadFirst', id: string): Promise<boolean> {
     const machine = this.#on ? [...this.#machines.values()].find((m) => m.downloads.some((d) => d.id === id)) : undefined
     if (!machine) return false
-    await machine.call(call, [id])
+    await machine.downloadCall(call, id)
     return true
   }
 
   /**
-   * Drops the ended downloads of each connected machine from its list, as `clearDownloads` does here. One that cannot
-   * be reached now keeps them, as one not connected does.
+   * Drops the ended uploads to each machine, and the ended downloads of each connected one from its list, as
+   * `clearDownloads` does here. One that cannot be reached now keeps its downloads, as one not connected does.
    */
   async clearDownloads(): Promise<void> {
     if (!this.#on) return
+    for (const machine of this.#machines.values()) machine.clearUploads()
     const clear = (m: Machine) =>
       m.call('clearDownloads', []).catch((error: unknown) => {
         if (!(error instanceof Unreachable)) throw error

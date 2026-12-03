@@ -135,18 +135,22 @@ export class MachineModels {
   }
 
   /**
-   * Sends model `id`, a file here with no address to download it from, into `machine`'s library, once the person agreed
-   * to its size and the time it is expected to take, as measured from what went there before.
+   * Starts sending model `id`, a file here with no address to download it from, into `machine`'s library, once the
+   * person agreed to its size and the time it is expected to take, as measured from what went there before; answers the
+   * upload's id, which the downloads list shows it by. Null when the machine holds the model already.
    */
-  async upload(machine: string, id: string): Promise<void> {
+  async upload(machine: string, id: string): Promise<string | null> {
     const on = this.#d.machine(machine)
     const model = this.#model(id)
-    if (model.machines?.[machine]?.present) return
+    if (model.machines?.[machine]?.present) return null
     if (sourceOf(model) !== undefined) throw new KernelError('refused', `「${model.card.name}」可以由远程机器自己下载，不用上传`)
     if (model.format === 'folder') throw new KernelError('refused', '模型文件夹不能上传到远程机器')
     if (model.path === undefined || model.sha256 === undefined)
       throw new KernelError('refused', `这台电脑上没有「${model.card.name}」的文件，或者它还没算完哈希`)
-    const worker = await on.reach(AbortSignal.timeout(CONNECT_MS))
+    await on.reach(AbortSignal.timeout(CONNECT_MS))
+    // Asked again while it goes, it is the same upload, not a second one beside it.
+    const running = on.uploading(model.sha256)
+    if (running !== undefined) return running
     await this.#fits(on, model)
     const speed = on.uploadSpeed
     const answer = await this.#d.ask({
@@ -157,8 +161,11 @@ export class MachineModels {
       scope: 'manage',
     })
     if (answer.action !== 'accept') throw new KernelError('refused', '没有上传')
-    await on.put(worker, model.sha256, model.path, model.size)
-    await worker.call('libraryFromStore', [model.sha256, fileOf(model, this.#d.dir()), toldOf(model)])
+    const { sha256, path, size, kind, card } = model
+    const file = fileOf(model, this.#d.dir())
+    return on.upload({ sha256, file: path, size, name: card.name, kind }, (worker) =>
+      worker.call('libraryFromStore', [sha256, file, toldOf(model)]),
+    )
   }
 
   /** Refused, saying how much is missing, when `model` does not fit the disk of the machine's models with its reserve. */

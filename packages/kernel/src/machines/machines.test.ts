@@ -894,16 +894,58 @@ it.each([
   const model = entry(n, {}, { path: file })
   c.library.push(model)
   const outcome = await c.models.upload(machine.id, model.id).then(
-    () => 'sent',
+    (id) => id,
     (error: unknown) => (error as { code?: string }).code,
   )
-  expect(outcome).toBe(sent ? 'sent' : 'refused')
   expect(c.asked).toEqual([
     expect.objectContaining({ title: `把「Film ${n}」上传到 机房？`, message: expect.stringMatching(/^\d+ KB，预计/) }),
   ])
   const held = () => c.held.get(machine.id)?.some((m) => m.sha256 === model.sha256 && m.present) ?? false
   await vi.waitFor(() => expect(held()).toBe(sent), WAIT)
   expect(await worker.dispatch('storeHas', [[model.sha256]], {})).toEqual(sent ? [model.sha256] : [])
+  expect(outcome === 'refused').toBe(!sent)
+  // Listed with the machine's downloads by the id answered, all its bytes sent.
+  const listed = downloadsOn(c, machine.id)
+    .filter((d) => d.name === `Film ${n}`)
+    .map((d) => [d.id, d.state, d.bytes])
+  expect(listed).toEqual(sent ? [[outcome, 'done', model.size]] : [])
+})
+
+it('cancels an upload from the downloads list, and sends none twice that is still on its way', async () => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  const machine = await added(c)
+  const file = join(c.folder, 'film13.safetensors')
+  await writeFile(file, lora(13))
+  const model = entry(13, {}, { path: file })
+  c.library.push(model)
+  const stored = vi.fn(async () => undefined)
+  const on = c.machines.machine(machine.id)
+  const id = on.upload({ sha256: model.sha256 ?? '', file, size: model.size, name: 'Film 13' }, stored)
+  expect(on.upload({ sha256: model.sha256 ?? '', file, size: model.size, name: 'Film 13' }, stored)).toBe(id)
+  // Cancelled before a byte could go: nothing reaches the worker.
+  expect(await c.machines.forward('cancelDownload', id)).toBe(true)
+  const listed = () => downloadsOn(c, machine.id).filter((d) => d.name === 'Film 13')
+  await vi.waitFor(() => expect(listed()).toEqual([expect.objectContaining({ id, state: 'cancelled' })]), WAIT)
+  expect(stored).not.toHaveBeenCalled()
+  expect(await worker.dispatch('storeHas', [[model.sha256]], {})).toEqual([])
+})
+
+it('sends an upload that failed again once it is resumed', async () => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  const machine = await added(c)
+  const file = join(c.folder, 'film14.safetensors')
+  const model = entry(14, {}, { path: file })
+  const on = c.machines.machine(machine.id)
+  // The file is not there yet, so the first try fails.
+  const id = on.upload({ sha256: model.sha256 ?? '', file, size: model.size, name: 'Film 14' }, async () => undefined)
+  const state = () => downloadsOn(c, machine.id).find((d) => d.id === id)?.state
+  await vi.waitFor(() => expect(state()).toBe('failed'), WAIT)
+  await writeFile(file, lora(14))
+  await c.machines.forward('resumeDownload', id)
+  await vi.waitFor(() => expect(state()).toBe('done'), WAIT)
+  expect(await worker.dispatch('storeHas', [[model.sha256]], {})).toEqual([model.sha256])
 })
 
 it.each([
