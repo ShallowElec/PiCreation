@@ -14,7 +14,7 @@ import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Again, Engine as EngineIcon, Folder, IconButton, Link, Machine as MachineIcon, Plus, Terminal, Trash, Unlink } from '../../icons'
 import { isEnter } from '../../keys'
-import { useStore, type Store } from '../../store'
+import { holds, useStore, type Store } from '../../store'
 import { Card, Chip, CountBadge, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
 import { BillingChips, BillingSettings, MachineSession } from './MachineBilling'
@@ -62,13 +62,14 @@ export function useNow(ticking: boolean): number {
   return now
 }
 
-/** The machines, asked for once while the page has none and `wanted` them, and again after a failed ask on request. */
+/** The machines, asked for once while the page has none, `wanted` them and may manage them (a viewer is refused), and again after a failed ask on request. */
 export function useMachines(store: Store, wanted = true) {
   const machines = useStore(store, (s) => s.machines)
   const [error, setError] = useState<string | null>(null)
   const [asked, setAsked] = useState(0)
+  const manage = useStore(store, (s) => holds(s, 'manage'))
   useEffect(() => {
-    if (machines !== null || !wanted) return
+    if (machines !== null || !wanted || !manage) return
     let gone = false
     setError(null)
     api.machinesList().then(
@@ -79,7 +80,7 @@ export function useMachines(store: Store, wanted = true) {
     return () => {
       gone = true
     }
-  }, [machines, store, asked, wanted])
+  }, [machines, store, asked, wanted, manage])
   return { machines, error, again: () => setAsked(asked + 1) }
 }
 

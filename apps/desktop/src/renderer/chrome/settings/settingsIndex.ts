@@ -109,8 +109,8 @@ export const SETTINGS = {
   },
   remoteMachines: {
     section: 'general',
-    label: '远程机器（试用）',
-    note: '在你自己的或租用的 Linux 机器上用它的显卡生成，在「引擎与平台」中添加；计费功能尚未完成，不会记录远程机器的花费。',
+    label: '远程机器',
+    note: '在你自己的或租用的 Linux 机器上用它的显卡生成，在「引擎与平台」中添加。关闭后不再连接，也不再显示远程机器。',
     synonyms: ['远程', 'SSH', '服务器', '租用', 'GPU'],
     ...preference('remoteMachines'),
   },
