@@ -1,6 +1,7 @@
 /**
  * How ssh asks the person for a password or a passphrase without a terminal: `SSH_ASKPASS` names a helper the kernel
- * writes to its private folder, which hands ssh's prompt to the kernel over a socket there and prints the answer back.
+ * writes to its private folder, which hands ssh's prompt (on Windows only the question, see `writeHelper`) to the kernel
+ * over a socket there and prints the answer back.
  * Each ssh run gets a token of its own, so the helper of a run that ended, or a program that found the socket, is
  * answered with nothing. The answer is passed through, never logged.
  */
@@ -11,8 +12,11 @@ import { z } from 'zod'
 import { shellQuote } from './command'
 import { serveAt, type PrivateFolder } from './folder'
 
-/** Asks the person `prompt`; null when they decline. */
-export type Ask = (prompt: string) => Promise<string | null>
+/**
+ * Asks the person `prompt`; null when they decline. The prompt is null on Windows, where ssh's own cannot reach the
+ * kernel safely (see `writeHelper`), so the caller asks for the machine's password or passphrase in its own words.
+ */
+export type Ask = (prompt: string | null) => Promise<string | null>
 
 interface Grant {
   /** What the ssh run's environment adds, its token among it. */
@@ -44,16 +48,23 @@ socket.on('end', () => {
   process.stdout.write(answer + '\\n')
 })
 socket.on('error', () => process.exit(1))
-socket.write(JSON.stringify({ token: process.env.${TOKEN}, prompt: process.argv[2] ?? '' }) + '\\n')
+socket.write(JSON.stringify({ token: process.env.${TOKEN}, prompt: process.argv[2] ?? null }) + '\\n')
 `
 
-/** The file ssh can execute: a shell script, or on Windows a batch file, that runs the helper with this Node. */
+/** `%` doubled, as cmd.exe expands it even inside quotes. */
+const batchLiteral = (text: string) => text.replaceAll('%', '%%')
+
+/**
+ * The file ssh can execute: a shell script, or on Windows a batch file, that runs the helper with this Node. The batch
+ * file does not pass ssh's prompt on: the server chooses a keyboard-interactive prompt, ssh quotes it in a way cmd.exe
+ * does not read, and a `"` in it would end cmd's quoting and let the rest run as commands on this computer.
+ */
 async function writeHelper(dir: string, endpoint: string): Promise<string> {
   const script = join(dir, 'askpass.mjs')
   await writeFile(script, helperScript(endpoint), { mode: 0o600 })
   if (process.platform === 'win32') {
     const helper = join(dir, 'askpass.cmd')
-    await writeFile(helper, `@"${process.execPath}" "${script}" %*\r\n`)
+    await writeFile(helper, `@setlocal DisableDelayedExpansion\r\n@"${batchLiteral(process.execPath)}" "${batchLiteral(script)}"\r\n`)
     return helper
   }
   const helper = join(dir, 'askpass')
@@ -61,7 +72,7 @@ async function writeHelper(dir: string, endpoint: string): Promise<string> {
   return helper
 }
 
-const requestSchema = z.object({ token: z.string(), prompt: z.string() })
+const requestSchema = z.object({ token: z.string(), prompt: z.string().nullable() })
 
 /** The helper's request; null for anything else, which gets no answer. */
 function parse(line: string): z.infer<typeof requestSchema> | null {
