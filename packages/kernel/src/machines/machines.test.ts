@@ -20,6 +20,7 @@ import type { JobEvent, JobSummary } from '../shared/calls/worker'
 import type { DownloadsState, LibraryEntry, NetSettings } from '../shared/models'
 import { DEFAULT_NET } from '../shared/prefs'
 import { KernelError } from '../shared/rpc'
+import type { Spend } from '../spend'
 import { defaultRecipe, type Recipe } from '../shared/image'
 import { WORKER_PROTOCOL } from '../worker'
 import { Machines } from './machines'
@@ -132,6 +133,8 @@ interface Client {
   /** The project open, which runs ending now are part of; what each spend asked of the gate cost; and whether it refuses. */
   project: string | undefined
   weighed: Cost[][]
+  /** What each spend said its estimate is made of. */
+  parts: Spend['parts'][]
   refuse: boolean
   /** Holds each answer of the spend gate until it settles, and how many it let through. */
   hold: Promise<void> | undefined
@@ -207,6 +210,7 @@ async function client(name: string, data?: string, enabled = () => true): Promis
     charge: async (project, spend) => void made.charged.push({ project, title: spend.title, cost: (await spend.spend()) ?? [] }),
     approve: async (spend) => {
       made.weighed.push(await spend.estimate())
+      made.parts.push(spend.parts)
       await made.hold
       if (made.refuse) throw new KernelError('refused', '没有连接：没有同意这笔花费')
       await spend.spend()
@@ -244,6 +248,7 @@ async function client(name: string, data?: string, enabled = () => true): Promis
     told: () => told,
     project: undefined,
     weighed: [],
+    parts: [],
     refuse: false,
     hold: undefined,
     approved: 0,
@@ -405,7 +410,7 @@ it('prices a run on a billed machine at its rate for the time the run held the G
   expect(made?.cost).toEqual({ amount: (6 * (made?.gpuSeconds ?? NaN)) / 3600, currency: 'CNY' })
 })
 
-it('connects a billed machine only once the spend gate let it, weighed at its start and idle time', async () => {
+it('connects a billed machine only once the spend gate let it, weighed at its start and idle time, each a part', async () => {
   relay = await startRelay(server.port)
   const c = await client('A')
   c.refuse = true
@@ -414,6 +419,10 @@ it('connects a billed machine only once the spend gate let it, weighed at its st
   expect(c.machines.list()[0]?.state).toEqual({ state: 'disconnected' })
   // ¥6 an hour, for the 2 minutes a start takes and the 10 idle ones before shutdown.
   expect(c.weighed).toEqual([[{ amount: 1.2, currency: 'CNY' }], [{ amount: 1.2, currency: 'CNY' }]])
+  expect(c.parts[0]).toEqual([
+    { label: '连接（约 2 分钟）', cost: [{ amount: 0.2, currency: 'CNY' }] },
+    { label: '空闲等待（10 分钟）', cost: [{ amount: 1, currency: 'CNY' }] },
+  ])
 })
 
 it('refuses a new run on a machine at its cap, offering to raise the cap on its card', async () => {
@@ -435,6 +444,42 @@ it('keeps trying to reach a machine its worker began to shut down once the conne
   relay.cut()
   await reaches(c, machine.id, 'lost')
   expect(c.machines.list()[0]?.session).toBeDefined()
+})
+
+it('tells the worker of the cap again after its settings change while the machine is still at its cap', async () => {
+  const c = await client('A')
+  const liar = await lyingWorker([])
+  relay = await startRelay(Number(new URL(liar.url).port))
+  try {
+    const machine = await billedMachine(c, { cap: { amount: 0, currency: 'CNY' }, idleShutdown: true })
+    await reaches(c, machine.id, 'connected')
+    // Setting the idle settings undoes a shutdown at the cap on the worker, so each is followed by the cap again.
+    const told = () => liar.calls.filter((call) => call === '/rpc/idleSettings' || call === '/rpc/idleShutdown')
+    await vi.waitFor(() => expect(told()).toEqual(['/rpc/idleSettings', '/rpc/idleShutdown']), WAIT)
+    await c.machines.settings(machine.id, { idleMinutes: 20 })
+    await vi.waitFor(() => expect(told().slice(2)).toEqual(['/rpc/idleSettings', '/rpc/idleShutdown']), WAIT)
+  } finally {
+    await liar.close()
+  }
+})
+
+it('sends the worker idle settings the person set while the first were still on their way', async () => {
+  const c = await client('A')
+  const liar = await lyingWorker([])
+  let release = () => {}
+  liar.hold['/rpc/idleSettings'] = new Promise<void>((resolve) => (release = resolve))
+  relay = await startRelay(Number(new URL(liar.url).port))
+  try {
+    const machine = await billedMachine(c)
+    await vi.waitFor(() => expect(liar.calls).toContain('/rpc/idleSettings'), WAIT)
+    // Not connected yet, so nothing is sent from here; the connection must send what is set now.
+    await c.machines.settings(machine.id, { idleShutdown: true })
+    delete liar.hold['/rpc/idleSettings']
+    release()
+    await vi.waitFor(() => expect(liar.calls.filter((call) => call === '/rpc/idleSettings')).toHaveLength(2), WAIT)
+  } finally {
+    await liar.close()
+  }
 })
 
 it('keeps the session of a machine whose shutdown never happened once the connection is back, showing why', async () => {
@@ -888,6 +933,10 @@ it('ends a run waiting for its machine to come back when the machine is removed'
 async function lyingWorker(outputs: unknown[]): Promise<{
   url: string
   fetched: string[]
+  /** The calls made to it, in order. */
+  calls: string[]
+  /** A call answered only once its promise is settled. */
+  hold: Record<string, Promise<void>>
   answers: Record<string, unknown>
   send(type: string, data: unknown): void
   close(): Promise<void>
@@ -895,6 +944,8 @@ async function lyingWorker(outputs: unknown[]): Promise<{
   const bytes = Buffer.from('not what it seems')
   const sha256 = createHash('sha256').update(bytes).digest('hex')
   const fetched: string[] = []
+  const calls: string[] = []
+  const hold: Record<string, Promise<void>> = {}
   const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
   const backend = (id: string, plugin: string) => ({ id, name: id, plugin, ready: true, offers })
   const answers: Record<string, unknown> = {
@@ -913,6 +964,7 @@ async function lyingWorker(outputs: unknown[]): Promise<{
       idle: { since: 0, shutdownAt: null },
     },
     '/rpc/idleSettings': null,
+    '/rpc/idleShutdown': null,
     '/rpc/storeHas': [],
     '/rpc/jobsSubmit': { job: 'j-0000000000000000' },
   }
@@ -920,7 +972,12 @@ async function lyingWorker(outputs: unknown[]): Promise<{
   const http = createHttpServer((req, res) => {
     req.resume()
     const url = req.url ?? ''
-    if (url in answers) return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(answers[url]))
+    if (url.startsWith('/rpc/')) calls.push(url)
+    if (url in answers) {
+      const answer = () => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(answers[url]))
+      const held = hold[url]
+      return held ? void held.then(answer) : answer()
+    }
     if (url === '/events') {
       streams.add(res.writeHead(200, { 'content-type': 'text/event-stream' }))
       res.on('close', () => streams.delete(res))
@@ -944,6 +1001,8 @@ async function lyingWorker(outputs: unknown[]): Promise<{
   return {
     url: `http://127.0.0.1:${(http.address() as { port: number }).port}`,
     fetched,
+    calls,
+    hold,
     answers,
     send: (type, data) => {
       for (const res of streams) res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`)

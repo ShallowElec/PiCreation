@@ -267,6 +267,25 @@ button.ui-chip[aria-pressed='true'] {
   stroke-linecap: round;
 }
 
+.ui-ring {
+  flex: none;
+}
+
+.ui-ring circle {
+  fill: none;
+  stroke-width: 4;
+}
+
+.ui-ring-track {
+  stroke: oklch(0.975 0.014 85 / 0.1);
+}
+
+.ui-ring-fill {
+  stroke: var(--sr-star);
+  stroke-linecap: round;
+  transition: stroke-dasharray var(--sr-medium) linear;
+}
+
 /* ---- controls ---- */
 
 .ui-switch {
@@ -363,6 +382,6 @@ button.ui-chip[aria-pressed='true'] {
   color: var(--sr-t1);
 }
 
-:root[data-motion='off'] :is(.ui-chip, .ui-meter-fill, .ui-switch, .ui-switch-thumb, .ui-search, .ui-tabs > button) {
+:root[data-motion='off'] :is(.ui-chip, .ui-meter-fill, .ui-ring-fill, .ui-switch, .ui-switch-thumb, .ui-search, .ui-tabs > button) {
   transition: none;
 }

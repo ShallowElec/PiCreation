@@ -6,6 +6,7 @@
 import type { RunState } from '@picreation/kernel/shared/api'
 import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { gb } from '@picreation/kernel/shared/gpu'
+import { machineCard } from '../chrome/settings/MachineBilling'
 import { MachineChip, useMachines, useNow } from '../chrome/settings/Machines'
 import { SettingsText } from '../chrome/settings/sections'
 import type { Store } from '../store'
@@ -23,7 +24,8 @@ export function vramLine(run: RunState | undefined): string | null {
 
 /**
  * `status` in the class `className` gives it where it shows, with what `run` adds to it. The fixes show only with
- * `onFix`, which makes fix `index` and runs the picture again, so a page that may not run is offered none. A settings
+ * `onFix`, which makes fix `index` and runs the picture again, so a page that may not run is offered none; a fix on a
+ * remote machine, such as raising its cap, is the person's to make on its card, which it takes the page to. A settings
  * path the status names is a link to that section.
  */
 export function RunStatus({
@@ -52,7 +54,7 @@ export function RunStatus({
       {onFix &&
         run?.state === 'failed' &&
         run.fixes?.map((fix, i) => (
-          <button key={i} className="chip" onClick={() => onFix(i)}>
+          <button key={i} className="chip" onClick={() => (fix.machine ? store.set({ place: machineCard(fix.machine, 'cap') }) : onFix(i))}>
             {fix.label}
           </button>
         ))}

@@ -13,12 +13,14 @@ import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, na
 import type { KernelReport, ShellMessage } from '@picreation/kernel'
 import kernelPackage from '@picreation/kernel/package.json' with { type: 'json' }
 import type { Calls, Install } from '@picreation/kernel/shared/api'
+import type { MachinesState } from '@picreation/kernel/shared/calls/machines'
 import { cleanName } from '@picreation/kernel/shared/delivery'
 import { ASSET_ID } from '@picreation/kernel/shared/image'
 import { shellChannels, type LocalPort, type UpdatePreferences } from '../shared/shell'
 import { siteBrowser } from './browser'
 import { readLocalPort, saveLocalPort } from './localPort'
 import { trackSessions } from './proxy'
+import { mayQuit, QUIT_CHOICES, QuitQuestion } from './quitGuard'
 import { ownAppImage, security, type AdminCalls } from './remote'
 import { Updates, type RollbackKernel } from './updates'
 import icon from '../../build/icon.png?asset'
@@ -34,13 +36,24 @@ let port = 0
 let local: LocalPort
 const token = randomBytes(32).toString('base64url')
 
-/** Calls the kernel this shell started at `path` with `args`, as the HTTP API takes them; the answer or its error. */
-async function callKernel<T>(path: string, authorization: string, args: unknown[]): Promise<T> {
+/**
+ * Calls the kernel this shell started at `path` with `args`, as the HTTP API takes them; the answer or its error, with
+ * the kernel's `code`. `signal` gives up waiting.
+ */
+async function callKernel<T>(path: string, authorization: string, args: unknown[], signal?: AbortSignal): Promise<T> {
   // JSON has no undefined: in a list it becomes null, which an optional argument refuses, so a left-out one is dropped.
   while (args.length && args.at(-1) === undefined) args.pop()
-  const res = await fetch(`http://127.0.0.1:${port}/${path}`, { method: 'POST', headers: { authorization }, body: JSON.stringify(args) })
+  const res = await fetch(`http://127.0.0.1:${port}/${path}`, {
+    method: 'POST',
+    headers: { authorization },
+    body: JSON.stringify(args),
+    ...(signal ? { signal } : {}),
+  })
   const body = (await res.json()) as unknown
-  if (!res.ok) throw new Error((body as { error?: string }).error ?? `内核返回了 ${res.status}`)
+  if (!res.ok) {
+    const { error, code } = body as { error?: string; code?: string }
+    throw Object.assign(new Error(error ?? `内核返回了 ${res.status}`), { code })
+  }
   return body as T
 }
 
@@ -300,6 +313,10 @@ async function openWindow(port: number, token: string): Promise<void> {
   const opened = window
   opened.once('ready-to-show', () => opened.show())
   opened.on('closed', () => sites.close())
+  // Closing the window quits the app on Linux and Windows, so it asks first about machines left billing, over the window.
+  opened.on('close', (event) => {
+    if (process.platform !== 'darwin' && kernel && !quitQuestion.answered()) event.preventDefault()
+  })
   // The window only ever shows our own page: no pop-ups, no navigating away. Loading that page again is allowed, since
   // the page reloads itself when another project opens.
   // A link the page opens, such as NVIDIA's driver page, goes to the user's browser; the app never opens a web window.
@@ -339,12 +356,59 @@ app.on('activate', () => {
   if (BrowserWindow.getAllWindows().length === 0 && kernel) void openWindow(port, token)
 })
 
-// Quitting waits for the kernel, which stops after its last save.
+/** How long quitting waits for the kernel to list the machines before it quits without asking. */
+const QUIT_ASK_MS = 5000
+
+/** Asks, before the kernel stops, about each remote machine that would go on billing once the app is gone. */
+const askQuit = () =>
+  mayQuit({
+    machines: () =>
+      // A kernel that does not answer soon must not keep the app from quitting.
+      callKernel<MachinesState>('rpc/machinesList', `Bearer ${token}`, [], AbortSignal.timeout(QUIT_ASK_MS)).then(
+        (state) => state.machines,
+        // Refused while remote machines are off, when there is none to ask about.
+        (error: unknown) => {
+          if ((error as { code?: string }).code === 'refused') return []
+          throw error
+        },
+      ),
+    ask: async (message) => {
+      const options: Electron.MessageBoxOptions = {
+        type: 'warning',
+        message,
+        buttons: QUIT_CHOICES.map((c) => c.label),
+        defaultId: QUIT_CHOICES.length - 1,
+        cancelId: QUIT_CHOICES.length - 1,
+        noLink: true,
+      }
+      // On macOS the app goes on with its window closed, so the question may have no window to sit on.
+      const parent = window && !window.isDestroyed() ? window : null
+      const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options)
+      return QUIT_CHOICES[response]?.answer ?? 'cancel'
+    },
+    shutdown: async (id) => void (await rpc('machineShutdown', id)),
+    failed: (message) => dialog.showErrorBox('PiCreation 没有退出', message),
+    log: (message) => console.error(`[quit] ${message}`),
+  })
+
+const quitQuestion = new QuitQuestion({
+  ask: askQuit,
+  quit: () => app.quit(),
+  hasWindow: () => BrowserWindow.getAllWindows().length > 0,
+  openWindow: () => {
+    if (kernel) void openWindow(port, token)
+  },
+  log: (message) => console.error(`[quit] ${message}`),
+})
+
+// Quitting waits for the kernel, which stops after its last save, and first asks about machines left billing.
 app.on('before-quit', (event) => {
   if (!kernel) return
   event.preventDefault()
-  if (quitting) return
+  if (quitting || !quitQuestion.answered()) return
   quitting = true
+  // The save can take a while; a window left open would send edits to a kernel that is stopping.
+  for (const open of BrowserWindow.getAllWindows()) open.hide()
   kernel.once('exit', () => app.quit())
   // A kernel that already lost its channel is on its way out by itself.
   if (kernel.connected) kernel.send({ type: 'shutdown' } satisfies ShellMessage)

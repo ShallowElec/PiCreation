@@ -4417,6 +4417,121 @@ input.number {
   line-height: 1.6;
 }
 
+/* A billed machine's session: its figures abreast, the idle ring beside its minutes. */
+.machine-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, auto));
+  justify-content: start;
+  gap: 12px 28px;
+}
+
+.machine-idle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.machine-billing {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.machine-billing-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px 12px;
+}
+
+.machine-billing-row .add-input {
+  flex: 1;
+  min-width: 9em;
+}
+
+.machine-billing-row > .machine-label {
+  align-self: center;
+  margin-right: auto;
+}
+
+.machine-amount.bad .add-input-box {
+  background: var(--sr-err-soft);
+}
+
+/* ---- the billing pills beside ✦: one per machine being paid for by the time ---- */
+.billing-pills {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.billing-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 6px 6px 14px;
+  border-radius: 20px;
+  background: oklch(0.18 0.008 64 / 0.9);
+  backdrop-filter: blur(20px);
+  box-shadow: var(--sr-float);
+}
+
+.billing-pill-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0;
+  color: var(--sr-t1);
+  text-align: left;
+}
+
+.billing-pill-main .ui-stat-value {
+  white-space: nowrap;
+}
+
+.billing-pill-main .ui-stat-value.ui-mono {
+  font-size: 13px;
+}
+
+/* The machine is paid for while the pill shows: its dot breathes, as a recording light does, while it is connected. */
+.billing-pill-main > .ui-dot.ui-ok {
+  animation: billing-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes billing-pulse {
+  50% {
+    box-shadow: 0 0 0 4px var(--sr-ok-soft);
+  }
+}
+
+:root[data-motion='off'] .billing-pill-main > .ui-dot.ui-ok {
+  animation: none;
+  box-shadow: 0 0 0 4px var(--sr-ok-soft);
+}
+
+/* 保持开机 says how long beside its clock, so it is wider than a round icon button. */
+.billing-pill .icon-button {
+  grid-auto-flow: column;
+  gap: 4px;
+  width: auto;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 12px;
+  background: oklch(0.975 0.014 85 / 0.06);
+  font-size: 12px;
+}
+
+.billing-pill .icon-button svg {
+  width: 14px;
+  height: 14px;
+}
+
+.billing-more {
+  display: inline-flex;
+  padding: 6px;
+  border-radius: 50%;
+}
+
 /* ---- adding a machine: its three steps abreast as wide as the page allows, each opening once the one before is done ---- */
 
 .add-machine-head {

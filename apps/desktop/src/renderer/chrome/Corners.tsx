@@ -8,7 +8,8 @@
  * line (agent/PromptLine.tsx) takes the row's place. In a place the star leads back to the canvas, and so does any item
  * that acts on the canvas, before it acts. The row is that menu's entries in the
  * contributions index, the app's first (APP_MENUS), less what the page's token may not do. What must never be missed
- * stays visible folded: the way back out of depth, and a mark on the star while pictures are being made or have
+ * stays visible folded: the way back out of depth, a pill beside the star for each remote machine being paid for by
+ * the time (BillingPill.tsx), and a mark on the star while pictures are being made or have
  * failed, while a question waits for an answer in its card (ask/AskCard.tsx), or while a provider plugin an agent wrote
  * needs repair. The first page of a project just
  * imported shows above the row what it lacks (ImportNotice.tsx).
@@ -42,6 +43,7 @@ import { holds, useStore, type Store } from '../store'
 import { dismiss, keep, useToasts } from '../toast'
 import { Stat } from '../ui/labels'
 import { Meter } from '../ui/meters'
+import { BillingPills } from './BillingPill'
 import { DeliveryHost, openDelivery } from './ExportCard'
 import { Flyout } from './Flyout'
 import { ImportNotice } from './ImportNotice'
@@ -303,6 +305,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
             <icon.Back />
           </button>
         )}
+        <BillingPills store={store} />
         <PromptLine
           store={store}
           open={agentOpen}

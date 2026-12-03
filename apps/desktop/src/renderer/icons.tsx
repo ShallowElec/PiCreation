@@ -155,6 +155,14 @@ export const Machine = () => (
   </Icon>
 )
 
+/** Time: a clock face, as keeping a machine on for longer is. */
+export const Clock = () => (
+  <Icon>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M12 7.5V12l3 2" />
+  </Icon>
+)
+
 /** A shell on another machine: a prompt and its cursor, as an ssh address is reached. */
 export const Terminal = () => (
   <Icon>

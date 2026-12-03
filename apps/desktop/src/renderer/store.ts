@@ -309,6 +309,10 @@ export function reloadAfter(call: Promise<unknown>): void {
   opening = Promise.allSettled([call])
 }
 
+/** The page is loading itself anew, as when another project opens, which is no leaving to warn about. */
+let reloading = false
+export const isReloading = () => reloading
+
 /**
  * Connects to the kernel: listens first and asks for the session second, so no change made in between is lost; changes
  * the session already contains are skipped by revision. When the connection comes back after a loss, the session is
@@ -328,6 +332,7 @@ export async function connect(): Promise<Store> {
       void opening.then(() => {
         // Someone else's switch is told after the reload; the page that switched knows.
         if (from !== client) sessionStorage.setItem(SWITCHED_BY, by)
+        reloading = true
         location.reload()
       }),
   )
