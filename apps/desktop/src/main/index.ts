@@ -407,6 +407,8 @@ app.on('before-quit', (event) => {
   event.preventDefault()
   if (quitting || !quitQuestion.answered()) return
   quitting = true
+  // The save can take a while; a window left open would send edits to a kernel that is stopping.
+  for (const open of BrowserWindow.getAllWindows()) open.hide()
   kernel.once('exit', () => app.quit())
   // A kernel that already lost its channel is on its way out by itself.
   if (kernel.connected) kernel.send({ type: 'shutdown' } satisfies ShellMessage)
