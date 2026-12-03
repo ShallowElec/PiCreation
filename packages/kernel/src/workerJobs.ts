@@ -70,7 +70,6 @@ interface Job {
 interface Running {
   job: Job
   stop: AbortController
-  plugin: string | undefined
   gpuMs: number
   /** When its current turn on the GPU began. */
   since?: number
@@ -268,7 +267,7 @@ export class WorkerJobs {
   }
 
   async #run(job: Job): Promise<void> {
-    const running: Running = { job, stop: new AbortController(), plugin: this.#deps.pluginOf(job.backend), gpuMs: 0 }
+    const running: Running = { job, stop: new AbortController(), gpuMs: 0 }
     this.#running = running
     this.gpuChanged()
     await this.#record(job, { type: 'running' })
@@ -323,11 +322,15 @@ export class WorkerJobs {
     return { outputs, ...(made.seed !== undefined ? { seed: made.seed } : {}), ...(made.cost ? { cost: made.cost } : {}) }
   }
 
-  /** The GPU's turn changed: the running job's time on it counts while its backend's plugin has the turn. */
+  /**
+   * The GPU's turn changed: the running job's time on it counts while its backend's plugin has the turn. The plugin is
+   * looked up each time, as a job resumed at start may run before the plugins are found.
+   */
   gpuChanged(): void {
     const running = this.#running
     if (!running) return
-    const held = running.plugin !== undefined && this.#deps.turn() === running.plugin
+    const plugin = this.#deps.pluginOf(running.job.backend)
+    const held = plugin !== undefined && this.#deps.turn() === plugin
     if (held && running.since === undefined) running.since = this.#deps.now()
     else if (!held) this.#endTurn(running)
   }

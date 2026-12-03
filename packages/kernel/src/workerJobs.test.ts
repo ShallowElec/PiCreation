@@ -43,6 +43,8 @@ let dir: string
 let store: FileStore
 let clock: number
 let turn: string | undefined
+/** The plugin of each backend, as the worker's plugins declare them once they are found. */
+let plugins: Record<string, string>
 let asked: Asked[]
 let woken: () => void
 const open: WorkerJobs[] = []
@@ -52,6 +54,7 @@ beforeEach(async () => {
   store = new FileStore(join(dir, 'store'))
   clock = Date.now()
   turn = undefined
+  plugins = { b: 'p' }
   asked = []
   woken = () => undefined
 })
@@ -61,7 +64,7 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-/** The jobs of a worker on the test's folders, its backend `b` on plugin `p`, read from its journals. */
+/** The jobs of a worker on the test's folders, its backends on `plugins`, read from its journals. */
 async function start(): Promise<WorkerJobs> {
   const jobs = new WorkerJobs({
     dir: join(dir, 'jobs'),
@@ -84,7 +87,7 @@ async function start(): Promise<WorkerJobs> {
         })
         woken()
       }),
-    pluginOf: (backend) => (backend === 'b' ? 'p' : undefined),
+    pluginOf: (backend) => plugins[backend],
     turn: () => turn,
     now: () => clock,
     log: () => undefined,
@@ -259,4 +262,18 @@ it('counts the time a job held the GPU, not the time it waited for it', async ()
   const ended = events(jobs, id)
   await running.make('picture')
   expect((await ended).at(-1)).toMatchObject({ type: 'done', gpuSeconds: 3 })
+})
+
+it('counts the time a job held the GPU when its plugin was found only after it started', async () => {
+  plugins = {}
+  const jobs = await start()
+  const id = await jobs.submit('b', REQUEST, 'c')
+  const running = await run(0)
+  plugins = { b: 'p' }
+  turn = 'p'
+  jobs.gpuChanged()
+  clock += 4000
+  const ended = events(jobs, id)
+  await running.make('picture')
+  expect((await ended).at(-1)).toMatchObject({ type: 'done', gpuSeconds: 4 })
 })

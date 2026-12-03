@@ -1057,9 +1057,14 @@ export class Backends {
     }
   }
 
+  /** The plugin that declares `backend`; none until the plugins are found. */
+  pluginOf(backend: string): string | undefined {
+    return this.#declared.find((d) => d.id === backend)?.plugin
+  }
+
   /** A new folder for one call of `backend`, in its plugin's folder of calls. */
   #folder(backend: string, kind: string): Promise<string> {
-    const plugin = this.#declared.find((d) => d.id === backend)?.plugin
+    const plugin = this.pluginOf(backend)
     if (plugin === undefined) throw new Error(`没有找到后端 ${backend}`)
     return this.#requests.folder(plugin, kind)
   }

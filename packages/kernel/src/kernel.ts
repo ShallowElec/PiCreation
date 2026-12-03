@@ -259,7 +259,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         dir: join(dataDir, 'jobs'),
         store: files,
         run: (backend, request, call, take) => backends.run(backend, request, call, take),
-        pluginOf: (backend) => backends.info().backends.find((b) => b.id === backend)?.plugin,
+        pluginOf: (backend) => backends.pluginOf(backend),
         turn: () => gpuArbiter.holders().find((holder) => holder.busy)?.plugin,
         now: Date.now,
         log: (message) => logs.add('kernel', 'warn', message),
