@@ -78,7 +78,7 @@ import { runtimesRoutes } from './routes/runtimes'
 import { sitesRoutes } from './routes/sites'
 import { viewRoutes } from './routes/view'
 import { thisMachine } from './runtimes'
-import { keychainVault, machineVault, type Keychain, type SecretStore } from './secrets'
+import { keychainVault, vaultWithoutKeychain, type Keychain, type SecretStore } from './secrets'
 import type { Session } from './session'
 import { Shares, type Access } from './shares'
 import { siteReader } from './sites/reader'
@@ -488,7 +488,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       options.secrets ??
       (options.keychain
         ? keychainVault(join(dataDir, 'credentials.keychain'), options.keychain, join(dataDir, 'credentials.bin'))
-        : machineVault(join(dataDir, 'credentials.bin'))),
+        : vaultWithoutKeychain(join(dataDir, 'credentials.bin'), join(dataDir, 'credentials.keychain'))),
     prefs,
     logs,
     components,

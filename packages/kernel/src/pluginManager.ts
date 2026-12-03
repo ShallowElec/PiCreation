@@ -39,7 +39,7 @@ import type { PythonEnvs } from './pythonEnvs'
 import { discoverPlugins, fileInside, type FoundPlugin, type PluginProblem } from './plugins'
 import type { PrefsStore } from './prefs'
 import { newer } from './runtimes'
-import type { SecretStore, Secrets } from './secrets'
+import { KeychainNeeded, type SecretStore, type Secrets } from './secrets'
 import type { KeyVault } from './ssh/keys'
 import type {
   CatalogPlugin,
@@ -290,7 +290,7 @@ export class PluginManager {
     } catch (error) {
       // Without them a provider asks for its key again; the app itself still works.
       this.#o.logs.add('kernel', 'error', `could not read the saved credentials: ${error instanceof Error ? error.message : String(error)}`)
-      return '保存的插件凭据无法读取，需要重新填写。'
+      return error instanceof KeychainNeeded ? error.message : '保存的插件凭据无法读取，需要重新填写。'
     }
   }
 

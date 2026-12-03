@@ -2,12 +2,13 @@
  * Where the kernel keeps what plugins need to reach their providers (API keys, tokens, regions), and its own SSH key
  * and workers' tokens, apart from the projects and the preferences, which get copied, synced and shared. `SecretStore`
  * is the seam: with a shell's OS keychain (Electron's safeStorage), `keychainVault` keeps a file only the keychain
- * opens; without one, `machineVault` keeps an encrypted file in the data folder.
+ * opens; without one, `vaultWithoutKeychain` keeps an encrypted file in the data folder.
  */
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID, scryptSync } from 'node:crypto'
-import { readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { access, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir, hostname, userInfo } from 'node:os'
 import { z } from 'zod'
+import { KernelError } from './shared/rpc'
 
 /** Every plugin's credentials, by plugin id, then by the key its manifest gives them. */
 export type Secrets = Record<string, Record<string, string>>
@@ -94,6 +95,42 @@ export function keychainVault(file: string, keychain: Keychain, legacy: string):
       await writeFile(temp, await keychain.encrypt(JSON.stringify(secrets)), { mode: 0o600 })
       await rename(temp, file)
       await rm(legacy, { force: true })
+    },
+  }
+}
+
+/** The secrets are kept with a keychain that this start of the kernel has not got. */
+export class KeychainNeeded extends KernelError {
+  constructor() {
+    super('refused', '凭据由系统钥匙串加密保存，这次启动没有钥匙串，无法读取，也不能保存新的凭据。请从能使用系统钥匙串的桌面应用启动。')
+  }
+}
+
+/**
+ * The vault file `file`, for a start without a keychain. Once a start with one has saved the secrets to `sealed`, they
+ * are there alone, so this start can neither read them nor save any: saving would make a new set, such as a new SSH
+ * key, and the next start with the keychain would drop it again.
+ */
+export function vaultWithoutKeychain(file: string, sealed: string): SecretStore {
+  const vault = machineVault(file)
+  const open = async () => {
+    const kept = await access(sealed).then(
+      () => true,
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return false
+        throw error
+      },
+    )
+    if (kept) throw new KeychainNeeded()
+  }
+  return {
+    async load() {
+      await open()
+      return vault.load()
+    },
+    async save(secrets) {
+      await open()
+      await vault.save(secrets)
     },
   }
 }
