@@ -9,6 +9,7 @@ import { SKILLS_DIR } from '@picreation/agent/skills'
 import type { LoginProvider, LogLevel } from '@picreation/plugin-api'
 import { SYSTEM_PROMPT, type AgentModels } from '@picreation/agent'
 import { mkdir } from 'node:fs/promises'
+import { hostname } from 'node:os'
 import { basename, join } from 'node:path'
 import { APP_MANIFEST, APP_NODE_TYPES } from './appManifest'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -29,6 +30,7 @@ import { GpuMonitor } from './gpu/monitor'
 import { Gpu, probeProcesses } from './gpu/probe'
 import { ImageFormats } from './imageFormats'
 import { Logs } from './logs'
+import { Machines } from './machines/machines'
 import { mcpHandler } from './mcp/server'
 import { skillsIn } from './mcp/skills'
 import { ModelLibrary } from './modelLibrary'
@@ -64,6 +66,7 @@ import { applyNet, downloadsRoutes } from './routes/downloads'
 import { filesRoutes } from './routes/files'
 import { firstRunRoutes } from './routes/firstRun'
 import { logsRoutes } from './routes/logs'
+import { machinesRoutes } from './routes/machines'
 import { modelsRoutes } from './routes/models'
 import { pluginsRoutes } from './routes/plugins'
 import { projectRoutes } from './routes/project'
@@ -304,6 +307,13 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     health,
     (backend) => prefs.value.engineUpdates?.[backend] ?? 'notify',
   )
+  const machines = new Machines({
+    file: join(dataDir, 'machines.json'),
+    backends,
+    name: hostname(),
+    enabled: () => preferences().remoteMachines,
+    log: (message) => logs.add('kernel', 'warn', message),
+  })
   const settings = (): Settings => prefs.value.settings ?? defaultSettings(runnableModels(backends.info()))
   /** The default model for new pictures follows its id as the backends' choices of where models run do (`Backends.current`). */
   const renameDefaultModel = () => {
@@ -662,6 +672,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     gpuArbiter,
     gpuMonitor,
     backends,
+    machines,
     library,
     queue,
     shares,
@@ -720,6 +731,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...firstRunRoutes({ ...parts, sampleBoard: options.sampleBoard }, { ...siteHandlers, ...bundleHandlers }),
     ...deliveryRoutes(parts, prepared),
     ...logsRoutes(parts),
+    ...machinesRoutes(parts),
     ...askRoutes(parts),
     ...accessRoutes(parts),
     ...siteHandlers,
@@ -737,6 +749,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
               gpu,
               files,
               jobs,
+              backends,
+              checks: join(requests.root, 'check'),
               state: () => ({
                 backend: backends.info(),
                 models: { ...library.state(), updates: updates.current() },
@@ -744,6 +758,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
                 components: components.list(),
                 envs: envs.list(),
                 gpu: gpuMonitor.state(),
+                plugins: plugins.info(),
               }),
             }),
           ).dispatch,
@@ -806,12 +821,14 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       // Nobody is left to answer, and a waiting timer would hold the process open for minutes.
       asks.cancel(() => true)
       await mcp.close()
-      // The plugins stop first, so no backend hears its runs cancelled: they are kept and picked up at the next start.
-      // The session closes in the same tick, before its runs hear their requests fail, so it keeps them rather than
-      // forgetting them as failed.
+      // The plugins and the machines stop first, so no backend hears its runs cancelled: they are kept and picked up at
+      // the next start. The session closes in the same tick, before its runs hear their requests fail, so it keeps them
+      // rather than forgetting them as failed.
+      const disconnected = machines.close()
       const stopped = plugins.stop()
       const closing = session?.close(true)
       await stopped
+      await disconnected
       await queue.close()
       await updates.close()
       await library.close()
@@ -831,8 +848,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const { runsOn, projects: folder, lastProject: last } = prefs.value
   backends.remember(runsOn ?? {}, (choices) => prefs.update({ runsOn: choices }))
   if (folder) workspace.projects = folder
-  // A worker has no project to open.
+  // A worker has no project to open, and runs on no machine but its own.
   if (!options.worker) {
+    // Before the project opens, so a run it picks up on a machine finds that machine's backends.
+    await machines.sync()
     let opened = false
     if (last) {
       try {

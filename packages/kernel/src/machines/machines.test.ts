@@ -1,0 +1,408 @@
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { createServer, connect, type Server as TcpServer, type Socket } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type { BackendCatalog, JobState, Made } from '@picreation/plugin-api'
+import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
+import { Backends, type BackendCalls, type GenerateHooks, type Job } from '../backend'
+import { codec } from '../codec'
+import { serve, type Server } from '../http'
+import { createKernel, type Kernel } from '../kernel'
+import { RequestFolders } from '../requestFolders'
+import type { BackendInfo } from '../shared/api'
+import type { MachineInfo } from '../shared/calls/machines'
+import type { JobEvent, JobSummary } from '../shared/calls/worker'
+import { defaultRecipe, type Recipe } from '../shared/image'
+import { Machines } from './machines'
+
+const TOKEN = 'client-token'
+const MODEL = 'moss-image-sft'
+let dir: string
+let worker: Kernel
+let server: Server
+/** Between the clients and the worker, so a test can cut the connection as a network would. */
+let relay: Relay
+const open: Client[] = []
+
+/** A TCP relay to `port` that drops every connection it carries, and refuses new ones, while it is cut. */
+interface Relay {
+  url: string
+  cut(): void
+  restore(): void
+  close(): Promise<void>
+}
+
+async function startRelay(port: number): Promise<Relay> {
+  const sockets = new Set<Socket>()
+  let cut = false
+  const tcp: TcpServer = createServer((socket) => {
+    if (cut) return socket.destroy()
+    const upstream = connect(port, '127.0.0.1')
+    for (const s of [socket, upstream]) {
+      sockets.add(s)
+      s.on('error', () => s.destroy())
+      s.on('close', () => {
+        sockets.delete(s)
+        socket.destroy()
+        upstream.destroy()
+      })
+    }
+    socket.pipe(upstream).pipe(socket)
+  })
+  await new Promise<void>((resolve) => tcp.listen(0, '127.0.0.1', resolve))
+  const { port: at } = tcp.address() as { port: number }
+  return {
+    url: `http://127.0.0.1:${at}`,
+    cut() {
+      cut = true
+      for (const s of sockets) s.destroy()
+    },
+    restore() {
+      cut = false
+    },
+    close: () => {
+      for (const s of sockets) s.destroy()
+      return new Promise((resolve) => tcp.close(() => resolve()))
+    },
+  }
+}
+
+beforeAll(async () => {
+  // Steps of 20 ms: a run of 4 steps ends within a test, one of 400 outlasts what a test does meanwhile.
+  process.env['PICREATION_MOCK_STEP_MS'] = '20'
+  dir = await mkdtemp(join(tmpdir(), 'picreation-machines-'))
+  await mkdir(join(dir, 'plugins'))
+  await symlink(fileURLToPath(new URL('../../../../plugins/fake-backend', import.meta.url)), join(dir, 'plugins', 'fake-backend'))
+  worker = await createKernel({
+    dataDir: join(dir, 'worker'),
+    worker: true,
+    version: '1.2.3',
+    token: TOKEN,
+    pluginDirs: [join(dir, 'plugins')],
+    fakeBackend: true,
+  })
+  const ready = new Promise<void>((resolve) => worker.on('backend', (b) => b.backends.some((x) => x.ready) && resolve()))
+  server = await serve(worker, { host: '127.0.0.1', port: 0 })
+  await ready
+})
+
+afterAll(async () => {
+  await server.close()
+  await worker.close()
+  await rm(dir, { recursive: true, force: true })
+})
+
+afterEach(async () => {
+  await Promise.all(open.splice(0).map((c) => c.close()))
+  await relay.close()
+  // The worker works for client A again, as each test starts with A.
+  await worker.dispatch('workerClaim', ['A', 'A', true], {})
+})
+
+/** A kernel's backends and machines, as `createKernel` puts them together, with one backend of this machine's own. */
+interface Client {
+  /** Its data folder, which a client after a restart starts on. */
+  folder: string
+  backends: Backends
+  machines: Machines
+  close(): Promise<void>
+}
+
+/** A backend of this machine's that can do nothing but make one picture with its one model. */
+const LOCAL: BackendCatalog = {
+  ready: true,
+  models: [{ id: 'local-model', name: '本机模型', tiers: ['high'] }],
+  capabilities: ['text-to-image'],
+  vaes: [],
+  loras: [],
+  samplers: [],
+  schedulers: [],
+  controls: [],
+}
+
+const local: BackendCalls = {
+  check: async () => ({ ok: true }),
+  describe: async () => null,
+  balance: async () => null,
+  libraryCall: async () => undefined,
+  async generate(_backend, request) {
+    const file = join(request.dir, 'local.png')
+    await writeFile(file, 'local')
+    return { outputs: [{ kind: 'image', file, mime: 'image/png', width: 64, height: 64 }] }
+  },
+}
+
+/** Client `name`, the computer with that id, on data folder `data` (a new one unless given). */
+async function client(name: string, data?: string): Promise<Client> {
+  const folder = data ?? (await mkdtemp(join(dir, 'client-')))
+  // Its id as workers know it is fixed, so a test can name it.
+  if (!data) await writeFile(join(folder, 'machines.json'), JSON.stringify({ client: name, machines: [] }))
+  const requests = await RequestFolders.create(join(folder, 'requests'))
+  const backends = new Backends(
+    () => ({ fields: [], values: {} }),
+    () => undefined,
+    requests,
+  )
+  backends.remember({}, async () => undefined)
+  backends.attach([{ id: 'local', name: '本机', plugin: 'local', version: '1' }], local)
+  backends.catalog('local', LOCAL)
+  const machines = new Machines({
+    file: join(folder, 'machines.json'),
+    backends,
+    name,
+    enabled: () => true,
+    log: () => undefined,
+    retryMs: () => 20,
+  })
+  await machines.sync()
+  const made: Client = {
+    folder,
+    backends,
+    machines,
+    async close() {
+      open.splice(open.indexOf(made), 1)
+      await machines.close()
+      await requests.close()
+    },
+  }
+  open.push(made)
+  return made
+}
+
+/** Adds the worker, through the relay, to `c` and waits until its backend runs there. */
+async function added(c: Client, billed = false): Promise<MachineInfo> {
+  const machine = await c.machines.add({ name: '机房', transport: { kind: 'direct', url: relay.url, token: TOKEN }, billed })
+  await vi.waitFor(() => expect(c.backends.info().backends.find((b) => b.id === `fake@${machine.id}`)?.ready).toBe(true), WAIT)
+  return machine
+}
+
+/** How long a test waits for a machine to get where it should, looking every 10 ms. */
+const WAIT = { timeout: 4000, interval: 10 }
+
+/** Waits until `c`'s machine `id` is in `state`. */
+const reaches = (c: Client, id: string, state: string) =>
+  vi.waitFor(() => expect(c.machines.list().find((m) => m.id === id)?.state.state).toBe(state), WAIT)
+
+/** A picture of the fake's model with `steps` steps, from `init` if given. */
+function job(steps: number, init?: string): Job {
+  const recipe: Recipe = {
+    ...defaultRecipe({ model: MODEL, tier: 'turbo', width: 64, height: 64, count: 1 }, {
+      backends: [],
+      models: [],
+      runsOn: {},
+    } as BackendInfo),
+    model: MODEL,
+    tier: 'turbo',
+    steps,
+    seed: 1,
+    strength: 0.5,
+  }
+  return { node: 'n', recipe, inputs: init ? [{ role: 'init', node: 'i', asset: `${'a'.repeat(64)}.png` }] : [] }
+}
+
+interface Ran {
+  made: Made[]
+  /** What the run handed over once its job was submitted. */
+  handed: Promise<JobState>
+  phases: string[]
+}
+
+/** Runs `j` on `c`'s backends, from `from` if given; `made` takes what it made, as a project stores it. */
+function generate(
+  c: Client,
+  j: Job,
+  options: {
+    signal?: AbortSignal
+    from?: GenerateHooks['from']
+    made?: (made: Made) => Promise<void>
+    progress?: () => void
+    init?: string
+  } = {},
+): { ran: Ran; done: Promise<void> } {
+  let hand = (_: JobState) => undefined as void
+  const ran: Ran = { made: [], handed: new Promise((resolve) => (hand = resolve)), phases: [] }
+  const done = c.backends
+    .runner(() => options.init ?? null)
+    .generate(j, {
+      signal: options.signal ?? new AbortController().signal,
+      progress: (p) => {
+        if (p.phase) ran.phases.push(p.phase)
+        options.progress?.()
+      },
+      preview: () => undefined,
+      ...(options.from ? { from: options.from } : {}),
+      submitted: (_, state) => hand(state),
+      made: async (_, made) => {
+        ran.made.push({
+          ...made,
+          outputs: await Promise.all(made.outputs.map(async (o) => ({ ...o, file: await readFile(o.file, 'hex') }))),
+        })
+        await options.made?.(made)
+      },
+    })
+  return { ran, done }
+}
+
+const jobOf = (state: JobState | undefined) => (state as { job: string } | undefined)?.job ?? ''
+/** How the worker lists the job `state` names for client A, which it does until A acknowledges having its results. */
+const listed = async (state: JobState) =>
+  ((await worker.dispatch('jobsList', ['A'], {})) as JobSummary[]).find((j) => j.job === jobOf(state))?.status
+
+/** The events of job `id` on the worker, until it ends. */
+const ended = (id: string) =>
+  new Promise<JobEvent[]>((resolve) => {
+    const got: JobEvent[] = []
+    worker.jobs?.events(
+      id,
+      0,
+      (event) => got.push(event),
+      () => resolve(got),
+    )
+  })
+
+it('offers each backend of a worker on its machine and runs a picture there, inputs and all', async () => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  const machine = await added(c)
+  const bitmap = { width: 64, height: 64, data: new Uint8Array(64 * 64 * 4).fill(200) }
+  const init = join(dir, 'init.png')
+  await writeFile(init, await codec.encode(bitmap))
+
+  const { ran, done } = generate(c, job(2, init), { init })
+  await done
+
+  expect(c.backends.info().backends.find((b) => b.id === `fake@${machine.id}`)).toMatchObject({ machine: machine.id, ready: true })
+  expect(await ran.handed).toEqual({ machine: machine.id, job: expect.stringMatching(/^j-/) })
+  const [made] = ran.made
+  expect(made?.outputs).toMatchObject([{ kind: 'image', mime: 'image/png' }])
+  expect(made?.gpuSeconds).toEqual(expect.any(Number))
+  // The worker was given the input under its hash and extension, and has nothing left for this client to fetch.
+  const sha256 = createHash('sha256')
+    .update(await readFile(init))
+    .digest('hex')
+  expect(await worker.dispatch('storeHas', [[sha256]], {})).toEqual([sha256])
+  expect(await listed(await ran.handed)).toBeUndefined()
+})
+
+it.each([
+  ['acknowledges a job once the project kept what it made', async () => undefined, undefined],
+  ['leaves a job unacknowledged when keeping what it made failed', () => Promise.reject(new Error('磁盘满了')), 'done'],
+])('%s', async (_, made, left) => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  await added(c)
+  const { ran, done } = generate(c, job(2), { made })
+  await done.catch(() => undefined)
+  expect(await listed(await ran.handed)).toBe(left)
+})
+
+it('waits while the connection is gone, then picks the run up from the events it missed', async () => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  const machine = await added(c)
+  let cut = false
+  const { ran, done } = generate(c, job(30), {
+    progress: () => {
+      if (cut) return
+      cut = true
+      relay.cut()
+    },
+  })
+  await reaches(c, machine.id, 'lost')
+  await ended(jobOf(await ran.handed))
+  relay.restore()
+  await done
+  expect(ran.phases).toContain('连接中断，任务在远程继续')
+  expect(ran.made).toHaveLength(1)
+})
+
+it('sends a cancel made while the connection was gone first once it is back', async () => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  const machine = await added(c)
+  const stop = new AbortController()
+  let cut = false
+  const { ran, done } = generate(c, job(400), {
+    signal: stop.signal,
+    progress: () => {
+      if (cut) return
+      cut = true
+      relay.cut()
+    },
+  })
+  await reaches(c, machine.id, 'lost')
+  stop.abort(new Error('取消'))
+  await expect(done).rejects.toThrow('取消')
+  const events = ended(jobOf(await ran.handed))
+  relay.restore()
+  expect((await events).at(-1)?.type).toBe('cancelled')
+})
+
+it('picks a run up after the client restarts, with the machine it was handed to', async () => {
+  relay = await startRelay(server.port)
+  const first = await client('A')
+  await added(first)
+  const stop = new AbortController()
+  const { ran, done } = generate(first, job(30), { signal: stop.signal })
+  const handed = await ran.handed
+  await first.close()
+  // The kernel stops its runs as it stops; they are kept, and their jobs go on.
+  stop.abort(new Error('应用退出'))
+  await expect(done).rejects.toThrow('应用退出')
+
+  const again = await client('A', first.folder)
+  const picked = generate(again, job(30), { from: { index: 0, state: handed } })
+  await picked.done
+  expect(picked.ran.made).toHaveLength(1)
+  expect(await listed(handed)).toBeUndefined()
+})
+
+it('runs elsewhere at once while a machine it knows is not connected', async () => {
+  relay = await startRelay(server.port)
+  const first = await client('A')
+  const machine = await added(first)
+  await first.close()
+  relay.cut()
+
+  const again = await client('A', first.folder)
+  const local = { ...job(1), recipe: { ...job(1).recipe, model: 'local-model', tier: 'high' } }
+  const { ran, done } = generate(again, local)
+  await done
+  expect(ran.made).toHaveLength(1)
+  const info = again.backends.info()
+  expect(info.starting).toBeUndefined()
+  expect(info.backends.find((b) => b.id === `fake@${machine.id}`)).toMatchObject({ ready: false, problem: expect.any(String) })
+})
+
+it.each([
+  ['moves a task onto a machine that is not billed', false, true],
+  ['never moves a task onto a billed machine', true, false],
+])('%s', async (_, billed, ok) => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  await added(c, billed)
+  const recipe = { ...job(1).recipe, model: 'local-model', tier: 'high' }
+  const checked = await c.backends.checkTask({ task: 'remove-background', recipe, width: 64, height: 64 })
+  expect(checked.ok).toBe(ok)
+})
+
+it('tells a second computer that the machine is in use, lets it take over, and keeps the first one’s results listed for it', async () => {
+  relay = await startRelay(server.port)
+  const a = await client('A')
+  await added(a)
+  const unkept = generate(a, job(2), { made: () => Promise.reject(new Error('没存上')) })
+  await unkept.done.catch(() => undefined)
+
+  const b = await client('B')
+  const machine = await b.machines.add({ name: '机房', transport: { kind: 'direct', url: relay.url, token: TOKEN }, billed: false })
+  await reaches(b, machine.id, 'in_use')
+  expect(b.machines.list()[0]?.state).toEqual({ state: 'in_use', by: 'A' })
+  b.machines.connect(machine.id, true)
+  await reaches(b, machine.id, 'connected')
+
+  await expect(generate(a, job(2)).done).rejects.toThrow('B')
+  await reaches(a, a.machines.list()[0]?.id ?? '', 'in_use')
+  expect(await listed(await unkept.ran.handed)).toBe('done')
+})

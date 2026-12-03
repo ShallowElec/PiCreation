@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
 import { appendFile, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
-import type { Made, Progress } from '@picreation/plugin-api'
+import type { GenerateRequest, Made, Progress } from '@picreation/plugin-api'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { FileStore } from './fileStore'
 import type { JobEvent, JobRequest } from './shared/calls/worker'
@@ -31,7 +31,10 @@ const REQUEST: JobRequest = {
 /** A run the test ends: what it was asked, and how to make it end. */
 interface Asked {
   backend: string
-  request: JobRequest
+  /** As the backend gets it, made in the run's folder. */
+  request: Omit<GenerateRequest, 'dir' | 'preview'>
+  /** The run's folder. */
+  folder: string
   signal: AbortSignal
   progress(progress: Progress): void
   /** Writes a file into a folder of its own and hands it over as an image the run made. */
@@ -69,12 +72,15 @@ async function start(): Promise<WorkerJobs> {
   const jobs = new WorkerJobs({
     dir: join(dir, 'jobs'),
     store,
-    run: (backend, request, { signal, progress }, take) =>
-      new Promise((resolve, reject) => {
+    run: async (backend, build, { signal, progress }, take) => {
+      const folder = await mkdtemp(join(dir, 'run-'))
+      const request = await build(folder)
+      return new Promise((resolve, reject) => {
         signal.addEventListener('abort', () => reject(signal.reason as Error), { once: true })
         asked.push({
           backend,
           request,
+          folder,
           signal,
           progress,
           async make(bytes) {
@@ -86,7 +92,8 @@ async function start(): Promise<WorkerJobs> {
           fail: reject,
         })
         woken()
-      }),
+      })
+    },
     pluginOf: (backend) => plugins[backend],
     turn: () => turn,
     now: () => clock,
@@ -252,12 +259,18 @@ it('refuses a job whose input the store does not hold', async () => {
   })
 })
 
-it('runs a job on its inputs where the store keeps them', async () => {
+it.each([
+  ['with the extension the client gave it', '.png'],
+  ['by its hash alone when the client gave none', ''],
+])('hands the backend an input as a file in the run’s folder, named %s', async (_, extension) => {
   const jobs = await start()
   const key = sha('input')
   await store.put(key, 5, Readable.from([Buffer.from('input')]))
-  await jobs.submit('b', { ...REQUEST, init: { path: `store:${key}`, strength: 0.5 } }, 'c')
-  expect((await run(0)).request.init?.path).toBe(store.path(key))
+  await jobs.submit('b', { ...REQUEST, init: { path: `store:${key}${extension}`, strength: 0.5 } }, 'c')
+  const { request, folder } = await run(0)
+  const path = request.init?.path ?? ''
+  expect([dirname(path), basename(path)]).toEqual([folder, `${key}${extension}`])
+  expect(await readFile(path, 'utf8')).toBe('input')
 })
 
 it('hands out what a job made by the job and its index only', async () => {

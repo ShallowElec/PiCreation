@@ -1,5 +1,5 @@
 /** Calls only a worker (`picreation-kernel --worker`) answers, for the kernel that runs pictures on it, its client. */
-import type { Cost, GenerateRequest, GpuDevice, Output, Progress } from '@picreation/plugin-api'
+import type { CheckResult, Cost, GenerateRequest, GpuDevice, Output, Progress, RequestDescription } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { Session } from '../api'
 import { mediaKinds } from '../image'
@@ -17,47 +17,93 @@ export interface WorkerHello {
 
 /**
  * What a client starts from, as a page starts from `session`, which a worker has none of: its backends, library,
- * downloads, runtimes and GPU. The events of the same names keep it current.
+ * downloads, runtimes, GPU and plugins. The events of the same names keep it current.
  */
-export type WorkerState = Pick<Session, 'backend' | 'models' | 'downloads' | 'components' | 'envs' | 'gpu'>
+export type WorkerState = Pick<Session, 'backend' | 'models' | 'downloads' | 'components' | 'envs' | 'gpu' | 'plugins'>
 
-/** A file of the worker's store, `store:<sha256>`: how a job names its inputs, which the client sent before. */
-export const STORED = /^store:([0-9a-f]{64})$/
-const stored = z.string().regex(STORED, 'an input is a file of the store, store:<sha256>')
+/** Whether a client is the one a worker works for now (`workerClaim`), or which other one is. */
+export type WorkerClaim = { ok: true } | { ok: false; by: string }
+
+/**
+ * A file of the worker's store, `store:<sha256>`, with the extension of the file the client sent when it had one: how
+ * a job names its inputs. The extension is what the worker names its copy for the backend by, as a backend may tell a
+ * file's format by it; letters and digits only, so it cannot make the name a path.
+ */
+export const STORED = /^store:([0-9a-f]{64})(\.[a-z0-9]{1,10})?$/
+const stored = z.string().regex(STORED, 'an input is a file of the store, store:<sha256>[.<extension>]')
 const json = z.json()
 
-/** A `GenerateRequest` with its inputs in the store; the worker chooses its `dir` and `preview`. */
-const jobRequestSchema = z.strictObject({
-  kind: z.enum(mediaKinds),
-  task: z.string().optional(),
-  media: z.array(stored).optional(),
-  params: z.record(z.string(), json).optional(),
-  prompt: z.string(),
-  negative: z.string(),
-  model: z.string().min(1),
-  tier: z.string(),
-  vae: z.string(),
-  loras: z.array(z.strictObject({ id: z.string(), strength: z.number() })),
-  sampler: z.string(),
-  scheduler: z.string(),
-  steps: z.number(),
-  cfg: z.number(),
-  shift: z.number(),
-  seed: z.int().nullable(),
-  width: z.int().positive(),
-  height: z.int().positive(),
-  duration: z.number().positive().optional(),
-  fps: z.number().positive().optional(),
-  init: z.strictObject({ path: stored, strength: z.number() }).optional(),
-  mask: stored.optional(),
-  references: z.array(stored).optional(),
-  control: z
-    .strictObject({ adapter: z.string(), kind: z.string(), path: stored, strength: z.number(), start: z.number(), end: z.number() })
-    .optional(),
-  firstFrame: stored.optional(),
-  lastFrame: stored.optional(),
-}) satisfies z.ZodType<Omit<GenerateRequest, 'dir' | 'preview'>>
+/** The files a request reads, as `GenerateRequest` names them. */
+type Inputs = Pick<GenerateRequest, 'media' | 'init' | 'mask' | 'references' | 'control' | 'firstFrame' | 'lastFrame'>
+
+/** `request` with each file it reads replaced by `map` of it. */
+export function mapInputs<R extends Inputs>(request: R, map: (path: string) => string): R {
+  const { media, init, mask, references, control, firstFrame, lastFrame } = request
+  return {
+    ...request,
+    ...(media ? { media: media.map(map) } : {}),
+    ...(init ? { init: { ...init, path: map(init.path) } } : {}),
+    ...(mask !== undefined ? { mask: map(mask) } : {}),
+    ...(references ? { references: references.map(map) } : {}),
+    ...(control ? { control: { ...control, path: map(control.path) } } : {}),
+    ...(firstFrame !== undefined ? { firstFrame: map(firstFrame) } : {}),
+    ...(lastFrame !== undefined ? { lastFrame: map(lastFrame) } : {}),
+  }
+}
+
+/** The files `request` reads, in the order `mapInputs` meets them. */
+export function inputsOf(request: Inputs): string[] {
+  const found: string[] = []
+  mapInputs(request, (path) => {
+    found.push(path)
+    return path
+  })
+  return found
+}
+
+/** A `GenerateRequest` without its `dir` and `preview`, which the worker chooses, with its inputs as `input` takes them. */
+const requestSchema = (input: z.ZodString) =>
+  z.strictObject({
+    kind: z.enum(mediaKinds),
+    task: z.string().optional(),
+    media: z.array(input).optional(),
+    params: z.record(z.string(), json).optional(),
+    prompt: z.string(),
+    negative: z.string(),
+    model: z.string().min(1),
+    tier: z.string(),
+    vae: z.string(),
+    loras: z.array(z.strictObject({ id: z.string(), strength: z.number() })),
+    sampler: z.string(),
+    scheduler: z.string(),
+    steps: z.number(),
+    cfg: z.number(),
+    shift: z.number(),
+    seed: z.int().nullable(),
+    width: z.int().positive(),
+    height: z.int().positive(),
+    duration: z.number().positive().optional(),
+    fps: z.number().positive().optional(),
+    init: z.strictObject({ path: input, strength: z.number() }).optional(),
+    mask: input.optional(),
+    references: z.array(input).optional(),
+    control: z
+      .strictObject({ adapter: z.string(), kind: z.string(), path: input, strength: z.number(), start: z.number(), end: z.number() })
+      .optional(),
+    firstFrame: input.optional(),
+    lastFrame: input.optional(),
+  })
+
+/** A job's request: its inputs are files of the store, which the client sent before. */
+const jobRequestSchema = requestSchema(stored) satisfies z.ZodType<Omit<GenerateRequest, 'dir' | 'preview'>>
 export type JobRequest = z.infer<typeof jobRequestSchema>
+
+/**
+ * A request a backend is asked about without running it (`backendCheck`, `backendDescribe`): its inputs are only file
+ * names, as nothing reads them, and the worker puts them in a folder of its own.
+ */
+const askedRequestSchema = requestSchema(z.string().min(1))
+export type AskedRequest = z.infer<typeof askedRequestSchema>
 
 /** A worker's job, `j-` and 16 hex digits. */
 const JOB_ID = /^j-[0-9a-f]{16}$/
@@ -110,6 +156,11 @@ export interface JobSummary {
 
 export const workerCalls = {
   workerHello: call('manage').returns<WorkerHello>(),
+  /**
+   * Client `client`, named `name` for others to read, asks to be the one the worker works for. Refused, naming the other,
+   * while another is, unless `takeOver`; the other's jobs it has not acknowledged stay listed for it.
+   */
+  workerClaim: call('manage', z.string().min(1), z.string().min(1).max(200), z.boolean()).returns<WorkerClaim>(),
   workerState: call('manage').returns<WorkerState>(),
   /** Those of the SHA-256s given that the worker's file store holds, so the client sends only the others. */
   storeHas: call('manage', z.array(z.string()).max(10_000)).returns<string[]>(),
@@ -121,4 +172,8 @@ export const workerCalls = {
   jobsAck: call('manage', jobId).returns(),
   /** The jobs of client `client` it has not acknowledged, in the order they were submitted. */
   jobsList: call('manage', z.string().min(1)).returns<JobSummary[]>(),
+  /** Whether backend `backend` would run `request`, as its `check` says. */
+  backendCheck: call('manage', z.string().min(1), askedRequestSchema).returns<CheckResult>(),
+  /** Backend `backend`'s own form of `request`; null when it has none. */
+  backendDescribe: call('manage', z.string().min(1), askedRequestSchema).returns<RequestDescription | null>(),
 } satisfies CallTable

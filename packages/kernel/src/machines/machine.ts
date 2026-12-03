@@ -1,0 +1,569 @@
+/**
+ * One remote machine as the kernel sees it: the connection to its worker, kept up while the machine is wanted, and the
+ * proxy that offers each of the worker's backends here as `<backend>@<machine>`. A run sent there puts its input files
+ * in the worker's store, is submitted as a job, follows the job's events and fetches what it made; the job goes on when
+ * the connection goes, and the run picks it up where it left off once the machine is back, after a restart too.
+ */
+import { createHash } from 'node:crypto'
+import { createReadStream } from 'node:fs'
+import { writeFile } from 'node:fs/promises'
+import { extname, join } from 'node:path'
+import type {
+  BackendCatalog,
+  CheckResult,
+  GenerateRequest,
+  JobState,
+  LibraryState,
+  Made,
+  Output,
+  Progress,
+  RequestDescription,
+} from '@picreation/plugin-api'
+import type { BackendCalls, Backends, Call } from '../backend'
+import type { BackendInfo, Plugins } from '../shared/api'
+import type { MachineInfo, MachineState, NewMachine, TransportConfig } from '../shared/calls/machines'
+import {
+  inputsOf,
+  mapInputs,
+  type JobEvent,
+  type JobFile,
+  type WorkerClaim,
+  type WorkerHello,
+  type WorkerState,
+} from '../shared/calls/worker'
+import { ASSET_TYPES } from '../shared/image'
+import { KernelError } from '../shared/rpc'
+import { WORKER_PROTOCOL } from '../worker'
+import { Unreachable, WorkerClient } from './client'
+import type { Transport } from './transport'
+
+/** A backend of the worker's, as last heard: what is offered here while the machine is not connected. */
+interface KnownBackend {
+  /** Its id on the worker. */
+  id: string
+  name: string
+  plugin: string
+  /** Its plugin's version on the worker. */
+  version: string
+  catalog: BackendCatalog
+  library?: LibraryState
+}
+
+/** Something to tell the worker that waits for the machine to be connected: a job to cancel, or one whose files are kept. */
+export interface Pending {
+  op: 'cancel' | 'ack'
+  job: string
+}
+
+/** A machine as `machines.json` keeps it. */
+export interface MachineRecord extends Omit<NewMachine, 'transport'> {
+  id: string
+  transport: TransportConfig
+  known?: KnownBackend[]
+  pending?: Pending[]
+}
+
+/** What a run on a machine hands over (`submitted`), so the kernel picks it up after a restart. */
+interface Handed {
+  machine: string
+  job: string
+}
+
+export interface MachineDeps {
+  backends: Pick<Backends, 'declare' | 'undeclare' | 'library'>
+  /** This kernel, as workers know it: an id of its own, and the name another computer reads. */
+  client: { id: string; name: string }
+  transport(config: TransportConfig): Transport
+  /** The machine's record changed: its known backends or its pending messages. */
+  changed(): void
+  log(message: string): void
+  /** How long to wait before trying to reconnect the `attempt`th time in a row, from 1. */
+  retryMs(attempt: number): number
+}
+
+/** The job a run handed over names. */
+function jobOf(state: JobState): string {
+  const job = typeof state === 'object' && state !== null && !Array.isArray(state) ? state['job'] : undefined
+  if (typeof job !== 'string') throw new Error('这次运行交给远程机器的记录不完整')
+  return job
+}
+
+const PROBLEMS: Record<MachineState['state'], (state: MachineState) => string> = {
+  connecting: () => '正在连接远程机器',
+  connected: () => '',
+  lost: () => '连接中断，正在重连',
+  disconnected: () => '已断开',
+  failed: (s) => `连接失败：${s.state === 'failed' ? s.reason : ''}`,
+  in_use: (s) => `正在被另一台电脑（${s.state === 'in_use' ? s.by : ''}）使用`,
+}
+
+/** Why a machine in `state` runs nothing now, in words for the user. */
+const problemOf = (state: MachineState) => PROBLEMS[state.state](state)
+
+/** A picture's file name for a media type, so whoever reads it by name sees its format. */
+const extensionOf = (mime: string) => Object.entries(ASSET_TYPES).find(([, type]) => type === mime)?.[0] ?? ''
+
+/** A choice as offered here: the worker's paths of its files mean nothing on this machine, and its names match none here. */
+function here<C extends { file?: string; fileName?: string }>(choice: C): C {
+  const { file: _file, fileName: _fileName, ...rest } = choice
+  return rest as C
+}
+
+/** The worker's backends that run on its machine, in the terms this kernel offers them in. */
+function knownOf(info: BackendInfo, plugins: Plugins | undefined): KnownBackend[] {
+  // Its cloud platforms bill an account of the worker's from the worker's network, which is no use from here.
+  return info.backends
+    .filter((b) => !b.cloud)
+    .map((b) => ({
+      id: b.id,
+      name: b.name,
+      plugin: b.plugin,
+      version: plugins?.plugins.find((p) => p.id === b.plugin)?.version ?? '',
+      catalog: {
+        ready: b.ready,
+        ...(b.problem ? { problem: b.problem } : b.starting ? { problem: '远程机器上的后端还在启动' } : {}),
+        ...(b.engine ? { engine: b.engine } : {}),
+        // Each model carries its capabilities, as `Backends.info` lists them.
+        models: info.models.filter((m) => m.backend === b.id).map(({ backend: _backend, sha256: _sha256, ...m }) => here(m)),
+        capabilities: [],
+        vaes: b.offers.vaes.map(here),
+        loras: b.offers.loras.map(here),
+        samplers: b.offers.samplers,
+        schedulers: b.offers.schedulers,
+        controls: b.offers.controls.map(here),
+      },
+      ...(b.library ? { library: b.library } : {}),
+    }))
+}
+
+/** The SHA-256 and size of `file`, read as a stream. */
+async function hashOf(file: string): Promise<{ sha256: string; size: number }> {
+  const hash = createHash('sha256')
+  let size = 0
+  for await (const chunk of createReadStream(file) as AsyncIterable<Buffer>) {
+    size += chunk.byteLength
+    hash.update(chunk)
+  }
+  return { sha256: hash.digest('hex'), size }
+}
+
+/** `ms`, or less when `signal` aborts. */
+const pause = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms)
+    signal.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer)
+        resolve()
+      },
+      { once: true },
+    )
+  })
+
+export class Machine {
+  #record: MachineRecord
+  readonly #d: MachineDeps
+  #state: MachineState = { state: 'disconnected' }
+  /** The worker while connected. */
+  #client: WorkerClient | null = null
+  #transport: Transport | null = null
+  #stopTransport: (() => void) | null = null
+  /** Stops the connection's loop, which keeps it up until then. */
+  #loop: AbortController | null = null
+  /** Ends this connection, which the loop then makes again. */
+  #connection: AbortController | null = null
+  /** The backends declared here, by their ids here. */
+  #declared = new Set<string>()
+  /** Runs waiting for the machine to be connected. */
+  readonly #waiting = new Set<() => void>()
+  /** The kernel is stopping: the runs it keeps for the next start must not cancel their jobs as they stop. */
+  #closing = false
+
+  constructor(record: MachineRecord, deps: MachineDeps) {
+    this.#record = record
+    this.#d = deps
+  }
+
+  get id(): string {
+    return this.#record.id
+  }
+
+  get record(): MachineRecord {
+    return this.#record
+  }
+
+  info(): MachineInfo {
+    const { known: _known, pending: _pending, transport, ...shown } = this.#record
+    return { ...shown, transport: { kind: transport.kind, url: transport.url }, state: this.#state }
+  }
+
+  rename(name: string): void {
+    this.#record = { ...this.#record, name }
+    this.#declare()
+  }
+
+  /** Connects, and keeps the connection up until `stop`; with `takeOver`, also when another computer uses the worker. */
+  start(takeOver = false): void {
+    this.#loop?.abort()
+    const loop = new AbortController()
+    this.#loop = loop
+    void this.#keep(takeOver, loop.signal)
+  }
+
+  /**
+   * Stops talking to the worker; its backends stay offered, not ready, saying why. What waited for the worker fails as
+   * if the connection went: a run waits for the machine to come back, and what it would have told the worker waits too.
+   */
+  async stop(state: MachineState = { state: 'disconnected' }): Promise<void> {
+    this.#loop?.abort(new Unreachable(problemOf(state)))
+    this.#loop = null
+    this.#client = null
+    this.#set(state)
+    this.#stopTransport?.()
+    this.#stopTransport = null
+    const transport = this.#transport
+    this.#transport = null
+    await transport?.close()
+  }
+
+  /** Stops and takes its backends away; with `forget`, the models chosen to run there no longer are. */
+  async hide(forget = false): Promise<void> {
+    await this.stop()
+    for (const id of this.#declared) this.#d.backends.undeclare(id, forget)
+    this.#declared.clear()
+  }
+
+  /** Stops as the kernel stops: the runs on it are kept for the next start, so their jobs are not cancelled. */
+  async close(): Promise<void> {
+    this.#closing = true
+    await this.stop()
+  }
+
+  #set(state: MachineState): void {
+    this.#state = state
+    this.#declare()
+    for (const wake of this.#waiting) wake()
+  }
+
+  /** Offers each backend the worker was last known to have, ready only while connected, and takes away the others. */
+  #declare(): void {
+    const connected = this.#client !== null && this.#state.state === 'connected'
+    const known = this.#record.known ?? []
+    const ids = new Set(known.map((b) => `${b.id}@${this.id}`))
+    for (const id of this.#declared) if (!ids.has(id)) this.#d.backends.undeclare(id)
+    for (const b of known) {
+      const id = `${b.id}@${this.id}`
+      const catalog = connected ? b.catalog : { ...b.catalog, ready: false, problem: problemOf(this.#state) }
+      this.#d.backends.declare(
+        {
+          id,
+          name: `${b.name}（${this.#record.name}）`,
+          plugin: b.plugin,
+          version: b.version,
+          machine: this.id,
+          ...(this.#record.billed ? { billed: true } : {}),
+        },
+        this.calls,
+        catalog,
+      )
+      this.#d.backends.library(id, connected ? (b.library ?? null) : null)
+    }
+    this.#declared = ids
+  }
+
+  /** Keeps the connection up: tries again after a temporary failure, waiting longer each time, until stopped. */
+  async #keep(takeOver: boolean, signal: AbortSignal): Promise<void> {
+    let claim = takeOver
+    for (let attempt = 0; !signal.aborted; attempt++) {
+      if (attempt > 0) {
+        this.#set({ state: 'lost' })
+        await pause(this.#d.retryMs(attempt), signal)
+        if (signal.aborted) return
+      } else this.#set({ state: 'connecting' })
+      try {
+        const ended = await this.#connect(claim, signal)
+        claim = false
+        if (ended === 'in_use') return
+        // It was connected, so the next try is the first of a new series.
+        attempt = 0
+      } catch (error) {
+        if (signal.aborted) return
+        if (!(error instanceof Unreachable)) {
+          const reason = error instanceof Error ? error.message : String(error)
+          this.#d.log(`machine ${this.id}: ${reason}`)
+          if (this.#loop?.signal === signal) await this.stop({ state: 'failed', reason })
+          return
+        }
+      }
+    }
+  }
+
+  /**
+   * One connection: says hello, claims the worker, sends what waited for it, then follows its events and offers its
+   * backends until the connection ends. Resolves `in_use` when another computer has the worker.
+   */
+  async #connect(takeOver: boolean, loop: AbortSignal): Promise<'lost' | 'in_use'> {
+    const connection = new AbortController()
+    this.#connection = connection
+    const signal = AbortSignal.any([loop, connection.signal])
+    if (!this.#transport) {
+      this.#transport = this.#d.transport(this.#record.transport)
+      this.#stopTransport = this.#transport.onState((state) => {
+        if (state.state === 'lost') connection.abort(new Unreachable('到远程机器的通道断了'))
+        if (state.state === 'failed') void this.stop({ state: 'failed', reason: state.reason })
+      })
+    }
+    const { baseUrl, token } = await this.#transport.connect()
+    const client = new WorkerClient(baseUrl, token, signal)
+    const hello = await client.call<WorkerHello>('workerHello', [])
+    if (hello.protocol !== WORKER_PROTOCOL) throw new Error(`远程机器上的 PiCreation ${hello.version} 和这台电脑上的版本不兼容`)
+    const claim = await client.call<WorkerClaim>('workerClaim', [this.#d.client.id, this.#d.client.name, takeOver])
+    if (!claim.ok) {
+      if (this.#loop?.signal === loop) await this.stop({ state: 'in_use', by: claim.by })
+      return 'in_use'
+    }
+    await this.#flush(client)
+    // Opened before the state is read, so no change after it is missed; one heard before the state answered is older.
+    const events = await client.stream('/events')
+    let state: WorkerState | undefined
+    const follow = (async () => {
+      for await (const { type, data } of events) {
+        if (!state) continue
+        if (type === 'backend') state = { ...state, backend: JSON.parse(data) as BackendInfo }
+        else if (type === 'plugins') state = { ...state, plugins: JSON.parse(data) as Plugins }
+        else continue
+        this.#record = { ...this.#record, known: knownOf(state.backend, state.plugins) }
+        this.#declare()
+      }
+    })()
+    // Awaited below; until then, a connection that ends early is not left unheard.
+    follow.catch(() => undefined)
+    try {
+      state = await client.call<WorkerState>('workerState', [])
+      this.#record = { ...this.#record, known: knownOf(state.backend, state.plugins) }
+      this.#d.changed()
+      this.#client = client
+      this.#set({ state: 'connected' })
+      await follow
+      throw new Unreachable('远程机器结束了连接')
+    } catch (error) {
+      // The events stop too, so this connection leaves nothing behind.
+      connection.abort(error)
+      await follow.catch(() => undefined)
+      throw error
+    } finally {
+      if (this.#client === client) this.#client = null
+    }
+  }
+
+  /** The connection through `client` was found gone: the loop makes it again, and runs wait for it meanwhile. */
+  #lost(client: WorkerClient): void {
+    if (this.#client !== client) return
+    this.#client = null
+    this.#connection?.abort(new Unreachable('连接中断'))
+  }
+
+  /** The worker while connected; refused, saying why, otherwise. */
+  #connected(): WorkerClient {
+    if (!this.#client) throw new Error(problemOf(this.#state))
+    return this.#client
+  }
+
+  /** The worker once the machine is connected again; rejects when `signal` aborts first. */
+  async #reconnected(signal: AbortSignal): Promise<WorkerClient> {
+    while (!this.#client) {
+      if (signal.aborted) throw signal.reason
+      await new Promise<void>((resolve) => {
+        const wake = () => {
+          this.#waiting.delete(wake)
+          signal.removeEventListener('abort', wake)
+          resolve()
+        }
+        this.#waiting.add(wake)
+        signal.addEventListener('abort', wake, { once: true })
+      })
+    }
+    return this.#client
+  }
+
+  /** Sends what waited for the machine to be connected, in the order it happened, before anything else. */
+  async #flush(client: WorkerClient): Promise<void> {
+    for (const pending of [...(this.#record.pending ?? [])]) {
+      await this.#tell(client, pending)
+      this.#record = { ...this.#record, pending: (this.#record.pending ?? []).filter((p) => p !== pending) }
+      this.#d.changed()
+    }
+  }
+
+  /** Tells the worker `pending`; one it refuses, such as a job it no longer has, is only logged. */
+  async #tell(client: WorkerClient, { op, job }: Pending): Promise<void> {
+    try {
+      await client.call(op === 'cancel' ? 'jobsCancel' : 'jobsAck', [job])
+    } catch (error) {
+      if (!(error instanceof KernelError)) throw error
+      this.#d.log(`machine ${this.id}: the worker refused to ${op} job ${job}: ${error.message}`)
+    }
+  }
+
+  /** Tells the worker `pending` now, or once the machine is connected again. */
+  async #send(pending: Pending): Promise<void> {
+    if (this.#closing && pending.op === 'cancel') return
+    const client = this.#client
+    if (client) {
+      try {
+        await this.#tell(client, pending)
+        return
+      } catch (error) {
+        if (!(error instanceof Unreachable)) throw error
+        this.#lost(client)
+      }
+    }
+    this.#record = { ...this.#record, pending: [...(this.#record.pending ?? []), pending] }
+    this.#d.changed()
+  }
+
+  /** How the kernel reaches the worker's backends, each by its id here. */
+  readonly calls: BackendCalls = {
+    check: (backend, request) => this.#ask<CheckResult>('backendCheck', backend, request),
+    describe: (backend, request) => this.#ask<RequestDescription | null>('backendDescribe', backend, request),
+    // Only the backends that run on the machine are offered, not its cloud platforms, and none of them keeps an account.
+    balance: () => Promise.resolve(null),
+    libraryCall: (backend, method, args) => this.#connected().call('libraryCall', [method, args, this.#remote(backend)]),
+    generate: (backend, request, call) => this.#generate(this.#remote(backend), request, call),
+    taken: (_backend, state) => this.#send({ op: 'ack', job: jobOf(state) }),
+  }
+
+  /** The worker's id of backend `backend` here. */
+  #remote(backend: string): string {
+    return backend.slice(0, -`@${this.id}`.length)
+  }
+
+  /** Asks the worker about `request` without running it: its files are only named, as nothing reads them. */
+  #ask<T>(name: string, backend: string, request: GenerateRequest): Promise<T> {
+    const { dir: _dir, preview: _preview, ...asked } = mapInputs(request, (file) => file.replace(/^.*[\\/]/, '') || 'input')
+    return this.#connected().call<T>(name, [this.#remote(backend), asked])
+  }
+
+  async #generate(remote: string, request: GenerateRequest, call: Call): Promise<Made> {
+    let job = call.state === undefined ? undefined : jobOf(call.state)
+    if (job === undefined) {
+      // A new run is refused at once while the machine is not connected; one handed over waits for it below.
+      const client = this.#connected()
+      job = await this.#submit(client, remote, request, call.signal)
+      call.submitted({ machine: this.id, job } satisfies Handed)
+    }
+    return this.#follow(job, request, call)
+  }
+
+  /** Puts `request`'s files into the worker's store, skipping those it has, and submits it; resolves with its job. */
+  async #submit(client: WorkerClient, remote: string, request: GenerateRequest, signal: AbortSignal): Promise<string> {
+    try {
+      const files = new Map<string, { sha256: string; size: number }>()
+      for (const file of inputsOf(request)) if (!files.has(file)) files.set(file, await hashOf(file))
+      const held = new Set(await client.call<string[]>('storeHas', [[...new Set([...files.values()].map((f) => f.sha256))]], signal))
+      for (const [file, { sha256, size }] of files) {
+        if (held.has(sha256)) continue
+        await client.put(sha256, file, size, signal)
+        held.add(sha256)
+      }
+      // The extension tells the worker what to name its copy, as a backend may know a format by it.
+      const stored = (file: string) => {
+        const extension = extname(file).toLowerCase()
+        return `store:${files.get(file)?.sha256}${/^\.[a-z0-9]{1,10}$/.test(extension) ? extension : ''}`
+      }
+      const { dir: _dir, preview: _preview, ...asked } = mapInputs(request, stored)
+      const { job } = await client.call<{ job: string }>('jobsSubmit', [remote, asked, this.#d.client.id], signal)
+      return job
+    } catch (error) {
+      if (error instanceof Unreachable) this.#lost(client)
+      // Another computer took the machine over: connecting again finds out which.
+      if (error instanceof KernelError && error.code === 'conflict') this.#lost(client)
+      throw error
+    }
+  }
+
+  /**
+   * Follows job `job` until it ends: its progress and previews as they come, and what it made fetched into the
+   * request's folder. While the machine is not connected, the run says so and waits; it then asks again from the first
+   * event it missed. Cancelling it cancels the job, now or once the machine is back.
+   */
+  async #follow(job: string, request: GenerateRequest, call: Call): Promise<Made> {
+    const { signal } = call
+    const cancel = () => void this.#send({ op: 'cancel', job })
+    if (signal.aborted) {
+      cancel()
+      throw signal.reason
+    }
+    signal.addEventListener('abort', cancel, { once: true })
+    let from = 0
+    let last: Progress = {}
+    try {
+      for (;;) {
+        if (!this.#client) call.progress({ ...last, phase: '连接中断，任务在远程继续' })
+        const client = await this.#reconnected(signal)
+        try {
+          for await (const { type, data } of await client.stream(`/jobs/${job}/events?from=${from}`, signal)) {
+            if (type !== 'job') continue
+            const event = JSON.parse(data) as JobEvent
+            if (event.type === 'progress') {
+              const { type: _type, seq: _seq, at: _at, ...progress } = event
+              last = progress
+              call.progress(progress)
+            } else if (event.type === 'preview') await this.#preview(client, job, request, last, call)
+            else if (event.type === 'done') return await this.#outputs(client, job, event, request, signal)
+            else if (event.type === 'failed' || event.type === 'interrupted') throw new Error(event.reason)
+            else if (event.type === 'cancelled') throw new Error('远程机器上的任务被取消了')
+            // Only once it was handled: what was cut off in the middle is asked for again.
+            from = event.seq + 1
+          }
+          // The worker ends the events only after the job's end, which was not among them: the connection went.
+          this.#lost(client)
+        } catch (error) {
+          if (signal.aborted) throw signal.reason
+          if (!(error instanceof Unreachable)) throw error
+          this.#lost(client)
+        }
+      }
+    } finally {
+      signal.removeEventListener('abort', cancel)
+    }
+  }
+
+  /** Writes the job's newest preview where the request wants it, and says so; none is there once the job moved on. */
+  async #preview(client: WorkerClient, job: string, request: GenerateRequest, last: Progress, call: Call): Promise<void> {
+    if (request.preview === undefined) return
+    const png = await client.bytes(`/jobs/${job}/preview`, call.signal)
+    if (!png) return
+    await writeFile(request.preview, png)
+    call.progress({ ...last, preview: true })
+  }
+
+  /** Fetches what the job made into the request's folder, under names of the kernel's own, each checked by its hash. */
+  async #outputs(
+    client: WorkerClient,
+    job: string,
+    done: Extract<JobEvent, { type: 'done' }>,
+    request: GenerateRequest,
+    signal: AbortSignal,
+  ): Promise<Made> {
+    const fetched = async (file: JobFile, extension: string) => {
+      const to = join(request.dir, `${file.index}${extension}`)
+      await client.download(`/jobs/${job}/${file.index}`, to, file, signal)
+      return to
+    }
+    const outputs: Output[] = []
+    for (const { index, sha256, size, poster, ...output } of done.outputs) {
+      const file = await fetched({ index, sha256, size }, extensionOf(output.mime))
+      outputs.push(
+        output.kind === 'video' && poster ? { ...output, file, poster: await fetched(poster, '') } : ({ ...output, file } as Output),
+      )
+    }
+    return {
+      outputs,
+      ...(done.seed === undefined ? {} : { seed: done.seed }),
+      ...(done.cost ? { cost: done.cost } : {}),
+      gpuSeconds: done.gpuSeconds,
+    }
+  }
+}

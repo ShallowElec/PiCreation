@@ -10,6 +10,7 @@ import type { GpuArbiter } from './gpu/arbiter'
 import type { GpuMonitor } from './gpu/monitor'
 import type { ImageFormats } from './imageFormats'
 import type { Logs } from './logs'
+import type { Machines } from './machines/machines'
 import type { Grants } from './permissions'
 import type { ModelLibrary } from './modelLibrary'
 import type { Net } from './net/service'
@@ -53,6 +54,8 @@ export interface KernelParts {
   /** Who holds the GPU's memory. */
   gpuMonitor: GpuMonitor
   backends: Backends
+  /** The remote machines pictures run on too, while the preference `remoteMachines` is on. */
+  machines: Machines
   library: ModelLibrary
   queue: Downloads
   shares: Shares

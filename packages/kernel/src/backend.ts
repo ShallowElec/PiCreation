@@ -131,6 +131,11 @@ export interface BackendCalls {
   generate(backend: string, request: GenerateRequest, call: Call): Promise<Made>
   balance(backend: string, credentials: Credentials): Promise<Cost | null>
   libraryCall(backend: string, method: LibraryMethod, args: unknown[]): Promise<void>
+  /**
+   * The kernel has kept what the request it handed over as `state` made, so whoever ran it may let its files go: a
+   * machine's worker keeps them until it hears this. Absent where nothing waits for it.
+   */
+  taken?(backend: string, state: JobState): Promise<void>
 }
 
 /** A backend a plugin's manifest declares. */
@@ -142,6 +147,10 @@ export interface DeclaredBackend {
   version: string
   /** Its plugin was written by an agent from a platform's docs, so its errors count towards a repair (providerHealth.ts). */
   generated?: boolean
+  /** The remote machine it runs on (`machines/`), by id; absent for one of this machine's plugins. */
+  machine?: string
+  /** Runs on it are paid for by the time, so none lands there unless the person chose it. */
+  billed?: boolean
 }
 
 /** A backend, ready to take a request. */
@@ -386,7 +395,22 @@ export class Backends {
   readonly #changed: (info: BackendInfo) => void
   readonly #credentials: (plugin: string) => PluginCredentials
   #declared: DeclaredBackend[] = []
-  #calls: BackendCalls | null = null
+  /** How to reach the plugins' backends, once the plugins are found. */
+  #plugins: BackendCalls | null = null
+  /** How to reach each backend of a remote machine: its machine's proxy. */
+  readonly #proxies = new Map<string, BackendCalls>()
+  /**
+   * Every request leaves for the backend it goes to, its plugin's host or its machine's proxy, in that backend's ids,
+   * whichever of the kernel's paths made it.
+   */
+  readonly #calls: BackendCalls = {
+    check: (backend, request, credentials) => this.#to(backend).check(backend, this.#inOwnIds(backend, request), credentials),
+    describe: (backend, request) => this.#to(backend).describe(backend, this.#inOwnIds(backend, request)),
+    generate: (backend, request, call) => this.#to(backend).generate(backend, this.#inOwnIds(backend, request), call),
+    balance: (backend, credentials) => this.#to(backend).balance(backend, credentials),
+    libraryCall: (backend, method, args) => this.#to(backend).libraryCall(backend, method, args),
+    taken: async (backend, state) => this.#to(backend).taken?.(backend, state),
+  }
   /** The backend each model runs on, as the person chose it, by model id. */
   #choices: Record<string, string> = {}
   #save: (choices: Record<string, string>) => Promise<void> = async () => undefined
@@ -407,18 +431,71 @@ export class Backends {
     this.#health = health
   }
 
-  /** The backends the plugins declare, and how to reach them, once the plugins are found. */
+  /** The backends the plugins declare, and how to reach them, once the plugins are found; machines' stay as they are. */
   attach(declared: DeclaredBackend[], calls: BackendCalls): void {
-    this.#declared = declared
-    // Every request leaves in the ids of the backend it goes to, whichever of the kernel's paths made it.
-    this.#calls = {
-      check: (backend, request, credentials) => calls.check(backend, this.#inOwnIds(backend, request), credentials),
-      describe: (backend, request) => calls.describe(backend, this.#inOwnIds(backend, request)),
-      generate: (backend, request, call) => calls.generate(backend, this.#inOwnIds(backend, request), call),
-      balance: (backend, credentials) => calls.balance(backend, credentials),
-      libraryCall: (backend, method, args) => calls.libraryCall(backend, method, args),
+    this.#declared = [...declared, ...this.#declared.filter((d) => this.#proxies.has(d.id))]
+    this.#plugins = calls
+    this.#emit()
+  }
+
+  /**
+   * Adds, or replaces, a backend of a remote machine, reached through `calls`, its machine's proxy, with what it offers
+   * now: the proxy declares it with its last known catalog at once, so no run waits for it as for one starting.
+   */
+  declare(backend: DeclaredBackend & { machine: string }, calls: BackendCalls, catalog: BackendCatalog): void {
+    this.#declared = [...this.#declared.filter((d) => d.id !== backend.id), backend]
+    this.#proxies.set(backend.id, calls)
+    this.catalog(backend.id, catalog)
+  }
+
+  /**
+   * Takes a machine's backend away. With `forget`, as when the machine itself is removed, the models chosen to run on
+   * it go back to running where the app finds them.
+   */
+  undeclare(backend: string, forget = false): void {
+    this.#declared = this.#declared.filter((d) => d.id !== backend)
+    this.#proxies.delete(backend)
+    this.#reportedCatalogs.delete(backend)
+    this.#unify(backend)
+    this.#reported.delete(backend)
+    this.#libraries.delete(backend)
+    if (forget && Object.values(this.#choices).includes(backend)) {
+      this.#choices = Object.fromEntries(Object.entries(this.#choices).filter(([, chosen]) => chosen !== backend))
+      this.#save(this.#choices).catch((error: unknown) => console.warn(`[backends] could not save where models run: ${String(error)}`))
     }
     this.#emit()
+  }
+
+  /**
+   * Keeps where each model runs now that has only one place, as chosen: a machine added next may offer it too, and the
+   * model would then wait for the person to pick one.
+   */
+  async pinPlaces(): Promise<void> {
+    const pinned = { ...this.#choices }
+    for (const model of new Set(this.#listed().flatMap((id) => this.#catalogs.get(id)?.models.map((m) => m.id) ?? []))) {
+      const place = this.#placeOf(model)
+      if (place !== undefined) pinned[model] = place
+    }
+    this.#choices = pinned
+    this.#emit()
+    await this.#save(this.#choices)
+  }
+
+  /** Whether `backend` can be reached yet: a machine's at once, a plugin's once the plugins are found. */
+  #reachable(backend: string): boolean {
+    return this.#proxies.has(backend) || this.#plugins !== null
+  }
+
+  /** How to reach `backend`: its machine's proxy, or its plugin's host. */
+  #to(backend: string): BackendCalls {
+    const to = this.#proxies.get(backend) ?? this.#plugins
+    if (!to) throw new Error('正在启动插件')
+    return to
+  }
+
+  /** What `declared`'s plugin was given to sign in; none for a machine's, whose worker keeps its own. */
+  #credentialsOf(declared: DeclaredBackend | undefined): PluginCredentials {
+    return declared && declared.machine === undefined ? this.#credentials(declared.plugin) : { fields: [], values: {} }
   }
 
   /** Where each model runs, as saved, and how `runOn` keeps a new choice. */
@@ -552,7 +629,7 @@ export class Backends {
    */
   #autoUpdate(backend: string): void {
     const library = this.#libraries.get(backend)
-    if (!library || !this.#calls || this.#updates(backend) !== 'auto') return
+    if (!library || this.#updates(backend) !== 'auto') return
     for (const item of library.items) {
       const key = `${backend}\n${item.id}`
       if (item.kind !== 'engine' || !item.active || item.state !== 'update' || this.#autoUpdated.has(key)) continue
@@ -606,7 +683,7 @@ export class Backends {
 
   /** Acts on `backend`'s library. */
   libraryCall(method: LibraryMethod, args: unknown[], backend: string): Promise<void> {
-    if (!this.#calls || !this.#libraries.has(backend)) throw new Error('这个后端没有可管理的引擎和模型')
+    if (!this.#libraries.has(backend)) throw new Error('这个后端没有可管理的引擎和模型')
     return this.#calls.libraryCall(backend, method, args)
   }
 
@@ -620,7 +697,7 @@ export class Backends {
     const declared = this.#declared.some((d) => d.id === backend)
     return (
       this.#catalogs.get(backend) ??
-      nothing(!this.#calls ? '正在启动插件' : declared ? '后端还在启动' : `没有找到后端 ${backend}，请在模型面板里换一个`)
+      nothing(!this.#plugins ? '正在启动插件' : declared ? '后端还在启动' : `没有找到后端 ${backend}，请在模型面板里换一个`)
     )
   }
 
@@ -629,7 +706,7 @@ export class Backends {
    * one the person's default model runs on may be the slowest to start.
    */
   #starting(): boolean {
-    return !this.#calls || !this.#declared.every((d) => this.#reported.has(d.id))
+    return !this.#plugins || !this.#declared.every((d) => this.#reported.has(d.id))
   }
 
   /**
@@ -681,7 +758,7 @@ export class Backends {
       backends: this.#declared.map((d) => {
         const c = this.#catalogs.get(d.id)
         const { vaes, loras, samplers, schedulers, controls, problem } = this.#catalogOf(d.id)
-        const { missing, values } = this.#credentials(d.plugin)
+        const { missing, values } = this.#credentialsOf(d)
         const shown = this.#shownLibrary(d.id)
         const update = this.#updates(d.id)
         const checked = this.#keyChecks.get(d.id)
@@ -691,6 +768,8 @@ export class Backends {
           plugin: d.plugin,
           ready: c?.ready ?? false,
           ...(c?.cloud ? { cloud: true } : {}),
+          ...(d.machine === undefined ? {} : { machine: d.machine }),
+          ...(d.billed ? { billed: true as const } : {}),
           ...(!c?.ready && problem ? { problem } : {}),
           ...(!this.#reported.has(d.id) ? { starting: true as const } : {}),
           ...(c?.engine ? { engine: c.engine } : {}),
@@ -752,8 +831,8 @@ export class Backends {
     const asked = requestFor(job, 0, catalog, assetPath, join(this.#requests.root, 'run'))
     const request = owner === undefined ? asked : this.#inOwnIds(owner, asked)
     const made = this.provenance(job)
-    const description = owner !== undefined && this.#calls ? await this.#calls.describe(owner, request) : null
-    const secrets = declared ? Object.values(this.#credentials(declared.plugin).values) : []
+    const description = owner !== undefined && this.#reachable(owner) ? await this.#calls.describe(owner, request) : null
+    const secrets = Object.values(this.#credentialsOf(declared).values)
     const info: Pick<PipelineInfo, 'request' | 'backend' | 'models' | 'description'> = {
       request,
       ...(made && declared ? { backend: { ...made.backend, name: declared.name, ...(made.engine ? { engine: made.engine } : {}) } } : {}),
@@ -772,8 +851,8 @@ export class Backends {
    */
   async checkKey(backend: string): Promise<KeyCheck> {
     const declared = this.#declared.find((d) => d.id === backend)
-    if (!declared || !this.#calls) throw new Error(`没有名为 ${backend} 的后端`)
-    const { values, missing } = this.#credentials(declared.plugin)
+    if (!declared || !this.#reachable(backend)) throw new Error(`没有名为 ${backend} 的后端`)
+    const { values, missing } = this.#credentialsOf(declared)
     if (missing) throw new Error(`请先填写${missing}`)
     let check: KeyCheck
     try {
@@ -987,12 +1066,14 @@ export class Backends {
         model,
         out,
       )
+      let handed: JobState | undefined
       const made = validOutputs(
         await this.#request(ready.backend, ready.calls, request, {
           credentials: ready.credentials,
           signal,
-          // A task runs again after a restart rather than being picked up, as an edit step does, so there is nothing to keep.
-          submitted: () => undefined,
+          // A task runs again after a restart rather than being picked up, as an edit step does, so there is nothing to
+          // keep but what lets its files go once they are moved.
+          submitted: (state) => (handed = state),
           progress: (p) => {
             const now = estimated(p, (Date.now() - started) / 1000, model.seconds, last)
             last = now.fraction
@@ -1012,6 +1093,7 @@ export class Backends {
         const file = await moved(o.file)
         outputs.push(o.kind === 'video' && o.poster ? { ...o, file, poster: await moved(o.poster) } : { ...o, file })
       }
+      if (handed !== undefined) await this.#calls.taken?.(ready.backend, handed)
       return { ...made, outputs }
     } finally {
       await rm(own, { recursive: true, force: true })
@@ -1019,13 +1101,14 @@ export class Backends {
   }
 
   /**
-   * Runs `request` on `backend` as it is, for a worker's client, which chose the backend and resolved the recipe
-   * already: in a new folder of the backend's own, with its preview file there. `take` takes what it made before the
-   * folder is removed. A backend still starting is waited for, as a run asked for at launch is.
+   * Runs a request on `backend` as it is, for a worker's client, which chose the backend and resolved the recipe
+   * already: in a new folder of the backend's own, which `request` makes it in, with its preview file there. `take`
+   * takes what it made before the folder is removed. A backend still starting is waited for, as a run asked for at
+   * launch is.
    */
   async run<T>(
     backend: string,
-    request: Omit<GenerateRequest, 'dir' | 'preview'>,
+    request: (dir: string) => Promise<Omit<GenerateRequest, 'dir' | 'preview'>>,
     call: { signal: AbortSignal; progress(progress: Progress): void; preview(png: Uint8Array): void },
     take: (made: Made) => Promise<T>,
   ): Promise<T> {
@@ -1036,7 +1119,7 @@ export class Backends {
     try {
       const out = join(dir, 'out')
       await mkdir(out)
-      const asked: GenerateRequest = { ...request, dir: out, preview: join(dir, 'preview') }
+      const asked: GenerateRequest = { ...(await request(dir)), dir: out, preview: join(dir, 'preview') }
       const made = await this.#request(backend, calls, asked, {
         credentials,
         signal,
@@ -1055,6 +1138,17 @@ export class Backends {
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
+  }
+
+  /** Whether `backend` as it is would run `request`, for a worker's client, which chose the backend. */
+  checkOn(backend: string, request: GenerateRequest): Promise<CheckResult> {
+    const { calls, credentials } = this.#reach(backend)
+    return calls.check(backend, request, credentials)
+  }
+
+  /** `backend`'s own form of `request`, for a worker's client; null when it has none. */
+  describeOn(backend: string, request: GenerateRequest): Promise<RequestDescription | null> {
+    return this.#reach(backend).calls.describe(backend, request)
   }
 
   /** The plugin that declares `backend`; none until the plugins are found. */
@@ -1093,9 +1187,13 @@ export class Backends {
       const ready = this.#usable(owner)
       return typeof ready === 'string' ? ready : { ready, model }
     }
-    const where = (cloud: boolean) => this.#declared.filter((d) => !!this.#catalogs.get(d.id)?.cloud === cloud).map((d) => d.id)
+    // A machine billed by the time runs only what the person sent there: a task is never moved onto one.
+    const where = (cloud: boolean) =>
+      this.#declared.filter((d) => !d.billed && !!this.#catalogs.get(d.id)?.cloud === cloud).map((d) => d.id)
+    const recipePlace = this.#placeOf(call.recipe.model)
+    const chosen = recipePlace !== undefined && this.#choices[this.#now('model', call.recipe.model)] === recipePlace
     const tries: [string | undefined, string?][] = [
-      [this.#placeOf(call.recipe.model), call.recipe.model],
+      [this.#billed(recipePlace) && !chosen ? undefined : recipePlace, call.recipe.model],
       ...[...where(false), ...where(true)].map((id): [string] => [id]),
     ]
     // A backend that could do the task but cannot run now says what would let it, so the user is not left at a dead end.
@@ -1112,16 +1210,24 @@ export class Backends {
     return `没有可用的后端能「${verb}」`
   }
 
+  /** Whether `backend` is a machine's that is paid for by the time. */
+  #billed(backend: string | undefined): boolean {
+    return this.#declared.some((d) => d.id === backend && d.billed)
+  }
+
   /** `call` with its model and its recipe's named as recipes name them now (`currentRecipe`). */
   #currentCall(call: TaskCall): TaskCall {
     return { ...call, recipe: this.currentRecipe(call.recipe), ...(call.model ? { model: this.#now('model', call.model) } : {}) }
   }
 
-  /** The backend `model` runs on, ready to take a request; the reason, thrown, when there is none or it is not ready. */
-  #ready(model: string): Ready {
+  /**
+   * The backend `model` runs on, ready to take a request; the reason, thrown, when there is none or it is not ready.
+   * With `handed`, for a request handed over before (see `#usable`).
+   */
+  #ready(model: string, handed = false): Ready {
     const place = this.#placeOf(model)
     if (place === undefined) throw new Error(this.#unplaced(model))
-    const ready = this.#reach(place)
+    const ready = this.#reach(place, handed)
     const now = this.#now('model', model)
     if (!ready.catalog.models.some((m) => m.id === now)) {
       throw new Error(`「${this.#declared.find((d) => d.id === place)?.name ?? place}」现在没有模型「${this.#nameOf(now)}」`)
@@ -1149,36 +1255,41 @@ export class Backends {
     return model
   }
 
-  #reach(backend: string): Ready {
-    const ready = this.#usable(backend)
+  #reach(backend: string, handed = false): Ready {
+    const ready = this.#usable(backend, handed)
     if (typeof ready === 'string') throw new Error(ready)
     return ready
   }
 
-  /** `backend` ready to take a request, or why it cannot: it has not started, or its plugin's credentials are missing. */
-  #usable(backend: string): Ready | string {
+  /**
+   * `backend` ready to take a request, or why it cannot: it has not started, or its plugin's credentials are missing.
+   * A request `handed` to a machine's worker before is picked up whether the machine is connected or not: the job runs
+   * on there, and its proxy waits for the machine to come back.
+   */
+  #usable(backend: string, handed = false): Ready | string {
     const catalog = this.#catalogOf(backend)
-    if (!catalog.ready || !this.#calls) return catalog.problem ?? '后端还没准备好'
     const declared = this.#declared.find((d) => d.id === backend)
-    const credentials = declared ? this.#credentials(declared.plugin) : { fields: [], values: {} }
+    const waits = handed && declared?.machine !== undefined
+    if ((!catalog.ready && !waits) || !this.#reachable(backend)) return catalog.problem ?? '后端还没准备好'
+    const credentials = this.#credentialsOf(declared)
     if (credentials.missing) return `请先在「引擎与平台」中填写「${declared?.name ?? backend}」的${credentials.missing}`
     return { backend, catalog, calls: this.#calls, credentials: credentials.values }
   }
 
   /** Like #ready, but first waits for the backend if it has not started yet: a run asked for at launch is not lost. */
-  async #started(signal: AbortSignal, model: string): Promise<Ready> {
+  async #started(signal: AbortSignal, model: string, handed = false): Promise<Ready> {
     await this.#settled(signal, () => {
       const place = this.#placeOf(model)
       return place !== undefined && this.#offering(model).includes(place)
     })
-    return this.#ready(model)
+    return this.#ready(model, handed)
   }
 
   /** Waits until `found` holds or every backend has reported, for at most START_WAIT_MS. */
   async #settled(signal: AbortSignal, found: () => boolean): Promise<void> {
     const deadline = Date.now() + START_WAIT_MS
     // Until every backend has reported, the one that offers the model may still be starting.
-    while ((!this.#calls || (!found() && this.#starting())) && Date.now() < deadline && !signal.aborted) {
+    while ((!this.#plugins || (!found() && this.#starting())) && Date.now() < deadline && !signal.aborted) {
       await new Promise<void>((resolve) => {
         const wake = () => {
           clearTimeout(timer)
@@ -1195,7 +1306,8 @@ export class Backends {
 
   async #generate(asked: Job, assetPath: (asset: string) => string | null, hooks: GenerateHooks): Promise<void> {
     const { signal } = hooks
-    const { backend, catalog, calls, credentials } = await this.#started(signal, asked.recipe.model)
+    const handed = hooks.from?.state !== undefined
+    const { backend, catalog, calls, credentials } = await this.#started(signal, asked.recipe.model, handed)
     const job = { ...asked, recipe: this.currentRecipe(asked.recipe) }
     const count = job.recipe.count
     const typical = catalog.models.find((m) => m.id === job.recipe.model)?.seconds
@@ -1206,11 +1318,15 @@ export class Backends {
         const started = Date.now()
         let last = 0
         const state = i === hooks.from?.index ? hooks.from.state : undefined
+        let kept = state
         const made = await this.#request(backend, calls, request, {
           credentials,
           signal,
           ...(state === undefined ? {} : { state }),
-          submitted: (s) => hooks.submitted(i, s),
+          submitted: (s) => {
+            kept = s
+            hooks.submitted(i, s)
+          },
           progress: ({ preview: rewritten, ...p }) => {
             const now = estimated(p, (Date.now() - started) / 1000, typical, last)
             last = Math.max(0, Math.min(1, now.fraction))
@@ -1224,6 +1340,8 @@ export class Backends {
           },
         })
         await hooks.made(i, { ...validOutputs(made, dir), seed: made.seed ?? request.seed ?? 0 })
+        // Only once the project has it: a store that fails leaves the request to be picked up again.
+        if (kept !== undefined) await calls.taken?.(backend, kept)
       } finally {
         await rm(dir, { recursive: true, force: true })
       }
@@ -1251,19 +1369,23 @@ export class Backends {
       await writeFile(join(dir, 'init.png'), await codec.encode(init))
       if (mask) await writeFile(join(dir, 'mask.png'), await codec.encode(mask))
       await mkdir(request.dir)
+      let handed: JobState | undefined
       const made = validOutputs(
         await this.#request(backend, calls, request, {
           credentials,
           signal,
-          // An edit step runs again after a restart rather than being picked up, so there is nothing to keep.
-          submitted: () => undefined,
+          // An edit step runs again after a restart rather than being picked up, so there is nothing to keep but what
+          // lets its files go once they are read.
+          submitted: (state) => (handed = state),
           progress,
         }),
         request.dir,
       )
       const picture = made.outputs.find((output) => output.kind === 'image')
       if (!picture) throw new Error('后端没有画出图片')
-      return { bitmap: await codec.read(picture.file), seed: made.seed ?? o.seed ?? 0, ...(made.cost ? { cost: made.cost } : {}) }
+      const bitmap = await codec.read(picture.file)
+      if (handed !== undefined) await calls.taken?.(backend, handed)
+      return { bitmap, seed: made.seed ?? o.seed ?? 0, ...(made.cost ? { cost: made.cost } : {}) }
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
