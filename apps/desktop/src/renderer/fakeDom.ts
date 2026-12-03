@@ -142,8 +142,7 @@ export function mount(first: ReactNode) {
         (n) => (n.nodeName === 'INPUT' || n.nodeName === 'TEXTAREA') && (n.attrs['aria-label'] ?? n.attrs.placeholder) === name,
       )
       const props = Object.entries(field ?? {}).find(([key]) => key.startsWith('__reactProps$'))?.[1] as
-        | { onChange?(event: object): void }
-        | undefined
+        { onChange?(event: object): void } | undefined
       if (!field || !props?.onChange) throw new Error(`No field to type in is read out as ${name}`)
       Object.assign(field, { value: text })
       props.onChange({ type: 'change', target: field, currentTarget: field })
