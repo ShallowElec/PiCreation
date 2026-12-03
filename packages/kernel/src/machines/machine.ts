@@ -87,7 +87,10 @@ export interface MachineRecord
   upload?: number
   /** The folder of the project that last ran something on it, which its standing time is charged to. */
   lastProject?: string
-  /** The session open as the kernel stopped, which the next start continues or ends (`Machine`'s constructor). */
+  /**
+   * The open session as last saved: at its start, at each increment charged and as the kernel stops, so the next start
+   * continues or ends it (`Machine`'s constructor) after a crash too, missing at most one increment.
+   */
   session?: SavedSession
 }
 
@@ -416,8 +419,9 @@ export class Machine {
   #stops = 0
 
   constructor(record: MachineRecord, deps: MachineDeps) {
-    const { session, ...kept } = record
-    this.#record = kept
+    const { session } = record
+    // Kept in the record until it ends, so a save before the machine is reached again does not lose it.
+    this.#record = record
     this.#d = deps
     if (session) {
       // Known up as far as it was heard; the machine's next hello tells whether it ran on since (`#hello`).
@@ -634,9 +638,17 @@ export class Machine {
   async close(): Promise<void> {
     this.#closing = true
     await this.#billing.settle()
-    const session = this.#billing.snapshot()
-    if (session) this.#record = { ...this.#record, session: { ...session, heardAt: this.#upTo(), bootedAt: this.#bootedAt } }
+    this.#saveSession()
     await this.stop()
+  }
+
+  /** Keeps the session as it is now in the saved record, or none once it ended. */
+  #saveSession(): void {
+    const session = this.#billing.snapshot()
+    const { session: saved, ...record } = this.#record
+    if (!session && !saved) return
+    this.#record = session ? { ...record, session: { ...session, heardAt: this.#upTo(), bootedAt: this.#bootedAt } } : record
+    this.#d.changed()
   }
 
   #set(state: MachineState): void {
@@ -793,10 +805,11 @@ export class Machine {
         this.#gpus(state.gpu)
         this.#hold(state.models.models, true)
         this.#heardDownloads(state.downloads.downloads, state.downloads.net)
-        await this.#mirror(client)
         this.#idle = checked(idleSchema.nullable(), state.idle ?? null)
-        // Settings changed while one was on its way are not sent by `settings` (there is no client yet), so send again.
-        while (!(await this.#idleSettings(client))) continue
+        // Settings changed while others were on their way are not sent by `settings` or `mirrorsChanged`, as there is no
+        // client yet, so each pass sends what is set now. It ends on a pass whose mirror choice, checked last, needed no
+        // sending: nothing was awaited after the idle settings were found current, so neither changed unsent.
+        while (!(await this.#idleSettings(client)) || (await this.#mirror(client))) continue
       }
       this.#client = client
       this.#set({ state: 'connected' })
@@ -932,18 +945,21 @@ export class Machine {
 
   /**
    * Has the worker's downloads go through mirrors as they do here, or not. Only that is sent of the network settings:
-   * a proxy here is of this machine's network, and which mirror is fastest is measured from the worker's.
+   * a proxy here is of this machine's network, and which mirror is fastest is measured from the worker's. Resolves
+   * whether the worker was sent the choice, which may have changed again while it was on its way.
    */
-  async #mirror(client: WorkerClient): Promise<void> {
+  async #mirror(client: WorkerClient): Promise<boolean> {
     const mirrors = this.#d.mirrors()
-    if (!this.#net || this.#net.mirrors === mirrors) return
+    if (!this.#net || this.#net.mirrors === mirrors) return false
     try {
       await client.call('saveNetSettings', [{ ...this.#net, mirrors }])
       this.#net = { ...this.#net, mirrors }
+      return true
     } catch (error) {
       // The machine still runs pictures; its downloads keep its own choice, and the next connection tries again.
       if (!(error instanceof KernelError)) throw error
       this.#d.log(`machine ${this.id}: the worker refused the mirror choice: ${error.message}`)
+      return false
     }
   }
 
@@ -955,10 +971,13 @@ export class Machine {
     // One the kernel left open was up through the gap, which is standing time charged now.
     const resumed = this.#billing.info() !== undefined
     this.#billing.begin()
-    if (resumed) void this.#billing.settle()
+    // Saved once charged, so a crash after it neither loses the gap nor charges it again.
+    const settled = () => void this.#billing.settle().then(() => this.#saveSession())
+    if (resumed) settled()
+    else this.#saveSession()
     this.#capCheck()
     this.#increments = setInterval(() => {
-      void this.#billing.settle()
+      settled()
       this.#capCheck()
     }, INCREMENT_MS)
     this.#increments.unref()
@@ -999,7 +1018,10 @@ export class Machine {
   /** Ends the session at `at`, charging what is left of it. */
   #endSession(at: number): Promise<void> {
     clearInterval(this.#increments)
-    return this.#billing.end(at)
+    const ended = this.#billing.end(at)
+    // Dropped before its last charge is done: a crash meanwhile loses that charge rather than make it twice.
+    this.#saveSession()
+    return ended
   }
 
   /**

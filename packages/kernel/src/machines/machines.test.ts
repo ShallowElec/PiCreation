@@ -23,6 +23,8 @@ import { KernelError } from '../shared/rpc'
 import type { Spend } from '../spend'
 import { defaultRecipe, type Recipe } from '../shared/image'
 import { WORKER_PROTOCOL } from '../worker'
+import { INCREMENT_MS } from './billing'
+import type { MachineRecord } from './machine'
 import { Machines } from './machines'
 import { MachineModels } from './models'
 import { SshHome } from './ssh'
@@ -482,6 +484,28 @@ it('sends the worker idle settings the person set while the first were still on 
   }
 })
 
+it('sends the worker a mirror choice made while the first was still on its way', async () => {
+  const c = await client('A')
+  const liar = await lyingWorker([])
+  let release = () => {}
+  liar.hold['/rpc/saveNetSettings'] = new Promise<void>((resolve) => (release = resolve))
+  relay = await startRelay(Number(new URL(liar.url).port))
+  try {
+    c.mirrors = 'off'
+    const machine = await c.machines.add({ name: '机房', transport: { kind: 'direct', url: relay.url, token: TOKEN }, billed: false })
+    await vi.waitFor(() => expect(liar.calls).toContain('/rpc/saveNetSettings'), WAIT)
+    // Not connected yet, so nothing is sent from here; the connection must send what is chosen now.
+    c.mirrors = 'auto'
+    await c.machines.mirrorsChanged()
+    delete liar.hold['/rpc/saveNetSettings']
+    release()
+    await reaches(c, machine.id, 'connected')
+    expect(liar.calls.filter((call) => call === '/rpc/saveNetSettings')).toHaveLength(2)
+  } finally {
+    await liar.close()
+  }
+})
+
 it('keeps the session of a machine whose shutdown never happened once the connection is back, showing why', async () => {
   const c = await client('A')
   const liar = await lyingWorker([])
@@ -548,6 +572,42 @@ it('continues the session of a machine left on while the kernel was stopped, cha
     // ¥6 an hour for the 3 hours, as the machine stayed up the whole time.
     await vi.waitFor(() => expect(again.charged).toEqual([expect.objectContaining({ project: '/proj' })]), WAIT)
     expect(again.charged[0]?.cost[0]?.amount).toBeCloseTo(18, 1)
+    expect(again.machines.list()[0]?.session?.startedAt).toBe(startedAt)
+  } finally {
+    vi.useRealTimers()
+    await liar.close()
+  }
+})
+
+it('continues the session of a machine after the kernel crashed, charging only the time since its last increment', async () => {
+  const HOUR = 60 * 60_000
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'], now: 0 })
+  const liar = await lyingWorker([])
+  relay = await startRelay(Number(new URL(liar.url).port))
+  try {
+    const first = await client('A')
+    const machine = await billedMachine(first)
+    await reaches(first, machine.id, 'connected')
+    const { startedAt } = first.machines.list()[0]?.session ?? {}
+    // Heard from a minute before the increment, so the machine is known up as it is charged.
+    vi.advanceTimersByTime(INCREMENT_MS - 60_000)
+    liar.send('idle', { since: 1, shutdownAt: null })
+    await vi.waitFor(() => expect(first.machines.list()[0]?.idle?.since).toBe(1), WAIT)
+    vi.advanceTimersByTime(60_000)
+    await vi.waitFor(() => expect(first.charged).toHaveLength(1), WAIT)
+    // The kernel crashes once that increment is saved: a new one starts on what the file held then, not after `close`.
+    const file = join(first.folder, 'machines.json')
+    const savedCharge = async () =>
+      (JSON.parse(await readFile(file, 'utf8')) as { machines: MachineRecord[] }).machines[0]?.session?.charged
+    await vi.waitFor(async () => expect(await savedCharge()).toBeGreaterThan(0), WAIT)
+    const crashed = await mkdtemp(join(dir, 'client-'))
+    await writeFile(join(crashed, 'machines.json'), await readFile(file))
+    vaults.set(crashed, vaults.get(first.folder) ?? {})
+    vi.setSystemTime(HOUR)
+    const again = await client('A', crashed)
+    await reaches(again, machine.id, 'connected')
+    // ¥6 an hour for the 45 minutes after the 15 the first kernel charged.
+    await vi.waitFor(() => expect(again.charged.map((charge) => charge.cost[0]?.amount)).toEqual([expect.closeTo(4.5, 1)]), WAIT)
     expect(again.machines.list()[0]?.session?.startedAt).toBe(startedAt)
   } finally {
     vi.useRealTimers()
@@ -965,6 +1025,7 @@ async function lyingWorker(outputs: unknown[]): Promise<{
     },
     '/rpc/idleSettings': null,
     '/rpc/idleShutdown': null,
+    '/rpc/saveNetSettings': null,
     '/rpc/storeHas': [],
     '/rpc/jobsSubmit': { job: 'j-0000000000000000' },
   }
