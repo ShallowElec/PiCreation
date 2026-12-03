@@ -51,7 +51,9 @@ it.skipIf(!hasSshAdd)('lists its key to a real ssh-add -L (skipped where ssh-add
 
   const listed = await run(sshAdd, ['-L'], { env: { ...process.env, SSH_AUTH_SOCK: endpoint } })
 
-  expect(listed).toMatchObject({ code: 0, stdout: `${authorizedKey(key)}\n` })
+  // Windows' ssh-add ends its lines with CRLF.
+  expect(listed.code).toBe(0)
+  expect(listed.stdout.split(/\r?\n/).filter(Boolean)).toEqual([authorizedKey(key)])
 })
 
 it('signs with the key it holds, as ed25519 verifies', async () => {
