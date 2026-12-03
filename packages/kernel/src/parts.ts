@@ -12,6 +12,7 @@ import type { ImageFormats } from './imageFormats'
 import type { Logs } from './logs'
 import type { MachineDrafts } from './machines/adding'
 import type { Machines } from './machines/machines'
+import type { MachineModels } from './machines/models'
 import type { Grants } from './permissions'
 import type { ModelLibrary } from './modelLibrary'
 import type { Net } from './net/service'
@@ -30,7 +31,7 @@ import type { Dispatcher } from './tools/dispatcher'
 import type { ToolRegistry } from './tools/registry'
 import type { Channel, Events, Preferences, Settings } from './shared/api'
 import type { CallContext } from './shared/rpc'
-import type { NetSettings } from './shared/models'
+import type { DownloadsState, NetSettings } from './shared/models'
 import type { Views } from './views'
 import type { Workspace } from './workspace'
 
@@ -59,8 +60,12 @@ export interface KernelParts {
   machines: Machines
   /** Machines being added over SSH, before they are machines. */
   adding: MachineDrafts
+  /** Getting models of the library onto the machines. */
+  machineModels: MachineModels
   library: ModelLibrary
   queue: Downloads
+  /** The downloads as pages see them: this machine's queue, then each remote machine's. */
+  downloads(): DownloadsState
   shares: Shares
   plugins: PluginManager
   /** The model sites of the plugins turned on, and the offers made from them. */

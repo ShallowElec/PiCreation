@@ -14,11 +14,15 @@ import { createKernel, type Kernel } from '../kernel'
 import type { HeldModel } from '../modelLibrary'
 import { RequestFolders } from '../requestFolders'
 import type { BackendInfo } from '../shared/api'
+import type { AskAnswer, AskRequest } from '../shared/ask'
 import type { MachineInfo } from '../shared/calls/machines'
 import type { JobEvent, JobSummary } from '../shared/calls/worker'
+import type { DownloadsState, LibraryEntry, NetSettings } from '../shared/models'
+import { DEFAULT_NET } from '../shared/prefs'
 import { defaultRecipe, type Recipe } from '../shared/image'
 import { WORKER_PROTOCOL } from '../worker'
 import { Machines } from './machines'
+import { MachineModels } from './models'
 import { SshHome } from './ssh'
 
 const TOKEN = 'client-token'
@@ -113,6 +117,15 @@ interface Client {
   machines: Machines
   /** What each machine holds, as the model library was last told. */
   held: Map<string, HeldModel[]>
+  /** Its model library's models, which a test fills. */
+  library: LibraryEntry[]
+  /** Getting those models onto its machines. */
+  models: MachineModels
+  /** The questions it put to the person, and how the person answers the next ones. */
+  asked: AskRequest[]
+  answer: AskAnswer
+  /** Whether its downloads go through mirrors. */
+  mirrors: NetSettings['mirrors']
   close(): Promise<void>
 }
 
@@ -165,6 +178,7 @@ async function client(name: string, data?: string, enabled = () => true): Promis
   backends.attach([{ id: 'local', name: '本机', plugin: 'local', version: '1' }], local)
   backends.catalog('local', LOCAL)
   const held = new Map<string, HeldModel[]>()
+  const library: LibraryEntry[] = []
   const machines = new Machines({
     file: join(folder, 'machines.json'),
     tokens: vaultOf(folder),
@@ -173,17 +187,35 @@ async function client(name: string, data?: string, enabled = () => true): Promis
     ssh: { home: new SshHome(join(folder, 'ssh'), vaultOf(join(folder, 'ssh'))), workerArgs: [] },
     backends,
     held: (machine, models) => (models ? held.set(machine, models) : held.delete(machine)),
+    model: (id) => library.find((m) => m.id === id),
+    mirrors: () => made.mirrors,
+    downloadsChanged: () => undefined,
     name,
     enabled,
     log: () => undefined,
     retryMs: () => 20,
   })
-  await machines.sync()
+  const models = new MachineModels({
+    machine: (id) => machines.machine(id),
+    models: () => library,
+    dir: () => join(folder, 'models'),
+    // Site `hub` has a token saved, which signs a download from it in.
+    login: async (site) => (site === 'hub' ? { site: 'Hub', headers: { authorization: 'Bearer hub-token' } } : null),
+    ask: async (request) => {
+      made.asked.push(request)
+      return made.answer
+    },
+  })
   const made: Client = {
     folder,
     backends,
     machines,
     held,
+    library,
+    models,
+    asked: [],
+    answer: { action: 'accept', values: {} },
+    mirrors: 'auto',
     async close() {
       open.splice(open.indexOf(made), 1)
       await machines.close()
@@ -191,6 +223,7 @@ async function client(name: string, data?: string, enabled = () => true): Promis
     },
   }
   open.push(made)
+  await machines.sync()
   return made
 }
 
@@ -549,6 +582,7 @@ async function lyingWorker(outputs: unknown[]): Promise<{ url: string; fetched: 
       },
       plugins: { plugins: [] },
       models: { models: [], folders: [], found: [], busy: false },
+      downloads: { downloads: [], net: DEFAULT_NET, upstreams: [] },
     },
     '/rpc/storeHas': [],
     '/rpc/jobsSubmit': { job: 'j-0000000000000000' },
@@ -612,21 +646,26 @@ it('offers no backend of a worker whose plugin id is a path', async () => {
   }
 })
 
+/** A LoRA file the worker's library knows as one, its bytes told apart by `n`. */
+function lora(n: number): Buffer {
+  const tensors = Buffer.from(JSON.stringify({ 'lora_unet_down.weight': { dtype: 'U8', shape: [1], data_offsets: [0, 1] } }))
+  const length = Buffer.alloc(8)
+  length.writeBigUInt64LE(BigInt(tensors.length))
+  return Buffer.concat([length, tensors, Buffer.from([n])])
+}
+
 /**
  * Puts a model file in the worker's library and resolves with its hash once client `c` heard machine `machine` holds
  * it; `forget` takes it out of the library again.
  */
 async function holding(c: Client, machine: string): Promise<{ sha256: string; forget(): Promise<void> }> {
-  const tensors = Buffer.from(JSON.stringify({ 'lora_unet_down.weight': { dtype: 'U8', shape: [1], data_offsets: [0, 1] } }))
-  const length = Buffer.alloc(8)
-  length.writeBigUInt64LE(BigInt(tensors.length))
-  const bytes = Buffer.concat([length, tensors, Buffer.alloc(1)])
+  const bytes = lora(0)
   const file = join(dir, 'worker-models', 'film.safetensors')
   await mkdir(join(file, '..'), { recursive: true })
   await writeFile(file, bytes)
   const sha256 = createHash('sha256').update(bytes).digest('hex')
   await worker.dispatch('importModels', [[file]], {})
-  await vi.waitFor(() => expect(c.held.get(machine)).toEqual([expect.objectContaining({ sha256, present: true })]), WAIT)
+  await vi.waitFor(() => expect(c.held.get(machine)).toContainEqual(expect.objectContaining({ sha256, present: true })), WAIT)
   return { sha256, forget: () => worker.dispatch('forgetModels', [file], {}).then(() => undefined) }
 }
 
@@ -681,4 +720,223 @@ it('tells a second computer that the machine is in use, lets it take over, and k
   await expect(generate(a, job(2)).done).rejects.toThrow('B')
   await reaches(a, a.machines.list()[0]?.id ?? '', 'in_use')
   expect(await listed(await unkept.ran.handed)).toBe('done')
+})
+
+/** A web server of model files by path; any other path answers slowly, a byte at a time, so its download stays under way. */
+async function fileServer(files: Record<string, Buffer>) {
+  const gets: { path: string; authorization?: string }[] = []
+  const http = createHttpServer((req, res) => {
+    const path = req.url ?? ''
+    const bytes = files[path]
+    if (req.method === 'GET') gets.push({ path, ...(req.headers.authorization ? { authorization: req.headers.authorization } : {}) })
+    if (bytes) return res.writeHead(200, { 'content-length': bytes.length }).end(bytes)
+    res.writeHead(200, { 'content-length': 1_000_000 })
+    if (req.method === 'GET') res.write('x')
+    else res.end()
+  })
+  await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve))
+  return {
+    url: `http://127.0.0.1:${(http.address() as { port: number }).port}`,
+    gets,
+    close: () => {
+      http.closeAllConnections()
+      return new Promise<void>((resolve) => http.close(() => resolve()))
+    },
+  }
+}
+
+/** Model `n` of a client's library, the file `lora(n)`, from where `source` says. */
+function entry(n: number, source: LibraryEntry['source'], extra: Partial<LibraryEntry> = {}): LibraryEntry {
+  const bytes = lora(n)
+  const sha256 = createHash('sha256').update(bytes).digest('hex')
+  return {
+    id: `sha256:${sha256}`,
+    sha256,
+    copies: [],
+    kind: 'lora',
+    format: 'safetensors',
+    size: bytes.length,
+    modified: 0,
+    downloaded: true,
+    source,
+    card: { name: `Film ${n}` },
+    ...extra,
+  }
+}
+
+/** The downloads of machine `machine` as client `c` lists them. */
+const downloadsOn = (c: Client, machine: string) => c.machines.downloads().filter((d) => d.machine === machine)
+
+it.each([
+  ['lists it on the machine once its bytes match its hash', 1, lora(1), 'done'],
+  ['fails it when the bytes served are not the model', 2, lora(102), 'failed'],
+])('has a machine download a model from where it came from through its own queue, and %s', async (_, n, served, state) => {
+  relay = await startRelay(server.port)
+  const files = await fileServer({ [`/m${n}.safetensors`]: served })
+  try {
+    const c = await client('A')
+    const machine = await added(c)
+    const model = entry(n, { url: `${files.url}/m${n}.safetensors` })
+    c.library.push(model)
+    const id = await c.models.download(machine.id, model.id)
+    await vi.waitFor(() => expect(downloadsOn(c, machine.id).find((d) => d.id === id)?.state).toBe(state), WAIT)
+    // What the client lists of it says nothing of where it is on the worker.
+    expect(downloadsOn(c, machine.id).find((d) => d.id === id)).not.toHaveProperty('path')
+    const held = () => c.held.get(machine.id)?.some((m) => m.sha256 === model.sha256 && m.present) ?? false
+    await vi.waitFor(() => expect(held()).toBe(state === 'done'), WAIT)
+  } finally {
+    await files.close()
+  }
+})
+
+it.each([
+  ['download', 3, (url: string) => ({ url })],
+  ['upload', 4, () => ({})],
+] as const)('refuses to %s a model that would not fit the machine’s disk, before anything is sent or asked', async (how, n, source) => {
+  relay = await startRelay(server.port)
+  const files = await fileServer({})
+  try {
+    const c = await client('A')
+    const machine = await added(c)
+    const file = join(c.folder, `film${n}.safetensors`)
+    await writeFile(file, lora(n))
+    const model = entry(n, source(`${files.url}/m${n}.safetensors`), { path: file, size: 2 ** 60 })
+    c.library.push(model)
+    await expect(c.models[how](machine.id, model.id)).rejects.toMatchObject({
+      code: 'refused',
+      message: expect.stringContaining('磁盘空间不够'),
+    })
+    expect([files.gets, c.asked]).toEqual([[], []])
+    expect(await worker.dispatch('storeHas', [[model.sha256]], {})).toEqual([])
+  } finally {
+    await files.close()
+  }
+})
+
+it.each([
+  ['sends it once the person agreed', 'accept', 'Bearer hub-token'],
+  ['downloads without it once the person said no', 'decline', undefined],
+] as const)('asks once per machine before sending a site’s login there, and %s', async (_, action, authorization) => {
+  relay = await startRelay(server.port)
+  const [first, second] = action === 'accept' ? [5, 6] : [7, 8]
+  const files = await fileServer({ [`/m${first}.safetensors`]: lora(first), [`/m${second}.safetensors`]: lora(second) })
+  try {
+    const c = await client('A')
+    c.answer = action === 'accept' ? { action, values: {} } : { action }
+    const machine = await added(c)
+    for (const n of [first, second]) {
+      const model = entry(n, { url: `${files.url}/m${n}.safetensors`, siteId: 'hub' })
+      c.library.push(model)
+      const id = await c.models.download(machine.id, model.id)
+      await vi.waitFor(() => expect(downloadsOn(c, machine.id).find((d) => d.id === id)?.state).toBe('done'), WAIT)
+    }
+    expect(c.asked.map((a) => a.title)).toEqual(['把 Hub 的登录凭据发给 机房？'])
+    expect(new Set(files.gets.map((g) => g.authorization))).toEqual(new Set([authorization]))
+  } finally {
+    await files.close()
+  }
+})
+
+it('pauses and cancels a machine’s download on its worker, and leaves a download it does not have to this machine', async () => {
+  relay = await startRelay(server.port)
+  const files = await fileServer({})
+  try {
+    const c = await client('A')
+    const machine = await added(c)
+    const model = entry(9, { url: `${files.url}/slow.safetensors` }, { size: 1_000_000 })
+    c.library.push(model)
+    const id = (await c.models.download(machine.id, model.id)) ?? ''
+    const state = () => downloadsOn(c, machine.id).find((d) => d.id === id)?.state
+    await vi.waitFor(() => expect(state()).toBe('running'), WAIT)
+    expect(await c.machines.forward('pauseDownload', id)).toBe(true)
+    await vi.waitFor(() => expect(state()).toBe('paused'), WAIT)
+    expect(await c.machines.forward('cancelDownload', id)).toBe(true)
+    await vi.waitFor(() => expect(state()).toBe('cancelled'), WAIT)
+    expect(await c.machines.forward('cancelDownload', 'a download of this machine')).toBe(false)
+  } finally {
+    await files.close()
+  }
+})
+
+it.each([
+  ['在 机房 上下载（2.5 GB）', true],
+  ['连接并下载', false],
+])('refuses a run on a machine that lacks its model with one action that gets it there: %s', async (label, connected) => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  const machine = await added(c)
+  const model = entry(10, { url: 'https://example.com/m10.safetensors' }, { size: 2_500_000_000 })
+  c.library.push(model)
+  c.backends.remember({ [model.id]: `fake@${machine.id}` }, async () => undefined)
+  if (!connected) {
+    await c.machines.disconnect(machine.id)
+    await reaches(c, machine.id, 'disconnected')
+  }
+  const base = job(1)
+  const refused = await generate(c, { ...base, recipe: { ...base.recipe, model: model.id } }).done.catch((error: unknown) => error)
+  expect(refused).toMatchObject({
+    message: '「机房」上没有模型「Film 10」',
+    fixes: [{ label, action: { kind: 'machineDownload', machine: machine.id, model: model.id, size: 2_500_000_000 } }],
+  })
+})
+
+it.each([
+  ['lists it on the machine once the person agreed to its size', { action: 'accept', values: {} } as const, true],
+  ['sends nothing when the person said no', { action: 'decline' } as const, false],
+])('uploads a model with no address to download it from: %s', async (_, answer, sent) => {
+  relay = await startRelay(server.port)
+  const n = sent ? 11 : 12
+  const c = await client('A')
+  c.answer = answer
+  const machine = await added(c)
+  const file = join(c.folder, `film${n}.safetensors`)
+  await writeFile(file, lora(n))
+  const model = entry(n, {}, { path: file })
+  c.library.push(model)
+  const outcome = await c.models.upload(machine.id, model.id).then(
+    () => 'sent',
+    (error: unknown) => (error as { code?: string }).code,
+  )
+  expect(outcome).toBe(sent ? 'sent' : 'refused')
+  expect(c.asked).toEqual([
+    expect.objectContaining({ title: `把「Film ${n}」上传到 机房？`, message: expect.stringMatching(/^\d+ KB，预计/) }),
+  ])
+  const held = () => c.held.get(machine.id)?.some((m) => m.sha256 === model.sha256 && m.present) ?? false
+  await vi.waitFor(() => expect(held()).toBe(sent), WAIT)
+  expect(await worker.dispatch('storeHas', [[model.sha256]], {})).toEqual(sent ? [model.sha256] : [])
+})
+
+it.each([
+  ['into the plugins’ data', { file: 'x.safetensors', into: 'data' }],
+  ['outside the models folder', { file: '../../escaped.safetensors', into: 'models' }],
+])('refuses a download a client asks for %s', async (_, where) => {
+  const state = async () => (await worker.dispatch('workerState', [], {})) as { downloads: DownloadsState }
+  const asked = worker.dispatch('downloadsStart', [{ urls: ['https://example.com/x.safetensors'], name: 'escape', ...where }], {})
+  await expect(asked).rejects.toThrow()
+  expect((await state()).downloads.downloads.map((d) => d.name)).not.toContain('escape')
+})
+
+it('has the worker’s downloads go through mirrors only while this machine’s do', async () => {
+  relay = await startRelay(server.port)
+  const mirrors = async () => ((await worker.dispatch('workerState', [], {})) as { downloads: DownloadsState }).downloads.net.mirrors
+  const c = await client('A')
+  c.mirrors = 'off'
+  await added(c)
+  expect(await mirrors()).toBe('off')
+  c.mirrors = 'auto'
+  await c.machines.mirrorsChanged()
+  expect(await mirrors()).toBe('auto')
+})
+
+it('forgets a model the worker no longer lists once the machine connects again', async () => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  const machine = await added(c)
+  const { sha256, forget } = await holding(c, machine.id)
+  await forget()
+  await vi.waitFor(() => expect(c.held.get(machine.id)).toContainEqual(expect.objectContaining({ sha256, present: false })), WAIT)
+  await c.machines.disconnect(machine.id)
+  c.machines.connect(machine.id)
+  await reaches(c, machine.id, 'connected')
+  expect(c.held.get(machine.id)?.map((m) => m.sha256)).not.toContain(sha256)
 })

@@ -27,22 +27,32 @@ async function diskOf(path: string): Promise<StatsFs> {
 }
 
 export function downloadsRoutes(parts: KernelParts): Handlers<typeof downloadsCalls> {
-  const { queue, library, prefs, emit, net, network } = parts
+  const { queue, library, prefs, emit, net, network, machines } = parts
+  /** Call `call` on download `id`: by the worker of the remote machine that has it, else by `here`, on this machine's queue. */
+  const on =
+    (call: Parameters<typeof machines.forward>[0], here: (id: string) => void | Promise<void>) =>
+    async (id: string): Promise<void> => {
+      if (!(await machines.forward(call, id))) await here(id)
+    }
   return {
-    pauseDownload: (id) => queue.pause(id),
-    resumeDownload: (id) => queue.resume(id),
-    cancelDownload: (id) => queue.cancel(id),
-    downloadFirst: (id) => queue.first(id),
+    pauseDownload: on('pauseDownload', (id) => queue.pause(id)),
+    resumeDownload: on('resumeDownload', (id) => queue.resume(id)),
+    cancelDownload: on('cancelDownload', (id) => queue.cancel(id)),
+    downloadFirst: on('downloadFirst', (id) => queue.first(id)),
     async libraryDisk() {
       const { bavail, blocks, bsize } = await diskOf(library.dir)
       return { free: bavail * bsize, total: blocks * bsize }
     },
-    clearDownloads: () => queue.clear(),
+    async clearDownloads() {
+      queue.clear()
+      await machines.clearDownloads()
+    },
     async saveNetSettings(settings) {
       const before = net()
       await prefs.update({ net: settings })
       applyNet(parts, before)
-      emit('downloads', { downloads: queue.groups(library.dir), net: net(), upstreams: network.status() })
+      emit('downloads', parts.downloads())
+      if (settings.mirrors !== before.mirrors) await machines.mirrorsChanged()
     },
     probeMirrors: () => network.probe(),
   }

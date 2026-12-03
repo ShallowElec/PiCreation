@@ -9,6 +9,7 @@ import { readFile, rm } from 'node:fs/promises'
 import type { Backends } from '../backend'
 import { writeAtomic } from '../project'
 import type { KeyProtection, MachineInfo } from '../shared/calls/machines'
+import type { DownloadGroup } from '../shared/models'
 import { KernelError } from '../shared/rpc'
 import type { KeyVault } from '../ssh/keys'
 import { Machine, type MachineDeps, type MachineRecord } from './machine'
@@ -44,6 +45,10 @@ export interface MachinesDeps {
   ssh: SshDeps
   backends: MachineDeps['backends'] & Pick<Backends, 'pinPlaces'>
   held: MachineDeps['held']
+  model: MachineDeps['model']
+  mirrors: MachineDeps['mirrors']
+  /** A machine's downloads changed (`downloads`). */
+  downloadsChanged(): void
   /** This computer's name, which another computer that finds a machine in use reads. */
   name: string
   /** Whether the preference `remoteMachines` is on. */
@@ -112,6 +117,9 @@ export class Machines {
     return new Machine(record, {
       backends: this.#d.backends,
       held: this.#d.held,
+      model: this.#d.model,
+      mirrors: this.#d.mirrors,
+      downloadsChanged: this.#d.downloadsChanged,
       client: { id: this.#file?.client ?? '', name: this.#d.name },
       transport: (config) => transportOf(config, record.id, this.#d.ssh),
       changed: () => void this.#save(),
@@ -158,6 +166,38 @@ export class Machines {
   list(): MachineInfo[] {
     this.#enabled()
     return [...this.#machines.values()].map((machine) => machine.info())
+  }
+
+  /** Machine `id`; refused while machines are off, or when there is none. */
+  machine(id: string): Machine {
+    return this.#get(id)
+  }
+
+  /** The machines' downloads, each saying whose; none while machines are off. */
+  downloads(): DownloadGroup[] {
+    return this.#on ? [...this.#machines.values()].flatMap((machine) => machine.downloads) : []
+  }
+
+  /**
+   * Makes `call`, a call on download `id`, on the worker of the machine that has that download; false when none has,
+   * as for a download of this machine's.
+   */
+  async forward(call: 'pauseDownload' | 'resumeDownload' | 'cancelDownload' | 'downloadFirst', id: string): Promise<boolean> {
+    const machine = this.#on ? [...this.#machines.values()].find((m) => m.downloads.some((d) => d.id === id)) : undefined
+    if (!machine) return false
+    await machine.call(call, [id])
+    return true
+  }
+
+  /** Drops the ended downloads of each connected machine from its list, as `clearDownloads` does here. */
+  async clearDownloads(): Promise<void> {
+    if (!this.#on) return
+    await Promise.all([...this.#machines.values()].filter((m) => m.connected).map((m) => m.call('clearDownloads', [])))
+  }
+
+  /** The mirror choice here changed: each connected machine's downloads follow it. */
+  async mirrorsChanged(): Promise<void> {
+    if (this.#on) await Promise.all([...this.#machines.values()].map((machine) => machine.mirrorsChanged()))
   }
 
   get keyProtection(): KeyProtection {

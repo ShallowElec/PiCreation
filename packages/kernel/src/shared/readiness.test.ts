@@ -60,6 +60,14 @@ const plugins = [
   plugin('picreation.cloud-crashed', 'crashed'),
 ]
 const empty: Offering = { ...info, models: [], backends: [] }
+/** Remote machine `m-a` connected, whose backend offers the model only that machine holds. */
+const withMachine: Offering = {
+  capabilities: ['text-to-image'],
+  ...nothing,
+  models: [{ id: `sha256:${REMOTE}`, name: 'Remote', tiers: [], backend: 'fake@m-a', sha256: REMOTE }],
+  backends: [{ id: 'fake@m-a', offers: nothing, machine: 'm-a' }],
+}
+const remote: ModelRef = { kind: 'model', name: 'Remote', sha256: REMOTE }
 
 describe('readiness', () => {
   it.each<[string, Recipe, Offering, Provenance | undefined, Plugin[], Readiness]>([
@@ -184,6 +192,19 @@ describe('readiness', () => {
       undefined,
       [plugin('picreation.other', 'starting')],
       { checking: true },
+    ],
+    [
+      'a model only a remote machine’s backend offers, for the recipe to take as it is sent to run there',
+      recipe({ model: 'remote', refs: [remote] }),
+      withMachine,
+      undefined,
+      plugins,
+      {
+        needs: [
+          { kind: 'model', ref: remote, here: 'remote', model: `sha256:${REMOTE}`, machines: [{ machine: 'm-a', backend: 'fake@m-a' }] },
+        ],
+        fill: { model: `sha256:${REMOTE}`, loras: [], vae: base.vae, refs: [] },
+      },
     ],
     ['nothing with no backend to offer a model', recipe({ model: '' }), empty, undefined, plugins, null],
   ])('says %s', (_, r, offering, provenance, on, expected) => {
