@@ -25,10 +25,12 @@ const SYSTEMCTL_VERBS = new Set([
   'kexec',
   'soft-reboot',
 ])
+// Only a target can be ctrl-alt-del, and `systemctl ctrl-alt-del.target` is what the key chord starts.
+const SYSTEMCTL_TARGETS = new Set([...SYSTEMCTL_VERBS, 'ctrl-alt-del'])
 const LOGINCTL_VERB = /^(poweroff|reboot|halt|suspend|hibernate|hybrid-sleep|suspend-then-hibernate|terminate-.+|kill-.+)$/
 const SHELLS = new Set(['sh', 'bash', 'dash', 'zsh', 'ksh', 'ash', 'fish'])
-/** Programs that run the command after them, as in `sudo shutdown` or `env A=1 reboot`. */
-const RUNNERS = new Set(['sudo', 'doas', 'pkexec', 'env', 'nohup', 'exec', 'setsid'])
+/** Programs that only print or look up their words, so a power program named after them is text, not a command. */
+const PRINTERS = new Set(['echo', 'printf', 'which', 'type', 'whereis'])
 
 const program = (word) =>
   posix
@@ -36,29 +38,34 @@ const program = (word) =>
     .replace(/\.exe$/i, '')
     .toLowerCase()
 
-/** Whether a command, given as its program and arguments, would power off, reboot or suspend the computer. */
+/**
+ * Whether a command, given as its program and arguments, would power off, reboot or suspend the computer. Any word may
+ * be the program: wrappers (`sudo -u root`, `nice -n 19`, `timeout 5`, `xargs`, `busybox`...) take options with
+ * arguments of their own, so telling where the wrapped command starts would mean listing every wrapper.
+ */
 function isPowerCommand(words) {
-  let start = 0
-  while (
-    start < words.length &&
-    (/^\w+=/.test(words[start]) || RUNNERS.has(program(words[start])) || (start > 0 && words[start].startsWith('-')))
-  )
-    start++
-  const [first, ...rest] = words.slice(start)
-  if (first === undefined) return false
-  const name = program(first)
-  const verbs = rest.filter((word) => !word.startsWith('-'))
-  if (POWER_PROGRAMS.has(name)) return true
-  if (name === 'systemctl')
-    return SYSTEMCTL_VERBS.has(verbs[0]) || verbs.some((word) => word.endsWith('.target') && SYSTEMCTL_VERBS.has(word.slice(0, -7)))
-  if (name === 'loginctl') return verbs[0] !== undefined && LOGINCTL_VERB.test(verbs[0])
-  if (name === 'init' || name === 'telinit') return verbs[0] === '0' || verbs[0] === '6'
-  if (SHELLS.has(name)) {
-    // `-c`, also inside combined flags such as `-lc`: the shell runs the line that follows.
-    const flag = rest.findIndex((word) => /^-[a-z]*c[a-z]*$/i.test(word))
-    return flag >= 0 && isPowerLine(rest.slice(flag + 1).join(' '))
-  }
-  return false
+  const first = words.find((word) => !/^\w+=/.test(word))
+  if (first !== undefined && PRINTERS.has(program(first))) return false
+  // `command -v name` only looks the name up.
+  if (first !== undefined && program(first) === 'command' && /^-[vV]$/.test(words[words.indexOf(first) + 1] ?? '')) return false
+  return words.some((word, i) => {
+    // A shim prints the refusal itself, and the guard's own tests run one on purpose.
+    if (posix.dirname(word.replaceAll('\\', '/')) === SHIMS.replaceAll('\\', '/')) return false
+    const name = program(word)
+    const rest = words.slice(i + 1)
+    const args = rest.filter((arg) => !arg.startsWith('-'))
+    if (POWER_PROGRAMS.has(name)) return true
+    if (name === 'systemctl')
+      return args.some((arg) => SYSTEMCTL_VERBS.has(arg) || (arg.endsWith('.target') && SYSTEMCTL_TARGETS.has(arg.slice(0, -7))))
+    if (name === 'loginctl') return args.some((arg) => LOGINCTL_VERB.test(arg))
+    if (name === 'init' || name === 'telinit') return args[0] === '0' || args[0] === '6'
+    if (SHELLS.has(name)) {
+      // `-c`, also inside combined flags such as `-lc`: the shell runs the line that follows.
+      const flag = rest.findIndex((arg) => /^-[a-z]*c[a-z]*$/i.test(arg))
+      return flag >= 0 && isPowerLine(rest.slice(flag + 1).join(' '))
+    }
+    return false
+  })
 }
 
 /** Whether a shell line runs a power command in any of its commands (`a && b; c | d`, `$(…)`). */
