@@ -3,6 +3,8 @@
  * Areas are told apart by tone, never lines. The only real colour on screen comes from the work.
  */
 :root {
+  /* What the browser draws itself, a list's popup, a scrollbar or a field's controls, is dark too. */
+  color-scheme: dark;
   --sr-void: oklch(0.13 0.007 62);
   --sr-s0: oklch(0.155 0.007 63);
   --sr-s1: oklch(0.18 0.008 64);

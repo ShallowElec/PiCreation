@@ -71,10 +71,12 @@ interface RowItem {
 export function Corners({ store, view, navigation }: { store: Store; view: View; navigation: Navigation }) {
   const [unfolded, setUnfolded] = useState(false)
   const [corner, setCorner] = useState<HTMLDivElement | null>(null)
-  // On a phone a place's page ends above the row, which wraps to as many lines as its icons need (shell.css `.place`).
+  // A place's page ends above the row, as tall as its billing pills and, on a phone, the lines its icons wrap to (shell.css `.place`).
+  // Rounded up, not to the nearest pixel as offsetHeight is, so a row of 64.4 px never reaches into the page's margin.
   useEffect(() => {
     if (!corner) return
-    const measure = () => document.documentElement.style.setProperty('--corner-height', `${corner.offsetHeight}px`)
+    const measure = () =>
+      document.documentElement.style.setProperty('--corner-height', `${Math.ceil(corner.getBoundingClientRect().height)}px`)
     measure()
     const watch = new ResizeObserver(measure)
     watch.observe(corner)
