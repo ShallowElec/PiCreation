@@ -8,9 +8,9 @@ import type { LogEntry } from '@picreation/kernel/shared/api'
 import { api } from '../bridge'
 import * as act from '../actions'
 import { Choice } from '../canvas/controls'
-import { Copy, Folder, IconButton } from '../icons'
+import { Copy, IconButton } from '../icons'
 import { MOD } from '../labels'
-import { shell } from '../shell'
+import { Reveal } from './Reveal'
 import { useStore, type Store } from '../store'
 import { toast } from '../toast'
 
@@ -114,11 +114,7 @@ export function LogPanel({ store, source: only = '' }: { store: Store; source?: 
         <IconButton label="复制全部" small onClick={() => void copyAll()}>
           <Copy />
         </IconButton>
-        {shell && file && (
-          <IconButton label="在文件夹中显示日志" small onClick={() => void shell?.reveal(file).catch(act.failed)}>
-            <Folder />
-          </IconButton>
-        )}
+        {file && <Reveal path={file} label="在文件夹中显示日志" small />}
       </div>
       <div
         ref={list}

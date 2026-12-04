@@ -158,6 +158,48 @@ button.ui-chip[aria-pressed='true'] {
   padding: 28px 32px;
 }
 
+/*
+ * A control only the desktop app has (DesktopOnly): greyed out however it is drawn, and still, unlike a disabled one, the
+ * pointer and the keyboard bring up its tip. `button…[aria-disabled]` outranks the hover of the icon button and the link
+ * it is drawn as.
+ */
+button.desktop-only[aria-disabled] {
+  position: relative;
+  cursor: default;
+  color: var(--sr-t4);
+}
+
+button.desktop-only[aria-disabled]:hover {
+  background: none;
+  color: var(--sr-t4);
+  text-decoration: none;
+}
+
+.desktop-only:focus-visible::after {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.desktop-only-badge {
+  display: inline-grid;
+  margin-left: 4px;
+  color: var(--sr-t3);
+  vertical-align: -1px;
+}
+
+/* On an icon button the badge sits at its corner; the icon keeps its place. */
+.icon-button.desktop-only .desktop-only-badge {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  margin: 0;
+}
+
+.desktop-only .desktop-only-badge svg {
+  width: 10px;
+  height: 10px;
+}
+
 @media (width < 640px) {
   .ui-empty {
     padding: 20px;

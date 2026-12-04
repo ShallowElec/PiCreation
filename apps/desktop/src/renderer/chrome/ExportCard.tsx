@@ -28,7 +28,8 @@ import { holdModal, ownsKeys } from '../modal'
 import { duration } from '../motion'
 import { isNarrow } from '../narrow'
 import { sparkleOutline } from '../sparkle'
-import { pickPath, shell } from '../shell'
+import { pickPath } from '../shell'
+import { Reveal } from './Reveal'
 import type { Store } from '../store'
 import { toast } from '../toast'
 import { SettingsText } from './settings/sections'
@@ -218,11 +219,7 @@ function Written({ result }: { result: ExportResult }) {
         已保存 {result.files} 个文件，共 {bytes(result.bytes)}
       </span>
       <small className="path">{result.folder}</small>
-      {shell && (
-        <button className="link" onClick={() => void shell?.reveal(result.folder).catch(act.failed)}>
-          在文件夹中显示
-        </button>
-      )}
+      <Reveal path={result.folder} link="link" />
     </div>
   )
 }

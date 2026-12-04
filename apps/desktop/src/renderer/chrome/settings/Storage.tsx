@@ -1,5 +1,5 @@
 import * as act from '../../actions'
-import { shell } from '../../shell'
+import { Reveal } from '../Reveal'
 import { useStore, type Store } from '../../store'
 import { Group, Row, Setting } from './primitives'
 
@@ -21,11 +21,7 @@ export function Storage({ store }: { store: Store }) {
         note="项目即此文件夹，包含 project.json 与 assets/ 中的图片。"
         detail={<span className="path">{project.dir}</span>}
       >
-        {shell && (
-          <button className="link" onClick={() => void shell?.reveal(project.dir).catch(act.failed)}>
-            在文件夹中显示
-          </button>
-        )}
+        <Reveal path={project.dir} link="link" />
       </Row>
     </Group>
   )

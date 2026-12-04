@@ -12,7 +12,7 @@ import { api } from '../../bridge'
 import { Back, Close, Code, Download, Engine, FolderOpen, Globe, IconButton, IconLink, People, Trash } from '../../icons'
 import { PLACE_NAMES, placeAt, type Where } from '../../places/places'
 import { Slide } from '../../places/Slide'
-import { shell } from '../../shell'
+import { Reveal } from '../Reveal'
 import { useStore, type State, type Store } from '../../store'
 import { toast } from '../../toast'
 import { Switch, Tabs } from '../../ui/inputs'
@@ -564,11 +564,7 @@ function PluginPage({
         </Row>
         {p.author && <Row label="作者">{p.author}</Row>}
         <Row label="位置" detail={<span className="path">{p.dir}</span>}>
-          {shell && (
-            <IconButton label="在文件夹中显示" onClick={() => void shell?.reveal(p.dir).catch(act.failed)}>
-              <FolderOpen />
-            </IconButton>
-          )}
+          <Reveal path={p.dir} icon={<FolderOpen />} />
         </Row>
         {!p.builtIn && (
           <Row label="卸载" note="从这台电脑上移除这个插件。">

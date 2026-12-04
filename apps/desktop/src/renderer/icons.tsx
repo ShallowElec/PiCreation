@@ -146,6 +146,14 @@ export const Engine = () => (
   </Icon>
 )
 
+/** A desktop computer's screen on its stand: what only the desktop app can do. */
+export const Monitor = ({ size }: { size?: number }) => (
+  <Icon size={size}>
+    <rect x="3" y="4" width="18" height="12" rx="2" />
+    <path d="M12 16v4M8.5 20h7" />
+  </Icon>
+)
+
 /** A remote machine: a server's two units, each with its light. */
 export const Machine = () => (
   <Icon>

@@ -29,6 +29,7 @@ import { isEnter } from '../../keys'
 import { capabilityName } from '../../labels'
 import { CANVAS, placeAt, type Where } from '../../places/places'
 import { shell } from '../../shell'
+import { Reveal } from '../Reveal'
 import { useStore, type Store } from '../../store'
 import { SearchField, Switch } from '../../ui/inputs'
 import { Chip, CountBadge, Empty, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
@@ -1022,11 +1023,7 @@ function Folders({ store, disk, withFound }: { store: Store; disk: Record<string
               )}
             </div>
             <span className="links">
-              {shell && (
-                <button className="link quiet-link" onClick={() => void shell?.reveal(f.path).catch(act.failed)}>
-                  在文件夹中显示
-                </button>
-              )}
+              <Reveal path={f.path} link="link quiet-link" />
               {f.own ? (
                 <button className="link quiet-link" onClick={() => void act.models.downloadInto()}>
                   改位置

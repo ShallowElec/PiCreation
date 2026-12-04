@@ -10,9 +10,9 @@ import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import type { DownloadGroup, DownloadPart, DownloadStage } from '@picreation/kernel/shared/models'
 import type { ModelKind } from '@picreation/plugin-api'
 import * as act from '../../actions'
-import { Again, Close, First, Folder, Globe, IconButton, Play } from '../../icons'
+import { Again, Close, First, Globe, IconButton, Play } from '../../icons'
 import { placeAt } from '../../places/places'
-import { shell } from '../../shell'
+import { Reveal } from '../Reveal'
 import { useStore, type Store } from '../../store'
 import { Card, Chip, Empty, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
 import { Meter, SegmentedProgress, Sparkline } from '../../ui/meters'
@@ -103,10 +103,7 @@ export function DownloadRow({ g, machine }: { g: DownloadGroup; machine?: Machin
         换源重试
       </button>,
     )
-  if (g.state === 'done' && g.path && shell) {
-    const path = g.path
-    actions.push(button('在文件夹中显示', <Folder />, () => shell?.reveal(path).catch(act.failed)))
-  }
+  if (g.state === 'done' && g.path) actions.push(<Reveal key="reveal" path={g.path} />)
   if (!ended)
     actions.push(
       cancelling ? (

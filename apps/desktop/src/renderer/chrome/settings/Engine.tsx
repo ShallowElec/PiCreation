@@ -13,11 +13,11 @@ import type { Cost, LibraryItem, LibraryState } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
-import { Again, Close, Engine as EngineIcon, Eye, Folder, IconButton, Log, Settings, Trash } from '../../icons'
+import { Again, Close, Engine as EngineIcon, Eye, IconButton, Log, Settings, Trash } from '../../icons'
 import { isEnter } from '../../keys'
 import { pasteText } from '../../labels'
 import { placeAt } from '../../places/places'
-import { shell } from '../../shell'
+import { Reveal } from '../Reveal'
 import { useStore, type Store } from '../../store'
 import { Card, Chip, Empty, Stat, Status, type Tone } from '../../ui/labels'
 import { Meter, SegmentedProgress } from '../../ui/meters'
@@ -303,11 +303,7 @@ function EngineCard({
         <IconButton label={open === 'logs' ? '收起日志' : '日志'} onClick={() => toggle('logs')}>
           <Log />
         </IconButton>
-        {shell && plugin && (
-          <IconButton label="打开文件夹" onClick={() => void shell?.reveal(plugin.dir).catch(act.failed)}>
-            <Folder />
-          </IconButton>
-        )}
+        {plugin && <Reveal path={plugin.dir} label="打开文件夹" />}
         {failed && (
           <IconButton label="重试" onClick={() => void act.library.download(failed.id, b.id)}>
             <Again />

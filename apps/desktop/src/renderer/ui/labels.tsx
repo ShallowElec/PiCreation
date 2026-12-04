@@ -1,9 +1,11 @@
 /**
  * The kit's small labels: what a thing is (Chip), how many (CountBadge), how it stands (StatusDot, Status), a value
- * under its name (Stat), the surface they sit on (Card), and what a page with nothing on it yet says (Empty). Pages show information with these instead of joining
+ * under its name (Stat), the surface they sit on (Card), what a page with nothing on it yet says (Empty), and a control
+ * only the desktop app has (DesktopOnly). Pages show information with these instead of joining
  * words with 「·」, and never restyle them locally.
  */
 import type { ReactNode } from 'react'
+import { Monitor } from '../icons'
 
 /** The meaning a label's colour carries. `accent` is the star's own light: what is chosen or the app's own. */
 export type Tone = 'neutral' | 'ok' | 'warn' | 'danger' | 'info' | 'video' | 'accent'
@@ -89,3 +91,22 @@ export const Empty = ({ title, text, children }: { title: string; text: string; 
     <div className="ui-empty-ways">{children}</div>
   </Card>
 )
+
+/**
+ * A control only the desktop app can carry out, as a page in a browser shows it: where it would be, greyed out, with a
+ * monitor badge and a tip that says it needs the desktop app, and `why` when one clause helps. Left out instead, it
+ * would leave the person unsure whether the app has it at all. It is `aria-disabled` rather than `disabled`, which would
+ * take it out of the tab order and so keep its tip from the keyboard. `look` is the class of the control it stands for
+ * (`icon-button`, `link`); `label` names one that shows only an icon.
+ */
+export function DesktopOnly({ look, label, why, children }: { look: string; label?: string; why?: string; children: ReactNode }) {
+  const tip = why ? `需要桌面应用：${why}` : '需要桌面应用'
+  return (
+    <button type="button" className={`${look} desktop-only`} aria-disabled="true" aria-label={label} aria-description={tip} data-tip={tip}>
+      {children}
+      <span className="desktop-only-badge">
+        <Monitor size={10} />
+      </span>
+    </button>
+  )
+}
