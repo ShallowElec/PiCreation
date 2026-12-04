@@ -66,6 +66,13 @@ it.each<[string, DownloadGroup, string | undefined, string[], string[]]>([
     ['SHA-256 不符', '换源重试', 'ModelScope'],
   ],
   ['done: its size, and nothing to stop', download('done', { bytes: 4e9 }), '已完成', [], ['4.0 GB']],
+  [
+    'done in a folder: showing it there, which a browser marks as the desktop app’s',
+    download('done', { path: '/m/flux' }),
+    '已完成',
+    ['在文件夹中显示'],
+    [],
+  ],
 ])('a download %s', (_, g, status, buttons, words) => {
   const row = said(g)
   expect(row.status).toBe(status)

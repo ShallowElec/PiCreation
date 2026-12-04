@@ -10,7 +10,6 @@ import { listedCloudModels } from '@picreation/kernel/shared/models'
 import { isSectionIcon } from '@picreation/plugin-api'
 import { PluginImage, SECTION_ICON } from '../../icons'
 import { PLACE_NAMES, placeAt } from '../../places/places'
-import { shell } from '../../shell'
 import { holds, useStore, type State, type Store } from '../../store'
 import type { Tab } from '../../ui/inputs'
 import { Agent } from './Agent'
@@ -66,10 +65,7 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     id: 'general',
     group: '偏好设置',
     name: '通用',
-    // In a browser there is no app to update, only the kernel it talks to.
-    intro: shell
-      ? '版本与软件更新、项目的存放位置，以及从其他设备访问这个画布。'
-      : '版本信息、项目的存放位置，以及从其他设备访问这个画布。',
+    intro: '版本与软件更新、项目的存放位置，以及从其他设备访问这个画布。',
     Component: General,
     anyone: true,
   },

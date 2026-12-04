@@ -104,10 +104,11 @@ export async function copyImage(store: Store, id: string, text: string): Promise
   // A video goes on the clipboard as its poster, the picture other apps can take.
   const still = shown && stillOf(shown)
   if (!still) return
+  // Without a secure origin (a kernel reached over the network by its address) the browser keeps the clipboard to text:
+  // the pictures still copy for pasting here, but other apps get no image, which the person would not know otherwise.
+  if (!shell && !navigator.clipboard?.write) return toast('浏览器只允许 https 或 localhost 页面复制图片')
   const png = fetch(assetUrl(still)).then(async (res) => pngOf(await res.blob()))
   if (shell) return shell.copyImage(await png, text)
-  // Without a secure origin (a kernel reached over the network by its address) the browser keeps the clipboard to text.
-  if (!navigator.clipboard?.write) return
   // The picture is handed over as a promise, so the write starts while the copy still counts as the user's.
   const item = new ClipboardItem({
     'image/png': png.then((b) => new Blob([b as Uint8Array<ArrayBuffer>], { type: 'image/png' })),
