@@ -13,25 +13,32 @@ const WHY = '浏览器不能打开本机文件夹'
 export function Reveal({
   path,
   label = '在文件夹中显示',
+  tip,
   link,
   small,
   icon = <Folder />,
 }: {
   path: string
   label?: string
+  /**
+   * What an icon button says instead of `label`, such as where the file is, for one that tells where before it shows
+   * it; in a browser its tip adds that showing it needs the desktop app.
+   */
+  tip?: string
   /** The class of the text link it is drawn as (`link`, `link quiet-link`); without one it is an icon button. */
   link?: string
   small?: boolean
   icon?: ReactNode
 }) {
   const look = link ?? `icon-button${small ? ' small' : ''}`
+  const name = tip ?? label
   if (!shell)
     return link ? (
       <DesktopOnly look={look} why={WHY}>
         {label}
       </DesktopOnly>
     ) : (
-      <DesktopOnly look={look} label={label} why={WHY}>
+      <DesktopOnly look={look} label={name} why={WHY} {...(tip ? { tip: `${tip}（需要桌面应用才能在文件夹中显示）` } : {})}>
         {icon}
       </DesktopOnly>
     )
@@ -42,7 +49,7 @@ export function Reveal({
       {label}
     </button>
   ) : (
-    <IconButton label={label} small={small} onClick={show}>
+    <IconButton label={name} small={small} onClick={show}>
       {icon}
     </IconButton>
   )

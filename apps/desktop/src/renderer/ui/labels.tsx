@@ -97,10 +97,22 @@ export const Empty = ({ title, text, children }: { title: string; text: string; 
  * monitor badge and a tip that says it needs the desktop app, and `why` when one clause helps. Left out instead, it
  * would leave the person unsure whether the app has it at all. It is `aria-disabled` rather than `disabled`, which would
  * take it out of the tab order and so keep its tip from the keyboard. `look` is the class of the control it stands for
- * (`icon-button`, `link`, a field's `pref-input`); `label` names one that shows only an icon or nothing.
+ * (`icon-button`, `link`, a field's `pref-input`); `label` names one that shows only an icon or nothing. `tip` replaces
+ * the whole tip where the control's own tip says something first, such as where a file is, and then says what it needs.
  */
-export function DesktopOnly({ look, label, why, children }: { look: string; label?: string; why?: string; children?: ReactNode }) {
-  const tip = why ? `需要桌面应用：${why}` : '需要桌面应用'
+export function DesktopOnly({
+  look,
+  label,
+  why,
+  tip = why ? `需要桌面应用：${why}` : '需要桌面应用',
+  children,
+}: {
+  look: string
+  label?: string
+  why?: string
+  tip?: string
+  children?: ReactNode
+}) {
   return (
     <button type="button" className={`${look} desktop-only`} aria-disabled="true" aria-label={label} aria-description={tip} data-tip={tip}>
       {children}

@@ -13,7 +13,7 @@ vi.hoisted(() => {
 
 vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
 
-it('copying a picture where the browser keeps the clipboard to text says the picture was not copied', async () => {
+it('copying pictures where the browser keeps the clipboard to text says once per page that they were not copied', async () => {
   const params = {
     name: '灯塔',
     recipe: null,
@@ -29,7 +29,9 @@ it('copying a picture where the browser keeps the clipboard to text says the pic
   // Reached by its address, which is not a secure origin, the page has no clipboard to write pictures to.
   vi.stubGlobal('navigator', {})
 
-  await copyImage(new Store(session as unknown as Session, { state: 'idle' }), 'p', '{}')
-  expect(toast).toHaveBeenCalledWith('浏览器只允许 https 或 localhost 页面复制图片')
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  await copyImage(store, 'p', '{}')
+  await copyImage(store, 'p', '{}')
+  expect(vi.mocked(toast).mock.calls).toEqual([['浏览器只允许 https 或 localhost 页面复制图片']])
   expect(fetch).not.toHaveBeenCalled()
 })
