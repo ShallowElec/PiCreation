@@ -199,7 +199,9 @@ async function startKernel(token: string, asked: number): Promise<number> {
     execPath: node,
     env,
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
-    serialization: 'advanced',
+    // Not 'advanced': V8's structured clone format differs between Electron's V8 and the kernel's Node, and the kernel
+    // could not read anything the shell sent, its shutdown and keychain answers included.
+    serialization: 'json',
   })
   kernel = child
   return new Promise((resolve, reject) => {
