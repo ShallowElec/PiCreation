@@ -27,6 +27,7 @@ import { MODEL_TYPE, type DraggedModel } from '../../canvas/incoming'
 import { Again, Close, Download, FolderOpen, Globe, Heart, IconButton, Import, Pencil, Trash } from '../../icons'
 import { isEnter } from '../../keys'
 import { capabilityName } from '../../labels'
+import { holdModal, ownsKeys } from '../../modal'
 import { CANVAS, placeAt, type Where } from '../../places/places'
 import { Reveal } from '../Reveal'
 import { useStore, type Store } from '../../store'
@@ -492,6 +493,21 @@ export function Models({ store }: { store: Store }) {
       return now.length ? new Map([...s, ...now.map((m) => [m.id, m] as const)]) : s
     })
   }, [result])
+
+  // Escape lets go of the selection before it leaves the place: the selection holds it over the place while there is one.
+  const picked = selected.size > 0
+  useEffect(() => {
+    if (!picked) return
+    const release = holdModal('selection')
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && ownsKeys('selection')) setSelected(new Map())
+    }
+    window.addEventListener('keydown', key)
+    return () => {
+      release()
+      window.removeEventListener('keydown', key)
+    }
+  }, [picked])
 
   const toggle = (m: LibraryModel) =>
     setSelected((s) => {

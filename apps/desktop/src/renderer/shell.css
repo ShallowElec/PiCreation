@@ -30,6 +30,13 @@ select {
   color: inherit;
 }
 
+/* A native list's popup is drawn by the browser on its own surface, which takes the scheme (tokens.css) but not the
+   page's colours: the options name theirs, so the light text they inherit never stands on a light popup. */
+option {
+  background: var(--sr-s2);
+  color: var(--sr-t1);
+}
+
 button {
   border: 0;
   background: none;
@@ -3287,11 +3294,12 @@ input.number {
 }
 
 /* A place lies one window to the right of the canvas and scrolls as one page. The star's row stays at the bottom-left
-   (.corner: 20 px up, 44 px tall, the marks on its icons a little above), so the page stops short of that band and
-   nothing on it passes under the row. The sky shows through it, a little dimmer, as through the canvas. */
+   (.corner: 20 px up, as tall as Corners measures it, the marks on its icons a little above), so the page stops short of
+   that band and nothing on it passes under the row, a billing pill taller than the star included. The sky shows through
+   it, a little dimmer, as through the canvas. */
 .place {
   position: absolute;
-  inset: 0 0 84px;
+  inset: 0 0 calc(20px + var(--corner-height, 44px) + 20px);
   translate: 100% 0;
   overflow: auto;
   overscroll-behavior: contain;
