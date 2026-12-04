@@ -45,6 +45,15 @@ const CATALOG = {
       revision: '789',
       files: [{ path: 'model.safetensors', size: 100, sha256 }],
     },
+    {
+      id: 'other',
+      kind: 'model',
+      name: 'Other',
+      needs: ['config', 'vae'],
+      repo: 'someone/other',
+      revision: 'aaa',
+      files: [{ path: 'other.safetensors', size: 50, sha256 }],
+    },
   ],
 }
 
@@ -131,6 +140,23 @@ describe('the moss library', () => {
   ])('offers a model at the bytes downloading it fetches: %s', async (_, present, size) => {
     const { library } = await started(present)
     expect(library.state().items.find((i) => i.id === 'model')?.size).toBe(size)
+  })
+
+  it.each<[string, DownloadInfo['state'], string[]]>([
+    [
+      'asks for what it needs that another download still under way holds done, so cancelling that one leaves it',
+      'running',
+      ['someone--config/model_index.json', 'Comfy-Org--MOSS-Image/vae/flux2-vae_small.safetensors', 'someone--other/other.safetensors'],
+    ],
+    ['does not ask for what it needs that a finished download left', 'done', ['someone--other/other.safetensors']],
+  ])('%s', async (_, model, files) => {
+    const needed = ['someone--config/model_index.json', 'Comfy-Org--MOSS-Image/vae/flux2-vae_small.safetensors']
+    const { library, queued } = await started(needed, [
+      ...needed.map((file, k) => ({ id: `need${k}`, file: join(dir, 'models', file), state: 'done' as const })),
+      { id: 'model', file: join(dir, 'models/someone--model/model.safetensors'), state: model },
+    ])
+    library.download('other')
+    await vi.waitFor(() => expect(queued.map((r) => r.file)).toEqual(files))
   })
 
   it('puts each download of an item in a group of its own, as cancelling one deletes what its group finished', async () => {

@@ -8,7 +8,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { DownloadInfo, Library, LibraryItem, LibraryState, LogLevel, PluginServices } from '@picreation/plugin-api'
 import { CATALOG_URL, newest, readCatalog, urlsOf, type Catalog, type CatalogItem } from './catalog.ts'
@@ -282,19 +282,36 @@ export class MossLibrary implements Library {
   /** The item and what it needs that is not there: its configs, and a text encoder and VAE unless one of that kind is. */
   #plan(item: CatalogItem): CatalogItem[] {
     const needs = (item.needs ?? []).flatMap((need) => this.#catalog.items.filter((i) => i.id === need))
-    const has = (i: CatalogItem) => i.files.every((f) => this.#present.has(this.#fileOf(i, f.path)))
+    const kept = this.#kept()
+    const has = (i: CatalogItem) => i.files.every((f) => kept(this.#fileOf(i, f.path)))
     const hasKind = (kind: string) => this.#catalog.items.some((i) => i.kind === kind && !i.hidden && has(i))
     return [...needs.filter((n) => !has(n) && (n.hidden || !hasKind(n.kind))), item]
   }
 
-  /** Queues the files an item needs that are not there; the library lists each one as it comes in. */
+  /**
+   * Whether a catalog file is there to stay: there whole, and not done as a part of a download still under way, which
+   * deletes it when cancelled unless another download asked for it too. The queue tells this plugin no more than its
+   * own downloads, so a done file counts as such a part while any of its model downloads is under way.
+   */
+  #kept(): (file: string) => boolean {
+    const list = this.#hooks.downloads.list()
+    const live = list.some((d) => active(d) && d.file.startsWith(this.#hooks.models.dir + sep))
+    const held = new Set(live ? list.filter((d) => d.state === 'done').map((d) => d.file) : [])
+    return (file) => this.#present.has(file) && !held.has(file)
+  }
+
+  /**
+   * Queues the files an item needs that are not there to stay; the library lists each one as it comes in. A file another
+   * download holds done is asked for too, so the queue keeps it for this one if that one is cancelled.
+   */
   async #downloadModel(id: string): Promise<void> {
     const item = this.#catalog.items.find((i) => i.id === id)
     if (!item) throw new Error('列表中已没有此项')
+    const kept = this.#kept()
     const group = { id: `${item.id}:${randomUUID()}`, name: item.name }
     for (const owner of this.#plan(item)) {
       for (const file of owner.files) {
-        if (this.#present.has(this.#fileOf(owner, file.path))) continue
+        if (kept(this.#fileOf(owner, file.path))) continue
         const one = owner.files.length === 1 && !owner.hidden
         await this.#hooks.downloads.enqueue({
           urls: urlsOf(owner, file),

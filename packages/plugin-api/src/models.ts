@@ -158,7 +158,10 @@ export interface DownloadInfo {
 }
 
 export interface DownloadQueue {
-  /** Queues a download and resolves with its id. A download to a file already queued or under way is that one. */
+  /**
+   * Queues a download and resolves with its id. A download to a file already queued or under way, or done as a part of a
+   * download still under way, is that one, and a cancel of the other download leaves the file to it.
+   */
   enqueue(request: DownloadRequest): Promise<string>
   /** Resolves once the download is done; rejects when it failed or was cancelled. */
   finished(id: string): Promise<void>
