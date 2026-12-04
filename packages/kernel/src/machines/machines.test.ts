@@ -578,6 +578,29 @@ it('writes each connect, drop, reconnect and stop of a machine to the log once, 
   }
 })
 
+it.each([
+  ['the user and host', 'root@gpu.example.com: Permission denied (publickey).', ['root', 'gpu.example.com']],
+  ['the address and port', 'ssh: connect to host 203.0.113.7 port 2222: Connection timed out', ['203.0.113.7', '2222']],
+])('logs a failure without %s the ssh message quotes', async (_, reason, hidden) => {
+  // A worker that refuses everything with an ssh failure's words, as a transport's failure reads.
+  const refusing = createHttpServer((req, res) => {
+    req.resume()
+    res.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ code: 'forbidden', error: reason }))
+  })
+  await new Promise<void>((resolve) => refusing.listen(0, '127.0.0.1', resolve))
+  const { port } = refusing.address() as { port: number }
+  relay = await startRelay(port)
+  try {
+    const c = await client('A')
+    const machine = await c.machines.add({ name: '机房', transport: { kind: 'direct', url: relay.url, token: TOKEN }, billed: false })
+    await reaches(c, machine.id, 'failed')
+    expect(c.logs).toEqual([expect.stringContaining(`machine 机房 (${machine.id}): failed: `)])
+    for (const part of [...hidden, new URL(relay.url).hostname]) expect(c.logs[0]).not.toContain(part)
+  } finally {
+    await new Promise((resolve) => refusing.close(resolve))
+  }
+})
+
 it('tells the worker of the cap again after its settings change while the machine is still at its cap', async () => {
   const c = await client('A')
   const liar = await lyingWorker([])

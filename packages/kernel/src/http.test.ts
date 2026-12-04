@@ -304,11 +304,15 @@ describe('the HTTP layer', () => {
     }
   })
 
+  // The messages quote a machine's user and address, as an ssh failure does, which the log is not to hold.
+  const refused = new KernelError('unavailable', '远程机器不再接受这台电脑的密钥：root@203.0.113.7: Permission denied (publickey).')
+  const away = new Unreachable('连不上远程机器：ssh: connect to host 203.0.113.7 port 22: Connection timed out')
+  const bug = new Error('坏了')
   it.each([
-    ['a failure it can name in one line', new KernelError('unavailable', '远程机器已关机'), 503, 'warn'],
-    ['a machine out of reach in one line', new Unreachable('连接中断'), 503, 'warn'],
-    ['a bug with its stack', new Error('坏了'), 500, 'error'],
-  ] as const)('logs %s', async (_, error, status, level) => {
+    ['a failure it can name in one line, by its code', refused, 503, 'warn', ['[rpc] fail: unavailable']],
+    ['a machine out of reach in one line, by its code', away, 503, 'warn', ['[rpc] fail: unavailable']],
+    ['a bug with its stack', bug, 500, 'error', ['[rpc]', 'fail', bug]],
+  ] as const)('logs %s', async (_, error, status, level, line) => {
     const failing = bindCalls({ fail: defineCall('view').returns() }, { fail: () => Promise.reject(error) })
     const own = await serve({ ...kernel, dispatch: failing.dispatch }, { host: '127.0.0.1', port: 0 })
     const logged = { warn: vi.spyOn(console, 'warn').mockReturnValue(), error: vi.spyOn(console, 'error').mockReturnValue() }
@@ -317,7 +321,7 @@ describe('the HTTP layer', () => {
       expect(res.status).toBe(status)
       expect(logged[level === 'warn' ? 'error' : 'warn']).not.toHaveBeenCalled()
       expect(logged[level]).toHaveBeenCalledOnce()
-      expect(logged[level].mock.calls[0]?.includes(error)).toBe(level === 'error')
+      expect(logged[level].mock.calls[0]).toEqual(line)
     } finally {
       logged.warn.mockRestore()
       logged.error.mockRestore()

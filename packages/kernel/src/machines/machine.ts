@@ -111,6 +111,19 @@ interface SavedSession extends BillingSession {
   bootedAt: number | null
 }
 
+/**
+ * `text` without where a machine is, as ssh's messages quote it: the host `transport` reaches, and any `user@host`,
+ * IPv4 address or port, such as a jump host's from the person's ssh config.
+ */
+function placeless(text: string, transport: TransportConfig): string {
+  const host = transport.kind === 'ssh' ? transport.host : new URL(transport.url).hostname
+  return text
+    .replace(/[^\s@'"()[\]]+@[^\s:'"()[\]]+/g, '<user>@<host>')
+    .replaceAll(host, '<host>')
+    .replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, '<host>')
+    .replace(/\bport \d+/gi, 'port <port>')
+}
+
 /** Idle minutes a machine is added with, and assumed for one that has none. */
 const IDLE_MINUTES = 15
 /** About how long a machine takes to start and be reached, which connecting to one is estimated with. */
@@ -774,9 +787,12 @@ export class Machine {
     }
   }
 
-  /** Writes `message` about the machine to the kernel's log, naming it by its name, never by its address or user. */
+  /**
+   * Writes `message` about the machine to the kernel's log, naming it by its name, never by its address or user, which
+   * an ssh failure it quotes would give (`placeless`).
+   */
   #log(message: string): void {
-    this.#d.log(`machine ${this.#record.name} (${this.id}): ${message}`)
+    this.#d.log(`machine ${this.#record.name} (${this.id}): ${placeless(message, this.#record.transport)}`)
   }
 
   /**
