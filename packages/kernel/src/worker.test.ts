@@ -286,6 +286,24 @@ it('downloads through the proxy its environment names when none is set, as a ren
   }
 })
 
+it('saves no proxy from its environment when its client changes the mirror choice', async () => {
+  vi.stubEnv('HTTP_PROXY', 'http://127.0.0.1:9')
+  const data = join(dir, 'unsaved-proxy')
+  const proxied = await createKernel({ dataDir: data, worker: true, version: '1.2.3', token: TOKEN, pluginDirs: [], fakeBackend: true })
+  try {
+    // As a client does: it sends back the settings it heard, with only the mirror choice changed.
+    const { downloads } = (await proxied.dispatch('workerState', [], {})) as WorkerState
+    await proxied.dispatch('saveNetSettings', [{ ...downloads.net, mirrors: 'off' }], {})
+
+    const saved = JSON.parse(await readFile(join(data, 'prefs.json'), 'utf8')) as { net: { proxy: string; mirrors: string } }
+    expect(saved.net).toMatchObject({ proxy: '', mirrors: 'off' })
+  } finally {
+    await proxied.close()
+    useProxy('')
+    vi.unstubAllEnvs()
+  }
+})
+
 it('starts with no option it refuses', () => {
   expect(workerRefusal({ host: '127.0.0.1' })).toBeNull()
 })

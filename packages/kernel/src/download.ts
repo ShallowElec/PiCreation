@@ -221,9 +221,20 @@ export const NO_PROXY = ['localhost,127.0.0.1,::1', process.env['NO_PROXY'] || p
 /**
  * The proxy the environment names, empty for none: the https one, as most downloads are, else the http one, in either
  * case as tools read both. A rented machine names its own there (AutoDL's 学术加速 does), and a worker takes it.
+ * One with no scheme is http, as curl reads it; one that is still no http(s) address, which Node would refuse at
+ * start, is passed over with a `warn` naming its variable, so the worker starts as it did before taking proxies.
  */
-export function envProxy(env: NodeJS.ProcessEnv = process.env): string {
-  return env['HTTPS_PROXY'] || env['https_proxy'] || env['HTTP_PROXY'] || env['http_proxy'] || ''
+export function envProxy(env: NodeJS.ProcessEnv, warn: (message: string) => void): string {
+  for (const name of ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy']) {
+    const value = env[name]?.trim()
+    if (!value) continue
+    const proxy = value.includes('://') ? value : `http://${value}`
+    const url = URL.parse(proxy)
+    if (url && (url.protocol === 'http:' || url.protocol === 'https:') && url.hostname) return proxy
+    // The value is left out, as it may hold a password.
+    warn(`ignoring the proxy in ${name}: it is not an http or https address`)
+  }
+  return ''
 }
 
 /**

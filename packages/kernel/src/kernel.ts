@@ -354,15 +354,17 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       .update({ settings: renamed })
       .catch((error: unknown) => logs.add('kernel', 'warn', `could not save the default model's id now: ${String(error)}`))
   }
-  // A worker with no proxy set goes through its machine's, which its start took from the login environment.
-  const machineProxy = options.worker ? envProxy() : ''
-  const net = (): NetSettings => {
-    const set = prefs.value.net ?? DEFAULT_NET
+  const net = (): NetSettings => prefs.value.net ?? DEFAULT_NET
+  // A worker with no proxy set goes through its machine's, which its start took from the login environment. Only the
+  // settings at work hold it: saved, it would outlive the machine's turning its proxy off.
+  const machineProxy = options.worker ? envProxy(process.env, (message) => logs.add('kernel', 'warn', message)) : ''
+  const netAtWork = (): NetSettings => {
+    const set = net()
     return set.proxy || !machineProxy ? set : { ...set, proxy: machineProxy }
   }
   const network = new Net({
     rules: () => mirrorRules.rules(),
-    settings: net,
+    settings: netAtWork,
     changed: () => emit('downloads', downloads()),
     error: (message) => logs.add('kernel', 'error', message),
   })
@@ -548,7 +550,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     processes,
     envs,
     network,
-    net,
+    net: netAtWork,
     execute: (invocation) => current().bus.execute(invocation),
     read: () => ({ document: current().bus.document, rev: current().bus.rev }),
     agentTools: { execute: (plugin, call, command, args) => pluginTools.execute(plugin, call, command, args) },
@@ -847,6 +849,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     tools,
     dispatcher,
     net,
+    proxy: () => netAtWork().proxy,
     proxyChanged: (proxy) => options.proxyChanged?.(proxy),
     network,
     settings,
