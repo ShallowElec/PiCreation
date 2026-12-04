@@ -172,7 +172,8 @@ test('a machine’s place in 运行于 connects inline and runs there, and a run
     await bar.locator('.prompt').click()
     await window.keyboard.type('灯塔')
     await window.keyboard.press('Enter')
-    await expect(window.locator('.run-status', { hasText: '%' }).first()).toBeVisible({ timeout: 15_000 })
+    // Progress only the worker gives: the job is on the machine, which is what this test is about.
+    await expect(window.locator('.run-status', { hasText: /\b[1-9]\d?%/ }).first()).toBeVisible({ timeout: 15_000 })
     await stopWorker(worker)
     const away = window.locator('.run-away').first()
     await expect(away).toContainText('连接中断，任务在远程继续')

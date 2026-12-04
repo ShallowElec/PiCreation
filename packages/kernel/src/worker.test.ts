@@ -130,7 +130,7 @@ async function events(job: string, from = 0): Promise<JobEvent[]> {
 }
 
 it('runs a job on a backend of its own and hands out what it made by the job and the file’s index', async () => {
-  const { job } = (await worker.dispatch('jobsSubmit', ['fake', request, 'client'], {})) as { job: string }
+  const { job } = (await worker.dispatch('jobsSubmit', ['fake', request, 'client', 'k1'], {})) as { job: string }
   const done = (await events(job)).at(-1)
   if (done?.type !== 'done') throw new Error(`the job ended ${JSON.stringify(done)}`)
   const [made] = done.outputs
@@ -144,7 +144,9 @@ it.each([
   ['a path on the worker', '/etc/passwd', 'invalid'],
   ['a file its store does not hold', `store:${'f'.repeat(64)}`, 'refused'],
 ])('refuses a job whose input is %s', async (_, path, code) => {
-  await expect(worker.dispatch('jobsSubmit', ['fake', { ...request, references: [path] }, 'client'], {})).rejects.toMatchObject({ code })
+  await expect(worker.dispatch('jobsSubmit', ['fake', { ...request, references: [path] }, 'client', 'k2'], {})).rejects.toMatchObject({
+    code,
+  })
 })
 
 it('tells its client its backends, library, downloads, runtimes and GPU in one answer', async () => {

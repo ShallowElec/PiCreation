@@ -67,6 +67,13 @@ export type MachineState =
   | { state: 'in_use'; by: string }
 
 /**
+ * The phase of a run on a machine while the connection to it is gone, as pages show it: its job goes on there, or the
+ * worker has not answered its submit yet, so there may be no job until the run submits again once the machine is back.
+ */
+export const AWAY = '连接中断，任务在远程继续'
+export const AWAY_SUBMITTING = '连接中断，连上后继续提交'
+
+/**
  * A billed machine's limit, in money or in hours since its session began: once there, it runs no new job, and shuts
  * down after the one running when idle shutdown is on.
  */
