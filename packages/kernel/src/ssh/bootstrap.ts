@@ -55,9 +55,13 @@ if command -v nvidia-smi >/dev/null 2>&1; then
     while IFS= read -r line; do say gpu "$line"; done
   say cuda "$(nvidia-smi | sed -n 's/.*CUDA Version: *\\([0-9.]*\\).*/\\1/p' | head -n 1)"
 fi
-# Whether this user may write there, in the mount itself or in a home folder on it: a read-only mount, or another
-# user's, is no place for the data folder.
-df -Pk | tail -n +2 | while read -r fs size used free capacity mount; do
+# Only disks the data folder can live on: not memory, the kernel's own file systems, images, a file mounted on its own
+# (a container's /etc/hosts), or one with no room at all. Whether this user may write there, in the mount itself or
+# in a home folder on it: a read-only mount, or another user's, is no place for the data folder.
+df -PkT | tail -n +2 | while read -r fs type size used free capacity mount; do
+  case $type in tmpfs|devtmpfs|ramfs|proc|sysfs|devpts|mqueue|cgroup|cgroup2|securityfs|debugfs|tracefs|configfs|fusectl|pstore|bpf|efivarfs|hugetlbfs|autofs|nsfs|squashfs) continue ;; esac
+  case $mount in /dev|/dev/*|/proc|/proc/*|/sys|/sys/*|/run|/run/*) continue ;; esac
+  if [ "$size" = 0 ] || [ ! -d "$mount" ]; then continue; fi
   writable=no
   if [ -w "$mount" ]; then writable=yes; fi
   case "$HOME/" in "\${mount%/}"/*) if [ -w "$HOME" ]; then writable=yes; fi ;; esac
@@ -229,6 +233,72 @@ fi
 if [ -x "$dir/bin/node" ]; then echo "$dir/bin/node"; fi
 `
 
+/**
+ * Whether the Node at `$1` runs. When a shared library it needs is missing, prints which, the package manager there is,
+ * and whether this user may install packages: as root, or with sudo that asks no password, as no one is there to type
+ * it. When it fails otherwise, prints the first line it said.
+ */
+const NODE_RUNS = `
+if said=$("$1" --version 2>&1); then exit 0; fi
+library=$(printf '%s\\n' "$said" | sed -n 's/.*error while loading shared libraries: \\([^:]*\\):.*/\\1/p' | head -n 1)
+if [ -z "$library" ]; then printf 'failed\\t%s\\n' "$(printf '%s\\n' "$said" | head -n 1)"; exit 0; fi
+manager=
+for found in apt-get dnf yum; do if command -v "$found" >/dev/null 2>&1; then manager=$found; break; fi; done
+if [ "$(id -u 2>/dev/null)" = 0 ]; then as=root
+elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then as=sudo
+else as=; fi
+printf 'library\\t%s\\nmanager\\t%s\\nas\\t%s\\n' "$library" "$manager" "$as"
+`
+
+/** Installs package `$2` with package manager `$1`, through sudo when `$3` says so; says why on one line when it fails. */
+const INSTALL_PACKAGE = `set -u
+manager=$1 package=$2
+if [ "$3" = sudo ]; then as='sudo -n'; else as=; fi
+add() { $as env DEBIAN_FRONTEND=noninteractive "$manager" install -y -q "$package"; }
+if ! said=$(add 2>&1); then
+  # A minimal image comes with no package lists to install from.
+  if [ "$manager" != apt-get ] || ! said=$($as apt-get update -q 2>&1 && add 2>&1); then
+    printf '%s\\n' "$said" | tail -n 1 >&2
+    exit 1
+  fi
+fi
+`
+
+/** The packages that hold a library Node needs and minimal images lack: Debian's and Ubuntu's, and Red Hat's. */
+const LIBRARIES: Record<string, { apt: string; rpm: string }> = { 'libatomic.so.1': { apt: 'libatomic1', rpm: 'libatomic' } }
+
+/**
+ * Makes sure the Node at `node` runs, installing the package of a shared library it lacks where this user may, and
+ * telling `installing` which; otherwise refuses in a few words naming the library and the command that installs it,
+ * not with the loader's long message.
+ */
+async function nodeRuns(remote: Remote, node: string, installing?: (systemPackage: string) => void): Promise<void> {
+  for (let tried = false; ; tried = true) {
+    const facts = new Map((await remote.sh(NODE_RUNS, [node])).split('\n').map((line) => line.split('\t', 2) as [string, string]))
+    const failed = facts.get('failed')
+    if (failed !== undefined) throw new Error(`Node 在这台机器上运行不了：${failed}`)
+    const library = facts.get('library')
+    if (library === undefined) return
+    const manager = facts.get('manager') ?? ''
+    const as = facts.get('as') ?? ''
+    const known = LIBRARIES[library]
+    if (!known || !manager) throw new Error(`缺少系统库 ${library}：请在机器上装好它后重试`)
+    const name = manager === 'apt-get' ? known.apt : known.rpm
+    const command = `${as === 'root' ? '' : 'sudo '}${manager === 'apt-get' ? 'apt' : manager} install ${name}`
+    const refused = `缺少系统库 ${library}：请在机器上运行 ${command} 后重试`
+    if (tried || !as) throw new Error(refused)
+    installing?.(name)
+    try {
+      await remote.sh(INSTALL_PACKAGE, [manager, name, as])
+    } catch (error) {
+      if (error instanceof SshError && error.kind !== 'other') throw error
+      throw new Error(`${refused}（自动安装没有成功：${error instanceof Error ? error.message.trim() : String(error)}）`, {
+        cause: error,
+      })
+    }
+  }
+}
+
 /** Whether the bundle with this sha256 is unpacked, making its folder's parent for the upload. */
 const HAS_BUNDLE = `set -eu
 mkdir -p "$1/worker"
@@ -279,6 +349,8 @@ export interface InstallProgress {
   source(url: string): void
   /** `bytes` of the bundle have been sent. */
   sent(bytes: number): void
+  /** The system package `name` is being installed, as Node lacks a library it holds. */
+  systemPackage(name: string): void
 }
 
 /**
@@ -307,7 +379,8 @@ export async function removeBundles(remote: Remote, dataDir: string, keep: strin
 /**
  * Puts Node and the worker bundle under `dataDir` on the machine. Each is kept under its sha256, so running it again
  * only checks: Node is not fetched, the bundle not uploaded, twice. Node comes from the first of `nodeUrls` that gives
- * an archive with its sha256, each tried in its own run so `progress` hears which one is being fetched from.
+ * an archive with its sha256, each tried in its own run so `progress` hears which one is being fetched from, and is
+ * then run once, as a minimal image may lack a library it needs.
  */
 export async function install(
   remote: Remote,
@@ -331,6 +404,7 @@ export async function install(
     }
   }
   if (!installed) throw new Error(failures.join('\n') || 'no source to fetch Node from')
+  await nodeRuns(remote, installed, (name) => progress.systemPackage?.(name))
   progress.step?.('bundle')
   return { node: installed, worker: await putBundle(remote, dataDir, bundle, progress.sent) }
 }
@@ -368,6 +442,11 @@ worker() {
  * Starts the command after the folder unless a worker runs there, and prints its `worker.json` once it has written it.
  * The whole command line has its three streams redirected and its own session: anything left on the ssh session's
  * streams or in its process group dies with the session.
+ *
+ * The worker gets the proxy variables the user's own shell would have, which a command over ssh does not read: rented
+ * machines name their proxy there (AutoDL's 学术加速 is \`source /etc/network_turbo\`, mostly in ~/.bashrc), so an
+ * interactive login shell prints its variables, as editors that work over ssh ask it, within 10 s; all else it prints
+ * is dropped. One the session has already is kept.
  */
 const START = `set -eu
 ${PROCESSES}
@@ -376,6 +455,15 @@ shift
 mkdir -p "$data"
 worker "$data" && exec cat "$data/worker.json"
 rm -f "$data/worker.json"
+within() { if command -v timeout >/dev/null 2>&1; then timeout 10 "$@"; else "$@"; fi; }
+proxies=$(within "\${SHELL:-/bin/sh}" -ilc env </dev/null 2>/dev/null | grep -iE '^(https?|all|no)_proxy=' || true)
+while IFS= read -r line; do
+  [ -n "$line" ] || continue
+  eval "had=\\\${\${line%%=*}+x}"
+  [ -n "$had" ] || export "$line"
+done <<EOF
+$proxies
+EOF
 setsid nohup "$@" </dev/null >"$data/worker.log" 2>&1 &
 started=$!
 waited=0

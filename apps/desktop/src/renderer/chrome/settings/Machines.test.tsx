@@ -85,6 +85,13 @@ it('shows no machine while remote machines are off', async () => {
   expect(shown.said()).not.toContain('添加机器')
 })
 
+it('shows the disk in the unit the check page shows it in when the machine is added', async () => {
+  vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [MACHINE] })
+  const { shown } = place()
+  await shown.settle()
+  expect(shown.text()).toContain('182.0 GB / 500.0 GB')
+})
+
 it('warns on each card when the keys are not in the system keychain', async () => {
   const state: MachinesState = { keyProtection: 'vault', machines: [MACHINE] }
   vi.spyOn(api, 'machinesList').mockResolvedValue(state)

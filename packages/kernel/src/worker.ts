@@ -4,11 +4,13 @@
  * no projects, pages or agent: those stay with the client. It listens on 127.0.0.1 only and tells its client where and
  * with which token in `<data>/worker.json`, which only its user can read.
  */
+import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { copyFile, link, mkdir, readdir, readFile, rm, stat, statfs, writeFile } from 'node:fs/promises'
 import { uptime } from 'node:os'
 import { basename, dirname, join } from 'node:path'
+import { promisify } from 'node:util'
 import type { Choice, GenerateRequest, ModelEntry } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { Backends } from './backend'
@@ -81,6 +83,40 @@ function read<T>(schema: z.ZodType<T>, value: unknown): T {
   const read = schema.safeParse(value)
   if (!read.success) throw new KernelError('invalid', z.prettifyError(read.error))
   return read.data
+}
+
+/** What `bootedAt` reads the time from: `/proc`, the clock's ticks per second, and the uptime the system tells. */
+export interface BootClock {
+  read(file: string): Promise<string>
+  ticksPerSecond(): Promise<number>
+  uptime(): number
+  now(): number
+}
+
+/** USER_HZ, which /proc counts in; asked once, as it never changes. */
+let ticks: Promise<number> | undefined
+
+const systemClock: BootClock = {
+  read: (file) => readFile(file, 'utf8'),
+  ticksPerSecond: () => (ticks ??= promisify(execFile)('getconf', ['CLK_TCK']).then(({ stdout }) => Number(stdout))),
+  uptime,
+  now: Date.now,
+}
+
+/**
+ * When this machine started, in ms: the start of its PID 1, from the boot time in `/proc/stat` and PID 1's start in
+ * clock ticks after it. On a VM that is its boot; rented machines are mostly containers, where the uptime is the host's
+ * and outlives a restart of the container, which is a new start to bill from. Where `/proc/1/stat` cannot be read, the
+ * uptime is all there is.
+ */
+export async function bootedAt(clock: BootClock = systemClock): Promise<number> {
+  const init = await clock.read('/proc/1/stat').catch(() => null)
+  if (init === null) return clock.now() - clock.uptime() * 1000
+  // The fields after the command's name, which may hold spaces and parentheses: the state is field 3, the start 22.
+  const started = Number(init.slice(init.lastIndexOf(')') + 2).split(' ')[22 - 3])
+  const booted = Number(/^btime (\d+)$/m.exec(await clock.read('/proc/stat'))?.[1])
+  if (!Number.isFinite(started) || !Number.isFinite(booted)) throw new Error('/proc/1/stat or /proc/stat is not as Linux writes it')
+  return Math.round((booted + started / (await clock.ticksPerSecond())) * 1000)
 }
 
 type Dispatch = (name: string, args: unknown, ctx: CallContext) => Promise<unknown>
@@ -164,7 +200,7 @@ export function workerRoutes({
         gpus: await gpu.devices(),
         free: bavail * bsize,
         size: blocks * bsize,
-        bootedAt: now - uptime() * 1000,
+        bootedAt: await bootedAt(),
         now,
       }
     },

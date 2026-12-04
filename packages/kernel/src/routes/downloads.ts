@@ -7,13 +7,13 @@ import type { NetSettings } from '../shared/models'
 import type { Handlers } from '../shared/rpc'
 
 /** Puts the network settings to work: in the kernel, the plugin host, the queue and the shell. `before` is what they replace. */
-export function applyNet({ net, network, plugins, queue, proxyChanged }: KernelParts, before?: NetSettings): void {
+export function applyNet({ net, proxy, network, plugins, queue, proxyChanged }: KernelParts, before?: NetSettings): void {
   const n = net()
   network.apply()
-  plugins.proxy(n.proxy)
+  plugins.proxy(proxy())
   queue.limit(n.parallel)
   // The shell closes every open connection to change its proxy, which would break a site window's download for nothing.
-  if (n.proxy !== before?.proxy) proxyChanged(n.proxy)
+  if (n.proxy !== before?.proxy) proxyChanged(proxy())
 }
 
 /** The disk `path` is on, asked of the nearest folder there is: the library's folder is made with its first model. */

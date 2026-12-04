@@ -636,6 +636,11 @@ function Install({
                   <Chip icon={<Globe />}>{s.source}</Chip>
                 </Stat>
               )}
+              {s?.systemPackage !== undefined && (
+                <Stat label="安装系统包">
+                  <Chip>{s.systemPackage}</Chip>
+                </Stat>
+              )}
               {s?.seconds !== undefined && (
                 <Stat label="用时" mono>
                   {seconds(s.seconds)}

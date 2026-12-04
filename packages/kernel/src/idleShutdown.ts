@@ -41,7 +41,7 @@ export interface IdleDeps {
   /** Whether anything is under way (`underway`); first asked by `load`. */
   busy(): boolean
   now(): number
-  /** Shuts the machine down; rejects, saying why, when it could not. */
+  /** Shuts the machine down; rejects, saying why, when it could not, with a `HaltFailure` when it knows whether trying again helps. */
   halt(): Promise<void>
   /** The state changed, as `state` tells it now. */
   changed(state: IdleState): void
@@ -49,23 +49,45 @@ export interface IdleDeps {
   log(message: string): void
 }
 
-const run = promisify(execFile)
+/** Runs a program with its arguments, rejecting as `execFile` does when it cannot start or exits with a failure. */
+export type Run = (file: string, args: readonly string[]) => Promise<unknown>
+
+/** Why the machine could not be shut down, in words for the person, and whether trying again later can help. */
+export class HaltFailure extends Error {
+  readonly retry: boolean
+  constructor(message: string, retry: boolean, options?: ErrorOptions) {
+    super(message, options)
+    this.retry = retry
+  }
+}
+
+/** What a failed run said: its message, and its stderr, where a command that ran and failed says why. */
+const said = (error: unknown) =>
+  `${error instanceof Error ? error.message : String(error)}\n${String((error as { stderr?: unknown }).stderr ?? '')}`.trim()
+
+/** No such command, or systemd's, which cannot work where systemd is not the init, as in a container that has it. */
+const CANNOT = /ENOENT|not been booted with systemd|failed to connect to bus/i
+const NOT_ALLOWED = /EACCES|EPERM|must be (root|superuser)|need to be root|access denied|not permitted|authentication required/i
 
 /**
- * Halts this machine: `shutdown -h now`, or `poweroff` where there is no `shutdown`, as in a container without systemd.
- * Either may be refused to a user that is not root.
+ * Halts this machine: `shutdown -h now`, or `poweroff` where there is no `shutdown`. Rented machines are mostly
+ * containers, which have neither or cannot use them: only the platform turns those off, and trying again cannot help.
+ * Either may be refused to a user that is not root, which the person can put right meanwhile.
  */
-export async function haltMachine(): Promise<void> {
-  try {
-    await run('shutdown', ['-h', 'now'])
-  } catch (first) {
+export async function haltMachine(run: Run = promisify(execFile)): Promise<void> {
+  const failures: string[] = []
+  for (const [file, ...args] of [['shutdown', '-h', 'now'], ['poweroff']] as const) {
     try {
-      await run('poweroff', [])
-    } catch (second) {
-      const why = (error: unknown) => (error instanceof Error ? error.message : String(error)).trim()
-      throw new Error(`shutdown：${why(first)}；poweroff：${why(second)}`, { cause: second })
+      await run(file, args)
+      return
+    } catch (error) {
+      failures.push(`${file}: ${said(error)}`)
     }
   }
+  const cause = new Error(failures.join('\n'))
+  if (failures.every((failure) => CANNOT.test(failure))) throw new HaltFailure('这台机器不能自己关机：请在租用平台上关机', false, { cause })
+  if (failures.some((failure) => NOT_ALLOWED.test(failure))) throw new HaltFailure('没有关机权限（需要 root）', true, { cause })
+  throw new HaltFailure(`关机命令失败：${failures.at(-1)?.split('\n').at(-1)?.trim()}`, true, { cause })
 }
 
 export class IdleShutdown {
@@ -83,6 +105,8 @@ export class IdleShutdown {
   #soon = false
   #timer: NodeJS.Timeout | undefined
   #shutdown: IdleState['shutdown']
+  /** The machine cannot shut itself down (`HaltFailure.retry`): it is not tried again, nor counted down to. */
+  #cannot = false
 
   constructor(deps: IdleDeps) {
     this.#d = deps
@@ -106,7 +130,7 @@ export class IdleShutdown {
 
   /** When the machine is shut down if no job comes first; null while a job runs, or while idle shutdown is off and none was asked for. */
   #deadline(): number | null {
-    if (this.#since === null || !(this.#settings.shutdown || this.#soon)) return null
+    if (this.#cannot || this.#since === null || !(this.#settings.shutdown || this.#soon)) return null
     const idle = this.#soon ? this.#since : this.#since + this.#settings.minutes * 60_000
     return Math.max(idle, this.#keptUntil)
   }
@@ -164,8 +188,13 @@ export class IdleShutdown {
       this.#d.log('the machine is shutting down')
     } catch (error) {
       const failed = error instanceof Error ? error.message : String(error)
-      this.#d.log(`could not shut the machine down: ${failed}`)
+      const cause = error instanceof Error && error.cause instanceof Error ? `: ${error.cause.message}` : ''
+      this.#d.log(`could not shut the machine down: ${failed}${cause}`)
       this.#shutdown = { at, failed }
+      if (error instanceof HaltFailure && !error.retry) {
+        this.#cannot = true
+        return this.#schedule()
+      }
       // Tried again after the idle minutes, not at once, so a refused command is not run every moment; the person can
       // put it right meanwhile, as the failure shows on the machine's card.
       this.#keptUntil = at + this.#settings.minutes * 60_000
