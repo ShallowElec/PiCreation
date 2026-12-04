@@ -481,24 +481,27 @@ describe('Downloads as pages see them', () => {
     expect(await readdir(join(dir, 'shared'))).toEqual(['mine.safetensors'])
   })
 
-  it.each([
-    ['still downloading', false],
-    ['done already', true],
-  ])('a file two downloads share, %s, is kept when the first is cancelled, and the second completes with it', async (_, done) => {
+  it.each<[string, 'asked' | 'asked, then done' | 'done, then asked']>([
+    ['asked for while it downloads', 'asked'],
+    ['asked for while it downloads, and done since', 'asked, then done'],
+    ['done while the first still downloads, and asked for after that', 'done, then asked'],
+  ])('a file two downloads share, %s, is kept when the first is cancelled, and the second completes with it', async (_, order) => {
     const { queue, until } = await open()
     const first = { id: 'sft', name: 'SFT' }
     const second = { id: 'base', name: 'Base' }
     hold = true
     const shared = queue.add('test', { ...request('encoder'), group: first })
-    expect(queue.add('test', { ...request('encoder'), group: second })).toBe(shared)
-    if (done) {
+    const ask = () => expect(queue.add('test', { ...request('encoder'), group: second })).toBe(shared)
+    if (order !== 'done, then asked') ask()
+    if (order !== 'asked') {
       release()
       await queue.finished(shared)
       hold = true
     }
     const own = queue.add('test', { ...request('sft'), group: first })
-    const other = queue.add('test', { ...request('base'), group: second })
     await until((list) => list.some((d) => d.id === own && d.bytes >= CHUNK))
+    if (order === 'done, then asked') ask()
+    const other = queue.add('test', { ...request('base'), group: second })
     await queue.cancel(own)
     release()
     await Promise.all([queue.finished(shared), queue.finished(other)])

@@ -87,8 +87,9 @@ interface Item extends Wanted {
   /** The outermost folder made for the file, absolute, which a cancel removes again once it is empty. */
   made?: string
   /**
-   * The other downloads that asked for the file while it was under way (`add`), first first: when the download it is a
-   * part of is cancelled, it goes on as a part of the first of them that still wants it, rather than being deleted.
+   * The other downloads that asked for the file while it or the download it is a part of was under way (`add`), first
+   * first: when that download is cancelled, it goes on as a part of the first of them that still wants it, rather than
+   * being deleted.
    */
   also?: Asker[]
   /** The source that delivered most of its last attempt. */
@@ -344,14 +345,16 @@ export class Downloads {
 
   /**
    * Queues a download for `owner` and returns its id. A file already queued, paused or under way is that download,
-   * resumed if it was paused, and becomes one of the files of the model folder `wanted` names; one that finished, failed
-   * or was cancelled is asked for anew.
+   * resumed if it was paused, and becomes one of the files of the model folder `wanted` names. So is one done as a part
+   * of a download still under way, which would delete it if cancelled. One that finished otherwise, failed or was
+   * cancelled is asked for anew.
    */
   add(owner: string, wanted: Wanted, id: string = randomUUID()): string {
     const same = this.#items.find((i) => i.file === wanted.file)
-    if (same && active(same)) {
+    const held = same?.state === 'done' && this.#members(same.id).some(active)
+    if (same && (active(same) || held)) {
       // Else the folder would count as there while this file of it is still downloading.
-      if (wanted.folder !== undefined && same.folder === undefined) {
+      if (!held && wanted.folder !== undefined && same.folder === undefined) {
         this.#alsoFor(same, { owner: same.owner, ...(same.group ? { group: same.group } : {}) })
         const group = wanted.group !== undefined ? { group: wanted.group } : {}
         Object.assign(same, { folder: wanted.folder, name: wanted.name }, group, wanted.model ? { model: wanted.model } : {})
