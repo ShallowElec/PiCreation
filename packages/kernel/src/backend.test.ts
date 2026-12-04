@@ -667,6 +667,11 @@ describe('Backends', () => {
       expect(await sent).toBe(where)
     })
 
+    it('refuses a run on a backend that is not ready as unavailable, a state the page shows rather than a bug', async () => {
+      const { backends } = places({ a: ['m'], b: ['m'], bReady: false }, { m: 'b' })
+      await expect(backends.check(job([], { model: 'm' }), files)).rejects.toMatchObject({ code: 'unavailable', message: '引擎没有安装' })
+    })
+
     it('lists a model several backends offer once for each, the one it runs on first', () => {
       const { backends } = places({ a: ['m', 'n'], b: ['m'] }, { m: 'b' })
       expect(backends.info().models.map((m) => `${m.id}@${m.backend}`)).toEqual(['m@b', 'm@a', 'n@a'])

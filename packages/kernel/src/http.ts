@@ -58,6 +58,7 @@ import { BUNDLE_LIMIT } from './bundle'
 import { refusal } from './auth'
 import type { FileStore } from './fileStore'
 import type { Kernel } from './kernel'
+import { Unreachable } from './machines/client'
 import type { WorkerJobs } from './workerJobs'
 import { sendFetchResponse, toFetchRequest } from './mcp/fetch'
 import { mcpRefusal } from './mcp/server'
@@ -463,7 +464,13 @@ export async function serve(kernel: Kernel, { host, port, nextFree, adminSecret,
     try {
       json(res, 200, await kernel.dispatch(name, args, { principal, ...(typeof client === 'string' ? { client } : {}) }))
     } catch (error) {
-      if (error instanceof KernelError) return failCall(res, STATUS[error.code], error.code, error.message)
+      // Expected failures, such as a remote machine being away, are one line each; only a bug's stack helps. The line
+      // gives the code and not the message, which may quote a machine's address and user, as an ssh failure does.
+      if (error instanceof KernelError || error instanceof Unreachable) {
+        const code = error instanceof KernelError ? error.code : 'unavailable'
+        console.warn(`[rpc] ${name}: ${code}`)
+        return failCall(res, STATUS[code], code, error.message)
+      }
       console.error('[rpc]', name, error)
       failCall(res, 500, 'internal', error instanceof Error ? error.message : String(error))
     }
