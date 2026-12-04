@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { download, inOrder, scopedFetch, sourcesOf, type Route, type Sample, type Source } from './download'
+import { download, envProxy, inOrder, scopedFetch, sourcesOf, type Route, type Sample, type Source } from './download'
 
 const CHUNK = 8
 const content = Buffer.from('0123456789abcdefghijklmnopqrstuvwxyz')
@@ -236,5 +236,23 @@ describe('scopedFetch', () => {
     vi.stubGlobal('fetch', fetch)
     await expect(scopedFetch('https://example.test/file', {})).rejects.toThrow('不安全')
     expect(fetch).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('envProxy', () => {
+  it.each([
+    ['the https one before the http one', { HTTPS_PROXY: 'http://a.test:1', http_proxy: 'http://b.test:2' }, 'http://a.test:1', []],
+    ['one with no scheme as http, as curl does', { https_proxy: '127.0.0.1:7890' }, 'http://127.0.0.1:7890', []],
+    [
+      'the next past one that is no http address, warning of it',
+      { HTTPS_PROXY: 'socks5://127.0.0.1:1080', HTTP_PROXY: 'http://b.test:2' },
+      'http://b.test:2',
+      ['HTTPS_PROXY'],
+    ],
+    ['none when the only one cannot be read, warning of it', { http_proxy: 'http://' }, '', ['http_proxy']],
+  ])('takes %s', (_, env, proxy, warned) => {
+    const warn = vi.fn()
+    expect(envProxy(env, warn)).toBe(proxy)
+    expect(warn.mock.calls.flat()).toEqual(warned.map((name) => expect.stringContaining(name)))
   })
 })

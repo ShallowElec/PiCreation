@@ -180,6 +180,8 @@ export interface MachineInstallStep {
   bytesPerSecond?: number
   /** The host Node is being fetched from on the machine, or was. */
   source?: string
+  /** The system package being installed on the machine, or that was, as Node lacked a library it holds. */
+  systemPackage?: string
   /** How long a step that ended took. */
   seconds?: number
   /** Why a step failed, in words for the user. */

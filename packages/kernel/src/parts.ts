@@ -95,7 +95,10 @@ export interface KernelParts {
   tools: ToolRegistry
   /** Where every tool call passes, held to what its caller may do. */
   dispatcher: Dispatcher
+  /** The network settings saved. */
   net(): NetSettings
+  /** The proxy requests go through: the one saved, else on a worker its machine's. */
+  proxy(): string
   /** Passes a new proxy on to `KernelOptions.proxyChanged`. */
   proxyChanged(proxy: string): void
   /** The Net service every download goes through. */
