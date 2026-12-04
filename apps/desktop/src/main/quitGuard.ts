@@ -15,6 +15,23 @@ export const QUIT_CHOICES: readonly { answer: QuitAnswer; label: string }[] = [
   { answer: 'cancel', label: '取消' },
 ]
 
+const QUIT_TITLE = '仍有机器在计费'
+
+/**
+ * The native dialog that asks `message`: the title is also its headline, as macOS and a window manager that draws no
+ * title bars show none, and Escape or closing it cancels.
+ */
+export const quitDialog = (message: string): Electron.MessageBoxOptions => ({
+  type: 'warning',
+  title: QUIT_TITLE,
+  message: QUIT_TITLE,
+  detail: message,
+  buttons: QUIT_CHOICES.map((c) => c.label),
+  defaultId: QUIT_CHOICES.length - 1,
+  cancelId: QUIT_CHOICES.length - 1,
+  noLink: true,
+})
+
 export interface QuitDeps {
   /** The machines, none while remote machines are off. */
   machines(): Promise<MachineInfo[]>

@@ -1,6 +1,6 @@
 import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { expect, it } from 'vitest'
-import { mayQuit, QuitQuestion, type QuitAnswer } from './quitGuard'
+import { mayQuit, quitDialog, QuitQuestion, type QuitAnswer } from './quitGuard'
 
 const BILLING: MachineInfo = {
   id: 'm-aaaaaaaaaa',
@@ -66,6 +66,16 @@ it('stays open, saying why, when a machine could not be told to shut down', asyn
   const { quits, failed } = await quit([BILLING], 'shutdown', new Error('连接中断'))
   expect(quits).toBe(false)
   expect(failed).toEqual(['没能让远程机器关机：连接中断'])
+})
+
+it('asks in a dialog titled 仍有机器在计费, with the question under the title and its three answers', () => {
+  expect(quitDialog('A6000 租用 仍开着并在计费')).toMatchObject({
+    title: '仍有机器在计费',
+    message: '仍有机器在计费',
+    detail: 'A6000 租用 仍开着并在计费',
+    buttons: ['关闭机器并退出', '仍然退出', '取消'],
+    cancelId: 2,
+  })
 })
 
 /** The question before quitting, answered as `answer` settles, with the window open while `window` is. */

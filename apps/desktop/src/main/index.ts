@@ -20,7 +20,7 @@ import { shellChannels, type LocalPort, type UpdatePreferences } from '../shared
 import { siteBrowser } from './browser'
 import { readLocalPort, saveLocalPort } from './localPort'
 import { trackSessions } from './proxy'
-import { mayQuit, QUIT_CHOICES, QuitQuestion } from './quitGuard'
+import { mayQuit, QUIT_CHOICES, quitDialog, QuitQuestion } from './quitGuard'
 import { ownAppImage, security, type AdminCalls } from './remote'
 import { Updates, type RollbackKernel } from './updates'
 import icon from '../../build/icon.png?asset'
@@ -375,14 +375,7 @@ const askQuit = () =>
         },
       ),
     ask: async (message) => {
-      const options: Electron.MessageBoxOptions = {
-        type: 'warning',
-        message,
-        buttons: QUIT_CHOICES.map((c) => c.label),
-        defaultId: QUIT_CHOICES.length - 1,
-        cancelId: QUIT_CHOICES.length - 1,
-        noLink: true,
-      }
+      const options = quitDialog(message)
       // On macOS the app goes on with its window closed, so the question may have no window to sit on.
       const parent = window && !window.isDestroyed() ? window : null
       const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options)

@@ -25,7 +25,7 @@ import {
 import { entryOf, type LibraryEntry } from '@picreation/kernel/shared/models'
 import * as act from '../actions'
 import { api } from '../bridge'
-import { awayReason, MachineChip, RateChip, useMachines, useNow } from '../chrome/settings/Machines'
+import { awayReason, MachineChip, RateChip, useMachines } from '../chrome/settings/Machines'
 import { Again, IconButton, Link } from '../icons'
 import { capabilityTags, familyName, priceText, runSeconds } from '../labels'
 import type { Store } from '../store'
@@ -281,7 +281,6 @@ export function PlaceChooser({
   const machineOf = (backend: string) => info.backends.find((b) => b.id === backend)?.machine
   const remote = entries.some((m) => machineOf(m.backend) !== undefined)
   const { machines } = useMachines(store, remote)
-  const now = useNow(machines?.machines.some((m) => m.state.state === 'lost') ?? false)
   return (
     <div className="places">
       <div className="menu-head">「{name}」在哪里运行？</div>
@@ -290,7 +289,7 @@ export function PlaceChooser({
         const { name: where, cloud } = placeName(info, m.backend)
         const id = machineOf(m.backend)
         const machine = id === undefined ? undefined : machines?.machines.find((x) => x.id === id)
-        const away = machine && machine.state.state !== 'connected' ? awayReason(machine, now) : undefined
+        const away = machine && machine.state.state !== 'connected' ? awayReason(machine) : undefined
         const blocker = placeBlocker(info, model, m.backend)
         const why = away ?? (blocker && blocker.fix !== 'key' ? blocker.reason : undefined)
         const price = m.prices?.find((p) => p.tier === tier) ?? m.prices?.[0]

@@ -5,7 +5,7 @@ import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
 import { Engines } from './Engine'
-import { machineLook } from './Machines'
+import { machineLook, NextTry } from './Machines'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import.
 // React checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -24,11 +24,19 @@ it.each<[MachineState, string, string]>([
   [{ state: 'stopped' }, 'neutral', '已关机'],
   [{ state: 'failed', reason: '主机密钥变了' }, 'danger', '连接失败'],
   [{ state: 'in_use', by: '书房电脑' }, 'warn', '正在被 书房电脑 使用'],
-  [{ state: 'lost', retries: 0, retryAt: NOW + 1500 }, 'warn', '连接中断（下次 2 秒后）'],
-  [{ state: 'lost', retries: 3, retryAt: NOW + 8000 }, 'warn', '连接中断（重试 3 次，下次 8 秒后）'],
-  [{ state: 'lost', retries: 3, retryAt: NOW - 200 }, 'warn', '连接中断（重试 3 次，正在重连）'],
+  [{ state: 'lost', retries: 3, retryAt: NOW + 8000 }, 'warn', '连接中断'],
 ])('a machine %j shows as %s 「%s」', (state, tone, label) => {
-  expect(machineLook(state, NOW)).toEqual({ tone, label })
+  expect(machineLook(state)).toEqual({ tone, label })
+})
+
+it.each<[string, MachineState, string, string]>([
+  ['counts down to the next try', { state: 'lost', retries: 0, retryAt: NOW + 1500 }, '2 秒', '下次重连'],
+  ['says how many tries there were in its tip', { state: 'lost', retries: 3, retryAt: NOW + 8000 }, '8 秒', '下次重连，已重试 3 次'],
+  ['says it is reconnecting once the time is up', { state: 'lost', retries: 3, retryAt: NOW - 200 }, '正在重连', '下次重连，已重试 3 次'],
+])('a lost connection’s badge %s', (_, state, text, tip) => {
+  const shown = mount(<NextTry state={state} now={NOW} />)
+  expect(shown.text()).toBe(text)
+  expect(shown.tagged('span').map((s) => s['data-tip'])).toContain(tip)
 })
 
 const MACHINE: MachineInfo = {
@@ -86,13 +94,6 @@ it('shows no machine while remote machines are off', async () => {
   expect(shown.said()).not.toContain('添加机器')
 })
 
-it('shows the disk in the unit the check page shows it in when the machine is added', async () => {
-  vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [MACHINE] })
-  const { shown } = place()
-  await shown.settle()
-  expect(shown.text()).toContain('182.0 GB / 500.0 GB')
-})
-
 it('warns on each card when the keys are not in the system keychain', async () => {
   const state: MachinesState = { keyProtection: 'vault', machines: [MACHINE] }
   vi.spyOn(api, 'machinesList').mockResolvedValue(state)
@@ -106,6 +107,24 @@ it.each([
   ['switching', '正在更新'],
 ] as const)('marks a machine whose worker is being updated (%s) 「%s」', async (update, label) => {
   vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [{ ...MACHINE, update }] })
+  const { shown } = place()
+  await shown.settle()
+  expect(shown.text()).toContain(label)
+})
+
+it('shows the disk’s used and free space as labelled values, in the unit 检查 shows disks in', async () => {
+  vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [MACHINE] })
+  const { shown } = place()
+  await shown.settle()
+  expect(shown.text()).toContain('已用182.0 GB')
+  expect(shown.text()).toContain('剩余318.0 GB')
+})
+
+it.each<[string, MachineInfo['gpus'], string]>([
+  ['how many GPUs a machine has past one', [MACHINE.gpus![0]!, { ...MACHINE.gpus![0]!, index: 1 }], '共 2 块显卡'],
+  ['a machine with none', [], '无显卡'],
+])('marks on the card %s', async (_, gpus, label) => {
+  vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [{ ...MACHINE, gpus }] })
   const { shown } = place()
   await shown.settle()
   expect(shown.text()).toContain(label)

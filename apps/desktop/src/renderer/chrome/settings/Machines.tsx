@@ -12,7 +12,19 @@ import { gb } from '@picreation/kernel/shared/gpu'
 import { money } from '@picreation/kernel/shared/image'
 import * as act from '../../actions'
 import { api } from '../../bridge'
-import { Again, Engine as EngineIcon, Folder, IconButton, Link, Machine as MachineIcon, Plus, Terminal, Trash, Unlink } from '../../icons'
+import {
+  Again,
+  Clock,
+  Engine as EngineIcon,
+  Folder,
+  IconButton,
+  Link,
+  Machine as MachineIcon,
+  Plus,
+  Terminal,
+  Trash,
+  Unlink,
+} from '../../icons'
 import { isEnter } from '../../keys'
 import { holds, useStore, type Store } from '../../store'
 import { Card, Chip, CountBadge, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
@@ -20,8 +32,8 @@ import { Meter } from '../../ui/meters'
 import { BillingChips, BillingSettings, MachineSession } from './MachineBilling'
 import { bytes } from './primitives'
 
-/** How a machine's state shows: the tone of its dot and its words. A lost connection counts down to its next try at `now`. */
-export function machineLook(state: MachineState, now: number): { tone: Tone; label: string } {
+/** How a machine's state shows: the tone of its dot and its words. A lost connection's next try is a badge (`NextTry`). */
+export function machineLook(state: MachineState): { tone: Tone; label: string } {
   switch (state.state) {
     case 'connecting':
       return { tone: 'info', label: '正在连接' }
@@ -35,23 +47,62 @@ export function machineLook(state: MachineState, now: number): { tone: Tone; lab
       return { tone: 'danger', label: '连接失败' }
     case 'in_use':
       return { tone: 'warn', label: `正在被 ${state.by} 使用` }
-    case 'lost': {
-      const seconds = Math.ceil((state.retryAt - now) / 1000)
-      const next = seconds > 0 ? `下次 ${seconds} 秒后` : '正在重连'
-      return { tone: 'warn', label: state.retries > 0 ? `连接中断（重试 ${state.retries} 次，${next}）` : `连接中断（${next}）` }
-    }
+    case 'lost':
+      return { tone: 'warn', label: '连接中断' }
   }
 }
 
+/** A lost connection's next try at `now` as a countdown badge, with the tries so far in its tip; nothing in another state. */
+export function NextTry({ state, now }: { state: MachineState; now: number }) {
+  if (state.state !== 'lost') return null
+  const seconds = Math.ceil((state.retryAt - now) / 1000)
+  return (
+    <span className="machine-tip" data-tip={state.retries > 0 ? `下次重连，已重试 ${state.retries} 次` : '下次重连'}>
+      <Chip tone="warn" icon={<Clock />}>
+        <span className="ui-mono">{seconds > 0 ? `${seconds} 秒` : '正在重连'}</span>
+      </Chip>
+    </span>
+  )
+}
+
 /** A machine's name with its state's dot, as the places that name one show it. */
-export const MachineChip = ({ m }: { m: MachineInfo }) => <Chip icon={<StatusDot tone={machineLook(m.state, 0).tone} />}>{m.name}</Chip>
+export const MachineChip = ({ m }: { m: MachineInfo }) => <Chip icon={<StatusDot tone={machineLook(m.state).tone} />}>{m.name}</Chip>
 
 /** What an hour of a machine costs, when the person entered it; a machine without a rate shows no money. */
 export const RateChip = ({ m }: { m: MachineInfo }) => (m.rate ? <Chip tone="warn">{money(m.rate)}/时</Chip> : null)
 
-/** Why a machine that is not connected runs nothing now, in words, with the countdown of a lost one at `now`. */
-export const awayReason = (m: MachineInfo, now: number) =>
-  m.state.state === 'failed' ? `连接失败：${m.state.reason}` : machineLook(m.state, now).label
+/** Why a machine that is not connected runs nothing now, in words. */
+export const awayReason = (m: MachineInfo) => (m.state.state === 'failed' ? `连接失败：${m.state.reason}` : machineLook(m.state).label)
+
+/**
+ * A machine's GPUs as chips: the first one's name and memory, CUDA when known, and how many there are past one. Memory is
+ * in the binary gigabytes cards are sold by, so a 24 GB card reads 24.0 GB.
+ */
+export function GpuChips({ gpus, cuda }: { gpus: readonly { name: string; bytes: number }[]; cuda?: string | null }) {
+  const [first] = gpus
+  if (!first) return null
+  return (
+    <>
+      <Chip tone="ok" icon={<EngineIcon />}>
+        {first.name}
+      </Chip>
+      <Chip>{gb(first.bytes)}</Chip>
+      {cuda && <Chip>CUDA {cuda}</Chip>}
+      {gpus.length > 1 && <Chip>共 {gpus.length} 块显卡</Chip>}
+    </>
+  )
+}
+
+/**
+ * An error in the kernel's words, which can hold a path or a loader's message with no place to break: it breaks anywhere
+ * and shows a few lines, the whole of it in its tip and selectable to copy.
+ */
+export const Problem = ({ text }: { text: string | null | undefined }) =>
+  text ? (
+    <p className="engine-problem bad machine-problem" title={text}>
+      {text}
+    </p>
+  ) : null
 
 /** The time, again each second while `ticking`, so a countdown moves. */
 export function useNow(ticking: boolean): number {
@@ -130,7 +181,7 @@ const hostOf = (t: MachineInfo['transport']) => (t.kind === 'ssh' ? t.host : new
 
 function MachineCard({ m, keyProtection, now, store }: { m: MachineInfo; keyProtection: KeyProtection; now: number; store: Store }) {
   const [removing, setRemoving] = useState(false)
-  const look = machineLook(m.state, now)
+  const look = machineLook(m.state)
   const connected = m.state.state === 'connected'
   const gpu = m.gpus?.[0]
   return (
@@ -144,9 +195,12 @@ function MachineCard({ m, keyProtection, now, store }: { m: MachineInfo; keyProt
             {hostOf(m.transport)}
           </span>
         </span>
-        <Status tone={look.tone}>{look.label}</Status>
+        <span className="machine-state">
+          <Status tone={look.tone}>{look.label}</Status>
+          <NextTry state={m.state} now={now} />
+        </span>
       </header>
-      {m.state.state === 'failed' && <p className="engine-problem bad">{m.state.reason}</p>}
+      {m.state.state === 'failed' && <Problem text={m.state.reason} />}
       <span className="engine-chips">
         {m.update && (
           <span
@@ -160,7 +214,12 @@ function MachineCard({ m, keyProtection, now, store }: { m: MachineInfo; keyProt
             <Chip tone="info">{m.update === 'waiting' ? '待更新' : '正在更新'}</Chip>
           </span>
         )}
-        {gpu && <Chip icon={<EngineIcon />}>{gpu.name}</Chip>}
+        {m.gpus &&
+          (m.gpus.length ? (
+            <GpuChips gpus={m.gpus.map((g) => ({ name: g.name, bytes: g.totalBytes }))} />
+          ) : (
+            <Chip tone="warn">无显卡</Chip>
+          ))}
         <RateChip m={m} />
         {m.cap && <Chip>上限 {'hours' in m.cap ? `${m.cap.hours} 小时` : money(m.cap)}</Chip>}
         <BillingChips m={m} />
@@ -173,7 +232,7 @@ function MachineCard({ m, keyProtection, now, store }: { m: MachineInfo; keyProt
           </span>
         )}
       </span>
-      {m.idle?.shutdown?.failed && <p className="engine-problem bad">关机失败：{m.idle.shutdown.failed}</p>}
+      <Problem text={m.idle?.shutdown?.failed && `关机失败：${m.idle.shutdown.failed}`} />
       <MachineSession m={m} now={now} />
       {gpu && <Vram gpu={gpu} connected={connected} />}
       {m.engines.length > 0 && (
@@ -193,14 +252,7 @@ function MachineCard({ m, keyProtection, now, store }: { m: MachineInfo; keyProt
           {connected ? '模型' : '模型，上次所见'}
           <CountBadge count={m.models} />
         </span>
-        {m.disk && m.disk.size > 0 && (
-          <Meter
-            max={m.disk.size}
-            label="磁盘"
-            valueText={`${bytes(m.disk.size - m.disk.free)} / ${bytes(m.disk.size)}`}
-            segments={[{ value: m.disk.size - m.disk.free }]}
-          />
-        )}
+        {m.disk && m.disk.size > 0 && <Disk disk={m.disk} />}
       </span>
       <BillingSettings m={m} store={store} />
       {m.transport.kind === 'ssh' && (
@@ -230,6 +282,27 @@ function MachineCard({ m, keyProtection, now, store }: { m: MachineInfo; keyProt
         </div>
       )}
     </Card>
+  )
+}
+
+/**
+ * The disk of the machine's data folder: a bar of what is used out of its size, with 已用 and 剩余 under it, in the
+ * decimal gigabytes disks are sold by, as 检查 shows them.
+ */
+function Disk({ disk }: { disk: { free: number; size: number } }) {
+  const used = disk.size - disk.free
+  return (
+    <>
+      <Meter max={disk.size} label="磁盘" valueText={bytes(disk.size)} segments={[{ value: used }]} />
+      <span className="machine-stats">
+        <Stat label="已用" mono>
+          {bytes(used)}
+        </Stat>
+        <Stat label="剩余" mono>
+          {bytes(disk.free)}
+        </Stat>
+      </span>
+    </>
   )
 }
 

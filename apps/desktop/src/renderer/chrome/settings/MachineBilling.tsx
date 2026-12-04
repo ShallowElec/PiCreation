@@ -182,19 +182,43 @@ export function BillingSettings({ m, store }: { m: MachineInfo; store: Store }) 
           onSave={(amount) => m.rate && save({ cap: amount === null ? null : { amount, currency: m.rate.currency } })}
         />
       </div>
-      <div className="machine-billing-row">
-        <span className="machine-label">空闲时关机</span>
-        <Switch label="空闲时关机" checked={m.idleShutdown === true} onChange={(on) => save({ idleShutdown: on })} />
-        <span className="add-stepper">
-          <IconButton label="少 5 分钟" small disabled={minutes <= 5} onClick={() => save({ idleMinutes: minutes - 5 })}>
-            −
-          </IconButton>
-          <span className="ui-mono">{minutes} 分钟</span>
-          <IconButton label="多 5 分钟" small disabled={minutes >= 240} onClick={() => save({ idleMinutes: minutes + 5 })}>
-            +
-          </IconButton>
-        </span>
-      </div>
+      <IdleShutdown
+        on={m.idleShutdown === true}
+        minutes={minutes}
+        onSwitch={(on) => save({ idleShutdown: on })}
+        onMinutes={(idleMinutes) => save({ idleMinutes })}
+      />
+    </div>
+  )
+}
+
+/** Idle shutdown's switch and its minutes, five at a time from 5 to 240, as adding a machine and its card show them. */
+export function IdleShutdown({
+  on,
+  minutes,
+  disabled = false,
+  onSwitch,
+  onMinutes,
+}: {
+  on: boolean
+  minutes: number
+  disabled?: boolean
+  onSwitch(on: boolean): void
+  onMinutes(minutes: number): void
+}) {
+  return (
+    <div className="machine-billing-row">
+      <span className="machine-label">空闲时关机</span>
+      <Switch label="空闲时关机" checked={on} disabled={disabled} onChange={onSwitch} />
+      <span className="add-stepper">
+        <IconButton label="少 5 分钟" small disabled={disabled || minutes <= 5} onClick={() => onMinutes(minutes - 5)}>
+          −
+        </IconButton>
+        <span className="ui-mono">{minutes} 分钟</span>
+        <IconButton label="多 5 分钟" small disabled={disabled || minutes >= 240} onClick={() => onMinutes(minutes + 5)}>
+          +
+        </IconButton>
+      </span>
     </div>
   )
 }
