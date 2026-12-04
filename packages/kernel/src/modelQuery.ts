@@ -96,11 +96,13 @@ export function libraryModels(h: Holdings): LibraryModel[] {
         ? 'identifying'
         : entry.kind === 'other' && !entry.architecture
           ? 'unrecognised'
-          : missing.length
-            ? 'partial'
-            : update
-              ? 'update'
-              : 'ready'
+          : about.incomplete
+            ? 'incomplete'
+            : missing.length
+              ? 'partial'
+              : update
+                ? 'update'
+                : 'ready'
     return {
       id: entry.id,
       name: entry.card.name,

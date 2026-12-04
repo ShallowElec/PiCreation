@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -89,11 +89,12 @@ const mirrorRules = () =>
 
 /**
  * A queue kept in `dir`, through the mirrors `settings` choose (none by default), and a way to wait until its list says
- * something; `served` collects who served each finished download.
+ * something; `served` collects who served each finished download, `deleted` each done file a cancel deleted.
  */
 async function open(settings: MirrorSettings = { mirrors: 'off', picks: {} }) {
   const waits: { test(list: DownloadInfo[]): boolean; resolve(): void }[] = []
   const served: (Served | undefined)[] = []
+  const deleted: string[] = []
   const rules = mirrorRules()
   const net = new Net({
     rules: async () => rules,
@@ -112,6 +113,7 @@ async function open(settings: MirrorSettings = { mirrors: 'off', picks: {} }) {
       finished: async (_, by) => {
         served.push(by)
       },
+      deleted: (file) => deleted.push(file),
       error: (message) => {
         throw new Error(message)
       },
@@ -123,7 +125,7 @@ async function open(settings: MirrorSettings = { mirrors: 'off', picks: {} }) {
   await queue.load()
   const until = (test: (list: DownloadInfo[]) => boolean) =>
     test(queue.list()) ? Promise.resolve() : new Promise<void>((resolve) => waits.push({ test, resolve }))
-  return { queue, until, served }
+  return { queue, until, served, deleted }
 }
 
 const viaMirror: MirrorSettings = { mirrors: 'auto', picks: { site: 'm' } }
@@ -451,17 +453,32 @@ describe('Downloads as pages see them', () => {
     await vi.waitFor(() => expect(queue.list().map((d) => d.state)).toEqual(states))
   })
 
-  it('keeps the finished files of a cancelled download in parts that is no model folder, as each is a model', async () => {
+  it('deletes the finished files of a cancelled download in parts, and the folders it made for them', async () => {
+    const { queue, until, deleted } = await open()
+    const index = queue.add('test', { ...request('repo/model_index.json'), group: M })
+    await queue.finished(index)
+    await queue.finished(queue.add('test', { ...request('repo/vae/config.json'), group: M }))
+    hold = true
+    const weights = queue.add('test', { ...request('repo/unet/weights.safetensors'), group: M })
+    await until((list) => list.some((d) => d.id === weights && d.bytes >= CHUNK))
+    await queue.cancel(index)
+    await vi.waitFor(() => expect(queue.list().map((d) => d.state)).toEqual(['cancelled', 'cancelled', 'cancelled']))
+    expect(await readdir(dir)).not.toContain('repo')
+    expect(deleted.sort()).toEqual([join(dir, 'repo/model_index.json'), join(dir, 'repo/vae/config.json')])
+  })
+
+  it('leaves a folder a cancelled download did not make, with what else is in it', async () => {
     const { queue, until } = await open()
-    const a = queue.add('test', { ...request('a'), group: M })
+    await mkdir(join(dir, 'shared'))
+    await writeFile(join(dir, 'shared/mine.safetensors'), content)
+    const a = queue.add('test', { ...request('shared/a'), group: M })
     await queue.finished(a)
     hold = true
-    const b = queue.add('test', { ...request('b'), group: M })
+    const b = queue.add('test', { ...request('shared/new/b'), group: M })
     await until((list) => list.some((d) => d.id === b && d.bytes >= CHUNK))
     await queue.cancel(a)
-    await vi.waitFor(() => expect(queue.list().map((d) => d.state)).toEqual(['done', 'cancelled']))
-    expect(await readFile(join(dir, 'a'))).toEqual(content)
-    await expect(stat(join(dir, 'b.part'))).rejects.toThrow()
+    await vi.waitFor(() => expect(queue.list().map((d) => d.state)).toEqual(['cancelled', 'cancelled']))
+    expect(await readdir(join(dir, 'shared'))).toEqual(['mine.safetensors'])
   })
 
   it('clears a download in parts only once none of its files is still to finish', async () => {

@@ -61,13 +61,14 @@ const SOURCES: Record<string, string> = { downloaded: '应用下载', imported: 
 const STATES: Record<ModelState, { tone: Tone; label: string }> = {
   ready: { tone: 'ok', label: '可用' },
   partial: { tone: 'warn', label: '缺配件' },
+  incomplete: { tone: 'warn', label: '不完整' },
   downloading: { tone: 'info', label: '下载中' },
   identifying: { tone: 'info', label: '识别中' },
   update: { tone: 'accent', label: '可更新' },
   unrecognised: { tone: 'neutral', label: '未识别' },
 }
 /** The states the grid shows; the unrecognised files fold into a group of their own under it. */
-const SHOWN_STATES: ModelState[] = ['ready', 'partial', 'downloading', 'identifying', 'update']
+const SHOWN_STATES: ModelState[] = ['ready', 'partial', 'incomplete', 'downloading', 'identifying', 'update']
 
 const PARTS = { vae: 'VAE', 'text-encoder': '文本编码器' }
 

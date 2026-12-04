@@ -453,6 +453,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         const of = folder ? { folder } : {}
         await library.downloaded(file, { url: urls[0], ...from, ...mirror, ...(sha256 ? { sha256 } : {}), ...model, ...of })
       },
+      // The library lists what is on disk, which it reads again only when asked.
+      deleted: () =>
+        void library
+          .rescan()
+          .catch((error: unknown) => logs.add('kernel', 'warn', `could not look through the model folders: ${String(error)}`)),
       blocked: (file): Promise<string | undefined> => library.unreachable(file),
       error: (message) => logs.add('kernel', 'error', message),
     },

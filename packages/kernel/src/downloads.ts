@@ -8,8 +8,8 @@
  * is done or cancelled, or its owner forgets them, readable by the user only, and never logged or shown.
  */
 import { randomUUID } from 'node:crypto'
-import { readFile, rm, stat } from 'node:fs/promises'
-import { resolve, sep } from 'node:path'
+import { mkdir, readFile, rm, rmdir, stat } from 'node:fs/promises'
+import { dirname, resolve, sep } from 'node:path'
 import type { DownloadInfo, DownloadRequest, ModelKind } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { sha256Of } from './download'
@@ -82,8 +82,10 @@ interface Item extends Wanted {
   problem?: string
   /** Counts up, so equal priorities keep the order they were asked in. */
   order: number
-  /** The file was there whole already, so cancelling its folder's download leaves it. */
+  /** The file was there whole already, so cancelling its download leaves it. */
   found?: true
+  /** The outermost folder made for the file, absolute, which a cancel removes again once it is empty. */
+  made?: string
   /** The source that delivered most of its last attempt. */
   source?: { id: string; name: string }
   /** The sources, by id, whose attempts failed, which a retry does not take again. */
@@ -107,6 +109,8 @@ export interface QueueEvents {
   changed(downloads: DownloadInfo[]): void
   /** A download is done; the queue moves on once this settles. `served` is unset when the file was there already. */
   finished(download: Wanted, served?: Served): Promise<void>
+  /** A cancel deleted `file`, which was done and which `finished` was told of. */
+  deleted?(file: string): void
   /** Why nothing can go to `file` now, as the user reads it, which fails its download before anything is fetched. */
   blocked?(file: string): Promise<string | undefined>
   /** The queue could not be saved, or a stopped download's part file deleted. */
@@ -413,15 +417,14 @@ export class Downloads {
   }
 
   /**
-   * Stops the download the file `id` is a part of for good and deletes what it had. A model folder's files are one
-   * model, which some of them are not without the others, so each is cancelled, and those it downloaded are deleted,
-   * those it found there are left. The done files of any other download in parts are models of their own, and stay.
+   * Stops the download the file `id` is a part of for good and deletes what it had: every file of it, done ones too,
+   * as what is left of a download called off is no model (a pipeline's configs without its weights would be listed as
+   * one), less those it found there, and the folders it made once they are empty.
    */
   async cancel(id: string): Promise<void> {
     const members = this.#members(id)
     if (members.every((i) => i.state === 'done' || i.state === 'cancelled')) return
-    const items = members.filter((i) => i.folder !== undefined || i.state !== 'done')
-    await Promise.all(items.map((i) => this.#cancel(i)))
+    await Promise.all(members.map((i) => this.#cancel(i)))
   }
 
   /** The files of the download the file `id` is a part of, itself among them. */
@@ -510,10 +513,34 @@ export class Downloads {
     }
   }
 
-  /** Deletes a download's part file and, with `whole`, the file it made, unless it found that there. */
+  /**
+   * Deletes a download's part file and, with `whole`, the file it made, unless it found that there; then the folders
+   * its download made that it leaves empty.
+   */
   async #discard(item: Item, whole = false): Promise<void> {
     const made = whole && !item.found ? [item.file] : []
     for (const path of [`${item.file}.part`, `${item.file}.part.json`, ...made]) await rm(path, { force: true })
+    if (made.length) this.#events.deleted?.(item.file)
+    await this.#prune(item)
+  }
+
+  /**
+   * Removes the empty folders from the file's up to the outermost one any file of its download made around it. Each
+   * file of the download does so once it is gone, so the last to go removes the folders the others shared with it.
+   */
+  async #prune(item: Item): Promise<void> {
+    const key = keyOf(item)
+    const tops = this.#items.flatMap((i) => (keyOf(i) === key && i.made && item.file.startsWith(i.made + sep) ? [i.made] : []))
+    const top = tops.sort((a, b) => a.length - b.length)[0]
+    if (top === undefined) return
+    for (let folder = dirname(item.file); folder === top || folder.startsWith(top + sep); folder = dirname(folder)) {
+      try {
+        await rmdir(folder)
+      } catch (error) {
+        // A folder another file of the download removed already is no reason to stop; one with something in it is.
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return
+      }
+    }
   }
 
   /** The queued files in the order they start. */
@@ -568,13 +595,16 @@ export class Downloads {
           ...(this.#chunk ? { chunk: this.#chunk } : {}),
           ...(item.avoid ? { avoid: item.avoid } : {}),
         }
+        // Made here rather than by the downloader, which would not say which folder it made, for a cancel to remove.
+        const made = await mkdir(dirname(item.file), { recursive: true })
+        if (made !== undefined) item.made = made
         served = await this.#net.download(request, abort.signal, progress, options)
       }
       if (item.size !== undefined) item.bytes = item.size
       running.fetched = true
       await this.#events.finished(item, served)
-      // Its folder's download was cancelled while the library heard of it; the file goes with the folder's others.
-      if (item.folder !== undefined && abort.signal.reason === ('cancel' satisfies Stop)) throw new Error('下载已取消')
+      // Its download was cancelled while the library heard of it; the file goes with its others.
+      if (abort.signal.reason === ('cancel' satisfies Stop)) throw new Error('下载已取消')
       this.#end(item, 'done')
     } catch (error) {
       const stop = abort.signal.aborted ? (abort.signal.reason as Stop) : null
