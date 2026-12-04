@@ -457,7 +457,10 @@ export class Machine {
    * did not take the machine down, though the worker goes on telling it.
    */
   #triedBefore: number | undefined
-  /** When the worker was last heard from over a connection that ended, on this computer's clock. */
+  /**
+   * How far the machine is known up from connections that ended, on this computer's clock: when the worker was last
+   * heard from, or as far as its session was counted while it was connected, whichever is later.
+   */
   #heardAt = 0
   /** The worker's clock less this computer's, as its last hello told. */
   #offset = 0
@@ -916,7 +919,7 @@ export class Machine {
       this.#log(`the connection went: ${error.message}`)
       return 'lost'
     } finally {
-      if (this.#client === client) this.#client = null
+      this.#letGo(client)
       this.#heardAt = Math.max(this.#heardAt, client.heardAt)
     }
   }
@@ -1080,16 +1083,17 @@ export class Machine {
   }
 
   /**
-   * The latest moment the machine is known to have been up: now while its worker is heard from, a keepalive at least
-   * every 25 s; else when it last was, or when its idle shutdown was due if that has passed since.
+   * The latest moment the machine is known to have been up: now while it is connected, as far as a connection may last
+   * without a word from the worker (`SILENT_MS`, a keepalive coming every 25 s); else as far as it was known up then
+   * (`#heardAt`), or when its idle shutdown was due if that has passed since.
    */
   #upTo(): number {
     const now = Date.now()
     const heard = Math.max(this.#heardAt, this.#client?.heardAt ?? 0)
-    if (this.#client && now - heard <= SILENT_MS) return now
+    const known = this.#client ? Math.min(now, heard + SILENT_MS) : heard
     const due = this.#idle?.shutdownAt
     const shutDown = due === null || due === undefined ? 0 : due - this.#offset
-    return Math.max(heard, shutDown <= now ? shutDown : 0)
+    return Math.max(known, shutDown <= now ? shutDown : 0)
   }
 
   /**
@@ -1336,8 +1340,18 @@ export class Machine {
   /** The connection through `client` was found gone: the loop makes it again, and runs wait for it meanwhile. */
   #lost(client: WorkerClient): void {
     if (this.#client !== client) return
-    this.#client = null
+    this.#letGo(client)
     this.#connection?.abort(new Unreachable('连接中断'))
+  }
+
+  /**
+   * Stops using `client`, the connection while it is connected, keeping the time its session was counted up to then:
+   * a page shows that time counting on, so it never falls back to when the worker was last heard from.
+   */
+  #letGo(client: WorkerClient): void {
+    if (this.#client !== client) return
+    this.#heardAt = Math.max(this.#heardAt, this.#upTo())
+    this.#client = null
   }
 
   /** The worker while connected; refused, saying why, otherwise. */

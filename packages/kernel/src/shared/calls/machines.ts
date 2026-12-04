@@ -151,7 +151,7 @@ export interface MachineInfo extends Omit<NewMachine, 'transport'>, MachineHardw
 
 /**
  * Whether machine `m` is billing now: paid for by the time and in a session, and not stopped, as the session of a
- * machine that shut itself down is counted only up to when it was last heard from.
+ * machine that shut itself down is counted only up to when its connection went.
  */
 export const billingNow = (m: MachineInfo): boolean => m.billed && m.session !== undefined && m.state.state !== 'stopped'
 

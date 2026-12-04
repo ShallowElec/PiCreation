@@ -601,6 +601,26 @@ it.each([
   }
 })
 
+it('keeps the time a billed machine was counted while connected once its connection goes', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: 0 })
+  const liar = await lyingWorker([])
+  relay = await startRelay(Number(new URL(liar.url).port))
+  try {
+    const c = await client('A')
+    const machine = await billedMachine(c)
+    await reaches(c, machine.id, 'connected')
+    // A minute on at ¥6 an hour, without a word from the worker meanwhile, as between two keepalives.
+    vi.setSystemTime(60_000)
+    expect(c.machines.list()[0]?.session?.cost?.amount).toBeCloseTo(0.1)
+    relay.cut()
+    await reaches(c, machine.id, 'lost')
+    expect(c.machines.list()[0]?.session?.cost?.amount).toBeCloseTo(0.1)
+  } finally {
+    vi.useRealTimers()
+    await liar.close()
+  }
+})
+
 it('tells the worker of the cap again after its settings change while the machine is still at its cap', async () => {
   const c = await client('A')
   const liar = await lyingWorker([])
@@ -804,7 +824,7 @@ it('continues the session of a machine after the kernel crashed, charging none o
   }
 })
 
-it('ends the session of a machine that started again while the kernel was stopped where it was last heard, and begins a new one', async () => {
+it('ends the session of a machine that started again while the kernel was stopped where it was last known up, and begins a new one', async () => {
   const HOUR = 60 * 60_000
   vi.useFakeTimers({ toFake: ['Date'], now: 0 })
   const liar = await lyingWorker([])
@@ -821,9 +841,10 @@ it('ends the session of a machine that started again while the kernel was stoppe
     relay.cut()
     await first.close()
     const again = await client('A', first.folder)
-    // Kept while it is not known whether the machine ran on, as far as it was heard: ¥6 an hour for the 15 minutes.
+    // Kept while it is not known whether the machine ran on, as far as it was known up: ¥6 an hour for the 15 minutes
+    // it was heard, and the 90 s its connection was counted on for without a word from it.
     expect(again.machines.list()[0]?.session?.startedAt).toBe(startedAt)
-    expect(again.machines.list()[0]?.session?.cost?.amount).toBeCloseTo(1.5)
+    expect(again.machines.list()[0]?.session?.cost?.amount).toBeCloseTo(1.65)
     vi.setSystemTime(5 * HOUR)
     const hello = liar.answers['/rpc/workerHello'] as object
     liar.answers['/rpc/workerHello'] = { ...hello, bootedAt: 4 * HOUR, now: 5 * HOUR }

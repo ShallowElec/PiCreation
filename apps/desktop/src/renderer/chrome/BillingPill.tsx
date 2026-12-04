@@ -16,7 +16,7 @@ import { placeAt } from '../places/places'
 import { shell } from '../shell'
 import { isReloading, useStore, type Store } from '../store'
 import { Chip, CountBadge, Stat, StatusDot } from '../ui/labels'
-import { idleLook, IdleCountdown, machineCard, useSessionShown } from './settings/MachineBilling'
+import { idleLook, IdleCountdown, machineCard, sessionNow } from './settings/MachineBilling'
 import { machineLook, useMachines, useNow } from './settings/Machines'
 import { timeLeft } from './settings/primitives'
 
@@ -54,7 +54,7 @@ export function BillingPills({ store }: { store: Store }) {
 }
 
 function Pill({ m, now, store }: { m: MachineInfo; now: number; store: Store }) {
-  const session = useSessionShown(m, now)
+  const session = sessionNow(m, now)
   const idle = idleLook(m, now)
   const failed = m.idle?.shutdown?.failed
   // A machine the app lost goes on billing out of its reach, which the pill says instead of calling it running.

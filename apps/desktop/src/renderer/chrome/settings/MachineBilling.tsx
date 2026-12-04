@@ -28,33 +28,11 @@ export function sessionNow(m: MachineInfo, now: number): { seconds: number; cost
   const s = m.session
   if (!s) return null
   const told = s.runSeconds + s.standingSeconds
-  // A machine not heard from is counted only up to when it last was, as the kernel counts it.
+  // The kernel counts a connected machine on to now, and keeps what it counted once the connection goes.
   const seconds = m.state.state === 'connected' ? Math.max(told, (now - s.startedAt) / 1000) : told
   if (!s.cost) return { seconds }
   const going = m.rate?.currency === s.cost.currency ? (m.rate.amount * seconds) / 3600 : 0
   return { seconds, cost: { ...s.cost, amount: Math.max(s.cost.amount, going) } }
-}
-
-/**
- * `sessionNow`, as a page shows it: while the machine is not connected, no less than it showed while it was. A worker
- * gone silent is still counted up to now until the kernel gives its connection up, and only then up to when it was last
- * heard from, so the figure stops where it was rather than fall back; a machine back in the same session counts on
- * past it, and one that started again ends the session.
- */
-export function useSessionShown(m: MachineInfo, now: number): { seconds: number; cost?: Cost } | null {
-  const shown = useRef<{ startedAt: number; seconds: number; cost?: Cost } | null>(null)
-  const session = sessionNow(m, now)
-  const startedAt = m.session?.startedAt
-  if (!session || startedAt === undefined) return null
-  const last = shown.current?.startedAt === startedAt ? shown.current : null
-  if (m.state.state === 'connected' || !last) {
-    shown.current = { startedAt, ...session }
-    return session
-  }
-  return {
-    seconds: Math.max(session.seconds, last.seconds),
-    ...(session.cost ? { cost: { ...session.cost, amount: Math.max(session.cost.amount, last.cost?.amount ?? 0) } } : {}),
-  }
 }
 
 /**
@@ -116,8 +94,7 @@ export function BillingChips({ m }: { m: MachineInfo }) {
 
 /** A billed machine's session on its card: its cost against its cap, how long it has run, and the idle countdown. */
 export function MachineSession({ m, now }: { m: MachineInfo; now: number }) {
-  const shown = useSessionShown(m, now)
-  const session = m.billed ? shown : null
+  const session = m.billed ? sessionNow(m, now) : null
   if (!session) return null
   const { seconds, cost } = session
   const idle = idleLook(m, now)
