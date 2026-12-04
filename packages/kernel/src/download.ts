@@ -212,8 +212,19 @@ async function sizeOf(route: Route, signal: AbortSignal): Promise<number | null>
 
 let unsetProxy: (() => void) | undefined
 
-/** This machine's own addresses, which a proxy must not carry: the kernel and the processes it starts talk there. */
-export const NO_PROXY = 'localhost,127.0.0.1,::1'
+/**
+ * What a proxy must not carry: this machine's own addresses, where the kernel and the processes it starts talk, and
+ * the hosts the environment exempts, as every tool that takes a proxy honours them.
+ */
+export const NO_PROXY = ['localhost,127.0.0.1,::1', process.env['NO_PROXY'] || process.env['no_proxy']].filter(Boolean).join(',')
+
+/**
+ * The proxy the environment names, empty for none: the https one, as most downloads are, else the http one, in either
+ * case as tools read both. A rented machine names its own there (AutoDL's 学术加速 does), and a worker takes it.
+ */
+export function envProxy(env: NodeJS.ProcessEnv = process.env): string {
+  return env['HTTPS_PROXY'] || env['https_proxy'] || env['HTTP_PROXY'] || env['http_proxy'] || ''
+}
 
 /**
  * Sends every request this process makes through `proxy` (an http or https address), or straight out when it is

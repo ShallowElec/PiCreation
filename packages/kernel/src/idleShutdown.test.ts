@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { IdleShutdown, underway, type Underway } from './idleShutdown'
+import { HaltFailure, haltMachine, IdleShutdown, underway, type Underway } from './idleShutdown'
 
 const MINUTE = 60_000
 
@@ -119,6 +119,59 @@ it('says why a shutdown failed and tries again each time its idle minutes pass',
   expect(idle.state()).toEqual({ since: 0, shutdownAt: 30 * MINUTE, shutdown: { at: 15 * MINUTE, failed: 'Access denied' } })
   await vi.advanceTimersByTimeAsync(30 * MINUTE)
   expect(halts).toEqual([15 * MINUTE, 30 * MINUTE, 45 * MINUTE])
+})
+
+it('stops trying, and counting down, once the machine cannot shut itself down', async () => {
+  const { idle, halts } = await idleAfter(15, () => Promise.reject(new HaltFailure('这台机器不能自己关机：请在租用平台上关机', false)))
+  await vi.advanceTimersByTimeAsync(15 * MINUTE)
+  expect(idle.state()).toEqual({
+    since: 0,
+    shutdownAt: null,
+    shutdown: { at: 15 * MINUTE, failed: '这台机器不能自己关机：请在租用平台上关机' },
+  })
+  await vi.advanceTimersByTimeAsync(60 * MINUTE)
+  expect(halts).toEqual([15 * MINUTE])
+})
+
+/** A run of `shutdown` or `poweroff` that could not start, as `execFile` rejects then. */
+const notFound = (file: string) => Object.assign(new Error(`spawn ${file} ENOENT`), { code: 'ENOENT' })
+/** A run that started and exited with a failure, saying why on stderr. */
+const exited = (stderr: string) => Object.assign(new Error('Command failed'), { code: 1, stderr })
+
+it.each<[string, Record<string, Error>, string, boolean]>([
+  [
+    'neither command exists',
+    { shutdown: notFound('shutdown'), poweroff: notFound('poweroff') },
+    '这台机器不能自己关机：请在租用平台上关机',
+    false,
+  ],
+  [
+    'systemd is not the init',
+    {
+      shutdown: exited(
+        "System has not been booted with systemd as init system (PID 1). Can't operate.\nFailed to connect to bus: Host is down",
+      ),
+      poweroff: notFound('poweroff'),
+    },
+    '这台机器不能自己关机：请在租用平台上关机',
+    false,
+  ],
+  [
+    'the user is not root',
+    { shutdown: notFound('shutdown'), poweroff: exited('poweroff: must be superuser.') },
+    '没有关机权限（需要 root）',
+    true,
+  ],
+  [
+    'the command fails otherwise',
+    { shutdown: exited('Failed to talk to init daemon.\nbusy'), poweroff: exited('a\nwedged') },
+    '关机命令失败：wedged',
+    true,
+  ],
+])('says in a few words why the machine did not shut down, and whether to try again, when %s', async (_, failures, message, retry) => {
+  const failed = await haltMachine(async (file) => Promise.reject(failures[file])).catch((error: unknown) => error)
+  expect(failed).toBeInstanceOf(HaltFailure)
+  expect(failed).toMatchObject({ message, retry })
 })
 
 const none: Underway = { jobs: false, uploads: 0, downloads: [], components: [], envs: [] }

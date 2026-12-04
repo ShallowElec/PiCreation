@@ -291,8 +291,8 @@ export class MachineDrafts {
 
   /**
    * Installs Node and the worker bundle in `options.dataDir` on the machine and starts the worker there, telling each
-   * step as it begins and ends, which source Node comes from and how far the bundle's upload is, then adds the machine
-   * under the draft's id.
+   * step as it begins and ends, which source Node comes from, a system package it needs and how far the bundle's upload
+   * is, then adds the machine under the draft's id.
    */
   async install(
     id: string,
@@ -304,8 +304,8 @@ export class MachineDrafts {
     if (!found) throw new KernelError('refused', '先检查这台机器')
     if (draft.installing) throw new KernelError('conflict', '这台机器正在安装')
     draft.installing = true
-    /** The step under way, and what its events keep telling: its size, and where Node comes from. */
-    type Current = { step: MachineInstallStep['step']; at: number; kept: Pick<MachineInstallStep, 'size' | 'source'> }
+    /** The step under way, and what its events keep telling: its size, where Node comes from, the package it needs. */
+    type Current = { step: MachineInstallStep['step']; at: number; kept: Pick<MachineInstallStep, 'size' | 'source' | 'systemPackage'> }
     const steps: { current: Current | null; told: number } = { current: null, told: 0 }
     const finish = () => {
       const { current } = steps
@@ -322,8 +322,8 @@ export class MachineDrafts {
       steps.current = { step, at: this.#now(), kept: size === undefined ? {} : { size } }
       running()
     }
-    const source = (url: string) => {
-      if (steps.current) steps.current.kept = { ...steps.current.kept, source: new URL(url).host || url }
+    const keep = (more: Current['kept']) => {
+      if (steps.current) steps.current.kept = { ...steps.current.kept, ...more }
       running()
     }
     const sent = (bytes: number, size: number) => {
@@ -341,7 +341,12 @@ export class MachineDrafts {
       const installed = await install(
         remote,
         { dataDir: options.dataDir, nodeUrls: node.urls, nodeSha256: node.sha256, bundle },
-        { step: (step) => begin(step, step === 'bundle' ? bundle.size : undefined), source, sent: (bytes) => sent(bytes, bundle.size) },
+        {
+          step: (step) => begin(step, step === 'bundle' ? bundle.size : undefined),
+          source: (url) => keep({ source: new URL(url).host || url }),
+          systemPackage: (name) => keep({ systemPackage: name }),
+          sent: (bytes) => sent(bytes, bundle.size),
+        },
       )
       config = { kind: 'ssh', ...draft.target, dataDir: options.dataDir, node: installed.node, worker: installed.worker }
       begin('start')

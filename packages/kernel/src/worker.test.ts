@@ -2,16 +2,19 @@ import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import type * as FsPromises from 'node:fs/promises'
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Choice, ModelEntry } from '@picreation/plugin-api'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
+import { useProxy } from './download'
 import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
 import type { BackendInfo } from './shared/api'
 import type { JobEvent, JobRequest, WorkerState } from './shared/calls/worker'
-import { listedByWorker, lockWorker, publishWorker, sweepTakeovers, WORKER_PROTOCOL, workerRefusal } from './worker'
+import { bootedAt, listedByWorker, lockWorker, publishWorker, sweepTakeovers, WORKER_PROTOCOL, workerRefusal } from './worker'
 
 // A worker's machine may have no sharp that loads, so starting one must not load it.
 const sharp = vi.hoisted(() => ({ loaded: false }))
@@ -235,6 +238,51 @@ it.each([
   ['--host', { host: '0.0.0.0' }],
 ])('refuses to start with %s', (flag, given) => {
   expect(workerRefusal({ host: '127.0.0.1', ...given })).toContain(flag.slice(2))
+})
+
+/** `/proc/1/stat` of an init named `name` that started `ticks` clock ticks after the boot (field 22). */
+const initStat = (name: string, ticks: number) =>
+  `1 (${name}) S ${Array.from({ length: 49 }, (_, i) => (i === 22 - 4 ? ticks : 0)).join(' ')}\n`
+const PROC_STAT = 'cpu  1 2 3 4\nintr 5\nbtime 1733000000\nprocesses 9\n'
+
+it.each<[string, string | null, number]>([
+  ['a VM, from its init’s start just after the boot', initStat('systemd', 150), 1_733_000_001_500],
+  // An init whose name holds the separators, as a container's command may.
+  ['a container, from its init’s start, which a restart moves on', initStat('sh -c (start) x', 864_000), 1_733_008_640_000],
+  ['a machine whose /proc/1/stat cannot be read, from the uptime', null, 1_733_100_000_000 - 3_600_000],
+])('tells when %s started', async (_, init, booted) => {
+  const files: Record<string, string | null> = { '/proc/1/stat': init, '/proc/stat': PROC_STAT }
+  const clock = {
+    read: async (file: string) => files[file] ?? Promise.reject(new Error(`EACCES: ${file}`)),
+    ticksPerSecond: async () => 100,
+    uptime: () => 3600,
+    now: () => 1_733_100_000_000,
+  }
+  expect(await bootedAt(clock)).toBe(booted)
+})
+
+it('downloads through the proxy its environment names when none is set, as a rented machine names its own', async () => {
+  const asked: string[] = []
+  const proxy = createServer((req, res) => {
+    asked.push(req.url ?? '')
+    res.end('weights')
+  })
+  await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve))
+  vi.stubEnv('HTTP_PROXY', `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`)
+  const data = join(dir, 'proxied')
+  const proxied = await createKernel({ dataDir: data, worker: true, version: '1.2.3', token: TOKEN, pluginDirs: [] })
+  try {
+    const url = 'http://models.example/lora.safetensors'
+    await proxied.dispatch('downloadsStart', [{ urls: [url], file: 'lora.safetensors', into: 'models', name: 'lora' }], {})
+
+    await vi.waitFor(async () => expect(await readFile(join(data, 'models', 'lora.safetensors'), 'utf8')).toBe('weights'), 5000)
+    expect(asked).toContain(url)
+  } finally {
+    await proxied.close()
+    useProxy('')
+    vi.unstubAllEnvs()
+    proxy.close()
+  }
 })
 
 it('starts with no option it refuses', () => {

@@ -138,12 +138,14 @@ describe.skipIf(process.platform !== 'linux' || !sshd)('machines over SSH agains
       sshdProcess?.once('exit', (code) => reject(new Error(`sshd exited with ${code}: ${sshdLog}`)))
     })
 
-    // Node as the add flow fetches it: a stand-in that runs as the worker would, writing its worker.json.
+    // Node as the add flow fetches it: a stand-in that tells its version, as the install checks it runs, and runs as the
+    // worker would, writing its worker.json.
     const nodeTree = join(dir, 'node-tree', 'node-v26.0.0-linux-x64', 'bin')
     await mkdir(nodeTree, { recursive: true })
     await writeFile(
       join(nodeTree, 'node'),
       `#!/bin/sh
+if [ "$1" = --version ]; then echo v26.0.0; exit 0; fi
 data= previous=
 for arg; do [ "$previous" = --data ] && data=$arg; previous=$arg; done
 mkdir -p "$data"

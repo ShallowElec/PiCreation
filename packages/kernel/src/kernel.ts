@@ -21,6 +21,7 @@ import { Clients } from './clients'
 import { codec } from './codec'
 import { Components } from './components'
 import { Contributions } from './contributions'
+import { envProxy } from './download'
 import { Downloads } from './downloads'
 import { FileStore } from './fileStore'
 import { EditSteps } from './editSteps'
@@ -353,7 +354,12 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       .update({ settings: renamed })
       .catch((error: unknown) => logs.add('kernel', 'warn', `could not save the default model's id now: ${String(error)}`))
   }
-  const net = (): NetSettings => prefs.value.net ?? DEFAULT_NET
+  // A worker with no proxy set goes through its machine's, which its start took from the login environment.
+  const machineProxy = options.worker ? envProxy() : ''
+  const net = (): NetSettings => {
+    const set = prefs.value.net ?? DEFAULT_NET
+    return set.proxy || !machineProxy ? set : { ...set, proxy: machineProxy }
+  }
   const network = new Net({
     rules: () => mirrorRules.rules(),
     settings: net,

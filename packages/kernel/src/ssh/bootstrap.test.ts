@@ -32,6 +32,7 @@ const BASE = [
   'dirname',
   'touch',
   'grep',
+  'env',
 ]
 
 const FAKES = {
@@ -39,10 +40,24 @@ const FAKES = {
   *--query-gpu*) printf 'NVIDIA GeForce RTX 4090, 24564, 550.54.14, 8.9\\nNVIDIA A100-SXM4-80GB, 81920, 550.54.14, 8.0\\n' ;;
   *) printf '| NVIDIA-SMI 550.54.14    Driver Version: 550.54.14    CUDA Version: 12.4     |\\n' ;;
 esac`,
-  // The second disk is mounted on the fakes' own folder, which the test may write to.
-  df: `printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\noverlay 104857600 52428800 52428800 50%% /\\n/dev/nvme0n1p1 2147483648 0 2147483648 0%% %s\\n' "\${0%/*}"`,
+  // A container's: its root, then what no data folder goes on (memory, the kernel's, a file mounted on its own, an empty
+  // overlay), and a second disk, mounted on the fakes' own folder, which the test may write to.
+  df: `printf 'Filesystem Type 1024-blocks Used Available Capacity Mounted on
+overlay overlay 104857600 52428800 52428800 50%% /
+tmpfs tmpfs 65536 0 65536 0%% /dev
+shm tmpfs 65536 0 65536 0%% /dev/shm
+/dev/sda1 ext4 1536000000 1150000000 386000000 75%% /etc/hosts
+tmpfs tmpfs 4 0 4 0%% /proc/acpi
+overlay overlay 0 0 0 -%% %s/..
+/dev/nvme0n1p1 ext4 2147483648 0 2147483648 0%% %s
+' "\${0%/*}" "\${0%/*}"`,
   python3: `case "$1" in --version) echo 'Python 3.10.12' ;; -c) echo '2.4.0+cu121 12.1' ;; esac`,
   uv: `echo 'uv 0.5.1 (f399a5271 2024-11-08)'`,
+  // Root, as on most rented machines.
+  id: `echo 0`,
+  // Logs its calls; installing libatomic1 puts the library where the fake Node looks for it.
+  'apt-get': `echo "$*" >> "\${0%/*}/apt-get.log"
+case "$*" in "install -y -q libatomic1") touch "\${0%/*}/libatomic.so.1" ;; esac`,
   // Logs its calls; serves file:// URLs, fails every other download, and answers a probe unless the host says it would not.
   curl: `echo "$*" >> "\${0%/*}/curl.log"
 out= url=
@@ -63,8 +78,8 @@ beforeEach(async () => {
 })
 afterEach(() => rm(root, { recursive: true, force: true }))
 
-/** This machine as a remote, with nothing on PATH but the base programs and `fakes`. */
-async function machine(fakes: (keyof typeof FAKES)[]): Promise<Remote & { uploads: string[] }> {
+/** This machine as a remote, with nothing on PATH but the base programs and `fakes`, and `env`, the session's other variables. */
+async function machine(fakes: (keyof typeof FAKES)[]): Promise<Remote & { uploads: string[]; env: Record<string, string> }> {
   const bin = join(root, 'bin')
   await mkdir(bin)
   for (const name of BASE) {
@@ -77,10 +92,12 @@ async function machine(fakes: (keyof typeof FAKES)[]): Promise<Remote & { upload
     await chmod(join(bin, name), 0o755)
   }
   const uploads: string[] = []
+  const env: Record<string, string> = {}
   return {
     uploads,
+    env,
     async sh(script, args = []) {
-      const ran = await run('sh', ['-s', '--', ...args], { input: script, env: { PATH: bin } })
+      const ran = await run('sh', ['-s', '--', ...args], { input: script, env: { ...env, PATH: bin } })
       if (ran.code !== 0) throw new Error(ran.stderr)
       return ran.stdout
     },
@@ -122,6 +139,12 @@ describe('probe', () => {
         { path: join(root, 'none'), exists: false },
       ],
     })
+  })
+
+  it('lists only the disks a data folder can live on', async () => {
+    const found = await probe(await machine(['df']))
+
+    expect(found.disks.map((d) => d.mount)).toEqual(['/', join(root, 'bin')])
   })
 
   it('finds no GPU, Python, uv or way to fetch on a bare machine', async () => {
@@ -179,9 +202,16 @@ describe('install', () => {
     }
   }
 
-  async function setUp() {
-    const remote = await machine(['curl'])
-    const node = await archive('node', { 'node-v26.13.1-linux-x64/bin/node': 'node', 'node-v26.13.1-linux-x64/include/node.h': '' })
+  /** Node that runs, or with `lacking` one that does not until libatomic is installed, as on a minimal image. */
+  async function setUp({ lacking = false, fakes = [] }: { lacking?: boolean; fakes?: (keyof typeof FAKES)[] } = {}) {
+    const remote = await machine(['curl', ...fakes])
+    const library = join(root, 'bin', 'libatomic.so.1')
+    const loader = `echo "$0: error while loading shared libraries: libatomic.so.1: cannot open shared object file: No such file or directory" >&2`
+    const runs = lacking ? `[ -e '${library}' ] || { ${loader}; exit 127; }\necho v26.13.1` : 'echo v26.13.1'
+    const node = await archive('node', {
+      'node-v26.13.1-linux-x64/bin/node': `#!/bin/sh\n${runs}\n`,
+      'node-v26.13.1-linux-x64/include/node.h': '',
+    })
     const bundle = await archive('bundle', { 'dist/cli.js': 'kernel' })
     // A space in the folder, as the scripts must quote it.
     const dataDir = join(root, 'persist dir', 'picreation')
@@ -204,6 +234,25 @@ describe('install', () => {
     expect(installed).toEqual({ node: `${dataDir}/node/${node.sha256}/bin/node`, worker: `${dataDir}/worker/${bundle.sha256}` })
     expect(await readdir(join(dataDir, 'node', node.sha256), { recursive: true })).toEqual(['bin', 'bin/node'])
     expect(await readFile(join(installed.worker, 'dist/cli.js'), 'utf8')).toBe('kernel')
+  })
+
+  it('installs the system library Node lacks on a minimal image, telling the package', async () => {
+    const { remote, options } = await setUp({ lacking: true, fakes: ['id', 'apt-get'] })
+    const packages: string[] = []
+
+    await install(remote, options, { systemPackage: (name) => packages.push(name) })
+
+    expect(packages).toEqual(['libatomic1'])
+    expect(await readFile(join(root, 'bin', 'apt-get.log'), 'utf8')).toBe('install -y -q libatomic1\n')
+  })
+
+  it('names the missing library and the command that installs it when it may not install it', async () => {
+    const { remote, options } = await setUp({ lacking: true, fakes: ['apt-get'] })
+    await writeFile(join(root, 'bin', 'id'), '#!/bin/sh\necho 1000\n', { mode: 0o755 })
+
+    await expect(install(remote, options)).rejects.toThrow(
+      /^缺少系统库 libatomic\.so\.1：请在机器上运行 sudo apt install libatomic1 后重试$/,
+    )
   })
 
   it('refuses Node whose sha256 is not the one asked for, and leaves nothing behind', async () => {
@@ -255,7 +304,7 @@ describe.skipIf(process.platform !== 'linux')('start, status and stop (Linux onl
   /** Whether process `pid` runs; a zombie, killed but not yet reaped, does not. */
   const alive = (pid: number) =>
     existsSync(`/proc/${pid}/stat`) && readFileSync(`/proc/${pid}/stat`, 'utf8').replace(/.*\) /s, '')[0] !== 'Z'
-  let remote: Remote
+  let remote: Awaited<ReturnType<typeof machine>>
   let data: string
   let bundle: string
   beforeEach(async () => {
@@ -311,6 +360,19 @@ describe.skipIf(process.platform !== 'linux')('start, status and stop (Linux onl
     } finally {
       await run('kill', ['-KILL', String(sleeper)])
     }
+  })
+
+  it('starts the worker with the proxy the user’s own shell names, and keeps one the session has', async () => {
+    const shell = join(root, 'login-shell')
+    const greeting = `echo 'Welcome'; echo 'https_proxy=http://10.0.0.7:12798'; echo 'NO_PROXY=shell.example'; echo 'LANG=C'`
+    await writeFile(shell, `#!/bin/sh\n${greeting}\n`, { mode: 0o755 })
+    Object.assign(remote.env, { SHELL: shell, NO_PROXY: 'session.example' })
+    const seen = join(root, 'seen')
+    const told = `printf '%s %s %s' "$https_proxy" "$NO_PROXY" "\${LANG:-}" > "$3"; ${WRITE_WORKER_FILE}; trap 'kill $! 2>/dev/null; exit' TERM; sleep 300 & wait`
+
+    await start(remote, data, ['sh', '-c', told, 'worker', '--data', data, seen])
+
+    expect(await readFile(seen, 'utf8')).toBe('http://10.0.0.7:12798 session.example ')
   })
 
   it('refuses with the end of its log when the worker exits before it is ready', async () => {

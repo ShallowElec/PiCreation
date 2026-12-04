@@ -18,6 +18,7 @@ import { holds, useStore, type Store } from '../../store'
 import { Card, Chip, CountBadge, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
 import { BillingChips, BillingSettings, MachineSession } from './MachineBilling'
+import { bytes } from './primitives'
 
 /** How a machine's state shows: the tone of its dot and its words. A lost connection counts down to its next try at `now`. */
 export function machineLook(state: MachineState, now: number): { tone: Tone; label: string } {
@@ -194,7 +195,7 @@ function MachineCard({ m, keyProtection, now, store }: { m: MachineInfo; keyProt
           <Meter
             max={m.disk.size}
             label="磁盘"
-            valueText={`${gb(m.disk.size - m.disk.free)} / ${gb(m.disk.size)}`}
+            valueText={`${bytes(m.disk.size - m.disk.free)} / ${bytes(m.disk.size)}`}
             segments={[{ value: m.disk.size - m.disk.free }]}
           />
         )}
