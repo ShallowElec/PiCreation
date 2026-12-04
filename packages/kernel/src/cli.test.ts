@@ -1,0 +1,30 @@
+import { expect, expectTypeOf, it } from 'vitest'
+import type { KernelReport, ShellMessage } from './cli'
+
+/** What survives the shell's IPC channel, which is JSON: no Buffer, Map, Date or other class instance. */
+type Json = string | number | boolean | null | Json[] | { [key: string]: Json | undefined }
+
+// Keyed by type, so that a new kind of message cannot be added without an example here.
+const REPORTS: { [T in KernelReport['type']]: Extract<KernelReport, { type: T }> } = {
+  ready: { type: 'ready', port: 47620 },
+  failed: { type: 'failed', message: '端口被占用' },
+  proxy: { type: 'proxy', proxy: 'http://127.0.0.1:7890' },
+  keychain: { type: 'keychain', id: 3, op: 'decrypt', data: Buffer.from('sealed').toString('base64') },
+}
+const ANSWERS: { [T in ShellMessage['type']]: Extract<ShellMessage, { type: T }>[] } = {
+  shutdown: [{ type: 'shutdown' }],
+  keychain: [
+    { type: 'keychain', id: 3, data: 'plain text' },
+    { type: 'keychain', id: 4, error: 'the keychain is locked' },
+  ],
+}
+
+// eslint-disable-next-line vitest/expect-expect -- the assertions are on types, which `pnpm typecheck` checks
+it('every message between the shell and the kernel is plain JSON', () => {
+  expectTypeOf<KernelReport>().toExtend<Json>()
+  expectTypeOf<ShellMessage>().toExtend<Json>()
+})
+
+it.each([...Object.values(REPORTS), ...Object.values(ANSWERS).flat()])('a $type message arrives over JSON as it was sent', (message) => {
+  expect(JSON.parse(JSON.stringify(message))).toEqual(message)
+})
