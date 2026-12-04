@@ -1,13 +1,13 @@
 /**
- * While a remote machine paid for by the time is in a session, a pill beside ✦ for it, so what it costs is never out
- * of sight: a dot that pulses while the machine is connected, its name under how its connection stands, this session's
- * cost, and the idle countdown, 任务中 while a job holds it, with 保持开机 +15 分钟 beside it. Two pills at most, then
- * how many more. A pill takes the page to its machine's card in 引擎与平台. In a browser, leaving the page while a
- * machine would go on billing with nothing to shut it down asks first; the desktop app asks natively as it quits
+ * While a remote machine paid for by the time is billing (`billingNow`), a pill beside ✦ for it, so what it costs is
+ * never out of sight: a dot that pulses while the machine is connected, its name under how its connection stands, this
+ * session's cost, and the idle countdown, 任务中 while a job holds it, with 保持开机 +15 分钟 beside it. Two pills at most, then
+ * how many more. A pill takes the page to its machine's card in 引擎与平台. In a browser, leaving the page while a machine
+ * would go on billing with nothing to shut it down asks first; the desktop app asks natively as it quits
  * (main/quitGuard.ts).
  */
 import { useEffect } from 'react'
-import { staysBilling, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
+import { billingNow, staysBilling, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { money } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { api } from '../bridge'
@@ -16,7 +16,7 @@ import { placeAt } from '../places/places'
 import { shell } from '../shell'
 import { isReloading, useStore, type Store } from '../store'
 import { Chip, CountBadge, Stat, StatusDot } from '../ui/labels'
-import { idleLook, IdleCountdown, machineCard, sessionNow } from './settings/MachineBilling'
+import { idleLook, IdleCountdown, machineCard, useSessionShown } from './settings/MachineBilling'
 import { machineLook, useMachines, useNow } from './settings/Machines'
 import { timeLeft } from './settings/primitives'
 
@@ -29,7 +29,7 @@ const KEEP_MINUTES = 15
 export function BillingPills({ store }: { store: Store }) {
   const on = useStore(store, (s) => s.preferences.remoteMachines)
   const { machines } = useMachines(store, on)
-  const billing = on ? (machines?.machines.filter((m) => m.billed && m.session) ?? []) : []
+  const billing = on ? (machines?.machines.filter(billingNow) ?? []) : []
   const now = useNow(billing.length > 0)
   useLeaveWarning(billing.some(staysBilling))
   if (!billing.length) return null
@@ -54,7 +54,7 @@ export function BillingPills({ store }: { store: Store }) {
 }
 
 function Pill({ m, now, store }: { m: MachineInfo; now: number; store: Store }) {
-  const session = sessionNow(m, now)
+  const session = useSessionShown(m, now)
   const idle = idleLook(m, now)
   const failed = m.idle?.shutdown?.failed
   // A machine the app lost goes on billing out of its reach, which the pill says instead of calling it running.

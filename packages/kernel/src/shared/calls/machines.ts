@@ -58,10 +58,11 @@ export type NewMachine = z.infer<typeof newMachineSchema>
  * Where the kernel is with a machine: reaching it, connected, connection lost and being tried again, disconnected by
  * the person, failed for a reason trying again would not mend, or working for another computer (`by`), which the person
  * may take it over from. A lost connection has been tried `retries` times since it went, and is tried next at
- * `retryAt`, in ms since the epoch.
+ * `retryAt`, in ms since the epoch. One that went after the worker said it was shutting the machine down is `stopped`:
+ * the machine is most likely off, so it is tried again only now and then, until the person starts it again.
  */
 export type MachineState =
-  | { state: 'connecting' | 'connected' | 'disconnected' }
+  | { state: 'connecting' | 'connected' | 'disconnected' | 'stopped' }
   | { state: 'lost'; retries: number; retryAt: number }
   | { state: 'failed'; reason: string }
   | { state: 'in_use'; by: string }
@@ -149,10 +150,16 @@ export interface MachineInfo extends Omit<NewMachine, 'transport'>, MachineHardw
 }
 
 /**
- * Whether machine `m` goes on billing once the app is closed: paid for by the time, in a session, and with nothing to
- * shut it down when idle, as its worker then does by itself.
+ * Whether machine `m` is billing now: paid for by the time and in a session, and not stopped, as the session of a
+ * machine that shut itself down is counted only up to when it was last heard from.
  */
-export const staysBilling = (m: MachineInfo): boolean => m.billed && m.session !== undefined && m.idleShutdown !== true
+export const billingNow = (m: MachineInfo): boolean => m.billed && m.session !== undefined && m.state.state !== 'stopped'
+
+/**
+ * Whether machine `m` goes on billing once the app is closed: billing now, and with nothing to shut it down when idle,
+ * as its worker then does by itself.
+ */
+export const staysBilling = (m: MachineInfo): boolean => billingNow(m) && m.idleShutdown !== true
 
 /**
  * Where the app's SSH key and the workers' tokens are kept: the OS keychain the shell offers, or else the kernel's own

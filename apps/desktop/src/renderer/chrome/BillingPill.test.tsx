@@ -110,6 +110,20 @@ it('says a billed machine the app lost the connection to is out of reach, not ru
   expect(shown.tagged('span').map((a) => a.class)).toContain('ui-dot ui-warn')
 })
 
+it('keeps the cost it showed once the connection goes, rather than fall back to where the machine was last heard', async () => {
+  const { store, shown } = pills([MACHINE])
+  expect(shown.text()).toContain('¥3.50')
+  // The kernel gave a silent worker up and counts it only to when it was last heard, an hour into the session.
+  const lost: MachineInfo = { ...MACHINE, state: { state: 'lost', retries: 0, retryAt: NOW + 5000 }, idle: undefined }
+  await shown.settle(() => store.set({ machines: { keyProtection: 'keychain', machines: [lost] } }))
+  expect(shown.text()).toContain('¥3.50')
+})
+
+it('shows no pill for a machine that shut itself down', () => {
+  const { shown } = pills([{ ...MACHINE, state: { state: 'stopped' }, idle: undefined }])
+  expect(shown.text()).toBe('')
+})
+
 it('shows two pills at most, then how many more', () => {
   const ids = ['m-aaaaaaaaaa', 'm-bbbbbbbbbb', 'm-cccccccccc', 'm-dddddddddd']
   const { shown } = pills(ids.map((id, i) => ({ ...MACHINE, id, name: `机器${i + 1}` })))

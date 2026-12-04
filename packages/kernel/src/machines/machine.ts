@@ -168,7 +168,10 @@ export interface MachineDeps {
   /** What pages see of the machine changed (`info`): its state, name, backends, models or hardware. */
   shown(): void
   log(message: string): void
-  /** How long to wait before trying to reconnect the `attempt`th time in a row, from 1. */
+  /**
+   * How long to wait before trying to reconnect the `attempt`th time in a row, from 1; the longest wait for `Infinity`,
+   * which a machine that shut itself down is tried again at.
+   */
   retryMs(attempt: number): number
   /** The open project's folder, which a run on the machine ending now was part of; undefined while none is open. */
   project(): string | undefined
@@ -200,6 +203,7 @@ const PROBLEMS: Record<MachineState['state'], (state: MachineState) => string> =
   connecting: () => '正在连接远程机器',
   connected: () => '',
   lost: () => '连接中断，正在重连',
+  stopped: () => '远程机器已关机',
   disconnected: () => '已断开',
   failed: (s) => `连接失败：${s.state === 'failed' ? s.reason : ''}`,
   in_use: (s) => `正在被另一台电脑（${s.state === 'in_use' ? s.by : ''}）使用`,
@@ -433,6 +437,13 @@ export class Machine {
   #idle: IdleState | null = null
   /** The worker was told to shut down after its jobs, as the session reached its cap. */
   #capTold = false
+  /** The person had the worker shut the machine down over this connection (`shutdown`). */
+  #haltAsked = false
+  /**
+   * When the worker last tried to shut the machine down as this connection was made: as it still answered, that try
+   * did not take the machine down, though the worker goes on telling it.
+   */
+  #triedBefore: number | undefined
   /** When the worker was last heard from over a connection that ended, on this computer's clock. */
   #heardAt = 0
   /** The worker's clock less this computer's, as its last hello told. */
@@ -722,20 +733,26 @@ export class Machine {
     this.#d.shown()
   }
 
-  /** Keeps the connection up: tries again after a temporary failure, waiting longer each time, until stopped. */
+  /**
+   * Keeps the connection up: tries again after a temporary failure, waiting longer each time, until stopped. A machine
+   * that shut itself down is tried at the longest wait, as only the person starting it again brings it back.
+   */
   async #keep(takeOver: boolean, signal: AbortSignal): Promise<void> {
     let claim = takeOver
+    let connected = false
+    let stopped = false
     for (let attempt = 0; !signal.aborted; attempt++) {
       if (attempt > 0) {
-        const wait = this.#d.retryMs(attempt)
-        this.#set({ state: 'lost', retries: attempt - 1, retryAt: Date.now() + wait })
+        const wait = this.#d.retryMs(stopped ? Infinity : attempt)
+        this.#set(stopped ? { state: 'stopped' } : { state: 'lost', retries: attempt - 1, retryAt: Date.now() + wait })
         await pause(wait, signal)
         if (signal.aborted) return
       } else this.#set({ state: 'connecting' })
       try {
-        const ended = await this.#connect(claim, signal)
+        const ended = await this.#connect(claim, signal, connected)
         claim = false
         if (ended === 'in_use') return
+        connected = true
         if (ended === 'switch') {
           await this.#switch()
           // The new worker is connected to at once.
@@ -743,12 +760,13 @@ export class Machine {
           continue
         }
         // It was connected, so the next try is the first of a new series.
+        stopped = ended === 'stopped'
         attempt = 0
       } catch (error) {
         if (signal.aborted) return
         if (!(error instanceof Unreachable)) {
           const reason = error instanceof Error ? error.message : String(error)
-          this.#d.log(`machine ${this.id}: ${reason}`)
+          this.#log(`failed: ${reason}`)
           if (this.#loop?.signal === signal) await this.stop({ state: 'failed', reason })
           return
         }
@@ -756,12 +774,28 @@ export class Machine {
     }
   }
 
+  /** Writes `message` about the machine to the kernel's log, naming it by its name, never by its address or user. */
+  #log(message: string): void {
+    this.#d.log(`machine ${this.#record.name} (${this.id}): ${message}`)
+  }
+
+  /**
+   * Whether the worker was shutting the machine down when last heard: over this connection, it said on its idle channel
+   * that it tried and had not said that failed, or the person had it shut down.
+   */
+  #halting(): boolean {
+    const shutdown = this.#idle?.shutdown
+    return this.#haltAsked || (shutdown !== undefined && shutdown.failed === undefined && shutdown.at !== this.#triedBefore)
+  }
+
   /**
    * One connection: says hello, claims the worker, sends what waited for it, then follows its events and offers its
-   * backends until the connection ends. Resolves `in_use` when another computer has the worker, and `switch` when it is
-   * to be replaced by this app's. A worker that speaks another protocol is only followed for the jobs it has.
+   * backends until the connection ends. Resolves `in_use` when another computer has the worker, `switch` when it is to
+   * be replaced by this app's, and once it was connected and went, `stopped` when the worker was shutting the machine
+   * down (`#halting`), else `lost`. A worker that speaks another protocol is only followed for the jobs it has. `again`
+   * says the loop was connected before, as the log tells.
    */
-  async #connect(takeOver: boolean, loop: AbortSignal): Promise<'lost' | 'in_use' | 'switch'> {
+  async #connect(takeOver: boolean, loop: AbortSignal, again: boolean): Promise<'lost' | 'stopped' | 'in_use' | 'switch'> {
     const connection = new AbortController()
     this.#connection = connection
     const signal = AbortSignal.any([loop, connection.signal])
@@ -769,7 +803,10 @@ export class Machine {
       this.#transport = this.#d.transport(this.#record.transport)
       this.#stopTransport = this.#transport.onState((state) => {
         if (state.state === 'lost') connection.abort(new Unreachable('到远程机器的通道断了'))
-        if (state.state === 'failed') void this.stop({ state: 'failed', reason: state.reason })
+        if (state.state === 'failed') {
+          this.#log(`failed: ${state.reason}`)
+          void this.stop({ state: 'failed', reason: state.reason })
+        }
       })
     }
     const { baseUrl, token } = await this.#transport.connect()
@@ -792,6 +829,7 @@ export class Machine {
     // Opened before the state is read, so no change after it is missed; one heard before the state answered is older.
     const events = await client.stream('/events')
     let state: WorkerState | undefined
+    let connected = false
     const follow = (async () => {
       for await (const { type, data } of events) {
         if (!state) continue
@@ -836,7 +874,12 @@ export class Machine {
         while (!(await this.#idleSettings(client)) || (await this.#mirror(client))) continue
       }
       this.#client = client
+      // A shutdown asked over an earlier connection was undone by the idle settings just sent.
+      this.#haltAsked = false
+      this.#triedBefore = this.#idle?.shutdown?.at
+      connected = true
       this.#set({ state: 'connected' })
+      this.#log(again ? 'reconnected' : 'connected')
       this.#began()
       // The idle settings just sent undid a shutdown at the cap the worker was told of in this session.
       this.#capCheck()
@@ -849,7 +892,13 @@ export class Machine {
       connection.abort(error)
       await follow.catch(() => undefined)
       if (connection.signal.reason === SWITCH) return 'switch'
-      throw error
+      if (!connected || loop.aborted || !(error instanceof Unreachable)) throw error
+      if (this.#halting()) {
+        this.#log('the connection went as its worker was shutting the machine down: stopped')
+        return 'stopped'
+      }
+      this.#log(`the connection went: ${error.message}`)
+      return 'lost'
     } finally {
       if (this.#client === client) this.#client = null
       this.#heardAt = Math.max(this.#heardAt, client.heardAt)
@@ -1102,6 +1151,7 @@ export class Machine {
    */
   async shutdown(): Promise<void> {
     await this.call('idleShutdown', [])
+    this.#haltAsked = true
   }
 
   /** Once the session reached its cap, a worker that shuts down when idle does so after its jobs; told once a session. */
@@ -1276,7 +1326,7 @@ export class Machine {
 
   /** The worker while connected; refused, saying why, otherwise. */
   #connected(): WorkerClient {
-    if (!this.#client) throw new Error(problemOf(this.#state))
+    if (!this.#client) throw new KernelError('unavailable', problemOf(this.#state))
     return this.#client
   }
 

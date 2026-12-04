@@ -29,6 +29,8 @@ export function machineLook(state: MachineState, now: number): { tone: Tone; lab
       return { tone: 'ok', label: '已连接' }
     case 'disconnected':
       return { tone: 'neutral', label: '已断开' }
+    case 'stopped':
+      return { tone: 'neutral', label: '已关机' }
     case 'failed':
       return { tone: 'danger', label: '连接失败' }
     case 'in_use':
@@ -264,6 +266,7 @@ function ConnectButton({ m }: { m: MachineInfo }) {
     case 'connected':
     case 'connecting':
     case 'lost':
+    case 'stopped':
       return (
         <IconButton label="断开" onClick={() => void api.machinesDisconnect(m.id).catch(act.failed)}>
           <Unlink />

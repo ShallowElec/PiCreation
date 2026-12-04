@@ -27,7 +27,8 @@ import {
 } from './shared/api'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
 import { DEFAULT_NET } from './shared/prefs'
-import { call as defineCall, CLIENT_HEADER } from './shared/rpc'
+import { call as defineCall, CLIENT_HEADER, KernelError } from './shared/rpc'
+import { Unreachable } from './machines/client'
 
 const TOKEN = 'test-token'
 const auth = { authorization: `Bearer ${TOKEN}` }
@@ -299,6 +300,27 @@ describe('the HTTP layer', () => {
       expect(await res.json()).toBe('tab-1')
       expect(await echo.calls.whoCalled()).toBeUndefined()
     } finally {
+      await own.close()
+    }
+  })
+
+  it.each([
+    ['a failure it can name in one line', new KernelError('unavailable', '远程机器已关机'), 503, 'warn'],
+    ['a machine out of reach in one line', new Unreachable('连接中断'), 503, 'warn'],
+    ['a bug with its stack', new Error('坏了'), 500, 'error'],
+  ] as const)('logs %s', async (_, error, status, level) => {
+    const failing = bindCalls({ fail: defineCall('view').returns() }, { fail: () => Promise.reject(error) })
+    const own = await serve({ ...kernel, dispatch: failing.dispatch }, { host: '127.0.0.1', port: 0 })
+    const logged = { warn: vi.spyOn(console, 'warn').mockReturnValue(), error: vi.spyOn(console, 'error').mockReturnValue() }
+    try {
+      const res = await fetch(`http://127.0.0.1:${own.port}/rpc/fail`, { method: 'POST', headers: auth })
+      expect(res.status).toBe(status)
+      expect(logged[level === 'warn' ? 'error' : 'warn']).not.toHaveBeenCalled()
+      expect(logged[level]).toHaveBeenCalledOnce()
+      expect(logged[level].mock.calls[0]?.includes(error)).toBe(level === 'error')
+    } finally {
+      logged.warn.mockRestore()
+      logged.error.mockRestore()
       await own.close()
     }
   })

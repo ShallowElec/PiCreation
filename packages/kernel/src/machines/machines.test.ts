@@ -145,6 +145,9 @@ interface Client {
   /** The standing time charged, to which project. */
   charged: { project: string | undefined; title: string; cost: Cost[] }[]
   budget: Cost | null
+  /** What it wrote to its log, and each reconnect's attempt in a row its wait was asked for. */
+  logs: string[]
+  attempts: number[]
   close(): Promise<void>
 }
 
@@ -224,8 +227,11 @@ async function client(name: string, data?: string, enabled = () => true): Promis
     name,
     enabled,
     emit: (state) => (told = state),
-    log: () => undefined,
-    retryMs: () => 20,
+    log: (message) => void made.logs.push(message),
+    retryMs: (attempt) => {
+      made.attempts.push(attempt)
+      return 20
+    },
   })
   const models = new MachineModels({
     machine: (id) => machines.machine(id),
@@ -257,6 +263,8 @@ async function client(name: string, data?: string, enabled = () => true): Promis
     approved: 0,
     charged: [],
     budget: null,
+    logs: [],
+    attempts: [],
     async close() {
       open.splice(open.indexOf(made), 1)
       await machines.close()
@@ -464,14 +472,110 @@ it('refuses a new run on a machine at its cap, offering to raise the cap on its 
   await expect(refused).rejects.toMatchObject({ fixes: [{ label: '提高上限', action: { kind: 'machineCard', machine: machine.id } }] })
 })
 
-it('keeps trying to reach a machine its worker began to shut down once the connection goes, not calling it disconnected', async () => {
+it('calls a machine its worker began to shut down at its cap stopped once the connection goes, keeping its session', async () => {
   relay = await startRelay(server.port)
   const c = await client('A')
   const machine = await billedMachine(c, { cap: { amount: 0, currency: 'CNY' }, idleShutdown: true })
   await vi.waitFor(() => expect(c.machines.list()[0]?.idle?.shutdown).toBeDefined(), WAIT)
   relay.cut()
-  await reaches(c, machine.id, 'lost')
+  await reaches(c, machine.id, 'stopped')
   expect(c.machines.list()[0]?.session).toBeDefined()
+})
+
+it.each<[string, (c: Client, liar: Liar, machine: string) => Promise<void>]>([
+  [
+    'its worker said it was shutting the machine down',
+    async (c, liar) => {
+      liar.send('idle', { since: 0, shutdownAt: 0, shutdown: { at: 1 } })
+      await vi.waitFor(() => expect(c.machines.list()[0]?.idle?.shutdown?.at).toBe(1), WAIT)
+    },
+  ],
+  ['the person had it shut down', (c, _, machine) => c.machines.shutdown(machine)],
+])(
+  'calls a machine stopped once the connection goes after %s, counting it up to then and trying it at the longest wait',
+  async (_, halt) => {
+    const c = await client('A')
+    const liar = await lyingWorker([])
+    relay = await startRelay(Number(new URL(liar.url).port))
+    try {
+      const machine = await billedMachine(c)
+      await reaches(c, machine.id, 'connected')
+      await halt(c, liar, machine.id)
+      relay.cut()
+      await reaches(c, machine.id, 'stopped')
+      expect(c.attempts).toContain(Infinity)
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() })
+      const cost = c.machines.list()[0]?.session?.cost
+      vi.setSystemTime(Date.now() + 60 * 60_000)
+      expect(c.machines.list()[0]?.session?.cost).toEqual(cost)
+      vi.useRealTimers()
+      // Started again on its platform, it is connected again as any machine is.
+      relay.restore()
+      await reaches(c, machine.id, 'connected')
+    } finally {
+      vi.useRealTimers()
+      await liar.close()
+    }
+  },
+)
+
+it('calls a machine lost, not stopped, when the connection goes after its worker told only a shutdown it outlived', async () => {
+  const c = await client('A')
+  const liar = await lyingWorker([])
+  const state = liar.answers['/rpc/workerState'] as object
+  // It tried before this connection was made, and still answers, as when the command did nothing.
+  liar.answers['/rpc/workerState'] = { ...state, idle: { since: 0, shutdownAt: 0, shutdown: { at: 1 } } }
+  relay = await startRelay(Number(new URL(liar.url).port))
+  try {
+    await billedMachine(c)
+    await vi.waitFor(() => expect(c.machines.list()[0]?.state.state).toBe('connected'), WAIT)
+    relay.cut()
+    await vi.waitFor(() => expect(c.machines.list()[0]?.state.state).toBe('lost'), WAIT)
+  } finally {
+    await liar.close()
+  }
+})
+
+it('starts the waits again from the shortest once a connection that went was made again', async () => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  const machine = await added(c)
+  relay.cut()
+  await vi.waitFor(() => expect(c.attempts.length).toBeGreaterThanOrEqual(3), WAIT)
+  relay.restore()
+  await reaches(c, machine.id, 'connected')
+  const before = c.attempts.length
+  relay.cut()
+  await vi.waitFor(() => expect(c.attempts.length).toBeGreaterThan(before), WAIT)
+  expect(c.attempts[before]).toBe(1)
+})
+
+it('writes each connect, drop, reconnect and stop of a machine to the log once, naming it and not its address', async () => {
+  const c = await client('A')
+  const liar = await lyingWorker([])
+  relay = await startRelay(Number(new URL(liar.url).port))
+  try {
+    const machine = await c.machines.add({ name: '机房', transport: { kind: 'direct', url: relay.url, token: TOKEN }, billed: false })
+    await reaches(c, machine.id, 'connected')
+    relay.cut()
+    await reaches(c, machine.id, 'lost')
+    relay.restore()
+    await reaches(c, machine.id, 'connected')
+    liar.send('idle', { since: 0, shutdownAt: 0, shutdown: { at: 1 } })
+    await vi.waitFor(() => expect(c.machines.list()[0]?.idle?.shutdown?.at).toBe(1), WAIT)
+    relay.cut()
+    await reaches(c, machine.id, 'stopped')
+    const named = `machine 机房 (${machine.id}): `
+    expect(c.logs).toEqual([
+      `${named}connected`,
+      expect.stringContaining(`${named}the connection went: `),
+      `${named}reconnected`,
+      `${named}the connection went as its worker was shutting the machine down: stopped`,
+    ])
+    expect(c.logs.join('\n')).not.toContain(new URL(relay.url).host)
+  } finally {
+    await liar.close()
+  }
 })
 
 it('tells the worker of the cap again after its settings change while the machine is still at its cap', async () => {
@@ -543,7 +647,7 @@ it('keeps the session of a machine whose shutdown never happened once the connec
     liar.send('idle', { since: 0, shutdownAt: 0, shutdown: { at: 1 } })
     await vi.waitFor(() => expect(c.machines.list()[0]?.idle?.shutdown?.at).toBe(1), WAIT)
     relay.cut()
-    await reaches(c, machine.id, 'lost')
+    await reaches(c, machine.id, 'stopped')
     const state = liar.answers['/rpc/workerState'] as object
     liar.answers['/rpc/workerState'] = { ...state, idle: { since: 0, shutdownAt: 2, shutdown: { at: 1, failed: 'Access denied' } } }
     relay.restore()
@@ -1184,6 +1288,8 @@ it('ends a run waiting for its machine to come back when the machine is removed'
   await ending
   await worker.dispatch('jobsCancel', [jobOf(handed)], {})
 })
+
+type Liar = Awaited<ReturnType<typeof lyingWorker>>
 
 /**
  * A worker that offers backend `fake`, and `escape`, whose plugin id is a path; any job of its makes `outputs`, having

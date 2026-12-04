@@ -93,7 +93,8 @@ function Away({ m, submitting }: { m: MachineInfo; submitting: boolean }) {
       )}
       <MachineChip m={m} />
       {m.billed && !submitting && <Chip>结果留在远程</Chip>}
-      {m.billed && <Chip tone="warn">仍在计费</Chip>}
+      {/* A machine that shut itself down is not paid for while it is off. */}
+      {m.billed && m.state.state !== 'stopped' && <Chip tone="warn">仍在计费</Chip>}
     </span>
   )
 }
