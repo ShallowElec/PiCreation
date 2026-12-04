@@ -28,7 +28,6 @@ import { Again, Close, Download, FolderOpen, Globe, Heart, IconButton, Import, P
 import { isEnter } from '../../keys'
 import { capabilityName } from '../../labels'
 import { CANVAS, placeAt, type Where } from '../../places/places'
-import { shell } from '../../shell'
 import { Reveal } from '../Reveal'
 import { useStore, type Store } from '../../store'
 import { SearchField, Switch } from '../../ui/inputs'
@@ -163,20 +162,12 @@ function Chips({ model: m, families }: { model: LibraryModel; families: Names['f
   )
 }
 
-/** Where its bytes are, the first place in the tip; on the desktop the button shows it in the file manager. */
+/** Where its bytes are, the first place in the tip; on the desktop app the button shows it in the file manager. */
 function Location({ model }: { model: LibraryModel }) {
   const [path, ...others] = model.locations
   if (path === undefined) return null
   const tip = others.length ? `${path}（另有 ${others.length} 处）` : path
-  return shell ? (
-    <IconButton label={tip} small onClick={() => void shell?.reveal(path).catch(act.failed)}>
-      <FolderOpen />
-    </IconButton>
-  ) : (
-    <span className="icon-button small" role="img" aria-label={tip} data-tip={tip}>
-      <FolderOpen />
-    </span>
-  )
+  return <Reveal path={path} tip={tip} small icon={<FolderOpen />} />
 }
 
 /** The backends that run it, or that none does yet. */

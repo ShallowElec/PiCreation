@@ -33,21 +33,32 @@ async function about() {
   return <About store={new Store(session as unknown as Session, { state: 'idle' })} />
 }
 
-const reveal = async (link?: string) => {
+const reveal = async (props: { link?: string; tip?: string } = {}) => {
   const { Reveal } = await import('./Reveal')
-  return <Reveal path="/projects/灯塔" {...(link ? { link } : {})} />
+  return <Reveal path="/projects/灯塔" {...props} />
 }
 
-it.each<[string, () => Promise<ReactNode>, string, () => void]>([
-  ['在文件夹中显示 as an icon button', () => reveal(), '在文件夹中显示', () => expect(shell.reveal).toHaveBeenCalledWith('/projects/灯塔')],
-  ['在文件夹中显示 as a link', () => reveal('link'), '在文件夹中显示', () => expect(shell.reveal).toHaveBeenCalledWith('/projects/灯塔')],
-  ['检查更新 in 关于', about, '检查更新', () => expect(shell.checkUpdates).toHaveBeenCalled()],
-])('a desktop-only control is marked in a browser and works in the desktop app: %s', async (_, render, name, done) => {
+const revealed = () => expect(shell.reveal).toHaveBeenCalledWith('/projects/灯塔')
+const needs = /^需要桌面应用/
+
+it.each<[string, () => Promise<ReactNode>, string, RegExp, () => void]>([
+  ['在文件夹中显示 as an icon button', () => reveal(), '在文件夹中显示', needs, revealed],
+  ['在文件夹中显示 as a link', () => reveal({ link: 'link' }), '在文件夹中显示', needs, revealed],
+  [
+    "a model's location, its path the tip",
+    () => reveal({ tip: '/projects/灯塔' }),
+    '/projects/灯塔',
+    /^\/projects\/灯塔；需要桌面应用才能在文件夹中显示$/,
+    revealed,
+  ],
+  ['检查更新 in 关于', about, '检查更新', needs, () => expect(shell.checkUpdates).toHaveBeenCalled()],
+])('a desktop-only control is marked in a browser and works in the desktop app: %s', async (_, render, name, tip, done) => {
   const browser = await page(render, false)
   const marked = browser.tagged('button').filter((b) => b['aria-disabled'] === 'true')
   expect(browser.said()).toContain(name)
   expect(marked).toHaveLength(1)
-  expect(marked[0]?.['data-tip']).toMatch(/^需要桌面应用/)
+  expect(marked[0]?.['data-tip']).toMatch(tip)
+  expect(marked[0]?.['aria-description']).toMatch(/^需要桌面应用[^；]*$/)
 
   const desktop = await page(render, true)
   expect(desktop.tagged('button').some((b) => b['aria-disabled'])).toBe(false)
