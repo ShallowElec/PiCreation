@@ -14,11 +14,12 @@ vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
-const FORM = { dataDir: '/workspace/picreation', rate: '', cap: '', currency: 'CNY', idleMinutes: 15 }
-const PLAIN = { dataDir: '/workspace/picreation', idleMinutes: 15 }
+const FORM = { dataDir: '/workspace/picreation', rate: '', cap: '', currency: 'CNY', idleMinutes: 15, idleShutdown: true }
+const PLAIN = { dataDir: '/workspace/picreation', idleMinutes: 15, idleShutdown: true }
 
 it.each([
   ['no rate: not billed', {}, PLAIN],
+  ['idle shutdown turned off: off', { idleShutdown: false }, { ...PLAIN, idleShutdown: false }],
   ['a rate: billed at it', { rate: '2.6' }, { ...PLAIN, rate: { amount: 2.6, currency: 'CNY' } }],
   [
     'a rate and a cap: both in the currency chosen',
@@ -148,15 +149,21 @@ async function installing() {
     return () => heard.delete(listener)
   }) as typeof api.on)
   let finish = (_: MachineInfo) => undefined as void
-  vi.spyOn(api, 'machineInstall').mockReturnValue(new Promise((resolve) => (finish = resolve)))
+  const install = vi.spyOn(api, 'machineInstall').mockReturnValue(new Promise((resolve) => (finish = resolve)))
   const { shown, trust } = adding()
   await shown.type('比如：A6000 租用', '机房')
   await trust('hunter2')
   await shown.click('安装')
   const tell = (part: Omit<MachineInstallStep, 'draft'>) => shown.settle(() => heard.forEach((h) => h({ draft: DRAFT, ...part })))
   const progress = () => Number(shown.tagged('span').find((s) => s.role === 'progressbar')?.['aria-valuenow'])
-  return { shown, tell, progress, finish: (machine: MachineInfo) => finish(machine) }
+  return { shown, install, tell, progress, finish: (machine: MachineInfo) => finish(machine) }
 }
+
+it('installs with idle shutdown on after the minutes shown, as 检查 shows it switched on unless turned off', async () => {
+  const { shown, install } = await installing()
+  expect(install).toHaveBeenCalledExactlyOnceWith(DRAFT, { dataDir: '/workspace/picreation', idleMinutes: 15, idleShutdown: true })
+  expect(String(shown.tagged('button').find((b) => b['aria-label'] === '空闲时关机')?.['aria-checked'])).toBe('true')
+})
 
 it('fills the install’s parts as the kernel tells them, then shows the machine 完成', async () => {
   const { shown, tell, progress, finish } = await installing()
@@ -179,6 +186,9 @@ it('fills the install’s parts as the kernel tells them, then shows the machine
   )
   expect(shown.text()).toContain('机房')
   expect(shown.said()).toContain('完成')
+  // Saved with idle shutdown off, the machine is not said to shut down after its minutes.
+  expect(shown.text()).toContain('空闲不关机')
+  expect(shown.text()).not.toContain('空闲 15 分钟关机')
 })
 
 it('fills the bundle’s part by the bytes sent, with their speed and the time left, and names where Node came from', async () => {

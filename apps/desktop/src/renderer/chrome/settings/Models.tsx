@@ -865,7 +865,7 @@ export function DownloadTo({ models, machines, close }: { models: LibraryModel[]
           : after !== undefined && after < 0
             ? `还差 ${bytes(-after)}`
             : m.state.state === 'in_use'
-              ? awayReason(m, 0)
+              ? awayReason(m)
               : undefined
         const send = (x: LibraryModel) =>
           (x.entry && sourceOf(x.entry) !== undefined ? api.machineDownload(m.id, x.id) : api.machineUpload(m.id, x.id)).catch(act.failed)
