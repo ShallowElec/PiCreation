@@ -180,12 +180,14 @@ export class MossLibrary implements Library {
   #modelItem(item: CatalogItem): LibraryItem {
     const targets = this.#plan(item).flatMap((i) => i.files.map((f) => ({ file: this.#fileOf(i, f.path), size: f.size })))
     const installed = item.files.every((f) => this.#present.has(this.#fileOf(item, f.path)))
+    // Downloading an item also fetches what it needs that is not there, which can be far more than its own files.
+    const fetched = targets.filter((t) => !this.#present.has(t.file)).reduce((sum, t) => sum + t.size, 0)
     return {
       id: item.id,
       kind: item.kind,
       name: item.name,
       ...(item.note ? { note: item.note } : {}),
-      size: item.files.reduce((sum, f) => sum + f.size, 0),
+      size: installed ? item.files.reduce((sum, f) => sum + f.size, 0) : fetched,
       ...this.#status(item.id, installed, targets),
       ...(item.recommended ? { recommended: true } : {}),
     }

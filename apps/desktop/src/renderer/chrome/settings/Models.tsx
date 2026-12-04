@@ -890,9 +890,10 @@ export function DownloadTo({ models, machines, close }: { models: LibraryModel[]
 
 /**
  * Where a model file backend `backend` offers can be downloaded to: this machine, with what its library's disk keeps
- * free once the file is there, and each connected machine whose worker runs the backend too, which downloads it
- * itself, keeping its reserve. Nothing starts until a place is picked, so one click never starts a download of
- * gigabytes the person has not seen the size of.
+ * free once the download is there, and each connected machine whose worker runs the backend too, which downloads it
+ * itself, keeping its reserve. The size is what downloading it fetches (`LibraryItem.size`), what it needs with it.
+ * Nothing starts until a place is picked, so one click never starts a download of gigabytes the person has not seen the
+ * size of.
  */
 function OfferedTo({
   item,
@@ -923,23 +924,28 @@ function OfferedTo({
     ...(disk ? { after: disk.free - size } : {}),
     pick: () => void act.library.download(item.id, backend),
   }
+  // Each machine's own library says what downloading there fetches, as it may hold some of what the model needs.
+  const sizes = [size]
   const remote = machines.flatMap((m): Place[] => {
     const there = `${backend}@${m.id}`
     if (m.state.state !== 'connected' || !m.engines.some((e) => e.id === there)) return []
-    const state = backends.find((b) => b.id === there)?.library?.items.find((i) => i.id === item.id)?.state
+    const theirs = backends.find((b) => b.id === there)?.library?.items.find((i) => i.id === item.id)
+    const state = theirs?.state
     const held = state === 'downloading' ? '下载中' : state === 'installed' || state === 'update' ? '已在这里' : undefined
+    if (!held) sizes.push(theirs?.size ?? size)
     return [
       {
         id: m.id,
         name: m.name,
         chips: <MachineChips m={m} />,
-        ...(m.disk ? { after: m.disk.free - RESERVE - size } : {}),
+        ...(m.disk ? { after: m.disk.free - RESERVE - (theirs?.size ?? size) } : {}),
         ...(held ? { held } : {}),
         pick: () => void act.library.download(item.id, there),
       },
     ]
   })
-  return <PlaceMenu places={[here, ...remote]} {...(item.size === undefined ? {} : { size: item.size })} close={close} />
+  const same = item.size !== undefined && sizes.every((s) => s === item.size)
+  return <PlaceMenu places={[here, ...remote]} {...(same ? { size: item.size } : {})} close={close} />
 }
 
 /**

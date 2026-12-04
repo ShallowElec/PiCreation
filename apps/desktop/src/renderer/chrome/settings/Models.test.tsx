@@ -302,6 +302,21 @@ it.each([
   expect(call).toHaveBeenCalledExactlyOnceWith('download', ['Wan 2.2'], on)
 })
 
+it('offers a model to a connected machine by what its own library fetches there, which may hold part of what it needs', async () => {
+  const call = vi.spyOn(api, 'libraryCall').mockClear().mockResolvedValue(undefined)
+  vi.spyOn(api, 'libraryDisk').mockResolvedValue({ free: 100e9, total: 500e9 })
+  const here = backend('comfyui', 'Wan 2.2')
+  here.library.items[1]!.size = 15.4e9
+  const there = backend(`comfyui@${ROOM.id}`, 'Wan 2.2')
+  there.library.items[1]!.size = 5.4e9
+  const room = { ...machine(ROOM.id, ROOM.name, 10e9), engines: [{ id: there.id, name: 'ComfyUI', ready: true }] }
+  const shown = mount(<Offered store={offering([here, there], [room])} />)
+  await shown.click('下载')
+  await shown.settle()
+  await shown.click(ROOM.name)
+  expect(call).toHaveBeenCalledExactlyOnceWith('download', ['Wan 2.2'], there.id)
+})
+
 it('an empty library offers each way in: the recommended models, a folder to import, and each other tool’s folder found', async () => {
   const empty: ModelsPage = { ...PAGE, models: [], total: 0 }
   vi.spyOn(api, 'queryModels').mockResolvedValue(empty)
