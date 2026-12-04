@@ -1256,8 +1256,10 @@ it('cancels a task’s job as the kernel stops, and leaves a picture’s running
   await first.close()
   stop.abort(new Error('应用退出'))
   await Promise.all([expect(task).rejects.toThrow('应用退出'), expect(picture.done).rejects.toThrow('应用退出')])
-  // The cancel waits in the machine's file for the next start, which sends it first.
-  await vi.waitFor(async () => expect(await readFile(join(first.folder, 'machines.json'), 'utf8')).toContain(taskJob), WAIT)
+  // The cancel waits in the machine's file for the next start, which sends it first. It names the job,
+  // or only the key it was submitted under when the kernel stopped before the worker's answer came: the next start
+  // finds the job by that key, which the cancelled event below shows.
+  await vi.waitFor(async () => expect(await readFile(join(first.folder, 'machines.json'), 'utf8')).toMatch(/"op":\s*"cancel"/), WAIT)
   await client('A', first.folder)
 
   expect((await cancelled).at(-1)?.type).toBe('cancelled')
