@@ -267,6 +267,23 @@ describe('ModelLibrary', () => {
     })
   })
 
+  it.each([
+    ['the app downloaded each of its files whole, as a bundle of configs a plugin lends to single-file models', true, undefined],
+    ['its files came from elsewhere', false, true],
+  ])('calls a model folder of configs and no weights incomplete unless %s', async (_, fetched, incomplete) => {
+    const bundle = join(dir, 'data/models/OpenMOSS-Team--MOSS-Image-SFT')
+    const files = ['model_index.json', 'transformer/config.json', 'vae/config.json', 'tokenizer/tokenizer.json']
+    for (const file of files) {
+      await mkdir(dirname(join(bundle, file)), { recursive: true })
+      await writeFile(join(bundle, file), '{}')
+    }
+    const library = await open()
+    for (const file of fetched ? files : []) await library.downloaded(join(bundle, file), { url: `https://hub.example/${file}` })
+    await library.rescan()
+    const entry = library.list().find((e) => e.path === bundle)
+    expect(library.about(entry!.id).incomplete).toBe(incomplete)
+  })
+
   it('lists a finished download with where it came from, the mirror that served it and the card its asker gave it', async () => {
     const library = await open()
     const file = await safetensors(join(dir, 'data/models/film.safetensors'), LORA)
@@ -625,7 +642,7 @@ describe('the 模型库 query', () => {
   })
 
   it.each([
-    ['only the configs a cancelled download left', ['transformer/config.json', 'vae/config.json'], 'incomplete'],
+    ['only the configs a copy cut short left', ['transformer/config.json', 'vae/config.json'], 'incomplete'],
     [
       'a component’s config without its weights',
       ['transformer/config.json', 'transformer/model.safetensors', 'vae/config.json'],

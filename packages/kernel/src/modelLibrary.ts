@@ -199,8 +199,9 @@ const counted = (path: string) => path.includes('/') && WEIGHT.test(path)
 
 /**
  * Whether a diffusers folder, by the paths of its files relative to it with `/`, lacks weights it needs: it has none,
- * or a component folder holds a model's `config.json` and no weights, as a download called off leaves the configs that
- * come first. Its tokenizer and scheduler have configs of other names and no weights.
+ * or a component folder holds a model's `config.json` and no weights, as a copy cut short or a download called off by
+ * another tool leaves the configs that come first. Its tokenizer and scheduler have configs of other names and no
+ * weights.
  */
 function lacksWeights(paths: string[]): boolean {
   const weights = paths.filter(counted)
@@ -833,7 +834,10 @@ export class ModelLibrary {
         .map((f) => relative(dir, join(f.parentPath, f.name)).split(sep))
         .filter((parts) => !parts.some((p) => p.startsWith('.')))
         .map((parts) => parts.join('/'))
-      const short = entries.some((e) => e.name === 'model_index.json') && lacksWeights(paths)
+      // Files the app downloaded whole one by one were each asked for as they are, such as the configs and tokenizer of
+      // a bundle a plugin lends to single-file models, and a cancel deletes what it downloaded: no remains of a model.
+      const fetched = paths.every((p) => this.#saved.sources[join(dir, ...p.split('/'))] !== undefined)
+      const short = entries.some((e) => e.name === 'model_index.json') && !fetched && lacksWeights(paths)
       seen.push({
         path: dir,
         folder: true,
