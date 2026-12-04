@@ -746,6 +746,12 @@ button:disabled {
   transition-delay: 350ms;
 }
 
+/* One tip at a time: over a part with a tip of its own, such as a chip in the billing pill, that part's tip wins. */
+[data-tip]:has([data-tip]:hover)::after {
+  opacity: 0;
+  transition-delay: 0s;
+}
+
 /* ---- the recipe bar ---- */
 
 .bar-anchor {
@@ -1308,6 +1314,12 @@ fieldset.bar-fields {
   display: flex;
   gap: 6px;
   margin-left: auto;
+}
+
+/* A fix such as 设置引擎 stays one line; the foot wraps the actions under the status instead. */
+.bar-actions > .link {
+  flex: none;
+  white-space: nowrap;
 }
 
 /* Whether the recipe can run here, left of the actions: 就绪 stays quiet, what it lacks is warm. */
@@ -4355,6 +4367,22 @@ input.number {
   display: inline-flex;
 }
 
+.machine-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* An error with a long path or a loader's message: it breaks anywhere and shows four lines, the rest in its tip. */
+.machine-problem {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 .machine-part {
   display: flex;
   flex-direction: column;
@@ -4679,9 +4707,23 @@ input.number {
   gap: 8px;
 }
 
+/* A host key's fingerprint has no place to break: its chip keeps to the card's width and the fingerprint wraps, whole and
+   selectable, as it is compared with and copied from the provider's page. */
 .add-keys .ui-chip {
+  box-sizing: border-box;
+  max-width: 100%;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+.add-keys .ui-chip > :not(.ui-mono) {
+  flex: none;
+  white-space: nowrap;
+}
+
+.add-keys .ui-chip .ui-mono {
+  min-width: 0;
+  user-select: text;
 }
 
 .add-scan-failed {

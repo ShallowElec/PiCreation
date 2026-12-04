@@ -15,6 +15,8 @@ import { useStore, type Store } from '../../store'
 import { Switch } from '../../ui/inputs'
 import { Card, Chip, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
 import { Meter, SegmentedProgress } from '../../ui/meters'
+import { IdleShutdown } from './MachineBilling'
+import { GpuChips, Problem } from './Machines'
 import { bytes, timeLeft, typedAmount } from './primitives'
 
 type Step = 'connect' | 'check' | 'install' | 'done'
@@ -149,9 +151,6 @@ const Later = ({ n, title, text }: { n: number; title: string; text: string }) =
     <p className="quiet">{text}</p>
   </StepCard>
 )
-
-/** An error the kernel gave, on the step it belongs to. */
-const Problem = ({ text }: { text: string | null }) => (text ? <p className="engine-problem bad">{text}</p> : null)
 
 /** A value read from what was typed or found, with its label above and a check once it is good. */
 const Field = ({ label, children }: { label: string; children: ReactNode }) => (
@@ -407,13 +406,14 @@ export function installOptions(form: {
   cap: string
   currency: string
   idleMinutes: number
+  idleShutdown: boolean
 }): InstallOptions | null {
   const rate = typedAmount(form.rate)
   const cap = typedAmount(form.cap)
   if (!form.dataDir.startsWith('/') || rate === undefined || cap === undefined) return null
-  const { dataDir, idleMinutes, currency } = form
-  if (rate === null) return { dataDir, idleMinutes }
-  return { dataDir, idleMinutes, rate: { amount: rate, currency }, ...(cap !== null && { cap: { amount: cap, currency } }) }
+  const { dataDir, idleMinutes, idleShutdown, currency } = form
+  if (rate === null) return { dataDir, idleMinutes, idleShutdown }
+  return { dataDir, idleMinutes, idleShutdown, rate: { amount: rate, currency }, ...(cap !== null && { cap: { amount: cap, currency } }) }
 }
 
 /** 检查: what the machine has, and where and at what rate its worker is installed. */
@@ -437,11 +437,12 @@ function Survey({
   const [currency, setCurrency] = useState('CNY')
   const [cap, setCap] = useState('')
   const [idle, setIdle] = useState(15)
+  // On unless turned off: a rented machine added and then forgotten would otherwise go on billing.
+  const [idleShutdown, setIdleShutdown] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [checking, setChecking] = useState(false)
   const amount = typedAmount(rate)
-  const options = installOptions({ dataDir, rate, cap, currency, idleMinutes: idle })
-  const gpu = probe.gpus[0]
+  const options = installOptions({ dataDir, rate, cap, currency, idleMinutes: idle, idleShutdown })
 
   const again = () => {
     setChecking(true)
@@ -459,14 +460,9 @@ function Survey({
         <Field label="glibc">{probe.glibc ?? '未知'}</Field>
         <Field label="系统内核">{probe.kernel}</Field>
       </span>
-      {gpu ? (
+      {probe.gpus.length ? (
         <span className="engine-chips">
-          <Chip tone="ok" icon={<EngineIcon />}>
-            {gpu.name}
-          </Chip>
-          <Chip>{bytes(gpu.memoryMiB * MiB)}</Chip>
-          {probe.cuda && <Chip>CUDA {probe.cuda}</Chip>}
-          {probe.gpus.length > 1 && <Chip>共 {probe.gpus.length} 块显卡</Chip>}
+          <GpuChips gpus={probe.gpus.map((g) => ({ name: g.name, bytes: g.memoryMiB * MiB }))} cuda={probe.cuda} />
         </span>
       ) : (
         <Chip tone="warn">没有找到 NVIDIA 显卡</Chip>
@@ -526,18 +522,7 @@ function Survey({
           <input value={cap} inputMode="decimal" placeholder="不限" disabled={!open} onChange={(e) => setCap(e.target.value)} />
         </label>
       )}
-      <div className="add-row">
-        <span className="add-field-label">空闲关机</span>
-        <span className="add-stepper">
-          <IconButton label="少 5 分钟" small disabled={!open || idle <= 5} onClick={() => setIdle(idle - 5)}>
-            −
-          </IconButton>
-          <span className="ui-mono">{idle} 分钟</span>
-          <IconButton label="多 5 分钟" small disabled={!open || idle >= 240} onClick={() => setIdle(idle + 5)}>
-            +
-          </IconButton>
-        </span>
-      </div>
+      <IdleShutdown on={idleShutdown} minutes={idle} disabled={!open} onSwitch={setIdleShutdown} onMinutes={setIdle} />
       <Problem text={error} />
       {open && (
         <div className="add-actions">
@@ -601,7 +586,7 @@ function Install({
           <span className="engine-chips">
             {probe?.gpus[0] && <Chip icon={<EngineIcon />}>{probe.gpus[0].name}</Chip>}
             {added.rate && <Chip tone="warn">{money(added.rate)}/时</Chip>}
-            {added.idleMinutes !== undefined && <Chip>空闲 {added.idleMinutes} 分钟关机</Chip>}
+            {added.idleShutdown ? <Chip>空闲 {added.idleMinutes} 分钟关机</Chip> : <Chip>空闲不关机</Chip>}
           </span>
           <p className="quiet">引擎在第一次用到时安装。</p>
           <div className="add-actions">
