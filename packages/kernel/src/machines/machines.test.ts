@@ -299,6 +299,16 @@ function job(steps: number, init?: string): Job {
   return { node: 'n', recipe, inputs: init ? [{ role: 'init', node: 'i', asset: `${'a'.repeat(64)}.png` }] : [] }
 }
 
+/** A video of the fake's video model, which reports no share of its own and says how long its jobs typically take. */
+function video(): Job {
+  const { recipe } = job(1)
+  return {
+    node: 'n',
+    recipe: { ...recipe, output: 'video', model: 'fake-video', width: 240, height: 240, duration: 2, fps: 8 },
+    inputs: [],
+  }
+}
+
 interface Ran {
   made: Made[]
   /** What the run handed over once its job was submitted, its key handed over before not counted. */
@@ -308,8 +318,8 @@ interface Ran {
   phases: string[]
   /** The phase shown as the run handed its job over; the job's own progress comes after. */
   phaseHanded?: string
-  /** What it reported last. */
-  last?: RunProgress
+  /** Everything it reported, in order. */
+  progress: RunProgress[]
 }
 
 /** Runs `j` on `c`'s backends, from `from` if given; `made` takes what it made, as a project stores it. */
@@ -325,7 +335,7 @@ function generate(
   } = {},
 ): { ran: Ran; done: Promise<void> } {
   let hand = (_: JobState) => undefined as void
-  const ran: Ran = { made: [], handed: new Promise((resolve) => (hand = resolve)), states: [], phases: [] }
+  const ran: Ran = { made: [], handed: new Promise((resolve) => (hand = resolve)), states: [], phases: [], progress: [] }
   let phase: string | undefined
   const done = c.backends
     .runner(() => options.init ?? null)
@@ -333,7 +343,7 @@ function generate(
       signal: options.signal ?? new AbortController().signal,
       progress: (p) => {
         phase = p.phase
-        ran.last = p
+        ran.progress.push(p)
         if (p.phase) ran.phases.push(p.phase)
         options.progress?.()
       },
@@ -818,19 +828,43 @@ it('stops saying the connection is gone once it is back, for a job still queued 
   // A long run holds the worker's GPU, so the next job waits in its queue and sends no progress of its own.
   const ahead = generate(c, job(400), { signal: stop.signal })
   await ahead.ran.handed
-  const { ran, done } = generate(c, job(2), { signal: stop.signal })
+  // A model with a typical time, whose share would otherwise be estimated from the time gone by.
+  const { ran, done } = generate(c, video(), { signal: stop.signal })
   const state = await ran.handed
   expect(await listed(state)).toBe('queued')
-  const share = ran.last?.fraction
+  const share = ran.progress.at(-1)?.fraction
+  const cut = ran.progress.length
   relay.cut()
-  await vi.waitFor(() => expect(ran.last?.phase).toBe(AWAY), WAIT)
+  await vi.waitFor(() => expect(ran.progress.at(-1)?.phase).toBe(AWAY), WAIT)
   relay.restore()
   await reaches(c, machine.id, 'connected')
-  await vi.waitFor(() => expect(ran.last?.phase).toBeUndefined(), WAIT)
-  expect(ran.last?.fraction).toBe(share)
+  await vi.waitFor(() => expect(ran.progress.at(-1)?.phase).toBeUndefined(), WAIT)
+  const since = ran.progress.slice(cut)
+  expect(since.map((p) => p.fraction)).toEqual(since.map(() => share))
   expect(await listed(state)).toBe('queued')
   stop.abort(new Error('取消'))
   await Promise.allSettled([ahead.done, done])
+})
+
+it('keeps the share a running job reached, estimated from its time, while the connection is gone', async () => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  await added(c)
+  let cut = -1
+  const { ran, done } = generate(c, video(), {
+    progress: () => {
+      // The job's own first report, which has no share, so the share shown is estimated from the time gone by.
+      if (cut >= 0 || ran.progress.at(-1)?.phase !== '排队中') return
+      cut = ran.progress.length
+      relay.cut()
+    },
+  })
+  await vi.waitFor(() => expect(ran.phases).toContain(AWAY), WAIT)
+  relay.restore()
+  await done
+  const share = ran.progress[cut - 1]?.fraction ?? 0
+  expect(share).toBeGreaterThan(0)
+  expect(Math.min(...ran.progress.slice(cut).map((p) => p.fraction))).toBeGreaterThanOrEqual(share)
 })
 
 /**
