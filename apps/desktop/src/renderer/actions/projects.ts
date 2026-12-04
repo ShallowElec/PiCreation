@@ -77,8 +77,6 @@ export const projects = {
     if (path) toast(`已导出「${p.name}」`, ACTION_MS, { label: '在文件夹中显示', run: () => void shell?.reveal(path).catch(failed) })
   },
 
-  reveal: (p: Listed): void => void shell?.reveal(p.dir).catch(failed),
-
   /** Moves the project to the trash; `listed` lists the projects again, after the move and after 撤销. */
   async trash(p: Listed, listed: () => void): Promise<void> {
     const { batch } = await api.trashProject(p.dir)

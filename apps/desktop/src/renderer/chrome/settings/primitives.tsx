@@ -169,7 +169,7 @@ export function bytes(n: number | undefined): string {
 export function PortInput({ value, label, onChange }: { value: number; label: string; onChange(port: number): void }) {
   return (
     <input
-      className="pref-input port"
+      className="pref-input port-field"
       defaultValue={value}
       inputMode="numeric"
       aria-label={label}

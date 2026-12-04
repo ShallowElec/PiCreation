@@ -8,7 +8,7 @@ import * as act from '../../actions'
 import { api } from '../../bridge'
 import { bytes } from '../../chrome/settings/primitives'
 import * as icon from '../../icons'
-import { shell } from '../../shell'
+import { Reveal } from '../../chrome/Reveal'
 import type { Island } from './layout'
 import type { LibraryState } from './Library'
 
@@ -48,11 +48,7 @@ export function ProjectBar({ island, library }: { island: Island; library: Libra
             <icon.Sweep />
           </icon.IconButton>
         )}
-        {shell && (
-          <icon.IconButton label="在文件夹中显示" onClick={() => act.projects.reveal(p)}>
-            <icon.Folder />
-          </icon.IconButton>
-        )}
+        <Reveal path={p.dir} />
         {p.elsewhere ? (
           // The folder is the user's own, so the library only stops listing it.
           <icon.IconButton
