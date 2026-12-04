@@ -122,6 +122,24 @@ it('sends the password to trust the machine once, and opens 检查 with the disk
   expect(calls.trust).toHaveBeenLastCalledWith(DRAFT, undefined)
 })
 
+it('shows each download source’s host once, with the addresses tested there in its tip', async () => {
+  const { shown, calls, trust } = adding()
+  calls.probe.mockResolvedValue({
+    ...PROBE,
+    urls: [
+      { url: 'https://github.com/releases/a', reachable: true, seconds: 0.2 },
+      { url: 'https://huggingface.co/x', reachable: true, seconds: 0.3 },
+      { url: 'https://github.com/archive/b', reachable: false, seconds: null },
+    ],
+  })
+  await trust('hunter2')
+  expect(shown.text().split('github.com')).toHaveLength(2)
+  expect(shown.text()).toContain('部分连不上')
+  expect(shown.tagged('span').find((s) => s['data-tip']?.includes('github.com'))?.['data-tip']).toBe(
+    'https://github.com/releases/a\nhttps://github.com/archive/b  连不上',
+  )
+})
+
 it('keeps the host keys read when going back from 检查 to 连接', async () => {
   const { shown, calls, trust } = adding()
   await trust('hunter2')

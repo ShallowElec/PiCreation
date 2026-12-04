@@ -261,11 +261,12 @@ export const modelTypeSchema = z.strictObject({ kind: kindSchema.optional(), arc
 export type ModelType = z.infer<typeof modelTypeSchema>
 
 /**
- * How a model of the 模型库 stands: `partial` lacks parts it needs (`LibraryModel.missing`), `update` has a newer
- * version on its site, `unrecognised` is a file nothing could name, `identifying` a model folder whose identity is
- * still being worked out from its weights, until which a recipe on another machine cannot name it.
+ * How a model of the 模型库 stands: `partial` lacks parts it needs (`LibraryModel.missing`), `incomplete` is a model
+ * folder without weights its configs call for, `update` has a newer version on its site, `unrecognised` is a file
+ * nothing could name, `identifying` a model folder whose identity is still being worked out from its weights, until
+ * which a recipe on another machine cannot name it.
  */
-export type ModelState = 'ready' | 'partial' | 'downloading' | 'identifying' | 'update' | 'unrecognised'
+export type ModelState = 'ready' | 'partial' | 'incomplete' | 'downloading' | 'identifying' | 'update' | 'unrecognised'
 
 /** Where a model is from: the app's downloads, a folder or file imported, another tool's folder shared, or a platform. */
 export type ModelOrigin = 'downloaded' | 'imported' | 'shared' | 'cloud'

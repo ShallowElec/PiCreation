@@ -392,6 +392,16 @@ const hostName = (url: string) => {
   }
 }
 
+/**
+ * The probe's sources by host, in the order first tested: the mirror and site rules name several addresses on one host
+ * (a GitHub release and its archive, a mirror's paths for PyPI and for Hugging Face), which are one chip.
+ */
+function hosts<T extends { url: string }>(urls: T[]): { host: string; urls: T[] }[] {
+  const by = new Map<string, T[]>()
+  for (const u of urls) by.set(hostName(u.url), [...(by.get(hostName(u.url)) ?? []), u])
+  return [...by].map(([host, urls]) => ({ host, urls }))
+}
+
 /** The folder the worker keeps everything in, on a disk: the one the kernel suggests or the person picked. */
 const folderOn = (mount: string) => `${mount.replace(/\/$/, '')}/picreation`
 
@@ -490,12 +500,17 @@ function Survey({
         <div className="add-keys">
           <span className="add-field-label">下载源</span>
           <span className="engine-chips">
-            {probe.urls.map((u) => (
-              <Chip key={u.url} icon={<StatusDot tone={u.reachable ? 'ok' : 'danger'} />}>
-                {hostName(u.url)}
-                {!u.reachable && <span>连不上</span>}
-              </Chip>
-            ))}
+            {hosts(probe.urls).map(({ host, urls }) => {
+              const reached = urls.filter((u) => u.reachable).length
+              return (
+                <span key={host} className="add-source" data-tip={urls.map((u) => (u.reachable ? u.url : `${u.url}  连不上`)).join('\n')}>
+                  <Chip icon={<StatusDot tone={reached === urls.length ? 'ok' : reached ? 'warn' : 'danger'} />}>
+                    {host}
+                    {reached < urls.length && <span>{reached ? '部分连不上' : '连不上'}</span>}
+                  </Chip>
+                </span>
+              )
+            })}
           </span>
         </div>
       )}

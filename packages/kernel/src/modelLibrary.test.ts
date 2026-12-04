@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, utimes, writeFile
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { API_VERSION, type Contributes, type Manifest } from '@picreation/plugin-api'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -265,6 +265,23 @@ describe('ModelLibrary', () => {
         ]) as unknown,
       })
     })
+  })
+
+  it.each([
+    ['the app downloaded each of its files whole, as a bundle of configs a plugin lends to single-file models', true, undefined],
+    ['its files came from elsewhere', false, true],
+  ])('calls a model folder of configs and no weights incomplete unless %s', async (_, fetched, incomplete) => {
+    const bundle = join(dir, 'data/models/OpenMOSS-Team--MOSS-Image-SFT')
+    const files = ['model_index.json', 'transformer/config.json', 'vae/config.json', 'tokenizer/tokenizer.json']
+    for (const file of files) {
+      await mkdir(dirname(join(bundle, file)), { recursive: true })
+      await writeFile(join(bundle, file), '{}')
+    }
+    const library = await open()
+    for (const file of fetched ? files : []) await library.downloaded(join(bundle, file), { url: `https://hub.example/${file}` })
+    await library.rescan()
+    const entry = library.list().find((e) => e.path === bundle)
+    expect(library.about(entry!.id).incomplete).toBe(incomplete)
   })
 
   it('lists a finished download with where it came from, the mirror that served it and the card its asker gave it', async () => {
@@ -622,6 +639,29 @@ describe('the 模型库 query', () => {
     expect(models).toHaveLength(1)
     expect(models[0]!.state).toBe(lacks.length ? 'partial' : 'ready')
     expect(models[0]!.missing?.map((m) => m.kind) ?? []).toEqual(lacks)
+  })
+
+  it.each([
+    ['only the configs a copy cut short left', ['transformer/config.json', 'vae/config.json'], 'incomplete'],
+    [
+      'a component’s config without its weights',
+      ['transformer/config.json', 'transformer/model.safetensors', 'vae/config.json'],
+      'incomplete',
+    ],
+    [
+      'every component’s weights, and a tokenizer and scheduler that have none',
+      ['transformer/config.json', 'transformer/model.safetensors', 'tokenizer/tokenizer_config.json', 'scheduler/scheduler_config.json'],
+      'ready',
+    ],
+  ])('tells whether a diffusers folder holding %s has the weights it needs', async (_, files, state) => {
+    const pipe = join(dir, 'data/models/pipe')
+    for (const file of files) {
+      await mkdir(dirname(join(pipe, file)), { recursive: true })
+      await writeFile(join(pipe, file), file)
+    }
+    await writeFile(join(pipe, 'model_index.json'), JSON.stringify({ _class_name: 'SomePipeline' }))
+    const k = await start()
+    expect((await k.queryModels({})).models).toMatchObject([{ locations: [pipe], state }])
   })
 
   it('counts each facet’s values as if that facet asked for nothing, and every other facet as asked', async () => {
