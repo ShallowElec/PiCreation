@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { DownloadInfo, DownloadRequest } from '@picreation/plugin-api'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MossLibrary, type LibraryHooks } from './library.ts'
 
 const sha256 = 'a'.repeat(64)
@@ -57,7 +57,7 @@ afterEach(() => rm(dir, { recursive: true, force: true }))
 
 /**
  * A started library over `dir`, offline, with the files `present` in its model folder and the queue's downloads `list`;
- * `cancelled` collects the downloads it calls off.
+ * `queued` collects the requests it queues, `cancelled` the downloads it calls off.
  */
 async function started(present: string[] = [], list: Partial<DownloadInfo>[] = []) {
   const models = join(dir, 'models')
@@ -66,8 +66,14 @@ async function started(present: string[] = [], list: Partial<DownloadInfo>[] = [
     await writeFile(join(models, file), 'x'.repeat(CATALOG.items.flatMap((i) => i.files).find((f) => file.endsWith(f.path))!.size))
   }
   const cancelled: string[] = []
+  const queued: DownloadRequest[] = []
   const hooks = {
-    downloads: { list: () => list, onProgress: () => () => {}, cancel: (id: string) => cancelled.push(id) },
+    downloads: {
+      list: () => list,
+      onProgress: () => () => {},
+      cancel: (id: string) => cancelled.push(id),
+      enqueue: (request: DownloadRequest) => (queued.push(request), Promise.resolve(`d${queued.length}`)),
+    },
     models: { dir: models, onChange: () => () => {} },
     gpu: { devices: () => Promise.resolve([]) },
     net: { fetch: () => Promise.reject(new Error('offline')) },
@@ -75,7 +81,7 @@ async function started(present: string[] = [], list: Partial<DownloadInfo>[] = [
   } as unknown as LibraryHooks
   const library = new MossLibrary(dir, hooks)
   await library.start()
-  return { library, cancelled }
+  return { library, cancelled, queued }
 }
 
 /** The requests a started library over `dir`, offline, queues for `id`, once it has queued one or failed. */
@@ -125,6 +131,15 @@ describe('the moss library', () => {
   ])('offers a model at the bytes downloading it fetches: %s', async (_, present, size) => {
     const { library } = await started(present)
     expect(library.state().items.find((i) => i.id === 'model')?.size).toBe(size)
+  })
+
+  it('puts each download of an item in a group of its own, as cancelling one deletes what its group finished', async () => {
+    const { library, queued } = await started()
+    library.download('lora')
+    await vi.waitFor(() => expect(queued).toHaveLength(1))
+    library.download('lora')
+    await vi.waitFor(() => expect(queued).toHaveLength(2))
+    expect(queued[0]!.group!.id).not.toBe(queued[1]!.group!.id)
   })
 
   it('calls off a model’s download through its own file alone, as a file it needs may be a part of another download', async () => {

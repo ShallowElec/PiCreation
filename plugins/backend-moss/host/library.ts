@@ -291,6 +291,7 @@ export class MossLibrary implements Library {
   async #downloadModel(id: string): Promise<void> {
     const item = this.#catalog.items.find((i) => i.id === id)
     if (!item) throw new Error('列表中已没有此项')
+    const group = { id: `${item.id}:${randomUUID()}`, name: item.name }
     for (const owner of this.#plan(item)) {
       for (const file of owner.files) {
         if (this.#present.has(this.#fileOf(owner, file.path))) continue
@@ -300,8 +301,9 @@ export class MossLibrary implements Library {
           file: [owner.repo.replace('/', '--'), ...file.path.split('/')].join('/'),
           into: 'models',
           name: owner.files.length === 1 ? owner.name : file.path,
-          // What it needs comes with the item, so the queue shows them as one download in parts.
-          group: { id: item.id, name: item.name },
+          // What it needs comes with the item, so the queue shows them as one download in parts; a group of its own,
+          // as a cancel deletes what its group finished, and an earlier download of the item may still be listed.
+          group,
           size: file.size,
           sha256: file.sha256,
           model: {
