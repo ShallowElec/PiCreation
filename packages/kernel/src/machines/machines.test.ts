@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { BackendCatalog, Cost, JobState, Made } from '@picreation/plugin-api'
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
-import { Backends, type BackendCalls, type GenerateHooks, type Job } from '../backend'
+import { Backends, type BackendCalls, type GenerateHooks, type Job, type RunProgress } from '../backend'
 import { codec } from '../codec'
 import { serve, type Server } from '../http'
 import { createKernel, type Kernel } from '../kernel'
@@ -15,7 +15,7 @@ import type { HeldModel } from '../modelLibrary'
 import { RequestFolders } from '../requestFolders'
 import type { BackendInfo } from '../shared/api'
 import type { AskAnswer, AskRequest } from '../shared/ask'
-import { AWAY_SUBMITTING, type MachineInfo, type MachinesState } from '../shared/calls/machines'
+import { AWAY, AWAY_SUBMITTING, type MachineInfo, type MachinesState } from '../shared/calls/machines'
 import type { JobEvent, JobSummary } from '../shared/calls/worker'
 import type { DownloadsState, LibraryEntry, NetSettings } from '../shared/models'
 import { DEFAULT_NET } from '../shared/prefs'
@@ -299,6 +299,16 @@ function job(steps: number, init?: string): Job {
   return { node: 'n', recipe, inputs: init ? [{ role: 'init', node: 'i', asset: `${'a'.repeat(64)}.png` }] : [] }
 }
 
+/** A video of the fake's video model, which reports no share of its own and says how long its jobs typically take. */
+function video(): Job {
+  const { recipe } = job(1)
+  return {
+    node: 'n',
+    recipe: { ...recipe, output: 'video', model: 'fake-video', width: 240, height: 240, duration: 2, fps: 8 },
+    inputs: [],
+  }
+}
+
 interface Ran {
   made: Made[]
   /** What the run handed over once its job was submitted, its key handed over before not counted. */
@@ -308,6 +318,8 @@ interface Ran {
   phases: string[]
   /** The phase shown as the run handed its job over; the job's own progress comes after. */
   phaseHanded?: string
+  /** Everything it reported, in order. */
+  progress: RunProgress[]
 }
 
 /** Runs `j` on `c`'s backends, from `from` if given; `made` takes what it made, as a project stores it. */
@@ -323,7 +335,7 @@ function generate(
   } = {},
 ): { ran: Ran; done: Promise<void> } {
   let hand = (_: JobState) => undefined as void
-  const ran: Ran = { made: [], handed: new Promise((resolve) => (hand = resolve)), states: [], phases: [] }
+  const ran: Ran = { made: [], handed: new Promise((resolve) => (hand = resolve)), states: [], phases: [], progress: [] }
   let phase: string | undefined
   const done = c.backends
     .runner(() => options.init ?? null)
@@ -331,6 +343,7 @@ function generate(
       signal: options.signal ?? new AbortController().signal,
       progress: (p) => {
         phase = p.phase
+        ran.progress.push(p)
         if (p.phase) ran.phases.push(p.phase)
         options.progress?.()
       },
@@ -805,6 +818,53 @@ it('waits while the connection is gone, then picks the run up from the events it
   await done
   expect(ran.phases).toContain('连接中断，任务在远程继续')
   expect(ran.made).toHaveLength(1)
+})
+
+it('stops saying the connection is gone once it is back, for a job still queued on the worker, keeping its share done', async () => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  const machine = await added(c)
+  const stop = new AbortController()
+  // A long run holds the worker's GPU, so the next job waits in its queue and sends no progress of its own.
+  const ahead = generate(c, job(400), { signal: stop.signal })
+  await ahead.ran.handed
+  // A model with a typical time, whose share would otherwise be estimated from the time gone by.
+  const { ran, done } = generate(c, video(), { signal: stop.signal })
+  const state = await ran.handed
+  expect(await listed(state)).toBe('queued')
+  const share = ran.progress.at(-1)?.fraction
+  const cut = ran.progress.length
+  relay.cut()
+  await vi.waitFor(() => expect(ran.progress.at(-1)?.phase).toBe(AWAY), WAIT)
+  relay.restore()
+  await reaches(c, machine.id, 'connected')
+  await vi.waitFor(() => expect(ran.progress.at(-1)?.phase).toBeUndefined(), WAIT)
+  const since = ran.progress.slice(cut)
+  expect(since.map((p) => p.fraction)).toEqual(since.map(() => share))
+  expect(await listed(state)).toBe('queued')
+  stop.abort(new Error('取消'))
+  await Promise.allSettled([ahead.done, done])
+})
+
+it('keeps the share a running job reached, estimated from its time, while the connection is gone', async () => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  await added(c)
+  let cut = -1
+  const { ran, done } = generate(c, video(), {
+    progress: () => {
+      // The job's own first report, which has no share, so the share shown is estimated from the time gone by.
+      if (cut >= 0 || ran.progress.at(-1)?.phase !== '排队中') return
+      cut = ran.progress.length
+      relay.cut()
+    },
+  })
+  await vi.waitFor(() => expect(ran.phases).toContain(AWAY), WAIT)
+  relay.restore()
+  await done
+  const share = ran.progress[cut - 1]?.fraction ?? 0
+  expect(share).toBeGreaterThan(0)
+  expect(Math.min(...ran.progress.slice(cut).map((p) => p.fraction))).toBeGreaterThanOrEqual(share)
 })
 
 /**
