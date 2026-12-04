@@ -1,6 +1,8 @@
 /** The row an engine build, model file or node pack a backend offers appears as, alike in 引擎与平台 and in Models. */
+import type { ReactNode } from 'react'
 import type { LibraryItem } from '@picreation/plugin-api'
 import * as act from '../../actions'
+import { IconMenu } from '../../canvas/controls'
 import { Chip, Stat, Status } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
 import { bytes } from './primitives'
@@ -18,8 +20,17 @@ const PACK_STATE: Record<LibraryItem['state'], string> = { ...LIBRARY_STATE, dow
 /**
  * One engine build, model file or node pack backend `backend` can fetch: what it is, where
  * it stands, and the one thing to do next. A downloaded model is deleted from the model library's list, which holds it.
+ * With `downloadTo`, 下载 opens the menu it draws, of the places to download to, rather than starting at once.
  */
-export function LibraryRow({ item, backend }: { item: LibraryItem; backend: string }) {
+export function LibraryRow({
+  item,
+  backend,
+  downloadTo,
+}: {
+  item: LibraryItem
+  backend: string
+  downloadTo?: (close: () => void) => ReactNode
+}) {
   const lib = act.library
   const progress = item.progress
   const pack = item.kind === 'node'
@@ -65,11 +76,14 @@ export function LibraryRow({ item, backend }: { item: LibraryItem; backend: stri
         )}
       </div>
       <span className="links">
-        {item.state === 'available' && (
-          <button className="link" onClick={() => void lib.download(item.id, backend)}>
-            {pack ? '安装' : '下载'}
-          </button>
-        )}
+        {item.state === 'available' &&
+          (downloadTo ? (
+            <IconMenu label="下载">{downloadTo}</IconMenu>
+          ) : (
+            <button className="link" onClick={() => void lib.download(item.id, backend)}>
+              {pack ? '安装' : '下载'}
+            </button>
+          ))}
         {item.state === 'failed' && (
           <button className="link" onClick={() => void lib.download(item.id, backend)}>
             重试

@@ -13,9 +13,10 @@ import { placeAt } from '../../places/places'
 import { DownloadTo, draggedOf, FacetColumn, familyNames, Models, ModelTile, OFFERED, Offered } from './Models'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
-// checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
+// checks the window for a focused iframe on each commit, an open menu listens to it for Escape, and `act` warns unless
+// told it runs in a test.
 vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
@@ -254,18 +255,51 @@ const backend = (id: string, model: string) => {
   return { id, name: id, plugin: id, ready: true, offers: {}, library }
 }
 
+/** The page's state with the backends `backends` and, with remote machines on, the machines `machines`. */
+const offering = (backends: unknown[], machines: MachineInfo[] = []) => {
+  const store = new Store(
+    {
+      runs: [],
+      backend: { backends },
+      preferences: { remoteMachines: machines.length > 0 },
+      principal: { scopes: ['view', 'manage'] },
+    } as unknown as Session,
+    { state: 'idle' },
+  )
+  store.set({ machines: { keyProtection: 'vault', machines } })
+  return store
+}
+
 it('offers the model files of every backend, and fetches each from its own', async () => {
   const call = vi.spyOn(api, 'libraryCall').mockResolvedValue(undefined)
-  const session = {
-    runs: [],
-    backend: { backends: [backend('comfyui', 'Wan 2.2'), backend('moss', 'MOSS-Image')] },
-  }
-  const shown = mount(<Offered store={new Store(session as unknown as Session, { state: 'idle' })} />)
+  vi.spyOn(api, 'libraryDisk').mockResolvedValue({ free: 100e9, total: 500e9 })
+  const shown = mount(<Offered store={offering([backend('comfyui', 'Wan 2.2'), backend('moss', 'MOSS-Image')])} />)
   expect(shown.text()).toContain('MOSS-Image')
   expect(shown.text()).toContain('Wan 2.2')
   expect(shown.text()).not.toContain('Wan 2.2 引擎')
   await shown.click('下载')
+  await shown.click('本机')
   expect(call).toHaveBeenCalledWith('download', ['Wan 2.2'], 'comfyui')
+})
+
+it.each([
+  ['this machine', '本机', 'comfyui'],
+  ['a connected machine whose worker runs the backend', '机房', `comfyui@${ROOM.id}`],
+])('下载 on an offered model shows where it can go, and starts it only once %s is picked', async (_, place, on) => {
+  const call = vi.spyOn(api, 'libraryCall').mockClear().mockResolvedValue(undefined)
+  vi.spyOn(api, 'libraryDisk').mockResolvedValue({ free: 100e9, total: 500e9 })
+  const offered = backend('comfyui', 'Wan 2.2')
+  offered.library.items[1]!.size = 15.4e9
+  const room = { ...ROOM, engines: [{ id: `comfyui@${ROOM.id}`, name: 'ComfyUI', ready: true }] }
+  const shown = mount(<Offered store={offering([offered], [room])} />)
+  await shown.click('下载')
+  await shown.settle()
+  expect(call).not.toHaveBeenCalled()
+  expect(shown.text()).toContain('15.4 GB')
+  expect(shown.text()).toContain('84.6 GB')
+  expect(shown.said()).toEqual(expect.arrayContaining(['本机', '机房']))
+  await shown.click(place)
+  expect(call).toHaveBeenCalledExactlyOnceWith('download', ['Wan 2.2'], on)
 })
 
 it('an empty library offers each way in: the recommended models, a folder to import, and each other tool’s folder found', async () => {

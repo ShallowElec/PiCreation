@@ -19,7 +19,7 @@ import {
   type ModelsPage,
   sourceOf,
 } from '@picreation/kernel/shared/models'
-import type { ModelCard, ModelKind, Price } from '@picreation/plugin-api'
+import type { LibraryItem, ModelCard, ModelKind, Price } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Choice, IconMenu, MenuAction } from '../../canvas/controls'
@@ -871,43 +871,131 @@ function SelectionBar({
  * machine downloads itself; any other is sent from this machine.
  */
 export function DownloadTo({ models, machines, close }: { models: LibraryModel[]; machines: MachineInfo[]; close(): void }) {
+  const places = machines.map((m): Place => {
+    const need = models.filter((x) => !x.machines.some((p) => p.machine === m.id && p.present))
+    const send = (x: LibraryModel) =>
+      (x.entry && sourceOf(x.entry) !== undefined ? api.machineDownload(m.id, x.id) : api.machineUpload(m.id, x.id)).catch(act.failed)
+    return {
+      id: m.id,
+      name: m.name,
+      chips: <MachineChips m={m} />,
+      ...(m.disk ? { after: m.disk.free - RESERVE - need.reduce((sum, x) => sum + x.size, 0) } : {}),
+      ...(need.length ? {} : { held: '已在这里' }),
+      ...(m.state.state === 'in_use' ? { away: awayReason(m) } : {}),
+      pick: () => need.forEach((x) => void send(x)),
+    }
+  })
+  return <PlaceMenu places={places} close={close} />
+}
+
+/**
+ * Where a model file backend `backend` offers can be downloaded to: this machine, with what its library's disk keeps
+ * free once the file is there, and each connected machine whose worker runs the backend too, which downloads it
+ * itself, keeping its reserve. Nothing starts until a place is picked, so one click never starts a download of
+ * gigabytes the person has not seen the size of.
+ */
+function OfferedTo({
+  item,
+  backend,
+  backends,
+  machines,
+  close,
+}: {
+  item: LibraryItem
+  backend: string
+  backends: BackendInfo['backends']
+  machines: MachineInfo[]
+  close(): void
+}) {
+  const [disk, setDisk] = useState<{ free: number } | null>(null)
+  useEffect(() => {
+    let gone = false
+    void act.downloads.disk().then((d) => !gone && setDisk(d))
+    return () => {
+      gone = true
+    }
+  }, [])
+  const size = item.size ?? 0
+  const here: Place = {
+    id: 'here',
+    name: '本机',
+    chips: <Chip>本机</Chip>,
+    ...(disk ? { after: disk.free - size } : {}),
+    pick: () => void act.library.download(item.id, backend),
+  }
+  const remote = machines.flatMap((m): Place[] => {
+    const there = `${backend}@${m.id}`
+    if (m.state.state !== 'connected' || !m.engines.some((e) => e.id === there)) return []
+    const state = backends.find((b) => b.id === there)?.library?.items.find((i) => i.id === item.id)?.state
+    const held = state === 'downloading' ? '下载中' : state === 'installed' || state === 'update' ? '已在这里' : undefined
+    return [
+      {
+        id: m.id,
+        name: m.name,
+        chips: <MachineChips m={m} />,
+        ...(m.disk ? { after: m.disk.free - RESERVE - size } : {}),
+        ...(held ? { held } : {}),
+        pick: () => void act.library.download(item.id, there),
+      },
+    ]
+  })
+  return <PlaceMenu places={[here, ...remote]} {...(item.size === undefined ? {} : { size: item.size })} close={close} />
+}
+
+/**
+ * A place the 下载到 menu offers: its chips and the room left there once the download is in; `held` says it has it
+ * already or is getting it, `away` why it takes nothing now.
+ */
+interface Place {
+  /** A machine's id, `here` for this one. */
+  id: string
+  name: string
+  chips: ReactNode
+  after?: number
+  held?: string
+  away?: string
+  pick(): void
+}
+
+const MachineChips = ({ m }: { m: MachineInfo }) => (
+  <>
+    <MachineChip m={m} />
+    <RateChip m={m} />
+  </>
+)
+
+/**
+ * The 下载到 menu, with `size`, what is downloaded, when it is the same wherever it goes. A place with too little room
+ * left cannot be picked, as the download would fail on a full disk.
+ */
+function PlaceMenu({ places, size, close }: { places: Place[]; size?: number; close(): void }) {
   return (
     <>
-      <div className="menu-head">下载到</div>
-      {machines.map((m) => {
-        const need = models.filter((x) => !x.machines.some((p) => p.machine === m.id && p.present))
-        const after = m.disk && m.disk.free - RESERVE - need.reduce((sum, x) => sum + x.size, 0)
-        const why = !need.length
-          ? '已在这里'
-          : after !== undefined && after < 0
-            ? `还差 ${bytes(-after)}`
-            : m.state.state === 'in_use'
-              ? awayReason(m)
-              : undefined
-        const send = (x: LibraryModel) =>
-          (x.entry && sourceOf(x.entry) !== undefined ? api.machineDownload(m.id, x.id) : api.machineUpload(m.id, x.id)).catch(act.failed)
+      <div className="menu-head">
+        下载到
+        {size !== undefined && <Chip>{bytes(size)}</Chip>}
+      </div>
+      {places.map((p) => {
+        const why = p.held ?? (p.after !== undefined && p.after < 0 ? `还差 ${bytes(-p.after)}` : p.away)
         return (
           <button
-            key={m.id}
+            key={p.id}
             className="menu-item download-to"
             role="menuitem"
-            aria-label={m.name}
+            aria-label={p.name}
             disabled={why !== undefined}
             onClick={() => {
               close()
-              need.forEach((x) => void send(x))
+              p.pick()
             }}
           >
-            <span className="place-name">
-              <MachineChip m={m} />
-              <RateChip m={m} />
-            </span>
+            <span className="place-name">{p.chips}</span>
             {why ? (
               <span className="quiet-inline">{why}</span>
             ) : (
-              after !== undefined && (
+              p.after !== undefined && (
                 <Stat label="下完后剩" mono>
-                  {bytes(after)}
+                  {bytes(p.after)}
                 </Stat>
               )
             )}
@@ -1072,6 +1160,10 @@ function Folders({ store, disk, withFound }: { store: Store; disk: Record<string
  */
 export function Offered({ store }: { store: Store }) {
   const backends = useStore(store, (s) => s.backend.backends)
+  // With remote machines off, nothing offers one.
+  const on = useStore(store, (s) => s.preferences.remoteMachines)
+  const { machines } = useMachines(store, on)
+  const remote = on ? (machines?.machines ?? []) : []
   const offers = backends.map((b) => ({ b, items: offeredItems(b) })).filter(({ items }) => items.length > 0)
   return offers.map(({ b, items }) => (
     <Group
@@ -1086,7 +1178,12 @@ export function Offered({ store }: { store: Store }) {
     >
       <ul className="library">
         {items.map((item) => (
-          <LibraryRow key={item.id} item={item} backend={b.id} />
+          <LibraryRow
+            key={item.id}
+            item={item}
+            backend={b.id}
+            downloadTo={(close) => <OfferedTo item={item} backend={b.id} backends={backends} machines={remote} close={close} />}
+          />
         ))}
       </ul>
     </Group>
