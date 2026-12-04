@@ -161,7 +161,7 @@ button.ui-chip[aria-pressed='true'] {
 /*
  * A control only the desktop app has (DesktopOnly): greyed out however it is drawn, and still, unlike a disabled one, the
  * pointer and the keyboard bring up its tip. `button…[aria-disabled]` outranks the hover of the icon button and the link
- * it is drawn as.
+ * it is drawn as; a field it is drawn as keeps its own background.
  */
 button.desktop-only[aria-disabled] {
   position: relative;
@@ -169,7 +169,7 @@ button.desktop-only[aria-disabled] {
   color: var(--sr-t4);
 }
 
-button.desktop-only[aria-disabled]:hover {
+button.desktop-only[aria-disabled]:not(.pref-input):hover {
   background: none;
   color: var(--sr-t4);
   text-decoration: none;

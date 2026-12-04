@@ -1,12 +1,13 @@
 /**
  * 本机连接, in 通用: the loopback port the shell starts the kernel on, which the browser extension and agents' HTTP
- * configs keep. Only the shell has one; a kernel run from the command line listens where its `--port` says.
+ * configs keep. Only the shell has one; a kernel run from the command line listens where its `--port` says, so a page in
+ * a browser shows the port's field marked as the desktop app's.
  */
 import { useEffect, useState } from 'react'
 import type { LocalPort } from '../../../shared/shell'
 import * as act from '../../actions'
 import { shell } from '../../shell'
-import { Status } from '../../ui/labels'
+import { DesktopOnly, Status } from '../../ui/labels'
 import { Group, PortInput, Row } from './primitives'
 
 /** The shell's kernel port, null in a browser and until the shell answers, and how to set it for the next launch. */
@@ -31,11 +32,15 @@ function portNote({ port, asked, listening }: LocalPort): string {
 
 export function LocalConnection() {
   const [local, change] = useLocalPort()
-  if (!local) return null
+  if (shell && !local) return null
   return (
     <Group title="本机连接" note="浏览器扩展和外部 Agent 通过这个端口连接这台电脑上的 PiCreation，每次请求仍要令牌。">
-      <Row label="端口" note={portNote(local)} detail={<PortTaken local={local} />}>
-        <PortInput value={local.port} label="本机端口" onChange={change} />
+      <Row label="端口" note={local && portNote(local)} detail={local && <PortTaken local={local} />}>
+        {local ? (
+          <PortInput value={local.port} label="本机端口" onChange={change} />
+        ) : (
+          <DesktopOnly look="pref-input port" label="本机端口" why="命令行启动的内核用 --port 指定端口" />
+        )}
       </Row>
     </Group>
   )

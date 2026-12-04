@@ -13,7 +13,17 @@ const shell = {
   reveal: vi.fn((_path: string) => Promise.resolve()),
   checkUpdates: vi.fn(() => Promise.resolve()),
   previous: () => Promise.resolve(null),
+  localPort: () => Promise.resolve({ port: 47800, asked: 47800, listening: 47800 }),
   versions: { electron: '1', chromium: '1' },
+}
+
+/** What `render` draws in a browser's page or, with `desktop`, in the desktop app's. */
+async function page(render: () => Promise<ReactNode>, desktop: boolean) {
+  vi.resetModules()
+  vi.clearAllMocks()
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, ...(desktop ? { picreationShell: shell } : {}) })
+  const { mount } = await import('../fakeDom')
+  return mount(await render())
 }
 
 /** The 通用 section's 关于 with nothing to update yet. */
@@ -33,22 +43,30 @@ it.each<[string, () => Promise<ReactNode>, string, () => void]>([
   ['在文件夹中显示 as a link', () => reveal('link'), '在文件夹中显示', () => expect(shell.reveal).toHaveBeenCalledWith('/projects/灯塔')],
   ['检查更新 in 关于', about, '检查更新', () => expect(shell.checkUpdates).toHaveBeenCalled()],
 ])('a desktop-only control is marked in a browser and works in the desktop app: %s', async (_, render, name, done) => {
-  const page = async (desktop: boolean) => {
-    vi.resetModules()
-    vi.clearAllMocks()
-    vi.stubGlobal('window', { HTMLIFrameElement: class {}, ...(desktop ? { picreationShell: shell } : {}) })
-    const { mount } = await import('../fakeDom')
-    return mount(await render())
-  }
-
-  const browser = await page(false)
+  const browser = await page(render, false)
   const marked = browser.tagged('button').filter((b) => b['aria-disabled'] === 'true')
   expect(browser.said()).toContain(name)
   expect(marked).toHaveLength(1)
   expect(marked[0]?.['data-tip']).toMatch(/^需要桌面应用/)
 
-  const desktop = await page(true)
+  const desktop = await page(render, true)
   expect(desktop.tagged('button').some((b) => b['aria-disabled'])).toBe(false)
   await desktop.click(name)
   done()
+})
+
+it("本机连接's port is marked in a browser and is a field in the desktop app", async () => {
+  const connection = async () => {
+    const { LocalConnection } = await import('./settings/LocalConnection')
+    return <LocalConnection />
+  }
+
+  const browser = await page(connection, false)
+  const marked = browser.tagged('button').filter((b) => b['aria-disabled'] === 'true')
+  expect(marked.map((b) => [b['aria-label'], b['data-tip']])).toEqual([['本机端口', '需要桌面应用：命令行启动的内核用 --port 指定端口']])
+
+  const desktop = await page(connection, true)
+  await desktop.settle()
+  expect(desktop.tagged('button')).toEqual([])
+  expect(desktop.tagged('input').map((i) => i['aria-label'])).toEqual(['本机端口'])
 })
