@@ -10,7 +10,8 @@
  * `--host` and `--port` are where the kernel always listens, or with `--next-free-port` the next free port above a taken
  * one; turning on remote access through the admin channel adds a second listener for the network (see `remote.ts`). `--tls-cert` and `--tls-key` make the first one HTTPS.
  *
- * A shell that starts it with an IPC channel (`child_process.fork`) hears `{ type: 'ready', port }` once it listens, or
+ * A shell that starts it with an IPC channel (`child_process.fork`, with JSON serialization: a shell's V8 may not read
+ * the kernel's structured clones) hears `{ type: 'ready', port }` once it listens, or
  * `{ type: 'failed', message }`, and `{ type: 'proxy', proxy }` with the user's proxy at start and whenever it changes; it
  * shuts down after the last save when told `{ type: 'shutdown' }` or when the shell goes away. Started with
  * `--keychain`, the kernel keeps its secrets with the shell's OS keychain, asking it `{ type: 'keychain', id, op, data }`
