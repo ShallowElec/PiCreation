@@ -3,6 +3,8 @@
   "compilerOptions": {
     "types": ["node", "electron-vite/node"],
     "allowImportingTsExtensions": true,
+    // playwright.config.ts imports tools/no-power/guard.mjs; its types are inferred, not checked.
+    "allowJs": true,
     "resolveJsonModule": true
   },
   "include": [
