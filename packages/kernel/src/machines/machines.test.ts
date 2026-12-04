@@ -306,6 +306,8 @@ interface Ran {
   /** Everything it handed over, in order. */
   states: JobState[]
   phases: string[]
+  /** The phase shown as the run handed its job over; the job's own progress comes after. */
+  phaseHanded?: string
 }
 
 /** Runs `j` on `c`'s backends, from `from` if given; `made` takes what it made, as a project stores it. */
@@ -322,11 +324,13 @@ function generate(
 ): { ran: Ran; done: Promise<void> } {
   let hand = (_: JobState) => undefined as void
   const ran: Ran = { made: [], handed: new Promise((resolve) => (hand = resolve)), states: [], phases: [] }
+  let phase: string | undefined
   const done = c.backends
     .runner(() => options.init ?? null)
     .generate(j, {
       signal: options.signal ?? new AbortController().signal,
       progress: (p) => {
+        phase = p.phase
         if (p.phase) ran.phases.push(p.phase)
         options.progress?.()
       },
@@ -334,7 +338,10 @@ function generate(
       ...(options.from ? { from: options.from } : {}),
       submitted: (_, state) => {
         ran.states.push(state)
-        if (jobOf(state)) hand(state)
+        if (jobOf(state)) {
+          ran.phaseHanded = phase
+          hand(state)
+        }
       },
       made: async (_, made) => {
         ran.made.push({
@@ -827,6 +834,7 @@ it('submits again once the connection is back when it went with the answer to a 
   relay.restore()
   await done
   expect(ran.phases).toContain(AWAY_SUBMITTING)
+  expect(ran.phaseHanded).toBeUndefined()
   expect(ran.made).toHaveLength(1)
   expect(new Set(jobs)).toEqual(new Set([jobOf(await ran.handed)]))
 })

@@ -1399,7 +1399,12 @@ export class Machine {
         handed = { machine: this.id, key }
       }
       const job = handed.job ?? (await this.#submitted(remote, request, handed.key, call))
-      if (handed.job === undefined) call.submitted({ machine: this.id, key: handed.key, job } satisfies Handed)
+      if (handed.job === undefined) {
+        // The job is on the machine now, so a phase shown while waiting to submit is no longer true; the job's own
+        // progress may be a while coming, as it waits in the worker's queue or loads its model.
+        call.progress({ fraction: 0 })
+        call.submitted({ machine: this.id, key: handed.key, job } satisfies Handed)
+      }
       return await this.#followed(job, request, call)
     } finally {
       void this.#tryUpdate()
