@@ -481,6 +481,34 @@ describe('Downloads as pages see them', () => {
     expect(await readdir(join(dir, 'shared'))).toEqual(['mine.safetensors'])
   })
 
+  it.each([
+    ['still downloading', false],
+    ['done already', true],
+  ])('a file two downloads share, %s, is kept when the first is cancelled, and the second completes with it', async (_, done) => {
+    const { queue, until } = await open()
+    const first = { id: 'sft', name: 'SFT' }
+    const second = { id: 'base', name: 'Base' }
+    hold = true
+    const shared = queue.add('test', { ...request('encoder'), group: first })
+    expect(queue.add('test', { ...request('encoder'), group: second })).toBe(shared)
+    if (done) {
+      release()
+      await queue.finished(shared)
+      hold = true
+    }
+    const own = queue.add('test', { ...request('sft'), group: first })
+    const other = queue.add('test', { ...request('base'), group: second })
+    await until((list) => list.some((d) => d.id === own && d.bytes >= CHUNK))
+    await queue.cancel(own)
+    release()
+    await Promise.all([queue.finished(shared), queue.finished(other)])
+    expect(await readFile(join(dir, 'encoder'))).toEqual(content)
+    expect(queue.groups(dir).map((g) => [g.name, g.state, g.parts.map((p) => p.name)])).toEqual([
+      ['Base', 'done', ['encoder', 'base']],
+      ['SFT', 'cancelled', ['sft']],
+    ])
+  })
+
   it('clears a download in parts only once none of its files is still to finish', async () => {
     const { queue } = await open()
     await queue.finished(queue.add('test', { ...request('a'), group: M }))

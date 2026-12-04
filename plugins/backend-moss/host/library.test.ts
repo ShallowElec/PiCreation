@@ -126,4 +126,16 @@ describe('the moss library', () => {
     const { library } = await started(present)
     expect(library.state().items.find((i) => i.id === 'model')?.size).toBe(size)
   })
+
+  it('calls off a model’s download through its own file alone, as a file it needs may be a part of another download', async () => {
+    const { library, cancelled } = await started(
+      [],
+      [
+        { id: 'vae', file: join(dir, 'models/Comfy-Org--MOSS-Image/vae/flux2-vae_small.safetensors'), state: 'running' },
+        { id: 'own', file: join(dir, 'models/someone--model/model.safetensors'), state: 'queued' },
+      ],
+    )
+    library.cancel('model')
+    expect(cancelled).toEqual(['own'])
+  })
 })

@@ -86,6 +86,11 @@ interface Item extends Wanted {
   found?: true
   /** The outermost folder made for the file, absolute, which a cancel removes again once it is empty. */
   made?: string
+  /**
+   * The other downloads that asked for the file while it was under way (`add`), first first: when the download it is a
+   * part of is cancelled, it goes on as a part of the first of them that still wants it, rather than being deleted.
+   */
+  also?: Asker[]
   /** The source that delivered most of its last attempt. */
   source?: { id: string; name: string }
   /** The sources, by id, whose attempts failed, which a retry does not take again. */
@@ -93,6 +98,9 @@ interface Item extends Wanted {
   /** When it was done, in ms since the epoch. */
   ended?: number
 }
+
+/** Who asked for a file, as much as says which download it is a part of (`keyOf`). */
+type Asker = Pick<Item, 'owner' | 'folder' | 'group'>
 
 /** A download under way: how to stop it, and what it last said. */
 interface Running {
@@ -126,7 +134,7 @@ const HISTORY_S = 60
  * Which download a file is a part of: its model folder, whose files are one model; else the group its asker named by an
  * id of its own (`group.id`), never by what the group is called, which two downloads may share; else itself.
  */
-const keyOf = (item: Item) =>
+const keyOf = (item: Asker & Pick<Item, 'id'>) =>
   item.folder !== undefined
     ? `folder:${item.folder}`
     : item.group !== undefined
@@ -344,9 +352,13 @@ export class Downloads {
     if (same && active(same)) {
       // Else the folder would count as there while this file of it is still downloading.
       if (wanted.folder !== undefined && same.folder === undefined) {
+        this.#alsoFor(same, { owner: same.owner, ...(same.group ? { group: same.group } : {}) })
         const group = wanted.group !== undefined ? { group: wanted.group } : {}
         Object.assign(same, { folder: wanted.folder, name: wanted.name }, group, wanted.model ? { model: wanted.model } : {})
         this.#changed(true)
+      } else {
+        const folder = wanted.folder !== undefined ? { folder: wanted.folder } : {}
+        this.#alsoFor(same, { owner, ...folder, ...(wanted.group !== undefined ? { group: wanted.group } : {}) })
       }
       // This file alone: the others of a download in parts were paused as they were.
       if (same.state === 'paused') {
@@ -362,6 +374,13 @@ export class Downloads {
     this.#changed(true)
     this.#pump()
     return id
+  }
+
+  /** Notes that download `asker`, unless it is the one `item` is a part of already, wants `item` too. */
+  #alsoFor(item: Item, asker: Asker): void {
+    const key = keyOf({ ...asker, id: item.id })
+    if (key === keyOf(item) || item.also?.some((a) => keyOf({ ...a, id: item.id }) === key)) return
+    item.also = [...(item.also ?? []), asker]
   }
 
   /**
@@ -419,12 +438,37 @@ export class Downloads {
   /**
    * Stops the download the file `id` is a part of for good and deletes what it had: every file of it, done ones too,
    * as what is left of a download called off is no model (a pipeline's configs without its weights would be listed as
-   * one), less those it found there, and the folders it made once they are empty.
+   * one), less those it found there, and the folders it made once they are empty. A file another download asked for
+   * too is neither stopped nor deleted but goes on as a part of that one (`also`), and the files this one asked other
+   * downloads for are no longer wanted by it.
    */
   async cancel(id: string): Promise<void> {
     const members = this.#members(id)
-    if (members.every((i) => i.state === 'done' || i.state === 'cancelled')) return
-    await Promise.all(members.map((i) => this.#cancel(i)))
+    const key = keyOf(members[0]!)
+    const wanted = (i: Item) => i.also?.some((a) => keyOf({ ...a, id: i.id }) === key)
+    if (members.every((i) => i.state === 'done' || i.state === 'cancelled') && !this.#items.some(wanted)) return
+    for (const item of this.#items.filter(wanted)) {
+      const rest = item.also!.filter((a) => keyOf({ ...a, id: item.id }) !== key)
+      if (rest.length) item.also = rest
+      else delete item.also
+    }
+    const left = members.filter((i) => !this.#handOn(i))
+    if (left.length < members.length) this.#changed(true)
+    await Promise.all(left.map((i) => this.#cancel(i)))
+  }
+
+  /** Makes `item`, of a download being cancelled, a part of the first other download that asked for it; false with none. */
+  #handOn(item: Item): boolean {
+    const next = item.also?.[0]
+    if (!next || item.state === 'cancelled') return false
+    if (item.also!.length > 1) item.also = item.also!.slice(1)
+    else delete item.also
+    item.owner = next.owner
+    if (next.folder !== undefined) item.folder = next.folder
+    else delete item.folder
+    if (next.group !== undefined) item.group = next.group
+    else delete item.group
+    return true
   }
 
   /** The files of the download the file `id` is a part of, itself among them. */

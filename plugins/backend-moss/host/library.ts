@@ -321,16 +321,27 @@ export class MossLibrary implements Library {
     }
   }
 
+  /**
+   * Calls off an item's download through one of its files, as the queue cancels a download's files as one: the item's
+   * own, else one it needs. A file it needs may be a part of another download, which cancelling it would call off.
+   */
   cancel(id: string): void {
     const item = this.#catalog.items.find((i) => i.id === id)
-    const targets = id.startsWith('engine:')
-      ? (this.#saved.release?.assets ?? [])
-          .filter((a) => `engine:${variantOf(a.name, this.#os)}` === id)
-          .map((a) => this.#archiveOf(a.name))
-      : item
-        ? this.#plan(item).flatMap((i) => i.files.map((f) => this.#fileOf(i, f.path)))
-        : []
-    for (const d of this.#hooks.downloads.list()) if (active(d) && targets.includes(d.file)) this.#hooks.downloads.cancel(d.id)
+    const files = (items: CatalogItem[]) => items.flatMap((i) => i.files.map((f) => this.#fileOf(i, f.path)))
+    const list = this.#hooks.downloads.list()
+    if (id.startsWith('engine:')) {
+      const archives = (this.#saved.release?.assets ?? [])
+        .filter((a) => `engine:${variantOf(a.name, this.#os)}` === id)
+        .map((a) => this.#archiveOf(a.name))
+      for (const d of list) if (active(d) && archives.includes(d.file)) this.#hooks.downloads.cancel(d.id)
+      return
+    }
+    if (!item) return
+    const own = files([item])
+    const needed = files(this.#plan(item))
+    const download =
+      list.find((d) => d.state !== 'cancelled' && own.includes(d.file)) ?? list.find((d) => active(d) && needed.includes(d.file))
+    if (download) this.#hooks.downloads.cancel(download.id)
   }
 
   /** Deletes an installed engine. Models are removed from the app's model library, which holds them. */
