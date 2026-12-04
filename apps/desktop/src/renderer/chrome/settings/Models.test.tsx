@@ -7,6 +7,7 @@ import { expect, it, vi } from 'vitest'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
+import { holdModal, ownsKeys } from '../../modal'
 import { Store } from '../../store'
 import { placeAt } from '../../places/places'
 import { DownloadTo, draggedOf, FacetColumn, familyNames, Models, ModelTile, OFFERED, Offered } from './Models'
@@ -311,4 +312,37 @@ it.each([
   await shown.settle(() => store.set({ downloads: { ...store.state.downloads } }))
   const offered = shown.scrolled().filter((s) => s.attrs['data-setting'] === OFFERED.setting)
   expect(offered.map((s) => s.times)).toEqual(times ? [times] : [])
+})
+
+it('Escape on the 模型库 lets go of the selected models first, and leaves the place only when nothing is selected', async () => {
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [model({})], total: 1 })
+  const keys = new Set<(e: { key: string }) => void>()
+  Object.assign(window, {
+    addEventListener: (type: string, listener: (e: { key: string }) => void) => type === 'keydown' && keys.add(listener),
+    removeEventListener: (_: string, listener: (e: { key: string }) => void) => keys.delete(listener),
+  })
+  const escape = () => [...keys].forEach((listener) => listener({ key: 'Escape' }))
+  const session = {
+    runs: [],
+    backend: { models: [], backends: [] },
+    models: { models: [model({})], folders: [], found: [] },
+    downloads: { downloads: [] },
+    contributions: { entries: [] },
+    preferences: { remoteMachines: false },
+    principal: { scopes: ['view', 'manage'] },
+  }
+  // Held as the place holds it while it shows, which leaves on Escape when the keys are its own (places/Stage.tsx).
+  const place = holdModal('place')
+  try {
+    const shown = mount(<Models store={new Store(session as unknown as Session, { state: 'idle' })} />)
+    await shown.settle()
+    await shown.click('选择 FLUX.1 dev')
+    expect(shown.said()).toContain('取消选择')
+    expect(ownsKeys('place')).toBe(false)
+    await shown.settle(escape)
+    expect(shown.said()).not.toContain('取消选择')
+    expect(ownsKeys('place')).toBe(true)
+  } finally {
+    place()
+  }
 })

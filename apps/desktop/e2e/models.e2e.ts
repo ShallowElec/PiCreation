@@ -50,6 +50,8 @@ test('a folder of model files imported into the 模型库 is filtered, searched,
     await place.getByRole('button', { name: /未识别的文件/ }).click()
     const unknown = place.locator('.model-type', { hasText: 'mystery' })
     await expect(unknown.getByRole('combobox', { name: '种类' })).toBeVisible()
+    // The list's popup, which the browser draws, is dark like the page, so the light text of its options shows on it.
+    await expect(unknown.getByRole('combobox', { name: '种类' })).toHaveCSS('color-scheme', 'dark')
 
     // The window's own drag events: Playwright's pointer does not start a page's drag in Electron.
     const dataTransfer = await window.evaluateHandle(() => new DataTransfer())
