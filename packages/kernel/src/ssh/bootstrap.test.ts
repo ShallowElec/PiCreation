@@ -91,8 +91,11 @@ async function machine(fakes: (keyof typeof FAKES)[]): Promise<Remote & { upload
     await writeFile(join(bin, name), `#!/bin/sh\n${FAKES[name]}\n`)
     await chmod(join(bin, name), 0o755)
   }
+  // A login shell that names nothing, so starting a worker never runs the developer's own shell and its profile.
+  const shell = join(root, 'quiet-shell')
+  await writeFile(shell, '#!/bin/sh\n', { mode: 0o755 })
   const uploads: string[] = []
-  const env: Record<string, string> = {}
+  const env: Record<string, string> = { SHELL: shell }
   return {
     uploads,
     env,

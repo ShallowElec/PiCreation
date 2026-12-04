@@ -270,7 +270,8 @@ it('downloads through the proxy its environment names when none is set, as a ren
   await new Promise<void>((resolve) => proxy.listen(0, '127.0.0.1', resolve))
   vi.stubEnv('HTTP_PROXY', `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`)
   const data = join(dir, 'proxied')
-  const proxied = await createKernel({ dataDir: data, worker: true, version: '1.2.3', token: TOKEN, pluginDirs: [] })
+  // The fake backend keeps this worker from ever wiring the real shutdown.
+  const proxied = await createKernel({ dataDir: data, worker: true, version: '1.2.3', token: TOKEN, pluginDirs: [], fakeBackend: true })
   try {
     const url = 'http://models.example/lora.safetensors'
     await proxied.dispatch('downloadsStart', [{ urls: [url], file: 'lora.safetensors', into: 'models', name: 'lora' }], {})
