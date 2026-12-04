@@ -150,21 +150,23 @@ export type JobStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled' |
  * What a job's journal holds, line by line, and `GET /jobs/<job>/events?from=<seq>` sends: numbered from 0 in the order
  * they happened, so a client that missed some asks again from the first it missed.
  */
-export type JobEvent = { seq: number; at: number } & (
-  | { type: 'queued'; n: number; client: string; backend: string; request: JobRequest }
-  | { type: 'running' }
-  | ({ type: 'progress' } & Omit<Progress, 'preview'>)
-  /** A newer preview is at `GET /jobs/<job>/preview` while the job runs. */
-  | { type: 'preview' }
-  /** `gpuSeconds` is how long the job held the GPU, not how long it waited for it. */
-  | { type: 'done'; outputs: JobOutput[]; seed?: number; cost?: Cost; gpuSeconds: number }
-  | { type: 'failed'; reason: string; gpuSeconds: number }
-  | { type: 'cancelled'; gpuSeconds: number }
-  /** It was running when the worker stopped. */
-  | { type: 'interrupted'; reason: string }
-  /** Its client has what it made; it is kept a day longer. */
-  | { type: 'acked' }
-)
+export type JobEvent = { seq: number; at: number } &
+  /** `key` is the client's for the submit that made it (`jobsSubmit`); a journal of an older worker's has none. */
+  (
+    | { type: 'queued'; n: number; client: string; backend: string; request: JobRequest; key?: string }
+    | { type: 'running' }
+    | ({ type: 'progress' } & Omit<Progress, 'preview'>)
+    /** A newer preview is at `GET /jobs/<job>/preview` while the job runs. */
+    | { type: 'preview' }
+    /** `gpuSeconds` is how long the job held the GPU, not how long it waited for it. */
+    | { type: 'done'; outputs: JobOutput[]; seed?: number; cost?: Cost; gpuSeconds: number }
+    | { type: 'failed'; reason: string; gpuSeconds: number }
+    | { type: 'cancelled'; gpuSeconds: number }
+    /** It was running when the worker stopped. */
+    | { type: 'interrupted'; reason: string }
+    /** Its client has what it made; it is kept a day longer. */
+    | { type: 'acked' }
+  )
 
 /** A job its client has not acknowledged, as `jobsList` lists it. */
 export interface JobSummary {
@@ -175,6 +177,8 @@ export interface JobSummary {
   seq: number
   /** When it was submitted. */
   at: number
+  /** The client's key it was submitted under, as its journal has it. */
+  key?: string
 }
 
 export const workerCalls = {
@@ -187,8 +191,14 @@ export const workerCalls = {
   workerState: call('manage').returns<WorkerState>(),
   /** Those of the SHA-256s given that the worker's file store holds, so the client sends only the others. */
   storeHas: call('manage', z.array(z.string()).max(10_000)).returns<string[]>(),
-  /** Queues `request` on backend `backend` for client `client`; refused when an input is not in the store. */
-  jobsSubmit: call('manage', z.string().min(1), jobRequestSchema, z.string().min(1)).returns<{ job: string }>(),
+  /**
+   * Queues `request` on backend `backend` for client `client` under `key`, which the client makes once per job: the same
+   * key again, as when the answer to the first submit was lost, answers the job the first made. Refused when an input
+   * is not in the store.
+   */
+  jobsSubmit: call('manage', z.string().min(1), jobRequestSchema, z.string().min(1), z.string().min(1).max(100)).returns<{
+    job: string
+  }>(),
   /** Removes a queued job, stops a running one, and leaves one that ended. */
   jobsCancel: call('manage', jobId).returns(),
   /** The client has what an ended job made: it is kept 24 hours more, then removed with its files. */

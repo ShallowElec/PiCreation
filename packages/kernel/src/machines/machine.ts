@@ -26,7 +26,16 @@ import type { BackendCalls, Backends, Call } from '../backend'
 import type { HeldModel } from '../modelLibrary'
 import { RunFailure } from '../runs'
 import type { BackendInfo, GpuState, Plugins } from '../shared/api'
-import type { MachineCap, MachineHardware, MachineInfo, MachineState, NewMachine, TransportConfig } from '../shared/calls/machines'
+import {
+  AWAY,
+  AWAY_SUBMITTING,
+  type MachineCap,
+  type MachineHardware,
+  type MachineInfo,
+  type MachineState,
+  type NewMachine,
+  type TransportConfig,
+} from '../shared/calls/machines'
 import {
   inputsOf,
   mapInputs,
@@ -66,11 +75,11 @@ interface KnownBackend {
   library?: LibraryState
 }
 
-/** Something to tell the worker that waits for the machine to be connected: a job to cancel, or one whose files are kept. */
-export interface Pending {
-  op: 'cancel' | 'ack'
-  job: string
-}
+/**
+ * Something to tell the worker that waits for the machine to be connected: a job to cancel, or one whose files are
+ * kept; or the job submitted under `key` to cancel, which the worker may have made though its answer was lost.
+ */
+export type Pending = { op: 'cancel' | 'ack'; job: string } | { op: 'cancel'; key: string }
 
 /** A machine as `machines.json` keeps it, with its token, which the file does not hold. */
 export interface MachineRecord
@@ -131,10 +140,14 @@ const UPDATING = '正在更新远程机器'
  */
 const UPDATE_POLL_MS = 30_000
 
-/** What a run on a machine hands over (`submitted`), so the kernel picks it up after a restart. */
+/**
+ * What a run on a machine hands over (`submitted`), so the kernel picks it up after a restart: the key its job is
+ * submitted under, from before it is, and the job once the worker answered.
+ */
 interface Handed {
   machine: string
-  job: string
+  key: string
+  job?: string
 }
 
 export interface MachineDeps {
@@ -167,10 +180,19 @@ export interface MachineDeps {
   budget(): Cost | null
 }
 
+/** What a run handed over (`Handed`). */
+function handedOf(state: JobState): Handed {
+  const { machine, key, job } = typeof state === 'object' && state !== null && !Array.isArray(state) ? state : {}
+  if (typeof machine !== 'string' || typeof key !== 'string' || !(job === undefined || typeof job === 'string')) {
+    throw new Error('这次运行交给远程机器的记录不完整')
+  }
+  return { machine, key, ...(job === undefined ? {} : { job }) }
+}
+
 /** The job a run handed over names. */
 function jobOf(state: JobState): string {
-  const job = typeof state === 'object' && state !== null && !Array.isArray(state) ? state['job'] : undefined
-  if (typeof job !== 'string') throw new Error('这次运行交给远程机器的记录不完整')
+  const { job } = handedOf(state)
+  if (job === undefined) throw new Error('这次运行交给远程机器的记录不完整')
   return job
 }
 
@@ -1290,13 +1312,23 @@ export class Machine {
     }
   }
 
-  /** Tells the worker `pending`; one it refuses, such as a job it no longer has, is only logged. */
-  async #tell(client: WorkerClient, { op, job }: Pending): Promise<void> {
+  /**
+   * Tells the worker `pending`; one it refuses, such as a job it no longer has, is only logged, as is a key it made no
+   * job for.
+   */
+  async #tell(client: WorkerClient, pending: Pending): Promise<void> {
+    const { op } = pending
+    const named = 'job' in pending ? pending.job : `under key ${pending.key}`
     try {
+      const job =
+        'job' in pending
+          ? pending.job
+          : (await client.call<JobSummary[]>('jobsList', [this.#d.client.id])).find((j) => j.key === pending.key)?.job
+      if (job === undefined) return this.#d.log(`machine ${this.id}: the worker has no job ${named} to ${op}`)
       await client.call(op === 'cancel' ? 'jobsCancel' : 'jobsAck', [job])
     } catch (error) {
       if (!(error instanceof KernelError)) throw error
-      this.#d.log(`machine ${this.id}: the worker refused to ${op} job ${job}: ${error.message}`)
+      this.#d.log(`machine ${this.id}: the worker refused to ${op} job ${named}: ${error.message}`)
     }
   }
 
@@ -1346,9 +1378,9 @@ export class Machine {
   }
 
   async #generate(remote: string, request: GenerateRequest, call: Call): Promise<Made> {
-    let job = call.state === undefined ? undefined : jobOf(call.state)
+    let handed = call.state === undefined ? undefined : handedOf(call.state)
     try {
-      if (job === undefined) {
+      if (handed === undefined) {
         // A worker being updated takes no new job: the run waits for the new one.
         while (this.#holding()) {
           call.progress({ phase: UPDATING })
@@ -1359,18 +1391,55 @@ export class Machine {
         const capped = this.#billing.capped()
         if (capped) throw new RunFailure(capped, [{ label: '提高上限', action: { kind: 'machineCard', machine: this.id } }])
         // A new run is refused at once while the machine is not connected; one handed over waits for it below.
-        const client = this.#connected()
-        this.#submitting += 1
-        try {
-          job = await this.#submit(client, remote, request, call.signal)
-        } finally {
-          this.#submitting -= 1
-        }
-        call.submitted({ machine: this.id, job } satisfies Handed)
+        this.#connected()
+        const key = randomUUID()
+        // Kept before the submit, so a submit whose answer is lost, with the connection or as the kernel stops, is made
+        // again under the same key, which gets the job the first made rather than a second.
+        call.submitted({ machine: this.id, key } satisfies Handed)
+        handed = { machine: this.id, key }
       }
+      const job = handed.job ?? (await this.#submitted(remote, request, handed.key, call))
+      if (handed.job === undefined) call.submitted({ machine: this.id, key: handed.key, job } satisfies Handed)
       return await this.#followed(job, request, call)
     } finally {
       void this.#tryUpdate()
+    }
+  }
+
+  /**
+   * Submits `request` under `key` (`#submit`), and while the connection is gone, says so, waits for the machine as a
+   * run following its job does, and submits again. A run that ends first cancels the job its key may have made, now or
+   * once the machine is back, unless the kernel stopping leaves it to be picked up at the next start.
+   */
+  async #submitted(remote: string, request: GenerateRequest, key: string, call: Call): Promise<string> {
+    const { signal } = call
+    try {
+      for (;;) {
+        if (signal.aborted) throw signal.reason
+        if (!this.#client) call.progress({ phase: AWAY_SUBMITTING })
+        const client = await this.#reconnected(signal)
+        // The machine came back as a worker being updated: the job goes to the new one, which has the old one's jobs.
+        if (this.#holding()) {
+          call.progress({ phase: UPDATING })
+          await this.#changed(signal)
+          continue
+        }
+        this.#submitting += 1
+        try {
+          return await this.#submit(client, remote, request, key, signal)
+        } catch (error) {
+          if (signal.aborted) throw signal.reason
+          // Another computer took the machine over, so the worker made no job; connecting again finds out which.
+          const taken = error instanceof KernelError && error.code === 'conflict'
+          if (taken || error instanceof Unreachable) this.#lost(client)
+          if (!(error instanceof Unreachable)) throw error
+        } finally {
+          this.#submitting -= 1
+        }
+      }
+    } catch (error) {
+      if (!(this.#closing && call.resumes)) void this.#send({ op: 'cancel', key })
+      throw error
     }
   }
 
@@ -1402,31 +1471,28 @@ export class Machine {
     }
   }
 
-  /** Puts `request`'s files into the worker's store, skipping those it has, and submits it; resolves with its job. */
-  async #submit(client: WorkerClient, remote: string, request: GenerateRequest, signal: AbortSignal): Promise<string> {
-    try {
-      const files = new Map<string, { sha256: string; size: number }>()
-      for (const file of inputsOf(request)) if (!files.has(file)) files.set(file, await hashOf(file))
-      const held = new Set(await client.call<string[]>('storeHas', [[...new Set([...files.values()].map((f) => f.sha256))]], signal))
-      for (const [file, { sha256, size }] of files) {
-        if (held.has(sha256)) continue
-        await this.put(client, sha256, file, size, signal)
-        held.add(sha256)
-      }
-      // The extension tells the worker what to name its copy, as a backend may know a format by it.
-      const stored = (file: string) => {
-        const extension = extname(file).toLowerCase()
-        return `store:${files.get(file)?.sha256}${/^\.[a-z0-9]{1,10}$/.test(extension) ? extension : ''}`
-      }
-      const { dir: _dir, preview: _preview, ...asked } = mapInputs(request, stored)
-      const { job } = await client.call<{ job: string }>('jobsSubmit', [remote, asked, this.#d.client.id], signal)
-      return job
-    } catch (error) {
-      if (error instanceof Unreachable) this.#lost(client)
-      // Another computer took the machine over: connecting again finds out which.
-      if (error instanceof KernelError && error.code === 'conflict') this.#lost(client)
-      throw error
+  /**
+   * Puts `request`'s files into the worker's store, skipping those it has, and submits it under `key`; resolves with its
+   * job. `signal` does not cut the submit itself short: the worker may make the job all the same, which is then known,
+   * and cancelled rather than left running.
+   */
+  async #submit(client: WorkerClient, remote: string, request: GenerateRequest, key: string, signal: AbortSignal): Promise<string> {
+    const files = new Map<string, { sha256: string; size: number }>()
+    for (const file of inputsOf(request)) if (!files.has(file)) files.set(file, await hashOf(file))
+    const held = new Set(await client.call<string[]>('storeHas', [[...new Set([...files.values()].map((f) => f.sha256))]], signal))
+    for (const [file, { sha256, size }] of files) {
+      if (held.has(sha256)) continue
+      await this.put(client, sha256, file, size, signal)
+      held.add(sha256)
     }
+    // The extension tells the worker what to name its copy, as a backend may know a format by it.
+    const stored = (file: string) => {
+      const extension = extname(file).toLowerCase()
+      return `store:${files.get(file)?.sha256}${/^\.[a-z0-9]{1,10}$/.test(extension) ? extension : ''}`
+    }
+    const { dir: _dir, preview: _preview, ...asked } = mapInputs(request, stored)
+    const { job } = await client.call<{ job: string }>('jobsSubmit', [remote, asked, this.#d.client.id, key])
+    return job
   }
 
   /**
@@ -1450,7 +1516,7 @@ export class Machine {
     let last: Progress = {}
     try {
       for (;;) {
-        if (!this.#client) call.progress({ ...last, phase: '连接中断，任务在远程继续' })
+        if (!this.#client) call.progress({ ...last, phase: AWAY })
         const client = await this.#reconnected(signal)
         try {
           for await (const { type, data } of await client.stream(`/jobs/${job}/events?from=${from}`, signal)) {

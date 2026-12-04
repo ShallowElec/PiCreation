@@ -1,5 +1,5 @@
 import type { RunState, Session } from '@picreation/kernel/shared/api'
-import type { MachineInfo, MachineState } from '@picreation/kernel/shared/calls/machines'
+import { AWAY, AWAY_SUBMITTING, type MachineInfo, type MachineState } from '@picreation/kernel/shared/calls/machines'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import type { ReactNode } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -125,8 +125,8 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-/** The status of a run 40 % through on remote machine 机房, which is in `state` and billed or not. */
-function shown(state: MachineState, billed: boolean) {
+/** The status of a run 40 % through on remote machine 机房, which is in `state` and billed or not, in `phase`. */
+function shown(state: MachineState, billed: boolean, phase = AWAY) {
   vi.useFakeTimers({ now: NOW, toFake: ['Date'] })
   const machine: MachineInfo = {
     id: 'm-aaaaaaaaaa',
@@ -140,11 +140,11 @@ function shown(state: MachineState, billed: boolean) {
   const session = { runs: [], backend: { backends: [] }, contributions: { entries: [] }, principal: { scopes: ['view', 'manage'] } }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   store.set({ machines: { keyProtection: 'keychain', machines: [machine] } })
-  const run: RunState = { node: 'n', state: 'running', progress: 0.4, phase: '连接中断，任务在远程继续', machine: machine.id }
+  const run: RunState = { node: 'n', state: 'running', progress: 0.4, phase, machine: machine.id }
   return mount(<RunStatus store={store} status={{ text: '生成中 40%', bad: false }} run={run} className="bar-status" />).text()
 }
 
-it.each<[string, MachineState, boolean, string[], string[]]>([
+it.each<[string, MachineState, boolean, string[], string[], string?]>([
   ['connected shows how far it is', { state: 'connected' }, true, ['生成中 40%'], ['连接中断', '仍在计费']],
   [
     'lost says the job goes on there, how often and when it is tried again',
@@ -161,8 +161,16 @@ it.each<[string, MachineState, boolean, string[], string[]]>([
     ['已重试'],
   ],
   ['disconnected by the person says the job goes on there', { state: 'disconnected' }, false, ['连接中断，任务在远程继续'], ['已重试']],
-])('a run on a remote machine that is %s', (_, state, billed, says, not) => {
-  const text = shown(state, billed)
+  [
+    'lost before its submit was answered says it is submitted once the machine is back, and that the time is still paid for',
+    { state: 'lost', retries: 0, retryAt: NOW + 1000 },
+    true,
+    ['连接中断，连上后继续提交', '仍在计费'],
+    ['任务在远程继续', '结果留在远程'],
+    AWAY_SUBMITTING,
+  ],
+])('a run on a remote machine that is %s', (_, state, billed, says, not, phase) => {
+  const text = shown(state, billed, phase)
   for (const words of says) expect(text).toContain(words)
   for (const words of not) expect(text).not.toContain(words)
 })

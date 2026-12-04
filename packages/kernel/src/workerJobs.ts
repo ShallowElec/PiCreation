@@ -56,6 +56,8 @@ interface Job {
   id: string
   n: number
   client: string
+  /** The client's key it was submitted under (`submit`). */
+  key?: string
   backend: string
   request: JobRequest
   at: number
@@ -145,6 +147,7 @@ export class WorkerJobs {
       id,
       n: first.n,
       client: first.client,
+      ...(first.key === undefined ? {} : { key: first.key }),
       backend: first.backend,
       request: first.request,
       at: first.at,
@@ -218,12 +221,19 @@ export class WorkerJobs {
     return { ok: true }
   }
 
-  /** Queues `request` on `backend` for `client`; its inputs must be in the store already. */
-  async submit(backend: string, request: JobRequest, client: string): Promise<string> {
-    const other = this.#client
-    if (other && other.id !== client) throw new KernelError('conflict', `远程机器正在被另一台电脑（${other.name}）使用`)
+  /**
+   * Queues `request` on `backend` for `client` under `key`; its inputs must be in the store already. A key the client
+   * submitted before answers the job that made, as the client submits again when it did not hear the answer: it may
+   * have been lost with the connection, after the job was made.
+   */
+  async submit(backend: string, request: JobRequest, client: string, key: string): Promise<string> {
     const inputs = storedIn(request)
     const held = new Set(await this.#deps.store.has(inputs))
+    // Looked for after the last wait, so the same submit come again meanwhile finds the job the first made.
+    const made = [...this.#jobs.values()].find((job) => job.client === client && job.key === key)
+    if (made) return made.id
+    const other = this.#client
+    if (other && other.id !== client) throw new KernelError('conflict', `远程机器正在被另一台电脑（${other.name}）使用`)
     const missing = inputs.filter((sha256) => !held.has(sha256))
     if (missing.length) throw new KernelError('refused', `远程机器上没有这些输入文件：${missing.join(', ')}`)
     const id = `j-${randomBytes(8).toString('hex')}`
@@ -231,6 +241,7 @@ export class WorkerJobs {
       id,
       n: this.#n++,
       client,
+      key,
       backend,
       request,
       at: this.#deps.now(),
@@ -242,7 +253,7 @@ export class WorkerJobs {
       listeners: new Set(),
     }
     this.#jobs.set(id, job)
-    await this.#record(job, { type: 'queued', n: job.n, client, backend, request }).catch((error: unknown) => {
+    await this.#record(job, { type: 'queued', n: job.n, client, key, backend, request }).catch((error: unknown) => {
       this.#jobs.delete(id)
       throw error
     })
@@ -421,7 +432,14 @@ export class WorkerJobs {
     return [...this.#jobs.values()]
       .filter((job) => (client === undefined || job.client === client) && job.acked === undefined)
       .sort((a, b) => a.n - b.n)
-      .map((job) => ({ job: job.id, backend: job.backend, status: job.status, seq: job.events.at(-1)?.seq ?? -1, at: job.at }))
+      .map((job) => ({
+        job: job.id,
+        backend: job.backend,
+        status: job.status,
+        seq: job.events.at(-1)?.seq ?? -1,
+        at: job.at,
+        ...(job.key === undefined ? {} : { key: job.key }),
+      }))
   }
 
   /**

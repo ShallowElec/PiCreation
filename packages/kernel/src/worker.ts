@@ -30,7 +30,7 @@ import { KernelError, type CallContext, type Handlers } from './shared/rpc'
 import type { WorkerJobs } from './workerJobs'
 
 /** The worker's calls and files as a client sees them; a client and a worker that differ in it do not talk. */
-export const WORKER_PROTOCOL = 1
+export const WORKER_PROTOCOL = 2
 
 /** Where a worker tells its client its port and token. */
 const WORKER_FILE = 'worker.json'
@@ -171,7 +171,7 @@ export function workerRoutes({
     workerClaim: (client, name, takeOver) => jobs.claim(client, name, takeOver),
     workerState: state,
     storeHas: (sha256s) => files.has(sha256s),
-    jobsSubmit: async (backend, request, client) => ({ job: await jobs.submit(backend, request, client) }),
+    jobsSubmit: async (backend, request, client, key) => ({ job: await jobs.submit(backend, request, client, key) }),
     jobsCancel: (job) => jobs.cancel(job),
     jobsAck: (job) => jobs.ack(job),
     jobsList: (client) => jobs.list(client),

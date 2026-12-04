@@ -15,7 +15,7 @@ import type { HeldModel } from '../modelLibrary'
 import { RequestFolders } from '../requestFolders'
 import type { BackendInfo } from '../shared/api'
 import type { AskAnswer, AskRequest } from '../shared/ask'
-import type { MachineInfo, MachinesState } from '../shared/calls/machines'
+import { AWAY_SUBMITTING, type MachineInfo, type MachinesState } from '../shared/calls/machines'
 import type { JobEvent, JobSummary } from '../shared/calls/worker'
 import type { DownloadsState, LibraryEntry, NetSettings } from '../shared/models'
 import { DEFAULT_NET } from '../shared/prefs'
@@ -107,6 +107,7 @@ afterAll(async () => {
 })
 
 afterEach(async () => {
+  vi.restoreAllMocks()
   await Promise.all(open.splice(0).map((c) => c.close()))
   await relay.close()
   // The worker works for client A again, as each test starts with A.
@@ -300,8 +301,10 @@ function job(steps: number, init?: string): Job {
 
 interface Ran {
   made: Made[]
-  /** What the run handed over once its job was submitted. */
+  /** What the run handed over once its job was submitted, its key handed over before not counted. */
   handed: Promise<JobState>
+  /** Everything it handed over, in order. */
+  states: JobState[]
   phases: string[]
 }
 
@@ -318,7 +321,7 @@ function generate(
   } = {},
 ): { ran: Ran; done: Promise<void> } {
   let hand = (_: JobState) => undefined as void
-  const ran: Ran = { made: [], handed: new Promise((resolve) => (hand = resolve)), phases: [] }
+  const ran: Ran = { made: [], handed: new Promise((resolve) => (hand = resolve)), states: [], phases: [] }
   const done = c.backends
     .runner(() => options.init ?? null)
     .generate(j, {
@@ -329,7 +332,10 @@ function generate(
       },
       preview: () => undefined,
       ...(options.from ? { from: options.from } : {}),
-      submitted: (_, state) => hand(state),
+      submitted: (_, state) => {
+        ran.states.push(state)
+        if (jobOf(state)) hand(state)
+      },
       made: async (_, made) => {
         ran.made.push({
           ...made,
@@ -370,7 +376,7 @@ it('offers each backend of a worker on its machine and runs a picture there, inp
   await done
 
   expect(c.backends.info().backends.find((b) => b.id === `fake@${machine.id}`)).toMatchObject({ machine: machine.id, ready: true })
-  expect(await ran.handed).toEqual({ machine: machine.id, job: expect.stringMatching(/^j-/) })
+  expect(await ran.handed).toEqual({ machine: machine.id, key: expect.any(String), job: expect.stringMatching(/^j-/) })
   const [made] = ran.made
   expect(made?.outputs).toMatchObject([{ kind: 'image', mime: 'image/png' }])
   expect(made?.gpuSeconds).toEqual(expect.any(Number))
@@ -792,6 +798,95 @@ it('waits while the connection is gone, then picks the run up from the events it
   await done
   expect(ran.phases).toContain('连接中断，任务在远程继续')
   expect(ran.made).toHaveLength(1)
+})
+
+/**
+ * The jobs the worker's submits answered, in order: the connection is cut once the first one's job is made, so its
+ * answer is lost.
+ */
+function firstSubmitAnswerLost(): string[] {
+  const jobs: string[] = []
+  const dispatch = worker.dispatch.bind(worker)
+  vi.spyOn(worker, 'dispatch').mockImplementation(async (name, args, ctx) => {
+    const answer = await dispatch(name, args, ctx)
+    if (name !== 'jobsSubmit') return answer
+    jobs.push((answer as { job: string }).job)
+    if (jobs.length === 1) relay.cut()
+    return answer
+  })
+  return jobs
+}
+
+it('submits again once the connection is back when it went with the answer to a submit, ending with the one job', async () => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  const machine = await added(c)
+  const jobs = firstSubmitAnswerLost()
+  const { ran, done } = generate(c, job(2))
+  await reaches(c, machine.id, 'lost')
+  relay.restore()
+  await done
+  expect(ran.phases).toContain(AWAY_SUBMITTING)
+  expect(ran.made).toHaveLength(1)
+  expect(new Set(jobs)).toEqual(new Set([jobOf(await ran.handed)]))
+})
+
+it('waits to submit while the connection went during an upload, then submits and runs', async () => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  const machine = await added(c)
+  const init = join(dir, 'upload.png')
+  await writeFile(init, await codec.encode({ width: 64, height: 64, data: new Uint8Array(64 * 64 * 4).fill(37) }))
+  const files = worker.files
+  if (!files) throw new Error('the worker has no file store')
+  const put = files.put.bind(files)
+  vi.spyOn(files, 'put').mockImplementationOnce((...args) => {
+    relay.cut()
+    return put(...args)
+  })
+  const { ran, done } = generate(c, job(2, init), { init })
+  await reaches(c, machine.id, 'lost')
+  relay.restore()
+  await done
+  expect(ran.phases).toContain(AWAY_SUBMITTING)
+  expect(ran.made).toHaveLength(1)
+})
+
+it('cancels the job made by a submit whose answer was lost when the run is cancelled while it waits to submit again', async () => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  const machine = await added(c)
+  const jobs = firstSubmitAnswerLost()
+  const stop = new AbortController()
+  const { ran, done } = generate(c, job(400), { signal: stop.signal })
+  await reaches(c, machine.id, 'lost')
+  await vi.waitFor(() => expect(ran.phases).toContain(AWAY_SUBMITTING), WAIT)
+  const events = ended(jobs[0] ?? '')
+  stop.abort(new Error('取消'))
+  await expect(done).rejects.toThrow('取消')
+  relay.restore()
+  expect((await events).at(-1)?.type).toBe('cancelled')
+  expect(jobs).toHaveLength(1)
+})
+
+it('picks a run up after the client restarts before the answer to its submit came, getting the job its key made', async () => {
+  relay = await startRelay(server.port)
+  const first = await client('A')
+  const machine = await added(first)
+  const jobs = firstSubmitAnswerLost()
+  const stop = new AbortController()
+  const { ran, done } = generate(first, job(2), { signal: stop.signal })
+  await reaches(first, machine.id, 'lost')
+  const [keyed] = ran.states
+  await first.close()
+  stop.abort(new Error('应用退出'))
+  await expect(done).rejects.toThrow('应用退出')
+  relay.restore()
+
+  const picked = generate(await client('A', first.folder), job(2), { from: { index: 0, state: keyed } })
+  await picked.done
+  expect(picked.ran.made).toHaveLength(1)
+  expect(new Set(jobs)).toEqual(new Set([jobOf(await picked.ran.handed)]))
 })
 
 it('tells pages a connected machine with its engine, GPU, disk and models', async () => {

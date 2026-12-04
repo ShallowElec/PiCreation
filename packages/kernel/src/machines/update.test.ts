@@ -182,7 +182,8 @@ function generate(backends: Backends, prompt: string, steps: number) {
         signal: new AbortController().signal,
         progress: (p) => p.phase && phases.push(p.phase),
         preview: () => undefined,
-        submitted: (_, state) => hand(state),
+        // Once it names its job: the key it is submitted under is handed over before.
+        submitted: (_, state) => void ((state as { job?: string }).job && hand(state)),
         made: async (_, m) => void made.push(m),
       },
     )
