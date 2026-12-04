@@ -1518,13 +1518,27 @@ export class Machine {
     signal.addEventListener('abort', cancel, { once: true })
     this.#following.add(job)
     let from = 0
-    let last: Progress = {}
+    // Before the job says anything, its share is the 0 the handover reported: left out of what the run reports while
+    // the connection is gone, it would be estimated from the time gone by, which says nothing of a job waiting in the
+    // worker's queue. Once the job reports progress without a share, that estimate goes on as for its own reports.
+    let last: Progress = { fraction: 0 }
+    let away = false
     try {
       for (;;) {
-        if (!this.#client) call.progress({ ...last, phase: AWAY })
+        if (!this.#client) {
+          call.progress({ ...last, phase: AWAY })
+          away = true
+        }
         const client = await this.#reconnected(signal)
         try {
-          for await (const { type, data } of await client.stream(`/jobs/${job}/events?from=${from}`, signal)) {
+          const events = await client.stream(`/jobs/${job}/events?from=${from}`, signal)
+          // Back on the machine, the away phase is no longer true; the job's own progress may be a while coming, as it
+          // waits in the worker's queue or loads its model.
+          if (away) {
+            away = false
+            call.progress(last)
+          }
+          for await (const { type, data } of events) {
             if (type !== 'job') continue
             const event = heard(jobEvent, data)
             if (event.type === 'progress') {
