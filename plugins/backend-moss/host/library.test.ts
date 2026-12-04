@@ -1,8 +1,8 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import type { DownloadRequest } from '@picreation/plugin-api'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { dirname, join } from 'node:path'
+import type { DownloadInfo, DownloadRequest } from '@picreation/plugin-api'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MossLibrary, type LibraryHooks } from './library.ts'
 
 const sha256 = 'a'.repeat(64)
@@ -27,6 +27,33 @@ const CATALOG = {
       revision: '123',
       files: [{ path: 'edit.safetensors', size: 10, sha256 }],
     },
+    {
+      id: 'config',
+      kind: 'model',
+      hidden: true,
+      name: 'Config',
+      repo: 'someone/config',
+      revision: '456',
+      files: [{ path: 'model_index.json', size: 1, sha256 }],
+    },
+    {
+      id: 'model',
+      kind: 'model',
+      name: 'Model',
+      needs: ['config', 'vae'],
+      repo: 'someone/model',
+      revision: '789',
+      files: [{ path: 'model.safetensors', size: 100, sha256 }],
+    },
+    {
+      id: 'other',
+      kind: 'model',
+      name: 'Other',
+      needs: ['config', 'vae'],
+      repo: 'someone/other',
+      revision: 'aaa',
+      files: [{ path: 'other.safetensors', size: 50, sha256 }],
+    },
   ],
 }
 
@@ -36,6 +63,35 @@ beforeEach(async () => {
   await writeFile(join(dir, 'catalog.json'), JSON.stringify(CATALOG))
 })
 afterEach(() => rm(dir, { recursive: true, force: true }))
+
+/**
+ * A started library over `dir`, offline, with the files `present` in its model folder and the queue's downloads `list`;
+ * `queued` collects the requests it queues, `cancelled` the downloads it calls off.
+ */
+async function started(present: string[] = [], list: Partial<DownloadInfo>[] = []) {
+  const models = join(dir, 'models')
+  for (const file of present) {
+    await mkdir(dirname(join(models, file)), { recursive: true })
+    await writeFile(join(models, file), 'x'.repeat(CATALOG.items.flatMap((i) => i.files).find((f) => file.endsWith(f.path))!.size))
+  }
+  const cancelled: string[] = []
+  const queued: DownloadRequest[] = []
+  const hooks = {
+    downloads: {
+      list: () => list,
+      onProgress: () => () => {},
+      cancel: (id: string) => cancelled.push(id),
+      enqueue: (request: DownloadRequest) => (queued.push(request), Promise.resolve(`d${queued.length}`)),
+    },
+    models: { dir: models, onChange: () => () => {} },
+    gpu: { devices: () => Promise.resolve([]) },
+    net: { fetch: () => Promise.reject(new Error('offline')) },
+    log: () => {},
+  } as unknown as LibraryHooks
+  const library = new MossLibrary(dir, hooks)
+  await library.start()
+  return { library, cancelled, queued }
+}
 
 /** The requests a started library over `dir`, offline, queues for `id`, once it has queued one or failed. */
 async function queue(id: string): Promise<DownloadRequest[]> {
@@ -75,5 +131,52 @@ describe('the moss library', () => {
   ])('queues %s from its canonical addresses, as a file from Hugging Face', async (id, urls, page) => {
     const queued = await queue(id)
     expect(queued.map((r) => ({ urls: r.urls, site: r.model?.site, page: r.model?.page }))).toEqual([{ urls, site: 'Hugging Face', page }])
+  })
+
+  it.each([
+    ['with what it needs, when none of that is there', [], 111],
+    ['with what it needs that is not there', ['Comfy-Org--MOSS-Image/vae/flux2-vae_small.safetensors'], 101],
+    ['as its own files, once it is there', ['someone--model/model.safetensors'], 100],
+  ])('offers a model at the bytes downloading it fetches: %s', async (_, present, size) => {
+    const { library } = await started(present)
+    expect(library.state().items.find((i) => i.id === 'model')?.size).toBe(size)
+  })
+
+  it.each<[string, DownloadInfo['state'], string[]]>([
+    [
+      'asks for what it needs that another download still under way holds done, so cancelling that one leaves it',
+      'running',
+      ['someone--config/model_index.json', 'Comfy-Org--MOSS-Image/vae/flux2-vae_small.safetensors', 'someone--other/other.safetensors'],
+    ],
+    ['does not ask for what it needs that a finished download left', 'done', ['someone--other/other.safetensors']],
+  ])('%s', async (_, model, files) => {
+    const needed = ['someone--config/model_index.json', 'Comfy-Org--MOSS-Image/vae/flux2-vae_small.safetensors']
+    const { library, queued } = await started(needed, [
+      ...needed.map((file, k) => ({ id: `need${k}`, file: join(dir, 'models', file), state: 'done' as const })),
+      { id: 'model', file: join(dir, 'models/someone--model/model.safetensors'), state: model },
+    ])
+    library.download('other')
+    await vi.waitFor(() => expect(queued.map((r) => r.file)).toEqual(files))
+  })
+
+  it('puts each download of an item in a group of its own, as cancelling one deletes what its group finished', async () => {
+    const { library, queued } = await started()
+    library.download('lora')
+    await vi.waitFor(() => expect(queued).toHaveLength(1))
+    library.download('lora')
+    await vi.waitFor(() => expect(queued).toHaveLength(2))
+    expect(queued[0]!.group!.id).not.toBe(queued[1]!.group!.id)
+  })
+
+  it('calls off a model’s download through its own file alone, as a file it needs may be a part of another download', async () => {
+    const { library, cancelled } = await started(
+      [],
+      [
+        { id: 'vae', file: join(dir, 'models/Comfy-Org--MOSS-Image/vae/flux2-vae_small.safetensors'), state: 'running' },
+        { id: 'own', file: join(dir, 'models/someone--model/model.safetensors'), state: 'queued' },
+      ],
+    )
+    library.cancel('model')
+    expect(cancelled).toEqual(['own'])
   })
 })

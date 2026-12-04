@@ -287,9 +287,9 @@ export function Chip({
 }
 
 /**
- * An icon that opens a menu of actions, for a bar with more than it can show at once. The menu opens upward, above
- * the bar, and closes on a pick, a click elsewhere or Escape. `children` gets how to close it and the icon's element,
- * for a card that should unfold from there.
+ * An icon that opens a menu of actions, for a bar with more than it can show at once; without `icon`, `label` as a
+ * text link, which says what it does itself. The menu opens upward, above the bar, and closes on a pick, a click
+ * elsewhere or Escape. `children` gets how to close it and the icon's element, for a card that should unfold from there.
  */
 export function IconMenu({
   label,
@@ -297,7 +297,7 @@ export function IconMenu({
   children,
 }: {
   label: string
-  icon: ReactNode
+  icon?: ReactNode
   children: (close: () => void, anchor: HTMLElement | null) => ReactNode
 }) {
   const [open, setOpen] = useState(false)
@@ -325,13 +325,13 @@ export function IconMenu({
     <span className="chip-wrap icon-menu" ref={root}>
       <button
         ref={button}
-        className="icon-button"
+        className={icon ? 'icon-button' : 'link'}
         aria-label={label}
         aria-expanded={open}
-        data-tip={open ? undefined : label}
+        data-tip={open || !icon ? undefined : label}
         onClick={() => setOpen(!open)}
       >
-        {icon}
+        {icon ?? label}
       </button>
       {open && (
         <div className="menu up" role="menu">

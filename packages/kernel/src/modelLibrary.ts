@@ -79,6 +79,8 @@ export interface About extends Omit<Marks, 'kind' | 'architecture'> {
   lacks?: Part[]
   /** A model folder whose identity is still being worked out from its weights. */
   identifying?: true
+  /** A diffusers folder without weights its configs call for (`lacksWeights`), which loads as no model. */
+  incomplete?: true
   added?: number
   /** The type the person set, which the entry already shows. */
   type?: ModelType
@@ -119,6 +121,8 @@ interface Seen {
   size: number
   modified: number
   tool?: string
+  /** A diffusers folder without weights it needs (`lacksWeights`). */
+  incomplete?: true
 }
 
 /**
@@ -194,6 +198,18 @@ const WEIGHT = /\.(safetensors|bin|gguf|pt|ckpt)$/i
 const counted = (path: string) => path.includes('/') && WEIGHT.test(path)
 
 /**
+ * Whether a diffusers folder, by the paths of its files relative to it with `/`, lacks weights it needs: it has none,
+ * or a component folder holds a model's `config.json` and no weights, as a copy cut short or a download called off by
+ * another tool leaves the configs that come first. Its tokenizer and scheduler have configs of other names and no
+ * weights.
+ */
+function lacksWeights(paths: string[]): boolean {
+  const weights = paths.filter(counted)
+  const components = paths.filter((p) => /^[^/]+\/config\.json$/.test(p)).map((p) => p.slice(0, p.indexOf('/') + 1))
+  return !weights.length || components.some((c) => !weights.some((w) => w.startsWith(c)))
+}
+
+/**
  * A model folder's identity, the same wherever the folder is: the SHA-256 of one `<sha256>  <path>` line per weight
  * file in its subfolders (`counted`), as sha256sum writes them, each path relative to the folder with `/`, in the
  * order of the paths. It is worked out alike from the files and from a site's listing of them. Undefined when a
@@ -219,6 +235,8 @@ export class ModelLibrary {
   #saved: Saved = { imports: [], known: {}, told: {}, cards: {}, sources: {}, marks: {}, hidden: [] }
   #seen: Seen[] = []
   #missing = new Set<string>()
+  /** The model folders the last scan found without weights they need (`lacksWeights`), by path. */
+  #incomplete = new Set<string>()
   #found: FoundFolder[] = []
   #rules: ClassifierRule[] = []
   readonly #contributions: Pick<Contributions, 'list'>
@@ -523,10 +541,12 @@ export class ModelLibrary {
     const added = Math.min(...known.map((k) => k?.added ?? Infinity))
     const lacks = entry.path === undefined ? undefined : this.#saved.known[entry.path]?.lacks
     const identifying = entry.format === 'folder' && !entry.sha256 && entry.path !== undefined && !this.#unhashable.has(entry.path)
+    const short = entry.path !== undefined && this.#incomplete.has(entry.path)
     return {
       ...marks,
       ...(lacks ? { lacks } : {}),
       ...(identifying ? { identifying: true as const } : {}),
+      ...(short ? { incomplete: true as const } : {}),
       ...(added < Infinity ? { added } : {}),
       ...(kind || architecture ? { type: { ...(kind ? { kind } : {}), ...(architecture ? { architecture } : {}) } } : {}),
     }
@@ -766,6 +786,7 @@ export class ModelLibrary {
       }
       this.#saved.known = known
       this.#seen = seen.filter((s) => known[s.path])
+      this.#incomplete = new Set(this.#seen.filter((s) => s.incomplete).map((s) => s.path))
       await this.#save()
     } catch (error) {
       for (const path of reread) this.#reread.add(path)
@@ -807,12 +828,23 @@ export class ModelLibrary {
       const sizes = (await Promise.all(files.filter(fileOrLink).map((f) => linkedStat(join(f.parentPath, f.name))))).filter(
         (s): s is Stats => s?.isFile() ?? false,
       )
+      // Hidden folders hold what tools leave behind, as for the folder's identity.
+      const paths = files
+        .filter(fileOrLink)
+        .map((f) => relative(dir, join(f.parentPath, f.name)).split(sep))
+        .filter((parts) => !parts.some((p) => p.startsWith('.')))
+        .map((parts) => parts.join('/'))
+      // Files the app downloaded whole one by one were each asked for as they are, such as the configs and tokenizer of
+      // a bundle a plugin lends to single-file models, and a cancel deletes what it downloaded: no remains of a model.
+      const fetched = paths.every((p) => this.#saved.sources[join(dir, ...p.split('/'))] !== undefined)
+      const short = entries.some((e) => e.name === 'model_index.json') && !fetched && lacksWeights(paths)
       seen.push({
         path: dir,
         folder: true,
         size: sizes.reduce((sum, s) => sum + s.size, 0),
         modified: Math.max(0, ...sizes.map((s) => s.mtimeMs)),
         ...(tool ? { tool } : {}),
+        ...(short ? { incomplete: true as const } : {}),
       })
       return
     }

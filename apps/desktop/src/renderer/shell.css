@@ -1116,9 +1116,15 @@ fieldset.bar-fields {
   opacity: 0.55;
 }
 
-/* A machine to get the selected models onto, in the model library's 下载到… menu. */
+/* A place to download to, in the model library's 下载到 menus. */
 .download-to {
   align-items: center;
+}
+
+/* The room left is a figure: it keeps its width and never breaks, though the selection bar's menu lets its rows wrap. */
+.download-to .ui-stat {
+  flex: none;
+  white-space: nowrap;
 }
 
 .picker-thumb {
@@ -4732,6 +4738,20 @@ input.number {
 .add-keys .ui-chip .ui-mono {
   min-width: 0;
   user-select: text;
+}
+
+/* A download source's host, whose tip lists each address tested there on a line of its own. */
+.add-source {
+  position: relative;
+  display: inline-flex;
+}
+
+/* As wide as its longest address, up to a width the form's column holds, where an address breaks. */
+.add-source[data-tip]::after {
+  width: max-content;
+  max-width: 420px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 
 .add-scan-failed {
