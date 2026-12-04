@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { BackendCatalog, Cost, JobState, Made } from '@picreation/plugin-api'
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
-import { Backends, type BackendCalls, type GenerateHooks, type Job } from '../backend'
+import { Backends, type BackendCalls, type GenerateHooks, type Job, type RunProgress } from '../backend'
 import { codec } from '../codec'
 import { serve, type Server } from '../http'
 import { createKernel, type Kernel } from '../kernel'
@@ -15,7 +15,7 @@ import type { HeldModel } from '../modelLibrary'
 import { RequestFolders } from '../requestFolders'
 import type { BackendInfo } from '../shared/api'
 import type { AskAnswer, AskRequest } from '../shared/ask'
-import { AWAY_SUBMITTING, type MachineInfo, type MachinesState } from '../shared/calls/machines'
+import { AWAY, AWAY_SUBMITTING, type MachineInfo, type MachinesState } from '../shared/calls/machines'
 import type { JobEvent, JobSummary } from '../shared/calls/worker'
 import type { DownloadsState, LibraryEntry, NetSettings } from '../shared/models'
 import { DEFAULT_NET } from '../shared/prefs'
@@ -308,6 +308,8 @@ interface Ran {
   phases: string[]
   /** The phase shown as the run handed its job over; the job's own progress comes after. */
   phaseHanded?: string
+  /** What it reported last. */
+  last?: RunProgress
 }
 
 /** Runs `j` on `c`'s backends, from `from` if given; `made` takes what it made, as a project stores it. */
@@ -331,6 +333,7 @@ function generate(
       signal: options.signal ?? new AbortController().signal,
       progress: (p) => {
         phase = p.phase
+        ran.last = p
         if (p.phase) ran.phases.push(p.phase)
         options.progress?.()
       },
@@ -805,6 +808,29 @@ it('waits while the connection is gone, then picks the run up from the events it
   await done
   expect(ran.phases).toContain('连接中断，任务在远程继续')
   expect(ran.made).toHaveLength(1)
+})
+
+it('stops saying the connection is gone once it is back, for a job still queued on the worker, keeping its share done', async () => {
+  relay = await startRelay(server.port)
+  const c = await client('A')
+  const machine = await added(c)
+  const stop = new AbortController()
+  // A long run holds the worker's GPU, so the next job waits in its queue and sends no progress of its own.
+  const ahead = generate(c, job(400), { signal: stop.signal })
+  await ahead.ran.handed
+  const { ran, done } = generate(c, job(2), { signal: stop.signal })
+  const state = await ran.handed
+  expect(await listed(state)).toBe('queued')
+  const share = ran.last?.fraction
+  relay.cut()
+  await vi.waitFor(() => expect(ran.last?.phase).toBe(AWAY), WAIT)
+  relay.restore()
+  await reaches(c, machine.id, 'connected')
+  await vi.waitFor(() => expect(ran.last?.phase).toBeUndefined(), WAIT)
+  expect(ran.last?.fraction).toBe(share)
+  expect(await listed(state)).toBe('queued')
+  stop.abort(new Error('取消'))
+  await Promise.allSettled([ahead.done, done])
 })
 
 /**

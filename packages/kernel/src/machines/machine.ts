@@ -1519,12 +1519,26 @@ export class Machine {
     this.#following.add(job)
     let from = 0
     let last: Progress = {}
+    // The share last heard, given with what the run reports between the job's own progress: left out, it would be
+    // estimated from the time gone by, which says nothing of a job waiting in the worker's queue or for the connection.
+    const known = () => ({ ...last, fraction: last.fraction ?? 0 })
+    let away = false
     try {
       for (;;) {
-        if (!this.#client) call.progress({ ...last, phase: AWAY })
+        if (!this.#client) {
+          call.progress({ ...known(), phase: AWAY })
+          away = true
+        }
         const client = await this.#reconnected(signal)
         try {
-          for await (const { type, data } of await client.stream(`/jobs/${job}/events?from=${from}`, signal)) {
+          const events = await client.stream(`/jobs/${job}/events?from=${from}`, signal)
+          // Back on the machine, the away phase is no longer true; the job's own progress may be a while coming, as it
+          // waits in the worker's queue or loads its model.
+          if (away) {
+            away = false
+            call.progress(known())
+          }
+          for await (const { type, data } of events) {
             if (type !== 'job') continue
             const event = heard(jobEvent, data)
             if (event.type === 'progress') {
