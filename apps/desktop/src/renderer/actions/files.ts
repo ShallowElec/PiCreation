@@ -94,6 +94,9 @@ export async function importRecipeFile(store: Store, at: { x: number; y: number 
   return file ? pasteRecipes(store, await file.text(), at) : []
 }
 
+/** Whether the page has said it cannot copy pictures: the origin stays the same until it reloads, so once is enough. */
+let toldNoPictureClipboard = false
+
 /**
  * Puts picture `id`'s image, as it shows, on the system clipboard as a PNG for other apps, with `text` beside it: through
  * the desktop app's shell, or where a browser allows a page to write pictures.
@@ -106,7 +109,11 @@ export async function copyImage(store: Store, id: string, text: string): Promise
   if (!still) return
   // Without a secure origin (a kernel reached over the network by its address) the browser keeps the clipboard to text:
   // the pictures still copy for pasting here, but other apps get no image, which the person would not know otherwise.
-  if (!shell && !navigator.clipboard?.write) return toast('浏览器只允许 https 或 localhost 页面复制图片')
+  if (!shell && !navigator.clipboard?.write) {
+    if (!toldNoPictureClipboard) toast('浏览器只允许 https 或 localhost 页面复制图片')
+    toldNoPictureClipboard = true
+    return
+  }
   const png = fetch(assetUrl(still)).then(async (res) => pngOf(await res.blob()))
   if (shell) return shell.copyImage(await png, text)
   // The picture is handed over as a promise, so the write starts while the copy still counts as the user's.
