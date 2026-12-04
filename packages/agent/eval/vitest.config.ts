@@ -3,5 +3,5 @@ import { defineConfig } from 'vitest/config'
 
 export default defineConfig({
   // A turn is a few model requests in a row.
-  test: { include: ['eval/run.ts'], testTimeout: 180_000 },
+  test: { include: ['eval/run.ts'], testTimeout: 180_000, setupFiles: ['../../tools/no-power/setup.mjs'] },
 })
