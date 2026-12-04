@@ -4,7 +4,7 @@
  * it is lost, and a failed run's fixes as chips.
  */
 import type { RunState } from '@picreation/kernel/shared/api'
-import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
+import { AWAY, AWAY_SUBMITTING, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { gb } from '@picreation/kernel/shared/gpu'
 import { machineCard } from '../chrome/settings/MachineBilling'
 import { MachineChip, useMachines, useNow } from '../chrome/settings/Machines'
@@ -46,7 +46,7 @@ export function RunStatus({
   return (
     <div className="run-status">
       {away ? (
-        <Away m={away} />
+        <Away m={away} submitting={run?.state === 'running' && run.phase === AWAY_SUBMITTING} />
       ) : (
         <span className={`${className}${status?.bad ? ' bad' : ''}`}>{status && <SettingsText store={store} text={status.text} />}</span>
       )}
@@ -70,16 +70,17 @@ function useAway(store: Store, machine: string | undefined): MachineInfo | undef
 }
 
 /**
- * A run whose machine is not connected: the job goes on there, the app tries again as the machine's state says, and on
- * a machine paid for by the time, what it made waits there while the time is still paid for.
+ * A run whose machine is not connected: the job goes on there, or, `submitting`, it is submitted once the machine is
+ * back, as the worker's answer had not come; the app tries again as the machine's state says, and on a machine paid for
+ * by the time, the time is still paid for, and what a job made waits there.
  */
-function Away({ m }: { m: MachineInfo }) {
+function Away({ m, submitting }: { m: MachineInfo; submitting: boolean }) {
   const lost = m.state.state === 'lost' ? m.state : undefined
   const now = useNow(lost !== undefined)
   const seconds = lost ? Math.ceil((lost.retryAt - now) / 1000) : 0
   return (
     <span className="run-away">
-      <Status tone="warn">连接中断，任务在远程继续</Status>
+      <Status tone="warn">{submitting ? AWAY_SUBMITTING : AWAY}</Status>
       {lost && lost.retries > 0 && (
         <Stat label="已重试" mono>
           {lost.retries} 次
@@ -91,7 +92,7 @@ function Away({ m }: { m: MachineInfo }) {
         </Stat>
       )}
       <MachineChip m={m} />
-      {m.billed && <Chip>结果留在远程</Chip>}
+      {m.billed && !submitting && <Chip>结果留在远程</Chip>}
       {m.billed && <Chip tone="warn">仍在计费</Chip>}
     </span>
   )
