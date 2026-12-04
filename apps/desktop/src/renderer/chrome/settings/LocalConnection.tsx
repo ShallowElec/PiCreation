@@ -39,7 +39,7 @@ export function LocalConnection() {
         {local ? (
           <PortInput value={local.port} label="本机端口" onChange={change} />
         ) : (
-          <DesktopOnly look="pref-input port" label="本机端口" why="命令行启动的内核用 --port 指定端口" />
+          <DesktopOnly look="pref-input port-field" label="本机端口" why="命令行启动的内核用 --port 指定端口" />
         )}
       </Row>
     </Group>

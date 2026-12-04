@@ -4053,8 +4053,9 @@ input.number {
   padding: 7px 12px;
 }
 
+/* `port-field`, not `port`: `.port` is a picture's link handle, invisible until its node is hovered, and would hide the field. */
 .place .pref-input.budget,
-.place .pref-input.port {
+.place .pref-input.port-field {
   width: 7em;
 }
 
