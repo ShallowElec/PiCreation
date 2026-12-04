@@ -21,8 +21,8 @@ export function Reveal({
   path: string
   label?: string
   /**
-   * What an icon button says instead of `label`, such as where the file is, for one that tells where before it shows
-   * it; in a browser its tip adds that showing it needs the desktop app.
+   * The accessible label of an icon button instead of `label`, such as where the file is, for one that tells where
+   * before it shows it; in a browser its visible tip adds that showing it needs the desktop app.
    */
   tip?: string
   /** The class of the text link it is drawn as (`link`, `link quiet-link`); without one it is an icon button. */
@@ -38,7 +38,7 @@ export function Reveal({
         {label}
       </DesktopOnly>
     ) : (
-      <DesktopOnly look={look} label={name} why={WHY} {...(tip ? { tip: `${tip}（需要桌面应用才能在文件夹中显示）` } : {})}>
+      <DesktopOnly look={look} label={name} why={WHY} {...(tip ? { lead: tip, tip: '需要桌面应用才能在文件夹中显示' } : {})}>
         {icon}
       </DesktopOnly>
     )

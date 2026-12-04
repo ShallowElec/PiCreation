@@ -48,7 +48,7 @@ it.each<[string, () => Promise<ReactNode>, string, RegExp, () => void]>([
     "a model's location, its path the tip",
     () => reveal({ tip: '/projects/灯塔' }),
     '/projects/灯塔',
-    /^\/projects\/灯塔（需要桌面应用才能在文件夹中显示）$/,
+    /^\/projects\/灯塔；需要桌面应用才能在文件夹中显示$/,
     revealed,
   ],
   ['检查更新 in 关于', about, '检查更新', needs, () => expect(shell.checkUpdates).toHaveBeenCalled()],
@@ -58,6 +58,7 @@ it.each<[string, () => Promise<ReactNode>, string, RegExp, () => void]>([
   expect(browser.said()).toContain(name)
   expect(marked).toHaveLength(1)
   expect(marked[0]?.['data-tip']).toMatch(tip)
+  expect(marked[0]?.['aria-description']).toMatch(/^需要桌面应用[^；]*$/)
 
   const desktop = await page(render, true)
   expect(desktop.tagged('button').some((b) => b['aria-disabled'])).toBe(false)

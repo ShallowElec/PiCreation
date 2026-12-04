@@ -162,7 +162,7 @@ function Chips({ model: m, families }: { model: LibraryModel; families: Names['f
   )
 }
 
-/** Where its bytes are, the first place in the tip; the button shows it in the file manager. */
+/** Where its bytes are, the first place in the tip; on the desktop app the button shows it in the file manager. */
 function Location({ model }: { model: LibraryModel }) {
   const [path, ...others] = model.locations
   if (path === undefined) return null
