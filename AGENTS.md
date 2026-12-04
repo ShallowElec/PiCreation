@@ -35,6 +35,7 @@ PiCreation is a local-first AI image workbench (an Electron app with a node canv
 - New behaviour gets a test. A bug fix gets a test that fails without the fix.
 - One behaviour per test, named as a sentence. Several inputs for one behaviour are one table-driven test (`it.each`).
 - Fast and deterministic: no sleeps, network or GPU.
+- Never run a command that powers off, reboots or suspends the computer, even one you expect to be faked: `tools/no-power` makes it throw in Vitest and puts refusing shims first on the E2E PATH.
 - Not tests: asserting what a mock returns, testing private functions, restating the implementation, large snapshots instead of assertions.
 - Every test must catch a bug you can name. Do not write more tests than the change needs; CI warns when test lines exceed twice the source lines.
 - Never weaken, skip or delete a test to make it pass. Find out why it changed.

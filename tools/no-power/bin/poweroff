@@ -1,0 +1,4 @@
+#!/bin/sh
+# A test reached a power program by name; see tools/no-power/guard.mjs.
+echo "测试不允许执行关机类命令：$(basename "$0") $*" >&2
+exit 1
