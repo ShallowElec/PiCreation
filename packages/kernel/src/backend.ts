@@ -1274,7 +1274,8 @@ export class Backends {
 
   #reach(backend: string, handed = false): Ready {
     const ready = this.#usable(backend, handed)
-    if (typeof ready === 'string') throw new Error(ready)
+    // A backend not ready, as one on a machine whose connection went, is a state the page shows, not a bug.
+    if (typeof ready === 'string') throw new KernelError('unavailable', ready)
     return ready
   }
 

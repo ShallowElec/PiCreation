@@ -6,7 +6,7 @@
  */
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import type { Cost } from '@picreation/plugin-api'
-import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
+import { billingNow, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { money } from '@picreation/kernel/shared/image'
 import * as act from '../../actions'
 import { api } from '../../bridge'
@@ -28,7 +28,7 @@ export function sessionNow(m: MachineInfo, now: number): { seconds: number; cost
   const s = m.session
   if (!s) return null
   const told = s.runSeconds + s.standingSeconds
-  // A machine not heard from is counted only up to when it last was, as the kernel counts it.
+  // The kernel counts a connected machine on to now, and keeps what it counted once the connection goes.
   const seconds = m.state.state === 'connected' ? Math.max(told, (now - s.startedAt) / 1000) : told
   if (!s.cost) return { seconds }
   const going = m.rate?.currency === s.cost.currency ? (m.rate.amount * seconds) / 3600 : 0
@@ -77,7 +77,7 @@ export function BillingChips({ m }: { m: MachineInfo }) {
   const failed = m.idle?.shutdown?.failed
   return (
     <>
-      {m.billed && m.session && <Chip icon={<StatusDot tone="warn" />}>计费中</Chip>}
+      {billingNow(m) && <Chip icon={<StatusDot tone="warn" />}>计费中</Chip>}
       {m.budgetCounted === false && (
         <span className="machine-tip" data-tip="价格的币种和项目预算不同，不做换算，这台机器的花费不计入项目预算">
           <Chip tone="warn">不计入项目预算</Chip>

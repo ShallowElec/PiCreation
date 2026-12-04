@@ -27,7 +27,8 @@ import {
 } from './shared/api'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
 import { DEFAULT_NET } from './shared/prefs'
-import { call as defineCall, CLIENT_HEADER } from './shared/rpc'
+import { call as defineCall, CLIENT_HEADER, KernelError } from './shared/rpc'
+import { Unreachable } from './machines/client'
 
 const TOKEN = 'test-token'
 const auth = { authorization: `Bearer ${TOKEN}` }
@@ -299,6 +300,31 @@ describe('the HTTP layer', () => {
       expect(await res.json()).toBe('tab-1')
       expect(await echo.calls.whoCalled()).toBeUndefined()
     } finally {
+      await own.close()
+    }
+  })
+
+  // The messages quote a machine's user and address, as an ssh failure does, which the log is not to hold.
+  const refused = new KernelError('unavailable', '远程机器不再接受这台电脑的密钥：root@203.0.113.7: Permission denied (publickey).')
+  const away = new Unreachable('连不上远程机器：ssh: connect to host 203.0.113.7 port 22: Connection timed out')
+  const bug = new Error('坏了')
+  it.each([
+    ['a failure it can name in one line, by its code', refused, 503, 'warn', ['[rpc] fail: unavailable']],
+    ['a machine out of reach in one line, by its code', away, 503, 'warn', ['[rpc] fail: unavailable']],
+    ['a bug with its stack', bug, 500, 'error', ['[rpc]', 'fail', bug]],
+  ] as const)('logs %s', async (_, error, status, level, line) => {
+    const failing = bindCalls({ fail: defineCall('view').returns() }, { fail: () => Promise.reject(error) })
+    const own = await serve({ ...kernel, dispatch: failing.dispatch }, { host: '127.0.0.1', port: 0 })
+    const logged = { warn: vi.spyOn(console, 'warn').mockReturnValue(), error: vi.spyOn(console, 'error').mockReturnValue() }
+    try {
+      const res = await fetch(`http://127.0.0.1:${own.port}/rpc/fail`, { method: 'POST', headers: auth })
+      expect(res.status).toBe(status)
+      expect(logged[level === 'warn' ? 'error' : 'warn']).not.toHaveBeenCalled()
+      expect(logged[level]).toHaveBeenCalledOnce()
+      expect(logged[level].mock.calls[0]).toEqual(line)
+    } finally {
+      logged.warn.mockRestore()
+      logged.error.mockRestore()
       await own.close()
     }
   })

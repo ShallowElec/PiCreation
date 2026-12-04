@@ -1,13 +1,13 @@
 /**
- * While a remote machine paid for by the time is in a session, a pill beside ✦ for it, so what it costs is never out
- * of sight: a dot that pulses while the machine is connected, its name under how its connection stands, this session's
- * cost, and the idle countdown, 任务中 while a job holds it, with 保持开机 +15 分钟 beside it. Two pills at most, then
- * how many more. A pill takes the page to its machine's card in 引擎与平台. In a browser, leaving the page while a
- * machine would go on billing with nothing to shut it down asks first; the desktop app asks natively as it quits
+ * While a remote machine paid for by the time is billing (`billingNow`), a pill beside ✦ for it, so what it costs is
+ * never out of sight: a dot that pulses while the machine is connected, its name under how its connection stands, this
+ * session's cost, and the idle countdown, 任务中 while a job holds it, with 保持开机 +15 分钟 beside it. Two pills at most, then
+ * how many more. A pill takes the page to its machine's card in 引擎与平台. In a browser, leaving the page while a machine
+ * would go on billing with nothing to shut it down asks first; the desktop app asks natively as it quits
  * (main/quitGuard.ts).
  */
 import { useEffect } from 'react'
-import { staysBilling, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
+import { billingNow, staysBilling, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { money } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { api } from '../bridge'
@@ -29,7 +29,7 @@ const KEEP_MINUTES = 15
 export function BillingPills({ store }: { store: Store }) {
   const on = useStore(store, (s) => s.preferences.remoteMachines)
   const { machines } = useMachines(store, on)
-  const billing = on ? (machines?.machines.filter((m) => m.billed && m.session) ?? []) : []
+  const billing = on ? (machines?.machines.filter(billingNow) ?? []) : []
   const now = useNow(billing.length > 0)
   useLeaveWarning(billing.some(staysBilling))
   if (!billing.length) return null

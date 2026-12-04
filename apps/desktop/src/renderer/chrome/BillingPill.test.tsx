@@ -110,6 +110,11 @@ it('says a billed machine the app lost the connection to is out of reach, not ru
   expect(shown.tagged('span').map((a) => a.class)).toContain('ui-dot ui-warn')
 })
 
+it('shows no pill for a machine that shut itself down', () => {
+  const { shown } = pills([{ ...MACHINE, state: { state: 'stopped' }, idle: undefined }])
+  expect(shown.text()).toBe('')
+})
+
 it('shows two pills at most, then how many more', () => {
   const ids = ['m-aaaaaaaaaa', 'm-bbbbbbbbbb', 'm-cccccccccc', 'm-dddddddddd']
   const { shown } = pills(ids.map((id, i) => ({ ...MACHINE, id, name: `机器${i + 1}` })))
