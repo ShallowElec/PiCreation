@@ -55,3 +55,12 @@ export async function jailed(principal: Pick<Principal, 'root' | 'granted'> | un
 
 /** `path` as the file system resolves it, when that is inside `folder`, as `jailed` judges a principal's root; refused otherwise. */
 export const jailedTo = (folder: string, path: string): Promise<string> => jailed({ root: folder }, path)
+
+/**
+ * Refuses `principal` `doing` what only the owner of the project the kernel serves does, when on a server that project
+ * is another's shared with them. It says whose the project is, where `jailed` would only say the folder is not theirs.
+ */
+export function ownersOnly(principal: Pick<Principal, 'projectOwner'> | undefined, doing: string): void {
+  const owner = principal?.projectOwner
+  if (owner !== undefined) throw new KernelError('refused', `只有项目的主人${owner}能${doing}`)
+}

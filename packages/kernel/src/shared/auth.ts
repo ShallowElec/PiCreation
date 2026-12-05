@@ -51,6 +51,11 @@ export interface Principal {
   root?: string
   /** Folders of projects shared with them, which besides `root` they may open and read but not write to. */
   granted?: string[]
+  /**
+   * On a server, the name of the owner of the project the kernel serves, when it is not this person's own but shared
+   * with them: only its owner renames it or publishes it by share links (`ownersOnly`).
+   */
+  projectOwner?: string
   /** The device of theirs a server's gateway says the request came from; none on a single-user kernel. */
   device?: DeviceRef
   /**

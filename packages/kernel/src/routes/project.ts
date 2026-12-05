@@ -1,6 +1,6 @@
 import { basename } from 'node:path'
 import { accountOf, OWNER, refusal } from '../auth'
-import { jailed } from '../jail'
+import { jailed, ownersOnly } from '../jail'
 import type { KernelParts } from '../parts'
 import type { projectCalls } from '../shared/calls/project'
 import type { Handlers } from '../shared/rpc'
@@ -31,6 +31,7 @@ export function projectRoutes({
     },
     async renameProject(name, given, ctx) {
       // The open project too, which on a server may be one only shared with the person: its owner names it.
+      if (given === undefined || projects.isOpen(given)) ownersOnly(ctx.principal, '重命名这个项目')
       const dir = await jailed(ctx.principal, given ?? current().project.dir)
       if (given !== undefined && !projects.isOpen(dir)) {
         // Another kernel of a server's may have it open, and its next save would write the old name back.

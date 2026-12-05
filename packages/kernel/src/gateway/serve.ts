@@ -575,6 +575,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         scopes: scopesIn(project, account),
         root: join(root, 'people', account.id),
         ...(granted.length ? { granted } : {}),
+        ...(role === 'owner' ? {} : { projectOwner: accounts.get(project.owner)?.name ?? project.owner }),
       }
     }
 

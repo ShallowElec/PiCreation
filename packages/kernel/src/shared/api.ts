@@ -557,7 +557,8 @@ export interface History {
  * `project.dir` without `edit` and `app.projects` without `own`: paths on the kernel's machine.
  */
 export interface Session {
-  project: { name: string; dir: string }
+  /** `owner` names, on a server, the person who shared the project with this one, who alone renames and publishes it. */
+  project: { name: string; dir: string; owner?: string }
   document: ProjectDocument
   rev: number
   history: History

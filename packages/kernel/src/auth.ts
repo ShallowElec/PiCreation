@@ -105,7 +105,7 @@ export const originOf = (principal: Principal | undefined): RunOrigin => ({
 
 /**
  * The header a gateway in front of the kernel names the person a request is for in, as JSON
- * `{ device: { id, name, kind }, account: { id, name }, scopes, root, granted? }` in ASCII, any other character written as a `\u` escape: a
+ * `{ device: { id, name, kind }, account: { id, name }, scopes, root, granted?, projectOwner? }` in ASCII, any other character written as a `\u` escape: a
  * header carries bytes, which Node reads as Latin-1, so a name sent as UTF-8 would arrive garbled. `serve` heeds it
  * only when told to, and only from the launch token's holder, which the gateway calls as.
  */
@@ -119,6 +119,7 @@ const gatewaySchema = z.object({
   // Required: a person the gateway forgot to give a folder would otherwise be let use any path.
   root: folder,
   granted: z.array(folder).optional(),
+  projectOwner: z.string().optional(),
 })
 
 /**
@@ -139,7 +140,7 @@ export function principalFor(header: string, caller: Principal, people: string):
   }
   const parsed = gatewaySchema.safeParse(sent)
   if (!parsed.success) throw new KernelError('invalid', z.prettifyError(parsed.error))
-  const { device, account, scopes, root, granted } = parsed.data
+  const { device, account, scopes, root, granted, projectOwner } = parsed.data
   // `owner` is the kernel's own account (`accountOf`): a person named so would get its prefs and vault.
   const plain = basename(account.id) === account.id && account.id !== '.' && account.id !== '..' && account.id !== OWNER
   if (!plain || resolve(root) !== join(resolve(people), account.id))
@@ -152,6 +153,7 @@ export function principalFor(header: string, caller: Principal, people: string):
     account: account.id,
     root,
     ...(granted ? { granted } : {}),
+    ...(projectOwner === undefined ? {} : { projectOwner }),
     device,
     createdAt: Date.now(),
     expiresAt: null,

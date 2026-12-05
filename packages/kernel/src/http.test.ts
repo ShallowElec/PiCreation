@@ -964,12 +964,13 @@ describe('tokens and their scopes', () => {
 
 describe('a gateway naming the person a request is for', () => {
   // A header carries bytes, so a name in it is written with JSON's escapes.
-  const person = (account: string, scopes: Scope[], device = 'laptop') =>
+  const person = (account: string, scopes: Scope[], device = 'laptop', more: { projectOwner?: string } = {}) =>
     JSON.stringify({
       device: { id: device, name: device, kind: 'browser' },
       account: { id: account, name: account },
       scopes,
       root: join(dir, account),
+      ...more,
     }).replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
   const at = (url: string, token: string | null, header: string | null, name: string, ...args: unknown[]) =>
     fetch(`${url}rpc/${name}`, {
@@ -1413,13 +1414,31 @@ describe('a gateway naming the person a request is for', () => {
       expect(body).toContainEqual(expect.objectContaining({ dir: dirOf(), owner: '阿明' }))
     })
 
+    /** Person `b`, whom 阿明 shared the open project with. */
+    const sharedWith = () => person('b', [...ROLES.member], 'laptop', { projectOwner: '阿明' })
+
+    it.each([
+      ['rename it', 'renameProject', [['新名字'], '只有项目的主人阿明能重命名这个项目']],
+      ['make a share link of it', 'createShare', [[[{ node: 'n' }], ''], '只有项目的主人阿明能创建分享链接']],
+      ['see its share links, whose ids open them', 'listShares', [[], '只有项目的主人阿明能查看分享链接']],
+      ['revoke its share link', 'revokeShare', [['k3J9xQ2bLm0p'], '只有项目的主人阿明能撤销分享链接']],
+    ] as const)('refuses someone the open project is only shared with to %s, naming its owner', async (_, name, [args, error]) => {
+      const { status, body } = await at(served.url, TOKEN, sharedWith(), name, ...args)
+      expect([status, (body as { error: string }).error]).toEqual([422, error])
+    })
+
     it.each([
       ['rename it', 'renameProject', ['新名字']],
-      ['make a share link of it', 'createShare', [[{ node: 'n' }], '']],
-      ['revoke its share link', 'revokeShare', ['k3J9xQ2bLm0p']],
-    ] as const)('refuses someone the open project is only shared with to %s', async (_, name, args) => {
+      ['see its share links', 'listShares', []],
+    ] as const)('refuses someone whose folder does not hold the open project to %s, even unnamed as shared', async (_, name, args) => {
       const { status, body } = await at(served.url, TOKEN, person('b', [...ROLES.member]), name, ...args)
       expect([status, (body as { error: string }).error]).toEqual([422, '只能使用你自己的文件夹'])
+    })
+
+    it('tells the page of someone the open project is shared with whose project it is', async () => {
+      const shared = (await at(served.url, TOKEN, sharedWith(), 'session')).body as Session
+      const own = (await at(served.url, TOKEN, person('gateway-projects', [...ROLES.member]), 'session')).body as Session
+      expect([shared.project.owner, own.project.owner]).toEqual(['阿明', undefined])
     })
 
     it('lets the person whose folder holds the open project rename it', async () => {
