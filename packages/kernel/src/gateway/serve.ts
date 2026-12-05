@@ -42,7 +42,7 @@ import type { Readable } from 'node:stream'
 import { parseArgs } from 'node:util'
 import { version } from '../../package.json'
 import { BUNDLE_LIMIT } from '../bundle'
-import { attemptLimit, body, EXTENSION_ORIGIN, platform, readTls, renewTls, SITES_CALLS, TooLarge } from '../http'
+import { attemptLimit, body, EXTENSION_ORIGIN, platform, readTls, renewTls, SITES_CALLS, TOO_LARGE_BUNDLE, TooLarge } from '../http'
 import { Held, takeLock } from '../lock'
 import { writeAtomic } from '../project'
 import { CALLS, PROTOCOL } from '../shared/api'
@@ -153,6 +153,7 @@ const IDLE_SWEEP_MS = 60_000
 const UPLOAD_TO = /^\/p\/([0-9a-f]{16})(\/assets|\/projects\/import)$/
 /** The most parts an upload has: as many as the largest project file takes. */
 const MOST_PARTS = Math.ceil(BUNDLE_LIMIT / UPLOAD_PART)
+const TOO_LARGE_PICTURE = '图片超过 4 GB'
 const BAD_PART = 'a part is PUT /uploads/<id>/<n>?of=<count>&to=/p/<project>/(assets|projects/import), at most 64 MiB'
 
 /**
@@ -528,8 +529,10 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
           .opened(who.account.id, project)
           .catch((error: unknown) => log(`could not remember the project opened last: ${String(error)}`))
       // Below the floor the server takes no more pictures and projects in: they would fill what everyone saves to.
-      if (req.method === 'POST' && (rest === '/assets' || rest === '/projects/import')) {
-        if (!(await disk.takes(Number(req.headers['content-length']) || 0))) return turnAway(req, res, 'refused', DISK_FULL)
+      // An upload in parts is checked whole too: the kernel writes all of it again.
+      if ((body || req.method === 'POST') && (rest === '/assets' || rest === '/projects/import')) {
+        const length = body ? body.length : Number(req.headers['content-length']) || 0
+        if (!(await disk.takes(length))) return turnAway(req, res, 'refused', DISK_FULL)
       }
       // An event stream is no one using the project, whichever way it is opened.
       if (req.method !== 'GET' && req.method !== 'HEAD' && rest !== '/events') kernels.called(id)
@@ -568,8 +571,10 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       const [, project, rest] = UPLOAD_TO.exec(to) ?? []
       const count = Number(url.searchParams.get('of'))
       const length = Number(req.headers['content-length'])
-      if (!project || !rest || !Number.isInteger(count) || count > MOST_PARTS || Number(n) >= count || !(length <= UPLOAD_PART))
+      if (!project || !rest || !Number.isInteger(count) || Number(n) >= count || !(length <= UPLOAD_PART))
         return turnAway(req, res, 'invalid', BAD_PART)
+      // What the kernel answers a file over its limit sent whole.
+      if (count > MOST_PARTS) return json(res, 413, { error: rest === '/assets' ? TOO_LARGE_PICTURE : TOO_LARGE_BUNDLE, code: 'invalid' })
       if (!reachable(project, who)) return turnAway(req, res, 'not-found', NO_PROJECT)
       if (!(await disk.takes(length))) return turnAway(req, res, 'refused', DISK_FULL)
       // Sending the parts is using the project, as long as it takes, as its one request would be.

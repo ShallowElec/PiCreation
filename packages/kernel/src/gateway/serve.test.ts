@@ -791,6 +791,28 @@ describe('uploads in parts', () => {
     await vi.waitFor(async () => expect(await partsKept(url, cookie, id)).toEqual([]))
   })
 
+  it('refuses the part that completes an upload when the whole would take the disk below the floor', async () => {
+    const { url, cookie } = await signedInOwner()
+    const home = (await get(url, '/', cookie)).headers.get('location')!
+    await echoed(url, home, cookie, PAGE)
+    // 10 bytes above the 50 GB floor of a 1 TB disk: room for either part, not for both.
+    space = { free: 50e9 + 10, total: 1000e9 }
+    const id = 'c'.repeat(32)
+    expect((await putPart(url, cookie, id, 0, 2, `${home}assets`, 'part0;')).status).toBe(204)
+    const last = await putPart(url, cookie, id, 1, 2, `${home}assets`, 'part1;')
+    expect([last.status, await last.json()]).toEqual([422, { error: '服务器磁盘空间不足', code: 'refused' }])
+  })
+
+  it.each([
+    ['project file', 'projects/import', '项目包超过 4 GB'],
+    ['picture', 'assets', '图片超过 4 GB'],
+  ])('refuses a %s of more parts than 4 GB takes as the kernel refuses one sent whole', async (_, to, error) => {
+    const { url, cookie } = await signedInOwner()
+    const home = (await get(url, '/', cookie)).headers.get('location')!
+    const first = await putPart(url, cookie, 'd'.repeat(32), 0, 65, `${home}${to}`, 'part0;')
+    expect([first.status, await first.json()]).toEqual([413, { error, code: 'invalid' }])
+  })
+
   it("never lets one person add to or list another's upload", async () => {
     const { url, cookie: a } = await signedInOwner()
     const b = await member(url, a, '小红')
