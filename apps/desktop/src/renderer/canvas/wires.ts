@@ -304,11 +304,14 @@ export class Wires {
     this.changed()
   }
 
-  /** The wires that show their mid-label: the one selected and the one hovered, each while the card it feeds is in full. */
+  /**
+   * The wires that show their mid-label: the one hovered while the card it feeds is in full, and the one selected at any
+   * tier, as its label is where it is changed (its role, its strength) or taken away.
+   */
   labelled(): string {
     const { lines, wire, tierOf } = this.state
     const ids = [...new Set([wire, this.hovered])]
-    return ids.filter((id) => lines.some((l) => l.id === id && l.real && tierOf(l.to) === 'full')).join(' ')
+    return ids.filter((id) => lines.some((l) => l.id === id && l.real && (id === wire || tierOf(l.to) === 'full'))).join(' ')
   }
 
   line(id: string): Line | undefined {

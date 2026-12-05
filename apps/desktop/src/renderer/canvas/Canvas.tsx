@@ -17,7 +17,7 @@ import { useEditSteps, useKeymap, useWhenContext } from '../registry'
 import { useNarrow } from '../narrow'
 import { holds, useStore, type Store } from '../store'
 import { PERSPECTIVE, toWorld } from './camera'
-import { intersects } from './geometry'
+import { bounds, intersects } from './geometry'
 import { masking } from './EditLayer'
 import { Ground } from './Ground'
 import { statusLine } from './ImageNode'
@@ -25,6 +25,8 @@ import type { CardActions } from './CardControls'
 import { useDetailLayers } from './Layers'
 import { BarsLayer } from './layers/BarsLayer'
 import { EdgeEnds, EdgesLayer, lines, type Line } from './layers/EdgesLayer'
+import { FrameBar } from './FrameNode'
+import { Inspector, type Inspected } from './Inspector'
 import { FramesLayer } from './layers/FramesLayer'
 import { Library, useLibrary } from './library/Library'
 import { NodesLayer } from './layers/NodesLayer'
@@ -32,7 +34,10 @@ import { CardTiers } from './lod'
 import { ScreenLayer } from './layers/ScreenLayer'
 import { blockState } from './minimapModel'
 import { Mount } from './Mount'
+import { cardBox } from './NodeCard'
 import { PortPopover, WireLabels } from './Ports'
+import { SelectionBar } from './SelectionBar'
+import { MoreMenu, PictureTools, SelectionToolbar } from './SelectionToolbar'
 import { useBringIn } from './hooks/useBringIn'
 import { useCameraBinding } from './hooks/useCameraBinding'
 import { useDepthCards } from './hooks/useDepthCards'
@@ -336,6 +341,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         focusLayer,
         runPicture,
         openDepth,
+        edit: enterEdit,
         variant,
         moveStep: edit.moveChosen,
         holdCompare: edit.holdCompare,
@@ -405,6 +411,64 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     }),
   )
   const link = gesture?.kind === 'link' ? gesture : null
+  // The 2D canvas's toolbar and inspector stand for the selection on the canvas; the depth view, an edit, a comparison,
+  // a review, the library and a new picture's bar have their own.
+  const depthView = useStore(store, (s) => s.preferences.depthView)
+  const selectionShown = canvas2d && !openNode && !editing && !comparing && !review && !projects.shown && !draft
+  const pictures = [...selected].filter((id) => byId.has(id) && !hidden.has(id))
+  const frame = soloFrame ? frameById.get(soloFrame) : undefined
+  const members = frame ? membersOfFrame(frame.node.id).filter((m) => byId.has(m)) : []
+  const cardOf = (id: string) => {
+    const rect = restOf(id)
+    return rect && cardBox(rect, tiers.of(id) ?? 'full')
+  }
+  const inspected: Inspected | null = !selectionShown
+    ? null
+    : solo
+      ? { kind: 'picture', id: solo }
+      : frame
+        ? { kind: 'frame', id: frame.node.id, name: frame.f.name, members }
+        : pictures.length >= 2
+          ? { kind: 'pictures', ids: pictures }
+          : null
+  const toolbar =
+    gesture || !inspected ? null : inspected.kind === 'picture' ? (
+      <SelectionToolbar view={view} box={() => cardOf(inspected.id)}>
+        <PictureTools
+          store={store}
+          id={inspected.id}
+          verbs={{
+            variant: () => variant(inspected.id),
+            draw: () => drawFrom(inspected.id),
+            ...(depthView && { focus: () => openDepth(inspected.id) }),
+            ...(canEdit(inspected.id) && { edit: () => enterEdit(inspected.id) }),
+          }}
+        />
+      </SelectionToolbar>
+    ) : inspected.kind === 'pictures' ? (
+      <SelectionToolbar view={view} box={() => bounds(pictures.flatMap((id) => cardOf(id) ?? []))}>
+        <SelectionBar
+          store={store}
+          items={pictures.flatMap((id) => byId.get(id) ?? []).map((i) => ({ id: i.node.id, rect: i.rect }))}
+          onGroup={groupSelected}
+          onCompare={compareSelected}
+          onTidy={tidySelected}
+          toolbar={{ more: <MoreMenu store={store} menu="selection.bar" /> }}
+        />
+      </SelectionToolbar>
+    ) : (
+      frame && (
+        <SelectionToolbar view={view} box={() => frame.box}>
+          <FrameBar
+            store={store}
+            id={frame.node.id}
+            f={frame.f}
+            members={members}
+            toolbar={{ more: <MoreMenu store={store} menu="frame.bar" /> }}
+          />
+        </SelectionToolbar>
+      )
+    )
   const popped = port.open
   const popRect = popped && byId.get(popped.node)?.rect
   const openItem = openNode ? byId.get(openNode) : undefined
@@ -518,7 +582,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
               <BarsLayer
                 store={store}
                 view={view}
-                tiers={tiers}
                 draft={draft}
                 ghost={ghost}
                 changeDraft={changeDraft}
@@ -558,6 +621,22 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       </div>
       <div ref={setDock} className="bar-dock" />
       {wiresShown && <WireLabels store={store} wires={wires} tiers={tiers} select={setEdgeSelected} />}
+      {toolbar}
+      {inspected && (
+        <Inspector
+          store={store}
+          inspected={inspected}
+          tiers={tiers}
+          actions={cardActions}
+          picks={picks}
+          setPicks={(id, also) => setPicks((p) => ({ ...p, [id]: also }))}
+          sweep={sweep}
+          deselect={() => {
+            setSelection(NOTHING)
+            setEdgeSelected(null)
+          }}
+        />
+      )}
       {popped && popRect && (
         <PortPopover
           view={view}

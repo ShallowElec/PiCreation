@@ -33,6 +33,36 @@ it.each(['add', 'selectTool', 'panTool'] as const)('on the old canvas %s does no
   expect(press(command, false, 'select')).toEqual({ tool: 'select', adding: false, kept: false })
 })
 
+it.each([
+  ['on the 2D canvas folds the inspector, and opens it again', true, [true, false]],
+  ['on the old canvas does nothing', false, [false, false]],
+] as const)('I %s', (_, canvas2d, folds) => {
+  const store = new Store({ runs: [], preferences: { canvas2d } } as unknown as Session, { state: 'idle' })
+  const { handlers } = keyHandlers({ store, scene: {} } as unknown as Parameters<typeof keyHandlers>[0])
+  const folded = [1, 2].map(() => {
+    handlers.inspector({} as KeyboardEvent)
+    return store.state.inspectorFolded
+  })
+  expect(folded).toEqual(folds)
+})
+
+it.each([
+  ['on the 2D canvas opens the one picture selected to edit, keeping its letter', true, false, true, { edited: ['n1'], kept: true }],
+  // Opening it again would forget the chosen step and where Esc takes the camera back to.
+  ['while editing keeps the edit and its return camera', true, true, true, { edited: [], kept: false }],
+  ['on a picture no step can edit leaves the letter alone', true, false, false, { edited: [], kept: false }],
+  ['on the old canvas does nothing', false, false, true, { edited: [], kept: false }],
+] as const)('E %s', (_, canvas2d, editing, editable, after) => {
+  const store = new Store({ runs: [], preferences: { canvas2d } } as unknown as Session, { state: 'idle' })
+  store.set({ focus: { ...store.state.focus, edit: editing } })
+  const edited: string[] = []
+  const edit = (id: string) => editable && edited.push(id) > 0
+  const { handlers } = keyHandlers({ store, scene: { solo: 'n1' }, edit } as unknown as Parameters<typeof keyHandlers>[0])
+  let kept = false
+  handlers.editPicture({ preventDefault: () => (kept = true) } as unknown as KeyboardEvent)
+  expect({ edited, kept }).toEqual(after)
+})
+
 it.each<[string, boolean, number, 'previousResult' | 'nextResult', number | null]>([
   ['→ shows the next result', true, 0, 'nextResult', 1],
   ['← shows the one before', true, 1, 'previousResult', 0],

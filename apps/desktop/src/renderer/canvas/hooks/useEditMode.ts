@@ -115,16 +115,17 @@ export function useEditMode(m: EditMode) {
   )
   /**
    * Pushes the camera into picture `id` until it fills the window above the timeline, and opens its timeline; nothing
-   * for one no step can edit.
+   * for one no step can edit, which it returns false for.
    */
   const enterEdit = useCallback(
     (id: string) => {
       const item = itemsRef.current.get(id)
-      if (!item || !editable(item.p, steps)) return
+      if (!item || !editable(item.p, steps)) return false
       const { rect } = item
       setSelection(new Set([id]))
       setEditing({ node: id, step: null, held: false, back: view.camera })
       view.glide(fitInto(rect, editArea(view.viewport)), 420)
+      return true
     },
     [view, itemsRef, setSelection, setEditing, steps],
   )
