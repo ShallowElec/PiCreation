@@ -466,6 +466,15 @@ describe('SpendGate on a server', () => {
     expect(asked).toEqual([expect.objectContaining({ title: '生成后会超出预算', account: 'ann' })])
   })
 
+  it("counts what a person's run under way has already spent once, as spent and not again as under way", async () => {
+    const { session, queued } = project([], 0, [], { a: [yuan(0.6)] })
+    const { spend, asked } = serverGate(session, { ann: 2.1 })
+    await spend.run(person('ann', ['a']))
+    await session.ledger.add(spentBy('ann', 0.6))
+    await spend.run(person('ann', ['b']))
+    expect([queued, asked]).toEqual([['a', 'b'], []])
+  })
+
   it('refuses a run that names no account, as it would be put down to nobody', async () => {
     const { session, queued } = project()
     const { spend, asked } = serverGate(session, { owner: 10 })

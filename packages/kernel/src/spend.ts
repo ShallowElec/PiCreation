@@ -357,7 +357,9 @@ export class SpendGate {
     const ours = goingNow.map((node) => session.runs.origin(node)?.actor === request.actor)
     const held = this.#held().filter((h) => theirs(h.account))
     const going = budget || allowance ? await Promise.all(goingNow.map((node) => session.estimate(node, 'generate'))) : []
-    const under = [...going.flat(), ...held.flatMap((h) => h.cost)]
+    // On a server a run puts each part down in the ledger, which `spent` reads, as it is made; only the rest is under way.
+    const goingLeft = this.#options.accountNeeded ? goingNow.map((node, i) => unpaid(going[i] ?? [], session.charged(node))) : going
+    const under = [...goingLeft.flat(), ...held.flatMap((h) => h.cost)]
     const spent = this.spent(account)
     const past = budget && pastBudget(budget, [...spent, ...under], adds)
     // The actor's runs under way are as good as spent of its allowance, as they are of the budget. What they have spent
