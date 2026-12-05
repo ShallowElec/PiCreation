@@ -150,8 +150,8 @@ export function NodesLayer({
   const declared = useMemo(() => entries.filter((e): e is Contribution<'nodeTypes'> => e.kind === 'nodeTypes'), [entries])
   const plugins = useStore(store, (s) => s.plugins.plugins)
   const touched = useStore(store, (s) => s.agentTouched)
-  // The 2D canvas draws node cards, whose tiers follow the zoom once it settles. The picture open in depth or edited on
-  // its own is drawn as before, as those views are the old canvas's.
+  // The 2D canvas draws node cards, whose tiers follow the zoom once it settles. The picture edited on its own is drawn
+  // as before, as editing is still the old canvas's; the one in focus stays a card, which its focus view covers.
   const canvas2d = useStore(store, (s) => s.preferences.canvas2d)
   const settled = useView(view, (v) => v.settledZoom)
   const inputs = useMemo(() => inputsByNode(doc.edges), [doc.edges])
@@ -174,7 +174,8 @@ export function NodesLayer({
   useLayoutEffect(() => tiers.drew())
   // Selected on its own, a picture is the one that opens in depth, where it shows its full file whether it is drawn as
   // a card or a picture until then. Decoding that file now keeps the decode out of the first frames of the camera's turn.
-  const depthView = useStore(store, (s) => s.preferences.depthView)
+  // The 2D canvas opens its focus view flat with the 3D view off, so there it is decoded either way.
+  const depthView = useStore(store, (s) => s.preferences.depthView || s.preferences.canvas2d)
   const soloPicture =
     depthView && solo !== null && solo !== openNode && solo !== editing ? items.find((i) => i.node.id === solo) : undefined
   const soloResult = soloPicture && shownResult(soloPicture.p)
@@ -198,7 +199,7 @@ export function NodesLayer({
         const rect = box ?? rectOf(id)
         if (!rect) return null
         const isOpen = openNode === id
-        if (canvas2d && !isOpen && editing !== id) {
+        if (canvas2d && editing !== id) {
           const tier = tiers.draw(id, rect.w * settled, busyHere || zonesOn === id)
           return (
             <NodeBoundary
@@ -292,7 +293,7 @@ export function NodesLayer({
           )
         )
       })}
-      {open && layer !== null && (
+      {open && layer !== null && !canvas2d && (
         <LayerCards store={store} id={open.node.id} rect={open.rect} focused={layer} out={new Set(pulled.map((p) => p.layer))} />
       )}
       {dropping?.rects.map((r, i) => (

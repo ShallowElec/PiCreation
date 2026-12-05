@@ -213,8 +213,9 @@ export class View {
   /**
    * Swings the camera into a picture's depth, facing `layer`, or back out of it. The canvas hears that the picture is
    * open a frame before the camera starts to turn, so its 3D scene and cards are built while it still looks flat.
+   * `landed` is told, as `fly` resolves, whether it got all the way open or another move took over first.
    */
-  openDepth(node: string, layer: number, ms = 460): void {
+  openDepth(node: string, layer: number, ms = 460, landed?: (arrived: boolean) => void): void {
     cancelAnimationFrame(this.#slide)
     const start = this.open?.node === node ? this.open.depth : 0
     this.open = { node, depth: start, focus: layer, layer }
@@ -227,6 +228,7 @@ export class View {
         if (this.open) this.open = { ...this.open, depth: from + (1 - from) * k }
       },
     )
+    this.#landing = landed ?? null
   }
 
   /** Slides the camera along the open picture's stack to `layer`. */

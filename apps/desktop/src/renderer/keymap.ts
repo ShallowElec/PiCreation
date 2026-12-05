@@ -16,7 +16,9 @@ export const CONTEXT_PRIORITY: Readonly<Record<string, number>> = {
   review: 5,
   mask: 5,
   edit: 4,
-  depth: 3,
+  // Above the library, which the page is never in together with it, so Enter can open a project in one and take the
+  // chosen card in the other.
+  depth: 4,
   library: 3,
   selection: 2,
   canvas: 1,

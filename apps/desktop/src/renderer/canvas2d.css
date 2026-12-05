@@ -1671,6 +1671,231 @@
   box-shadow: 0 8px 24px #000a;
 }
 
+/* In a focus view: a history entry's picture, what made it, and the way to make it current again. */
+.inspector-still {
+  width: 100%;
+  border-radius: 10px;
+}
+
+.inspector-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 16px;
+}
+
+.inspector-use {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  border-radius: 999px;
+  background: var(--sr-star);
+  color: var(--sr-ink);
+  font-weight: 600;
+}
+
+/*
+ * The focus view (canvas/FocusScene.tsx): the picture looked into and its groups, in the world, so the camera's one
+ * transform tilts them all. Built while its picture is selected and shown once it opens; the cards around it leave the
+ * scene meanwhile, so none stands in front of the older results, and a click beside the view goes back to the canvas.
+ */
+.focus-scene {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-style: preserve-3d;
+}
+
+.focus-scene:not(.open) {
+  display: none;
+}
+
+/*
+ * The picture's own card too: its focus card stands in for it, with its full file. The focus view draws its own wires,
+ * and the ground's grid and wires are where the canvas's camera has them, which the focus view has left.
+ */
+:root[data-canvas2d] .canvas.in-depth :is(.node, .frame, .edges, .ground) {
+  visibility: hidden;
+  transform-style: flat;
+}
+
+.focus-wires {
+  position: absolute;
+  overflow: visible;
+}
+
+.focus-wires path {
+  fill: none;
+  stroke: oklch(var(--sr-line-lit) var(--hue));
+}
+
+.focus-card {
+  position: absolute;
+  left: 0;
+  top: 0;
+  box-sizing: border-box;
+  padding: 0;
+  border: 1px solid var(--sr-field);
+  border-radius: 12px;
+  background: var(--sr-card);
+  color: var(--sr-t2);
+  cursor: pointer;
+}
+
+.focus-card > img,
+.focus-card > .focus-empty {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 11px;
+  object-fit: cover;
+}
+
+.focus-card:hover {
+  border-color: var(--sr-line-hi);
+}
+
+.focus-card.chosen {
+  outline: 2px solid var(--sr-star);
+  outline-offset: 3px;
+}
+
+/* A tab on the card's top edge: an input's role in its colour, the picture's 当前, the chosen older result's number. */
+.focus-tab {
+  position: absolute;
+  left: 10px;
+  bottom: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 7px 7px 0 0;
+  background: var(--sr-star);
+  color: var(--sr-ink);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.focus-card.input .focus-tab {
+  background: oklch(var(--sr-line-lit) var(--hue));
+}
+
+.focus-card.result .focus-tab {
+  left: auto;
+  right: 12px;
+}
+
+.focus-card.plugin .focus-tab {
+  background: var(--sr-chip);
+  color: var(--sr-t2);
+}
+
+.focus-value {
+  font-weight: 500;
+  opacity: 0.7;
+}
+
+.focus-card.more,
+.focus-plugin {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--sr-t3);
+  font-size: 14px;
+}
+
+.focus-plugin {
+  height: 100%;
+}
+
+/* A step's name and state under its card. */
+.focus-name {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--sr-t2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.focus-state {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--sr-mute);
+}
+
+.focus-state.ok {
+  background: var(--sr-ok);
+}
+
+.focus-state.stale {
+  background: var(--sr-warn);
+}
+
+/*
+ * With motion reduced the camera cuts instead of flying, and the card that arrives is marked by a ring that closes in on
+ * it: a change of size where it is, not a fade.
+ */
+.focus-ring {
+  position: absolute;
+  inset: -2px;
+  border: 2px solid var(--sr-star);
+  border-radius: 14px;
+  pointer-events: none;
+  animation: focus-ring 200ms ease-out forwards;
+}
+
+@keyframes focus-ring {
+  from {
+    inset: -24px;
+    border-radius: 36px;
+  }
+}
+
+/* The groups of the focus view along the bottom: a key, a name and a count each. */
+.focus-groups {
+  left: 50%;
+  bottom: 16px;
+  translate: -50% 0;
+  height: 40px;
+}
+
+.focus-groups button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  color: var(--sr-t2);
+  font-size: 13px;
+}
+
+.focus-groups button:disabled {
+  color: var(--sr-mute);
+}
+
+.focus-groups button.on {
+  background: var(--sr-chip);
+  color: var(--sr-t1);
+}
+
+.focus-groups kbd {
+  color: var(--sr-t4);
+  font: inherit;
+  font-size: 11px;
+}
+
 /* A narrow window has no room beside the canvas: the inspector is a sheet over the bottom of it. */
 @media (max-width: 899px) {
   .inspector {

@@ -33,6 +33,8 @@ import { PromptLine } from '../agent/PromptLine'
 import { visibleAsks } from '../ask/asks'
 import { AskCard } from '../ask/AskCard'
 import { fit, toWorld } from '../canvas/camera'
+import { taskBlocker } from '../canvas/EditLayer'
+import { chooseMaskMode, MODES, useMaskTool } from '../canvas/MaskTool'
 import { nodeRect } from '../canvas/geometry'
 import { Mount } from '../canvas/Mount'
 import { useNavigation, type Navigation } from '../canvas/navigation'
@@ -113,6 +115,9 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const canvas2d = useStore(store, (s) => s.preferences.canvas2d)
   const tool = useStore(store, (s) => s.tool)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const masking = useStore(store, (s) => s.focus.mask)
+  const maskMode = useMaskTool().mode
+  const cannotSelect = useStore(store, (s) => taskBlocker('segment', s.backend))
   // Runs of pictures that are gone are not shown anywhere, so they are not counted either.
   const shown = [...runs.values()].filter((r) => doc.nodes[r.node])
   const active = shown.filter((r) => r.state !== 'failed').length
@@ -440,13 +445,39 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
         </button>
       )),
     ],
-    homes('find').map((item, i) =>
-      item.key === 'search' && panel === 'search' ? (
-        <SearchPanel key={item.key} store={store} navigation={navigation} close={close} label={item.label} field={searchField} style={{}} />
-      ) : (
-        rowButton(item, i, true)
-      ),
-    ),
+    // While a mask is being drawn the rail's middle holds the ways to draw it, as an image editor's tool bar does.
+    masking
+      ? MODES.map((m) => {
+          const off = m.mode === 'object' ? cannotSelect : undefined
+          return (
+            <button
+              key={m.mode}
+              className={`icon-button${maskMode === m.mode && !off ? ' on' : ''}`}
+              aria-label={m.label}
+              aria-pressed={maskMode === m.mode && !off}
+              data-tip={off ?? m.tip}
+              disabled={!!off}
+              onClick={() => chooseMaskMode(m.mode, off)}
+            >
+              {m.icon}
+            </button>
+          )
+        })
+      : homes('find').map((item, i) =>
+          item.key === 'search' && panel === 'search' ? (
+            <SearchPanel
+              key={item.key}
+              store={store}
+              navigation={navigation}
+              close={close}
+              label={item.label}
+              field={searchField}
+              style={{}}
+            />
+          ) : (
+            rowButton(item, i, true)
+          ),
+        ),
     homes('history').map((item, i) => rowButton(item, i, true)),
   ].filter((group) => group.some(Boolean))
 

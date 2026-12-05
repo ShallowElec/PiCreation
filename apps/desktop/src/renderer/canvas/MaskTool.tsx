@@ -332,7 +332,8 @@ export function MaskTool({
   )
 }
 
-const MODES: { mode: MaskMode; label: string; tip: string; icon: ReactNode }[] = [
+/** The ways to select a mask, which the step's panel and, on the 2D canvas, the tool rail offer. */
+export const MODES: { mode: MaskMode; label: string; tip: string; icon: ReactNode }[] = [
   { mode: 'brush', label: '画笔', tip: '画笔 B · 按住 Alt 擦除', icon: <Pencil /> },
   { mode: 'lasso', label: '套索', tip: '套索 ⇧L · 按住 Alt 去掉圈出的部分', icon: <Lasso /> },
   { mode: 'object', label: '点选物体', tip: '点选物体 O · 再点细化，按住 Alt 点击排除', icon: <ObjectSelect /> },

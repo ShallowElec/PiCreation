@@ -23,6 +23,14 @@ vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('cancelAnimationFrame', () => undefined)
   vi.stubGlobal('HTMLElement', class {})
+  // The picture selected on its own is decoded ahead of its focus view.
+  vi.stubGlobal(
+    'Image',
+    class {
+      src = ''
+      decode = () => Promise.resolve()
+    },
+  )
   // Where a chip's menu opens is measured against the window.
   vi.stubGlobal('innerWidth', 1920)
   vi.stubGlobal('innerHeight', 1080)
@@ -199,4 +207,19 @@ it('⋯ on the one picture selected lists what plugins put in node.bar, and runs
   await page.click('更多')
   await page.click('水平翻转')
   expect(run.mock.calls).toEqual([['test.flip.flip']])
+})
+
+it('an older result chosen in a picture’s focus view is made the current one again by 用这一张', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const node = picture('n1')
+  const results = [...node.params.results, { asset: `${'b'.repeat(64)}.png`, width: 4, height: 3 }]
+  const page = mount(
+    inspector(storeWith([{ ...node, params: { ...node.params, results, current: 1 } }]), {
+      kind: 'focus',
+      id: 'n1',
+      card: { kind: 'result', index: 0, aspect: 0.75 },
+    }),
+  )
+  await page.click('用这一张')
+  expect(execute.mock.calls).toEqual([[{ command: 'node.setParams', args: { id: 'n1', params: { current: 0 } } }]])
 })
