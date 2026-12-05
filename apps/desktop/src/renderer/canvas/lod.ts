@@ -74,3 +74,37 @@ export function tierOf(screenWidth: number, previous?: Tier, held = false): Tier
       : (TIER_FROM.find(([, least]) => screenWidth >= least)?.[0] ?? 'dot')
   return held && (tier === 'block' || tier === 'dot') ? 'compact' : tier
 }
+
+/**
+ * The tier each node card was last drawn at. NodesLayer chooses a card's next tier from it, with hysteresis, and what
+ * sits by a card, as its recipe bar does, reads it, so it sits by the card as drawn rather than by the zoom as it is.
+ */
+export class CardTiers {
+  private readonly drawn = new Map<string, Tier>()
+  private readonly listeners = new Set<() => void>()
+
+  /** The tier card `id`, `screenWidth` CSS px wide on screen, is drawn at now (`tierOf`). */
+  draw(id: string, screenWidth: number, held: boolean): Tier {
+    const tier = tierOf(screenWidth, this.drawn.get(id), held)
+    this.drawn.set(id, tier)
+    return tier
+  }
+
+  /** Node `id` is drawn, but not as a card. */
+  forget(id: string): void {
+    this.drawn.delete(id)
+  }
+
+  /** The tier card `id` is drawn at; undefined while it is not drawn as a card. */
+  readonly of = (id: string): Tier | undefined => this.drawn.get(id)
+
+  /** Tells those reading a tier that the cards have been drawn again, once they are on the page. */
+  drew(): void {
+    for (const listener of this.listeners) listener()
+  }
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+}

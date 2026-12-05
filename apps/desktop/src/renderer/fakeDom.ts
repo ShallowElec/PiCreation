@@ -110,6 +110,8 @@ export function mount(first: ReactNode) {
   const said = () => buttons().map(name)
   /** The attributes of each element of tag `tag` (`a`, `img`, `svg`…), to tell what is drawn and where it points. */
   const tagged = (tag: string) => elements().flatMap((n) => (n.nodeName.toLowerCase() === tag ? [n.attrs] : []))
+  /** The inline style of the element of class `name`, to tell where it is drawn. */
+  const styleOf = (name: string) => elements().find((n) => n.attrs.class?.split(' ').includes(name))?.style
   /** Each link, by what it is read out as, with its address. */
   const links = () =>
     elements()
@@ -152,5 +154,5 @@ export function mount(first: ReactNode) {
   /** The attributes of each element brought into view so far, and how often it was. */
   const scrolled = () => elements().flatMap((n) => (n.scrolledIntoView ? [{ attrs: n.attrs, times: n.scrolledIntoView }] : []))
   show(first)
-  return { show, said, links, tagged, text, click, fire, type, settle, scrolled }
+  return { show, said, links, tagged, styleOf, text, click, fire, type, settle, scrolled }
 }

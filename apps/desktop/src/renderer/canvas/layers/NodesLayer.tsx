@@ -2,13 +2,13 @@ import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import type { BackendInfo, Contribution, RunState } from '@picreation/kernel/shared/api'
 import { connectBlocker, freshness, roles, type ImageParams, type Role } from '@picreation/kernel/shared/image'
 import { steppedWidth, THUMB_WIDTHS } from '@picreation/kernel/shared/thumbs'
-import { memo, useMemo, useRef, type ComponentProps } from 'react'
+import { memo, useLayoutEffect, useMemo, type ComponentProps } from 'react'
 import { useStore, type Store } from '../../store'
 import type { Rect } from '../camera'
 import type { Frame } from '../EditLayer'
 import { ImageNode, type DropZones, type NodeActions } from '../ImageNode'
 import { LayerCards, type Flight } from '../Layers'
-import { lodOf, tierOf, type Tier } from '../lod'
+import { lodOf, type CardTiers } from '../lod'
 import { MissingNode, NodeBoundary } from '../MissingNode'
 import { OtherCard, PictureCard } from '../NodeCard'
 import { resolveNodeType } from '../nodeTypes'
@@ -54,6 +54,7 @@ const BoundedImage = memo(function BoundedImage(props: ComponentProps<typeof Ima
 export function NodesLayer({
   store,
   view,
+  tiers,
   doc,
   runs,
   backend,
@@ -81,6 +82,8 @@ export function NodesLayer({
 }: {
   store: Store
   view: View
+  /** The tier each card is drawn at, which the recipe bar reads too. */
+  tiers: CardTiers
   doc: ProjectDocument
   runs: ReadonlyMap<string, RunState>
   backend: BackendInfo
@@ -138,17 +141,12 @@ export function NodesLayer({
   const declared = useMemo(() => entries.filter((e): e is Contribution<'nodeTypes'> => e.kind === 'nodeTypes'), [entries])
   const plugins = useStore(store, (s) => s.plugins.plugins)
   const touched = useStore(store, (s) => s.agentTouched)
-  // The 2D canvas draws node cards, whose tiers follow the zoom once it settles; each card's last tier is kept, so the
-  // next one is chosen with hysteresis. The picture open in depth or edited on its own is drawn as before, as those
-  // views are the old canvas's.
+  // The 2D canvas draws node cards, whose tiers follow the zoom once it settles. The picture open in depth or edited on
+  // its own is drawn as before, as those views are the old canvas's.
   const canvas2d = useStore(store, (s) => s.preferences.canvas2d)
   const settled = useView(view, (v) => v.settledZoom)
-  const tiers = useRef(new Map<string, Tier>())
-  const tierFor = (id: string, rect: Rect, held: boolean): Tier => {
-    const tier = tierOf(rect.w * settled, tiers.current.get(id), held)
-    tiers.current.set(id, tier)
-    return tier
-  }
+  // This layer draws again on its own as a zoom settles; what reads the tiers follows before the page is painted.
+  useLayoutEffect(() => tiers.drew())
   return (
     <>
       {items.map(({ node, p, frame, box }) => {
@@ -162,7 +160,7 @@ export function NodesLayer({
         if (!rect) return null
         const isOpen = openNode === id
         if (canvas2d && !isOpen && editing !== id) {
-          const tier = tierFor(id, rect, busyHere || zonesOn === id)
+          const tier = tiers.draw(id, rect.w * settled, busyHere || zonesOn === id)
           return (
             <NodeBoundary
               key={id}
@@ -194,6 +192,7 @@ export function NodesLayer({
             </NodeBoundary>
           )
         }
+        tiers.forget(id)
         return (
           <BoundedImage
             key={id}
@@ -229,7 +228,7 @@ export function NodesLayer({
               store={store}
               id={node.id}
               rect={rect}
-              tier={tierFor(node.id, rect, selected.has(node.id))}
+              tier={tiers.draw(node.id, rect.w * settled, selected.has(node.id))}
               selected={selected.has(node.id)}
               view={resolveNodeType(node.type, declared, plugins)}
             />

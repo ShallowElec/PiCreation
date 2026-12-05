@@ -3,6 +3,7 @@ import { IMAGE, nodeRect, readImage } from '@picreation/kernel/shared/image'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
+import { CardTiers } from '../lod'
 import { View } from '../view'
 import { NodesLayer, type Picture } from './NodesLayer'
 
@@ -50,6 +51,7 @@ function layer(canvas2d: boolean) {
     <NodesLayer
       store={store}
       view={view}
+      tiers={new CardTiers()}
       doc={store.state.doc}
       runs={new Map()}
       backend={{ models: [], backends: [], runsOn: {} } as unknown as BackendInfo}

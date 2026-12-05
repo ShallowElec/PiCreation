@@ -1,14 +1,23 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from 'react'
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+} from 'react'
 import { createPortal } from 'react-dom'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import type { Draft, ModelPick } from '../../actions'
-import { useStore, type Store } from '../../store'
+import type { Store } from '../../store'
 import type { Rect } from '../camera'
 import { EditTool } from '../EditLayer'
 import { FrameBar } from '../FrameNode'
 import { barSide, bounds, selectionBarAnchor } from '../geometry'
 import { useGuides, type GestureState } from '../hooks/usePointerGestures'
-import { tierOf } from '../lod'
+import type { CardTiers } from '../lod'
 import { cardBox } from '../NodeCard'
 import { DraftBar, NodeBar } from '../RecipeBar'
 import { SelectionBar } from '../SelectionBar'
@@ -20,6 +29,7 @@ import type { Picture } from './NodesLayer'
 export function BarsLayer({
   store,
   view,
+  tiers,
   draft,
   ghost,
   changeDraft,
@@ -55,6 +65,8 @@ export function BarsLayer({
 }: {
   store: Store
   view: View
+  /** The tier each node card is drawn at, by which a card's recipe bar keeps clear of its title row and prompt. */
+  tiers: CardTiers
   draft: Draft | null
   ghost: Rect | null
   changeDraft(update: (d: Draft) => Draft): void
@@ -106,7 +118,6 @@ export function BarsLayer({
   })
   const multipleBox = bounds(multiple.map((m) => m.rect))
   const quiet = still && !depth && !draft
-  const cards = useStore(store, (s) => s.preferences.canvas2d)
   /**
    * A recipe bar by `rect` in the world, clear of the pictures but `own`, or in the dock, where it is the same wherever
    * the camera is.
@@ -120,7 +131,7 @@ export function BarsLayer({
         key={own ?? 'draft'}
         view={view}
         rect={rect}
-        card={cards && own !== null}
+        tiers={tiers}
         follow={own}
         others={[...byId.values()].flatMap((i) => (i.node.id === own || hidden.has(i.node.id) ? [] : [i.rect]))}
       >
@@ -201,15 +212,14 @@ const BAR_GAP = 12
 function RecipeAnchor({
   view,
   rect,
-  card,
+  tiers,
   follow,
   others,
   children,
 }: {
   view: View
   rect: Rect
-  /** The picture is a node card (NodeCard), whose title row and prompt the bar keeps clear of. */
-  card: boolean
+  tiers: CardTiers
   /** The picture the bar is under, which it moves with while the picture glides (usePositionGlide). */
   follow: string | null
   others: Rect[]
@@ -229,8 +239,9 @@ function RecipeAnchor({
     watch.observe(bar)
     return () => watch.disconnect()
   }, [])
-  // A selected card is held, so it never drops below `compact`; `zoom` is the settled one, as the card's tier follows.
-  const box = card ? cardBox(rect, tierOf(rect.w * zoom, undefined, true)) : rect
+  // A picture drawn as a node card (NodeCard): the bar keeps clear of its title row and prompt, as the card has them now.
+  const tier = useSyncExternalStore(tiers.subscribe, () => (follow === null ? undefined : tiers.of(follow)))
+  const box = tier ? cardBox(rect, tier) : rect
   // The bar keeps its size on screen, so in the world it is as much bigger as the camera is further out.
   const side = size ? barSide(box, { w: size.w / zoom, h: size.h / zoom, gap: BAR_GAP / zoom }, others) : 'below'
   return (
