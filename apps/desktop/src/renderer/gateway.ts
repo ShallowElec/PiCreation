@@ -1,0 +1,71 @@
+/**
+ * A server's gateway as the page reaches it, beside its project's kernel (`bridge.ts`): the person's devices, a new
+ * device asking to join, and the server's disk (`@picreation/kernel/shared/gateway`). They are at the server's root,
+ * which the page at `/p/<project>/` reaches as `../../gateway/…`. Only a page on a server (`session().server`) uses it.
+ */
+import { GATEWAY_CALLS, type GatewayChannel, type GatewayEvents, type JoinInfo } from '@picreation/kernel/shared/gateway'
+import { CLIENT_HEADER, type ClientCalls } from '@picreation/kernel/shared/rpc'
+import { answer, client } from './bridge'
+import type { Store } from './store'
+
+export const gateway = Object.fromEntries(
+  Object.keys(GATEWAY_CALLS).map((name) => [
+    name,
+    async (...args: unknown[]) =>
+      answer(
+        await fetch(`../../gateway/rpc/${name}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', [CLIENT_HEADER]: client },
+          body: JSON.stringify(args),
+        }),
+      ),
+  ]),
+) as ClientCalls<typeof GATEWAY_CALLS>
+
+let source: EventSource | null = null
+const stream = () => (source ??= new EventSource('../../gateway/events'))
+
+/**
+ * Listens to the gateway's `channel`; returns a function that stops listening. The one stream opens with the first
+ * listener and reconnects by itself, but sends nothing on open: what it told while it was down is lost, so whoever
+ * keeps its news reads it again from the gateway when `onGatewayOpen` calls.
+ */
+export function onGateway<C extends GatewayChannel>(channel: C, listener: (payload: GatewayEvents[C]) => void): () => void {
+  const heard = (event: Event) => listener(JSON.parse((event as MessageEvent<string>).data) as GatewayEvents[C])
+  stream().addEventListener(channel, heard)
+  return () => source?.removeEventListener(channel, heard)
+}
+
+/** Calls `listener` each time the gateway's stream opens or reopens; returns a function that stops calling it. */
+export function onGatewayOpen(listener: () => void): () => void {
+  stream().addEventListener('open', listener)
+  return () => source?.removeEventListener('open', listener)
+}
+
+/**
+ * Keeps in `store` what the gateway tells this page: the server's disk, and the devices asking to join the person's
+ * account, each until it is answered on any page of theirs or stops waiting.
+ */
+export function followGateway(store: Store): void {
+  const without = (id: string) => store.set({ joins: store.state.joins.filter((j) => j.id !== id) })
+  const asked = (join: JoinInfo) => {
+    store.set({ joins: [...store.state.joins.filter((j) => j.id !== join.id), join] })
+    // The gateway forgets a lapsed join only when it next looks, and tells no one; the page stops asking on time.
+    setTimeout(() => without(join.id), join.expiresAt - Date.now())
+  }
+  onGateway('server', (serverDisk) => store.set({ serverDisk }))
+  onGateway('join', asked)
+  onGateway('joinEnded', without)
+  // Each time the stream (re)opens, take again what it may have told while it was down. A join answered meanwhile
+  // stays until it lapses: the gateway has no call that lists the joins still waiting. The lapse timers above do not
+  // run while the computer sleeps, which is when the stream drops, so lapsed joins go here too.
+  onGatewayOpen(() => {
+    store.set({ joins: store.state.joins.filter((j) => j.expiresAt > Date.now()) })
+    const before = store.state.serverDisk
+    void gateway['server.disk']().then(
+      // The disk the stream told meanwhile is newer.
+      (serverDisk) => store.state.serverDisk === before && store.set({ serverDisk }),
+      (error: unknown) => console.error('[server] could not read the disk:', error),
+    )
+  })
+}

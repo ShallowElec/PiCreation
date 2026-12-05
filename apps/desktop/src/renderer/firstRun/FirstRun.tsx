@@ -4,6 +4,9 @@
  * asks for the double-click that makes one, and once a backend has made it the stars drift up into the sky with the
  * camera. Downloads go on in the background and the canvas stays usable throughout. Beside the folders, the sample
  * board the app came with opens as a project of its own, to look at and play with before anything can run.
+ *
+ * A member of a server is asked neither about this machine nor where things go: the server's engines, models and
+ * folders are its owner's, and the member's projects have their place on it. Their way to start is the cloud's.
  */
 import { useEffect, useState } from 'react'
 import * as act from '../actions'
@@ -22,6 +25,7 @@ export function FirstRun({ store, onFirstPicture, onDone }: { store: Store; onFi
   const backend = useStore(store, (s) => s.backend)
   const doc = useStore(store, (s) => s.doc)
   const downloading = useStore(store, (s) => s.downloads.downloads.some((d) => d.state === 'running'))
+  const member = useStore(store, (s) => s.server?.role === 'member')
   const [lookup, setLookup] = useState<Lookup>()
   const [stage, setStage] = useState<Stage>(CHOOSE)
   const [opening, setOpening] = useState(false)
@@ -92,16 +96,16 @@ export function FirstRun({ store, onFirstPicture, onDone }: { store: Store; onFi
       ) : (
         <header className="first-run-head">
           <h2>怎样开始画第一张图？</h2>
-          <p>可以同时选几种。哪个先准备好，就先用哪个。</p>
+          {!member && <p>可以同时选几种。哪个先准备好，就先用哪个。</p>}
         </header>
       )}
       <div className="first-run-paths">
         <CloudPath store={store} />
-        <LocalPath store={store} lookup={lookup} recheck={recheck} />
-        <FoundPath store={store} lookup={lookup} />
+        {!member && <LocalPath store={store} lookup={lookup} recheck={recheck} />}
+        {!member && <FoundPath store={store} lookup={lookup} />}
       </div>
       <div className="first-run-foot">
-        <Folders store={store} lookup={lookup} movedModels={movedModels} />
+        {!member && <Folders store={store} lookup={lookup} movedModels={movedModels} />}
         {lookup && !(lookup instanceof Error) && lookup.sampleBoard && (
           <button className="first-run-sample" disabled={opening} onClick={openSample}>
             <icon.Sheet />

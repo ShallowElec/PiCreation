@@ -58,6 +58,9 @@ export interface JoinInfo {
   kind: DeviceKind
   /** The address it asks from. */
   address: string
+  /** When it asked, and when it stops waiting unanswered, in ms since the epoch. */
+  at: number
+  expiresAt: number
 }
 
 /** The server's disk: uploads are refused while less than `floor` bytes are free. */
@@ -99,6 +102,8 @@ export type GatewayCall = keyof typeof GATEWAY_CALLS
 export const GATEWAY_EVENTS = {
   /** A device asks to join the hearer's account; only that account's streams hear it. */
   join: { scope: 'own' },
+  /** A join of the hearer's account was approved, rejected or given up, by its id, so every page of the account stops asking. */
+  joinEnded: { scope: 'own' },
   /** The hearer's own devices, after one was added or removed. */
   devices: { scope: 'own' },
   /** Everyone on the server, after someone or a device of theirs was added or removed. */
@@ -109,6 +114,7 @@ export const GATEWAY_EVENTS = {
 
 export interface GatewayEvents {
   join: JoinInfo
+  joinEnded: string
   devices: DeviceInfo[]
   members: MemberInfo[]
   server: DiskInfo

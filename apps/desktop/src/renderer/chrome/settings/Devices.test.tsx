@@ -1,0 +1,67 @@
+import type { DeviceInfo } from '@picreation/kernel/shared/gateway'
+import { expect, it, vi } from 'vitest'
+import { mount } from '../../fakeDom'
+import { gateway } from '../../gateway'
+import { Devices } from './Devices'
+
+/** The gateway's event stream: `reopen` tells its listeners that it connected again. */
+const stream = vi.hoisted(() => {
+  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('location', { origin: 'https://gpu.example' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const opened = new Set<() => void>()
+  vi.stubGlobal(
+    'EventSource',
+    class {
+      addEventListener(channel: string, listener: () => void) {
+        if (channel === 'open') opened.add(listener)
+      }
+      removeEventListener(channel: string, listener: () => void) {
+        if (channel === 'open') opened.delete(listener)
+      }
+    },
+  )
+  return { reopen: () => opened.forEach((listener) => listener()) }
+})
+
+const device = (id: string, name: string, more: Partial<DeviceInfo> = {}): DeviceInfo => ({
+  id,
+  name,
+  kind: 'browser',
+  createdAt: 1,
+  lastSeen: 2,
+  lastAddress: '10.0.0.2',
+  ...more,
+})
+
+it('signs a device out only once its removal is confirmed', async () => {
+  vi.spyOn(gateway, 'devices.list').mockResolvedValue([device('d1', '笔记本', { current: true }), device('d2', '平板')])
+  const remove = vi.spyOn(gateway, 'devices.remove').mockResolvedValue(undefined)
+  const page = mount(<Devices />)
+  await page.settle()
+  expect(page.text()).toContain('本设备')
+  await page.click('移除')
+  expect(remove).not.toHaveBeenCalled()
+  await page.click('确认移除')
+  expect(remove).toHaveBeenCalledExactlyOnceWith('d1')
+})
+
+it('shows a new code with where to type it', async () => {
+  vi.spyOn(gateway, 'devices.list').mockResolvedValue([device('d1', '笔记本', { current: true })])
+  vi.spyOn(gateway, 'devices.pairStart').mockResolvedValue({ code: '123456', expiresAt: Date.now() + 300_000 })
+  const page = mount(<Devices />)
+  await page.settle()
+  await page.click('生成配对码')
+  expect(page.text()).toContain('123 456')
+  expect(page.text()).toContain('https://gpu.example')
+})
+
+it('shows a device signed out while the stream was down once it reopens', async () => {
+  const list = vi.spyOn(gateway, 'devices.list').mockResolvedValue([device('d1', '笔记本', { current: true }), device('d2', '平板')])
+  const page = mount(<Devices />)
+  await page.settle()
+  list.mockResolvedValue([device('d1', '笔记本', { current: true })])
+  stream.reopen()
+  await page.settle()
+  expect(page.text()).not.toContain('平板')
+})
