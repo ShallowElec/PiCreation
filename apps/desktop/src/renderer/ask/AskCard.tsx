@@ -1,5 +1,6 @@
 /**
- * The page's one place for the kernel's questions (`Ask`): a card that unfolds out of the star in the corner, the
+ * The page's one place for the kernel's questions (`Ask`), and on a server for devices asking to join the person's
+ * account (`joinAsk`): a card that unfolds out of the star in the corner, the
  * oldest question for this tab first, and folds back into it once answered here or anywhere else. While it is open
  * the canvas's keys rest; Enter gives the safe answer, which is never yes to something that cannot be taken back, and
  * Escape says no. A question about a picture first brings it into view and makes it flash, so it is answered knowing
@@ -10,7 +11,7 @@ import type { AskField, AskReply, PendingAsk } from '@picreation/kernel/shared/a
 import { readImage } from '@picreation/kernel/shared/image'
 import { KernelError } from '@picreation/kernel/shared/rpc'
 import { failed } from '../actions'
-import { api, client } from '../bridge'
+import { client } from '../bridge'
 import { Choice } from '../canvas/controls'
 import { nodeRect } from '../canvas/geometry'
 import type { Navigation } from '../canvas/navigation'
@@ -19,15 +20,28 @@ import { holdModal } from '../modal'
 import { duration } from '../motion'
 import { useStore, type Store } from '../store'
 import { Details } from './Details'
-import { buttons, initialDrafts, keyAnswer, safeChoice, secondsLeft, valuesOf, visibleAsks, type Answer, type Drafts } from './asks'
+import {
+  buttons,
+  initialDrafts,
+  keyAnswer,
+  pageAsks,
+  safeChoice,
+  secondsLeft,
+  sendAnswer,
+  valuesOf,
+  visibleAsks,
+  type Answer,
+  type Drafts,
+} from './asks'
 
 const UNFOLD = { duration: 300, easing: 'cubic-bezier(.22,.8,.24,1)' }
 
 /** `onShown` hears whether the card is on screen, which it is not while a question waits if drawing it failed. */
 export function AskCard({ store, navigation, onShown }: { store: Store; navigation: Navigation; onShown(shown: boolean): void }) {
   const asks = useStore(store, (s) => s.asks)
+  const joins = useStore(store, (s) => s.joins)
   const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set())
-  const shown = visibleAsks(asks, client, answered)
+  const shown = visibleAsks(pageAsks(asks, joins), client, answered)
   const ask = shown[0]
   // The question last shown stays while the card folds away, after it left the list.
   const [held, setHeld] = useState<PendingAsk | null>(null)
@@ -129,7 +143,7 @@ function Card({
       reply = { action: 'accept', values: checked.values }
     }
     setSending(true)
-    api.answerAsk(ask.id, reply).then(
+    sendAnswer(ask, reply).then(
       () => onAnswered(ask.id),
       (e: unknown) => {
         setSending(false)

@@ -7,7 +7,7 @@ import { createRoot } from 'react-dom/client'
 import { Canvas } from './canvas/Canvas'
 import { Navigation } from './canvas/navigation'
 import { View } from './canvas/view'
-import { ConnectionNotice } from './chrome/ConnectionNotice'
+import { ConnectionNotice, ProjectClosed } from './chrome/ConnectionNotice'
 import { Corners } from './chrome/Corners'
 import { FileBrowser } from './chrome/FileBrowser'
 import { motionOff, setMotion } from './motion'
@@ -15,21 +15,25 @@ import { Stage } from './places/Stage'
 import { keepPluginModules } from './plugins/load'
 import { shell } from './shell'
 import { connect, useStore, type Store } from './store'
+import { OnServer } from './ui/labels'
 
 function App({ store }: { store: Store }) {
   const [view] = useState(() => new View())
   const [navigation] = useState(() => new Navigation(view))
   const online = useStore(store, (s) => s.online)
   const paused = useStore(store, (s) => s.paused)
+  const server = useStore(store, (s) => s.server !== undefined)
+  const closed = useStore(store, (s) => s.closed)
+  if (closed !== null) return <ProjectClosed reason={closed} />
   return (
-    <>
+    <OnServer value={server}>
       <Stage store={store} view={view}>
         <Canvas store={store} view={view} navigation={navigation} />
       </Stage>
       <Corners store={store} view={view} navigation={navigation} />
       <FileBrowser />
       <ConnectionNotice online={online} paused={paused} />
-    </>
+    </OnServer>
   )
 }
 

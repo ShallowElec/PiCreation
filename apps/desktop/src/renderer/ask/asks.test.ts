@@ -1,6 +1,21 @@
 import type { AskField, PendingAsk } from '@picreation/kernel/shared/ask'
-import { describe, expect, it } from 'vitest'
-import { buttons, initialDrafts, keyAnswer, safeChoice, safeLink, secondsLeft, valuesOf, visibleAsks, type KeyAt } from './asks'
+import type { JoinInfo } from '@picreation/kernel/shared/gateway'
+import { describe, expect, it, vi } from 'vitest'
+import { api } from '../bridge'
+import { gateway } from '../gateway'
+import {
+  buttons,
+  initialDrafts,
+  joinAsk,
+  keyAnswer,
+  safeChoice,
+  safeLink,
+  secondsLeft,
+  sendAnswer,
+  valuesOf,
+  visibleAsks,
+  type KeyAt,
+} from './asks'
 
 const ask = (id: string, at: number, more: Partial<PendingAsk> = {}): PendingAsk => ({
   id,
@@ -100,4 +115,24 @@ it.each([
   [-5_000, 0],
 ])('with %i ms left the card counts down %s seconds', (left, seconds) => {
   expect(secondsLeft(ask('q', 0, { expiresAt: 100_000 }), 100_000 - left)).toBe(seconds)
+})
+
+describe('a device asking to join', () => {
+  const join: JoinInfo = { id: 'j1', name: '平板', kind: 'browser', address: '10.0.0.2', at: 1, expiresAt: 300_001 }
+
+  it('is asked with 拒绝 first and as what a key press gives', () => {
+    const asked = joinAsk(join)
+    expect([asked.title, buttons(asked).map((b) => b.label), safeChoice(asked)]).toEqual(['平板 想加入', ['拒绝', '允许'], 'decline'])
+  })
+
+  it.each([
+    ['允许 lets it in', 'accept', 'devices.approve'],
+    ['拒绝 turns it away', 'decline', 'devices.reject'],
+  ] as const)('%s at the gateway, not at the kernel', async (_, action, call) => {
+    const sent = vi.spyOn(gateway, call).mockResolvedValue(undefined)
+    const kernel = vi.spyOn(api, 'answerAsk')
+    await sendAnswer(joinAsk(join), action === 'accept' ? { action, values: {} } : { action })
+    expect(sent).toHaveBeenCalledExactlyOnceWith('j1')
+    expect(kernel).not.toHaveBeenCalled()
+  })
 })

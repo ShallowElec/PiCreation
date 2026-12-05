@@ -4590,6 +4590,11 @@ input.number {
   box-shadow: 0 0 0 4px var(--sr-ok-soft);
 }
 
+/* The server's state has no button at its end, so it is as wide on the right as on the left. */
+.server-status {
+  padding-right: 14px;
+}
+
 /* 保持开机 says how long beside its clock, so it is wider than a round icon button. */
 .billing-pill .icon-button {
   grid-auto-flow: column;
@@ -6370,6 +6375,17 @@ input.frame-name {
   background: var(--sr-star);
   color: var(--sr-star-ink);
   font-weight: 600;
+}
+
+/* The project went from under the page: its sentence in the middle of an empty page, and the way back. */
+.project-closed {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 20px;
+  min-height: 100vh;
+  color: var(--sr-t2);
+  font-size: 15px;
 }
 
 /* While the connection to the kernel is lost: said quietly at the top as the page tries again. */

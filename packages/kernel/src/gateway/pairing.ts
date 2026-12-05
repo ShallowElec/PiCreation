@@ -10,7 +10,7 @@
  * device not claimed within 5 minutes is signed out again, as no one holds its token.
  */
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
-import type { DeviceKind, JoinInfo } from '../shared/gateway'
+import type { DeviceKind, GatewayEvents, JoinInfo } from '../shared/gateway'
 import { KernelError } from '../shared/rpc'
 import type { Devices } from './devices'
 import { SERVER_WINDOW_MS } from './invites'
@@ -46,17 +46,20 @@ export type Claim =
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest()
 
+/** What the account a join is for is told of it: that it asks, and that it ended. */
+export type JoinNews = <C extends 'join' | 'joinEnded'>(account: string, channel: C, payload: GatewayEvents[C]) => void
+
 export class Pairing {
   readonly #devices: Devices
-  readonly #told: (account: string, join: JoinInfo) => void
+  readonly #told: JoinNews
   readonly #log: (line: string) => void
   /** By code. */
   readonly #codes = new Map<string, Code>()
   readonly #joins = new Map<string, Join>()
   #window = { since: 0, wrong: 0 }
 
-  /** `told` hears each device asking to join an account. */
-  constructor(devices: Devices, told: (account: string, join: JoinInfo) => void, log: (line: string) => void) {
+  /** `told` hears each device asking to join an account, and each such join ending. */
+  constructor(devices: Devices, told: JoinNews, log: (line: string) => void) {
     this.#devices = devices
     this.#told = told
     this.#log = log
@@ -99,6 +102,7 @@ export class Pairing {
       name,
       kind,
       address,
+      at: now,
       account: found.account,
       secretHash: sha256(secret),
       expiresAt: now + CODE_MS,
@@ -108,7 +112,7 @@ export class Pairing {
     }
     this.#joins.set(id, join)
     this.#log(`a ${kind} ${JSON.stringify(name)} at ${address} asks to join account ${found.account}`)
-    this.#told(found.account, { id, name, kind, address })
+    this.#told(found.account, 'join', { id, name, kind, address, at: now, expiresAt: join.expiresAt })
     return { id, secret }
   }
 
@@ -195,5 +199,6 @@ export class Pairing {
 
   #settle(join: Join): void {
     for (const done of join.settled) done()
+    this.#told(join.account, 'joinEnded', join.id)
   }
 }

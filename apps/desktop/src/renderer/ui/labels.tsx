@@ -4,7 +4,7 @@
  * that cannot be used here and why (Unavailable). Pages show information with these instead of joining words with
  * 「·」, and never restyle them locally.
  */
-import type { ReactNode } from 'react'
+import { createContext, useContext, type ReactNode } from 'react'
 import { Machine, Monitor } from '../icons'
 
 /** The meaning a label's colour carries. `accent` is the star's own light: what is chosen or the app's own. */
@@ -98,9 +98,15 @@ export const Empty = ({ title, text, children }: { title: string; text: string; 
  */
 export type UnavailableReason = 'desktop' | 'admin'
 
-const UNAVAILABLE: Record<UnavailableReason, { says: string; Badge: (props: { size?: number }) => ReactNode }> = {
-  desktop: { says: '需要桌面应用', Badge: Monitor },
-  admin: { says: '由服务器管理员管理', Badge: Machine },
+/**
+ * Whether the page is on a server (`session().server`), whose machine its administrator manages; elsewhere the machine
+ * is its owner's, who lent the page a token without `admin`.
+ */
+export const OnServer = createContext(false)
+
+const UNAVAILABLE: Record<UnavailableReason, { says: (server: boolean) => string; Badge: (props: { size?: number }) => ReactNode }> = {
+  desktop: { says: () => '需要桌面应用', Badge: Monitor },
+  admin: { says: (server) => (server ? '由服务器管理员管理' : '需要所有者权限'), Badge: Machine },
 }
 
 /**
@@ -129,7 +135,9 @@ export function Unavailable({
   lead?: string
   children?: ReactNode
 }) {
-  const { says, Badge } = UNAVAILABLE[reason]
+  const server = useContext(OnServer)
+  const { Badge } = UNAVAILABLE[reason]
+  const says = UNAVAILABLE[reason].says(server)
   const told = tip ?? (why ? `${says}：${why}` : says)
   return (
     <button

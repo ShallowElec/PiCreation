@@ -1,9 +1,13 @@
 /**
  * What the page makes of the kernel's questions (`asks`), apart from drawing them: which this tab shows and in what
- * order, what a key press answers, and the values typed into a question's fields as its answer.
+ * order, what a key press answers, the values typed into a question's fields as its answer, and where the answer goes.
+ * On a server a device asking to join the person's account is asked the same way, by the gateway (`joinAsk`).
  */
-import type { AskField, AskValues, PendingAsk } from '@picreation/kernel/shared/ask'
+import type { AskField, AskReply, AskValues, PendingAsk } from '@picreation/kernel/shared/ask'
 import { validateAnswer } from '@picreation/kernel/shared/ask'
+import type { DeviceKind, JoinInfo } from '@picreation/kernel/shared/gateway'
+import { api } from '../bridge'
+import { gateway } from '../gateway'
 
 const NONE: ReadonlySet<string> = new Set()
 
@@ -13,6 +17,38 @@ const NONE: ReadonlySet<string> = new Set()
  */
 export function visibleAsks(asks: readonly PendingAsk[], client: string, answered: ReadonlySet<string> = NONE): PendingAsk[] {
   return asks.filter((a) => (a.client === undefined || a.client === client) && !answered.has(a.id)).sort((a, b) => a.at - b.at)
+}
+
+/** The ids of joins' questions start so, which no id of the kernel's does. */
+const JOIN = 'join:'
+
+const KIND_NAMES: Record<DeviceKind, string> = { browser: '浏览器', desktop: '桌面应用', extension: '浏览器扩展' }
+
+/**
+ * A device asking to join the person's account, as a question: letting it in gives it the account, so 拒绝 comes first
+ * and is what a key press without reading gives.
+ */
+export const joinAsk = (join: JoinInfo): PendingAsk => ({
+  id: `${JOIN}${join.id}`,
+  title: `${join.name} 想加入`,
+  message: `一个${KIND_NAMES[join.kind]}用配对码请求登录你的账号。允许后，它能打开你的全部项目。`,
+  details: [{ type: 'text', text: `地址：${join.address}` }],
+  accept: '允许',
+  decline: '拒绝',
+  danger: true,
+  origin: { kind: 'login', label: '新设备' },
+  at: join.at,
+  expiresAt: join.expiresAt,
+})
+
+/** The questions waiting on the page: the kernel's, and on a server the joins of the person's account. */
+export const pageAsks = (asks: readonly PendingAsk[], joins: readonly JoinInfo[]): PendingAsk[] => [...asks, ...joins.map(joinAsk)]
+
+/** Sends `reply` to whoever asked: a join's to the gateway, which lets the device in or turns it away, the rest to the kernel. */
+export function sendAnswer(ask: PendingAsk, reply: AskReply): Promise<unknown> {
+  if (!ask.id.startsWith(JOIN)) return api.answerAsk(ask.id, reply)
+  const join = ask.id.slice(JOIN.length)
+  return reply.action === 'accept' ? gateway['devices.approve'](join) : gateway['devices.reject'](join)
 }
 
 export type Answer = 'accept' | 'decline'

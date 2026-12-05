@@ -11,7 +11,7 @@ import { CLIENT_HEADER, KernelError, PAUSED_CODE, type ErrorCode } from '@picrea
  * The kernel's `{ error, code }` as a KernelError, or a word on the status when it gave none. A server's answer that
  * the project is paused also pauses the page.
  */
-async function answer(res: Response): Promise<unknown> {
+export async function answer(res: Response): Promise<unknown> {
   const body = (await res.json()) as unknown
   if (!res.ok) {
     const { error, code } = (body ?? {}) as { error?: string; code?: ErrorCode | typeof PAUSED_CODE }

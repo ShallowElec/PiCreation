@@ -27,9 +27,11 @@ import { builtinAgent, type AgentState } from '@picreation/kernel/shared/agent'
 import type { PendingAsk } from '@picreation/kernel/shared/ask'
 import type { MachinesState } from '@picreation/kernel/shared/calls/machines'
 import type { Presence, PrincipalInfo, Scope } from '@picreation/kernel/shared/auth'
+import type { DiskInfo, JoinInfo } from '@picreation/kernel/shared/gateway'
 import type { DownloadsState, ModelsState } from '@picreation/kernel/shared/models'
 import type { UpdateState } from '../shared/shell'
 import { api, client, onConnection, start } from './bridge'
+import { followGateway } from './gateway'
 import { CANVAS, type Away, type Where } from './places/places'
 import { shell } from './shell'
 import { toast } from './toast'
@@ -78,6 +80,14 @@ export interface State {
   online: boolean
   /** True once a server said the project's kernel has stopped: the page must be opened again. */
   paused: boolean
+  /** The server the page's project is on, and whether the person owns it; none on a single-user kernel. */
+  server?: Session['server']
+  /** The devices asking to join the person's account on a server, oldest first, until answered or given up. */
+  joins: JoinInfo[]
+  /** The server's disk, once its gateway told; null on a single-user kernel. */
+  serverDisk: DiskInfo | null
+  /** Why the project went from under the page, such as its owner trashing it on a server; null while it is open. */
+  closed: string | null
   /** The canvas shows only liked pictures in full; the rest step back. A view setting, not saved. */
   onlyLiked: boolean
   /**
@@ -155,6 +165,7 @@ const SLICES: { [C in Channel]?: (payload: Events[C]) => Partial<State> } = {
   log: ({ unseen }) => ({ unseenLogs: unseen }),
   agent: (agent) => ({ agent }),
   clients: (clients) => ({ clients }),
+  closed: (closed) => ({ closed }),
   person: ({ settings, preferences }) => ({ settings, preferences }),
 }
 
@@ -207,6 +218,9 @@ export class Store {
       clients: [],
       online: true,
       paused: false,
+      joins: [],
+      serverDisk: null,
+      closed: null,
       onlyLiked: false,
       search: '',
       openSearch: false,
@@ -392,6 +406,7 @@ export async function connect(): Promise<Store> {
     () => void api.rescanModels().catch((error: unknown) => console.error('[models] could not rescan:', error)),
   )
   store = ready
+  if (session.server) followGateway(ready)
   void ready.takeAgent().catch((error: unknown) => console.error('[agent] could not read its state:', error))
   return ready
 }

@@ -59,6 +59,8 @@ interface Machine {
   sampleBoard?: boolean
   /** The platform's page for a key, as its plugin's credential names it. */
   getKeyUrl?: string
+  /** The page is a server's, and the person on it is its owner or a member. */
+  role?: 'owner' | 'member'
 }
 
 /**
@@ -76,6 +78,7 @@ function firstRun({
   alternatives = [],
   sampleBoard = true,
   getKeyUrl,
+  role,
 }: Machine = {}) {
   const [recommended] = INFO.plans
   const others = alternatives.map(({ name, vramGb }) => ({ ...recommended!, id: `diffusers/${name}`, vramGb, model: { name, page: '' } }))
@@ -122,6 +125,7 @@ function firstRun({
     models: { models: [], found: left },
     contributions: { entries: [] },
     principal: { scopes: ['view', 'own', 'admin'] },
+    ...(role && { server: { name: '机房', role } }),
   }
   return new Store(session as unknown as Session, { state: 'idle' })
 }
@@ -285,4 +289,14 @@ it('先看看示例画板 opens one copy of the board however often it is presse
   await page.click('先看看示例画板')
   await page.click('先看看示例画板')
   expect(open).toHaveBeenCalledTimes(1)
+})
+
+it.each([
+  ['a member of a server is asked only about the cloud, never about this machine or a folder', 'member', false],
+  ['the owner of a server is asked about the machine and the folders as on a desktop', 'owner', true],
+] as const)('%s', async (_, role, asked) => {
+  const page = mount(<FirstRun store={firstRun({ role })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect(page.text()).toContain('用云端')
+  for (const question of ['在本机运行', '用已有的', '图片和项目放在']) expect(page.text().includes(question)).toBe(asked)
 })

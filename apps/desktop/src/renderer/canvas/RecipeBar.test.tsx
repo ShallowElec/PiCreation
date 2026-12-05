@@ -378,16 +378,11 @@ it.each<[string, string[], string[]]>([
 
 it.each<[string, Scope[], string | undefined, number]>([
   ['looks the model up on its sites for a page that may administer the machine', ['view', 'edit', 'run', 'own', 'admin'], undefined, 1],
-  [
-    'is marked as the server admin’s, and fetches nothing, for a page that may not',
-    ['view', 'edit', 'run', 'own'],
-    '由服务器管理员管理',
-    0,
-  ],
+  ['is marked as the owner’s, and fetches nothing, for a page that may not', ['view', 'edit', 'run', 'own'], '需要所有者权限', 0],
 ])('a missing model’s 下载 %s', async (_, scopes, tip, lookups) => {
   const lookupModel = vi.spyOn(api, 'lookupModel').mockResolvedValue(null)
   const page = await heldRemotely(['gpu'], scopes)
-  expect(page.tagged('button').find((b) => b['data-tip'] === '由服务器管理员管理')?.['data-tip']).toBe(tip)
+  expect(page.tagged('button').find((b) => b['data-tip'] === '需要所有者权限')?.['data-tip']).toBe(tip)
   await page.click('下载')
   expect(lookupModel).toHaveBeenCalledTimes(lookups)
 })

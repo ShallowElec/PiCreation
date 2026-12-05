@@ -258,7 +258,11 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     const mayTry = attemptLimit(CODE_TRIES, CODE_WINDOW_MS)
     const streams = new GatewayStreams()
     const disk = new Disk(root, options.diskSpace ?? diskSpace, (state) => streams.emit('server', () => state))
-    const pairing = new Pairing(devices, (account, join) => streams.emit('join', (c) => (c.account.id === account ? join : undefined)), log)
+    const pairing = new Pairing(
+      devices,
+      (account, channel, news) => streams.emit(channel, (c) => (c.account.id === account ? news : undefined)),
+      log,
+    )
     const handlers = memberHandlers({ root, name, accounts, devices, invites, pairing, disk, streams, log })
     const shareLinks = new ShareLinks({ projects, kernels, ...(options.web ? { web: options.web } : {}) })
 

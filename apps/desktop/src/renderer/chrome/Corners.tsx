@@ -46,6 +46,7 @@ import { dismiss, keep, useToasts } from '../toast'
 import { Stat } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { BillingPills } from './BillingPill'
+import { ServerStatus } from './ServerStatus'
 import { DeliveryHost, openDelivery } from './ExportCard'
 import { Flyout } from './Flyout'
 import { homeOf, type Home } from './homes'
@@ -467,6 +468,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
         )}
         {/* On the 2D canvas they are the top right's, and the star's while a place hides the canvas's clusters. */}
         {(!canvas2d || away) && <BillingPills store={store} />}
+        {(!canvas2d || away) && <ServerStatus store={store} />}
         {!canvas2d && prompt}
         <div className={`unfold${unfolded ? ' shown' : ''}`} aria-hidden={!unfolded}>
           {(canvas2d ? homes('places') : row).map((item, i) =>
