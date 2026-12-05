@@ -32,7 +32,7 @@ describe('estimate', () => {
   ])('%s', async (_, model, check: () => Promise<CheckResult>, expected, calls) => {
     let checked = 0
     const cost = await estimate(job(model, 3), {
-      priced: (m) => m === 'cloud',
+      priced: (j) => j.recipe.model === 'cloud',
       check: () => {
         checked++
         return check()

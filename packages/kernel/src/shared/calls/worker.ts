@@ -28,6 +28,8 @@ export interface WorkerHello {
   /** When its machine started, and the time now, on the worker's clock: a client tells a machine that was down by the first. */
   bootedAt: number
   now: number
+  /** What its owner charges the people using it for an hour of its GPU (`setGpuRate`); null while it is free. */
+  rate: Cost | null
 }
 
 /** Whether a worker shuts its machine down once it has had no job for `minutes` (`idleShutdown.ts`). */
@@ -95,6 +97,8 @@ export interface ServerState extends Pick<WorkerState, 'backend'> {
   /** Each plugin's version by its id, which what its backends make records. */
   versions: Record<string, string>
   view: ServerView
+  /** What an hour of the GPU costs the kernel's people, as `setGpuRate` set it; null while it is free. */
+  rate: Cost | null
 }
 
 /**
@@ -110,6 +114,9 @@ export const OWNER: Account = { id: 'owner', name: '所有者' }
 
 /** The header naming the account a file is sent for (`PUT /files/<sha256>`), as a call's `account` names it. */
 export const ACCOUNT_HEADER = 'x-picreation-account'
+
+/** A price of a GPU hour; the currency is an ISO 4217 code, which budgets compare by. */
+export const rateSchema = z.strictObject({ amount: z.number().positive().finite(), currency: z.string().regex(/^[A-Z]{3}$/) })
 
 const accountSchema = z.strictObject({ id: z.string().min(1).max(100), name: z.string().min(1).max(200) })
 
@@ -339,7 +346,12 @@ export const workerCalls = {
   clientAccounts: call('admin', z.string().min(1), z.array(z.string().min(1).max(100)).max(10_000)).returns(),
   /** Each account's GPU time and jobs since `since` (ms since the epoch): the caller's accounts', or for the admin every one's. */
   usage: call('view', z.strictObject({ since: z.number().optional() })).returns<UsageTotal[]>(),
-  /** About how many GPU seconds a job of `model` takes here: the median of its last 20 jobs, else 30. */
+  /**
+   * Sets what the owner charges the people using the worker for an hour of its GPU, which their kernels weigh each
+   * run on it by and charge it at; null makes it free. Kept on the worker's disk; its kernel clients hear of it.
+   */
+  setGpuRate: call('admin', rateSchema.nullable()).returns(),
+  /** About how many GPU seconds a job of `model` takes here: the median of its last 20 jobs that made something, else 30. */
   estimateGpuSeconds: call('view', z.string().min(1)).returns<number>(),
   /** Whether backend `backend` would run `request`, as its `check` says. */
   backendCheck: call('run', z.string().min(1), askedRequestSchema).returns<CheckResult>(),

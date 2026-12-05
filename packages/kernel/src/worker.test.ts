@@ -421,6 +421,43 @@ it('refuses turning on idle shutdown when started never to halt its machine', as
   }
 })
 
+it('keeps the GPU rate its owner sets across a restart, telling it to its clients', async () => {
+  const start = () =>
+    createKernel({ dataDir: join(dir, 'rated'), worker: true, version: '1.2.3', token: TOKEN, pluginDirs: [], fakeBackend: true })
+  const first = await start()
+  await first.dispatch('setGpuRate', [{ amount: 3.5, currency: 'CNY' }], {}).finally(() => first.close())
+  const again = await start()
+  try {
+    expect(await again.dispatch('workerHello', [], {})).toMatchObject({ rate: { amount: 3.5, currency: 'CNY' } })
+    expect(await again.dispatch('serverState', [], {})).toMatchObject({ rate: { amount: 3.5, currency: 'CNY' } })
+  } finally {
+    await again.close()
+  }
+})
+
+it.each([
+  ['not JSON', '{'],
+  ['a rate with no currency', '{"amount":3}'],
+  ['a rate of no money', '{"amount":0,"currency":"CNY"}'],
+])('refuses to start with a gpu-rate.json that holds %s, naming the file', async (_, text) => {
+  const data = join(dir, 'bad-rate')
+  await mkdir(data, { recursive: true })
+  await writeFile(join(data, 'gpu-rate.json'), text)
+  await expect(
+    createKernel({ dataDir: data, worker: true, version: '1.2.3', token: TOKEN, pluginDirs: [], fakeBackend: true }),
+  ).rejects.toThrow(join(data, 'gpu-rate.json'))
+})
+
+it.each(['cny', '¥', 'RMB1', 'CN', ''])('refuses a GPU rate in the currency %j, which is no ISO 4217 code', async (currency) => {
+  await expect(worker.dispatch('setGpuRate', [{ amount: 1, currency }], {})).rejects.toMatchObject({ code: 'invalid' })
+})
+
+it('lets no kernel client set the GPU rate its people pay', async () => {
+  await expect(call(await kernelClient(['alice']), 'setGpuRate', { amount: 0.01, currency: 'CNY' })).rejects.toMatchObject({
+    code: 'forbidden',
+  })
+})
+
 it('tells its client its backends, library, downloads, runtimes and GPU in one answer', async () => {
   const state = (await worker.dispatch('workerState', [], {})) as WorkerState
   expect(state.backend.backends.map((b) => b.id)).toContain('fake')

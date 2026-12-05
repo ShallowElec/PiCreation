@@ -406,16 +406,20 @@ it('starts no job while the admin has the queue paused', async () => {
   await run(0)
 })
 
-it('counts each job’s time on the GPU against its account as it ends', async () => {
+it.each<[string, (running: Asked, jobs: WorkerJobs, id: string) => Promise<void> | void]>([
+  ['done', (running) => running.make('picture')],
+  ['failed', (running) => running.fail(new Error('显存不够'))],
+  ['cancelled', (_, jobs, id) => jobs.cancel(id, C)],
+])('counts a job’s time on the GPU against its account as it ends %s, saying so', async (status, end) => {
   const jobs = await start()
   turn = 'p'
   const id = await jobs.submit('b', { ...REQUEST, model: 'm' }, randomUUID(), C, ALICE)
   const running = await run(0)
   clock += 2000
   const ended = events(jobs, id)
-  await running.make('picture')
+  await end(running, jobs, id)
   await ended
-  expect(used).toEqual([{ account: 'alice', job: id, gpuSeconds: 2, model: 'm', ended: clock }])
+  expect(used).toEqual([{ account: 'alice', job: id, gpuSeconds: 2, model: 'm', ended: clock, status }])
 })
 
 it('stops a running job that is cancelled, which ends as cancelled', async () => {

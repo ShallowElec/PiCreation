@@ -127,6 +127,7 @@ import { atMostEvery, listedByWorker, personPlugins, serverViews, sweepTakeovers
 import { WorkerClients } from './workerClients'
 import { WorkerJobs } from './workerJobs'
 import { DownloadRequests } from './workerRequests'
+import { GpuRate } from './workerRate'
 import { WorkerUsage } from './workerUsage'
 import { haltMachine, IdleShutdown, underway } from './idleShutdown'
 import { workerCalls } from './shared/calls/worker'
@@ -420,6 +421,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const requests = await RequestFolders.create(options.worker ? join(dataDir, 'requests') : undefined)
   const files = options.worker ? new FileStore(join(dataDir, 'store'), () => idle?.activity()) : null
   const usage = options.worker ? new WorkerUsage(join(dataDir, 'usage.jsonl'), (message) => logs.add('kernel', 'warn', message)) : null
+  // Its clients read the rate again with the server's state, which they ask for when told it changed.
+  const gpuRate = options.worker ? new GpuRate(join(dataDir, 'gpu-rate.json'), () => serverNews?.changed()) : null
   const workerClients = options.worker ? new WorkerClients(dataDir) : null
   const requested = options.worker ? new DownloadRequests(join(dataDir, 'download-requests.json')) : null
   // Made before the GPU's arbiter, which tells it whose turn it is, and given the backends, made later, when it runs a job.
@@ -1193,7 +1196,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       )
     : null
   const answer =
-    files && jobs && idle && usage && workerClients && requested && servedViews
+    files && jobs && idle && usage && gpuRate && workerClients && requested && servedViews
       ? workerDispatch(
           bindCalls(
             workerCalls,
@@ -1211,6 +1214,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
               clients: workerClients,
               requests: requested,
               usage,
+              rate: gpuRate,
               views: servedViews,
               persons: personsNow,
               state: () => ({
@@ -1434,6 +1438,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     )
   await idle?.load()
   await usage?.load()
+  await gpuRate?.load()
   await requested?.load()
   // Its queued jobs wait for their backends to start.
   await jobs?.open()

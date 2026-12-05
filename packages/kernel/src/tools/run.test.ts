@@ -51,7 +51,7 @@ const backends: SessionBackends = {
     },
   }),
   check: async (job) => ({ ok: true, cost: yuan(job.recipe.model === 'penny' ? 0.003 : 0.25) }),
-  priced: (model) => model !== 'local',
+  priced: (job) => job.recipe.model !== 'local',
   steps: { check: unused, run: unused, contribution: unused },
   task: unused,
   checkTask: unused,
