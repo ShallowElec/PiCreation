@@ -2,7 +2,8 @@
  * `picreation-kernel`: runs the kernel and serves it, and the web UI, over HTTP until stopped. It prints the address to
  * open, token included. `picreation-kernel tokens …` instead makes, lists and revokes tokens of the kernel running on
  * `--data`, and `picreation-kernel pair …` makes a code a device pairs with, both through its admin channel. `picreation-kernel mcp` is an external agent's MCP
- * over stdio, proxied to the running kernel's `/mcp` (see `mcp/stdio.ts`).
+ * over stdio, proxied to the running kernel's `/mcp` (see `mcp/stdio.ts`). `picreation-kernel serve` runs a server's
+ * gateway instead (see `gateway/serve.ts`).
  *
  * `--worker` runs it as a worker instead (see `worker.ts`): on 127.0.0.1 only, without projects, page, admin channel or
  * MCP, and it writes `<data>/worker.json` once it listens; with `--no-halt` it never shuts its machine down.
@@ -32,6 +33,7 @@ import { parseArgs } from 'node:util'
 import { version } from '../package.json'
 import { adminSecret, pairCommand, publishAdmin, tokensCommand } from './admin'
 import { fakeAgentModels } from './fakeAgent'
+import { serveCommand } from './gateway/serve'
 import { basePath, serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
 import type { Keychain } from './secrets'
@@ -67,6 +69,7 @@ picreation-kernel tokens create|list|revoke --data <dir> ...
 picreation-kernel worker-client add|list|revoke|accounts --data <dir> ...
 picreation-kernel pair --data <dir> --role editor|viewer|--scopes <scopes> --expires <n>d|<n>h|never
 picreation-kernel mcp --data <dir> | --url <url>, with an agent's token in PICREATION_MCP_TOKEN
+picreation-kernel serve --root <dir> [--host 127.0.0.1] [--port 47610] [--name <server name>] [--owner-name <name>] [--new-owner-invite]
 
 HTTPS with Tailscale, either way:
   tailscale cert <name>.<tailnet>.ts.net, then --tls-cert <name>.<tailnet>.ts.net.crt --tls-key <name>.<tailnet>.ts.net.key
@@ -90,7 +93,7 @@ if (named === 'mcp') {
   }
 }
 
-const subcommands = { tokens: tokensCommand, pair: pairCommand, 'worker-client': workerClientCommand }
+const subcommands = { tokens: tokensCommand, pair: pairCommand, 'worker-client': workerClientCommand, serve: serveCommand }
 const subcommand = named !== undefined && Object.hasOwn(subcommands, named) ? subcommands[named as keyof typeof subcommands] : null
 if (subcommand) {
   try {
