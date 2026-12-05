@@ -74,7 +74,13 @@ type PluginToolsInvoke = PluginToolsOptions['invoke']
 type Handler = (args: { items: string[] }, call: string) => Promise<unknown>
 
 /** A project with two pictures, a registry, dispatcher and plugin source over `invoke`, and a model that knows p1, p2. */
-async function setup(o: { tools: Contribution<'agentTools'>[]; invoke: PluginToolsInvoke; answer?: AskAnswer['action'] }) {
+async function setup(o: {
+  tools: Contribution<'agentTools'>[]
+  invoke: PluginToolsInvoke
+  answer?: AskAnswer['action']
+  /** The person the caller acts for, as on a server. */
+  account?: string
+}) {
   const grants = new Grants()
   let ids = 0
   session = new Session(
@@ -135,6 +141,7 @@ async function setup(o: { tools: Contribution<'agentTools'>[]; invoke: PluginToo
     actor: 'agent:a' as Actor,
     turn: 't1',
     turnLabel: 'Agent：换成夜景',
+    ...(o.account === undefined ? {} : { account: o.account }),
     signal: new AbortController().signal,
     progress: () => undefined,
   }
@@ -251,6 +258,20 @@ describe('PluginTools', () => {
     expect(nameOf(a)).toBe('夜景')
     expect(session.bus.undoTurn('t1', { actor: 'user' })).toMatchObject({ ok: true })
     expect([nameOf(a), session.bus.document.nodes[b]?.position]).toEqual(['灯塔', { x: 0, y: 0 }])
+  })
+
+  it('has what the plugin asks during a call go to the person the caller acts for', async () => {
+    const accounts: (string | undefined)[] = []
+    const set = await setup({
+      tools: [declared('tag', 'read')],
+      account: 'ann',
+      invoke: async (_plugin, _target, _method, _args, options) => {
+        accounts.push(options?.account)
+        return { text: 'tagged' }
+      },
+    })
+    await set.call('paint_tag', { items: ['p1'] })
+    expect(accounts).toEqual(['ann'])
   })
 
   it('names the step by the calling turn when the plugin writes first in it', async () => {

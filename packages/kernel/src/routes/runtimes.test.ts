@@ -141,7 +141,9 @@ describe('runtimes routes', () => {
     expect(session.execute.mock.calls).toEqual([
       [{ command: 'image.setRecipe', args: { id: 'n', recipe: { width: 1728, height: 1728 } } }, 'user'],
     ])
-    expect(spend.run.mock.calls).toEqual([0, 1, 2].map(() => [{ actor: 'user', kind: 'generate', nodes: ['n'], client: 'page' }]))
+    expect(spend.run.mock.calls).toEqual(
+      [0, 1, 2].map(() => [{ actor: 'user', account: 'owner', kind: 'generate', nodes: ['n'], client: 'page' }]),
+    )
   })
 
   it("applyFix lets a person who may edit and run change the recipe, as their own step, but not free another runtime's memory", async () => {

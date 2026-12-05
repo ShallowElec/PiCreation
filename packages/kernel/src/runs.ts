@@ -8,6 +8,7 @@ import { z } from 'zod'
 import type { RunProgress as Progress } from './backend'
 import type { Fix } from './gpu/fixes'
 import type { RunState } from './shared/api'
+import { KernelError } from './shared/rpc'
 
 /**
  * A run's work, from asking the backend to storing what it made; it rejects once `signal` aborts. `preview` takes a
@@ -33,21 +34,33 @@ export class RunFailure extends Error {
 const shownFix = ({ label, action }: Fix): { label: string; machine?: string } =>
   action.kind === 'machineCard' ? { label, machine: action.machine } : { label }
 
-/** Who started a run, and in which agent turn or task, so what it spends is put down to them. */
+/**
+ * Who started a run, and in which agent turn or task, so what it spends is put down to them; and the account
+ * (`accountOf`) whose budget it weighs on and whose spend it adds to, with its name as the server's gateway gave it.
+ */
 export interface RunOrigin {
   actor: Actor
   turn?: string
+  account?: string
+  accountName?: string
 }
 
 export const originSchema = z.object({
-  actor: z.custom<Actor>((actor) => typeof actor === 'string' && /^(user|system|(agent|external|plugin):.+)$/.test(actor)),
+  actor: z.custom<Actor>((actor) => typeof actor === 'string' && /^(user|system|(user|agent|external|plugin):.+)$/.test(actor)),
   turn: z.string().optional(),
+  account: z.string().min(1).optional(),
+  accountName: z.string().optional(),
 }) satisfies z.ZodType<RunOrigin>
 
 export interface RunHooks {
   /** The run for a node now, started by `origin`, or why it cannot run. */
   job(node: string, kind: RunKind, origin?: RunOrigin): Run | string
   changed(runs: RunState[]): void
+  /**
+   * Refuses to start a run whose origin names no account, as a server's queue does: what it spends would be put down to
+   * nobody, and weighed against nobody's budget.
+   */
+  accountNeeded?: boolean
 }
 
 interface Job {
@@ -121,6 +134,9 @@ export class RunQueue {
 
   /** Queues each node not already queued or running; a node runs one thing at a time, whatever its kind. */
   start(nodes: string[], kind: RunKind = 'generate', origin?: RunOrigin): void {
+    // Every caller that starts a run knows who for, so one that does not is the kernel's bug, not the person's mistake.
+    if (this.#hooks.accountNeeded && origin?.account === undefined)
+      throw new KernelError('invalid', 'a run must name the account it is for')
     for (const node of nodes) {
       if (this.#has(node)) continue
       this.#failed.delete(node)

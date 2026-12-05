@@ -22,7 +22,7 @@ import type {
   Settings,
   Update,
 } from '@picreation/kernel/shared/api'
-import type { AgentState } from '@picreation/kernel/shared/agent'
+import { builtinAgent, type AgentState } from '@picreation/kernel/shared/agent'
 import type { PendingAsk } from '@picreation/kernel/shared/ask'
 import type { MachinesState } from '@picreation/kernel/shared/calls/machines'
 import type { Presence, PrincipalInfo, Scope } from '@picreation/kernel/shared/auth'
@@ -125,8 +125,6 @@ export interface Focus {
 
 const NO_FOCUS: Focus = { depth: false, library: false, selection: false, edit: false, mask: false, review: false }
 const NONE: ReadonlySet<string> = new Set()
-/** Who the built-in agent is in a broadcast (the kernel's agentService.ts). */
-const AGENT = 'agent:builtin'
 
 const runMap = (runs: RunState[]): ReadonlyMap<string, RunState> => new Map(runs.map((r) => [r.node, r]))
 
@@ -240,7 +238,7 @@ export class Store {
       doc: applyBroadcast(this.#state.doc, broadcast),
       rev: broadcast.rev,
       history,
-      ...(broadcast.actor === AGENT && this.#state.agent?.running.length
+      ...(this.#state.agent?.running.length && broadcast.actor === builtinAgent(this.#state.principal.account)
         ? { agentTouched: touched(this.#state.agentTouched, broadcast) }
         : {}),
     })

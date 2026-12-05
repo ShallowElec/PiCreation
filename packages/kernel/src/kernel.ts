@@ -380,8 +380,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...persons.get(account).preferences,
     ...machinePreferences(),
   })
-  // Runs, the built-in agent's turns and tool calls name no person, so the budget and agent choices they go by are the
-  // owner's.
+  // The agent's choices, and what a machine's rate is shown against, are the owner's: the machine and its agent are.
   const ownerPreferences = () => preferences(OWNER)
   // Backends, the library and the queue tell the plugins of changes, and the plugins are built from them, so these
   // closures reach `plugins`, which is built before any of them is called.
@@ -673,7 +672,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     project: () => session?.project.dir,
     charge: projectCharge({
       open: () => session?.project.dir,
-      gate: (s) => spend.run({ ...s, actor: 'user' }).then(() => undefined),
+      // The machine stood for its owner, whoever ran on it last.
+      gate: (s) => spend.run({ ...s, actor: 'user', account: OWNER }).then(() => undefined),
       ledger: async (project) => {
         const there = await stat(join(project, PROJECT_FILE)).catch((error: NodeJS.ErrnoException) => {
           if (error.code === 'ENOENT') return null
@@ -683,8 +683,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       },
     }),
     // With no project open there is no budget to weigh against, as the budget holds each project.
-    approve: async (s, client) => {
-      if (session) await spend.run({ ...s, actor: 'user', ...(client === undefined ? {} : { client }) })
+    approve: async (s, by) => {
+      if (session) await spend.run({ ...s, ...(by ?? { actor: 'user', account: OWNER }) })
       else await s.spend()
     },
     budget: () => ownerPreferences().budget,
@@ -747,7 +747,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const grants = new Grants()
   const spend = new SpendGate({
     session: current,
-    budget: () => ownerPreferences().budget,
+    budget: (account) => preferences(account).budget,
+    accountNeeded: options.principalHeader ?? false,
     ask: (request, signal, via) => asks.ask(request, signal, via),
     warn: (message) => logs.add('kernel', 'warn', message),
   })
@@ -840,12 +841,12 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const remote = new Remote(join(dataDir, 'remote.json'), base, listen && ((host, port, tls) => listen(kernel, host, port, tls)))
   const prepared = new PreparedDownloads(base)
   const thumbnailAt = thumbnails(join(dataDir, 'thumbs'))
-  registerReadTools(tools, { views, backends: () => backends.info(), budget: () => ownerPreferences().budget, spend, thumbnailAt })
+  registerReadTools(tools, { views, backends: () => backends.info(), budget: (account) => preferences(account).budget, spend, thumbnailAt })
   registerRunTools(tools, {
     spend,
     plans,
     ask: (request, signal) => asks.ask(request, signal),
-    budget: () => ownerPreferences().budget,
+    budget: (account) => preferences(account).budget,
     // A plan's cap is offered at no less than what one agent turn's model calls may spend.
     turnCap: () => ownerPreferences().agent.turnCap,
   })
@@ -948,6 +949,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     preferences,
     machinePreferences,
     personal,
+    accountNeeded: options.principalHeader ?? false,
   }
   const takeNotice = () => {
     const once = notice

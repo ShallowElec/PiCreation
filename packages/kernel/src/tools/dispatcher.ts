@@ -186,6 +186,7 @@ export class Dispatcher {
             ...request,
             actor: caller.actor,
             ...turnOf(caller),
+            ...startedBy(caller),
             ...(caller.client ? { client: caller.client } : {}),
             ...(caller.via ? { via: caller.via } : {}),
             signal: request.signal ? AbortSignal.any([caller.signal, request.signal]) : caller.signal,
@@ -221,6 +222,7 @@ export class Dispatcher {
         at: Date.now(),
         actor: caller.actor,
         ...turnOf(caller),
+        ...accountOf(caller),
         kind: 'tool',
         title: def.title,
         ...(targets.length ? { targets } : {}),
@@ -243,11 +245,13 @@ export class Dispatcher {
    * Asks the caller's page about a call of `def`, or the person the caller's way when no page can; for an `admin` tool,
    * only a page that holds `admin` may answer.
    */
-  #ask(def: ToolDef, confirm: Confirm, targets: string[], { actor, client, signal, via }: CallerContext): Promise<AskAnswer> {
+  #ask(def: ToolDef, confirm: Confirm, targets: string[], caller: CallerContext): Promise<AskAnswer> {
+    const { actor, client, signal, via } = caller
     const request: AskRequest = {
       ...confirm,
       origin: origin(actor, targets[0]),
       ...(client === undefined ? {} : { client }),
+      ...accountOf(caller),
       ...(def.admin ? { scope: 'admin' as const } : {}),
     }
     return this.#options.ask(request, signal, via)
@@ -263,6 +267,11 @@ export class Dispatcher {
 }
 
 const turnOf = ({ turn }: CallerContext): { turn?: string } => (turn === undefined ? {} : { turn })
+const accountOf = ({ account }: CallerContext): { account?: string } => (account === undefined ? {} : { account })
+const startedBy = ({ account, accountName }: CallerContext): { account?: string; accountName?: string } => ({
+  ...(account === undefined ? {} : { account }),
+  ...(accountName === undefined ? {} : { accountName }),
+})
 
 const VERB: Record<Effect, string> = {
   read: 'reads the project',

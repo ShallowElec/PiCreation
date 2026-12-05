@@ -184,8 +184,10 @@ export class PluginTools {
         progress: (kind, value) => {
           if (kind === 'progress' && typeof value === 'string') ctx.progress(value)
         },
-        // What the plugin spends during the call is the caller's, weighed against what its turn may spend.
+        // What the plugin spends during the call is the caller's, weighed against what its turn may spend; what it asks
+        // goes to the person the caller acts for.
         spend: async (spend) => ctx.spend(spend),
+        ...(ctx.account === undefined ? {} : { account: ctx.account }),
       })
     } catch (error) {
       if (ctx.signal.aborted) throw error

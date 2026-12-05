@@ -1,4 +1,4 @@
-import { accountOf } from '../auth'
+import { accountOf, originOf } from '../auth'
 import type { KernelParts } from '../parts'
 import type { machinesCalls } from '../shared/calls/machines'
 import type { Handlers } from '../shared/rpc'
@@ -9,7 +9,8 @@ export function machinesRoutes({ machines, adding, machineModels }: KernelParts)
     machinesAdd: (machine) => machines.add(machine),
     machinesRemove: (id) => machines.remove(id),
     machinesRename: (id, name) => machines.rename(id, name),
-    machinesConnect: (id, ctx) => machines.connect(id, ctx.client),
+    machinesConnect: (id, ctx) =>
+      machines.connect(id, { ...originOf(ctx.principal), ...(ctx.client === undefined ? {} : { client: ctx.client }) }),
     machinesDisconnect: (id) => machines.disconnect(id),
     machineParse: (command) => adding.parse(command),
     machineScan: (target) => adding.scan(target),

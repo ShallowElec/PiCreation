@@ -8,6 +8,7 @@
  * rate is timed and charged nothing.
  */
 import type { Cost } from '@picreation/plugin-api'
+import { OWNER } from '../auth'
 import type { Ledger } from '../ledger'
 import type { MachineCap, MachineSession } from '../shared/calls/machines'
 import { money } from '../shared/image'
@@ -178,7 +179,7 @@ export class MachineBilling {
 export interface ChargeDeps {
   /** The open project's folder; undefined while none is. */
   open(): string | undefined
-  /** Puts `spend` through the spend gate in the open project, as the person's. */
+  /** Puts `spend` through the spend gate in the open project, as the owner's, whose machine stood. */
   gate(spend: Spend): Promise<void>
   /** The ledger of the closed project in folder `dir`; null when no project is there any more. */
   ledger(dir: string): Promise<Pick<Ledger, 'add'> | null>
@@ -196,7 +197,7 @@ export const projectCharge =
       const ledger = await d.ledger(project)
       if (ledger) {
         const cost = (await spend.spend()) ?? []
-        await ledger.add({ at: Date.now(), actor: 'user', kind: 'tool', title: spend.title, cost, estimated: false })
+        await ledger.add({ at: Date.now(), actor: 'user', account: OWNER, kind: 'tool', title: spend.title, cost, estimated: false })
         return
       }
     }

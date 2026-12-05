@@ -312,6 +312,16 @@ describe('AgentService', () => {
     expect(Object.keys(session.bus.document.nodes)).toEqual(['node-1'])
   })
 
+  it("acts on a server as the asking person's own agent, putting what it spends down to their account", async () => {
+    const models = fauxAgentModels([calls(['add_note', { name: '灯塔' }]), fauxAssistantMessage('好')], { cost: 0.01 })
+    const { agent, session, receipt } = await setup({ models })
+    const { turn } = await agent.prompt(PROMPT, { client: 'tab', principal: { ...holder('ann'), account: 'ann' } })
+    await receipt(turn)
+    const { entries } = session.ledger.turn(turn)
+    expect(new Set(entries.map((e) => e.kind))).toEqual(new Set(['llm', 'tool']))
+    expect(new Set(entries.map((e) => `${e.actor} ${e.account}`))).toEqual(new Set(['agent:ann ann']))
+  })
+
   it('ends the turn on the bus, so a later write under its id is a step of its own', async () => {
     const { agent, session, receipt } = await setup({
       models: fauxAgentModels([calls(['add_note', { name: '灯塔' }]), fauxAssistantMessage('好')]),
