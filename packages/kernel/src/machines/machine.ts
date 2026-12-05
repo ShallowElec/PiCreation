@@ -492,6 +492,11 @@ export class Machine {
   /** The person had the worker shut the machine down over this connection (`shutdown`). */
   #haltAsked = false
   /**
+   * A server's gateway runs the worker, as the last connect found (`Connected.managed`): its owner's cost cap and idle
+   * rule there decide when the machine shuts down, which idle settings sent from here would undo.
+   */
+  #managed = false
+  /**
    * When the worker last tried to shut the machine down as this connection was made: as it still answered, that try
    * did not take the machine down, though the worker goes on telling it.
    */
@@ -892,7 +897,8 @@ export class Machine {
         }
       })
     }
-    const { baseUrl, token } = await this.#transport.connect()
+    const { baseUrl, token, managed } = await this.#transport.connect()
+    this.#managed = managed === true
     const client = new WorkerClient(baseUrl, token, signal)
     const sent = Date.now()
     const hello = await client.call<WorkerHello>('workerHello', [])
@@ -972,7 +978,7 @@ export class Machine {
       }
       this.#client = client
       // A shutdown asked over an earlier connection was undone by the idle settings just sent.
-      this.#haltAsked = false
+      if (!this.#managed) this.#haltAsked = false
       this.#triedBefore = this.#idle?.shutdown?.at
       connected = true
       this.#set({ state: 'connected' })
@@ -1259,9 +1265,11 @@ export class Machine {
 
   /**
    * Tells the worker whether and when to shut the machine down once idle, as the person set it here. That undoes a
-   * shutdown at the cap, so the cap is told again by the next `#capCheck` if the machine is still at it.
+   * shutdown at the cap, so the cap is told again by the next `#capCheck` if the machine is still at it. Nothing is sent
+   * to a worker a server's gateway runs, whose settings are the gateway's.
    */
   async #idleSettings(client: WorkerClient): Promise<boolean> {
+    if (this.#managed) return true
     const settings = { shutdown: this.#record.idleShutdown === true, minutes: this.#record.idleMinutes ?? IDLE_MINUTES }
     try {
       await client.call('idleSettings', [settings])

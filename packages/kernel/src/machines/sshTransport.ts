@@ -15,7 +15,7 @@ import { classify, forward, SshError, type Connection, type Forward } from '../s
 import { WORKER_PROTOCOL } from '../worker'
 import type { Bundle } from './bundle'
 import { Unreachable } from './client'
-import type { Transport, WorkerUpdates } from './transport'
+import type { Connected, Transport, WorkerUpdates } from './transport'
 
 /** Refuses changing a worker a server's gateway runs; the person updates the server instead. */
 class Managed extends Error {
@@ -140,7 +140,7 @@ export class SshTransport implements Transport {
     return new Unreachable(`连不上远程机器：${reason}`, { cause: error })
   }
 
-  async connect(): Promise<{ baseUrl: string; token: string }> {
+  async connect(): Promise<Connected> {
     const closes = this.#closes
     // A close while ssh ran reaches no tunnel yet, so each step after one checks for it before going on.
     const closed = () => {
@@ -164,7 +164,7 @@ export class SshTransport implements Transport {
       this.#running = found ? found.bundle : this.#config.worker
       if (this.#tunnel?.remote !== worker.port) await this.#open(connection, worker.port, closed)
       this.#failingSince = null
-      return { baseUrl: `http://127.0.0.1:${this.#tunnel?.local}`, token: worker.token }
+      return { baseUrl: `http://127.0.0.1:${this.#tunnel?.local}`, token: worker.token, managed: gateway }
     } catch (error) {
       throw this.#failure(error)
     }

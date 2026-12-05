@@ -10,9 +10,18 @@ import { SshTransport } from './sshTransport'
 /** The way's own state, as far as it knows it: a tunnel's process may end, or refuse for good (`failed`). */
 type TransportState = { state: 'connecting' | 'connected' | 'lost' } | { state: 'failed'; reason: string }
 
+export interface Connected {
+  baseUrl: string
+  token: string
+  managed?: boolean
+}
+
 export interface Transport {
-  /** Opens the way to the worker; rejects when it cannot now. */
-  connect(): Promise<{ baseUrl: string; token: string }>
+  /**
+   * Opens the way to the worker; rejects when it cannot now. `managed`: a server's gateway runs the worker and alone
+   * sets when it shuts the machine down, as its owner's cost cap and idle rule there say.
+   */
+  connect(): Promise<Connected>
   /** Closes the way, as when the machine is disconnected. */
   close(): Promise<void>
   /** Hears the way's state change; the function returned stops it. */
@@ -51,7 +60,7 @@ class DirectTransport implements Transport {
     this.#token = token
   }
 
-  connect(): Promise<{ baseUrl: string; token: string }> {
+  connect(): Promise<Connected> {
     return Promise.resolve({ baseUrl: this.#url, token: this.#token })
   }
 
