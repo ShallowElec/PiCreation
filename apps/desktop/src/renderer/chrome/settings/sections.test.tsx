@@ -31,7 +31,10 @@ it('every section id is unique and belongs to a nav group', () => {
 })
 
 it("a plugin's section follows the app's, in a group of its own after the app's when the app has none by its name", () => {
-  const sections = sectionsOf([section('notes', '扩展'), section('sync', '同步'), section('off', '扩展', false)], [...ROLES.owner], true)
+  const sections = sectionsOf([section('notes', '扩展'), section('sync', '同步'), section('off', '扩展', false)], [...ROLES.owner], {
+    server: true,
+    worker: true,
+  })
   expect(sections.slice(SECTIONS.length).map((s) => [s.id, s.group])).toEqual([
     ['test.notes.notes', '扩展'],
     ['test.notes.sync', '同步'],
@@ -71,17 +74,17 @@ it.each<[string, string, string | null, Where, string?]>([
 )
 
 it.each([
-  ['an editor, with neither own nor admin, only those that change nothing', ROLES.editor, false, ['general', 'keys']],
+  ['an editor, with neither own nor admin, only those that change nothing', ROLES.editor, {}, ['general', 'keys']],
   [
     'a member, with own and not admin, their own settings and cloud keys too, and no section of the machine’s or a plugin’s',
     ROLES.member,
-    false,
+    {},
     ['general', 'canvas', 'motion', 'new', 'keys', 'agent', 'shares', 'labs', 'engine'],
   ],
   [
     'a member on a server their own devices, and the downloads, too',
     ROLES.member,
-    true,
+    { server: true, worker: true },
     ['general', 'canvas', 'motion', 'new', 'keys', 'agent', 'devices', 'shares', 'labs', 'engine', 'downloads'],
   ],
 ] as const)('a page shows %s', (_, scopes, server, ids) => {
@@ -89,12 +92,16 @@ it.each([
 })
 
 it.each([
-  ['on a server holds the server’s people, queue and machine', true, ['members', 'queue', 'server']],
-  ['elsewhere holds nothing', false, []],
-])('the owner’s 成员 %s', (_, server, ids) => {
-  expect(sectionsAt({ place: 'members' }, sectionsOf([], [...ROLES.owner], server)).list.map((s) => s.id)).toEqual(ids)
+  [
+    'on a server holds the server’s people, queue and machine, before its project’s kernel runs on the worker',
+    { server: true },
+    ['members', 'queue', 'server'],
+  ],
+  ['elsewhere holds nothing', {}, []],
+])('the owner’s 成员 %s', (_, on, ids) => {
+  expect(sectionsAt({ place: 'members' }, sectionsOf([], [...ROLES.owner], on)).list.map((s) => s.id)).toEqual(ids)
 })
 
 it('a member’s page on a server shows its downloads too, which every page there may see', () => {
-  expect(sectionsOf([], [...ROLES.member], true).map((s) => s.id)).toContain('downloads')
+  expect(sectionsOf([], [...ROLES.member], { server: true, worker: true }).map((s) => s.id)).toContain('downloads')
 })

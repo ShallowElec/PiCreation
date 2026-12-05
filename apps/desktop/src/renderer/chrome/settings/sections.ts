@@ -58,7 +58,10 @@ export interface SectionDef {
    * settings, `admin` for the machine's. None for one that changes nothing, shown to every page.
    */
   needs?: Extract<Scope, 'own' | 'admin'>
-  /** Shown to every page on a server whatever it `needs`, as what it shows of the server is everyone's to see, read-only. */
+  /**
+   * Shown to every page whose kernel runs on a server's worker (`serverState`) whatever it `needs`, as what it shows of
+   * the worker is everyone's to see, read-only.
+   */
   server?: true
   /** Shown only on a server (`session().server`), as what it shows is the gateway's; with `needs`, only to a page that holds it. */
   serverOnly?: true
@@ -237,12 +240,18 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
 
 type Sections = [SectionDef, ...SectionDef[]]
 
+/** Where a page is: on a server (`session().server`), and on a kernel that runs on the server's worker (`serverState`). */
+interface SectionsOn {
+  server?: boolean
+  worker?: boolean
+}
+
 /**
  * The app's sections and those of the plugins turned on; a plugin's shows the settings and credentials it names, then
  * the component of its page module it names, on the plugin's page; only those a token of `scopes` may see, and on a
- * `server` those that show it; a `serverOnly` one only there.
+ * `worker` those that show it; a `serverOnly` one only on a `server`, whose gateway answers it with or without a worker.
  */
-export function sectionsOf(entries: readonly Contribution[], scopes: readonly Scope[], server = false): Sections {
+export function sectionsOf(entries: readonly Contribution[], scopes: readonly Scope[], on: SectionsOn = {}): Sections {
   const declared = entries.flatMap((e): SectionDef[] => {
     if (e.kind !== 'settingsSections' || !e.enabled) return []
     const { name, group, intro, icon, fields = [], component } = e.data
@@ -262,7 +271,7 @@ export function sectionsOf(entries: readonly Contribution[], scopes: readonly Sc
     return [{ id: contributionId(e), group, name, intro, Component, plugin: e.plugin, fields, needs: 'admin' }]
   })
   const [first, ...rest] = [...SECTIONS, ...declared].filter(
-    (s) => (!s.needs || scopes.includes(s.needs) || (server && s.server)) && (!s.serverOnly || server),
+    (s) => (!s.needs || scopes.includes(s.needs) || (on.worker && s.server)) && (!s.serverOnly || on.server),
   )
   if (!first) throw new Error('no settings section is open to every page')
   return [first, ...rest]
@@ -272,8 +281,9 @@ export function sectionsOf(entries: readonly Contribution[], scopes: readonly Sc
 export function useSections(store: Store): Sections {
   const { entries } = useStore(store, (s) => s.contributions)
   const scopes = useStore(store, (s) => s.principal.scopes)
-  const server = useStore(store, (s) => s.serverState !== undefined)
-  return useMemo(() => sectionsOf(entries, scopes, server), [entries, scopes, server])
+  const server = useStore(store, (s) => s.server !== undefined)
+  const worker = useStore(store, (s) => s.serverState !== undefined)
+  return useMemo(() => sectionsOf(entries, scopes, { server, worker }), [entries, scopes, server, worker])
 }
 
 /** The navigation's groups: the app's, then any other a section names, in the order they come. */
