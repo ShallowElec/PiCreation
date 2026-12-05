@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { PROTOCOL } from '@picreation/kernel/shared/api'
+import { UPLOAD_PART } from '@picreation/kernel/shared/gateway'
 import { api, start, uploadProject } from './bridge'
 
 afterEach(() => {
@@ -87,4 +88,111 @@ it.each([
   opened[0]?.['error']?.()
   await vi.advanceTimersByTimeAsync(1000)
   expect([states, opened.length]).toEqual([heard, streams])
+})
+
+it('asks for the event stream as a POST when the GET has not opened in 5 s, and hears its events', async () => {
+  vi.resetModules()
+  const bridge = await import('./bridge')
+  const posted: string[] = []
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+    if (init?.method !== 'POST') return Promise.resolve(Response.json({ protocol: PROTOCOL }))
+    posted.push(underBase(url))
+    const text = ': connected\n\nevent: log\ndata: {"entries":[]}\n\n'
+    return Promise.resolve(new Response(new Blob([text]).stream(), { headers: { 'content-type': 'text/event-stream' } }))
+  })
+  // A GET a proxy holds back until it ends neither opens nor fails.
+  vi.stubGlobal(
+    'EventSource',
+    class {
+      addEventListener() {}
+      close() {}
+    },
+  )
+  const heard: unknown[] = []
+  bridge.api.on('log', (batch) => heard.push(batch))
+  vi.useFakeTimers()
+  const started = bridge.start()
+  await vi.advanceTimersByTimeAsync(5000)
+  await started
+  await vi.waitFor(() => expect([posted, heard]).toEqual([['/p/x/events'], [{ entries: [] }]]))
+})
+
+/** A file of `parts` whole parts and one byte more, which the page only slices. */
+const largeFile = (parts: number) =>
+  ({ size: parts * UPLOAD_PART + 1, slice: (start: number) => `part ${start / UPLOAD_PART}` }) as unknown as Blob
+
+/** The part `url` sends, `of=4` to the page's `projects/import`, if it sends one. */
+const partOf = (url: string) =>
+  new RegExp(`^\\.\\./\\.\\./uploads/[0-9a-f]{32}/(\\d)\\?of=4&to=%2Fp%2Fx%2Fprojects%2Fimport$`).exec(url)?.[1]
+
+/** A request cut off: the connection lost, or a proxy answering in the gateway's place. */
+const lostConnection = () => Promise.reject(new TypeError('network error'))
+const timedOut = () => Promise.resolve(new Response('<html>A timeout occurred</html>', { status: 524 }))
+
+it.each([
+  [
+    'on a server in parts, again from the part the gateway lacks after a request failed',
+    { name: 'GPU' },
+    { 'PUT 2': [lostConnection] },
+    ['PUT 0', 'PUT 1', 'PUT 2', 'GET', 'PUT 2', 'PUT 3'],
+  ],
+  [
+    'on a server in parts, again from the part the gateway lacks after a proxy answered 524',
+    { name: 'GPU' },
+    { 'PUT 2': [timedOut] },
+    ['PUT 0', 'PUT 1', 'PUT 2', 'GET', 'PUT 2', 'PUT 3'],
+  ],
+  [
+    'on a server in parts, asking again which parts the gateway has when asking failed too',
+    { name: 'GPU' },
+    { 'PUT 2': [lostConnection], GET: [lostConnection] },
+    ['PUT 0', 'PUT 1', 'PUT 2', 'GET', 'GET', 'PUT 2', 'PUT 3'],
+  ],
+  ['to a kernel on no server whole', undefined, {}, ['POST']],
+])('sends a project file larger than a part %s', async (_, server, cuts: Record<string, (() => Promise<Response>)[]>, sent) => {
+  vi.stubGlobal('document', { baseURI: 'http://kernel/p/x/' })
+  const requests: string[] = []
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+    if (url === 'rpc/session') return Promise.resolve(Response.json({ server }))
+    const part = partOf(url)
+    const request = part === undefined ? (init?.method ?? 'GET') : `PUT ${part}`
+    requests.push(request)
+    // Each request in `cuts` is cut off the first time it is made; the gateway has parts 0 and 1.
+    const cut = cuts[request]?.shift()
+    if (cut) return cut()
+    return Promise.resolve(url.includes('/uploads/') && part === undefined ? Response.json([0, 1]) : Response.json({ upload: 'u1' }))
+  })
+  expect(await uploadProject(largeFile(3))).toBe('u1')
+  expect(requests).toEqual(sent)
+})
+
+it('hears the rest of a POST event stream when a listener throws or a payload does not parse, and reports both', async () => {
+  vi.resetModules()
+  const bridge = await import('./bridge')
+  const reported: unknown[] = []
+  vi.stubGlobal('reportError', (error: unknown) => reported.push(error))
+  vi.stubGlobal('fetch', (_url: string, init?: RequestInit) => {
+    if (init?.method !== 'POST') return Promise.resolve(Response.json({ protocol: PROTOCOL }))
+    const text = 'event: log\ndata: {"entries":[1]}\n\nevent: log\ndata: {\n\nevent: log\ndata: {"entries":[2]}\n\n'
+    return Promise.resolve(new Response(new Blob([text]).stream(), { headers: { 'content-type': 'text/event-stream' } }))
+  })
+  vi.stubGlobal(
+    'EventSource',
+    class {
+      addEventListener() {}
+      close() {}
+    },
+  )
+  const heard: unknown[] = []
+  bridge.api.on('log', () => {
+    throw new Error('a bug in a listener')
+  })
+  bridge.api.on('log', (batch) => heard.push(batch))
+  vi.useFakeTimers()
+  const started = bridge.start()
+  await vi.advanceTimersByTimeAsync(5000)
+  await started
+  await vi.waitFor(() => expect(heard).toEqual([{ entries: [1] }, { entries: [2] }]))
+  // A stream an earlier test's page opened may report here too, so which kinds, not how many.
+  expect(new Set(reported.map((error) => (error as Error).constructor.name))).toEqual(new Set(['Error', 'SyntaxError']))
 })
