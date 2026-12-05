@@ -31,7 +31,7 @@ it('every section id is unique and belongs to a nav group', () => {
 })
 
 it("a plugin's section follows the app's, in a group of its own after the app's when the app has none by its name", () => {
-  const sections = sectionsOf([section('notes', '扩展'), section('sync', '同步'), section('off', '扩展', false)], [...ROLES.owner])
+  const sections = sectionsOf([section('notes', '扩展'), section('sync', '同步'), section('off', '扩展', false)], [...ROLES.owner], true)
   expect(sections.slice(SECTIONS.length).map((s) => [s.id, s.group])).toEqual([
     ['test.notes.notes', '扩展'],
     ['test.notes.sync', '同步'],
@@ -71,14 +71,21 @@ it.each<[string, string, string | null, Where, string?]>([
 )
 
 it.each([
-  ['an editor, with neither own nor admin, only those that change nothing', ROLES.editor, ['general', 'keys']],
+  ['an editor, with neither own nor admin, only those that change nothing', ROLES.editor, false, ['general', 'keys']],
   [
     'a member, with own and not admin, their own settings and cloud keys too, and no section of the machine’s or a plugin’s',
     ROLES.member,
+    false,
     ['general', 'canvas', 'motion', 'new', 'keys', 'agent', 'shares', 'labs', 'engine'],
   ],
-] as const)('a page shows %s', (_, scopes, ids) => {
-  expect(sectionsOf([section('notes', '扩展')], [...scopes]).map((s) => s.id)).toEqual(ids)
+  [
+    'a member on a server their own devices, and the downloads, too',
+    ROLES.member,
+    true,
+    ['general', 'canvas', 'motion', 'new', 'keys', 'agent', 'devices', 'shares', 'labs', 'engine', 'downloads'],
+  ],
+] as const)('a page shows %s', (_, scopes, server, ids) => {
+  expect(sectionsOf([section('notes', '扩展')], [...scopes], server).map((s) => s.id)).toEqual(ids)
 })
 
 it('a member’s page on a server shows its downloads too, which every page there may see', () => {

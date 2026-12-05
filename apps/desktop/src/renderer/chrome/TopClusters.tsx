@@ -14,6 +14,7 @@ import { holds, useStore, type Store } from '../store'
 import { Stat, type Tone } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { BillingPills } from './BillingPill'
+import { ServerStatus } from './ServerStatus'
 import { Flyout } from './Flyout'
 import { Reveal } from './Reveal'
 import { Item, RenameField } from './ViewMenu'
@@ -97,6 +98,7 @@ export function PeopleCluster({ store, people }: { store: Store; people: string 
         </span>
       )}
       <BillingPills store={store} />
+      <ServerStatus store={store} />
     </div>
   )
 }

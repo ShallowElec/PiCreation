@@ -8,12 +8,15 @@ import { Pairing } from './pairing'
 let dir = ''
 let devices: Devices
 let pairing: Pairing
+/** What the accounts were told of their joins, as `[account, channel, payload]`. */
+let told: unknown[][] = []
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-pairing-'))
   devices = new Devices(join(dir, 'devices.json'), () => undefined)
+  told = []
   pairing = new Pairing(
     devices,
-    () => undefined,
+    (...news) => told.push(news),
     () => undefined,
   )
 })
@@ -44,5 +47,15 @@ describe('pairing a new device', () => {
     expect(twice.map((result) => result.status)).toEqual(['fulfilled', 'rejected'])
     expect(pairing.claim(id, secret)).toMatchObject({ state: 'approved', account: 'a' })
     expect(devices.of('a')).toHaveLength(1)
+  })
+
+  it.each([
+    ['approved', (id: string) => pairing.approve('a', id)],
+    ['rejected', async (id: string) => pairing.reject('a', id)],
+  ])('tells the account its join ended once it is %s, so no other page of it still asks', async (_, answer) => {
+    const { id } = asking()
+    expect(told).toEqual([['a', 'join', expect.objectContaining({ id, name: '平板' })]])
+    await answer(id)
+    expect(told.at(-1)).toEqual(['a', 'joinEnded', id])
   })
 })

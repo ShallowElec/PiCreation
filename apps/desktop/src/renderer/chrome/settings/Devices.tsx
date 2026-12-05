@@ -1,0 +1,118 @@
+/**
+ * 我的设备, on a server: the person's own devices signed in to it, this one marked, each of which they can sign out; and
+ * a code for adding another, which the new device types at the server's address under 我已有账号, and which a page of
+ * theirs then lets in (`joinAsk`). The server's owner sees everyone's devices in 成员 instead.
+ */
+import { useEffect, useState, type ComponentType } from 'react'
+import type { DeviceInfo, DeviceKind } from '@picreation/kernel/shared/gateway'
+import * as act from '../../actions'
+import { gateway, onGateway } from '../../gateway'
+import { Globe, IconButton, Monitor, Plugin, Trash } from '../../icons'
+import { Chip, Stat } from '../../ui/labels'
+import { PairCode } from './Remote'
+import { Foot, Group, Row, timeLeft } from './primitives'
+
+const KINDS: Record<DeviceKind, { name: string; Icon: ComponentType }> = {
+  browser: { name: '浏览器', Icon: Globe },
+  desktop: { name: '桌面应用', Icon: Monitor },
+  extension: { name: '浏览器扩展', Icon: Plugin },
+}
+
+export function Devices() {
+  const [devices, setDevices] = useState<DeviceInfo[] | null>(null)
+  const [removing, setRemoving] = useState<string | null>(null)
+  useEffect(() => {
+    const stop = onGateway('devices', setDevices)
+    void gateway['devices.list']().then(setDevices, act.failed)
+    return stop
+  }, [])
+  if (!devices) return null
+  const remove = (id: string) => {
+    setRemoving(null)
+    void gateway['devices.remove'](id).catch(act.failed)
+  }
+  return (
+    <>
+      <Group title="已登录的设备">
+        <ul className="library">
+          {devices.map((d) => {
+            const { name, Icon } = KINDS[d.kind]
+            return (
+              <li key={d.id} className="library-item">
+                <div className="library-text">
+                  <span className="library-name">
+                    {d.name}
+                    <Chip icon={<Icon />}>{name}</Chip>
+                    {d.current && <Chip tone="accent">本设备</Chip>}
+                  </span>
+                  <span className="library-facts">
+                    <Stat label="上次使用">{new Date(d.lastSeen).toLocaleString()}</Stat>
+                    <Stat label="地址" mono>
+                      {d.lastAddress}
+                    </Stat>
+                  </span>
+                </div>
+                {removing === d.id ? (
+                  <span className="links">
+                    <button className="link bad" onClick={() => remove(d.id)}>
+                      确认移除
+                    </button>
+                    <button className="link quiet-link" onClick={() => setRemoving(null)}>
+                      取消
+                    </button>
+                  </span>
+                ) : (
+                  <IconButton label="移除" small onClick={() => setRemoving(d.id)}>
+                    <Trash />
+                  </IconButton>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      </Group>
+      <AddDevice count={devices.length} />
+      <Foot text="移除后，该设备立即退出，要再次加入需重新配对；移除本设备会让这个页面退出。">{null}</Foot>
+    </>
+  )
+}
+
+/**
+ * 添加设备: a six-digit code while it waits to be typed, with the time it has left. It goes once it lapses, or once a
+ * device more than when it was made is signed in, as one that used it is.
+ */
+function AddDevice({ count }: { count: number }) {
+  const [code, setCode] = useState<{ code: string; expiresAt: number; count: number } | null>(null)
+  const [now, setNow] = useState(Date.now)
+  const left = code ? Math.max(0, code.expiresAt - now) : 0
+  const waiting = code !== null && left > 0 && count <= code.count
+  useEffect(() => {
+    if (!waiting) return
+    const tick = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(tick)
+  }, [waiting])
+  const start = () =>
+    void gateway['devices.pairStart']().then((made) => {
+      setNow(Date.now())
+      setCode({ ...made, count })
+    }, act.failed)
+  if (!waiting)
+    return (
+      <Group title="添加设备">
+        <Row label="配对码" note="五分钟内有效，只能使用一次。">
+          <button className="link" onClick={start}>
+            生成配对码
+          </button>
+        </Row>
+      </Group>
+    )
+  return (
+    <Group title="添加设备" note={`在新设备上打开 ${location.origin}，选「我已有账号」并输入配对码，然后在这里允许它加入。`}>
+      <Row label="配对码" note={`${timeLeft(Math.ceil(left / 1000))} 后失效`} detail={<PairCode code={code.code} />}>
+        <button className="link" onClick={start}>
+          重新生成
+        </button>
+      </Row>
+    </Group>
+  )
+}

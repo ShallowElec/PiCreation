@@ -15,6 +15,7 @@ import { useStore, type State, type Store } from '../../store'
 import type { Tab } from '../../ui/inputs'
 import { Agent } from './Agent'
 import { CanvasInput } from './CanvasInput'
+import { Devices } from './Devices'
 import { DownloadList } from './Downloads'
 import { Engines } from './Engine'
 import { ExternalAgents } from './ExternalAgents'
@@ -55,6 +56,8 @@ export interface SectionDef {
   needs?: Extract<Scope, 'own' | 'admin'>
   /** Shown to every page on a server whatever it `needs`, as what it shows of the server is everyone's to see, read-only. */
   server?: true
+  /** Shown only on a server (`session().server`), as what it shows is the gateway's; with `needs`, only to a page that holds it. */
+  serverOnly?: true
   /** How many things it holds, for the badge on its tab in a place of tabs (places/places.ts `TABBED`); 0 shows none. */
   count?: (state: State) => number
   countTone?: Tab['countTone']
@@ -114,6 +117,15 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     intro: '内置 Agent 登录的模型提供方、使用的模型、思考强度，以及每轮的花费上限。',
     Component: Agent,
     needs: 'own',
+  },
+  {
+    id: 'devices',
+    group: '偏好设置',
+    name: '我的设备',
+    intro: '用你的账号登录这台服务器的设备：查看、移除，或用配对码添加一台。',
+    Component: Devices,
+    needs: 'own',
+    serverOnly: true,
   },
   {
     id: 'shares',
@@ -197,7 +209,7 @@ type Sections = [SectionDef, ...SectionDef[]]
 /**
  * The app's sections and those of the plugins turned on; a plugin's shows the settings and credentials it names, then
  * the component of its page module it names, on the plugin's page; only those a token of `scopes` may see, and on a
- * `server` those that show it.
+ * `server` those that show it; a `serverOnly` one only there.
  */
 export function sectionsOf(entries: readonly Contribution[], scopes: readonly Scope[], server = false): Sections {
   const declared = entries.flatMap((e): SectionDef[] => {
@@ -218,7 +230,9 @@ export function sectionsOf(entries: readonly Contribution[], scopes: readonly Sc
     // A plugin's section shows its settings and credentials, which change the machine.
     return [{ id: contributionId(e), group, name, intro, Component, plugin: e.plugin, fields, needs: 'admin' }]
   })
-  const [first, ...rest] = [...SECTIONS, ...declared].filter((s) => !s.needs || scopes.includes(s.needs) || (server && s.server))
+  const [first, ...rest] = [...SECTIONS, ...declared].filter(
+    (s) => (!s.needs || scopes.includes(s.needs) || (server && s.server)) && (!s.serverOnly || server),
+  )
   if (!first) throw new Error('no settings section is open to every page')
   return [first, ...rest]
 }
