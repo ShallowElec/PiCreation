@@ -1,22 +1,33 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { fileURLToPath } from 'node:url'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { takeLock } from '../lock'
 import { OWNER_INVITE, startGateway, type Gateway } from './serve'
+
+/** Answers as a project kernel would, echoing each request (see the file). */
+const KERNEL = fileURLToPath(new URL('../../test/fake-kernel.mjs', import.meta.url))
+const MINUTE = 60_000
 
 let root = ''
 let printed: string[] = []
+/** How far the gateway's clock is moved ahead of the real one. */
+let ahead = 0
 const running: Gateway[] = []
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'picreation-gateway-'))
   printed = []
+  ahead = 0
 })
 afterEach(async () => {
   for (const gateway of running.splice(0)) await gateway.close()
+  vi.useRealTimers()
   await rm(root, { recursive: true, force: true })
 })
 
-async function start(newOwnerInvite = false): Promise<Gateway> {
+async function start({ newOwnerInvite = false, maxProjects = 8 } = {}): Promise<Gateway> {
   const gateway = await startGateway({
     root,
     host: '127.0.0.1',
@@ -24,6 +35,10 @@ async function start(newOwnerInvite = false): Promise<Gateway> {
     name: '测试服务器',
     ownerName: '阿明',
     newOwnerInvite,
+    kernel: KERNEL,
+    maxProjects,
+    idleProjectMinutes: 15,
+    now: () => Date.now() + ahead,
     print: (line) => printed.push(line),
     log: () => undefined,
   })
@@ -77,8 +92,8 @@ describe('the gateway', () => {
     expect(answer.status).toBe(303)
     const cookie = answer.headers.get('set-cookie')!
     expect(cookie).toMatch(/^picreation=pd_[^;]+; HttpOnly; SameSite=Lax; Path=\/; Max-Age=34560000$/)
-    const home = await fetch(url, { headers: { cookie: cookie.split(';')[0]!, accept: 'text/html' } })
-    expect(await home.text()).toContain('已登录')
+    const home = await fetch(url, { headers: { cookie: cookie.split(';')[0]!, accept: 'text/html' }, redirect: 'manual' })
+    expect(home.headers.get('location')).toMatch(/^\/p\/[0-9a-f]{16}\/$/)
     expect((await redeem(link, code)).status).toBe(404)
   })
 
@@ -95,7 +110,7 @@ describe('the gateway', () => {
   it('voids the earlier owner invite when started with --new-owner-invite', async () => {
     await stop(await start())
     const earlier = await ownerInvite()
-    const { url } = await start(true)
+    const { url } = await start({ newOwnerInvite: true })
     const fresh = await ownerInvite()
     // The earlier gateway listened on another port.
     const earlierLink = new URL(new URL(earlier.link).pathname, url).href
@@ -114,7 +129,7 @@ describe('the gateway', () => {
     })
     const { token, account } = (await answer.json()) as { token: string; account: { name: string; role: string } }
     expect(account).toMatchObject({ name: '阿明', role: 'owner' })
-    expect((await fetch(url, { headers: { authorization: `Bearer ${token}` } })).status).toBe(200)
+    expect((await fetch(url, { headers: { authorization: `Bearer ${token}` }, redirect: 'manual' })).status).toBe(302)
     const kept = await readFile(join(root, 'devices.json'), 'utf8')
     expect(kept).toContain('"kind": "desktop"')
     expect(kept).not.toContain(token.split('_')[2])
@@ -143,5 +158,177 @@ describe('the gateway', () => {
     for (const cookie of ['', 'picreation=pd_0123456789abcdef_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'])
       expect((await fetch(url, { headers: { cookie, accept: 'text/html' } })).status).toBe(401)
     expect(await accounts()).toHaveLength(1)
+  })
+})
+
+/** The owner signed in on a gateway whose index holds `count` projects of theirs; gives its address, the cookie and their ids. */
+async function serverWith(count: number, maxProjects = 8): Promise<{ url: string; cookie: string; ids: string[] }> {
+  await stop(await start())
+  // A gateway started anew serves the invite at the link written for the one before, on another port.
+  const { link, code } = await ownerInvite()
+  const first = await start({ maxProjects })
+  const cookie = (await redeem(new URL(new URL(link).pathname, first.url).href, code)).headers.get('set-cookie')!.split(';')[0]!
+  const owner = ((await accounts()) as { id: string }[])[0]!.id
+  await stop(first)
+  const ids = Array.from({ length: count }, (_, i) => `${i + 1}`.padStart(16, '0'))
+  const projects = ids.map((id) => ({ id, name: `项目${id}`, owner, folder: `people/${owner}/projects/项目${id}`, members: [] }))
+  await writeFile(join(root, 'projects.json'), JSON.stringify({ projects }))
+  return { url: (await start({ maxProjects })).url, cookie, ids }
+}
+
+const get = (url: string, path: string, cookie: string, headers: Record<string, string> = {}) =>
+  fetch(new URL(path, url), { headers: { cookie, ...headers }, redirect: 'manual' })
+
+/** What the kernel of a project heard of a request, once it is ready to answer. */
+const echoed = (url: string, path: string, cookie: string, headers: Record<string, string> = {}) =>
+  vi.waitFor(
+    async () => {
+      const answer = await get(url, path, cookie, headers)
+      if (answer.status !== 200) throw new Error(`${answer.status} ${await answer.text()}`)
+      return { answer, heard: (await answer.json()) as { project: string; data: string; url: string; headers: Record<string, string> } }
+    },
+    { timeout: 4_000, interval: 50 },
+  )
+
+const shutDown = (id: string) => existsSync(join(root, 'kernels', id, 'shut-down'))
+
+describe("the gateway's projects", () => {
+  it("makes the owner's first project on their first visit, and sends them to it each time", async () => {
+    const { url } = await start()
+    const { link, code } = await ownerInvite()
+    const cookie = (await redeem(link, code)).headers.get('set-cookie')!.split(';')[0]!
+    const homes = [await get(url, '/', cookie), await get(url, '/', cookie)].map((answer) => answer.headers.get('location'))
+    const { projects } = JSON.parse(await readFile(join(root, 'projects.json'), 'utf8')) as { projects: { id: string; folder: string }[] }
+    expect(projects).toHaveLength(1)
+    expect(homes).toEqual([`/p/${projects[0]!.id}/`, `/p/${projects[0]!.id}/`])
+    expect(existsSync(join(root, projects[0]!.folder))).toBe(true)
+  })
+
+  it('runs a kernel for each project, which the tabs of that project reach', async () => {
+    const { url, cookie, ids } = await serverWith(2)
+    const owner = ((await accounts()) as { id: string }[])[0]!.id
+    for (const id of ids) {
+      const { heard } = await echoed(url, `/p/${id}/rpc/session`, cookie)
+      expect(heard).toMatchObject({
+        url: `/p/${id}/rpc/session`,
+        project: join(root, 'people', owner, 'projects', `项目${id}`),
+        data: join(root, 'kernels', id),
+      })
+    }
+  })
+
+  it('sends a project without its slash on to the project, and refuses one the account does not own', async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    const plain = await get(url, `/p/${ids[0]}?x=1`, cookie)
+    expect([plain.status, plain.headers.get('location')]).toEqual([308, `/p/${ids[0]}/?x=1`])
+    expect((await get(url, `/p/${'f'.repeat(16)}/`, cookie)).status).toBe(404)
+  })
+
+  it.each(['admin/tokens.list', 'admin', 'mcp', 'pair', '?token=abc'])('never lets <base>%s reach the kernel', async (path) => {
+    const { url, cookie, ids } = await serverWith(1)
+    await echoed(url, `/p/${ids[0]}/`, cookie)
+    expect((await get(url, `/p/${ids[0]}/${path}`, cookie)).status).toBe(404)
+  })
+
+  it("passes on none of the tab's credentials or the principal it names, and the kernel's cookie back to no tab", async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    const token = cookie.split('=')[1]!
+    const { answer, heard } = await echoed(url, `/p/${ids[0]}/rpc/session`, '', {
+      authorization: `Bearer ${token}`,
+      cookie: 'other=1',
+      'x-picreation-principal': JSON.stringify({ account: { id: 'someone', name: 'impostor' }, scopes: ['admin'], root: '/' }),
+      'x-forwarded-for': '10.0.0.9',
+      'x-picreation-client': 'tab-1',
+    })
+    expect(heard.headers['authorization']).not.toContain(token)
+    expect(heard.headers['cookie']).toBeUndefined()
+    expect(heard.headers['x-forwarded-for']).toBeUndefined()
+    expect(heard.headers['x-picreation-client']).toBe('tab-1')
+    const owner = ((await accounts()) as { id: string }[])[0]!.id
+    expect(JSON.parse(heard.headers['x-picreation-principal']!)).toEqual({
+      account: { id: owner, name: '阿明' },
+      scopes: ['view', 'edit', 'run', 'own', 'admin'],
+      root: join(root, 'people', owner),
+    })
+    expect(answer.headers.get('set-cookie')).toBeNull()
+  })
+
+  it('gives the tab an event as soon as the kernel sends it', async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    await echoed(url, `/p/${ids[0]}/`, cookie)
+    const stream = (await get(url, `/p/${ids[0]}/events`, cookie)).body!.getReader()
+    // The kernel's stream never ends: a gateway that kept it until then would never pass on the event.
+    expect(new TextDecoder().decode((await stream.read()).value)).toContain('event: hello')
+    await stream.cancel()
+  })
+
+  it('stops the kernel idle longest for another when the server is full, and refuses one when none is idle', async () => {
+    const { url, cookie, ids } = await serverWith(3, 2)
+    const [a, b, c] = ids as [string, string, string]
+    await echoed(url, `/p/${a}/`, cookie)
+    ahead += 5 * MINUTE
+    await echoed(url, `/p/${b}/`, cookie)
+    ahead += 6 * MINUTE
+    await echoed(url, `/p/${c}/`, cookie)
+    expect(shutDown(a)).toBe(true)
+    expect(shutDown(b)).toBe(false)
+    const refused = await get(url, `/p/${a}/`, cookie)
+    expect([refused.status, ((await refused.json()) as { error: string }).error]).toEqual([503, '服务器正忙，请稍后再试'])
+  })
+
+  it('keeps a kernel up while it has a run under way', async () => {
+    const { url, cookie, ids } = await serverWith(2, 1)
+    const [a, b] = ids as [string, string]
+    await echoed(url, `/p/${a}/`, cookie)
+    const busy = await fetch(new URL(`/p/${a}/busy`, url), {
+      method: 'POST',
+      headers: { cookie, 'x-picreation-client': 'tab-1' },
+      body: JSON.stringify({ runs: 1, turns: 0 }),
+    })
+    expect(busy.status).toBe(204)
+    ahead += 20 * MINUTE
+    expect((await get(url, `/p/${b}/`, cookie)).status).toBe(503)
+    expect(shutDown(a)).toBe(false)
+  })
+
+  it('stops a kernel with nothing under way once it has been idle for the idle minutes', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const { url, cookie, ids } = await serverWith(1)
+    await echoed(url, `/p/${ids[0]}/`, cookie)
+    ahead += 14 * MINUTE
+    vi.advanceTimersByTime(MINUTE)
+    ahead += MINUTE
+    vi.advanceTimersByTime(MINUTE)
+    await vi.waitFor(() => expect(shutDown(ids[0]!)).toBe(true))
+  })
+
+  it('starts a kernel only once the one before it has let go of its folder', async () => {
+    const { url, cookie, ids } = await serverWith(2)
+    const [a, b] = ids as [string, string]
+    const release = await takeLock(join(root, 'kernels', a, '.lock'), false)
+    expect((await get(url, `/p/${a}/`, cookie)).status).toBe(503)
+    // A kernel started after it is up by now, so one started without waiting would have found the lock and failed.
+    await echoed(url, `/p/${b}/`, cookie)
+    expect(await (await get(url, `/p/${a}/`, cookie)).json()).toMatchObject({ error: '正在准备这个项目' })
+    await release()
+    await echoed(url, `/p/${a}/`, cookie)
+  })
+
+  it("shows why a project's kernel did not start, and starts it again on 重试", async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    const page = { accept: 'text/html' }
+    vi.stubEnv('FAKE_KERNEL_FAIL', '找不到显卡驱动')
+    const failed = await vi.waitFor(
+      async () => {
+        const text = await (await get(url, `/p/${ids[0]}/`, cookie, page)).text()
+        if (!text.includes('项目没能打开')) throw new Error('still starting')
+        return text
+      },
+      { timeout: 4_000, interval: 50 },
+    )
+    expect(failed).toContain('找不到显卡驱动')
+    vi.unstubAllEnvs()
+    expect((await get(url, `/p/${ids[0]}/?retry=`, cookie, page)).status).toBe(303)
+    await echoed(url, `/p/${ids[0]}/`, cookie)
   })
 })

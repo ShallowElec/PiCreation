@@ -9,7 +9,8 @@ import { FORMAT } from './formats'
 import { createKernel, type Kernel } from './kernel'
 import { Ledger } from './ledger'
 import { Session } from './session'
-import { IMAGE, newPictureRecipe, readImage } from './shared/image'
+import type { BackendInfo } from './shared/api'
+import { defaultRecipe, fitRecipe, IMAGE, newPictureRecipe, readImage, type ImageParams } from './shared/image'
 import type { FoundFolder, LibraryEntry } from './shared/models'
 import { defaultSettings } from './shared/prefs'
 
@@ -419,6 +420,58 @@ it('closes the open project it takes down, so a later change cannot save it in t
     const file = JSON.parse(await readFile(join(taken[0]?.dir ?? '', 'project.json'), 'utf8')) as { version: number }
     expect(file.version).toBe(FORMAT - 1)
   } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('opens the project a server gives it, and no other', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const project = join(dir, 'projects', '海边')
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), project, version: '1.2.3' })
+  try {
+    expect((await kernel.session()).project).toEqual({ name: '海边', dir: project })
+    await expect(kernel.newProject()).rejects.toThrow('每个项目在自己的页面里打开')
+    await expect(kernel.openProject(join(dir, 'projects', '山间'))).rejects.toThrow('每个项目在自己的页面里打开')
+    expect((await kernel.session()).project.dir).toBe(project)
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('tells a server how many runs are under way each time the number changes', { timeout: 20_000 }, async () => {
+  vi.stubEnv('PICREATION_MOCK_STEP_MS', '40')
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  await mkdir(join(dir, 'plugins'))
+  await symlink(fileURLToPath(new URL('../../../plugins/fake-backend', import.meta.url)), join(dir, 'plugins', 'fake-backend'))
+  const busyChanged = vi.fn()
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    pluginDirs: [join(dir, 'plugins')],
+    version: '1.2.3',
+    fakeBackend: true,
+    busyChanged,
+  })
+  try {
+    const backend = await new Promise<BackendInfo>((resolve) => kernel.on('backend', (b) => b.backends.some((x) => x.ready) && resolve(b)))
+    // A video, whose 30 steps leave time to see it running.
+    const base = defaultRecipe({ model: '', tier: '', width: 320, height: 180, count: 1 }, backend, '海浪')
+    const recipe = fitRecipe({ ...base, output: 'video', duration: 2, fps: 8 }, backend)
+    const params: ImageParams = { name: '海浪', recipe, results: [], current: 0, size: 260, steps: [], outputs: {} }
+    const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    if (!outcome.ok) throw new Error(outcome.message)
+    const id = (outcome.result as { id: string }).id
+    const running = new Promise<void>((resolve) => kernel.on('runs', (runs) => runs.some((r) => r.state === 'running') && resolve()))
+    await kernel.run([id])
+    await running
+    const ended = new Promise<void>((resolve) => kernel.on('runs', (runs) => runs.length === 0 && resolve()))
+    await kernel.cancel(id)
+    await ended
+    expect(busyChanged.mock.calls).toEqual([[{ runs: 1, turns: 0 }], [{ runs: 0, turns: 0 }]])
+  } finally {
+    await kernel.close()
+    vi.unstubAllEnvs()
     await rm(dir, { recursive: true, force: true })
   }
 })

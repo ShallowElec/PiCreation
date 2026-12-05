@@ -1,0 +1,244 @@
+/**
+ * The project kernels of a server: one process per open project, each today's kernel serving that project alone under
+ * its address `/p/<id>/` (`--project`, `--base`), on 127.0.0.1 behind the gateway, which names the person of each
+ * request (`--principal-header`) with the launch token only the gateway knows. Its data folder is `kernels/<id>/`.
+ *
+ * A kernel starts at the first request for its project, and the server holds at most `max` of them. A kernel is busy
+ * while it reports runs or agent turns under way (`KernelReport` `busy`), or while a page made a call that changes
+ * something in the last 10 minutes: a page left open with its event stream alone is not. When the server is full, the
+ * kernel idle longest stops for the next; when none is idle, the next is refused. A kernel with no such call for
+ * `idleMs` and nothing under way stops (`stopIdle`). Stopping tells it `shutdown`, which it does after its last save.
+ *
+ * Each kernel gets the gateway's IPC channel and stops when it goes, as the gateway's own children; a gateway started
+ * again waits for the lock on a kernel's folder (`dataFolderHeld`) before it starts the folder's kernel anew.
+ */
+import { fork, type ChildProcess } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { setTimeout as delay } from 'node:timers/promises'
+import type { KernelReport, ShellMessage } from '../cli'
+import { dataFolderHeld } from '../lock'
+import type { ProjectEntry } from './projects'
+
+export type KernelState =
+  | { phase: 'starting' }
+  | { phase: 'ready'; port: number; token: string }
+  /** `message` is why, in the kernel's last words: what it reported, or the last line it printed. */
+  | { phase: 'failed'; message: string }
+
+/** Refuses a kernel while the server runs as many as it may, none of them idle. */
+export class Full extends Error {
+  constructor() {
+    super('every project kernel the server may run is busy')
+    this.name = 'Full'
+  }
+}
+
+export interface KernelsOptions {
+  root: string
+  /** The file a project kernel runs: the kernel's own `cli.js`. */
+  entry: string
+  /** Arguments every project kernel gets besides its own, such as `--web <dir>`. */
+  args: string[]
+  /** How many kernels may run at once. */
+  max: number
+  /** How long a kernel with nothing under way and no call that changes something runs on before it stops. */
+  idleMs: number
+  /** What the gateway did, for its log. */
+  log(line: string): void
+  /** The time in ms, for when calls were made; `Date.now` unless a test moves it. */
+  now?: () => number
+}
+
+/** How long a kernel counts as in use after a page's call that changes something. */
+const ACTIVE_MS = 10 * 60_000
+/** How long a kernel has to report it is ready, and how long its folder's lock is waited for before it starts. */
+const START_MS = 30_000
+const LOCK_POLL_MS = 250
+
+interface Kernel {
+  project: ProjectEntry
+  state: KernelState
+  child?: ChildProcess
+  /** When a page last made a call that changes something; when it started, before any. */
+  lastCall: number
+  runs: number
+  turns: number
+  /** The last line it printed, which says why when it stops before it is ready. */
+  lastLine: string
+  exited: Promise<void>
+}
+
+export class Kernels {
+  readonly #o: KernelsOptions
+  readonly #now: () => number
+  readonly #kernels = new Map<string, Kernel>()
+  /** The kernels being stopped, by project, until they exited: one of a project starts only after. */
+  readonly #stopping = new Map<string, Promise<void>>()
+  #closed = false
+
+  constructor(options: KernelsOptions) {
+    this.#o = options
+    this.#now = options.now ?? Date.now
+  }
+
+  /**
+   * The state of `project`'s kernel, started when none runs: starting, ready, or failed until `retry`. Throws `Full`
+   * when the server runs as many kernels as it may and none is idle.
+   */
+  open(project: ProjectEntry): KernelState {
+    const running = this.#kernels.get(project.id)
+    if (running) return running.state
+    const live = [...this.#kernels.values()].filter((k) => k.state.phase !== 'failed')
+    let freed: Promise<void> | undefined
+    if (live.length >= this.#o.max) {
+      const idle = live.filter((k) => !this.#busy(k)).sort((a, b) => a.lastCall - b.lastCall)[0]
+      if (!idle) throw new Full()
+      this.#o.log(`stopping the kernel of project ${idle.project.id}, idle longest, for project ${project.id}`)
+      freed = this.#stop(idle)
+    }
+    const kernel: Kernel = {
+      project,
+      state: { phase: 'starting' },
+      lastCall: this.#now(),
+      runs: 0,
+      turns: 0,
+      lastLine: '',
+      exited: Promise.resolve(),
+    }
+    this.#kernels.set(project.id, kernel)
+    this.#start(kernel, freed).catch((error: unknown) => this.#fail(kernel, error instanceof Error ? error.message : String(error)))
+    return kernel.state
+  }
+
+  /** Counts a page's call that changes something in `project`, which keeps its kernel from counting as idle. */
+  called(project: string): void {
+    const kernel = this.#kernels.get(project)
+    if (kernel) kernel.lastCall = this.#now()
+  }
+
+  /** Forgets that `project`'s kernel failed to start, so the next `open` starts it again. */
+  retry(project: string): void {
+    if (this.#kernels.get(project)?.state.phase === 'failed') this.#kernels.delete(project)
+  }
+
+  /** Stops the kernels idle for `idleMs`; the gateway calls it every minute. */
+  async stopIdle(): Promise<void> {
+    const now = this.#now()
+    const idle = [...this.#kernels.values()].filter(
+      (k) => k.state.phase === 'ready' && !k.runs && !k.turns && now - k.lastCall >= this.#o.idleMs,
+    )
+    for (const kernel of idle) this.#o.log(`stopping the kernel of project ${kernel.project.id}, idle`)
+    await Promise.all(idle.map((kernel) => this.#stop(kernel)))
+  }
+
+  /** Stops every kernel and waits until each has exited. */
+  async close(): Promise<void> {
+    this.#closed = true
+    await Promise.all([...[...this.#kernels.values()].map((kernel) => this.#stop(kernel)), ...this.#stopping.values()])
+  }
+
+  #busy(kernel: Kernel): boolean {
+    return kernel.state.phase === 'starting' || kernel.runs > 0 || kernel.turns > 0 || this.#now() - kernel.lastCall < ACTIVE_MS
+  }
+
+  /** Ends `kernel`: one that is ready after its last save, one still starting at once, as it saves nothing yet. */
+  #stop(kernel: Kernel): Promise<void> {
+    const { id } = kernel.project
+    if (this.#kernels.get(id) === kernel) this.#kernels.delete(id)
+    const { child } = kernel
+    if (child && child.exitCode === null && child.signalCode === null) {
+      if (kernel.state.phase === 'ready' && child.connected) child.send({ type: 'shutdown' } satisfies ShellMessage)
+      // Until it is ready a kernel hears no shutdown; its signal's default ends it.
+      else child.kill('SIGTERM')
+    }
+    const stopped = kernel.exited.finally(() => {
+      if (this.#stopping.get(id) === stopped) this.#stopping.delete(id)
+    })
+    this.#stopping.set(id, stopped)
+    return stopped
+  }
+
+  #fail(kernel: Kernel, message: string): void {
+    kernel.state = { phase: 'failed', message }
+    this.#o.log(`the kernel of project ${kernel.project.id} did not start: ${message}`)
+  }
+
+  /** Starts `kernel` once `freed`, the kernel it takes the place of, has exited. */
+  async #start(kernel: Kernel, freed?: Promise<void>): Promise<void> {
+    const { root } = this.#o
+    const { id, owner, folder } = kernel.project
+    const data = join(root, 'kernels', id)
+    // The server holds no more kernels than it may at any moment. The project's kernel before, stopped by this gateway
+    // or left by one before it, saves to the folder until it exits.
+    await Promise.all([freed, this.#stopping.get(id)])
+    const until = Date.now() + START_MS
+    while (await dataFolderHeld(data)) {
+      if (Date.now() >= until) return this.#fail(kernel, `${data} 仍被另一个内核占用`)
+      await delay(LOCK_POLL_MS)
+    }
+    if (this.#closed || this.#kernels.get(id) !== kernel) return
+    const token = randomBytes(32).toString('base64url')
+    const args = [
+      '--data',
+      data,
+      '--projects',
+      join(root, 'people', owner, 'projects'),
+      '--project',
+      join(root, folder),
+      '--base',
+      `/p/${id}/`,
+      '--principal-header',
+      '--vault-key',
+      join(root, 'vault.key'),
+      '--host',
+      '127.0.0.1',
+      '--port',
+      '0',
+      '--next-free-port',
+      ...this.#o.args,
+    ]
+    // JSON, as the kernel's reports are made to cross into any shell; the token goes in the environment, out of `ps`.
+    const child = fork(this.#o.entry, args, {
+      serialization: 'json',
+      env: { ...process.env, PICREATION_TOKEN: token },
+      stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+    })
+    kernel.child = child
+    kernel.exited = new Promise((resolve) => child.once('exit', () => resolve()))
+    for (const stream of [child.stdout, child.stderr])
+      if (stream)
+        createInterface({ input: stream }).on('line', (line) => {
+          if (line.trim()) kernel.lastLine = line.trim()
+        })
+    const late = setTimeout(() => {
+      if (kernel.state.phase !== 'starting') return
+      this.#fail(kernel, `内核没有在 ${START_MS / 1000} 秒内准备好${kernel.lastLine && `：${kernel.lastLine}`}`)
+      child.kill('SIGTERM')
+    }, START_MS)
+    child.on('message', (report: KernelReport) => {
+      if (report.type === 'ready' && kernel.state.phase === 'starting') {
+        clearTimeout(late)
+        kernel.state = { phase: 'ready', port: report.port, token }
+        this.#o.log(`started the kernel of project ${id} on port ${report.port}`)
+      } else if (report.type === 'failed' && kernel.state.phase === 'starting') {
+        clearTimeout(late)
+        this.#fail(kernel, report.message)
+      } else if (report.type === 'busy') {
+        kernel.runs = report.runs
+        kernel.turns = report.turns
+      }
+    })
+    child.on('error', (error) => this.#o.log(`the kernel of project ${id}: ${error.message}`))
+    child.once('exit', (code, signal) => {
+      clearTimeout(late)
+      if (kernel.state.phase === 'starting') this.#fail(kernel, kernel.lastLine || `内核退出了（${code ?? signal}）`)
+      else if (kernel.state.phase === 'ready' && this.#kernels.get(id) === kernel) {
+        // It went on its own: the next request starts it again.
+        this.#kernels.delete(id)
+        this.#o.log(`the kernel of project ${id} exited (${code ?? signal})${kernel.lastLine && `: ${kernel.lastLine}`}`)
+      }
+    })
+  }
+}
