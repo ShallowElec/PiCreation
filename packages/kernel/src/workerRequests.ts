@@ -25,6 +25,8 @@ export class DownloadRequests {
   readonly #file: string
   readonly #now: () => number
   #kept: Kept = { anyone: false, waiting: [] }
+  /** This process's changes, one after the other, so none is lost to another made meanwhile. */
+  #writing: Promise<unknown> = Promise.resolve()
 
   constructor(file: string, now: () => number = Date.now) {
     this.#file = file
@@ -39,9 +41,20 @@ export class DownloadRequests {
     if (text !== null) this.#kept = JSON.parse(text) as Kept
   }
 
-  async #save(kept: Kept): Promise<void> {
-    await writeAtomic(this.#file, JSON.stringify(kept), 0o600)
-    this.#kept = kept
+  /**
+   * Saves what `change` makes of the requests as they stand once the changes before it are saved, and answers what it
+   * answers; a change that makes nothing new saves nothing.
+   */
+  #change<T>(change: (kept: Kept) => [Kept, T]): Promise<T> {
+    const changed = this.#writing.then(async () => {
+      const [kept, result] = change(this.#kept)
+      if (kept === this.#kept) return result
+      await writeAtomic(this.#file, JSON.stringify(kept), 0o600)
+      this.#kept = kept
+      return result
+    })
+    this.#writing = changed.catch(() => undefined)
+    return changed
   }
 
   /** Whether a kernel client's download starts at once. */
@@ -50,7 +63,7 @@ export class DownloadRequests {
   }
 
   setAnyone(anyone: boolean): Promise<void> {
-    return this.#save({ ...this.#kept, anyone })
+    return this.#change((kept) => [{ ...kept, anyone }, undefined])
   }
 
   /** The requests of the accounts `shown` lets through, the oldest first. */
@@ -64,24 +77,23 @@ export class DownloadRequests {
   }
 
   /** Keeps `asked` for `account` until the admin decides; answers its id, which its download has once started. */
-  async add(account: Account, asked: Asked): Promise<string> {
+  add(account: Account, asked: Asked): Promise<string> {
     const id = randomUUID()
     const { name, file, size } = asked
     const waiting: Waiting = { id, account, name, file, ...(size === undefined ? {} : { size }), at: this.#now(), asked }
-    await this.#save({ ...this.#kept, waiting: [...this.#kept.waiting, waiting] })
-    return id
+    return this.#change((kept) => [{ ...kept, waiting: [...kept.waiting, waiting] }, id])
   }
 
   /** Removes request `id`; false when there is no such request. */
-  async remove(id: string): Promise<boolean> {
-    const left = this.#kept.waiting.filter((w) => w.id !== id)
-    if (left.length === this.#kept.waiting.length) return false
-    await this.#save({ ...this.#kept, waiting: left })
-    return true
+  remove(id: string): Promise<boolean> {
+    return this.#change((kept) => {
+      const left = kept.waiting.filter((w) => w.id !== id)
+      return left.length === kept.waiting.length ? [kept, false] : [{ ...kept, waiting: left }, true]
+    })
   }
 
   /** Drops every request of account `account`. */
-  async dropAccount(account: string): Promise<void> {
-    await this.#save({ ...this.#kept, waiting: this.#kept.waiting.filter((w) => w.account.id !== account) })
+  dropAccount(account: string): Promise<void> {
+    return this.#change((kept) => [{ ...kept, waiting: kept.waiting.filter((w) => w.account.id !== account) }, undefined])
   }
 }

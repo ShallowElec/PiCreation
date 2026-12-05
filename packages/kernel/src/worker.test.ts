@@ -241,6 +241,18 @@ it('starts a download a kernel client asked for only once the admin approves it'
   await worker.dispatch('cancelDownload', [id], {})
 })
 
+it('keeps both of two downloads kernel clients ask for at once', async () => {
+  const [a, b] = await Promise.all([kernelClient(['alice']), kernelClient(['bob'])])
+  const as = (token: string) => ({ principal: clients?.verify(token) ?? undefined })
+  // In-process, so both reach the requests before either is saved.
+  const ids = (await Promise.all([
+    worker.dispatch('downloadsStart', [DOWNLOAD, ALICE], as(a)),
+    worker.dispatch('downloadsStart', [DOWNLOAD, BOB], as(b)),
+  ])) as string[]
+  expect((await call<RequestedDownload[]>(TOKEN, 'downloadsRequested')).map((r) => r.id).sort()).toEqual([...ids].sort())
+  for (const id of ids) await call(TOKEN, 'downloadsDecline', id)
+})
+
 it('starts a kernel client’s download at once while the admin lets anyone download', async () => {
   const a = await kernelClient(['alice'])
   await call(TOKEN, 'downloadsAnyone', true)
