@@ -82,6 +82,7 @@ import {
   type GatewayTls,
   type Run,
 } from './tls'
+import { answerRequest, finishJobs, serveUntil, UPDATE_EXIT, UpdateAsks } from './update'
 import { Uploads } from './uploads'
 import { GatewayWorker, WORKER_DIR } from './worker'
 
@@ -104,6 +105,8 @@ export interface GatewayOptions {
   kernel: string
   /** The built web UI the project kernels serve; without it they serve only their API. */
   web?: string
+  /** The folder of the built-in plugins, which the worker and the project kernels load. */
+  builtInPlugins?: string
   /** How many project kernels may run at once. */
   maxProjects: number
   /**
@@ -123,6 +126,8 @@ export interface GatewayOptions {
 
 export interface Gateway {
   url: string
+  /** Pauses the worker's queue and, with `wait`, waits for its running jobs, as before the gateway stops for an update. */
+  finishJobs(wait: boolean): Promise<void>
   close(): Promise<void>
 }
 
@@ -228,9 +233,11 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     const people = new People(root, log)
     const space = options.diskSpace ?? diskSpace
     const halting = await readGatewayFile(join(root, WORKER_DIR))
+    const builtIn = options.builtInPlugins ? ['--builtin-plugins', options.builtInPlugins] : []
     const worker = new GatewayWorker({
       root,
       entry: options.kernel,
+      args: builtIn,
       halt: halting?.haltAllowed === true,
       floor: floorOf((await space(root)).total),
       log,
@@ -258,7 +265,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     const kernels: Kernels = new Kernels({
       root,
       entry: options.kernel,
-      args: ['--server-name', name, ...(options.web ? ['--web', options.web] : [])],
+      args: ['--server-name', name, ...(options.web ? ['--web', options.web] : []), ...builtIn],
       workerArgs: (project) => worker.clientFor(project, projects),
       max: options.maxProjects,
       idleMs: () => settings.get().idleProjectMinutes * 60_000,
@@ -782,6 +789,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     sweep.unref()
     return {
       url,
+      finishJobs: (wait) => finishJobs((call, args) => worker.call(call, args), wait, log),
       close: async () => {
         clearInterval(sweep)
         stopRenewing()
@@ -807,7 +815,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
 const USAGE = `picreation-kernel serve --root <dir> [--host 127.0.0.1] [--port 47610] [--name <server name>] [--owner-name <name>]
   [--tls self-signed | --tls own --tls-cert <cert.pem> --tls-key <key.pem>
     | --tls platform --public-url https://… --trust-proxy <address or range>[,…] | --tls none]
-  [--new-owner-invite] [--web <dir>] [--max-projects 8] [--idle-project-minutes 15]`
+  [--new-owner-invite] [--web <dir>] [--builtin-plugins <dir>] [--max-projects 8] [--idle-project-minutes 15]`
 
 /** The `--tls` mode the flags ask for; none when they name none, so the host's default applies. */
 function tlsOf(values: {
@@ -830,9 +838,10 @@ function tlsOf(values: {
 
 /**
  * `picreation-kernel serve`: runs the gateway on `--root` until SIGINT or SIGTERM, with the projects' kernels run from
- * `kernel`, the kernel's own `cli.js`.
+ * `kernel`, the kernel's own `cli.js`, and answers 0; or until SIGUSR2 with `<root>/update.json` asks it to stop for
+ * an update (`update.ts`), and answers `UPDATE_EXIT`.
  */
-export async function serveCommand(argv: string[], print: (line: string) => void, kernel: string): Promise<void> {
+export async function serveCommand(argv: string[], print: (line: string) => void, kernel: string): Promise<number> {
   const { values } = parseArgs({
     args: argv,
     options: {
@@ -843,6 +852,7 @@ export async function serveCommand(argv: string[], print: (line: string) => void
       'owner-name': { type: 'string', default: '所有者' },
       'new-owner-invite': { type: 'boolean', default: false },
       web: { type: 'string' },
+      'builtin-plugins': { type: 'string' },
       'max-projects': { type: 'string', default: '8' },
       'idle-project-minutes': { type: 'string', default: '15' },
       tls: { type: 'string' },
@@ -875,6 +885,8 @@ export async function serveCommand(argv: string[], print: (line: string) => void
       .then(() => appendFile(logFile, `${new Date().toISOString()} ${line}\n`, { mode: 0o600 }))
       .catch((error: unknown) => print(`could not write ${logFile}: ${String(error)}`))
   }
+  // Before the gateway takes the root's lock, by which `update` finds it.
+  const asks = new UpdateAsks()
   const gateway = await startGateway({
     root,
     host: values.host,
@@ -885,6 +897,7 @@ export async function serveCommand(argv: string[], print: (line: string) => void
     newOwnerInvite: values['new-owner-invite'],
     kernel,
     ...(values.web ? { web: resolve(values.web) } : {}),
+    ...(values['builtin-plugins'] ? { builtInPlugins: resolve(values['builtin-plugins']) } : {}),
     maxProjects,
     idleProjectMinutes,
     print,
@@ -892,11 +905,20 @@ export async function serveCommand(argv: string[], print: (line: string) => void
   })
   const pidFile = join(root, 'gateway.pid')
   await writeFile(pidFile, `${process.pid}\n`)
-  await new Promise<void>((resolve) => {
-    process.once('SIGINT', resolve)
-    process.once('SIGTERM', resolve)
-  })
+  const stopped = Promise.withResolvers<void>()
+  process.once('SIGINT', () => stopped.resolve())
+  process.once('SIGTERM', () => stopped.resolve())
+  const request = await serveUntil(root, stopped.promise, asks, gateway.finishJobs, log)
   await rm(pidFile, { force: true })
   await gateway.close()
+  if (request) {
+    const error = await answerRequest(root, request)
+    log(
+      error
+        ? `could not put the new version in place, the one before starts again: ${error}`
+        : `stopped for an update, to start again on ${join(request.install, 'app')}`,
+    )
+  }
   await logging
+  return request ? UPDATE_EXIT : 0
 }
