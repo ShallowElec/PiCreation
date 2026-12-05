@@ -11,7 +11,8 @@ import { promisify } from 'node:util'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { LOCK, takeLock } from '../lock'
 import type { JobList } from '../shared/calls/worker'
-import { answerRequest, finishJobs, serveUntil, updateCommand, UpdateAsks, type UpdateRequest } from './update'
+import { DEFAULT_NET } from '../shared/prefs'
+import { answerRequest, finishJobs, serverNet, serveUntil, updateCommand, UpdateAsks, type UpdateRequest } from './update'
 
 /** The install's own scripts, which only run the version's. */
 const SERVER = fileURLToPath(new URL('../../../../tools/server/', import.meta.url))
@@ -280,4 +281,18 @@ it.each([
   expect(await versionIn('app')).toBe('// v1\n')
   await expect(access(join(install, '.staged'))).rejects.toThrow(/ENOENT/)
   await expect(access(join(root, 'update.json'))).rejects.toThrow(/ENOENT/)
+})
+
+it.each([
+  ['through the mirror the server’s settings pick', {}, 'https://ghfast.top/https://github.com/'],
+  ['from GitHub when the owner turned the mirrors plugin off', { disabledPlugins: ['picreation.mirrors'] }, 'https://github.com/'],
+])('update --latest downloads a release %s', async (_, prefs, from) => {
+  const mirrors = fileURLToPath(new URL('../../../../plugins/mirrors', import.meta.url))
+  await cp(mirrors, join(install, 'app', 'plugins', 'mirrors'), { recursive: true })
+  await mkdir(join(root, 'worker'))
+  await writeFile(join(root, 'worker', 'prefs.json'), JSON.stringify({ net: { ...DEFAULT_NET, picks: { github: 'ghfast' } }, ...prefs }))
+  const asset = 'https://github.com/ShallowElec/PiCreation/releases/download/v2/picreation-server-v2-linux-x64.tar.gz'
+
+  const net = await serverNet(install, root, () => undefined)
+  expect(await net.resolve(asset)).toBe(asset.replace('https://github.com/', from))
 })

@@ -16,16 +16,24 @@
  * `update` holds the root's lock while it swaps, so none starts meanwhile.
  */
 import { createHash } from 'node:crypto'
-import { createReadStream, createWriteStream } from 'node:fs'
+import { createReadStream } from 'node:fs'
 import { access, mkdir, readFile, rename, rm } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
-import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { parseArgs } from 'node:util'
+import { APP_MANIFEST } from '../appManifest'
+import { Contributions } from '../contributions'
+import { envProxy } from '../download'
 import { alive, Held, LOCK, takeLock } from '../lock'
+import { RuleFiles } from '../net/rules'
+import { Net } from '../net/service'
+import { discoverPlugins } from '../plugins'
 import { writeAtomic } from '../project'
 import type { JobList } from '../shared/calls/worker'
+import { DEFAULT_NET } from '../shared/prefs'
+import { Workspace } from '../workspace'
 import { execRun } from './tls'
+import { WORKER_DIR } from './worker'
 
 /** What a gateway that stopped for an update exits with (EX_TEMPFAIL): whatever runs it starts it again. */
 export const UPDATE_EXIT = 75
@@ -226,16 +234,40 @@ export async function answerRequest(root: string, request: UpdateRequest): Promi
   return error
 }
 
-/** Downloads the newest release's tarball for this machine into `<install>/.downloads`, checked against its digest. */
-async function downloadLatest(install: string, print: (line: string) => void): Promise<string> {
+/**
+ * The network as the server's own downloads use it: the mirror rules of the install's built-in plugins the owner has not
+ * turned off, and the worker's network settings (its proxy, else the environment's, and whether and which mirrors serve).
+ */
+export async function serverNet(install: string, root: string, warn: (line: string) => void): Promise<Net> {
+  const worker = join(root, WORKER_DIR)
+  const prefs = await new Workspace(join(worker, 'projects'), join(worker, 'prefs.json')).prefs()
+  const { plugins } = await discoverPlugins([join(install, APP, 'plugins')])
+  const contributions = new Contributions(APP_MANIFEST, () => undefined)
+  contributions.rebuild(
+    plugins.map(({ manifest, dir }) => ({ manifest, dir, builtIn: true, enabled: !prefs.disabledPlugins?.includes(manifest.id) })),
+  )
+  const rules = new RuleFiles(warn)
+  rules.read(contributions)
+  const settings = prefs.net ?? DEFAULT_NET
+  const proxy = settings.proxy || envProxy(process.env, warn)
+  const net = new Net({ rules: () => rules.rules(), settings: () => ({ ...settings, proxy }), error: warn })
+  net.apply()
+  return net
+}
+
+/**
+ * Downloads the newest release's tarball for this machine into `<install>/.downloads`, checked against its digest. The
+ * release's metadata comes from GitHub itself, as a mirror could vouch for its own bytes; the tarball from whichever
+ * source `serverNet` finds.
+ */
+async function downloadLatest(install: string, root: string, print: (line: string) => void): Promise<string> {
   const machine = process.platform === 'linux' && { x64: 'x64', arm64: 'arm64' }[process.arch as string]
   if (!machine) throw new Error('PiCreation 服务器只有 Linux x64 和 arm64 的版本')
-  const res = await fetch(LATEST, { headers: { accept: 'application/vnd.github+json' } })
-  if (!res.ok) throw new Error(`读不到最新的版本（${LATEST}：HTTP ${res.status}）`)
-  const release = (await res.json()) as {
+  const net = await serverNet(install, root, print)
+  const release = await net.json<{
     tag_name: string
-    assets: { name: string; browser_download_url: string; digest?: string | null }[]
-  }
+    assets: { name: string; size: number; browser_download_url: string; digest?: string | null }[]
+  }>(LATEST, { headers: { accept: 'application/vnd.github+json' } })
   const asset = release.assets.find((a) => new RegExp(`^picreation-server-[^/]+-linux-${machine}\\.tar\\.gz$`).test(a.name))
   if (!asset) throw new Error(`最新的版本 ${release.tag_name} 里没有 linux-${machine} 的服务器`)
   const sha256 = /^sha256:([0-9a-f]{64})$/.exec(asset.digest ?? '')?.[1]
@@ -243,17 +275,12 @@ async function downloadLatest(install: string, print: (line: string) => void): P
   const file = join(install, DOWNLOADS, asset.name)
   await mkdir(dirname(file), { recursive: true })
   print(`正在下载 ${asset.name}…`)
-  const download = await fetch(asset.browser_download_url)
-  if (!download.ok || !download.body) throw new Error(`下载 ${asset.name} 失败：HTTP ${download.status}`)
-  const hash = createHash('sha256')
-  const hashing = new Transform({
-    transform(chunk: Buffer, _, done) {
-      hash.update(chunk)
-      done(null, chunk)
-    },
-  })
-  await pipeline(Readable.fromWeb(download.body as Parameters<typeof Readable.fromWeb>[0]), hashing, createWriteStream(file))
-  if (hash.digest('hex') !== sha256) throw new Error(`下载的 ${asset.name} 和发布的 SHA-256 不符`)
+  const { mirror } = await net.download(
+    { urls: [asset.browser_download_url], target: file, size: asset.size, sha256 },
+    new AbortController().signal,
+    () => undefined,
+  )
+  if (mirror) print(`已从镜像 ${mirror.name} 下载并核对`)
   return file
 }
 
@@ -329,7 +356,7 @@ export async function updateCommand(argv: string[], print: (line: string) => voi
       await access(join(install, PREVIOUS)).catch(() => {
         throw new Error('没有上一个版本可以退回')
       })
-    } else await stage(latest ? await downloadLatest(install, print) : resolve(positionals[0]!), install)
+    } else await stage(latest ? await downloadLatest(install, root, print) : resolve(positionals[0]!), install)
     const done = rollback ? '已退回上一个版本' : '已更新'
     const held = await rootLock(root)
     if ('unlock' in held) {
