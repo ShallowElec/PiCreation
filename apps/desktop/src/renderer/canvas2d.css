@@ -18,25 +18,20 @@
   --sr-line-hi: #3b3936;
   --sr-mute: #514f4d;
 
-  /* Each line role lit, on its wire, port and label, and at rest; the hues are the kernel's `roleHue` (shared/roles.ts). */
-  --sr-role-reference: oklch(0.8 0.11 265);
-  --sr-role-reference-rest: oklch(0.4 0.045 265);
-  --sr-role-init: oklch(0.8 0.11 40);
-  --sr-role-init-rest: oklch(0.4 0.045 40);
-  --sr-role-control: oklch(0.8 0.11 165);
-  --sr-role-control-rest: oklch(0.4 0.045 165);
-  --sr-role-first: oklch(0.8 0.11 330);
-  --sr-role-first-rest: oklch(0.4 0.045 330);
-  --sr-role-last: oklch(0.8 0.11 95);
-  --sr-role-last-rest: oklch(0.4 0.045 95);
+  /*
+   * A line's lightness and chroma, lit (on its wire, port and label) and at rest. The hue is the element's `--hue`: a
+   * role's comes from the kernel's `roleHue` (shared/roles.ts), as in `oklch(var(--sr-line-lit) var(--hue))`.
+   */
+  --sr-line-lit: 0.8 0.11;
+  --sr-line-rest: 0.4 0.045;
 
   /* What a port carries where it has no role, as a plugin's typed ports do. A mask is an image's colour, dashed. */
   --sr-type-image: #c5c0b9;
   --sr-type-image-rest: #3b3936;
-  --sr-type-video: oklch(0.8 0.11 205);
-  --sr-type-video-rest: oklch(0.4 0.045 205);
-  --sr-type-text: oklch(0.8 0.11 125);
-  --sr-type-text-rest: oklch(0.4 0.045 125);
+  --sr-type-video: oklch(var(--sr-line-lit) 205);
+  --sr-type-video-rest: oklch(var(--sr-line-rest) 205);
+  --sr-type-text: oklch(var(--sr-line-lit) 125);
+  --sr-type-text-rest: oklch(var(--sr-line-rest) 125);
 }
 
 :root[data-canvas2d],
