@@ -1,7 +1,7 @@
 /**
  * The Electron shell: starts the kernel as a child process, opens the window on the page the kernel serves, and adds
  * what only a desktop app has: native dialogs, the file manager, the window and menu, updates, and the model sites'
- * windows (`browser.ts`).
+ * windows (`browser.ts`). The window can move to a server instead (`servers.ts`), with a narrower shell (`senders.ts`).
  */
 import { execFile, fork, spawn, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -9,7 +9,20 @@ import { copyFileSync, mkdirSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { delimiter, extname, isAbsolute, join } from 'node:path'
 import { promisify } from 'node:util'
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, nativeImage, safeStorage, session, shell } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  clipboard,
+  ClipboardItem,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeImage,
+  safeStorage,
+  session,
+  shell,
+  type IpcMainInvokeEvent,
+} from 'electron'
 import type { KernelReport, ShellMessage } from '@picreation/kernel'
 import kernelPackage from '@picreation/kernel/package.json' with { type: 'json' }
 import type { Calls, Install } from '@picreation/kernel/shared/api'
@@ -22,6 +35,10 @@ import { readLocalPort, saveLocalPort } from './localPort'
 import { trackSessions } from './proxy'
 import { mayQuit, QUIT_CHOICES, quitDialog, QuitQuestion } from './quitGuard'
 import { ownAppImage, security, type AdminCalls } from './remote'
+import { AppWindow } from './appWindow'
+import { serve, type Shown } from './senders'
+import type { Keychain, ServerEntry } from './serverList'
+import { Servers } from './servers'
 import { Updates, type RollbackKernel } from './updates'
 import icon from '../../build/icon.png?asset'
 
@@ -29,12 +46,13 @@ import icon from '../../build/icon.png?asset'
 const home = process.env['PICREATION_HOME']
 if (home) app.setPath('userData', join(home, 'user-data'))
 
-let window: BrowserWindow | null = null
+const theWindow = new AppWindow<BrowserWindow>()
 let kernel: ChildProcess | null = null
 let quitting = false
 let port = 0
 let local: LocalPort
 const token = randomBytes(32).toString('base64url')
+let servers: Servers
 
 /**
  * Calls the kernel this shell started at `path` with `args`, as the HTTP API takes them; the answer or its error, with
@@ -83,10 +101,11 @@ const rollbackKernel: RollbackKernel = {
 
 const updates = new Updates(
   (state) => {
-    if (window && !window.isDestroyed()) window.webContents.send(shellChannels.updateState, state)
+    const window = theWindow.window
+    if (window && theWindow.shown.page === 'local') window.webContents.send(shellChannels.updateState, state)
   },
   rollbackKernel,
-  () => (window && !window.isDestroyed() ? window : null),
+  () => theWindow.window,
 )
 const applyProxy = trackSessions(app, () => session.defaultSession)
 
@@ -158,6 +177,12 @@ async function answerKeychain(child: ChildProcess, ask: Extract<KernelReport, { 
   if (child.connected) child.send(answer)
 }
 
+/** Seals the device tokens of the servers in `servers.json` with the system's keychain. */
+const keychain: Keychain = {
+  seal: async (text) => (await safeStorage.encryptStringAsync(text)).toString('base64'),
+  open: async (sealed) => (await safeStorage.decryptStringAsync(Buffer.from(sealed, 'base64'))).result,
+}
+
 /**
  * Starts the kernel on a Node of its own, never on Electron's: sharp, which the kernel decodes pictures with, crashes
  * inside Electron on Linux (electron/electron#46323), and the kernel is meant to run the same without any shell. The
@@ -217,7 +242,7 @@ async function startKernel(token: string, asked: number): Promise<number> {
       const problem = `内核退出了（${code ?? signal}）`
       reject(new Error(problem))
       // Without the kernel the window can do nothing; say so rather than leave it looking alive.
-      if (!quitting && window) {
+      if (!quitting && theWindow.window) {
         dialog.showErrorBox('PiCreation 意外停止', `${problem}，请重新打开应用。`)
         app.quit()
       }
@@ -225,80 +250,161 @@ async function startKernel(token: string, asked: number): Promise<number> {
   })
 }
 
+/** Drags `file` out of the window from `sender`, its picture `source` as the icon. */
+function startDrag(sender: Electron.WebContents, file: string, source: string): void {
+  // macOS refuses a drag without an icon; nativeImage reads PNG and JPEG, so a WebP gets a blank one.
+  const picture = nativeImage.createFromPath(source)
+  const icon = picture.isEmpty() ? nativeImage.createFromBitmap(Buffer.alloc(4), { width: 1, height: 1 }) : picture.resize({ width: 160 })
+  sender.startDrag({ file, icon })
+}
+
+/** The server the window shows, which a server's own calls act on. */
+function shownServer(): ServerEntry {
+  const entry = servers.list.current
+  const { shown } = theWindow
+  if (shown.page !== 'server' || !entry || entry.url !== shown.origin) throw new Error('the window shows no server')
+  return entry
+}
+
+/** Moves the window to server `id`, or to 本机 with null, and opens there at the next start. */
+async function choose(id: string | null): Promise<void> {
+  await servers.choose(id)
+  const entry = id === null ? null : servers.list.get(id)!
+  const { shown } = theWindow
+  // A window already there stays, as 断开 is asked from 本机 after a server was not shown, and a move under way to
+  // elsewhere is dropped: the window goes where it was asked to last.
+  if (entry ? shown.page === 'server' && shown.origin === entry.url : shown.page === 'local') return theWindow.stay()
+  // Not awaited: the page that asked is replaced before the new one loads.
+  void openWindow(entry).catch((error: unknown) => console.error('[window] could not move the window:', error))
+}
+
 function handleShellRequests(): void {
   const pick = async (properties: Electron.OpenDialogOptions['properties'], title: unknown, extensions?: unknown) => {
     const filters = Array.isArray(extensions) ? [{ name: String(title), extensions: extensions.map(String) }] : undefined
     const options: Electron.OpenDialogOptions = { title: String(title), properties, ...(filters ? { filters } : {}) }
+    const window = theWindow.window
     const picked = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options)
     return picked.canceled ? [] : picked.filePaths
   }
   const which = (kind: unknown) => (kind === 'folder' ? 'openDirectory' : 'openFile')
-  ipcMain.handle(shellChannels.pickPath, async (_event, kind: unknown, title: unknown, extensions: unknown) => {
-    const [path] = await pick([which(kind), 'createDirectory'], title, extensions)
-    return path ?? null
-  })
-  ipcMain.handle(shellChannels.pickPaths, (_event, kind: unknown, title: unknown) => pick([which(kind), 'multiSelections'], title))
-  ipcMain.handle(shellChannels.reveal, async (_event, path: unknown) => {
-    if (typeof path !== 'string') throw new Error('expected a path')
-    // A file is shown in its folder, never opened: opening would let the page run any program on the machine.
-    if (!(await stat(path)).isDirectory()) return shell.showItemInFolder(path)
-    const problem = await shell.openPath(path)
-    if (problem) throw new Error(problem)
-  })
-  ipcMain.handle(shellChannels.copyImage, async (_event, png: unknown, text: unknown) => {
-    if (!(png instanceof Uint8Array) || typeof text !== 'string') throw new Error('expected a PNG and a text')
-    await clipboard.write([new ClipboardItem({ 'image/png': new Blob([Buffer.from(png)], { type: 'image/png' }), 'text/plain': text })])
-  })
-  ipcMain.handle(shellChannels.dragOut, (event, project: unknown, asset: unknown, name: unknown) => {
-    // Only a picture file of a project, by the name the kernel gives assets: the page cannot hand out any other file.
-    if (typeof project !== 'string' || !isAbsolute(project) || typeof asset !== 'string' || !ASSET_ID.test(asset)) {
-      throw new Error('expected a project folder and an asset id')
-    }
-    const source = join(project, 'assets', asset)
-    // A dropped file keeps the name it is dragged with, and an asset's own name is the hash of its bytes. Copied at
-    // once, not awaited: the system's drag must start while the pointer is still down.
-    const folder = join(app.getPath('temp'), 'picreation-drag')
-    mkdirSync(folder, { recursive: true })
-    const file = join(folder, `${cleanName(String(name))}${extname(asset)}`)
-    copyFileSync(source, file)
-    // macOS refuses a drag without an icon; nativeImage reads PNG and JPEG, so a WebP gets a blank one.
-    const picture = nativeImage.createFromPath(source)
-    const icon = picture.isEmpty() ? nativeImage.createFromBitmap(Buffer.alloc(4), { width: 1, height: 1 }) : picture.resize({ width: 160 })
-    event.sender.startDrag({ file, icon })
-  })
-  ipcMain.handle(shellChannels.updates, () => updates.state)
-  ipcMain.handle(shellChannels.configureUpdates, (_event, preferences: UpdatePreferences) => updates.configure(preferences))
-  ipcMain.handle(shellChannels.checkUpdates, () => updates.check())
-  ipcMain.handle(shellChannels.installUpdate, () => updates.install())
-  ipcMain.handle(shellChannels.previous, () => updates.previous())
-  ipcMain.handle(shellChannels.rollback, () => updates.rollback())
-  ipcMain.handle(shellChannels.resumeUpdates, () => updates.resume())
-  ipcMain.handle(shellChannels.openSite, (_event, site: unknown) => sites.open(site))
-  ipcMain.handle(shellChannels.clearSiteSession, (_event, site: unknown) => sites.clear(site))
-  ipcMain.handle(shellChannels.localPort, () => local)
   // An AppImage's own file is the one path to it that lasts: it runs from a new mount at each launch.
-  const access = security(admin, () => window, app.isPackaged ? ownAppImage(process.env, process.execPath) : undefined)
-  // Only the app's own window may ask: a model site's window has a preload of its own and no business here.
-  const fromWindow =
-    <A extends unknown[], R>(call: (...args: A) => R) =>
-    (event: Electron.IpcMainInvokeEvent, ...args: A) => {
-      if (!window || event.sender !== window.webContents) throw new Error('only the app window may change who reaches the kernel')
-      return call(...args)
-    }
-  ipcMain.handle(shellChannels.remote, fromWindow(access.remote))
-  ipcMain.handle(shellChannels.setRemote, fromWindow(access.setRemote))
-  ipcMain.handle(shellChannels.pair, fromWindow(access.pair))
-  ipcMain.handle(shellChannels.createToken, fromWindow(access.createToken))
-  ipcMain.handle(
-    shellChannels.setLocalPort,
-    fromWindow(async (wanted: unknown) => (local = { ...local, port: await saveLocalPort(localPortFile(), wanted) })),
-  )
+  const access = security(admin, () => theWindow.window, app.isPackaged ? ownAppImage(process.env, process.execPath) : undefined)
+  const text = (value: unknown) => {
+    if (typeof value !== 'string') throw new Error('expected a text')
+    return value
+  }
+  // Only the app's own window may call, and each channel only from the page its audience names (`senders.ts`): a
+  // model site's window has a preload of its own and no business here.
+  const pageOf = (event: IpcMainInvokeEvent) => theWindow.pageOf(event.sender, event.senderFrame?.origin)
+  serve(ipcMain, pageOf, {
+    pickPath: async (_event, kind: unknown, title: unknown, extensions: unknown) => {
+      const [path] = await pick([which(kind), 'createDirectory'], title, extensions)
+      return path ?? null
+    },
+    pickPaths: (_event, kind: unknown, title: unknown) => pick([which(kind), 'multiSelections'], title),
+    reveal: async (_event, path: unknown) => {
+      if (typeof path !== 'string') throw new Error('expected a path')
+      // A file is shown in its folder, never opened: opening would let the page run any program on the machine.
+      if (!(await stat(path)).isDirectory()) return shell.showItemInFolder(path)
+      const problem = await shell.openPath(path)
+      if (problem) throw new Error(problem)
+    },
+    copyImage: async (_event, png: unknown, text: unknown) => {
+      if (!(png instanceof Uint8Array) || typeof text !== 'string') throw new Error('expected a PNG and a text')
+      await clipboard.write([new ClipboardItem({ 'image/png': new Blob([Buffer.from(png)], { type: 'image/png' }), 'text/plain': text })])
+    },
+    dragOut: (event, project: unknown, asset: unknown, name: unknown) => {
+      // Only a picture file of a project, by the name the kernel gives assets: the page cannot hand out any other file.
+      if (typeof project !== 'string' || !isAbsolute(project) || typeof asset !== 'string' || !ASSET_ID.test(asset)) {
+        throw new Error('expected a project folder and an asset id')
+      }
+      const source = join(project, 'assets', asset)
+      // A dropped file keeps the name it is dragged with, and an asset's own name is the hash of its bytes. Copied at
+      // once, not awaited: the system's drag must start while the pointer is still down.
+      const folder = join(app.getPath('temp'), 'picreation-drag')
+      mkdirSync(folder, { recursive: true })
+      const file = join(folder, `${cleanName(String(name))}${extname(asset)}`)
+      copyFileSync(source, file)
+      startDrag(event.sender, file, source)
+    },
+    updates: () => updates.state,
+    configureUpdates: (_event, preferences: UpdatePreferences) => updates.configure(preferences),
+    checkUpdates: () => updates.check(),
+    installUpdate: () => updates.install(),
+    previous: () => updates.previous(),
+    rollback: () => updates.rollback(),
+    resumeUpdates: () => updates.resume(),
+    openSite: (_event, site: unknown) => sites.open(site),
+    clearSiteSession: (_event, site: unknown) => sites.clear(site),
+    localPort: () => local,
+    setLocalPort: async (_event, wanted: unknown) => (local = { ...local, port: await saveLocalPort(localPortFile(), wanted) }),
+    remote: () => access.remote(),
+    setRemote: (_event, change: Parameters<typeof access.setRemote>[0]) => access.setRemote(change),
+    pair: (_event, request: Parameters<typeof access.pair>[0]) => access.pair(request),
+    createToken: (_event, request: Parameters<typeof access.createToken>[0]) => access.createToken(request),
+    servers: () => servers.list.view(servers.problems),
+    serverStatus: (_event, id: unknown) => servers.status(text(id)),
+    chooseServer: (_event, id: unknown) => choose(id === null ? null : text(id)),
+    addServer: (_event, invite: unknown, trust: unknown) => servers.add(text(invite), trust === undefined ? undefined : text(trust)),
+    removeServer: (_event, id: unknown) => servers.remove(text(id)),
+    trustServer: (_event, id: unknown, typed: unknown) => servers.trust(text(id), text(typed)),
+    openExternal: (_event, url: unknown) => {
+      if (new URL(text(url)).protocol !== 'https:') throw new Error('expected an https address')
+      return shell.openExternal(text(url))
+    },
+    pickAndUpload: async (_event, target: unknown, title: unknown, extensions: unknown) => {
+      const entry = shownServer()
+      return servers.upload(entry, text(target), await pick(['openFile', 'multiSelections'], title, extensions))
+    },
+    prefetch: (_event, path: unknown, name: unknown) => servers.prefetch(shownServer(), text(path), text(name)),
+    dragOutFetched: (event, path: unknown) => {
+      const file = servers.fetched(text(path))
+      startDrag(event.sender, file, file)
+    },
+    backToLocal: () => choose(null),
+  })
 }
 
-async function openWindow(port: number, token: string): Promise<void> {
-  window = new BrowserWindow({
+/** Sends the window back to 本机 from server `to`, which could not be shown, keeping why for the 服务器 place. */
+function fallBack(to: ServerEntry, error: unknown): Promise<void> {
+  if (!servers.problems.has(to.id)) {
+    servers.problems.set(to.id, { kind: 'unreachable', message: error instanceof Error ? error.message : String(error) })
+  }
+  return openWindow(null)
+}
+
+/**
+ * Opens the window on this machine's kernel, or with `to` on that server, in place of the one open: a server's page
+ * gets a session and a preload of its own (`servers.ts`), which a window cannot change once made. A move overtaken
+ * while it waited makes nothing (`appWindow.ts`). A server that cannot be shown sends the window back to 本机, where the
+ * 服务器 place says why.
+ */
+async function openWindow(to: ServerEntry | null): Promise<void> {
+  const shown: Shown = to
+    ? { page: 'server', origin: to.url }
+    : { page: 'local', origin: devServer ? new URL(devServer).origin : `http://127.0.0.1:${port}` }
+  let opened: BrowserWindow | null
+  try {
+    opened = await theWindow.move(
+      shown,
+      () => (to ? servers.session(to) : Promise.resolve()),
+      (before) => makeWindow(to, before),
+    )
+  } catch (error) {
+    if (!to) throw error
+    return fallBack(to, error)
+  }
+  // Another move overtook this one.
+  if (!opened) return
+  await load(opened, to)
+}
+
+/** A window for `to`, or for this machine's kernel with null, where `before` was. */
+function makeWindow(to: ServerEntry | null, before: BrowserWindow | null): BrowserWindow {
+  return new BrowserWindow({
     width: 1600,
     height: 1000,
+    ...before?.getBounds(),
     minWidth: 1024,
     minHeight: 640,
     show: false,
@@ -310,28 +416,40 @@ async function openWindow(port: number, token: string): Promise<void> {
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
-      preload: join(import.meta.dirname, '../preload/index.cjs'),
+      preload: join(import.meta.dirname, to ? '../preload/server.cjs' : '../preload/index.cjs'),
+      ...(to && { partition: servers.partition(to) }),
     },
   })
-  const opened = window
+}
+
+/** Loads the page of `to`, or of this machine's kernel with null, in `opened`, the app's window now. */
+async function load(opened: BrowserWindow, to: ServerEntry | null): Promise<void> {
   opened.once('ready-to-show', () => opened.show())
-  opened.on('closed', () => sites.close())
+  opened.on('closed', () => {
+    if (theWindow.is(opened)) sites.close()
+  })
   // Closing the window quits the app on Linux and Windows, so it asks first about machines left billing, over the window.
   opened.on('close', (event) => {
     if (process.platform !== 'darwin' && kernel && !quitQuestion.answered()) event.preventDefault()
   })
-  // The window only ever shows our own page: no pop-ups, no navigating away. Loading that page again is allowed, since
-  // the page reloads itself when another project opens.
+  // The window only ever shows our own page, or the server's: no pop-ups, no navigating away. Loading this machine's
+  // page again is allowed, since it reloads itself when another project opens; a server's page goes to another of its
+  // projects by navigating.
   // A link the page opens, such as NVIDIA's driver page, goes to the user's browser; the app never opens a web window.
   opened.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https://')) void shell.openExternal(url)
     return { action: 'deny' }
   })
   opened.webContents.on('will-navigate', (event) => {
-    if (event.url !== opened.webContents.getURL()) event.preventDefault()
+    const stays = to ? new URL(event.url).origin === to.url : event.url === opened.webContents.getURL()
+    if (!stays) event.preventDefault()
   })
   try {
-    if (devServer) {
+    if (to) {
+      await opened.loadURL(`${to.url}/`)
+      // There, its certificate is the one pinned again.
+      servers.problems.delete(to.id)
+    } else if (devServer) {
       // The dev server passes the kernel's routes on with the cookies, so the page gets the kernel's cookie up front.
       await session.defaultSession.cookies.set({
         url: devServer,
@@ -345,6 +463,11 @@ async function openWindow(port: number, token: string): Promise<void> {
       // The kernel trades the token in the address for its cookie and sends the page on to its own address.
       await opened.loadURL(`http://127.0.0.1:${port}/?token=${encodeURIComponent(token)}`)
     }
+  } catch (error) {
+    // A page the window moved on from while it loaded is no matter.
+    if (!theWindow.is(opened)) return
+    if (!to) throw error
+    return fallBack(to, error)
   } finally {
     // Shown even when the page fails, so the app is never left running with no window.
     if (!opened.isDestroyed()) opened.show()
@@ -356,7 +479,7 @@ app.on('window-all-closed', () => {
 })
 
 app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0 && kernel) void openWindow(port, token)
+  if (BrowserWindow.getAllWindows().length === 0 && kernel) void openWindow(servers.list.current ?? null)
 })
 
 /** How long quitting waits for the kernel to list the machines before it quits without asking. */
@@ -378,7 +501,7 @@ const askQuit = () =>
     ask: async (message) => {
       const options = quitDialog(message)
       // On macOS the app goes on with its window closed, so the question may have no window to sit on.
-      const parent = window && !window.isDestroyed() ? window : null
+      const parent = theWindow.window
       const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options)
       return QUIT_CHOICES[response]?.answer ?? 'cancel'
     },
@@ -392,7 +515,7 @@ const quitQuestion = new QuitQuestion({
   quit: () => app.quit(),
   hasWindow: () => BrowserWindow.getAllWindows().length > 0,
   openWindow: () => {
-    if (kernel) void openWindow(port, token)
+    if (kernel) void openWindow(servers.list.current ?? null)
   },
   log: (message) => console.error(`[quit] ${message}`),
 })
@@ -434,13 +557,15 @@ if (proxying) {
         const asked = devServer ? Number(process.env['PICREATION_DEV_KERNEL_PORT'] ?? 0) : await readLocalPort(localPortFile())
         port = await startKernel(token, asked)
         local = { port: asked, asked, listening: port }
+        servers = new Servers(join(app.getPath('userData'), 'servers.json'), keychain, app.getPath('temp'))
+        await servers.list.load()
       } catch (error) {
         // Without a kernel and its project there is nothing to show; say why instead of running on with no window.
         dialog.showErrorBox('PiCreation 无法启动', error instanceof Error ? error.message : String(error))
         app.quit()
         return
       }
-      await openWindow(port, token)
+      await openWindow(servers.list.current ?? null)
     })
     .catch((error: unknown) => console.error('[window] the app did not start:', error))
 }

@@ -1,11 +1,12 @@
 /**
  * Where the window is: on the canvas, or in one of the places beside it that hold what is not drawing (the model
- * library, the engines and platforms, the plugins, the settings). Each of the app's and the plugins' settings sections
+ * library, the engines and platforms, the plugins, the settings, and in the desktop app the servers the window can
+ * move to, which holds no sections and lays out its own page, chrome/servers/Servers.tsx). Each of the app's and the plugins' settings sections
  * (chrome/settings/sections.ts) belongs to one place, which shows it as a page of its own; a plugin's belong to 插件,
  * with the rest of what the plugin brings.
  */
 
-type Place = 'canvas' | 'models' | 'engines' | 'plugins' | 'settings'
+type Place = 'canvas' | 'models' | 'engines' | 'plugins' | 'settings' | 'servers'
 export type Away = Exclude<Place, 'canvas'>
 
 export interface Where {
@@ -21,7 +22,13 @@ export interface Where {
 export const CANVAS: Where = { place: 'canvas' }
 
 /** Each place's name, as its page heading and its ✦ icon say it. */
-export const PLACE_NAMES: Record<Away, string> = { models: '模型库', engines: '引擎与平台', plugins: '插件', settings: '设置' }
+export const PLACE_NAMES: Record<Away, string> = {
+  models: '模型库',
+  engines: '引擎与平台',
+  plugins: '插件',
+  settings: '设置',
+  servers: '服务器',
+}
 
 /** The sections that live outside settings, by id; every other one, a plugin's too, is a setting. */
 const HOMES = new Map<string, Away>([

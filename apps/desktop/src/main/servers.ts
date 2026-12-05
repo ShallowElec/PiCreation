@@ -1,0 +1,206 @@
+/**
+ * The servers the window can move to (the 服务器 place). Each loads in a session of its own, `persist:server-<id>`,
+ * which takes no certificate for the server's host but the pinned one and adds the device's token to the requests for
+ * the server's origin alone, as `Authorization`, never in a URL. Adding one reads the server's certificate in a
+ * throwaway session first: it must match the invite's fingerprint, or, with none, the user compares and trusts it,
+ * unless a public authority vouches for it. Main's own requests to a server go through its session, pin and all.
+ */
+import { randomBytes } from 'node:crypto'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { hostname } from 'node:os'
+import { basename, extname, join } from 'node:path'
+import { session, type Session } from 'electron'
+import { ASSET_ID } from '@picreation/kernel/shared/image'
+import { cleanName } from '@picreation/kernel/shared/delivery'
+import { CLIENT_HEADER } from '@picreation/kernel/shared/rpc'
+import type { ServerAdded, ServerProblem, ServerStatus } from '../shared/shell'
+import { parseInvite, pinOf, ServerList, verdict, withToken, type Keychain, type ServerEntry } from './serverList'
+
+const HELLO_MS = 10_000
+/** A project's picture on a server, which a drag out may fetch. */
+const PICTURE = /^\/p\/[0-9a-f]{16}\/assets\/([^/]+)$/
+/** Where on a server an upload may go: a project's pictures, or its bundles to import. */
+const UPLOAD = /^\/p\/[0-9a-f]{16}\/(assets|projects\/import)$/
+
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+/** The server's answer, or its error as the gateway words it. */
+async function answer<T>(res: Response): Promise<T> {
+  const body = (await res.json()) as T & { error?: string }
+  if (!res.ok) throw new Error(body.error ?? `服务器返回了 ${res.status}`)
+  return body
+}
+
+export class Servers {
+  readonly list: ServerList
+  /**
+   * Why the window is not on a server it was sent to, by server. One that could not be reached is forgotten at the next
+   * move; a changed certificate only once it is trusted, the server removed, or reached: the network service keeps a
+   * session's refusal and does not ask the proc again, so it would not be found a second time.
+   */
+  readonly problems = new Map<string, ServerProblem>()
+  /** The pictures fetched for dragging out, by their path on the server. */
+  readonly #fetched = new Map<string, string>()
+  readonly #temp: string
+
+  constructor(file: string, keychain: Keychain, temp: string) {
+    this.list = new ServerList(file, keychain)
+    this.#temp = temp
+  }
+
+  /**
+   * The session of `entry` under its pin: the network service keeps the verdicts a session's proc gave, a refusal too,
+   * so a key trusted after it was refused gets a session that has not refused it.
+   */
+  partition = (entry: ServerEntry): string => `persist:server-${entry.id}${entry.spki ? `-${entry.spki.replaceAll('-', '')}` : ''}`
+
+  /** The session `entry` loads in, pinned to its certificate and signed in as this desktop. */
+  async session(entry: ServerEntry): Promise<Session> {
+    const ses = session.fromPartition(this.partition(entry))
+    const host = new URL(entry.url).hostname
+    ses.setCertificateVerifyProc((request, callback) => {
+      if (request.hostname !== host) return callback(-3)
+      const presented = pinOf(request.certificate.data)
+      const said = verdict(entry.spki, presented)
+      if (said === -2) this.problems.set(entry.id, { kind: 'certificate', pinned: entry.spki!, presented })
+      callback(said)
+    })
+    const token = await this.list.token(entry)
+    ses.webRequest.onBeforeSendHeaders((details, callback) =>
+      callback({ requestHeaders: withToken(details.url, entry.url, token, details.requestHeaders) }),
+    )
+    // The server's page may write to the clipboard and go full screen; it is not given the camera, the microphone,
+    // the location or notifications without the user's say.
+    ses.setPermissionRequestHandler((_contents, permission, callback) =>
+      callback(permission === 'clipboard-sanitized-write' || permission === 'fullscreen'),
+    )
+    return ses
+  }
+
+  /** Fetches `path` of server `entry` through its session, as this desktop. */
+  async #fetch(entry: ServerEntry, path: string, init: RequestInit = {}): Promise<Response> {
+    const ses = await this.session(entry)
+    const headers = { ...(init.headers as Record<string, string>), [CLIENT_HEADER]: 'desktop' }
+    return ses.fetch(`${entry.url}${path}`, { ...init, headers: withToken(entry.url, entry.url, await this.list.token(entry), headers) })
+  }
+
+  /** Chooses server `id`, or 本机 with null, for the window and the next start, forgetting the servers not reached. */
+  async choose(id: string | null): Promise<void> {
+    if (id !== null && !this.list.get(id)) throw new Error('没有这台服务器')
+    for (const [server, problem] of this.problems) if (problem.kind === 'unreachable') this.problems.delete(server)
+    await this.list.choose(id)
+  }
+
+  async status(id: string): Promise<ServerStatus> {
+    const entry = this.list.get(id)
+    if (!entry) throw new Error('没有这台服务器')
+    try {
+      const res = await this.#fetch(entry, '/hello', { signal: AbortSignal.timeout(HELLO_MS) })
+      if (res.ok) this.problems.delete(id)
+      return res.ok ? 'online' : 'offline'
+    } catch (error) {
+      if (this.problems.get(id)?.kind === 'certificate') return 'changed'
+      console.error(`[servers] ${entry.url} did not answer: ${message(error)}`)
+      return 'offline'
+    }
+  }
+
+  /** Signs this desktop in with the invite in `text`; `trust` is a fingerprint the user compared and accepted. */
+  async add(text: string, trust?: string): Promise<ServerAdded> {
+    const invite = parseInvite(text)
+    const expected = invite.spki ?? trust
+    const probe = session.fromPartition(`probe-${randomBytes(8).toString('hex')}`)
+    const host = new URL(invite.origin).hostname
+    let presented: string | undefined
+    let vouched = false
+    probe.setCertificateVerifyProc((request, callback) => {
+      if (request.hostname !== host) return callback(-3)
+      presented = pinOf(request.certificate.data)
+      vouched = request.verificationResult === 'net::OK'
+      callback(verdict(expected, presented))
+    })
+    let hello: { server?: boolean; name?: string }
+    try {
+      hello = await answer(await probe.fetch(`${invite.origin}/hello`, { signal: AbortSignal.timeout(HELLO_MS) }))
+    } catch (error) {
+      if (presented && expected && presented !== expected) return { state: 'mismatch', expected, presented }
+      if (presented && !expected && !vouched) return { state: 'trust', presented }
+      throw new Error(`没能连接 ${invite.origin}：${message(error)}`, { cause: error })
+    }
+    if (hello.server !== true) throw new Error(`${invite.origin} 不是 PiCreation 服务器`)
+    const issued = await answer<{ token: string; account: ServerEntry['account'] }>(
+      await probe.fetch(`${invite.origin}/i/${invite.id}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', [CLIENT_HEADER]: 'desktop' },
+        body: JSON.stringify({ code: invite.code, name: hostname(), kind: 'desktop' }),
+      }),
+    )
+    const server = { url: invite.origin, name: hello.name ?? host, account: issued.account, ...(expected && { spki: expected }) }
+    const entry = await this.list.add(server, issued.token)
+    this.problems.delete(entry.id)
+    return { state: 'added', id: entry.id }
+  }
+
+  /** Signs this desktop out at server `id`, then forgets the server and its session; false when the server was not told. */
+  async remove(id: string): Promise<boolean> {
+    const entry = this.list.get(id)
+    if (!entry) return true
+    const told = await this.#fetch(entry, '/gateway/rpc/devices.remove', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify([entry.deviceId]),
+      signal: AbortSignal.timeout(HELLO_MS),
+    }).then(
+      (res) => res.ok,
+      (error: unknown) => {
+        console.error(`[servers] could not sign out at ${entry.url}: ${message(error)}`)
+        return false
+      },
+    )
+    await session.fromPartition(this.partition(entry)).clearStorageData()
+    await this.list.remove(id)
+    this.problems.delete(id)
+    return told
+  }
+
+  /** Pins the certificate server `id` presents now, once `typed` is the first group of its fingerprint. */
+  async trust(id: string, typed: string): Promise<void> {
+    const problem = this.problems.get(id)
+    if (problem?.kind !== 'certificate') throw new Error('这台服务器的证书没有改变')
+    if (typed.trim().toUpperCase() !== problem.presented.slice(0, 4)) throw new Error('输入的不是新证书指纹的第一组')
+    const before = this.list.get(id)!
+    await this.list.pin(id, problem.presented)
+    this.problems.delete(id)
+    await session.fromPartition(this.partition(before)).clearStorageData()
+  }
+
+  /** Uploads each of `files` to `target` on server `entry`, a project's pictures or imports; the server's answers. */
+  async upload(entry: ServerEntry, target: string, files: string[]): Promise<unknown[]> {
+    if (!UPLOAD.test(target)) throw new Error('expected a project’s assets or projects/import')
+    const answers: unknown[] = []
+    // One after another, as the page's own uploads go: each is read whole, as Electron sends a body.
+    for (const file of files) answers.push(await answer(await this.#fetch(entry, target, { method: 'POST', body: await readFile(file) })))
+    return answers
+  }
+
+  /** Fetches picture `path` of server `entry` to a file named `name`, for `fetched` to drag out. */
+  async prefetch(entry: ServerEntry, path: string, name: string): Promise<void> {
+    const asset = PICTURE.exec(path)?.[1]
+    if (!asset || !ASSET_ID.test(asset)) throw new Error('expected a picture of a project')
+    const res = await this.#fetch(entry, path)
+    if (!res.ok) throw new Error(`服务器返回了 ${res.status}`)
+    const folder = join(this.#temp, 'picreation-drag')
+    await mkdir(folder, { recursive: true })
+    // A dropped file keeps the name it is dragged with, and an asset's own name is the hash of its bytes.
+    const file = join(folder, `${cleanName(basename(name))}${extname(asset)}`)
+    await writeFile(file, Buffer.from(await res.arrayBuffer()))
+    this.#fetched.set(path, file)
+  }
+
+  /** The file `prefetch` fetched picture `path` to. */
+  fetched(path: string): string {
+    const file = this.#fetched.get(path)
+    if (!file) throw new Error('the picture was not fetched first')
+    return file
+  }
+}
