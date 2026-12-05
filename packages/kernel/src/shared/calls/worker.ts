@@ -320,7 +320,8 @@ export const workerCalls = {
    * Queues `request` on backend `backend` for `account` under `key`, which the client makes once per job: the same key
    * again, as when the answer to the first submit was lost, answers the job the first made. Refused when an input is not
    * in the store, when the client may not name `account` (a kernel client must name one; the admin's are the owner's),
-   * when the account has as many jobs queued as one may, or while the worker's disk is below its floor (`--disk-floor`).
+   * when the account has as many jobs queued as one may, while the worker's disk is below its floor (`--disk-floor`), or
+   * while the queue is closing (`queueClose`).
    */
   jobsSubmit: call('run', z.string().min(1), jobRequestSchema, z.string().min(1).max(100), accountSchema.optional()).returns<{
     job: string
@@ -336,6 +337,11 @@ export const workerCalls = {
   jobsList: call('run').returns<JobList>(),
   /** Starts no new job until `queueResume`; those running go on. */
   queuePause: call('admin').returns(),
+  /**
+   * Starts no new job and refuses new ones until `queueResume`, as before the machine shuts down at its owner's cost
+   * cap; those running go on, and those waiting keep the machine on no longer.
+   */
+  queueClose: call('admin').returns(),
   queueResume: call('admin').returns(),
   /**
    * Cancels every queued and running job of `account` and drops its requested downloads, as for a person disabled while

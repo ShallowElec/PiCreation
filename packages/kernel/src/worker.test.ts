@@ -425,6 +425,33 @@ it('refuses turning on idle shutdown when started never to halt its machine', as
   }
 })
 
+it('takes no new job once its queue is closed, and shuts its machine down at the cap though a job waits there', async () => {
+  // The fake backend's halt only logs, so nothing here can shut anything down; the worker says when it would.
+  const closing = await createKernel({
+    dataDir: join(dir, 'closing'),
+    worker: true,
+    version: '1.2.3',
+    token: TOKEN,
+    pluginDirs: [],
+    fakeBackend: true,
+  })
+  const halted: number[] = []
+  closing.on('idle', (state) => state.shutdown && halted.push(state.shutdown.at))
+  try {
+    await closing.dispatch('queuePause', [], {})
+    await closing.dispatch('jobsSubmit', ['fake', request, 'waits'], {})
+    await closing.dispatch('queueClose', [], {})
+    await expect(closing.dispatch('jobsSubmit', ['fake', request, 'late'], {})).rejects.toMatchObject({
+      code: 'refused',
+      message: '服务器即将关闭，不再接受新任务',
+    })
+    await closing.dispatch('idleShutdown', [], {})
+    await vi.waitFor(() => expect(halted).toHaveLength(1))
+  } finally {
+    await closing.close()
+  }
+})
+
 it('lets in a client the admin makes through its calls, for the accounts the admin names, until the admin revokes it', async () => {
   const { id, token } = await call<{ id: string; token: string }>(TOKEN, 'clientAdd', 'kernel', '项目')
   await call(TOKEN, 'clientAccounts', id, ['alice'])

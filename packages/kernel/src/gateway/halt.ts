@@ -5,8 +5,8 @@
  * it tells the worker, whose idle shutdown does (`idleShutdown.ts`).
  *
  * The cap counts what the machine cost since it started, `rate` an hour, or its hours. Five minutes before it the
- * worker's queue is paused and every project's pages are told when the machine goes; at the cap the worker shuts it
- * down as soon as no job runs. Meanwhile the worker shuts it down after `idleMinutes` with nothing under way, which a
+ * worker's queue is closed, starting and taking no job, and every project's pages are told when the machine goes; at
+ * the cap the worker shuts it down as soon as no job runs, the jobs waiting kept for when it starts again. Meanwhile the worker shuts it down after `idleMinutes` with nothing under way, which a
  * person working at a page puts off as their job would.
  */
 import { readFile } from 'node:fs/promises'
@@ -19,7 +19,7 @@ const GATEWAY_FILE = 'gateway.json'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
-/** How long before the cap the queue is paused and pages are told. */
+/** How long before the cap the queue is closed and pages are told. */
 const WARN_MS = 5 * MINUTE
 /** As the machine's idle minutes are when its owner set none. */
 const IDLE_MINUTES = 15
@@ -81,7 +81,7 @@ export class HaltRule {
   /** When the cap is reached, on the gateway's clock; null without one. */
   #capAt: number | null = null
   #timer: NodeJS.Timeout | undefined
-  /** The queue was paused and pages told; the idle time is no longer put off. */
+  /** The queue was closed and pages told; the idle time is no longer put off. */
   #warned = false
   #shut = false
   /** When the worker shuts the machine down if nothing comes first, as it last said; null while it will not. */
@@ -96,7 +96,7 @@ export class HaltRule {
 
   /**
    * Sets the worker's idle shutdown and schedules the cap, from what the machine cost since it booted: at each start of
-   * the worker, which keeps neither a paused queue nor a shutdown asked for.
+   * the worker, which keeps neither a closed queue nor a shutdown asked for.
    */
   async start(): Promise<void> {
     clearTimeout(this.#timer)
@@ -142,8 +142,8 @@ export class HaltRule {
     const now = this.#d.now()
     if (now >= capAt - WARN_MS && !this.#warned) {
       this.#warned = true
-      this.#d.log(`the machine reaches its cost cap at ${new Date(capAt).toISOString()}: pausing the queue`)
-      this.#d.call('queuePause', []).catch((error: unknown) => this.#d.log(`could not pause the queue: ${String(error)}`))
+      this.#d.log(`the machine reaches its cost cap at ${new Date(capAt).toISOString()}: closing the queue`)
+      this.#d.call('queueClose', []).catch((error: unknown) => this.#d.log(`could not close the queue: ${String(error)}`))
       this.#d.closing(capAt)
     }
     if (now >= capAt && !this.#shut) {

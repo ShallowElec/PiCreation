@@ -881,7 +881,7 @@ describe("the server's worker", () => {
     await echoed(url, `/p/${id}/rpc/session`, cookie)
   })
 
-  it('pauses the queue, tells every kernel the machine shuts down, and asks the worker to, once past the cost cap', async () => {
+  it('closes the queue, tells every kernel the machine shuts down, and asks the worker to, once past the cost cap', async () => {
     await mkdir(join(root, 'worker'), { recursive: true })
     await writeFile(join(root, 'worker', 'gateway.json'), JSON.stringify({ haltAllowed: true, cap: { hours: 1 } }))
     // The machine has been up for two hours.
@@ -895,7 +895,7 @@ describe("the server's worker", () => {
       await vi.waitFor(async () =>
         expect(await heard(id)).toContainEqual({ type: 'server-closing', at: expect.any(Number), reason: 'cap' }),
       )
-      expect((await workerCalls()).map((call) => call.name)).toEqual(expect.arrayContaining(['idleSettings', 'queuePause', 'idleShutdown']))
+      expect((await workerCalls()).map((call) => call.name)).toEqual(expect.arrayContaining(['idleSettings', 'queueClose', 'idleShutdown']))
     } finally {
       delete process.env['FAKE_WORKER_UP_MS']
     }

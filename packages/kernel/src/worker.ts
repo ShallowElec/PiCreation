@@ -384,7 +384,7 @@ export function workerRoutes({
   dataDir: string
   gpu: Pick<Gpu, 'devices'>
   files: Pick<FileStore, 'has' | 'path'>
-  jobs: Pick<WorkerJobs, 'submit' | 'cancel' | 'ack' | 'list' | 'cancelAccount' | 'pause' | 'resume'>
+  jobs: Pick<WorkerJobs, 'submit' | 'cancel' | 'ack' | 'list' | 'cancelAccount' | 'pause' | 'closing' | 'resume'>
   backends: Pick<Backends, 'checkOn' | 'describeOn'>
   /** A folder no request is made in, which a request only asked about names as its own. */
   checks: string
@@ -469,6 +469,7 @@ export function workerRoutes({
     jobsAck: (job, ctx) => jobs.ack(job, callerOf(ctx.principal)),
     jobsList: (ctx) => jobs.list(callerOf(ctx.principal)),
     queuePause: () => jobs.pause(),
+    queueClose: () => jobs.closing(),
     queueResume: () => jobs.resume(),
     async cancelAccount(account) {
       await jobs.cancelAccount(account)

@@ -41,16 +41,16 @@ async function started(settings: GatewayFile, upMs = 0): Promise<HaltRule> {
 
 const named = (name: string) => calls.filter((call) => call.name === name)
 
-it('pauses the queue and tells the pages five minutes before the cost cap, then asks the worker once to shut down', async () => {
+it('closes the queue and tells the pages five minutes before the cost cap, then asks the worker once to shut down', async () => {
   const start = Date.now()
   // 2 an hour, a cap of 3: an hour and a half, half an hour of which went before the gateway started.
   await started({ haltAllowed: true, rate: { amount: 2, currency: 'CNY' }, cap: { amount: 3, currency: 'CNY' } }, 30 * MINUTE)
   const capAt = start + HOUR
 
   await vi.advanceTimersByTimeAsync(HOUR - 5 * MINUTE - 1)
-  expect([named('queuePause'), closing]).toEqual([[], []])
+  expect([named('queueClose'), closing]).toEqual([[], []])
   await vi.advanceTimersByTimeAsync(1)
-  expect(named('queuePause').map((call) => call.at)).toEqual([capAt - 5 * MINUTE])
+  expect(named('queueClose').map((call) => call.at)).toEqual([capAt - 5 * MINUTE])
   expect(closing).toEqual([capAt])
   expect(named('idleShutdown')).toEqual([])
   await vi.advanceTimersByTimeAsync(10 * HOUR)
