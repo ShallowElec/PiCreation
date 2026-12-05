@@ -997,6 +997,7 @@ describe('a gateway naming the person a request is for', () => {
   it.each([
     ['another person’s folder', 'a', 'b'],
     ['the folder of everyone’s, through an account named ..', '..', ''],
+    ['the kernel’s own account, named owner', 'owner', 'owner'],
   ])('refuses a header that gives the person %s', async (_, account, folder) => {
     // `dir` is made in `beforeAll`, after the table is read.
     const root = join(dir, folder)
