@@ -315,7 +315,26 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     /** The responses open for each device, which its revocation ends. */
     const open = new Map<string, Set<ServerResponse>>()
     const online = (id: string) => open.has(id)
-    const handlers = memberHandlers({ root, name, accounts, devices, invites, pairing, disk, settings, streams, online, now, log })
+    /** Where people reach the gateway behind a platform's proxy, which its own address is not. */
+    const publicOrigin = tls.mode === 'platform' ? new URL(tls.publicUrl).origin : null
+    /** With `--tls none`, the loopback address it listens on, once it does: where an SSH tunnel to it ends. */
+    let loopback: string | undefined
+    const inviteOrigin = () => publicOrigin ?? loopback
+    const handlers = memberHandlers({
+      root,
+      name,
+      accounts,
+      devices,
+      invites,
+      pairing,
+      disk,
+      settings,
+      streams,
+      online,
+      origin: inviteOrigin,
+      now,
+      log,
+    })
     const shareLinks = new ShareLinks({ projects, kernels, ...(options.web ? { web: options.web } : {}) })
     const uploads = new Uploads(root, now)
 
@@ -640,9 +659,6 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       return toProject(req, res, new URL(to, url), project, rest, who, whole)
     }
 
-    /** Where people reach the gateway behind a platform's proxy, which its own address is not. */
-    const publicOrigin = tls.mode === 'platform' ? new URL(tls.publicUrl).origin : null
-
     async function handle(req: IncomingMessage, res: ServerResponse) {
       const url = new URL(req.url ?? '/', 'http://gateway')
       const { pathname } = url
@@ -726,6 +742,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     const address = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host.includes(':') ? `[${host}]` : host
     const url = `${tls.mode === 'self-signed' || tls.mode === 'own' ? 'https' : 'http'}://${address}:${(server.address() as AddressInfo).port}/`
     log(`PiCreation server ${JSON.stringify(name)} ${version} on ${url}${publicOrigin ? `, reached at ${publicOrigin}/` : ''}`)
+    if (tls.mode === 'none') loopback = new URL(url).origin
     const stopRenewing =
       tls.mode === 'own'
         ? renewTls(server as SecureServer, tls, log)

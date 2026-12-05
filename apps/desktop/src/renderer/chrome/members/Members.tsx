@@ -154,7 +154,7 @@ function Invite({
       onMade({ name: given, made: invite })
     }, act.failed)
   }
-  const link = shown && new URL(shown.made.path, location.origin).href
+  const link = shown && new URL(shown.made.path, shown.made.origin ?? location.origin).href
   const text =
     shown &&
     [
