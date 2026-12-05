@@ -100,14 +100,32 @@ button:disabled {
   width: 0;
   height: 0;
   transform-origin: 0 0;
-  transform-style: preserve-3d;
   --inv: 1;
   --depth: 0;
+}
+
+/*
+ * While the camera moves, the world is one layer that the compositor moves whole, so a pan or a zoom draws nothing
+ * anew. At rest it is not: such a layer keeps the zoom it was first drawn at, and the lines' flow then redrew it at
+ * that zoom, many times what the window shows. A picture open in depth has its own layers.
+ */
+.canvas.moving:not(.in-depth) .world {
+  will-change: transform;
 }
 
 .edges {
   position: absolute;
   overflow: visible;
+}
+
+/*
+ * At rest the lines are a layer of their own, so their flow repaints only them. While the camera moves they ride in the
+ * world's layer with their flow paused, and become their own layer again once it settles, drawn at the zoom it settled
+ * at: kept through a move, the layer held on to an older zoom and its flow redrew several times what the window shows.
+ * A 3D transform makes it a layer; will-change would hold one zoom too.
+ */
+.canvas:not(.moving) .edges:not(.ends) {
+  transform: translateZ(0);
 }
 
 /* The layer of line ends above the pictures: only its dots take the pointer. */
@@ -188,6 +206,11 @@ button:disabled {
   animation: none;
 }
 
+/* Each frame of the flow repaints the lines, which a pan or a zoom only moves. */
+.canvas.moving .edges .flow {
+  animation-play-state: paused;
+}
+
 .edges .pending .line {
   stroke-opacity: 0.55;
 }
@@ -251,7 +274,6 @@ button:disabled {
   position: absolute;
   left: 0;
   top: 0;
-  transform-style: preserve-3d;
   cursor: default;
 }
 
@@ -268,6 +290,20 @@ button:disabled {
 .pile {
   position: absolute;
   inset: 0;
+}
+
+/*
+ * The canvas is a 3D scene only while a picture is open in depth or the camera swings in or out of it. Flat, the scene
+ * made every picture a layer of its own, and its perspective kept the compositor from drawing only what is on screen:
+ * after a zoom in it drew whole layers many times the window's size at once.
+ */
+.canvas.in-depth {
+  perspective: var(--perspective);
+}
+
+.canvas.in-depth .world,
+.canvas.in-depth .node,
+.canvas.in-depth .pile {
   transform-style: preserve-3d;
 }
 
@@ -6144,9 +6180,6 @@ input.frame-name {
 /* Starlight shed by moving things (sparkle.ts): over everything, never in the pointer's way. */
 .sparkles {
   position: fixed;
-  inset: 0;
-  width: 100vw;
-  height: 100vh;
   z-index: 100;
   pointer-events: none;
 }

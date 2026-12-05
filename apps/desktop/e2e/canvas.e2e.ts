@@ -722,11 +722,15 @@ test('far out, pictures become blocks and frame names keep one size on screen, a
       for (let i = 0; i < notches; i++) await window.mouse.wheel(0, 100)
       await window.keyboard.up('Control')
     }
+    // Through a zoom the name grows and shrinks with the world, and takes its size back once the camera settles.
+    const settled = () => expect(window.locator('.canvas.moving')).toHaveCount(0)
     await zoomOut(2)
     await expect.poll(height).toBeGreaterThan(close + 3)
+    await settled()
     const far = await height()
     await zoomOut(1)
     await expect(window.locator('.node.block')).toHaveCount(2)
+    await settled()
     expect(Math.abs((await height()) - far)).toBeLessThan(1)
     // A heart is wider than a block this far out, so a liked block is outlined instead.
     await expect(window.locator('.node.block.is-liked')).toHaveCount(1)
