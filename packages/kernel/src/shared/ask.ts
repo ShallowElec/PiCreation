@@ -41,6 +41,11 @@ export interface AskRequest {
   /** The page (its tab's id) that must answer; any page when left out. */
   client?: string
   /**
+   * The person (their account, `accountOf`) the question is for: only their pages see and answer it. Any person's when
+   * left out, which a server's kernel refuses, as there the question would reach people it is not about.
+   */
+  account?: string
+  /**
    * The scope the answering page's token must hold, such as `admin` for a yes that reaches the owner's machine; only
    * such pages are shown the question. Any page that hears questions when left out.
    */

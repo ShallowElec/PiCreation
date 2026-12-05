@@ -10,7 +10,7 @@
  */
 import { stat } from 'node:fs/promises'
 import { posix } from 'node:path'
-import { requireScope } from '../auth'
+import { accountOf, requireScope } from '../auth'
 import { within, type Wanted } from '../downloads'
 import { folderIdentity } from '../modelLibrary'
 import type { KernelParts } from '../parts'
@@ -288,7 +288,7 @@ export function sitesRoutes({
       download: async (offer, file, cookie) => handlers.downloadModel({ offer, files: [file], cookie }, ctx),
       models: () => library.list(),
       backend: () => backends.info(),
-      base: () => defaultRecipe(settings(), backends.info()),
+      base: () => defaultRecipe(settings(accountOf(ctx.principal)), backends.info()),
       nodes: () => current().bus.document.nodes,
       create(position, params) {
         const outcome = current().execute({ command: 'node.create', args: { type: IMAGE, position, params } })

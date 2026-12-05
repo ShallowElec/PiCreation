@@ -14,7 +14,7 @@ import { APP_MANIFEST, APP_NODE_TYPES } from './appManifest'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { AgentService } from './agentService'
 import { Ask } from './ask'
-import { actorOf, Principals } from './auth'
+import { accountOf, actorOf, OWNER, Principals } from './auth'
 import { Backends } from './backend'
 import { Clients } from './clients'
 import { codec } from './codec'
@@ -46,6 +46,8 @@ import { Net } from './net/service'
 import { NodeTypes } from './nodeTypes'
 import { lockProject } from './lock'
 import { openSession } from './openSession'
+import { PersonStore } from './person'
+import { personalViews, type Personal } from './personal'
 import type { KernelParts } from './parts'
 import { Grants } from './permissions'
 import { CATALOG_URL, PluginCatalog } from './pluginCatalog'
@@ -83,7 +85,7 @@ import { runtimesRoutes } from './routes/runtimes'
 import { sitesRoutes } from './routes/sites'
 import { viewRoutes } from './routes/view'
 import { thisMachine } from './runtimes'
-import { keychainVault, vaultWithoutKeychain, type Keychain, type SecretStore } from './secrets'
+import { keyFile, keychainVault, vaultWithoutKeychain, type Keychain, type SecretStore } from './secrets'
 import type { Session } from './session'
 import { Shares, type Access } from './shares'
 import { siteReader } from './sites/reader'
@@ -92,7 +94,7 @@ import { siteTools } from './sites/tools'
 import { SiteUpdates } from './sites/updates'
 import { SpendGate } from './spend'
 import type { AskAnswer, AskRequest } from './shared/ask'
-import { CALLS, type Api, type Channel, type Events, type History, type Settings } from './shared/api'
+import { CALLS, type Api, type Channel, type Events, type History, type Preferences, type Settings } from './shared/api'
 import { isPictureAsset, newPictureRecipe, runnableModels } from './shared/image'
 import type { DownloadsState, NetSettings } from './shared/models'
 import { onHosts } from './shared/sites'
@@ -153,6 +155,16 @@ interface CommonOptions {
   secrets?: SecretStore
   /** The OS keychain the shell offers, which the secrets are then kept with (`keychainVault`). */
   keychain?: Keychain
+  /**
+   * The file the vault's key is kept in (`keyFile`) instead of one made from this machine, for a server whose data
+   * outlives its container; without a keychain only.
+   */
+  vaultKey?: string
+  /**
+   * Serves the people a server's gateway names (`ServeOptions.principalHeader`): a question for no one in particular is
+   * refused, as it would reach people it is not about.
+   */
+  principalHeader?: boolean
   /**
    * The kernel's built folder (`dist/`) it runs from, which the worker bundle for remote machines is made of; without
    * it, as when run from source, no machine can be set up over SSH.
@@ -227,6 +239,8 @@ export interface Kernel extends Api {
   connect(client: string, principal: Principal): () => void
   /** The steps `principal`'s undo and redo would take now, which an update names to them. */
   historyOf(principal: Principal): History
+  /** A `person` channel's news as the stream of `hearer` gets it (`personal.ts`). */
+  personal: Personal
   /** Asks the person at a page, as the kernel's own services do; see `Ask.ask`. */
   ask(request: AskRequest, signal?: AbortSignal): Promise<AskAnswer>
   /** A WebP of an asset `width` pixels wide at most, made on first use and kept; null when the project has no such asset. */
@@ -282,6 +296,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   // A worker opens no project, so it never makes this folder.
   const workspace = new Workspace(options.projectsDir ?? join(dataDir, 'projects'), join(dataDir, 'prefs.json'))
   const prefs = new PrefsStore(workspace)
+  const persons = new PersonStore(prefs)
   const listeners = new Map<Channel, Set<(payload: never) => void>>()
   const emit = <C extends Channel>(channel: C, payload: Events[C]) => {
     for (const listener of listeners.get(channel) ?? []) (listener as (payload: Events[C]) => void)(payload)
@@ -355,7 +370,19 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         logs.add('kernel', 'error', `could not read the Python environments: ${error instanceof Error ? error.message : String(error)}`),
       )
   })
-  const preferences = () => ({ ...defaultPreferences(version), ...prefs.value.preferences })
+  /** The preferences that are the machine's, the same on every person's page. */
+  const machinePreferences = () => {
+    const { remoteMachines, pluginsNoticed } = defaultPreferences(version)
+    return { remoteMachines, pluginsNoticed, ...prefs.value.machine }
+  }
+  const preferences = (account: string): Preferences => ({
+    ...defaultPreferences(version),
+    ...persons.get(account).preferences,
+    ...machinePreferences(),
+  })
+  // Runs, the built-in agent's turns and tool calls name no person, so the budget and agent choices they go by are the
+  // owner's.
+  const ownerPreferences = () => preferences(OWNER)
   // Backends, the library and the queue tell the plugins of changes, and the plugins are built from them, so these
   // closures reach `plugins`, which is built before any of them is called.
   const health = new ProviderHealth(() => emit('plugins', plugins.info()))
@@ -373,15 +400,20 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     health,
     (backend) => prefs.value.engineUpdates?.[backend] ?? 'notify',
   )
-  const settings = (): Settings => prefs.value.settings ?? defaultSettings(runnableModels(backends.info()))
-  /** The default model for new pictures follows its id as the backends' choices of where models run do (`Backends.current`). */
+  const settings = (account: string): Settings => persons.get(account).settings ?? defaultSettings(runnableModels(backends.info()))
+  /**
+   * Each person's default model for new pictures follows its id as the backends' choices of where models run do
+   * (`Backends.current`).
+   */
   const renameDefaultModel = () => {
-    const chosen = prefs.value.settings
-    const renamed = chosen && renamedSettings(chosen, (kind, id) => backends.current(kind, id))
-    if (renamed === chosen) return
-    prefs
-      .update({ settings: renamed })
-      .catch((error: unknown) => logs.add('kernel', 'warn', `could not save the default model's id now: ${String(error)}`))
+    for (const account of persons.accounts()) {
+      const chosen = persons.get(account).settings
+      const renamed = chosen && renamedSettings(chosen, (kind, id) => backends.current(kind, id))
+      if (renamed === chosen) continue
+      persons
+        .patch(account, { settings: renamed })
+        .catch((error: unknown) => logs.add('kernel', 'warn', `could not save the default model's id now: ${String(error)}`))
+    }
   }
   const net = (): NetSettings => prefs.value.net ?? DEFAULT_NET
   // A worker with no proxy set goes through its machine's, which its start took from the login environment. Only the
@@ -571,7 +603,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       options.secrets ??
       (options.keychain
         ? keychainVault(join(dataDir, 'credentials.keychain'), options.keychain, join(dataDir, 'credentials.bin'))
-        : vaultWithoutKeychain(join(dataDir, 'credentials.bin'), join(dataDir, 'credentials.keychain'))),
+        : vaultWithoutKeychain(
+            join(dataDir, 'credentials.bin'),
+            join(dataDir, 'credentials.keychain'),
+            options.vaultKey === undefined ? undefined : keyFile(options.vaultKey),
+          )),
     prefs,
     logs,
     components,
@@ -631,7 +667,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     model: (id) => library.state().models.find((m) => m.id === id),
     mirrors: () => net().mirrors,
     downloadsChanged: () => emit('downloads', downloads()),
-    enabled: () => preferences().remoteMachines,
+    enabled: () => machinePreferences().remoteMachines,
     emit: (state) => emit('machines', state),
     log: (message) => logs.add('kernel', 'warn', message),
     project: () => session?.project.dir,
@@ -651,7 +687,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       if (session) await spend.run({ ...s, actor: 'user', ...(client === undefined ? {} : { client }) })
       else await s.spend()
     },
-    budget: () => preferences().budget,
+    budget: () => ownerPreferences().budget,
   })
   const machineModels = new MachineModels({
     machine: (id) => machines.machine(id),
@@ -688,12 +724,18 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       return bundle()
     },
     progress: (step) => emit('machineInstall', step),
-    enabled: () => preferences().remoteMachines,
+    enabled: () => machinePreferences().remoteMachines,
   })
   const shares = new Shares(join(dataDir, 'shares'), (project) => {
     if (session?.project.dir === project) emit('shares', shares.list(project))
   })
-  const asks = new Ask({ present: (client, scope) => clients.present(client, scope), emit: (list) => emit('asks', list) })
+  // The first credential a plugin needs is what anyone with no key saved is missing.
+  const personal = personalViews((plugin) => plugins.credentialsInfo(plugin).find((c) => !c.optional)?.title)
+  const asks = new Ask({
+    present: (client, scope, account) => clients.present(client, scope, account),
+    emit: (list) => emit('asks', list),
+    accountNeeded: options.principalHeader ?? false,
+  })
   const views = new Views({ present: (client) => clients.present(client), emit: (command) => emit('view', command) })
   const clients = new Clients(
     (client) => {
@@ -705,7 +747,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const grants = new Grants()
   const spend = new SpendGate({
     session: current,
-    budget: () => preferences().budget,
+    budget: () => ownerPreferences().budget,
     ask: (request, signal, via) => asks.ask(request, signal, via),
     warn: (message) => logs.add('kernel', 'warn', message),
   })
@@ -760,7 +802,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     dispatcher,
     plans,
     asks,
-    preferences: () => preferences().agent,
+    preferences: () => ownerPreferences().agent,
     systemPrompt: SYSTEM_PROMPT,
     emit: (state) => emit('agent', state),
     newId: randomUUID,
@@ -771,7 +813,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   for (const tool of editTools({
     views,
     catalog: () => backends.info(),
-    newRecipe: (prompt) => newPictureRecipe(settings(), backends.info(), prompt),
+    newRecipe: (prompt) => newPictureRecipe(settings(OWNER), backends.info(), prompt),
     runOn: (model, backend) => backends.runOn(model, backend),
     billed: (backend) => backends.info().backends.find((b) => b.id === backend && b.billed)?.name,
     newId: randomUUID,
@@ -798,18 +840,18 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const remote = new Remote(join(dataDir, 'remote.json'), base, listen && ((host, port, tls) => listen(kernel, host, port, tls)))
   const prepared = new PreparedDownloads(base)
   const thumbnailAt = thumbnails(join(dataDir, 'thumbs'))
-  registerReadTools(tools, { views, backends: () => backends.info(), budget: () => preferences().budget, spend, thumbnailAt })
+  registerReadTools(tools, { views, backends: () => backends.info(), budget: () => ownerPreferences().budget, spend, thumbnailAt })
   registerRunTools(tools, {
     spend,
     plans,
     ask: (request, signal) => asks.ask(request, signal),
-    budget: () => preferences().budget,
+    budget: () => ownerPreferences().budget,
     // A plan's cap is offered at no less than what one agent turn's model calls may spend.
-    turnCap: () => preferences().agent.turnCap,
+    turnCap: () => ownerPreferences().agent.turnCap,
   })
   const projects = new Projects({
     workspace,
-    prefs,
+    persons,
     open: () => session?.project.dir ?? null,
     async close() {
       // The plugins still run, so the backends hear its runs cancelled: they are forgotten, not kept for a next start.
@@ -825,7 +867,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     return session
   }
 
-  async function openProject(dir: string, name: string): Promise<void> {
+  /** Opens the project in `dir`, as the person `account` asked, whose last and recent projects it becomes. */
+  async function openProject(dir: string, name: string, account: string): Promise<void> {
     const at = resolve(dir)
     // The open project's lock is this kernel's already. Another's is taken before the project is read, so a second
     // kernel never writes it too, and let go when it does not open.
@@ -852,7 +895,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     opened.fillRefs(backends.info(), library.list())
     await other?.close()
     if (unlock) await before?.unlock()
-    await projects.opened(dir)
+    await projects.opened(dir, account)
   }
 
   const parts: KernelParts = {
@@ -861,11 +904,12 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     dataDir,
     emit,
     prefs,
+    persons,
     workspace,
     projects,
     current,
     openProject: async (dir, name, { principal, client }) => {
-      await openProject(dir, name)
+      await openProject(dir, name, accountOf(principal))
       emit('project', { by: (principal ?? principals.owner).name, ...(client === undefined ? {} : { client }) })
     },
     logs,
@@ -902,6 +946,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     network,
     settings,
     preferences,
+    machinePreferences,
+    personal,
   }
   const takeNotice = () => {
     const once = notice
@@ -922,7 +968,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     tools.register(tool)
   const bundleHandlers = bundleRoutes(parts, prepared)
   const handlers = {
-    ...agentRoutes(agent),
+    ...agentRoutes(agent, personal),
     ...documentRoutes(parts, takeNotice),
     ...assetsRoutes(parts),
     ...projectRoutes(parts),
@@ -1003,6 +1049,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     connect: (client, principal) => clients.connect(client, principal),
     // While another project opens, none is, and nothing is there to undo.
     historyOf: (principal) => session?.history(actorOf(principal)) ?? {},
+    personal,
     ask: (request, signal) => asks.ask(request, signal),
     assetPath: (id) => session?.project.assetPath(id) ?? null,
     preview: (node) => session?.runs.preview(node) ?? null,
@@ -1064,8 +1111,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   await prefs.load()
   await prefs.update({ installs: recordInstall(prefs.value.installs ?? [], { version, format: FORMAT, at: Date.now() }) })
   notice = await plugins.loadSecrets()
-  const { runsOn, projects: folder, lastProject: last } = prefs.value
-  backends.remember(runsOn ?? {}, (choices) => prefs.update({ runsOn: choices }))
+  const { runsOn, projects: folder, lastProject: last } = persons.get(OWNER)
+  backends.remember(runsOn ?? {}, (choices) => persons.patch(OWNER, { runsOn: choices }))
   if (folder) workspace.projects = folder
   // A worker has no project to open, and runs on no machine but its own.
   if (!options.worker) {
@@ -1074,14 +1121,14 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     let opened = false
     if (last) {
       try {
-        await openProject(last, basename(last))
+        await openProject(last, basename(last), OWNER)
         opened = true
       } catch (error) {
         logs.add('kernel', 'warn', `could not reopen ${last}: ${error instanceof Error ? error.message : String(error)}`)
         notice = `上次的项目「${basename(last)}」打不开（${error instanceof Error ? error.message : String(error)}），先打开了默认项目。`
       }
     }
-    if (!opened) await openProject(workspace.dirOf(NEW_PROJECT), NEW_PROJECT)
+    if (!opened) await openProject(workspace.dirOf(NEW_PROJECT), NEW_PROJECT, OWNER)
   }
 
   applyNet(parts)

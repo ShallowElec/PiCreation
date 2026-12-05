@@ -5,9 +5,10 @@
 import { createHash } from 'node:crypto'
 import { readdir, readFile, rename, stat } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
+import { OWNER } from './auth'
 import { migrate, type RawProject } from './formats'
 import { refuseInUse } from './lock'
-import type { PrefsStore } from './prefs'
+import type { PersonStore } from './person'
 import { Project } from './project'
 import type { ProjectSummary } from './shared/api'
 import { TRASH_BATCH } from './shared/calls/project'
@@ -71,7 +72,8 @@ function miniature(file: RawProject): Pick<Contents, 'pictures' | 'bounds' | 'la
 
 export interface ProjectsOptions {
   workspace: Workspace
-  prefs: PrefsStore
+  /** Whose recent and last projects are whose. */
+  persons: PersonStore
   /** The open project's folder, if one is open. */
   open(): string | null
   /** Closes the open project after its last save, so nothing saves it again; nothing is open afterwards. */
@@ -106,33 +108,43 @@ export class Projects {
     return open === null ? null : resolve(open)
   }
 
-  #recent(): string[] {
-    return this.#o.prefs.value.recentProjects ?? []
+  /** The projects the person `account` opened last, most recent first. */
+  #recent(account: string): string[] {
+    return this.#o.persons.get(account).recentProjects ?? []
   }
 
-  #saveRecent(recent: string[]): Promise<void> {
-    return this.#o.prefs.update({ recentProjects: recent.slice(0, RECENT_LIMIT) })
+  #saveRecent(account: string, recent: string[]): Promise<void> {
+    return this.#o.persons.patch(account, { recentProjects: recent.slice(0, RECENT_LIMIT) })
   }
 
-  /** Remembers `dir` as the project opened last. */
-  opened(dir: string): Promise<void> {
+  /** Remembers `dir` as the project the person `account` opened last. */
+  opened(dir: string, account: string): Promise<void> {
     const at = resolve(dir)
-    return this.#o.prefs.update({ lastProject: at, recentProjects: [at, ...this.#recent().filter((d) => d !== at)].slice(0, RECENT_LIMIT) })
+    return this.#o.persons.patch(account, {
+      lastProject: at,
+      recentProjects: [at, ...this.#recent(account).filter((d) => d !== at)].slice(0, RECENT_LIMIT),
+    })
   }
 
-  forget(dir: string): Promise<void> {
+  forget(dir: string, account: string): Promise<void> {
     const at = resolve(dir)
-    return this.#saveRecent(this.#recent().filter((d) => d !== at))
+    return this.#saveRecent(
+      account,
+      this.#recent(account).filter((d) => d !== at),
+    )
   }
 
-  /** Every project, those opened last first in that order, then the others by when they were last saved. */
-  async list(): Promise<ProjectSummary[]> {
+  /**
+   * Every project, those the person `account` opened last first in that order, then the others by when they were last
+   * saved.
+   */
+  async list(account: string): Promise<ProjectSummary[]> {
     await emptyTrash(
       join(this.#projects, TRASH),
       (batch) => TRASH_BATCH.exec(batch)?.[2],
       (message) => this.#o.warn(message),
     )
-    const recent = this.#recent()
+    const recent = this.#recent(account)
     const open = this.#open()
     const inFolder = await readdir(this.#projects, { withFileTypes: true }).catch((error: unknown) => {
       if (!gone(error)) this.#o.warn(`could not read the projects folder: ${messageOf(error)}`)
@@ -218,7 +230,7 @@ export class Projects {
    * when it is taken down: its next save, an edit or a run that finishes, would write the newer format again.
    */
   async downgrade(to: number, force: boolean): Promise<{ dir: string; name: string; lost: string[] }[]> {
-    const above = (await this.list()).filter((s) => !s.missing && s.problem === undefined && s.format > to)
+    const above = (await this.list(OWNER)).filter((s) => !s.missing && s.problem === undefined && s.format > to)
     const plan = await Promise.all(above.map(async ({ dir, name }) => ({ dir, name, lost: await Project.downgradeLoss(dir, to) })))
     if (!force && plan.some((p) => p.lost.length > 0)) return plan
     const open = this.#open()
@@ -253,7 +265,7 @@ export class Projects {
    * Moves a project in the projects folder to its trash. The open project stays, and so does a project elsewhere: that
    * folder is the user's own, so it is only ever forgotten.
    */
-  async trash(dir: string): Promise<{ batch: string }> {
+  async trash(dir: string, account: string): Promise<{ batch: string }> {
     const at = resolve(dir)
     if (this.isOpen(at)) throw new KernelError('refused', '先打开其他项目')
     if (!this.#inProjectsFolder(at)) throw new KernelError('refused', '只能删除项目文件夹里的项目；其他位置的项目可以从列表中移除')
@@ -262,16 +274,19 @@ export class Projects {
     const trash = join(this.#projects, TRASH)
     const batch = await newBatch(trash, `${basename(at)}-`)
     await rename(at, join(trash, batch))
-    const recent = this.#recent()
+    const recent = this.#recent(account)
     if (recent.includes(at)) {
       this.#trashedAt.set(batch, recent.indexOf(at))
-      await this.#saveRecent(recent.filter((d) => d !== at))
+      await this.#saveRecent(
+        account,
+        recent.filter((d) => d !== at),
+      )
     }
     return { batch }
   }
 
   /** Moves a trashed project back into the projects folder, under a free name when its own was taken since. */
-  async restore(batch: string): Promise<void> {
+  async restore(batch: string, account: string): Promise<void> {
     const name = TRASH_BATCH.exec(batch)?.[1]
     const from = join(this.#projects, TRASH, batch)
     const there =
@@ -289,8 +304,8 @@ export class Projects {
     const at = this.#trashedAt.get(batch)
     this.#trashedAt.delete(batch)
     if (at !== undefined) {
-      const recent = this.#recent()
-      await this.#saveRecent([...recent.slice(0, at), dir, ...recent.slice(at)])
+      const recent = this.#recent(account)
+      await this.#saveRecent(account, [...recent.slice(0, at), dir, ...recent.slice(at)])
     }
   }
 }

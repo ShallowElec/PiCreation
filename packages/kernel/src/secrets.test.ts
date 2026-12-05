@@ -1,13 +1,20 @@
 import { existsSync } from 'node:fs'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { randomBytes } from 'node:crypto'
+import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import type * as Os from 'node:os'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { keychainVault, machineVault, type Keychain } from './secrets'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { keyFile, keychainVault, machineVault, vaultWithoutKeychain, type Keychain } from './secrets'
+
+/** The machine's name, which a new container of a server changes. */
+const host = vi.hoisted(() => ({ name: 'box-1' }))
+vi.mock('node:os', async (original) => ({ ...(await original<typeof Os>()), hostname: () => host.name }))
 
 let dir = ''
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-secrets-'))
+  host.name = 'box-1'
 })
 afterEach(() => rm(dir, { recursive: true, force: true }))
 
@@ -44,5 +51,27 @@ describe('keychainVault', () => {
       'acme.cloud': { apiKey: 'sk-1' },
       'picreation.ssh.key': { privateKey: 'PEM' },
     })
+  })
+})
+
+describe('keyFile', () => {
+  it('opens the vault after the machine’s name changed, as on a server’s new container, with a key only its user reads', async () => {
+    const [key, file, sealed] = [join(dir, 'vault.key'), join(dir, 'credentials.bin'), join(dir, 'credentials.keychain')]
+    const secrets = { 'acme.cloud': { apiKey: 'sk-1' } }
+    await vaultWithoutKeychain(file, sealed, keyFile(key)).save(secrets)
+    host.name = 'box-2'
+    expect(await vaultWithoutKeychain(file, sealed, keyFile(key)).load()).toEqual(secrets)
+    expect((await stat(key)).mode & 0o777).toBe(0o600)
+  })
+
+  it.each([
+    ['empty', Buffer.alloc(0), 0o600],
+    ['cut short', randomBytes(16), 0o600],
+    ['readable by others', randomBytes(32), 0o644],
+  ])('refuses a key file that is %s, naming it', async (_, bytes, mode) => {
+    const key = join(dir, 'vault.key')
+    await writeFile(key, bytes)
+    await chmod(key, mode)
+    await expect(keyFile(key)()).rejects.toThrow(key)
   })
 })

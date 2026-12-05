@@ -63,7 +63,7 @@ import { createServer as createSecureServer, type Server as SecureServer } from 
 import type { AddressInfo } from 'node:net'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { acceptsAdmin } from './admin'
-import { shownTo } from './ask'
+import { isPersonChannel } from './personal'
 import { BUNDLE_LIMIT } from './bundle'
 import { PRINCIPAL_HEADER, principalFor, refusal } from './auth'
 import type { FileStore } from './fileStore'
@@ -75,8 +75,7 @@ import { callerOf, type WorkerJobs } from './workerJobs'
 import { sendFetchResponse, toFetchRequest } from './mcp/fetch'
 import { mcpRefusal } from './mcp/server'
 import type { TlsFiles } from './shared/admin'
-import type { PendingAsk } from './shared/ask'
-import { CALLS, CHANNELS, EVENTS, PROTOCOL, type Hello, type Update } from './shared/api'
+import { CALLS, CHANNELS, EVENTS, PROTOCOL, type Events, type Hello, type Update } from './shared/api'
 import type { Principal, Scope } from './shared/auth'
 import { ASSET_TYPES } from './shared/image'
 import { ACCOUNT_HEADER } from './shared/calls/worker'
@@ -568,16 +567,16 @@ export async function serve(
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
     // A first line, so the page's EventSource opens now rather than at the first event.
     res.write(': connected\n\n')
+    const hearer = { principal, client: client ?? undefined }
     const stops = CHANNELS.filter((channel) => principal.scopes.includes(EVENTS[channel].scope)).map((channel) =>
       kernel.on(channel, (payload) => {
-        // A question for a scope the page lacks is not shown to it, as it may not answer it. A change names the steps
+        // A person channel's news is made for this principal and page, questions included. A change names the steps
         // this principal's own undo and redo would take, which for anyone but the owner are only their own.
-        const shown =
-          channel === 'asks'
-            ? shownTo(payload as PendingAsk[], principal)
-            : channel === 'update' && principal.kind !== 'owner'
-              ? { ...(payload as Update), history: kernel.historyOf(principal) }
-              : payload
+        const shown = isPersonChannel(channel)
+          ? kernel.personal(channel, payload as Events[typeof channel], hearer)
+          : channel === 'update' && principal.kind !== 'owner'
+            ? { ...(payload as Update), history: kernel.historyOf(principal) }
+            : payload
         res.write(`event: ${channel}\ndata: ${JSON.stringify(shown)}\n\n`)
       }),
     )

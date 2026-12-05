@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { OWNER } from './auth'
 import { gpuRunner } from './gpu/fixes'
 import { KeptRuns } from './keptRuns'
 import { LEDGER, Ledger } from './ledger'
@@ -59,7 +60,8 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
       // A selection answers the page's call; nothing cancels it, and it reports no progress.
       task: (call, dir) => backends.task(call, dir, new AbortController().signal, () => undefined),
       checkTask: (call) => backends.checkTask(call),
-      newRecipe: () => newPictureRecipe(parts.settings(), backends.info()),
+      // The bus's commands name no person, so a picture made without a recipe takes the owner's defaults.
+      newRecipe: () => newPictureRecipe(parts.settings(OWNER), backends.info()),
       provenance: (job) => {
         const made = backends.provenance(job)
         return made && { app: version, ...made }

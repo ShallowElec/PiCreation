@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import type { AssetFile } from '../assetUsage'
+import { accountOf } from '../auth'
 import { embeddedRecipe } from '../embedded'
 import { fetchPicture } from '../fetchPicture'
 import { jailed } from '../jail'
@@ -25,7 +26,7 @@ export function assetsRoutes({ current, backends, settings, shares, formats, lib
 
   return {
     importUrl: async (url) => current().project.putAsset(await fetchPicture(url)),
-    async pictureInfo(asset) {
+    async pictureInfo(asset, ctx) {
       const path = current().project.assetPath(asset)
       if (!path) throw new KernelError('not-found', `no asset ${asset}`)
       const meta = await (await loadSharp())(path).metadata()
@@ -33,7 +34,7 @@ export function assetsRoutes({ current, backends, settings, shares, formats, lib
       const { width, height } = meta.autoOrient
       const backend = backends.info()
       const fit = (v: number) => Math.min(4096, Math.max(64, v))
-      const base = { ...defaultRecipe(settings(), backend), width: fit(width), height: fit(height) }
+      const base = { ...defaultRecipe(settings(accountOf(ctx.principal)), backend), width: fit(width), height: fit(height) }
       const type = PICTURE_TYPES[asset.split('.').pop() ?? ''] ?? ''
       const found = await embeddedRecipe(formats, path, type, base, offersFor(backend, base.model))
       if (!found) return { width, height, recipe: null }
