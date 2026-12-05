@@ -12,8 +12,9 @@ import { roleHue } from '@picreation/kernel/shared/roles'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
 import { Film, Heart, Pencil, Picture, Plugin } from '../icons'
 import { PluginMount } from '../plugins/PluginMount'
-import { useStore, type Store } from '../store'
+import { holds, useStore, type Store } from '../store'
 import type { Rect } from './camera'
+import { CancelRun, ControlRow, Failed, LikeButton, PromptField, ResultsStrip, SoloControls, type CardActions } from './CardControls'
 import { Clip, PulseRing, seeThrough, useDecodedSrc, type DropZones } from './ImageNode'
 import type { Tier } from './lod'
 import { MissingWhy } from './MissingNode'
@@ -106,6 +107,8 @@ interface CardProps {
   /** The width of thumbnail the media loads, or null for its full file. */
   thumb: ThumbWidth | null
   selected: boolean
+  /** It is the one thing selected: its prompt is a field, and its control row, results and run button show. */
+  solo: boolean
   freshness: Freshness
   /** A line or file being dragged onto it: the port it snaps to, and why each port would refuse it. */
   drop: DropZones | null
@@ -123,15 +126,20 @@ interface CardProps {
   dimmed: boolean
   /** The agent's running turn has written to it. */
   agent: boolean
+  actions: CardActions
 }
 
 /** The state a card's run is in, as a class: a block's bar and a dot's ring take its colour. */
 const runClass = (run: RunState | undefined): string => (run ? ` ${run.state}` : '')
 
 function PictureCardView(props: CardProps) {
-  const { store, id, rect, tier, thumb, selected, freshness, drop, wired, feeds, takes, away, pulse, dimmed, agent } = props
+  const { store, id, rect, tier, thumb, selected, solo, freshness, drop, wired, feeds, takes, away, pulse, dimmed, agent, actions } = props
   const node = useStore(store, (s) => s.doc.nodes[id])
   const run = useStore(store, (s) => s.runs.get(id))
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const mayRun = useStore(store, (s) => holds(s, 'run'))
+  // Only the one card selected reads it: the whole recipe bar then shows under it in place of its own controls.
+  const fullBar = useStore(store, (s) => solo && s.fullBar)
   const p = useMemo(() => readImage(node), [node])
   const result = p && shownResult(p)
   const clip = result?.kind === 'video' ? result : undefined
@@ -171,6 +179,10 @@ function PictureCardView(props: CardProps) {
     )
 
   const older = p.results.length - 1
+  const recipe = tier === 'full' ? p.recipe : null
+  // Several selected, no card grows; the one selected keeps its controls with the pointer gone, a hovered one only then.
+  const controls = !!recipe && !fullBar && (solo || (hovered && !selected))
+  const prompt = <Prompt p={p} />
   return (
     <div className={className} data-node={id} data-tier={tier} style={placed(rect, tier)}>
       <TitleRow icon={video ? <Film /> : <Picture />} name={p.name}>
@@ -209,13 +221,47 @@ function PictureCardView(props: CardProps) {
             )}
             <RunBadge run={run} />
             {older > 0 && <span className="card2d-count">{p.results.length}</span>}
+            {hovered && mayEdit && tier === 'full' && result && <LikeButton store={store} id={id} liked={liked} />}
             {busy && (
               <span className="card2d-progress">
                 <i style={{ width: `${run.state === 'running' ? Math.round(run.progress * 100) : 0}%` }} />
               </span>
             )}
           </div>
-          {tier === 'full' && <Prompt p={p} />}
+          {controls && solo && older > 0 && <ResultsStrip id={id} p={p} mayEdit={mayEdit} review={() => actions.review(id)} />}
+          {tier === 'full' && (
+            <div className="card2d-body">
+              <div className="card2d-line">
+                {controls && solo && recipe ? (
+                  <fieldset disabled={!mayEdit}>
+                    <PromptField store={store} id={id} recipe={recipe} {...(mayRun ? { run: () => actions.run(id) } : {})} />
+                  </fieldset>
+                ) : (
+                  prompt
+                )}
+                {busy && mayRun && <CancelRun id={id} actions={actions} />}
+              </div>
+              {run?.state === 'failed' && <Failed store={store} id={id} run={run} mayRun={mayRun} actions={actions} />}
+              {controls && recipe && (
+                <fieldset className="card2d-controls" disabled={!mayEdit}>
+                  {solo && mayRun ? (
+                    <SoloControls
+                      store={store}
+                      id={id}
+                      recipe={recipe}
+                      w={rect.w}
+                      made={p.results[p.current]?.made?.provenance}
+                      run={run}
+                      freshness={freshness}
+                      actions={actions}
+                    />
+                  ) : (
+                    <ControlRow store={store} id={id} recipe={recipe} w={rect.w} />
+                  )}
+                </fieldset>
+              )}
+            </div>
+          )}
           {p.recipe && (
             <InputPorts store={store} model={p.recipe.model} output={p.recipe.output} h={rect.h} wired={wired} takes={takes} drop={drop} />
           )}
@@ -261,15 +307,9 @@ function Badges({ p, stale, liked }: { p: ImageParams; stale: boolean; liked: bo
 /** The prompt, one line; an imported picture, which has none, says its size instead. */
 function Prompt({ p }: { p: ImageParams }) {
   const result = p.results[p.current]
-  return (
-    <div className="card2d-body">
-      {p.recipe ? (
-        <span className={`card2d-prompt${p.recipe.prompt.trim() ? '' : ' none'}`}>{p.recipe.prompt.trim() || '还没有描述'}</span>
-      ) : (
-        result && <span className="card2d-tag">{`${result.width} × ${result.height}`}</span>
-      )}
-    </div>
-  )
+  if (p.recipe)
+    return <span className={`card2d-prompt${p.recipe.prompt.trim() ? '' : ' none'}`}>{p.recipe.prompt.trim() || '还没有描述'}</span>
+  return result && <span className="card2d-tag">{`${result.width} × ${result.height}`}</span>
 }
 
 export const PictureCard = memo(PictureCardView, sameProps)

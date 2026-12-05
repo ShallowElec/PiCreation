@@ -86,7 +86,7 @@ function selectedCard() {
           near={selected}
           zoom={1}
           settledZoom={1}
-          actions={{ run: none, cancel: none, fix: none }}
+          actions={{ run: none, cancel: none, fix: none, review: none }}
           editing={null}
           link={null}
           picking={null}
@@ -138,18 +138,37 @@ function selectedCard() {
     )
   }
   const page = mount(<Scene />)
-  return { page, view, tier: () => page.tagged('div').find((a) => a['data-node'] === 'n1')?.['data-tier'] }
+  return { page, store, view, tier: () => page.tagged('div').find((a) => a['data-node'] === 'n1')?.['data-tier'] }
 }
 
-// The picture is 320 × 240. At `full` its prompt takes the 40 px under it; at `compact` it has none.
+// The picture is 320 × 240. At `full` its prompt takes the 40 px under it; at `compact` it has none. In full the bar shows
+// only as the card's ⚙ asks.
 it.each([
   ['65 %, inside the hysteresis band below full, under its prompt', 0.65, 'full', 280],
   ['50 %, under its picture once the card steps down', 0.5, 'compact', 240],
 ])('a selected card’s recipe bar sits by the card as drawn once a zoom to %s', async (_, z, drawn, y) => {
-  const { page, view, tier } = selectedCard()
-  await page.settle()
+  const { page, store, view, tier } = selectedCard()
+  await page.settle(() => store.set({ fullBar: true }))
   await page.settle(() => view.setCamera({ x: 0, y: 0, z }))
   await page.settle(() => vi.advanceTimersByTime(120))
   expect(tier()).toBe(drawn)
   expect(page.styleOf('recipe-anchor')?.transform).toMatch(new RegExp(`^translate\\(160px, ${y}px\\)`))
+})
+
+/** The buttons that run the picture, by what they say: the card's and the recipe bar's. */
+const runButtons = (page: ReturnType<typeof selectedCard>['page']) => page.said().filter((b) => b.includes('生成'))
+
+it('a card drawn in full holds the one run button, and its ⚙ hands it with the rest to the recipe bar and back', async () => {
+  const { page } = selectedCard()
+  await page.settle()
+  const onCard = { bar: page.styleOf('recipe-anchor') !== undefined, runs: runButtons(page).length }
+  await page.click('更多设置：种子、不要出现、对比和细节')
+  const toBar = { bar: page.styleOf('recipe-anchor') !== undefined, runs: runButtons(page).length }
+  await page.click('收起到卡片')
+  const back = { bar: page.styleOf('recipe-anchor') !== undefined, runs: runButtons(page).length }
+  expect([onCard, toBar, back]).toEqual([
+    { bar: false, runs: 1 },
+    { bar: true, runs: 1 },
+    { bar: false, runs: 1 },
+  ])
 })

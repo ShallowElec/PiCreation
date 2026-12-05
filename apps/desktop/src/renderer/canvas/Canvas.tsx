@@ -11,6 +11,7 @@ import type { Cell } from '@picreation/kernel/shared/sweep'
 import * as act from '../actions'
 import { useSearchHits } from '../chrome/SearchPanel'
 import { isLocalGpuBusy } from '../gpuBusy'
+import { motionOff } from '../motion'
 import { quietSparkles } from '../sparkle'
 import { useEditSteps, useKeymap, useWhenContext } from '../registry'
 import { useNarrow } from '../narrow'
@@ -20,6 +21,7 @@ import { intersects } from './geometry'
 import { masking } from './EditLayer'
 import { Ground } from './Ground'
 import { statusLine } from './ImageNode'
+import type { CardActions } from './CardControls'
 import { useDetailLayers } from './Layers'
 import { BarsLayer } from './layers/BarsLayer'
 import { EdgeEnds, EdgesLayer, lines, type Line } from './layers/EdgesLayer'
@@ -49,6 +51,8 @@ import { useView, type View } from './view'
 import { useViewChannel } from './viewReport'
 import { Wires } from './wires'
 
+/** No wire flows. */
+const NO_FLOW: ReadonlySet<string> = new Set()
 /** What the first picture is suggested to be, ready to send with Enter or change. */
 const FIRST_PROMPT = '黄昏时分海边的灯塔，温暖的光线'
 /** Zoom `z` rounded to half steps, so what follows it changes only every half step, not on every frame of a zoom. */
@@ -196,6 +200,14 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     steps,
   })
   const { actions, variant, details, setDetails, openDepth, enterEdit, canEdit, exitEdit, chooseStep, drawFrom } = edit
+  // A card's run button runs as ⌘↵ does, with the models picked in its bar too, and its strip reviews; both change with
+  // every render, the cards' actions must not, or every card would draw again.
+  const cardTargets = useRef({ run: runPicture, review: reviewing.commands.open })
+  cardTargets.current = { run: runPicture, review: reviewing.commands.open }
+  const cardActions = useMemo<CardActions>(
+    () => ({ ...actions, run: (id) => cardTargets.current.run(id), review: (id) => cardTargets.current.review([id]) }),
+    [actions],
+  )
 
   const { pulled, back, focusLayer } = useDepthCards({ view, openNode, layer, layers })
   // A window that turns into a phone's shows the details as the bar's tabs, so a stack open in depth folds back.
@@ -375,6 +387,9 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   // The world's layers draw things where the document has them; the glide shifts what moves (usePositionGlide).
   const edges = lines(doc, hidden, restOf, draft, ghost)
   linesRef.current = edges
+  // What runs flows along the wires into it, as the old canvas's lines show it, and stands still as they do.
+  const running = useMemo(() => new Set([...runs.values()].flatMap((r) => (r.state === 'running' ? [r.node] : []))), [runs])
+  const flowing = quiet || motionOff() ? NO_FLOW : running
   // The 2D canvas's wires are hidden as the old canvas's lines are: in depth, editing one picture, comparing, reviewing.
   const wiresShown = canvas2d && !openNode && !editing && !comparing && !review && !projects.shown
   useLayoutEffect(() =>
@@ -385,6 +400,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       wire: edgeSelected,
       drawing: () => (gestureRef.current?.kind === 'link' ? gestureRef.current : null),
       tierOf: tiers.of,
+      flowing,
     }),
   )
   const link = gesture?.kind === 'link' ? gesture : null
@@ -481,7 +497,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 near={inReach}
                 zoom={zoom}
                 settledZoom={settledZoom}
-                actions={actions}
+                actions={cardActions}
                 editing={editing?.node ?? null}
                 link={link}
                 picking={port.picking}

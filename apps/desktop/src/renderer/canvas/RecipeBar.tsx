@@ -10,7 +10,7 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { Cost, ModelRef } from '@picreation/plugin-api'
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { assetUrl, thumbUrl, type BackendInfo, type RunState } from '@picreation/kernel/shared/api'
+import { assetUrl, thumbUrl, type BackendInfo, type BackendModel, type RunState } from '@picreation/kernel/shared/api'
 import {
   canMake,
   currentResult,
@@ -41,7 +41,7 @@ import * as act from '../actions'
 import { api } from '../bridge'
 import { useMachines } from '../chrome/settings/Machines'
 import { PLUGIN_STATE } from '../chrome/settings/Plugins'
-import { CancelButton, Heart, IconButton, Import, Layers, Pencil, RunButton, Stack, Variant } from '../icons'
+import { CancelButton, Heart, IconButton, Import, Layers, Pencil, RunButton, Settings, Stack, Variant } from '../icons'
 import { costText, modelName, priceText, runSeconds, tierName } from '../labels'
 import { useNarrow } from '../narrow'
 import { placeAt } from '../places/places'
@@ -71,7 +71,80 @@ const FRAME_RATES = [12, 24, 30]
 
 const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a)
 /** A size's shape, e.g. 16:9. */
-const shapeOf = (width: number, height: number) => `${width / gcd(width, height)}:${height / gcd(width, height)}`
+export const shapeOf = (width: number, height: number) => `${width / gcd(width, height)}:${height / gcd(width, height)}`
+
+/** The sizes `model` takes, by their shape, or the usual ones when it does not say. */
+const sizesOf = (model: BackendModel | undefined) =>
+  model?.limits?.sizes?.map((s) => ({ label: shapeOf(s.width, s.height), ...s })) ?? SIZES
+
+/** What the size chip says: the recipe's shape among the sizes its model takes, or its size in px when none is it. */
+function sizeLabel(model: BackendModel | undefined, recipe: Recipe): string {
+  const size = sizesOf(model).find((s) => s.width === recipe.width && s.height === recipe.height)
+  return size ? size.label : `${recipe.width}×${recipe.height}`
+}
+
+/** What a chip's menu gets: the recipe's model as its backend has it, how to change the recipe, and how to close. */
+interface ItemsProps {
+  model: BackendModel | undefined
+  recipe: Recipe
+  set(patch: Partial<Recipe>): void
+  close(): void
+}
+
+/** The 档位 chip's menu: each tier of the model, with its price where the backend gives one. */
+export function TierItems({ model, recipe, set, close }: ItemsProps) {
+  return model?.tiers.map((tier) => {
+    const cost = model.prices?.find((p) => p.tier === tier)
+    return (
+      <MenuItem
+        key={tier}
+        picked={tier === recipe.tier}
+        onPick={() => {
+          set({ tier })
+          close()
+        }}
+      >
+        {tierName(tier)}
+        {cost && <span className="quiet-inline">{priceText(cost)}</span>}
+      </MenuItem>
+    )
+  })
+}
+
+/** The size chip's menu: each size the model takes, by its shape and its px. */
+export function SizeItems({ model, recipe, set, close }: ItemsProps) {
+  return sizesOf(model).map((s) => (
+    <MenuItem
+      key={s.label}
+      picked={s.width === recipe.width && s.height === recipe.height}
+      onPick={() => {
+        set({ width: s.width, height: s.height })
+        close()
+      }}
+    >
+      {s.label}
+      <span className="quiet-inline">
+        {s.width}×{s.height}
+      </span>
+    </MenuItem>
+  ))
+}
+
+/** The 时长 chip's menu: each length a video of the model can be. */
+export function DurationItems({ model, recipe, set, close }: ItemsProps) {
+  return (model?.limits?.durations ?? DURATIONS).map((d) => (
+    <MenuItem
+      key={d}
+      picked={d === recipe.duration}
+      onPick={() => {
+        set({ duration: d })
+        close()
+      }}
+    >
+      {d} 秒
+    </MenuItem>
+  ))
+}
 
 /** What a run can make, as the chip names it. */
 const OUTPUTS = [
@@ -235,14 +308,11 @@ function Bar({
   const at = placeOf(backend, recipe.model)
   const places = placesOf(backend, recipe.model)
   const blocked = runBlocker(backend, recipe.model)
-  const price = (tier: string) => model?.prices?.find((p) => p.tier === tier)
   const keys = (close: () => void) => (plugin: string) => {
     close()
     onKeys(plugin)
   }
   const limits = model?.limits
-  const sizes = limits?.sizes?.map((s) => ({ label: shapeOf(s.width, s.height), ...s })) ?? SIZES
-  const size = sizes.find((s) => s.width === recipe.width && s.height === recipe.height)
   // What the backend's models can make, and what the recipe makes now, so a video can be turned back into a picture
   // on a backend that makes no videos.
   const outputs = OUTPUTS.filter(({ output }) => output === recipe.output || backend.models.some((m) => canMake(backend, m.id, output)))
@@ -378,61 +448,15 @@ function Bar({
           )}
           {model && model.tiers.length > 1 && (
             <Chip label={<Named name="档位">{tierName(recipe.tier)}</Named>} title="档位：质量和速度">
-              {(close) =>
-                model.tiers.map((tier) => {
-                  const cost = price(tier)
-                  return (
-                    <MenuItem
-                      key={tier}
-                      picked={tier === recipe.tier}
-                      onPick={() => {
-                        set({ tier })
-                        close()
-                      }}
-                    >
-                      {tierName(tier)}
-                      {cost && <span className="quiet-inline">{priceText(cost)}</span>}
-                    </MenuItem>
-                  )
-                })
-              }
+              {(close) => <TierItems model={model} recipe={recipe} set={set} close={close} />}
             </Chip>
           )}
-          <Chip label={size ? size.label : `${recipe.width}×${recipe.height}`} title={`尺寸 ${recipe.width}×${recipe.height}`}>
-            {(close) =>
-              sizes.map((s) => (
-                <MenuItem
-                  key={s.label}
-                  picked={s === size}
-                  onPick={() => {
-                    set({ width: s.width, height: s.height })
-                    close()
-                  }}
-                >
-                  {s.label}
-                  <span className="quiet-inline">
-                    {s.width}×{s.height}
-                  </span>
-                </MenuItem>
-              ))
-            }
+          <Chip label={sizeLabel(model, recipe)} title={`尺寸 ${recipe.width}×${recipe.height}`}>
+            {(close) => <SizeItems model={model} recipe={recipe} set={set} close={close} />}
           </Chip>
           {video && (
             <Chip label={`${recipe.duration} 秒`} title="视频时长">
-              {(close) =>
-                (limits?.durations ?? DURATIONS).map((d) => (
-                  <MenuItem
-                    key={d}
-                    picked={d === recipe.duration}
-                    onPick={() => {
-                      set({ duration: d })
-                      close()
-                    }}
-                  >
-                    {d} 秒
-                  </MenuItem>
-                ))
-              }
+              {(close) => <DurationItems model={model} recipe={recipe} set={set} close={close} />}
             </Chip>
           )}
           {video && (
@@ -627,7 +651,7 @@ const needKey = (need: Need, i: number) => `${i}:${needName(need)}:${need.kind =
  * Whether the recipe can run here: 就绪, 检查中 while a plugin starts, or how many things it lacks, each in its menu
  * with what gets it. Nothing when the recipe names no model, which the bar's status already explains.
  */
-function ReadinessChip({ store, state, onUse }: { store: Store; state: Readiness; onUse: () => void }) {
+export function ReadinessChip({ store, state, onUse }: { store: Store; state: Readiness; onUse: () => void }) {
   if (!state) return null
   if ('ready' in state || 'checking' in state) {
     return (
@@ -730,7 +754,7 @@ function withCheck(status: { text: string; bad: boolean } | null, checks: ModelC
 }
 
 /** About how long a run takes and what it costs. */
-interface Estimated {
+export interface Estimated {
   seconds?: number
   costs: Cost[]
 }
@@ -739,7 +763,7 @@ interface Estimated {
  * What the backends' checks say a run takes and costs, summed over the models it makes the recipe with, on the backend
  * each runs on. A run of several makes each with a request of its own, so it costs that many times one.
  */
-function checked(checks: ModelCheck[] | null, count: number): Estimated | null {
+export function checked(checks: ModelCheck[] | null, count: number): Estimated | null {
   const fine = checks?.filter((c) => c.result.ok) ?? []
   const timed = fine.flatMap((c) => c.result.seconds ?? [])
   return {
@@ -764,7 +788,7 @@ function Estimate({ estimate }: { estimate: Estimated | null }) {
 }
 
 /** What fixes a blocked run: where a platform's key is filled in, or the engines. Another backend is the 运行于 chip. */
-function Fix({ store, blocker, onKeys }: { store: Store; blocker: PlaceBlocker; onKeys(plugin: string): void }) {
+export function Fix({ store, blocker, onKeys }: { store: Store; blocker: PlaceBlocker; onKeys(plugin: string): void }) {
   const { fix, plugin } = blocker
   if (fix === 'key' && plugin)
     return (
@@ -804,6 +828,7 @@ export function NodeBar({
   onModels,
   onSweep,
   onReview,
+  onFold,
 }: {
   store: Store
   id: string
@@ -824,6 +849,8 @@ export function NodeBar({
   onSweep(cells: Cell[], title: string): void
   /** Reviews the picture's results. */
   onReview(): void
+  /** Gives the picture's prompt, controls and run button back to its node card, for a bar that shows in their place. */
+  onFold?: () => void
 }) {
   // A phone's screen has no room for the stack, so there the details are the bar's tabs whatever the preference says.
   const narrow = useNarrow()
@@ -1033,6 +1060,11 @@ export function NodeBar({
           {depthView && (
             <IconButton label={`细节：采样、LoRA、模型和输入 ${key('openDepth')}`} onClick={onOpen}>
               <Layers />
+            </IconButton>
+          )}
+          {onFold && (
+            <IconButton label="收起到卡片" onClick={onFold}>
+              <Settings />
             </IconButton>
           )}
           {mayRun && !busy && blocked && <Fix store={store} blocker={blocked} onKeys={keys} />}

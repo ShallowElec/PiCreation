@@ -1,7 +1,9 @@
 import type { PluginInfo, RunState, Session } from '@picreation/kernel/shared/api'
+import type { Scope } from '@picreation/kernel/shared/auth'
 import { defaultRecipe, IMAGE, type Freshness, type ImageParams } from '@picreation/kernel/shared/image'
 import type { ComponentProps } from 'react'
 import { expect, it, vi } from 'vitest'
+import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { OtherCard, PictureCard } from './NodeCard'
@@ -42,12 +44,29 @@ const picture = (params: Partial<ImageParams> = {}) => ({
 
 /** What model `m` can do: make a picture, from references and over another, but follow no layout. */
 const backend = {
-  models: [{ id: 'm', backend: 'b', capabilities: ['text-to-image', 'image-to-image', 'references'] }],
-  backends: [{ id: 'b', offers: { controls: [] } }],
+  models: [{ id: 'm', name: 'SDXL', backend: 'b', tiers: [''], capabilities: ['text-to-image', 'image-to-image', 'references'] }],
+  backends: [{ id: 'b', name: '本机', ready: true, offers: { controls: [] } }],
+  runsOn: {},
 }
 
-const storeWith = (node = picture(), runs: RunState[] = []) =>
-  new Store({ document: { nodes: { n1: node }, edges: {} }, rev: 0, runs, backend } as unknown as Session, { state: 'idle' })
+const storeWith = (node = picture(), runs: RunState[] = [], scopes: Scope[] = ['view', 'edit', 'run'], info: object = backend) =>
+  new Store(
+    {
+      document: { nodes: { n1: node }, edges: {} },
+      rev: 0,
+      runs,
+      backend: info,
+      principal: { scopes },
+      contributions: { entries: [] },
+      models: { models: [] },
+      plugins: { plugins: [], problems: [] },
+      preferences: {},
+    } as unknown as Session,
+    { state: 'idle' },
+  )
+
+/** What the canvas does when a card asks it to run, cancel, fix or review a picture. */
+const actions = { run: vi.fn(), cancel: vi.fn(), fix: vi.fn(), review: vi.fn() }
 
 const card = (store: Store, props: Partial<ComponentProps<typeof PictureCard>> = {}) => (
   <PictureCard
@@ -57,6 +76,7 @@ const card = (store: Store, props: Partial<ComponentProps<typeof PictureCard>> =
     tier="full"
     thumb={256}
     selected={false}
+    solo={false}
     freshness="fresh"
     drop={null}
     wired=""
@@ -66,6 +86,7 @@ const card = (store: Store, props: Partial<ComponentProps<typeof PictureCard>> =
     pulse={null}
     dimmed={false}
     agent={false}
+    actions={actions}
     {...props}
   />
 )
@@ -232,4 +253,107 @@ it('a plugin’s card the canvas draws again with the same values does not draw 
   const before = drawn.boxes
   await page.settle(() => page.show(card()))
   expect(drawn.boxes).toBe(before)
+})
+
+/** The card of `n1` drawn in full on `store` as the one picture selected. */
+const soloCard = (store: Store, props: Partial<ComponentProps<typeof PictureCard>> = {}) =>
+  card(store, { selected: true, solo: true, ...props })
+
+it.each<[string, Partial<ComponentProps<typeof PictureCard>>, Scope[], { field: boolean; row: boolean; run: boolean }]>([
+  ['the one picture selected', { selected: true, solo: true }, ['view', 'edit', 'run'], { field: true, row: true, run: true }],
+  [
+    'a picture selected with others, which does not grow',
+    { selected: true },
+    ['view', 'edit', 'run'],
+    { field: false, row: false, run: false },
+  ],
+  ['a picture not selected', {}, ['view', 'edit', 'run'], { field: false, row: false, run: false }],
+  [
+    'the one selected, on a page that may not run',
+    { selected: true, solo: true },
+    ['view', 'edit'],
+    { field: true, row: true, run: false },
+  ],
+])('%s shows its prompt field, control row and run button only as it should', async (_, props, scopes, shows) => {
+  const page = mount(card(storeWith(picture(), [], scopes), props))
+  await page.settle()
+  expect({
+    field: page.tagged('textarea').length === 1,
+    row: page.said().includes('更多设置：种子、不要出现、对比和细节'),
+    run: page.said().includes('再生成一张'),
+  }).toEqual(shows)
+})
+
+it.each([
+  [320, 2],
+  [479, 2],
+  [480, 1],
+])('a card %i px wide lays its controls out in %i rows', async (w, rows) => {
+  const page = mount(soloCard(storeWith(picture({ size: w })), { rect: { x: 0, y: 0, w, h: 240 } }))
+  await page.settle()
+  expect(page.tagged('div').filter((a) => a.class === 'card2d-row')).toHaveLength(rows)
+})
+
+it('the count stepper asks for one more picture per run', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const page = mount(soloCard(storeWith()))
+  await page.settle()
+  await page.click('多一张')
+  expect(execute).toHaveBeenCalledWith({ command: 'image.setRecipe', args: { id: 'n1', recipe: { count: 2 } } })
+})
+
+it('a model offered in two places and not given one yet asks where it runs, and cannot run until it is told', async () => {
+  const two = {
+    ...backend,
+    models: [...backend.models, { ...backend.models[0], backend: 'c' }],
+    backends: [...backend.backends, { id: 'c', name: '机房', ready: true, offers: { controls: [] } }],
+  }
+  const page = mount(soloCard(storeWith(picture(), [], undefined, two)))
+  await page.settle()
+  const run = page.tagged('button').find((b) => b.class === 'card2d-run')
+  expect({ place: page.said().includes('选择运行位置'), disabled: run?.disabled !== undefined, why: run?.title }).toEqual({
+    place: true,
+    disabled: true,
+    why: '请先选择在哪里运行',
+  })
+})
+
+it('a card whose run is under way offers to cancel it in place of its run button', async () => {
+  actions.cancel.mockClear()
+  const page = mount(soloCard(storeWith(picture(), [{ node: 'n1', state: 'running', progress: 0.2 }])))
+  await page.settle()
+  await page.click('取消')
+  expect({ run: page.said().includes('再生成一张'), cancelled: actions.cancel.mock.calls }).toEqual({ run: false, cancelled: [['n1']] })
+})
+
+it('a failed card, selected or not, says why with 重试 and the kernel’s fixes, each of which it hands to the canvas', async () => {
+  actions.run.mockClear()
+  actions.fix.mockClear()
+  const page = mount(card(storeWith(picture(), [{ node: 'n1', state: 'failed', message: '显存不足', fixes: [{ label: '降低尺寸' }] }])))
+  await page.settle()
+  await page.click('重试')
+  await page.click('降低尺寸')
+  expect({ why: page.text().includes('显存不足'), run: actions.run.mock.calls, fix: actions.fix.mock.calls }).toEqual({
+    why: true,
+    run: [['n1']],
+    fix: [['n1', 0]],
+  })
+})
+
+it('the one picture selected lists its results under its picture, one to show on a click and all to review', async () => {
+  actions.review.mockClear()
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const page = mount(soloCard(storeWith(picture({ results: [result, { ...result, liked: true }, result], current: 0 }))))
+  await page.settle()
+  await page.click('第 3 张')
+  await page.click('检阅全部 3 个结果')
+  expect({
+    strip: page.said().filter((b) => b.startsWith('第 ')),
+    shown: execute.mock.calls.at(-1)?.[0],
+    reviewed: actions.review.mock.calls,
+  }).toEqual({
+    strip: ['第 1 张', '第 2 张，喜欢', '第 3 张'],
+    shown: { command: 'node.setParams', args: { id: 'n1', params: { current: 2 } } },
+    reviewed: [['n1']],
+  })
 })

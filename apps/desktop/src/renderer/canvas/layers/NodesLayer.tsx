@@ -6,7 +6,8 @@ import { memo, useEffect, useLayoutEffect, useMemo, type ComponentProps } from '
 import { useStore, type Store } from '../../store'
 import type { Rect } from '../camera'
 import type { Frame } from '../EditLayer'
-import { ImageNode, type DropZones, type NodeActions } from '../ImageNode'
+import type { CardActions } from '../CardControls'
+import { ImageNode, type DropZones } from '../ImageNode'
 import { LayerCards, type Flight } from '../Layers'
 import { lodOf, type CardTiers } from '../lod'
 import { MissingNode, NodeBoundary } from '../MissingNode'
@@ -106,7 +107,7 @@ export function NodesLayer({
   zoom: number
   /** The settled zoom in half steps, which picks the width of a picture's thumbnail once a zoom stops. */
   settledZoom: number
-  actions: NodeActions
+  actions: CardActions
   /** The picture being edited on its own. */
   editing: string | null
   link: { from: string; target: string | null; zone: Role; rewire?: string } | null
@@ -217,6 +218,7 @@ export function NodesLayer({
                 tier={tier}
                 thumb={tier === 'full' || tier === 'compact' ? steppedWidth(rect.w * settled, window.devicePixelRatio) : THUMB_WIDTHS[0]}
                 selected={selected.has(id)}
+                solo={solo === id}
                 freshness={freshness(doc, id)}
                 drop={zonesOn === id ? zones : null}
                 wired={inputs.get(id) ?? ''}
@@ -226,6 +228,7 @@ export function NodesLayer({
                 pulse={pulsed?.id === id ? pulsed : null}
                 dimmed={found !== null && !found.has(id)}
                 agent={touched.has(id)}
+                actions={actions}
               />
             </NodeBoundary>
           )

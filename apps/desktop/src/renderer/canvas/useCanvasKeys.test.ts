@@ -1,5 +1,6 @@
 import type { Session } from '@picreation/kernel/shared/api'
 import { expect, it, vi } from 'vitest'
+import { api } from '../bridge'
 import { Store } from '../store'
 import { keyHandlers } from './useCanvasKeys'
 
@@ -30,4 +31,26 @@ it.each([
 
 it.each(['add', 'selectTool', 'panTool'] as const)('on the old canvas %s does nothing', (command) => {
   expect(press(command, false, 'select')).toEqual({ tool: 'select', adding: false, kept: false })
+})
+
+it.each<[string, boolean, number, 'previousResult' | 'nextResult', number | null]>([
+  ['→ shows the next result', true, 0, 'nextResult', 1],
+  ['← shows the one before', true, 1, 'previousResult', 0],
+  ['→ stops at the newest', true, 2, 'nextResult', null],
+  ['← stops at the first', true, 0, 'previousResult', null],
+  ['the old canvas leaves the arrows alone', false, 0, 'nextResult', null],
+])('on the selected card %s', async (_, canvas2d, current, command, shown) => {
+  const execute = vi
+    .spyOn(api, 'execute')
+    .mockClear()
+    .mockResolvedValue({ ok: true, rev: 1 } as never)
+  const store = new Store({ runs: [], preferences: { canvas2d } } as unknown as Session, { state: 'idle' })
+  const p = { results: [{}, {}, {}], current }
+  const scene = { solo: 'n1', byId: new Map([['n1', { p }]]) }
+  const { handlers } = keyHandlers({ store, scene } as unknown as Parameters<typeof keyHandlers>[0])
+  handlers[command]({} as KeyboardEvent)
+  await Promise.resolve()
+  expect(execute.mock.calls.map(([c]) => c)).toEqual(
+    shown === null ? [] : [{ command: 'node.setParams', args: { id: 'n1', params: { current: shown } } }],
+  )
 })

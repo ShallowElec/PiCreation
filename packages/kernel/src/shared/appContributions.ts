@@ -40,6 +40,9 @@ export const APP_COMMANDS = [
   { id: 'run', title: '生成所选图片', category: '图片', effect: 'run', when: 'scope.run' },
   { id: 'variant', title: '生成变体', category: '图片', effect: 'run', when: 'scope.edit && scope.run' },
   { id: 'like', title: '喜欢所选图片', category: '图片', effect: 'edit', when: 'scope.edit' },
+  // The 2D canvas's step through the selected card's results; the old canvas's bar has no keys for it.
+  { id: 'previousResult', title: '上一个结果', category: '图片', effect: 'edit', when: 'scope.edit' },
+  { id: 'nextResult', title: '下一个结果', category: '图片', effect: 'edit', when: 'scope.edit' },
   { id: 'onlyLiked', title: '只看喜欢的图片', category: '图片', effect: 'read' },
   { id: 'compare', title: '并排对比所选图片', category: '图片', effect: 'read' },
   { id: 'review', title: '检阅结果', category: '图片', effect: 'read' },
@@ -120,6 +123,8 @@ export const APP_KEYBINDINGS = [
   bind('run', ['Mod+Enter'], 'canvas'),
   bind('variant', ['Mod+D'], 'canvas'),
   bind('like', ['L'], 'selection'),
+  bind('previousResult', ['ArrowLeft'], 'selection'),
+  bind('nextResult', ['ArrowRight'], 'selection'),
   bind('onlyLiked', ['Shift+L'], 'canvas'),
   bind('compare', ['C'], 'selection'),
   bind('review', ['R'], 'selection'),
