@@ -211,9 +211,9 @@ export function usePairingCode(devices: Principal[], refresh: () => void) {
   }
 }
 
-/** A pairing code, in two groups of three to be read across a room. */
-export const PairCode = ({ code }: { code: string }) => (
-  <output className="pair-code" aria-label="配对码">
+/** A six-digit code, a pairing's or, `label`led, an invite's, in two groups of three to be read across a room. */
+export const PairCode = ({ code, label = '配对码' }: { code: string; label?: string }) => (
+  <output className="pair-code" aria-label={label}>
     {code.slice(0, 3)} {code.slice(3)}
   </output>
 )

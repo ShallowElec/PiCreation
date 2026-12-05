@@ -27,14 +27,18 @@ import { Motion } from './Motion'
 import { Network } from './Network'
 import { NewPictures } from './NewPictures'
 import { DeclaredSection } from './pluginFields'
+import { Members } from '../members/Members'
+import { Queue } from '../members/Queue'
+import { ServerSection } from '../members/ServerSection'
 import { ShareList } from './Shares'
 import { SitesSection } from './SitesSection'
 
 /**
  * The app's navigation groups, by what their sections are about: how the app behaves, which is all of settings, what
- * makes pictures, and what extends it. A group only a plugin's section names follows them.
+ * makes pictures, what extends it, and on a server its people and machine, which is all of 成员. A group only a
+ * plugin's section names follows them.
  */
-export const GROUPS = ['偏好设置', '生成', '扩展']
+export const GROUPS = ['偏好设置', '生成', '扩展', '服务器']
 
 export interface SectionDef {
   /** What `placeAt` names to open the section: bare for the app's own, `<plugin id>.<id>` for a plugin's. */
@@ -54,7 +58,10 @@ export interface SectionDef {
    * settings, `admin` for the machine's. None for one that changes nothing, shown to every page.
    */
   needs?: Extract<Scope, 'own' | 'admin'>
-  /** Shown to every page on a server whatever it `needs`, as what it shows of the server is everyone's to see, read-only. */
+  /**
+   * Shown to every page whose kernel runs on a server's worker (`serverState`) whatever it `needs`, as what it shows of
+   * the worker is everyone's to see, read-only.
+   */
   server?: true
   /** Shown only on a server (`session().server`), as what it shows is the gateway's; with `needs`, only to a page that holds it. */
   serverOnly?: true
@@ -202,16 +209,49 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     Component: ExternalAgents,
     needs: 'admin',
   },
+  {
+    id: 'members',
+    group: '服务器',
+    name: '成员',
+    intro: '使用这台服务器的人：是否在线、设备、本月的显卡时长和占用的空间；邀请新成员。',
+    Component: Members,
+    needs: 'admin',
+    serverOnly: true,
+  },
+  {
+    id: 'queue',
+    group: '服务器',
+    name: '队列',
+    intro: '所有人在服务器显卡上正在生成和排队的任务：取消其中一个，或暂停整个队列。',
+    Component: Queue,
+    needs: 'admin',
+    serverOnly: true,
+  },
+  {
+    id: 'server',
+    group: '服务器',
+    name: '服务器',
+    intro: '服务器的磁盘、显卡费率、成员下载要不要批准，以及无人使用的项目何时停止。',
+    Component: ServerSection,
+    needs: 'admin',
+    serverOnly: true,
+  },
 ]
 
 type Sections = [SectionDef, ...SectionDef[]]
 
+/** Where a page is: on a server (`session().server`), and on a kernel that runs on the server's worker (`serverState`). */
+interface SectionsOn {
+  server?: boolean
+  worker?: boolean
+}
+
 /**
  * The app's sections and those of the plugins turned on; a plugin's shows the settings and credentials it names, then
  * the component of its page module it names, on the plugin's page; only those a token of `scopes` may see, and on a
- * `server` those that show it; a `serverOnly` one only there.
+ * `worker` those that show it; a `serverOnly` one only on a `server`, whose gateway answers it with or without a worker.
  */
-export function sectionsOf(entries: readonly Contribution[], scopes: readonly Scope[], server = false): Sections {
+export function sectionsOf(entries: readonly Contribution[], scopes: readonly Scope[], on: SectionsOn = {}): Sections {
   const declared = entries.flatMap((e): SectionDef[] => {
     if (e.kind !== 'settingsSections' || !e.enabled) return []
     const { name, group, intro, icon, fields = [], component } = e.data
@@ -231,7 +271,7 @@ export function sectionsOf(entries: readonly Contribution[], scopes: readonly Sc
     return [{ id: contributionId(e), group, name, intro, Component, plugin: e.plugin, fields, needs: 'admin' }]
   })
   const [first, ...rest] = [...SECTIONS, ...declared].filter(
-    (s) => (!s.needs || scopes.includes(s.needs) || (server && s.server)) && (!s.serverOnly || server),
+    (s) => (!s.needs || scopes.includes(s.needs) || (on.worker && s.server)) && (!s.serverOnly || on.server),
   )
   if (!first) throw new Error('no settings section is open to every page')
   return [first, ...rest]
@@ -241,8 +281,9 @@ export function sectionsOf(entries: readonly Contribution[], scopes: readonly Sc
 export function useSections(store: Store): Sections {
   const { entries } = useStore(store, (s) => s.contributions)
   const scopes = useStore(store, (s) => s.principal.scopes)
-  const server = useStore(store, (s) => s.serverState !== undefined)
-  return useMemo(() => sectionsOf(entries, scopes, server), [entries, scopes, server])
+  const server = useStore(store, (s) => s.server !== undefined)
+  const worker = useStore(store, (s) => s.serverState !== undefined)
+  return useMemo(() => sectionsOf(entries, scopes, { server, worker }), [entries, scopes, server, worker])
 }
 
 /** The navigation's groups: the app's, then any other a section names, in the order they come. */

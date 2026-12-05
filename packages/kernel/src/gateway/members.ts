@@ -1,10 +1,11 @@
 /**
  * The people of a server and their devices, as the gateway's calls answer them (`shared/gateway.ts`): each person sees
  * and signs out their own devices and lets new ones join (`devices.*`, `own`), and the owner invites members, invites
- * them again and signs out anyone's device (`members.*`, `admin`). A member holds `ROLES.member`: their own projects
- * and things, and nothing of the machine's.
+ * them again, signs out anyone's device, sees who is online and what each one's folder holds, and sets how the server
+ * runs (`members.*`, `server.settings`, `admin`). A member holds `ROLES.member`: their own projects and things, and
+ * nothing of the machine's.
  */
-import { mkdir } from 'node:fs/promises'
+import { lstat, mkdir, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { DeviceInfo, InviteInfo, MemberInfo } from '../shared/gateway'
 import { KernelError } from '../shared/rpc'
@@ -14,6 +15,7 @@ import type { Disk } from './disk'
 import type { Invites } from './invites'
 import type { Pairing } from './pairing'
 import type { GatewayHandlers, GatewayStreams } from './rpc'
+import type { Settings } from './settings'
 
 export interface MembersOptions {
   root: string
@@ -24,11 +26,42 @@ export interface MembersOptions {
   invites: Invites
   pairing: Pairing
   disk: Disk
+  settings: Settings
   streams: GatewayStreams
+  /** Whether device `id` has a page or call open at the gateway now. */
+  online(id: string): boolean
+  /** The time in ms, for when a folder was last measured. */
+  now(): number
   log(line: string): void
 }
 
 const NO_DEVICE = '没有这台设备'
+/** How long a folder's measure stands: walking a person's every picture is not for each look at the list. */
+const MEASURE_MS = 60 * 60_000
+
+/**
+ * What `pending` gives, or `otherwise` when the path it looks at is gone: project kernels write files through a
+ * temporary one they rename, and delete files and folders, while a person's folder is walked.
+ */
+async function unlessGone<T>(pending: Promise<T>, otherwise: T): Promise<T> {
+  try {
+    return await pending
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return otherwise
+    throw error
+  }
+}
+
+/** The bytes the files under `dir` hold, links not followed, as a link to elsewhere holds nothing of the person's. */
+async function folderBytes(dir: string): Promise<number> {
+  let bytes = 0
+  for (const entry of await unlessGone(readdir(dir, { withFileTypes: true }), [])) {
+    const path = join(dir, entry.name)
+    if (entry.isDirectory()) bytes += await folderBytes(path)
+    else if (entry.isFile()) bytes += (await unlessGone(lstat(path), undefined))?.size ?? 0
+  }
+  return bytes
+}
 
 function deviceInfo(device: Device, current?: string): DeviceInfo {
   const { id, name, kind, createdAt, lastSeen, lastAddress } = device
@@ -37,11 +70,43 @@ function deviceInfo(device: Device, current?: string): DeviceInfo {
 
 export function memberHandlers(o: MembersOptions): GatewayHandlers {
   const { accounts, devices, invites, pairing, streams } = o
+  /** Each person's folder as last measured, and when. */
+  const measured = new Map<string, { bytes: number; at: number }>()
+  /** The measures under way, which a second look at the list waits for rather than walking the same folder again. */
+  const measuring = new Map<string, Promise<void>>()
   const member = (account: Account): MemberInfo => {
     const { id, name, role, disabled, createdAt } = account
     const invited = invites.expiryOf(id)
-    return { id, name, role, disabled, createdAt, devices: devices.of(id).map((d) => deviceInfo(d)), ...(invited ? { invited } : {}) }
+    const own = devices.of(id)
+    const disk = measured.get(id)?.bytes
+    return {
+      id,
+      name,
+      role,
+      disabled,
+      createdAt,
+      devices: own.map((d) => deviceInfo(d)),
+      ...(invited ? { invited } : {}),
+      online: own.some((d) => o.online(d.id)),
+      ...(disk === undefined ? {} : { disk }),
+    }
   }
+  /** Measures again each person's folder whose measure is an hour old. */
+  const measure = () =>
+    Promise.all(
+      accounts.list().map(async ({ id }) => {
+        const at = o.now()
+        if (at - (measured.get(id)?.at ?? -Infinity) < MEASURE_MS) return
+        let running = measuring.get(id)
+        if (!running) {
+          running = folderBytes(join(o.root, 'people', id))
+            .then((bytes) => void measured.set(id, { bytes, at }))
+            .finally(() => measuring.delete(id))
+          measuring.set(id, running)
+        }
+        await running
+      }),
+    )
   const everyone = () => accounts.list().map(member)
   /** Tells `account`'s pages their devices, and the owner's pages everyone's. */
   const changed = (account: string) => {
@@ -70,7 +135,10 @@ export function memberHandlers(o: MembersOptions): GatewayHandlers {
       await devices.revoke(id)
       changed(account.id)
     },
-    'members.list': everyone,
+    'members.list': async () => {
+      await measure()
+      return everyone()
+    },
     'members.invite': async (given) => {
       // Control characters would break the lines a member's name is shown in.
       const name = given.replace(/\p{C}/gu, ' ').trim()
@@ -99,5 +167,10 @@ export function memberHandlers(o: MembersOptions): GatewayHandlers {
       changed(device.account)
     },
     'server.disk': () => o.disk.state(),
+    'server.settings': () => o.settings.get(),
+    'server.saveSettings': async (settings) => {
+      await o.settings.save(settings)
+      o.log(`the owner set a project's kernel to stop after ${settings.idleProjectMinutes} idle minutes`)
+    },
   }
 }

@@ -6,7 +6,7 @@ import { z } from 'zod'
 import type { Cost } from '@picreation/plugin-api'
 import type { GpuState } from '../api'
 import { call, type CallTable } from '../rpc'
-import type { IdleState } from './worker'
+import type { IdleState, workerCalls } from './worker'
 
 /** A machine's id: `m-` and 10 base32 digits the kernel picks, so renaming a machine changes no place a recipe runs on. */
 export const MACHINE_ID = /^m-[a-z2-7]{10}$/
@@ -237,6 +237,18 @@ const remoteFolder = z
   .max(500)
   .regex(/^\/[^\0\n\r]*$/, 'not an absolute folder')
 
+/** The calls of the server's worker its owner makes from 成员 (`serverWorker`): the queue, usage, the GPU rate and who downloads without asking. */
+export const SERVER_WORKER_CALLS = [
+  'workerHello',
+  'jobsList',
+  'jobsCancel',
+  'queuePause',
+  'queueResume',
+  'usage',
+  'setGpuRate',
+  'downloadsAnyone',
+] as const satisfies readonly (keyof typeof workerCalls)[]
+
 export const machinesCalls = {
   machinesList: call('admin').returns<MachinesState>(),
   /** Adds a machine and connects to it. The first one added keeps where each model runs now, as if chosen. */
@@ -313,4 +325,10 @@ export const machinesCalls = {
    * null when the machine holds it already. Refused when it would not fit.
    */
   machineUpload: call('admin', machineId, z.string().min(1)).returns<string | null>(),
+  /**
+   * Makes call `name` of the worker of the server the kernel runs on, with `args`, as the worker's admin: what an
+   * owner's page administers of it beyond the kernel's own calls (`serverAdmin.ts`). Unavailable to a kernel that has
+   * no admin token for a server's worker.
+   */
+  serverWorker: call('admin', z.enum(SERVER_WORKER_CALLS), z.array(z.json()).max(4)).returns<unknown>(),
 } satisfies CallTable

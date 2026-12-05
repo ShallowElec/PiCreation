@@ -327,10 +327,11 @@ it('shows the admin where a requested download comes from, with no login', async
   }
 })
 
-it('starts a kernel client’s download at once while the admin lets anyone download', async () => {
+it('starts a kernel client’s download at once while the admin lets anyone download, and tells the admin so', async () => {
   const a = await kernelClient(['alice'])
   await call(TOKEN, 'downloadsAnyone', true)
   try {
+    expect(await call(TOKEN, 'downloadsAnyone')).toBe(true)
     const id = await call<string>(a, 'downloadsStart', DOWNLOAD, ALICE)
     expect(await queued()).toContain(id)
     await call(a, 'cancelDownload', id)
@@ -746,6 +747,38 @@ it('installs the plugin archive an owner’s page sends among the server worker�
     await kernel.dispatch('installPlugin', [source], { principal: OWNER_PAGE })
     await expect(stat(onWorker('test.owned'))).resolves.toBeTruthy()
   })
+})
+
+it('sets the GPU rate an owner’s page saves on the server’s worker, and refuses a member’s', async () => {
+  await onServer(async (kernel) => {
+    const rate = { amount: 2, currency: 'CNY' }
+    await expect(kernel.dispatch('serverWorker', ['setGpuRate', [rate]], { principal: MEMBER_PAGE })).rejects.toMatchObject({
+      code: 'forbidden',
+    })
+    await kernel.dispatch('serverWorker', ['setGpuRate', [rate]], { principal: OWNER_PAGE })
+    try {
+      expect(await worker.dispatch('workerHello', [], {})).toMatchObject({ rate })
+    } finally {
+      await worker.dispatch('setGpuRate', [null], {})
+    }
+  })
+})
+
+it('gives an owner’s page the server’s queue with another person’s job but not what it draws, and cancels it', async () => {
+  const a = await kernelClient(['alice'])
+  await call(TOKEN, 'queuePause')
+  try {
+    const { job } = await call<{ job: string }>(a, 'jobsSubmit', 'fake', request, 'listed', ALICE)
+    await onServer(async (kernel) => {
+      const list = (await kernel.dispatch('serverWorker', ['jobsList', []], { principal: OWNER_PAGE })) as JobList
+      expect(list).toMatchObject({ paused: true, queue: [{ id: job, account: ALICE, model: request.model, state: 'queued' }] })
+      expect(JSON.stringify(list)).not.toContain(request.prompt)
+      await kernel.dispatch('serverWorker', ['jobsCancel', [job]], { principal: OWNER_PAGE })
+      expect(((await worker.dispatch('jobsList', [], {})) as JobList).queue).toEqual([])
+    })
+  } finally {
+    await call(TOKEN, 'queueResume')
+  }
 })
 
 it('refuses a member’s plugin install before it reaches the worker', async () => {
