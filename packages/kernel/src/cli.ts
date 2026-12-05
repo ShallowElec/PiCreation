@@ -36,7 +36,7 @@
  * to encrypt or decrypt and hearing `{ type: 'keychain', id, data }` or `{ type: 'keychain', id, error }` back.
  */
 import { randomBytes } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { readFile, realpath } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { stdin, stdout } from 'node:process'
 import { fileURLToPath } from 'node:url'
@@ -274,7 +274,18 @@ if (values['client-of'] !== undefined && values['worker-token-file'] !== undefin
 // A shell passes the token in the environment, out of the process list; plugins have no use for it.
 const token = values.token ?? process.env['PICREATION_TOKEN'] ?? randomBytes(32).toString('base64url')
 delete process.env['PICREATION_TOKEN']
-const dataDir = resolve(values.data)
+/**
+ * A worker's folder is followed through a link, as a server's gateway reaches the folder the worker had before it through
+ * one (`<root>/worker`): the paths the worker keeps, of its models and environments, stay the ones it wrote. One not
+ * made yet is taken as given.
+ */
+const given = resolve(values.data)
+const dataDir = worker
+  ? await realpath(given).catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return given
+      throw error
+    })
+  : given
 const secret = adminSecret()
 const mcpUrl = (served: Server) => new URL('mcp', served.url).href
 

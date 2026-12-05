@@ -3,9 +3,11 @@
  * life (`start`, `status`, `stop`). Each step is a POSIX shell script fed to `sh -s` on the machine, so it needs nothing
  * there but a shell, coreutils, tar and curl or wget; rented boxes are containers without systemd, which is why the
  * worker is started detached and found again by its `worker.json`. Linux only, as remote machines are: the scripts
- * read `/proc`.
+ * read `/proc`. A machine opened to several people runs a server's gateway instead, started the same way (`serveStart`),
+ * which runs the worker on the same folder.
  */
-import type { MachineProbe } from '../shared/calls/machines'
+import type { GatewayFile } from '../gateway/halt'
+import type { MachineProbe, MachineServer } from '../shared/calls/machines'
 import { workerFileSchema, type WorkerFile } from '../worker'
 import { sendFile, ssh, SshError, type Connection } from './command'
 
@@ -424,37 +426,36 @@ running() {
 pid() { if [ -f "$1/worker.json" ]; then sed -n 's/.*"pid":\\([0-9][0-9]*\\).*/\\1/p' "$1/worker.json"; fi; }
 # The bundle pid $1 runs: the folder of the <bundle>/dist/cli.js in its argv.
 bundle() { tr '\\0' '\\n' 2>/dev/null <"/proc/$1/cmdline" | sed -n 's#/dist/cli\\.js$##p' | head -n 1; }
-worker() {
-  p=$(pid "$1")
-  running "$p" || return 1
-  tr '\\0' '\\n' 2>/dev/null <"/proc/$p/cmdline" | {
+# Whether pid $1 runs with \`$2 $3\` in its argv: a worker with \`--data <folder>\`, a server with \`--root <root>\`.
+has() {
+  running "$1" || return 1
+  tr '\\0' '\\n' 2>/dev/null <"/proc/$1/cmdline" | {
     previous=
     while IFS= read -r arg; do
-      if [ "$previous" = --data ] && [ "$arg" = "$1" ]; then exit 0; fi
+      if [ "$previous" = "$2" ] && [ "$arg" = "$3" ]; then exit 0; fi
       previous=$arg
     done
     exit 1
   }
 }
+worker() { has "$(pid "$1")" --data "$1"; }
+# Whether a server runs on root $1: the run.sh started for it, which starts its gateway again after an update or a
+# crash, or the gateway itself, however it was started.
+serving() {
+  for file in serve.pid gateway.pid; do
+    if has "$(cat "$1/$file" 2>/dev/null || true)" --root "$1"; then return 0; fi
+  done
+  return 1
+}
 `
 
 /**
- * Starts the command after the folder unless a worker runs there, and prints its `worker.json` once it has written it.
- * The whole command line has its three streams redirected and its own session: anything left on the ssh session's
- * streams or in its process group dies with the session.
- *
- * The worker gets the proxy variables the user's own shell would have, which a command over ssh does not read: rented
- * machines name their proxy there (AutoDL's 学术加速 is \`source /etc/network_turbo\`, mostly in ~/.bashrc), so an
- * interactive login shell prints its variables, as editors that work over ssh ask it, within 10 s; all else it prints
- * is dropped. One the session has already is kept.
+ * Exports the proxy variables the user's own shell would have, which a command over ssh does not read: rented machines
+ * name their proxy there (AutoDL's 学术加速 is \`source /etc/network_turbo\`, mostly in ~/.bashrc), so an interactive
+ * login shell prints its variables, as editors that work over ssh ask it, within 10 s; all else it prints is dropped. One
+ * the session has already is kept.
  */
-const START = `set -eu
-${PROCESSES}
-data=$1
-shift
-mkdir -p "$data"
-worker "$data" && exec cat "$data/worker.json"
-rm -f "$data/worker.json"
+const PROXIES = `
 within() { if command -v timeout >/dev/null 2>&1; then timeout 10 "$@"; else "$@"; fi; }
 proxies=$(within "\${SHELL:-/bin/sh}" -ilc env </dev/null 2>/dev/null | grep -iE '^(https?|all|no)_proxy=' || true)
 while IFS= read -r line; do
@@ -464,6 +465,21 @@ while IFS= read -r line; do
 done <<EOF
 $proxies
 EOF
+`
+
+/**
+ * Starts the command after the folder unless a worker runs there, and prints its `worker.json` once it has written it.
+ * The whole command line has its three streams redirected and its own session: anything left on the ssh session's
+ * streams or in its process group dies with the session. It gets the proxy variables of the user's own shell.
+ */
+const START = `set -eu
+${PROCESSES}
+data=$1
+shift
+mkdir -p "$data"
+worker "$data" && exec cat "$data/worker.json"
+rm -f "$data/worker.json"
+${PROXIES}
 setsid nohup "$@" </dev/null >"$data/worker.log" 2>&1 &
 started=$!
 waited=0
@@ -548,4 +564,132 @@ export async function status(remote: Remote, workerData: string): Promise<Status
 /** Stops the worker running on `workerData`, killing it after `graceSeconds`. */
 export async function stop(remote: Remote, workerData: string, graceSeconds = 30): Promise<void> {
   await remote.sh(STOP, [workerData, String(graceSeconds)])
+}
+
+/**
+ * Fetches the server bundle with sha256 `$2` into `$1/server-bundle` from the first of the URLs after them that gives
+ * it, unless it is there, then removes the ones kept before it and prints its path.
+ */
+const PUT_SERVER = `set -eu
+${FETCH}
+dir=$1/server-bundle sum=$2
+shift 2
+file=$dir/$sum.tar.gz
+mkdir -p "$dir"
+if [ ! -f "$file" ]; then
+  tmp=$(mktemp "$dir/.part.XXXXXX")
+  trap 'rm -f "$tmp"' EXIT
+  for url; do
+    if fetch "$url" "$tmp" && [ "$(sha "$tmp")" = "$sum" ]; then mv "$tmp" "$file"; break; fi
+    echo "$url gave no archive with sha256 $sum" >&2
+  done
+  [ -f "$file" ] || exit 1
+fi
+for found in "$dir"/*.tar.gz; do [ "$found" = "$file" ] || rm -f "$found"; done
+echo "$file"
+`
+
+/**
+ * Unpacks the server bundle `$2` into `$1` unless a server is installed there, moving the folder into place whole; a
+ * server installed is brought to another version by its own `update`, which keeps the version before.
+ */
+const INSTALL_SERVER = `set -eu
+install=$1 tarball=$2
+[ -x "$install/bin/picreation-server" ] && exit 0
+mkdir -p "$(dirname "$install")"
+tmp=$(mktemp -d "$install.part.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+tar -xzf "$tarball" -C "$tmp" --strip-components=1
+if [ ! -x "$tmp/bin/picreation-server" ]; then echo "the server bundle holds no bin/picreation-server" >&2; exit 1; fi
+rm -rf "$install"
+mv "$tmp" "$install"
+`
+
+/**
+ * Starts the command after the first three arguments, a server's `run.sh serve --root <root> …`, unless a server runs
+ * on the root `$1`, and waits until its gateway has started the worker on `<root>/worker`. A first start in a worker's
+ * place gives the worker's folder `$2`, which `<root>/worker` is made a link to, and the gateway's settings `$3`, written
+ * there as `gateway.json`. A start that fails stops what it started, with its whole session, and takes both back, so
+ * the worker can run there again as it did.
+ */
+const SERVE_START = `set -eu
+${PROCESSES}
+root=$1 link=$2 settings=$3
+shift 3
+if serving "$root"; then exit 0; fi
+mkdir -p "$root"
+made=
+if [ -n "$link" ] && [ ! -e "$root/worker" ]; then ln -s "$link" "$root/worker"; made=1; fi
+if [ -n "$settings" ]; then printf '%s\\n' "$settings" > "$root/worker/gateway.json"; fi
+${PROXIES}
+setsid nohup "$@" </dev/null >"$root/serve.log" 2>&1 &
+started=$!
+echo "$started" > "$root/serve.pid"
+undo() {
+  echo "$1:" >&2
+  tail -n 20 "$root/serve.log" >&2
+  kill -TERM -- "-$started" 2>/dev/null || true
+  waited=0
+  while running "$started" && [ "$waited" -lt 30 ]; do waited=$((waited + 1)); sleep 1; done
+  kill -s KILL -- "-$started" 2>/dev/null || true
+  if [ -n "$settings" ]; then rm -f "$root/worker/gateway.json"; fi
+  if [ -n "$made" ]; then rm -f "$root/worker"; fi
+  rm -f "$root/serve.pid"
+  exit 1
+}
+waited=0
+until worker "$root/worker"; do
+  # run.sh starts a gateway that exited again 5 s later, which would only fail the same way.
+  if ! running "$started" || grep -q 'exited with' "$root/serve.log"; then undo 'the server exited before it was ready'; fi
+  # The gateway makes its certificate, then the worker starts its plugins: seconds, on a slow disk tens of them.
+  waited=$((waited + 1))
+  if [ "$waited" -gt 180 ]; then undo 'the server was not ready after 180 s'; fi
+  sleep 1
+done
+`
+
+/** The server bundle with `release.sha256` on the machine, fetched under `dataDir` unless it is there; answers its path. */
+export async function putServer(remote: Remote, dataDir: string, release: { urls: readonly string[]; sha256: string }): Promise<string> {
+  return (await remote.sh(PUT_SERVER, [dataDir, release.sha256, ...release.urls])).trim()
+}
+
+/** Installs the server bundle `tarball` in folder `install` on the machine unless a server is installed there. */
+export async function installServer(remote: Remote, install: string, tarball: string): Promise<void> {
+  await remote.sh(INSTALL_SERVER, [install, tarball])
+}
+
+/**
+ * Starts `argv` (`<install>/run.sh serve --root <root> …`) on the machine, detached so that it outlives the session,
+ * unless a server runs on `root`, and waits until its gateway's worker is ready. `handover` is the first start in the
+ * place of the worker running on `workerData`, which must be stopped by then: the gateway runs the worker on that same
+ * folder, its library, store and clients kept, with `settings` as its `gateway.json`. `--root` and `root` must be two
+ * words of `argv`, as the server is told from other processes by them.
+ */
+export async function serveStart(
+  remote: Remote,
+  root: string,
+  argv: readonly string[],
+  handover?: { workerData: string; settings: GatewayFile },
+): Promise<void> {
+  const at = argv.indexOf('--root')
+  if (at < 0 || argv[at + 1] !== root) throw new Error(`the server's command line must hold --root ${root}`)
+  await remote.sh(SERVE_START, [root, handover?.workerData ?? '', handover ? JSON.stringify(handover.settings) : '', ...argv])
+}
+
+/**
+ * Updates the server installed in `server.install` to the server bundle `tarball` on the machine with its own `update`,
+ * which waits for the jobs running, and answers what it said.
+ */
+export async function serveUpdate(remote: Remote, server: Pick<MachineServer, 'install' | 'root'>, tarball: string): Promise<string> {
+  return remote.sh('exec "$1/bin/picreation-server" update "$2" --root "$3"', [server.install, tarball, server.root])
+}
+
+/** The owner's invite the gateway on `root` wrote at its first start, until it is used. */
+export async function ownerInvite(remote: Remote, root: string): Promise<string> {
+  return remote.sh('exec cat "$1/owner-invite.txt"', [root])
+}
+
+/** The machine's processor, as `uname -m` names it. */
+export async function archOf(remote: Remote): Promise<string> {
+  return (await remote.sh('exec uname -m')).trim()
 }

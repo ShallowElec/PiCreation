@@ -1,7 +1,9 @@
 /**
  * Quitting while a remote machine would go on billing without the app: one paid for by the time, in a session, with
  * idle shutdown off, which nothing turns off once the app is gone. The shell asks once, natively, before the kernel
- * stops; a machine with idle shutdown on is left to its worker, which turns it off by itself.
+ * stops; a machine with idle shutdown on is left to its worker, which turns it off by itself. Shutting down a machine
+ * opened to several people asks again first, naming who is online there and how many jobs run and wait, as they lose
+ * their work with it.
  */
 import { staysBilling, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 
@@ -32,11 +34,34 @@ export const quitDialog = (message: string): Electron.MessageBoxOptions => ({
   noLink: true,
 })
 
+/** The question before shutting down servers people are using: its safe answer first, which Escape picks too. */
+export const busyDialog = (message: string): Electron.MessageBoxOptions => ({
+  type: 'warning',
+  title: '服务器上有人在用',
+  message: '服务器上有人在用',
+  detail: message,
+  buttons: ['取消', '关闭机器并退出'],
+  defaultId: 0,
+  cancelId: 0,
+  noLink: true,
+})
+
+/** Who uses a server now: the people online other than the one quitting, and its jobs. */
+export interface ServerLoad {
+  online: string[]
+  running: number
+  queued: number
+}
+
 export interface QuitDeps {
   /** The machines, none while remote machines are off. */
   machines(): Promise<MachineInfo[]>
   /** Asks the person `message`, with `QUIT_CHOICES`. */
   ask(message: string): Promise<QuitAnswer>
+  /** Who uses the server on machine `m`, opened to several people. */
+  serverLoad(m: MachineInfo): Promise<ServerLoad>
+  /** Asks `message` with `busyDialog`'s buttons: whether to shut the servers down all the same. */
+  confirm(message: string): Promise<boolean>
   /** Has machine `id` shut down once its jobs end (`machineShutdown`). */
   shutdown(id: string): Promise<void>
   /** Says why a machine could not be told to shut down. */
@@ -57,6 +82,8 @@ export async function mayQuit(d: QuitDeps): Promise<boolean> {
   if (!staying.length) return true
   const answer = await d.ask(`${staying.map((m) => m.name).join('、')} 仍开着并在计费，关闭应用后它不会自己关机`)
   if (answer !== 'shutdown') return answer === 'quit'
+  const used = (await Promise.all(staying.map((m) => inUse(d, m)))).filter((said) => said !== null)
+  if (used.length && !(await d.confirm(`${used.join('\n')}\n关机后，他们没做完的工作会中断`))) return false
   try {
     await Promise.all(staying.map((m) => d.shutdown(m.id)))
     return true
@@ -64,6 +91,23 @@ export async function mayQuit(d: QuitDeps): Promise<boolean> {
     // The person wanted the machine off; quitting now would leave it billing with nobody told.
     d.failed(`没能让远程机器关机：${error instanceof Error ? error.message : String(error)}`)
     return false
+  }
+}
+
+/** Who uses machine `m` now in words, if it is a server; null when nobody is online and no job runs or waits there. */
+async function inUse(d: QuitDeps, m: MachineInfo): Promise<string | null> {
+  if (m.transport.kind !== 'ssh' || !m.transport.server) return null
+  try {
+    const { online, running, queued } = await d.serverLoad(m)
+    const said = [
+      online.length ? `${online.join('、')} 在线` : '',
+      running ? `${running} 个任务在运行` : '',
+      queued ? `${queued} 个任务在排队` : '',
+    ].filter(Boolean)
+    return said.length ? `「${m.name}」上 ${said.join('，')}` : null
+  } catch (error) {
+    // Not knowing is no reason to shut it down unasked.
+    return `「${m.name}」：读不到谁在用（${error instanceof Error ? error.message : String(error)}）`
   }
 }
 

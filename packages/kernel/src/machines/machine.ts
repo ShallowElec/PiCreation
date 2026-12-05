@@ -67,6 +67,7 @@ import { WORKER_PROTOCOL } from '../worker'
 import { checkCap, costOf, INCREMENT_MS, MachineBilling, type Session as BillingSession } from './billing'
 import { SILENT_MS, Unreachable, WorkerClient } from './client'
 import { lacking } from './models'
+import { serverAddress } from './sshTransport'
 import type { Transport, WorkerUpdates } from './transport'
 
 /** A backend of the worker's, as last heard: what is offered here while the machine is not connected. */
@@ -575,7 +576,16 @@ export class Machine {
       ...shown
     } = this.#record
     const transport: MachineInfo['transport'] =
-      t.kind === 'direct' ? { kind: t.kind, url: t.url } : { kind: t.kind, host: t.host, port: t.port, user: t.user, dataDir: t.dataDir }
+      t.kind === 'direct'
+        ? { kind: t.kind, url: t.url }
+        : {
+            kind: t.kind,
+            host: t.host,
+            port: t.port,
+            user: t.user,
+            dataDir: t.dataDir,
+            ...(t.server ? { server: { port: t.server.port, tls: t.server.tls, address: serverAddress(t) } } : {}),
+          }
     const connected = this.#connectedNow()
     const engines = (known ?? []).map((b) => ({
       id: `${b.id}@${this.id}`,
@@ -1331,6 +1341,30 @@ export class Machine {
   async shutdown(): Promise<void> {
     await this.call('idleShutdown', [])
     this.#haltAsked = true
+  }
+
+  /** How many jobs run and wait on the worker, every client's, as its admin hears them; refused while not connected. */
+  async jobs(): Promise<{ running: number; queued: number }> {
+    const listed = await this.call<JobList>('jobsList', [])
+    const states = listed.queue ? listed.queue.map((job) => job.state) : listed.jobs.map((job) => job.status)
+    return { running: states.filter((s) => s === 'running').length, queued: states.filter((s) => s === 'queued').length }
+  }
+
+  /**
+   * Disconnects, has `change` change how the worker is reached meanwhile, and connects again, as it was when `change`
+   * fails: opening the machine to several people puts a server's gateway in charge of the worker. As the worker stops
+   * meanwhile, it is refused while a job runs or waits there or a run here is busy with one.
+   */
+  async rework(change: () => Promise<TransportConfig>): Promise<void> {
+    const { running, queued } = await this.jobs()
+    if (running || queued || this.#busy()) throw new KernelError('conflict', `「${this.#record.name}」上还有任务，等它们结束后再试`)
+    await this.stop()
+    try {
+      this.#record = { ...this.#record, transport: await change() }
+      this.#d.changed()
+    } finally {
+      this.start()
+    }
   }
 
   /** Once the session reached its cap, a worker that shuts down when idle does so after its jobs; told once a session. */

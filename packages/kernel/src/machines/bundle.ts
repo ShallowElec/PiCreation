@@ -1,15 +1,23 @@
 /**
- * The worker bundle: what a remote machine runs as its worker, made from what this app ships, not built again. It is
+ * The bundles a remote machine runs. The worker bundle: what a remote machine runs as its worker, made from what this app
+ * ships, not built again. It is
  * the kernel's built folder as `dist/` and the plugins a worker needs as `plugins/<folder>/`, in one tar archive, the
  * same for every remote OS and arch as it is plain JavaScript (sharp, the kernel's one native part, a worker never
  * loads). The archive is made the same way each time, files in order with no dates or owners, so the same app and
  * plugins give the same sha256, which names it on the machine and saves uploading it again.
+ *
+ * The server bundle: what a machine opened to several people runs, the server's release tarball of this app's version
+ * for the machine's processor (`tools/server/`), which holds its own Node and the native parts built for Linux that a
+ * worker bundle leaves out. This app does not ship it, so the machine fetches it from the release, as it does Node.
  */
 import { createHash, randomBytes } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
 import { lstat, mkdir, readdir, rename, rm } from 'node:fs/promises'
 import { basename, join, sep } from 'node:path'
 import { pipeline } from 'node:stream/promises'
+import { RELEASES, serverAsset, type Release } from '../gateway/update'
+import { KernelError } from '../shared/rpc'
+import { NODE_ARCH } from './adding'
 
 export interface Bundle {
   file: string
@@ -148,4 +156,19 @@ export async function makeBundle(dir: string, parts: { kernel: string; plugins: 
   } finally {
     await rm(part, { force: true })
   }
+}
+
+/**
+ * The server bundle of app version `version` for a machine on `arch` (`uname -m`): its sha256 as GitHub published it,
+ * which only the origin is trusted for, and the sources to fetch it from, mirrors among them, which the hash makes safe.
+ */
+export async function serverRelease(
+  version: string,
+  arch: string,
+  net: { json<T>(url: string): Promise<T>; sources(url: string, sha256: string): Promise<string[]> },
+): Promise<{ urls: string[]; sha256: string }> {
+  const cpu = NODE_ARCH[arch]
+  if (!cpu) throw new KernelError('refused', `远程机器是 ${arch} 架构，服务器只有 x86_64 和 aarch64 的版本`)
+  const asset = serverAsset(await net.json<Release>(`${RELEASES}/tags/v${version}`), cpu)
+  return { urls: await net.sources(asset.url, asset.sha256), sha256: asset.sha256 }
 }

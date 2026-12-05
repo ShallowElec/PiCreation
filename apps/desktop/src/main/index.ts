@@ -34,7 +34,7 @@ import { siteBrowser } from './browser'
 import { LocalKernel } from './localKernel'
 import { readLocalPort, saveLocalPort } from './localPort'
 import { trackSessions } from './proxy'
-import { mayQuit, QUIT_CHOICES, quitDialog, QuitQuestion } from './quitGuard'
+import { busyDialog, mayQuit, QUIT_CHOICES, quitDialog, QuitQuestion } from './quitGuard'
 import { ownAppImage, security, type AdminCalls } from './remote'
 import { AppWindow } from './appWindow'
 import { serve, type Shown } from './senders'
@@ -559,6 +559,18 @@ const askQuit = () =>
       const parent = theWindow.window
       const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options)
       return QUIT_CHOICES[response]?.answer ?? 'cancel'
+    },
+    serverLoad: async (m) => {
+      const entry = m.transport.kind === 'ssh' ? servers.list.onMachine(m.id, m.transport.server?.address) : undefined
+      if (!entry) throw new Error('这台电脑没有以所有者身份登录这台服务器')
+      const [jobs, online] = await Promise.all([rpc('machineJobs', m.id), servers.online(entry)])
+      return { ...jobs, online }
+    },
+    confirm: async (message) => {
+      const parent = theWindow.window
+      const options = busyDialog(message)
+      const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options)
+      return response === 1
     },
     shutdown: async (id) => void (await rpc('machineShutdown', id)),
     failed: (message) => dialog.showErrorBox('PiCreation 没有退出', message),

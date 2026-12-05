@@ -5,12 +5,13 @@
  * machine that restarted, or a worker that crashed, needs nothing of the person. It updates the worker too: this app's
  * bundle uploaded beside the old one, then started in its place (`updates`). A worker that a server's gateway runs
  * (`gateway.json` beside its `worker.json`) is the gateway's to start, update and replace: it is reached as it is, as
- * its admin, or not at all while its protocol is another.
+ * its admin, or not at all while its protocol is another. On a machine opened to several people the server is this
+ * app's to start again when none runs, as after the machine restarted, never its worker.
  */
 import { connect as connectTcp, createServer } from 'node:net'
-import type { SshTransportConfig } from '../shared/calls/machines'
+import type { MachineServer, SshTransportConfig } from '../shared/calls/machines'
 import { KeychainNeeded } from '../secrets'
-import { bundleFolder, putBundle, removeBundles, sshRemote, start, status, stop, type Remote } from '../ssh/bootstrap'
+import { bundleFolder, putBundle, removeBundles, serveStart, sshRemote, start, status, stop, type Remote } from '../ssh/bootstrap'
 import { classify, forward, SshError, type Connection, type Forward } from '../ssh/command'
 import { WORKER_PROTOCOL } from '../worker'
 import type { Bundle } from './bundle'
@@ -30,8 +31,45 @@ const GRACE_MS = 3 * 60 * 60 * 1000
 /** How long the tunnel has to log in before it is given up as a temporary failure, as ssh's own `ConnectTimeout` twice. */
 const READY_MS = 30_000
 
-/** The folder the worker keeps its data in, `--data` of its command line. */
-export const workerData = (config: Pick<SshTransportConfig, 'dataDir'>) => `${config.dataDir}/worker-data`
+/**
+ * The folder the worker keeps its data in, `--data` of its command line: on a machine opened to several people, the
+ * gateway's `<root>/worker`, a link to the folder it had before.
+ */
+export const workerData = (config: Pick<SshTransportConfig, 'dataDir' | 'server'>) =>
+  config.server ? `${config.server.root}/worker` : `${config.dataDir}/worker-data`
+
+/**
+ * The addresses a platform's HTTPS proxy reaches a server from: its own network's, private, which nobody outside the
+ * platform connects from. Only whom a request counts as from for its tries at a code depends on it.
+ */
+const PLATFORM_PROXIES = '10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,100.64.0.0/10,fc00::/7'
+
+/**
+ * Where people reach the server on machine `config`, which the owner's invite links to: with a self-signed certificate
+ * the machine's own host, on the gateway's port; behind a platform's proxy its public URL; none when only over SSH.
+ */
+export function serverAddress(config: Pick<SshTransportConfig, 'host' | 'server'>): string | undefined {
+  const { server } = config
+  if (!server || server.tls.mode === 'ssh') return undefined
+  if (server.tls.mode === 'platform') return new URL(server.tls.publicUrl).origin
+  return `https://${config.host.includes(':') ? `[${config.host}]` : config.host}:${server.port}`
+}
+
+/**
+ * A server's command line on the machine: `run.sh serve`, which starts the gateway again after an update or a crash, on
+ * all addresses but with `--tls none`, which only an SSH tunnel reaches. `--root` and its folder are two words, as
+ * `bootstrap.serveStart` finds the server by them.
+ */
+export function serveArgv(server: MachineServer): string[] {
+  const { tls } = server
+  const reached =
+    tls.mode === 'ssh'
+      ? ['--host', '127.0.0.1', '--tls', 'none']
+      : tls.mode === 'platform'
+        ? ['--host', '0.0.0.0', '--tls', 'platform', '--public-url', tls.publicUrl, '--trust-proxy', PLATFORM_PROXIES]
+        : ['--host', '0.0.0.0', '--tls', 'self-signed']
+  return [`${server.install}/run.sh`, 'serve', '--root', server.root, '--port', String(server.port), '--name', server.name, ...reached]
+}
 
 /** The worker's command line on the machine; `--data` and its folder as two words, as `bootstrap.start` finds it by them. */
 export function workerArgv(config: Pick<SshTransportConfig, 'dataDir' | 'node' | 'worker'>, extra: readonly string[]): string[] {
@@ -150,8 +188,16 @@ export class SshTransport implements Transport {
       const connection = await this.#d.connection()
       closed()
       const remote = this.#remote(connection)
-      const { worker: found, gateway } = await status(remote, workerData(this.#config))
+      let { worker: found, gateway } = await status(remote, workerData(this.#config))
       closed()
+      const { server } = this.#config
+      if (server && !found) {
+        // Nothing else starts a server again on a machine that restarted, as a rented one does after its idle shutdown.
+        await serveStart(remote, server.root, serveArgv(server))
+        closed()
+        ;({ worker: found, gateway } = await status(remote, workerData(this.#config)))
+        closed()
+      }
       this.#managed = gateway
       if (gateway && found?.protocol !== WORKER_PROTOCOL) {
         // The gateway starts its worker again after a crash, with a back-off.

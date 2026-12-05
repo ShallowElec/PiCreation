@@ -1,0 +1,181 @@
+import { createHash } from 'node:crypto'
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { MachineServeStep, ServerTls, SshTransportConfig } from '../shared/calls/machines'
+import { start, status } from '../ssh/bootstrap'
+import { run, type Connection } from '../ssh/command'
+import { fakeMachine } from '../ssh/testMachine'
+import type { MachineRecord } from './machine'
+import { MachineServing } from './serving'
+import { workerArgv, workerData } from './sshTransport'
+
+/**
+ * A stand-in for the kernel as a worker, run as `node <cli.js> --worker --data <folder> …`: writes its worker.json in
+ * the folder, then runs until TERM.
+ */
+const FAKE_NODE = `#!/bin/sh
+while [ $# -gt 0 ]; do case $1 in --data) data=$2; shift ;; esac; shift; done
+printf '{"port":4242,"token":"t","protocol":3,"version":"0.1.0","pid":%s}' $$ > "$data/worker.json"
+trap 'kill $! 2>/dev/null; exit' TERM
+sleep 300 & wait
+`
+
+/**
+ * A stand-in for the server's run.sh, `run.sh serve --root <root> …`: writes the owner's invite and starts the worker on
+ * `<root>/worker` as the gateway does, then runs until TERM.
+ */
+const FAKE_RUN = `#!/bin/sh
+root=$3
+printf 'PiCreation 服务器所有者的邀请：\\n  链接    https://127.0.0.1:47610/i/${'a'.repeat(32)}\\n  验证码  123456\\n  证书指纹（桌面应用核对）  ${'ABCD-'.repeat(7)}ABCD\\n' > "$root/owner-invite.txt"
+"\${0%/*}/node" cli.js --worker --data "$root/worker" &
+trap 'kill $! 2>/dev/null; exit' TERM
+wait
+`
+
+let root: string
+let data: string
+let remote: Awaited<ReturnType<typeof fakeMachine>>
+let config: SshTransportConfig
+let tarball: { file: string; sha256: string }
+let steps: MachineServeStep[]
+
+/** Makes the server's release tarball, with `runSh` as its run.sh and a picreation-server that logs how it was run. */
+async function release(runSh: string): Promise<void> {
+  const top = join(root, 'release', 'picreation-server-0.1.0-linux-x64')
+  await mkdir(join(top, 'bin'), { recursive: true })
+  await writeFile(join(top, 'run.sh'), runSh, { mode: 0o755 })
+  await writeFile(join(top, 'node'), FAKE_NODE, { mode: 0o755 })
+  await writeFile(join(top, 'bin', 'picreation-server'), `#!/bin/sh\necho "$*" > "${join(root, 'server-ran')}"\necho 已更新\n`, {
+    mode: 0o755,
+  })
+  const file = join(root, 'server.tar.gz')
+  await run('tar', ['-czf', file, '-C', join(root, 'release'), 'picreation-server-0.1.0-linux-x64'])
+  tarball = {
+    file,
+    sha256: createHash('sha256')
+      .update(await readFile(file))
+      .digest('hex'),
+  }
+}
+
+/** Machine `config`, billed with `billing`, as the kernel keeps it; `rework` changes its transport as a machine does. */
+function machineOf(billing: Partial<MachineRecord>) {
+  const machine = {
+    record: { id: 'm-test000000', name: '我的显卡', transport: config, billed: false, ...billing } as MachineRecord,
+    rework: async (change: () => Promise<MachineRecord['transport']>) => {
+      machine.record = { ...machine.record, transport: await change() }
+    },
+  }
+  return machine
+}
+
+function serving(machine: ReturnType<typeof machineOf>) {
+  return new MachineServing({
+    machines: { machine: () => machine },
+    ssh: { home: { connection: async () => ({}) as Connection }, workerArgs: [] },
+    release: async () => ({ urls: [`file://${tarball.file}`], sha256: tarball.sha256 }),
+    progress: (step) => steps.push(step),
+    remote: () => remote,
+  })
+}
+
+const serverRoot = () => join(data, 'server-root')
+
+/** Kills what a test started on the machine, with each process group, as the scripts start them in groups of their own. */
+async function killStarted(): Promise<void> {
+  for (const file of [join(serverRoot(), 'serve.pid'), join(data, 'worker-data', 'worker.json')]) {
+    const text = await readFile(file, 'utf8').catch(() => '')
+    const pid = Number(/"pid":(\d+)/.exec(text)?.[1] ?? text.trim())
+    if (pid > 0) await run('kill', ['-KILL', '--', `-${pid}`])
+  }
+}
+
+describe.skipIf(process.platform !== 'linux')('opening a machine to several people (Linux only, as the scripts read /proc)', () => {
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'serving-'))
+    data = join(root, 'data')
+    remote = await fakeMachine(root, ['curl'])
+    steps = []
+    const node = join(root, 'node')
+    await writeFile(node, FAKE_NODE, { mode: 0o755 })
+    config = { kind: 'ssh', host: 'gpu.example', port: 10309, user: 'root', dataDir: data, node, worker: join(data, 'worker', 'w') }
+    await start(remote, workerData(config), workerArgv(config, []))
+    await writeFile(join(data, 'worker-data', 'clients.json'), '{"clients":["kept"]}')
+  })
+  afterEach(async () => {
+    await killStarted()
+    await rm(root, { recursive: true, force: true })
+  })
+
+  it.each<[string, Partial<MachineRecord>, object]>([
+    [
+      'billed',
+      { billed: true, rate: { amount: 2, currency: 'CNY' }, cap: { amount: 50, currency: 'CNY' }, idleMinutes: 20 },
+      { haltAllowed: true, rate: { amount: 2, currency: 'CNY' }, cap: { amount: 50, currency: 'CNY' }, idleMinutes: 20 },
+    ],
+    ['not billed', { idleMinutes: 20 }, { haltAllowed: false }],
+  ])('lets the gateway of a machine %s shut it down only as its billing says', async (_, billing, settings) => {
+    await release(FAKE_RUN)
+
+    await serving(machineOf(billing)).open('m-test000000', { port: 47610, tls: { mode: 'ssh' } })
+
+    expect(JSON.parse(await readFile(join(data, 'worker-data', 'gateway.json'), 'utf8'))).toEqual(settings)
+  })
+
+  it('runs the worker under the gateway on the folder it had, its clients kept', async () => {
+    await release(FAKE_RUN)
+    const machine = machineOf({})
+
+    await serving(machine).open('m-test000000', { port: 47610, tls: { mode: 'ssh' } })
+
+    const server = join(serverRoot(), 'worker')
+    expect(await realpath(server)).toBe(await realpath(join(data, 'worker-data')))
+    expect(await readFile(join(server, 'clients.json'), 'utf8')).toBe('{"clients":["kept"]}')
+    expect(await status(remote, server)).toMatchObject({ gateway: true, worker: { token: 't' } })
+    expect((await status(remote, join(data, 'worker-data'))).worker).toBeNull()
+    expect(workerData(machine.record.transport as SshTransportConfig)).toBe(server)
+  })
+
+  it.each<[ServerTls, object]>([
+    [
+      { mode: 'self-signed' },
+      {
+        invite: expect.stringContaining(`https://gpu.example:47610/i/${'a'.repeat(32)}`),
+        address: 'https://gpu.example:47610',
+        fingerprint: `${'ABCD-'.repeat(7)}ABCD`,
+      },
+    ],
+    [{ mode: 'ssh' }, { ssh: { alias: 'm-test000000', host: 'gpu.example', port: 10309, user: 'root' } }],
+  ])('answers the owner’s invite where this computer reaches a server reached as %j', async (tls, answer) => {
+    await release(FAKE_RUN)
+
+    expect(await serving(machineOf({})).open('m-test000000', { port: 47610, tls })).toMatchObject(answer)
+  })
+
+  it('leaves the worker running as before when the server does not start', async () => {
+    await release('#!/bin/sh\necho "openssl: not found" >&2\nexit 1\n')
+    const machine = machineOf({ billed: true, rate: { amount: 2, currency: 'CNY' } })
+
+    await expect(serving(machine).open('m-test000000', { port: 47610, tls: { mode: 'ssh' } })).rejects.toThrow(/openssl: not found/)
+
+    expect(await status(remote, join(data, 'worker-data'))).toMatchObject({ gateway: false, worker: { token: 't' } })
+    await expect(stat(join(serverRoot(), 'worker'))).rejects.toThrow()
+    expect(machine.record.transport).toEqual(config)
+    expect(steps.at(-1)).toMatchObject({ step: 'start', state: 'failed' })
+  })
+
+  it('updates the server through its own update with the bundle of this version, fetched once', async () => {
+    await release(FAKE_RUN)
+    const machine = machineOf({})
+    const opening = serving(machine)
+    await opening.open('m-test000000', { port: 47610, tls: { mode: 'ssh' } })
+    await chmod(tarball.file, 0)
+
+    await opening.update('m-test000000')
+
+    const fetched = join(data, 'server-bundle', `${tarball.sha256}.tar.gz`)
+    expect(await readFile(join(root, 'server-ran'), 'utf8')).toBe(`update ${fetched} --root ${serverRoot()}\n`)
+  })
+})
