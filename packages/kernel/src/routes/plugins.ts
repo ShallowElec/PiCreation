@@ -7,13 +7,25 @@ import type { CallContext, Handlers } from '../shared/rpc'
 export function pluginsRoutes({
   plugins,
   backends,
+  contributions,
   current,
   spend,
-}: Pick<KernelParts, 'plugins' | 'backends' | 'current' | 'spend'>): Handlers<typeof pluginsCalls> {
-  // The calls on credentials need `own`, as a cloud platform's key, an agent provider's or a site's is the person's; a
-  // plugin's that runs an engine on the machine is the machine's, its address and login, and needs `admin` too.
+}: Pick<KernelParts, 'plugins' | 'backends' | 'contributions' | 'current' | 'spend'>): Handlers<typeof pluginsCalls> {
+  /**
+   * Whether plugin `plugin`'s credentials are a person's: it declares backends and each is turned on and has said it
+   * runs at a cloud provider, or it declares none but a model site or an agent provider. Any other plugin's, one whose
+   * backends are turned off or one not found yet included, may be an engine's address and login on the machine.
+   */
+  const personal = (plugin: string) => {
+    const of = (kind: 'backends' | 'sites' | 'agentProviders') => contributions.list(kind).filter((e) => e.plugin === plugin)
+    const declared = of('backends')
+    return declared.length > 0
+      ? declared.every((b) => backends.inCloud(plugin, b.id))
+      : of('sites').length + of('agentProviders').length > 0
+  }
+  // The calls on credentials need `own`; a plugin's that are not shown to be the person's are the machine's and need `admin` too.
   const mayTouchCredentials = (plugin: string, ctx: CallContext) => {
-    if (backends.runsEngine(plugin)) requireScope(ctx.principal, 'admin')
+    if (!personal(plugin)) requireScope(ctx.principal, 'admin')
   }
   return {
     savePluginSetting: (plugin, key, value) => plugins.saveSetting(plugin, key, value),

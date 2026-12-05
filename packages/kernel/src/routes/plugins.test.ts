@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import type { BackendCatalog, Cost } from '@picreation/plugin-api'
+import type { BackendCatalog, Cost, Manifest } from '@picreation/plugin-api'
+import { APP_MANIFEST } from '../appManifest'
 import { Backends, type BackendCalls } from '../backend'
+import { Contributions, type ContributionSource } from '../contributions'
 import type { LedgerEntry } from '../ledger'
 import type { Payer } from '../pluginApi'
 import type { PluginManager } from '../pluginManager'
@@ -50,13 +52,23 @@ function serve(answer: AskAnswer['action']) {
     () => {},
     {} as RequestFolders,
   )
-  const { dispatch } = bindCalls(pluginsCalls, pluginsRoutes({ plugins, backends, current: () => expect.fail('no project call'), spend }))
+  const { dispatch } = bindCalls(
+    pluginsCalls,
+    pluginsRoutes({
+      plugins,
+      backends,
+      contributions: new Contributions(APP_MANIFEST, () => {}),
+      current: () => expect.fail('no project call'),
+      spend,
+    }),
+  )
   return { entries, asked, run: () => dispatch('runPluginCommand', ['acme.voice.dub'], { client: 'page' }) }
 }
 
 /**
  * The credential calls over plugins `acme.cloud`, whose backend runs at a platform, `acme.engine`, whose backend runs
- * on this machine, `acme.later`, whose backend has not said where it runs yet, and `acme.site`, a model site's.
+ * on this machine, `acme.later`, whose backend has not said where it runs yet, `acme.off`, turned off, whose backend
+ * would run on this machine, `acme.keys`, which asks for a key and declares no backend, and `acme.site`, a model site's.
  */
 function credentials() {
   const saved: string[] = []
@@ -64,13 +76,26 @@ function credentials() {
     saveCredential: async (plugin: string) => void saved.push(plugin),
     credentialHint: () => '1234',
   } as unknown as PluginManager
+  const contributions = new Contributions(APP_MANIFEST, () => {})
+  const plugin = (id: string, contributes: Manifest['contributes'], enabled = true): ContributionSource => ({
+    manifest: { schemaVersion: 2, id, version: '1.0.0', name: id, engines: { '@picreation/plugin-api': '^0.1.0' }, contributes },
+    builtIn: false,
+    enabled,
+  })
+  const key = { apiKey: { type: 'secret' as const, title: 'API Key' } }
+  contributions.rebuild([
+    ...['cloud', 'engine', 'later'].map((id) => plugin(`acme.${id}`, { backends: [{ id, name: id }], credentials: key })),
+    plugin('acme.off', { backends: [{ id: 'off', name: 'off' }], credentials: key }, false),
+    plugin('acme.keys', { credentials: key }),
+    plugin('acme.site', { sites: ['sites/acme.json'], credentials: key }),
+  ])
   const backends = new Backends(
     () => ({ fields: [], values: {} }),
     () => {},
     {} as RequestFolders,
   )
   backends.attach(
-    ['cloud', 'engine', 'later'].map((id) => ({ id, name: id, plugin: `acme.${id}`, version: '1.0.0' })),
+    contributions.list('backends', { enabled: true }).map(({ id, plugin }) => ({ id, name: id, plugin, version: '1.0.0' })),
     {} as BackendCalls,
   )
   const offering = (cloud: boolean): BackendCatalog => ({
@@ -88,7 +113,7 @@ function credentials() {
   backends.catalog('engine', offering(false))
   const { dispatch } = bindCalls(
     pluginsCalls,
-    pluginsRoutes({ plugins, backends, current: () => expect.fail('no project call'), spend: {} as SpendGate }),
+    pluginsRoutes({ plugins, backends, contributions, current: () => expect.fail('no project call'), spend: {} as SpendGate }),
   )
   const as = (scopes: Scope[], name: 'saveCredential' | 'credentialHint', plugin: string) =>
     dispatch(name, name === 'saveCredential' ? [plugin, 'apiKey', 'sk-1'] : [plugin, 'apiKey'], {
@@ -125,6 +150,9 @@ describe('plugins routes', () => {
     ['an engine’s on this machine only with admin', 'acme.engine', MEMBER, 'forbidden'],
     ['an engine’s on this machine with admin', 'acme.engine', OWNER, 'done'],
     ['a backend’s that has not said where it runs only with admin', 'acme.later', MEMBER, 'forbidden'],
+    ['a turned-off plugin’s backend only with admin', 'acme.off', MEMBER, 'forbidden'],
+    ['a plugin’s that declares no backend, site or agent provider only with admin', 'acme.keys', MEMBER, 'forbidden'],
+    ['a plugin’s that is not found yet only with admin', 'acme.unknown', MEMBER, 'forbidden'],
   ] as const)('saves and hints at %s', async (_, plugin, scopes, outcome) => {
     const { saved, as } = credentials()
     expect([await as(scopes, 'saveCredential', plugin), await as(scopes, 'credentialHint', plugin)]).toEqual([outcome, outcome])

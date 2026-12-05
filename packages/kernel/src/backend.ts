@@ -448,11 +448,11 @@ export class Backends {
   }
 
   /**
-   * Whether plugin `plugin` runs an engine on a machine: one of its backends is not at a cloud provider, or has not said
-   * yet. Its credentials are then the machine's, such as an engine's address and login, not a person's key.
+   * Whether backend `backend` of plugin `plugin` is turned on and has said it runs at a cloud provider. One of a plugin
+   * turned off, or one that has not said yet, may run an engine on a machine.
    */
-  runsEngine(plugin: string): boolean {
-    return this.#declared.some((d) => d.plugin === plugin && !this.#catalogs.get(d.id)?.cloud)
+  inCloud(plugin: string, backend: string): boolean {
+    return this.#declared.some((d) => d.id === backend && d.plugin === plugin) && !!this.#catalogs.get(backend)?.cloud
   }
 
   /**
