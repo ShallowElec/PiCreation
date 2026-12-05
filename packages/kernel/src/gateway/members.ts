@@ -34,10 +34,10 @@ export interface MembersOptions {
   disk: Disk
   settings: Settings
   streams: GatewayStreams
-  projects: Pick<ProjectIndex, 'ownedBy' | 'trashedOf' | 'remove' | 'put'>
+  projects: Pick<ProjectIndex, 'ownedBy' | 'trashedOf' | 'remove' | 'put' | 'unshareAll'>
   kernels: Pick<Kernels, 'tell' | 'alone'>
   people: Pick<People, 'forget'>
-  worker: Pick<GatewayWorker, 'call'>
+  worker: Pick<GatewayWorker, 'call' | 'nameAccounts'>
   archive: Pick<Archive, 'put' | 'restore' | 'purge'>
   /** Whether device `id` has a page or call open at the gateway now. */
   online(id: string): boolean
@@ -239,6 +239,8 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
       }
       o.people.forget(id)
       await accounts.set(account, { disabled: true, archived: { folder, at, projects } })
+      // Sharing others' projects is their owners' to do again: restoring the member does not bring it back.
+      for (const project of await o.projects.unshareAll(id)) await o.worker.nameAccounts(project)
       o.log(`deleted the member ${id}, their folder archived as ${folder}`)
       streams.emit('members', everyone)
     },

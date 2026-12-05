@@ -896,13 +896,39 @@ describe('uploads in parts', () => {
   })
 
   it.each([
-    ['project file', 'projects/import', '项目包超过 4 GB'],
-    ['picture', 'assets', '图片超过 4 GB'],
-  ])('refuses a %s of more parts than 4 GB takes as the kernel refuses one sent whole', async (_, to, error) => {
+    ['project file', 'projects/import', 65, '项目包超过 4 GB'],
+    ['picture', 'assets', 65, '图片超过 4 GB'],
+    ['plugin archive', 'plugin-archive', 5, '插件包超过 256 MB'],
+  ])('refuses a %s of more parts than the kernel takes as it refuses one sent whole', async (_, to, count, error) => {
     const { url, cookie } = await signedInOwner()
     const home = (await get(url, '/', cookie)).headers.get('location')!
-    const first = await putPart(url, cookie, 'd'.repeat(32), 0, 65, `${home}${to}`, 'part0;')
+    const first = await putPart(url, cookie, 'd'.repeat(32), 0, count, `${home}${to}`, 'part0;')
     expect([first.status, await first.json()]).toEqual([413, { error, code: 'invalid' }])
+  })
+
+  it("gives a plugin archive sent in parts to the project's kernel whole, as the owner", async () => {
+    const { url, cookie } = await signedInOwner()
+    const home = (await get(url, '/', cookie)).headers.get('location')!
+    await echoed(url, home, cookie, PAGE)
+    const id = 'e'.repeat(32)
+    for (const n of [0, 1]) expect((await putPart(url, cookie, id, n, 3, `${home}plugin-archive`, `part${n};`)).status).toBe(204)
+    const heard = (await (await putPart(url, cookie, id, 2, 3, `${home}plugin-archive`, 'part2;')).json()) as {
+      method: string
+      url: string
+      body: string
+      headers: Record<string, string>
+    }
+    expect(heard).toMatchObject({ method: 'POST', url: `${home}plugin-archive`, body: 'part0;part1;part2;' })
+    expect(JSON.parse(heard.headers['x-picreation-principal']!)).toMatchObject({ scopes: expect.arrayContaining(['admin']) })
+  })
+
+  it('refuses a member the first part of a plugin archive, keeping none of it', async () => {
+    const { url, cookie: owner } = await signedInOwner()
+    const cookie = await member(url, owner, '小红')
+    const home = (await get(url, '/', cookie)).headers.get('location')!
+    const id = 'f'.repeat(32)
+    expect((await putPart(url, cookie, id, 0, 3, `${home}plugin-archive`, 'part0;')).status).toBe(403)
+    expect(await partsKept(url, cookie, id)).toEqual([])
   })
 
   it("never lets one person add to or list another's upload", async () => {
@@ -1135,6 +1161,27 @@ describe('sharing a project', () => {
     await callGateway(url, owner, 'projects.unshare', project, memberId)
     release()
     expect((await upload).status).toBe(404)
+  })
+
+  it('shuts a disabled member out of a project shared with them, shares it again once they are back, and drops it when they are deleted', async () => {
+    const { url, owner, cookie, project, ownerId, memberId } = await ownerAndMember()
+    await callGateway(url, owner, 'projects.share', project, memberId, 'edit')
+    await opened(url, project, cookie)
+    await callGateway(url, owner, 'members.disable', memberId)
+    expect([(await get(url, `/p/${project}/`, cookie, PAGE)).status, (await get(url, `/p/${project}/events`, cookie)).status]).toEqual([
+      401, 401,
+    ])
+    await callGateway(url, owner, 'members.enable', memberId)
+    const { path, code } = (await callGateway(url, owner, 'members.reinvite', memberId)).body as { path: string; code: string }
+    const again = (await redeem(new URL(path, url).href, code)).headers.get('set-cookie')!.split(';')[0]!
+    const { heard: echo } = await opened(url, project, again)
+    expect(JSON.parse(echo.headers['x-picreation-principal']!)).toMatchObject({
+      account: { id: memberId },
+      scopes: ['view', 'edit', 'run', 'own'],
+    })
+    await callGateway(url, owner, 'members.delete', memberId)
+    expect((await callGateway(url, owner, 'projects.members', project)).body).toMatchObject({ members: [] })
+    expect((await workerCalls()).filter((c) => c.name === 'clientAccounts').at(-1)?.args[1]).toEqual([ownerId])
   })
 
   it('lets only the owner share a project, rename or trash it', async () => {

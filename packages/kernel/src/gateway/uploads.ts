@@ -1,6 +1,6 @@
 /**
- * Uploads in parts: a picture or project file larger than `UPLOAD_PART`, which a platform's proxy may cut off or refuse
- * as one request, comes as `PUT /uploads/<id>/<n>?of=<count>&to=<path>`, `id` 32 hex the page made and `n` from 0, and
+ * Uploads in parts: a picture, project file or plugin archive larger than `UPLOAD_PART`, which a platform's proxy may
+ * cut off or refuse as one request, comes as `PUT /uploads/<id>/<n>?of=<count>&to=<path>`, `id` 32 hex the page made and `n` from 0, and
  * `GET /uploads/<id>` answers the numbers of the parts kept, so a page whose request was cut off sends only the rest.
  * Each person's are kept apart, as `<root>/uploads/<account>/<id>/<n>`: the same id from someone else is another
  * upload. The part that completes one sends the whole on to `to` as one body (`serve.ts`), and then the parts go; any

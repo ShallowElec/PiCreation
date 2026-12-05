@@ -35,7 +35,7 @@ const answer = (res: ServerResponse, status: number, value: unknown) =>
 const failed = (res: ServerResponse, code: ErrorCode, error: string) => answer(res, STATUS[code], { error, code })
 
 /** `caller` as the kernel's scope checks take a token's holder: with their role's scopes. */
-const holder = ({ device, account }: Caller): Principal => ({
+export const holder = ({ device, account }: Caller): Principal => ({
   id: device.id,
   name: account.name,
   kind: 'person',
