@@ -2,7 +2,7 @@ import type { Session } from '@picreation/kernel/shared/api'
 import { expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
-import { PeopleCluster, ProjectCluster } from './TopClusters'
+import { PeopleCluster, presenceLabel, ProjectCluster } from './TopClusters'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -54,4 +54,21 @@ it('renames the project in place from its name', async () => {
   const shown = mount(<ProjectCluster store={page()} back={null} />)
   await shown.click('重命名「海边灯塔」')
   expect(shown.tagged('input').map((a) => a['aria-label'])).toEqual(['项目名称'])
+})
+
+it('names each person there once, with the devices their pages are on and how many pictures they selected', () => {
+  const device = (id: string) => ({ id, name: id, kind: 'browser' as const })
+  const people = [
+    {
+      principalId: 'a',
+      name: '阿明',
+      kind: 'person' as const,
+      account: 'a',
+      devices: [device('笔记本'), device('手机')],
+      selected: ['n1', 'n2'],
+      since: 1,
+    },
+    { principalId: 'b', name: '小红', kind: 'person' as const, account: 'b', devices: [], selected: [], since: 2 },
+  ]
+  expect(presenceLabel(people)).toBe('在线 2 人：阿明（笔记本、手机，选中了 2 张图）、小红')
 })

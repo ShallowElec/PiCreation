@@ -5,10 +5,30 @@
  */
 import { randomBytes } from 'node:crypto'
 import { sep } from 'node:path'
+import { ROLES, type Scope } from '../shared/auth'
+import type { ProjectRole } from '../shared/gateway'
+import type { Account } from './accounts'
 import { listWriter, readList } from './store'
 
 /** Whether folder `inner` lies in folder `outer`, both relative to the root as the index keeps them. */
 export const holds = (outer: string, inner: string): boolean => inner.startsWith(`${outer}${sep}`)
+
+/** What `account` is to `project`: its owner, someone it is shared with and how, or none, who may not open it. */
+export function roleIn(project: ProjectEntry, account: string): 'owner' | ProjectRole | undefined {
+  if (project.owner === account) return 'owner'
+  return project.members.find((member) => member.account === account)?.role
+}
+
+/** What each way of sharing a project lets its person do in it; their own things and the machine's are not the project's. */
+const PROJECT_SCOPES: Record<ProjectRole, readonly Scope[]> = { edit: ['view', 'edit', 'run'], view: ['view'] }
+
+/** What `account` may do in `project`, which they may open: their role's scopes, those in the project as it is shared with them. */
+export function scopesIn(project: ProjectEntry, account: Account): Scope[] {
+  const role = roleIn(project, account.id)
+  const all = ROLES[account.role]
+  if (role === 'owner' || role === undefined) return [...all]
+  return all.filter((scope) => scope === 'own' || scope === 'admin' || PROJECT_SCOPES[role].includes(scope))
+}
 
 export interface ProjectEntry {
   /** 16 hex digits. */
@@ -19,7 +39,7 @@ export interface ProjectEntry {
   /** Its folder, relative to the root: `people/<owner>/projects/<name>`. */
   folder: string
   /** The other accounts it is shared with, and whether they may edit it or only look. */
-  members: { account: string; role: 'edit' | 'view' }[]
+  members: { account: string; role: ProjectRole }[]
   /** Its batch in the trash of its projects folder, while it is there; `folder` is then the batch's. */
   trashed?: string
   /** The ids of its share links, as its kernel last reported them, so a link reaches it while no kernel of it runs. */
@@ -72,6 +92,26 @@ export class ProjectIndex {
   /** The projects `account` owns, oldest first, but those in the trash. */
   ownedBy(account: string): ProjectEntry[] {
     return [...this.#projects.values()].filter((project) => project.owner === account && project.trashed === undefined)
+  }
+
+  /** The projects shared with `account`, oldest first, but those in the trash. */
+  sharedWith(account: string): ProjectEntry[] {
+    return [...this.#projects.values()].filter(
+      (project) => project.trashed === undefined && project.members.some((member) => member.account === account),
+    )
+  }
+
+  /** Shares `project` with `account` as `role`, or with null no longer. */
+  async setMember(project: ProjectEntry, account: string, role: ProjectRole | null): Promise<void> {
+    const others = project.members.filter((member) => member.account !== account)
+    const known = others.length < project.members.length
+    project.members =
+      role === null
+        ? others
+        : known
+          ? project.members.map((member) => (member.account === account ? { account, role } : member))
+          : [...project.members, { account, role }]
+    await this.#save()
   }
 
   /** The projects `account` owns in the trash. */

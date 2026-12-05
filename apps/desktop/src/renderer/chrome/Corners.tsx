@@ -58,7 +58,7 @@ import { useServerTrouble } from './servers/Servers'
 import { ENGINE_LOGS } from './settings/Engine'
 import { SettingsText } from './settings/sections'
 import { SitesFlyout } from './SitesFlyout'
-import { PeopleCluster, ProjectCluster } from './TopClusters'
+import { PeopleCluster, presenceLabel, ProjectCluster } from './TopClusters'
 import { Item, ViewMenu, Zoomed } from './ViewMenu'
 
 /** The panels, each by the command of the row item that opens it. */
@@ -292,7 +292,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       ...(unseenLogs ? { mark: logMark } : {}),
     },
     presence: {
-      label: `在线 ${present.length} 人：${present.map((p) => p.name).join('、')}`,
+      label: presenceLabel(present),
       icon: <icon.People />,
       mark: String(present.length),
     },

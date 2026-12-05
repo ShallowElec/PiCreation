@@ -30,8 +30,9 @@ export function projectRoutes({
       return openProject(dir, basename(dir), ctx)
     },
     async renameProject(name, given, ctx) {
-      const dir = given === undefined ? undefined : await jailed(ctx.principal, given)
-      if (dir !== undefined && !projects.isOpen(dir)) {
+      // The open project too, which on a server may be one only shared with the person: its owner names it.
+      const dir = await jailed(ctx.principal, given ?? current().project.dir)
+      if (given !== undefined && !projects.isOpen(dir)) {
         // Another kernel of a server's may have it open, and its next save would write the old name back.
         if (gateway) {
           await gateway.ask('rename', { account: accountOf(ctx.principal), dir, name })

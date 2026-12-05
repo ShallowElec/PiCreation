@@ -468,6 +468,8 @@ export interface ProjectSummary {
   open: boolean
   /** Not a folder of the projects folder: the folder is the user's own, so the project is only ever removed from the list. */
   elsewhere?: true
+  /** On a server, the name of the person who shared it with this one; only they rename, trash or share it. */
+  owner?: string
   /** A project opened before whose folder is gone; it has nothing else to show. */
   missing?: boolean
   /**

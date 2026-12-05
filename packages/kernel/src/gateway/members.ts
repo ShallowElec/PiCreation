@@ -21,6 +21,7 @@ import type { ProjectIndex } from './projects'
 import type { GatewayHandlers, GatewayStreams } from './rpc'
 import type { Settings } from './settings'
 import type { GatewayWorker } from './worker'
+import type { SharingCall } from './sharing'
 
 export interface MembersOptions {
   root: string
@@ -81,7 +82,7 @@ function deviceInfo(device: Device, current?: string): DeviceInfo {
   return { id, name, kind, createdAt, lastSeen, lastAddress, ...(id === current ? { current: true as const } : {}) }
 }
 
-export function memberHandlers(o: MembersOptions): GatewayHandlers {
+export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, SharingCall> {
   const { accounts, devices, invites, pairing, streams } = o
   /** Each person's folder as last measured, and when. */
   const measured = new Map<string, { bytes: number; at: number }>()

@@ -169,9 +169,10 @@ export class Kernels {
     if (this.#kernels.get(project)?.state.phase === 'failed') this.#kernels.delete(project)
   }
 
-  /** Tells every kernel that is ready `message`. */
-  tell(message: ShellMessage): void {
-    for (const kernel of this.#kernels.values()) if (kernel.state.phase === 'ready') this.#send(kernel, message)
+  /** Tells every kernel that is ready `message`, or with `project` that project's alone. */
+  tell(message: ShellMessage, project?: string): void {
+    for (const kernel of this.#kernels.values())
+      if (kernel.state.phase === 'ready' && (project === undefined || kernel.project.id === project)) this.#send(kernel, message)
   }
 
   /** Tells `message` to every kernel that is ready, and to each kernel from now on once it is. */

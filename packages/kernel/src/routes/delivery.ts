@@ -101,8 +101,10 @@ export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads):
       } else throw new KernelError('invalid', `the options are not those of a ${kind} download`)
       return prepared.add(download)
     },
-    async createShare(picks, title) {
+    async createShare(picks, title, ctx) {
       const s = current()
+      // A project only shared with the person on a server is its owner's to publish.
+      await jailed(ctx.principal, s.project.dir)
       const pictures = await picturesOf(picks)
       if (pictures.some((p) => p.kind !== 'image')) throw new KernelError('refused', '分享链接只能分享图片，请不要选择视频')
       return shares.create(
@@ -112,6 +114,10 @@ export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads):
       )
     },
     listShares: async () => shares.list(current().project.dir),
-    revokeShare: (id) => shares.revoke(current().project.dir, id),
+    async revokeShare(id, ctx) {
+      const { dir } = current().project
+      await jailed(ctx.principal, dir)
+      return shares.revoke(dir, id)
+    },
   }
 }

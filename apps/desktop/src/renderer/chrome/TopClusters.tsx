@@ -103,11 +103,26 @@ export function PeopleCluster({ store, people }: { store: Store; people: string 
   )
 }
 
+/**
+ * Who has the project open, as the people's tip says it: each person once, with the devices their pages are on and how
+ * many pictures those pages have selected, which is where they are at work.
+ */
+export function presenceLabel(people: readonly Presence[]): string {
+  const each = people.map(({ name, devices, selected }) => {
+    const about = [
+      ...(devices.length ? [devices.map((device) => device.name).join('、')] : []),
+      ...(selected.length ? [`选中了 ${selected.length} 张图`] : []),
+    ]
+    return about.length ? `${name}（${about.join('，')}）` : name
+  })
+  return `在线 ${people.length} 人：${each.join('、')}`
+}
+
 /** People shown as dots; the rest are counted. */
 const SHOWN_PEOPLE = 4
 
 /** A hue of each person's own, the same on every page, since an account has no colour of its own. */
-const hueOf = (id: string) => [...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 0)
+export const hueOf = (id: string) => [...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 0)
 
 function PresenceDots({ people, label }: { people: readonly Presence[]; label: string }) {
   const more = people.length - SHOWN_PEOPLE

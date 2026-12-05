@@ -29,6 +29,10 @@ const ANSWERS: { [T in ShellMessage['type']]: Extract<ShellMessage, { type: T }>
   rename: [{ type: 'rename', id: 7, name: '海报' }],
   'server-closing': [{ type: 'server-closing', at: 1_765_000_000_000, reason: 'cap' }],
   cancelAccount: [{ type: 'cancelAccount', account: '0123456789abcdef' }],
+  revokeAccount: [
+    { type: 'revokeAccount', account: '0123456789abcdef' },
+    { type: 'revokeAccount', account: '0123456789abcdef', closed: '你已不能访问这个项目' },
+  ],
 }
 
 // eslint-disable-next-line vitest/expect-expect -- the assertions are on types, which `pnpm typecheck` checks

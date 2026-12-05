@@ -1,6 +1,6 @@
 /**
  * What a server's gateway answers a page itself, rather than a project's kernel: who the person is, their devices and
- * joining a new one, the server's members and its disk. Calls are `POST /gateway/rpc/<name>` with a JSON array of
+ * joining a new one, the server's members, who a project is shared with, and its disk. Calls are `POST /gateway/rpc/<name>` with a JSON array of
  * arguments and events one Server-Sent Events stream at `GET /gateway/events`, both at the gateway's root, which a
  * page at `/p/<project>/` reaches as `../../gateway/…`. As with the kernel's (`calls/*`), each call names the scope it
  * needs and each channel the scope a stream needs to hear it; a person's scopes are their role's (`ROLES`).
@@ -9,7 +9,8 @@ import { z } from 'zod'
 import type { Scope } from './auth'
 import { call, type CallTable } from './rpc'
 
-export type DeviceKind = 'browser' | 'desktop' | 'extension'
+export const DEVICE_KINDS = ['browser', 'desktop', 'extension'] as const
+export type DeviceKind = (typeof DEVICE_KINDS)[number]
 
 /**
  * A certificate's key fingerprint as people compare it and the desktop app pins it, from the hex SHA-256 of its SPKI:
@@ -91,6 +92,16 @@ export interface DiskInfo {
   low: boolean
 }
 
+/** How a project is shared with someone: they may change it and make pictures in it, or only look. */
+export type ProjectRole = 'edit' | 'view'
+
+/** Who a project is shared with, as its owner manages it, and who on the server it could be shared with too. */
+export interface ProjectSharing {
+  members: { id: string; name: string; role: ProjectRole }[]
+  /** The server's other people, but those disabled. */
+  people: { id: string; name: string }[]
+}
+
 /** How the server runs, as its owner sets it in 成员 › 服务器, kept in `<root>/server.json`. */
 export interface ServerSettings {
   /** How long a project's kernel with nothing under way and no call that changes something runs on before it stops. */
@@ -139,6 +150,15 @@ export const GATEWAY_CALLS = {
   'members.restore': call('admin', z.string()).returns(),
   /** Deletes a deleted member's archived folder and account for good. */
   'members.purge': call('admin', z.string()).returns(),
+  /** Who project `id`, of the caller's own, is shared with. */
+  'projects.members': call('own', z.string()).returns<ProjectSharing>(),
+  /**
+   * Shares project `id`, of the caller's own, with `account`, or changes how; their open pages reconnect with what they
+   * may do now.
+   */
+  'projects.share': call('own', z.string(), z.string(), z.enum(['edit', 'view'])).returns(),
+  /** Stops sharing project `id`, of the caller's own, with `account`; their open pages close. */
+  'projects.unshare': call('own', z.string(), z.string()).returns(),
   /** The server's disk. */
   'server.disk': call('view').returns<DiskInfo>(),
   /** How the server runs. */

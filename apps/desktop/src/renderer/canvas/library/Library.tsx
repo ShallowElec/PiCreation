@@ -13,6 +13,7 @@ import * as act from '../../actions'
 import { api } from '../../bridge'
 import * as icon from '../../icons'
 import { isEnter } from '../../keys'
+import { placeAt } from '../../places/places'
 import { useStore, type Store } from '../../store'
 import { framing, type Camera, type Point, type Rect } from '../camera'
 import type { View } from '../view'
@@ -53,6 +54,8 @@ export interface LibraryState {
   rename(dir: string | null): void
   /** Stops editing a name, renaming the project to `name` when it is a new one. */
   named(name: string): void
+  /** Opens 共享给成员 in 设置, where the open project's owner shares it on a server. */
+  share(): void
   /** The camera of the project behind the library: the star field follows it, so it never jumps when they trade. */
   projectCamera(): Camera
 }
@@ -188,6 +191,7 @@ export function useLibrary(store: Store, view: View, doc: ProjectDocument, prepa
   }, [back, view])
 
   const forget = useCallback((dir: string) => void api.forgetProject(dir).then(list, act.failed), [list])
+  const share = useCallback(() => store.set({ place: placeAt('sharing') }), [store])
 
   const named = useCallback(
     (name: string) => {
@@ -212,6 +216,7 @@ export function useLibrary(store: Store, view: View, doc: ProjectDocument, prepa
     renaming,
     rename,
     named,
+    share,
     projectCamera,
   }
 }

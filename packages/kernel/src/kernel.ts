@@ -330,6 +330,11 @@ export interface Kernel extends Api {
   redeem(code: string, name: string): Promise<{ principal: Principal; token: string } | null>
   /** Hears the id of each token revoked, at once. */
   onRevoke(listener: (id: string) => void): () => void
+  /**
+   * Hears each person a server's gateway changed the rights of in the project (`revokeAccount`), whose streams must
+   * end; with `closed`, why they may no longer open it.
+   */
+  onAccountRevoked(listener: (account: string, closed?: string) => void): () => void
   /** Answers a request to `/mcp` of the agent `principal`, whose token `serve` has checked (see `mcp/server.ts`). */
   mcp(request: Request, principal: Principal): Promise<Response>
   /** A file of the skills agents are offered over MCP, for `GET /skills/<path>`; see `Skills.file`. */
@@ -407,6 +412,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const { gateway } = options
   const persons = gateway ? new GatewayPersons(new PrefsPersons(prefs), gateway) : new PrefsPersons(prefs)
   const listeners = new Map<Channel, Set<(payload: never) => void>>()
+  const revokedAccounts = new Set<(account: string, closed?: string) => void>()
   const emit = <C extends Channel>(channel: C, payload: Events[C]) => {
     for (const listener of listeners.get(channel) ?? []) (listener as (payload: Events[C]) => void)(payload)
   }
@@ -912,7 +918,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     emit: (list) => emit('asks', list),
     accountNeeded: options.principalHeader ?? false,
   })
-  const views = new Views({ present: (client) => clients.present(client), emit: (command) => emit('view', command) })
+  const views = new Views({
+    present: (client) => clients.present(client),
+    emit: (command) => emit('view', command),
+    selected: (client, selection) => clients.select(client, selection),
+  })
   const clients = new Clients(
     (client) => {
       asks.cancel((ask) => ask.client === client)
@@ -1332,6 +1342,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     authenticate: (token) => principals.verify(token) ?? workerClients?.verify(token) ?? null,
     redeem: (code, name) => principals.redeem(code, name),
     onRevoke: (listener) => principals.onRevoke(listener),
+    onAccountRevoked(listener) {
+      revokedAccounts.add(listener)
+      return () => revokedAccounts.delete(listener)
+    },
     mcp: (request, principal) => mcp.fetch(request, principal),
     skillFile: (path) => skills.file(path),
     log: (level, message) => logs.add('kernel', level, message),
@@ -1376,6 +1390,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   })
   gateway?.on((message) => {
     if (message.type === 'shutdown' && message.closed !== undefined) emit('closed', message.closed)
+    if (message.type === 'revokeAccount') {
+      // Questions put to their pages end as those pages leave; those for them in particular end only with their access.
+      if (message.closed !== undefined) asks.cancel((ask) => ask.account === message.account)
+      for (const listener of revokedAccounts) listener(message.account, message.closed)
+    }
     if (message.type === 'server-closing') machines.closing({ at: message.at, reason: message.reason })
     if (message.type === 'cancelAccount') {
       const { account } = message

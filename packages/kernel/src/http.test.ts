@@ -1290,7 +1290,9 @@ describe('a gateway naming the person a request is for', () => {
               ? { ...people.get(ask.account), ...ask.patch }
               : ask.op === 'create'
                 ? { navigate: '/p/0123456789abcdef/' }
-                : null
+                : ask.op === 'list'
+                  ? [{ dir: dirOf(), owner: '阿明' }]
+                  : null
         queueMicrotask(() => push({ type: 'answer', id: report.id, value }))
       },
       (listener) => listeners.push(listener),
@@ -1366,6 +1368,64 @@ describe('a gateway naming the person a request is for', () => {
       await vi.waitFor(async () =>
         expect(JSON.parse(await readFile(join(dirOf(), 'project.json'), 'utf8'))).toMatchObject({ name: '海报' }),
       )
+    })
+
+    it('ends the streams of a person the project is no longer shared with, telling them why, and no one else’s', async () => {
+      const [gone, staying] = [
+        await pageOf(person('b', [...ROLES.member]), 'tab-gone'),
+        await pageOf(person('a', [...ROLES.member]), 'tab-stay'),
+      ]
+      try {
+        push({ type: 'revokeAccount', account: 'b', closed: '你已不能访问这个项目' })
+        expect(await gone.next<string>('closed', () => true)).toBe('你已不能访问这个项目')
+        await gone.ended()
+        await staying.next<Presence[]>('clients', (list) => !list.some((p) => p.account === 'b'))
+      } finally {
+        await Promise.all([gone.close(), staying.close()])
+      }
+    })
+
+    it('lists a person with pages on two devices once, with both devices and what their pages selected', async () => {
+      const header = (device: string) => person('a', [...ROLES.member], device)
+      const pages = [await pageOf(header('laptop'), 'tab-laptop'), await pageOf(header('phone'), 'tab-phone')]
+      try {
+        const view = { viewport: { x: 0, y: 0, width: 800, height: 600, zoom: 1 }, selection: ['n1', 'n2'], focused: true }
+        const reported = await fetch(`${served.url}rpc/reportView`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${TOKEN}`, 'x-picreation-principal': header('phone'), [CLIENT_HEADER]: 'tab-phone' },
+          body: JSON.stringify([view]),
+        })
+        expect(reported.status).toBe(200)
+        const present = await pages[0]!.next<Presence[]>('clients', (list) => list.some((p) => p.selected.length > 0))
+        expect(present.filter((p) => p.account === 'a')).toEqual([
+          expect.objectContaining({
+            devices: [expect.objectContaining({ id: 'laptop' }), expect.objectContaining({ id: 'phone' })],
+            selected: ['n1', 'n2'],
+          }),
+        ])
+      } finally {
+        await Promise.all(pages.map((page) => page.close()))
+      }
+    })
+
+    it('lists the projects shared with a person with their owner’s name', async () => {
+      const { body } = await at(served.url, TOKEN, person('b', [...ROLES.member]), 'listProjects')
+      expect(body).toContainEqual(expect.objectContaining({ dir: dirOf(), owner: '阿明' }))
+    })
+
+    it.each([
+      ['rename it', 'renameProject', ['新名字']],
+      ['make a share link of it', 'createShare', [[{ node: 'n' }], '']],
+      ['revoke its share link', 'revokeShare', ['k3J9xQ2bLm0p']],
+    ] as const)('refuses someone the open project is only shared with to %s', async (_, name, args) => {
+      const { status, body } = await at(served.url, TOKEN, person('b', [...ROLES.member]), name, ...args)
+      expect([status, (body as { error: string }).error]).toEqual([422, '只能使用你自己的文件夹'])
+    })
+
+    it('lets the person whose folder holds the open project rename it', async () => {
+      // The open project lies in `gateway-projects`, which is the folder of the account of that name.
+      const { status } = await at(served.url, TOKEN, person('gateway-projects', [...ROLES.member]), 'renameProject', '海报')
+      expect([status, asked.at(-1)]).toEqual([200, { op: 'renamed', name: '海报' }])
     })
 
     it('tells its pages why the project closed when the gateway stops it', async () => {
