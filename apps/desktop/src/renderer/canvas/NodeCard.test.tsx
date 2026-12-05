@@ -61,6 +61,7 @@ const storeWith = (node = picture(), runs: RunState[] = [], scopes: Scope[] = ['
       models: { models: [] },
       plugins: { plugins: [], problems: [] },
       preferences: {},
+      gpu: { devices: [], holders: [], others: [], pressure: 'ok' },
     } as unknown as Session,
     { state: 'idle' },
   )
@@ -285,11 +286,14 @@ it.each<[string, Partial<ComponentProps<typeof PictureCard>>, Scope[], { field: 
 })
 
 it.each([
-  [320, 2],
-  [479, 2],
-  [480, 1],
-])('a card %i px wide lays its controls out in %i rows', async (w, rows) => {
-  const page = mount(soloCard(storeWith(picture({ size: w })), { rect: { x: 0, y: 0, w, h: 240 } }))
+  [320, [''], 2],
+  [471, [''], 2],
+  [472, [''], 1],
+  [533, ['fast', 'high'], 2],
+  [534, ['fast', 'high'], 1],
+])('a card %i px wide, of a model with tiers %j, lays its controls out in %i rows', async (w, tiers, rows) => {
+  const info = { ...backend, models: [{ ...backend.models[0], tiers }] }
+  const page = mount(soloCard(storeWith(picture({ size: w }), [], undefined, info), { rect: { x: 0, y: 0, w, h: 240 } }))
   await page.settle()
   expect(page.tagged('div').filter((a) => a.class === 'card2d-row')).toHaveLength(rows)
 })
@@ -302,20 +306,42 @@ it('the count stepper asks for one more picture per run', async () => {
   expect(execute).toHaveBeenCalledWith({ command: 'image.setRecipe', args: { id: 'n1', recipe: { count: 2 } } })
 })
 
-it('a model offered in two places and not given one yet asks where it runs, and cannot run until it is told', async () => {
+it.each<[string, RunState[], () => (page: ReturnType<typeof mount>) => Promise<void>]>([
+  ['its run button', [], () => (page) => page.fire('click', 'card2d-run')],
+  ['Enter in its prompt', [], () => (page) => page.press('描述这张图，回车生成', 'Enter')],
+  ['重试', [{ node: 'n1', state: 'failed', message: '显存不足' }], () => (page) => page.fire('click', 'card2d-retry')],
+])('a model offered in two places and not told where it runs opens the 运行于 chooser from %s instead of running', async (_, runs, how) => {
+  actions.run.mockClear()
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  // An open menu fits itself into the window and closes on Escape.
+  Object.assign(window, { innerWidth: 1600, innerHeight: 900, addEventListener: () => undefined, removeEventListener: () => undefined })
+  vi.stubGlobal('innerWidth', 1600)
+  vi.stubGlobal('innerHeight', 900)
   const two = {
     ...backend,
     models: [...backend.models, { ...backend.models[0], backend: 'c' }],
     backends: [...backend.backends, { id: 'c', name: '机房', ready: true, offers: { controls: [] } }],
   }
-  const page = mount(soloCard(storeWith(picture(), [], undefined, two)))
+  const page = mount(soloCard(storeWith(picture(), runs, undefined, two)))
   await page.settle()
-  const run = page.tagged('button').find((b) => b.class === 'card2d-run')
-  expect({ place: page.said().includes('选择运行位置'), disabled: run?.disabled !== undefined, why: run?.title }).toEqual({
-    place: true,
-    disabled: true,
-    why: '请先选择在哪里运行',
-  })
+  await how()(page)
+  await page.settle()
+  const chooser = page.tagged('button').find((b) => String(b['aria-expanded']) === 'true')
+  expect({ chooser: chooser?.title, ran: actions.run.mock.calls }).toEqual({ chooser: '请先选择在哪里运行', ran: [] })
+})
+
+it('a card’s run button estimates its run with the other models its bar picked, as its run makes it with them too', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: { amount: 0.1, currency: 'CNY' } })
+  const both = {
+    ...backend,
+    models: [...backend.models, { ...backend.models[0], id: 'm2', name: 'Flux' }],
+    backends: [{ ...backend.backends[0], offers: { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] } }],
+  }
+  const page = mount(soloCard(storeWith(picture(), [], undefined, both), { also: [{ model: 'm2', tier: '' }] }))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  expect(page.text()).toContain('¥0.20')
 })
 
 it('a card whose run is under way offers to cancel it in place of its run button', async () => {

@@ -11,6 +11,7 @@ import {
   money,
   placeOf,
   placesOf,
+  readImage,
   stillOf,
   type Freshness,
   type ImageParams,
@@ -20,6 +21,7 @@ import {
 import { readiness } from '@picreation/kernel/shared/readiness'
 import type { ReactNode } from 'react'
 import * as act from '../actions'
+import type { ModelPick } from '../actions'
 import { api } from '../bridge'
 import { Again, Alert, ChevronDown, Close, Generate, Globe, Heart, Machine, Minus, Models, Monitor, Plus, Settings } from '../icons'
 import { tierName } from '../labels'
@@ -29,8 +31,8 @@ import { useStore, type Store } from '../store'
 import { Chip, Text } from './controls'
 import { useCheck } from './hooks/useCheck'
 import type { NodeActions } from './ImageNode'
-import { ModelMenu, PlaceChooser, placeName, runBlocker } from './ModelPicker'
-import { checked, DurationItems, Fix, ReadinessChip, runLabel, shapeOf, SizeItems, TierItems, type Estimated } from './RecipeBar'
+import { ModelMenu, PlaceChooser, placeName, runBlocker, type PlaceBlocker } from './ModelPicker'
+import { checked, DurationItems, othersOf, ReadinessChip, runLabel, shapeOf, SizeItems, TierItems, type Estimated } from './RecipeBar'
 import { RunStatus } from './RunStatus'
 
 /** What a card does that the canvas knows how: run a picture as its run button does, and review its results. */
@@ -39,11 +41,14 @@ export interface CardActions extends NodeActions {
 }
 
 /**
- * From this card width, in world px, the control row is one row; narrower, 模型 and 运行于 take a row of their own. One
- * row needs about 450 px inside the card: the stepper 68, 模型 and 运行于 72 each at least, 比例 55, ⚙ 26, the run
- * button with its estimate 130, and the gaps.
+ * The width, in world px, each part of the control row reads well at: the stepper, 模型 and 运行于 at the least they
+ * shrink to, 档位, 比例 or 时长, ⚙, and the run button with its word and estimate. The row is one row only on a card
+ * that holds them all, gaps and padding included; on a narrower one 模型 and 运行于 take the first row of two.
  */
-const ONE_ROW = 480
+const READS = { count: 68, model: 72, place: 72, tier: 56, shape: 60, more: 26, run: 120 }
+/** The gap between two parts of the row, and the card's padding on both sides of it. */
+const GAP = 6
+const PAD = 24
 /** The most results the strip shows, the newest; 全部 reviews them all. */
 const STRIP = 8
 /** How many pictures or clips one run may make. */
@@ -53,6 +58,22 @@ const MOST = 4
 function estimateText(e: Estimated | null): string | null {
   if (e?.costs.length) return e.costs.map(money).join(' + ')
   return e?.seconds === undefined ? null : `≈${Math.max(1, Math.round(e.seconds))}秒`
+}
+
+/** What a blocked run's button says in place of its estimate, by what fixes it. */
+const BLOCKED: Record<PlaceBlocker['fix'], string> = { choose: '选择运行位置', key: '填密钥', engine: '引擎未启动' }
+
+/**
+ * What every way a card runs its picture does, its run button, Enter in its prompt and 重试 alike: it runs, or, while
+ * where the picture runs keeps it from running, goes to what fixes that: the 运行于 chooser, which `choose` opens, or the
+ * settings of the platform or engine.
+ */
+export function runOrFix(store: Store, id: string, actions: CardActions, choose: () => void): void {
+  const recipe = readImage(store.state.doc.nodes[id])?.recipe
+  const blocked = recipe && runBlocker(store.state.backend, recipe.model)
+  if (!blocked) actions.run(id)
+  else if (blocked.fix === 'choose') choose()
+  else store.set({ place: placeAt('engine', blocked.plugin) })
 }
 
 /** The prompt of the one picture selected, to edit: Enter makes it, Shift+Enter breaks the line, Esc leaves the field. */
@@ -129,25 +150,24 @@ const Value = ({ icon, children }: { icon?: ReactNode; children: ReactNode }) =>
 )
 
 /**
- * The control row: 张数, 模型, 运行于, 档位 (for a model that has tiers), 比例, 时长 (for a video), what the recipe lacks to
- * run (`needs`), ⚙, and `run` at the end. On a card narrower than ONE_ROW it is two rows: what makes the picture and where
- * (模型, 运行于, 档位, 时长, `needs`), then how many, its shape and the run button, which keeps the room for its estimate
- * that a third chip beside it would take.
+ * The control row: 张数, 模型, 运行于, 档位 (for a model that has tiers), 比例 or, for a video, 时长, ⚙, and `run` at the
+ * end. On a card too narrow for all of them in one row (READS) it is two: 模型 and 运行于, then the rest. `choosing`
+ * opens and closes the 运行于 chooser, which a run that must first be told where opens.
  */
 export function ControlRow({
   store,
   id,
   recipe,
   w,
-  needs,
   run,
+  choosing,
 }: {
   store: Store
   id: string
   recipe: Recipe
   w: number
-  needs?: ReactNode
   run?: ReactNode
+  choosing?: readonly [boolean, (open: boolean) => void]
 }) {
   const backend = useStore(store, (s) => s.backend)
   const model = backend.models.find((m) => m.id === recipe.model)
@@ -160,13 +180,21 @@ export function ControlRow({
   const modelName = model?.name ?? (recipe.model || '未选')
   const place = at === undefined ? '选择运行位置' : placeName(backend, at).name
   const kind = where?.machine ? <Machine /> : where?.cloud ? <Globe /> : <Monitor />
+  const placed = at !== undefined || placesOf(backend, recipe.model).length > 0
+  const tiered = !!model && model.tiers.length > 1
   const shared = (
     <span className="card2d-shared">
       <Chip label={<Value icon={<Models />}>{modelName}</Value>} title={`模型：${modelName}`} wide>
         {(close) => <ModelChoice store={store} id={id} recipe={recipe} close={close} />}
       </Chip>
-      {(at !== undefined || placesOf(backend, recipe.model).length > 0) && (
-        <Chip label={<Value icon={kind}>{place}</Value>} title={blocked?.reason ?? `运行于：${place}`} warn={!!blocked} wide>
+      {placed && (
+        <Chip
+          label={<Value icon={kind}>{place}</Value>}
+          title={blocked?.reason ?? `运行于：${place}`}
+          warn={!!blocked}
+          wide
+          {...(choosing ? { shown: choosing } : {})}
+        >
           {(close) => <PlaceChoice store={store} recipe={recipe} close={close} />}
         </Chip>
       )}
@@ -183,19 +211,19 @@ export function ControlRow({
       </button>
     </span>
   )
-  const tier = model && model.tiers.length > 1 && (
-    <Chip label={<Value>{tierName(recipe.tier)}</Value>} title="档位：质量和速度">
+  const tier = tiered && (
+    <Chip label={<Value>{tierName(recipe.tier)}</Value>} title={`档位：${tierName(recipe.tier)}，质量和速度`}>
       {(close) => <TierItems model={model} recipe={recipe} set={set} close={close} />}
     </Chip>
   )
-  const shape = (
+  // A video's length takes its shape's place on the card; ⚙ still changes its shape.
+  const shape = video ? (
+    <Chip label={<Value>{`${recipe.duration} 秒`}</Value>} title={`视频时长 ${recipe.duration} 秒`}>
+      {(close) => <DurationItems model={model} recipe={recipe} set={set} close={close} />}
+    </Chip>
+  ) : (
     <Chip label={<Value>{shapeOf(recipe.width, recipe.height)}</Value>} title={`尺寸 ${recipe.width}×${recipe.height}`}>
       {(close) => <SizeItems model={model} recipe={recipe} set={set} close={close} />}
-    </Chip>
-  )
-  const length = video && (
-    <Chip label={<Value>{`${recipe.duration} 秒`}</Value>} title="视频时长">
-      {(close) => <DurationItems model={model} recipe={recipe} set={set} close={close} />}
     </Chip>
   )
   const more = (
@@ -203,28 +231,27 @@ export function ControlRow({
       <Settings />
     </button>
   )
+  // The run button counts whether it shows or not, so a card keeps its rows as it is selected or left.
+  const widths = [READS.count, READS.model, placed && READS.place, tiered && READS.tier, READS.shape, READS.more, READS.run].filter(
+    (n) => n !== false,
+  )
+  const oneRow = widths.reduce((a, b) => a + b, 0) + GAP * (widths.length - 1) + PAD <= w
   // The first row is laid out apart from the rest, so the second never borrows its leftover width.
-  return w >= ONE_ROW ? (
+  return oneRow ? (
     <div className="card2d-row">
       {count}
       {shared}
       {tier}
       {shape}
-      {length}
-      {needs}
       {more}
       {run}
     </div>
   ) : (
     <>
-      <div className="card2d-row">
-        {shared}
-        {tier}
-        {length}
-        {needs}
-      </div>
+      <div className="card2d-row">{shared}</div>
       <div className="card2d-row">
         {count}
+        {tier}
         {shape}
         {more}
         {run}
@@ -234,8 +261,10 @@ export function ControlRow({
 }
 
 /**
- * The control row of the one picture selected, on a page that may run: its run button with the estimate, none while a
- * run is under way, and what keeps the recipe from running, each with what fixes it.
+ * The control row of the one picture selected, on a page that may run: its run button with the estimate of every model
+ * a run makes it with, the recipe's own and `also` as the bar picked them; none while a run is under way. A warn chip
+ * takes the estimate's place while something keeps the recipe from running: where it runs, which the button then goes
+ * to fix (`go`), what it lacks, in a menu that gets each, or the backend's refusal.
  */
 export function SoloControls({
   store,
@@ -245,7 +274,9 @@ export function SoloControls({
   made,
   run,
   freshness,
-  actions,
+  also,
+  go,
+  choosing,
 }: {
   store: Store
   id: string
@@ -255,40 +286,43 @@ export function SoloControls({
   made: Provenance | undefined
   run: RunState | undefined
   freshness: Freshness
-  actions: CardActions
+  also: ModelPick[] | undefined
+  go(): void
+  choosing: readonly [boolean, (open: boolean) => void]
 }) {
+  const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const library = useStore(store, (s) => s.models.models)
   const plugins = useStore(store, (s) => s.plugins.plugins)
-  const check = useCheck(store, id, [])
+  const others = othersOf(
+    also,
+    recipe,
+    backend,
+    inputEdges(doc, id).map((e) => e.role),
+  )
+  const check = useCheck(store, id, others)
   const key = useKeyOf(store)
   const blocked = runBlocker(backend, recipe.model)
   const ready = readiness(recipe, backend, library, plugins, made)
+  const needs = !blocked && ready && 'needs' in ready ? ready : null
   const refusal = check?.find((c) => !c.result.ok)?.result.reason
-  const estimate = blocked || refusal ? null : estimateText(checked(check, recipe.count))
+  const estimate = blocked || needs || refusal ? null : estimateText(checked(check, recipe.count))
   const label = runLabel(run, freshness)
   const busy = run?.state === 'running' || run?.state === 'queued'
-  const needs = (
-    <>
-      {ready && 'needs' in ready && (
-        <ReadinessChip store={store} state={ready} onUse={() => void (ready.fill && act.setRecipe(store, id, ready.fill))} />
-      )}
-      {blocked && <Fix store={store} blocker={blocked} onKeys={(plugin) => store.set({ place: placeAt('engine', plugin) })} />}
-      {refusal && (
-        <span className="card2d-tag warn" title={refusal}>
-          无法运行
-        </span>
-      )}
-    </>
-  )
+  const compared = others.length ? `，另用 ${others.length} 个模型对比` : ''
   const button = !busy && (
-    <button className="card2d-run" disabled={!!blocked} title={blocked?.reason ?? `${label} ${key('run')}`} onClick={() => actions.run(id)}>
-      {label === '生成' ? <Generate /> : <Again />}
-      <span className="card2d-value">{label}</span>
-      {estimate && <span className="card2d-estimate">{estimate}</span>}
-    </button>
+    <span className={`card2d-go${blocked ? ' blocked' : ''}`}>
+      <button className="card2d-run" title={blocked?.reason ?? refusal ?? `${label}${compared} ${key('run')}`} onClick={go}>
+        {label === '生成' ? <Generate /> : <Again />}
+        {/* A blocked run does not run, so its button says only what it goes to fix. */}
+        {!blocked && <span className="card2d-value">{label}</span>}
+        {estimate && <span className="card2d-estimate">{estimate}</span>}
+        {(blocked || refusal) && <span className="card2d-warn">{blocked ? BLOCKED[blocked.fix] : '无法运行'}</span>}
+      </button>
+      {needs && <ReadinessChip store={store} state={needs} onUse={() => void (needs.fill && act.setRecipe(store, id, needs.fill))} />}
+    </span>
   )
-  return <ControlRow store={store} id={id} recipe={recipe} w={w} needs={needs} run={button} />
+  return <ControlRow store={store} id={id} recipe={recipe} w={w} run={button} choosing={choosing} />
 }
 
 /** The results of the one picture selected, newest last: a click shows one on the canvas, 全部 reviews them all. */
@@ -336,12 +370,15 @@ export function Failed({
   run,
   mayRun,
   actions,
+  retry,
 }: {
   store: Store
   id: string
   run: Extract<RunState, { state: 'failed' }>
   mayRun: boolean
   actions: CardActions
+  /** Runs it again as the card's run button does. */
+  retry(): void
 }) {
   return (
     <div className="card2d-error">
@@ -354,7 +391,7 @@ export function Failed({
         {...(mayRun ? { onFix: (i: number) => actions.fix(id, i) } : {})}
       />
       {mayRun && (
-        <button className="chip card2d-retry" onClick={() => actions.run(id)}>
+        <button className="chip card2d-retry" onClick={retry}>
           重试
         </button>
       )}

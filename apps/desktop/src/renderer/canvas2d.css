@@ -424,11 +424,14 @@
   min-width: 0;
 }
 
-/* Only 模型 and 运行于 give up width, and then the run button's word; the rest keep theirs. */
+/*
+ * Every chip gives up width rather than wrap or spill out of the card: 档位, 比例 and 时长 first, down to 40 px, then the
+ * run button, down to 96; 模型 and 运行于 take what is left, each at least 72.
+ */
 .card2d-row .chip-wrap {
-  flex: none;
+  flex: 0 3 auto;
   display: flex;
-  min-width: 0;
+  min-width: 40px;
 }
 
 .card2d-row .chip {
@@ -556,25 +559,37 @@
   height: 15px;
 }
 
-.card2d-row .link,
-.card2d-row .readiness {
-  flex: none;
-  white-space: nowrap;
-}
-
-/* The one run button, at the row's end: the star light, with the estimate dimmer inside it. */
-.card2d-run {
+/*
+ * The one run button, at the row's end: the star light, with the estimate dimmer inside it, or in its place a warn
+ * chip of what keeps the recipe from running. A run blocked by where it runs is greyed; its click goes to the fix.
+ */
+.card2d-go {
   flex: 0 1 auto;
-  min-width: 0;
+  min-width: 96px;
   margin-left: auto;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
   height: 30px;
-  padding: 0 12px 0 10px;
   border-radius: 999px;
   background: var(--sr-star);
   color: var(--sr-ink);
+}
+
+.card2d-go.blocked {
+  background: var(--sr-chip);
+  color: var(--sr-t3);
+}
+
+.card2d-run {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 12px 0 10px;
+  border-radius: inherit;
+  color: inherit;
   font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
@@ -586,17 +601,47 @@
   height: 15px;
 }
 
-.card2d-run:disabled {
-  background: var(--sr-chip);
-  color: var(--sr-t4);
-}
-
 .card2d-estimate {
   flex: none;
   font-size: 12px;
   font-weight: 500;
   opacity: 0.6;
   font-variant-numeric: tabular-nums;
+}
+
+.card2d-warn {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--sr-warn);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.card2d-go:not(.blocked) .card2d-warn {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--sr-ink);
+}
+
+/* What the recipe lacks sits at the button's right end, its menu of what gets each. */
+.card2d-go .readiness {
+  display: flex;
+  min-width: 0;
+  margin-right: 4px;
+}
+
+.card2d-go .readiness .chip-wrap {
+  min-width: 0;
+}
+
+.card2d-go .readiness .chip {
+  height: 22px;
+  padding: 0 8px;
+  background: var(--sr-ink);
+  color: var(--sr-warn);
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 /* The results of the one card selected, under its media: the current one ringed in the star light. */

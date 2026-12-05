@@ -77,6 +77,7 @@ function layer(canvas2d: boolean, preferences: Partial<Preferences> = {}) {
       quiet={false}
       pulsed={null}
       found={null}
+      picks={{}}
     />
   )
   const page = mount(scene())

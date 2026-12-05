@@ -14,7 +14,18 @@ import { Film, Heart, Pencil, Picture, Plugin } from '../icons'
 import { PluginMount } from '../plugins/PluginMount'
 import { holds, useStore, type Store } from '../store'
 import type { Rect } from './camera'
-import { CancelRun, ControlRow, Failed, LikeButton, PromptField, ResultsStrip, SoloControls, type CardActions } from './CardControls'
+import type { ModelPick } from '../actions'
+import {
+  CancelRun,
+  ControlRow,
+  Failed,
+  LikeButton,
+  PromptField,
+  ResultsStrip,
+  runOrFix,
+  SoloControls,
+  type CardActions,
+} from './CardControls'
 import { Clip, PulseRing, seeThrough, useDecodedSrc, type DropZones } from './ImageNode'
 import type { Tier } from './lod'
 import { MissingWhy } from './MissingNode'
@@ -127,13 +138,16 @@ interface CardProps {
   /** The agent's running turn has written to it. */
   agent: boolean
   actions: CardActions
+  /** For the one selected: the other models its bar picked to make it with too, which its run makes it with. */
+  also?: ModelPick[] | undefined
 }
 
 /** The state a card's run is in, as a class: a block's bar and a dot's ring take its colour. */
 const runClass = (run: RunState | undefined): string => (run ? ` ${run.state}` : '')
 
 function PictureCardView(props: CardProps) {
-  const { store, id, rect, tier, thumb, selected, solo, freshness, drop, wired, feeds, takes, away, pulse, dimmed, agent, actions } = props
+  const { store, id, rect, tier, thumb, selected, solo, freshness, drop, wired, feeds, takes, away, pulse, dimmed, agent, actions, also } =
+    props
   const node = useStore(store, (s) => s.doc.nodes[id])
   const run = useStore(store, (s) => s.runs.get(id))
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
@@ -148,6 +162,8 @@ function PictureCardView(props: CardProps) {
   // A dot shows no picture, so it loads none.
   const shown = useDecodedSrc(still, still && tier !== 'dot' ? src(still) : undefined)
   const [hovered, setHovered] = useState(false)
+  // The 运行于 chooser, open while a run of a model not yet told where it runs asks first.
+  const choosing = useState(false)
   if (!p) return null
   const busy = run?.state === 'running' || run?.state === 'queued'
   const liked = !!p.results[p.current]?.liked
@@ -181,8 +197,9 @@ function PictureCardView(props: CardProps) {
   const older = p.results.length - 1
   const recipe = tier === 'full' ? p.recipe : null
   // Several selected, no card grows; the one selected keeps its controls with the pointer gone, a hovered one only then.
-  const controls = !!recipe && !fullBar && (solo || (hovered && !selected))
+  const controls = !!recipe && !fullBar && (solo || choosing[0] || (hovered && !selected))
   const prompt = <Prompt p={p} />
+  const go = () => runOrFix(store, id, actions, () => choosing[1](true))
   return (
     <div className={className} data-node={id} data-tier={tier} style={placed(rect, tier)}>
       <TitleRow icon={video ? <Film /> : <Picture />} name={p.name}>
@@ -234,14 +251,14 @@ function PictureCardView(props: CardProps) {
               <div className="card2d-line">
                 {controls && solo && recipe ? (
                   <fieldset disabled={!mayEdit}>
-                    <PromptField store={store} id={id} recipe={recipe} {...(mayRun ? { run: () => actions.run(id) } : {})} />
+                    <PromptField store={store} id={id} recipe={recipe} {...(mayRun ? { run: go } : {})} />
                   </fieldset>
                 ) : (
                   prompt
                 )}
                 {busy && mayRun && <CancelRun id={id} actions={actions} />}
               </div>
-              {run?.state === 'failed' && <Failed store={store} id={id} run={run} mayRun={mayRun} actions={actions} />}
+              {run?.state === 'failed' && <Failed store={store} id={id} run={run} mayRun={mayRun} actions={actions} retry={go} />}
               {controls && recipe && (
                 <fieldset className="card2d-controls" disabled={!mayEdit}>
                   {solo && mayRun ? (
@@ -253,10 +270,12 @@ function PictureCardView(props: CardProps) {
                       made={p.results[p.current]?.made?.provenance}
                       run={run}
                       freshness={freshness}
-                      actions={actions}
+                      also={also}
+                      go={go}
+                      choosing={choosing}
                     />
                   ) : (
-                    <ControlRow store={store} id={id} recipe={recipe} w={rect.w} />
+                    <ControlRow store={store} id={id} recipe={recipe} w={rect.w} choosing={choosing} />
                   )}
                 </fieldset>
               )}

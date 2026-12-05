@@ -6,6 +6,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, type ComponentProps } from '
 import { useStore, type Store } from '../../store'
 import type { Rect } from '../camera'
 import type { Frame } from '../EditLayer'
+import type { ModelPick } from '../../actions'
 import type { CardActions } from '../CardControls'
 import { ImageNode, type DropZones } from '../ImageNode'
 import { LayerCards, type Flight } from '../Layers'
@@ -82,6 +83,7 @@ export function NodesLayer({
   quiet,
   pulsed,
   found,
+  picks,
 }: {
   store: Store
   view: View
@@ -122,6 +124,8 @@ export function NodesLayer({
   pulsed: Pulse | null
   /** The pictures the search finds, while it has a query; null when it has none. */
   found: ReadonlySet<string> | null
+  /** The other models each picture's bar picked to make it with too. */
+  picks: Readonly<Record<string, ModelPick[]>>
 }) {
   const openNode = open?.node.id
   const zones: DropZones | null =
@@ -229,6 +233,7 @@ export function NodesLayer({
                 dimmed={found !== null && !found.has(id)}
                 agent={touched.has(id)}
                 actions={actions}
+                also={solo === id ? picks[id] : undefined}
               />
             </NodeBoundary>
           )

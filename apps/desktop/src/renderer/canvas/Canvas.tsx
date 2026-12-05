@@ -507,6 +507,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 quiet={quiet}
                 pulsed={pulsed}
                 found={found}
+                picks={picks}
               />
             </Mount>
             <Mount id="canvas.world.adornments" store={store} tray={markTray}>

@@ -96,6 +96,7 @@ function selectedCard() {
           quiet={false}
           pulsed={null}
           found={null}
+          picks={{}}
         />
         <BarsLayer
           store={store}
