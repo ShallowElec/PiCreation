@@ -345,4 +345,9 @@ export const machinesCalls = {
   sshTunnel: call('admin', sshServer, port.optional()).returns<number>(),
   /** Closes the tunnel to the server whose keys are pinned under `alias`. */
   sshTunnelClose: call('admin', draftId).returns(),
+  /**
+   * Answers nothing while the tunnel to the server whose keys are pinned under `alias` stands, up or being opened
+   * again; refuses with why it closed for good, as `sshTunnel` would, or as `unavailable` when none is open.
+   */
+  sshTunnelCheck: call('admin', draftId).returns(),
 } satisfies CallTable

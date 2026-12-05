@@ -45,22 +45,19 @@ export function workerArgv(config: Pick<SshTransportConfig, 'dataDir' | 'node' |
   ]
 }
 
-/**
- * A port of this computer's loopback that is free now, `wanted` or with 0 any; ssh refuses to start when another takes
- * it first. Rejects as `listen` does when `wanted` is taken.
- */
-export async function freePort(wanted = 0): Promise<number> {
+/** A port of this computer's loopback that is free now; ssh refuses to start when another takes it first. */
+export async function freePort(): Promise<number> {
   const server = createServer()
-  await new Promise<void>((resolve, reject) => server.once('error', reject).listen(wanted, '127.0.0.1', resolve))
+  await new Promise<void>((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve))
   const { port } = server.address() as { port: number }
   await new Promise<void>((resolve) => server.close(() => resolve()))
   return port
 }
 
-/** Whether something accepts a connection on `port` of the loopback now. */
-export const accepts = (port: number) =>
+/** Whether something accepts a connection on `at` now: a port of the loopback, or a socket's path. */
+export const accepts = (at: number | string) =>
   new Promise<boolean>((resolve) => {
-    const socket = connectTcp(port, '127.0.0.1')
+    const socket = typeof at === 'number' ? connectTcp(at, '127.0.0.1') : connectTcp(at)
     socket.once('connect', () => {
       socket.destroy()
       resolve(true)

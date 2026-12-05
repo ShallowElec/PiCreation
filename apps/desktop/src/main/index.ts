@@ -460,6 +460,9 @@ async function openWindow(to: ServerEntry | null): Promise<void> {
   await load(opened, at)
   if (to && theWindow.is(opened)) {
     void localKernel.settle().catch((error: unknown) => console.error('[kernel] could not stop the kernel:', error))
+    // A tunnel that closes for good, as for a changed host key, leaves a page that no longer answers: 本机 says why.
+    const shown = at ?? to
+    servers.watch(shown, (error) => void fallBack(shown, error))
   }
 }
 
@@ -612,6 +615,7 @@ if (proxying) {
         servers = new Servers(join(app.getPath('userData'), 'servers.json'), keychain, app.getPath('temp'), proxies.leave, {
           open: (server, local) => rpc('sshTunnel', server, local),
           close: async (alias) => void (await rpc('sshTunnelClose', alias)),
+          check: async (alias) => void (await rpc('sshTunnelCheck', alias)),
         })
         await servers.list.load()
       } catch (error) {

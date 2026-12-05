@@ -37,6 +37,7 @@ import { projectCharge } from './machines/billing'
 import { backoff, Machines } from './machines/machines'
 import { MachineModels } from './machines/models'
 import { SshHome } from './machines/ssh'
+import { freePort } from './machines/sshTransport'
 import { ServerTunnels } from './machines/tunnels'
 import { mcpHandler } from './mcp/server'
 import { skillsIn } from './mcp/skills'
@@ -850,6 +851,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   })
   const tunnels = new ServerTunnels({
     connection: (server) => ssh.home.connection(server.alias, server),
+    via: () => (process.platform === 'win32' ? freePort() : ssh.home.socket(`tunnel-${randomBytes(8).toString('hex')}`)),
     retryMs: backoff,
     log: (message) => logs.add('kernel', 'warn', message),
   })

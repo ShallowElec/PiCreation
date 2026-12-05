@@ -17,11 +17,11 @@ import { authorizedKey, makeKey } from './keys'
 
 const sshd = ['/usr/sbin/sshd', '/usr/bin/sshd'].find((path) => existsSync(path))
 
-/** What `host:port` sends before it closes, or the error connecting there. */
-const read = (host: string, port: number) =>
+/** What `at` sends before it closes, or the error connecting there. */
+const read = (at: { host: string; port: number } | { path: string }) =>
   new Promise<string>((resolve, reject) => {
     let got = ''
-    connect(port, host)
+    connect(at)
       .on('data', (chunk) => (got += chunk.toString()))
       .on('end', () => resolve(got))
       .on('error', reject)
@@ -150,10 +150,24 @@ describe.skipIf(process.platform !== 'linux' || !sshd)('ssh against a real sshd 
     const local = await freePort()
     const tunnel = forward(connection, local, (gateway.address() as { port: number }).port)
     try {
-      await vi.waitFor(async () => expect(await read('127.0.0.1', local)).toBe('gateway'), { timeout: 15_000 })
+      await vi.waitFor(async () => expect(await read({ host: '127.0.0.1', port: local })).toBe('gateway'), { timeout: 15_000 })
 
       // Linux routes all of 127.0.0.0/8 to this computer, so a listener on every address would answer here too.
-      await expect(read('127.0.0.2', local)).rejects.toMatchObject({ code: 'ECONNREFUSED' })
+      await expect(read({ host: '127.0.0.2', port: local })).rejects.toMatchObject({ code: 'ECONNREFUSED' })
+    } finally {
+      tunnel.kill()
+      await tunnel.exited
+      await new Promise((resolve) => gateway.close(resolve))
+    }
+  })
+
+  it('forwards from a Unix socket, as a tunnel to a server listens where only the kernel reaches', async () => {
+    const gateway = createServer((socket) => socket.end('gateway'))
+    await new Promise<void>((resolve) => gateway.listen(0, '127.0.0.1', resolve))
+    const path = join(dir, 'tunnel.sock')
+    const tunnel = forward(connection, path, (gateway.address() as { port: number }).port)
+    try {
+      await vi.waitFor(async () => expect(await read({ path })).toBe('gateway'), { timeout: 15_000 })
     } finally {
       tunnel.kill()
       await tunnel.exited

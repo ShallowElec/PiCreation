@@ -29,5 +29,6 @@ export function machinesRoutes({ machines, adding, machineModels, tunnels }: Ker
       return tunnels.open(server, local)
     },
     sshTunnelClose: (alias) => tunnels.close(alias),
+    sshTunnelCheck: (alias) => tunnels.check(alias),
   }
 }

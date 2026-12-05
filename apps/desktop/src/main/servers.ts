@@ -40,11 +40,16 @@ const UPLOAD = /^\/p\/[0-9a-f]{16}\/(assets|projects\/import)$/
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
+/** How often main asks this machine's kernel whether the tunnel of the server the window shows still stands. */
+const WATCH_MS = 5000
+
 /** This machine's kernel's tunnels to servers reached over SSH. */
 export interface Tunnels {
   /** Opens the tunnel to `server`, on `local` when that port is free, and answers its port. */
   open(server: SshServer, local?: number): Promise<number>
   close(alias: string): Promise<void>
+  /** Resolves while the tunnel stands, up or being opened again; rejects with why it closed for good. */
+  check(alias: string): Promise<void>
 }
 
 /** The server's answer, or its error as the gateway words it. */
@@ -80,6 +85,8 @@ export class Servers {
   readonly #tunnels: Tunnels
   /** How many of main's asks are under way, by server reached over SSH, each keeping its tunnel open. */
   readonly #asking = new Map<string, number>()
+  /** The latest watch on a tunnel (`watch`); any before it stops. */
+  #watch = 0
 
   /**
    * `ownProxy` takes a session out of the proxy the user set for this machine's kernel: a server is reached the way the
@@ -111,11 +118,34 @@ export class Servers {
     }
   }
 
+  /** Whether the window is on server `entry`, or on its way there. */
+  #shows(entry: ServerEntry): boolean {
+    return this.list.current?.id === entry.id && !this.problems.has(entry.id)
+  }
+
   /** Closes the tunnel of server `entry` unless the window is on it, or on its way there, or main is asking it something. */
   async #settle(entry: ServerEntry): Promise<void> {
-    if (!entry.ssh || this.#asking.has(entry.id)) return
-    if (this.list.current?.id === entry.id && !this.problems.has(entry.id)) return
+    if (!entry.ssh || this.#asking.has(entry.id) || this.#shows(entry)) return
     await this.#tunnels.close(entry.ssh.alias)
+  }
+
+  /**
+   * Watches the tunnel of server `entry`, reached over SSH, while the window shows it: once the tunnel closes for good,
+   * such as for a host key that changed, `lost` hears why. The kernel's own retries after a drop go on meanwhile.
+   */
+  watch(entry: ServerEntry, lost: (error: unknown) => void): void {
+    const { ssh } = entry
+    if (!ssh) return
+    const mine = ++this.#watch
+    const live = () => mine === this.#watch && this.#shows(entry)
+    const next = () =>
+      void setTimeout(() => {
+        if (!live()) return
+        this.#tunnels.check(ssh.alias).then(next, (error: unknown) => {
+          if (live()) lost(error)
+        })
+      }, WATCH_MS).unref()
+    next()
   }
 
   /**

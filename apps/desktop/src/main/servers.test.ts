@@ -29,17 +29,19 @@ const keychain = { seal: (text: string) => Promise.resolve(text), open: (sealed:
 const TOKEN = `pd_00112233aabbccdd_${'x'.repeat(43)}`
 const account = { id: 'a1', name: '小林', role: 'member' as const }
 
-/** This machine's kernel's tunnels as the test sees them: which are open, each on `port`. */
+/** This machine's kernel's tunnels as the test sees them: which are open, each on `port`, and why one closed for good. */
 function fakeTunnels(port = 5000) {
   const open = new Set<string>()
+  const closed = new Map<string, Error>()
   const tunnels: Tunnels = {
     open: (server) => {
       open.add(server.alias)
       return Promise.resolve(port)
     },
     close: (alias) => Promise.resolve(void open.delete(alias)),
+    check: (alias) => (closed.has(alias) ? Promise.reject(closed.get(alias)!) : Promise.resolve()),
   }
-  return { tunnels, open }
+  return { tunnels, open, closed }
 }
 
 async function serversIn(tunnels: Tunnels = fakeTunnels().tunnels) {
@@ -55,7 +57,7 @@ async function sshServer(port?: number) {
   const ssh = { alias: 'm-abcdefghij', host: 'gpu.example', port: 22, user: 'root', remote: 8443 }
   const { id } = await servers.list.add({ url: 'http://127.0.0.1:5000', name: 'GPU', account, ssh }, TOKEN)
   net.served = { '/hello': JSON.stringify({ server: true, protocol: PROTOCOL }) }
-  return { servers, id, open: fake.open }
+  return { servers, id, open: fake.open, closed: fake.closed }
 }
 
 const folders: string[] = []
@@ -153,4 +155,23 @@ it('moves a server reached over SSH to the port its tunnel opened on', async () 
 
   expect(shown.url).toBe('http://127.0.0.1:5001')
   expect(servers.list.get(id)?.url).toBe('http://127.0.0.1:5001')
+})
+
+it('tells why once the tunnel of the server the window shows closes for good', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout'] })
+  try {
+    const { servers, id, closed } = await sshServer()
+    await servers.choose(id)
+    const lost = vi.fn()
+    servers.watch(servers.list.get(id)!, lost)
+    await vi.advanceTimersToNextTimerAsync()
+    const changed = new Error('服务器的主机密钥和添加时核对的不同')
+
+    closed.set('m-abcdefghij', changed)
+    await vi.advanceTimersToNextTimerAsync()
+
+    expect(lost).toHaveBeenCalledExactlyOnceWith(changed)
+  } finally {
+    vi.useRealTimers()
+  }
 })
