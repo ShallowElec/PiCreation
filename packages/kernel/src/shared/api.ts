@@ -680,7 +680,8 @@ export const EVENTS = {
   plugins: event<Plugins>('admin'),
   /** Everything the app and the plugins declare, after the plugins were (re)loaded. */
   contributions: event<ContributionsState>('view'),
-  components: event<ComponentInfo[]>('view'),
+  /** The app's runtimes; it needs `admin`, as their calls do, and names where each is on the kernel's machine. */
+  components: event<ComponentInfo[]>('admin'),
   /** The plugins' Python environments, after one was declared or moved on, and by the percent while one installs. */
   envs: event<EnvInfo[]>('view'),
   /**

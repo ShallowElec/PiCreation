@@ -29,7 +29,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         preferences: parts.preferences(),
         plugins: hears('plugins') ? plugins.info() : { plugins: [], problems: [], allowsUnlisted: false },
         contributions: contributions.state(),
-        components: components.list(),
+        components: hears('components') ? components.list() : [],
         envs: envs.list(),
         gpu: hears('gpu') ? parts.gpuMonitor.state() : { devices: [], holders: [], others: [], pressure: 'ok' },
         models: { ...library.state(), updates: parts.updates.current() },

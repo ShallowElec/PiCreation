@@ -831,10 +831,12 @@ describe('tokens and their scopes', () => {
       const owner = (await call('session')).body as Session
       const viewer = (await callAs(token, 'session')).body as Session
       expect(owner.plugins.plugins).not.toEqual([])
+      expect(owner.components).not.toEqual([])
       expect(owner.downloads.net).toEqual(net)
       expect(viewer.downloads).toEqual({ downloads: [], net: DEFAULT_NET, upstreams: [] })
       expect(viewer).toMatchObject({
         plugins: { plugins: [], problems: [] },
+        components: [],
         asks: [],
         unseenLogs: 0,
         project: { name: owner.project.name, dir: '' },
