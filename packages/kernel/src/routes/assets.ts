@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import type { AssetFile } from '../assetUsage'
 import { embeddedRecipe } from '../embedded'
 import { fetchPicture } from '../fetchPicture'
+import { jailed } from '../jail'
 import { loadSharp } from '../loadSharp'
 import type { KernelParts } from '../parts'
 import { Project } from '../project'
@@ -38,7 +39,8 @@ export function assetsRoutes({ current, backends, settings, shares, formats, lib
       if (!found) return { width, height, recipe: null }
       return { width, height, ...found, recipe: applyRefs(found.recipe, backend, library.list()) }
     },
-    async adoptAssets(from, assets) {
+    async adoptAssets(given, assets, ctx) {
+      const from = await jailed(ctx.principal, given, true)
       const s = current()
       const missing: string[] = []
       for (const id of assets) {

@@ -9,7 +9,7 @@ import { SKILLS_DIR } from '@picreation/agent/skills'
 import type { LoginProvider, LogLevel, ModelEntry } from '@picreation/plugin-api'
 import { SYSTEM_PROMPT, type AgentModels } from '@picreation/agent'
 import { mkdir, stat } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { APP_MANIFEST, APP_NODE_TYPES } from './appManifest'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { AgentService } from './agentService'
@@ -44,6 +44,7 @@ import { expand } from './net/mirrors'
 import { RuleFiles } from './net/rules'
 import { Net } from './net/service'
 import { NodeTypes } from './nodeTypes'
+import { lockProject } from './lock'
 import { openSession } from './openSession'
 import type { KernelParts } from './parts'
 import { Grants } from './permissions'
@@ -287,6 +288,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   }
 
   let session: Session | null = null
+  /** The folder of the project this kernel holds the lock of, the open one, and how to let go of it. */
+  let locked: { dir: string; unlock: () => Promise<void> } | null = null
   // A worker's outputs outlive a restart, as its client may fetch them later, and sit on the data folder's disk.
   const requests = await RequestFolders.create(options.worker ? join(dataDir, 'requests') : undefined)
   const files = options.worker ? new FileStore(join(dataDir, 'store'), () => idle?.activity()) : null
@@ -823,19 +826,32 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   }
 
   async function openProject(dir: string, name: string): Promise<void> {
-    const start = await openSession(parts, dir, name)
-    const closing = session
-    await closing?.close()
-    // While the new session starts, no project is open, rather than one that no longer saves what is done to it.
-    if (session === closing) session = null
-    const opened = await start()
-    // A switch that finished meanwhile has its session closed rather than left running.
+    const at = resolve(dir)
+    // The open project's lock is this kernel's already. Another's is taken before the project is read, so a second
+    // kernel never writes it too, and let go when it does not open.
+    const unlock = locked?.dir === at ? null : await lockProject(at)
+    let opened: Session
+    try {
+      const start = await openSession(parts, dir, name)
+      const closing = session
+      await closing?.close()
+      // While the new session starts, no project is open, rather than one that no longer saves what is done to it.
+      if (session === closing) session = null
+      opened = await start()
+    } catch (error) {
+      await unlock?.()
+      throw error
+    }
+    // A switch that finished meanwhile has its session closed rather than left running, and its lock let go.
     const other = session
     session = opened
+    const before = locked
+    if (unlock) locked = { dir: at, unlock }
     // Projects made before a model's id followed its file, and files that finished downloading while another was open.
     opened.renameModels()
     opened.fillRefs(backends.info(), library.list())
     await other?.close()
+    if (unlock) await before?.unlock()
     await projects.opened(dir)
   }
 
@@ -1035,6 +1051,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       await updates.close()
       await library.close()
       await closing
+      await locked?.unlock()
       await envs.close()
       await requests.close()
       await logs.close()

@@ -6,9 +6,8 @@
  * can read; other clients have tokens of their own (`workerClients.ts`), and any number of them run on it at once.
  */
 import { execFile } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
-import { copyFile, link, mkdir, readdir, readFile, rm, stat, statfs, writeFile } from 'node:fs/promises'
+import { copyFile, link, mkdir, readFile, rm, stat, statfs } from 'node:fs/promises'
 import { uptime } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
@@ -19,6 +18,7 @@ import { requestSchema, within, type Downloads } from './downloads'
 import type { FileStore } from './fileStore'
 import type { Gpu } from './gpu/probe'
 import type { IdleShutdown } from './idleShutdown'
+import { Held, sweepTakeovers as sweepLockTakeovers, takeLock } from './lock'
 import { toldSchema, type ModelLibrary } from './modelLibrary'
 import { writeAtomic } from './project'
 import type { BackendInfo } from './shared/api'
@@ -333,87 +333,19 @@ export function workerRefusal(options: {
   return null
 }
 
-/** Whether process `pid` runs; one of another user's is still running. */
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM'
-  }
-}
-
 /**
  * Makes this process the worker of `dataDir`, until the function returned is called. Rejects, naming its pid, while
- * another worker runs there; a lock left by one that died is taken over. The pid is written before the lock file
- * appears, by linking a finished file to its name, so a worker never reads a lock without its pid.
+ * another worker runs there; a lock left by one that is gone is taken over (see `lock.ts`).
  */
 export async function lockWorker(dataDir: string): Promise<() => Promise<void>> {
-  await mkdir(dataDir, { recursive: true })
-  const lock = join(dataDir, LOCK_FILE)
-  const mine = `${lock}.${randomUUID()}`
-  await writeFile(mine, String(process.pid), { mode: 0o600 })
-  try {
-    await hold(lock, mine, dataDir)
-  } finally {
-    await rm(mine, { force: true })
-  }
-  return () => release(lock)
-}
-
-/**
- * Links `mine` to the name `lock`. A lock whose holder died is removed only under a second lock named after that pid,
- * and only while it still holds that pid: of several workers taking it over at once, one removes it and links its own,
- * and the others find that one's pid. The second lock is taken over the same way if its holder died meanwhile.
- */
-async function hold(lock: string, mine: string, dataDir: string): Promise<void> {
-  for (;;) {
-    try {
-      await link(mine, lock)
-      return
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-    }
-    const pid = await holder(lock)
-    if (pid === null) continue
-    if (alive(pid)) throw new Error(`another worker (pid ${pid}) is running on ${dataDir}`)
-    const takeover = `${lock}.takeover-${pid}`
-    await hold(takeover, mine, dataDir)
-    try {
-      if ((await holder(lock)) === pid) await rm(lock, { force: true })
-    } finally {
-      await release(takeover)
-    }
-  }
-}
-
-/** The pid in lock file `lock`; null when there is none. */
-async function holder(lock: string): Promise<number | null> {
-  const held = await readFile(lock, 'utf8').catch((error: unknown) => {
-    // Its worker stopped meanwhile.
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+  return takeLock(join(dataDir, LOCK_FILE), false).catch((error: unknown) => {
+    if (error instanceof Held) throw new Error(`another worker (pid ${error.holder.pid}) is running on ${dataDir}`)
     throw error
   })
-  return held === null ? null : Number(held)
 }
 
-/**
- * Removes the second locks (see `hold`) left in `dataDir` by workers that died while taking over a dead one's lock. Run
- * by the worker holding the lock, which every other is refused at, so none is taking over meanwhile.
- */
-export async function sweepTakeovers(dataDir: string): Promise<void> {
-  for (const name of await readdir(dataDir)) {
-    if (!name.startsWith(`${LOCK_FILE}.takeover-`)) continue
-    const takeover = join(dataDir, name)
-    const pid = await holder(takeover)
-    if (pid !== null && !alive(pid)) await rm(takeover, { force: true })
-  }
-}
-
-/** Removes lock file `lock` if this process holds it, so a lock another worker took is left alone. */
-async function release(lock: string): Promise<void> {
-  if ((await holder(lock)) === process.pid) await rm(lock, { force: true })
-}
+/** Removes the second locks left in `dataDir` by workers that went while taking over a lock; see `lock.ts`. */
+export const sweepTakeovers = (dataDir: string): Promise<void> => sweepLockTakeovers(dataDir, LOCK_FILE)
 
 /** Writes `<data>/worker.json` for the worker listening on `port`; the function returned removes it. */
 export async function publishWorker(dataDir: string, port: number, token: string, version: string): Promise<() => Promise<void>> {

@@ -22,6 +22,10 @@
  * and channel names the one it needs, pictures and events need `view`, uploads `edit`. A stream ends when its token is
  * revoked or expires.
  *
+ * Behind a server's gateway (`ServeOptions.principalHeader`), a request with the launch token and the header
+ * `x-picreation-principal` is served as the person it names, with no more than the launch token may do and kept to
+ * their own folder (see `principalFor` and `jail.ts`).
+ *
  * With `tls`, the server speaks HTTPS with the owner's certificate and the cookie is also Secure. Renewing the files in
  * place is picked up without a restart: a pair that does not load is logged, and the one before keeps being served.
  *
@@ -61,7 +65,7 @@ import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { acceptsAdmin } from './admin'
 import { shownTo } from './ask'
 import { BUNDLE_LIMIT } from './bundle'
-import { refusal } from './auth'
+import { PRINCIPAL_HEADER, principalFor, refusal } from './auth'
 import type { FileStore } from './fileStore'
 import type { Kernel } from './kernel'
 import { Unreachable } from './machines/client'
@@ -95,6 +99,12 @@ export interface ServeOptions {
   webRoot?: string
   /** The certificate and key to serve HTTPS with; without them the server speaks plain HTTP. */
   tls?: TlsFiles
+  /**
+   * Serves a request with the launch token and `PRINCIPAL_HEADER` as the person the header names (`principalFor`), as
+   * the gateway in front of a server's kernels sends them; a request with the header and any other token, or none, is
+   * refused. Without it the header is ignored. Only a kernel whose listener the gateway alone reaches may be told so.
+   */
+  principalHeader?: boolean
 }
 
 export interface Server {
@@ -156,6 +166,7 @@ const TOO_MANY = '尝试次数太多，请一分钟后再试。'
 const TOO_LARGE_BUNDLE = '项目包超过 4 GB'
 const NO_AGENT_TOKEN = 'MCP 需要 Agent 令牌：Authorization: Bearer <令牌>'
 const MCP_ONLY = 'Agent 令牌只能用于 /mcp'
+const GATEWAY_ONLY = '只有网关能替别人访问内核'
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -407,7 +418,10 @@ function renewTls(server: SecureServer, tls: TlsFiles, failed: (message: string)
   }
 }
 
-export async function serve(kernel: Kernel, { host, port, nextFree, adminSecret, webRoot, tls }: ServeOptions): Promise<Server> {
+export async function serve(
+  kernel: Kernel,
+  { host, port, nextFree, adminSecret, webRoot, tls, principalHeader }: ServeOptions,
+): Promise<Server> {
   // First, so a certificate that does not load stops the server before anything else is set up, with OpenSSL's reason.
   const secure = tls && createSecureServer(await readTls(tls))
   const server = secure || createServer()
@@ -839,7 +853,18 @@ export async function serve(kernel: Kernel, { host, port, nextFree, adminSecret,
     if (share?.[1]) return shared(req, res, url, share[1], share[2], share[3])
     if (req.method === 'POST' && pathname === '/pair') return pair(req, res)
     const token = credential(req)
-    const principal = token === undefined ? null : kernel.authenticate(token)
+    let principal = token === undefined ? null : kernel.authenticate(token)
+    const named = principalHeader ? req.headers[PRINCIPAL_HEADER] : undefined
+    if (typeof named === 'string') {
+      // Anyone else could name themselves anyone with it.
+      if (principal?.kind !== 'owner') return failCall(res, STATUS.forbidden, 'forbidden', GATEWAY_ONLY)
+      try {
+        principal = principalFor(named, principal)
+      } catch (error) {
+        if (error instanceof KernelError) return failCall(res, STATUS[error.code], error.code, error.message)
+        throw error
+      }
+    }
     if (!principal) {
       if (get && pathname.startsWith('/static/') && (await sharePageFile(pathname))) return page(pathname, res)
       if (get && pathname === '/' && req.headers.accept?.includes('text/html'))

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { contactSheet, exportToFolder, exportZip, freeName, resolvePictures, type Picture } from '../delivery'
+import { jailed } from '../jail'
 import type { KernelParts } from '../parts'
 import type { deliveryCalls } from '../shared/calls/delivery'
 import { day, extensionOf, type PicturePick } from '../shared/delivery'
@@ -62,12 +63,14 @@ export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads):
   }
 
   return {
-    async exportPictures(options, folder, job) {
+    async exportPictures(options, given, job, ctx) {
+      const folder = await jailed(ctx.principal, given)
       const pictures = await picturesOf(options.pictures)
       const total = pictures.length
       return exportToFolder(pictures, options, folder, (done) => emit('export', { job, done, total }), embed)
     },
-    async saveSheet(options, dir) {
+    async saveSheet(options, given, ctx) {
+      const dir = await jailed(ctx.principal, given)
       const sheet = await contactSheet(await picturesOf(options.pictures), options)
       const extension = extensionOf[options.format]
       const name = `${await freeName(dir, `${options.title.trim() || current().project.name} ${day(new Date())}`, extension)}.${extension}`

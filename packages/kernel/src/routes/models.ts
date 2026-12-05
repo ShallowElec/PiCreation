@@ -1,6 +1,7 @@
 import { existsSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, parse, relative, resolve, sep } from 'node:path'
+import { jailed } from '../jail'
 import { libraryModels, queryModels } from '../modelQuery'
 import type { KernelParts } from '../parts'
 import type { modelsCalls } from '../shared/calls/models'
@@ -83,10 +84,10 @@ export function modelsRoutes({ library, backends, queue, updates, plugins, dataD
     })
   return {
     queryModels: (query) => queryModels(models(), query, library.state().folders),
-    importModels: (paths) => library.import(paths),
+    importModels: async (paths, ctx) => library.import(await Promise.all(paths.map((path) => jailed(ctx.principal, path)))),
     forgetModels: (path) => library.forget(path),
     removeModels: (ids, options) => library.remove(ids, options?.files === true),
-    moveModels: (ids, folder) => library.move(ids, folder),
+    moveModels: async (ids, folder, ctx) => library.move(ids, await jailed(ctx.principal, folder)),
     refreshModels: async (ids) => {
       await library.refresh(ids)
       await updates.check()
@@ -101,7 +102,8 @@ export function modelsRoutes({ library, backends, queue, updates, plugins, dataD
     setModelType: (id, type) => library.setType(id, type),
     setModelCard: (id, card) => library.setCard(id, card),
     rescanModels: (tools) => library.rescan(tools === true),
-    async setDownloadFolder(path) {
+    async setDownloadFolder(given, ctx) {
+      const path = await jailed(ctx.principal, given)
       // Where a download under way goes was fixed when it was queued, and it would finish outside the library.
       if (queue.incoming(library.dir).length > 0)
         throw new KernelError('conflict', '还有模型正在下载到现在的文件夹，等下载完成或取消后再改位置')
