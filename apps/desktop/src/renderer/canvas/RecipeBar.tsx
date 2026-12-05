@@ -788,7 +788,7 @@ function Estimate({ estimate }: { estimate: Estimated | null }) {
 }
 
 /** What fixes a blocked run: where a platform's key is filled in, or the engines. Another backend is the 运行于 chip. */
-export function Fix({ store, blocker, onKeys }: { store: Store; blocker: PlaceBlocker; onKeys(plugin: string): void }) {
+function Fix({ store, blocker, onKeys }: { store: Store; blocker: PlaceBlocker; onKeys(plugin: string): void }) {
   const { fix, plugin } = blocker
   if (fix === 'key' && plugin)
     return (
