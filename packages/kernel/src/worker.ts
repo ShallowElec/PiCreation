@@ -97,6 +97,8 @@ const SERVED: ReadonlySet<string> = new Set([
 /** Whether a worker answers call `name` of the kernel's calls (`CALLS`). */
 export const servedByWorker = (name: string): boolean => SERVED.has(name)
 
+const DISK_FULL = '服务器磁盘空间不足'
+
 /** How `installPlugin` names an archive in the worker's store, by its SHA-256. */
 const STORED = /^store:([0-9a-f]{64})$/
 
@@ -376,12 +378,13 @@ export function workerRoutes({
   rate,
   views,
   persons,
+  floor,
 }: {
   version: string
   dataDir: string
   gpu: Pick<Gpu, 'devices'>
   files: Pick<FileStore, 'has' | 'path'>
-  jobs: Pick<WorkerJobs, 'submit' | 'cancel' | 'ack' | 'list' | 'cancelAccount' | 'pause' | 'resume'>
+  jobs: Pick<WorkerJobs, 'submit' | 'cancel' | 'ack' | 'list' | 'cancelAccount' | 'pause' | 'closing' | 'resume'>
   backends: Pick<Backends, 'checkOn' | 'describeOn'>
   /** A folder no request is made in, which a request only asked about names as its own. */
   checks: string
@@ -389,12 +392,14 @@ export function workerRoutes({
   library: Pick<ModelLibrary, 'dir' | 'list' | 'downloaded'>
   queue: Pick<Downloads, 'add'>
   idle: Pick<IdleShutdown, 'set' | 'keep' | 'soon'>
-  clients: Pick<WorkerClients, 'accountsOf' | 'setAccounts'>
+  clients: Pick<WorkerClients, 'accountsOf' | 'setAccounts' | 'add' | 'revoke'>
   requests: DownloadRequests
   usage: Pick<WorkerUsage, 'totals' | 'estimate'>
   rate: Pick<GpuRate, 'get' | 'set'>
   views: ServerViews
   persons: () => PersonPlugin[]
+  /** The free bytes of its disk below which it takes no new job and no download a kernel client starts; 0 for none. */
+  floor: number
 }): Handlers<typeof workerCalls> {
   /** The account a call of `ctx`'s is for: `given`, which a kernel client must name and may; the admin's are the owner's. */
   const accountFor = (given: Account | undefined, ctx: CallContext): Account => {
@@ -406,6 +411,12 @@ export function workerRoutes({
     ...mapInputs(request, (name) => join(checks, basename(name))),
     dir: checks,
   })
+  /** Refused below the floor: the disk is where everyone's projects and pictures are saved too. */
+  const roomLeft = async () => {
+    if (!floor) return
+    const { bavail, bsize } = await statfs(dataDir)
+    if (bavail * bsize < floor) throw new KernelError('refused', DISK_FULL)
+  }
   const held = (sha256: string | undefined) => sha256 !== undefined && library.list().some((m) => m.sha256 === sha256)
   /** Where the client's `file` goes in the models folder; refused when a file is there, which may be the person's own. */
   const target = async (file: string) => {
@@ -448,18 +459,27 @@ export function workerRoutes({
     },
     personPlugins: persons,
     storeHas: (sha256s) => files.has(sha256s),
-    jobsSubmit: async (backend, request, key, account, ctx) => ({
-      job: await jobs.submit(backend, request, key, callerOf(ctx.principal), accountFor(account, ctx)),
-    }),
+    async jobsSubmit(backend, request, key, account, ctx) {
+      const caller = callerOf(ctx.principal)
+      const named = accountFor(account, ctx)
+      await roomLeft()
+      return { job: await jobs.submit(backend, request, key, caller, named) }
+    },
     jobsCancel: (job, ctx) => jobs.cancel(job, callerOf(ctx.principal)),
     jobsAck: (job, ctx) => jobs.ack(job, callerOf(ctx.principal)),
     jobsList: (ctx) => jobs.list(callerOf(ctx.principal)),
     queuePause: () => jobs.pause(),
+    queueClose: () => jobs.closing(),
     queueResume: () => jobs.resume(),
     async cancelAccount(account) {
       await jobs.cancelAccount(account)
       await requests.dropAccount(account)
     },
+    async clientAdd(kind, name) {
+      const { client, token } = await clients.add(kind, name)
+      return { id: client.id, token }
+    },
+    clientRevoke: (id) => clients.revoke(id),
     clientAccounts: (id, list) => clients.setAccounts(id, list),
     usage: ({ since }, ctx) => usage.totals(since ?? 0, (account) => mayName(clients, ctx, account)),
     setGpuRate: (to) => rate.set(to),
@@ -469,7 +489,9 @@ export function workerRoutes({
     async downloadsStart(request, given, ctx) {
       const { into: _into, ...wanted } = read(downloadSchema, request)
       const account = accountFor(given, ctx)
-      if (callerOf(ctx.principal).admin || requests.anyone) return download(account, wanted)
+      const admin = callerOf(ctx.principal).admin
+      if (!admin) await roomLeft()
+      if (admin || requests.anyone) return download(account, wanted)
       // Answered now rather than once the admin approves: a file the library holds, and one outside its folder.
       if (held(wanted.sha256)) return null
       within(library.dir, wanted.file)
@@ -538,13 +560,16 @@ export function workerRefusal(options: {
   return null
 }
 
+/** Another worker runs on the data folder. */
+export class WorkerRunning extends Error {}
+
 /**
- * Makes this process the worker of `dataDir`, until the function returned is called. Rejects, naming its pid, while
- * another worker runs there; a lock left by one that is gone is taken over (see `lock.ts`).
+ * Makes this process the worker of `dataDir`, until the function returned is called. Rejects with `WorkerRunning`,
+ * naming its pid, while another worker runs there; a lock left by one that is gone is taken over (see `lock.ts`).
  */
 export async function lockWorker(dataDir: string): Promise<() => Promise<void>> {
   return takeLock(join(dataDir, LOCK_FILE), false).catch((error: unknown) => {
-    if (error instanceof Held) throw new Error(`another worker (pid ${error.holder.pid}) is running on ${dataDir}`)
+    if (error instanceof Held) throw new WorkerRunning(`another worker (pid ${error.holder.pid}) is running on ${dataDir}`)
     throw error
   })
 }

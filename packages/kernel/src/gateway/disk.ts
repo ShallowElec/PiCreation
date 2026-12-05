@@ -9,6 +9,9 @@ import type { DiskInfo } from '../shared/gateway'
 const FLOOR_BYTES = 10 * 1000 ** 3
 const FLOOR_SHARE = 0.05
 
+/** The floor of a disk of `total` bytes, which the server's worker takes no new job below either. */
+export const floorOf = (total: number): number => Math.max(FLOOR_BYTES, Math.ceil(total * FLOOR_SHARE))
+
 /** The free and total bytes of the filesystem `path` is on. */
 export type DiskSpace = (path: string) => Promise<{ free: number; total: number }>
 
@@ -33,7 +36,7 @@ export class Disk {
   /** The disk now. */
   async state(): Promise<DiskInfo> {
     const { free, total } = await this.#space(this.#root)
-    const floor = Math.max(FLOOR_BYTES, Math.ceil(total * FLOOR_SHARE))
+    const floor = floorOf(total)
     const disk = { free, total, floor, low: free < floor }
     if (this.#low !== undefined && this.#low !== disk.low) this.#changed(disk)
     this.#low = disk.low

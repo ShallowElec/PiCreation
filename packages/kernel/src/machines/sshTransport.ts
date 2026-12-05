@@ -3,16 +3,27 @@
  * machine forwards a free port of this computer's loopback to it for as long as the machine is connected. Each connect
  * reads the worker's port and token from its `worker.json` over ssh, and starts the worker first when none runs, so a
  * machine that restarted, or a worker that crashed, needs nothing of the person. It updates the worker too: this app's
- * bundle uploaded beside the old one, then started in its place (`updates`).
+ * bundle uploaded beside the old one, then started in its place (`updates`). A worker that a server's gateway runs
+ * (`gateway.json` beside its `worker.json`) is the gateway's to start, update and replace: it is reached as it is, as
+ * its admin, or not at all while its protocol is another.
  */
 import { connect as connectTcp, createServer } from 'node:net'
 import type { SshTransportConfig } from '../shared/calls/machines'
 import { KeychainNeeded } from '../secrets'
 import { bundleFolder, putBundle, removeBundles, sshRemote, start, status, stop, type Remote } from '../ssh/bootstrap'
 import { classify, forward, SshError, type Connection, type Forward } from '../ssh/command'
+import { WORKER_PROTOCOL } from '../worker'
 import type { Bundle } from './bundle'
 import { Unreachable } from './client'
-import type { Transport, WorkerUpdates } from './transport'
+import type { Connected, Transport, WorkerUpdates } from './transport'
+
+/** Refuses changing a worker a server's gateway runs; the person updates the server instead. */
+class Managed extends Error {
+  constructor() {
+    super('服务器由 PiCreation 服务器管理，请先更新服务器')
+    this.name = 'Managed'
+  }
+}
 
 /** How long temporary failures in a row are tried again before the machine counts as gone: a rented box rebooting, a network down for a while. */
 const GRACE_MS = 3 * 60 * 60 * 1000
@@ -62,6 +73,8 @@ export interface SshTransportDeps {
   /** This app's worker bundle; without it the worker is never updated. */
   bundle?(): Promise<Bundle>
   now?(): number
+  /** Runs the scripts on the machine over `connection`: through ssh, unless a test stands in for the machine. */
+  remote?(connection: Connection): Remote
 }
 
 interface Tunnel {
@@ -77,6 +90,8 @@ export class SshTransport implements Transport {
   readonly #d: SshTransportDeps
   /** The bundle folder of the worker the last connect found running, or started. */
   #running: string | null = null
+  /** The last connect found the worker run by a server's gateway. */
+  #managed = false
   #tunnel: Tunnel | null = null
   readonly #listeners = new Set<Listener>()
   /** When the temporary failures in a row began; null while connected. */
@@ -112,7 +127,7 @@ export class SshTransport implements Transport {
    * else is tried again (`Unreachable`).
    */
   #failure(error: unknown): Error {
-    if (error instanceof KeychainNeeded) return error
+    if (error instanceof KeychainNeeded || error instanceof Managed) return error
     if (error instanceof SshError && (error.kind === 'auth' || error.kind === 'hostKey')) {
       return new Error(
         error.kind === 'auth' ? `远程机器不再接受这台电脑的密钥：${error.message}` : `远程机器的主机密钥变了：${error.message}`,
@@ -125,7 +140,7 @@ export class SshTransport implements Transport {
     return new Unreachable(`连不上远程机器：${reason}`, { cause: error })
   }
 
-  async connect(): Promise<{ baseUrl: string; token: string }> {
+  async connect(): Promise<Connected> {
     const closes = this.#closes
     // A close while ssh ran reaches no tunnel yet, so each step after one checks for it before going on.
     const closed = () => {
@@ -134,16 +149,22 @@ export class SshTransport implements Transport {
     try {
       const connection = await this.#d.connection()
       closed()
-      const remote = sshRemote(connection)
-      const found = await status(remote, workerData(this.#config))
+      const remote = this.#remote(connection)
+      const { worker: found, gateway } = await status(remote, workerData(this.#config))
       closed()
+      this.#managed = gateway
+      if (gateway && found?.protocol !== WORKER_PROTOCOL) {
+        // The gateway starts its worker again after a crash, with a back-off.
+        if (!found) throw new Unreachable('服务器的 worker 没有在运行')
+        throw new Managed()
+      }
       const worker = found ?? (await this.#start(remote))
       closed()
       // A worker that runs from a folder its argv does not tell is not one of this app's bundles, and is replaced too.
       this.#running = found ? found.bundle : this.#config.worker
       if (this.#tunnel?.remote !== worker.port) await this.#open(connection, worker.port, closed)
       this.#failingSince = null
-      return { baseUrl: `http://127.0.0.1:${this.#tunnel?.local}`, token: worker.token }
+      return { baseUrl: `http://127.0.0.1:${this.#tunnel?.local}`, token: worker.token, managed: gateway }
     } catch (error) {
       throw this.#failure(error)
     }
@@ -153,11 +174,16 @@ export class SshTransport implements Transport {
     return start(remote, workerData(config), workerArgv(config, this.#d.workerArgs))
   }
 
+  #remote(connection: Connection): Remote {
+    return (this.#d.remote ?? sshRemote)(connection)
+  }
+
   #updates(bundle: () => Promise<Bundle>): WorkerUpdates {
-    const remote = async () => sshRemote(await this.#d.connection())
+    const remote = async () => this.#remote(await this.#d.connection())
     return {
-      stale: async () => this.#running !== bundleFolder(this.#config.dataDir, (await bundle()).sha256),
+      stale: async () => !this.#managed && this.#running !== bundleFolder(this.#config.dataDir, (await bundle()).sha256),
       upload: async () => {
+        if (this.#managed) throw new Managed()
         const made = await bundle()
         try {
           await putBundle(await remote(), this.#config.dataDir, made)
@@ -166,6 +192,7 @@ export class SshTransport implements Transport {
         }
       },
       replace: async () => {
+        if (this.#managed) throw new Managed()
         const made = await bundle()
         const next = { ...this.#config, worker: bundleFolder(this.#config.dataDir, made.sha256) }
         let machine: Remote

@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -825,5 +825,79 @@ describe('uploads in parts', () => {
     expect(await partsKept(url, a, id)).toEqual([0])
     await echoed(url, homeA!, a, PAGE)
     expect(await (await putPart(url, a, id, 1, 2, `${homeA!}assets`, ';also mine')).json()).toMatchObject({ body: 'mine;also mine' })
+  })
+})
+
+/** The arguments the server's worker was started with, once it has been. */
+const workerArgs = () =>
+  vi.waitFor(async () => JSON.parse(await readFile(join(root, 'worker', 'args.json'), 'utf8')) as string[], {
+    timeout: 4_000,
+    interval: 50,
+  })
+
+/** The calls the gateway made of the server's worker, in order, by every gateway started on the root. */
+const workerCalls = async () =>
+  (await readFile(join(root, 'worker', 'calls'), 'utf8').catch(() => ''))
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as { name: string; args: unknown[] })
+
+describe("the server's worker", () => {
+  it('runs its worker never to shut the machine down without gateway.json, and to keep the disk above its floor', async () => {
+    await start()
+    const args = await workerArgs()
+    expect(args).toContain('--no-halt')
+    // The floor of a 1 TB disk is 5 % of it, 50 GB.
+    expect(args[args.indexOf('--disk-floor') + 1]).toBe('50000000000')
+  })
+
+  it("makes each project's kernel a client of the worker that may name the project's people only", async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    const [id] = ids as [string]
+    await opened(url, id, cookie)
+    const { heard: echo } = await echoed(url, `/p/${id}/rpc/session`, cookie)
+    const { worker, workerToken } = echo as unknown as { worker: string; workerToken: string }
+    const client = /^pcw_([0-9a-f]{16})_/.exec(workerToken)?.[1]
+    expect(worker).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
+    expect((await stat(join(root, 'kernels', id, 'worker-token'))).mode & 0o777).toBe(0o600)
+    expect(await workerCalls()).toContainEqual({ name: 'clientAccounts', args: [client, [await ownerId()]] })
+  })
+
+  it("starts an idle project's kernel again when the plugins the worker lists for the kernels change", async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    const [id] = ids as [string]
+    await opened(url, id, cookie)
+    ahead += 11 * MINUTE
+    const { port, token } = JSON.parse(await readFile(join(root, 'worker', 'worker.json'), 'utf8')) as { port: number; token: string }
+    const told = await fetch(`http://127.0.0.1:${port}/emit`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}` },
+      body: JSON.stringify({ type: 'pluginsChanged', data: null }),
+    })
+
+    expect(told.status).toBe(204)
+    await vi.waitFor(() => expect(shutDown(id)).toBe(true))
+    // A call that starts no kernel reaches one: it was started again.
+    await echoed(url, `/p/${id}/rpc/session`, cookie)
+  })
+
+  it('closes the queue, tells every kernel the machine shuts down, and asks the worker to, once past the cost cap', async () => {
+    await mkdir(join(root, 'worker'), { recursive: true })
+    await writeFile(join(root, 'worker', 'gateway.json'), JSON.stringify({ haltAllowed: true, cap: { hours: 1 } }))
+    // The machine has been up for two hours.
+    process.env['FAKE_WORKER_UP_MS'] = String(120 * MINUTE)
+    try {
+      const { url, cookie, ids } = await serverWith(1)
+      const [id] = ids as [string]
+      await opened(url, id, cookie)
+
+      expect(await workerArgs()).not.toContain('--no-halt')
+      await vi.waitFor(async () =>
+        expect(await heard(id)).toContainEqual({ type: 'server-closing', at: expect.any(Number), reason: 'cap' }),
+      )
+      expect((await workerCalls()).map((call) => call.name)).toEqual(expect.arrayContaining(['idleSettings', 'queueClose', 'idleShutdown']))
+    } finally {
+      delete process.env['FAKE_WORKER_UP_MS']
+    }
   })
 })

@@ -1,7 +1,8 @@
 /**
  * The project kernels of a server: one process per open project, each today's kernel serving that project alone under
  * its address `/p/<id>/` (`--project`, `--base`), on 127.0.0.1 behind the gateway, which names the person of each
- * request (`--principal-header`) with the launch token only the gateway knows. Its data folder is `kernels/<id>/`.
+ * request (`--principal-header`) with the launch token only the gateway knows. Its data folder is `kernels/<id>/`. It
+ * runs its pictures on the server's worker, as a client of its own (`KernelsOptions.workerArgs`).
  *
  * A kernel starts when the gateway opens its project, and the server holds at most `max` of them. A kernel is busy
  * while it reports runs or agent turns under way (`KernelReport` `busy`), or while a page made a call that changes
@@ -47,6 +48,8 @@ export interface KernelsOptions {
   entry: string
   /** Arguments every project kernel gets besides its own, such as `--web <dir>`. */
   args: string[]
+  /** The arguments that make `project`'s kernel run on the server's worker, a client of it of its own (`worker.ts`). */
+  workerArgs(project: ProjectEntry): Promise<string[]>
   /** How many kernels may run at once. */
   max: number
   /** How long a kernel with nothing under way and no call that changes something runs on before it stops. */
@@ -92,6 +95,8 @@ export class Kernels {
   readonly #kernels = new Map<string, Kernel>()
   /** The kernels being stopped, by project, until they exited: one of a project starts only after. */
   readonly #stopping = new Map<string, Promise<void>>()
+  /** What every kernel is told once it is ready (`announce`). */
+  readonly #announced: ShellMessage[] = []
   #closed = false
   #next = 0
 
@@ -162,6 +167,34 @@ export class Kernels {
   /** Tells every kernel that is ready `message`. */
   tell(message: ShellMessage): void {
     for (const kernel of this.#kernels.values()) if (kernel.state.phase === 'ready') this.#send(kernel, message)
+  }
+
+  /** Tells `message` to every kernel that is ready, and to each kernel from now on once it is. */
+  announce(message: ShellMessage): void {
+    this.#announced.push(message)
+    this.tell(message)
+  }
+
+  /**
+   * Starts again the kernels that are ready and not in use (`#busy`), as after the owner changed the plugins they run,
+   * which a kernel reads at its start.
+   */
+  async restartIdle(): Promise<void> {
+    const idle = [...this.#kernels.values()].filter((k) => k.state.phase === 'ready' && !this.#busy(k))
+    for (const kernel of idle) this.#o.log(`starting the kernel of project ${kernel.project.id} again, for the plugins changed`)
+    await Promise.all(
+      idle.map(async (kernel) => {
+        await this.#stop(kernel)
+        if (this.#closed || this.#kernels.has(kernel.project.id)) return
+        try {
+          this.open(kernel.project)
+        } catch (error) {
+          if (!(error instanceof Full)) throw error
+          // Its next page starts it, once there is room.
+          this.#o.log(`the kernel of project ${kernel.project.id} was not started again: the server is full`)
+        }
+      }),
+    )
   }
 
   /**
@@ -279,6 +312,8 @@ export class Kernels {
       await delay(LOCK_POLL_MS)
     }
     if (this.#closed || this.#kernels.get(id) !== kernel) return kernel.started.resolve()
+    const worker = await this.#o.workerArgs(kernel.project)
+    if (this.#closed || this.#kernels.get(id) !== kernel) return kernel.started.resolve()
     const token = randomBytes(32).toString('base64url')
     const args = [
       '--data',
@@ -301,6 +336,7 @@ export class Kernels {
       '--next-free-port',
       '--person-store',
       'gateway',
+      ...worker,
       ...this.#o.args,
     ]
     // JSON, as the kernel's reports are made to cross into any shell; the token goes in the environment, out of `ps`.
@@ -327,6 +363,7 @@ export class Kernels {
         kernel.state = { phase: 'ready', port: report.port, token }
         kernel.started.resolve()
         this.#o.log(`started the kernel of project ${id} on port ${report.port}`)
+        for (const message of this.#announced) this.#send(kernel, message)
       } else if (report.type === 'failed' && kernel.state.phase === 'starting') {
         clearTimeout(late)
         this.#fail(kernel, report.message)
