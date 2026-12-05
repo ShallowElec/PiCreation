@@ -71,6 +71,26 @@ it.each<[string, () => Promise<ReactNode>, string, RegExp, () => void]>([
   done()
 })
 
+it.each([
+  ['as an icon button', {}, '在服务器上'],
+  [
+    'as a model’s location',
+    { tip: '/srv/models/flux.safetensors' },
+    '/srv/models/flux.safetensors；在服务器上，不能在这台电脑的文件夹中显示',
+  ],
+])(
+  '在文件夹中显示 in a desktop window on a server is marked as on the server, not as needing the desktop app: %s',
+  async (_, props, tip) => {
+    vi.resetModules()
+    vi.stubGlobal('window', { HTMLIFrameElement: class {}, picreationShell: { kernel: 'server' } })
+    const { mount } = await import('../fakeDom')
+    const server = mount(await reveal(props))
+    const marked = server.tagged('button').filter((b) => b['aria-disabled'] === 'true')
+    expect(marked).toHaveLength(1)
+    expect(marked[0]?.['data-tip']).toBe(tip)
+  },
+)
+
 it("本机连接's port is marked in a browser and is a field in the desktop app", async () => {
   const connection = async () => {
     const { LocalConnection } = await import('./settings/LocalConnection')

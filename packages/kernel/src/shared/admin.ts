@@ -4,9 +4,11 @@
  * secret in `<data>/admin.secret`; they are not in `CALLS`, so no page and no plugin's page code can.
  */
 import { z } from 'zod'
+import type { RunState } from './api'
 import type { Principal } from './auth'
 import { SCOPES } from './auth'
 import { absolutePath, call, type CallTable } from './rpc'
+import type { DownloadGroup } from './models'
 import { costSchema } from './steps'
 
 export const tokenRequestSchema = z
@@ -64,6 +66,16 @@ export interface RemoteState extends RemoteSettings {
   urls: string[]
 }
 
+/** What is under way or waiting on the kernel, each as `session` and `agentState` show it. */
+export interface Work {
+  /** The open project's runs. */
+  runs: Pick<RunState, 'state'>[]
+  /** The owner's built-in agent turns under way. */
+  turns: number
+  /** The download queue, this machine's then each remote machine's. */
+  downloads: Pick<DownloadGroup, 'state'>[]
+}
+
 // The scope is never checked here: whoever holds the admin secret is the owner at this machine.
 export const ADMIN_CALLS = {
   /**
@@ -78,6 +90,11 @@ export const ADMIN_CALLS = {
   'remote.get': call('admin').returns<RemoteState>(),
   /** Changes what is given and opens, moves or closes the network listener to match, without restarting the kernel. */
   'remote.set': call('admin', remoteSettingsSchema.partial()).returns<RemoteState>(),
+  /**
+   * What is under way, which the shell weighs before it stops the kernel. Unlike `session`, it takes nothing a page is
+   * shown once, such as the notice of a project that would not open at start.
+   */
+  work: call('admin').returns<Work>(),
   /** Takes every library project above format `to` down to it before an older app is installed; see `Projects.downgrade`. */
   'projects.downgrade': call('admin', z.strictObject({ to: z.int().nonnegative(), force: z.boolean().optional() })).returns<
     { dir: string; name: string; lost: string[] }[]

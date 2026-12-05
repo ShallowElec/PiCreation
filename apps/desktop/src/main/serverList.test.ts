@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
-import { parseInvite, pinOf, ServerList, verdict, withToken } from './serverList'
+import { parseInvite, pinOf, protocolProblem, ServerList, verdict, withToken } from './serverList'
 
 // A self-signed certificate; its pin, from `openssl x509 -pubkey -noout | openssl pkey -pubin -outform der | sha256sum`.
 const CERT = `-----BEGIN CERTIFICATE-----
@@ -54,6 +54,15 @@ it.each([
   ['leaves an unpinned server to the system’s check', undefined, PIN, -3],
 ])('%s', (_, pin, presented, answer) => {
   expect(verdict(pin, presented)).toBe(answer)
+})
+
+it.each([
+  ['an older server', 2, '服务器版本较旧，请让所有者更新服务器'],
+  ['a gateway older than the protocol', undefined, '服务器版本较旧，请让所有者更新服务器'],
+  ['a newer server', 4, '应用版本较旧，请更新应用'],
+])('says which to update for %s', (_, server, message) => {
+  expect(protocolProblem(server, 3)).toEqual({ kind: 'protocol', message })
+  expect(protocolProblem(3, 3)).toBeNull()
 })
 
 it.each([

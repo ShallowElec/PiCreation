@@ -33,13 +33,15 @@ export class AppWindow<W extends Replaceable> {
   }
 
   /**
-   * Moves to `shown` once `ready` resolves: `open` makes the window, which replaces the one before it is given. Null,
-   * with nothing made, when another move began meanwhile; `ready`'s failure is thrown only while this move is the latest.
+   * Moves to what `ready` resolves with, the page and its origin, which this machine's kernel knows only once it runs:
+   * `open` makes the window, which replaces the one before it is given. Null, with nothing made, when another move began
+   * meanwhile; `ready`'s failure is thrown only while this move is the latest.
    */
-  async move(shown: Shown, ready: () => Promise<unknown>, open: (before: W | null) => W): Promise<W | null> {
+  async move(ready: () => Promise<Shown>, open: (before: W | null) => W): Promise<W | null> {
     const move = ++this.#latest
+    let shown: Shown
     try {
-      await ready()
+      shown = await ready()
     } catch (error) {
       if (move === this.#latest) throw error
       return null
