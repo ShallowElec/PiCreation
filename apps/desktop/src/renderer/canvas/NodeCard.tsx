@@ -14,10 +14,11 @@ import { Film, Heart, Pencil, Picture, Plugin } from '../icons'
 import { PluginMount } from '../plugins/PluginMount'
 import { useStore, type Store } from '../store'
 import type { Rect } from './camera'
-import { Clip, PulseRing, seeThrough, Sockets, useDecodedSrc, type DropZones } from './ImageNode'
+import { Clip, PulseRing, seeThrough, useDecodedSrc, type DropZones } from './ImageNode'
 import type { Tier } from './lod'
 import { MissingWhy } from './MissingNode'
 import type { NodeTypeView } from './nodeTypes'
+import { InputPorts } from './Ports'
 import type { Pulse } from './view'
 
 /** World px above a card's media that its title row takes at `full`: the row, 20, and the gap under it, 8. */
@@ -106,8 +107,16 @@ interface CardProps {
   thumb: ThumbWidth | null
   selected: boolean
   freshness: Freshness
-  /** A line or file being dragged onto it: the sockets it can land on. */
+  /** A line or file being dragged onto it: the port it snaps to, and why each port would refuse it. */
   drop: DropZones | null
+  /** The lines into it, as `inputsByNode` puts them. */
+  wired: string
+  /** It feeds another picture. */
+  feeds: boolean
+  /** While a wire is drawn: the ports it may land on here, space-separated; null while none is drawn. */
+  takes: string | null
+  /** It cannot take what is being connected, so it steps back. */
+  away: boolean
   /** The flash that says "here" (navigation.ts), while it has one. */
   pulse: Pulse | null
   /** A search is open that does not find it. */
@@ -119,7 +128,8 @@ interface CardProps {
 /** The state a card's run is in, as a class: a block's bar and a dot's ring take its colour. */
 const runClass = (run: RunState | undefined): string => (run ? ` ${run.state}` : '')
 
-function PictureCardView({ store, id, rect, tier, thumb, selected, freshness, drop, pulse, dimmed, agent }: CardProps) {
+function PictureCardView(props: CardProps) {
+  const { store, id, rect, tier, thumb, selected, freshness, drop, wired, feeds, takes, away, pulse, dimmed, agent } = props
   const node = useStore(store, (s) => s.doc.nodes[id])
   const run = useStore(store, (s) => s.runs.get(id))
   const p = useMemo(() => readImage(node), [node])
@@ -135,7 +145,7 @@ function PictureCardView({ store, id, rect, tier, thumb, selected, freshness, dr
   const liked = !!p.results[p.current]?.liked
   const video = (p.recipe?.output ?? result?.kind) === 'video'
   const className =
-    `node card2d${selected ? ' selected' : ''}${liked ? ' is-liked' : ''}${dimmed ? ' dimmed' : ''}${agent ? ' by-agent' : ''}` +
+    `node card2d${selected ? ' selected' : ''}${liked ? ' is-liked' : ''}${dimmed ? ' dimmed' : ''}${away ? ' away' : ''}${agent ? ' by-agent' : ''}` +
     `${runClass(run)}${!clip && seeThrough(p, result?.asset) ? ' see-through' : ''}${drop ? ' dropping' : ''}`
   const dropHue = drop && !drop.blockers[drop.zone] ? ({ '--hue': roleHue[drop.zone] } as CSSProperties) : undefined
   const ring = pulse && <PulseRing key={pulse.n} pulse={pulse} />
@@ -206,12 +216,15 @@ function PictureCardView({ store, id, rect, tier, thumb, selected, freshness, dr
             )}
           </div>
           {tier === 'full' && <Prompt p={p} />}
-          {drop && (
-            <div className="card2d-sockets" style={media}>
-              <Sockets drop={drop} output={p.recipe?.output ?? 'image'} />
-            </div>
+          {p.recipe && (
+            <InputPorts store={store} model={p.recipe.model} output={p.recipe.output} h={rect.h} wired={wired} takes={takes} drop={drop} />
           )}
-          <span className="card2d-out" style={{ top: rect.h / 2 }} data-port={id} title="拖到另一张图上作为它的输入，拖到空白处用它画新图">
+          <span
+            className={`card2d-out${feeds ? ' fed' : ''}`}
+            style={{ top: rect.h / 2 }}
+            data-port={id}
+            title="拖到另一张图上作为它的输入，拖到空白处用它画新图"
+          >
             {video ? <Film /> : <Picture />}
           </span>
           {ring}

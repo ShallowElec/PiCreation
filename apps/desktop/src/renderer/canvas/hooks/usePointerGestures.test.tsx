@@ -29,9 +29,9 @@ type Input = Parameters<typeof usePointerGestures>[0]
 type Handlers = ReturnType<typeof usePointerGestures>
 
 /** The canvas's pointer handling with pictures where `query` finds them, counting how often it renders. */
-function canvas(query: () => string[] = () => [], tool: 'select' | 'pan' = 'select', canvas2d = true) {
+function canvas(query: () => string[] = () => [], tool: 'select' | 'pan' = 'select', canvas2d = true, more: Partial<Input> = {}) {
   const view = new View()
-  const said = { renders: 0, selections: [] as ReadonlySet<string>[] }
+  const said = { renders: 0, selections: [] as ReadonlySet<string>[], edges: [] as (string | null)[] }
   let handlers: Handlers | undefined
   const input: Omit<Input, 'state'> = {
     store: { state: { principal: { scopes: ['view', 'edit'] }, preferences: { canvas2d }, tool } } as unknown as Store,
@@ -50,9 +50,10 @@ function canvas(query: () => string[] = () => [], tool: 'select' | 'pan' = 'sele
     focusLayer: () => undefined,
     scene: { items: [], cards: [], frames: [], hidden: new Map(), index: { query }, selected: NOTHING } as unknown as Scene,
     setSelection: (ids) => said.selections.push(ids),
-    setEdgeSelected: () => undefined,
+    setEdgeSelected: (id) => said.edges.push(id),
     landing: () => ({ target: null, zone: 'reference' }),
     dragOut: { armDragOut: () => false, releaseDragSource: () => undefined },
+    ...more,
   }
   function Probe() {
     said.renders++
@@ -60,10 +61,11 @@ function canvas(query: () => string[] = () => [], tool: 'select' | 'pan' = 'sele
     return null
   }
   mount(<Probe />)
-  const send = (type: 'onPointerDown' | 'onPointerMove' | 'onPointerUp', x: number, y: number, button = 0, t = 0) =>
+  /** Sends a press, move or release at `x`, `y` over `on`, the selector what is under the pointer matches, if any. */
+  const send = (type: 'onPointerDown' | 'onPointerMove' | 'onPointerUp', x: number, y: number, button = 0, t = 0, on?: [string, string]) =>
     act(() =>
       handlers?.[type]({
-        target: { closest: () => null },
+        target: { closest: (selector: string) => (on?.[0] === selector ? { getAttribute: () => on[1] } : null) },
         button,
         pointerType: 'mouse',
         pointerId: 1,
@@ -114,4 +116,20 @@ it.each([
   send('onPointerUp', 100, 60, 0, 1000)
   expect(said.selections.some((ids) => ids.has('a'))).toBe(!canvas2d)
   expect(view.camera).toMatchObject(canvas2d ? { x: 100, y: 60 } : { x: 0, y: 0 })
+})
+
+it('a wire drawn out of a port on the 2D canvas renders the canvas only when the port it would land on changes', () => {
+  const landing = (_: string, at: { x: number }) =>
+    at.x < 100 ? { target: null, zone: 'reference' as const } : { target: 'b', zone: 'init' as const }
+  const { said, send } = canvas(() => [], 'select', true, { landing })
+  send('onPointerDown', 0, 0, 0, 0, ['[data-port]', 'a'])
+  const started = said.renders
+  for (let i = 1; i <= 150; i++) send('onPointerMove', i, i)
+  expect(said.renders).toBe(started + 1)
+})
+
+it('a press on a wire of the 2D canvas, which no element stands for, selects that wire', () => {
+  const { said, send } = canvas(() => [], 'select', true, { wireAt: (at) => (at.x === 40 ? 'e1' : null) })
+  send('onPointerDown', 40, 10)
+  expect(said.edges.at(-1)).toBe('e1')
 })

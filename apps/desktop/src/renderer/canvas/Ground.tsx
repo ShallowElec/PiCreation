@@ -1,12 +1,13 @@
 /**
- * The quiet ground of the 2D canvas: a dot grid fixed to the world, drawn on one canvas the size of the window. Each
- * move of the camera repaints it with a single pattern fill, outside React, so a pan or a zoom costs one fill and no
- * render, however many dots show.
+ * The quiet ground of the 2D canvas: a dot grid fixed to the world and the wires over it, drawn on one canvas the size of
+ * the window. Each move of the camera repaints it with a single pattern fill and the wires in view, outside React, so a
+ * pan or a zoom costs no render, however many dots show.
  */
 import { useLayoutEffect, useRef } from 'react'
 import { useStore, type Store } from '../store'
 import type { Camera, Viewport } from './camera'
 import type { View } from './view'
+import type { Wires, WireTokens } from './wires'
 
 /** World px from one dot to the next. */
 const PITCH = 20
@@ -25,29 +26,20 @@ export function dotGrid(camera: Camera): { pitch: number; x: number; y: number }
   return { pitch, x: first(camera.x), y: first(camera.y) }
 }
 
-/** What paints the grid on `canvas` for a camera and window size, doing nothing when neither changed since the last. */
-function painter(canvas: HTMLCanvasElement): (camera: Camera, viewport: Viewport) => void {
+/**
+ * What paints the grid and `wires` on `canvas` for a camera and window size, doing nothing when neither they nor the
+ * wires changed since the last.
+ */
+function painter(canvas: HTMLCanvasElement, wires: Wires): (camera: Camera, viewport: Viewport) => void {
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('the ground canvas has no 2D context')
   const tile = document.createElement('canvas')
+  const token = (name: string) => getComputedStyle(canvas).getPropertyValue(name).trim()
+  let tokens: WireTokens | null = null
   let pattern: CanvasPattern | null = null
   let tiled = ''
   let painted = ''
-  return (camera, viewport) => {
-    const ratio = devicePixelRatio
-    const now = `${camera.x} ${camera.y} ${camera.z} ${viewport.w} ${viewport.h} ${ratio}`
-    if (now === painted) return
-    painted = now
-    const w = Math.round(viewport.w * ratio)
-    const h = Math.round(viewport.h * ratio)
-    if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w
-      canvas.height = h
-    }
-    ctx.setTransform(1, 0, 0, 1, 0, 0)
-    ctx.clearRect(0, 0, w, h)
-    const grid = dotGrid(camera)
-    if (!grid) return
+  const dots = (grid: { pitch: number; x: number; y: number }, w: number, h: number, ratio: number) => {
     // A pattern repeats whole pixels: the tile is the pitch rounded, and the fill scales it to the exact pitch, so no dot
     // drifts off its world point however far the grid reaches. A dot's size changes by at most a twentieth for it.
     const size = Math.max(1, Math.round(grid.pitch * ratio))
@@ -60,7 +52,7 @@ function painter(canvas: HTMLCanvasElement): (camera: Camera, viewport: Viewport
       tile.height = size
       const dot = tile.getContext('2d')
       if (!dot) throw new Error('the ground tile has no 2D context')
-      dot.fillStyle = getComputedStyle(canvas).getPropertyValue('--sr-dot').trim()
+      dot.fillStyle = token('--sr-dot')
       dot.beginPath()
       dot.arc(centre, centre, RADIUS * ratio, 0, 2 * Math.PI)
       dot.fill()
@@ -72,19 +64,41 @@ function painter(canvas: HTMLCanvasElement): (camera: Camera, viewport: Viewport
     ctx.fillStyle = pattern
     ctx.fillRect(-size, -size, w / k + 2 * size, h / k + 2 * size)
   }
+  return (camera, viewport) => {
+    const ratio = devicePixelRatio
+    const now = `${camera.x} ${camera.y} ${camera.z} ${viewport.w} ${viewport.h} ${ratio} ${wires.version}`
+    if (now === painted) return
+    painted = now
+    const w = Math.round(viewport.w * ratio)
+    const h = Math.round(viewport.h * ratio)
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w
+      canvas.height = h
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0)
+    ctx.clearRect(0, 0, w, h)
+    tokens ??= { lit: token('--sr-line-lit'), rest: token('--sr-line-rest'), free: token('--sr-t3') }
+    const grid = dotGrid(camera)
+    if (grid) dots(grid, w, h, ratio)
+    wires.paint(ctx, camera, ratio, tokens)
+  }
 }
 
-/** The ground behind the world while the 2D canvas is on; nothing otherwise, which leaves the old canvas on its sky. */
-export function Ground({ store, view }: { store: Store; view: View }) {
+/**
+ * The ground behind the world while the 2D canvas is on, with `wires` on it; nothing otherwise, which leaves the old
+ * canvas on its sky and its own lines.
+ */
+export function Ground({ store, view, wires }: { store: Store; view: View; wires: Wires }) {
   const on = useStore(store, (s) => s.preferences.canvas2d)
   const ref = useRef<HTMLCanvasElement>(null)
   useLayoutEffect(() => {
     const canvas = ref.current
     if (!canvas) return
-    const paint = painter(canvas)
+    const paint = painter(canvas, wires)
     const draw = () => paint(view.camera, view.viewport)
     draw()
-    return view.subscribe(draw)
-  }, [on, view])
+    const off = [view.subscribe(draw), wires.subscribe(draw)]
+    return () => off.forEach((stop) => stop())
+  }, [on, view, wires])
   return on ? <canvas ref={ref} className="ground" aria-hidden="true" /> : null
 }

@@ -17,6 +17,8 @@
   --sr-field: #2f2c29;
   --sr-line-hi: #3b3936;
   --sr-mute: #514f4d;
+  /* Text on what is filled with the star light or a role's line colour, as a connected port's glyph. */
+  --sr-ink: #14110e;
 
   /*
    * A line's lightness and chroma, lit (on its wire, port and label) and at rest. The hue is the element's `--hue`: a
@@ -74,12 +76,18 @@
 }
 
 /*
- * A line or file being dragged onto the card: its sockets' labels keep their size on screen and reach out left of it
- * as far as the zoom makes them, past what the card's own paint would keep, and over the cards beside it.
+ * A line or file being dragged onto the card, or the pointer on it: its ports' name tags reach out left of it, past what
+ * the card's own paint would keep, and over the cards beside it.
  */
-.node.card2d.dropping {
+.node.card2d.dropping,
+.node.card2d:hover {
   z-index: 2;
   contain: layout style;
+}
+
+/* It cannot take what is being connected: it steps back at once, as a state, not a fade. */
+.node.card2d.away {
+  opacity: 0.45;
 }
 
 /* Twice as large at `compact`, where the card is 110–220 px wide on screen, so its name still reads. */
@@ -215,14 +223,6 @@
 
 .card2d.see-through .card2d-media {
   background: repeating-conic-gradient(oklch(0.27 0.008 64) 0 25%, oklch(0.21 0.008 64) 0 50%) 0 0 / 16px 16px;
-}
-
-/* The sockets sit along the media's left edge, outside the media, which clips what it holds. */
-.card2d-sockets {
-  position: absolute;
-  left: 0;
-  top: 0;
-  pointer-events: none;
 }
 
 .card2d-media img,
@@ -400,8 +400,245 @@
   display: none;
 }
 
+.card2d-out.fed {
+  box-shadow: 0 0 0 1.5px var(--sr-type-image);
+}
+
 .canvas.read-only .card2d-out {
   display: none;
+}
+
+/*
+ * An input port (canvas/Ports.tsx), 24 px round, centred 14 px left of the media: empty, a ring and its glyph in the
+ * role's rest colour; connected, filled in its line colour; one the model cannot take, a dashed ring. While a wire is
+ * drawn, each port it may land on lights up.
+ */
+.port2d {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--sr-card);
+  box-shadow: inset 0 0 0 1.5px oklch(var(--sr-line-rest) var(--hue));
+  color: oklch(var(--sr-line-rest) var(--hue));
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.port2d.connected {
+  background: oklch(var(--sr-line-lit) var(--hue));
+  box-shadow: none;
+  color: var(--sr-ink);
+  cursor: grab;
+}
+
+.port2d.refused {
+  background: none;
+  box-shadow: none;
+  outline: 1px dashed oklch(var(--sr-line-rest) var(--hue));
+  outline-offset: -1px;
+}
+
+.port2d.lit {
+  box-shadow: inset 0 0 0 2px oklch(var(--sr-line-lit) var(--hue));
+  color: oklch(var(--sr-line-lit) var(--hue));
+}
+
+.port2d.connected.lit,
+.port2d.target {
+  background: oklch(var(--sr-line-lit) var(--hue));
+  color: var(--sr-ink);
+}
+
+.port2d sup {
+  position: absolute;
+  right: -4px;
+  top: -5px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--sr-ink);
+  color: var(--sr-t1);
+  font-size: 9px;
+  line-height: 12px;
+}
+
+/* Its name, and why it would refuse, slide out to its left on hover and while a wire or file snaps to it. */
+.port2d-tag {
+  position: absolute;
+  right: 30px;
+  display: none;
+  align-items: center;
+  gap: 6px;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--sr-pop);
+  color: var(--sr-t2);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.port2d:hover .port2d-tag,
+.port2d.target .port2d-tag {
+  display: flex;
+}
+
+.port2d-tag small {
+  font-size: 10px;
+  color: var(--sr-t4);
+}
+
+.port2d-tag .why {
+  color: var(--sr-warn);
+}
+
+/* Half as large at `compact`, a plain dot in the role's colour: at rest, or lit once connected. */
+.card2d[data-tier='compact'] .port2d {
+  scale: 0.5;
+  background: oklch(var(--sr-line-rest) var(--hue));
+  color: transparent;
+}
+
+.card2d[data-tier='compact'] .port2d.connected {
+  background: oklch(var(--sr-line-lit) var(--hue));
+}
+
+.card2d[data-tier='compact'] .port2d-tag,
+.card2d[data-tier='compact'] .port2d sup {
+  display: none;
+}
+
+.canvas.read-only .port2d {
+  pointer-events: none;
+}
+
+/* Picking the picture for an empty port: the pointer aims. */
+.canvas.picking,
+.canvas.picking .node {
+  cursor: crosshair;
+}
+
+/*
+ * A wire's label and an empty port's popover sit over the canvas, out of the world, so they keep their size at any zoom;
+ * Wires and PortPopover move them by their transform.
+ */
+.wire-label,
+.port-pop {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 3;
+}
+
+.wire-label .edge-chip {
+  transform: translate(-50%, -50%);
+}
+
+.wire-label .edge-chip > .chip-wrap > .chip {
+  height: 24px;
+  align-items: center;
+  padding: 0 9px 0 7px;
+  border: 1px solid var(--sr-line-hi);
+  background: var(--sr-pop);
+  color: var(--sr-t1);
+  font-size: 12px;
+}
+
+.wire-label .edge-chip > .chip-wrap > .chip::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: oklch(var(--sr-line-lit) var(--hue));
+}
+
+.port-pop-card {
+  position: absolute;
+  right: 22px;
+  translate: 0 -50%;
+  box-sizing: border-box;
+  width: 200px;
+  padding: 12px;
+  border: 1px solid var(--sr-field);
+  border-radius: 12px;
+  background: var(--sr-pop);
+  box-shadow: 0 8px 24px #000a;
+  color: var(--sr-t2);
+  font-size: 13px;
+}
+
+.port-pop-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--sr-t1);
+  font-weight: 600;
+}
+
+.port-pop-title .role-dot {
+  margin: 0;
+}
+
+.port-pop-title small {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--sr-t4);
+}
+
+.port-pop-empty,
+.port-pop-why {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0 12px;
+  color: var(--sr-t3);
+}
+
+.port-pop-why {
+  color: var(--sr-warn);
+}
+
+.port-pop-empty svg {
+  width: 16px;
+  height: 16px;
+}
+
+.port-pop-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.port-pop-action {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  border: none;
+  border-radius: 8px;
+  background: var(--sr-chip);
+  color: var(--sr-t1);
+  font: inherit;
+  cursor: pointer;
+}
+
+.port-pop-action:hover {
+  background: var(--sr-field);
+}
+
+.port-pop-action svg {
+  width: 14px;
+  height: 14px;
 }
 
 .card2d-box > .pulse {

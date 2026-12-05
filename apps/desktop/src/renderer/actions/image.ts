@@ -53,6 +53,8 @@ export interface Draft {
   at: { x: number; y: number }
   recipe: Recipe
   inputs: { from: string; role: Role }[]
+  /** The picture it will feed, and in what role: one started from an empty input port. */
+  feeds?: { node: string; role: Role }
   /** Other models to make it with too, each into a picture of its own. */
   also?: ModelPick[]
 }
@@ -73,6 +75,7 @@ export async function createPicture(store: Store, draft: Draft, start: boolean):
   const id = createdId(await send('node.create', { type: IMAGE, position: { x: at.x - NODE_SIZE / 2, y: at.y - h / 2 }, params }))
   if (!id) return null
   for (const input of draft.inputs) await connect(store, input.from, id, input.role)
+  if (draft.feeds) await connect(store, id, draft.feeds.node, draft.feeds.role)
   if (start) await started([id])
   return id
 }
