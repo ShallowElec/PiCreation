@@ -41,7 +41,7 @@ import * as act from '../actions'
 import { api } from '../bridge'
 import { useMachines } from '../chrome/settings/Machines'
 import { PLUGIN_STATE } from '../chrome/settings/Plugins'
-import { CancelButton, Heart, IconButton, Import, Layers, Pencil, RunButton, Settings, Stack, Variant } from '../icons'
+import { CancelButton, Heart, IconButton, Import, Layers, Pencil, RunButton, Stack, Variant } from '../icons'
 import { costText, modelName, priceText, runSeconds, tierName } from '../labels'
 import { useNarrow } from '../narrow'
 import { placeAt } from '../places/places'
@@ -78,7 +78,7 @@ const sizesOf = (model: BackendModel | undefined) =>
   model?.limits?.sizes?.map((s) => ({ label: shapeOf(s.width, s.height), ...s })) ?? SIZES
 
 /** What the size chip says: the recipe's shape among the sizes its model takes, or its size in px when none is it. */
-function sizeLabel(model: BackendModel | undefined, recipe: Recipe): string {
+export function sizeLabel(model: BackendModel | undefined, recipe: Recipe): string {
   const size = sizesOf(model).find((s) => s.width === recipe.width && s.height === recipe.height)
   return size ? size.label : `${recipe.width}×${recipe.height}`
 }
@@ -226,7 +226,7 @@ export const othersOf = (
  * the run, so the recipe is made with each one added too, each into a picture of its own, then shown side by side. One
  * that cannot take the recipe's inputs, or cannot run where it runs, cannot be added and says why.
  */
-function CompareMenu({
+export function CompareMenu({
   backend,
   recipe,
   roles,
@@ -274,6 +274,151 @@ const Named = ({ name, children }: { name: string; children: ReactNode }) => (
   </>
 )
 
+/**
+ * The trigger words of the recipe's LoRAs: one the description has can be taken out of it, one it lacks put back. A click
+ * builds on the description as last written (`latestPrompt`), which can be newer than `prompt`.
+ */
+export function Triggers({
+  words,
+  prompt,
+  latestPrompt,
+  setPrompt,
+}: {
+  words: string[]
+  prompt: string
+  latestPrompt(): string
+  setPrompt(prompt: string): void
+}) {
+  if (!words.length) return null
+  return (
+    <div className="triggers">
+      <span>触发词</span>
+      {words.map((word) =>
+        hasTrigger(prompt, word) ? (
+          <span key={word} className="trigger">
+            {word}
+            <button
+              aria-label={`从描述里去掉「${word}」`}
+              title="从描述里去掉"
+              onClick={() => setPrompt(dropTriggers(latestPrompt(), [word]))}
+            >
+              ×
+            </button>
+          </span>
+        ) : (
+          <button key={word} className="trigger missing" title="加回描述" onClick={() => setPrompt(addTriggers(latestPrompt(), [word]))}>
+            + {word}
+          </button>
+        ),
+      )}
+    </div>
+  )
+}
+
+/** The 种子 chip's menu: a new seed every run, or one fixed, `lastSeed` to start with, which can be typed. */
+export function SeedItems({ recipe, set, lastSeed }: Omit<ItemsProps, 'model' | 'close'> & { lastSeed: number | undefined }) {
+  return (
+    <>
+      <MenuItem picked={recipe.seed === null} onPick={() => set({ seed: null })}>
+        每次随机
+      </MenuItem>
+      <MenuItem picked={recipe.seed !== null} onPick={() => recipe.seed === null && set({ seed: lastSeed ?? 0 })}>
+        固定
+      </MenuItem>
+      {recipe.seed !== null && <NumberField value={recipe.seed} min={0} max={2 ** 32 - 1} onCommit={(seed) => set({ seed })} />}
+    </>
+  )
+}
+
+/** The 张数 chip's menu: how many pictures, or clips, one run makes. */
+export function CountItems({ recipe, set, close }: Omit<ItemsProps, 'model'>) {
+  const unit = recipe.output === 'video' ? '段' : '张'
+  return [1, 2, 3, 4].map((n) => (
+    <MenuItem
+      key={n}
+      picked={n === recipe.count}
+      onPick={() => {
+        set({ count: n })
+        close()
+      }}
+    >
+      {n} {unit}
+    </MenuItem>
+  ))
+}
+
+/** The 帧率 chip's menu: each frame rate a video of the model can have. */
+export function FpsItems({ model, recipe, set, close }: ItemsProps) {
+  return (model?.limits?.fps ?? FRAME_RATES).map((f) => (
+    <MenuItem
+      key={f}
+      picked={f === recipe.fps}
+      onPick={() => {
+        set({ fps: f })
+        close()
+      }}
+    >
+      {f} 帧/秒
+    </MenuItem>
+  ))
+}
+
+/**
+ * What the backend's models can make, and what the recipe makes now, so a video can be turned back into a picture on a
+ * backend that makes no videos.
+ */
+export const outputsOf = (backend: BackendInfo, recipe: Recipe) =>
+  OUTPUTS.filter(({ output }) => output === recipe.output || backend.models.some((m) => canMake(backend, m.id, output)))
+
+/** What the 图片/视频 chip says the recipe makes. */
+export const outputName = (recipe: Recipe) => OUTPUTS.find((o) => o.output === recipe.output)?.name ?? recipe.output
+
+/** The 图片/视频 chip's menu: each of `outputs`; `set` is to fit the recipe to what it then makes. */
+export function OutputItems({ outputs, recipe, set, close }: Omit<ItemsProps, 'model'> & { outputs: (typeof OUTPUTS)[number][] }) {
+  return outputs.map(({ output, name }) => (
+    <MenuItem
+      key={output}
+      picked={output === recipe.output}
+      onPick={() => {
+        if (output !== recipe.output) set({ output })
+        close()
+      }}
+    >
+      {name}
+    </MenuItem>
+  ))
+}
+
+/** A name that a double-click turns into a field to rename it in, on a page that may edit; Enter keeps it, Esc does not. */
+export function Rename({ name, mayEdit, rename }: { name: string; mayEdit: boolean; rename(name: string): void }) {
+  const [renaming, setRenaming] = useState(false)
+  if (!renaming)
+    return (
+      <span className="name" onDoubleClick={mayEdit ? () => setRenaming(true) : undefined} title={mayEdit ? '双击改名' : undefined}>
+        {name}
+      </span>
+    )
+  return (
+    <input
+      className="rename"
+      defaultValue={name}
+      autoFocus
+      onBlur={(e) => {
+        setRenaming(false)
+        const next = e.currentTarget.value.trim()
+        if (next && next !== name) rename(next)
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur()
+        if (e.key === 'Escape') {
+          e.stopPropagation()
+          setRenaming(false)
+        }
+      }}
+    />
+  )
+}
+
 function Bar({
   store,
   recipe,
@@ -312,10 +457,7 @@ function Bar({
     close()
     onKeys(plugin)
   }
-  const limits = model?.limits
-  // What the backend's models can make, and what the recipe makes now, so a video can be turned back into a picture
-  // on a backend that makes no videos.
-  const outputs = OUTPUTS.filter(({ output }) => output === recipe.output || backend.models.some((m) => canMake(backend, m.id, output)))
+  const outputs = outputsOf(backend, recipe)
   const video = recipe.output === 'video'
   /** A change that may take the recipe outside what its model does, brought back within it. */
   const fit = (patch: Partial<Recipe>) => set(fitChange(recipe, patch, backend))
@@ -349,34 +491,7 @@ function Bar({
           onSubmit={submit}
           onEscape={onEscape}
         />
-        {triggers.length > 0 && (
-          <div className="triggers">
-            <span>触发词</span>
-            {triggers.map((word) =>
-              hasTrigger(recipe.prompt, word) ? (
-                <span key={word} className="trigger">
-                  {word}
-                  <button
-                    aria-label={`从描述里去掉「${word}」`}
-                    title="从描述里去掉"
-                    onClick={() => setPrompt(dropTriggers(latestPrompt(), [word]))}
-                  >
-                    ×
-                  </button>
-                </span>
-              ) : (
-                <button
-                  key={word}
-                  className="trigger missing"
-                  title="加回描述"
-                  onClick={() => setPrompt(addTriggers(latestPrompt(), [word]))}
-                >
-                  + {word}
-                </button>
-              ),
-            )}
-          </div>
-        )}
+        <Triggers words={triggers} prompt={recipe.prompt} latestPrompt={latestPrompt} setPrompt={setPrompt} />
         {(negative || recipe.negative) && (
           <label className="negative">
             <span>不要出现</span>
@@ -390,21 +505,8 @@ function Bar({
         )}
         <div className="chips">
           {outputs.length > 1 && (
-            <Chip label={OUTPUTS.find((o) => o.output === recipe.output)?.name ?? recipe.output} title="生成图片还是视频">
-              {(close) =>
-                outputs.map(({ output, name }) => (
-                  <MenuItem
-                    key={output}
-                    picked={output === recipe.output}
-                    onPick={() => {
-                      if (output !== recipe.output) fit({ output })
-                      close()
-                    }}
-                  >
-                    {name}
-                  </MenuItem>
-                ))
-              }
+            <Chip label={outputName(recipe)} title="生成图片还是视频">
+              {(close) => <OutputItems outputs={outputs} recipe={recipe} set={fit} close={close} />}
             </Chip>
           )}
           <Chip label={<Named name="模型">{model?.name ?? (recipe.model || '未选')}</Named>} title="模型" wide>
@@ -461,50 +563,14 @@ function Bar({
           )}
           {video && (
             <Chip label={`${recipe.fps} 帧/秒`} title="帧率">
-              {(close) =>
-                (limits?.fps ?? FRAME_RATES).map((f) => (
-                  <MenuItem
-                    key={f}
-                    picked={f === recipe.fps}
-                    onPick={() => {
-                      set({ fps: f })
-                      close()
-                    }}
-                  >
-                    {f} 帧/秒
-                  </MenuItem>
-                ))
-              }
+              {(close) => <FpsItems model={model} recipe={recipe} set={set} close={close} />}
             </Chip>
           )}
           <Chip label={`${recipe.count} ${video ? '段' : '张'}`} title={video ? '每次生成几段' : '每次生成几张'}>
-            {(close) =>
-              [1, 2, 3, 4].map((n) => (
-                <MenuItem
-                  key={n}
-                  picked={n === recipe.count}
-                  onPick={() => {
-                    set({ count: n })
-                    close()
-                  }}
-                >
-                  {n} {video ? '段' : '张'}
-                </MenuItem>
-              ))
-            }
+            {(close) => <CountItems recipe={recipe} set={set} close={close} />}
           </Chip>
           <Chip label={recipe.seed === null ? '随机种子' : `种子 ${recipe.seed}`} title="种子：固定后同样的配方画出同样的图">
-            {() => (
-              <>
-                <MenuItem picked={recipe.seed === null} onPick={() => set({ seed: null })}>
-                  每次随机
-                </MenuItem>
-                <MenuItem picked={recipe.seed !== null} onPick={() => recipe.seed === null && set({ seed: lastSeed ?? 0 })}>
-                  固定
-                </MenuItem>
-                {recipe.seed !== null && <NumberField value={recipe.seed} min={0} max={2 ** 32 - 1} onCommit={(seed) => set({ seed })} />}
-              </>
-            )}
+            {() => <SeedItems recipe={recipe} set={set} lastSeed={lastSeed} />}
           </Chip>
           {!negative && !recipe.negative && (
             <button className="chip quiet" onClick={() => setNegative(true)}>
@@ -773,7 +839,7 @@ export function checked(checks: ModelCheck[] | null, count: number): Estimated |
 }
 
 /** The estimate beside the run button: a time chip and a chip per currency it costs in, each only when known. */
-function Estimate({ estimate }: { estimate: Estimated | null }) {
+export function Estimate({ estimate }: { estimate: Estimated | null }) {
   if (!estimate || (estimate.seconds === undefined && !estimate.costs.length)) return null
   return (
     <span className="run-estimate" title="预计时间和花费">
@@ -828,7 +894,6 @@ export function NodeBar({
   onModels,
   onSweep,
   onReview,
-  onFold,
 }: {
   store: Store
   id: string
@@ -849,8 +914,6 @@ export function NodeBar({
   onSweep(cells: Cell[], title: string): void
   /** Reviews the picture's results. */
   onReview(): void
-  /** Gives the picture's prompt, controls and run button back to its node card, for a bar that shows in their place. */
-  onFold?: () => void
 }) {
   // A phone's screen has no room for the stack, so there the details are the bar's tabs whatever the preference says.
   const narrow = useNarrow()
@@ -873,7 +936,6 @@ export function NodeBar({
     : []
   const check = useCheck(store, id, others)
   const keys = (plugin: string) => store.set({ place: placeAt('engine', plugin) })
-  const [renaming, setRenaming] = useState(false)
   const [sweeping, setSweeping] = useState(false)
   // The picture a run was asked of while its recipe lacked something, whose bar then says what. The run still goes:
   // while the backends start, a model they are about to offer is missing too, and the kernel keeps such a run.
@@ -915,29 +977,9 @@ export function NodeBar({
       </IconButton>
     ) : null
 
-  const head = renaming ? (
-    <input
-      className="rename"
-      defaultValue={p.name}
-      autoFocus
-      onBlur={(e) => {
-        setRenaming(false)
-        const name = e.currentTarget.value.trim()
-        if (name && name !== p.name) void act.rename(id, name)
-      }}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur()
-        if (e.key === 'Escape') {
-          e.stopPropagation()
-          setRenaming(false)
-        }
-      }}
-    />
-  ) : (
+  const head = (
     <>
-      <span className="name" onDoubleClick={mayEdit ? () => setRenaming(true) : undefined} title={mayEdit ? '双击改名' : undefined}>
-        {p.name}
-      </span>
+      <Rename name={p.name} mayEdit={mayEdit} rename={(name) => void act.rename(id, name)} />
       {result?.made?.cost && (
         <span className="quiet-inline cost" title="生成这一张的花费">
           {money(result.made.cost)}
@@ -1060,11 +1102,6 @@ export function NodeBar({
           {depthView && (
             <IconButton label={`细节：采样、LoRA、模型和输入 ${key('openDepth')}`} onClick={onOpen}>
               <Layers />
-            </IconButton>
-          )}
-          {onFold && (
-            <IconButton label="收起到卡片" onClick={onFold}>
-              <Settings />
             </IconButton>
           )}
           {mayRun && !busy && blocked && <Fix store={store} blocker={blocked} onKeys={keys} />}

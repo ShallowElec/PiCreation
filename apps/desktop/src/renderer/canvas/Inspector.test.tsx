@@ -1,0 +1,167 @@
+import type { BackendInfo, Contribution, Session } from '@picreation/kernel/shared/api'
+import { defaultRecipe, IMAGE, nodeRect, readImage, type Recipe } from '@picreation/kernel/shared/image'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { api } from '../bridge'
+import { mount } from '../fakeDom'
+import { Store } from '../store'
+import { Inspector, type Inspected } from './Inspector'
+import { NodesLayer, type Picture } from './layers/NodesLayer'
+import { CardTiers } from './lod'
+import { PictureTools } from './SelectionToolbar'
+import { View } from './view'
+
+// The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
+// checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
+vi.hoisted(() => {
+  vi.stubGlobal('window', {
+    HTMLIFrameElement: class {},
+    devicePixelRatio: 1,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('cancelAnimationFrame', () => undefined)
+  vi.stubGlobal('HTMLElement', class {})
+  // Where a chip's menu opens is measured against the window.
+  vi.stubGlobal('innerWidth', 1920)
+  vi.stubGlobal('innerHeight', 1080)
+})
+
+beforeEach(() => vi.useFakeTimers())
+afterEach(() => vi.useRealTimers())
+
+const backend = { models: [], backends: [], runsOn: {} } as unknown as BackendInfo
+const made = (size: Partial<Recipe> = {}) => ({
+  ...defaultRecipe({ model: 'm', tier: '', width: 512, height: 384, count: 1 }, backend, '海边的灯塔'),
+  ...size,
+})
+const picture = (id: string, recipe = made()) => ({
+  id,
+  type: IMAGE,
+  position: { x: 0, y: 0 },
+  params: { name: '灯塔', recipe, results: [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 3 }], current: 0, size: 320 },
+})
+
+const storeWith = (nodes: ReturnType<typeof picture>[], entries: Contribution[] = []) =>
+  new Store(
+    {
+      document: { nodes: Object.fromEntries(nodes.map((n) => [n.id, n])), edges: {} },
+      rev: 0,
+      runs: [],
+      backend,
+      settings: { model: 'm', tier: '', width: 512, height: 384, count: 1 },
+      models: { models: [] },
+      preferences: { canvas2d: true },
+      contributions: { entries },
+      plugins: { plugins: [], problems: [] },
+      gpu: { devices: [], holders: [], others: [], pressure: 'ok' },
+      downloads: { downloads: [] },
+      principal: { scopes: ['view', 'edit', 'run'] },
+    } as unknown as Session,
+    { state: 'idle' },
+  )
+
+const none = () => undefined
+const actions = { run: none, cancel: none, fix: none, review: none }
+const inspector = (store: Store, inspected: Inspected, tiers = new CardTiers()) => (
+  <Inspector store={store} inspected={inspected} tiers={tiers} actions={actions} picks={{}} setPicks={none} sweep={none} deselect={none} />
+)
+
+/** Picture `n1` selected on the 2D canvas: its card, and the inspector beside it. */
+function selectedCard() {
+  const node = picture('n1')
+  const p = readImage(node)
+  if (!p) throw new Error('not a picture')
+  const item: Picture = { node, p, rect: nodeRect(node, p), frame: undefined }
+  const store = storeWith([node])
+  const view = new View()
+  const tiers = new CardTiers()
+  const selected = new Set(['n1'])
+  const page = mount(
+    <>
+      <NodesLayer
+        store={store}
+        view={view}
+        tiers={tiers}
+        doc={store.state.doc}
+        runs={new Map()}
+        backend={backend}
+        items={[item]}
+        cards={[]}
+        rectOf={() => item.rect}
+        hidden={new Map()}
+        selected={selected}
+        solo="n1"
+        open={undefined}
+        layer={null}
+        moving={[]}
+        near={selected}
+        zoom={1}
+        settledZoom={1}
+        actions={actions}
+        editing={null}
+        link={null}
+        picking={null}
+        dropping={null}
+        pulled={[]}
+        ghost={null}
+        quiet={false}
+        pulsed={null}
+        found={null}
+        picks={{}}
+      />
+      {inspector(store, { kind: 'picture', id: 'n1' }, tiers)}
+    </>,
+  )
+  return { page, store, view }
+}
+
+it.each([
+  ['on its card, drawn in full', 1, { runs: 1, onCard: 1 }],
+  ['in the inspector, once its card steps down to compact', 0.5, { runs: 1, onCard: 0 }],
+])('the one picture selected has one run button: %s', async (_, z, where) => {
+  const { page, view } = selectedCard()
+  await page.settle(() => view.setCamera({ x: 0, y: 0, z }))
+  await page.settle(() => vi.advanceTimersByTime(120))
+  expect({
+    runs: page.said().filter((b) => b.includes('再生成一张')).length,
+    onCard: page.tagged('button').filter((a) => a.class === 'card2d-run').length,
+  }).toEqual(where)
+})
+
+it('folding the inspector leaves a tab on the edge, and the card’s ⚙ opens it again', async () => {
+  const { page } = selectedCard()
+  await page.settle()
+  await page.click(page.said().find((b) => b.startsWith('收起参数面板')) ?? '')
+  const folded = { panel: page.tagged('aside').length, tab: page.said().some((b) => b.startsWith('展开参数面板')) }
+  await page.click('更多设置：种子、不要出现、对比和细节')
+  expect([folded, page.tagged('aside').length]).toEqual([{ panel: 0, tab: true }, 1])
+})
+
+it('a section folded for one picture stays folded for the next one selected', async () => {
+  const store = storeWith([picture('a'), picture('b')])
+  const page = mount(inspector(store, { kind: 'picture', id: 'a' }))
+  await page.settle()
+  const before = page.text().includes('采样器')
+  await page.click('采样')
+  page.show(inspector(store, { kind: 'picture', id: 'b' }))
+  await page.settle()
+  expect([before, page.text().includes('采样器')]).toEqual([true, false])
+})
+
+it('⋯ on the one picture selected lists what plugins put in node.bar, and runs the one picked', async () => {
+  const run = vi.spyOn(api, 'runPluginCommand').mockResolvedValue(undefined as never)
+  const plugin = { plugin: 'test.flip', version: '1.0.0', enabled: true, builtIn: false }
+  const store = storeWith(
+    [picture('n1')],
+    [
+      { ...plugin, kind: 'commands', id: 'flip', data: { title: '水平翻转', effect: 'edit' } },
+      { ...plugin, kind: 'menus', id: '0', data: { menu: 'node.bar', command: 'flip' } },
+    ],
+  )
+  const page = mount(<PictureTools store={store} id="n1" verbs={{ variant: none, draw: none }} />)
+  await page.click('更多')
+  await page.click('水平翻转')
+  expect(run.mock.calls).toEqual([['test.flip.flip']])
+})

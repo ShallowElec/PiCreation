@@ -97,7 +97,7 @@ export function PromptField({ store, id, recipe, run }: { store: Store; id: stri
 }
 
 /** The 模型 chip's menu, which reads the project and the library only while it is open. */
-function ModelChoice({ store, id, recipe, close }: { store: Store; id: string; recipe: Recipe; close(): void }) {
+export function ModelChoice({ store, id, recipe, close }: { store: Store; id: string; recipe: Recipe; close(): void }) {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const library = useStore(store, (s) => s.models.models)
@@ -122,7 +122,7 @@ function ModelChoice({ store, id, recipe, close }: { store: Store; id: string; r
 }
 
 /** The 运行于 chip's menu, likewise. */
-function PlaceChoice({ store, recipe, close }: { store: Store; recipe: Recipe; close(): void }) {
+export function PlaceChoice({ store, recipe, close }: { store: Store; recipe: Recipe; close(): void }) {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const library = useStore(store, (s) => s.models.models)
@@ -236,7 +236,7 @@ export function ControlRow({
     </Chip>
   )
   const more = (
-    <button className="card2d-icon" aria-label="更多设置：种子、不要出现、对比和细节" onClick={() => store.set({ fullBar: true })}>
+    <button className="card2d-icon" aria-label="更多设置：种子、不要出现、对比和细节" onClick={() => store.set({ inspectorFolded: false })}>
       <Settings />
     </button>
   )

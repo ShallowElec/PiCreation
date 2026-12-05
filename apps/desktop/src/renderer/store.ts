@@ -122,10 +122,11 @@ export interface State {
   /** What a left drag on the 2D canvas does: select, or pan as Space held does. A view setting, not saved. */
   tool: 'select' | 'pan'
   /**
-   * On the 2D canvas, the selected picture's whole recipe bar shows under its card in place of the card's own controls,
-   * as its ⚙ asks; it stays so for the next picture selected until asked back. A view setting, not saved.
+   * On the 2D canvas, the inspector is folded to a tab on the window's right edge, and stays so for every selection until
+   * opened again. A view setting, not saved, as are the inspector's sections folded, by name.
    */
-  fullBar: boolean
+  inspectorFolded: boolean
+  foldedSections: readonly string[]
 }
 
 export interface SentPrompt {
@@ -241,7 +242,8 @@ export class Store {
       openAgent: false,
       openAdd: false,
       tool: 'select',
-      fullBar: false,
+      inspectorFolded: false,
+      foldedSections: [],
     }
   }
 

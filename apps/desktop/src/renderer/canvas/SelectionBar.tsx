@@ -2,6 +2,7 @@
  * The bar under several selected pictures: what can be done to all of them at once, each as one undoable step, as far
  * as the page's token allows.
  */
+import type { ReactNode } from 'react'
 import * as act from '../actions'
 import { openDelivery } from '../chrome/ExportCard'
 import * as icon from '../icons'
@@ -26,12 +27,15 @@ export function SelectionBar({
   onGroup,
   onCompare,
   onTidy,
+  toolbar,
 }: {
   store: Store
   items: { id: string; rect: Rect }[]
   onGroup(): void
   onCompare(): void
   onTidy(): void
+  /** In the 2D canvas's selection toolbar: `more` ends it, and the inspector holds the run button. */
+  toolbar?: { more: ReactNode }
 }) {
   const ids = items.map((i) => i.id)
   const move = (moves: { id: string; position: { x: number; y: number } }[]) => moves.length && void act.move(moves)
@@ -146,7 +150,8 @@ export function SelectionBar({
             <icon.Trash />
           </icon.IconButton>
         )}
-        {mayRun && (
+        {toolbar?.more}
+        {mayRun && !toolbar && (
           <icon.IconButton label={`全部生成 ${key('run')}`} primary onClick={() => void act.run(store, ids)}>
             <icon.Generate />
           </icon.IconButton>

@@ -33,6 +33,32 @@ it.each(['add', 'selectTool', 'panTool'] as const)('on the old canvas %s does no
   expect(press(command, false, 'select')).toEqual({ tool: 'select', adding: false, kept: false })
 })
 
+it.each([
+  ['on the 2D canvas folds the inspector, and opens it again', true, [true, false]],
+  ['on the old canvas does nothing', false, [false, false]],
+] as const)('I %s', (_, canvas2d, folds) => {
+  const store = new Store({ runs: [], preferences: { canvas2d } } as unknown as Session, { state: 'idle' })
+  const { handlers } = keyHandlers({ store, scene: {} } as unknown as Parameters<typeof keyHandlers>[0])
+  const folded = [1, 2].map(() => {
+    handlers.inspector({} as KeyboardEvent)
+    return store.state.inspectorFolded
+  })
+  expect(folded).toEqual(folds)
+})
+
+it.each([
+  ['on the 2D canvas opens the one picture selected to edit, keeping its letter', true, { edited: ['n1'], kept: true }],
+  ['on the old canvas does nothing', false, { edited: [], kept: false }],
+] as const)('E %s', (_, canvas2d, after) => {
+  const store = new Store({ runs: [], preferences: { canvas2d } } as unknown as Session, { state: 'idle' })
+  const edited: string[] = []
+  const targets = { store, scene: { solo: 'n1' }, edit: (id: string) => edited.push(id) }
+  const { handlers } = keyHandlers(targets as unknown as Parameters<typeof keyHandlers>[0])
+  let kept = false
+  handlers.editPicture({ preventDefault: () => (kept = true) } as unknown as KeyboardEvent)
+  expect({ edited, kept }).toEqual(after)
+})
+
 it.each<[string, boolean, number, 'previousResult' | 'nextResult', number | null]>([
   ['→ shows the next result', true, 0, 'nextResult', 1],
   ['← shows the one before', true, 1, 'previousResult', 0],

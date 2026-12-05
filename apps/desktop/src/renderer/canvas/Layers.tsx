@@ -11,6 +11,7 @@ import type { ProjectDocument } from '@picreation/core'
 import type { ControlChoice } from '@picreation/plugin-api'
 import { thumbUrl, type Contribution, type RunState } from '@picreation/kernel/shared/api'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
+import { APP } from '@picreation/kernel/shared/nodeTypes'
 import {
   canMake,
   currentResult,
@@ -29,6 +30,7 @@ import { api } from '../bridge'
 import { CancelButton, RunButton } from '../icons'
 import { byFamily, loraName, tierName } from '../labels'
 import { duration } from '../motion'
+import { PluginMount } from '../plugins/PluginMount'
 import { useWhenContext, visible } from '../registry'
 import { sparkleOutline } from '../sparkle'
 import { holds, useStore, type Store } from '../store'
@@ -68,19 +70,41 @@ const SECTION_VIEWS: Record<
  * draws are cards.
  */
 export function useDetailLayers(store: Store): DetailLayer[] {
-  const { entries } = useStore(store, (s) => s.contributions)
-  const context = useWhenContext(store)
-  return useMemo(() => {
-    const sections = entries.filter((e): e is Contribution<'detailSections'> => e.kind === 'detailSections')
-    return [
+  const sections = useDetailSections(store)
+  return useMemo(
+    () => [
       ...LAYERS,
-      ...visible(sections, context).flatMap((e) => {
+      ...sections.flatMap((e) => {
         const section = contributionId(e)
         const view = SECTION_VIEWS[section]
         return view ? [{ name: e.data.title, hue: view.hue, section }] : []
       }),
-    ]
-  }, [entries, context])
+    ],
+    [sections],
+  )
+}
+
+/** The detail sections the contributions index shows in the page's context, by `order`, the page's own and plugins'. */
+export function useDetailSections(store: Store): Contribution<'detailSections'>[] {
+  const { entries } = useStore(store, (s) => s.contributions)
+  const context = useWhenContext(store)
+  return useMemo(
+    () =>
+      visible(
+        entries.filter((e): e is Contribution<'detailSections'> => e.kind === 'detailSections'),
+        context,
+      ),
+    [entries, context],
+  )
+}
+
+/**
+ * The body of detail section `entry` of picture `id`: the page's own, or the component its plugin's page module exports
+ * by the section's id, as a plugin's node type is drawn.
+ */
+export function SectionBody({ store, id, entry }: { store: Store; id: string; entry: Contribution<'detailSections'> }) {
+  const own = entry.plugin === APP ? SECTION_VIEWS[entry.id] : undefined
+  return own ? <own.Body store={store} id={id} /> : <PluginMount store={store} plugin={entry.plugin} component={entry.id} props={{ id }} />
 }
 
 /** How close the pulled-out card may come to the window's edges. */
@@ -340,21 +364,14 @@ export function CardFlight({ store, id, flight, rect, run, freshness, world, wor
   )
 }
 
-/** The settings on detail card `layer` of picture `id`, and its run button, each only as far as the page's token allows. */
-export function useCardContent(
-  store: Store,
-  id: string,
-  layer: number,
-  run: RunState | undefined,
-  freshness: Freshness,
-): { body: ReactNode; foot: ReactNode } | null {
+/**
+ * The settings of picture `id`'s own detail cards, by layer (the first, the picture itself, has none), and its VAE field,
+ * which the model card holds too; null for a picture without a recipe.
+ */
+export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]; vae: ReactNode } | null {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const library = useStore(store, (s) => s.models.models)
-  const section = useDetailLayers(store)[layer]?.section
-  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
-  const mayRun = useStore(store, (s) => holds(s, 'run'))
-  const Section = section === undefined ? undefined : SECTION_VIEWS[section]?.Body
   // One switch for the picture's LoRA, VAE and adapter pickers: whether they list those made for other base models.
   const [all, setAll] = useState(false)
   const p = readImage(doc.nodes[id])
@@ -384,9 +401,20 @@ export function useCardContent(
     const loras = recipe.loras.filter((_, j) => j !== i)
     setLoras(loras, (prompt) => dropTriggers(prompt, droppedTriggers(offers.loras, library, recipe.loras, loras)))
   }
-  const busy = run?.state === 'running' || run?.state === 'queued'
-  const status = statusOf(run, freshness)
   const limits = backend.models.find((m) => m.id === recipe.model)?.limits
+  const vae = (
+    <Field label="VAE">
+      <Choice
+        value={recipe.vae}
+        options={[
+          { value: '', label: '模型自带' },
+          ...vaes.shown.map(({ choice: v, other }) => ({ value: v.id, label: other ? `${v.name} · ${OTHER_FAMILY}` : v.name })),
+        ]}
+        onChange={(vae) => set({ vae })}
+      />
+      <ShowAll others={vaes.others} all={all} onChange={setAll} />
+    </Field>
+  )
 
   const bodies: ReactNode[] = [
     null,
@@ -477,17 +505,7 @@ export function useCardContent(
           onChange={(tier) => set({ tier })}
         />
       </Field>
-      <Field label="VAE">
-        <Choice
-          value={recipe.vae}
-          options={[
-            { value: '', label: '模型自带' },
-            ...vaes.shown.map(({ choice: v, other }) => ({ value: v.id, label: other ? `${v.name} · ${OTHER_FAMILY}` : v.name })),
-          ]}
-          onChange={(vae) => set({ vae })}
-        />
-        <ShowAll others={vaes.others} all={all} onChange={setAll} />
-      </Field>
+      {vae}
     </>,
     <>
       {inputs.length === 0 && <p className="quiet">没有输入。把别的图右边的点拖到这张图上，它就成了参考、重绘或构图。</p>}
@@ -515,12 +533,30 @@ export function useCardContent(
       )}
     </>,
   ]
+  return { bodies, vae }
+}
 
+/** The settings on detail card `layer` of picture `id`, and its run button, each only as far as the page's token allows. */
+export function useCardContent(
+  store: Store,
+  id: string,
+  layer: number,
+  run: RunState | undefined,
+  freshness: Freshness,
+): { body: ReactNode; foot: ReactNode } | null {
+  const own = useDetailBodies(store, id)
+  const section = useDetailLayers(store)[layer]?.section
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const mayRun = useStore(store, (s) => holds(s, 'run'))
+  const Section = section === undefined ? undefined : SECTION_VIEWS[section]?.Body
+  if (!own) return null
+  const busy = run?.state === 'running' || run?.state === 'queued'
+  const status = statusOf(run, freshness)
   return {
     // As in the recipe bar, one switch for every field of the card.
     body: (
       <fieldset className="bar-fields" disabled={!mayEdit}>
-        {Section ? <Section store={store} id={id} /> : bodies[layer]}
+        {Section ? <Section store={store} id={id} /> : own.bodies[layer]}
       </fieldset>
     ),
     foot: (

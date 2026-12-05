@@ -146,6 +146,8 @@ interface KeyTargets {
   focusLayer(i: number): void
   runPicture(id: string): void
   openDepth(id: string): void
+  /** Opens picture `id` to edit, where a step can edit it. */
+  edit(id: string): void
   variant(id: string): void
   /** Moves the edited picture's chosen step one place earlier (-1) or later (1). */
   moveStep(by: -1 | 1): void
@@ -274,6 +276,15 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       },
       panTool: () => {
         if (store.state.preferences.canvas2d) store.set({ tool: 'pan' })
+      },
+      inspector: () => {
+        if (store.state.preferences.canvas2d) store.set({ inspectorFolded: !store.state.inspectorFolded })
+      },
+      // Kept from what the editor opens on, which would otherwise get the letter.
+      editPicture: (e) => {
+        if (!store.state.preferences.canvas2d || !solo) return
+        e.preventDefault()
+        t.edit(solo)
       },
       zoomReset: () => view.glide(zoomAt(view.camera, toScreen(view.camera, center()), 1 / view.camera.z)),
       zoomIn: () => view.glide(zoomAt(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, 1.5), 200),

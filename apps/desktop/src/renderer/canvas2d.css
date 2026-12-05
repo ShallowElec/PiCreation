@@ -1465,3 +1465,228 @@
   gap: 6px;
   user-select: text;
 }
+
+/*
+ * The selection toolbar (canvas/SelectionToolbar.tsx): a pill 12 px above what is selected, at its size on screen; the
+ * camera moves its anchor, which holds the pill centred above it.
+ */
+.toolbar2d {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+
+.toolbar2d-pill {
+  transform: translate(-50%, calc(-100% - 12px));
+  pointer-events: auto;
+}
+
+.toolbar2d .bar {
+  width: auto;
+  height: 36px;
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--sr-field);
+  border-radius: 999px;
+  background: var(--sr-chrome);
+  backdrop-filter: none;
+  box-shadow: 0 8px 24px #000a;
+}
+
+.toolbar2d .bar-actions {
+  display: flex;
+  gap: 2px;
+}
+
+.toolbar2d .bar-status {
+  padding: 0 8px;
+  color: var(--sr-t2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.toolbar2d .icon-button {
+  width: 28px;
+  height: 28px;
+}
+
+/*
+ * The inspector (canvas/Inspector.tsx): floating at the right edge over the canvas, as tall as what it holds. It slides
+ * in from the edge when something is selected; the minimap and the zoom pill step left of it while it shows.
+ */
+.inspector {
+  position: absolute;
+  top: 60px;
+  right: 16px;
+  z-index: 10;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: 320px;
+  max-height: calc(100% - 76px);
+  border: 1px solid var(--sr-field);
+  border-radius: 14px;
+  background: var(--sr-chrome);
+  box-shadow: 0 8px 24px #000a;
+  color: var(--sr-t2);
+  font-size: 13px;
+  user-select: text;
+  animation: inspector-in 240ms var(--sr-drift);
+}
+
+@keyframes inspector-in {
+  from {
+    translate: calc(100% + 16px) 0;
+  }
+}
+
+:root[data-motion='off'] .inspector {
+  animation: none;
+}
+
+:root[data-canvas2d] .canvas:has(> .inspector) :is(.minimap, .zoom-cluster) {
+  right: 352px;
+}
+
+.inspector-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 12px 10px 16px;
+  color: var(--sr-t1);
+}
+
+.inspector-head > svg {
+  flex: none;
+  color: var(--sr-t3);
+}
+
+.inspector-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inspector-name input.rename {
+  width: 100%;
+  font: inherit;
+}
+
+/* ‹: the chevron turned to point at the edge it folds to. */
+.inspector-fold svg {
+  rotate: 90deg;
+}
+
+.inspector-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 4px 16px 16px;
+}
+
+.inspector-section-name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 2px 0;
+  color: var(--sr-t4);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+.inspector-section-name[aria-expanded='false'] svg {
+  rotate: -90deg;
+}
+
+.inspector-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  margin: 8px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.inspector-fields .card2d-field {
+  min-height: 60px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--sr-field);
+  color: var(--sr-t1);
+}
+
+.inspector-fields .chip-wrap {
+  align-self: flex-start;
+}
+
+.inspector-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 16px 12px;
+  border-top: 1px solid var(--sr-field);
+}
+
+/* Folded: a tab on the right edge with what is selected, written down the edge. */
+.inspector-tab {
+  position: absolute;
+  top: 60px;
+  right: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 40px;
+  max-height: 240px;
+  padding: 12px 0;
+  border: 1px solid var(--sr-field);
+  border-right: 0;
+  border-radius: 14px 0 0 14px;
+  background: var(--sr-chrome);
+  overflow: hidden;
+  color: var(--sr-t2);
+  font-size: 12px;
+  white-space: nowrap;
+  writing-mode: vertical-rl;
+  box-shadow: 0 8px 24px #000a;
+}
+
+/* A narrow window has no room beside the canvas: the inspector is a sheet over the bottom of it. */
+@media (max-width: 899px) {
+  .inspector {
+    top: auto;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: auto;
+    height: 45%;
+    max-height: none;
+    border-radius: 14px 14px 0 0;
+    animation-name: inspector-up;
+  }
+
+  :root[data-canvas2d] .canvas:has(> .inspector) :is(.minimap, .zoom-cluster) {
+    right: 16px;
+  }
+}
+
+@keyframes inspector-up {
+  from {
+    translate: 0 100%;
+  }
+}

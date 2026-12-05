@@ -1,0 +1,505 @@
+/**
+ * The 2D canvas's inspector: a panel floating at the window's right edge, over the canvas, which never shrinks for it.
+ * It holds every setting of what is selected that its card does not show, in sections that fold, and the selection's
+ * one run button wherever its card shows none: at a smaller tier, for several pictures, for a frame. The sections are
+ * the recipe bar's and the detail cards' own parts (RecipeBar.tsx, Layers.tsx), so both canvases change them together.
+ * ‹ or I folds it to a tab on the edge, and it stays folded for every selection until opened again. It reads the backend
+ * and the project only while something is selected, and checks a run only while it holds the run button.
+ */
+import { useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
+import type { RunState } from '@picreation/kernel/shared/api'
+import { contributionId } from '@picreation/kernel/shared/appContributions'
+import {
+  fitChange,
+  freshness,
+  inputEdges,
+  offersFor,
+  placeOf,
+  readImage,
+  type Freshness,
+  type Recipe,
+} from '@picreation/kernel/shared/image'
+import { readiness } from '@picreation/kernel/shared/readiness'
+import type { Cell } from '@picreation/kernel/shared/sweep'
+import { recipeTriggers } from '@picreation/kernel/shared/triggers'
+import * as act from '../actions'
+import type { ModelPick } from '../actions'
+import { CancelButton, ChevronDown, Close, Film, Frame, Picture, RunButton } from '../icons'
+import { tierName } from '../labels'
+import { useKeyOf } from '../registry'
+import { holds, useStore, type Store } from '../store'
+import { CountBadge } from '../ui/labels'
+import { ModelChoice, PlaceChoice, PromptField, ResultsStrip, runOrFix, type CardActions } from './CardControls'
+import { Chip, Field, Text } from './controls'
+import { useCheck } from './hooks/useCheck'
+import { SectionBody, useDetailBodies, useDetailSections } from './Layers'
+import type { CardTiers } from './lod'
+import { placeName, runBlocker } from './ModelPicker'
+import {
+  checked,
+  CompareMenu,
+  CountItems,
+  DurationItems,
+  Estimate,
+  FpsItems,
+  othersOf,
+  OutputItems,
+  outputName,
+  outputsOf,
+  ReadinessChip,
+  Rename,
+  runLabel,
+  SeedItems,
+  sizeLabel,
+  SizeItems,
+  statusOf,
+  TierItems,
+  Triggers,
+} from './RecipeBar'
+import { RunStatus } from './RunStatus'
+import { SweepFields } from './SweepFields'
+
+/** What the inspector shows: the one picture selected, several pictures, or the one frame selected with its pictures. */
+export type Inspected =
+  { kind: 'picture'; id: string } | { kind: 'pictures'; ids: string[] } | { kind: 'frame'; id: string; name: string; members: string[] }
+
+interface Props {
+  store: Store
+  inspected: Inspected
+  /** The tier each card is drawn at: a picture's card holds its own run button only in full. */
+  tiers: CardTiers
+  actions: CardActions
+  /** The other models the picture is made with too, as its 对比 picks them. */
+  picks: Record<string, ModelPick[]>
+  setPicks(id: string, also: ModelPick[]): void
+  /** Makes picture `id`'s sweep grid of `cells`, in a frame named `title`. */
+  sweep(id: string, cells: Cell[], title: string): void
+  deselect(): void
+}
+
+export function Inspector(props: Props) {
+  const { store, inspected } = props
+  const folded = useStore(store, (s) => s.inspectorFolded)
+  const name = useStore(store, (s) =>
+    inspected.kind === 'pictures'
+      ? `已选 ${inspected.ids.length} 张`
+      : inspected.kind === 'frame'
+        ? inspected.name
+        : (readImage(s.doc.nodes[inspected.id])?.name ?? ''),
+  )
+  const key = useKeyOf(store)
+  if (folded)
+    return (
+      <button
+        className="inspector-tab"
+        aria-label={`展开参数面板 ${key('inspector')}`}
+        onClick={() => store.set({ inspectorFolded: false })}
+      >
+        {inspected.kind === 'frame' ? <Frame /> : <Picture />}
+        <span>{name}</span>
+      </button>
+    )
+  // The panel stays as the selection changes, so it slides in once; what it holds is new for each selection.
+  return (
+    <aside className="inspector" aria-label="参数面板">
+      {inspected.kind === 'picture' ? (
+        <PictureInspector key={inspected.id} {...props} id={inspected.id} />
+      ) : inspected.kind === 'pictures' ? (
+        <PicturesInspector key={inspected.ids.join(' ')} {...props} ids={inspected.ids} />
+      ) : (
+        <FrameInspector key={inspected.id} {...props} frame={inspected} />
+      )}
+    </aside>
+  )
+}
+
+/** The panel's header, with what folds and closes it, its sections, and its foot when it holds one. */
+function Panel({
+  store,
+  icon,
+  name,
+  mark,
+  deselect,
+  foot,
+  children,
+}: {
+  store: Store
+  icon: ReactNode
+  name: ReactNode
+  /** A state or a count after the name. */
+  mark?: ReactNode
+  deselect(): void
+  foot?: ReactNode
+  children?: ReactNode
+}) {
+  const key = useKeyOf(store)
+  return (
+    <>
+      <header className="inspector-head">
+        {icon}
+        <span className="inspector-name">{name}</span>
+        {mark}
+        <button
+          className="card2d-icon inspector-fold"
+          aria-label={`收起参数面板 ${key('inspector')}`}
+          onClick={() => store.set({ inspectorFolded: true })}
+        >
+          <ChevronDown />
+        </button>
+        <button className="card2d-icon" aria-label="取消选择 Esc" onClick={deselect}>
+          <Close />
+        </button>
+      </header>
+      <div className="inspector-body">{children}</div>
+      {foot && <footer className="inspector-foot">{foot}</footer>}
+    </>
+  )
+}
+
+/** A section that folds under its name and stays folded for every selection; `locked` for a page that may not edit it. */
+function Section({ store, name, locked = false, children }: { store: Store; name: string; locked?: boolean; children: ReactNode }) {
+  const folded = useStore(store, (s) => s.foldedSections.includes(name))
+  const toggle = () => {
+    const all = store.state.foldedSections
+    store.set({ foldedSections: folded ? all.filter((n) => n !== name) : [...all, name] })
+  }
+  return (
+    <section className="inspector-section">
+      <button className="inspector-section-name" aria-expanded={!folded} onClick={toggle}>
+        {name}
+        <ChevronDown />
+      </button>
+      {!folded && (
+        <fieldset className="inspector-fields" disabled={locked}>
+          {children}
+        </fieldset>
+      )}
+    </section>
+  )
+}
+
+function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, deselect }: Props & { id: string }) {
+  const node = useStore(store, (s) => s.doc.nodes[id])
+  const doc = useStore(store, (s) => s.doc)
+  const run = useStore(store, (s) => s.runs.get(id))
+  const backend = useStore(store, (s) => s.backend)
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const mayRun = useStore(store, (s) => holds(s, 'run'))
+  const own = useDetailBodies(store, id)
+  const sections = useDetailSections(store)
+  const tier = useSyncExternalStore(tiers.subscribe, () => tiers.of(id))
+  // The 运行于 chooser, open while a run of a model not yet told where it runs asks first.
+  const choosing = useState(false)
+  const [sweeping, setSweeping] = useState(false)
+  const p = useMemo(() => readImage(node), [node])
+  if (!p) return null
+  const { recipe } = p
+  const fresh = freshness(doc, id)
+  const busy = run?.state === 'running' || run?.state === 'queued'
+  const blocked = recipe ? runBlocker(backend, recipe.model) : null
+  const status = blocked && !busy ? { text: blocked.reason, bad: true } : busy || run?.state === 'failed' ? statusOf(run, fresh) : null
+  const go = () => runOrFix(store, id, actions, () => choosing[1](true))
+  const roles = inputEdges(doc, id).map((e) => e.role)
+  const others = recipe ? othersOf(picks[id], recipe, backend, roles) : []
+  const video = (recipe?.output ?? p.results[p.current]?.kind) === 'video'
+  // The card holds the run button only in full; elsewhere the inspector does, so the selection keeps exactly one.
+  const foot = recipe && mayRun && tier !== 'full' && (
+    <RunFoot
+      store={store}
+      id={id}
+      recipe={recipe}
+      p={p}
+      run={run}
+      fresh={fresh}
+      others={others}
+      go={go}
+      cancel={() => actions.cancel(id)}
+    />
+  )
+  return (
+    <Panel
+      store={store}
+      icon={video ? <Film /> : <Picture />}
+      name={<Rename name={p.name} mayEdit={mayEdit} rename={(name) => void act.rename(id, name)} />}
+      deselect={deselect}
+      foot={foot}
+    >
+      {status && (
+        <Section store={store} name="状态">
+          <RunStatus
+            store={store}
+            status={status}
+            run={run}
+            className="bar-status"
+            {...(mayRun ? { onFix: (i: number) => actions.fix(id, i) } : {})}
+          />
+        </Section>
+      )}
+      {p.results.length > 0 && (
+        <Section store={store} name="结果">
+          <ResultsStrip id={id} p={p} mayEdit={mayEdit} review={() => actions.review(id)} />
+        </Section>
+      )}
+      {recipe && own && (
+        <RecipeSections
+          store={store}
+          id={id}
+          recipe={recipe}
+          lastSeed={p.results[p.current]?.made?.seed}
+          bodies={own.bodies}
+          vae={own.vae}
+          others={others}
+          setOthers={(also) => setPicks(id, also)}
+          choosing={choosing}
+          sweeping={[sweeping, setSweeping]}
+          go={mayRun ? go : undefined}
+          sweep={(cells, title) => sweep(id, cells, title)}
+          locked={!mayEdit}
+        />
+      )}
+      {sections.map((entry) => (
+        <Section key={contributionId(entry)} store={store} name={entry.data.title}>
+          <SectionBody store={store} id={id} entry={entry} />
+        </Section>
+      ))}
+    </Panel>
+  )
+}
+
+/**
+ * The sections of a picture's recipe: 描述, 模型, 输入, 采样, LoRA, 尺寸, and 对比与扫描. `bodies` are its detail cards'
+ * settings by layer (useDetailBodies); `go` runs it, as Enter in its description does, on a page that may run.
+ */
+function RecipeSections({
+  store,
+  id,
+  recipe,
+  lastSeed,
+  bodies,
+  vae,
+  others,
+  setOthers,
+  choosing,
+  sweeping,
+  go,
+  sweep,
+  locked,
+}: {
+  store: Store
+  id: string
+  recipe: Recipe
+  lastSeed: number | undefined
+  bodies: ReactNode[]
+  vae: ReactNode
+  others: ModelPick[]
+  setOthers(others: ModelPick[]): void
+  choosing: readonly [boolean, (open: boolean) => void]
+  sweeping: readonly [boolean, (on: boolean) => void]
+  go: (() => void) | undefined
+  sweep(cells: Cell[], title: string): void
+  locked: boolean
+}) {
+  const doc = useStore(store, (s) => s.doc)
+  const backend = useStore(store, (s) => s.backend)
+  const library = useStore(store, (s) => s.models.models)
+  const set = (patch: Partial<Recipe>) => void act.setRecipe(store, id, patch)
+  const fit = (patch: Partial<Recipe>) => set(fitChange(recipe, patch, backend))
+  const model = backend.models.find((m) => m.id === recipe.model)
+  const at = placeOf(backend, recipe.model)
+  const blocked = runBlocker(backend, recipe.model)
+  const outputs = outputsOf(backend, recipe)
+  const roles = inputEdges(doc, id).map((e) => e.role)
+  const video = recipe.output === 'video'
+  const unit = video ? '段' : '张'
+  const field = (label: string, chip: ReactNode) => <Field label={label}>{chip}</Field>
+  return (
+    <>
+      <Section store={store} name="描述" locked={locked}>
+        <PromptField store={store} id={id} recipe={recipe} {...(go ? { run: go } : {})} />
+        <Triggers
+          words={recipeTriggers(offersFor(backend, recipe.model).loras, library, recipe.loras)}
+          prompt={recipe.prompt}
+          latestPrompt={() => act.latestPrompt(store, id)}
+          setPrompt={(prompt) => set({ prompt })}
+        />
+        {field('不要出现', <Text value={recipe.negative} placeholder="比如：文字、水印" onCommit={(negative) => set({ negative })} />)}
+      </Section>
+      <Section store={store} name="模型" locked={locked}>
+        {outputs.length > 1 &&
+          field(
+            '生成',
+            <Chip label={outputName(recipe)} title="生成图片还是视频">
+              {(close) => <OutputItems outputs={outputs} recipe={recipe} set={fit} close={close} />}
+            </Chip>,
+          )}
+        {field(
+          '模型',
+          <Chip label={model?.name ?? (recipe.model || '未选')} title="模型" wide>
+            {(close) => <ModelChoice store={store} id={id} recipe={recipe} close={close} />}
+          </Chip>,
+        )}
+        {field(
+          '运行于',
+          <Chip label={at === undefined ? '选择运行位置' : placeName(backend, at).name} warn={!!blocked} wide shown={choosing}>
+            {(close) => <PlaceChoice store={store} recipe={recipe} close={close} />}
+          </Chip>,
+        )}
+        {model &&
+          model.tiers.length > 1 &&
+          field(
+            '档位',
+            <Chip label={tierName(recipe.tier)} title="档位：质量和速度">
+              {(close) => <TierItems model={model} recipe={recipe} set={set} close={close} />}
+            </Chip>,
+          )}
+        {vae}
+      </Section>
+      <Section store={store} name="输入" locked={locked}>
+        {bodies[4]}
+      </Section>
+      <Section store={store} name="采样" locked={locked}>
+        {bodies[1]}
+        {field(
+          '种子',
+          <Chip label={recipe.seed === null ? '每次随机' : String(recipe.seed)} title="种子：固定后同样的配方画出同样的图">
+            {() => <SeedItems recipe={recipe} set={set} lastSeed={lastSeed} />}
+          </Chip>,
+        )}
+      </Section>
+      <Section store={store} name="LoRA" locked={locked}>
+        {bodies[2]}
+      </Section>
+      <Section store={store} name="尺寸" locked={locked}>
+        {field(
+          '比例',
+          <Chip label={sizeLabel(model, recipe)} title={`尺寸 ${recipe.width}×${recipe.height}`}>
+            {(close) => <SizeItems model={model} recipe={recipe} set={set} close={close} />}
+          </Chip>,
+        )}
+        {field(
+          '张数',
+          <Chip label={`${recipe.count} ${unit}`} title={`每次生成几${unit}`}>
+            {(close) => <CountItems recipe={recipe} set={set} close={close} />}
+          </Chip>,
+        )}
+        {video &&
+          field(
+            '时长',
+            <Chip label={`${recipe.duration} 秒`} title="视频时长">
+              {(close) => <DurationItems model={model} recipe={recipe} set={set} close={close} />}
+            </Chip>,
+          )}
+        {video &&
+          field(
+            '帧率',
+            <Chip label={`${recipe.fps} 帧/秒`} title="帧率">
+              {(close) => <FpsItems model={model} recipe={recipe} set={set} close={close} />}
+            </Chip>,
+          )}
+      </Section>
+      <Section store={store} name="对比与扫描" locked={locked}>
+        {field(
+          '对比',
+          <Chip label={others.length ? `另用 ${others.length} 个模型` : '只用这个模型'} title="用别的模型同时生成，生成后并排对比">
+            {() => (
+              <CompareMenu
+                backend={backend}
+                recipe={recipe}
+                roles={roles}
+                also={others}
+                toggle={(pick) =>
+                  setOthers(
+                    others.some((o) => o.model === pick.model && o.tier === pick.tier)
+                      ? others.filter((o) => o.model !== pick.model || o.tier !== pick.tier)
+                      : [...others, pick],
+                  )
+                }
+              />
+            )}
+          </Chip>,
+        )}
+        <button
+          className="chip quiet"
+          aria-pressed={sweeping[0]}
+          title="按一两个参数的几个值各生成一张，排成网格对比"
+          onClick={() => sweeping[1](!sweeping[0])}
+        >
+          扫描
+        </button>
+        {sweeping[0] && <SweepFields store={store} id={id} recipe={recipe} backend={backend} roles={roles} create={sweep} />}
+      </Section>
+    </>
+  )
+}
+
+/**
+ * The run button with what it needs and the estimate, for a picture whose card holds none: what the recipe lacks, in
+ * a menu that gets each, about how long and how much a run with each model picked takes, and 取消 while it runs.
+ */
+function RunFoot({
+  store,
+  id,
+  recipe,
+  p,
+  run,
+  fresh,
+  others,
+  go,
+  cancel,
+}: {
+  store: Store
+  id: string
+  recipe: Recipe
+  p: NonNullable<ReturnType<typeof readImage>>
+  run: RunState | undefined
+  fresh: Freshness
+  others: ModelPick[]
+  go(): void
+  cancel(): void
+}) {
+  const backend = useStore(store, (s) => s.backend)
+  const library = useStore(store, (s) => s.models.models)
+  const plugins = useStore(store, (s) => s.plugins.plugins)
+  const check = useCheck(store, id, others)
+  const ready = readiness(recipe, backend, library, plugins, p.results[p.current]?.made?.provenance)
+  if (run?.state === 'running' || run?.state === 'queued') return <CancelButton onClick={cancel} />
+  return (
+    <>
+      {ready && 'needs' in ready && (
+        <ReadinessChip store={store} state={ready} onUse={() => void (ready.fill && act.setRecipe(store, id, ready.fill))} />
+      )}
+      <Estimate estimate={checked(check, recipe.count)} />
+      <RunButton label={runLabel(run, fresh)} onClick={go} />
+    </>
+  )
+}
+
+/** Several pictures: what they hold is set on each one's card; here they run, all at once. */
+function PicturesInspector({ store, ids, deselect }: Props & { ids: string[] }) {
+  const mayRun = useStore(store, (s) => holds(s, 'run'))
+  return (
+    <Panel
+      store={store}
+      icon={<Picture />}
+      name={`已选 ${ids.length} 张`}
+      deselect={deselect}
+      foot={mayRun && <RunButton label="全部生成" onClick={() => void act.run(store, ids)} />}
+    />
+  )
+}
+
+/** A frame: its name, how many pictures it holds, and 全部生成; the toolbar's ⋯ has what plugins place in `frame.bar`. */
+function FrameInspector({ store, frame, deselect }: Props & { frame: Extract<Inspected, { kind: 'frame' }> }) {
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const mayRun = useStore(store, (s) => holds(s, 'run'))
+  return (
+    <Panel
+      store={store}
+      icon={<Frame />}
+      name={<Rename name={frame.name} mayEdit={mayEdit} rename={(name) => void act.setFrame(frame.id, { name })} />}
+      mark={<CountBadge count={frame.members.length} />}
+      deselect={deselect}
+      foot={mayRun && frame.members.length > 0 && <RunButton label="全部生成" onClick={() => void act.run(store, frame.members)} />}
+    />
+  )
+}

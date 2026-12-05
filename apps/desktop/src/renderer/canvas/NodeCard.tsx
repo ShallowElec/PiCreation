@@ -152,8 +152,6 @@ function PictureCardView(props: CardProps) {
   const run = useStore(store, (s) => s.runs.get(id))
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const mayRun = useStore(store, (s) => holds(s, 'run'))
-  // Only the one card selected reads it: the whole recipe bar then shows under it in place of its own controls.
-  const fullBar = useStore(store, (s) => solo && s.fullBar)
   const p = useMemo(() => readImage(node), [node])
   const result = p && shownResult(p)
   const clip = result?.kind === 'video' ? result : undefined
@@ -197,7 +195,7 @@ function PictureCardView(props: CardProps) {
   const older = p.results.length - 1
   const recipe = tier === 'full' ? p.recipe : null
   // Several selected, no card grows; the one selected keeps its controls with the pointer gone, a hovered one only then.
-  const controls = !!recipe && !fullBar && (solo || choosing[0] || (hovered && !selected))
+  const controls = !!recipe && (solo || choosing[0] || (hovered && !selected))
   const prompt = <Prompt p={p} />
   const go = () => runOrFix(store, id, actions, () => choosing[1](true))
   return (
