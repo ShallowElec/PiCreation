@@ -1,0 +1,308 @@
+/**
+ * The ports of the 2D canvas's node cards and the wires between them (the `canvas2d` preference): where a port is, how
+ * a wire runs and where a dragged one lands, and the wires themselves, drawn on the ground's one screen canvas under the
+ * cards and hit-tested here, so no element stands for a wire and a pan or a drag renders nothing.
+ */
+import type { ProjectDocument } from '@picreation/core'
+import { roles, type Role } from '@picreation/kernel/shared/image'
+import { roleHue } from '@picreation/kernel/shared/roles'
+import { toScreen, toWorld, type Camera, type Point, type Rect } from './camera'
+import { intersects, slot } from './geometry'
+import type { Line } from './layers/EdgesLayer'
+import type { Tier } from './lod'
+
+/** World px from a card's edge to its ports' centres. */
+const PORT_OUT = 14
+/** World px between the centres of two input ports. */
+const PORT_GAP = 32
+/** Screen px within which a wire being dragged snaps to a port it may take. */
+const PORT_SNAP = 48
+/** Screen px within which the pointer is on a wire. */
+const WIRE_HIT = 8
+/** World px a wire's control points stand off its ends, at least: a short wire still leaves and arrives level. */
+const BEND = 60
+/** Straight pieces a wire is cut into to find the pointer's distance from it. */
+const PIECES = 24
+
+/** What each input port is called; it shows the first character. 底图 is the input's name on a port, 重绘 its use. */
+export const portName: Record<Role, string> = { reference: '参考', init: '底图', control: '构图', first: '首帧', last: '尾帧' }
+
+/** The centre of a card's input port for `role`, on media `rect`: three stacked down its left side, the middle one level with the media's middle. */
+export const inputPort = (rect: Rect, role: Role): Point => ({
+  x: rect.x - PORT_OUT,
+  y: rect.y + rect.h / 2 + (slot(role) - 1) * PORT_GAP,
+})
+
+/** The centre of a card's output port, on media `rect`: right of it, level with its middle. */
+export const outputPort = (rect: Rect): Point => ({ x: rect.x + rect.w + PORT_OUT, y: rect.y + rect.h / 2 })
+
+/** A wire's start, its two control points and its end. */
+export type Curve = readonly [Point, Point, Point, Point]
+
+/** A wire from `a` to `b`: an S that leaves and arrives level, bending more the farther apart its ends stand. */
+export function wireCurve(a: Point, b: Point): Curve {
+  const d = Math.max(BEND, Math.abs(b.x - a.x) * 0.5)
+  return [a, { x: a.x + d, y: a.y }, { x: b.x - d, y: b.y }, b]
+}
+
+/** The point at `t` (0–1) along curve `c`. */
+function along(c: Curve, t: number): Point {
+  const u = 1 - t
+  const [k0, k1, k2, k3] = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t]
+  return { x: k0 * c[0].x + k1 * c[1].x + k2 * c[2].x + k3 * c[3].x, y: k0 * c[0].y + k1 * c[1].y + k2 * c[2].y + k3 * c[3].y }
+}
+
+export const wireMiddle = (c: Curve): Point => along(c, 0.5)
+
+/** A box the curve lies within: it never leaves the box round its ends and control points. */
+function curveBox(c: Curve): Rect {
+  const xs = c.map((p) => p.x)
+  const ys = c.map((p) => p.y)
+  const [x, y] = [Math.min(...xs), Math.min(...ys)]
+  return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y }
+}
+
+/** How far `p` is from curve `c`, along the straight pieces it is cut into. */
+function distanceTo(c: Curve, p: Point): number {
+  let best = Infinity
+  let a = c[0]
+  for (let i = 1; i <= PIECES; i++) {
+    const b = along(c, i / PIECES)
+    const dx = b.x - a.x
+    const dy = b.y - a.y
+    const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)))
+    best = Math.min(best, Math.hypot(a.x + t * dx - p.x, a.y + t * dy - p.y))
+    a = b
+  }
+  return best
+}
+
+/** A card a dragged wire can land on: where its media is and the input ports it shows. */
+export interface PortTarget {
+  id: string
+  rect: Rect
+  ports: readonly Role[]
+}
+
+/**
+ * Where a wire dragged to world point `at` lands, at zoom `z`: on the nearest port it may take (`takes`) within
+ * PORT_SNAP screen px; else, over card `over`, on that card's first port it may take, or on its first port when it may
+ * take none, which then says why; else nowhere.
+ */
+export function landOn(
+  at: Point,
+  z: number,
+  cards: readonly PortTarget[],
+  over: string | null,
+  takes: (id: string, role: Role) => boolean,
+): { target: string | null; zone: Role } {
+  const reach = PORT_SNAP / z
+  let best: { target: string; zone: Role; d: number } | null = null
+  for (const card of cards) {
+    const { rect } = card
+    // Every port is within a port gap of the media's middle on its left edge; a card farther off has none in reach.
+    if (Math.abs(at.x - (rect.x - PORT_OUT)) > reach || Math.abs(at.y - (rect.y + rect.h / 2)) > reach + PORT_GAP) continue
+    for (const role of card.ports) {
+      const port = inputPort(rect, role)
+      const d = Math.hypot(port.x - at.x, port.y - at.y)
+      if (d <= reach && (!best || d < best.d) && takes(card.id, role)) best = { target: card.id, zone: role, d }
+    }
+  }
+  if (best) return { target: best.target, zone: best.zone }
+  const card = cards.find((c) => c.id === over)
+  if (over && !card) return { target: over, zone: 'reference' }
+  if (!card) return { target: null, zone: 'reference' }
+  return { target: card.id, zone: card.ports.find((r) => takes(card.id, r)) ?? card.ports[0] ?? 'reference' }
+}
+
+/**
+ * The lines into each node, one string per node so that a card compares them by value: `role:edge` for each line,
+ * in the order the document has them.
+ */
+export function inputsByNode(edges: ProjectDocument['edges']): Map<string, string> {
+  const found = new Map<string, string>()
+  for (const edge of Object.values(edges)) {
+    if (!roles.some((r) => r === edge.to.port)) continue
+    const was = found.get(edge.to.node)
+    found.set(edge.to.node, `${was ? `${was} ` : ''}${edge.to.port}:${edge.id}`)
+  }
+  return found
+}
+
+/** The lines into each port of a card, from what `inputsByNode` gave it. */
+export function readInputs(wired: string): Map<Role, string[]> {
+  const found = new Map<Role, string[]>()
+  for (const pair of wired.split(' ')) {
+    const [port, edge] = pair.split(':')
+    const role = roles.find((r) => r === port)
+    if (role && edge) found.set(role, [...(found.get(role) ?? []), edge])
+  }
+  return found
+}
+
+/** A wire being dragged out of the output port of `from`: to world point `at`, or snapped to a port of `target`. */
+interface Drawing {
+  from: string
+  at: Point
+  target: string | null
+  zone: Role
+  rewire?: string
+}
+
+/** What the wires are drawn from; the canvas hands over its own on every render. */
+export interface WireState {
+  lines: readonly Line[]
+  /** Where each node is drawn now, a dragged one included. */
+  rectOf(id: string): Rect | null
+  /** The selected nodes, whose wires are lit. */
+  selected: ReadonlySet<string>
+  /** The wire selected, lit too. */
+  wire: string | null
+  /** The wire being dragged out of a port, as the press is now; it moves outside React. */
+  drawing(): Drawing | null
+  /** The tier each card is drawn at: a wire's mid-label shows only while the card it feeds is drawn in full. */
+  tierOf(id: string): Tier | undefined
+}
+
+/** The colours a wire is drawn in, from the page's tokens. */
+export interface WireTokens {
+  /** Lightness and chroma of a lit wire and of one at rest, to go with a role's hue in `oklch()`. */
+  lit: string
+  rest: string
+  /** A wire being dragged that has not snapped to a port yet. */
+  free: string
+}
+
+/**
+ * The wires of the 2D canvas. The canvas sets what they are drawn from on each render, the ground paints them under the
+ * cards on the same screen canvas as its dots, and hovering, a click and a mid-label ask here what wire is where.
+ */
+export class Wires {
+  private state: WireState = {
+    lines: [],
+    rectOf: () => null,
+    selected: new Set(),
+    wire: null,
+    drawing: () => null,
+    tierOf: () => undefined,
+  }
+  private hovered: string | null = null
+  private camera: Camera = { x: 0, y: 0, z: 1 }
+  private readonly listeners = new Set<() => void>()
+  private readonly labels = new Map<string, HTMLElement>()
+  /** Counts the changes, so the ground paints again after one and not otherwise. */
+  version = 0
+
+  set(state: WireState): void {
+    this.state = state
+    this.changed()
+  }
+
+  /** Something the wires are drawn from moved: a card dragged or gliding, or the wire being drawn. */
+  readonly changed = (): void => {
+    this.version++
+    for (const listener of this.listeners) listener()
+  }
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  /** The document's wires and the draft's, each between its ends as drawn now. */
+  private drawn(): { line: Line; curve: Curve }[] {
+    const { lines, rectOf } = this.state
+    return lines.map((line) => {
+      const a = rectOf(line.ends[0]) ?? line.a
+      const b = line.real ? (rectOf(line.ends[1]) ?? line.b) : line.b
+      return { line, curve: wireCurve(outputPort(a), inputPort(b, line.role)) }
+    })
+  }
+
+  private lit(line: Line): boolean {
+    const { selected, wire } = this.state
+    return line.id === wire || line.id === this.hovered || selected.has(line.from) || selected.has(line.to)
+  }
+
+  /** Paints the wires with `ctx` for `camera`, at `ratio` device px to a CSS px, and moves the mid-labels with them. */
+  paint(ctx: CanvasRenderingContext2D, camera: Camera, ratio: number, tokens: WireTokens): void {
+    this.camera = camera
+    const { z } = camera
+    ctx.setTransform(ratio * z, 0, 0, ratio * z, ratio * camera.x, ratio * camera.y)
+    const corner = toWorld(camera, { x: 0, y: 0 })
+    const seen = { ...corner, w: ctx.canvas.width / ratio / z, h: ctx.canvas.height / ratio / z }
+    ctx.lineCap = 'round'
+    const stroke = (c: Curve, colour: string, px: number, dash: number[] = []) => {
+      ctx.beginPath()
+      ctx.moveTo(c[0].x, c[0].y)
+      ctx.bezierCurveTo(c[1].x, c[1].y, c[2].x, c[2].y, c[3].x, c[3].y)
+      ctx.strokeStyle = colour
+      ctx.lineWidth = px / z
+      ctx.setLineDash(dash.map((d) => d / z))
+      ctx.stroke()
+    }
+    const drawing = this.state.drawing()
+    const drawn = this.drawn()
+    for (const { line, curve } of drawn) {
+      if (line.id === drawing?.rewire || !intersects(curveBox(curve), seen)) continue
+      const lit = this.lit(line)
+      stroke(curve, `oklch(${lit ? tokens.lit : tokens.rest} ${roleHue[line.role]})`, lit ? 2.5 : 1.5, line.real ? [] : [6, 5])
+    }
+    const from = drawing && this.state.rectOf(drawing.from)
+    if (drawing && from) {
+      const target = drawing.target && this.state.rectOf(drawing.target)
+      const end = target ? inputPort(target, drawing.zone) : drawing.at
+      const curve = wireCurve(outputPort(from), end)
+      if (target) stroke(curve, `oklch(${tokens.lit} ${roleHue[drawing.zone]})`, 2.5)
+      else stroke(curve, tokens.free, 1.5, [6, 5])
+    }
+    for (const { line, curve } of drawn) {
+      const label = this.labels.get(line.id)
+      if (!label) continue
+      const middle = toScreen(camera, wireMiddle(curve))
+      label.style.transform = `translate(${middle.x}px, ${middle.y}px)`
+    }
+  }
+
+  /** The wire under screen point `p`, the nearest within WIRE_HIT px; null when none is. */
+  at(p: Point): string | null {
+    const world = toWorld(this.camera, p)
+    const reach = WIRE_HIT / this.camera.z
+    let best: { id: string; d: number } | null = null
+    for (const { line, curve } of this.drawn()) {
+      if (!line.real) continue
+      const box = curveBox(curve)
+      if (!intersects({ x: box.x - reach, y: box.y - reach, w: box.w + 2 * reach, h: box.h + 2 * reach }, { ...world, w: 0, h: 0 }))
+        continue
+      const d = distanceTo(curve, world)
+      if (d <= reach && (!best || d < best.d)) best = { id: line.id, d }
+    }
+    return best?.id ?? null
+  }
+
+  /** The pointer is at screen point `p`, or off the wires (null): the wire under it is lit and labelled. */
+  hover(p: Point | null): void {
+    const hovered = p && this.at(p)
+    if (hovered === this.hovered) return
+    this.hovered = hovered
+    this.changed()
+  }
+
+  /** The wires that show their mid-label: the one selected and the one hovered, each while the card it feeds is in full. */
+  labelled(): string {
+    const { lines, wire, tierOf } = this.state
+    const ids = [...new Set([wire, this.hovered])]
+    return ids.filter((id) => lines.some((l) => l.id === id && l.real && tierOf(l.to) === 'full')).join(' ')
+  }
+
+  line(id: string): Line | undefined {
+    return this.state.lines.find((l) => l.id === id)
+  }
+
+  /** Keeps `el`, the mid-label of wire `id`, at the wire's middle as the wire moves; null takes it off. */
+  label(id: string, el: HTMLElement | null): void {
+    if (el) this.labels.set(id, el)
+    else this.labels.delete(id)
+    if (el) this.changed()
+  }
+}

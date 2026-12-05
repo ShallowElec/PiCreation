@@ -70,6 +70,7 @@ function layer(canvas2d: boolean, preferences: Partial<Preferences> = {}) {
       actions={{ run: none, cancel: none, fix: none }}
       editing={null}
       link={null}
+      picking={null}
       dropping={null}
       pulled={[]}
       ghost={null}

@@ -56,7 +56,7 @@ export const spanned = (a: { x: number; y: number }, b: { x: number; y: number }
 })
 
 /** A role's socket, counted from the top: its place among the inputs of a picture, or of a video. */
-const slot = (role: Role): number => Math.max(rolesFor('image').indexOf(role), rolesFor('video').indexOf(role))
+export const slot = (role: Role): number => Math.max(rolesFor('image').indexOf(role), rolesFor('video').indexOf(role))
 
 /** Where a line arriving in `role` ends: on the target's left edge, level with that role's socket (its third). */
 export const edgeEnd = (to: Rect, role: Role): Point => ({ x: to.x, y: to.y + (to.h * (slot(role) + 0.5)) / 3 })

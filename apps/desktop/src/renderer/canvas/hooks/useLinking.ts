@@ -5,6 +5,7 @@ import { toWorld, type Point, type Rect } from '../camera'
 import { socketAt } from '../geometry'
 import type { Picture } from '../layers/NodesLayer'
 import type { View } from '../view'
+import { landOn } from '../wires'
 
 /** How close, in screen pixels, a dragged line has to come to a picture to land on it: as far as its sockets reach. */
 const SNAP = 88
@@ -22,6 +23,8 @@ interface Linking {
   byId: ReadonlyMap<string, Picture>
   /** Pictures inside a folded frame, which take nothing dropped on them. */
   hidden: ReadonlyMap<string, string>
+  /** The 2D canvas is on, whose cards take a line on the ports along their left side. */
+  ports: boolean
 }
 
 export interface Sockets {
@@ -38,7 +41,7 @@ export interface Sockets {
 }
 
 /** Which picture, and which of its input sockets, a line or a drop lands on. */
-export function useLinking({ view, doc, backend, items, byId, hidden }: Linking): Sockets {
+export function useLinking({ view, doc, backend, items, byId, hidden, ports }: Linking): Sockets {
   /** The input sockets a picture shows, by what it makes. */
   const socketsOf = (id: string) => rolesFor(readImage(doc.nodes[id])?.recipe?.output ?? 'image')
 
@@ -46,6 +49,12 @@ export function useLinking({ view, doc, backend, items, byId, hidden }: Linking)
     const world = toWorld(view.camera, at)
     let target = document.elementFromPoint(clientX, clientY)?.closest('[data-node]')?.getAttribute('data-node') ?? null
     if (target === from) target = null
+    if (ports) {
+      const cards = items
+        .filter(({ node }) => node.id !== from && !hidden.has(node.id))
+        .map(({ node, p, rect }) => ({ id: node.id, rect, ports: p.recipe ? rolesFor(p.recipe.output) : [] }))
+      return landOn(world, view.camera.z, cards, target, (id, role) => !connectBlocker(doc, from, id, role, backend, rewire))
+    }
     if (!target) {
       const near = items
         .filter((i) => i.node.id !== from)
@@ -62,6 +71,14 @@ export function useLinking({ view, doc, backend, items, byId, hidden }: Linking)
 
   const socketUnder = (world: Point): { node: string; zone: Role } | null => {
     const z = view.camera.z
+    if (ports) {
+      // Near a card's port, on that port, as a dragged line snaps; elsewhere along the left edge, as on the old canvas.
+      const cards = items
+        .filter(({ node, p }) => p.recipe && !hidden.has(node.id))
+        .map(({ node, rect }) => ({ id: node.id, rect, ports: socketsOf(node.id) }))
+      const { target, zone } = landOn(world, z, cards, null, (id, role) => !connectBlocker(doc, null, id, role, backend))
+      if (target) return { node: target, zone }
+    }
     const hit = items.find(({ node, p, rect }) => {
       if (!p.recipe || hidden.has(node.id)) return false
       const reach = Math.min(rect.w * 0.2, SOCKET_REACH / z)

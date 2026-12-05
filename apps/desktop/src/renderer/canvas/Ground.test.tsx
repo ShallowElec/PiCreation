@@ -4,6 +4,7 @@ import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { dotGrid, Ground } from './Ground'
 import { View } from './view'
+import { Wires } from './wires'
 
 // The page's modules read the window at import; React checks it for a focused iframe on each commit.
 vi.hoisted(() => {
@@ -16,7 +17,7 @@ it('draws the dot grid behind the canvas only while the 2D canvas is on', async 
   vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '#2e2b28' }))
   const store = new Store({ runs: [], preferences: { canvas2d: false } } as unknown as Session, { state: 'idle' })
   const turn = (canvas2d: boolean) => store.set({ preferences: { ...store.state.preferences, canvas2d } as Preferences })
-  const page = mount(<Ground store={store} view={new View()} />)
+  const page = mount(<Ground store={store} view={new View()} wires={new Wires()} />)
   const grounds = () => page.tagged('canvas').filter((c) => c.class === 'ground').length
   expect(grounds()).toBe(0)
   await page.settle(() => turn(true))

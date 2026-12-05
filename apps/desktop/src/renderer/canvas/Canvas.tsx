@@ -6,7 +6,7 @@
  * and compares, and nothing it does changes the project.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { freshness, readImage, runnableModels } from '@picreation/kernel/shared/image'
+import { connectBlocker, freshness, readImage, roles, runnableModels, type Role } from '@picreation/kernel/shared/image'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import * as act from '../actions'
 import { useSearchHits } from '../chrome/SearchPanel'
@@ -30,6 +30,7 @@ import { CardTiers } from './lod'
 import { ScreenLayer } from './layers/ScreenLayer'
 import { blockState } from './minimapModel'
 import { Mount } from './Mount'
+import { PortPopover, WireLabels } from './Ports'
 import { useBringIn } from './hooks/useBringIn'
 import { useCameraBinding } from './hooks/useCameraBinding'
 import { useDepthCards } from './hooks/useDepthCards'
@@ -45,6 +46,7 @@ import type { Navigation } from './navigation'
 import { keyHandlers, useCanvasKeys } from './useCanvasKeys'
 import { useView, type View } from './view'
 import { useViewChannel } from './viewReport'
+import { Wires } from './wires'
 
 /** What the first picture is suggested to be, ready to send with Enter or change. */
 const FIRST_PROMPT = '黄昏时分海边的灯塔，温暖的光线'
@@ -70,6 +72,11 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const [dock, setDock] = useState<HTMLDivElement | null>(null)
   const narrow = useNarrow()
   const [tiers] = useState(() => new CardTiers())
+  const canvas2d = useStore(store, (s) => s.preferences.canvas2d)
+  const [wires] = useState(() => new Wires())
+  /** The empty input port whose popover is open, and the one picking the picture to feed it on the canvas. */
+  const [portPop, setPortPop] = useState<{ node: string; role: Role } | null>(null)
+  const [picking, setPicking] = useState<{ node: string; role: Role } | null>(null)
 
   const editState = useEditing()
   const { editing, editingRef, setEditing } = editState
@@ -139,7 +146,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
 
   /** The lines as last rendered, which the glide redraws to whatever it moves. */
   const linesRef = useRef<readonly Line[]>([])
-  const placed = usePositionGlide(view, gestureRef, { byId, frameById, cardById }, worldRef, linesRef)
+  const placed = usePositionGlide(view, gestureRef, { byId, frameById, cardById }, worldRef, linesRef, wires.changed)
   const { rectOf, restOf } = placed
 
   const projects = useLibrary(store, view, doc, () => {
@@ -200,7 +207,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
 
   useWheel({ view, store, rootRef, focusLayer, projectsRef, local })
 
-  const { landing, socketUnder } = useLinking({ view, doc, backend, items, byId, hidden })
+  const { landing, socketUnder } = useLinking({ view, doc, backend, items, byId, hidden, ports: canvas2d })
 
   const bring = useBringIn({
     store,
@@ -354,8 +361,24 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     setSelection,
     setEdgeSelected,
     landing,
+    wireAt: (at) => (canvas2d ? wires.at(at) : null),
     dragOut: bring,
   })
+
+  // A wire being drawn moves outside React; the ground draws it again with every move.
+  useEffect(() => gestureState.subscribe(() => gestureRef.current?.kind === 'link' && wires.changed()), [gestureState, gestureRef, wires])
+  useEffect(() => {
+    if (!portPop && !picking) return
+    // Before the canvas's own keys, for which Escape would also drop the selection.
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.stopPropagation()
+      setPortPop(null)
+      setPicking(null)
+    }
+    window.addEventListener('keydown', key, true)
+    return () => window.removeEventListener('keydown', key, true)
+  }, [portPop, picking])
 
   const showsStatus = (id: string) => {
     const p = byId.get(id)?.p
@@ -365,7 +388,20 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   // The world's layers draw things where the document has them; the glide shifts what moves (usePositionGlide).
   const edges = lines(doc, hidden, restOf, draft, ghost)
   linesRef.current = edges
+  // The 2D canvas's wires are hidden as the old canvas's lines are: in depth, editing one picture, comparing, reviewing.
+  const wiresShown = canvas2d && !openNode && !editing && !comparing && !review && !projects.shown
+  useLayoutEffect(() =>
+    wires.set({
+      lines: wiresShown ? edges : [],
+      rectOf,
+      selected,
+      wire: edgeSelected,
+      drawing: () => (gestureRef.current?.kind === 'link' ? gestureRef.current : null),
+      tierOf: tiers.of,
+    }),
+  )
   const link = gesture?.kind === 'link' ? gesture : null
+  const popRect = portPop && byId.get(portPop.node)?.rect
   const openItem = openNode ? byId.get(openNode) : undefined
   // The index knows where the document has each picture; one drawn away from there while it moves (dragged, just
   // dropped, gliding back after an undo) is in reach by where it is drawn.
@@ -379,9 +415,37 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   return (
     <div
       ref={rootRef}
-      className={`canvas${editing ? ' editing' : ''}${comparing ? ' comparing' : ''}${review ? ' reviewing' : ''}${onlyLiked ? ' only-liked' : ''}${projects.shown ? ' in-library' : ''}${mayEdit ? '' : ' read-only'}${panTool ? ' pan-tool' : ''}`}
+      className={`canvas${editing ? ' editing' : ''}${comparing ? ' comparing' : ''}${review ? ' reviewing' : ''}${onlyLiked ? ' only-liked' : ''}${projects.shown ? ' in-library' : ''}${mayEdit ? '' : ' read-only'}${panTool ? ' pan-tool' : ''}${picking ? ' picking' : ''}`}
       style={{ '--perspective': `${PERSPECTIVE}px` } as CSSProperties}
       {...pointerHandlers}
+      onPointerDown={(e) => {
+        const over = e.target as Element
+        if (portPop && !over.closest('.port-pop')) setPortPop(null)
+        if (!picking) return pointerHandlers.onPointerDown(e)
+        // Picking a picture for an empty port: the press picks it, or anything else puts picking away.
+        e.preventDefault()
+        const id = over.closest('[data-node]')?.getAttribute('data-node')
+        if (id && id !== picking.node) void act.connect(store, id, picking.node, picking.role)
+        setPicking(null)
+      }}
+      onPointerMove={(e) => {
+        pointerHandlers.onPointerMove(e)
+        const over = e.target as Element
+        // On a wire's label the pointer is still on its wire, which keeps the label while it is used.
+        if (!wiresShown || gestureRef.current || over.closest('.wire-label')) return
+        wires.hover(over.closest('[data-node], button, .menu') ? null : local(e))
+      }}
+      onPointerLeave={() => {
+        pointerHandlers.onPointerLeave()
+        wires.hover(null)
+      }}
+      onClick={(e) => {
+        // An empty input port of a card opens what feeds it.
+        const port = (e.target as Element).closest('[data-port-in]')
+        const node = port?.closest('[data-node]')?.getAttribute('data-node')
+        const role = roles.find((r) => r === port?.getAttribute('data-port-in'))
+        if (node && role && mayEdit) setPortPop({ node, role })
+      }}
       {...bring.handlers}
       onContextMenu={(e) => e.preventDefault()}
       onMouseUp={(e) => {
@@ -393,7 +457,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         else navigation.forward()
       }}
     >
-      <Ground store={store} view={view} />
+      <Ground store={store} view={view} wires={wires} />
       {/* The world layers' marks, which their own place would carry off with the camera. */}
       <div ref={setMarkTray} className="mount-marks" />
       <div ref={worldRef} className="world">
@@ -407,17 +471,20 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
               <FramesLayer frames={frames} rectOf={restOf} membersOf={membersOfFrame} selected={selected} byId={byId} pulsed={pulsed} />
             </Mount>
             <Mount id="canvas.world.edges" store={store} tray={markTray}>
-              <EdgesLayer
-                store={store}
-                edges={edges}
-                link={link}
-                rectOf={rectOf}
-                edgeSelected={edgeSelected}
-                selected={selected}
-                zoom={zoom}
-                depth={!!openNode}
-                near={scene.near}
-              />
+              {/* The 2D canvas draws its wires on the ground. */}
+              {!canvas2d && (
+                <EdgesLayer
+                  store={store}
+                  edges={edges}
+                  link={link}
+                  rectOf={rectOf}
+                  edgeSelected={edgeSelected}
+                  selected={selected}
+                  zoom={zoom}
+                  depth={!!openNode}
+                  near={scene.near}
+                />
+              )}
             </Mount>
             <Mount id="canvas.world.nodes" store={store} tray={markTray}>
               <NodesLayer
@@ -442,6 +509,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 actions={actions}
                 editing={editing?.node ?? null}
                 link={link}
+                picking={picking}
                 dropping={bring.dropping}
                 pulled={pulled}
                 ghost={ghost}
@@ -451,7 +519,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
               />
             </Mount>
             <Mount id="canvas.world.adornments" store={store} tray={markTray}>
-              <EdgeEnds edges={edges} link={link} depth={!!openNode} />
+              {!canvas2d && <EdgeEnds edges={edges} link={link} depth={!!openNode} />}
             </Mount>
             <Mount id="canvas.world.bars" store={store} tray={markTray}>
               <BarsLayer
@@ -496,6 +564,28 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         )}
       </div>
       <div ref={setDock} className="bar-dock" />
+      {wiresShown && <WireLabels store={store} wires={wires} tiers={tiers} select={setEdgeSelected} />}
+      {portPop && popRect && (
+        <PortPopover
+          view={view}
+          rect={popRect}
+          role={portPop.role}
+          blocker={connectBlocker(doc, null, portPop.node, portPop.role, backend)}
+          add={() => {
+            setPortPop(null)
+            // Left of the picture it feeds, as a picture dropped on the port lands.
+            startDraft({ x: popRect.x - 160 - act.NODE_SIZE / 2, y: popRect.y + popRect.h / 2 }, [], undefined, portPop)
+          }}
+          pick={() => {
+            setPortPop(null)
+            setPicking(portPop)
+          }}
+          changeModel={() => {
+            setPortPop(null)
+            setSelection(new Set([portPop.node]))
+          }}
+        />
+      )}
       <ScreenLayer
         store={store}
         view={view}

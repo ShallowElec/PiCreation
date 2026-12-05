@@ -1,0 +1,180 @@
+import type { Role } from '@picreation/kernel/shared/image'
+import { expect, it } from 'vitest'
+import type { Camera, Rect } from './camera'
+import type { Line } from './layers/EdgesLayer'
+import {
+  inputPort,
+  inputsByNode,
+  landOn,
+  outputPort,
+  readInputs,
+  wireCurve,
+  wireMiddle,
+  Wires,
+  type PortTarget,
+  type WireState,
+} from './wires'
+
+/** Card `b` at 400,0, 320 by 240, taking a reference, a picture to redraw and a layout; its ports sit at x 386. */
+const b: PortTarget = { id: 'b', rect: { x: 400, y: 0, w: 320, h: 240 }, ports: ['reference', 'init', 'control'] }
+const portOf = (role: Role) => inputPort(b.rect, role)
+const every = () => true
+
+it.each<
+  [string, { x: number; y: number }, number, (id: string, role: Role) => boolean, string | null, { target: string | null; zone: Role }]
+>([
+  ['on the nearest port it may take', { x: 380, y: portOf('init').y + 10 }, 1, every, null, { target: 'b', zone: 'init' }],
+  [
+    'past the port it may not take, on the next one in reach',
+    portOf('init'),
+    1,
+    (_, r) => r !== 'init',
+    null,
+    { target: 'b', zone: 'reference' },
+  ],
+  [
+    'on no port farther off than 48 px on screen',
+    { x: 386 - 60, y: portOf('init').y },
+    1,
+    every,
+    null,
+    { target: null, zone: 'reference' },
+  ],
+  [
+    'on a port as far off in the world when zoomed out to half',
+    { x: 386 - 60, y: portOf('init').y },
+    0.5,
+    every,
+    null,
+    { target: 'b', zone: 'init' },
+  ],
+  [
+    'over a card, out of its ports’ reach, on its first port it may take',
+    { x: 600, y: 200 },
+    1,
+    (_, r) => r === 'control',
+    'b',
+    { target: 'b', zone: 'control' },
+  ],
+  [
+    'over a card that may take it on none, on its first port, to say why',
+    { x: 600, y: 200 },
+    1,
+    () => false,
+    'b',
+    { target: 'b', zone: 'reference' },
+  ],
+  ['over a node with no ports, on the node, which then says why', { x: 0, y: 0 }, 1, every, 'note', { target: 'note', zone: 'reference' }],
+])('a wire dragged lands %s', (_, at, z, takes, over, landing) => {
+  expect(landOn(at, z, [b], over, takes)).toEqual(landing)
+})
+
+it('a card reads the lines into each of its ports, in the order the document has them', () => {
+  const edge = (id: string, to: string, port: string) => ({ id, from: { node: 'x', port: 'out' }, to: { node: to, port } })
+  const edges = {
+    e1: edge('e1', 'b', 'reference'),
+    e2: edge('e2', 'c', 'init'),
+    e3: edge('e3', 'b', 'control'),
+    e4: edge('e4', 'b', 'reference'),
+  }
+  expect(readInputs(inputsByNode(edges).get('b') ?? '')).toEqual(
+    new Map([
+      ['reference', ['e1', 'e4']],
+      ['control', ['e3']],
+    ]),
+  )
+})
+
+it.each([
+  ['far apart, by half the distance', { x: 0, y: 0 }, { x: 400, y: 100 }, 200],
+  ['close together, by no less than 60 world px', { x: 0, y: 0 }, { x: 40, y: 100 }, 60],
+])('a wire leaves and arrives level, bending %s', (_, a, end, bend) => {
+  expect(wireCurve(a, end)).toEqual([a, { x: a.x + bend, y: a.y }, { x: end.x - bend, y: end.y }, end])
+})
+
+/** Picture `a` at the origin feeding card `b` as a reference, and picture `c` feeding it a layout. */
+const rects: Record<string, Rect> = { a: { x: 0, y: 0, w: 200, h: 240 }, b: b.rect, c: { x: 0, y: 1000, w: 200, h: 240 } }
+const line = (id: string, from: string, role: Role, real = true): Line => ({
+  id,
+  from,
+  to: 'b',
+  a: rects[from] as Rect,
+  b: b.rect,
+  ends: [from, 'b'],
+  role,
+  real,
+})
+
+/** The wires of `lines`, painted at `camera` on a 1000 by 800 window, with each stroke they made. */
+function painted(lines: Line[], state: Partial<WireState> = {}, camera: Camera = { x: 0, y: 0, z: 1 }) {
+  const wires = new Wires()
+  wires.set({
+    lines,
+    rectOf: (id) => rects[id] ?? null,
+    selected: new Set(),
+    wire: null,
+    drawing: () => null,
+    tierOf: () => 'full',
+    ...state,
+  })
+  const strokes: { colour: string; width: number; dashed: boolean }[] = []
+  const pen = { strokeStyle: '', lineWidth: 0, dash: [] as number[] }
+  const ctx = {
+    canvas: { width: 1000, height: 800 },
+    set strokeStyle(c: string) {
+      pen.strokeStyle = c
+    },
+    set lineWidth(w: number) {
+      pen.lineWidth = w
+    },
+    setLineDash: (d: number[]) => (pen.dash = d),
+    stroke: () => strokes.push({ colour: pen.strokeStyle, width: pen.lineWidth * camera.z, dashed: pen.dash.length > 0 }),
+    setTransform: () => undefined,
+    beginPath: () => undefined,
+    moveTo: () => undefined,
+    bezierCurveTo: () => undefined,
+  } as unknown as CanvasRenderingContext2D
+  wires.paint(ctx, camera, 1, { lit: 'L', rest: 'R', free: 'F' })
+  return { wires, strokes }
+}
+
+it('paints each wire in its role’s rest colour, a wire of a selected card lit and wider, a draft’s dashed', () => {
+  const { strokes } = painted([line('e1', 'a', 'reference'), line('e2', 'c', 'control'), line('d', 'a', 'init', false)], {
+    selected: new Set(['c']),
+  })
+  expect(strokes).toEqual([
+    { colour: 'oklch(R 265)', width: 1.5, dashed: false },
+    { colour: 'oklch(L 165)', width: 2.5, dashed: false },
+    { colour: 'oklch(R 40)', width: 1.5, dashed: true },
+  ])
+})
+
+it('paints no wire out of view', () => {
+  expect(painted([line('e1', 'a', 'reference')], {}, { x: 5000, y: 0, z: 1 }).strokes).toEqual([])
+})
+
+it('paints the wire being drawn dashed until it snaps to a port, then lit in that port’s colour', () => {
+  const free = painted([], { drawing: () => ({ from: 'a', at: { x: 300, y: 300 }, target: null, zone: 'reference' }) })
+  const snapped = painted([], { drawing: () => ({ from: 'a', at: { x: 300, y: 300 }, target: 'b', zone: 'control' }) })
+  expect([free.strokes, snapped.strokes]).toEqual([
+    [{ colour: 'F', width: 1.5, dashed: true }],
+    [{ colour: 'oklch(L 165)', width: 2.5, dashed: false }],
+  ])
+})
+
+it.each<[string, { x: number; y: number }, string | null]>([
+  ['on its middle', wireMiddle(wireCurve(outputPort(rects.a as Rect), inputPort(b.rect, 'reference'))), 'e1'],
+  ['7 px off its start', { x: outputPort(rects.a as Rect).x, y: outputPort(rects.a as Rect).y + 7 }, 'e1'],
+  ['10 px off its start', { x: outputPort(rects.a as Rect).x, y: outputPort(rects.a as Rect).y + 10 }, null],
+  ['on a draft’s wire, which cannot be picked', outputPort(rects.c as Rect), null],
+])('the pointer %s is on the wire it says', (_, at, id) => {
+  const { wires } = painted([line('e1', 'a', 'reference'), line('d', 'c', 'init', false)])
+  expect(wires.at(at)).toBe(id)
+})
+
+it('labels the wire hovered, and the one selected, only while the card it feeds is drawn in full', () => {
+  const { wires } = painted([line('e1', 'a', 'reference'), line('e2', 'c', 'control')], { wire: 'e2' })
+  wires.hover(wireMiddle(wireCurve(outputPort(rects.a as Rect), inputPort(b.rect, 'reference'))))
+  const far = painted([line('e1', 'a', 'reference')], { wire: 'e1', tierOf: () => 'compact' })
+  expect([wires.labelled(), far.wires.labelled()]).toEqual(['e2 e1', ''])
+})

@@ -121,6 +121,8 @@ interface Gestures {
   setSelection(ids: ReadonlySet<string>): void
   setEdgeSelected(id: string | null): void
   landing: Sockets['landing']
+  /** The 2D canvas's wire under screen point `at`, which no element stands for; null when none is. */
+  wireAt?(at: Point): string | null
   dragOut: Pick<BringIn, 'armDragOut' | 'releaseDragSource'>
 }
 
@@ -130,7 +132,7 @@ interface Gestures {
  */
 export function usePointerGestures(input: Gestures) {
   const { state, store, view, doc, rootRef, local, projects, placed, space, editingRef, draftRef } = input
-  const { finishDraft, startDraft, enterEdit, focusLayer, scene, setSelection, setEdgeSelected, landing, dragOut } = input
+  const { finishDraft, startDraft, enterEdit, focusLayer, scene, setSelection, setEdgeSelected, landing, wireAt, dragOut } = input
   const { items, cards, frames, byId, cardById, frameById, membersOfFrame, hidden, index, selected } = scene
   const { gestureRef, track, follow, pointer } = state
   /** The fingers on the canvas, two at most, in the order they went down. */
@@ -234,7 +236,15 @@ export function usePointerGestures(input: Gestures) {
       track({ kind: 'resize', id: resize, start: at, from, size: from })
       return
     }
-    const id = target.closest('[data-node]')?.getAttribute('data-node') ?? target.closest('[data-frame]')?.getAttribute('data-frame')
+    const onNode = target.closest('[data-node]')?.getAttribute('data-node')
+    // A wire on the 2D canvas is drawn under the frames, but a press on it takes it rather than the frame round it.
+    const edge = onNode ? null : (target.closest('[data-edge]')?.getAttribute('data-edge') ?? wireAt?.(at))
+    if (edge) {
+      setEdgeSelected(edge)
+      setSelection(NOTHING)
+      return
+    }
+    const id = onNode ?? target.closest('[data-frame]')?.getAttribute('data-frame')
     if (id) {
       let ids = selected
       if (e.shiftKey) {
@@ -250,12 +260,6 @@ export function usePointerGestures(input: Gestures) {
         track({ kind: 'move', ids: [...moving], start: at, delta: { x: 0, y: 0 }, moved: false, guides: [] })
         placed.lift(moving)
       }
-      return
-    }
-    const edge = target.closest('[data-edge]')?.getAttribute('data-edge')
-    if (edge) {
-      setEdgeSelected(edge)
-      setSelection(NOTHING)
       return
     }
     if (!e.shiftKey) setSelection(NOTHING)
@@ -349,7 +353,11 @@ export function usePointerGestures(input: Gestures) {
         if (now?.kind === 'marquee') selectBoxed(now)
       })
     } else if (g.kind === 'link') {
-      track({ ...g, at: toWorld(view.camera, at), ...landing(g.from, at, e.clientX, e.clientY, g.rewire) })
+      const next = { ...g, at: toWorld(view.camera, at), ...landing(g.from, at, e.clientX, e.clientY, g.rewire) }
+      // The 2D canvas draws the wire itself from the press as it is; the canvas renders only for what lights the ports,
+      // the card it lands on and the port.
+      if (store.state.preferences.canvas2d && next.target === g.target && next.zone === g.zone) follow(next)
+      else track(next)
     }
   }
 

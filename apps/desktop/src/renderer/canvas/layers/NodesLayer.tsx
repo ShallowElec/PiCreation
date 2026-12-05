@@ -1,6 +1,6 @@
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import { assetUrl, type BackendInfo, type Contribution, type RunState } from '@picreation/kernel/shared/api'
-import { connectBlocker, freshness, roles, shownResult, type ImageParams, type Role } from '@picreation/kernel/shared/image'
+import { connectBlocker, freshness, roles, rolesFor, shownResult, type ImageParams, type Role } from '@picreation/kernel/shared/image'
 import { steppedWidth, THUMB_WIDTHS } from '@picreation/kernel/shared/thumbs'
 import { memo, useEffect, useLayoutEffect, useMemo, type ComponentProps } from 'react'
 import { useStore, type Store } from '../../store'
@@ -13,6 +13,7 @@ import { MissingNode, NodeBoundary } from '../MissingNode'
 import { OtherCard, PictureCard } from '../NodeCard'
 import { resolveNodeType } from '../nodeTypes'
 import { useView, type Pulse, type View } from '../view'
+import { inputsByNode } from '../wires'
 
 /** A picture on the canvas, with the box it takes and, while it is edited, the state its timeline shows. */
 export interface Picture {
@@ -73,6 +74,7 @@ export function NodesLayer({
   actions,
   editing,
   link,
+  picking,
   dropping,
   pulled,
   ghost,
@@ -108,6 +110,8 @@ export function NodesLayer({
   /** The picture being edited on its own. */
   editing: string | null
   link: { from: string; target: string | null; zone: Role; rewire?: string } | null
+  /** An empty port of `node` picking, on the canvas, the picture to feed it in `role`. */
+  picking: { node: string; role: Role } | null
   dropping: Dropping | null
   pulled: readonly Flight[]
   /** Where the picture being drafted will be. */
@@ -145,6 +149,22 @@ export function NodesLayer({
   // its own is drawn as before, as those views are the old canvas's.
   const canvas2d = useStore(store, (s) => s.preferences.canvas2d)
   const settled = useView(view, (v) => v.settledZoom)
+  const inputs = useMemo(() => inputsByNode(doc.edges), [doc.edges])
+  const feeding = useMemo(() => new Set(Object.values(doc.edges).map((e) => e.from.node)), [doc.edges])
+  // While a wire is drawn on the 2D canvas, each card lights the ports it may take it on, and one that may take it on none
+  // steps back; while a port picks its picture, so does each card that cannot feed it.
+  const [drawnFrom, rewired] = [link?.from, link?.rewire]
+  const takes = useMemo(() => {
+    if (!canvas2d || drawnFrom === undefined) return null
+    const on = (id: string, p: ImageParams) =>
+      p.recipe ? rolesFor(p.recipe.output).filter((r) => !connectBlocker(doc, drawnFrom, id, r, backend, rewired)) : []
+    return new Map(items.map(({ node, p }) => [node.id, on(node.id, p).join(' ')]))
+  }, [canvas2d, drawnFrom, rewired, items, doc, backend])
+  const sources = useMemo(
+    () =>
+      picking && new Set(items.flatMap(({ node }) => (connectBlocker(doc, node.id, picking.node, picking.role, backend) ? [] : [node.id]))),
+    [picking, items, doc, backend],
+  )
   // This layer draws again on its own as a zoom settles; what reads the tiers follows before the page is painted.
   useLayoutEffect(() => tiers.drew())
   // Selected on its own, a picture is the one that opens in depth, where it shows its full file whether it is drawn as
@@ -199,6 +219,10 @@ export function NodesLayer({
                 selected={selected.has(id)}
                 freshness={freshness(doc, id)}
                 drop={zonesOn === id ? zones : null}
+                wired={inputs.get(id) ?? ''}
+                feeds={feeding.has(id)}
+                takes={takes && id !== drawnFrom ? (takes.get(id) ?? '') : null}
+                away={(!!takes && id !== drawnFrom && !takes.get(id)) || (!!sources && id !== picking?.node && !sources.has(id))}
                 pulse={pulsed?.id === id ? pulsed : null}
                 dimmed={found !== null && !found.has(id)}
                 agent={touched.has(id)}

@@ -49,7 +49,8 @@ const shift = (by: Point | undefined) => (by && (by.x || by.y) ? `${by.x}px ${by
  *
  * React draws everything where the document has it (`restOf`). Each frame of a glide moves what is away from there by
  * setting its CSS `translate`, which React never sets, and the paths of the lines to it, and takes both back once it
- * arrives: rendering the canvas every frame of a drag cost more than the frame has.
+ * arrives: rendering the canvas every frame of a drag cost more than the frame has. What draws lines elsewhere, as the
+ * 2D canvas's wires are, hears of each such frame through `moved`.
  */
 export function usePositionGlide(
   view: View,
@@ -57,6 +58,7 @@ export function usePositionGlide(
   boxes: Boxes,
   world: RefObject<HTMLElement | null>,
   lines: RefObject<readonly Line[]>,
+  moved?: () => void,
 ): PositionGlide {
   const { byId, frameById, cardById } = boxes
   /** Where a drag just left each picture and frame while the document catches up. */
@@ -111,6 +113,7 @@ export function usePositionGlide(
     }
     const touched = new Set([...shifted.current, ...by.keys()])
     shifted.current = new Set(by.keys())
+    if (touched.size) moved?.()
     const root = world.current
     if (!root || !touched.size) return
     // A line to something shifted, or just put back, is drawn between its ends as they are drawn now.
@@ -144,7 +147,7 @@ export function usePositionGlide(
         el.setAttribute('cy', String(line.end.y))
       } else el.style.translate = shift(line.tag)
     }
-  }, [world, lines])
+  }, [world, lines, moved])
 
   const gliding = useRef(0)
   const glide = useCallback(() => {
