@@ -77,7 +77,7 @@ it.each<[string, number | null, string]>([
   expect(uploads).toEqual([])
 })
 
-it('starts the server again, never a worker, on a machine opened to several people where none runs', async () => {
+it('starts the server again on the worker’s folder, never a worker, on a machine opened to several people where none runs', async () => {
   const ran: string[][] = []
   let started = false
   const older = JSON.stringify({ port: 4242, token: 't', protocol: WORKER_PROTOCOL - 1, version: '0.9.0', pid: 7 })
@@ -110,7 +110,7 @@ it('starts the server again, never a worker, on a machine opened to several peop
   await expect(transport.connect()).rejects.toThrow('服务器由 PiCreation 服务器管理，请先更新服务器')
   expect(ran.map((args) => args.slice(0, 2))).toEqual([
     ['/data/server-root/worker'],
-    ['/data/server-root', ''],
+    ['/data/server-root', '/data/worker-data'],
     ['/data/server-root/worker'],
   ])
   expect(ran[1]).toEqual(expect.arrayContaining(['/data/server/run.sh', 'serve', '--root', '/data/server-root']))

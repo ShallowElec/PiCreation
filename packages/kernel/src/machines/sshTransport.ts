@@ -193,7 +193,7 @@ export class SshTransport implements Transport {
       const { server } = this.#config
       if (server && !found) {
         // Nothing else starts a server again on a machine that restarted, as a rented one does after its idle shutdown.
-        await serveStart(remote, server.root, serveArgv(server))
+        await serveStart(remote, server.root, serveArgv(server), { workerData: workerData({ dataDir: this.#config.dataDir }) })
         closed()
         ;({ worker: found, gateway } = await status(remote, workerData(this.#config)))
         closed()

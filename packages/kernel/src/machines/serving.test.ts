@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto'
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MachineServeStep, ServerTls, SshTransportConfig } from '../shared/calls/machines'
-import { start, status } from '../ssh/bootstrap'
+import { start, status, type Remote } from '../ssh/bootstrap'
 import { run, type Connection } from '../ssh/command'
 import { fakeMachine } from '../ssh/testMachine'
 import type { MachineRecord } from './machine'
@@ -71,14 +71,34 @@ function machineOf(billing: Partial<MachineRecord>) {
   return machine
 }
 
-function serving(machine: ReturnType<typeof machineOf>) {
+function serving(machine: ReturnType<typeof machineOf>, through: Remote = remote) {
   return new MachineServing({
     machines: { machine: () => machine },
     ssh: { home: { connection: async () => ({}) as Connection }, workerArgs: [] },
     release: async () => ({ urls: [`file://${tarball.file}`], sha256: tarball.sha256 }),
     progress: (step) => steps.push(step),
-    remote: () => remote,
+    remote: () => through,
   })
+}
+
+/**
+ * The machine, whose SSH session drops once the server's start has started it, before the script that waited for it
+ * could answer; the scripts after reach the machine again only if `back`. Keeps the server's pid in `started`.
+ */
+function dropsWhileStarting(back: boolean): Remote & { started?: number } {
+  let dropped = false
+  const machine: Remote & { started?: number } = {
+    upload: (from, to, sent) => remote.upload(from, to, sent),
+    sh: async (script, args = []) => {
+      if (dropped && !back) throw new Error('ssh: connect to host gpu.example port 10309: Connection refused')
+      const said = await remote.sh(script, args)
+      if (!args.includes('serve')) return said
+      dropped = true
+      machine.started = Number(await readFile(join(serverRoot(), 'serve.pid'), 'utf8'))
+      throw new Error('Connection to gpu.example closed by remote host.')
+    },
+  }
+  return machine
 }
 
 const serverRoot = () => join(data, 'server-root')
@@ -169,6 +189,31 @@ describe.skipIf(process.platform !== 'linux')('opening a machine to several peop
     await expect(stat(join(serverRoot(), 'worker'))).rejects.toThrow()
     expect(machine.record.transport).toEqual(config)
     expect(steps.at(-1)).toMatchObject({ step: 'start', state: 'failed' })
+  })
+
+  it('stops a server whose start lost its session before the worker runs again as before', async () => {
+    await release(FAKE_RUN)
+    const machine = machineOf({ billed: true, rate: { amount: 2, currency: 'CNY' } })
+    const dropping = dropsWhileStarting(true)
+
+    await expect(serving(machine, dropping).open('m-test000000', { port: 47610, tls: { mode: 'ssh' } })).rejects.toThrow(/closed/)
+
+    expect(await status(remote, join(data, 'worker-data'))).toMatchObject({ gateway: false, worker: { token: 't' } })
+    await vi.waitFor(() => expect(() => process.kill(dropping.started!, 0)).toThrow())
+    await expect(stat(join(serverRoot(), 'worker'))).rejects.toThrow()
+    expect(machine.record.transport).toEqual(config)
+  })
+
+  it('takes a server whose start lost its session to run when the machine cannot be reached to stop it', async () => {
+    await release(FAKE_RUN)
+    const machine = machineOf({})
+
+    await expect(serving(machine, dropsWhileStarting(false)).open('m-test000000', { port: 47610, tls: { mode: 'ssh' } })).rejects.toThrow(
+      /closed/,
+    )
+
+    expect(machine.record.transport).toMatchObject({ server: { root: serverRoot() } })
+    expect(await status(remote, join(serverRoot(), 'worker'))).toMatchObject({ gateway: true, worker: { token: 't' } })
   })
 
   it('updates the server through its own update with the bundle of this version, fetched once', async () => {

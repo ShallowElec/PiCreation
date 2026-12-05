@@ -607,10 +607,10 @@ mv "$tmp" "$install"
 
 /**
  * Starts the command after the first three arguments, a server's `run.sh serve --root <root> …`, unless a server runs
- * on the root `$1`, and waits until its gateway has started the worker on `<root>/worker`. A first start in a worker's
- * place gives the worker's folder `$2`, which `<root>/worker` is made a link to, and the gateway's settings `$3`, written
- * there as `gateway.json`. A start that fails stops what it started, with its whole session, and takes both back, so
- * the worker can run there again as it did.
+ * on the root `$1`, and waits until its gateway has started the worker on `<root>/worker`. The worker's folder `$2` is
+ * what `<root>/worker` is made a link to unless it is there; a first start in a worker's place gives the gateway's
+ * settings `$3` too, written there as `gateway.json`. A start that fails stops what it started, with its whole session,
+ * and takes back what it made, so the worker can run there again as it did.
  */
 const SERVE_START = `set -eu
 ${PROCESSES}
@@ -648,6 +648,31 @@ until worker "$root/worker"; do
 done
 `
 
+/**
+ * Stops the server on root `$1`, as a start whose session dropped leaves it, and the worker its gateway runs on
+ * `<root>/worker`, each with its process group: TERM, then KILL after 30 s. A `<root>/worker` that is a link to the
+ * worker's folder of before goes, and the gateway's settings with it, so the worker can run there again as it did.
+ */
+const SERVE_STOP = `set -eu
+${PROCESSES}
+root=$1
+end() {
+  has "$1" "$2" "$3" || return 0
+  kill -TERM -- "-$1" 2>/dev/null || kill -TERM "$1" 2>/dev/null || true
+  waited=0
+  while running "$1" && [ "$waited" -lt 30 ]; do waited=$((waited + 1)); sleep 1; done
+  kill -s KILL -- "-$1" 2>/dev/null || kill -s KILL "$1" 2>/dev/null || true
+}
+end "$(cat "$root/serve.pid" 2>/dev/null || true)" --root "$root"
+end "$(cat "$root/gateway.pid" 2>/dev/null || true)" --root "$root"
+end "$(pid "$root/worker")" --data "$root/worker"
+if [ -L "$root/worker" ]; then
+  rm -f "$root/worker/gateway.json" "$root/worker/worker.json"
+  rm -f "$root/worker"
+fi
+rm -f "$root/serve.pid"
+`
+
 /** The server bundle with `release.sha256` on the machine, fetched under `dataDir` unless it is there; answers its path. */
 export async function putServer(remote: Remote, dataDir: string, release: { urls: readonly string[]; sha256: string }): Promise<string> {
   return (await remote.sh(PUT_SERVER, [dataDir, release.sha256, ...release.urls])).trim()
@@ -660,20 +685,28 @@ export async function installServer(remote: Remote, install: string, tarball: st
 
 /**
  * Starts `argv` (`<install>/run.sh serve --root <root> …`) on the machine, detached so that it outlives the session,
- * unless a server runs on `root`, and waits until its gateway's worker is ready. `handover` is the first start in the
- * place of the worker running on `workerData`, which must be stopped by then: the gateway runs the worker on that same
- * folder, its library, store and clients kept, with `settings` as its `gateway.json`. `--root` and `root` must be two
- * words of `argv`, as the server is told from other processes by them.
+ * unless a server runs on `root`, and waits until its gateway's worker is ready. The gateway runs the worker on
+ * `workerData`, the folder of the worker before it, its library, store and clients kept; a worker running there must be
+ * stopped by then. `settings`, on the first start in the worker's place, are the gateway's `gateway.json`. `--root` and
+ * `root` must be two words of `argv`, as the server is told from other processes by them.
  */
 export async function serveStart(
   remote: Remote,
   root: string,
   argv: readonly string[],
-  handover?: { workerData: string; settings: GatewayFile },
+  worker: { workerData: string; settings?: GatewayFile },
 ): Promise<void> {
   const at = argv.indexOf('--root')
   if (at < 0 || argv[at + 1] !== root) throw new Error(`the server's command line must hold --root ${root}`)
-  await remote.sh(SERVE_START, [root, handover?.workerData ?? '', handover ? JSON.stringify(handover.settings) : '', ...argv])
+  await remote.sh(SERVE_START, [root, worker.workerData, worker.settings ? JSON.stringify(worker.settings) : '', ...argv])
+}
+
+/**
+ * Stops the server on `root` and the worker its gateway runs, and takes back the link a first start made in the
+ * worker's place (`serveStart`), so the worker can be started on its folder again; nothing is left to stop otherwise.
+ */
+export async function serveStop(remote: Remote, root: string): Promise<void> {
+  await remote.sh(SERVE_STOP, [root])
 }
 
 /**

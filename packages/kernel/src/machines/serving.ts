@@ -6,7 +6,8 @@
  * clients as they were, and this computer connects to it as its admin. Only a billed machine's gateway may shut the
  * machine down (`gateway.json`), at its cost cap and when idle, as its billing here said when it was opened, which
  * then holds while this computer is off too and is not changed after (`Machine.settings`). A start that fails leaves
- * the worker running as before.
+ * the worker running as before, unless the machine could not be reached to stop the server it started: that server is
+ * then taken to run, and started again on the next connect if it does not.
  */
 import { posix } from 'node:path'
 import type { GatewayFile } from '../gateway/halt'
@@ -18,6 +19,7 @@ import {
   ownerInvite,
   putServer,
   serveStart,
+  serveStop,
   serveUpdate,
   sshRemote,
   start,
@@ -84,19 +86,33 @@ export class MachineServing {
       const server: MachineServer = { install: `${base}/server`, root: `${base}/server-root`, ...options, name: machine.record.name }
       const remote = await this.#remote(id, config)
       await step('bundle', async () => installServer(remote, server.install, await this.#bundle(remote, config.dataDir)))
-      await step('start', () =>
-        machine.rework(async () => {
+      await step('start', async () => {
+        const unknown: { error?: unknown } = {}
+        await machine.rework(async () => {
           const data = workerData(config)
           await stop(remote, data)
           try {
             await serveStart(remote, server.root, serveArgv(server), { workerData: data, settings: gatewayFile(machine.record) })
           } catch (error) {
+            // The session may have dropped while the server started, which runs on without the script that waited for
+            // it: it is stopped first, as it and the worker would both run a worker on the folder.
+            const stopped = await serveStop(remote, server.root).then(
+              () => true,
+              () => false,
+            )
+            if (!stopped) {
+              // The machine cannot be reached to tell whether it runs: it is taken to, and the next connect starts it
+              // again if it does not, on the folder it was given.
+              unknown.error = error
+              return { ...config, server }
+            }
             await start(remote, data, workerArgv(config, this.#d.ssh.workerArgs))
             throw error
           }
           return { ...config, server }
-        }),
-      )
+        })
+        if ('error' in unknown) throw unknown.error
+      })
       return opened(id, { ...config, server }, await ownerInvite(remote, server.root))
     })
   }
