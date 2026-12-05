@@ -45,8 +45,6 @@ export function machineLook(state: MachineState): { tone: Tone; label: string } 
       return { tone: 'neutral', label: '已关机' }
     case 'failed':
       return { tone: 'danger', label: '连接失败' }
-    case 'in_use':
-      return { tone: 'warn', label: `正在被 ${state.by} 使用` }
     case 'lost':
       return { tone: 'warn', label: '连接中断' }
   }
@@ -314,9 +312,9 @@ function Vram({ gpu, connected }: { gpu: GpuState['devices'][number]; connected:
   return <Meter max={gpu.totalBytes} label={label} valueText={`${gb(gpu.usedBytes)} / ${gb(gpu.totalBytes)}`} value={gpu.usedBytes} />
 }
 
-/** What connecting to the machine needs now: stop, start again, try again, or take it over from the other computer. */
+/** What connecting to the machine needs now: stop, start again, or try again. */
 function ConnectButton({ m }: { m: MachineInfo }) {
-  const connect = (takeOver?: boolean) => void api.machinesConnect(m.id, takeOver).catch(act.failed)
+  const connect = () => void api.machinesConnect(m.id).catch(act.failed)
   switch (m.state.state) {
     case 'disconnected':
       return (
@@ -328,12 +326,6 @@ function ConnectButton({ m }: { m: MachineInfo }) {
       return (
         <IconButton label="重试" onClick={() => connect()}>
           <Again />
-        </IconButton>
-      )
-    case 'in_use':
-      return (
-        <IconButton label="接管这台机器" onClick={() => connect(true)}>
-          <Link />
         </IconButton>
       )
     case 'connected':

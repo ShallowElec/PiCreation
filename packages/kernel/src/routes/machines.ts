@@ -8,7 +8,7 @@ export function machinesRoutes({ machines, adding, machineModels }: KernelParts)
     machinesAdd: (machine) => machines.add(machine),
     machinesRemove: (id) => machines.remove(id),
     machinesRename: (id, name) => machines.rename(id, name),
-    machinesConnect: (id, takeOver, ctx) => machines.connect(id, takeOver, ctx.client),
+    machinesConnect: (id, ctx) => machines.connect(id, ctx.client),
     machinesDisconnect: (id) => machines.disconnect(id),
     machineParse: (command) => adding.parse(command),
     machineScan: (target) => adding.scan(target),

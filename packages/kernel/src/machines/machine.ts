@@ -40,8 +40,8 @@ import {
   inputsOf,
   mapInputs,
   type IdleState,
+  type JobList,
   type JobSummary,
-  type WorkerClaim,
   type WorkerHello,
   type WorkerState,
 } from '../shared/calls/worker'
@@ -148,7 +148,7 @@ const SWITCH = new Unreachable('正在更新远程机器')
 /** What a run waiting for an update says. */
 const UPDATING = '正在更新远程机器'
 /**
- * How often an update waiting on jobs no run here follows, such as another computer's, looks again whether they ended;
+ * How often an update waiting on jobs no run here follows, such as another client's, looks again whether they ended;
  * the runs here say when theirs end.
  */
 const UPDATE_POLL_MS = 30_000
@@ -173,8 +173,6 @@ export interface MachineDeps {
   mirrors(): NetSettings['mirrors']
   /** The machine's downloads changed (`downloads`). */
   downloadsChanged(): void
-  /** This kernel, as workers know it: an id of its own, and the name another computer reads. */
-  client: { id: string; name: string }
   transport(config: TransportConfig): Transport
   /** The machine's record changed: its known backends or its pending messages. */
   changed(): void
@@ -219,7 +217,6 @@ const PROBLEMS: Record<MachineState['state'], (state: MachineState) => string> =
   stopped: () => '远程机器已关机',
   disconnected: () => '已断开',
   failed: (s) => `连接失败：${s.state === 'failed' ? s.reason : ''}`,
-  in_use: (s) => `正在被另一台电脑（${s.state === 'in_use' ? s.by : ''}）使用`,
 }
 
 /** Why a machine in `state` runs nothing now, in words for the user. */
@@ -583,9 +580,9 @@ export class Machine {
    * waiting out its idle time cost, asking page `client` past the budget, and stays disconnected when that is refused.
    * One already connected or being reconnected is in a session, which this does not begin again.
    */
-  async connect(takeOver = false, client?: string): Promise<void> {
+  async connect(client?: string): Promise<void> {
     const { rate, billed, name, idleMinutes = IDLE_MINUTES } = this.#record
-    if (!billed || !rate || this.#loop) return this.start(takeOver)
+    if (!billed || !rate || this.#loop) return this.start()
     const asked = this.#stops
     try {
       await this.#d.approve(
@@ -599,7 +596,7 @@ export class Machine {
           ],
           spend: async () => {
             // The answer may come after the machine was stopped, hidden or removed, as when the preference was turned off.
-            if (asked === this.#stops) this.start(takeOver)
+            if (asked === this.#stops) this.start()
             // What the machine costs is charged as it runs (`billing.ts`), not here.
             return []
           },
@@ -613,14 +610,14 @@ export class Machine {
     }
   }
 
-  /** Connects, and keeps the connection up until `stop`; with `takeOver`, also when another computer uses the worker. */
-  start(takeOver = false): void {
+  /** Connects, and keeps the connection up until `stop`. */
+  start(): void {
     this.#gone = null
     this.#d.held(this.id, this.#record.models ?? [])
     this.#loop?.abort()
     const loop = new AbortController()
     this.#loop = loop
-    void this.#keep(takeOver, loop.signal)
+    void this.#keep(loop.signal)
   }
 
   /**
@@ -753,8 +750,7 @@ export class Machine {
    * Keeps the connection up: tries again after a temporary failure, waiting longer each time, until stopped. A machine
    * that shut itself down is tried at the longest wait, as only the person starting it again brings it back.
    */
-  async #keep(takeOver: boolean, signal: AbortSignal): Promise<void> {
-    let claim = takeOver
+  async #keep(signal: AbortSignal): Promise<void> {
     let connected = false
     let stopped = false
     for (let attempt = 0; !signal.aborted; attempt++) {
@@ -765,9 +761,7 @@ export class Machine {
         if (signal.aborted) return
       } else this.#set({ state: 'connecting' })
       try {
-        const ended = await this.#connect(claim, signal, connected)
-        claim = false
-        if (ended === 'in_use') return
+        const ended = await this.#connect(signal, connected)
         connected = true
         if (ended === 'switch') {
           await this.#switch()
@@ -808,13 +802,12 @@ export class Machine {
   }
 
   /**
-   * One connection: says hello, claims the worker, sends what waited for it, then follows its events and offers its
-   * backends until the connection ends. Resolves `in_use` when another computer has the worker, `switch` when it is to
-   * be replaced by this app's, and once it was connected and went, `stopped` when the worker was shutting the machine
-   * down (`#halting`), else `lost`. A worker that speaks another protocol is only followed for the jobs it has. `again`
+   * One connection: says hello, sends what waited for the worker, then follows its events and offers its backends until
+   * the connection ends. Resolves `switch` when the worker is to be replaced by this app's, and once it was connected and
+   * went, `stopped` when the worker was shutting the machine down (`#halting`), else `lost`. A worker that speaks another protocol is only followed for the jobs it has. `again`
    * says the loop was connected before, as the log tells.
    */
-  async #connect(takeOver: boolean, loop: AbortSignal, again: boolean): Promise<'lost' | 'stopped' | 'in_use' | 'switch'> {
+  async #connect(loop: AbortSignal, again: boolean): Promise<'lost' | 'stopped' | 'switch'> {
     const connection = new AbortController()
     this.#connection = connection
     const signal = AbortSignal.any([loop, connection.signal])
@@ -839,11 +832,6 @@ export class Machine {
     const stale = updates !== undefined && (incompatible || (await updates.stale()))
     this.#update = stale ? { updates, incompatible, ready: false, switching: false } : null
     this.#record = { ...this.#record, disk: checked(diskSchema, { free: hello.free, size: hello.size }) }
-    const claim = await client.call<WorkerClaim>('workerClaim', [this.#d.client.id, this.#d.client.name, takeOver])
-    if (!claim.ok) {
-      if (this.#loop?.signal === loop) await this.stop({ state: 'in_use', by: claim.by })
-      return 'in_use'
-    }
     await this.#flush(client)
     // Opened before the state is read, so no change after it is missed; one heard before the state answered is older.
     const events = await client.stream('/events')
@@ -951,7 +939,7 @@ export class Machine {
 
   /**
    * Replaces the worker once its update is uploaded and nothing would be cut short: no run here is busy with a job
-   * (`#busy`), and the worker has none queued or running, another computer's included. New runs wait from before the
+   * (`#busy`), and the worker has none queued or running, other clients' included. New runs wait from before the
    * worker is asked, so none slips in between; the connection is then ended for the switch (`#connect`, `#switch`).
    */
   async #tryUpdate(): Promise<void> {
@@ -960,9 +948,12 @@ export class Machine {
     if (!update?.ready || update.switching || !client || this.#busy()) return
     clearTimeout(this.#updatePoll)
     update.switching = true
-    let jobs: JobSummary[]
+    let jobs: Pick<JobSummary, 'status'>[]
     try {
-      jobs = await client.call<JobSummary[]>('jobsList', [])
+      // This computer's token is the worker's admin's, so it hears every client's jobs. A worker of protocol 2, which
+      // an update replaces, lists them all as one array.
+      const listed = await client.call<JobList | JobSummary[]>('jobsList', [])
+      jobs = Array.isArray(listed) ? listed : [...listed.jobs, ...(listed.queue ?? []).map((j) => ({ status: j.state }))]
     } catch (error) {
       update.switching = false
       this.#wake()
@@ -1204,14 +1195,14 @@ export class Machine {
 
   /**
    * The worker, connecting to the machine first when nothing is: what a person's asking for something on it means.
-   * Rejects, saying why, once connecting failed, the machine works for another computer, or `signal` aborts.
+   * Rejects, saying why, once connecting failed or `signal` aborts.
    */
   async reach(signal: AbortSignal): Promise<WorkerClient> {
     if (!this.#client && !this.#loop) await this.connect()
     while (!this.#client) {
       const { state } = this.#state
       if (this.#gone !== null) throw new KernelError('unavailable', this.#gone)
-      if (state === 'failed' || state === 'in_use' || state === 'disconnected') throw new KernelError('unavailable', problemOf(this.#state))
+      if (state === 'failed' || state === 'disconnected') throw new KernelError('unavailable', problemOf(this.#state))
       if (signal.aborted) throw new KernelError('unavailable', `连不上「${this.#record.name}」：${problemOf(this.#state)}`)
       await this.#changed(signal)
     }
@@ -1400,10 +1391,7 @@ export class Machine {
     const { op } = pending
     const named = 'job' in pending ? pending.job : `under key ${pending.key}`
     try {
-      const job =
-        'job' in pending
-          ? pending.job
-          : (await client.call<JobSummary[]>('jobsList', [this.#d.client.id])).find((j) => j.key === pending.key)?.job
+      const job = 'job' in pending ? pending.job : (await client.call<JobList>('jobsList', [])).jobs.find((j) => j.key === pending.key)?.job
       if (job === undefined) return this.#d.log(`machine ${this.id}: the worker has no job ${named} to ${op}`)
       await client.call(op === 'cancel' ? 'jobsCancel' : 'jobsAck', [job])
     } catch (error) {
@@ -1576,7 +1564,7 @@ export class Machine {
       return `store:${files.get(file)?.sha256}${/^\.[a-z0-9]{1,10}$/.test(extension) ? extension : ''}`
     }
     const { dir: _dir, preview: _preview, ...asked } = mapInputs(request, stored)
-    const { job } = await client.call<{ job: string }>('jobsSubmit', [remote, asked, this.#d.client.id, key])
+    const { job } = await client.call<{ job: string }>('jobsSubmit', [remote, asked, key])
     return job
   }
 

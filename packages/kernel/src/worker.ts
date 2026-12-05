@@ -1,8 +1,9 @@
 /**
- * Worker mode, `picreation-kernel --worker`: the kernel on a GPU machine that another kernel, its client, runs pictures
- * on through an SSH tunnel. It keeps that machine's backends, model library, downloads, runtimes and plugins, and has
- * no projects, pages or agent: those stay with the client. It listens on 127.0.0.1 only and tells its client where and
- * with which token in `<data>/worker.json`, which only its user can read.
+ * Worker mode, `picreation-kernel --worker`: the kernel on a GPU machine that other kernels, its clients, run pictures
+ * on, through an SSH tunnel or on the same machine. It keeps that machine's backends, model library, downloads,
+ * runtimes and plugins, and has no projects, pages or agent: those stay with the clients. It listens on 127.0.0.1 only
+ * and tells the owner's computer where and with which token, the admin's, in `<data>/worker.json`, which only its user
+ * can read; other clients have tokens of their own (`workerClients.ts`), and any number of them run on it at once.
  */
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -26,13 +27,16 @@ import { componentsCalls } from './shared/calls/components'
 import { downloadsCalls } from './shared/calls/downloads'
 import { modelsCalls } from './shared/calls/models'
 import { runtimesCalls } from './shared/calls/runtimes'
-import { mapInputs, workerCalls, type AskedRequest, type WorkerState } from './shared/calls/worker'
+import { mapInputs, OWNER, workerCalls, type Account, type AskedRequest, type WorkerState } from './shared/calls/worker'
 import { entryOf } from './shared/models'
 import { KernelError, type CallContext, type Handlers } from './shared/rpc'
-import type { WorkerJobs } from './workerJobs'
+import type { WorkerClients } from './workerClients'
+import { callerOf, type WorkerJobs } from './workerJobs'
+import type { Asked, DownloadRequests } from './workerRequests'
+import type { WorkerUsage } from './workerUsage'
 
 /** The worker's calls and files as a client sees them; a client and a worker that differ in it do not talk. */
-export const WORKER_PROTOCOL = 2
+export const WORKER_PROTOCOL = 3
 
 /** Where a worker tells its client its port and token. */
 const WORKER_FILE = 'worker.json'
@@ -69,8 +73,8 @@ const SERVED: ReadonlySet<string> = new Set([
   'enablePlugin',
 ])
 
-/** Who a worker's downloads are for, as its queue lists them: its client, which asked for them. */
-const CLIENT = 'client'
+/** The calls on a download (`downloadsCalls`) the account that asked for it may make, as well as the admin. */
+const REQUESTER_CALLS: ReadonlySet<string> = new Set(['pauseDownload', 'resumeDownload', 'cancelDownload', 'downloadFirst'])
 
 /** What the client asks the worker to download: a request as a plugin's is checked, into the model library only. */
 const downloadSchema = requestSchema.refine((r) => r.into === 'models', {
@@ -121,12 +125,34 @@ export async function bootedAt(clock: BootClock = systemClock): Promise<number> 
 
 type Dispatch = (name: string, args: unknown, ctx: CallContext) => Promise<unknown>
 
-/** A worker's dispatch: its own calls (`workerCalls`) by `own`, the kernel's it serves by `kernel`, and no others. */
-export function workerDispatch(own: Dispatch, kernel: Dispatch): Dispatch {
+/** Whether the caller of `ctx` acts for `account`, as `clients` lists a kernel client's; the admin acts for every one. */
+const mayName = (clients: Pick<WorkerClients, 'accountsOf'>, ctx: CallContext, account: string): boolean =>
+  callerOf(ctx.principal).admin || clients.accountsOf(ctx.principal?.id ?? '').includes(account)
+
+/**
+ * A worker's dispatch: its own calls (`workerCalls`) by `own`, the kernel's it serves by `kernel`, and no others. A
+ * download's calls need `manage`, which only the admin holds; the account that asked for it may make them as well
+ * (`REQUESTER_CALLS`), and cancelling one that waits for the admin drops it.
+ */
+export function workerDispatch(
+  own: Dispatch,
+  kernel: Dispatch,
+  { clients, queue, requests }: { clients: Pick<WorkerClients, 'accountsOf'>; queue: Pick<Downloads, 'list'>; requests: DownloadRequests },
+): Dispatch {
   return async (name, args, ctx) => {
     if (Object.hasOwn(workerCalls, name)) return own(name, args, ctx)
-    if (SERVED.has(name)) return kernel(name, args, ctx)
-    throw new KernelError('not-found', `a worker has no call ${name}`)
+    if (!SERVED.has(name)) throw new KernelError('not-found', `a worker has no call ${name}`)
+    const id: unknown = REQUESTER_CALLS.has(name) && Array.isArray(args) ? args[0] : undefined
+    if (typeof id !== 'string') return kernel(name, args, ctx)
+    const requested = requests.find(id)?.account.id
+    if (requested !== undefined) {
+      if (name !== 'cancelDownload' || !mayName(clients, ctx, requested)) throw new KernelError('not-found', '没有这个下载')
+      await requests.remove(id)
+      return null
+    }
+    const owner = queue.list().find((d) => d.id === id)?.owner
+    // In-process, as the call's own scope would refuse the requester's client.
+    return kernel(name, args, owner !== undefined && mayName(clients, ctx, owner) ? {} : ctx)
   }
 }
 
@@ -164,12 +190,15 @@ export function workerRoutes({
   library,
   queue,
   idle,
+  clients,
+  requests,
+  usage,
 }: {
   version: string
   dataDir: string
   gpu: Pick<Gpu, 'devices'>
   files: Pick<FileStore, 'has' | 'path'>
-  jobs: Pick<WorkerJobs, 'claim' | 'submit' | 'cancel' | 'ack' | 'list'>
+  jobs: Pick<WorkerJobs, 'submit' | 'cancel' | 'ack' | 'list' | 'cancelAccount' | 'pause' | 'resume'>
   backends: Pick<Backends, 'checkOn' | 'describeOn'>
   /** A folder no request is made in, which a request only asked about names as its own. */
   checks: string
@@ -177,7 +206,19 @@ export function workerRoutes({
   library: Pick<ModelLibrary, 'dir' | 'list' | 'downloaded'>
   queue: Pick<Downloads, 'add'>
   idle: Pick<IdleShutdown, 'set' | 'keep' | 'soon'>
+  clients: Pick<WorkerClients, 'accountsOf' | 'setAccounts'>
+  requests: DownloadRequests
+  usage: Pick<WorkerUsage, 'totals' | 'estimate'>
 }): Handlers<typeof workerCalls> {
+  /** The account a call of `ctx`'s is for: `given`, which a kernel client must name and may; the admin's are the owner's. */
+  const accountFor = (given: Account | undefined, ctx: CallContext): Account => {
+    if (callerOf(ctx.principal).admin) {
+      if (given && given.id !== OWNER.id) throw new KernelError('forbidden', '管理客户端只能替所有者使用这台机器')
+      return OWNER
+    }
+    if (!given || !mayName(clients, ctx, given.id)) throw new KernelError('forbidden', '这个客户端不能替这个账号使用这台机器')
+    return given
+  }
   // Nothing reads the inputs of a request only asked about, so they are named in a folder of the worker's own.
   const asked = (request: AskedRequest): GenerateRequest => ({
     ...mapInputs(request, (name) => join(checks, basename(name))),
@@ -189,6 +230,11 @@ export function workerRoutes({
     const to = within(library.dir, file)
     if (await stat(to).catch(() => null)) throw new KernelError('conflict', `远程机器的模型库中已有同名文件 ${file}，没有覆盖`)
     return to
+  }
+  /** Queues `asked` for `account`, under `id` when it was requested by it; null when the library has its bytes already. */
+  const download = async (account: Account, { file, ...wanted }: Asked, id?: string) => {
+    if (held(wanted.sha256)) return null
+    return queue.add(account.id, { ...wanted, file: await target(file) }, id)
   }
   return {
     async workerHello() {
@@ -204,20 +250,46 @@ export function workerRoutes({
         now,
       }
     },
-    workerClaim: (client, name, takeOver) => jobs.claim(client, name, takeOver),
     workerState: state,
     storeHas: (sha256s) => files.has(sha256s),
-    jobsSubmit: async (backend, request, client, key) => ({ job: await jobs.submit(backend, request, client, key) }),
-    jobsCancel: (job) => jobs.cancel(job),
-    jobsAck: (job) => jobs.ack(job),
-    jobsList: (client) => jobs.list(client),
+    jobsSubmit: async (backend, request, key, account, ctx) => ({
+      job: await jobs.submit(backend, request, key, callerOf(ctx.principal), accountFor(account, ctx)),
+    }),
+    jobsCancel: (job, ctx) => jobs.cancel(job, callerOf(ctx.principal)),
+    jobsAck: (job, ctx) => jobs.ack(job, callerOf(ctx.principal)),
+    jobsList: (ctx) => jobs.list(callerOf(ctx.principal)),
+    queuePause: () => jobs.pause(),
+    queueResume: () => jobs.resume(),
+    async cancelAccount(account) {
+      await jobs.cancelAccount(account)
+      await requests.dropAccount(account)
+    },
+    clientAccounts: (id, list) => clients.setAccounts(id, list),
+    usage: ({ since }, ctx) => usage.totals(since ?? 0, (account) => mayName(clients, ctx, account)),
+    estimateGpuSeconds: (model) => usage.estimate(model),
     backendCheck: (backend, request) => backends.checkOn(backend, asked(request)),
     backendDescribe: (backend, request) => backends.describeOn(backend, asked(request)),
-    async downloadsStart(request) {
-      const { file, into: _into, ...wanted } = read(downloadSchema, request)
+    async downloadsStart(request, given, ctx) {
+      const { into: _into, ...wanted } = read(downloadSchema, request)
+      const account = accountFor(given, ctx)
+      if (callerOf(ctx.principal).admin || requests.anyone) return download(account, wanted)
+      // Answered now rather than once the admin approves: a file the library holds, and one outside its folder.
       if (held(wanted.sha256)) return null
-      return queue.add(CLIENT, { ...wanted, file: await target(file) })
+      within(library.dir, wanted.file)
+      return requests.add(account, wanted)
     },
+    downloadsRequested: (ctx) => requests.list((account) => mayName(clients, ctx, account)),
+    async downloadsApprove(id) {
+      const found = requests.find(id)
+      if (!found) throw new KernelError('not-found', '没有这个下载请求')
+      // Removed once queued, so a request refused here, as for a file there meanwhile, still waits.
+      await download(found.account, found.asked, id)
+      await requests.remove(id)
+    },
+    async downloadsDecline(id) {
+      if (!(await requests.remove(id))) throw new KernelError('not-found', '没有这个下载请求')
+    },
+    downloadsAnyone: (anyone) => requests.setAnyone(anyone),
     async libraryFromStore(sha256, file, told) {
       const model = read(toldSchema, told)
       if (held(sha256)) return

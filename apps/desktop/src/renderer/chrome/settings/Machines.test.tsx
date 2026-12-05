@@ -23,7 +23,6 @@ it.each<[MachineState, string, string]>([
   [{ state: 'disconnected' }, 'neutral', '已断开'],
   [{ state: 'stopped' }, 'neutral', '已关机'],
   [{ state: 'failed', reason: '主机密钥变了' }, 'danger', '连接失败'],
-  [{ state: 'in_use', by: '书房电脑' }, 'warn', '正在被 书房电脑 使用'],
   [{ state: 'lost', retries: 3, retryAt: NOW + 8000 }, 'warn', '连接中断'],
 ])('a machine %j shows as %s 「%s」', (state, tone, label) => {
   expect(machineLook(state)).toEqual({ tone, label })

@@ -44,10 +44,11 @@
  * relative addresses resolve against the folder it is in. Share links the page makes stay at the root (`/s/…`); routing
  * them to the kernel is the server's.
  *
- * A worker (`Kernel.files`) serves its client alone: `GET /hello`, calls, events, the inputs of its jobs as
+ * A worker (`Kernel.files`) serves its clients alone: `GET /hello`, calls, events, the inputs of its jobs as
  * `PUT /files/<sha256>` with the bytes, and of each job (see `workerJobs.ts`) its events as Server-Sent Events from
  * number `from` on at `GET /jobs/<job>/events?from=<n>`, its newest preview at `GET /jobs/<job>/preview` and the files
- * it made at `GET /jobs/<job>/<index>`, all needing `manage`; files are streamed. Every other route, the page, share
+ * it made at `GET /jobs/<job>/<index>`, all needing `run`, a job's only to the client that submitted it and the admin;
+ * files are streamed. Every other route, the page, share
  * links, pairing, the admin channel and MCP among them, is 404.
  */
 import { createReadStream, watch } from 'node:fs'
@@ -64,7 +65,7 @@ import { refusal } from './auth'
 import type { FileStore } from './fileStore'
 import type { Kernel } from './kernel'
 import { Unreachable } from './machines/client'
-import type { WorkerJobs } from './workerJobs'
+import { callerOf, type WorkerJobs } from './workerJobs'
 import { sendFetchResponse, toFetchRequest } from './mcp/fetch'
 import { mcpRefusal } from './mcp/server'
 import type { TlsFiles } from './shared/admin'
@@ -572,7 +573,7 @@ export async function serve(kernel: Kernel, { host, port, nextFree, adminSecret,
    * gigabytes. A file is sent back only as what a job made (`job`).
    */
   async function storeFile(req: IncomingMessage, res: ServerResponse, files: FileStore, key: string, principal: Principal) {
-    if (!allowed(res, principal, 'manage')) return
+    if (!allowed(res, principal, 'run')) return
     if (req.method !== 'PUT') return fail(res, 405, 'not allowed')
     const length = req.headers['content-length']
     // The length is what the disk is checked for, before a byte is written.
@@ -598,9 +599,10 @@ export async function serve(kernel: Kernel, { host, port, nextFree, adminSecret,
     path: string,
     principal: Principal,
   ) {
-    if (!allowed(res, principal, 'manage')) return
+    if (!allowed(res, principal, 'run')) return
     if (req.method !== 'GET') return fail(res, 405, 'not allowed')
     const [id = '', what = ''] = path.split('/')
+    const caller = callerOf(principal)
     if (what === 'events') {
       const from = Number(url.searchParams.get('from') ?? 0)
       if (!Number.isSafeInteger(from) || from < 0)
@@ -613,6 +615,7 @@ export async function serve(kernel: Kernel, { host, port, nextFree, adminSecret,
       const stop = jobs.events(
         id,
         from,
+        caller,
         (event) => {
           start()
           res.write(`event: job\ndata: ${JSON.stringify(event)}\n\n`)
@@ -635,12 +638,12 @@ export async function serve(kernel: Kernel, { host, port, nextFree, adminSecret,
       return
     }
     if (what === 'preview') {
-      const png = jobs.preview(id)
+      const png = jobs.preview(id, caller)
       if (!png) return fail(res, 404, 'no preview')
       return res.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' }).end(png)
     }
     const index = /^\d+$/.test(what) ? Number(what) : -1
-    const key = jobs.output(id, index)
+    const key = jobs.output(id, index, caller)
     const file = key === null ? null : await files.get(key)
     if (!file) return failCall(res, 404, 'not-found', `job ${id} made no file ${what}`)
     res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': file.size, 'cache-control': IMMUTABLE })
