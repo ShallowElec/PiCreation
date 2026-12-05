@@ -1,10 +1,10 @@
 import type { ProjectDocument } from '@picreation/core'
 import { readImage, roles, type Role } from '@picreation/kernel/shared/image'
-import { useCallback, useRef, useState, type RefObject } from 'react'
+import { useCallback, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 import * as act from '../../actions'
 import { holds, type Store } from '../../store'
 import { pinch, toWorld, type Point, type Rect } from '../camera'
-import { bounds, snap, spanned, type Guide } from '../geometry'
+import { bounds, sameGuides, snap, spanned, type Guide } from '../geometry'
 import type { LibraryState } from '../library/Library'
 import { isDoubleTap, press, TOUCH_SLOP, type Stamp } from '../touch'
 import type { View } from '../view'
@@ -38,11 +38,24 @@ interface Finger {
 }
 
 export interface GestureState {
-  /** The press going on, as last rendered. */
+  /**
+   * The press going on, as last rendered: when it began, ended or turned into another, and on each move only while it
+   * resizes a frame or draws a line, which React draws.
+   */
   gesture: Gesture | null
-  /** The press going on, for handlers that run before React renders again. */
+  /** The press going on as it is now, every move included. */
   gestureRef: RefObject<Gesture | null>
+  /** Starts, changes or ends the press, and renders the canvas with it. */
   track(next: Gesture | null): void
+  /**
+   * Moves the press on without rendering the canvas. A pan moves the camera, a drag is drawn by the position glide and
+   * a box by its own element, all outside React: rendering the whole canvas on every move cost more than a frame has.
+   */
+  follow(next: Gesture): void
+  /** Calls `listener` after every change to the press, moves included; returns what stops it. */
+  subscribe(listener: () => void): () => void
+  /** The box being dragged to select, which each move sizes directly. */
+  marquee: RefObject<HTMLDivElement | null>
   /** Where the pointer is over the canvas, on screen; null when it is elsewhere. Pasted things land there. */
   pointer: RefObject<Point | null>
 }
@@ -55,11 +68,35 @@ export function useGesture(): GestureState {
   const [gesture, setGesture] = useState<Gesture | null>(null)
   const gestureRef = useRef<Gesture | null>(null)
   const pointer = useRef<Point | null>(null)
-  const track = useCallback((next: Gesture | null) => {
-    gestureRef.current = next
-    setGesture(next)
-  }, [])
-  return { gesture, gestureRef, track, pointer }
+  const marquee = useRef<HTMLDivElement>(null)
+  const listeners = useRef(new Set<() => void>()).current
+  const follow = useCallback(
+    (next: Gesture | null) => {
+      gestureRef.current = next
+      for (const listener of listeners) listener()
+    },
+    [listeners],
+  )
+  const track = useCallback(
+    (next: Gesture | null) => {
+      follow(next)
+      setGesture(next)
+    },
+    [follow],
+  )
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      listeners.add(listener)
+      return () => void listeners.delete(listener)
+    },
+    [listeners],
+  )
+  return { gesture, gestureRef, track, follow, subscribe, marquee, pointer }
+}
+
+/** What a dragged picture lines up with, while one is dragged: re-renders only its caller, and only when they change. */
+export function useGuides({ subscribe, gestureRef }: GestureState): Guide[] | null {
+  return useSyncExternalStore(subscribe, () => (gestureRef.current?.kind === 'move' ? gestureRef.current.guides : null))
 }
 
 interface Gestures {
@@ -95,13 +132,18 @@ export function usePointerGestures(input: Gestures) {
   const { state, store, view, doc, rootRef, local, projects, placed, space, editingRef, draftRef } = input
   const { finishDraft, startDraft, enterEdit, focusLayer, scene, setSelection, setEdgeSelected, landing, dragOut } = input
   const { items, cards, frames, byId, cardById, frameById, membersOfFrame, hidden, index, selected } = scene
-  const { gestureRef, track, pointer } = state
+  const { gestureRef, track, follow, pointer } = state
   /** The fingers on the canvas, two at most, in the order they went down. */
   const fingers = useRef(new Map<number, Finger>()).current
   /** The last tap let go, which the next may make a double tap with. */
   const lastTap = useRef<Stamp | null>(null)
   /** What pressed last: a double tap is the canvas's own, so the browser's double-click after one is not taken again. */
   const lastPointer = useRef('')
+  /**
+   * What the box being dragged selected last, and the frame that will select what it holds by then: a box selects at
+   * most once a frame, and only when what it holds changed, since each selection renders the canvas.
+   */
+  const boxed = useRef<{ made: ReadonlySet<string>; frame: number }>({ made: NOTHING, frame: 0 })
 
   const onPointerDown = (e: React.PointerEvent) => {
     lastPointer.current = e.pointerType
@@ -216,7 +258,26 @@ export function usePointerGestures(input: Gestures) {
     if (!e.shiftKey) setSelection(NOTHING)
     // A finger on empty canvas moves it, as on a phone; boxing pictures in is the mouse's.
     if (e.pointerType === 'touch') track({ kind: 'pan', last: at, trail: [{ t: e.timeStamp, at }] })
-    else track({ kind: 'marquee', start: at, now: at, base: e.shiftKey ? selected : NOTHING })
+    else {
+      const base = e.shiftKey ? selected : NOTHING
+      cancelAnimationFrame(boxed.current.frame)
+      boxed.current = { made: base, frame: 0 }
+      track({ kind: 'marquee', start: at, now: at, base })
+    }
+  }
+
+  /** Selects what the box `g` holds, unless it is what it selected last. */
+  const selectBoxed = (g: Extract<Gesture, { kind: 'marquee' }>) => {
+    const box = spanned(toWorld(view.camera, g.start), toWorld(view.camera, g.now))
+    const hit = index.query(box).filter((id) => !hidden.has(id))
+    // A frame is taken only when the box holds all of it.
+    const inside = (r: Rect) => r.x >= box.x && r.y >= box.y && r.x + r.w <= box.x + box.w && r.y + r.h <= box.y + box.h
+    const framesHit = frames.filter((f) => inside(f.box)).map((f) => f.node.id)
+    const next = new Set([...g.base, ...hit, ...framesHit])
+    const { made } = boxed.current
+    if (next.size === made.size && [...next].every((id) => made.has(id))) return
+    boxed.current.made = next
+    setSelection(next)
   }
 
   const onPointerMove = (e: React.PointerEvent) => {
@@ -247,7 +308,7 @@ export function usePointerGestures(input: Gestures) {
     if (!g) return
     if (g.kind === 'pan') {
       view.setCamera({ ...view.camera, x: view.camera.x + at.x - g.last.x, y: view.camera.y + at.y - g.last.y })
-      track({ ...g, last: at, trail: [...g.trail.filter((p) => e.timeStamp - p.t < COAST_WINDOW), { t: e.timeStamp, at }] })
+      follow({ ...g, last: at, trail: [...g.trail.filter((p) => e.timeStamp - p.t < COAST_WINDOW), { t: e.timeStamp, at }] })
     } else if (g.kind === 'move') {
       const moved = g.moved || Math.hypot(at.x - g.start.x, at.y - g.start.y) > (e.pointerType === 'touch' ? TOUCH_SLOP : 3)
       if (!moved) return
@@ -261,18 +322,29 @@ export function usePointerGestures(input: Gestures) {
         ...frames.filter((f) => !moving.has(f.node.id)).map((f) => f.box),
       ]
       const snapped = box && !(e.metaKey || e.ctrlKey) ? snap({ ...box, x: box.x + raw.x, y: box.y + raw.y }, others, SNAP_EDGE / z) : null
-      track({ ...g, moved, delta: { x: raw.x + (snapped?.dx ?? 0), y: raw.y + (snapped?.dy ?? 0) }, guides: snapped?.guides ?? [] })
+      const guides = snapped?.guides ?? []
+      // The same guides kept as they were, so what draws them (useGuides) is not rendered again for nothing.
+      follow({
+        ...g,
+        moved,
+        delta: { x: raw.x + (snapped?.dx ?? 0), y: raw.y + (snapped?.dy ?? 0) },
+        guides: sameGuides(g.guides, guides) ? g.guides : guides,
+      })
     } else if (g.kind === 'resize') {
       const z = view.camera.z
       track({ ...g, size: { w: Math.max(160, g.from.w + (at.x - g.start.x) / z), h: Math.max(120, g.from.h + (at.y - g.start.y) / z) } })
     } else if (g.kind === 'marquee') {
-      const box = spanned(toWorld(view.camera, g.start), toWorld(view.camera, at))
-      const hit = index.query(box).filter((id) => !hidden.has(id))
-      // A frame is taken only when the box holds all of it.
-      const inside = (r: Rect) => r.x >= box.x && r.y >= box.y && r.x + r.w <= box.x + box.w && r.y + r.h <= box.y + box.h
-      const framesHit = frames.filter((f) => inside(f.box)).map((f) => f.node.id)
-      setSelection(new Set([...g.base, ...hit, ...framesHit]))
-      track({ ...g, now: at })
+      follow({ ...g, now: at })
+      const drawn = state.marquee.current
+      if (drawn) {
+        const r = spanned(g.start, at)
+        Object.assign(drawn.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.w}px`, height: `${r.h}px` })
+      }
+      boxed.current.frame ||= requestAnimationFrame(() => {
+        boxed.current.frame = 0
+        const now = gestureRef.current
+        if (now?.kind === 'marquee') selectBoxed(now)
+      })
     } else if (g.kind === 'link') {
       track({ ...g, at: toWorld(view.camera, at), ...landing(g.from, at, e.clientX, e.clientY, g.rewire) })
     }
@@ -305,6 +377,12 @@ export function usePointerGestures(input: Gestures) {
     const g = gestureRef.current
     track(null)
     if (!g) return
+    // Let go between frames: the box selects what it holds as it was let go.
+    if (g.kind === 'marquee' && boxed.current.frame) {
+      cancelAnimationFrame(boxed.current.frame)
+      boxed.current.frame = 0
+      selectBoxed(g)
+    }
     if (g.kind === 'pan') {
       // Thrown: keeps going at the speed of the last moment of the drag.
       const first = g.trail.find((p) => e.timeStamp - p.t < COAST_WINDOW)

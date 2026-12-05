@@ -6,7 +6,8 @@ import type { Store } from '../../store'
 import type { Rect } from '../camera'
 import { EditTool } from '../EditLayer'
 import { FrameBar } from '../FrameNode'
-import { barSide, bounds, selectionBarAnchor, type Guide } from '../geometry'
+import { barSide, bounds, selectionBarAnchor } from '../geometry'
+import { useGuides, type GestureState } from '../hooks/usePointerGestures'
 import { DraftBar, NodeBar } from '../RecipeBar'
 import { SelectionBar } from '../SelectionBar'
 import { useView, type View } from '../view'
@@ -38,7 +39,7 @@ export function BarsLayer({
   sweep,
   editing,
   byId,
-  guides,
+  gestures,
   selected,
   hidden,
   showsStatus,
@@ -77,8 +78,8 @@ export function BarsLayer({
   sweep(id: string, cells: Cell[], title: string): void
   editing: { node: string; step: string | null; held: boolean } | null
   byId: ReadonlyMap<string, Picture>
-  /** What a dragged picture lines up with, while one is dragged. */
-  guides: Guide[] | null
+  /** The press going on, whose drag shows what the dragged pictures line up with. */
+  gestures: GestureState
   selected: ReadonlySet<string>
   hidden: ReadonlyMap<string, string>
   /** The picture shows a status line under it. */
@@ -116,6 +117,7 @@ export function BarsLayer({
         key={own ?? 'draft'}
         view={view}
         rect={rect}
+        follow={own}
         others={[...byId.values()].flatMap((i) => (i.node.id === own || hidden.has(i.node.id) ? [] : [i.rect]))}
       >
         {bar}
@@ -154,7 +156,7 @@ export function BarsLayer({
       {editing && edited && !editing.held && (
         <EditTool store={store} id={editing.node} step={editing.step} rect={edited.rect} frame={edited.frame} />
       )}
-      {guides && <Guides guides={guides} />}
+      <Guides gestures={gestures} />
       {quiet && multiple.length >= 2 && multipleBox && (
         <ClearOfStatus view={view} box={multipleBox} members={multiple}>
           <SelectionBar store={store} items={multiple} onGroup={group} onCompare={compare} onTidy={tidy} />
@@ -192,7 +194,20 @@ const BAR_GAP = 12
  * (`barSide`). The bar is measured once laid out and again whenever its size changes, as when a detail tab unfolds; an
  * anchor holds one bar, its first child, for as long as it is mounted.
  */
-function RecipeAnchor({ view, rect, others, children }: { view: View; rect: Rect; others: Rect[]; children: ReactNode }) {
+function RecipeAnchor({
+  view,
+  rect,
+  follow,
+  others,
+  children,
+}: {
+  view: View
+  rect: Rect
+  /** The picture the bar is under, which it moves with while the picture glides (usePositionGlide). */
+  follow: string | null
+  others: Rect[]
+  children: ReactNode
+}) {
   const zoom = useView(view, (v) => v.camera.z)
   const root = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState<{ w: number; h: number } | null>(null)
@@ -213,6 +228,7 @@ function RecipeAnchor({ view, rect, others, children }: { view: View; rect: Rect
       ref={root}
       className="bar-anchor recipe-anchor"
       data-side={side}
+      data-follow={follow ?? undefined}
       style={
         {
           transform: `translate(${rect.x + rect.w / 2}px, ${side === 'below' ? rect.y + rect.h : rect.y}px) scale(var(--inv))`,
@@ -248,8 +264,13 @@ function ClearOfStatus({
   )
 }
 
-/** The lines that show what a dragged picture lined up with, a hairline at any zoom. */
-function Guides({ guides }: { guides: Guide[] }) {
+/**
+ * The lines that show what a dragged picture lined up with, a hairline at any zoom. Rendered on its own as they change,
+ * since the canvas is not rendered while a picture is dragged.
+ */
+function Guides({ gestures }: { gestures: GestureState }) {
+  const guides = useGuides(gestures)
+  if (!guides) return null
   return (
     <svg className="guides" width="1" height="1" aria-hidden="true">
       {guides.map((g) =>

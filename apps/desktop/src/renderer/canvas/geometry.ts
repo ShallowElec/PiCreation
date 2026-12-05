@@ -70,6 +70,12 @@ export function socketAt(target: Rect, y: number, usable: readonly Role[], socke
   return [...(usable.length ? usable : sockets)].sort((a, b) => away(a) - away(b))[0] ?? 'reference'
 }
 
+/** Halfway along a line from `from` to `to` arriving in `role`, where its tag sits. */
+export function edgeMiddle(from: Rect, to: Rect, role: Role): Point {
+  const tip = edgeEnd(to, role)
+  return { x: (from.x + from.w + tip.x) / 2, y: (from.y + from.h / 2 + tip.y) / 2 }
+}
+
 /** An edge leaves the right side of its source and arrives at the left side of its target, at its role's socket. */
 export function edgePath(from: Rect, to: Rect | Point, role?: Role): string {
   const a = { x: from.x + from.w, y: from.y + from.h / 2 }
@@ -85,6 +91,9 @@ export interface Guide {
   from: number
   to: number
 }
+
+export const sameGuides = (a: readonly Guide[], b: readonly Guide[]): boolean =>
+  a.length === b.length && a.every((g, i) => g.axis === b[i]?.axis && g.at === b[i].at && g.from === b[i].from && g.to === b[i].to)
 
 /**
  * How far to nudge `moving` so one of its edges or its middle lines up with another rect's, on each axis, when one is
