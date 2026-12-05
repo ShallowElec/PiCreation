@@ -104,16 +104,17 @@ export function sitesRoutes({
 
   /**
    * The headers a download of `url` from the site signs in with, for that URL's origin only: the token wins, as it
-   * signs in without handing the site's session cookies to the queue.
+   * signs in without handing the site's session cookies to the queue. They are `account`'s login, which their
+   * signing out forgets.
    */
   async function signedIn(
     entry: SiteEntry,
     url: string,
     cookie: string | undefined,
-    account: string | undefined,
-  ): Promise<Pick<Wanted, 'headers'>> {
+    account: string,
+  ): Promise<Pick<Wanted, 'headers' | 'account'>> {
     const credential = (await signIn(entry, account)) ?? (cookie ? { Cookie: cookie } : undefined)
-    return credential ? { headers: { [new URL(url).origin]: credential } } : {}
+    return credential ? { headers: { [new URL(url).origin]: credential }, account } : {}
   }
 
   /** The site `site` of the plugins turned on. */
@@ -189,10 +190,12 @@ export function sitesRoutes({
 
     async clearSiteLogin(site, ctx) {
       const { plugin, rule } = await siteOf(site)
+      const account = accountOf(ctx.principal)
       // Saving none removes the credential; the plugin's other credentials stay.
-      if (rule.auth) await plugins.saveCredential(plugin, rule.auth.credential, '', accountOf(ctx.principal))
-      // The site's downloads hold the token, or the window's cookie, in their headers, and downloads.json with them.
-      await queue.forget(`site:${rule.id}`)
+      if (rule.auth) await plugins.saveCredential(plugin, rule.auth.credential, '', account)
+      // The site's downloads hold the token, or the window's cookie, in their headers, and downloads.json with them;
+      // only this person's go, as everyone else's downloads from the site carry their own login.
+      await queue.forget(`site:${rule.id}`, account)
     },
 
     async downloadModel({ offer: id, files: ids = [], group: groupId, cookie }, ctx) {
