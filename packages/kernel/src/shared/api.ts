@@ -242,6 +242,8 @@ export interface Preferences {
   pluginsNoticed: boolean
   /** Runs pictures on remote machines too (`machinesList` and the rest); off until they are billed as they run. */
   remoteMachines: boolean
+  /** The canvas of bordered node cards on a quiet dot grid, which replaces the recipe bar once it is whole; off until then. */
+  canvas2d: boolean
 }
 
 export interface AgentPreferences {

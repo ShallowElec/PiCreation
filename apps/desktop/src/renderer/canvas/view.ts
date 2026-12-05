@@ -34,6 +34,8 @@ export class View {
   viewport: Viewport = { w: 1, h: 1 }
   open: Open | null = null
   pulsed: Pulse | null = null
+  /** How long, in ms, the camera's flight under way takes in all (a glide, a fly, the depth opening or closing); 0 at rest. */
+  flight = 0
   /**
    * The room, in screen px from the window's edges, that something fixed in a corner takes (the minimap), so what
    * brings a bar into sight stops short of it. Read when needed, so setting it emits nothing.
@@ -166,6 +168,8 @@ export class View {
   }
 
   #land(arrived: boolean): void {
+    // Every move of the camera starts by ending the one before, so a flight taken over is over.
+    this.flight = 0
     const landing = this.#landing
     this.#landing = null
     landing?.(arrived)
@@ -226,11 +230,14 @@ export class View {
     const from = init()
     const t0 = performance.now()
     const length = duration('glide', Math.max(0, ms))
+    this.flight = length
     const frame = (now: number) => {
       const t = length === 0 ? 1 : Math.min(1, (now - t0) / length)
       step(from, ease(t))
-      if (t >= 1) done?.()
-      else this.#animation = requestAnimationFrame(frame)
+      if (t >= 1) {
+        done?.()
+        this.flight = 0
+      } else this.#animation = requestAnimationFrame(frame)
       this.#emit()
       if (t >= 1) this.#land(true)
     }

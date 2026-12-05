@@ -10,8 +10,17 @@ export function Motion({ store }: { store: Store }) {
   return (
     <>
       <Group title="外观">
-        <Setting store={store} id="sky">
-          <Switch checked={preferences.sky} label="星空背景" onChange={(sky) => save({ sky })} />
+        {/* The 2D canvas shows the stars on its own when the canvas is empty or the camera flies; the switch keeps them. */}
+        <Setting
+          store={store}
+          id="sky"
+          note={preferences.canvas2d ? '始终在画布后方显示星空。关闭时，星空只在画布为空和镜头远距离移动时出现。' : undefined}
+        >
+          <Switch
+            checked={preferences.sky}
+            label={preferences.canvas2d ? '星空背景：始终显示' : '星空背景'}
+            onChange={(sky) => save({ sky })}
+          />
         </Setting>
       </Group>
       <Group title="动画">

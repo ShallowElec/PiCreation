@@ -156,6 +156,13 @@ export const SETTINGS = {
     ...preference('motion'),
   },
   ...animations,
+  canvas2d: {
+    section: 'labs',
+    label: '二维画布',
+    note: '正在开发的新画布：深灰点阵背景，星空只在画布为空和镜头远距离移动时出现。尚不完整。',
+    synonyms: ['2D', '新画布', '点阵', '背景', '实验'],
+    ...preference('canvas2d'),
+  },
   model: { section: 'new', label: '模型', note: '新图片使用的生成模型。', synonyms: ['默认模型', '后端'] },
   tier: { section: 'new', label: '质量档位', note: '档位越高，画面越精细，耗时也越长。', synonyms: ['质量', '档位'] },
   size: {

@@ -41,3 +41,27 @@ describe('pulse', () => {
     expect(view.pulsed).toBeNull()
   })
 })
+
+describe('flight', () => {
+  // Node has no animation frames: one every 16 ms of the fake clock.
+  beforeEach(() => {
+    vi.stubGlobal('requestAnimationFrame', (frame: (now: number) => void) => setTimeout(() => frame(performance.now()), 16))
+    vi.stubGlobal('cancelAnimationFrame', clearTimeout)
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it.each<[string, (view: View) => void]>([
+    ['lands', () => vi.advanceTimersByTime(500)],
+    ['is taken over by the user moving the camera', (view) => view.setCamera({ x: 5, y: 0, z: 1 })],
+    ['is taken over by a wheel zoom', (view) => view.zoomSmoothly(2, { x: 0, y: 0 })],
+  ])('says how long the camera flies until it %s', (_, end) => {
+    setMotion({ motion: 'normal', still: [] })
+    const view = new View()
+    void view.fly({ x: 100, y: 0, z: 1 }, 400)
+    expect(view.flight).toBe(400)
+    end(view)
+    expect(view.flight).toBe(0)
+  })
+})

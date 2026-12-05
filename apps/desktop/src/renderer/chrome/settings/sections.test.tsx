@@ -75,7 +75,7 @@ it.each([
   [
     'a member, with own and not admin, their own settings too, and no section of the machine’s or a plugin’s',
     ROLES.member,
-    ['general', 'canvas', 'motion', 'new', 'keys', 'agent', 'shares'],
+    ['general', 'canvas', 'motion', 'new', 'keys', 'agent', 'shares', 'labs'],
   ],
 ] as const)('a page shows %s', (_, scopes, ids) => {
   expect(sectionsOf([section('notes', '扩展')], [...scopes]).map((s) => s.id)).toEqual(ids)

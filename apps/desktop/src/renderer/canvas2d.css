@@ -1,0 +1,55 @@
+/*
+ * The 2D canvas of node cards (the `canvas2d` preference, which main.tsx marks on the root). Its greys keep starry's warm
+ * graphite and spend colour only on work, roles and state; the accent is starry's `--sr-star`, the text starry's
+ * `--sr-t1`…`--sr-t4`. Scoped under the mark, so the old canvas looks as it did.
+ */
+:root[data-canvas2d] {
+  --sr-canvas: #110e0b;
+  /* Grid dots; drawn by canvas/Ground.tsx, which reads the colour from here. */
+  --sr-dot: #2e2b28;
+  /* The rail, the top and bottom clusters, the inspector and the selection toolbar. */
+  --sr-chrome: #14110e;
+  --sr-card: #181411;
+  /* Menus, the add panel, the port popover and tooltips. */
+  --sr-pop: #1e1b18;
+  --sr-chip: #24211e;
+  /* Text fields, sliders' tracks, port fill and the cards' 1 px border. */
+  --sr-field: #2f2c29;
+  --sr-line-hi: #3b3936;
+  --sr-mute: #514f4d;
+
+  /* Each line role lit, on its wire, port and label, and at rest; the hues are the kernel's `roleHue` (shared/roles.ts). */
+  --sr-role-reference: oklch(0.8 0.11 265);
+  --sr-role-reference-rest: oklch(0.4 0.045 265);
+  --sr-role-init: oklch(0.8 0.11 40);
+  --sr-role-init-rest: oklch(0.4 0.045 40);
+  --sr-role-control: oklch(0.8 0.11 165);
+  --sr-role-control-rest: oklch(0.4 0.045 165);
+  --sr-role-first: oklch(0.8 0.11 330);
+  --sr-role-first-rest: oklch(0.4 0.045 330);
+  --sr-role-last: oklch(0.8 0.11 95);
+  --sr-role-last-rest: oklch(0.4 0.045 95);
+
+  /* What a port carries where it has no role, as a plugin's typed ports do. A mask is an image's colour, dashed. */
+  --sr-type-image: #c5c0b9;
+  --sr-type-image-rest: #3b3936;
+  --sr-type-video: oklch(0.8 0.11 205);
+  --sr-type-video-rest: oklch(0.4 0.045 205);
+  --sr-type-text: oklch(0.8 0.11 125);
+  --sr-type-text-rest: oklch(0.4 0.045 125);
+}
+
+:root[data-canvas2d],
+:root[data-canvas2d] body,
+:root[data-canvas2d] #root {
+  background: var(--sr-canvas);
+}
+
+/* Behind the world, one window's size: it follows the camera by drawing, not by moving. */
+.ground {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}

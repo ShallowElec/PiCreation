@@ -7,6 +7,7 @@
 import { StarField } from '@picreation/starry'
 import { createContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import type { Camera } from '../canvas/camera'
+import { useView, type View } from '../canvas/view'
 import { Finder } from '../chrome/settings/Finder'
 import { PluginsPlace } from '../chrome/settings/Plugins'
 import { groupsOf, useSections, type SectionDef } from '../chrome/settings/sections'
@@ -17,6 +18,7 @@ import { duration, motionOff } from '../motion'
 import { useStore, type Store } from '../store'
 import { Tabs } from '../ui/inputs'
 import { CANVAS, PLACE_NAMES, sectionsAt, TABBED, type Away, type Where } from './places'
+import { skyShown } from './sky'
 import { Slide } from './Slide'
 
 /** How long, in ms, the slide to or from a place takes: a camera move across one window's width. */
@@ -33,10 +35,16 @@ export const SkyContext = createContext<SkyCamera>({ follow: () => undefined })
  * The star field behind the whole stage, so the canvas and the places are under one sky. Its stars follow the canvas's
  * camera, and while the stage slides they move the same way, only a little, as far things do when a camera crosses the
  * window; a place's page dims them (shell.css). They stand still while a picture is made on this machine's GPU, and
- * hold their twinkle and drift while motion is off.
+ * hold their twinkle and drift while motion is off. When they show is `skyShown`'s; `flight` is how long the camera's
+ * flight under way takes, 0 at rest.
  */
-function useSky(store: Store, stage: RefObject<HTMLDivElement | null>, away: boolean) {
-  const shown = useStore(store, (s) => s.preferences.sky)
+function useSky(store: Store, stage: RefObject<HTMLDivElement | null>, away: boolean, flight: number) {
+  const always = useStore(store, (s) => s.preferences.sky)
+  const canvas2d = useStore(store, (s) => s.preferences.canvas2d)
+  const empty = useStore(store, (s) => Object.keys(s.doc.nodes).length === 0)
+  const shown = skyShown({ canvas2d, sky: always, empty, flight })
+  // The 2D canvas keeps the field built and paused while it is hidden, so a flight's stars show from its first frame.
+  const mounted = always || canvas2d
   const quiet = useStore(store, (s) => isLocalGpuBusy(s.runs.values(), s.doc.nodes, s.backend))
   // Renders again when the preference changes; `motionOff` also counts the system's setting under `system`.
   useStore(store, (s) => s.preferences.motion)
@@ -59,7 +67,7 @@ function useSky(store: Store, stage: RefObject<HTMLDivElement | null>, away: boo
   }, [])
   useEffect(() => {
     const element = canvas.current
-    if (!shown || !element) return
+    if (!mounted || !element) return
     const stars = new StarField(element, { band: true, parallax: 0.04 })
     field.current = stars
     sky.show()
@@ -67,14 +75,14 @@ function useSky(store: Store, stage: RefObject<HTMLDivElement | null>, away: boo
       stars.destroy()
       field.current = null
     }
-  }, [shown, sky])
+  }, [mounted, sky])
   useEffect(() => {
     field.current?.set({ still })
-  }, [still, shown])
+  }, [still, mounted])
   useEffect(() => {
-    if (quiet) field.current?.pause()
+    if (quiet || !shown) field.current?.pause()
     else field.current?.resume()
-  }, [quiet, shown])
+  }, [quiet, shown, mounted])
   // Read from the stage each frame while it moves, so the stars keep with the slide, a reversed one too.
   useEffect(() => {
     let frame = 0
@@ -89,15 +97,22 @@ function useSky(store: Store, stage: RefObject<HTMLDivElement | null>, away: boo
     step()
     return () => cancelAnimationFrame(frame)
   }, [away, stage, sky])
-  return { shown, canvas, sky }
+  return { mounted, shown, canvas, sky }
 }
 
-export function Stage({ store, children }: { store: Store; children: ReactNode }) {
+export function Stage({ store, view, children }: { store: Store; view: View; children: ReactNode }) {
   const where = useStore(store, (s) => s.place)
   const away = where.place !== 'canvas'
   const ms = duration('place', SLIDE_MS)
   const stage = useRef<HTMLDivElement>(null)
-  const { shown: starry, canvas, sky } = useSky(store, stage, away)
+  // The slide to or from a place is a flight of the camera across one window, as long as the slide.
+  const [slide, setSlide] = useState({ away, ms: 0 })
+  if (slide.away !== away) setSlide({ away, ms })
+  const flight = Math.max(
+    useView(view, (v) => v.flight),
+    slide.ms,
+  )
+  const { mounted: starry, shown: starsShown, canvas, sky } = useSky(store, stage, away, flight)
   // The place drawn beside the canvas: the one asked for, and while the stage slides home, the one it leaves.
   const [shown, setShown] = useState<Where | null>(null)
   if (away && shown !== where) setShown(where)
@@ -120,13 +135,16 @@ export function Stage({ store, children }: { store: Store; children: ReactNode }
 
   return (
     <SkyContext value={sky}>
-      {starry && <canvas ref={canvas} className="sky" aria-hidden="true" />}
+      {/* Hidden, not unmounted, so the field keeps its size and its stars for when it shows again. */}
+      {starry && <canvas ref={canvas} className="sky" aria-hidden="true" style={starsShown ? undefined : { visibility: 'hidden' }} />}
       <div
         ref={stage}
         className={`stage${away ? ' away' : ''}`}
         style={{ transitionDuration: `${ms}ms` }}
         onTransitionEnd={(e) => {
-          if (e.target === e.currentTarget && !away) setShown(null)
+          if (e.target !== e.currentTarget) return
+          setSlide({ away, ms: 0 })
+          if (!away) setShown(null)
         }}
       >
         <div inert={away}>{children}</div>
