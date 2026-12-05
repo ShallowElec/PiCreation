@@ -1169,7 +1169,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         const forwarded = serverAdmin.forwarded(name, args, ctx)
         if (forwarded) return serverAdmin.call(forwarded.name, forwarded.args, ctx.principal)
         const answer = await answerHere(name, args, ctx)
-        return name === 'session' ? serverAdmin.session(answer as SessionInfo, ctx.principal) : answer
+        if (name !== 'session') return answer
+        const started = serverAdmin.session(answer as SessionInfo, ctx.principal)
+        // The worker's plugins carry its own account's keys; a person sees theirs, as their stream shows them.
+        return { ...started, plugins: personal('plugins', started.plugins, { principal: ctx.principal, client: ctx.client }) }
       }
     : answerHere
   // What the people using a worker see of it, which every client hears as it changes, and each asks for with its own

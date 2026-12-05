@@ -556,8 +556,11 @@ it('gives a page that may only look the server’s state and not the downloads o
 const OWNER_PAGE: Principal = { id: 'o', name: '主', kind: 'person', scopes: [...ROLES.owner], account: 'o', createdAt: 0, expiresAt: null }
 const MEMBER_PAGE: Principal = { ...OWNER_PAGE, id: 'm', name: '成员', scopes: [...ROLES.member], account: 'm' }
 
-/** Plugin `id` at `version` packed as an archive, with a choice setting `quality` of `low` or `high`; answers its file. */
-async function pluginArchive(id: string, version = '1.0.0'): Promise<string> {
+/**
+ * Plugin `id` at `version` packed as an archive, with a choice setting `quality` of `low` or `high` and what `more`
+ * declares; answers its file.
+ */
+async function pluginArchive(id: string, version = '1.0.0', more: Record<string, unknown> = {}): Promise<string> {
   const folder = await mkdtemp(join(dir, 'archive-'))
   await mkdir(join(folder, 'plugin'))
   const manifest = {
@@ -577,6 +580,7 @@ async function pluginArchive(id: string, version = '1.0.0'): Promise<string> {
           ],
         },
       },
+      ...more,
     },
   }
   await writeFile(join(folder, 'plugin', 'manifest.json'), JSON.stringify(manifest))
@@ -671,6 +675,30 @@ it('gives an owner’s page the worker’s plugins and a member’s none of them
     )
     expect(((await kernel.dispatch('session', [], { principal: MEMBER_PAGE })) as Session).plugins.plugins).toEqual([])
   })
+})
+
+it('shows an owner’s page their own keys of a plugin whose keys are each person’s, not those the worker holds', async () => {
+  const credentials = { token: { type: 'text', title: '令牌' } }
+  const archive = await pluginArchive('test.personal', '1.0.0', { sites: ['sites/test.json'], credentials })
+  await onServer(
+    async (kernel) => {
+      let heard = false
+      kernel.on(
+        'plugins',
+        ({ plugins }) => (heard ||= !!plugins.find((p) => p.id === 'test.personal')?.credentials.some((c) => c.saved)),
+        OWNER_PAGE,
+      )
+      const source = await kernel.uploadPluginArchive(createReadStream(archive), OWNER_PAGE)
+      await kernel.dispatch('installPlugin', [source], { principal: OWNER_PAGE })
+      await worker.dispatch('saveCredential', ['test.personal', 'token', 'kept-on-the-worker'], {})
+      // The kernel has the worker's plugins, its owner's key among them, and loaded the plugin itself.
+      await vi.waitFor(() => expect(heard).toBe(true))
+      await vi.waitFor(async () => expect((await kernel.session()).plugins.plugins.map((p) => p.id)).toContain('test.personal'))
+      const { plugins } = (await kernel.dispatch('session', [], { principal: OWNER_PAGE })) as Session
+      expect(plugins.plugins.find((p) => p.id === 'test.personal')?.credentials).toMatchObject([{ key: 'token', saved: false }])
+    },
+    [join(dir, 'data', 'installed-plugins')],
+  )
 })
 
 it('tells the pages of a kernel on the server when its owner updated a plugin the kernel runs', async () => {
