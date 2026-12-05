@@ -34,9 +34,10 @@ import { MachineDrafts, nodeRelease, probeTargets } from './machines/adding'
 import { makeBundle, type Bundle } from './machines/bundle'
 import { LEDGER, Ledger } from './ledger'
 import { projectCharge } from './machines/billing'
-import { Machines } from './machines/machines'
+import { backoff, Machines } from './machines/machines'
 import { MachineModels } from './machines/models'
 import { SshHome } from './machines/ssh'
+import { ServerTunnels } from './machines/tunnels'
 import { mcpHandler } from './mcp/server'
 import { skillsIn } from './mcp/skills'
 import { ModelLibrary } from './modelLibrary'
@@ -847,6 +848,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         }
       : {}),
   })
+  const tunnels = new ServerTunnels({
+    connection: (server) => ssh.home.connection(server.alias, server),
+    retryMs: backoff,
+    log: (message) => logs.add('kernel', 'warn', message),
+  })
   const machineModels = new MachineModels({
     machine: (id) => machines.machine(id),
     models: () => library.state().models,
@@ -1096,6 +1102,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     machines,
     adding,
     machineModels,
+    tunnels,
     downloads,
     library,
     queue,
@@ -1321,7 +1328,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       // The plugins and the machines stop first, so no backend hears its runs cancelled: they are kept and picked up at
       // the next start. The session closes in the same tick, before its runs hear their requests fail, so it keeps them
       // rather than forgetting them as failed.
-      const disconnected = machines.close().then(() => ssh.home.close())
+      const disconnected = Promise.all([machines.close(), tunnels.closeAll()]).then(() => ssh.home.close())
       const stopped = plugins.stop()
       const closing = session?.close(true)
       await stopped

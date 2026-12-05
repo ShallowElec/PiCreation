@@ -4,6 +4,10 @@
  * the server's origin alone, as `Authorization`, never in a URL. Adding one reads the server's certificate in a
  * throwaway session first: it must match the invite's fingerprint, or, with none, the user compares and trusts it,
  * unless a public authority vouches for it. Main's own requests to a server go through its session, pin and all.
+ *
+ * A server reached over SSH is at the local end of a tunnel this machine's kernel keeps (`sshTunnel`), its host keys
+ * pinned there standing for the certificate's pin. The tunnel is open while the server is the one chosen and shown, or
+ * while main asks it something, and closed otherwise.
  */
 import { randomBytes } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -14,8 +18,19 @@ import { PROTOCOL } from '@picreation/kernel/shared/api'
 import { ASSET_ID } from '@picreation/kernel/shared/image'
 import { cleanName } from '@picreation/kernel/shared/delivery'
 import { CLIENT_HEADER } from '@picreation/kernel/shared/rpc'
-import type { ServerAdded, ServerProblem, ServerStatus } from '../shared/shell'
-import { parseInvite, pinOf, protocolProblem, ServerList, verdict, withToken, type Keychain, type ServerEntry } from './serverList'
+import type { SshServer } from '@picreation/kernel/shared/calls/machines'
+import type { ServerAdded, ServerProblem, ServerStatus, SshLogin } from '../shared/shell'
+import {
+  parseInvite,
+  pinOf,
+  protocolProblem,
+  ServerList,
+  verdict,
+  withToken,
+  type Invite,
+  type Keychain,
+  type ServerEntry,
+} from './serverList'
 
 const HELLO_MS = 10_000
 /** A project's picture on a server, which a drag out may fetch. */
@@ -25,11 +40,29 @@ const UPLOAD = /^\/p\/[0-9a-f]{16}\/(assets|projects\/import)$/
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
+/** This machine's kernel's tunnels to servers reached over SSH. */
+export interface Tunnels {
+  /** Opens the tunnel to `server`, on `local` when that port is free, and answers its port. */
+  open(server: SshServer, local?: number): Promise<number>
+  close(alias: string): Promise<void>
+}
+
 /** The server's answer, or its error as the gateway words it. */
 async function answer<T>(res: Response): Promise<T> {
   const body = (await res.json()) as T & { error?: string }
   if (!res.ok) throw new Error(body.error ?? `服务器返回了 ${res.status}`)
   return body
+}
+
+/** Redeems `invite` at `origin` through session `probe`, signing this desktop in. */
+async function redeem(probe: Session, origin: string, invite: Invite) {
+  return answer<{ token: string; account: ServerEntry['account'] }>(
+    await probe.fetch(`${origin}/i/${invite.id}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', [CLIENT_HEADER]: 'desktop' },
+      body: JSON.stringify({ code: invite.code, name: hostname(), kind: 'desktop' }),
+    }),
+  )
 }
 
 export class Servers {
@@ -44,15 +77,45 @@ export class Servers {
   readonly #fetched = new Map<string, string>()
   readonly #temp: string
   readonly #ownProxy: (session: Session) => Promise<void>
+  readonly #tunnels: Tunnels
+  /** How many of main's asks are under way, by server reached over SSH, each keeping its tunnel open. */
+  readonly #asking = new Map<string, number>()
 
   /**
    * `ownProxy` takes a session out of the proxy the user set for this machine's kernel: a server is reached the way the
    * system reaches it, whether or not this machine's kernel runs.
    */
-  constructor(file: string, keychain: Keychain, temp: string, ownProxy: (session: Session) => Promise<void>) {
+  constructor(file: string, keychain: Keychain, temp: string, ownProxy: (session: Session) => Promise<void>, tunnels: Tunnels) {
     this.list = new ServerList(file, keychain)
     this.#temp = temp
     this.#ownProxy = ownProxy
+    this.#tunnels = tunnels
+  }
+
+  /**
+   * Runs `ask` on server `entry` as it is reachable now: one reached over SSH through its tunnel, opened first, and
+   * moved to the tunnel's port when its own was taken.
+   */
+  async #reach<T>(entry: ServerEntry, ask: (at: ServerEntry) => Promise<T>): Promise<T> {
+    const { ssh } = entry
+    if (!ssh) return ask(entry)
+    this.#asking.set(entry.id, (this.#asking.get(entry.id) ?? 0) + 1)
+    try {
+      const url = `http://127.0.0.1:${await this.#tunnels.open(ssh, Number(new URL(entry.url).port))}`
+      return await ask(url === entry.url ? entry : await this.list.move(entry.id, url))
+    } finally {
+      const left = (this.#asking.get(entry.id) ?? 1) - 1
+      if (left) this.#asking.set(entry.id, left)
+      else this.#asking.delete(entry.id)
+      await this.#settle(entry)
+    }
+  }
+
+  /** Closes the tunnel of server `entry` unless the window is on it, or on its way there, or main is asking it something. */
+  async #settle(entry: ServerEntry): Promise<void> {
+    if (!entry.ssh || this.#asking.has(entry.id)) return
+    if (this.list.current?.id === entry.id && !this.problems.has(entry.id)) return
+    await this.#tunnels.close(entry.ssh.alias)
   }
 
   /**
@@ -99,32 +162,46 @@ export class Servers {
   async choose(id: string | null): Promise<void> {
     if (id !== null && !this.list.get(id)) throw new Error('没有这台服务器')
     for (const [server, problem] of this.problems) if (problem.kind !== 'certificate') this.problems.delete(server)
+    const before = this.list.current
     await this.list.choose(id)
+    if (before) await this.#settle(before)
+  }
+
+  /** Keeps why server `entry` could not be shown, as the window goes back to 本机, and closes its tunnel. */
+  async unreachable(entry: ServerEntry, error: unknown): Promise<void> {
+    if (!this.problems.has(entry.id)) this.problems.set(entry.id, { kind: 'unreachable', message: message(error) })
+    await this.#settle(entry)
   }
 
   /**
-   * Gets server `entry` ready to show: its session, and its `/hello` read through it. One that speaks another protocol
-   * than this app is refused, keeping why, rather than shown to fail in ways the person cannot act on.
+   * Gets server `entry` ready to show: its tunnel, its session, and its `/hello` read through it; answers the entry as
+   * it is now. One that speaks another protocol than this app is refused, keeping why, rather than shown to fail in
+   * ways the person cannot act on.
    */
-  async open(entry: ServerEntry): Promise<void> {
-    const hello = await answer<{ protocol?: number }>(await this.#fetch(entry, '/hello', { signal: AbortSignal.timeout(HELLO_MS) }))
-    const problem = protocolProblem(hello.protocol, PROTOCOL)
-    if (!problem) return
-    this.problems.set(entry.id, problem)
-    throw new Error(problem.message)
+  open(entry: ServerEntry): Promise<ServerEntry> {
+    return this.#reach(entry, async (at) => {
+      const hello = await answer<{ protocol?: number }>(await this.#fetch(at, '/hello', { signal: AbortSignal.timeout(HELLO_MS) }))
+      const problem = protocolProblem(hello.protocol, PROTOCOL)
+      if (!problem) return at
+      this.problems.set(entry.id, problem)
+      throw new Error(problem.message)
+    })
   }
 
   async status(id: string): Promise<ServerStatus> {
     const entry = this.list.get(id)
     if (!entry) throw new Error('没有这台服务器')
     try {
-      const res = await this.#fetch(entry, '/hello', { signal: AbortSignal.timeout(HELLO_MS) })
-      if (res.ok) {
-        const problem = protocolProblem(((await res.json()) as { protocol?: number }).protocol, PROTOCOL)
+      const hello = await this.#reach(entry, async (at) => {
+        const res = await this.#fetch(at, '/hello', { signal: AbortSignal.timeout(HELLO_MS) })
+        return res.ok ? ((await res.json()) as { protocol?: number }) : null
+      })
+      if (hello) {
+        const problem = protocolProblem(hello.protocol, PROTOCOL)
         if (problem) this.problems.set(id, problem)
         else this.problems.delete(id)
       }
-      return res.ok ? 'online' : 'offline'
+      return hello ? 'online' : 'offline'
     } catch (error) {
       if (this.problems.get(id)?.kind === 'certificate') return 'changed'
       console.error(`[servers] ${entry.url} did not answer: ${message(error)}`)
@@ -156,29 +233,52 @@ export class Servers {
       throw new Error(`没能连接 ${invite.origin}：${message(error)}`, { cause: error })
     }
     if (hello.server !== true) throw new Error(`${invite.origin} 不是 PiCreation 服务器`)
-    const issued = await answer<{ token: string; account: ServerEntry['account'] }>(
-      await probe.fetch(`${invite.origin}/i/${invite.id}`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', [CLIENT_HEADER]: 'desktop' },
-        body: JSON.stringify({ code: invite.code, name: hostname(), kind: 'desktop' }),
-      }),
-    )
+    const issued = await redeem(probe, invite.origin, invite)
     const server = { url: invite.origin, name: hello.name ?? host, account: issued.account, ...(expected && { spki: expected }) }
     const entry = await this.list.add(server, issued.token)
     this.problems.delete(entry.id)
     return { state: 'added', id: entry.id }
   }
 
+  /**
+   * Signs this desktop in with the invite in `text` at a server reached over SSH as `login`, through a tunnel to the
+   * port of the invite's link on the server's own loopback; answers the server's id. The tunnel closes after: the window
+   * opens it again once it moves there.
+   */
+  async addSsh(text: string, login: SshLogin): Promise<string> {
+    const invite = parseInvite(text)
+    const link = new URL(invite.origin)
+    // A gateway that speaks HTTPS would need its certificate pinned as well, and the tunnel already hides the traffic.
+    if (link.protocol !== 'http:') throw new Error('经 SSH 连接的服务器要用 --tls none 启动，它的邀请链接形如 http://127.0.0.1:端口/i/…')
+    const ssh: SshServer = { ...login, remote: Number(link.port || 80) }
+    const url = `http://127.0.0.1:${await this.#tunnels.open(ssh)}`
+    try {
+      const probe = session.fromPartition(`probe-${randomBytes(8).toString('hex')}`)
+      const hello = await answer<{ server?: boolean; name?: string }>(
+        await probe.fetch(`${url}/hello`, { signal: AbortSignal.timeout(HELLO_MS) }),
+      )
+      if (hello.server !== true) throw new Error(`${login.host} 上的端口 ${ssh.remote} 不是 PiCreation 服务器`)
+      const issued = await redeem(probe, url, invite)
+      const entry = await this.list.add({ url, name: hello.name ?? login.host, account: issued.account, ssh }, issued.token)
+      this.problems.delete(entry.id)
+      return entry.id
+    } finally {
+      await this.#tunnels.close(ssh.alias)
+    }
+  }
+
   /** Signs this desktop out at server `id`, then forgets the server and its session; false when the server was not told. */
   async remove(id: string): Promise<boolean> {
     const entry = this.list.get(id)
     if (!entry) return true
-    const told = await this.#fetch(entry, '/gateway/rpc/devices.remove', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify([entry.deviceId]),
-      signal: AbortSignal.timeout(HELLO_MS),
-    }).then(
+    const signOut = (at: ServerEntry) =>
+      this.#fetch(at, '/gateway/rpc/devices.remove', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify([entry.deviceId]),
+        signal: AbortSignal.timeout(HELLO_MS),
+      })
+    const told = await this.#reach(entry, signOut).then(
       (res) => res.ok,
       (error: unknown) => {
         console.error(`[servers] could not sign out at ${entry.url}: ${message(error)}`)
@@ -188,6 +288,7 @@ export class Servers {
     await session.fromPartition(this.partition(entry)).clearStorageData()
     await this.list.remove(id)
     this.problems.delete(id)
+    await this.#settle(entry)
     return told
   }
 

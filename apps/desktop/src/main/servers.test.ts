@@ -2,7 +2,8 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { Servers } from './servers'
+import { PROTOCOL } from '@picreation/kernel/shared/api'
+import { Servers, type Tunnels } from './servers'
 
 // A server's session refuses its certificate as the network service does once a refusal is kept: without asking again;
 // a test that needs the server to answer serves `served` instead.
@@ -25,6 +26,37 @@ vi.mock('electron', () => ({
 const OLD = '35F9-C4DE-7819-F3D9-C589-B154-38C0-4921'
 const NEW = 'A1B2-0000-1111-2222-3333-4444-5555-6666'
 const keychain = { seal: (text: string) => Promise.resolve(text), open: (sealed: string) => Promise.resolve(sealed) }
+const TOKEN = `pd_00112233aabbccdd_${'x'.repeat(43)}`
+const account = { id: 'a1', name: '小林', role: 'member' as const }
+
+/** This machine's kernel's tunnels as the test sees them: which are open, each on `port`. */
+function fakeTunnels(port = 5000) {
+  const open = new Set<string>()
+  const tunnels: Tunnels = {
+    open: (server) => {
+      open.add(server.alias)
+      return Promise.resolve(port)
+    },
+    close: (alias) => Promise.resolve(void open.delete(alias)),
+  }
+  return { tunnels, open }
+}
+
+async function serversIn(tunnels: Tunnels = fakeTunnels().tunnels) {
+  const folder = await mkdtemp(join(tmpdir(), 'servers-'))
+  folders.push(folder)
+  return new Servers(join(folder, 'servers.json'), keychain, folder, () => Promise.resolve(), tunnels)
+}
+
+/** Servers with one reached over SSH, at the local end of a tunnel last on port 5000. */
+async function sshServer(port?: number) {
+  const fake = fakeTunnels(port)
+  const servers = await serversIn(fake.tunnels)
+  const ssh = { alias: 'm-abcdefghij', host: 'gpu.example', port: 22, user: 'root', remote: 8443 }
+  const { id } = await servers.list.add({ url: 'http://127.0.0.1:5000', name: 'GPU', account, ssh }, TOKEN)
+  net.served = { '/hello': JSON.stringify({ server: true, protocol: PROTOCOL }) }
+  return { servers, id, open: fake.open }
+}
 
 const folders: string[] = []
 afterEach(async () => {
@@ -34,14 +66,8 @@ afterEach(async () => {
 
 /** Servers kept in a new folder, with one signed in to and pinned to `OLD`. */
 async function oneServer() {
-  const folder = await mkdtemp(join(tmpdir(), 'servers-'))
-  folders.push(folder)
-  const servers = new Servers(join(folder, 'servers.json'), keychain, folder, () => Promise.resolve())
-  const account = { id: 'a1', name: '小林', role: 'member' as const }
-  const { id } = await servers.list.add(
-    { url: 'https://gpu.example.com', name: 'GPU', spki: OLD, account },
-    `pd_00112233aabbccdd_${'x'.repeat(43)}`,
-  )
+  const servers = await serversIn()
+  const { id } = await servers.list.add({ url: 'https://gpu.example.com', name: 'GPU', spki: OLD, account }, TOKEN)
   return { servers, id }
 }
 
@@ -98,4 +124,33 @@ it('drags out each picture’s own bytes when two pictures share a name', async 
 
   expect(await readFile(servers.fetched(first), 'utf8')).toBe('first picture')
   expect(servers.fetched(first).endsWith('灯塔.png')).toBe(true)
+})
+
+it('keeps the tunnel of the server the window is on open, and closes it once the window leaves', async () => {
+  const { servers, id, open } = await sshServer()
+  await servers.choose(id)
+
+  await servers.open(servers.list.get(id)!)
+  const shown = [...open]
+  await servers.choose(null)
+
+  expect(shown).toEqual(['m-abcdefghij'])
+  expect(open.size).toBe(0)
+})
+
+it('opens the tunnel of a server the window is not on only while asking it', async () => {
+  const { servers, id, open } = await sshServer()
+
+  expect(await servers.status(id)).toBe('online')
+  expect(open.size).toBe(0)
+})
+
+it('moves a server reached over SSH to the port its tunnel opened on', async () => {
+  const { servers, id } = await sshServer(5001)
+  await servers.choose(id)
+
+  const shown = await servers.open(servers.list.get(id)!)
+
+  expect(shown.url).toBe('http://127.0.0.1:5001')
+  expect(servers.list.get(id)?.url).toBe('http://127.0.0.1:5001')
 })
