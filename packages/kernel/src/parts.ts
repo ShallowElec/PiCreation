@@ -37,6 +37,8 @@ import type { Workspace } from './workspace'
 
 export interface KernelParts {
   version: string
+  /** The path the kernel is served under, which the addresses it hands out start with. */
+  base: string
   dataDir: string
   emit<C extends Channel>(channel: C, payload: Events[C]): void
   prefs: PrefsStore

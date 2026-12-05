@@ -2,8 +2,10 @@
  * Gives plugins' page modules the page's own React, React DOM and starry. The page imports those modules at run time
  * from the kernel (`/plugins/<id>/ui/`), outside the build, and a second copy of React in the page would break hooks.
  * Each shared package is a module at a fixed address, `/<assets>/shared/<name>.js`, that re-exports the very module the
- * app's code uses, and an import map in index.html points the bare names at those addresses. The import map is an
- * inline script, so its hash goes into the page's CSP, which keeps refusing every other inline script.
+ * app's code uses, and an import map in index.html points the bare names at those addresses. The map's addresses are
+ * relative, `./<assets>/shared/<name>.js`, as the page's own scripts are: under a base such as `/p/<project>/` both
+ * resolve to the same files there, so a plugin gets the very React the page runs. The import map is an inline script,
+ * so its hash goes into the page's CSP, which keeps refusing every other inline script.
  */
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
@@ -94,7 +96,7 @@ export function sharedModules(): Plugin {
       handler(html, { path }) {
         // The share page runs no plugin code.
         if (path !== '/index.html') return html
-        return withImportMap(html, JSON.stringify({ imports: Object.fromEntries(SPECIFIERS.map((s) => [s, address(s)])) }))
+        return withImportMap(html, JSON.stringify({ imports: Object.fromEntries(SPECIFIERS.map((s) => [s, `.${address(s)}`])) }))
       },
     },
   }

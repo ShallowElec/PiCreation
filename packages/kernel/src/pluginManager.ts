@@ -127,6 +127,8 @@ interface EventGate {
 export interface PluginManagerOptions {
   /** Plugins' own data goes under plugins/<id> here, and the plugins the user installs beside it. */
   dataDir: string
+  /** The path the kernel is served under, which page modules' addresses start with; `/` when not given. */
+  base?: string
   /** The plugins that come with the app: they can be turned off but not removed. */
   builtIn?: string
   /** Ids of plugins in `builtIn` that are not loaded at all, as the demo backend is outside tests. */
@@ -387,7 +389,7 @@ export class PluginManager {
           // A module, once imported, is kept by its address, as are the files it imports by relative paths: the version
           // in the path makes a page import a new version afresh, those files included.
           ...(ui && this.#uiFolder(found)
-            ? { ui: { entry: `/plugins/${manifest.id}@${manifest.version}/ui/${encodeURIComponent(basename(ui))}` } }
+            ? { ui: { entry: `${this.#o.base ?? '/'}plugins/${manifest.id}@${manifest.version}/ui/${encodeURIComponent(basename(ui))}` } }
             : {}),
         }
       }),

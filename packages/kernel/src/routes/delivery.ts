@@ -17,17 +17,23 @@ export interface Download {
 /** How long, in ms, an address from `prepareDownload` works. */
 const DOWNLOAD_MS = 10 * 60 * 1000
 
-/** The downloads `prepareDownload` readied, which the kernel serves outside the calls, at `/export/<id>/…`. */
+/** The downloads `prepareDownload` readied, which the kernel serves outside the calls, at `<base>export/<id>/…`. */
 export class PreparedDownloads {
   readonly #ready = new Map<string, { expires: number } & Download>()
+  readonly #base: string
 
-  /** Keeps `download` for a while and returns its id. */
+  /** `base` is the path the kernel is served under. */
+  constructor(base: string) {
+    this.#base = base
+  }
+
+  /** Keeps `download` for a while and returns the address it is served at. */
   add(download: Download): string {
     const now = Date.now()
     for (const [id, d] of this.#ready) if (d.expires < now) this.#ready.delete(id)
     const id = randomUUID()
     this.#ready.set(id, { ...download, expires: now + DOWNLOAD_MS })
-    return id
+    return `${this.#base}export/${id}/${encodeURIComponent(download.name)}`
   }
 
   /** The download `id`; null once it expired. */
@@ -88,7 +94,7 @@ export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads):
           send: async (write) => write(await contactSheet(pictures, options)),
         }
       } else throw new KernelError('invalid', `the options are not those of a ${kind} download`)
-      return `/export/${prepared.add(download)}/${encodeURIComponent(download.name)}`
+      return prepared.add(download)
     },
     async createShare(picks, title) {
       const s = current()

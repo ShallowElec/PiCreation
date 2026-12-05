@@ -84,7 +84,7 @@ export function ExternalAgents() {
       </Group>
       <Group title="技能">
         <Row label="PiCreation 技能" note="通过 MCP 连接的客户端会自动读到它；把技能装成文件的客户端，下载后放进它的技能文件夹。">
-          <button className="link" onClick={() => download('/skills/picreation/SKILL.md', 'SKILL.md')}>
+          <button className="link" onClick={() => download('skills/picreation/SKILL.md', 'SKILL.md')}>
             下载 SKILL.md
           </button>
         </Row>

@@ -9,7 +9,7 @@ import { SKILLS_DIR } from '@picreation/agent/skills'
 import type { NodeRecord } from '@picreation/core'
 import sharp from 'sharp'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import { RPC_BODY_LIMIT, serve, type Server } from './http'
+import { basePath, RPC_BODY_LIMIT, serve, type Server } from './http'
 import { FORMAT } from './formats'
 import { createKernel, type Kernel } from './kernel'
 import { bindCalls } from './routes'
@@ -1159,4 +1159,136 @@ describe('pairing a device', () => {
       await own.close()
     }
   })
+})
+
+describe('under a base', () => {
+  let based: Kernel
+  let served: Server
+  let origin = ''
+  /** A picture in the based kernel's project. */
+  let asset = ''
+
+  beforeAll(async () => {
+    // A site plugin with an icon, beside the plugins the kernel at the root has.
+    const site = join(dir, 'based-plugins', 'site')
+    await mkdir(join(site, 'icons'), { recursive: true })
+    await writeFile(join(site, 'icons', 'hub.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>')
+    await writeFile(
+      join(site, 'hub.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        id: 'hub',
+        name: 'Hub',
+        icon: 'icons/hub.svg',
+        home: 'https://hub.example/',
+        hosts: ['hub.example'],
+        pages: [
+          {
+            id: 'model',
+            match: { hostname: 'hub.example', pathname: '/m/:id' },
+            requests: { model: { url: 'https://hub.example/api/{{params.id}}' } },
+            offer: {
+              card: { name: '{{model.name}}' },
+              files: { each: 'model.files[]', as: 'f', name: '{{f.name}}', path: '{{f.name}}', url: 'https://hub.example/{{f.name}}' },
+            },
+          },
+        ],
+      }),
+    )
+    await writeFile(
+      join(site, 'manifest.json'),
+      JSON.stringify({
+        schemaVersion: 2,
+        id: 'acme.hub',
+        version: '0.1.0',
+        name: 'Hub',
+        engines: { '@picreation/plugin-api': '^0.6.0' },
+        contributes: { sites: ['hub.json'] },
+      }),
+    )
+    based = await createKernel({
+      dataDir: join(dir, 'based-data'),
+      projectsDir: join(dir, 'based-projects'),
+      builtInPlugins: join(dir, 'plugins'),
+      pluginDirs: [join(dir, 'based-plugins')],
+      version: '1.2.3',
+      token: TOKEN,
+      base: '/p/x/',
+    })
+    served = await serve(based, { host: '127.0.0.1', port: 0, webRoot: join(dir, 'web') })
+    origin = `http://127.0.0.1:${served.port}`
+    asset = await based.importImage(new Uint8Array(PNG))
+  })
+
+  afterAll(async () => {
+    await served.close()
+    await based.close()
+  })
+
+  /** The status `path` answers with the launch token, under the base `/p/x/` or at the root `/`. */
+  const statusAt = async (prefix: string, path: string, method: 'GET' | 'POST') => {
+    const body = method === 'GET' ? {} : { body: path.startsWith('rpc/') ? '[]' : PNG }
+    const res = await fetch(`${origin}${prefix}${path}`, { method, headers: { ...auth, accept: 'text/html' }, ...body })
+    await res.body?.cancel()
+    return res.status
+  }
+
+  // The picture is imported once the kernel runs, after the table is read, so a row names its path when it runs.
+  it.each<[string, 'GET' | 'POST', () => string]>([
+    ['the page', 'GET', () => ''],
+    ['hello', 'GET', () => 'hello'],
+    ['a call', 'POST', () => 'rpc/session'],
+    ['the event stream', 'GET', () => 'events'],
+    ['an upload', 'POST', () => 'assets'],
+    ['a picture', 'GET', () => `assets/${asset}`],
+    ['a thumbnail', 'GET', () => `thumbs/256/${asset}`],
+    ['a plugin’s page module', 'GET', () => 'plugins/acme.ui-panel@0.1.0/ui/index.js'],
+    ['a plugin’s icon', 'GET', () => 'plugins/acme.hub/icons/icons/hub.svg'],
+  ])('serves %s under the base and nothing at the root', async (_, method, path) => {
+    expect([await statusAt('/p/x/', path(), method), await statusAt('/', path(), method)]).toEqual([200, 404])
+  })
+
+  it('reaches the previews under the base, and nothing at the root', async () => {
+    // No picture is running, so the previews route itself answers that it has none.
+    const under = await fetch(`${origin}/p/x/previews/n1`, { headers: auth })
+    expect([under.status, await under.json()]).toEqual([404, { error: 'no preview' }])
+    const root = await fetch(`${origin}/previews/n1`, { headers: auth })
+    expect([root.status, await root.json()]).toEqual([404, { error: 'not found' }])
+  })
+
+  it('sends the base without its slash to the base, keeping the query', async () => {
+    const res = await fetch(`${origin}/p/x?token=abc`, { redirect: 'manual' })
+    expect([res.status, res.headers.get('location')]).toEqual([308, '/p/x/?token=abc'])
+  })
+
+  it('lets a browser in at the base, with a cookie for the base alone', async () => {
+    const res = await fetch(`${origin}/p/x/?token=${TOKEN}`, { redirect: 'manual' })
+    expect([res.status, res.headers.get('location')]).toEqual([302, '/p/x/'])
+    expect(res.headers.get('set-cookie')).toContain('; Path=/p/x/')
+  })
+
+  it('gives addresses under the base: its own, plugins’ page modules, site icons and downloads', async () => {
+    expect(served.url).toBe(`${origin}/p/x/`)
+    expect((await based.session()).plugins.plugins.find((p) => p.id === 'acme.ui-panel')?.ui?.entry).toBe(
+      '/p/x/plugins/acme.ui-panel@0.1.0/ui/index.js',
+    )
+    expect((await based.siteRules()).find((s) => s.id === 'hub')?.icon).toBe('/p/x/plugins/acme.hub/icons/icons/hub.svg')
+    const { download = '' } = await based.exportProject({})
+    expect(download).toMatch(/^\/p\/x\/export\/[0-9a-f-]+\/.+\.picreation$/)
+    const res = await fetch(`${origin}${download}`, { headers: auth })
+    await res.body?.cancel()
+    expect(res.status).toBe(200)
+  })
+})
+
+it.each([
+  ['/', '/'],
+  ['/p/x', '/p/x/'],
+  ['/p/x/', '/p/x/'],
+  ['p/x', null],
+  ['/p/../x', null],
+  ['/p/a b/', null],
+  ['//evil.example/', null],
+])('takes %s as the base %s', (given, base) => {
+  expect(basePath(given)).toBe(base)
 })

@@ -1,6 +1,8 @@
 /**
  * The kernel as the page reaches it: the same calls and events as in-process, over the HTTP of the kernel that served
- * this page. Calls carry the kernel's cookie, which the page got when it was first opened with the token.
+ * this page. Calls carry the kernel's cookie, which the page got when it was first opened with the token. Every address
+ * is relative, so it resolves against the page's base: the kernel's routes are under it, at `/` on a desktop and at
+ * `/p/<project>/` on a server.
  */
 import { CHANNELS, PROTOCOL, RPC_CALLS, type Api, type Channel, type Hello } from '@picreation/kernel/shared/api'
 import { CLIENT_HEADER, KernelError, type ErrorCode } from '@picreation/kernel/shared/rpc'
@@ -24,7 +26,7 @@ const call =
     // JSON has no undefined: in a list it becomes null, which an optional argument refuses, so a left-out one is dropped.
     while (args.length && args.at(-1) === undefined) args.pop()
     return answer(
-      await fetch(`/rpc/${name}`, {
+      await fetch(`rpc/${name}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', [CLIENT_HEADER]: client },
         body: JSON.stringify(args),
@@ -50,7 +52,7 @@ let opened = () => {}
  */
 function listen(): void {
   // The same id as the calls carry: while this stream is open, the kernel counts the tab as there to answer questions.
-  const source = new EventSource(`/events?client=${client}`)
+  const source = new EventSource(`events?client=${client}`)
   for (const channel of CHANNELS) {
     source.addEventListener(channel, (event) => {
       const payload = JSON.parse((event as MessageEvent<string>).data) as never
@@ -79,7 +81,7 @@ function listen(): void {
 export const api: Api = {
   ...(Object.fromEntries(RPC_CALLS.map((name) => [name, call(name)])) as Omit<Api, 'importImage' | 'on'>),
   importImage: async (bytes) => {
-    const res = await fetch('/assets', { method: 'POST', body: bytes as Uint8Array<ArrayBuffer> })
+    const res = await fetch('assets', { method: 'POST', body: bytes as Uint8Array<ArrayBuffer> })
     return ((await answer(res)) as { id: string }).id
   },
   on(channel, listener) {
@@ -92,7 +94,7 @@ export const api: Api = {
 
 /** Sends a project file to the kernel for `importProject`; returns the upload id it answers. */
 export async function uploadProject(file: Blob): Promise<string> {
-  const res = await fetch('/projects/import', { method: 'POST', body: file })
+  const res = await fetch('projects/import', { method: 'POST', body: file })
   return ((await answer(res)) as { upload: string }).upload
 }
 
@@ -106,7 +108,7 @@ export function onConnection(listener: (online: boolean) => void): void {
  * asked for after it misses no change.
  */
 export async function start(): Promise<void> {
-  const hello = (await (await fetch('/hello')).json()) as Hello
+  const hello = (await (await fetch('hello')).json()) as Hello
   if (hello.protocol !== PROTOCOL)
     throw new Error(`这个页面和内核 ${hello.version} 不匹配（协议 ${PROTOCOL} 对 ${hello.protocol}），请刷新页面`)
   await new Promise<void>((resolve) => {

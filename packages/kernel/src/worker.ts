@@ -238,8 +238,15 @@ export function workerRoutes({
 }
 
 /** Why the command line's options cannot start a worker; null when they can. */
-export function workerRefusal(options: { host: string; projects?: string; web?: string; 'sample-board'?: string }): string | null {
-  const given = (['projects', 'web', 'sample-board'] as const).filter((name) => options[name] !== undefined)
+export function workerRefusal(options: {
+  host: string
+  projects?: string
+  web?: string
+  'sample-board'?: string
+  base?: string
+}): string | null {
+  // Its client reaches its routes at the root.
+  const given = (['projects', 'web', 'sample-board', 'base'] as const).filter((name) => options[name] !== undefined)
   if (given.length) return `--worker takes no ${given.map((name) => `--${name}`).join(', ')}: a worker has no projects and serves no page`
   // Its client reaches it through a tunnel; any other address would put the machine's GPU on a network.
   if (options.host !== '127.0.0.1') return `--worker listens on 127.0.0.1 only, not --host ${options.host}`

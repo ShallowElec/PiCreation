@@ -1,7 +1,7 @@
 /**
  * Both ends of the admin channel. The kernel answers `POST /admin/<name>` (`ADMIN_CALLS`) only from this machine and
  * only with `Authorization: Admin <secret>`, the secret being made new at each start and kept in `<data>/admin.secret`,
- * readable by this user alone, beside `<data>/kernel.json` with the port. Holding the launch token is not enough: a
+ * readable by this user alone, beside `<data>/kernel.json` with the port and the base the routes are under. Holding the launch token is not enough: a
  * page has it, and may not make tokens. The CLI's `tokens` and `pair` subcommands are the other end.
  */
 import { randomBytes, timingSafeEqual } from 'node:crypto'
@@ -38,9 +38,15 @@ export function acceptsAdmin(peer: string | undefined, authorization: string | u
  * Writes where the CLI finds the running kernel, on `port` and over HTTPS when `https`; the function returned removes
  * both files again, at a clean exit.
  */
-export async function publishAdmin(dataDir: string, port: number, https: boolean, secret: string): Promise<() => Promise<void>> {
+export async function publishAdmin(
+  dataDir: string,
+  port: number,
+  https: boolean,
+  secret: string,
+  base = '/',
+): Promise<() => Promise<void>> {
   await writeAtomic(join(dataDir, SECRET_FILE), secret, 0o600)
-  await writeAtomic(join(dataDir, KERNEL_FILE), JSON.stringify({ port, https, pid: process.pid }), 0o600)
+  await writeAtomic(join(dataDir, KERNEL_FILE), JSON.stringify({ port, https, base, pid: process.pid }), 0o600)
   return async () => {
     await rm(join(dataDir, SECRET_FILE), { force: true })
     await rm(join(dataDir, KERNEL_FILE), { force: true })
@@ -79,8 +85,8 @@ async function adminCall<N extends keyof AdminCalls>(
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new Error(`no kernel is running on ${dataDir}`)
       throw error
     })
-  const { port, https } = JSON.parse(await read(KERNEL_FILE)) as { port: number; https?: boolean }
-  const url = `${https ? 'https' : 'http'}://127.0.0.1:${port}/admin/${name}`
+  const { port, https, base = '/' } = JSON.parse(await read(KERNEL_FILE)) as { port: number; https?: boolean; base?: string }
+  const url = `${https ? 'https' : 'http'}://127.0.0.1:${port}${base}admin/${name}`
   const res = await post(url, `Admin ${await read(SECRET_FILE)}`, JSON.stringify(args))
   const body = JSON.parse(res.text) as unknown
   if (res.status !== 200) throw new Error((body as { error?: string }).error ?? `the kernel answered ${res.status}`)
