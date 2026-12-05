@@ -6,9 +6,11 @@
  * bundle uploaded beside the old one, then started in its place (`updates`). A worker that a server's gateway runs
  * (`gateway.json` beside its `worker.json`) is the gateway's to start, update and replace: it is reached as it is, as
  * its admin, or not at all while its protocol is another. On a machine opened to several people the server is this
- * app's to start again when none runs, as after the machine restarted, never its worker.
+ * app's to start again when none runs, as after the machine restarted, never its worker, with the gateway's settings
+ * when its worker's folder has none, as a start that lost its session before it ran leaves it.
  */
 import { connect as connectTcp, createServer } from 'node:net'
+import type { GatewayFile } from '../gateway/halt'
 import type { MachineServer, SshTransportConfig } from '../shared/calls/machines'
 import { KeychainNeeded } from '../secrets'
 import { bundleFolder, putBundle, removeBundles, serveStart, sshRemote, start, status, stop, type Remote } from '../ssh/bootstrap'
@@ -16,6 +18,7 @@ import { classify, forward, SshError, type Connection, type Forward } from '../s
 import { WORKER_PROTOCOL } from '../worker'
 import type { Bundle } from './bundle'
 import { Unreachable } from './client'
+import type { MachineRecord } from './machine'
 import type { Connected, Transport, WorkerUpdates } from './transport'
 
 /** Refuses changing a worker a server's gateway runs; the person updates the server instead. */
@@ -71,6 +74,23 @@ export function serveArgv(server: MachineServer): string[] {
   return [`${server.install}/run.sh`, 'serve', '--root', server.root, '--port', String(server.port), '--name', server.name, ...reached]
 }
 
+/**
+ * What the gateway of machine `record` may do, its `gateway.json`: shut a billed machine down at its cap, and when idle
+ * if its idle shutdown is on; no other. A machine's billing is fixed once it was opened (`Machine.settings`), so this
+ * is what it was opened with.
+ */
+export function gatewayFile({
+  billed,
+  rate,
+  cap,
+  idleShutdown,
+  idleMinutes,
+}: Pick<MachineRecord, 'billed' | 'rate' | 'cap' | 'idleShutdown' | 'idleMinutes'>): GatewayFile {
+  if (!billed) return { haltAllowed: false }
+  const idle = idleShutdown ? (idleMinutes ? { idleMinutes } : {}) : { idleShutdown: false }
+  return { haltAllowed: true, ...(rate ? { rate } : {}), ...(cap ? { cap } : {}), ...idle }
+}
+
 /** The worker's command line on the machine; `--data` and its folder as two words, as `bootstrap.start` finds it by them. */
 export function workerArgv(config: Pick<SshTransportConfig, 'dataDir' | 'node' | 'worker'>, extra: readonly string[]): string[] {
   return [
@@ -108,6 +128,8 @@ export interface SshTransportDeps {
   connection(): Promise<Connection>
   /** What the worker is started with besides its folders, such as `--fake-backend` in tests. */
   workerArgs: readonly string[]
+  /** The gateway's settings (`gatewayFile`), which starting the server again writes where its worker's folder has none. */
+  gateway: GatewayFile
   /** This app's worker bundle; without it the worker is never updated. */
   bundle?(): Promise<Bundle>
   now?(): number
@@ -193,7 +215,10 @@ export class SshTransport implements Transport {
       const { server } = this.#config
       if (server && !found) {
         // Nothing else starts a server again on a machine that restarted, as a rented one does after its idle shutdown.
-        await serveStart(remote, server.root, serveArgv(server), { workerData: workerData({ dataDir: this.#config.dataDir }) })
+        await serveStart(remote, server.root, serveArgv(server), {
+          workerData: workerData({ dataDir: this.#config.dataDir }),
+          settings: this.#d.gateway,
+        })
         closed()
         ;({ worker: found, gateway } = await status(remote, workerData(this.#config)))
         closed()

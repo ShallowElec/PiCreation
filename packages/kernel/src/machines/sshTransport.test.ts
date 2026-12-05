@@ -27,6 +27,7 @@ it.skipIf(process.platform === 'win32')('tries a machine it cannot reach again f
         ask: async () => null,
       }),
       workerArgs: [],
+      gateway: { haltAllowed: false },
       now: () => now,
     },
   )
@@ -58,6 +59,7 @@ it.each<[string, number | null, string]>([
     {
       connection: async () => ({}) as Connection,
       workerArgs: [],
+      gateway: { haltAllowed: false },
       bundle: async () => ({ file: '/bundle.tar', sha256: 'b'.repeat(64), size: 1 }),
       remote: () => ({
         sh: async (script) => {
@@ -95,6 +97,7 @@ it('starts the server again on the worker’s folder, never a worker, on a machi
     {
       connection: async () => ({}) as Connection,
       workerArgs: [],
+      gateway: { haltAllowed: false },
       remote: () => ({
         sh: async (_script, args = []) => {
           ran.push([...args])
@@ -119,7 +122,7 @@ it('starts the server again on the worker’s folder, never a worker, on a machi
 it('fails for good, saying why, when the app’s key is locked in a keychain this start has not got', async () => {
   const transport = new SshTransport(
     { kind: 'ssh', host: '127.0.0.1', port: 22, user: 'root', dataDir: '/data', node: '/data/node', worker: '/data/worker' },
-    { connection: () => Promise.reject(new KeychainNeeded()), workerArgs: [] },
+    { connection: () => Promise.reject(new KeychainNeeded()), workerArgs: [], gateway: { haltAllowed: false } },
   )
 
   const failed = await transport.connect().catch((error: unknown) => error)

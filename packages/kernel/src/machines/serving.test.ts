@@ -7,9 +7,10 @@ import type { MachineServeStep, ServerTls, SshTransportConfig } from '../shared/
 import { start, status, type Remote } from '../ssh/bootstrap'
 import { run, type Connection } from '../ssh/command'
 import { fakeMachine } from '../ssh/testMachine'
+import { Unreachable } from './client'
 import type { MachineRecord } from './machine'
 import { MachineServing } from './serving'
-import { workerArgv, workerData } from './sshTransport'
+import { gatewayFile, SshTransport, workerArgv, workerData } from './sshTransport'
 
 /**
  * A stand-in for the kernel as a worker, run as `node <cli.js> --worker --data <folder> …`: writes its worker.json in
@@ -100,6 +101,33 @@ function dropsWhileStarting(back: boolean): Remote & { started?: number } {
   }
   return machine
 }
+
+/** The machine, whose SSH session drops before the server's start runs: that script and every one after fail. */
+function dropsBeforeStarting(): Remote {
+  let dropped = false
+  return {
+    upload: (from, to, sent) => remote.upload(from, to, sent),
+    sh: async (script, args = []) => {
+      dropped ||= args.includes('serve')
+      if (dropped) throw new Error('ssh: connect to host gpu.example port 10309: Connection refused')
+      return remote.sh(script, args)
+    },
+  }
+}
+
+/** Connects to machine `machine` as the kernel does after it was opened, the scripts run `through`. */
+function reconnect(machine: ReturnType<typeof machineOf>, through: Remote = remote): Promise<unknown> {
+  const transport = new SshTransport(machine.record.transport as SshTransportConfig, {
+    connection: async () => ({}) as Connection,
+    workerArgs: [],
+    gateway: gatewayFile(machine.record),
+    remote: () => through,
+  })
+  return transport.connect()
+}
+
+const billed = { billed: true, rate: { amount: 2, currency: 'CNY' }, cap: { amount: 50, currency: 'CNY' }, idleShutdown: true } as const
+const gatewayJson = async () => JSON.parse(await readFile(join(data, 'worker-data', 'gateway.json'), 'utf8')) as unknown
 
 const serverRoot = () => join(data, 'server-root')
 
@@ -224,6 +252,31 @@ describe.skipIf(process.platform !== 'linux')('opening a machine to several peop
 
     expect(machine.record.transport).toMatchObject({ server: { root: serverRoot() } })
     expect(await status(remote, join(serverRoot(), 'worker'))).toMatchObject({ gateway: true, worker: { token: 't' } })
+  })
+
+  it('gives a billed machine’s server its gateway.json when the next connect starts it after the start never ran', async () => {
+    await release(FAKE_RUN)
+    const machine = machineOf(billed)
+    await expect(serving(machine, dropsBeforeStarting()).open('m-test000000', { port: 47610, tls: { mode: 'ssh' } })).rejects.toThrow(
+      /refused/,
+    )
+
+    // The session drops again once the server runs, before any tunnel is opened.
+    await expect(reconnect(machine, dropsWhileStarting(false))).rejects.toBeInstanceOf(Unreachable)
+
+    expect(await gatewayJson()).toEqual({ haltAllowed: true, rate: billed.rate, cap: billed.cap })
+  })
+
+  it('keeps the gateway.json a machine was opened with when starting its server again fails', async () => {
+    await release(FAKE_RUN)
+    const machine = machineOf(billed)
+    await serving(machine).open('m-test000000', { port: 47610, tls: { mode: 'ssh' } })
+    await killStarted()
+    await writeFile(join(data, 'server', 'run.sh'), '#!/bin/sh\necho "openssl: not found" >&2\nexit 1\n', { mode: 0o755 })
+
+    await expect(reconnect(machine)).rejects.toThrow(/openssl: not found/)
+
+    expect(await gatewayJson()).toEqual({ haltAllowed: true, rate: billed.rate, cap: billed.cap })
   })
 
   it('updates the server through its own update with the bundle of this version, fetched once', async () => {

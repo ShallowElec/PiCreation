@@ -180,7 +180,8 @@ export interface MachineDeps {
   mirrors(): NetSettings['mirrors']
   /** The machine's downloads changed (`downloads`). */
   downloadsChanged(): void
-  transport(config: TransportConfig): Transport
+  /** The transport the machine is reached through, as `record` says now. */
+  transport(record: MachineRecord): Transport
   /** The machine's record changed: its known backends or its pending messages. */
   changed(): void
   /** What pages see of the machine changed (`info`): its state, name, backends, models or hardware. */
@@ -909,7 +910,7 @@ export class Machine {
     this.#connection = connection
     const signal = AbortSignal.any([loop, connection.signal])
     if (!this.#transport) {
-      this.#transport = this.#d.transport(this.#record.transport)
+      this.#transport = this.#d.transport(this.#record)
       this.#stopTransport = this.#transport.onState((state) => {
         if (state.state === 'lost') connection.abort(new Unreachable('到远程机器的通道断了'))
         if (state.state === 'failed') {

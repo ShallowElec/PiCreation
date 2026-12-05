@@ -608,9 +608,9 @@ mv "$tmp" "$install"
 /**
  * Starts the command after the first three arguments, a server's `run.sh serve --root <root> …`, unless a server runs
  * on the root `$1`, and waits until its gateway has started the worker on `<root>/worker`. The worker's folder `$2` is
- * what `<root>/worker` is made a link to unless it is there; a first start in a worker's place gives the gateway's
- * settings `$3` too, written there as `gateway.json`. A start that fails stops what it started, with its whole session,
- * and takes back what it made, so the worker can run there again as it did.
+ * what `<root>/worker` is made a link to unless it is there; the gateway's settings `$3` are written there as
+ * `gateway.json` unless it has one, which a server keeps from its first start. A start that fails stops what it
+ * started, with its whole session, and takes back what it made, so the worker can run there again as it did.
  */
 const SERVE_START = `set -eu
 ${PROCESSES}
@@ -620,7 +620,11 @@ if serving "$root"; then exit 0; fi
 mkdir -p "$root"
 made=
 if [ -n "$link" ] && [ ! -e "$root/worker" ]; then ln -s "$link" "$root/worker"; made=1; fi
-if [ -n "$settings" ]; then printf '%s\\n' "$settings" > "$root/worker/gateway.json"; fi
+wrote=
+if [ -n "$settings" ] && [ ! -e "$root/worker/gateway.json" ]; then
+  printf '%s\\n' "$settings" > "$root/worker/gateway.json"
+  wrote=1
+fi
 ${PROXIES}
 setsid nohup "$@" </dev/null >"$root/serve.log" 2>&1 &
 started=$!
@@ -632,7 +636,7 @@ undo() {
   waited=0
   while running "$started" && [ "$waited" -lt 30 ]; do waited=$((waited + 1)); sleep 1; done
   kill -s KILL -- "-$started" 2>/dev/null || true
-  if [ -n "$settings" ]; then rm -f "$root/worker/gateway.json"; fi
+  if [ -n "$wrote" ]; then rm -f "$root/worker/gateway.json"; fi
   if [ -n "$made" ]; then rm -f "$root/worker"; fi
   rm -f "$root/serve.pid"
   exit 1
@@ -687,7 +691,7 @@ export async function installServer(remote: Remote, install: string, tarball: st
  * Starts `argv` (`<install>/run.sh serve --root <root> …`) on the machine, detached so that it outlives the session,
  * unless a server runs on `root`, and waits until its gateway's worker is ready. The gateway runs the worker on
  * `workerData`, the folder of the worker before it, its library, store and clients kept; a worker running there must be
- * stopped by then. `settings`, on the first start in the worker's place, are the gateway's `gateway.json`. `--root` and
+ * stopped by then. `settings` are the gateway's `gateway.json` where the worker's folder has none yet. `--root` and
  * `root` must be two words of `argv`, as the server is told from other processes by them.
  */
 export async function serveStart(

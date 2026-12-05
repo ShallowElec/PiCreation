@@ -7,10 +7,9 @@
  * machine down (`gateway.json`), at its cost cap and when idle, as its billing here said when it was opened, which
  * then holds while this computer is off too and is not changed after (`Machine.settings`). A start that fails leaves
  * the worker running as before, unless the machine could not be reached to stop the server it started: that server is
- * then taken to run, and started again on the next connect if it does not.
+ * then taken to run, and started again on the next connect if it does not, with the `gateway.json` it may not have got.
  */
 import { posix } from 'node:path'
-import type { GatewayFile } from '../gateway/halt'
 import type { MachineServeStep, MachineServer, ServerOpened, ServerTls, SshTransportConfig } from '../shared/calls/machines'
 import { KernelError } from '../shared/rpc'
 import {
@@ -28,9 +27,9 @@ import {
 } from '../ssh/bootstrap'
 import type { Connection } from '../ssh/command'
 import { sshFailure } from './adding'
-import type { Machine, MachineRecord } from './machine'
+import type { Machine } from './machine'
 import type { SshHome } from './ssh'
-import { serveArgv, serverAddress, workerArgv, workerData } from './sshTransport'
+import { gatewayFile, serveArgv, serverAddress, workerArgv, workerData } from './sshTransport'
 import type { SshDeps } from './transport'
 
 /** A certificate's SPKI fingerprint as the gateway writes it in an invite, 8 groups of 4 hex digits. */
@@ -45,16 +44,6 @@ export interface ServingDeps {
   progress(step: MachineServeStep): void
   /** Runs the scripts on the machine over `connection`: through ssh, unless a test stands in for the machine. */
   remote?(connection: Connection): Remote
-}
-
-/**
- * What the gateway of machine `record` may do: shut a billed machine down at its cap, and when idle if its idle shutdown
- * is on; no other.
- */
-function gatewayFile({ billed, rate, cap, idleShutdown, idleMinutes }: MachineRecord): GatewayFile {
-  if (!billed) return { haltAllowed: false }
-  const idle = idleShutdown ? (idleMinutes ? { idleMinutes } : {}) : { idleShutdown: false }
-  return { haltAllowed: true, ...(rate ? { rate } : {}), ...(cap ? { cap } : {}), ...idle }
 }
 
 /**
