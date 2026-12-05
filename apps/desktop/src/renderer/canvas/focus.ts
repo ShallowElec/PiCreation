@@ -67,6 +67,29 @@ export function focusGroups(doc: ProjectDocument, id: string, depthCards: readon
   ]
 }
 
+/** What `card` stands for: the same for the same input, result, step or plugin card however the groups change. */
+export function cardKey(card: FocusCard): string {
+  switch (card.kind) {
+    case 'input':
+      return `input ${card.edge}`
+    case 'result':
+      return `result ${card.index}`
+    case 'step':
+      return `step ${card.step}`
+    case 'plugin':
+      return `plugin ${card.entry.plugin} ${card.entry.id}`
+  }
+}
+
+/** Where the card that `key` stands for is in `groups`; null when it is in none of them any more. */
+export function findCard(groups: readonly FocusGroup[], key: string | null): FocusChoice | null {
+  for (const [group, g] of groups.entries()) {
+    const card = key === null ? -1 : g.cards.findIndex((c) => cardKey(c) === key)
+    if (card >= 0) return { group, card }
+  }
+  return null
+}
+
 /** Group `group`'s first card, or the choice as it was when that group has none. */
 export function chooseGroup(groups: readonly FocusGroup[], choice: FocusChoice | null, group: number): FocusChoice | null {
   return groups[group]?.cards.length ? { group, card: 0 } : choice

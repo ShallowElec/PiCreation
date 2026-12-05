@@ -18,8 +18,8 @@ import { useEditSteps, useKeymap, useWhenContext } from '../registry'
 import { useNarrow } from '../narrow'
 import { holds, useStore, type Store } from '../store'
 import { PERSPECTIVE, toScreen, toWorld, type Point } from './camera'
-import { HISTORY, chooseGroup, stepChoice } from './focus'
-import { FocusBar, FocusScene, useFocusView } from './FocusScene'
+import { HISTORY } from './focus'
+import { FocusBar, FocusScene, focusKeysOf, useFocusView } from './FocusScene'
 import { bounds, intersects } from './geometry'
 import { AddPanel, ContextMenu, PANEL } from './AddPanel'
 import { masking } from './EditLayer'
@@ -228,19 +228,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
 
   const { pulled, back, focusLayer: stackLayer } = useDepthCards({ view, openNode, layer, layers })
   // The keys, the wheel and the pointer of the focus view, which the old canvas's stack shares: they act on what is open.
-  const focusKeys = inFocus
-    ? {
-        group: (i: number) => focus.choose(chooseGroup(focus.groups, focus.choice, i)),
-        step: (by: -1 | 1, start: number) => focus.choose(stepChoice(focus.groups, focus.choice, by, start)),
-        use: () => {
-          const card = focus.choice && focus.groups[focus.choice.group]?.cards[focus.choice.card]
-          if (card?.kind === 'result' && mayEdit) {
-            void act.setCurrent(focus.id, card.index)
-            focus.choose(null)
-          } else if (card?.kind === 'step') enterEdit(focus.id, card.step)
-        },
-      }
-    : null
+  const focusKeys = inFocus ? focusKeysOf(focus, { mayEdit, edit: enterEdit }) : null
   const focusKeysRef = useRef(focusKeys)
   focusKeysRef.current = focusKeys
   // The wheel steps a layer along the stack from the open one (layer 0 in a focus view): there, a card along the group.

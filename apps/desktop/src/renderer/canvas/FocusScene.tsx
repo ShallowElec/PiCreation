@@ -10,6 +10,7 @@ import { assetUrl, thumbUrl, type Contribution } from '@picreation/kernel/shared
 import { currentResult, readImage, roleName, shownResult, stepChain, stillOf } from '@picreation/kernel/shared/image'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { steppedWidth } from '@picreation/kernel/shared/thumbs'
+import * as act from '../actions'
 import { motionOff } from '../motion'
 import { PluginMount } from '../plugins/PluginMount'
 import { useWhenContext, visible } from '../registry'
@@ -18,7 +19,9 @@ import { CountBadge } from '../ui/labels'
 import type { Rect } from './camera'
 import type { StepKinds } from './EditLayer'
 import {
+  cardKey,
   chooseGroup,
+  findCard,
   focusCamera,
   focusGroups,
   focusLayout,
@@ -27,6 +30,7 @@ import {
   type FocusGroup,
   type FocusLayout,
   type Placed,
+  stepChoice,
 } from './focus'
 import type { FocusFrame } from './hooks/useCameraBinding'
 import { useView, type View } from './view'
@@ -76,7 +80,9 @@ export function useFocusView({
   // Reduced motion keeps the view flat, as the 3D view turned off does: a cut into a tilted scene is the harder to follow.
   const tilted = useStore(store, (s) => s.preferences.depthView) && !motionOff()
   const viewport = useView(view, (v) => v.viewport)
-  const [chosen, setChosen] = useState<{ id: string; choice: FocusChoice | null }>({ id: '', choice: null })
+  // The card chosen is kept as what it stands for, so a result made current or a step added moves no choice onto
+  // another card; one no longer in the view is no choice.
+  const [chosen, setChosen] = useState<{ id: string; key: string | null }>({ id: '', key: null })
   const groups = useMemo(() => (id ? focusGroups(doc, id, cards) : []), [doc, id, cards])
   // `rect` is a new object on every render of the canvas; its values are what count.
   const placed = rect !== null
@@ -94,7 +100,7 @@ export function useFocusView({
         : null,
     [id, x, y, w, h, layout, inspector, tilted],
   )
-  const choice = chosen.id === id ? chosen.choice : null
+  const choice = useMemo(() => (chosen.id === id ? findCard(groups, chosen.key) : null), [chosen, id, groups])
   // One object while nothing it holds changes, so the scene, which is memoised, draws again only then.
   return useMemo(
     () =>
@@ -106,12 +112,32 @@ export function useFocusView({
             layout,
             frame,
             choice,
-            choose: (next: FocusChoice | null) => setChosen({ id, choice: next }),
+            choose: (next: FocusChoice | null) => {
+              const card = next && groups[next.group]?.cards[next.card]
+              setChosen({ id, key: card ? cardKey(card) : null })
+            },
             zoom: frame.to(viewport).z,
           }
         : null,
     [id, placed, x, y, w, h, groups, layout, frame, choice, viewport],
   )
+}
+
+/**
+ * What the keys do in focus view `focus`: choose group `i`, step `by` through the chosen group's cards (from group
+ * `start` with none chosen), and take the card chosen: an older result becomes the current one where the page may
+ * edit, and a step opens in the editor (`edit`).
+ */
+export function focusKeysOf(focus: FocusView, { mayEdit, edit }: { mayEdit: boolean; edit(id: string, step: string): void }) {
+  return {
+    group: (i: number) => focus.choose(chooseGroup(focus.groups, focus.choice, i)),
+    step: (by: -1 | 1, start: number) => focus.choose(stepChoice(focus.groups, focus.choice, by, start)),
+    use: () => {
+      const card = focus.choice && focus.groups[focus.choice.group]?.cards[focus.choice.card]
+      if (card?.kind === 'result' && mayEdit) void act.setCurrent(focus.id, card.index)
+      else if (card?.kind === 'step') edit(focus.id, card.step)
+    },
+  }
 }
 
 /** World px at a picture 420 wide that the chosen card stands forward of its place, tilted, so it reads as picked up. */

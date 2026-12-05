@@ -1,0 +1,102 @@
+import type { ProjectDocument } from '@picreation/core'
+import type { Session } from '@picreation/kernel/shared/api'
+import { IMAGE } from '@picreation/kernel/shared/image'
+import { expect, it, vi } from 'vitest'
+import { api } from '../bridge'
+import { mount } from '../fakeDom'
+import { Store } from '../store'
+import type { FocusChoice } from './focus'
+import { focusKeysOf, useFocusView, type FocusView } from './FocusScene'
+import { keyHandlers } from './useCanvasKeys'
+import { View } from './view'
+
+// The page's modules read the window and location at import. React checks the window for a focused iframe on each
+// commit, and `act` warns unless told it runs in a test.
+vi.hoisted(() => {
+  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+})
+
+const asset = (n: number) => `${String(n).padStart(64, '0')}.png`
+/** A document holding picture `p` with `results` results, `current` the one it shows, and edit steps `steps`. */
+const docOf = (results: number, current: number, steps: string[] = []) =>
+  ({
+    nodes: {
+      p: {
+        id: 'p',
+        type: IMAGE,
+        position: { x: 0, y: 0 },
+        params: {
+          name: '灯塔',
+          recipe: null,
+          results: Array.from({ length: results }, (_, i) => ({ asset: asset(i), width: 4, height: 3 })),
+          current,
+          size: 420,
+          steps: steps.map((step) => ({ id: step, on: true, kind: 'test.edit:crop', version: 1, settings: {} })),
+        },
+      },
+    },
+    edges: {},
+  }) as unknown as ProjectDocument
+
+/** Picture `p` of `doc` in its focus view, with `choice` chosen, if any; the view as it is after each render. */
+async function focused(doc: ProjectDocument, choice?: FocusChoice) {
+  const store = new Store(
+    {
+      runs: [],
+      preferences: { canvas2d: true },
+      contributions: { entries: [] },
+      downloads: { downloads: [] },
+      principal: { scopes: ['view', 'edit', 'run'] },
+    } as unknown as Session,
+    { state: 'idle' },
+  )
+  const view = new View()
+  view.setViewport({ w: 1600, h: 1000 })
+  let focus: FocusView | null = null
+  function Probe({ doc }: { doc: ProjectDocument }) {
+    focus = useFocusView({ store, view, doc, id: 'p', rect: { x: 0, y: 0, w: 420, h: 315 }, inspector: true })
+    return null
+  }
+  const shown = (): FocusView => {
+    if (!focus) throw new Error('no focus view')
+    return focus
+  }
+  const page = mount(<Probe doc={doc} />)
+  if (choice) await page.settle(() => shown().choose(choice))
+  return { store, shown, show: (next: ProjectDocument) => page.show(<Probe doc={next} />) }
+}
+
+it.each([
+  ['made current, is chosen no more', docOf(4, 0), null],
+  ['still chosen when a new result arrives', docOf(5, 4), 0],
+])('an older result chosen in a focus view, %s', async (_, after, chosen) => {
+  // 历史 holds results 2, 1 and 0, newest first: its third card is the first result.
+  const { shown, show } = await focused(docOf(4, 3), { group: 1, card: 2 })
+  show(after)
+  const { choice, groups } = shown()
+  const card = choice && groups[choice.group]?.cards[choice.card]
+  expect(card && card.kind === 'result' ? card.index : null).toBe(chosen)
+})
+
+it.each([
+  [
+    'an older result chosen makes it the current one',
+    { group: 1, card: 2 },
+    [{ command: 'node.setParams', args: { id: 'p', params: { current: 0 } } }],
+    [],
+  ],
+  ['a step chosen opens it in the editor', { group: 2, card: 1 }, [], [['p', 's2']]],
+])('in a focus view, Enter on %s', async (_, choice, commands, edited) => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const { store, shown } = await focused(docOf(4, 3, ['s1', 's2']), choice)
+  const edit = vi.fn()
+  const { handlers } = keyHandlers({
+    store,
+    scene: {},
+    focus: focusKeysOf(shown(), { mayEdit: true, edit }),
+  } as unknown as Parameters<typeof keyHandlers>[0])
+  handlers.focusUse({ preventDefault: () => undefined } as unknown as KeyboardEvent)
+  expect({ commands: execute.mock.calls.map(([sent]) => sent), edited: edit.mock.calls }).toEqual({ commands, edited })
+})
