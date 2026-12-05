@@ -170,11 +170,14 @@ export class Servers {
     ses.webRequest.onBeforeSendHeaders((details, callback) =>
       callback({ requestHeaders: withToken(details.url, entry.url, token, details.requestHeaders) }),
     )
-    // The server's page may write to the clipboard and go full screen; it is not given the camera, the microphone,
-    // the location or notifications without the user's say.
+    // The server's page may write to the clipboard and go full screen; it is not given the camera, the microphone, the
+    // location or notifications without the user's say. Nor may it read the clipboard: a read needs no gesture, so the
+    // owner's plugins could read what the user copied, passwords too. The check says so as well, so the page shows 粘贴
+    // as unavailable rather than failing when it is picked.
     ses.setPermissionRequestHandler((_contents, permission, callback) =>
       callback(permission === 'clipboard-sanitized-write' || permission === 'fullscreen'),
     )
+    ses.setPermissionCheckHandler((_contents, permission) => permission !== 'clipboard-read')
     return ses
   }
 

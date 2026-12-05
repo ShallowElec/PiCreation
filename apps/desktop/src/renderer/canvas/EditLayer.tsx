@@ -179,6 +179,15 @@ export function padOf(p: ImageParams, step: string | null, kinds: StepKinds): Si
   return s && tool?.type === 'pad' ? ((s.settings[tool.key] as Sides | null) ?? null) : null
 }
 
+/** A step of kind `c`, on and with its defaults, as it is added to a picture's timeline. */
+export const newStep = (c: Contribution<'editSteps'>): Step => ({
+  id: crypto.randomUUID(),
+  on: true,
+  kind: stepKind(c.plugin, c.id),
+  version: c.data.version,
+  settings: c.data.defaults,
+})
+
 /** Step `id` of `steps` one place earlier (-1) or later (1); null when it is already first or last, or not there. */
 export function moveStep(steps: readonly Step[], id: string, by: -1 | 1): Step[] | null {
   const i = steps.findIndex((s) => s.id === id)
@@ -350,13 +359,7 @@ function Timeline({
   const unable = availability(offered, backend)
 
   const add = (c: Contribution<'editSteps'>, at = p.steps.length) => {
-    const created: Step = {
-      id: crypto.randomUUID(),
-      on: true,
-      kind: stepKind(c.plugin, c.id),
-      version: c.data.version,
-      settings: c.data.defaults,
-    }
+    const created = newStep(c)
     setSteps(store, id, [...p.steps.slice(0, at), created, ...p.steps.slice(at)])
     onStep(created.id)
   }

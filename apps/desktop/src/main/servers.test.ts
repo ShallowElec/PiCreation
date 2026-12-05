@@ -7,13 +7,24 @@ import { Servers, type Tunnels } from './servers'
 
 // A server's session refuses its certificate as the network service does once a refusal is kept: without asking again;
 // a test that needs the server to answer serves `served` instead.
-const net = vi.hoisted(() => ({ served: undefined as Record<string, string> | undefined }))
+const net = vi.hoisted(() => ({
+  served: undefined as Record<string, string> | undefined,
+  /** What the session last answered a page asking for permission. */
+  permits: undefined as ((contents: unknown, permission: string, answer: (granted: boolean) => void) => void) | undefined,
+  /** What the session tells a page asking whether it has a permission. */
+  checks: undefined as ((contents: unknown, permission: string) => boolean) | undefined,
+}))
 vi.mock('electron', () => ({
   session: {
     fromPartition: () => ({
       clearStorageData: () => Promise.resolve(),
       setCertificateVerifyProc: () => undefined,
-      setPermissionRequestHandler: () => undefined,
+      setPermissionRequestHandler: (handler: typeof net.permits) => {
+        net.permits = handler
+      },
+      setPermissionCheckHandler: (handler: typeof net.checks) => {
+        net.checks = handler
+      },
       webRequest: { onBeforeSendHeaders: () => undefined },
       fetch: (url: string) => {
         const body = net.served?.[new URL(url).pathname]
@@ -112,6 +123,25 @@ it.each([
   )
   expect(answer).toBe(trusted ? 'trusted' : 'Error: 输入的不是新证书指纹的第一组')
   expect(servers.list.get(id)?.spki).toBe(trusted ? NEW : OLD)
+})
+
+it.each([
+  ['writes to the clipboard', 'clipboard-sanitized-write', true],
+  ['does not read the clipboard, which needs no gesture, so its plugins could read what the user copied', 'clipboard-read', false],
+  ['is not given the camera without asking', 'media', false],
+])('a server’s page %s', async (_, permission, granted) => {
+  const { servers, id } = await oneServer()
+  await servers.session(servers.list.get(id)!)
+  let answered: boolean | undefined
+  net.permits?.(null, permission, (yes) => (answered = yes))
+  expect(answered).toBe(granted)
+})
+
+it('a server’s page is told it may not read the clipboard before it tries, so it shows 粘贴 as unavailable', async () => {
+  const { servers, id } = await oneServer()
+  await servers.session(servers.list.get(id)!)
+  expect(net.checks?.(null, 'clipboard-read')).toBe(false)
+  expect(net.checks?.(null, 'clipboard-sanitized-write')).toBe(true)
 })
 
 it('drags out each picture’s own bytes when two pictures share a name', async () => {

@@ -232,6 +232,9 @@ export const setCurrent = (id: string, index: number) => send('node.setParams', 
 export const rename = (id: string, name: string) => send('node.setParams', { id, params: { name } })
 export const move = (moves: { id: string; position: { x: number; y: number } }[]) => send('node.move', { moves })
 export const remove = (ids: string[]) => send('node.delete', { ids })
+/** Adds a node of `type` with its top left at `position`; the new node's id, or null when it was refused. */
+export const createNode = async (type: string, position: { x: number; y: number }) =>
+  createdId(await send('node.create', { type, position }))
 
 /** Tidies `target` (canvas/tidy.ts) as one undoable step, or says why it cannot. */
 export function tidy(doc: ProjectDocument, target: TidyTarget): void {

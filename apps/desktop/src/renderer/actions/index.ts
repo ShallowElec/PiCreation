@@ -5,6 +5,7 @@
 export {
   chooseVariant,
   connect,
+  createNode,
   disconnect,
   failed,
   latestPrompt,
