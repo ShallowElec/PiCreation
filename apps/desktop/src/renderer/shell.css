@@ -5450,8 +5450,9 @@ input.frame-name {
 
 .minimap:not(.open) > .icon-button,
 .minimap-map {
-  background: oklch(0.15 0.007 62 / 0.72);
-  backdrop-filter: blur(12px);
+  /* Opaque, not a frosted glass: a backdrop blur would re-blur the animated sky under it on every frame. The colour is
+     what the glass showed over the dark sky. */
+  background: oklch(0.15 0.007 62);
   box-shadow: var(--sr-float);
 }
 
