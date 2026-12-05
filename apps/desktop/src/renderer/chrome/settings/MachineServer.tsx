@@ -1,7 +1,8 @@
 /**
  * 开放给多人使用 on a machine card: opening a machine added over SSH to several people (`machineServe`), signing this
  * desktop in to the server as its owner, and then, on the server, 更新服务器 (`machineServerUpdate`) and 邀请, which
- * moves the window to the server, where 成员 is. The kernel tells each step on the channel `machineServe`.
+ * moves the window to the server, where 成员 is; while this desktop is not signed in there, 用所有者邀请登录 signs it in
+ * with the owner's invite read again (`machineOwnerInvite`). The kernel tells each step on the channel `machineServe`.
  */
 import { useEffect, useState } from 'react'
 import type { MachineInfo, MachineServeStep, ServerOpened, ServerTls } from '@picreation/kernel/shared/calls/machines'
@@ -9,7 +10,7 @@ import type { Servers } from '../../../shared/shell'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
-import { Download, Globe, IconButton, People } from '../../icons'
+import { Download, Globe, IconButton, Import, People } from '../../icons'
 import { servers } from '../../shell'
 import { Chip, Stat, Status, Unavailable, type Tone } from '../../ui/labels'
 import { SegmentedProgress } from '../../ui/meters'
@@ -58,24 +59,23 @@ export async function redeem(manage: Servers, opened: ServerOpened): Promise<str
   )
 }
 
-/** The server id here of the one on machine `m`, which this desktop signed in to as its owner. */
-async function serverOn(manage: Servers, m: MachineInfo): Promise<string | undefined> {
-  if (m.transport.kind !== 'ssh') return undefined
-  const { host, port, user, server } = m.transport
-  const { servers: list } = await manage.list()
-  return list.find((s) => (s.ssh ? s.ssh.host === host && s.ssh.port === port && s.ssh.user === user : s.url === server?.address))?.id
-}
-
-/** What 邀请 does: moves the window to the server on machine `m`, where 成员 makes invites. */
-function invite(m: MachineInfo): void {
-  if (!servers) return
-  const manage = servers
-  void serverOn(manage, m)
-    .then((id) => {
-      if (!id) throw new Error('这台电脑没有以所有者身份登录这台服务器，请在「服务器」里用所有者的邀请添加')
-      return manage.choose(id)
-    })
-    .catch(act.failed)
+/**
+ * The server id here of the one on machine `m`, which this desktop signed in to as its owner: null when it did not,
+ * undefined until known, and a way to look again.
+ */
+function useSignedIn(m: MachineInfo): [string | null | undefined, () => void] {
+  const [id, setId] = useState<string | null | undefined>(undefined)
+  const [looks, setLooks] = useState(0)
+  const address = m.transport.kind === 'ssh' ? m.transport.server?.address : undefined
+  useEffect(() => {
+    if (!servers) return
+    let live = true
+    servers.onMachine(m.id, address).then((found) => live && setId(found), act.failed)
+    return () => {
+      live = false
+    }
+  }, [m.id, address, looks])
+  return [id, () => setLooks((n) => n + 1)]
 }
 
 /** The chips of a machine opened to several people. */
@@ -93,6 +93,8 @@ export function MachineServer({ m }: { m: MachineInfo }) {
   const [opening, setOpening] = useState(false)
   const [updating, setUpdating] = useState<'running' | 'failed' | null>(null)
   const [steps, reset] = useSteps(m.id)
+  const [signedIn, lookAgain] = useSignedIn(m)
+  const [owner, setOwner] = useState<SignIn | null>(null)
   if (m.transport.kind !== 'ssh') return null
   const { server } = m.transport
   if (opening || !server)
@@ -105,6 +107,25 @@ export function MachineServer({ m }: { m: MachineInfo }) {
         </IconButton>
       </div>
     )
+  if (owner)
+    return (
+      <Opened
+        {...owner}
+        onClose={() => {
+          setOwner(null)
+          lookAgain()
+        }}
+      />
+    )
+  const manage = servers
+  const signIn = (manage: Servers) =>
+    void api.machineOwnerInvite(m.id).then(async (opened) => {
+      setOwner({ opened, signedIn: null, error: null })
+      await redeem(manage, opened).then(
+        (id) => setOwner({ opened, signedIn: id, error: null }),
+        (error: unknown) => setOwner({ opened, signedIn: null, error: act.reason(error) }),
+      )
+    }, act.failed)
   const update = () => {
     reset()
     setUpdating('running')
@@ -129,10 +150,16 @@ export function MachineServer({ m }: { m: MachineInfo }) {
         <IconButton label="更新服务器" disabled={updating === 'running'} onClick={update}>
           <Download />
         </IconButton>
-        {servers ? (
-          <IconButton label="邀请" onClick={() => invite(m)}>
-            <People />
-          </IconButton>
+        {manage ? (
+          signedIn === null ? (
+            <IconButton label="用所有者邀请登录" onClick={() => signIn(manage)}>
+              <Import />
+            </IconButton>
+          ) : (
+            <IconButton label="邀请" disabled={!signedIn} onClick={() => signedIn && void manage.choose(signedIn).catch(act.failed)}>
+              <People />
+            </IconButton>
+          )
         ) : (
           <Unavailable look="icon-button" label="邀请">
             <People />
@@ -177,40 +204,7 @@ function OpenToPeople({
       .catch((e: unknown) => setError(act.reason(e)))
       .finally(() => setBusy(false))
   }
-  if (opened)
-    return (
-      <div className="add-keys">
-        <Status tone={signedIn ? 'ok' : 'warn'}>{signedIn ? '已开放，这台电脑已作为所有者登录' : '已开放'}</Status>
-        <span className="engine-chips">
-          {opened.address && (
-            <Stat label="地址" mono>
-              {opened.address}
-            </Stat>
-          )}
-          {opened.fingerprint && (
-            <Stat label="证书指纹" mono>
-              {opened.fingerprint}
-            </Stat>
-          )}
-        </span>
-        <Problem text={error} />
-        {!signedIn && (
-          <Stat label="所有者的邀请" mono>
-            <pre className="ui-mono">{opened.invite}</pre>
-          </Stat>
-        )}
-        <div className="add-actions">
-          <button className="pill" onClick={onClose}>
-            完成
-          </button>
-          {signedIn && servers && (
-            <button className="pill primary" onClick={() => void servers?.choose(signedIn).catch(act.failed)}>
-              邀请成员
-            </button>
-          )}
-        </div>
-      </div>
-    )
+  if (opened) return <Opened opened={opened} signedIn={signedIn} error={error} onClose={onClose} />
   return (
     <div className="add-keys">
       <span className="machine-label">开放给多人使用</span>
@@ -257,6 +251,53 @@ function OpenToPeople({
         <button className="pill primary" disabled={busy || !tls} onClick={() => tls && open(tls)}>
           {error ? '重试' : '开放'}
         </button>
+      </div>
+    </div>
+  )
+}
+
+/** The owner's invite of a server, whether this desktop signed in with it, and why not. */
+interface SignIn {
+  opened: ServerOpened
+  signedIn: string | null
+  error: string | null
+}
+
+/**
+ * What came of signing this desktop in as a server's owner, on opening the machine or after: where people reach it, and
+ * the owner's invite while it did not, to add it by hand in 「服务器」.
+ */
+function Opened({ opened, signedIn, error, onClose }: SignIn & { onClose(): void }) {
+  return (
+    <div className="add-keys">
+      <Status tone={signedIn ? 'ok' : 'warn'}>{signedIn ? '这台电脑已作为所有者登录' : '这台电脑还没有以所有者身份登录'}</Status>
+      <span className="engine-chips">
+        {opened.address && (
+          <Stat label="地址" mono>
+            {opened.address}
+          </Stat>
+        )}
+        {opened.fingerprint && (
+          <Stat label="证书指纹" mono>
+            {opened.fingerprint}
+          </Stat>
+        )}
+      </span>
+      <Problem text={error} />
+      {!signedIn && (
+        <Stat label="所有者的邀请" mono>
+          <pre className="ui-mono">{opened.invite}</pre>
+        </Stat>
+      )}
+      <div className="add-actions">
+        <button className="pill" onClick={onClose}>
+          完成
+        </button>
+        {signedIn && servers && (
+          <button className="pill primary" onClick={() => void servers?.choose(signedIn).catch(act.failed)}>
+            邀请成员
+          </button>
+        )}
       </div>
     </div>
   )

@@ -390,6 +390,7 @@ const SERVER_OWNED = {
   machineShutdown: MACHINES_OWNED,
   machineJobs: MACHINES_OWNED,
   machineServe: MACHINES_OWNED,
+  machineOwnerInvite: MACHINES_OWNED,
   machineServerUpdate: MACHINES_OWNED,
 } satisfies Partial<Record<keyof typeof CALLS, string>>
 

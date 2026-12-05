@@ -179,6 +179,16 @@ describe.skipIf(process.platform !== 'linux')('opening a machine to several peop
     expect(await serving(machineOf({})).open('m-test000000', { port: 47610, tls })).toMatchObject(answer)
   })
 
+  it('answers the owner’s invite again until it was used', async () => {
+    await release(FAKE_RUN)
+    const opening = serving(machineOf({}))
+    const first = await opening.open('m-test000000', { port: 47610, tls: { mode: 'self-signed' } })
+
+    expect(await opening.ownerInvite('m-test000000')).toEqual(first)
+    await rm(join(serverRoot(), 'owner-invite.txt'))
+    await expect(opening.ownerInvite('m-test000000')).rejects.toThrow('已经用过了')
+  })
+
   it('leaves the worker running as before when the server does not start', async () => {
     await release('#!/bin/sh\necho "openssl: not found" >&2\nexit 1\n')
     const machine = machineOf({ billed: true, rate: { amount: 2, currency: 'CNY' } })

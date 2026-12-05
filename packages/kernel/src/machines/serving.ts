@@ -68,6 +68,19 @@ function opened(machine: string, config: SshTransportConfig, invite: string): Se
   return { invite: invite.replace(/https?:\/\/[^\s/]+/, address), address, ...(fingerprint ? { fingerprint } : {}) }
 }
 
+/** The server on machine `config`, refused when it was not opened to several people. */
+function served({ server }: SshTransportConfig): MachineServer {
+  if (!server) throw new KernelError('refused', '这台机器没有开放给多人使用')
+  return server
+}
+
+/** The owner's invite of the server on `root`, refused once it was used. */
+async function invite(remote: Remote, root: string): Promise<string> {
+  const text = await ownerInvite(remote, root)
+  if (text === null) throw new KernelError('not-found', '所有者的邀请已经用过了，这台服务器已有所有者')
+  return text
+}
+
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 export class MachineServing {
@@ -113,15 +126,24 @@ export class MachineServing {
         })
         if ('error' in unknown) throw unknown.error
       })
-      return opened(id, { ...config, server }, await ownerInvite(remote, server.root))
+      return opened(id, { ...config, server }, await invite(remote, server.root))
     })
+  }
+
+  /**
+   * The owner's invite of the server on machine `id` as opening it answers it, again: for signing this computer in
+   * after that first time failed, until somebody used it.
+   */
+  ownerInvite(id: string): Promise<ServerOpened> {
+    return this.#work(id, true, async (_machine, config) =>
+      opened(id, config, await invite(await this.#remote(id, config), served(config).root)),
+    )
   }
 
   /** Updates the server on machine `id` to this app's version with the server's own `update`, which waits for its jobs. */
   update(id: string): Promise<void> {
     return this.#work(id, true, async (_machine, config, step) => {
-      const { server } = config
-      if (!server) throw new KernelError('refused', '这台机器没有开放给多人使用')
+      const server = served(config)
       const remote = await this.#remote(id, config)
       const tarball = await step('bundle', () => this.#bundle(remote, config.dataDir))
       await step('update', () => serveUpdate(remote, server, tarball))

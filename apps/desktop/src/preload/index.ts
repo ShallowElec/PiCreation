@@ -39,6 +39,7 @@ const shell: Shell = {
     choose: (id) => ipcRenderer.invoke(shellChannels.chooseServer, id),
     add: (invite, trust) => ipcRenderer.invoke(shellChannels.addServer, invite, trust),
     addSsh: (invite, login) => ipcRenderer.invoke(shellChannels.addSshServer, invite, login),
+    onMachine: (machine, address) => ipcRenderer.invoke(shellChannels.serverOnMachine, machine, address),
     remove: (id) => ipcRenderer.invoke(shellChannels.removeServer, id),
     trust: (id, typed) => ipcRenderer.invoke(shellChannels.trustServer, id, typed),
   },

@@ -24,6 +24,7 @@ export function machinesRoutes({ machines, adding, machineModels, serving, tunne
     machineShutdown: (machine) => machines.shutdown(machine),
     machineJobs: (machine) => machines.machine(machine).jobs(),
     machineServe: (machine, options) => serving.open(machine, options),
+    machineOwnerInvite: (machine) => serving.ownerInvite(machine),
     machineServerUpdate: (machine) => serving.update(machine),
     // A kernel on a server's worker with its admin token makes it there (`serverAdmin.ts`), before this is reached.
     serverWorker: () => Promise.reject(new KernelError('unavailable', '这个项目不在服务器上，或它的内核不能管理服务器的 worker')),

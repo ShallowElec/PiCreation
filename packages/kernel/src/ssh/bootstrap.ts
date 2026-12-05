@@ -717,9 +717,9 @@ export async function serveUpdate(remote: Remote, server: Pick<MachineServer, 'i
   return remote.sh('exec "$1/bin/picreation-server" update "$2" --root "$3"', [server.install, tarball, server.root])
 }
 
-/** The owner's invite the gateway on `root` wrote at its first start, until it is used. */
-export async function ownerInvite(remote: Remote, root: string): Promise<string> {
-  return remote.sh('exec cat "$1/owner-invite.txt"', [root])
+/** The owner's invite the gateway on `root` wrote at its first start; null once it was used, which takes the file away. */
+export async function ownerInvite(remote: Remote, root: string): Promise<string | null> {
+  return (await remote.sh('if [ -f "$1/owner-invite.txt" ]; then exec cat "$1/owner-invite.txt"; fi', [root])) || null
 }
 
 /** The machine's processor, as `uname -m` names it. */

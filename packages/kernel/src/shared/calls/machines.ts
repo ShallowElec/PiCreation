@@ -394,6 +394,11 @@ export const machinesCalls = {
    * Answers the owner's invite, which only this computer reads.
    */
   machineServe: call('admin', machineId, z.strictObject({ port, tls: serverTlsSchema })).returns<ServerOpened>(),
+  /**
+   * The owner's invite of the server on machine `machine`, as `machineServe` answered it, again, until it was used: for
+   * signing this computer in as the owner after that failed (用所有者邀请登录).
+   */
+  machineOwnerInvite: call('admin', machineId).returns<ServerOpened>(),
   /** Updates the server on machine `machine` to this app's version (更新服务器), telling each step on the channel `machineServe`. */
   machineServerUpdate: call('admin', machineId).returns(),
   /**

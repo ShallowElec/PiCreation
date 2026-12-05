@@ -402,6 +402,8 @@ function handleShellRequests(): void {
       // The kernel checks each part again before ssh is given any.
       return servers.addSsh(text(invite), { alias: text(alias), host: text(host), port, user: text(user) })
     },
+    serverOnMachine: (_event, machine: unknown, address: unknown) =>
+      servers.list.onMachine(text(machine), address === undefined ? undefined : text(address))?.id ?? null,
     removeServer: (_event, id: unknown) => servers.remove(text(id)),
     trustServer: (_event, id: unknown, typed: unknown) => servers.trust(text(id), text(typed)),
     openExternal: (_event, url: unknown) => {
