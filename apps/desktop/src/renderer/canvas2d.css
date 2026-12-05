@@ -48,3 +48,465 @@
   height: 100%;
   pointer-events: none;
 }
+
+/*
+ * A node card (canvas/NodeCard.tsx). Everything on it is in world px and scales with the camera's one transform; a
+ * tier, not the zoom, decides what is drawn. The wrapper takes in all the card paints, so the browser keeps each card's
+ * layout and paint to itself, and lets the pointer through around the card. It is a `.node`, so the canvas's states
+ * (comparing, editing, searching, liked only, in depth) treat it as they treat a picture.
+ */
+.node.card2d {
+  --t: 1;
+  box-sizing: border-box;
+  transform-style: flat;
+  contain: layout paint style;
+  pointer-events: none;
+  color: var(--sr-t2);
+  font-size: 12px;
+}
+
+.card2d > * {
+  pointer-events: auto;
+}
+
+.node.card2d.selected {
+  z-index: 1;
+}
+
+/*
+ * A line or file being dragged onto the card: its sockets' labels keep their size on screen and reach out left of it
+ * as far as the zoom makes them, past what the card's own paint would keep, and over the cards beside it.
+ */
+.node.card2d.dropping {
+  z-index: 2;
+  contain: layout style;
+}
+
+/* Twice as large at `compact`, where the card is 110–220 px wide on screen, so its name still reads. */
+.card2d[data-tier='compact'] .card2d-title {
+  --t: 2;
+}
+
+.card2d-title {
+  display: flex;
+  align-items: center;
+  gap: calc(6px * var(--t));
+  height: calc(20px * var(--t));
+  margin-bottom: calc(8px * var(--t));
+  font-size: calc(12px * var(--t));
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.card2d-title > svg {
+  flex: none;
+  width: calc(14px * var(--t));
+  height: calc(14px * var(--t));
+  color: var(--sr-t3);
+}
+
+.card2d.missing .card2d-title > svg {
+  color: var(--sr-warn);
+}
+
+.card2d-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.card2d.selected .card2d-name {
+  color: var(--sr-t1);
+}
+
+.card2d-tag {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(4px * var(--t));
+  height: calc(18px * var(--t));
+  padding: 0 calc(7px * var(--t));
+  border-radius: 999px;
+  background: var(--sr-chip);
+  font-size: calc(11px * var(--t));
+  font-variant-numeric: tabular-nums;
+}
+
+.card2d-tag svg {
+  width: calc(11px * var(--t));
+  height: calc(11px * var(--t));
+}
+
+.card2d-tag.warn {
+  background: var(--sr-warn-soft);
+  color: var(--sr-warn);
+}
+
+.card2d-liked {
+  display: inline-flex;
+  color: var(--liked);
+}
+
+.card2d-liked svg {
+  width: calc(14px * var(--t));
+  height: calc(14px * var(--t));
+}
+
+/* The older results peek out behind the card as two plain edges; its own stacking context keeps them behind it. */
+.card2d-stack {
+  position: relative;
+  isolation: isolate;
+}
+
+.card2d-peek {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  translate: 4px 4px;
+  border: 1px solid var(--sr-field);
+  border-radius: 14px;
+  background: var(--sr-chip);
+}
+
+.card2d-peek.far {
+  z-index: -2;
+  translate: 8px 8px;
+  background: var(--sr-card);
+}
+
+.card2d-box {
+  position: relative;
+  box-sizing: border-box;
+  border: 1px solid var(--sr-field);
+  border-radius: 14px;
+  background: var(--sr-card);
+}
+
+.card2d-stack:hover .card2d-box {
+  border-color: var(--sr-line-hi);
+}
+
+.card2d.failed .card2d-box {
+  border-color: #df7f78;
+}
+
+.card2d.selected .card2d-box {
+  outline: 2px solid var(--sr-star);
+  outline-offset: 2px;
+}
+
+/* A line or file that can land here: the role it would take, in its colour. */
+.card2d-stack.drop .card2d-box {
+  outline: 2px solid oklch(var(--sr-line-lit) var(--hue));
+  outline-offset: 2px;
+}
+
+.card2d-media {
+  position: relative;
+  overflow: hidden;
+  border-radius: 13px 13px 0 0;
+  background: var(--sr-chip);
+}
+
+.card2d:not([data-tier='full']) .card2d-media {
+  border-radius: 13px;
+}
+
+.card2d.see-through .card2d-media {
+  background: repeating-conic-gradient(oklch(0.27 0.008 64) 0 25%, oklch(0.21 0.008 64) 0 50%) 0 0 / 16px 16px;
+}
+
+/* The sockets sit along the media's left edge, outside the media, which clips what it holds. */
+.card2d-sockets {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
+
+.card2d-media img,
+.card2d-media video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.card2d-media .card2d-preview {
+  position: absolute;
+  inset: 0;
+}
+
+.card2d-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--sr-t4);
+}
+
+.card2d-empty svg {
+  width: 24px;
+  height: 24px;
+}
+
+/* What the run is doing, on the media's top-left corner; it shows at every tier that has text. */
+.card2d-state {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: #0e0c09c8;
+  color: var(--sr-t1);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.card2d-state.running::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--sr-star);
+}
+
+.card2d-state.failed {
+  color: var(--sr-err);
+}
+
+.card2d-eta {
+  color: var(--sr-t3);
+}
+
+.card2d-count {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: #0e0c09c8;
+  color: var(--sr-t1);
+  font-weight: 600;
+}
+
+.card2d-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: #ffffff1c;
+}
+
+.card2d-progress i {
+  display: block;
+  height: 100%;
+  background: var(--sr-star);
+}
+
+/* A video on a card: its length bottom-right above a 4 px scrubber, at the card's scale. */
+.card2d .clip-length {
+  top: auto;
+  bottom: 12px;
+  right: 8px;
+  transform: none;
+  backdrop-filter: none;
+  background: #0e0c09c8;
+}
+
+.card2d .clip-length ~ .card2d-count {
+  bottom: 40px;
+}
+
+.card2d .scrub {
+  height: 16px;
+}
+
+.card2d .scrub::before,
+.card2d .scrub-done {
+  height: 4px;
+  box-shadow: none;
+}
+
+.card2d .scrub:hover::before,
+.card2d .scrub:hover .scrub-done {
+  height: 6px;
+}
+
+/* One line of the prompt: 9 + 20 + 10 px and the border, as NodeCard's PROMPT_ROW counts. */
+.card2d-body {
+  display: flex;
+  align-items: center;
+  min-height: 20px;
+  padding: 9px 12px 10px;
+}
+
+.card2d-prompt {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--sr-t3);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.card2d-prompt.none {
+  color: var(--sr-t4);
+}
+
+/* The output port, centred 14 px outside the right edge at the media's middle; a plain dot at `compact`. */
+.card2d-out {
+  position: absolute;
+  right: -26px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-top: -12px;
+  border-radius: 50%;
+  background: var(--sr-field);
+  color: var(--sr-t2);
+  cursor: crosshair;
+}
+
+.card2d-out svg {
+  width: 12px;
+  height: 12px;
+}
+
+.card2d[data-tier='compact'] .card2d-out {
+  right: -20px;
+  width: 12px;
+  height: 12px;
+  margin-top: -6px;
+}
+
+.card2d[data-tier='compact'] .card2d-out svg {
+  display: none;
+}
+
+.canvas.read-only .card2d-out {
+  display: none;
+}
+
+.card2d-box > .pulse {
+  position: absolute;
+  inset: -5px;
+  border-radius: 18px;
+  pointer-events: none;
+  box-shadow:
+    0 0 0 2px var(--sr-star),
+    0 0 32px 6px oklch(0.975 0.014 85 / 0.45);
+  opacity: 0;
+  animation-name: pulse;
+  animation-timing-function: ease-out;
+}
+
+.card2d-box > .pulse.still {
+  animation: none;
+  opacity: 1;
+}
+
+.card2d.by-agent .card2d-box::before {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 19px;
+  pointer-events: none;
+  box-shadow: 0 0 0 1.5px oklch(0.8 0.045 240 / 0.55);
+}
+
+/* Far away (`block`, `dot`), sized by the card's width so they read at the zoom they are drawn at. */
+.card2d[data-tier='block'] .card2d-media {
+  height: 100%;
+}
+
+.card2d[data-tier='block'].queued .card2d-box::after,
+.card2d[data-tier='block'].running .card2d-box::after,
+.card2d[data-tier='block'].failed .card2d-box::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(var(--w) / 20);
+  border-radius: 0 0 13px 13px;
+  background: var(--sr-t4);
+}
+
+.card2d[data-tier='block'].running .card2d-box::after {
+  background: var(--sr-star);
+}
+
+.card2d[data-tier='block'].failed .card2d-box::after {
+  background: var(--sr-err);
+}
+
+.card2d-liked-dot {
+  position: absolute;
+  top: calc(var(--w) / 16);
+  right: calc(var(--w) / 16);
+  width: calc(var(--w) / 10);
+  height: calc(var(--w) / 10);
+  border-radius: 50%;
+  background: var(--liked);
+}
+
+.card2d[data-tier='dot'] .card2d-box {
+  border: none;
+  border-radius: calc(var(--w) / 12);
+  background: var(--sr-line-hi);
+}
+
+.card2d[data-tier='dot'].is-liked .card2d-box {
+  background: var(--liked);
+}
+
+.card2d[data-tier='dot'].queued .card2d-box,
+.card2d[data-tier='dot'].running .card2d-box,
+.card2d[data-tier='dot'].failed .card2d-box {
+  outline: calc(var(--w) / 16) solid var(--sr-t4);
+  outline-offset: calc(var(--w) / -16);
+}
+
+.card2d[data-tier='dot'].running .card2d-box {
+  outline-color: var(--sr-star);
+}
+
+.card2d[data-tier='dot'].failed .card2d-box {
+  outline-color: var(--sr-err);
+}
+
+/* A plugin's node: its page module draws the inside of the card; one the canvas cannot draw says why. */
+.card2d.other .card2d-box {
+  overflow: auto;
+}
+
+.card2d-why {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  height: 100%;
+  padding: 16px;
+  box-sizing: border-box;
+}
+
+.card2d-why .link {
+  color: var(--sr-star);
+}

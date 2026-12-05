@@ -26,6 +26,7 @@ import { EdgeEnds, EdgesLayer, lines, type Line } from './layers/EdgesLayer'
 import { FramesLayer } from './layers/FramesLayer'
 import { Library, useLibrary } from './library/Library'
 import { NodesLayer } from './layers/NodesLayer'
+import { CardTiers } from './lod'
 import { ScreenLayer } from './layers/ScreenLayer'
 import { blockState } from './minimapModel'
 import { Mount } from './Mount'
@@ -68,6 +69,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   /** Where a phone's recipe bar is docked, along the bottom of the screen, out of the camera's reach. */
   const [dock, setDock] = useState<HTMLDivElement | null>(null)
   const narrow = useNarrow()
+  const [tiers] = useState(() => new CardTiers())
 
   const editState = useEditing()
   const { editing, editingRef, setEditing } = editState
@@ -410,6 +412,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
             <Mount id="canvas.world.nodes" store={store} tray={markTray}>
               <NodesLayer
                 store={store}
+                view={view}
+                tiers={tiers}
                 doc={doc}
                 runs={runs}
                 backend={backend}
@@ -443,6 +447,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
               <BarsLayer
                 store={store}
                 view={view}
+                tiers={tiers}
                 draft={draft}
                 ghost={ghost}
                 changeDraft={changeDraft}

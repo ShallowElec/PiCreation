@@ -1,16 +1,18 @@
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import type { BackendInfo, Contribution, RunState } from '@picreation/kernel/shared/api'
 import { connectBlocker, freshness, roles, type ImageParams, type Role } from '@picreation/kernel/shared/image'
-import { memo, useMemo, type ComponentProps } from 'react'
+import { steppedWidth, THUMB_WIDTHS } from '@picreation/kernel/shared/thumbs'
+import { memo, useLayoutEffect, useMemo, type ComponentProps } from 'react'
 import { useStore, type Store } from '../../store'
 import type { Rect } from '../camera'
 import type { Frame } from '../EditLayer'
 import { ImageNode, type DropZones, type NodeActions } from '../ImageNode'
 import { LayerCards, type Flight } from '../Layers'
-import { lodOf } from '../lod'
+import { lodOf, type CardTiers } from '../lod'
 import { MissingNode, NodeBoundary } from '../MissingNode'
+import { OtherCard, PictureCard } from '../NodeCard'
 import { resolveNodeType } from '../nodeTypes'
-import type { Pulse } from '../view'
+import { useView, type Pulse, type View } from '../view'
 
 /** A picture on the canvas, with the box it takes and, while it is edited, the state its timeline shows. */
 export interface Picture {
@@ -51,6 +53,8 @@ const BoundedImage = memo(function BoundedImage(props: ComponentProps<typeof Ima
  */
 export function NodesLayer({
   store,
+  view,
+  tiers,
   doc,
   runs,
   backend,
@@ -77,6 +81,9 @@ export function NodesLayer({
   found,
 }: {
   store: Store
+  view: View
+  /** The tier each card is drawn at, which the recipe bar reads too. */
+  tiers: CardTiers
   doc: ProjectDocument
   runs: ReadonlyMap<string, RunState>
   backend: BackendInfo
@@ -134,6 +141,12 @@ export function NodesLayer({
   const declared = useMemo(() => entries.filter((e): e is Contribution<'nodeTypes'> => e.kind === 'nodeTypes'), [entries])
   const plugins = useStore(store, (s) => s.plugins.plugins)
   const touched = useStore(store, (s) => s.agentTouched)
+  // The 2D canvas draws node cards, whose tiers follow the zoom once it settles. The picture open in depth or edited on
+  // its own is drawn as before, as those views are the old canvas's.
+  const canvas2d = useStore(store, (s) => s.preferences.canvas2d)
+  const settled = useView(view, (v) => v.settledZoom)
+  // This layer draws again on its own as a zoom settles; what reads the tiers follows before the page is painted.
+  useLayoutEffect(() => tiers.drew())
   return (
     <>
       {items.map(({ node, p, frame, box }) => {
@@ -146,6 +159,40 @@ export function NodesLayer({
         const rect = box ?? rectOf(id)
         if (!rect) return null
         const isOpen = openNode === id
+        if (canvas2d && !isOpen && editing !== id) {
+          const tier = tiers.draw(id, rect.w * settled, busyHere || zonesOn === id)
+          return (
+            <NodeBoundary
+              key={id}
+              node={node}
+              fallback={() => (
+                <OtherCard
+                  store={store}
+                  id={id}
+                  rect={rect}
+                  tier={tier}
+                  selected={selected.has(id)}
+                  view={{ kind: 'builtin', title: p.name }}
+                />
+              )}
+            >
+              <PictureCard
+                store={store}
+                id={id}
+                rect={rect}
+                tier={tier}
+                thumb={tier === 'full' || tier === 'compact' ? steppedWidth(rect.w * settled, window.devicePixelRatio) : THUMB_WIDTHS[0]}
+                selected={selected.has(id)}
+                freshness={freshness(doc, id)}
+                drop={zonesOn === id ? zones : null}
+                pulse={pulsed?.id === id ? pulsed : null}
+                dimmed={found !== null && !found.has(id)}
+                agent={touched.has(id)}
+              />
+            </NodeBoundary>
+          )
+        }
+        tiers.forget(id)
         return (
           <BoundedImage
             key={id}
@@ -174,6 +221,18 @@ export function NodesLayer({
       {cards.map(({ node }) => {
         if (hidden.has(node.id)) return null
         const rect = rectOf(node.id)
+        if (rect && canvas2d)
+          return (
+            <OtherCard
+              key={node.id}
+              store={store}
+              id={node.id}
+              rect={rect}
+              tier={tiers.draw(node.id, rect.w * settled, selected.has(node.id))}
+              selected={selected.has(node.id)}
+              view={resolveNodeType(node.type, declared, plugins)}
+            />
+          )
         return (
           rect && (
             <MissingNode

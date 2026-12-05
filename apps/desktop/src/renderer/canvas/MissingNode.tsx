@@ -46,15 +46,24 @@ export function MissingNode({
     >
       <div className="card">
         <strong>{view.title}</strong>
-        <span>{say(view)}</span>
-        <span className="missing-actions">
-          {(view.kind === 'missing' || view.kind === 'off') && <PluginOffer store={store} plugin={view.plugin} />}
-          <button className="link" onClick={() => void act.remove([id])}>
-            删除
-          </button>
-        </span>
+        <MissingWhy id={id} view={view} store={store} />
       </div>
     </div>
+  )
+}
+
+/** Why node `id` cannot be drawn, and the ways out: getting or turning on its plugin, or deleting it. */
+export function MissingWhy({ id, view, store }: { id: string; view: NodeTypeView; store: Store }) {
+  return (
+    <>
+      <span>{say(view)}</span>
+      <span className="missing-actions">
+        {(view.kind === 'missing' || view.kind === 'off') && <PluginOffer store={store} plugin={view.plugin} />}
+        <button className="link" onClick={() => void act.remove([id])}>
+          删除
+        </button>
+      </span>
+    </>
   )
 }
 

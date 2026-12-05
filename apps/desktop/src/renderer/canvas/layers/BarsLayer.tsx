@@ -1,4 +1,13 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from 'react'
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+} from 'react'
 import { createPortal } from 'react-dom'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import type { Draft, ModelPick } from '../../actions'
@@ -8,6 +17,8 @@ import { EditTool } from '../EditLayer'
 import { FrameBar } from '../FrameNode'
 import { barSide, bounds, selectionBarAnchor } from '../geometry'
 import { useGuides, type GestureState } from '../hooks/usePointerGestures'
+import type { CardTiers } from '../lod'
+import { cardBox } from '../NodeCard'
 import { DraftBar, NodeBar } from '../RecipeBar'
 import { SelectionBar } from '../SelectionBar'
 import { useView, type View } from '../view'
@@ -18,6 +29,7 @@ import type { Picture } from './NodesLayer'
 export function BarsLayer({
   store,
   view,
+  tiers,
   draft,
   ghost,
   changeDraft,
@@ -53,6 +65,8 @@ export function BarsLayer({
 }: {
   store: Store
   view: View
+  /** The tier each node card is drawn at, by which a card's recipe bar keeps clear of its title row and prompt. */
+  tiers: CardTiers
   draft: Draft | null
   ghost: Rect | null
   changeDraft(update: (d: Draft) => Draft): void
@@ -117,6 +131,7 @@ export function BarsLayer({
         key={own ?? 'draft'}
         view={view}
         rect={rect}
+        tiers={tiers}
         follow={own}
         others={[...byId.values()].flatMap((i) => (i.node.id === own || hidden.has(i.node.id) ? [] : [i.rect]))}
       >
@@ -197,12 +212,14 @@ const BAR_GAP = 12
 function RecipeAnchor({
   view,
   rect,
+  tiers,
   follow,
   others,
   children,
 }: {
   view: View
   rect: Rect
+  tiers: CardTiers
   /** The picture the bar is under, which it moves with while the picture glides (usePositionGlide). */
   follow: string | null
   others: Rect[]
@@ -222,8 +239,11 @@ function RecipeAnchor({
     watch.observe(bar)
     return () => watch.disconnect()
   }, [])
+  // A picture drawn as a node card (NodeCard): the bar keeps clear of its title row and prompt, as the card has them now.
+  const tier = useSyncExternalStore(tiers.subscribe, () => (follow === null ? undefined : tiers.of(follow)))
+  const box = tier ? cardBox(rect, tier) : rect
   // The bar keeps its size on screen, so in the world it is as much bigger as the camera is further out.
-  const side = size ? barSide(rect, { w: size.w / zoom, h: size.h / zoom, gap: BAR_GAP / zoom }, others) : 'below'
+  const side = size ? barSide(box, { w: size.w / zoom, h: size.h / zoom, gap: BAR_GAP / zoom }, others) : 'below'
   return (
     <div
       ref={root}
@@ -232,7 +252,7 @@ function RecipeAnchor({
       data-follow={follow ?? undefined}
       style={
         {
-          transform: `translate(${rect.x + rect.w / 2}px, ${side === 'below' ? rect.y + rect.h : rect.y}px) scale(var(--inv))`,
+          transform: `translate(${box.x + box.w / 2}px, ${side === 'below' ? box.y + box.h : box.y}px) scale(var(--inv))`,
           '--w': `${rect.w}px`,
         } as CSSProperties
       }
