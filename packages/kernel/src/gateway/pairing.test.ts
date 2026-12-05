@@ -11,7 +11,11 @@ let pairing: Pairing
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-pairing-'))
   devices = new Devices(join(dir, 'devices.json'), () => undefined)
-  pairing = new Pairing(devices, () => undefined, () => undefined)
+  pairing = new Pairing(
+    devices,
+    () => undefined,
+    () => undefined,
+  )
 })
 afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
