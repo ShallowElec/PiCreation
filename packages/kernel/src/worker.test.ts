@@ -421,6 +421,26 @@ it('refuses turning on idle shutdown when started never to halt its machine', as
   }
 })
 
+it('keeps the GPU rate its owner sets across a restart, telling it to its clients', async () => {
+  const start = () =>
+    createKernel({ dataDir: join(dir, 'rated'), worker: true, version: '1.2.3', token: TOKEN, pluginDirs: [], fakeBackend: true })
+  const first = await start()
+  await first.dispatch('setGpuRate', [{ amount: 3.5, currency: 'CNY' }], {}).finally(() => first.close())
+  const again = await start()
+  try {
+    expect(await again.dispatch('workerHello', [], {})).toMatchObject({ rate: { amount: 3.5, currency: 'CNY' } })
+    expect(await again.dispatch('serverState', [], {})).toMatchObject({ rate: { amount: 3.5, currency: 'CNY' } })
+  } finally {
+    await again.close()
+  }
+})
+
+it('lets no kernel client set the GPU rate its people pay', async () => {
+  await expect(call(await kernelClient(['alice']), 'setGpuRate', { amount: 0.01, currency: 'CNY' })).rejects.toMatchObject({
+    code: 'forbidden',
+  })
+})
+
 it('tells its client its backends, library, downloads, runtimes and GPU in one answer', async () => {
   const state = (await worker.dispatch('workerState', [], {})) as WorkerState
   expect(state.backend.backends.map((b) => b.id)).toContain('fake')

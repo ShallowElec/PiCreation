@@ -51,6 +51,7 @@ import {
   type WorkerState,
 } from '../shared/calls/worker'
 import { ASSET_TYPES } from '../shared/image'
+import { costSchema } from '../shared/steps'
 import {
   cardSchema,
   kindSchema,
@@ -358,6 +359,8 @@ const serverViewSchema = z.object({
     }),
   ),
 }) satisfies z.ZodType<ServerView>
+/** What a server's worker says an hour of its GPU costs its people (`ServerState.rate`). */
+const rateSchema = costSchema.nullable()
 /** The worker's GPUs, which pages show as they are: names and figures only. */
 const gpuDevices = z.array(
   z.object({
@@ -506,6 +509,8 @@ export class Machine {
   #stops = 0
   /** A server's worker's view, as last heard (`kernelClient`). */
   #view: ServerView | null = null
+  /** What an hour of a server's worker's GPU costs the kernel's people, as last heard (`kernelClient`); null while free. */
+  #serverRate: Cost | null = null
   /** The view is being asked for, and asked for again once that answers. */
   #looking = false
   #lookAgain = false
@@ -776,7 +781,7 @@ export class Machine {
     for (const id of this.#declared) if (!ids.has(id)) this.#d.backends.undeclare(id)
     for (const b of known) {
       const id = `${b.id}@${this.id}`
-      const catalog = offered ? b.catalog : { ...b.catalog, ready: false, problem: problemOf(this.#state) }
+      const catalog = this.#priced(offered ? b.catalog : { ...b.catalog, ready: false, problem: problemOf(this.#state) })
       this.#d.backends.declare(
         {
           id,
@@ -793,6 +798,23 @@ export class Machine {
     }
     this.#declared = ids
     this.#d.shown()
+  }
+
+  /**
+   * `catalog` with each model priced at a server's rate by the hour, so a run of it is weighed by the spend gate before
+   * it starts and 运行于 shows the price. A billed machine's rate is not a price: it is what its owner pays for it.
+   */
+  #priced(catalog: BackendCatalog): BackendCatalog {
+    const rate = this.#serverRate
+    if (!rate) return catalog
+    return {
+      ...catalog,
+      // A model with no tiers, as ComfyUI lists its checkpoints, is priced once.
+      models: catalog.models.map((m) => ({
+        ...m,
+        prices: (m.tiers.length ? m.tiers : ['']).map((tier) => ({ tier, per: 'hour', ...rate })),
+      })),
+    }
   }
 
   /**
@@ -932,6 +954,7 @@ export class Machine {
         this.#record = { ...this.#record, known: knownOf(state.backend, state.versions) }
         this.#hold(served.models, true)
         this.#view = checked(serverViewSchema, served.view)
+        this.#serverRate = checked(rateSchema, served.rate)
         // Each connection, as they may have changed while there was none.
         void this.#plugins(client)
       } else if (!incompatible) {
@@ -1145,9 +1168,15 @@ export class Machine {
     const look = async () => {
       do {
         this.#lookAgain = false
-        const { view } = await client.call<ServerState>('serverState', [])
+        const { view, rate } = await client.call<ServerState>('serverState', [])
         this.#view = checked(serverViewSchema, view)
-        this.#d.shown()
+        const priced = checked(rateSchema, rate)
+        if (JSON.stringify(priced) === JSON.stringify(this.#serverRate)) this.#d.shown()
+        else {
+          this.#serverRate = priced
+          // Its models' prices change with it, and so what a run of them is weighed at.
+          this.#declare()
+        }
       } while (this.#lookAgain && this.#client === client)
     }
     void look()
@@ -1539,7 +1568,14 @@ export class Machine {
 
   /** How the kernel reaches the worker's backends, each by its id here. */
   readonly calls: BackendCalls = {
-    check: (backend, request) => this.#ask<CheckResult>('backendCheck', backend, request),
+    check: async (backend, request) => {
+      const checked = await this.#ask<CheckResult>('backendCheck', backend, request)
+      const rate = this.#d.kernelClient ? this.#serverRate : null
+      if (!rate) return checked
+      // A server prices a picture at how long its model's pictures usually hold the GPU, which the worker knows.
+      const seconds = await this.#connected().call<number>('estimateGpuSeconds', [request.model])
+      return { ...checked, cost: costOf(rate, seconds) }
+    },
     describe: (backend, request) => this.#ask<RequestDescription | null>('backendDescribe', backend, request),
     // Only the backends that run on the machine are offered, not its cloud platforms, and none of them keeps an account.
     balance: () => Promise.resolve(null),
@@ -1639,8 +1675,8 @@ export class Machine {
   }
 
   /**
-   * Follows job `job` to its end, as `#follow`, counting its time on the GPU in the session; a billed machine's rate
-   * makes that what the run cost. Its standing time goes to the project open as it ends from then on.
+   * Follows job `job` to its end, as `#follow`, counting its time on the GPU in the session; a billed machine's rate, or
+   * a server's, makes that what the run cost. Its standing time goes to the project open as it ends from then on.
    */
   async #followed(job: string, request: GenerateRequest, call: Call): Promise<Made> {
     this.#billing.runStarted()
@@ -1651,7 +1687,8 @@ export class Machine {
       // Its job is acknowledged once the kernel stored what it made (`taken`), which an update waits for.
       this.#handing.add(job)
       const { billed, rate } = this.#record
-      return billed && rate ? { ...made, cost: costOf(rate, gpuSeconds) } : made
+      const hourly = this.#d.kernelClient ? this.#serverRate : billed ? rate : undefined
+      return hourly ? { ...made, cost: costOf(hourly, gpuSeconds) } : made
     } finally {
       this.#billing.runEnded(gpuSeconds, this.#d.project())
       const { project } = this.#billing

@@ -441,6 +441,50 @@ it('submits no run to 服务器 that names no account', async () => {
   expect(await usageOf('dave')).toBe(0)
 })
 
+/** Runs `use` while the test's worker charges `rate` for a GPU hour, which other tests' runs must not pay. */
+async function charging(rate: Cost, use: () => Promise<void>): Promise<void> {
+  await worker.dispatch('setGpuRate', [rate], {})
+  try {
+    await use()
+  } finally {
+    await worker.dispatch('setGpuRate', [null], {})
+  }
+}
+
+it.each([
+  ['before the kernel connects', true],
+  ['while the kernel is connected', false],
+])(
+  'prices a picture on 服务器 at the GPU rate its owner set %s: weighed at its model’s usual time, charged at its own',
+  async (_, first) => {
+    const rate = { amount: 4, currency: 'CNY' }
+    const priced = async (c: Client) => {
+      const model = () => c.backends.info(OWNER).models.find((m) => m.id === MODEL && m.backend === 'fake@server')
+      await vi.waitFor(() => expect(model()?.prices).toContainEqual({ tier: 'turbo', per: 'hour', ...rate }), WAIT)
+      const usual = (await worker.dispatch('estimateGpuSeconds', [MODEL], {})) as number
+      expect((await c.backends.check(job(2), () => null)).cost).toEqual({ amount: (4 * usual) / 3600, currency: 'CNY' })
+      const { ran, done } = generate(c, job(2), { account: { id: 'frank', name: '己' } })
+      await done
+      const [made] = ran.made
+      expect(made?.cost).toEqual({ amount: (4 * (made?.gpuSeconds ?? NaN)) / 3600, currency: 'CNY' })
+      // The server's own time, connecting, idle or otherwise, is its owner's.
+      expect([c.weighed, c.charged]).toEqual([[], []])
+    }
+    if (first) return charging(rate, async () => priced(await onServer(['frank'])))
+    const c = await onServer(['frank'])
+    await charging(rate, () => priced(c))
+  },
+)
+
+it('prices nothing on 服务器 while its owner charges nothing for the GPU', async () => {
+  const c = await onServer(['grace'])
+  expect(c.backends.info(OWNER).models.find((m) => m.backend === 'fake@server')?.prices).toBeUndefined()
+  expect((await c.backends.check(job(2), () => null)).cost).toBeUndefined()
+  const { ran, done } = generate(c, job(2), { account: { id: 'grace', name: '庚' } })
+  await done
+  expect(ran.made[0]?.cost).toBeUndefined()
+})
+
 it('offers each backend of a worker on its machine and runs a picture there, inputs and all', async () => {
   relay = await startRelay(server.port)
   const c = await client()

@@ -12,12 +12,13 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-const line = (account: string, gpuSeconds: number, ended: number, model = 'm'): UsageLine => ({
+const line = (account: string, gpuSeconds: number, ended: number, model = 'm', status: UsageLine['status'] = 'done'): UsageLine => ({
   account,
   job: `j-${ended}`,
   gpuSeconds,
   model,
   ended,
+  status,
 })
 
 /** The usage kept in the test's folder, as a worker starting there reads it. */
@@ -48,6 +49,16 @@ it.each<[string, number[], number]>([
   // As read back by a worker started later.
   await kept.totals(0, () => true)
   expect((await usage()).estimate('m')).toBe(estimate)
+})
+
+it('estimates a model’s job by its jobs that made something, reading a line of an older worker as one that did', async () => {
+  const { status: _status, ...older } = line('alice', 4, 1)
+  await appendFile(join(dir, 'usage.jsonl'), `${JSON.stringify(older)}\n`)
+  const kept = await usage()
+  kept.record(line('alice', 0.1, 2, 'm', 'failed'))
+  kept.record(line('alice', 0.2, 3, 'm', 'cancelled'))
+  kept.record(line('alice', 6, 4))
+  expect(kept.estimate('m')).toBe(5)
 })
 
 it('reads the lines it can of a file whose last line the worker stopped while writing', async () => {
