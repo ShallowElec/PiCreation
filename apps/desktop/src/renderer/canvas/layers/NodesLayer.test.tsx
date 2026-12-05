@@ -123,22 +123,25 @@ it('a card changes its tier only once the zoom has stood still for 120 ms', asyn
   expect(tier()).toBe('compact')
 })
 
-it('decodes the full file of a picture selected on its own, ahead of it opening in depth', async () => {
-  const decoded: string[] = []
-  vi.stubGlobal(
-    'Image',
-    class {
-      src = ''
-      decode = () => {
-        decoded.push(this.src)
-        return Promise.resolve()
-      }
-    },
-  )
-  const { page, scene } = layer(false, { depthView: true })
-  await page.settle()
-  const before = decoded.length
-  page.show(scene(1, 1, 'n1'))
-  await page.settle()
-  expect(decoded.slice(before)).toEqual([`assets/${MADE}`])
-})
+it.each([false, true])(
+  'with the 2D canvas %s, decodes the full file of a picture selected on its own, ahead of it opening in depth',
+  async (canvas2d) => {
+    const decoded: string[] = []
+    vi.stubGlobal(
+      'Image',
+      class {
+        src = ''
+        decode = () => {
+          decoded.push(this.src)
+          return Promise.resolve()
+        }
+      },
+    )
+    const { page, scene } = layer(canvas2d, { depthView: true })
+    await page.settle()
+    const before = decoded.length
+    page.show(scene(1, 1, 'n1'))
+    await page.settle()
+    expect(decoded.slice(before)).toEqual([`assets/${MADE}`])
+  },
+)
