@@ -1,0 +1,109 @@
+/**
+ * 服务器, the server's owner's: its disk, what an hour of its GPU costs the people using it (`setGpuRate`, none while it
+ * is free), whether a member's download starts without the owner's approval (`downloadsAnyone`), both the worker's,
+ * and how long a project's kernel with no one using it runs on before it stops, the gateway's (`server.settings`).
+ */
+import { useEffect, useState } from 'react'
+import type { Cost } from '@picreation/plugin-api'
+import type { ServerSettings } from '@picreation/kernel/shared/gateway'
+import * as act from '../../actions'
+import { reason } from '../../actions/commands'
+import { gateway } from '../../gateway'
+import { IconButton } from '../../icons'
+import { useStore, type Store } from '../../store'
+import { Switch } from '../../ui/inputs'
+import { Meter } from '../../ui/meters'
+import { AmountField } from '../settings/MachineBilling'
+import { bytes, Foot, Group, Setting } from '../settings/primitives'
+import { onWorker } from './worker'
+
+/** The rate's currency: the server's people are charged in yuan, and budgets in another are not weighed. */
+const CURRENCY = 'CNY'
+const STEP = 5
+const MOST_MINUTES = 240
+
+export function ServerSection({ store }: { store: Store }) {
+  const disk = useStore(store, (s) => s.serverDisk)
+  const [worker, setWorker] = useState<{ rate: Cost | null; anyone: boolean } | string | null>(null)
+  const [settings, setSettings] = useState<ServerSettings | null>(null)
+  useEffect(() => {
+    void gateway['server.disk']().then((serverDisk) => store.set({ serverDisk }), act.failed)
+    void gateway['server.settings']().then(setSettings, act.failed)
+    Promise.all([onWorker('workerHello'), onWorker('downloadsAnyone')]).then(
+      ([hello, anyone]) => setWorker({ rate: hello.rate, anyone }),
+      (error: unknown) => setWorker(reason(error)),
+    )
+  }, [store])
+  const told = (change: Partial<{ rate: Cost | null; anyone: boolean }>) =>
+    setWorker((shown) => (typeof shown === 'object' && shown ? { ...shown, ...change } : shown))
+  const setRate = (amount: number | null) => {
+    const rate = amount === null ? null : { amount, currency: CURRENCY }
+    void onWorker('setGpuRate', rate).then(() => told({ rate }), act.failed)
+  }
+  const setAnyone = (on: boolean) => void onWorker('downloadsAnyone', on).then((anyone) => told({ anyone }), act.failed)
+  const setMinutes = (idleProjectMinutes: number) =>
+    void gateway['server.saveSettings']({ idleProjectMinutes }).then(() => setSettings({ idleProjectMinutes }), act.failed)
+  const minutes = settings?.idleProjectMinutes
+  return (
+    <>
+      {disk && (
+        <Group title="磁盘">
+          <div className="pref">
+            <Meter
+              max={disk.total}
+              label="磁盘已用"
+              valueText={`可用 ${bytes(disk.free)}，共 ${bytes(disk.total)}`}
+              segments={[{ value: disk.total - disk.free, tone: disk.low ? 'danger' : 'accent' }]}
+            />
+          </div>
+          <Foot text={`可用空间少于 ${bytes(disk.floor)} 时，服务器不再接收上传的图片和项目。`} bad={disk.low}>
+            {null}
+          </Foot>
+        </Group>
+      )}
+      <Group title="显卡和下载">
+        {typeof worker === 'object' && worker ? (
+          <>
+            <Setting store={store} id="gpuRate">
+              <AmountField label="每 GPU 小时" placeholder="免费" amount={worker.rate?.amount} suffix="元" onSave={setRate} />
+            </Setting>
+            <Setting store={store} id="downloadsAnyone">
+              <Switch label="允许所有人直接下载" checked={worker.anyone} onChange={setAnyone} />
+            </Setting>
+          </>
+        ) : (
+          typeof worker === 'string' && (
+            <Foot text={worker} bad>
+              {null}
+            </Foot>
+          )
+        )}
+      </Group>
+      {minutes !== undefined && (
+        <Group title="项目">
+          <Setting store={store} id="idleProjects">
+            <span className="add-stepper">
+              <IconButton
+                label={`少 ${STEP} 分钟`}
+                small
+                disabled={minutes <= STEP}
+                onClick={() => setMinutes(Math.max(STEP, minutes - STEP))}
+              >
+                −
+              </IconButton>
+              <span className="ui-mono">{minutes} 分钟</span>
+              <IconButton
+                label={`多 ${STEP} 分钟`}
+                small
+                disabled={minutes >= MOST_MINUTES}
+                onClick={() => setMinutes(Math.min(MOST_MINUTES, minutes + STEP))}
+              >
+                +
+              </IconButton>
+            </span>
+          </Setting>
+        </Group>
+      )}
+    </>
+  )
+}

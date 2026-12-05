@@ -554,6 +554,7 @@ export class WorkerJobs {
     const running = this.#running?.job
     return {
       jobs,
+      paused: this.#paused,
       queue: [
         ...(running ? [{ ...shown(running), state: 'running' as const }] : []),
         ...this.#order().map((job, i) => ({ ...shown(job), state: 'queued' as const, position: i + 1 })),

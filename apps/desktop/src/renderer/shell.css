@@ -3829,6 +3829,20 @@ input.number {
   width: 220px;
 }
 
+/* A person of a server, by the first letter of their name on a colour of their own (`--hue`, from their account). */
+.member-dot {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: oklch(0.5 0.1 var(--hue));
+  color: var(--sr-t1);
+  font-size: 14px;
+  font-weight: 600;
+}
+
 /* What a row's thing measures, each value under its name, in a line that wraps. */
 .library-facts {
   display: flex;

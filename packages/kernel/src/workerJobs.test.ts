@@ -291,6 +291,7 @@ it('lists to a client its own jobs, and to the admin every account’s queue as 
   expect(jobs.list(D)).toEqual({ jobs: [expect.objectContaining({ job: second, status: 'queued' })] })
   expect(jobs.list(ADMIN)).toEqual({
     jobs: [],
+    paused: false,
     queue: [
       { id: first, account: ALICE, kind: 'image', model: 'm', state: 'running' },
       { id: second, account: BOB, kind: 'video', model: 'm', state: 'queued', position: 1 },

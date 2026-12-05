@@ -4,9 +4,10 @@
  *
  * `<root>` holds `accounts.json`, `devices.json` and `invites.json`, a folder `people/<account>/` for each person,
  * `projects.json` with the projects (see `projects.ts`) and a folder `kernels/<project>/` for each project's kernel (see
- * `kernels.ts`), `gateway.log` with what the gateway did, never a secret, and `gateway.pid` while it runs. One gateway
- * runs on a root at a time (`<root>/.lock`). It runs the server's worker on `worker/`, which every project's kernel
- * runs its pictures on (`worker.ts`), and with `worker/gateway.json` keeps its owner's cost cap (`halt.ts`).
+ * `kernels.ts`), `server.json` with how its owner set it to run (`settings.ts`), `gateway.log` with what the gateway
+ * did, never a secret, and `gateway.pid` while it runs. One gateway runs on a root at a time (`<root>/.lock`). It runs
+ * the server's worker on `worker/`, which every project's kernel runs its pictures on (`worker.ts`), and with
+ * `worker/gateway.json` keeps its owner's cost cap (`halt.ts`).
  *
  * The first start makes the owner's account and an invite for them, printed to the console and written to
  * `<root>/owner-invite.txt`: no page on the network makes the first account, as whoever reached it first would own the
@@ -66,6 +67,7 @@ import { People } from './people'
 import { ProjectIndex, type ProjectEntry } from './projects'
 import { forward } from './proxy'
 import { gatewayCall, GatewayStreams, type Caller } from './rpc'
+import { Settings } from './settings'
 import { ShareLinks } from './shares'
 import {
   clientAddress,
@@ -104,7 +106,10 @@ export interface GatewayOptions {
   web?: string
   /** How many project kernels may run at once. */
   maxProjects: number
-  /** How long a project kernel with nothing under way runs on, in minutes, before it stops. */
+  /**
+   * How long a project kernel with nothing under way runs on, in minutes, before it stops, until the owner sets it in
+   * 成员 › 服务器 (`server.json`).
+   */
   idleProjectMinutes: number
   /** The time in ms, for when a project was last used and a certificate lapses; `Date.now` unless a test moves it. */
   now?: () => number
@@ -218,7 +223,8 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     const devices = new Devices(join(root, 'devices.json'), log)
     const invites = new Invites(join(root, 'invites.json'))
     const projects = new ProjectIndex(join(root, 'projects.json'))
-    await Promise.all([accounts.load(), devices.load(), invites.load(), projects.load()])
+    const settings = new Settings(join(root, 'server.json'), { idleProjectMinutes: options.idleProjectMinutes })
+    await Promise.all([accounts.load(), devices.load(), invites.load(), projects.load(), settings.load()])
     const people = new People(root, log)
     const space = options.diskSpace ?? diskSpace
     const halting = await readGatewayFile(join(root, WORKER_DIR))
@@ -255,7 +261,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       args: ['--server-name', name, ...(options.web ? ['--web', options.web] : [])],
       workerArgs: (project) => worker.clientFor(project, projects),
       max: options.maxProjects,
-      idleMs: options.idleProjectMinutes * 60_000,
+      idleMs: () => settings.get().idleProjectMinutes * 60_000,
       log,
       ...(options.now ? { now: options.now } : {}),
       asked: (project, ask) => lifecycle.answer(project, ask),
@@ -306,12 +312,13 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       (account, channel, news) => streams.emit(channel, (c) => (c.account.id === account ? news : undefined)),
       log,
     )
-    const handlers = memberHandlers({ root, name, accounts, devices, invites, pairing, disk, streams, log })
+    /** The responses open for each device, which its revocation ends. */
+    const open = new Map<string, Set<ServerResponse>>()
+    const online = (id: string) => open.has(id)
+    const handlers = memberHandlers({ root, name, accounts, devices, invites, pairing, disk, settings, streams, online, now, log })
     const shareLinks = new ShareLinks({ projects, kernels, ...(options.web ? { web: options.web } : {}) })
     const uploads = new Uploads(root, now)
 
-    /** The responses open for each device, which its revocation ends. */
-    const open = new Map<string, Set<ServerResponse>>()
     const stopRevoke = devices.onRevoke((id) => {
       for (const res of open.get(id) ?? []) res.destroy()
     })

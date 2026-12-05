@@ -87,6 +87,8 @@ export const APP_COMMANDS = [
   { id: 'sites', title: '模型网站', effect: 'read', when: 'scope.admin' },
   { id: 'logs', title: '引擎日志', effect: 'read', when: 'scope.admin' },
   { id: 'settings', title: '设置', effect: 'read' },
+  // Only a server's page offers it, as the people are its gateway's.
+  { id: 'members', title: '成员', effect: 'read', when: 'scope.admin' },
   // Only the desktop app's windows offer it, as the servers are the shell's; a server's own page too, to go back.
   { id: 'servers', title: '服务器', effect: 'read' },
   { id: 'presence', title: '在线', effect: 'read', when: 'presence' },
@@ -188,6 +190,7 @@ const STAR_ROW: [AppCommand, string?][] = [
   ['engines'],
   ['plugins'],
   ['settings'],
+  ['members'],
   ['servers'],
   ['sites'],
   ['logs'],

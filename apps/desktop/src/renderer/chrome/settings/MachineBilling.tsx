@@ -227,7 +227,7 @@ export function IdleShutdown({
  * An amount typed in place: Enter or leaving the field saves it, an empty one as none (null), Escape puts the saved one
  * back. One that is not a positive number is not saved and marked. With `focus` it takes the keys once the page is in.
  */
-function AmountField({
+export function AmountField({
   label,
   placeholder,
   amount,

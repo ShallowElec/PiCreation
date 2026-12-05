@@ -2,9 +2,10 @@
  * Everything that is not the canvas folds into one star in the bottom-left corner. A click unfolds a row of icons out
  * of it, and only another click on the star folds them back: every project (the library), undo and redo, back and
  * forward through the camera's history while they can go somewhere, the view (zoom, fits, groups, saved views), the
- * search, the agent, the queue, the four places beside the canvas (the model library, whose icon counts the downloads,
- * engines and platforms, plugins, settings; places/Stage.tsx), the model sites, the log, who else has the project open
- * while anyone does, and what plugins place in menu `star.row`; most open a small panel above the row, and the agent's
+ * search, the agent, the queue, the places beside the canvas (the model library, whose icon counts the downloads,
+ * engines and platforms, plugins, settings, and 成员 for a server's owner; places/Stage.tsx), the model sites, the
+ * log, who else has the project open while anyone does, and what plugins place in menu `star.row`; most open a small
+ * panel above the row, and the agent's
  * line (agent/PromptLine.tsx) takes the row's place. In a place the star leads back to the canvas, and so does any item
  * that acts on the canvas, before it acts. The row is that menu's entries in the
  * contributions index, the app's first (APP_MENUS), less what the page's token may not do. What must never be missed
@@ -120,6 +121,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const repair = useStore(store, (s) => s.plugins.plugins.some((p) => p.repair))
   const starName = canvas2d ? '地方' : '菜单'
   const serverTrouble = useServerTrouble(store)
+  const onServer = useStore(store, (s) => s.server !== undefined)
   const starTip = asking
     ? `${starName}：有询问等待回答`
     : repair
@@ -295,6 +297,10 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       mark: String(present.length),
     },
     settings: { label: PLACE_NAMES.settings, icon: <icon.Settings />, onClick: () => again('settings'), on: place === 'settings' },
+    // A server's owner's alone, whose people, queue and machine are its gateway's and its worker's.
+    ...(onServer && {
+      members: { label: PLACE_NAMES.members, icon: <icon.People />, onClick: () => again('members'), on: place === 'members' },
+    }),
     // The desktop app's alone, where a window can move between this machine and servers.
     ...((servers || backToLocal) && {
       servers: {
@@ -527,7 +533,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
 }
 
 /** The row's items that open a place, or a section of one; every other acts on the canvas. */
-const PLACE_ITEMS: ReadonlySet<string> = new Set<AppCommand>(['models', 'engines', 'plugins', 'settings', 'servers'])
+const PLACE_ITEMS: ReadonlySet<string> = new Set<AppCommand>(['models', 'engines', 'plugins', 'settings', 'members', 'servers'])
 
 function QueuePanel({ store, view, close }: { store: Store; view: View; close: () => void }) {
   const runs = useStore(store, (s) => s.runs)

@@ -42,6 +42,10 @@ export interface MemberInfo {
   devices: DeviceInfo[]
   /** When their invite lapses, while one is waiting to be used. */
   invited?: number
+  /** A device of theirs has a page or call open at the server now. */
+  online: boolean
+  /** The bytes their folder, `people/<id>/`, holds, as measured within the hour; absent before it was. */
+  disk?: number
 }
 
 /** An invite as made: its link's path at the server, `/i/<id>`, and the code given beside it, shown this once. */
@@ -71,6 +75,12 @@ export interface DiskInfo {
   low: boolean
 }
 
+/** How the server runs, as its owner sets it in 成员 › 服务器, kept in `<root>/server.json`. */
+export interface ServerSettings {
+  /** How long a project's kernel with nothing under way and no call that changes something runs on before it stops. */
+  idleProjectMinutes: number
+}
+
 /**
  * The size of the parts a page sends a larger picture or project file to a server in, `PUT /uploads/<id>/<n>` at the
  * gateway's root (`../../uploads/…` from a page): a platform's proxy may cut off or refuse one request of gigabytes.
@@ -90,7 +100,7 @@ export const GATEWAY_CALLS = {
   'devices.reject': call('own', z.string()).returns(),
   /** Signs one of the caller's devices out; its open pages close. */
   'devices.remove': call('own', z.string()).returns(),
-  /** Everyone on the server, with their devices. */
+  /** Everyone on the server, with their devices, whether they are online and what their folder holds. */
   'members.list': call('admin').returns<MemberInfo[]>(),
   /** Makes a member's account and an invite for them. */
   'members.invite': call('admin', z.string().trim().min(1).max(40)).returns<{ member: MemberInfo; invite: InviteInfo }>(),
@@ -100,6 +110,17 @@ export const GATEWAY_CALLS = {
   'members.removeDevice': call('admin', z.string()).returns(),
   /** The server's disk. */
   'server.disk': call('view').returns<DiskInfo>(),
+  /** How the server runs. */
+  'server.settings': call('admin').returns<ServerSettings>(),
+  'server.saveSettings': call(
+    'admin',
+    z.strictObject({
+      idleProjectMinutes: z
+        .int()
+        .min(1)
+        .max(24 * 60),
+    }),
+  ).returns(),
 } satisfies CallTable
 
 export type GatewayCall = keyof typeof GATEWAY_CALLS

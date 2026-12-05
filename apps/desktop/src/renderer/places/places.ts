@@ -1,12 +1,12 @@
 /**
  * Where the window is: on the canvas, or in one of the places beside it that hold what is not drawing (the model
- * library, the engines and platforms, the plugins, the settings, and in the desktop app the servers the window can
- * move to, which holds no sections and lays out its own page, chrome/servers/Servers.tsx). Each of the app's and the plugins' settings sections
- * (chrome/settings/sections.ts) belongs to one place, which shows it as a page of its own; a plugin's belong to 插件,
- * with the rest of what the plugin brings.
+ * library, the engines and platforms, the plugins, the settings, on a server its owner's 成员, and in the desktop app
+ * the servers the window can move to, which holds no sections and lays out its own page, chrome/servers/Servers.tsx).
+ * Each of the app's and the plugins' settings sections (chrome/settings/sections.ts) belongs to one place, which shows
+ * it as a page of its own; a plugin's belong to 插件, with the rest of what the plugin brings.
  */
 
-type Place = 'canvas' | 'models' | 'engines' | 'plugins' | 'settings' | 'servers'
+type Place = 'canvas' | 'models' | 'engines' | 'plugins' | 'settings' | 'members' | 'servers'
 export type Away = Exclude<Place, 'canvas'>
 
 export interface Where {
@@ -27,6 +27,7 @@ export const PLACE_NAMES: Record<Away, string> = {
   engines: '引擎与平台',
   plugins: '插件',
   settings: '设置',
+  members: '成员',
   servers: '服务器',
 }
 
@@ -39,6 +40,9 @@ const HOMES = new Map<string, Away>([
   ['plugins', 'plugins'],
   ['catalog', 'plugins'],
   ['external-agents', 'plugins'],
+  ['members', 'members'],
+  ['queue', 'members'],
+  ['server', 'members'],
 ])
 
 // A plugin's section is named `<plugin id>.<id>`; the app's have no dot.
