@@ -117,8 +117,10 @@ export interface State {
   agentPrompts: readonly SentPrompt[]
   /** The prompt line to open, or to type into again, from elsewhere on the page, as / does; false once done. */
   openAgent: boolean
-  /** A new picture to start in the middle of the window, as A and the tool rail's ＋ ask; false once started. */
+  /** The add panel to open in the middle of the window, as A and the tool rail's ＋ ask; false once open. */
   openAdd: boolean
+  /** What the add panel added last, newest first, by its rows' keys; its 最近 lists them. Kept until the page reloads. */
+  recentAdds: readonly string[]
   /** What a left drag on the 2D canvas does: select, or pan as Space held does. A view setting, not saved. */
   tool: 'select' | 'pan'
   /**
@@ -241,6 +243,7 @@ export class Store {
       agentPrompts: [],
       openAgent: false,
       openAdd: false,
+      recentAdds: [],
       tool: 'select',
       inspectorFolded: false,
       foldedSections: [],

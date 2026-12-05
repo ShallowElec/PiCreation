@@ -1,0 +1,120 @@
+import type { Contribution, Session } from '@picreation/kernel/shared/api'
+import { expect, it, vi } from 'vitest'
+import { mount } from '../fakeDom'
+import { Store } from '../store'
+import { AddPanel, ContextMenu } from './AddPanel'
+import type { AddRow } from './addRows'
+
+// The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
+// the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
+vi.hoisted(() => {
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('navigator', { platform: 'Linux' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+})
+
+const FIELD = '搜索节点、模型、步骤、命令'
+
+/** A page that may edit an empty project with one plugin's edit step and nothing that runs. */
+function page() {
+  const entries = [
+    { kind: 'editSteps', plugin: 'cutout', id: 'remove-bg', enabled: true, data: { name: '去背景', media: ['image'], needs: [] } },
+  ] as unknown as Contribution[]
+  const session = {
+    document: { nodes: {}, edges: {} },
+    runs: [],
+    backend: { models: [], backends: [], runsOn: {} },
+    contributions: { entries },
+    downloads: { downloads: [] },
+    preferences: { keys: {} },
+    principal: { scopes: ['view', 'edit', 'run'] },
+  }
+  return new Store(session as unknown as Session, { state: 'idle' })
+}
+
+function panel() {
+  const picked: string[] = []
+  let closed = 0
+  const shown = mount(
+    <AddPanel
+      store={page()}
+      from={{ from: 'canvas' }}
+      at={{ x: 0, y: 0 }}
+      room={{ w: 1600, h: 900 }}
+      solo={null}
+      canEdit={() => true}
+      close={() => closed++}
+      pick={(row: AddRow) => picked.push(row.name)}
+    />,
+  )
+  return { ...shown, picked, closed: () => closed }
+}
+
+it('Enter adds the row the arrows are on, and a row that cannot be used yet is not added', async () => {
+  const shown = panel()
+  await shown.press(FIELD, 'ArrowDown')
+  await shown.press(FIELD, 'Enter')
+  // 新视频 needs a model that makes videos, which nothing here runs.
+  expect(shown.picked).toEqual([])
+  expect(shown.text()).toContain('还没有能生成视频的模型')
+  await shown.press(FIELD, 'ArrowUp')
+  await shown.press(FIELD, 'Enter')
+  expect(shown.picked).toEqual(['新图片'])
+})
+
+it('Tab completes the query to the row the arrows are on', async () => {
+  const shown = panel()
+  await shown.type(FIELD, '图')
+  expect(shown.said()).toEqual(expect.arrayContaining(['新图片', '导入图片…']))
+  await shown.press(FIELD, 'Tab')
+  expect(shown.said()).toContain('新图片')
+  expect(shown.said()).not.toContain('导入图片…')
+})
+
+it('Escape clears the query, then leaves the chip, then closes the panel', async () => {
+  const shown = panel()
+  await shown.click('编辑')
+  await shown.type(FIELD, '图')
+  expect(shown.said()).not.toContain('去背景：先选中一张图片')
+  await shown.press(FIELD, 'Escape')
+  expect(shown.said()).toContain('去背景：先选中一张图片')
+  expect(shown.said()).not.toContain('新图片')
+  await shown.press(FIELD, 'Escape')
+  expect(shown.said()).toContain('新图片')
+  expect(shown.closed()).toBe(0)
+  await shown.press(FIELD, 'Escape')
+  expect(shown.closed()).toBe(1)
+})
+
+it.each([
+  ['a chip', 'ui-chip', true],
+  ['the search field itself, to place the caret', FIELD, false],
+])('a press on %s keeps the keys in the search field', async (_, name, kept) => {
+  const shown = panel()
+  const preventDefault = vi.fn()
+  await shown.fire('mousedown', name, { button: 0, preventDefault })
+  expect(preventDefault).toHaveBeenCalledTimes(kept ? 1 : 0)
+})
+
+it('a right-click menu does what its entry says once, and closes', async () => {
+  const done: string[] = []
+  let closed = 0
+  const shown = mount(
+    <ContextMenu
+      label="这条线"
+      entries={[
+        { label: '参考', picked: true, run: () => done.push('参考') },
+        { label: '底图', picked: false, run: () => done.push('底图') },
+        'line',
+        { label: '断开', run: () => done.push('断开') },
+      ]}
+      at={{ x: 0, y: 0 }}
+      room={{ w: 1600, h: 900 }}
+      close={() => closed++}
+    />,
+  )
+  await shown.click('断开')
+  expect(done).toEqual(['断开'])
+  expect(closed).toBe(1)
+})

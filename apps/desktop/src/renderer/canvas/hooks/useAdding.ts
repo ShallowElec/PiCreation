@@ -1,0 +1,243 @@
+import { contributionId } from '@picreation/kernel/shared/appContributions'
+import { fitRecipe, nodeRect, readImage, rolesFor, type Role } from '@picreation/kernel/shared/image'
+import { useCallback, useEffect, useState } from 'react'
+import * as act from '../../actions'
+import { MOD } from '../../labels'
+import { useKeyOf, useMenu } from '../../registry'
+import { holds, type Store } from '../../store'
+import type { MenuEntry } from '../AddPanel'
+import { roleOn, type AddFrom, type AddRow } from '../addRows'
+import { toWorld, type Point } from '../camera'
+import { copy } from '../clipboard'
+import { newStep } from '../EditLayer'
+import { incoming, type Incoming } from '../incoming'
+import type { Navigation } from '../navigation'
+import type { CanvasKeys } from '../useCanvasKeys'
+import type { View } from '../view'
+import { portName } from '../wires'
+import type { BringIn } from './useBringIn'
+import type { DraftState } from './useDraft'
+import type { Scene } from './useScene'
+
+/** What is open over the canvas, at `at` on its screen: the add panel, or the right-click menu of a card or a wire. */
+export type Opened =
+  /** `world` is where what it adds goes. */
+  | { kind: 'add'; at: Point; world: Point; from: AddFrom }
+  | { kind: 'card'; at: Point; node: string }
+  | { kind: 'wire'; at: Point; edge: string }
+
+/** How many rows 最近 keeps. */
+const RECENT = 5
+
+interface Adding {
+  store: Store
+  view: View
+  navigation: Navigation
+  scene: Scene
+  setSelection(ids: ReadonlySet<string>): void
+  setEdgeSelected(id: string | null): void
+  startDraft: DraftState['startDraft']
+  bring: Pick<BringIn, 'bringIn'>
+  enterEdit(id: string): void
+  canEdit(id: string): boolean
+  chooseStep(step: string): void
+  openDepth(id: string): void
+  variant(id: string): void
+  keys: Pick<CanvasKeys, 'handlers' | 'runCommand'>
+  /** The 2D canvas's wire under screen point `at`; null when none is. */
+  wireAt(at: Point): string | null
+}
+
+/** What the clipboard holds, read as a paste would bring it in: pictures, copied pictures, a recipe or words. */
+async function clipboardContents(): Promise<Incoming | null> {
+  const files: File[] = []
+  const texts = new Map<string, string>()
+  for (const item of await navigator.clipboard.read()) {
+    for (const type of item.types) {
+      const blob = await item.getType(type)
+      if (type.startsWith('image/')) files.push(new File([blob], 'pasted', { type }))
+      else texts.set(type, await blob.text())
+    }
+  }
+  return incoming(files, (type) => texts.get(type) ?? '')
+}
+
+/**
+ * Why 粘贴 cannot read the clipboard on this page, where ⌘V still pastes through the paste event; undefined when it can.
+ * A page on plain http has no clipboard to read, and a page refused reading it, as a desktop window on a server is, says
+ * so when asked.
+ */
+function usePasteBlocker(): string | undefined {
+  const readable = typeof navigator.clipboard?.read === 'function'
+  const [refused, setRefused] = useState(false)
+  useEffect(() => {
+    if (!readable) return
+    void navigator.permissions.query({ name: 'clipboard-read' as PermissionName }).then(
+      (status) => setRefused(status.state === 'denied'),
+      // Firefox has no such permission to ask about: it asks the user at the read itself.
+      () => undefined,
+    )
+  }, [readable])
+  return readable && !refused ? undefined : `按 ${MOD}V 粘贴`
+}
+
+/** Asks for files on this computer and hands over those picked, as a drop of them would; nothing when none is. */
+function pickFiles(take: (files: File[]) => void) {
+  const input = document.createElement('input')
+  Object.assign(input, { type: 'file', multiple: true, accept: 'image/*,video/*' })
+  input.addEventListener('change', () => take([...(input.files ?? [])]))
+  input.click()
+}
+
+/**
+ * The 2D canvas's add panel and right-click menus: where they open, and what each row and entry does. A right-click on
+ * a card opens the card's menu, on a wire the wire's, and on empty canvas the add panel with 粘贴 and 全选 at its top.
+ */
+export function useAdding(a: Adding) {
+  const { store, view, navigation, scene, setSelection, startDraft, bring, keys } = a
+  const [opened, setOpened] = useState<Opened | null>(null)
+  const close = useCallback(() => setOpened(null), [])
+  const plugins = useMenu(store, 'context')
+  const keyOf = useKeyOf(store)
+  const pasteBlocked = usePasteBlocker()
+
+  /** Opens the add panel at `at` on screen, adding at `world`, or where `at` is when not given. */
+  const add = (at: Point, from: AddFrom, world = toWorld(view.camera, at)) => setOpened({ kind: 'add', at, world, from })
+
+  /** A right-click let go at `at` on screen, on `target`. */
+  const context = (at: Point, target: Element) => {
+    const node = target.closest('[data-node]')?.getAttribute('data-node')
+    // A page that may not edit has nothing to do to a wire.
+    const edge = node || !holds(store.state, 'edit') ? null : a.wireAt(at)
+    if (node) {
+      // As in a design tool, the menu acts on what is selected, and a card outside the selection becomes it.
+      if (!scene.selected.has(node)) setSelection(new Set([node]))
+      setOpened({ kind: 'card', at, node })
+    } else if (edge) {
+      a.setEdgeSelected(edge)
+      setOpened({ kind: 'wire', at, edge })
+    } else add(at, { from: 'canvas', menu: true })
+  }
+
+  /** Brings in what the clipboard holds at `world`, as ⌘V does where the pointer is. */
+  const pasteAt = (world: Point) => void clipboardContents().then((what) => what && bring.bringIn(what, world), act.failed)
+
+  /** Does what row `row` of the panel open `o` does; a wire let go on empty canvas feeds what it adds in `role`. */
+  const pick = (o: Extract<Opened, { kind: 'add' }>, row: AddRow, role: Role) => {
+    close()
+    if (row.section !== 'top' && row.section !== 'pictures') {
+      store.set({ recentAdds: [row.key, ...store.state.recentAdds.filter((k) => k !== row.key)].slice(0, RECENT) })
+    }
+    const { world, from } = o
+    const action = row.action
+    if (action.do === 'picture') {
+      const recipe = action.model
+        ? fitRecipe({ ...act.newRecipe(store), model: action.model, output: action.output }, store.state.backend)
+        : undefined
+      const inputs = from.from === 'output' ? [{ from: from.node, role: roleOn(action.output, role) }] : []
+      startDraft(world, inputs, recipe, from.from === 'input' ? { node: from.node, role: from.role } : undefined)
+    } else if (action.do === 'frame') {
+      // As big as a picture, with room round it, for pictures to be put in.
+      const square = { x: world.x - act.NODE_SIZE / 2, y: world.y - act.NODE_SIZE / 2, w: act.NODE_SIZE, h: act.NODE_SIZE }
+      void act.group(store, [square]).then((frame) => frame && setSelection(new Set([frame])))
+    } else if (action.do === 'import') {
+      // From an empty port, what is imported feeds it, as a file dropped on the port does.
+      const into = from.from === 'input' ? { node: from.node, zone: from.role } : undefined
+      pickFiles((files) => {
+        const what = incoming(files, () => '')
+        if (what) bring.bringIn(what, world, into)
+      })
+    } else if (action.do === 'node') {
+      void act.createNode(action.type, world).then((id) => id && setSelection(new Set([id])))
+    } else if (action.do === 'step') {
+      const p = readImage(store.state.doc.nodes[action.node])
+      const step = newStep(action.step)
+      if (p)
+        void act.setSteps(store, action.node, [...p.steps, step]).then(() => {
+          a.enterEdit(action.node)
+          a.chooseStep(step.id)
+        })
+    } else if (action.do === 'command') {
+      // The app's commands run as their keys do; none listed reads which key it was.
+      const handler = action.app ? Object.entries(keys.handlers).find(([id]) => id === action.id)?.[1] : undefined
+      if (handler) handler(new KeyboardEvent('keydown'))
+      else if (!action.app) keys.runCommand(action.id)
+    } else if (action.do === 'go') {
+      const node = store.state.doc.nodes[action.node]
+      const p = readImage(node)
+      if (node && p) navigation.goTo(nodeRect(node, p), { pulse: action.node })
+    } else if (action.do === 'connect') {
+      if (from.from === 'input') void act.connect(store, action.node, from.node, from.role)
+    } else if (action.do === 'paste') pasteAt(world)
+    else keys.handlers.selectAll(new KeyboardEvent('keydown'))
+  }
+
+  /** Below card `node`, where what is pasted from its menu goes. */
+  const below = (node: string): Point => {
+    const n = store.state.doc.nodes[node]
+    const p = readImage(n)
+    if (!n || !p) return n?.position ?? { x: 0, y: 0 }
+    const r = nodeRect(n, p)
+    return { x: r.x + r.w / 2, y: r.y + r.h + act.NODE_SIZE / 2 }
+  }
+
+  /** The entries of the right-click menu of card `node`, which act on the selection it is in. */
+  const cardEntries = (node: string): (MenuEntry | 'line')[] => {
+    const mayEdit = holds(store.state, 'edit')
+    const p = readImage(store.state.doc.nodes[node])
+    const ids = [...scene.selected]
+    const one = !!p && ids.length === 1
+    const liked = !!p?.results[p.current]?.liked
+    const own: (MenuEntry | false)[] = [
+      one && mayEdit && holds(store.state, 'run') && { label: '变体', hint: keyOf('variant'), run: () => a.variant(node) },
+      one && mayEdit && { label: liked ? '取消喜欢' : '喜欢', hint: keyOf('like'), run: () => void act.like(store, [node], !liked) },
+      one && !!p.recipe && { label: '聚焦', hint: keyOf('openDepth'), run: () => a.openDepth(node) },
+      one && mayEdit && a.canEdit(node) && { label: '编辑', run: () => a.enterEdit(node) },
+    ]
+    const copied = copy(store.state.doc, ids, store.state.project.dir)
+    const shown = own.filter((e): e is MenuEntry => !!e)
+    return [
+      ...shown,
+      ...(shown.length ? ['line' as const] : []),
+      {
+        label: '复制',
+        hint: `${MOD}C`,
+        ...(copied ? {} : { disabled: '选中的里面没有能复制的' }),
+        run: () => {
+          if (!copied) return
+          const text = JSON.stringify(copied)
+          const [only] = copied.nodes
+          // One picture also goes as an image, as ⌘C copies it.
+          const written = only && copied.nodes.length === 1 ? act.copyImage(store, only.key, text) : navigator.clipboard.writeText(text)
+          void written.catch(act.failed)
+        },
+      },
+      ...(mayEdit
+        ? [
+            { label: '粘贴', hint: `${MOD}V`, ...(pasteBlocked ? { disabled: pasteBlocked } : {}), run: () => pasteAt(below(node)) },
+            { label: '删除', hint: keyOf('remove'), run: () => void act.remove(ids) },
+          ]
+        : []),
+      ...(plugins.length ? ['line' as const] : []),
+      ...plugins.map((c) => ({ label: c.data.title, run: () => act.runPluginCommand(contributionId(c)) })),
+    ]
+  }
+
+  /** The entries of wire `edge`'s right-click menu: the roles its picture takes, then 断开. */
+  const wireEntries = (edge: string): (MenuEntry | 'line')[] => {
+    const e = store.state.doc.edges[edge]
+    const recipe = e && readImage(store.state.doc.nodes[e.to.node])?.recipe
+    if (!e || !holds(store.state, 'edit')) return []
+    return [
+      ...rolesFor(recipe?.output ?? 'image').map((r) => ({
+        label: portName[r],
+        picked: r === e.to.port,
+        run: () => void act.rewire(store, edge, e.to.node, r),
+      })),
+      'line',
+      { label: '断开', hint: keyOf('remove'), run: () => void act.disconnect(store, edge).then(() => a.setEdgeSelected(null)) },
+    ]
+  }
+
+  return { opened, add, context, pick, close, cardEntries, wireEntries, pasteBlocked }
+}
