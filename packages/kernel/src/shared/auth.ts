@@ -50,6 +50,11 @@ export interface Principal {
   root?: string
   /** Folders of projects shared with them, which besides `root` they may open and read but not write to. */
   granted?: string[]
+  /**
+   * The account of a person a server's gateway names, whose preferences and questions are theirs alone; without it, as
+   * for every token of a single-user kernel, the kernel owner's (`accountOf`).
+   */
+  account?: string
   /** In ms since the epoch. */
   createdAt: number
   /** null never expires. */

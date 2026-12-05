@@ -92,9 +92,10 @@ export class MachineModels {
 
   /**
    * Has `machine` download model `id` from where it came from, connecting to the machine first if need be, and answers
-   * the download's id; null when the machine holds the model already.
+   * the download's id; null when the machine holds the model already. A question on the way goes to `account`, whose
+   * page asked.
    */
-  async download(machine: string, id: string): Promise<string | null> {
+  async download(machine: string, id: string, account: string): Promise<string | null> {
     const on = this.#d.machine(machine)
     const model = this.#model(id)
     if (model.machines?.[machine]?.present) return null
@@ -106,7 +107,7 @@ export class MachineModels {
       )
     const worker = await on.reach(AbortSignal.timeout(CONNECT_MS))
     await this.#fits(on, model)
-    const headers = await this.#login(on, model, url)
+    const headers = await this.#login(on, model, url, account)
     const { site, page, siteId, ref, version } = model.source
     const request: DownloadRequest = {
       urls: [url],
@@ -131,9 +132,10 @@ export class MachineModels {
   /**
    * Starts sending model `id`, a file here with no address to download it from, into `machine`'s library, once the
    * person agreed to its size and the time it is expected to take, as measured from what went there before; answers the
-   * upload's id, which the downloads list shows it by. Null when the machine holds the model already.
+   * upload's id, which the downloads list shows it by. Null when the machine holds the model already. The question
+   * goes to `account`, whose page asked.
    */
-  async upload(machine: string, id: string): Promise<string | null> {
+  async upload(machine: string, id: string, account: string): Promise<string | null> {
     const on = this.#d.machine(machine)
     const model = this.#model(id)
     if (model.machines?.[machine]?.present) return null
@@ -153,6 +155,7 @@ export class MachineModels {
       accept: '上传',
       origin: { kind: 'machine', label: on.name },
       scope: 'admin',
+      account,
     })
     if (answer.action !== 'accept') throw new KernelError('refused', '没有上传')
     const { sha256, path, size, kind, card } = model
@@ -177,7 +180,7 @@ export class MachineModels {
    * The headers model `model`'s site signs a download of `url` in with, when the person agrees to send them to the
    * machine, or agreed before; none when they said no, which the download then goes without, failing as it would.
    */
-  async #login(on: Machine, model: LibraryEntry, url: string): Promise<Record<string, string> | undefined> {
+  async #login(on: Machine, model: LibraryEntry, url: string, account: string): Promise<Record<string, string> | undefined> {
     const site = model.source.siteId
     const login = site === undefined ? null : await this.#d.login(site, url)
     if (site === undefined || !login) return undefined
@@ -190,6 +193,7 @@ export class MachineModels {
       decline: '不发送',
       origin: { kind: 'machine', label: on.name },
       scope: 'admin',
+      account,
     })
     // Only an answer is kept: a question nobody saw is asked again next time.
     if (answer.action === 'accept' || answer.action === 'decline') on.rememberLogin(site, answer.action === 'accept')

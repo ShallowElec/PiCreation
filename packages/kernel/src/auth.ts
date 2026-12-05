@@ -77,6 +77,15 @@ export function requireScope(principal: Principal | undefined, scope: Needs): vo
 export const actorOf = (principal: Principal | undefined): Actor =>
   !principal || principal.kind === 'owner' ? 'user' : `user:${principal.id}`
 
+/** The account of the kernel's owner: on a single-user kernel every token's holder, the launch token's included. */
+export const OWNER = 'owner'
+
+/**
+ * Whose preferences, recent projects and questions a principal's calls reach: the person a gateway names, else the
+ * owner's, as everyone at a single-user kernel is the one person. An in-process caller, with none, is the owner too.
+ */
+export const accountOf = (principal: Principal | undefined): string => principal?.account ?? OWNER
+
 /**
  * The header a gateway in front of the kernel names the person a request is for in, as JSON
  * `{ account: { id, name }, scopes, root, granted? }` in ASCII, any other character written as a `\u` escape: a
@@ -115,6 +124,7 @@ export function principalFor(header: string, caller: Principal): Principal {
     name: account.name,
     kind: 'person',
     scopes: [...new Set(scopes)].filter((s) => caller.scopes.includes(s)),
+    account: account.id,
     root,
     ...(granted ? { granted } : {}),
     createdAt: Date.now(),

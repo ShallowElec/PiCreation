@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import type { NodeRecord } from '@picreation/core'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { FORMAT } from './formats'
+import { OWNER } from './auth'
+import { PersonStore } from './person'
 import { PrefsStore } from './prefs'
 import { Projects } from './projects'
 import { IMAGE } from './shared/image'
@@ -27,7 +29,7 @@ beforeEach(async () => {
   await prefs.load()
   library = new Projects({
     workspace,
-    prefs,
+    persons: new PersonStore(prefs),
     open: () => open,
     close: () => {
       open = null
@@ -65,10 +67,10 @@ it('lists projects in the folder and recents outside it, which it marks as elsew
   const b = await project(join(folder, 'B'))
   await mkdir(join(folder, 'not a project'))
   const outside = await project(join(root, 'elsewhere', 'C'))
-  await library.opened(a)
-  await library.opened(outside)
+  await library.opened(a, OWNER)
+  await library.opened(outside, OWNER)
   open = a
-  const listed = await library.list()
+  const listed = await library.list(OWNER)
   expect(listed.map((s) => [s.dir, s.opened, s.open, s.elsewhere])).toEqual([
     [outside, 0, false, true],
     [a, 1, true, undefined],
@@ -78,22 +80,22 @@ it('lists projects in the folder and recents outside it, which it marks as elsew
 
 it('marks a recent whose folder is gone as missing', async () => {
   const gone = await project(join(root, 'elsewhere', 'D'))
-  await library.opened(gone)
+  await library.opened(gone, OWNER)
   await rm(gone, { recursive: true })
-  expect(await library.list()).toMatchObject([{ dir: gone, missing: true }])
+  expect(await library.list(OWNER)).toMatchObject([{ dir: gone, missing: true }])
 })
 
 it('forgets a recent without touching its folder', async () => {
   const outside = await project(join(root, 'elsewhere', 'C'))
-  await library.opened(outside)
-  await library.forget(outside)
-  expect(await library.list()).toEqual([])
+  await library.opened(outside, OWNER)
+  await library.forget(outside, OWNER)
+  expect(await library.list(OWNER)).toEqual([])
   expect(await readdir(outside)).toContain('project.json')
 })
 
 it('remembers the 50 projects opened last', async () => {
-  for (let n = 0; n < 55; n++) await library.opened(join(root, `gone ${n}`))
-  const listed = await library.list()
+  for (let n = 0; n < 55; n++) await library.opened(join(root, `gone ${n}`), OWNER)
+  const listed = await library.list(OWNER)
   expect(listed).toHaveLength(50)
   expect(listed[0]?.dir).toBe(join(root, 'gone 54'))
 })
@@ -101,7 +103,7 @@ it('remembers the 50 projects opened last', async () => {
 it('caps an island layout at 48 pictures', async () => {
   const nodes = Array.from({ length: 60 }, (_, i) => picture(i + 1, i + 1))
   await project(join(folder, 'Big'), 'Big', nodes)
-  const [summary] = await library.list()
+  const [summary] = await library.list(OWNER)
   expect(summary?.pictures).toBe(60)
   expect(summary?.layout).toHaveLength(48)
   // The largest pictures are the ones kept.
@@ -112,24 +114,24 @@ it('caps an island layout at 48 pictures', async () => {
 
 it('reads a project again once its file changed', async () => {
   const dir = await project(join(folder, 'A'), 'Before')
-  await library.list()
+  await library.list(OWNER)
   await project(dir, 'After')
   const later = new Date(Date.now() + 60_000)
   await utimes(join(dir, 'project.json'), later, later)
-  expect((await library.list())[0]?.name).toBe('After')
+  expect((await library.list(OWNER))[0]?.name).toBe('After')
 })
 
 it.skipIf(!lockable)('lists the other projects when a project folder cannot be looked into', async () => {
   const a = await project(join(folder, 'A'))
   const recent = await project(join(folder, 'Recent'))
   const stranger = await project(join(folder, 'Stranger'))
-  await library.opened(recent)
+  await library.opened(recent, OWNER)
   const warnings: string[] = []
   warn = (message) => warnings.push(message)
   await chmod(recent, 0)
   await chmod(stranger, 0)
   try {
-    const listed = await library.list()
+    const listed = await library.list(OWNER)
     expect(listed.map((s) => [s.dir, s.problem !== undefined])).toEqual([
       [recent, true],
       [a, false],
@@ -144,21 +146,21 @@ it.skipIf(!lockable)('lists the other projects when a project folder cannot be l
 it.skipIf(!lockable)('reads a project again once a failure to read it is gone', async () => {
   const dir = await project(join(folder, 'A'), 'A', [picture(1, 1)])
   await writeFile(join(dir, 'assets', asset(1)), 'x')
-  await library.opened(dir)
+  await library.opened(dir, OWNER)
   await chmod(join(dir, 'assets'), 0)
   try {
-    expect((await library.list())[0]?.problem).toBeDefined()
+    expect((await library.list(OWNER))[0]?.problem).toBeDefined()
   } finally {
     await chmod(join(dir, 'assets'), 0o755)
   }
-  const [summary] = await library.list()
+  const [summary] = await library.list(OWNER)
   expect(summary?.problem).toBeUndefined()
   expect(summary).toMatchObject({ pictures: 1, bytes: 1 })
 })
 
 it('refuses to trash the open project', async () => {
   open = await project(join(folder, 'A'))
-  await expect(library.trash(open)).rejects.toThrow('先打开其他项目')
+  await expect(library.trash(open, OWNER)).rejects.toThrow('先打开其他项目')
   expect(await readdir(open)).toContain('project.json')
 })
 
@@ -168,15 +170,15 @@ it.each([
   ['the projects folder itself', () => folder],
 ])('refuses to trash %s', async (_, dir) => {
   await project(dir())
-  await expect(library.trash(dir())).rejects.toMatchObject({ code: 'refused' })
+  await expect(library.trash(dir(), OWNER)).rejects.toMatchObject({ code: 'refused' })
   expect(await readdir(dir())).toContain('project.json')
 })
 
 it('restores a trashed project under a free name when its name was taken', async () => {
   const b = await project(join(folder, 'B'), 'Old B')
-  const { batch } = await library.trash(b)
+  const { batch } = await library.trash(b, OWNER)
   await project(b, 'New B')
-  await library.restore(batch)
+  await library.restore(batch, OWNER)
   expect(JSON.parse(await readFile(join(folder, 'B 2', 'project.json'), 'utf8'))).toMatchObject({ name: 'Old B' })
   expect(await readdir(join(folder, '.trash'))).toEqual([])
 })
@@ -184,12 +186,12 @@ it('restores a trashed project under a free name when its name was taken', async
 it('puts a restored project back where it was among the recent ones', async () => {
   const a = await project(join(folder, 'A'))
   const b = await project(join(folder, 'B'))
-  await library.opened(b)
-  await library.opened(a)
-  const { batch } = await library.trash(b)
-  expect((await library.list()).map((s) => s.opened)).toEqual([0])
-  await library.restore(batch)
-  expect((await library.list()).map((s) => [s.dir, s.opened])).toEqual([
+  await library.opened(b, OWNER)
+  await library.opened(a, OWNER)
+  const { batch } = await library.trash(b, OWNER)
+  expect((await library.list(OWNER)).map((s) => s.opened)).toEqual([0])
+  await library.restore(batch, OWNER)
+  expect((await library.list(OWNER)).map((s) => [s.dir, s.opened])).toEqual([
     [a, 0],
     [b, 1],
   ])
@@ -197,8 +199,8 @@ it('puts a restored project back where it was among the recent ones', async () =
 
 it('empties trash older than 30 days', async () => {
   await mkdir(join(folder, '.trash', 'Old-20200101000000'), { recursive: true })
-  const { batch } = await library.trash(await project(join(folder, 'B')))
-  await library.list()
+  const { batch } = await library.trash(await project(join(folder, 'B')), OWNER)
+  await library.list(OWNER)
   expect(await readdir(join(folder, '.trash'))).toEqual([batch])
 })
 

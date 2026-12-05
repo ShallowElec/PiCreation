@@ -13,7 +13,8 @@
  * one; turning on remote access through the admin channel adds a second listener for the network (see `remote.ts`). `--tls-cert` and `--tls-key` make the first one HTTPS.
  * `--base /p/<project>/` serves every route under that path instead of the root, as a server does for each project's
  * kernel (see `http.ts`). `--principal-header` serves requests with the launch token as the person a gateway in front of
- * it names in a header, for a kernel only that gateway reaches.
+ * it names in a header, for a kernel only that gateway reaches; its vault's key is then kept in a file, `--vault-key`
+ * or `<data>/../vault.key`, so the credentials open in a new container of the server.
  *
  * A shell that starts it with an IPC channel (`child_process.fork`, with JSON serialization: a shell's V8 may not read
  * the kernel's structured clones) hears `{ type: 'ready', port }` once it listens, or
@@ -24,7 +25,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { dirname, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { stdin, stdout } from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -53,7 +54,7 @@ export type KernelReport =
 export type ShellMessage = { type: 'shutdown' } | { type: 'keychain'; id: number; data?: string; error?: string }
 
 const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1] [--port 0 [--next-free-port]] [--base /]
-  [--principal-header]
+  [--principal-header [--vault-key <file>]]
   [--token <token>, or PICREATION_TOKEN]
   [--tls-cert <cert.pem> --tls-key <key.pem>] [--web <dir>] [--builtin-plugins <dir>] [--plugins <dir>]...
   [--sample-board <file.picreation>] [--keychain]
@@ -108,6 +109,7 @@ const { values } = parseArgs({
     'next-free-port': { type: 'boolean', default: false },
     base: { type: 'string' },
     'principal-header': { type: 'boolean', default: false },
+    'vault-key': { type: 'string' },
     token: { type: 'string' },
     'tls-cert': { type: 'string' },
     'tls-key': { type: 'string' },
@@ -159,7 +161,12 @@ function shellKeychain(): Keychain {
 }
 
 const { worker } = values
-if (!values.data || (!worker && (!values.projects || values['no-halt'])) || !values['tls-cert'] !== !values['tls-key']) {
+if (
+  !values.data ||
+  (!worker && (!values.projects || values['no-halt'])) ||
+  !values['tls-cert'] !== !values['tls-key'] ||
+  (values['vault-key'] !== undefined && !values['principal-header'])
+) {
   console.error(USAGE)
   process.exit(2)
 }
@@ -213,6 +220,9 @@ try {
     fakeBackend: values['fake-backend'],
     ...(values['fake-agent'] ? { agentModels: fakeAgentModels } : {}),
     token,
+    ...(values['principal-header']
+      ? { principalHeader: true, vaultKey: resolve(values['vault-key'] ?? join(dataDir, '..', 'vault.key')) }
+      : {}),
     // Only a shell that started it can be its keychain.
     ...(values.keychain && process.send ? { keychain: shellKeychain() } : {}),
     // The built kernel is the folder of this file; run from source, it is no folder a worker could run.

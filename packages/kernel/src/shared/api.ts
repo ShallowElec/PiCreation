@@ -661,65 +661,78 @@ export type Calls = ClientCalls<typeof CALLS> & {
 }
 
 /**
- * A channel, with the scope a stream needs to hear it, as its calls need: what is on it is what those calls answer.
- * The payload type is never read; it only lets the channel names be listed from the same table.
+ * Whose news a channel carries. `machine` and `project` channels go to every stream that may hear them, as each page
+ * sees the same machine and project. A `person` channel is made for each stream from its principal (`personal.ts`): one
+ * person's keys, logins, spending and questions are never another's to see.
  */
-const event = <T>(scope: Scope) => ({ scope }) as { scope: Scope; payload: T }
+export type ChannelKind = 'machine' | 'project' | 'person'
+
+/**
+ * A channel of each kind, with the scope a stream needs to hear it, as its calls need: what is on it is what those
+ * calls answer. The payload type is never read; it only lets the channel names be listed from the same table.
+ */
+const channel =
+  <K extends ChannelKind>(kind: K) =>
+  <T>(scope: Scope) =>
+    ({ scope, kind }) as { scope: Scope; kind: K; payload: T }
+const machine = channel('machine')
+const project = channel('project')
+const person = channel('person')
 
 /** What the kernel pushes, by channel. A new channel is one line here. */
 export const EVENTS = {
   /** The built-in agent's providers, turns under way and receipts, after any of them changed. */
-  agent: event<AgentState>('edit'),
-  update: event<Update>('view'),
-  runs: event<RunState[]>('view'),
+  agent: person<AgentState>('edit'),
+  update: project<Update>('view'),
+  runs: project<RunState[]>('view'),
   /** What the open project's calls to language models have cost, per currency, after another was recorded. */
-  llmSpent: event<Cost[]>('view'),
+  llmSpent: person<Cost[]>('view'),
   /** Problems the kernel hit on its own, such as a failed save, in words for the user. */
-  error: event<string>('view'),
-  backend: event<BackendInfo>('view'),
-  plugins: event<Plugins>('admin'),
+  error: machine<string>('view'),
+  backend: person<BackendInfo>('view'),
+  plugins: person<Plugins>('admin'),
   /** Everything the app and the plugins declare, after the plugins were (re)loaded. */
-  contributions: event<ContributionsState>('view'),
+  contributions: machine<ContributionsState>('view'),
   /** The app's runtimes; it needs `admin`, as their calls do, and names where each is on the kernel's machine. */
-  components: event<ComponentInfo[]>('admin'),
+  components: machine<ComponentInfo[]>('admin'),
   /** The plugins' Python environments, after one was declared or moved on, and by the percent while one installs. */
-  envs: event<EnvInfo[]>('view'),
+  envs: machine<EnvInfo[]>('view'),
   /**
    * Who holds the GPU's memory, when a figure moved by more than 64 MiB or the holders changed. It needs `admin`, as
    * `gpuFree` does: it names the other programs running on the kernel's machine.
    */
-  gpu: event<GpuState>('admin'),
+  gpu: machine<GpuState>('admin'),
   /**
    * Another project was opened; the session is a new one. `by` names who opened it, and `client` is the page they did it
    * from, if it was one, which needs no telling.
    */
-  project: event<ProjectSwitch>('view'),
+  project: project<ProjectSwitch>('view'),
   /** Who has a page open on the project, after someone came or left; each page hears it once its stream is open. */
-  clients: event<Presence[]>('view'),
+  clients: project<Presence[]>('view'),
   /** How far an export to a folder is. */
-  export: event<ExportProgress>('own'),
+  export: project<ExportProgress>('own'),
   /** The open project's shares, after one was made, revoked, viewed or liked. */
-  shares: event<ShareInfo[]>('own'),
+  shares: project<ShareInfo[]>('own'),
   /** New log lines, a few times a second at most. */
-  log: event<LogBatch>('admin'),
-  models: event<ModelsState>('view'),
+  log: machine<LogBatch>('admin'),
+  models: machine<ModelsState>('view'),
   /** The queue, a few times a second at most while something downloads. */
-  downloads: event<DownloadsState>('admin'),
+  downloads: machine<DownloadsState>('admin'),
   /** The remote machines, as `machinesList` answers, after any of them changed; none while `remoteMachines` is off. */
-  machines: event<MachinesState>('admin'),
+  machines: machine<MachinesState>('admin'),
   /** Each step of installing the worker on a machine being added, as it begins, ends or fails (`machineInstall`). */
-  machineInstall: event<MachineInstallStep>('admin'),
+  machineInstall: machine<MachineInstallStep>('admin'),
   /** A worker's idle time, for its client, after each change; a kernel that is no worker never sends it. */
-  idle: event<IdleState>('admin'),
+  idle: machine<IdleState>('admin'),
   /** The questions waiting for an answer, after one is asked or ends; each page shows those for it. */
-  asks: event<PendingAsk[]>('edit'),
+  asks: person<PendingAsk[]>('edit'),
   /**
    * The plugins' events for their pages, at most 20 a second per plugin. It needs `edit`, as `pluginCall` does: what a
    * plugin emits is up to its code.
    */
-  plugin: event<PluginEvent>('edit'),
+  plugin: project<PluginEvent>('edit'),
   /** What the kernel asks one page to show, such as an agent pointing at pictures; each page acts on those for it. */
-  view: event<ViewCommand>('edit'),
+  view: project<ViewCommand>('edit'),
 }
 
 export type Events = { [C in keyof typeof EVENTS]: (typeof EVENTS)[C]['payload'] }

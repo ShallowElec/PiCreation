@@ -1,42 +1,66 @@
-import { actorOf, EFFECT_SCOPE, requireScope } from '../auth'
+import { accountOf, actorOf, EFFECT_SCOPE, requireScope } from '../auth'
 import type { KernelParts } from '../parts'
 import { EVENTS, type Channel, type Session } from '../shared/api'
 import type { documentCalls } from '../shared/calls/document'
+import type { Principal } from '../shared/auth'
 import type { Handlers } from '../shared/rpc'
 import { undoAsking, type UndoParts } from '../undo'
 import { DEFAULT_NET } from '../shared/prefs'
 
 /** `takeNotice` hands over, once, what the user should hear about when a page first loads. */
 export function documentRoutes(parts: KernelParts, takeNotice: () => string | undefined): Handlers<typeof documentCalls> {
-  const { current, backends, plugins, contributions, components, envs, library, asks, logs, workspace, version, principals, spend } = parts
-  const undoing: UndoParts = { bus: () => current().bus, ask: (request) => asks.ask(request) }
+  const {
+    current,
+    backends,
+    plugins,
+    contributions,
+    components,
+    envs,
+    library,
+    asks,
+    logs,
+    workspace,
+    version,
+    principals,
+    spend,
+    persons,
+    personal,
+  } = parts
+  // The question goes to the person undoing, whose page it is: a server's kernel asks no one for no one in particular.
+  const undoing = (principal: Principal | undefined): UndoParts => ({
+    bus: () => current().bus,
+    ask: (request) => asks.ask({ ...request, account: accountOf(principal) }),
+  })
   return {
     async session(ctx): Promise<Session> {
       const s = current()
       const { name, kind, scopes } = ctx.principal ?? principals.owner
-      // What a channel carries is left out of the session for whoever may not hear that channel, as the stream leaves it out.
+      const account = accountOf(ctx.principal)
+      // What a channel carries is left out of the session for whoever may not hear that channel, as the stream leaves it
+      // out, and a person channel's part is the caller's own, as their stream has it.
       const hears = (channel: Channel) => scopes.includes(EVENTS[channel].scope)
+      const hearer = { principal: ctx.principal, client: ctx.client }
       return {
         // The project's folder is a path on the kernel's machine; `adoptAssets` is the one call short of `own` that takes it.
         project: { name: s.project.name, dir: scopes.includes('edit') ? s.project.dir : '' },
         document: s.bus.document,
         rev: s.bus.rev,
         history: s.history(actorOf(ctx.principal)),
-        backend: backends.info(),
+        backend: personal('backend', backends.info(), hearer),
         runs: s.runs.states(),
-        llmSpent: s.ledger.outsideRuns(),
-        settings: parts.settings(),
-        preferences: parts.preferences(),
-        plugins: hears('plugins') ? plugins.info() : { plugins: [], problems: [], allowsUnlisted: false },
+        llmSpent: personal('llmSpent', s.ledger.outsideRuns(), hearer),
+        settings: parts.settings(account),
+        preferences: parts.preferences(account),
+        plugins: hears('plugins') ? personal('plugins', plugins.info(), hearer) : { plugins: [], problems: [], allowsUnlisted: false },
         contributions: contributions.state(),
         components: hears('components') ? components.list() : [],
         envs: envs.list(),
         gpu: hears('gpu') ? parts.gpuMonitor.state() : { devices: [], holders: [], others: [], pressure: 'ok' },
         models: { ...library.state(), updates: parts.updates.current() },
         downloads: hears('downloads') ? parts.downloads() : { downloads: [], net: DEFAULT_NET, upstreams: [] },
-        asks: hears('asks') ? asks.pending(ctx.principal) : [],
+        asks: hears('asks') ? personal('asks', asks.pending(), hearer) : [],
         unseenLogs: hears('log') ? logs.unseen : 0,
-        app: { name: 'PiCreation', version, projects: scopes.includes('own') ? workspace.projects : '' },
+        app: { name: 'PiCreation', version, projects: scopes.includes('own') ? (persons.get(account).projects ?? workspace.projects) : '' },
         notice: takeNotice(),
         principal: { name, kind, scopes },
       }
@@ -46,9 +70,9 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
       requireScope(ctx.principal, EFFECT_SCOPE[current().effectOf(request.command) ?? 'edit'])
       return current().execute(request, actorOf(ctx.principal))
     },
-    undo: (baseRev, ctx) => undoAsking(undoing, actorOf(ctx.principal), ctx.client, undefined, baseRev),
+    undo: (baseRev, ctx) => undoAsking(undoing(ctx.principal), actorOf(ctx.principal), ctx.client, undefined, baseRev),
     redo: (baseRev, ctx) => current().redo(actorOf(ctx.principal), baseRev),
-    undoTurn: (turn, ctx) => undoAsking(undoing, actorOf(ctx.principal), ctx.client, turn),
+    undoTurn: (turn, ctx) => undoAsking(undoing(ctx.principal), actorOf(ctx.principal), ctx.client, turn),
     // A run past the budget asks the page that started it. Agents' tokens never reach these calls (see `http.ts`), so
     // whoever starts one is the person.
     run: (nodes, options, ctx) => spend.run({ ...options, actor: 'user', kind: 'generate', nodes, client: ctx.client }),

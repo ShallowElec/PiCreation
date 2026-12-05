@@ -18,6 +18,8 @@ import type { ModelLibrary } from './modelLibrary'
 import type { Net } from './net/service'
 import type { NodeTypes } from './nodeTypes'
 import type { PluginManager } from './pluginManager'
+import type { PersonStore } from './person'
+import type { Personal } from './personal'
 import type { PrefsStore } from './prefs'
 import type { Remote } from './remote'
 import type { Projects } from './projects'
@@ -42,6 +44,8 @@ export interface KernelParts {
   dataDir: string
   emit<C extends Channel>(channel: C, payload: Events[C]): void
   prefs: PrefsStore
+  /** Each person's own part of the preferences file (`person.ts`). */
+  persons: PersonStore
   workspace: Workspace
   /** Every project, for the library, and the trash. */
   projects: Projects
@@ -105,6 +109,11 @@ export interface KernelParts {
   proxyChanged(proxy: string): void
   /** The Net service every download goes through. */
   network: Net
-  settings(): Settings
-  preferences(): Preferences
+  /** The defaults for new pictures of the person `account`. */
+  settings(account: string): Settings
+  /** What the person `account`'s page shows as their preferences: theirs, and the machine's (`machinePreferences`). */
+  preferences(account: string): Preferences
+  machinePreferences(): Pick<Preferences, 'remoteMachines' | 'pluginsNoticed'>
+  /** A `person` channel's news as one stream or call hears it. */
+  personal: Personal
 }
