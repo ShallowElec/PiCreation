@@ -1,8 +1,12 @@
 /**
  * The Starry field: single-pixel stars, a living film grain and 1px specks, drawn on one canvas.
- * Nothing glows. Stars follow a power law (most are barely there), flicker irregularly, and
- * shift with depth when the view pans or zooms. Specks gather into a surface before it appears
+ * Nothing glows. Stars follow a power law (most are barely there), some flicker irregularly, and
+ * all shift with depth when the view pans or zooms. Specks gather into a surface before it appears
  * and drift out of it when it leaves.
+ *
+ * The field fills the window behind everything, so a frame must cost little: the stars that do not
+ * flicker are plotted once into a few depth layers, which pans and drift only move, and only the
+ * flickering few are drawn each frame.
  */
 
 export interface FieldOptions {
@@ -21,6 +25,11 @@ export interface FieldOptions {
    * which is what makes the stars in front of it read as depth.
    */
   band?: boolean
+  /**
+   * Nothing moves by itself: no flicker, drift, living grain or specks, and the stars move only with the view.
+   * Defaults to the system's reduced-motion setting; an app with a motion preference of its own passes it here.
+   */
+  still?: boolean
 }
 
 export interface Rect {
@@ -60,9 +69,27 @@ interface Star {
 
 type Live = Required<Omit<Speck, 'fn'>> & { fn?: Speck['fn'] }
 
+type Bitmap = OffscreenCanvas | HTMLCanvasElement
+
+/** Steady stars at one depth, plotted into a bitmap the size of the canvas. */
+interface Layer {
+  z: number
+  stars: Star[]
+  image: Bitmap
+}
+
+/**
+ * How many depth layers hold the steady stars; each star's depth is rounded to its layer's. A layer is a bitmap the
+ * size of the canvas, drawn every frame, so one more costs memory and fill, and one fewer makes the depth coarser.
+ */
+const LAYERS = 3
+
+/** How far the zoom may be from the one the layers were plotted for before they are plotted again. */
+const ZOOM_SLACK = 0.0005
+
 const reducedMotion = (): boolean => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
-function offscreen(w: number, h: number): OffscreenCanvas | HTMLCanvasElement {
+function offscreen(w: number, h: number): Bitmap {
   if (typeof OffscreenCanvas !== 'undefined') return new OffscreenCanvas(w, h)
   return Object.assign(document.createElement('canvas'), { width: w, height: h })
 }
@@ -76,15 +103,19 @@ export class StarField {
   private readonly canvas: HTMLCanvasElement
   private readonly ctx: CanvasRenderingContext2D
   private readonly opt: Required<FieldOptions>
-  private readonly reduce = reducedMotion()
   private W = 1
   private H = 1
   private d = 1
   private px = 1
   private stars: Star[] = []
-  private bandStars: Star[] = []
-  private dust: OffscreenCanvas | HTMLCanvasElement | null = null
-  private frames: Array<OffscreenCanvas | HTMLCanvasElement> = []
+  /** The stars that flicker, drawn each frame; the rest are in `layers`. */
+  private twinkling: Star[] = []
+  private layers: Layer[] = []
+  /** The zoom the layers were plotted for. */
+  private plotted = 1
+  /** The milky way's haze and stars, which never move. */
+  private back: Bitmap | null = null
+  private frames: Bitmap[] = []
   private specks: Live[] = []
   private raf = 0
   private paused = false
@@ -107,19 +138,19 @@ export class StarField {
     this.canvas = canvas
     // Without a 2D context (tests, a lost GPU) the field draws nothing and costs nothing.
     this.ctx = canvas.getContext('2d') as CanvasRenderingContext2D
-    this.opt = { density: 1, grain: 0.6, drift: 0.9, parallax: 0, fps: 30, band: false, ...options }
+    this.opt = { density: 1, grain: 0.6, drift: 0.9, parallax: 0, fps: 30, band: false, still: reducedMotion(), ...options }
     this.ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => this.build())
     this.io =
       typeof IntersectionObserver === 'undefined'
         ? null
         : new IntersectionObserver((entries) => {
             this.seen = entries.some((entry) => entry.isIntersecting)
+            this.wake()
           })
     if (!this.ctx) return
     this.build()
     this.ro?.observe(canvas)
     this.io?.observe(canvas)
-    this.raf = requestAnimationFrame(this.frame)
   }
 
   /** Where the view is: the pan in px and the zoom. Stars ease toward it. */
@@ -127,13 +158,16 @@ export class StarField {
     this.gx = x
     this.gy = y
     this.gz = z
+    this.wake()
   }
 
   set(options: FieldOptions): void {
     const rebuild = (['density', 'grain', 'band'] as const).some((key) => options[key] !== undefined && options[key] !== this.opt[key])
     Object.assign(this.opt, options)
+    if (this.opt.still) this.specks = []
     if (rebuild) this.build()
     this.moved = true
+    this.wake()
   }
 
   stats(): { stars: number; ms: number; fps: number } {
@@ -215,7 +249,7 @@ export class StarField {
     if (!this.paused || !this.ctx) return
     this.paused = false
     this.moved = true
-    this.raf = requestAnimationFrame(this.frame)
+    this.wake()
   }
 
   destroy(): void {
@@ -224,8 +258,13 @@ export class StarField {
     this.io?.disconnect()
   }
 
+  /** Asks for a frame unless one is coming. The field stops asking while nothing on it can change. */
+  private wake(): void {
+    if (!this.raf && !this.paused && this.ctx) this.raf = requestAnimationFrame(this.frame)
+  }
+
   private add(list: Speck[]): void {
-    if (this.reduce || !this.ctx) return
+    if (this.opt.still || !this.ctx) return
     const now = performance.now()
     const live = list.map((s): Live => ({
       x0: 0,
@@ -240,6 +279,7 @@ export class StarField {
       ...s,
     }))
     this.specks = this.specks.concat(live).slice(-6000)
+    this.wake()
   }
 
   private build(): void {
@@ -251,21 +291,34 @@ export class StarField {
     c.width = Math.round(this.W * this.d)
     c.height = Math.round(this.H * this.d)
     this.clean = false
+    this.moved = true
     const n = Math.min(2400, Math.round(((this.W * this.H) / 1300) * this.opt.density))
     this.stars = []
+    this.twinkling = []
+    this.layers = Array.from({ length: n ? LAYERS : 0 }, (_, k) => ({
+      z: 0.25 + (0.75 * (k + 0.5)) / LAYERS,
+      stars: [],
+      image: offscreen(c.width, c.height),
+    }))
     for (let i = 0; i < n; i++) {
-      this.stars.push({
+      const depth = Math.random()
+      const star: Star = {
         x: Math.random() * this.W,
         y: Math.random() * this.H,
         b: Math.pow(Math.random(), 3.2),
-        z: 0.25 + Math.random() * 0.75,
+        z: 0.25 + depth * 0.75,
         f1: 0.3 + Math.random() * 1.1,
         f2: 1.3 + Math.random() * 2.2,
         p1: Math.random() * 6.283,
         p2: Math.random() * 6.283,
-        amp: Math.random() < 0.22 ? 0.38 : 0.07,
-      })
+        // The others would flicker by a few per cent of a faint dot, which no one sees, so they hold still in a layer.
+        amp: Math.random() < 0.22 ? 0.38 : 0,
+      }
+      this.stars.push(star)
+      if (star.amp) this.twinkling.push(star)
+      else this.layers[Math.min(LAYERS - 1, Math.floor(depth * LAYERS))]!.stars.push(star)
     }
+    this.plot()
     this.buildBand()
     this.frames = []
     if (this.opt.grain > 0) {
@@ -289,11 +342,41 @@ export class StarField {
         this.frames.push(frame)
       }
     }
+    this.wake()
+  }
+
+  /** Plots the steady stars into their layers for the zoom the view is at; pans and drift then only move the layers. */
+  private plot(): void {
+    this.plotted = this.vz
+    for (const layer of this.layers) {
+      const g = layer.image.getContext('2d') as CanvasRenderingContext2D
+      g.clearRect(0, 0, layer.image.width, layer.image.height)
+      this.plotLayer(g, layer, this.vz, 0, 0)
+    }
+  }
+
+  /** A layer's stars, spread from the middle as the view zooms in (nearer layers more), shifted by whole device pixels. */
+  private plotLayer(g: CanvasRenderingContext2D, layer: Layer, zoom: number, dx: number, dy: number): void {
+    const { W, H, d } = this
+    const { width, height } = this.canvas
+    const zf = 1 + (zoom - 1) * 0.12 * layer.z
+    g.fillStyle = STAR
+    for (const s of layer.stars) {
+      const X = (Math.round(wrap(W / 2 + (s.x - W / 2) * zf, W) * d) + dx) % width
+      const Y = (Math.round(wrap(H / 2 + (s.y - H / 2) * zf, H) * d) + dy) % height
+      this.dot(g, X, Y, 0.1 + 0.9 * s.b, s.b > 0.8)
+    }
+    g.globalAlpha = 1
+  }
+
+  /** Draws a canvas-sized bitmap shifted by whole device pixels, wrapping what leaves one edge in at the other. */
+  private tile(image: Bitmap, dx: number, dy: number): void {
+    const { width, height } = this.canvas
+    for (const x of dx ? [dx, dx - width] : [0]) for (const y of dy ? [dy, dy - height] : [0]) this.ctx.drawImage(image, x, y)
   }
 
   private buildBand(): void {
-    this.bandStars = []
-    this.dust = null
+    this.back = null
     if (!this.opt.band) return
     const { W, H } = this
     // A diagonal from lower left to upper right; stars and dust thin out away from its spine.
@@ -315,22 +398,6 @@ export class StarField {
       return { x: ax + (bx - ax) * t + nx * o, y: ay + (by - ay) * t + ny * o, t }
     }
     const side = Math.min(W, H)
-    const count = Math.min(6000, Math.round((W * H) / 300))
-    for (let i = 0; i < count; i++) {
-      const p = spine(side * 0.085)
-      if (Math.random() > 0.25 + 0.75 * patch(p.t)) continue
-      this.bandStars.push({
-        x: p.x,
-        y: p.y,
-        b: Math.pow(Math.random(), 3.4) * 0.85,
-        z: 0,
-        f1: 0.3 + Math.random(),
-        f2: 1.3 + Math.random() * 2,
-        p1: Math.random() * 6.283,
-        p2: Math.random() * 6.283,
-        amp: 0.07,
-      })
-    }
     const dw = Math.ceil(W / 3)
     const dh = Math.ceil(H / 3)
     const dust = offscreen(dw, dh)
@@ -363,13 +430,24 @@ export class StarField {
       g.fillStyle = gr
       g.fillRect(x - r, y - r, 2 * r, 2 * r)
     }
-    this.dust = dust
+    const back = offscreen(this.canvas.width, this.canvas.height)
+    const b = back.getContext('2d') as CanvasRenderingContext2D
+    b.drawImage(dust, 0, 0, back.width, back.height)
+    // The band's stars sit at infinity and would flicker by a few per cent at most, so they are plotted once with the haze.
+    b.fillStyle = STAR
+    const count = Math.min(6000, Math.round((W * H) / 300))
+    for (let i = 0; i < count; i++) {
+      const p = spine(side * 0.085)
+      if (Math.random() > 0.25 + 0.75 * patch(p.t)) continue
+      const bright = Math.pow(Math.random(), 3.4) * 0.85
+      this.dot(b, Math.round(p.x * this.d), Math.round(p.y * this.d), 0.06 + 0.8 * bright, false)
+    }
+    b.globalAlpha = 1
+    this.back = back
   }
 
-  private dot(x: number, y: number, a: number, big: boolean): void {
-    const ctx = this.ctx
-    const X = Math.round(x * this.d)
-    const Y = Math.round(y * this.d)
+  /** A star or a speck at a device pixel. */
+  private dot(ctx: CanvasRenderingContext2D, X: number, Y: number, a: number, big: boolean): void {
     if (big) {
       ctx.globalAlpha = a * 0.14
       ctx.fillRect(X - 1, Y - 1, this.px + 3, this.px + 3)
@@ -382,18 +460,22 @@ export class StarField {
   }
 
   private readonly frame = (now: number): void => {
-    this.raf = requestAnimationFrame(this.frame)
+    this.raf = 0
+    // A hidden canvas asks for no frames; the observer wakes it when it shows again.
     if (!this.seen) return
-    if (Math.abs(this.gx - this.vx) + Math.abs(this.gy - this.vy) > 0.05 || Math.abs(this.gz - this.vz) > 0.0005) {
-      this.vx += (this.gx - this.vx) * 0.2
-      this.vy += (this.gy - this.vy) * 0.2
-      this.vz += (this.gz - this.vz) * 0.2
+    if (Math.min(2, window.devicePixelRatio || 1) !== this.d) this.build()
+    // Still, the stars keep with the view at once instead of easing after it.
+    const ease = this.opt.still ? 1 : 0.2
+    if (Math.abs(this.gx - this.vx) + Math.abs(this.gy - this.vy) > 0.05 || Math.abs(this.gz - this.vz) > ZOOM_SLACK) {
+      this.vx += (this.gx - this.vx) * ease
+      this.vy += (this.gy - this.vy) * ease
+      this.vz += (this.gz - this.vz) * ease
       this.moved = true
     }
     const ctx = this.ctx
     const c = this.canvas
     const busy = this.specks.length > 0 || this.moved
-    if (!this.stars.length && !this.frames.length && !this.specks.length && !this.dust) {
+    if (!this.stars.length && !this.frames.length && !this.specks.length && !this.back) {
       if (!this.clean) {
         ctx.setTransform(1, 0, 0, 1, 0, 0)
         ctx.clearRect(0, 0, c.width, c.height)
@@ -402,43 +484,52 @@ export class StarField {
       this.last = now
       return
     }
-    if (now - this.last < 1000 / (busy ? 60 : this.reduce ? 0.5 : this.opt.fps)) return
+    // Still, nothing changes until the view does, which wakes the field again.
+    if (this.opt.still && !busy) return
+    this.wake()
+    if (now - this.last < 1000 / (busy ? 60 : this.opt.fps)) return
     this.last = now
     this.clean = false
     this.moved = false
     const started = performance.now()
     // The first frame's timestamp can precede the constructor's clock reading.
-    const t = this.reduce ? 0 : Math.max(0, now - this.t0) / 1000
+    const t = this.opt.still ? 0 : Math.max(0, now - this.t0) / 1000
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.globalAlpha = 1
     ctx.clearRect(0, 0, c.width, c.height)
+    ctx.imageSmoothingEnabled = false
     if (this.frames.length) {
       const phase = t * 3
       const i = Math.floor(phase) % 6
       const f = phase - Math.floor(phase)
-      ctx.imageSmoothingEnabled = false
       ctx.globalAlpha = 1 - f
       ctx.drawImage(this.frames[i]!, 0, 0, c.width, c.height)
       ctx.globalAlpha = f
       ctx.drawImage(this.frames[(i + 1) % 6]!, 0, 0, c.width, c.height)
-    }
-    const { W, H } = this
-    if (this.dust) {
-      ctx.imageSmoothingEnabled = true
       ctx.globalAlpha = 1
-      ctx.drawImage(this.dust, 0, 0, c.width, c.height)
+    }
+    if (this.back) ctx.drawImage(this.back, 0, 0)
+    const { W, H, d } = this
+    const pan = this.vx * this.opt.parallax + t * this.opt.drift
+    const rise = this.vy * this.opt.parallax
+    // While the zoom eases, the layers' stars are drawn where their layers would put them, so nothing jumps when the
+    // zoom settles and the layers are plotted for it.
+    const zooming = Math.abs(this.gz - this.vz) > ZOOM_SLACK
+    if (!zooming && Math.abs(this.vz - this.plotted) > ZOOM_SLACK) this.plot()
+    for (const layer of this.layers) {
+      // Whole device pixels: a bitmap drawn between pixels would blur its stars.
+      const dx = Math.round(wrap(pan * layer.z, W) * d) % c.width
+      const dy = Math.round(wrap(rise * layer.z, H) * d) % c.height
+      if (zooming) this.plotLayer(ctx, layer, this.vz, dx, dy)
+      else this.tile(layer.image, dx, dy)
     }
     ctx.fillStyle = STAR
-    for (const s of this.bandStars) {
-      const flicker = 1 + s.amp * (0.6 * Math.sin(t * s.f1 + s.p1) + 0.4 * Math.sin(t * s.f2 + s.p2))
-      this.dot(s.x, s.y, Math.max(0, Math.min(1, (0.06 + 0.8 * s.b) * flicker)), false)
-    }
-    for (const s of this.stars) {
+    for (const s of this.twinkling) {
       const zf = 1 + (this.vz - 1) * 0.12 * s.z
-      const x = wrap(W / 2 + (s.x - W / 2) * zf + this.vx * s.z * this.opt.parallax + t * this.opt.drift * s.z, W)
-      const y = wrap(H / 2 + (s.y - H / 2) * zf + this.vy * s.z * this.opt.parallax, H)
+      const x = wrap(W / 2 + (s.x - W / 2) * zf + pan * s.z, W)
+      const y = wrap(H / 2 + (s.y - H / 2) * zf + rise * s.z, H)
       const flicker = 1 + s.amp * (0.6 * Math.sin(t * s.f1 + s.p1) + 0.4 * Math.sin(t * s.f2 + s.p2))
-      this.dot(x, y, Math.max(0, Math.min(1, (0.1 + 0.9 * s.b) * flicker)), s.b > 0.8)
+      this.dot(ctx, Math.round(x * d), Math.round(y * d), Math.max(0, Math.min(1, (0.1 + 0.9 * s.b) * flicker)), s.b > 0.8)
     }
     if (this.specks.length) {
       this.specks = this.specks.filter((p) => now - p.t0 < p.dur)
@@ -455,7 +546,7 @@ export class StarField {
           x = p.x0 + (p.x1 - p.x0) * e
           y = p.y0 + (p.y1 - p.y0) * e
         }
-        this.dot(x, y, p.a * env * (0.86 + 0.14 * Math.sin(el * 0.018 + p.ph)), p.big)
+        this.dot(ctx, Math.round(x * d), Math.round(y * d), p.a * env * (0.86 + 0.14 * Math.sin(el * 0.018 + p.ph)), p.big)
       }
     }
     ctx.globalAlpha = 1
