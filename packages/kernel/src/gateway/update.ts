@@ -4,9 +4,8 @@
  * (`app/node`), the kernel (`app/kernel`), the page (`app/web`), the built-in plugins (`app/plugins`), and the scripts
  * that start it (`app/bin/picreation-server`, `app/run.sh`), which the install's `bin/picreation-server` and `run.sh`
  * only find and run. Everything a version runs with is inside `app/` so that one rename changes the whole version. An
- * update unpacks a release's tarball into
- * `<install>/.staged` and checks it, then renames its `app/` into place, keeping the one before as `app.previous/`,
- * which `update --rollback` exchanges back.
+ * update unpacks a release's tarball into `<install>/.staged` and checks it, then renames its `app/` into place,
+ * keeping the one before as `app.previous/`, which `update --rollback` exchanges back.
  *
  * A running gateway, the holder of `<root>/.lock`, is asked first: `update` writes `<root>/update.json` and sends it
  * SIGUSR2. The gateway pauses the worker's queue, waits up to 10 minutes for the jobs running (not at all with
