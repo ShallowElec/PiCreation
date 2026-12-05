@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { randomBytes } from 'node:crypto'
+import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import type * as Os from 'node:os'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -61,5 +62,16 @@ describe('keyFile', () => {
     host.name = 'box-2'
     expect(await vaultWithoutKeychain(file, sealed, keyFile(key)).load()).toEqual(secrets)
     expect((await stat(key)).mode & 0o777).toBe(0o600)
+  })
+
+  it.each([
+    ['empty', Buffer.alloc(0), 0o600],
+    ['cut short', randomBytes(16), 0o600],
+    ['readable by others', randomBytes(32), 0o644],
+  ])('refuses a key file that is %s, naming it', async (_, bytes, mode) => {
+    const key = join(dir, 'vault.key')
+    await writeFile(key, bytes)
+    await chmod(key, mode)
+    await expect(keyFile(key)()).rejects.toThrow(key)
   })
 })
