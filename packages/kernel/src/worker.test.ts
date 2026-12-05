@@ -435,6 +435,19 @@ it('keeps the GPU rate its owner sets across a restart, telling it to its client
   }
 })
 
+it.each([
+  ['not JSON', '{'],
+  ['a rate with no currency', '{"amount":3}'],
+  ['a rate of no money', '{"amount":0,"currency":"CNY"}'],
+])('refuses to start with a gpu-rate.json that holds %s, naming the file', async (_, text) => {
+  const data = join(dir, 'bad-rate')
+  await mkdir(data, { recursive: true })
+  await writeFile(join(data, 'gpu-rate.json'), text)
+  await expect(
+    createKernel({ dataDir: data, worker: true, version: '1.2.3', token: TOKEN, pluginDirs: [], fakeBackend: true }),
+  ).rejects.toThrow(join(data, 'gpu-rate.json'))
+})
+
 it('lets no kernel client set the GPU rate its people pay', async () => {
   await expect(call(await kernelClient(['alice']), 'setGpuRate', { amount: 0.01, currency: 'CNY' })).rejects.toMatchObject({
     code: 'forbidden',

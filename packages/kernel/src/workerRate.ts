@@ -5,6 +5,7 @@
 import { readFile } from 'node:fs/promises'
 import type { Cost } from '@picreation/plugin-api'
 import { writeAtomic } from './project'
+import { rateSchema } from './shared/calls/worker'
 
 export class GpuRate {
   readonly #file: string
@@ -24,7 +25,12 @@ export class GpuRate {
       if (error.code === 'ENOENT') return null
       throw error
     })
-    if (text !== null) this.#rate = JSON.parse(text) as Cost | null
+    if (text === null) return
+    try {
+      this.#rate = rateSchema.nullable().parse(JSON.parse(text))
+    } catch (error) {
+      throw new Error(`${this.#file} does not hold a GPU rate: ${error instanceof Error ? error.message : String(error)}`, { cause: error })
+    }
   }
 
   /** The price of a GPU hour; null while the GPU is free. */
