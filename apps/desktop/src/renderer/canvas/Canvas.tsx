@@ -47,6 +47,8 @@ import { useViewChannel } from './viewReport'
 
 /** What the first picture is suggested to be, ready to send with Enter or change. */
 const FIRST_PROMPT = '黄昏时分海边的灯塔，温暖的光线'
+/** Zoom `z` rounded to half steps, so what follows it changes only every half step, not on every frame of a zoom. */
+const halfStep = (z: number) => 2 ** (Math.round(Math.log2(z) * 2) / 2)
 
 export function Canvas({ store, view, navigation }: { store: Store; view: View; navigation: Navigation }) {
   const doc = useStore(store, (s) => s.doc)
@@ -99,8 +101,13 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   useEffect(() => {
     if (openNode && !byId.has(openNode)) view.setOpen(null)
   }, [openNode, byId, view])
-  /** The zoom in half steps, for choosing the width of a picture's thumbnail, or its full file. */
-  const zoom = useView(view, (v) => 2 ** (Math.round(Math.log2(v.camera.z) * 2) / 2))
+  /** The zoom in half steps, for the level of detail of pictures and of the tags on lines. */
+  const zoom = useView(view, (v) => halfStep(v.camera.z))
+  /**
+   * The settled zoom in half steps, for choosing the width of a picture's thumbnail, or its full file: a zoom in
+   * progress loads no size of a picture that it passes straight by.
+   */
+  const settledZoom = useView(view, (v) => halfStep(v.settledZoom))
   const onlyLiked = useStore(store, (s) => s.onlyLiked)
   // A page that may not edit shows no sockets, line labels or resize handles, as its gestures change nothing.
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
@@ -381,7 +388,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       <div ref={worldRef} className="world">
         {projects.shown ? (
           <Mount id="canvas.world.library" store={store} tray={markTray}>
-            <Library library={projects} zoom={zoom} />
+            <Library library={projects} zoom={settledZoom} />
           </Mount>
         ) : (
           <>
@@ -417,6 +424,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 moving={gesture?.kind === 'move' ? gesture.ids : []}
                 near={inReach}
                 zoom={zoom}
+                settledZoom={settledZoom}
                 actions={actions}
                 editing={editing?.node ?? null}
                 link={link}
