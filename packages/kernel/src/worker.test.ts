@@ -440,6 +440,19 @@ it('shows a kernel client its accounts’ requests in the server’s view, one t
   await call(TOKEN, 'cancelAccount', 'carol')
 })
 
+it('keeps no login or address of a request the admin declines', async () => {
+  const a = await kernelClient(['alice'])
+  const urls = ['http://user:secret@127.0.0.1:1/asked.safetensors?token=secret']
+  const headers = { 'http://127.0.0.1:1': { cookie: 'session=secret' } }
+  const id = await call<string>(a, 'downloadsStart', { ...DOWNLOAD, urls, headers }, ALICE)
+  await call(TOKEN, 'downloadsDecline', id)
+  const { waiting } = JSON.parse(await readFile(join(dir, 'data', 'download-requests.json'), 'utf8')) as { waiting: { id: string }[] }
+  const declined = waiting.find((w) => w.id === id)
+  expect(declined).toMatchObject({ declinedAt: expect.any(Number) })
+  expect(JSON.stringify(declined)).not.toMatch(/secret|127\.0\.0\.1/)
+  await call(TOKEN, 'cancelAccount', 'alice')
+})
+
 it('drops the requested downloads of an account the admin cancels', async () => {
   const a = await kernelClient(['alice'])
   await call<string>(a, 'downloadsStart', DOWNLOAD, ALICE)

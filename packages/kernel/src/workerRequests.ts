@@ -1,8 +1,9 @@
 /**
  * The downloads kernel clients asked a worker for, which wait for the admin to start or decline them, as the owner
  * manages the shared model library; or, when the owner lets anyone download, none wait but those of a file that may run
- * code (`pickle`). A declined one stays a week, so its person sees it was. Kept in `<data>/download-requests.json`,
- * readable by the worker's user only, as a request may carry a site's login.
+ * code (`pickle`). A declined one stays a week, so its person sees it was, as its page shows it and no more: its login
+ * and addresses go when it is declined. Kept in `<data>/download-requests.json`, readable by the worker's user only, as a
+ * request waiting may carry a site's login.
  */
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
@@ -15,11 +16,15 @@ export type Asked = Omit<DownloadRequest, 'into'>
 
 interface Waiting extends RequestedDownload {
   asked: Asked
+  declinedAt?: undefined
 }
+
+/** A declined request, kept only for its person's page, which no one can approve. */
+type Declined = ServerRequest & { declinedAt: number }
 
 interface Kept {
   anyone: boolean
-  waiting: Waiting[]
+  waiting: (Waiting | Declined)[]
 }
 
 export class DownloadRequests {
@@ -73,35 +78,25 @@ export class DownloadRequests {
   }
 
   /** Whether `waiting` was declined over a week ago, and is gone for everyone. */
-  #lapsed(waiting: Waiting): boolean {
-    return waiting.declinedAt !== undefined && this.#now() - waiting.declinedAt >= DECLINED_MS
+  #lapsed(request: Waiting | Declined): boolean {
+    return request.declinedAt !== undefined && this.#now() - request.declinedAt >= DECLINED_MS
   }
 
   /** The requests waiting for the admin of the accounts `shown` lets through, the oldest first. */
   list(shown: (account: string) => boolean): RequestedDownload[] {
-    return this.#shown((w) => shown(w.account.id) && w.declinedAt === undefined)
+    return this.#kept.waiting
+      .filter((w): w is Waiting => w.declinedAt === undefined && shown(w.account.id))
+      .map(({ asked: _, ...request }) => request)
   }
 
   /** What the accounts `shown` lets through asked for, those waiting and those declined within the week, as their pages show it. */
   asked(shown: (account: string) => boolean): ServerRequest[] {
-    return this.#shown((w) => shown(w.account.id) && !this.#lapsed(w)).map(({ id, account, name, size, at, pickle, declinedAt }) => ({
-      id,
-      account,
-      name,
-      ...(size === undefined ? {} : { size }),
-      at,
-      pickle,
-      ...(declinedAt === undefined ? {} : { declinedAt }),
-    }))
-  }
-
-  #shown(which: (waiting: Waiting) => boolean): RequestedDownload[] {
-    return this.#kept.waiting.filter(which).map(({ asked: _, ...request }) => request)
+    return this.#kept.waiting.filter((w) => shown(w.account.id) && !this.#lapsed(w)).map(asShown)
   }
 
   /** Request `id` while it waits: whose it is and what it asks; undefined when there is no such request. */
   find(id: string): Pick<Waiting, 'account' | 'asked' | 'pickle' | 'file'> | undefined {
-    return this.#kept.waiting.find((w) => w.id === id && w.declinedAt === undefined)
+    return this.#kept.waiting.find((w): w is Waiting => w.id === id && w.declinedAt === undefined)
   }
 
   /** Keeps `asked` for `account` until the admin decides; answers its id, which its download has once started. */
@@ -128,12 +123,12 @@ export class DownloadRequests {
     return this.#change((kept) => [{ ...kept, waiting: [...kept.waiting, waiting] }, id])
   }
 
-  /** Marks request `id` declined; false when there is no such request waiting. */
+  /** Marks request `id` declined, keeping only what its person's page shows; false when there is no such request waiting. */
   decline(id: string): Promise<boolean> {
     return this.#change((kept) => {
-      const declined = (w: Waiting) => w.id === id && w.declinedAt === undefined
+      const declined = (w: Waiting | Declined) => w.id === id && w.declinedAt === undefined
       if (!kept.waiting.some(declined)) return [kept, false]
-      const waiting = kept.waiting.map((w) => (declined(w) ? { ...w, declinedAt: this.#now() } : w))
+      const waiting = kept.waiting.map((w) => (declined(w) ? { ...asShown(w), declinedAt: this.#now() } : w))
       return [{ ...kept, waiting }, true]
     })
   }
@@ -149,5 +144,18 @@ export class DownloadRequests {
   /** Drops every request of account `account`. */
   dropAccount(account: string): Promise<void> {
     return this.#change((kept) => [{ ...kept, waiting: kept.waiting.filter((w) => w.account.id !== account) }, undefined])
+  }
+}
+
+/** What a request's person's page shows of it (`asked`): no addresses, file or login. */
+function asShown({ id, account, name, size, at, pickle, declinedAt }: Waiting | Declined): ServerRequest {
+  return {
+    id,
+    account,
+    name,
+    ...(size === undefined ? {} : { size }),
+    at,
+    pickle,
+    ...(declinedAt === undefined ? {} : { declinedAt }),
   }
 }
