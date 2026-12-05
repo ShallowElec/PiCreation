@@ -1,7 +1,9 @@
 name: Release
 
 # A tag vX.Y.Z on main makes a stable release: installers for Linux, Windows and macOS, the update files the app's
-# stable channel reads (latest*.yml), and notes generated from the pull requests merged since the last release.
+# stable channel reads (latest*.yml), the server's tarballs for Linux x64 and arm64 with their .sha256, and notes
+# generated from the pull requests merged since the last release. The server's Docker image is built from the tarball
+# to check that it builds; it is published nowhere.
 # The tag must match apps/desktop/package.json's version, which is bumped by a pull request before tagging.
 on:
   push:
@@ -27,9 +29,66 @@ jobs:
     # For the signing secrets, of which build.yml gives each OS only its own.
     secrets: inherit
 
+  server:
+    name: Server (${{ matrix.arch }})
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Each processor natively, as sharp's platform package installs for the build machine only.
+          - { arch: x64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:server
+      # The install the tarball unpacks to starts on its own Node and answers /hello.
+      - name: Smoke-test the server
+        run: |
+          mkdir "$RUNNER_TEMP/server"
+          tar -xzf dist/server/*.tar.gz -C "$RUNNER_TEMP/server" --strip-components=1
+          "$RUNNER_TEMP/server/bin/picreation-server" serve --root "$RUNNER_TEMP/root" &
+          server=$!
+          for _ in $(seq 60); do curl -sf http://127.0.0.1:47610/hello && break; sleep 1; done
+          curl -sf http://127.0.0.1:47610/hello
+          kill -TERM "$server"
+          wait "$server"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-server-${{ matrix.arch }}
+          path: dist/server/*.tar.gz*
+          if-no-files-found: error
+          retention-days: 3
+
+  image:
+    name: Server image
+    needs: server
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: dist-server-*
+          path: dist/server
+          merge-multiple: true
+      - run: docker build -f tools/server/Dockerfile -t picreation-server dist/server
+
   release:
     name: Publish
-    needs: build
+    needs: [build, server]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8

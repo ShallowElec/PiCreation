@@ -3,7 +3,8 @@
  * open, token included. `picreation-kernel tokens …` instead makes, lists and revokes tokens of the kernel running on
  * `--data`, and `picreation-kernel pair …` makes a code a device pairs with, both through its admin channel. `picreation-kernel mcp` is an external agent's MCP
  * over stdio, proxied to the running kernel's `/mcp` (see `mcp/stdio.ts`). `picreation-kernel serve` runs a server's
- * gateway instead (see `gateway/serve.ts`).
+ * gateway instead (see `gateway/serve.ts`), and `picreation-kernel update` updates a server installed from its tarball
+ * (see `gateway/update.ts`).
  *
  * `--worker` runs it as a worker instead (see `worker.ts`): on 127.0.0.1 only, without projects, page, admin channel or
  * MCP, and it writes `<data>/worker.json` once it listens; with `--no-halt` it never shuts its machine down, and with
@@ -45,6 +46,7 @@ import { adminSecret, pairCommand, publishAdmin, tokensCommand } from './admin'
 import { fakeAgentModels } from './fakeAgent'
 import { GatewayLink, type GatewayAnswer, type GatewayAsk, type Refused } from './gatewayLink'
 import { serveCommand } from './gateway/serve'
+import { updateCommand } from './gateway/update'
 import { basePath, serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
 import type { Keychain } from './secrets'
@@ -103,7 +105,8 @@ picreation-kernel mcp --data <dir> | --url <url>, with an agent's token in PICRE
 picreation-kernel serve --root <dir> [--host 127.0.0.1] [--port 47610] [--name <server name>] [--owner-name <name>]
   [--tls self-signed | --tls own --tls-cert <cert.pem> --tls-key <key.pem>
     | --tls platform --public-url https://… --trust-proxy <address or range>[,…] | --tls none]
-  [--new-owner-invite] [--web <dir>] [--max-projects 8] [--idle-project-minutes 15]
+  [--new-owner-invite] [--web <dir>] [--builtin-plugins <dir>] [--max-projects 8] [--idle-project-minutes 15]
+picreation-kernel update --install <dir> --root <dir> <picreation-server-….tar.gz> | --latest | --rollback [--now]
 
 HTTPS with Tailscale, either way:
   tailscale cert <name>.<tailnet>.ts.net, then --tls-cert <name>.<tailnet>.ts.net.crt --tls-key <name>.<tailnet>.ts.net.key
@@ -133,12 +136,14 @@ const subcommands = {
   'worker-client': workerClientCommand,
   // A server runs each project's kernel as this very file.
   serve: (argv: string[], print: (line: string) => void) => serveCommand(argv, print, fileURLToPath(import.meta.url)),
+  update: updateCommand,
 }
 const subcommand = named !== undefined && Object.hasOwn(subcommands, named) ? subcommands[named as keyof typeof subcommands] : null
 if (subcommand) {
   try {
-    await subcommand(process.argv.slice(3), (line) => console.log(line))
-    process.exit(0)
+    // A gateway that stopped for an update says so, for whatever runs it to start it again.
+    const code = await subcommand(process.argv.slice(3), (line) => console.log(line))
+    process.exit(typeof code === 'number' ? code : 0)
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error))
     process.exit(1)

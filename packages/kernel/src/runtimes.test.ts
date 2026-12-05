@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { thisMachine } from './runtimes'
+import { ffmpegAsset, thisMachine } from './runtimes'
 
 let dir: string
 beforeEach(async () => {
@@ -29,4 +29,14 @@ describe('thisMachine', () => {
     const ran = thisMachine.run(process.execPath, ['-e', stuck], { env: { PID_FILE: join(dir, 'pid') }, timeout: 1_000, timedOut: 'late' })
     await expect(ran).rejects.toThrow('late')
   })
+})
+
+it.each([
+  ['amd64', 'x64'],
+  ['arm64', 'arm64'],
+])('the server image on %s takes the FFmpeg build the app downloads', async (docker, arch) => {
+  const dockerfile = await readFile(new URL('../../../tools/server/Dockerfile', import.meta.url), 'utf8')
+  const asset = ffmpegAsset('linux', arch)!
+  const stage = new RegExp(`^FROM scratch AS ffmpeg-${docker}\\nADD --checksum=sha256:(\\S+) (\\S+) `, 'm').exec(dockerfile)
+  expect(stage?.slice(1)).toEqual([asset.sha256, asset.url])
 })

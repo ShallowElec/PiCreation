@@ -1,0 +1,6 @@
+#!/bin/sh
+# The PiCreation server's command, bin/picreation-server in its install. `picreation-server update` replaces app/ and
+# never this file, so it only runs the command of the version in place, app/bin/picreation-server, which says how that
+# version starts.
+install=$(dirname -- "$(dirname -- "$(readlink -f -- "$0")")")
+exec "$install/app/bin/picreation-server" "$@"

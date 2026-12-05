@@ -38,6 +38,8 @@ export interface GatewayWorkerOptions {
   root: string
   /** The kernel's own `cli.js`, which a worker is too. */
   entry: string
+  /** Arguments it gets besides its own, such as `--builtin-plugins <dir>`. */
+  args: string[]
   /** Whether it may shut its machine down; `--no-halt` otherwise. */
   halt: boolean
   /** The free bytes below which it takes no new job (`--disk-floor`). */
@@ -156,6 +158,7 @@ export class GatewayWorker {
       String(this.#o.floor),
       '--port',
       String(this.#port),
+      ...this.#o.args,
     ]
     // The token in the environment, out of `ps`; JSON, as the kernel reports to any shell.
     const child = fork(this.#o.entry, args, {
