@@ -65,6 +65,13 @@ export class Invites {
     await this.#save()
   }
 
+  /** When the invite of `account` that lapses last does, while one works. */
+  expiryOf(account: string): number | undefined {
+    const now = Date.now()
+    const live = [...this.#invites.values()].filter((i) => i.account === account && now < i.expiresAt)
+    return live.length ? Math.max(...live.map((i) => i.expiresAt)) : undefined
+  }
+
   /** The invite with link id `id`, while it works. */
   find(id: string): { account: string; expiresAt: number } | null {
     const invite = this.#live(id)

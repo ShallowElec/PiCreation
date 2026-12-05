@@ -22,6 +22,8 @@ export interface ProjectEntry {
   members: { account: string; role: 'edit' | 'view' }[]
   /** Its batch in the trash of its projects folder, while it is there; `folder` is then the batch's. */
   trashed?: string
+  /** The ids of its share links, as its kernel last reported them, so a link reaches it while no kernel of it runs. */
+  shares?: string[]
 }
 
 export class ProjectIndex {
@@ -52,6 +54,17 @@ export class ProjectIndex {
   /** A project whose folder holds `folder` or lies in it, in the trash or not. */
   nested(folder: string): ProjectEntry | undefined {
     return [...this.#projects.values()].find((project) => holds(project.folder, folder) || holds(folder, project.folder))
+  }
+
+  /** The project share link `id` is of; none for one in the trash. */
+  withShare(id: string): ProjectEntry | undefined {
+    return [...this.#projects.values()].find((project) => project.trashed === undefined && project.shares?.includes(id))
+  }
+
+  /** Keeps `ids` as the share links of `project`. */
+  async share(project: ProjectEntry, ids: string[]): Promise<void> {
+    project.shares = ids
+    await this.#save()
   }
 
   /** The projects `account` owns, oldest first, but those in the trash. */

@@ -127,4 +127,6 @@ export interface KernelParts {
   accountNeeded: boolean
   /** The server's gateway that started the kernel (`KernelOptions.gateway`); none for a single-user kernel. */
   gateway: GatewayLink | undefined
+  /** The name of that server (`KernelOptions.serverName`). */
+  serverName: string | undefined
 }

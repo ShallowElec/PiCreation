@@ -580,6 +580,8 @@ export interface Session {
   unseenLogs: number
   /** Whose token the page holds, and what it may do. */
   principal: PrincipalInfo
+  /** The server the kernel runs on for its gateway, and whether the person is its owner; none on a single-user kernel. */
+  server?: { name: string; role: 'owner' | 'member' }
   /** Something to tell the user once, when the page loads. */
   notice?: string
 }

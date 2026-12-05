@@ -1,0 +1,110 @@
+/**
+ * What a server's gateway answers a page itself, rather than a project's kernel: who the person is, their devices and
+ * joining a new one, the server's members and its disk. Calls are `POST /gateway/rpc/<name>` with a JSON array of
+ * arguments and events one Server-Sent Events stream at `GET /gateway/events`, both at the gateway's root, which a
+ * page at `/p/<project>/` reaches as `../../gateway/…`. As with the kernel's (`calls/*`), each call names the scope it
+ * needs and each channel the scope a stream needs to hear it; a person's scopes are their role's (`ROLES`).
+ */
+import { z } from 'zod'
+import type { Scope } from './auth'
+import { call, type CallTable } from './rpc'
+
+export type DeviceKind = 'browser' | 'desktop' | 'extension'
+
+/** A device signed in to the server, as its person and the owner see it. */
+export interface DeviceInfo {
+  id: string
+  name: string
+  kind: DeviceKind
+  /** In ms since the epoch. */
+  createdAt: number
+  lastSeen: number
+  /** The address it was last seen from. */
+  lastAddress: string
+  /** The device the call came from. */
+  current?: true
+}
+
+/** A person of the server, as the owner sees them. */
+export interface MemberInfo {
+  id: string
+  name: string
+  role: 'owner' | 'member'
+  disabled: boolean
+  createdAt: number
+  devices: DeviceInfo[]
+  /** When their invite lapses, while one is waiting to be used. */
+  invited?: number
+}
+
+/** An invite as made: its link's path at the server, `/i/<id>`, and the code given beside it, shown this once. */
+export interface InviteInfo {
+  path: string
+  code: string
+  expiresAt: number
+}
+
+/** A device asking to join the account with a code from `devices.pairStart`, until it is approved or rejected. */
+export interface JoinInfo {
+  id: string
+  name: string
+  kind: DeviceKind
+  /** The address it asks from. */
+  address: string
+}
+
+/** The server's disk: uploads are refused while less than `floor` bytes are free. */
+export interface DiskInfo {
+  free: number
+  total: number
+  floor: number
+  low: boolean
+}
+
+export const GATEWAY_CALLS = {
+  /** The caller's account, its role and the server's name. */
+  me: call('view').returns<{ account: { id: string; name: string }; role: 'owner' | 'member'; server: string }>(),
+  /** The caller's own devices. */
+  'devices.list': call('own').returns<DeviceInfo[]>(),
+  /** A six-digit code a new device of the caller's joins with, for 5 minutes; at most 3 wait at once. */
+  'devices.pairStart': call('own').returns<{ code: string; expiresAt: number }>(),
+  /** Lets in a device asking to join the caller's account (`join`), which then gets its token. */
+  'devices.approve': call('own', z.string()).returns(),
+  /** Turns a device asking to join away. */
+  'devices.reject': call('own', z.string()).returns(),
+  /** Signs one of the caller's devices out; its open pages close. */
+  'devices.remove': call('own', z.string()).returns(),
+  /** Everyone on the server, with their devices. */
+  'members.list': call('admin').returns<MemberInfo[]>(),
+  /** Makes a member's account and an invite for them. */
+  'members.invite': call('admin', z.string().trim().min(1).max(40)).returns<{ member: MemberInfo; invite: InviteInfo }>(),
+  /** A new invite for a member, voiding the one before. */
+  'members.reinvite': call('admin', z.string()).returns<InviteInfo>(),
+  /** Signs anyone's device out. */
+  'members.removeDevice': call('admin', z.string()).returns(),
+  /** The server's disk. */
+  'server.disk': call('view').returns<DiskInfo>(),
+} satisfies CallTable
+
+export type GatewayCall = keyof typeof GATEWAY_CALLS
+
+/** What the gateway pushes, by channel, and the scope a stream needs to hear it. */
+export const GATEWAY_EVENTS = {
+  /** A device asks to join the hearer's account; only that account's streams hear it. */
+  join: { scope: 'own' },
+  /** The hearer's own devices, after one was added or removed. */
+  devices: { scope: 'own' },
+  /** Everyone on the server, after someone or a device of theirs was added or removed. */
+  members: { scope: 'admin' },
+  /** The server's disk, when it fell below the floor or rose above it again. */
+  server: { scope: 'view' },
+} as const satisfies Record<string, { scope: Scope }>
+
+export interface GatewayEvents {
+  join: JoinInfo
+  devices: DeviceInfo[]
+  members: MemberInfo[]
+  server: DiskInfo
+}
+
+export type GatewayChannel = keyof GatewayEvents

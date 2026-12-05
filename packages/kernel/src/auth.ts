@@ -116,7 +116,8 @@ const gatewaySchema = z.object({
 
 /**
  * The person `header` names, acting with what both they and `caller`, the launch token's holder, may do: a gateway
- * cannot hand out more than it holds. Their steps are `user:<account id>`, the same from each of their devices. Their
+ * cannot hand out more than it holds. `sites`, the browser extension's, is in no role, but each call it opens is open to
+ * `admin` or `view` as well, so a caller with `admin` may hand it out. Their steps are `user:<account id>`, the same from each of their devices. Their
  * folder must be `<people>/<account id>`, beside which their vault is kept (`peopleVaults`): a header naming any other
  * would let one person's page reach another's keys. The account `owner` is the kernel's own, so it is refused too.
  */
@@ -140,7 +141,7 @@ export function principalFor(header: string, caller: Principal, people: string):
     id: account.id,
     name: account.name,
     kind: 'person',
-    scopes: [...new Set(scopes)].filter((s) => caller.scopes.includes(s)),
+    scopes: [...new Set(scopes)].filter((s) => caller.scopes.includes(s) || (s === 'sites' && caller.scopes.includes('admin'))),
     account: account.id,
     root,
     ...(granted ? { granted } : {}),

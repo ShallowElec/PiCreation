@@ -35,6 +35,11 @@ export class Accounts {
     return this.#accounts.get(id)
   }
 
+  /** Everyone, in the order they were made. */
+  list(): Account[] {
+    return [...this.#accounts.values()]
+  }
+
   /** The server's owner; none before the server first started. */
   owner(): Account | undefined {
     return [...this.#accounts.values()].find((account) => account.role === 'owner')
