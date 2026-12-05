@@ -4714,6 +4714,7 @@ input.number {
 }
 
 .add-input input,
+.add-input textarea,
 .add-input-box {
   box-sizing: border-box;
   width: 100%;
@@ -4749,6 +4750,7 @@ input.number {
 }
 
 .add-input input:focus,
+.add-input textarea:focus,
 .add-input-box:focus-within {
   background: oklch(0.975 0.014 85 / 0.1);
 }
