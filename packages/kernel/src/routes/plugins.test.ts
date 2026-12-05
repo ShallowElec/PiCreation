@@ -26,7 +26,7 @@ function serve(answer: AskAnswer['action']) {
   const project: Spending = {
     bus: { document: { nodes: {}, edges: {} } },
     runs: { states: () => [], start: () => {}, origin: () => undefined },
-    ledger: { outsideRuns: () => entries.flatMap((e) => e.cost), add: async (entry) => void entries.push(entry) },
+    ledger: { outsideRuns: () => entries.flatMap((e) => e.cost), spentBy: () => [], add: async (entry) => void entries.push(entry) },
     estimate: async () => [],
     charged: () => [],
     runSteps: () => {},

@@ -10,7 +10,7 @@ import type { Actor, Change, ProjectDocument } from '@picreation/core'
 import { loginProviderSchema, type Cost, type LoginProvider } from '@picreation/plugin-api'
 import type { Ask } from './ask'
 import type { Contributions } from './contributions'
-import { refusal } from './auth'
+import { accountOf, refusal } from './auth'
 import type { Session } from './session'
 import type { AgentState, AgentTurn, Receipt, ReceiptCounts } from './shared/agent'
 import type { AgentPreferences } from './shared/api'
@@ -24,8 +24,16 @@ type Interaction = Parameters<AgentModels['login']>[2]
 type AuthPrompt = Parameters<Interaction['prompt']>[0]
 type AuthEvent = Parameters<Interaction['notify']>[0]
 
-/** Who the built-in agent is in the history, the ledger and the bus; its turns tell its conversations apart. */
-const ACTOR: Actor = 'agent:builtin'
+/**
+ * Who the built-in agent is in the history, the ledger and the bus, acting for `principal`: on a single-user kernel one
+ * agent, whose turns tell its conversations apart; on a server each person's own (`agent:<account>`), so one person's
+ * agent neither undoes another's steps nor spends of another's budget. Its spend is put down to that person's account.
+ */
+function agentOf(principal: Principal | undefined): Pick<Running, 'actor' | 'account' | 'accountName'> {
+  const account = accountOf(principal)
+  if (principal?.account === undefined) return { actor: 'agent:builtin', account }
+  return { actor: `agent:${principal.account}`, account, accountName: principal.name }
+}
 const RECEIPTS = 20
 /** How much of the prompt names the turn in the undo history. */
 const LABEL_LENGTH = 20
@@ -73,6 +81,10 @@ interface Conversation {
 
 interface Running {
   turn: string
+  /** The agent as the person it acts for (`agentOf`). */
+  actor: Actor
+  account: string
+  accountName?: string
   session: Session
   conversation: Conversation
   client?: string
@@ -270,6 +282,7 @@ export class AgentService {
     const owner = caller.principal?.id
     const running: Running = {
       turn: this.#o.newId(),
+      ...agentOf(caller.principal),
       session,
       conversation,
       ...(caller.client === undefined ? {} : { client: caller.client }),
@@ -401,7 +414,7 @@ export class AgentService {
     const { entries, total } = running.session.ledger.turn(running.turn)
     const { currency } = running.modelCap
     const llm = entries.flatMap((e) => (e.kind === 'llm' ? e.cost : []))
-    const plan = this.#o.plans.of(running.session, ACTOR, running.turn)
+    const plan = this.#o.plans.of(running.session, running.actor, running.turn)
     return {
       turn: running.turn,
       ...(running.client === undefined ? {} : { client: running.client }),
@@ -455,8 +468,9 @@ export class AgentService {
           running.session.ledger
             .add({
               at: Date.now(),
-              actor: ACTOR,
+              actor: running.actor,
               turn: running.turn,
+              account: running.account,
               kind: 'llm',
               title: '模型对话',
               // A plan's requests are paid by the person's subscription; pi prices them by its list all the same.
@@ -549,7 +563,9 @@ export class AgentService {
 
   #caller(running: Running, signal: AbortSignal): CallerContext {
     return {
-      actor: ACTOR,
+      actor: running.actor,
+      account: running.account,
+      ...(running.accountName === undefined ? {} : { accountName: running.accountName }),
       ...(running.client === undefined ? {} : { client: running.client }),
       turn: running.turn,
       turnLabel: running.label,
@@ -602,7 +618,7 @@ export class AgentService {
       ) >= cap.amount
     )
       return true
-    const plan = this.#o.plans.of(running.session, ACTOR, running.turn)
+    const plan = this.#o.plans.of(running.session, running.actor, running.turn)
     return plan !== undefined && amountIn(total, plan.cap.currency) >= plan.cap.amount
   }
 

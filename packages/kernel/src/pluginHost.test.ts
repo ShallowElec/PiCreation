@@ -291,6 +291,23 @@ export function deactivate() { off = true; report(); log('deactivated') }`
     })
   })
 
+  it('hands the kernel the person a call is for with each question the plugin asks while answering it', async () => {
+    const source = `export function activate(context) {
+  context.commands.register('ask', () => context.ask({ title: '继续吗？', accept: '继续' }))
+}`
+    const accounts: (string | undefined)[] = []
+    const on = events({
+      api: async (_, method, _args, _call, during) => {
+        if (method === 'ask') accounts.push(during?.account)
+        return true
+      },
+    })
+    const host = await start(source, on, { commands: ['ask'] })
+    await expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('active')
+    await host.invoke('command:ask', 'run', [{}], { account: 'ann' })
+    expect(accounts).toEqual(['ann'])
+  })
+
   it('ends the question about a spend once the call it is made in runs out of time, so a later yes spends nothing', async () => {
     const source = `export function activate(context) {
   context.commands.register('dub', () =>
@@ -302,7 +319,7 @@ export function deactivate() { off = true; report(); log('deactivated') }`
     const project: Spending = {
       bus: { document: { nodes: {}, edges: {} } },
       runs: { states: () => [], start: () => {}, origin: () => undefined },
-      ledger: { outsideRuns: () => entries.flatMap((e) => e.cost), add: async (entry) => void entries.push(entry) },
+      ledger: { outsideRuns: () => entries.flatMap((e) => e.cost), spentBy: () => [], add: async (entry) => void entries.push(entry) },
       estimate: async () => [],
       charged: () => [],
       runSteps: () => {},

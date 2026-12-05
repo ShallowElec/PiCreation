@@ -14,7 +14,7 @@ import type { DownloadGroup } from '../shared/models'
 import { KernelError } from '../shared/rpc'
 import type { KeyVault } from '../ssh/keys'
 import { Unreachable } from './client'
-import { Machine, type MachineDeps, type MachineRecord } from './machine'
+import { Machine, type MachineCaller, type MachineDeps, type MachineRecord } from './machine'
 import { transportOf, type SshDeps } from './transport'
 
 /**
@@ -283,8 +283,8 @@ export class Machines {
   }
 
   /** Connects to machine `id`, once the spend gate let a billed one connect, asking page `client` if it must. */
-  connect(id: string, client?: string): Promise<void> {
-    return this.#get(id).connect(client)
+  connect(id: string, by?: MachineCaller): Promise<void> {
+    return this.#get(id).connect(by)
   }
 
   async settings(

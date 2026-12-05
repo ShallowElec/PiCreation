@@ -102,6 +102,7 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
     parts.grants,
     parts.nodeTypes,
     ledger,
+    parts.accountNeeded,
   )
   session.resume()
   return session

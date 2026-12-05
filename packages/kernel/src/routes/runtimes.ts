@@ -1,4 +1,4 @@
-import { accountOf, actorOf, requireScope } from '../auth'
+import { accountOf, actorOf, originOf, requireScope } from '../auth'
 import type { Contributions } from '../contributions'
 import type { GpuArbiter } from '../gpu/arbiter'
 import type { GpuMonitor } from '../gpu/monitor'
@@ -84,7 +84,7 @@ export function runtimesRoutes({
         if (!outcome.ok) throw new KernelError('refused', outcome.message)
       }
       // As `run` starts a picture: whoever reaches this call is the person.
-      await spend.run({ actor: 'user', kind: 'generate', nodes: [node], client: ctx.client })
+      await spend.run({ ...originOf(ctx.principal), kind: 'generate', nodes: [node], client: ctx.client })
     },
   }
 }

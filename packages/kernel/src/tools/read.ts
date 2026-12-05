@@ -28,6 +28,7 @@ import {
   sumCosts,
   type ImageParams,
 } from '../shared/image'
+import { OWNER } from '../auth'
 import { KernelError } from '../shared/rpc'
 import type { ThumbWidth } from '../shared/thumbs'
 import type { SpendGate } from '../spend'
@@ -40,7 +41,8 @@ import type { ToolContext, ToolRegistry } from './registry'
 export interface ReadToolsOptions {
   views: Pick<Views, 'of' | 'active'>
   backends(): BackendInfo
-  budget(): Cost | null
+  /** The budget of the person `account`. */
+  budget(account: string): Cost | null
   spend: Pick<SpendGate, 'spent'>
   /** A WebP of the picture `asset` in the file at `path`, as the kernel makes and keeps thumbnails. */
   thumbnailAt(asset: string, path: string, width: ThumbWidth): Promise<Uint8Array | null>
@@ -192,9 +194,10 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       const shown = pictures.filter((s) => s.hidden === undefined)
       const runs = new Map(ctx.session.runs.states().map((r) => [r.node, r]))
       const page = (ctx.client === undefined ? undefined : views.of(ctx.client)) ?? views.active()
-      const budget = options.budget()
+      const account = ctx.account ?? OWNER
+      const budget = options.budget(account)
       const turn = ctx.turn === undefined ? '' : `; this turn ${costText(ctx.session.ledger.turn(ctx.turn).total)}`
-      const spend = `${budget ? `Budget ${money(budget)}` : 'No budget set'}; spent ${costText(options.spend.spent())}${turn}.`
+      const spend = `${budget ? `Budget ${money(budget)}` : 'No budget set'}; spent ${costText(options.spend.spent(account))}${turn}.`
       // The view, the selection and the spend come first and the pictures in view are listed in what room the rest
       // leaves, so the answer fits under the dispatcher's cap whatever the canvas holds and is never cut short.
       const head: string[] = []

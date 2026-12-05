@@ -116,4 +116,9 @@ export interface KernelParts {
   machinePreferences(): Pick<Preferences, 'remoteMachines' | 'pluginsNoticed'>
   /** A `person` channel's news as one stream or call hears it. */
   personal: Personal
+  /**
+   * A server's kernel (`principalHeader`), where several people spend in one project: every run names the account it is
+   * for, which its spend is put down to.
+   */
+  accountNeeded: boolean
 }

@@ -24,7 +24,7 @@ import type { Spend } from '../spend'
 import { defaultRecipe, type Recipe } from '../shared/image'
 import { WORKER_PROTOCOL } from '../worker'
 import { INCREMENT_MS } from './billing'
-import type { MachineRecord } from './machine'
+import type { MachineCaller, MachineRecord } from './machine'
 import { Machines } from './machines'
 import { MachineModels } from './models'
 import { SshHome } from './ssh'
@@ -134,6 +134,8 @@ interface Client {
   /** The project open, which runs ending now are part of; what each spend asked of the gate cost; and whether it refuses. */
   project: string | undefined
   weighed: Cost[][]
+  /** Who each spend was put through the gate for. */
+  by: (MachineCaller | undefined)[]
   /** What each spend said its estimate is made of. */
   parts: Spend['parts'][]
   refuse: boolean
@@ -210,7 +212,8 @@ async function client(data?: string, enabled = () => true): Promise<Client> {
     mirrors: () => made.mirrors,
     project: () => made.project,
     charge: async (project, spend) => void made.charged.push({ project, title: spend.title, cost: (await spend.spend()) ?? [] }),
-    approve: async (spend) => {
+    approve: async (spend, by) => {
+      made.by.push(by)
       made.weighed.push(await spend.estimate())
       made.parts.push(spend.parts)
       await made.hold
@@ -252,6 +255,7 @@ async function client(data?: string, enabled = () => true): Promise<Client> {
     told: () => told,
     project: undefined,
     weighed: [],
+    by: [],
     parts: [],
     refuse: false,
     hold: undefined,
@@ -455,6 +459,16 @@ it('connects a billed machine only once the spend gate let it, weighed at its st
     { label: '连接（约 2 分钟）', cost: [{ amount: 0.2, currency: 'CNY' }] },
     { label: '空闲等待（10 分钟）', cost: [{ amount: 1, currency: 'CNY' }] },
   ])
+})
+
+it('weighs connecting a billed machine as the spend of the person who asked, at their page', async () => {
+  relay = await startRelay(server.port)
+  const c = await client()
+  c.refuse = true
+  const machine = await billedMachine(c)
+  const ann = { actor: 'user:ann', account: 'ann', accountName: 'Ann', client: 'tab' } as const
+  await expect(c.machines.connect(machine.id, ann)).rejects.toThrow('没有同意这笔花费')
+  expect(c.by.at(-1)).toEqual(ann)
 })
 
 it('refuses a new run on a machine at its cap, offering to raise the cap on its card', async () => {

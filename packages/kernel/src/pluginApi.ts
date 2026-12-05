@@ -42,6 +42,11 @@ export interface PluginCaller {
   /** Who pays for what the plugin spends while answering that call; the plugin itself when left out. */
   payer?: Payer
   /**
+   * The person (`accountOf`) that call is for: its questions go to them, and what the plugin spends on its own is
+   * weighed on their budget. A server's kernel refuses both for a call that names nobody.
+   */
+  account?: string
+  /**
    * Aborts once nobody waits for the answer to that call any more: it was answered, cancelled or ran out of time. A
    * spend made in it and still asked about then ends unasked, and one approved after spends nothing.
    */
@@ -317,13 +322,13 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
           timeoutMs: z.int().positive().optional(),
         }),
       ]),
-      run: async ({ id }, [question]) => {
+      run: async ({ id, account }, [question]) => {
         const own = asking.get(id) ?? new Set<AbortController>()
         const abort = new AbortController()
         asking.set(id, own.add(abort))
         try {
           const origin = { kind: 'plugin' as const, label: s.name(id) }
-          const answer = await s.ask({ ...question, origin, scope: 'admin' }, abort.signal)
+          const answer = await s.ask({ ...question, origin, scope: 'admin', ...(account === undefined ? {} : { account }) }, abort.signal)
           return answer.action === 'accept'
         } finally {
           own.delete(abort)
@@ -578,7 +583,8 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
         const entry = { begun: false, end }
         own.set(handle, entry)
         const turn = caller.turn === undefined ? {} : { turn: caller.turn }
-        const pay: Payer = caller.payer ?? ((spend) => s.spend.run({ ...spend, actor: caller.actor, ...turn }))
+        const account = caller.account === undefined ? {} : { account: caller.account }
+        const pay: Payer = caller.payer ?? ((spend) => s.spend.run({ ...spend, actor: caller.actor, ...turn, ...account }))
         const spend: Spend = {
           kind: 'spend',
           title,

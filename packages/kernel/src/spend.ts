@@ -2,12 +2,14 @@
  * The one budget gate: every run starts here, whoever asks for it (the person at a page, the built-in agent, an
  * external agent over MCP), and so does any other spend, such as a plugin's call to its own platform. What it would add
  * to the project's spend is weighed against the budget and, for an actor other than the person, against what it was
- * allowed; past either, the person is asked, and only a yes starts it.
+ * allowed; past either, the person is asked, and only a yes starts it. The budget, the spend and the question are the
+ * account's the request names: on a server, where several people spend in one project, each is held to their own.
  */
 import { randomUUID } from 'node:crypto'
 import type { Actor, ProjectDocument } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import type { AskVia } from './ask'
+import { isPerson, OWNER } from './auth'
 import type { Ledger } from './ledger'
 import type { RunKind, RunOrigin } from './runs'
 import type { RunState } from './shared/api'
@@ -26,6 +28,12 @@ export interface Spender {
   actor: Actor
   /** The agent turn or task it is part of, which what its runs spend is put down to with `actor`. */
   turn?: string
+  /**
+   * The person (`accountOf`) whose budget it weighs on, who is asked, and whose spend it adds to; the owner's when left
+   * out, except on a server, which refuses it. `accountName` is their name, as the server's gateway gave it.
+   */
+  account?: string
+  accountName?: string
   /** The page to ask; any page when left out. */
   client?: string
   /** How to ask the person when no page can; see `Ask.ask`. */
@@ -91,7 +99,7 @@ export interface Spending {
     start(nodes: string[], kind: 'generate', origin: RunOrigin): void
     origin(node: string): RunOrigin | undefined
   }
-  readonly ledger: Pick<Ledger, 'outsideRuns' | 'add'>
+  readonly ledger: Pick<Ledger, 'outsideRuns' | 'add' | 'spentBy'>
   estimate(node: string, kind: RunKind, recipe?: Recipe): Promise<Cost[]>
   /** What the run under way for `node` has put down in the ledger so far. */
   charged(node: string): Cost[]
@@ -102,7 +110,13 @@ export interface Spending {
 export interface SpendOptions {
   /** The open project's session; throws when none is open. */
   session(): Spending
-  budget(): Cost | null
+  /** The budget of the person `account`. */
+  budget(account: string): Cost | null
+  /**
+   * Whether this is a server's gate, where several people spend in one project: a request must name its account, and
+   * what each person has spent, has under way and is asked about is weighed against their own budget only.
+   */
+  accountNeeded?: boolean
   ask(request: AskRequest, signal?: AbortSignal, via?: AskVia): Promise<AskAnswer>
   /** Reports a spend the ledger could not write to disk; it counts all the same. */
   warn(message: string): void
@@ -145,15 +159,16 @@ const left = ({ cap, used }: Allowance): Cost[] => [
 /** Who asks, in words for the person, when `actor` needs their yes, about the picture `node`. */
 export function origin(actor: Actor, node: string | undefined): AskOrigin {
   const at = node === undefined ? {} : { node }
-  if (actor === 'user') return { kind: 'budget', label: '预算', ...at }
+  if (isPerson(actor)) return { kind: 'budget', label: '预算', ...at }
   if (actor.startsWith('external:')) return { kind: 'external', label: '外部 Agent', ...at }
   if (actor.startsWith('plugin:')) return { kind: 'plugin', label: '插件', ...at }
   return { kind: 'agent', label: 'Agent', ...at }
 }
 
-/** What a request holds of the budget, and of its actor's allowance, before its runs are under way. */
+/** What a request holds of its account's budget, and of its actor's allowance, before its runs are under way. */
 interface Hold {
   actor: Actor
+  account: string
   cost: Cost[]
 }
 
@@ -193,10 +208,12 @@ export class SpendGate {
 
   /**
    * What the project has spent so far: what its pictures record, and what the ledger has spent outside runs, which no
-   * picture does. What runs spent is in the pictures already, so the ledger's entries for runs are not added again.
+   * picture does. What runs spent is in the pictures already, so the ledger's entries for runs are not added again. On
+   * a server it is what the person `account` spent, which the ledger alone has: the pictures do not say whose a cost is.
    */
-  spent(): Cost[] {
+  spent(account: string): Cost[] {
     const session = this.#options.session()
+    if (this.#options.accountNeeded) return session.ledger.spentBy(account)
     return sumCosts([...projectCost(session.bus.document), ...session.ledger.outsideRuns()])
   }
 
@@ -207,9 +224,17 @@ export class SpendGate {
    * once it is done and what it cost is in the ledger.
    */
   async run(request: SpendRequest | OutsideSpend, allowance?: Allowance): Promise<{ grant?: string }> {
-    const session = this.#options.session()
     const verb = verbOf(request)
-    const origin: RunOrigin = { actor: request.actor, ...(request.turn === undefined ? {} : { turn: request.turn }) }
+    if (this.#options.accountNeeded && request.account === undefined)
+      throw new KernelError('unavailable', `没有${verb}：服务器上的花费要记在一个人名下，这次没有说是谁的`)
+    const session = this.#options.session()
+    const { actor, turn, account, accountName } = request
+    const origin: RunOrigin = {
+      actor,
+      ...(turn === undefined ? {} : { turn }),
+      ...(account === undefined ? {} : { account }),
+      ...(accountName === undefined ? {} : { accountName }),
+    }
     let outside: Promise<void> | undefined
     const verdict = await this.#approve(session, request, allowance, (adds, each) => {
       // The person agreed to spend on the project they were shown, not on one opened while they were asked.
@@ -228,19 +253,20 @@ export class SpendGate {
    * ledger, so no request weighed meanwhile finds the room it takes.
    */
   async #spend(session: Spending, request: OutsideSpend, adds: Cost[]): Promise<void> {
-    const hold: Hold = { actor: request.actor, cost: adds }
+    const hold: Hold = { actor: request.actor, account: whose(request), cost: adds }
     this.#spending.add(hold)
     try {
       const actual = await request.spend()
       // A spend that was not weighed, as one of the person's with no budget is not, has no estimate yet.
       const cost = sumCosts(actual ?? (adds.length ? adds : await request.estimate()))
       if (!cost.length) return
-      const { actor, turn, title, targets } = request
+      const { actor, turn, account, title, targets } = request
       session.ledger
         .add({
           at: Date.now(),
           actor,
           ...(turn === undefined ? {} : { turn }),
+          ...(account === undefined ? {} : { account }),
           kind: 'tool',
           title,
           ...(targets?.length ? { targets } : {}),
@@ -280,7 +306,7 @@ export class SpendGate {
   ): Promise<Verdict> {
     const approved = (adds: Cost[], { each, more }: Pick<Weighed, 'each' | 'more'>): Verdict => {
       start(adds, each)
-      return more.length ? { ok: true, grant: this.#grant(request.actor, more) } : { ok: true }
+      return more.length ? { ok: true, grant: this.#grant(request.actor, whose(request), more) } : { ok: true }
     }
     const weighed = await this.#inTurn(async () => {
       const w = await this.#weigh(session, request, allowance)
@@ -311,8 +337,9 @@ export class SpendGate {
   }
 
   async #weigh(session: Spending, request: SpendRequest | OutsideSpend, allowance?: Allowance): Promise<Weighed> {
-    const user = request.actor === 'user'
-    const budget = this.#options.budget()
+    const user = isPerson(request.actor)
+    const account = whose(request)
+    const budget = this.#options.budget(account)
     // With no budget the person is held to nothing, so nothing is checked: a check can take seconds.
     if (user && !budget) return { ask: null, adds: [], each: new Map(), more: [] }
     const { own, each, more } = await this.#estimate(session, request)
@@ -324,12 +351,14 @@ export class SpendGate {
     // What runs under way will cost is as good as spent, though it is in no result yet; so is what is held for runs
     // approved but not added yet, or waiting on the person. Both are read in one step, before the estimates are awaited:
     // a question answered meanwhile moves its cost from held to under way, and read apart it would be in neither.
-    const goingNow = goingNodes(session)
+    // On a server, another person's runs and holds weigh on their budget, not this one's.
+    const theirs = (of: string | undefined) => !this.#options.accountNeeded || of === account
+    const goingNow = goingNodes(session).filter((node) => theirs(session.runs.origin(node)?.account))
     const ours = goingNow.map((node) => session.runs.origin(node)?.actor === request.actor)
-    const held = this.#held()
+    const held = this.#held().filter((h) => theirs(h.account))
     const going = budget || allowance ? await Promise.all(goingNow.map((node) => session.estimate(node, 'generate'))) : []
     const under = [...going.flat(), ...held.flatMap((h) => h.cost)]
-    const spent = this.spent()
+    const spent = this.spent(account)
     const past = budget && pastBudget(budget, [...spent, ...under], adds)
     // The actor's runs under way are as good as spent of its allowance, as they are of the budget. What they have spent
     // so far is in the ledger, which `used` reads, so only the rest of their estimates is added to it.
@@ -346,7 +375,7 @@ export class SpendGate {
       title: past ? `${verb}后会超出预算` : `${asker.label}想${verb}${name ? `「${name}」` : ''}`,
       message:
         past && budget
-          ? `${verb}后，本项目的花费预计达到 ${money(past)}，超出预算 ${money(budget)}。`
+          ? `${verb}后，${this.#options.accountNeeded ? '你在本项目的花费' : '本项目的花费'}预计达到 ${money(past)}，超出预算 ${money(budget)}。`
           : `预计花费 ${list(adds)}${allowance ? '，超出了允许它花的额度' : ''}。`,
       details: [
         {
@@ -364,8 +393,9 @@ export class SpendGate {
       danger: true,
       origin: asker,
       client: request.client,
+      ...(request.account === undefined ? {} : { account: request.account }),
     }
-    return { ask, hold: { actor: request.actor, cost: adds }, each, more }
+    return { ask, hold: { actor: request.actor, account, cost: adds }, each, more }
   }
 
   /**
@@ -377,12 +407,12 @@ export class SpendGate {
     return [...this.#asking, ...this.#spending, ...[...this.#grants.values()].filter((grant) => grant.expires > now)]
   }
 
-  #grant(actor: Actor, cost: Cost[]): string {
+  #grant(actor: Actor, account: string, cost: Cost[]): string {
     const now = Date.now()
     // Grants are used at once, so the expired ones are dropped here rather than on a timer.
     for (const [id, grant] of this.#grants) if (grant.expires <= now) this.#grants.delete(id)
     const id = randomUUID()
-    this.#grants.set(id, { actor, cost, expires: now + GRANT_MS })
+    this.#grants.set(id, { actor, account, cost, expires: now + GRANT_MS })
     return id
   }
 
@@ -397,5 +427,8 @@ export class SpendGate {
     return grant.expires > Date.now() && within(grant.cost, costs)
   }
 }
+
+/** Whose budget a request weighs on: its own account's, else the owner's, as on a single-user kernel. */
+const whose = (request: Spender): string => request.account ?? OWNER
 
 const goingNodes = (session: Spending): string[] => session.runs.states().flatMap((r) => (r.state === 'failed' ? [] : [r.node]))

@@ -27,6 +27,13 @@ export interface CallerContext {
   /** The agent turn or MCP task the call belongs to; its writes undo as one step. */
   turn?: string
   /**
+   * The person (`accountOf`) the caller acts for: what it spends weighs on their budget and is put down to them. The
+   * owner's when left out, except on a server, whose spend gate refuses a spend that names nobody.
+   */
+  account?: string
+  /** Their name, as a server's gateway gave it. */
+  accountName?: string
+  /**
    * What the turn is called in the undo history, such as `Agent：把这组图换成夜景`. Left out for a task `start_task`
    * started, the dispatcher gives the call the task's label.
    */

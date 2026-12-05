@@ -62,6 +62,7 @@ function project(going: string[] = [], spent = 0, llm: Cost[] = [], charged: Rec
     },
     ledger: {
       outsideRuns: () => [...llm, ...entries.flatMap((e) => e.cost)],
+      spentBy: (account) => entries.flatMap((e) => (e.account === account ? e.cost : [])),
       add: async (entry) => {
         entries.push(entry)
       },
@@ -404,11 +405,71 @@ describe('SpendGate', () => {
     expect(queued).toEqual([])
   })
 
+  it("starts a run by someone else at a page within the budget without asking, as it does the owner's", async () => {
+    const { session, queued } = project()
+    const { spend, asked } = gate(session, 2)
+    await spend.run(user(['a'], { actor: 'user:tok' }))
+    expect([queued, asked]).toEqual([['a'], []])
+  })
+
   it('asks again for a run with a grant when it would cost more than was approved', async () => {
     const { session } = project()
     const { spend, asked } = gate(session, 0.5)
     const { grant } = await spend.run(user(['a'], { planned: [{ on: 'a', recipe: recipe(1) }] }))
     await spend.run(user(['b'], { grant, planned: [{ on: 'a', recipe: recipe(3) }] }))
     expect(asked).toHaveLength(2)
+  })
+})
+
+describe('SpendGate on a server', () => {
+  /** A server's gate over `session`, with each person's budget in yuan, whose questions get `answer`. */
+  function serverGate(session: Spending, budgets: Record<string, number>, answer: AskAnswer['action'] = 'accept') {
+    const asked: AskRequest[] = []
+    const spend = new SpendGate({
+      session: () => session,
+      budget: (account) => (account in budgets ? yuan(budgets[account] ?? 0) : null),
+      accountNeeded: true,
+      warn: (message) => expect.fail(message),
+      ask: async (request) => {
+        asked.push(request)
+        return answer === 'accept' ? { action: 'accept', values: {} } : { action: answer }
+      },
+    })
+    return { spend, asked }
+  }
+  const person = (account: string, nodes: string[]): SpendRequest => ({ actor: `user:${account}`, account, kind: 'generate', nodes })
+  const spentBy = (account: string, amount: number): LedgerEntry => ({
+    at: 0,
+    actor: `user:${account}`,
+    account,
+    kind: 'run',
+    title: '生成',
+    cost: [yuan(amount)],
+    estimated: false,
+  })
+
+  it("weighs a person's run against their own budget and spend, not what others spent or have under way", async () => {
+    const { session, queued } = project()
+    await session.ledger.add(spentBy('bob', 5))
+    const { spend, asked } = serverGate(session, { ann: 1.5, bob: 100 })
+    await spend.run(person('bob', ['b']))
+    await spend.run(person('ann', ['a']))
+    expect([queued, asked]).toEqual([['b', 'a'], []])
+  })
+
+  it('asks the person whose own spend a run would take past their budget', async () => {
+    const { session, queued } = project()
+    await session.ledger.add(spentBy('ann', 1))
+    const { spend, asked } = serverGate(session, { ann: 1.5 }, 'decline')
+    await expect(spend.run(person('ann', ['a']))).rejects.toMatchObject({ code: 'refused' })
+    expect(queued).toEqual([])
+    expect(asked).toEqual([expect.objectContaining({ title: '生成后会超出预算', account: 'ann' })])
+  })
+
+  it('refuses a run that names no account, as it would be put down to nobody', async () => {
+    const { session, queued } = project()
+    const { spend, asked } = serverGate(session, { owner: 10 })
+    await expect(spend.run(user(['a']))).rejects.toMatchObject({ code: 'unavailable' })
+    expect([queued, asked]).toEqual([[], []])
   })
 })

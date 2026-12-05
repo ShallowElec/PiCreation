@@ -16,6 +16,7 @@ import { isAbsolute } from 'node:path'
 import type { Actor, Effect } from '@picreation/core'
 import { z } from 'zod'
 import { writeAtomic } from './project'
+import type { RunOrigin } from './runs'
 import type { TokenRequest } from './shared/admin'
 import { ROLES, SCOPES, type Needs, type Principal, type Scope } from './shared/auth'
 import { KernelError } from './shared/rpc'
@@ -85,6 +86,16 @@ export const OWNER = 'owner'
  * owner's, as everyone at a single-user kernel is the one person. An in-process caller, with none, is the owner too.
  */
 export const accountOf = (principal: Principal | undefined): string => principal?.account ?? OWNER
+
+/** Whether `actor` is a person at a page, the owner (`user`) or anyone else (`user:<id>`), rather than an agent or the app. */
+export const isPerson = (actor: Actor): boolean => actor === 'user' || actor.startsWith('user:')
+
+/** Who a run or spend a principal starts from a page is by, and whose budget it weighs on (`RunOrigin`). */
+export const originOf = (principal: Principal | undefined): RunOrigin => ({
+  actor: actorOf(principal),
+  account: accountOf(principal),
+  ...(principal?.account === undefined ? {} : { accountName: principal.name }),
+})
 
 /**
  * The header a gateway in front of the kernel names the person a request is for in, as JSON

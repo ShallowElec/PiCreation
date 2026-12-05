@@ -56,7 +56,7 @@ import {
   type NetSettings,
 } from '../shared/models'
 import { KernelError } from '../shared/rpc'
-import type { Spend } from '../spend'
+import type { Spend, Spender } from '../spend'
 import { WORKER_PROTOCOL } from '../worker'
 import { checkCap, costOf, INCREMENT_MS, MachineBilling, type Session as BillingSession } from './billing'
 import { SILENT_MS, Unreachable, WorkerClient } from './client'
@@ -188,11 +188,17 @@ export interface MachineDeps {
   project(): string | undefined
   /** Charges a spend to the project in folder `project`, or the open one (`billing.ts`). */
   charge(project: string | undefined, spend: Spend): Promise<void>
-  /** Puts `spend` through the spend gate as the person's, asking page `client`; rejects when it is refused. */
-  approve(spend: Spend, client?: string): Promise<void>
+  /**
+   * Puts `spend` through the spend gate as `by`'s, the person who asked, at their page; the owner's when left out.
+   * Rejects when it is refused.
+   */
+  approve(spend: Spend, by?: MachineCaller): Promise<void>
   /** The project budget, whose currency a rate counts toward only if it is the same. */
   budget(): Cost | null
 }
+
+/** Who asks to connect a machine, as the spend gate puts it down, and the page to ask. */
+export type MachineCaller = Pick<Spender, 'actor' | 'account' | 'accountName' | 'client'>
 
 /** What a run handed over (`Handed`). */
 function handedOf(state: JobState): Handed {
@@ -577,10 +583,10 @@ export class Machine {
 
   /**
    * Connects as the person asks: a machine billed at a rate is first weighed by the spend gate at what starting it and
-   * waiting out its idle time cost, asking page `client` past the budget, and stays disconnected when that is refused.
-   * One already connected or being reconnected is in a session, which this does not begin again.
+   * waiting out its idle time cost, as `by`'s, asking their page past their budget, and stays disconnected when that is
+   * refused. One already connected or being reconnected is in a session, which this does not begin again.
    */
-  async connect(client?: string): Promise<void> {
+  async connect(by?: MachineCaller): Promise<void> {
     const { rate, billed, name, idleMinutes = IDLE_MINUTES } = this.#record
     if (!billed || !rate || this.#loop) return this.start()
     const asked = this.#stops
@@ -601,7 +607,7 @@ export class Machine {
             return []
           },
         },
-        client,
+        by,
       )
     } catch (error) {
       // A session the kernel left open ends where the machine was last known up, as it is not to be connected.

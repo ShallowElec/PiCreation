@@ -1,4 +1,4 @@
-import { accountOf, actorOf, EFFECT_SCOPE, requireScope } from '../auth'
+import { accountOf, actorOf, EFFECT_SCOPE, originOf, requireScope } from '../auth'
 import type { KernelParts } from '../parts'
 import { EVENTS, type Channel, type Session } from '../shared/api'
 import type { documentCalls } from '../shared/calls/document'
@@ -74,17 +74,17 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
     redo: (baseRev, ctx) => current().redo(actorOf(ctx.principal), baseRev),
     undoTurn: (turn, ctx) => undoAsking(undoing(ctx.principal), actorOf(ctx.principal), ctx.client, turn),
     // A run past the budget asks the page that started it. Agents' tokens never reach these calls (see `http.ts`), so
-    // whoever starts one is the person.
-    run: (nodes, options, ctx) => spend.run({ ...options, actor: 'user', kind: 'generate', nodes, client: ctx.client }),
+    // whoever starts one is the person, who spends of their own budget.
+    run: (nodes, options, ctx) => spend.run({ ...options, ...originOf(ctx.principal), kind: 'generate', nodes, client: ctx.client }),
     cancel: (node) => current().runs.cancel(node),
     runSteps: async (node, ctx) => {
-      await spend.run({ actor: 'user', kind: 'steps', nodes: [node], client: ctx.client })
+      await spend.run({ ...originOf(ctx.principal), kind: 'steps', nodes: [node], client: ctx.client })
     },
     check: (node, recipe) => current().check(node, recipe),
     pipeline: (node) => current().pipeline(node),
     checkSteps: (node) => current().checkSteps(node),
     // Each click selects on the model the app picks for the task, which may charge for it, so it is a spend of the person's.
     selectObject: (asset, points, ctx) =>
-      current().selectObject(asset, points, (s) => spend.run({ ...s, actor: 'user', client: ctx.client })),
+      current().selectObject(asset, points, (s) => spend.run({ ...s, ...originOf(ctx.principal), client: ctx.client })),
   }
 }

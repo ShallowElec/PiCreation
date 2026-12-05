@@ -220,6 +220,8 @@ export const imageParamsSchema = z.object({
     .default([]),
   /** Each step's last output, by step id; kept when a step is removed, so undo brings it back current. */
   outputs: z.record(z.string(), outputSchema).default({}),
+  /** On a server, where several people edit one project: who started the picture's newest run, by account and name. */
+  startedBy: z.object({ account: z.string(), name: z.string() }).optional(),
 })
 export type ImageParams = z.infer<typeof imageParamsSchema>
 

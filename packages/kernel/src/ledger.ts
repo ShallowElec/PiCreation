@@ -1,7 +1,8 @@
 /**
  * What the actors other than the person spent in a project, action by action, and what anyone spent outside runs: each
  * model call of an agent, each run an actor started, each tool or other spend outside a run, such as a plugin's call to
- * its own platform. It lives beside the project, one entry a line in
+ * its own platform. On a server, where several people spend in one project, the people's own runs are in it too, each
+ * entry with its account, so each person's spend is told apart. It lives beside the project, one entry a line in
  * `agent/ledger.jsonl`, appended and never rewritten. It is not part of the document, so undo never takes an entry
  * back: money spent stays spent.
  */
@@ -22,6 +23,8 @@ export interface LedgerEntry {
   actor: Actor
   /** The agent turn or task the action was part of. */
   turn?: string
+  /** The person whose spend it is (`RunOrigin.account`); a server's ledger names one on every entry. */
+  account?: string
   /**
    * `llm`, a call to a language model; `run`, what a run the actor started spent on one request or edit step; `tool`, a
    * tool call or another spend outside any run, with what it spent. A tool that starts runs leaves their cost to the
@@ -129,6 +132,11 @@ export class Ledger {
   /** What `actor` has spent in the project, per currency, in runs that are over and in everything else it did. */
   spent(actor: Actor): Cost[] {
     return sumCosts(this.#entries.flatMap((e) => (e.actor === actor ? e.cost : [])))
+  }
+
+  /** What the person `account` has spent in the project, per currency: everything put down to them, runs included. */
+  spentBy(account: string): Cost[] {
+    return sumCosts(this.#entries.flatMap((e) => (e.account === account ? e.cost : [])))
   }
 
   /** Waits for every entry added so far to be written. */

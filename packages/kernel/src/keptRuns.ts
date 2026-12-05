@@ -21,15 +21,13 @@ export interface KeptRun {
   origin?: RunOrigin
 }
 
-const keptSchema = z.array(
-  z.object({
-    job: z.object({ node: z.string(), recipe: recipeSchema, inputs: z.array(inputSchema) }),
-    results: z.array(resultSchema),
-    index: z.int().min(0),
-    state: z.json().optional(),
-    origin: originSchema.optional(),
-  }),
-)
+const keptSchema = z.object({
+  job: z.object({ node: z.string(), recipe: recipeSchema, inputs: z.array(inputSchema) }),
+  results: z.array(resultSchema),
+  index: z.int().min(0),
+  state: z.json().optional(),
+  origin: originSchema.optional(),
+})
 
 export class KeptRuns {
   readonly #file: string
@@ -44,19 +42,32 @@ export class KeptRuns {
 
   /**
    * Reads the runs kept in `file`; none when it is not there. A damaged file is reported to `damaged` and its runs are
-   * given up, so the project still opens.
+   * given up, so the project still opens; so is each run that cannot be read, such as one an older app kept differently,
+   * and the others are kept.
    */
   static async open(file: string, damaged: (error: unknown) => void): Promise<KeptRuns> {
     const text = await readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') return '[]'
       throw error
     })
+    let entries: unknown
     try {
-      return new KeptRuns(file, keptSchema.parse(JSON.parse(text)))
+      entries = JSON.parse(text)
     } catch (error) {
       damaged(error)
       return new KeptRuns(file, [])
     }
+    if (!Array.isArray(entries)) {
+      damaged(new Error(`${file} holds no list of runs`))
+      return new KeptRuns(file, [])
+    }
+    const runs: KeptRun[] = []
+    for (const entry of entries) {
+      const run = keptSchema.safeParse(entry)
+      if (run.success) runs.push(run.data)
+      else damaged(run.error)
+    }
+    return new KeptRuns(file, runs)
   }
 
   list(): KeptRun[] {
