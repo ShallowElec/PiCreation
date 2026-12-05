@@ -6351,6 +6351,22 @@ input.frame-name {
   animation: toast-in 360ms var(--sr-drift);
 }
 
+/* Paused for good: the page says so until it is opened again, with the way to do that beside it. */
+.offline.paused {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  pointer-events: auto;
+}
+
+.offline.paused button {
+  padding: 3px 12px;
+  border-radius: 999px;
+  background: var(--sr-warn);
+  color: var(--sr-star-ink);
+  font-weight: 600;
+}
+
 /* A liked picture: a small warm heart on its corner, the same size at any zoom. */
 .node .liked {
   position: absolute;

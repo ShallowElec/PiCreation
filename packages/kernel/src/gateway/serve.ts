@@ -36,7 +36,7 @@ import { Held, takeLock } from '../lock'
 import { writeAtomic } from '../project'
 import { PROTOCOL } from '../shared/api'
 import { ROLES } from '../shared/auth'
-import { CLIENT_HEADER, KernelError, STATUS, type ErrorCode } from '../shared/rpc'
+import { CLIENT_HEADER, KernelError, PAUSED_CODE, STATUS, type ErrorCode } from '../shared/rpc'
 import { NEW_PROJECT } from '../workspace'
 import { Accounts, type Account } from './accounts'
 import { Devices, LAPSE_MS, type Device, type DeviceKind } from './devices'
@@ -100,8 +100,13 @@ const json = (res: ServerResponse, status: number, value: unknown) =>
   res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(value))
 
 /** Turns a request away: a person in a browser reads why on a page, a program gets `{ error, code }`. */
-function turnAway(req: IncomingMessage, res: ServerResponse, code: ErrorCode | 'unauthorized' | 'busy', text: string): void {
-  const status = code === 'unauthorized' ? 401 : code === 'busy' ? 429 : STATUS[code]
+function turnAway(
+  req: IncomingMessage,
+  res: ServerResponse,
+  code: ErrorCode | 'unauthorized' | 'busy' | typeof PAUSED_CODE,
+  text: string,
+): void {
+  const status = code === 'unauthorized' ? 401 : code === 'busy' ? 429 : code === PAUSED_CODE ? 503 : STATUS[code]
   if (req.headers.accept?.includes('text/html')) return noticePage(res, status, status === 401 ? '需要邀请' : '无法继续', text)
   json(res, status, { error: text, code: code === 'unauthorized' ? 'forbidden' : code === 'busy' ? 'refused' : code })
 }
@@ -283,7 +288,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       const page = req.method === 'GET' && req.headers.accept?.includes('text/html')
       // Only someone opening the project starts its kernel: a tab left open asks again forever once its kernel stopped,
       // and would otherwise start it anew every time it went idle.
-      if (!page && !kernels.has(id)) return turnAway(req, res, 'unavailable', PAUSED)
+      if (!page && !kernels.has(id)) return turnAway(req, res, PAUSED_CODE, PAUSED)
       let state: KernelState
       try {
         state = kernels.open(project)

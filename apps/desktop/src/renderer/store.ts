@@ -71,8 +71,10 @@ export interface State {
   principal: PrincipalInfo
   /** Who has a page open on the project, this page's holder too, each once; empty until the kernel has told. */
   clients: Presence[]
-  /** False while the connection to the kernel is lost and the page tries again. */
+  /** False while the connection to the kernel is lost and the page tries again, and once it is paused. */
   online: boolean
+  /** True once a server said the project's kernel has stopped: the page must be opened again. */
+  paused: boolean
   /** The canvas shows only liked pictures in full; the rest step back. A view setting, not saved. */
   onlyLiked: boolean
   /**
@@ -195,6 +197,7 @@ export class Store {
       machines: null,
       clients: [],
       online: true,
+      paused: false,
       onlyLiked: false,
       search: '',
       openSearch: false,
@@ -336,8 +339,9 @@ export async function connect(): Promise<Store> {
   )
   let earlyUpdates: UpdateState | null = null
   shell?.onUpdates((updates) => (store ? store.set({ updates }) : (earlyUpdates = updates)))
-  onConnection((online) => {
-    store?.set({ online })
+  onConnection((connection) => {
+    const online = connection === 'online'
+    store?.set({ online, paused: connection === 'paused' })
     if (online) void store?.reload().catch((error: unknown) => console.error('[session] could not reload:', error))
   })
   await start()
