@@ -26,7 +26,10 @@ it.each<[string, string, string[]]>([
   const [token = ''] = await command('add', '--kind', kind, '--name', '服务器')
   const principal = new WorkerClients(dir).verify(token)
   expect(principal).toMatchObject({ name: '服务器', scopes })
-  expect(await readFile(join(dir, 'clients.json'), 'utf8')).not.toContain(token.split('_').at(-1))
+  // The secret is base64url, so it may itself contain `_`: take everything after the id.
+  const secret = /^pcw_[0-9a-f]+_(.+)$/.exec(token)?.[1]
+  expect(secret).toBeTruthy()
+  expect(await readFile(join(dir, 'clients.json'), 'utf8')).not.toContain(secret)
   expect((await stat(join(dir, 'clients.json'))).mode & 0o777).toBe(0o600)
 })
 
