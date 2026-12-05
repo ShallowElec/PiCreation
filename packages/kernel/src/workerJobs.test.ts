@@ -6,10 +6,17 @@ import { Readable } from 'node:stream'
 import type { GenerateRequest, Made, Progress } from '@picreation/plugin-api'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { FileStore } from './fileStore'
-import type { JobEvent, JobRequest } from './shared/calls/worker'
-import { WorkerJobs } from './workerJobs'
+import type { Account, JobEvent, JobRequest } from './shared/calls/worker'
+import { WorkerJobs, type Caller } from './workerJobs'
+import type { UsageLine } from './workerUsage'
 
 const HOUR = 3600_000
+/** Two kernel clients, and the admin. */
+const C: Caller = { client: 'c', admin: false }
+const D: Caller = { client: 'd', admin: false }
+const ADMIN: Caller = { client: 'owner', admin: true }
+const ALICE: Account = { id: 'alice', name: '甲' }
+const BOB: Account = { id: 'bob', name: '乙' }
 const REQUEST: JobRequest = {
   kind: 'image',
   prompt: '灯塔',
@@ -50,6 +57,8 @@ let turn: string | undefined
 let plugins: Record<string, string>
 let asked: Asked[]
 let woken: () => void
+/** The GPU time of each job that ended, as the worker counts it. */
+let used: UsageLine[]
 const open: WorkerJobs[] = []
 
 beforeEach(async () => {
@@ -60,6 +69,7 @@ beforeEach(async () => {
   plugins = { b: 'p' }
   asked = []
   woken = () => undefined
+  used = []
 })
 
 afterEach(async () => {
@@ -98,6 +108,7 @@ async function start(): Promise<WorkerJobs> {
     turn: () => turn,
     now: () => clock,
     log: () => undefined,
+    ended: (line) => used.push(line),
   })
   open.push(jobs)
   await jobs.open()
@@ -118,6 +129,7 @@ function events(jobs: WorkerJobs, id: string, from = 0): Promise<JobEvent[]> {
       !jobs.events(
         id,
         from,
+        C,
         (event) => got.push(event),
         () => resolve(got),
       )
@@ -137,7 +149,7 @@ const sha = (text: string) => createHash('sha256').update(text).digest('hex')
 
 it('replays a job from the event a client asks for, then sends what happens next', async () => {
   const jobs = await start()
-  const id = await jobs.submit('b', REQUEST, 'c', randomUUID())
+  const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
   const running = await run(0)
   running.progress({ fraction: 0.5 })
   const all = await new Promise<JobEvent[]>((resolve) => {
@@ -145,6 +157,7 @@ it('replays a job from the event a client asks for, then sends what happens next
     jobs.events(
       id,
       0,
+      C,
       (event) => {
         seen.push(event)
         if (event.type === 'progress') resolve(seen)
@@ -164,22 +177,22 @@ it('replays a job from the event a client asks for, then sends what happens next
 
 it('keeps what a job made until a day after its client acknowledged it, then removes it', async () => {
   const jobs = await start()
-  const id = await jobs.submit('b', REQUEST, 'c', randomUUID())
+  const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
   const ended = events(jobs, id)
   await (await run(0)).make('picture')
   await ended
   // Not acknowledged, it is kept however long the client is away.
   clock += 48 * HOUR
   await jobs.sweep()
-  expect(jobs.output(id, 0)).toBe(sha('picture'))
-  await jobs.ack(id)
-  expect(jobs.list('c')).toEqual([])
+  expect(jobs.output(id, 0, C)).toBe(sha('picture'))
+  await jobs.ack(id, C)
+  expect(jobs.list(C).jobs).toEqual([])
   clock += 23 * HOUR
   await jobs.sweep()
-  expect(jobs.output(id, 0)).toBe(sha('picture'))
+  expect(jobs.output(id, 0, C)).toBe(sha('picture'))
   clock += 2 * HOUR
   await jobs.sweep()
-  expect(jobs.output(id, 0)).toBeNull()
+  expect(jobs.output(id, 0, C)).toBeNull()
   expect(await store.has([sha('picture')])).toEqual([])
   expect(await readdir(join(dir, 'jobs'))).toEqual([])
 })
@@ -189,22 +202,22 @@ it.each([
   [3, ['acked']],
 ])('ends the events of an acknowledged job, asked from %i', async (from, types) => {
   const jobs = await start()
-  const id = await jobs.submit('b', REQUEST, 'c', randomUUID())
+  const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
   const ended = events(jobs, id)
   await (await run(0)).make('picture')
   await ended
-  await jobs.ack(id)
+  await jobs.ack(id, C)
   expect((await events(jobs, id, from)).map((event) => event.type)).toEqual(types)
 })
 
 it('cuts off a line the worker stopped while writing, so the job loads and its journal goes on in whole lines', async () => {
   const jobs = await start()
-  const id = await jobs.submit('b', REQUEST, 'c', randomUUID())
+  const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
   await run(0)
   const journal = join(dir, 'jobs', `${id}.jsonl`)
   await appendFile(journal, '{"type":"progress","fraction":0.')
   const again = await restart(jobs)
-  expect(again.list('c')).toMatchObject([{ job: id, status: 'interrupted' }])
+  expect(again.list(C).jobs).toMatchObject([{ job: id, status: 'interrupted' }])
   const lines = (await readFile(journal, 'utf8')).split('\n')
   expect(lines.pop()).toBe('')
   expect(lines.map((line) => (JSON.parse(line) as JobEvent).type)).toEqual(['queued', 'running', 'interrupted'])
@@ -212,86 +225,212 @@ it('cuts off a line the worker stopped while writing, so the job loads and its j
 
 it('ends a job that was running when the worker stopped as interrupted, saying why', async () => {
   const jobs = await start()
-  const id = await jobs.submit('b', REQUEST, 'c', randomUUID())
+  const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
   await run(0)
   const again = await restart(jobs)
-  expect(again.list('c')).toMatchObject([{ job: id, status: 'interrupted' }])
+  expect(again.list(C).jobs).toMatchObject([{ job: id, status: 'interrupted' }])
   expect((await events(again, id, 2))[0]).toMatchObject({ seq: 2, type: 'interrupted', reason: expect.stringContaining('重启') })
 })
 
 it('runs the jobs that were queued when the worker stopped, in the order they came', async () => {
   const jobs = await start()
-  await jobs.submit('b', REQUEST, 'c', randomUUID())
+  await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
   await run(0)
-  await jobs.submit('b', { ...REQUEST, prompt: '第二张' }, 'c', randomUUID())
-  await jobs.submit('b', { ...REQUEST, prompt: '第三张' }, 'c', randomUUID())
+  await jobs.submit('b', { ...REQUEST, prompt: '第二张' }, randomUUID(), C, ALICE)
+  await jobs.submit('b', { ...REQUEST, prompt: '第三张' }, randomUUID(), C, ALICE)
   const again = await restart(jobs)
   await (await run(1)).make('second')
   expect((await run(2)).request.prompt).toBe('第三张')
   expect(asked[1]?.request.prompt).toBe('第二张')
-  expect(again.list('c').map((job) => job.status)).toEqual(['interrupted', 'done', 'running'])
+  expect(again.list(C).jobs.map((job) => job.status)).toEqual(['interrupted', 'done', 'running'])
 })
 
 it.each<[string, (jobs: WorkerJobs) => Promise<{ ids: string[]; jobs: WorkerJobs }>]>([
   [
     'after the first was answered',
-    async (jobs) => ({ ids: [await jobs.submit('b', REQUEST, 'c', 'k'), await jobs.submit('b', REQUEST, 'c', 'k')], jobs }),
+    async (jobs) => ({ ids: [await jobs.submit('b', REQUEST, 'k', C, ALICE), await jobs.submit('b', REQUEST, 'k', C, ALICE)], jobs }),
   ],
   [
     'while the first is on its way',
-    async (jobs) => ({ ids: await Promise.all([jobs.submit('b', REQUEST, 'c', 'k'), jobs.submit('b', REQUEST, 'c', 'k')]), jobs }),
+    async (jobs) => ({
+      ids: await Promise.all([jobs.submit('b', REQUEST, 'k', C, ALICE), jobs.submit('b', REQUEST, 'k', C, ALICE)]),
+      jobs,
+    }),
   ],
   [
     'after the worker restarted',
     async (jobs) => {
-      const first = await jobs.submit('b', REQUEST, 'c', 'k')
+      const first = await jobs.submit('b', REQUEST, 'k', C, ALICE)
       const again = await restart(jobs)
-      return { ids: [first, await again.submit('b', REQUEST, 'c', 'k')], jobs: again }
+      return { ids: [first, await again.submit('b', REQUEST, 'k', C, ALICE)], jobs: again }
     },
   ],
 ])('answers a client that submits under the same key again %s with the one job the first made', async (_, submit) => {
   const { ids, jobs } = await submit(await start())
   expect(new Set(ids).size).toBe(1)
-  expect(jobs.list('c').map((job) => job.job)).toEqual([ids[0]])
+  expect(jobs.list(C).jobs.map((job) => job.job)).toEqual([ids[0]])
   // Started, so the test's folder is not removed while the run makes its own in it.
   await run(0)
 })
 
 it('removes a queued job that is cancelled, journal and all', async () => {
   const jobs = await start()
-  await jobs.submit('b', REQUEST, 'c', randomUUID())
+  await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
   await run(0)
-  const queued = await jobs.submit('b', REQUEST, 'c', randomUUID())
-  await jobs.cancel(queued)
-  expect(jobs.list('c').map((job) => job.job)).not.toContain(queued)
+  const queued = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  await jobs.cancel(queued, C)
+  expect(jobs.list(C).jobs.map((job) => job.job)).not.toContain(queued)
   expect(await readdir(join(dir, 'jobs'))).toHaveLength(1)
 })
 
-it('lists every client’s jobs not acknowledged when no client is named, and only its own when one is', async () => {
+it('lists to a client its own jobs, and to the admin every account’s queue as whose and what only', async () => {
   const jobs = await start()
-  const first = await jobs.submit('b', REQUEST, 'c', randomUUID())
+  const first = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
   await run(0)
-  const second = await jobs.submit('b', REQUEST, 'd', randomUUID())
-  expect(jobs.list().map((job) => [job.job, job.status])).toEqual([
-    [first, 'running'],
-    [second, 'queued'],
-  ])
-  expect(jobs.list('d').map((job) => job.job)).toEqual([second])
+  const second = await jobs.submit('b', { ...REQUEST, kind: 'video' }, randomUUID(), D, BOB)
+  expect(jobs.list(D)).toEqual({ jobs: [expect.objectContaining({ job: second, status: 'queued' })] })
+  expect(jobs.list(ADMIN)).toEqual({
+    jobs: [],
+    queue: [
+      { id: first, account: ALICE, kind: 'image', model: 'm', state: 'running' },
+      { id: second, account: BOB, kind: 'video', model: 'm', state: 'queued', position: 1 },
+    ],
+  })
+})
+
+it.each<[string, (jobs: WorkerJobs, id: string, caller: Caller) => unknown]>([
+  ['cancel', (jobs, id, caller) => jobs.cancel(id, caller)],
+  ['acknowledge', (jobs, id, caller) => jobs.ack(id, caller)],
+])('lets a client %s only its own job, and the admin any', async (_, act) => {
+  const jobs = await start()
+  const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  await (await run(0)).make('picture')
+  await events(jobs, id)
+  await expect(Promise.resolve(act(jobs, id, D))).rejects.toMatchObject({ code: 'not-found' })
+  await act(jobs, id, ADMIN)
+})
+
+it('hands another client none of a job’s events or files', async () => {
+  const jobs = await start()
+  const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  await (await run(0)).make('picture')
+  await events(jobs, id)
+  expect(
+    jobs.events(
+      id,
+      0,
+      D,
+      () => undefined,
+      () => undefined,
+    ),
+  ).toBeNull()
+  expect(jobs.output(id, 0, D)).toBeNull()
+  expect(jobs.output(id, 0, ADMIN)).toBe(sha('picture'))
+})
+
+/** Submits one job of `model` per account named, in that order, while a first job holds the GPU; returns the accounts' jobs started after it, in order. */
+async function order(jobs: WorkerJobs, queued: [Account, string][]): Promise<string[]> {
+  await jobs.submit('b', { ...REQUEST, model: 'first' }, randomUUID(), ADMIN, { id: 'owner', name: '所有者' })
+  const first = await run(0)
+  for (const [account, model] of queued) await jobs.submit('b', { ...REQUEST, model, prompt: account.id }, randomUUID(), C, account)
+  await first.make('first')
+  const started: string[] = []
+  for (let n = 1; n <= queued.length; n++) {
+    const running = await run(n)
+    started.push(`${running.request.prompt} ${running.request.model}`)
+    await running.make('picture')
+  }
+  return started
+}
+
+it('takes turns between accounts, so one that queued many does not hold back one that queued one', async () => {
+  const jobs = await start()
+  const queued: [Account, string][] = [
+    [ALICE, 'm'],
+    [ALICE, 'm'],
+    [ALICE, 'm'],
+    [BOB, 'm'],
+  ]
+  expect(await order(jobs, queued)).toEqual(['alice m', 'bob m', 'alice m', 'alice m'])
+})
+
+it.each<[string, number, string[]]>([
+  ['before another model’s just after a job of that model ended', 0, ['alice first', 'bob n']],
+  ['in turn once a job waited over two minutes', 3 * 60_000, ['bob n', 'alice first']],
+])('runs a queued job of the model that ended last %s', async (_, waited, expected) => {
+  const jobs = await start()
+  await jobs.submit('b', { ...REQUEST, model: 'first' }, randomUUID(), C, ALICE)
+  const first = await run(0)
+  await jobs.submit('b', { ...REQUEST, model: 'n', prompt: 'bob' }, randomUUID(), C, BOB)
+  await jobs.submit('b', { ...REQUEST, model: 'first', prompt: 'alice' }, randomUUID(), C, ALICE)
+  clock += waited
+  await first.make('first')
+  const next = await run(1)
+  await next.make('picture')
+  const last = await run(2)
+  expect([next, last].map((r) => `${r.request.prompt} ${r.request.model}`)).toEqual(expected)
+})
+
+it('refuses an account a job past twenty queued, saying why, and takes another account’s', async () => {
+  const jobs = await start()
+  await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  await run(0)
+  for (let n = 0; n < 20; n++) await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  await expect(jobs.submit('b', REQUEST, randomUUID(), C, ALICE)).rejects.toMatchObject({
+    code: 'refused',
+    message: '你的排队任务已达上限',
+  })
+  await jobs.submit('b', REQUEST, randomUUID(), C, BOB)
+})
+
+it('cancels every job of an account, running and queued, and leaves the others’', async () => {
+  const jobs = await start()
+  const running = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  const ran = await run(0)
+  await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  const bobs = await jobs.submit('b', REQUEST, randomUUID(), D, BOB)
+  const ended = events(jobs, running)
+  await jobs.cancelAccount('alice')
+  expect(ran.signal.aborted).toBe(true)
+  expect((await ended).at(-1)).toMatchObject({ type: 'cancelled' })
+  await run(1)
+  expect(jobs.list(ADMIN).queue).toMatchObject([{ id: bobs, state: 'running' }])
+})
+
+it('starts no job while the admin has the queue paused', async () => {
+  const jobs = await start()
+  jobs.pause()
+  await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
+  expect(jobs.list(ADMIN).queue).toMatchObject([{ state: 'queued' }])
+  jobs.resume()
+  await run(0)
+})
+
+it('counts each job’s time on the GPU against its account as it ends', async () => {
+  const jobs = await start()
+  turn = 'p'
+  const id = await jobs.submit('b', { ...REQUEST, model: 'm' }, randomUUID(), C, ALICE)
+  const running = await run(0)
+  clock += 2000
+  const ended = events(jobs, id)
+  await running.make('picture')
+  await ended
+  expect(used).toEqual([{ account: 'alice', job: id, gpuSeconds: 2, model: 'm', ended: clock }])
 })
 
 it('stops a running job that is cancelled, which ends as cancelled', async () => {
   const jobs = await start()
-  const id = await jobs.submit('b', REQUEST, 'c', randomUUID())
+  const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
   const running = await run(0)
   const ended = events(jobs, id)
-  await jobs.cancel(id)
+  await jobs.cancel(id, C)
   expect(running.signal.aborted).toBe(true)
   expect((await ended).at(-1)).toMatchObject({ type: 'cancelled' })
 })
 
 it('refuses a job whose input the store does not hold', async () => {
   const jobs = await start()
-  await expect(jobs.submit('b', { ...REQUEST, references: [`store:${sha('elsewhere')}`] }, 'c', randomUUID())).rejects.toMatchObject({
+  await expect(jobs.submit('b', { ...REQUEST, references: [`store:${sha('elsewhere')}`] }, randomUUID(), C, ALICE)).rejects.toMatchObject({
     code: 'refused',
   })
 })
@@ -303,7 +442,7 @@ it.each([
   const jobs = await start()
   const key = sha('input')
   await store.put(key, 5, Readable.from([Buffer.from('input')]))
-  await jobs.submit('b', { ...REQUEST, init: { path: `store:${key}${extension}`, strength: 0.5 } }, 'c', randomUUID())
+  await jobs.submit('b', { ...REQUEST, init: { path: `store:${key}${extension}`, strength: 0.5 } }, randomUUID(), C, ALICE)
   const { request, folder } = await run(0)
   const path = request.init?.path ?? ''
   expect([dirname(path), basename(path)]).toEqual([folder, `${key}${extension}`])
@@ -312,18 +451,18 @@ it.each([
 
 it('hands out what a job made by the job and its index only', async () => {
   const jobs = await start()
-  const id = await jobs.submit('b', REQUEST, 'c', randomUUID())
+  const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
   const ended = events(jobs, id)
   await (await run(0)).make('picture')
   expect((await ended).at(-1)).toMatchObject({ type: 'done', outputs: [{ index: 0, sha256: sha('picture'), size: 7 }] })
-  expect(jobs.output(id, 0)).toBe(sha('picture'))
-  expect(jobs.output(id, 1)).toBeNull()
-  expect(jobs.output('j-0000000000000000', 0)).toBeNull()
+  expect(jobs.output(id, 0, C)).toBe(sha('picture'))
+  expect(jobs.output(id, 1, C)).toBeNull()
+  expect(jobs.output('j-0000000000000000', 0, C)).toBeNull()
 })
 
 it('counts the time a job held the GPU, not the time it waited for it', async () => {
   const jobs = await start()
-  const id = await jobs.submit('b', REQUEST, 'c', randomUUID())
+  const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
   const running = await run(0)
   // Another plugin's turn, then the job's own.
   turn = 'other'
@@ -343,7 +482,7 @@ it('counts the time a job held the GPU, not the time it waited for it', async ()
 it('counts the time a job held the GPU when its plugin was found only after it started', async () => {
   plugins = {}
   const jobs = await start()
-  const id = await jobs.submit('b', REQUEST, 'c', randomUUID())
+  const id = await jobs.submit('b', REQUEST, randomUUID(), C, ALICE)
   const running = await run(0)
   plugins = { b: 'p' }
   turn = 'p'

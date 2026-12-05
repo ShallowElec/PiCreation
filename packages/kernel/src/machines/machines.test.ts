@@ -16,7 +16,7 @@ import { RequestFolders } from '../requestFolders'
 import type { BackendInfo } from '../shared/api'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import { AWAY, AWAY_SUBMITTING, type MachineInfo, type MachinesState } from '../shared/calls/machines'
-import type { JobEvent, JobSummary } from '../shared/calls/worker'
+import type { JobEvent, JobList } from '../shared/calls/worker'
 import type { DownloadsState, LibraryEntry, NetSettings } from '../shared/models'
 import { DEFAULT_NET } from '../shared/prefs'
 import { KernelError } from '../shared/rpc'
@@ -110,8 +110,6 @@ afterEach(async () => {
   vi.restoreAllMocks()
   await Promise.all(open.splice(0).map((c) => c.close()))
   await relay.close()
-  // The worker works for client A again, as each test starts with A.
-  await worker.dispatch('workerClaim', ['A', 'A', true], {})
 })
 
 /** A kernel's backends and machines, as `createKernel` puts them together, with one backend of this machine's own. */
@@ -186,10 +184,8 @@ const vaultOf = (folder: string) => ({
  * Client `name`, the computer with that id, on data folder `data` (a new one unless given), with the preference
  * `remoteMachines` as `enabled` says.
  */
-async function client(name: string, data?: string, enabled = () => true): Promise<Client> {
+async function client(data?: string, enabled = () => true): Promise<Client> {
   const folder = data ?? (await mkdtemp(join(dir, 'client-')))
-  // Its id as workers know it is fixed, so a test can name it.
-  if (!data) await writeFile(join(folder, 'machines.json'), JSON.stringify({ client: name, machines: [] }))
   const requests = await RequestFolders.create(join(folder, 'requests'))
   const backends = new Backends(
     () => ({ fields: [], values: {} }),
@@ -224,7 +220,6 @@ async function client(name: string, data?: string, enabled = () => true): Promis
     },
     budget: () => made.budget,
     downloadsChanged: () => undefined,
-    name,
     enabled,
     emit: (state) => (told = state),
     log: (message) => void made.logs.push(message),
@@ -376,9 +371,9 @@ function generate(
 }
 
 const jobOf = (state: JobState | undefined) => (state as { job: string } | undefined)?.job ?? ''
-/** How the worker lists the job `state` names for client A, which it does until A acknowledges having its results. */
+/** How the worker lists the job `state` names to its client, which it does until the client acknowledges having its results. */
 const listed = async (state: JobState) =>
-  ((await worker.dispatch('jobsList', ['A'], {})) as JobSummary[]).find((j) => j.job === jobOf(state))?.status
+  ((await worker.dispatch('jobsList', [], {})) as JobList).jobs.find((j) => j.job === jobOf(state))?.status
 
 /** The events of job `id` on the worker, until it ends. */
 const ended = (id: string) =>
@@ -387,6 +382,7 @@ const ended = (id: string) =>
     worker.jobs?.events(
       id,
       0,
+      { client: 'owner', admin: true },
       (event) => got.push(event),
       () => resolve(got),
     )
@@ -394,7 +390,7 @@ const ended = (id: string) =>
 
 it('offers each backend of a worker on its machine and runs a picture there, inputs and all', async () => {
   relay = await startRelay(server.port)
-  const c = await client('A')
+  const c = await client()
   const machine = await added(c)
   const bitmap = { width: 64, height: 64, data: new Uint8Array(64 * 64 * 4).fill(200) }
   const init = join(dir, 'init.png')
@@ -421,7 +417,7 @@ it.each([
   ['leaves a job unacknowledged when keeping what it made failed', () => Promise.reject(new Error('磁盘满了')), 'done'],
 ])('%s', async (_, made, left) => {
   relay = await startRelay(server.port)
-  const c = await client('A')
+  const c = await client()
   await added(c)
   const { ran, done } = generate(c, job(2), { made })
   await done.catch(() => undefined)
@@ -436,7 +432,7 @@ function billedMachine(c: Client, more: Pick<MachineInfo, 'cap' | 'idleMinutes' 
 
 it('prices a run on a billed machine at its rate for the time the run held the GPU', async () => {
   relay = await startRelay(server.port)
-  const c = await client('A')
+  const c = await client()
   const machine = await billedMachine(c)
   await reaches(c, machine.id, 'connected')
   await c.backends.runOn(MODEL, `fake@${machine.id}`)
@@ -448,7 +444,7 @@ it('prices a run on a billed machine at its rate for the time the run held the G
 
 it('connects a billed machine only once the spend gate let it, weighed at its start and idle time, each a part', async () => {
   relay = await startRelay(server.port)
-  const c = await client('A')
+  const c = await client()
   c.refuse = true
   const machine = await billedMachine(c, { idleMinutes: 10 })
   await expect(c.machines.connect(machine.id)).rejects.toThrow('没有同意这笔花费')
@@ -463,7 +459,7 @@ it('connects a billed machine only once the spend gate let it, weighed at its st
 
 it('refuses a new run on a machine at its cap, offering to raise the cap on its card', async () => {
   relay = await startRelay(server.port)
-  const c = await client('A')
+  const c = await client()
   const machine = await billedMachine(c, { cap: { amount: 0, currency: 'CNY' } })
   await reaches(c, machine.id, 'connected')
   await c.backends.runOn(MODEL, `fake@${machine.id}`)
@@ -474,7 +470,7 @@ it('refuses a new run on a machine at its cap, offering to raise the cap on its 
 
 it('calls a machine its worker began to shut down at its cap stopped once the connection goes, keeping its session', async () => {
   relay = await startRelay(server.port)
-  const c = await client('A')
+  const c = await client()
   const machine = await billedMachine(c, { cap: { amount: 0, currency: 'CNY' }, idleShutdown: true })
   await vi.waitFor(() => expect(c.machines.list()[0]?.idle?.shutdown).toBeDefined(), WAIT)
   relay.cut()
@@ -494,7 +490,7 @@ it.each<[string, (c: Client, liar: Liar, machine: string) => Promise<void>]>([
 ])(
   'calls a machine stopped once the connection goes after %s, counting it up to then and trying it at the longest wait',
   async (_, halt) => {
-    const c = await client('A')
+    const c = await client()
     const liar = await lyingWorker([])
     relay = await startRelay(Number(new URL(liar.url).port))
     try {
@@ -520,7 +516,7 @@ it.each<[string, (c: Client, liar: Liar, machine: string) => Promise<void>]>([
 )
 
 it('calls a machine lost, not stopped, when the connection goes after its worker told only a shutdown it outlived', async () => {
-  const c = await client('A')
+  const c = await client()
   const liar = await lyingWorker([])
   const state = liar.answers['/rpc/workerState'] as object
   // It tried before this connection was made, and still answers, as when the command did nothing.
@@ -538,7 +534,7 @@ it('calls a machine lost, not stopped, when the connection goes after its worker
 
 it('starts the waits again from the shortest once a connection that went was made again', async () => {
   relay = await startRelay(server.port)
-  const c = await client('A')
+  const c = await client()
   const machine = await added(c)
   relay.cut()
   await vi.waitFor(() => expect(c.attempts.length).toBeGreaterThanOrEqual(3), WAIT)
@@ -551,7 +547,7 @@ it('starts the waits again from the shortest once a connection that went was mad
 })
 
 it('writes each connect, drop, reconnect and stop of a machine to the log once, naming it and not its address', async () => {
-  const c = await client('A')
+  const c = await client()
   const liar = await lyingWorker([])
   relay = await startRelay(Number(new URL(liar.url).port))
   try {
@@ -591,7 +587,7 @@ it.each([
   const { port } = refusing.address() as { port: number }
   relay = await startRelay(port)
   try {
-    const c = await client('A')
+    const c = await client()
     const machine = await c.machines.add({ name: '机房', transport: { kind: 'direct', url: relay.url, token: TOKEN }, billed: false })
     await reaches(c, machine.id, 'failed')
     expect(c.logs).toEqual([expect.stringContaining(`machine 机房 (${machine.id}): failed: `)])
@@ -606,7 +602,7 @@ it('keeps the time a billed machine was counted while connected once its connect
   const liar = await lyingWorker([])
   relay = await startRelay(Number(new URL(liar.url).port))
   try {
-    const c = await client('A')
+    const c = await client()
     const machine = await billedMachine(c)
     await reaches(c, machine.id, 'connected')
     // A minute on at ¥6 an hour, without a word from the worker meanwhile, as between two keepalives.
@@ -622,7 +618,7 @@ it('keeps the time a billed machine was counted while connected once its connect
 })
 
 it('tells the worker of the cap again after its settings change while the machine is still at its cap', async () => {
-  const c = await client('A')
+  const c = await client()
   const liar = await lyingWorker([])
   relay = await startRelay(Number(new URL(liar.url).port))
   try {
@@ -639,7 +635,7 @@ it('tells the worker of the cap again after its settings change while the machin
 })
 
 it('sends the worker idle settings the person set while the first were still on their way', async () => {
-  const c = await client('A')
+  const c = await client()
   const liar = await lyingWorker([])
   let release = () => {}
   liar.hold['/rpc/idleSettings'] = new Promise<void>((resolve) => (release = resolve))
@@ -658,7 +654,7 @@ it('sends the worker idle settings the person set while the first were still on 
 })
 
 it('sends the worker a mirror choice made while the first was still on its way', async () => {
-  const c = await client('A')
+  const c = await client()
   const liar = await lyingWorker([])
   let release = () => {}
   liar.hold['/rpc/saveNetSettings'] = new Promise<void>((resolve) => (release = resolve))
@@ -680,7 +676,7 @@ it('sends the worker a mirror choice made while the first was still on its way',
 })
 
 it('keeps the session of a machine whose shutdown never happened once the connection is back, showing why', async () => {
-  const c = await client('A')
+  const c = await client()
   const liar = await lyingWorker([])
   relay = await startRelay(Number(new URL(liar.url).port))
   try {
@@ -704,11 +700,11 @@ it('keeps the session of a machine whose shutdown never happened once the connec
 
 it('does not connect a billed machine whose spend gate is answered after the preference was turned off', async () => {
   relay = await startRelay(server.port)
-  const first = await client('A')
+  const first = await client()
   await billedMachine(first)
   await first.close()
   let on = false
-  const again = await client('A', first.folder, () => on)
+  const again = await client(first.folder, () => on)
   let release = () => {}
   again.hold = new Promise<void>((resolve) => (release = resolve))
   on = true
@@ -729,7 +725,7 @@ it('continues the session of a machine left on while the kernel was stopped, cha
   const liar = await lyingWorker([])
   relay = await startRelay(Number(new URL(liar.url).port))
   try {
-    const first = await client('A')
+    const first = await client()
     const machine = await billedMachine(first)
     await reaches(first, machine.id, 'connected')
     const { startedAt } = first.machines.list()[0]?.session ?? {}
@@ -739,7 +735,7 @@ it('continues the session of a machine left on while the kernel was stopped, cha
     const saved = JSON.parse(await readFile(file, 'utf8')) as { machines: object[] }
     await writeFile(file, JSON.stringify({ ...saved, machines: saved.machines.map((m) => ({ ...m, lastProject: '/proj' })) }))
     vi.setSystemTime(3 * HOUR)
-    const again = await client('A', first.folder)
+    const again = await client(first.folder)
     expect(again.machines.list()[0]?.session?.startedAt).toBe(startedAt)
     await reaches(again, machine.id, 'connected')
     // ¥6 an hour for the 3 hours, as the machine stayed up the whole time.
@@ -758,7 +754,7 @@ it('continues the session of a machine after the kernel crashed, charging only t
   const liar = await lyingWorker([])
   relay = await startRelay(Number(new URL(liar.url).port))
   try {
-    const first = await client('A')
+    const first = await client()
     const machine = await billedMachine(first)
     await reaches(first, machine.id, 'connected')
     const { startedAt } = first.machines.list()[0]?.session ?? {}
@@ -777,7 +773,7 @@ it('continues the session of a machine after the kernel crashed, charging only t
     await writeFile(join(crashed, 'machines.json'), await readFile(file))
     vaults.set(crashed, vaults.get(first.folder) ?? {})
     vi.setSystemTime(HOUR)
-    const again = await client('A', crashed)
+    const again = await client(crashed)
     await reaches(again, machine.id, 'connected')
     // ¥6 an hour for the 45 minutes after the 15 the first kernel charged.
     await vi.waitFor(() => expect(again.charged.map((charge) => charge.cost[0]?.amount)).toEqual([expect.closeTo(4.5, 1)]), WAIT)
@@ -794,7 +790,7 @@ it('continues the session of a machine after the kernel crashed, charging none o
   const liar = await lyingWorker([{ kind: 'image', mime: 'image/png', width: 64, height: 64, index: 0 }], 12 * 60)
   relay = await startRelay(Number(new URL(liar.url).port))
   try {
-    const first = await client('A')
+    const first = await client()
     const machine = await billedMachine(first)
     await reaches(first, machine.id, 'connected')
     await first.backends.runOn(MODEL, `fake@${machine.id}`)
@@ -814,7 +810,7 @@ it('continues the session of a machine after the kernel crashed, charging none o
     await writeFile(join(crashed, 'machines.json'), await readFile(file))
     vaults.set(crashed, vaults.get(first.folder) ?? {})
     vi.setSystemTime(30 * MINUTE)
-    const again = await client('A', crashed)
+    const again = await client(crashed)
     await reaches(again, machine.id, 'connected')
     // ¥6 an hour for the 3 of the 30 minutes that were neither charged at 15 nor the run's.
     await vi.waitFor(() => expect(again.charged.map((charge) => charge.cost[0]?.amount)).toEqual([expect.closeTo(0.3, 2)]), WAIT)
@@ -830,7 +826,7 @@ it('ends the session of a machine that started again while the kernel was stoppe
   const liar = await lyingWorker([])
   relay = await startRelay(Number(new URL(liar.url).port))
   try {
-    const first = await client('A')
+    const first = await client()
     const machine = await billedMachine(first)
     await reaches(first, machine.id, 'connected')
     const { startedAt } = first.machines.list()[0]?.session ?? {}
@@ -840,7 +836,7 @@ it('ends the session of a machine that started again while the kernel was stoppe
     vi.setSystemTime(HOUR)
     relay.cut()
     await first.close()
-    const again = await client('A', first.folder)
+    const again = await client(first.folder)
     // Kept while it is not known whether the machine ran on, as far as it was known up: ¥6 an hour for the 15 minutes
     // it was heard, and the 90 s its connection was counted on for without a word from it.
     expect(again.machines.list()[0]?.session?.startedAt).toBe(startedAt)
@@ -859,7 +855,7 @@ it('ends the session of a machine that started again while the kernel was stoppe
 })
 
 it('keeps the session of a machine its worker could not shut down', async () => {
-  const c = await client('A')
+  const c = await client()
   const liar = await lyingWorker([])
   relay = await startRelay(Number(new URL(liar.url).port))
   try {
@@ -880,7 +876,7 @@ it('keeps the session of a machine its worker could not shut down', async () => 
 it('counts a lost machine’s time up to its idle shutdown, and ends that session once it is back having started again', async () => {
   const HOUR = 60 * 60_000
   vi.useFakeTimers({ toFake: ['Date'], now: 0 })
-  const c = await client('A')
+  const c = await client()
   const liar = await lyingWorker([])
   const state = liar.answers['/rpc/workerState'] as object
   liar.answers['/rpc/workerState'] = { ...state, idle: { since: 0, shutdownAt: HOUR / 4 } }
@@ -911,7 +907,7 @@ it.each([
   ['a rate in another currency than the cap’s', { rate: { amount: 1, currency: 'USD' } }],
 ])('refuses %s', async (_, changes) => {
   relay = await startRelay(server.port)
-  const c = await client('A')
+  const c = await client()
   const machine = await billedMachine(c, { cap: { amount: 3, currency: 'CNY' } })
   await expect(c.machines.settings(machine.id, changes)).rejects.toThrow('花费上限的币种（')
   expect(c.machines.list()[0]).toMatchObject({ rate: { amount: 6, currency: 'CNY' }, cap: { amount: 3, currency: 'CNY' } })
@@ -919,12 +915,12 @@ it.each([
 
 it('reconnects a billed machine as the kernel starts only once the spend gate let it', async () => {
   relay = await startRelay(server.port)
-  const first = await client('A')
+  const first = await client()
   const machine = await billedMachine(first)
   await reaches(first, machine.id, 'connected')
   await first.close()
   let on = false
-  const again = await client('A', first.folder, () => on)
+  const again = await client(first.folder, () => on)
   again.refuse = true
   on = true
   await again.machines.sync()
@@ -937,7 +933,7 @@ it.each([
   ['does not count', 'USD', false],
 ])('%s a rate in the currency %s toward the budget in CNY', async (_, currency, counted) => {
   relay = await startRelay(server.port)
-  const c = await client('A')
+  const c = await client()
   c.budget = { amount: 100, currency: 'CNY' }
   await c.machines.add({
     name: '机房',
@@ -950,7 +946,7 @@ it.each([
 
 it('waits while the connection is gone, then picks the run up from the events it missed', async () => {
   relay = await startRelay(server.port)
-  const c = await client('A')
+  const c = await client()
   const machine = await added(c)
   let cut = false
   const { ran, done } = generate(c, job(30), {
@@ -970,7 +966,7 @@ it('waits while the connection is gone, then picks the run up from the events it
 
 it('stops saying the connection is gone once it is back, for a job still queued on the worker, keeping its share done', async () => {
   relay = await startRelay(server.port)
-  const c = await client('A')
+  const c = await client()
   const machine = await added(c)
   const stop = new AbortController()
   // A long run holds the worker's GPU, so the next job waits in its queue and sends no progress of its own.
@@ -996,7 +992,7 @@ it('stops saying the connection is gone once it is back, for a job still queued 
 
 it('keeps the share a running job reached, estimated from its time, while the connection is gone', async () => {
   relay = await startRelay(server.port)
-  const c = await client('A')
+  const c = await client()
   await added(c)
   let cut = -1
   const { ran, done } = generate(c, video(), {
@@ -1034,7 +1030,7 @@ function firstSubmitAnswerLost(): string[] {
 
 it('submits again once the connection is back when it went with the answer to a submit, ending with the one job', async () => {
   relay = await startRelay(server.port)
-  const c = await client('A')
+  const c = await client()
   const machine = await added(c)
   const jobs = firstSubmitAnswerLost()
   const { ran, done } = generate(c, job(2))
@@ -1049,7 +1045,7 @@ it('submits again once the connection is back when it went with the answer to a 
 
 it('waits to submit while the connection went during an upload, then submits and runs', async () => {
   relay = await startRelay(server.port)
-  const c = await client('A')
+  const c = await client()
   const machine = await added(c)
   const init = join(dir, 'upload.png')
   await writeFile(init, await codec.encode({ width: 64, height: 64, data: new Uint8Array(64 * 64 * 4).fill(37) }))
@@ -1070,7 +1066,7 @@ it('waits to submit while the connection went during an upload, then submits and
 
 it('cancels the job made by a submit whose answer was lost when the run is cancelled while it waits to submit again', async () => {
   relay = await startRelay(server.port)
-  const c = await client('A')
+  const c = await client()
   const machine = await added(c)
   const jobs = firstSubmitAnswerLost()
   const stop = new AbortController()
@@ -1087,7 +1083,7 @@ it('cancels the job made by a submit whose answer was lost when the run is cance
 
 it('picks a run up after the client restarts before the answer to its submit came, getting the job its key made', async () => {
   relay = await startRelay(server.port)
-  const first = await client('A')
+  const first = await client()
   const machine = await added(first)
   const jobs = firstSubmitAnswerLost()
   const stop = new AbortController()
@@ -1099,7 +1095,7 @@ it('picks a run up after the client restarts before the answer to its submit cam
   await expect(done).rejects.toThrow('应用退出')
   relay.restore()
 
-  const picked = generate(await client('A', first.folder), job(2), { from: { index: 0, state: keyed } })
+  const picked = generate(await client(first.folder), job(2), { from: { index: 0, state: keyed } })
   await picked.done
   expect(picked.ran.made).toHaveLength(1)
   expect(new Set(jobs)).toEqual(new Set([jobOf(await picked.ran.handed)]))
@@ -1107,7 +1103,7 @@ it('picks a run up after the client restarts before the answer to its submit cam
 
 it('tells pages a connected machine with its engine, GPU, disk and models', async () => {
   relay = await startRelay(server.port)
-  const c = await client('A')
+  const c = await client()
   const machine = await added(c)
   await vi.waitFor(() => expect(c.told()?.machines[0]?.state).toEqual({ state: 'connected' }), WAIT)
   const told = c.told()?.machines[0]
@@ -1119,7 +1115,7 @@ it('tells pages a connected machine with its engine, GPU, disk and models', asyn
 
 it('tells pages how often a lost connection was tried again and when it is tried next', async () => {
   relay = await startRelay(server.port)
-  const c = await client('A')
+  const c = await client()
   const machine = await added(c)
   relay.cut()
   await vi.waitFor(() => {
@@ -1136,7 +1132,7 @@ it('tells pages how often a lost connection was tried again and when it is tried
 it('tells pages no machine once the preference is turned off', async () => {
   relay = await startRelay(server.port)
   let on = true
-  const c = await client('A', undefined, () => on)
+  const c = await client(undefined, () => on)
   await added(c)
   on = false
   await c.machines.sync()
@@ -1145,7 +1141,7 @@ it('tells pages no machine once the preference is turned off', async () => {
 
 it('sends a cancel made while the connection was gone first once it is back', async () => {
   relay = await startRelay(server.port)
-  const c = await client('A')
+  const c = await client()
   const machine = await added(c)
   const stop = new AbortController()
   let cut = false
@@ -1167,7 +1163,7 @@ it('sends a cancel made while the connection was gone first once it is back', as
 
 it('picks a run up after the client restarts, with the machine it was handed to', async () => {
   relay = await startRelay(server.port)
-  const first = await client('A')
+  const first = await client()
   await added(first)
   const stop = new AbortController()
   const { ran, done } = generate(first, job(30), { signal: stop.signal })
@@ -1177,7 +1173,7 @@ it('picks a run up after the client restarts, with the machine it was handed to'
   stop.abort(new Error('应用退出'))
   await expect(done).rejects.toThrow('应用退出')
 
-  const again = await client('A', first.folder)
+  const again = await client(first.folder)
   const picked = generate(again, job(30), { from: { index: 0, state: handed } })
   await picked.done
   expect(picked.ran.made).toHaveLength(1)
@@ -1186,12 +1182,12 @@ it('picks a run up after the client restarts, with the machine it was handed to'
 
 it('runs elsewhere at once while a machine it knows is not connected', async () => {
   relay = await startRelay(server.port)
-  const first = await client('A')
+  const first = await client()
   const machine = await added(first)
   await first.close()
   relay.cut()
 
-  const again = await client('A', first.folder)
+  const again = await client(first.folder)
   const local = { ...job(1), recipe: { ...job(1).recipe, model: 'local-model', tier: 'high' } }
   const { ran, done } = generate(again, local)
   await done
@@ -1223,14 +1219,14 @@ it.each([
   ['runs a picture on a billed machine the person chose', true, pictureRuns(true), true],
 ])('%s', async (_, billed, runs, ok) => {
   relay = await startRelay(server.port)
-  const c = await client('A')
+  const c = await client()
   const machine = await added(c, billed)
   expect(await runs(c, machine.id)).toBe(ok)
 })
 
 it('cancels a task’s job as the kernel stops, and leaves a picture’s running for the next start', async () => {
   relay = await startRelay(server.port)
-  const first = await client('A')
+  const first = await client()
   await added(first)
   const stop = new AbortController()
   const picture = generate(first, job(400), { signal: stop.signal })
@@ -1247,7 +1243,7 @@ it('cancels a task’s job as the kernel stops, and leaves a picture’s running
   // The worker runs one job at a time, so the task's waits behind the picture's.
   let taskJob: string | undefined
   await vi.waitFor(async () => {
-    const jobs = (await worker.dispatch('jobsList', ['A'], {})) as JobSummary[]
+    const { jobs } = (await worker.dispatch('jobsList', [], {})) as JobList
     taskJob = jobs.find((j) => j.job !== pictureJob && j.status === 'queued')?.job
     expect(taskJob).toBeDefined()
   }, WAIT)
@@ -1260,7 +1256,7 @@ it('cancels a task’s job as the kernel stops, and leaves a picture’s running
   // or only the key it was submitted under when the kernel stopped before the worker's answer came: the next start
   // finds the job by that key, which the cancelled event below shows.
   await vi.waitFor(async () => expect(await readFile(join(first.folder, 'machines.json'), 'utf8')).toMatch(/"op":\s*"cancel"/), WAIT)
-  await client('A', first.folder)
+  await client(first.folder)
 
   expect((await cancelled).at(-1)?.type).toBe('cancelled')
   expect(await listed({ job: pictureJob })).toBe('running')
@@ -1270,7 +1266,7 @@ it('cancels a task’s job as the kernel stops, and leaves a picture’s running
 it('cancels the job of a run ended by turning machines off while disconnected, once they are on and connected again', async () => {
   relay = await startRelay(server.port)
   let on = true
-  const c = await client('A', undefined, () => on)
+  const c = await client(undefined, () => on)
   const machine = await added(c)
   let cut = false
   const { ran, done } = generate(c, job(400), {
@@ -1297,21 +1293,21 @@ it('keeps a worker’s token in the vault, taking it out of a machines.json that
   relay = await startRelay(server.port)
   const folder = await mkdtemp(join(dir, 'client-'))
   const old = { id: 'm-aaaaaaaaaa', name: '机房', transport: { kind: 'direct', url: relay.url, token: TOKEN }, billed: false }
-  await writeFile(join(folder, 'machines.json'), JSON.stringify({ client: 'A', machines: [old] }))
+  await writeFile(join(folder, 'machines.json'), JSON.stringify({ machines: [old] }))
 
-  const c = await client('A', folder)
+  const c = await client(folder)
 
   await reaches(c, old.id, 'connected')
   expect(await readFile(join(folder, 'machines.json'), 'utf8')).not.toContain(TOKEN)
   expect(vaults.get(folder)).toEqual({ [old.id]: TOKEN })
   await c.close()
   // Read back from the vault at the next start.
-  await reaches(await client('A', folder), old.id, 'connected')
+  await reaches(await client(folder), old.id, 'connected')
 })
 
 it('ends a run and cancels its job when its machine is removed', async () => {
   relay = await startRelay(server.port)
-  const c = await client('A')
+  const c = await client()
   const machine = await added(c)
   const { ran, done } = generate(c, job(400))
   const events = ended(jobOf(await ran.handed))
@@ -1323,7 +1319,7 @@ it('ends a run and cancels its job when its machine is removed', async () => {
 
 it('ends a run waiting for its machine to come back when the machine is removed', async () => {
   relay = await startRelay(server.port)
-  const c = await client('A')
+  const c = await client()
   const machine = await added(c)
   const { ran, done } = generate(c, job(400))
   const handed = await ran.handed
@@ -1364,7 +1360,6 @@ async function lyingWorker(
   const backend = (id: string, plugin: string) => ({ id, name: id, plugin, ready: true, offers })
   const answers: Record<string, unknown> = {
     '/rpc/workerHello': { protocol: WORKER_PROTOCOL, version: '1.2.3', gpus: [], free: 0, size: 0, bootedAt: 0, now: Date.now() },
-    '/rpc/workerClaim': { ok: true },
     '/rpc/workerState': {
       backend: {
         backends: [backend('fake', 'picreation.fake'), backend('escape', '../../outside')],
@@ -1431,7 +1426,7 @@ async function lyingWorker(
 }
 
 it('refuses what a worker made under a path of its own, writing nothing anywhere', async () => {
-  const c = await client('A')
+  const c = await client()
   const escaped = join(c.folder, 'escaped')
   const liar = await lyingWorker([
     { kind: 'image', mime: 'image/png', width: 64, height: 64, index: `${'../'.repeat(40)}${escaped.slice(1)}` },
@@ -1448,7 +1443,7 @@ it('refuses what a worker made under a path of its own, writing nothing anywhere
 })
 
 it('offers no backend of a worker whose plugin id is a path', async () => {
-  const c = await client('A')
+  const c = await client()
   const liar = await lyingWorker([])
   relay = await startRelay(Number(new URL(liar.url).port))
   try {
@@ -1484,7 +1479,7 @@ async function holding(c: Client, machine: string): Promise<{ sha256: string; fo
 
 it('hears the models the worker’s library has hashed, without the paths they have there', async () => {
   relay = await startRelay(server.port)
-  const c = await client('A')
+  const c = await client()
   const machine = await added(c)
   const { forget } = await holding(c, machine.id)
   try {
@@ -1496,7 +1491,7 @@ it('hears the models the worker’s library has hashed, without the paths they h
 
 it('keeps a model the worker no longer lists as one the machine no longer holds', async () => {
   relay = await startRelay(server.port)
-  const c = await client('A')
+  const c = await client()
   const machine = await added(c)
   const { sha256, forget } = await holding(c, machine.id)
   await forget()
@@ -1505,7 +1500,7 @@ it('keeps a model the worker no longer lists as one the machine no longer holds'
 
 it('takes what a machine holds out of the model library when the machine is removed', async () => {
   relay = await startRelay(server.port)
-  const c = await client('A')
+  const c = await client()
   const machine = await added(c)
   const { forget } = await holding(c, machine.id)
   try {
@@ -1516,23 +1511,17 @@ it('takes what a machine holds out of the model library when the machine is remo
   }
 })
 
-it('tells a second computer that the machine is in use, lets it take over, and keeps the first one’s results listed for it', async () => {
+it('runs the pictures of a second computer on the machine beside the first one’s', async () => {
   relay = await startRelay(server.port)
-  const a = await client('A')
+  const a = await client()
   await added(a)
-  const unkept = generate(a, job(2), { made: () => Promise.reject(new Error('没存上')) })
-  await unkept.done.catch(() => undefined)
-
-  const b = await client('B')
+  const b = await client()
   const machine = await b.machines.add({ name: '机房', transport: { kind: 'direct', url: relay.url, token: TOKEN }, billed: false })
-  await reaches(b, machine.id, 'in_use')
-  expect(b.machines.list()[0]?.state).toEqual({ state: 'in_use', by: 'A' })
-  await b.machines.connect(machine.id, true)
   await reaches(b, machine.id, 'connected')
 
-  await expect(generate(a, job(2)).done).rejects.toThrow('B')
-  await reaches(a, a.machines.list()[0]?.id ?? '', 'in_use')
-  expect(await listed(await unkept.ran.handed)).toBe('done')
+  const [first, second] = [generate(a, job(2)), generate(b, job(2))]
+  await Promise.all([first.done, second.done])
+  expect(a.machines.list()[0]?.state).toEqual({ state: 'connected' })
 })
 
 /** A web server of model files by path; any other path answers slowly, a byte at a time, so its download stays under way. */
@@ -1587,7 +1576,7 @@ it.each([
   relay = await startRelay(server.port)
   const files = await fileServer({ [`/m${n}.safetensors`]: served })
   try {
-    const c = await client('A')
+    const c = await client()
     const machine = await added(c)
     const model = entry(n, { url: `${files.url}/m${n}.safetensors` })
     c.library.push(model)
@@ -1609,7 +1598,7 @@ it.each([
   relay = await startRelay(server.port)
   const files = await fileServer({})
   try {
-    const c = await client('A')
+    const c = await client()
     const machine = await added(c)
     const file = join(c.folder, `film${n}.safetensors`)
     await writeFile(file, lora(n))
@@ -1634,7 +1623,7 @@ it.each([
   const [first, second] = action === 'accept' ? [5, 6] : [7, 8]
   const files = await fileServer({ [`/m${first}.safetensors`]: lora(first), [`/m${second}.safetensors`]: lora(second) })
   try {
-    const c = await client('A')
+    const c = await client()
     c.answer = action === 'accept' ? { action, values: {} } : { action }
     const machine = await added(c)
     for (const n of [first, second]) {
@@ -1654,7 +1643,7 @@ it('pauses and cancels a machine’s download on its worker, and leaves a downlo
   relay = await startRelay(server.port)
   const files = await fileServer({})
   try {
-    const c = await client('A')
+    const c = await client()
     const machine = await added(c)
     const model = entry(9, { url: `${files.url}/slow.safetensors` }, { size: 1_000_000 })
     c.library.push(model)
@@ -1676,7 +1665,7 @@ it.each([
   ['连接并下载', false],
 ])('refuses a run on a machine that lacks its model with one action that gets it there: %s', async (label, connected) => {
   relay = await startRelay(server.port)
-  const c = await client('A')
+  const c = await client()
   const machine = await added(c)
   const model = entry(10, { url: 'https://example.com/m10.safetensors' }, { size: 2_500_000_000 })
   c.library.push(model)
@@ -1699,7 +1688,7 @@ it.each([
 ])('uploads a model with no address to download it from: %s', async (_, answer, sent) => {
   relay = await startRelay(server.port)
   const n = sent ? 11 : 12
-  const c = await client('A')
+  const c = await client()
   c.answer = answer
   const machine = await added(c)
   const file = join(c.folder, `film${n}.safetensors`)
@@ -1726,7 +1715,7 @@ it.each([
 
 it('cancels an upload from the downloads list, and sends none twice that is still on its way', async () => {
   relay = await startRelay(server.port)
-  const c = await client('A')
+  const c = await client()
   const machine = await added(c)
   const file = join(c.folder, 'film13.safetensors')
   await writeFile(file, lora(13))
@@ -1746,7 +1735,7 @@ it('cancels an upload from the downloads list, and sends none twice that is stil
 
 it('keeps a cancelled upload cancelled when progress arrives late, and sends the file again under a new id', async () => {
   relay = await startRelay(server.port)
-  const c = await client('A')
+  const c = await client()
   const machine = await added(c)
   const file = join(c.folder, 'film15.safetensors')
   const model = entry(15, {}, { path: file })
@@ -1768,7 +1757,7 @@ it('keeps a cancelled upload cancelled when progress arrives late, and sends the
 
 it('sends an upload that failed again once it is resumed', async () => {
   relay = await startRelay(server.port)
-  const c = await client('A')
+  const c = await client()
   const machine = await added(c)
   const file = join(c.folder, 'film14.safetensors')
   const model = entry(14, {}, { path: file })
@@ -1796,7 +1785,7 @@ it.each([
 it('has the worker’s downloads go through mirrors only while this machine’s do', async () => {
   relay = await startRelay(server.port)
   const mirrors = async () => ((await worker.dispatch('workerState', [], {})) as { downloads: DownloadsState }).downloads.net.mirrors
-  const c = await client('A')
+  const c = await client()
   c.mirrors = 'off'
   await added(c)
   expect(await mirrors()).toBe('off')
@@ -1810,7 +1799,7 @@ it.each([
   ['clearing the ended downloads', (c: Client) => c.machines.clearDownloads()],
 ])('takes %s as done here while a connected machine stops answering', async (_, act) => {
   relay = await startRelay(server.port)
-  const c = await client('A')
+  const c = await client()
   const machine = await added(c)
   c.mirrors = 'off'
   // Cut before the client has heard the connection go: the call goes out, and fails to reach the worker.
@@ -1821,7 +1810,7 @@ it.each([
 
 it('forgets a model the worker no longer lists once the machine connects again', async () => {
   relay = await startRelay(server.port)
-  const c = await client('A')
+  const c = await client()
   const machine = await added(c)
   const { sha256, forget } = await holding(c, machine.id)
   await forget()

@@ -12,7 +12,7 @@ import { createKernel, type Kernel } from '../kernel'
 import { RequestFolders } from '../requestFolders'
 import type { BackendInfo } from '../shared/api'
 import type { TransportConfig } from '../shared/calls/machines'
-import type { JobEvent } from '../shared/calls/worker'
+import type { JobEvent, JobList } from '../shared/calls/worker'
 import { KernelError } from '../shared/rpc'
 import { defaultRecipe } from '../shared/image'
 import { WORKER_PROTOCOL } from '../worker'
@@ -71,7 +71,10 @@ async function startWorker(version: string): Promise<Worker> {
       throw new KernelError('invalid', '✖ Invalid input: expected string, received undefined')
     }
     const answer = await dispatch(name, args, ctx)
-    return name === 'workerHello' && worker.older ? { ...(answer as object), protocol: WORKER_PROTOCOL - 1 } : answer
+    if (!worker.older) return answer
+    if (name === 'workerHello') return { ...(answer as object), protocol: WORKER_PROTOCOL - 1 }
+    // As a worker of protocol 2 lists every client's jobs: one array.
+    return name === 'jobsList' ? (answer as JobList).jobs : answer
   })
   return worker
 }
@@ -139,7 +142,6 @@ async function connected(t: Swapping): Promise<{ backends: Backends; machine: Ma
       approve: async (spend) => void (await spend.spend()),
       budget: () => null,
       downloadsChanged: () => undefined,
-      client: { id: 'A', name: 'A' },
       transport: () => t,
       changed: () => undefined,
       shown: () => undefined,
@@ -197,6 +199,7 @@ const journal = (w: Worker, state: JobState) =>
     w.kernel.jobs?.events(
       (state as { job: string }).job,
       0,
+      { client: 'owner', admin: true },
       (event) => got.push(event),
       () => resolve(got.map((event) => event.type)),
     )

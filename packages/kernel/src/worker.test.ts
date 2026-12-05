@@ -13,8 +13,17 @@ import { useProxy } from './download'
 import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
 import type { BackendInfo } from './shared/api'
-import type { JobEvent, JobRequest, WorkerState } from './shared/calls/worker'
+import {
+  ACCOUNT_HEADER,
+  type Account,
+  type JobEvent,
+  type JobList,
+  type JobRequest,
+  type RequestedDownload,
+  type WorkerState,
+} from './shared/calls/worker'
 import { bootedAt, listedByWorker, lockWorker, publishWorker, sweepTakeovers, WORKER_PROTOCOL, workerRefusal } from './worker'
+import { WorkerClients } from './workerClients'
 
 // A worker's machine may have no sharp that loads, so starting one must not load it.
 const sharp = vi.hoisted(() => ({ loaded: false }))
@@ -88,6 +97,36 @@ afterAll(async () => {
 })
 
 const bearer = { authorization: `Bearer ${TOKEN}` }
+const ALICE: Account = { id: 'alice', name: '甲' }
+const BOB: Account = { id: 'bob', name: '乙' }
+
+/** The test's worker's clients, as `worker-client` at its machine changes them. */
+let clients: WorkerClients | undefined
+
+/** Makes a kernel client of the test's worker, at its machine, that may name `accounts`; answers its token. */
+async function kernelClient(accounts: string[]): Promise<string> {
+  clients ??= new WorkerClients(join(dir, 'data'))
+  const { client, token } = await clients.add('kernel', accounts.join(' '))
+  await clients.setAccounts(client.id, accounts)
+  return token
+}
+
+/** Makes call `name` of the worker's over HTTP with `token`; a refusal rejects with its code. */
+async function call<T>(token: string, name: string, ...args: unknown[]): Promise<T> {
+  const res = await fetch(`${base}/rpc/${name}`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: JSON.stringify(args),
+  })
+  const answer = (await res.json()) as unknown
+  if (!res.ok) throw Object.assign(new Error((answer as { error: string }).error), answer)
+  return answer as T
+}
+
+/** A download into the models nobody serves, which fails at once once started. */
+const DOWNLOAD = { urls: ['http://127.0.0.1:1/asked.safetensors'], file: 'asked.safetensors', into: 'models', name: 'asked' }
+/** The ids of the worker's download queue. */
+const queued = async () => ((await worker.dispatch('workerState', [], {})) as WorkerState).downloads.downloads.map((d) => d.id)
 
 it('starts, answers its client and keeps its files without loading sharp', async () => {
   const hello = (await worker.dispatch('workerHello', [], {})) as { protocol: number; version: string; free: number }
@@ -126,14 +165,26 @@ it('keeps a file sent to it only with the token, and sends none back by its hash
   expect((await fetch(`${base}/files/${key}`, { headers: bearer })).status).toBe(405)
 })
 
-/** The events of job `job` from number `from`, sent until it ends. */
-async function events(job: string, from = 0): Promise<JobEvent[]> {
-  const text = await (await fetch(`${base}/jobs/${job}/events?from=${from}`, { headers: bearer })).text()
+it.each<[string, string | undefined, number]>([
+  ['one of its accounts', 'alice', 200],
+  ['an account it may not name', 'bob', 403],
+  ['no account', undefined, 403],
+])('takes a file from a kernel client only for an account it may name: %s', async (_, account, status) => {
+  const a = await kernelClient(['alice'])
+  const body = Buffer.from(`a file sent for ${account}`)
+  const key = createHash('sha256').update(body).digest('hex')
+  const headers = { authorization: `Bearer ${a}`, ...(account === undefined ? {} : { [ACCOUNT_HEADER]: account }) }
+  expect((await fetch(`${base}/files/${key}`, { method: 'PUT', headers, body })).status).toBe(status)
+})
+
+/** The events of job `job` from number `from`, sent until it ends, as the client of `token` hears them. */
+async function events(job: string, from = 0, token = TOKEN): Promise<JobEvent[]> {
+  const text = await (await fetch(`${base}/jobs/${job}/events?from=${from}`, { headers: { authorization: `Bearer ${token}` } })).text()
   return [...text.matchAll(/^data: (.*)$/gm)].map(([, data]) => JSON.parse(data ?? '') as JobEvent)
 }
 
 it('runs a job on a backend of its own and hands out what it made by the job and the file’s index', async () => {
-  const { job } = (await worker.dispatch('jobsSubmit', ['fake', request, 'client', 'k1'], {})) as { job: string }
+  const { job } = (await worker.dispatch('jobsSubmit', ['fake', request, 'k1'], {})) as { job: string }
   const done = (await events(job)).at(-1)
   if (done?.type !== 'done') throw new Error(`the job ended ${JSON.stringify(done)}`)
   const [made] = done.outputs
@@ -147,9 +198,159 @@ it.each([
   ['a path on the worker', '/etc/passwd', 'invalid'],
   ['a file its store does not hold', `store:${'f'.repeat(64)}`, 'refused'],
 ])('refuses a job whose input is %s', async (_, path, code) => {
-  await expect(worker.dispatch('jobsSubmit', ['fake', { ...request, references: [path] }, 'client', 'k2'], {})).rejects.toMatchObject({
+  await expect(worker.dispatch('jobsSubmit', ['fake', { ...request, references: [path] }, 'k2'], {})).rejects.toMatchObject({
     code,
   })
+})
+
+it('runs the jobs two kernel clients submit at once, each for its account', async () => {
+  const [a, b] = await Promise.all([kernelClient(['alice']), kernelClient(['bob'])])
+  const [ja, jb] = await Promise.all([
+    call<{ job: string }>(a, 'jobsSubmit', 'fake', request, 'ka', ALICE),
+    call<{ job: string }>(b, 'jobsSubmit', 'fake', request, 'kb', BOB),
+  ])
+  expect((await events(ja.job, 0, a)).at(-1)).toMatchObject({ type: 'done' })
+  expect((await events(jb.job, 0, b)).at(-1)).toMatchObject({ type: 'done' })
+  expect((await call<JobList>(b, 'jobsList')).jobs.map((j) => j.job)).toEqual([jb.job])
+})
+
+it.each(['jobsCancel', 'jobsAck'])('answers a kernel client’s %s of another’s job as of no job', async (name) => {
+  const [a, b] = await Promise.all([kernelClient(['alice']), kernelClient(['bob'])])
+  const { job } = await call<{ job: string }>(a, 'jobsSubmit', 'fake', request, 'k', ALICE)
+  await events(job, 0, a)
+  await expect(call(b, name, job)).rejects.toMatchObject({ code: 'not-found' })
+})
+
+it.each(['events', '0', 'preview'])('sends a kernel client nothing of another’s job at /jobs/<job>/%s', async (what) => {
+  const [a, b] = await Promise.all([kernelClient(['alice']), kernelClient(['bob'])])
+  const { job } = await call<{ job: string }>(a, 'jobsSubmit', 'fake', request, 'k', ALICE)
+  await events(job, 0, a)
+  expect((await fetch(`${base}/jobs/${job}/${what}`, { headers: { authorization: `Bearer ${b}` } })).status).toBe(404)
+})
+
+it('ends the event stream of a kernel client revoked at the worker’s machine', async () => {
+  // Only the server's sweep of its streams is faked; the sockets run as they do.
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const own = await serve(worker, { host: '127.0.0.1', port: 0 })
+  try {
+    const a = await kernelClient(['alice'])
+    const res = await fetch(`http://127.0.0.1:${own.port}/events`, { headers: { authorization: `Bearer ${a}` } })
+    const reader = res.body?.getReader()
+    await reader?.read()
+    // As `worker-client revoke` does, from another process.
+    await new WorkerClients(join(dir, 'data')).revoke(clients?.verify(a)?.id ?? '')
+    vi.advanceTimersByTime(60_000)
+    let done = false
+    // Read to its end, whether the worker ends it cleanly or drops the connection.
+    while (!done) done = (await reader?.read().catch(() => ({ done: true })))?.done ?? true
+    expect(done).toBe(true)
+  } finally {
+    await own.close()
+    vi.useRealTimers()
+  }
+})
+
+it.each<[string, Account | undefined]>([
+  ['an account it may not name', BOB],
+  ['no account', undefined],
+])('refuses a kernel client a job for %s', async (_, account) => {
+  const a = await kernelClient(['alice'])
+  await expect(call(a, 'jobsSubmit', 'fake', request, 'k', ...(account ? [account] : []))).rejects.toMatchObject({ code: 'forbidden' })
+})
+
+it.each([
+  'saveCredential',
+  'savePluginSetting',
+  'enablePlugin',
+  'idleSettings',
+  'idleShutdown',
+  'workerState',
+  'cancelAccount',
+  'downloadsApprove',
+])('refuses a kernel client %s, which only the admin may make', async (name) => {
+  const a = await kernelClient(['alice'])
+  await expect(call(a, name)).rejects.toMatchObject({ code: 'forbidden' })
+})
+
+it('starts a download a kernel client asked for only once the admin approves it', async () => {
+  const a = await kernelClient(['alice'])
+  const id = await call<string>(a, 'downloadsStart', DOWNLOAD, ALICE)
+  expect(await call<RequestedDownload[]>(a, 'downloadsRequested')).toEqual([expect.objectContaining({ id, account: ALICE, name: 'asked' })])
+  expect(await queued()).not.toContain(id)
+  await call(TOKEN, 'downloadsApprove', id)
+  expect(await queued()).toContain(id)
+  expect(await call(a, 'downloadsRequested')).toEqual([])
+  await worker.dispatch('cancelDownload', [id], {})
+})
+
+it('keeps both of two downloads kernel clients ask for at once', async () => {
+  const [a, b] = await Promise.all([kernelClient(['alice']), kernelClient(['bob'])])
+  const as = (token: string) => ({ principal: clients?.verify(token) ?? undefined })
+  // In-process, so both reach the requests before either is saved.
+  const ids = (await Promise.all([
+    worker.dispatch('downloadsStart', [DOWNLOAD, ALICE], as(a)),
+    worker.dispatch('downloadsStart', [DOWNLOAD, BOB], as(b)),
+  ])) as string[]
+  expect((await call<RequestedDownload[]>(TOKEN, 'downloadsRequested')).map((r) => r.id).sort()).toEqual([...ids].sort())
+  for (const id of ids) await call(TOKEN, 'downloadsDecline', id)
+})
+
+it('shows the admin where a requested download comes from, with no login', async () => {
+  const a = await kernelClient(['alice'])
+  const urls = ['http://user:secret@127.0.0.1:1/asked.safetensors?token=secret#part']
+  const id = await call<string>(a, 'downloadsStart', { ...DOWNLOAD, urls, model: { site: 'Hugging Face' } }, ALICE)
+  try {
+    const [shown] = await call<RequestedDownload[]>(TOKEN, 'downloadsRequested')
+    expect(shown).toMatchObject({ id, sources: ['http://127.0.0.1:1/asked.safetensors'], site: 'Hugging Face' })
+    expect(JSON.stringify(shown)).not.toContain('secret')
+  } finally {
+    await call(TOKEN, 'downloadsDecline', id)
+  }
+})
+
+it('starts a kernel client’s download at once while the admin lets anyone download', async () => {
+  const a = await kernelClient(['alice'])
+  await call(TOKEN, 'downloadsAnyone', true)
+  try {
+    const id = await call<string>(a, 'downloadsStart', DOWNLOAD, ALICE)
+    expect(await queued()).toContain(id)
+    await call(a, 'cancelDownload', id)
+  } finally {
+    await call(TOKEN, 'downloadsAnyone', false)
+  }
+})
+
+it('lets only the account that asked for a download cancel its request', async () => {
+  const [a, b] = await Promise.all([kernelClient(['alice']), kernelClient(['bob'])])
+  const id = await call<string>(a, 'downloadsStart', DOWNLOAD, ALICE)
+  await expect(call(b, 'cancelDownload', id)).rejects.toMatchObject({ code: 'not-found' })
+  await call(a, 'cancelDownload', id)
+  expect(await call(TOKEN, 'downloadsRequested')).toEqual([])
+})
+
+it('drops the requested downloads of an account the admin cancels', async () => {
+  const a = await kernelClient(['alice'])
+  await call<string>(a, 'downloadsStart', DOWNLOAD, ALICE)
+  await call(TOKEN, 'cancelAccount', 'alice')
+  expect(await call(a, 'downloadsRequested')).toEqual([])
+})
+
+it('refuses turning on idle shutdown when started never to halt its machine', async () => {
+  // The fake backend's halt, which the option must leave out too, keeps this test from ever wiring the real one.
+  const kept = await createKernel({
+    dataDir: join(dir, 'no-halt'),
+    worker: true,
+    noHalt: true,
+    version: '1.2.3',
+    token: TOKEN,
+    pluginDirs: [],
+    fakeBackend: true,
+  })
+  try {
+    await expect(kept.dispatch('idleSettings', [{ shutdown: true, minutes: 5 }], {})).rejects.toMatchObject({ code: 'refused' })
+  } finally {
+    await kept.close()
+  }
 })
 
 it('tells its client its backends, library, downloads, runtimes and GPU in one answer', async () => {

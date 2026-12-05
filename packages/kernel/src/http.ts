@@ -44,10 +44,11 @@
  * relative addresses resolve against the folder it is in. Share links the page makes stay at the root (`/s/…`); routing
  * them to the kernel is the server's.
  *
- * A worker (`Kernel.files`) serves its client alone: `GET /hello`, calls, events, the inputs of its jobs as
+ * A worker (`Kernel.files`) serves its clients alone: `GET /hello`, calls, events, the inputs of its jobs as
  * `PUT /files/<sha256>` with the bytes, and of each job (see `workerJobs.ts`) its events as Server-Sent Events from
  * number `from` on at `GET /jobs/<job>/events?from=<n>`, its newest preview at `GET /jobs/<job>/preview` and the files
- * it made at `GET /jobs/<job>/<index>`, all needing `manage`; files are streamed. Every other route, the page, share
+ * it made at `GET /jobs/<job>/<index>`, all needing `run`, a job's only to the client that submitted it and the admin;
+ * files are streamed. Every other route, the page, share
  * links, pairing, the admin channel and MCP among them, is 404.
  */
 import { createReadStream, watch } from 'node:fs'
@@ -64,7 +65,9 @@ import { refusal } from './auth'
 import type { FileStore } from './fileStore'
 import type { Kernel } from './kernel'
 import { Unreachable } from './machines/client'
-import type { WorkerJobs } from './workerJobs'
+import { checkAccount } from './worker'
+import type { WorkerClients } from './workerClients'
+import { callerOf, type WorkerJobs } from './workerJobs'
 import { sendFetchResponse, toFetchRequest } from './mcp/fetch'
 import { mcpRefusal } from './mcp/server'
 import type { TlsFiles } from './shared/admin'
@@ -72,6 +75,7 @@ import type { PendingAsk } from './shared/ask'
 import { CALLS, CHANNELS, EVENTS, PROTOCOL, type Hello, type Update } from './shared/api'
 import type { Principal, Scope } from './shared/auth'
 import { ASSET_TYPES } from './shared/image'
+import { ACCOUNT_HEADER } from './shared/calls/worker'
 import { CLIENT_HEADER, KernelError, STATUS, type ErrorCode } from './shared/rpc'
 import { isThumbWidth } from './shared/thumbs'
 
@@ -119,7 +123,10 @@ const IMMUTABLE = 'private, max-age=31536000, immutable'
 export const RPC_BODY_LIMIT = 32 * 1024 * 1024
 /** A stream with nothing to say is still written to now and then, so a tunnel or proxy that drops idle connections keeps it. */
 const KEEPALIVE_MS = 25_000
-/** How often open streams are looked at for a token that expired since; a call checks its token as it comes. */
+/**
+ * How often open streams are looked at for a token that expired since, or a worker client's revoked by another process;
+ * a call checks its token as it comes.
+ */
 const EXPIRY_SWEEP_MS = 60_000
 
 /** How many codes one address may try at `/pair` in a minute, on top of the five wrong ones that void a code. */
@@ -457,7 +464,10 @@ export async function serve(kernel: Kernel, { host, port, nextFree, adminSecret,
   const sweep = setInterval(() => {
     const now = Date.now()
     for (const set of streams.values())
-      for (const stream of set) if (stream.principal.expiresAt !== null && now >= stream.principal.expiresAt) stream.end()
+      for (const stream of set) {
+        const { principal } = stream
+        if ((principal.expiresAt !== null && now >= principal.expiresAt) || kernel.workerClients?.revoked(principal)) stream.end()
+      }
   }, EXPIRY_SWEEP_MS)
   sweep.unref()
 
@@ -571,13 +581,23 @@ export async function serve(kernel: Kernel, { host, port, nextFree, adminSecret,
    * A worker's file by its SHA-256: `PUT` keeps the body, as long as its Content-Length says, streamed, as a video is
    * gigabytes. A file is sent back only as what a job made (`job`).
    */
-  async function storeFile(req: IncomingMessage, res: ServerResponse, files: FileStore, key: string, principal: Principal) {
-    if (!allowed(res, principal, 'manage')) return
+  async function storeFile(
+    req: IncomingMessage,
+    res: ServerResponse,
+    files: FileStore,
+    clients: WorkerClients,
+    key: string,
+    principal: Principal,
+  ) {
+    if (!allowed(res, principal, 'run')) return
     if (req.method !== 'PUT') return fail(res, 405, 'not allowed')
     const length = req.headers['content-length']
     // The length is what the disk is checked for, before a byte is written.
     if (length === undefined) return failCall(res, 411, 'invalid', 'a file is sent with its Content-Length')
+    const account = req.headers[ACCOUNT_HEADER]
     try {
+      // A kernel client sends files only for an account it acts for, as it submits jobs.
+      checkAccount(clients, { principal }, typeof account === 'string' ? account : undefined)
       await files.put(key, Number(length), req)
       return json(res, 200, null)
     } catch (error) {
@@ -598,9 +618,10 @@ export async function serve(kernel: Kernel, { host, port, nextFree, adminSecret,
     path: string,
     principal: Principal,
   ) {
-    if (!allowed(res, principal, 'manage')) return
+    if (!allowed(res, principal, 'run')) return
     if (req.method !== 'GET') return fail(res, 405, 'not allowed')
     const [id = '', what = ''] = path.split('/')
+    const caller = callerOf(principal)
     if (what === 'events') {
       const from = Number(url.searchParams.get('from') ?? 0)
       if (!Number.isSafeInteger(from) || from < 0)
@@ -613,6 +634,7 @@ export async function serve(kernel: Kernel, { host, port, nextFree, adminSecret,
       const stop = jobs.events(
         id,
         from,
+        caller,
         (event) => {
           start()
           res.write(`event: job\ndata: ${JSON.stringify(event)}\n\n`)
@@ -635,12 +657,12 @@ export async function serve(kernel: Kernel, { host, port, nextFree, adminSecret,
       return
     }
     if (what === 'preview') {
-      const png = jobs.preview(id)
+      const png = jobs.preview(id, caller)
       if (!png) return fail(res, 404, 'no preview')
       return res.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' }).end(png)
     }
     const index = /^\d+$/.test(what) ? Number(what) : -1
-    const key = jobs.output(id, index)
+    const key = jobs.output(id, index, caller)
     const file = key === null ? null : await files.get(key)
     if (!file) return failCall(res, 404, 'not-found', `job ${id} made no file ${what}`)
     res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': file.size, 'cache-control': IMMUTABLE })
@@ -827,7 +849,8 @@ export async function serve(kernel: Kernel, { host, port, nextFree, adminSecret,
     // Past the dispatcher an agent could run commands it would be asked about, answer its own questions on the `asks`
     // channel, and do so from any machine the kernel listens to.
     if (principal.kind === 'agent') return refuse(req, res, MCP_ONLY)
-    if (first === 'files' && kernel.files) return storeFile(req, res, kernel.files, rest ?? '', principal)
+    if (first === 'files' && kernel.files && kernel.workerClients)
+      return storeFile(req, res, kernel.files, kernel.workerClients, rest ?? '', principal)
     if (first === 'jobs' && kernel.jobs && kernel.files) return job(req, res, url, kernel.jobs, kernel.files, rest ?? '', principal)
     if (req.method === 'POST' && first === 'rpc' && rest) return rpc(rest, req, res, principal)
     if (req.method === 'POST' && pathname === '/assets') {

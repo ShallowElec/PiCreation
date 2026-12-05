@@ -35,7 +35,7 @@ import { SearchField, Switch } from '../../ui/inputs'
 import { Chip, CountBadge, Empty, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
 import { LibraryRow } from './libraryRow'
-import { awayReason, MachineChip, RateChip, useMachines } from './Machines'
+import { MachineChip, RateChip, useMachines } from './Machines'
 import { ModelSiteInfo } from './ModelSiteInfo'
 import { bytes, Group, Row } from './primitives'
 
@@ -881,7 +881,6 @@ export function DownloadTo({ models, machines, close }: { models: LibraryModel[]
       chips: <MachineChips m={m} />,
       ...(m.disk ? { after: m.disk.free - RESERVE - need.reduce((sum, x) => sum + x.size, 0) } : {}),
       ...(need.length ? {} : { held: '已在这里' }),
-      ...(m.state.state === 'in_use' ? { away: awayReason(m) } : {}),
       pick: () => need.forEach((x) => void send(x)),
     }
   })

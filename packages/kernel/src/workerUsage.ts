@@ -1,0 +1,85 @@
+/**
+ * How long each account's jobs held a worker's GPU: a line per ended job in `<data>/usage.jsonl`, appended as it ends,
+ * which totals per account are summed from and a model's next job is estimated by.
+ */
+import { appendFile, readFile } from 'node:fs/promises'
+import { z } from 'zod'
+import type { UsageTotal } from './shared/calls/worker'
+
+const lineSchema = z.object({ account: z.string(), job: z.string(), gpuSeconds: z.number(), model: z.string(), ended: z.number() })
+export type UsageLine = z.infer<typeof lineSchema>
+
+/** `line` as JSON; undefined for one that is not, which the schema then refuses. */
+function parsed(line: string): unknown {
+  try {
+    return JSON.parse(line)
+  } catch {
+    return undefined
+  }
+}
+
+/** How many of a model's last jobs its estimate is the median of. */
+const RECENT = 20
+/** What a model's job is estimated at before any has ended, in GPU seconds. */
+const UNKNOWN_SECONDS = 30
+
+export class WorkerUsage {
+  readonly #file: string
+  readonly #log: (message: string) => void
+  /** Each model's last `RECENT` jobs' GPU seconds, the oldest first. */
+  readonly #recent = new Map<string, number[]>()
+  #writing = Promise.resolve()
+
+  constructor(file: string, log: (message: string) => void) {
+    this.#file = file
+    this.#log = log
+  }
+
+  async #lines(): Promise<UsageLine[]> {
+    const text = await readFile(this.#file, 'utf8').catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return ''
+      throw error
+    })
+    // A line cut off by the worker stopping mid-write, or written by hand, costs that line only.
+    return text.split('\n').flatMap((line) => {
+      const read = lineSchema.safeParse(parsed(line))
+      return read.success ? [read.data] : []
+    })
+  }
+
+  async load(): Promise<void> {
+    for (const line of await this.#lines()) this.#remember(line)
+  }
+
+  #remember({ model, gpuSeconds }: UsageLine): void {
+    this.#recent.set(model, [...(this.#recent.get(model) ?? []), gpuSeconds].slice(-RECENT))
+  }
+
+  /** Appends `line`; one that cannot be written is logged, as the job it counts has ended all the same. */
+  record(line: UsageLine): void {
+    this.#remember(line)
+    this.#writing = this.#writing
+      .then(() => appendFile(this.#file, `${JSON.stringify(line)}\n`, { mode: 0o600 }))
+      .catch((error: unknown) => this.#log(`could not record the GPU time of job ${line.job}: ${String(error)}`))
+  }
+
+  /** The GPU seconds and jobs of each account `counted` lets through, of jobs that ended at `since` or later. */
+  async totals(since: number, counted: (account: string) => boolean): Promise<UsageTotal[]> {
+    await this.#writing
+    const totals = new Map<string, UsageTotal>()
+    for (const { account, gpuSeconds, ended } of await this.#lines()) {
+      if (ended < since || !counted(account)) continue
+      const total = totals.get(account) ?? { account, gpuSeconds: 0, jobs: 0 }
+      totals.set(account, { account, gpuSeconds: total.gpuSeconds + gpuSeconds, jobs: total.jobs + 1 })
+    }
+    return [...totals.values()]
+  }
+
+  /** About how many GPU seconds a job of `model` takes: the median of its last jobs, or a default before any ended. */
+  estimate(model: string): number {
+    const sorted = [...(this.#recent.get(model) ?? [])].sort((a, b) => a - b)
+    if (!sorted.length) return UNKNOWN_SECONDS
+    const middle = sorted.length >> 1
+    return sorted.length % 2 ? (sorted[middle] ?? 0) : ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2
+  }
+}

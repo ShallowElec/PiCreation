@@ -5,7 +5,9 @@
  * over stdio, proxied to the running kernel's `/mcp` (see `mcp/stdio.ts`).
  *
  * `--worker` runs it as a worker instead (see `worker.ts`): on 127.0.0.1 only, without projects, page, admin channel or
- * MCP, and it writes `<data>/worker.json` once it listens.
+ * MCP, and it writes `<data>/worker.json` once it listens; with `--no-halt` it never shuts its machine down.
+ * `picreation-kernel worker-client …` makes, lists and revokes the tokens of a worker's other clients, and sets the
+ * accounts a kernel client may name (see `workerClients.ts`).
  *
  * `--host` and `--port` are where the kernel always listens, or with `--next-free-port` the next free port above a taken
  * one; turning on remote access through the admin channel adds a second listener for the network (see `remote.ts`). `--tls-cert` and `--tls-key` make the first one HTTPS.
@@ -35,6 +37,7 @@ import { mcpCommand, publishMcp } from './mcp/stdio'
 import { CATALOG_URL } from './pluginCatalog'
 import type { TlsFiles } from './shared/admin'
 import { lockWorker, publishWorker, workerRefusal } from './worker'
+import { workerClientCommand } from './workerClients'
 
 /** What the kernel tells the shell that started it. */
 export type KernelReport =
@@ -53,10 +56,11 @@ const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1
   [--sample-board <file.picreation>] [--keychain]
   [--allow-unlisted-plugins] [--plugin-catalog <url|path>]
   [--plugin-catalog-key <public-key.pem>] [--fake-backend] [--fake-agent] [--app-version <version>]
-picreation-kernel --worker --data <dir> [--port 0 [--next-free-port]] [--builtin-plugins <dir>] [--plugins <dir>]...
+picreation-kernel --worker --data <dir> [--no-halt] [--port 0 [--next-free-port]] [--builtin-plugins <dir>] [--plugins <dir>]...
   [--allow-unlisted-plugins] [--plugin-catalog <url|path>] [--plugin-catalog-key <public-key.pem>] [--fake-backend]
   [--app-version <version>], with its client's token in PICREATION_TOKEN (random without it)
 picreation-kernel tokens create|list|revoke --data <dir> ...
+picreation-kernel worker-client add|list|revoke|accounts --data <dir> ...
 picreation-kernel pair --data <dir> --role editor|viewer|--scopes <scopes> --expires <n>d|<n>h|never
 picreation-kernel mcp --data <dir> | --url <url>, with an agent's token in PICREATION_MCP_TOKEN
 
@@ -82,7 +86,7 @@ if (named === 'mcp') {
   }
 }
 
-const subcommands = { tokens: tokensCommand, pair: pairCommand }
+const subcommands = { tokens: tokensCommand, pair: pairCommand, 'worker-client': workerClientCommand }
 const subcommand = named !== undefined && Object.hasOwn(subcommands, named) ? subcommands[named as keyof typeof subcommands] : null
 if (subcommand) {
   try {
@@ -116,6 +120,7 @@ const { values } = parseArgs({
     'fake-agent': { type: 'boolean', default: false },
     'app-version': { type: 'string' },
     worker: { type: 'boolean', default: false },
+    'no-halt': { type: 'boolean', default: false },
     keychain: { type: 'boolean', default: false },
   },
 })
@@ -150,7 +155,7 @@ function shellKeychain(): Keychain {
 }
 
 const { worker } = values
-if (!values.data || (!worker && !values.projects) || !values['tls-cert'] !== !values['tls-key']) {
+if (!values.data || (!worker && (!values.projects || values['no-halt'])) || !values['tls-cert'] !== !values['tls-key']) {
   console.error(USAGE)
   process.exit(2)
 }
@@ -192,7 +197,7 @@ try {
   kernel = await createKernel({
     dataDir,
     // Only a worker comes without `--projects`: the options were refused above otherwise.
-    ...(values.projects === undefined ? { worker: true as const } : { projectsDir: resolve(values.projects) }),
+    ...(values.projects === undefined ? { worker: true as const, noHalt: values['no-halt'] } : { projectsDir: resolve(values.projects) }),
     ...(values['builtin-plugins'] ? { builtInPlugins: resolve(values['builtin-plugins']) } : {}),
     pluginDirs: values.plugins.map((dir) => resolve(dir)),
     ...(values['sample-board'] ? { sampleBoard: resolve(values['sample-board']) } : {}),

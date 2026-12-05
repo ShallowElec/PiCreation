@@ -44,8 +44,21 @@ export type WorkerState = Pick<Session, 'backend' | 'models' | 'downloads' | 'co
   idle: IdleState
 }
 
-/** Whether a client is the one a worker works for at present (`workerClaim`), or which other one is. */
-export type WorkerClaim = { ok: true } | { ok: false; by: string }
+/**
+ * The person a job or download is for. A kernel client acts for several people and names one per call, among those it
+ * may name; an admin client's are the owner's (`OWNER`).
+ */
+export interface Account {
+  id: string
+  name: string
+}
+
+export const OWNER: Account = { id: 'owner', name: '所有者' }
+
+/** The header naming the account a file is sent for (`PUT /files/<sha256>`), as a call's `account` names it. */
+export const ACCOUNT_HEADER = 'x-picreation-account'
+
+const accountSchema = z.strictObject({ id: z.string().min(1).max(100), name: z.string().min(1).max(200) })
 
 /**
  * A file of the worker's store, `store:<sha256>`, with the extension of the file the client sent when it had one: how
@@ -152,8 +165,9 @@ export type JobStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled' |
  */
 export type JobEvent = { seq: number; at: number } &
   /** `key` is the client's for the submit that made it (`jobsSubmit`); a journal of an older worker's has none. */
+  /** `client` submitted it for `account`; a journal of a protocol-2 worker has no account, its jobs being the owner's. */
   (
-    | { type: 'queued'; n: number; client: string; backend: string; request: JobRequest; key?: string }
+    | { type: 'queued'; n: number; client: string; account?: Account; backend: string; request: JobRequest; key?: string }
     | { type: 'running' }
     | ({ type: 'progress' } & Omit<Progress, 'preview'>)
     /** A newer preview is at `GET /jobs/<job>/preview` while the job runs. */
@@ -181,49 +195,120 @@ export interface JobSummary {
   key?: string
 }
 
-export const workerCalls = {
-  workerHello: call('manage').returns<WorkerHello>(),
+/** A job queued or running, as the admin sees every account's: whose and what, never its request or results. */
+export interface QueuedJob {
+  id: string
+  account: Account
+  kind: JobRequest['kind']
+  model: string
+  state: 'queued' | 'running'
+  /** While queued: its place in line as the queue would take the jobs now, 1 for the next to start. */
+  position?: number
+}
+
+/** What `jobsList` answers: the caller's own jobs, and for the admin every account's queue too. */
+export interface JobList {
+  jobs: JobSummary[]
+  queue?: QueuedJob[]
+}
+
+/** One account's time on the GPU, as `usage` sums it. */
+export interface UsageTotal {
+  account: string
+  gpuSeconds: number
+  jobs: number
+}
+
+/** A download a kernel client asked for, waiting for the admin to start it (`downloadsApprove`) or drop it. */
+export interface RequestedDownload {
+  id: string
+  account: Account
+  name: string
+  /** Its file in the worker's models folder. */
+  file: string
+  size?: number
+  sha256?: string
   /**
-   * Client `client`, named `name` for others to read, asks to be the one the worker works for. Refused, naming the other,
-   * while another is, unless `takeOver`; the other's jobs it has not acknowledged stay listed for it.
+   * Where the worker would fetch it from, with its own network: each of its addresses with no login, query or fragment,
+   * so the admin sees a private or cloud metadata address before approving it.
    */
-  workerClaim: call('manage', z.string().min(1), z.string().min(1).max(200), z.boolean()).returns<WorkerClaim>(),
+  sources: string[]
+  /** The site the client says it found it on. */
+  site?: string
+  /** When it was asked for. */
+  at: number
+}
+
+/**
+ * Each call's scope is what a client's token must hold: a kernel client holds `view` and `run`, the admin every scope,
+ * so a call needing `manage` is the admin's alone. The client is the token's, never what a call says.
+ */
+export const workerCalls = {
+  workerHello: call('view').returns<WorkerHello>(),
   workerState: call('manage').returns<WorkerState>(),
   /** Those of the SHA-256s given that the worker's file store holds, so the client sends only the others. */
-  storeHas: call('manage', z.array(z.string()).max(10_000)).returns<string[]>(),
+  storeHas: call('run', z.array(z.string()).max(10_000)).returns<string[]>(),
   /**
-   * Queues `request` on backend `backend` for client `client` under `key`, which the client makes once per job: the same
-   * key again, as when the answer to the first submit was lost, answers the job the first made. Refused when an input
-   * is not in the store.
+   * Queues `request` on backend `backend` for `account` under `key`, which the client makes once per job: the same key
+   * again, as when the answer to the first submit was lost, answers the job the first made. Refused when an input is not
+   * in the store, when the client may not name `account` (a kernel client must name one; the admin's are the owner's),
+   * or when the account has as many jobs queued as one may.
    */
-  jobsSubmit: call('manage', z.string().min(1), jobRequestSchema, z.string().min(1), z.string().min(1).max(100)).returns<{
+  jobsSubmit: call('run', z.string().min(1), jobRequestSchema, z.string().min(1).max(100), accountSchema.optional()).returns<{
     job: string
   }>(),
-  /** Removes a queued job, stops a running one, and leaves one that ended. */
-  jobsCancel: call('manage', jobId).returns(),
+  /** Removes a queued job, stops a running one, and leaves one that ended. Another client's job is no job (`not-found`), but to the admin. */
+  jobsCancel: call('run', jobId).returns(),
   /** The client has what an ended job made: it is kept 24 hours more, then removed with its files. */
-  jobsAck: call('manage', jobId).returns(),
+  jobsAck: call('run', jobId).returns(),
   /**
-   * The jobs of client `client` it has not acknowledged, in the order they were submitted; without `client`, every
-   * client's, as a client that replaces the worker needs to know that none runs or waits.
+   * The caller's jobs it has not acknowledged, in the order they were submitted; for the admin also every account's
+   * jobs queued or running, as a client that replaces the worker needs to know that none runs or waits.
    */
-  jobsList: call('manage', z.string().min(1).optional()).returns<JobSummary[]>(),
+  jobsList: call('run').returns<JobList>(),
+  /** Starts no new job until `queueResume`; those running go on. */
+  queuePause: call('manage').returns(),
+  queueResume: call('manage').returns(),
+  /**
+   * Cancels every queued and running job of `account` and drops its requested downloads, as for a person disabled while
+   * their kernel is not running.
+   */
+  cancelAccount: call('manage', z.string().min(1).max(100)).returns(),
+  /** Sets the accounts kernel client `id` may name. */
+  clientAccounts: call('manage', z.string().min(1), z.array(z.string().min(1).max(100)).max(10_000)).returns(),
+  /** Each account's GPU time and jobs since `since` (ms since the epoch): the caller's accounts', or for the admin every one's. */
+  usage: call('view', z.strictObject({ since: z.number().optional() })).returns<UsageTotal[]>(),
+  /** About how many GPU seconds a job of `model` takes here: the median of its last 20 jobs, else 30. */
+  estimateGpuSeconds: call('view', z.string().min(1)).returns<number>(),
   /** Whether backend `backend` would run `request`, as its `check` says. */
-  backendCheck: call('manage', z.string().min(1), askedRequestSchema).returns<CheckResult>(),
+  backendCheck: call('run', z.string().min(1), askedRequestSchema).returns<CheckResult>(),
   /** Backend `backend`'s own form of `request`; null when it has none. */
-  backendDescribe: call('manage', z.string().min(1), askedRequestSchema).returns<RequestDescription | null>(),
+  backendDescribe: call('run', z.string().min(1), askedRequestSchema).returns<RequestDescription | null>(),
   /**
    * Queues a download into the worker's own model library, a `DownloadRequest` its client made from a model of its
-   * library (checked by the worker as a plugin's is, `into` the models only); answers the download's id, or null when
-   * the library has the file's bytes already. Through the worker's queue, so its own mirror rules and network apply.
+   * library (checked by the worker as a plugin's is, `into` the models only), for `account` as `jobsSubmit` names it;
+   * answers the download's id, or null when the library has the file's bytes already. Through the worker's queue, so
+   * its own mirror rules and network apply. A kernel client's only asks for it (`downloadsRequested`) unless the admin
+   * lets anyone download (`downloadsAnyone`).
    */
-  downloadsStart: call('manage', json).returns<string | null>(),
+  downloadsStart: call('run', json, accountSchema.optional()).returns<string | null>(),
+  /** The downloads asked for and not yet started: the caller's accounts', or for the admin every one's. */
+  downloadsRequested: call('view').returns<RequestedDownload[]>(),
+  /** Starts a requested download, under the id it was asked for with. */
+  downloadsApprove: call('manage', z.string().min(1)).returns(),
+  /** Drops a requested download. */
+  downloadsDecline: call('manage', z.string().min(1)).returns(),
+  /** Whether a kernel client's download starts at once rather than waiting for the admin; kept on the worker's disk. */
+  downloadsAnyone: call('manage', z.boolean()).returns(),
   /**
    * Lists the store's file `sha256`, which the client sent as a model of its library that has no source to download
    * from, in the worker's library as `file` of its models folder, with what the client's library says of it.
    */
   libraryFromStore: call('manage', z.string().regex(/^[0-9a-f]{64}$/), z.string().min(1).max(500), json).returns(),
-  /** Turns shutting the machine down when idle on or off, and after how many minutes; kept on the worker's disk. */
+  /**
+   * Turns shutting the machine down when idle on or off, and after how many minutes; kept on the worker's disk. Turning
+   * it on is refused by a worker started with `--no-halt`.
+   */
   idleSettings: call(
     'manage',
     z.strictObject({
@@ -244,7 +329,7 @@ export const workerCalls = {
   ).returns(),
   /**
    * Shuts the machine down as soon as no job runs or waits, as when it reached its cost cap or the person quit the app
-   * asking for it, whether or not idle shutdown is on; turning idle shutdown off calls it off.
+   * asking for it, whether or not idle shutdown is on; turning idle shutdown off calls it off. Refused with `--no-halt`.
    */
   idleShutdown: call('manage').returns(),
 } satisfies CallTable

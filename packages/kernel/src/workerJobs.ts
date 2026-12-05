@@ -1,32 +1,58 @@
 /**
- * A worker's jobs: the runs its client submits, one at a time in the order they came, each with a journal
+ * A worker's jobs: the runs its clients submit for the accounts they act for, one at a time, each with a journal
  * `<jobs>/<job>.jsonl` of what happened to it. The journal outlives the client going away, the client restarting and
  * the worker restarting: a client replays a job from the first event it missed and fetches what the job made, which
- * the worker keeps in its store until the client acknowledges it, and a day longer.
+ * the worker keeps in its store until the client acknowledges it, and a day longer. A client reaches only its own jobs;
+ * the admin reaches every one.
+ *
+ * The queue takes turns between accounts, as one person's many jobs would otherwise shut out another's one (see `next`).
  */
 import { randomBytes } from 'node:crypto'
 import { link, mkdir, open, readdir, readFile, rm, truncate } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { GenerateRequest, Made, Progress } from '@picreation/plugin-api'
 import type { FileStore } from './fileStore'
+import type { Principal } from './shared/auth'
 import { KernelError } from './shared/rpc'
 import {
   inputsOf,
   mapInputs,
+  OWNER,
   STORED,
+  type Account,
   type JobEvent,
   type JobFile,
+  type JobList,
   type JobOutput,
   type JobRequest,
   type JobStatus,
   type JobSummary,
-  type WorkerClaim,
+  type QueuedJob,
 } from './shared/calls/worker'
+import type { UsageLine } from './workerUsage'
 
 /** How long a job and its files are kept once its client acknowledged it. */
 const ACKED_MS = 24 * 3600_000
 const ENDED: ReadonlySet<JobStatus> = new Set(['done', 'failed', 'cancelled', 'interrupted'])
 const INTERRUPTED = '远程机器重启时任务正在运行，已中断'
+/** How long after a job of a model ended the queued jobs of that model go first, so it is not loaded again. */
+const SAME_MODEL_MS = 60_000
+/** A job queued longer than this ends the same model's precedence, so nobody waits long for another's convenience. */
+const WAITED_MS = 2 * 60_000
+/** How many jobs one account may have queued at once. */
+const QUEUED_MAX = 20
+
+/** Who calls on the jobs: the client its token is, and whether it is the admin, who reaches every job. */
+export interface Caller {
+  client: string
+  admin: boolean
+}
+
+/** The caller of a call that came with `principal`: an in-process caller, with none, is the admin, as the owner. */
+export const callerOf = (principal: Principal | undefined): Caller => ({
+  client: principal?.id ?? 'owner',
+  admin: !principal || principal.scopes.includes('manage'),
+})
 
 /** An event as it is recorded, before it has its number and time. */
 type Happened = JobEvent extends infer E ? (E extends JobEvent ? Omit<E, 'seq' | 'at'> : never) : never
@@ -50,12 +76,15 @@ export interface JobsDeps {
   log(message: string): void
   /** A job was queued, started or ended, or a queued one removed: whether the worker is `busy` may have changed. */
   activity?(): void
+  /** A job that ran has ended, having held the GPU this long. */
+  ended?(usage: UsageLine): void
 }
 
 interface Job {
   id: string
   n: number
   client: string
+  account: Account
   /** The client's key it was submitted under (`submit`). */
   key?: string
   backend: string
@@ -93,6 +122,32 @@ function filesOf(outputs: JobOutput[]): string[] {
   return files
 }
 
+/** The model of the job that ended last, and when. */
+interface Ended {
+  model: string
+  at: number
+}
+
+/**
+ * The job of `queued`, in the order they came, to start next: of the account whose last start (`started`) is longest
+ * ago, its oldest. Just after a job of a model ended, the jobs of that model go first, chosen between the same way, so
+ * the model need not be loaded again; unless any job has waited too long already.
+ */
+function next(queued: Job[], started: ReadonlyMap<string, number>, ended: Ended | undefined, now: number): Job | undefined {
+  const window = ended !== undefined && now - ended.at <= SAME_MODEL_MS && !queued.some((job) => now - job.at > WAITED_MS)
+  const same = window ? queued.filter((job) => job.request.model === ended.model) : []
+  let pick: Job | undefined
+  let since = Infinity
+  for (const job of same.length ? same : queued) {
+    const last = started.get(job.account.id) ?? -Infinity
+    if (last < since) {
+      pick = job
+      since = last
+    }
+  }
+  return pick
+}
+
 export class WorkerJobs {
   readonly #deps: JobsDeps
   readonly #jobs = new Map<string, Job>()
@@ -100,8 +155,11 @@ export class WorkerJobs {
   #running: Running | undefined
   #n = 0
   #closed = false
-  /** The client the worker works for at present (`claim`), which alone may submit. */
-  #client: { id: string; name: string } | undefined
+  /** When each account's last job started, by its id. */
+  readonly #started = new Map<string, number>()
+  #ended: Ended | undefined
+  /** The admin paused the queue: no job starts. */
+  #paused = false
 
   constructor(deps: JobsDeps) {
     this.#deps = deps
@@ -147,6 +205,7 @@ export class WorkerJobs {
       id,
       n: first.n,
       client: first.client,
+      account: first.account ?? OWNER,
       ...(first.key === undefined ? {} : { key: first.key }),
       backend: first.backend,
       request: first.request,
@@ -205,35 +264,32 @@ export class WorkerJobs {
     return join(this.#deps.dir, `${id}.jsonl`)
   }
 
-  #job(id: string): Job {
+  /** Job `id` if `caller` may reach it; another client's is not found, so that it is not known to be there. */
+  #owned(id: string, caller: Caller): Job | undefined {
     const job = this.#jobs.get(id)
+    return job && (caller.admin || job.client === caller.client) ? job : undefined
+  }
+
+  #job(id: string, caller: Caller): Job {
+    const job = this.#owned(id, caller)
     if (!job) throw new KernelError('not-found', `远程机器上没有任务 ${id}`)
     return job
   }
 
   /**
-   * Makes `client` the one the worker works for, unless another is and `takeOver` is not asked: one computer at a time
-   * runs on a machine, and the one taken over from learns it at its next submit.
+   * Queues `request` on `backend` for `account` under `caller`'s `key`; its inputs must be in the store already. A key
+   * the client submitted before answers the job that made, as the client submits again when it did not hear the
+   * answer: it may have been lost with the connection, after the job was made.
    */
-  claim(client: string, name: string, takeOver: boolean): WorkerClaim {
-    if (this.#client && this.#client.id !== client && !takeOver) return { ok: false, by: this.#client.name }
-    this.#client = { id: client, name }
-    return { ok: true }
-  }
-
-  /**
-   * Queues `request` on `backend` for `client` under `key`; its inputs must be in the store already. A key the client
-   * submitted before answers the job that made, as the client submits again when it did not hear the answer: it may
-   * have been lost with the connection, after the job was made.
-   */
-  async submit(backend: string, request: JobRequest, client: string, key: string): Promise<string> {
+  async submit(backend: string, request: JobRequest, key: string, caller: Caller, account: Account): Promise<string> {
+    const { client } = caller
     const inputs = storedIn(request)
     const held = new Set(await this.#deps.store.has(inputs))
     // Looked for after the last wait, so the same submit come again meanwhile finds the job the first made.
     const made = [...this.#jobs.values()].find((job) => job.client === client && job.key === key)
     if (made) return made.id
-    const other = this.#client
-    if (other && other.id !== client) throw new KernelError('conflict', `远程机器正在被另一台电脑（${other.name}）使用`)
+    if (this.#queue.filter((job) => job.account.id === account.id).length >= QUEUED_MAX)
+      throw new KernelError('refused', '你的排队任务已达上限')
     const missing = inputs.filter((sha256) => !held.has(sha256))
     if (missing.length) throw new KernelError('refused', `远程机器上没有这些输入文件：${missing.join(', ')}`)
     const id = `j-${randomBytes(8).toString('hex')}`
@@ -241,6 +297,7 @@ export class WorkerJobs {
       id,
       n: this.#n++,
       client,
+      account,
       key,
       backend,
       request,
@@ -253,7 +310,7 @@ export class WorkerJobs {
       listeners: new Set(),
     }
     this.#jobs.set(id, job)
-    await this.#record(job, { type: 'queued', n: job.n, client, key, backend, request }).catch((error: unknown) => {
+    await this.#record(job, { type: 'queued', n: job.n, client, account, key, backend, request }).catch((error: unknown) => {
       this.#jobs.delete(id)
       throw error
     })
@@ -269,13 +326,17 @@ export class WorkerJobs {
   }
 
   #pump(): void {
-    if (this.#running || this.#closed) return
-    const job = this.#queue.shift()
+    if (this.#running || this.#closed || this.#paused) return
+    const now = this.#deps.now()
+    const job = next(this.#queue, this.#started, this.#ended, now)
     if (!job) return
+    this.#queue = this.#queue.filter((queued) => queued !== job)
+    this.#started.set(job.account.id, now)
     void this.#run(job)
       .catch((error: unknown) => this.#deps.log(`job ${job.id} could not be recorded: ${String(error)}`))
       .finally(() => {
         this.#running = undefined
+        this.#ended = { model: job.request.model, at: this.#deps.now() }
         this.#pump()
         this.#deps.activity?.()
       })
@@ -307,10 +368,17 @@ export class WorkerJobs {
         (made) => this.#keep(made),
       )
     } catch (error) {
-      if (signal.aborted) return this.#record(job, { type: 'cancelled', gpuSeconds: gpuSeconds() })
-      return this.#record(job, { type: 'failed', reason: error instanceof Error ? error.message : String(error), gpuSeconds: gpuSeconds() })
+      const held = this.#used(job, gpuSeconds())
+      if (signal.aborted) return this.#record(job, { type: 'cancelled', gpuSeconds: held })
+      return this.#record(job, { type: 'failed', reason: error instanceof Error ? error.message : String(error), gpuSeconds: held })
     }
-    await this.#record(job, { type: 'done', ...made, gpuSeconds: gpuSeconds() })
+    await this.#record(job, { type: 'done', ...made, gpuSeconds: this.#used(job, gpuSeconds()) })
+  }
+
+  /** Counts the `gpuSeconds` a job that ran held against its account; answers them. */
+  #used(job: Job, gpuSeconds: number): number {
+    this.#deps.ended?.({ account: job.account.id, job: job.id, gpuSeconds, model: job.request.model, ended: this.#deps.now() })
+    return gpuSeconds
   }
 
   /**
@@ -377,8 +445,8 @@ export class WorkerJobs {
    * Sends `listener` the events of `job` from number `from` on, then each as it happens, until the function returned
    * is called; `ended` is called once the job has ended and its last event was sent. Null for no such job.
    */
-  events(id: string, from: number, listener: (event: JobEvent) => void, ended: () => void): (() => void) | null {
-    const job = this.#jobs.get(id)
+  events(id: string, from: number, caller: Caller, listener: (event: JobEvent) => void, ended: () => void): (() => void) | null {
+    const job = this.#owned(id, caller)
     if (!job) return null
     for (const event of job.events) if (event.seq >= from) listener(event)
     // From the events written, not the status, which changes before its event is: an acknowledgement follows the end.
@@ -395,18 +463,18 @@ export class WorkerJobs {
   }
 
   /** The newest preview of a running job; null when there is none. */
-  preview(id: string): Uint8Array | null {
-    return this.#running?.job.id === id ? (this.#running.preview ?? null) : null
+  preview(id: string, caller: Caller): Uint8Array | null {
+    return this.#running?.job.id === id && this.#owned(id, caller) ? (this.#running.preview ?? null) : null
   }
 
   /** The SHA-256 of file `index` of what job `id` made; null when it made no such file. */
-  output(id: string, index: number): string | null {
-    return this.#jobs.get(id)?.files[index] ?? null
+  output(id: string, index: number, caller: Caller): string | null {
+    return this.#owned(id, caller)?.files[index] ?? null
   }
 
   /** Removes a queued job, journal and all; stops a running one, which then ends as cancelled. */
-  async cancel(id: string): Promise<void> {
-    const job = this.#job(id)
+  async cancel(id: string, caller: Caller): Promise<void> {
+    const job = this.#job(id, caller)
     if (this.#running?.job === job) return this.#running.stop.abort(new Error('已取消'))
     if (job.status !== 'queued') return
     this.#queue = this.#queue.filter((queued) => queued !== job)
@@ -420,17 +488,37 @@ export class WorkerJobs {
     for (const listener of job.listeners) listener(event)
   }
 
+  /** Cancels every job of account `account` queued or running. */
+  async cancelAccount(account: string): Promise<void> {
+    const admin: Caller = { client: 'owner', admin: true }
+    const running = this.#running?.job
+    for (const job of [...(running ? [running] : []), ...this.#queue]) if (job.account.id === account) await this.cancel(job.id, admin)
+  }
+
+  /** Starts no new job until `resume`. */
+  pause(): void {
+    this.#paused = true
+  }
+
+  resume(): void {
+    this.#paused = false
+    this.#pump()
+  }
+
   /** The client has what job `id` made: it is kept 24 hours more. */
-  async ack(id: string): Promise<void> {
-    const job = this.#job(id)
+  async ack(id: string, caller: Caller): Promise<void> {
+    const job = this.#job(id, caller)
     if (!ENDED.has(job.status)) throw new KernelError('conflict', '任务还没结束')
     if (job.acked === undefined) await this.#record(job, { type: 'acked' })
   }
 
-  /** Client `client`'s jobs it has not acknowledged, or with no `client` every client's, in the order they were submitted. */
-  list(client?: string): JobSummary[] {
-    return [...this.#jobs.values()]
-      .filter((job) => (client === undefined || job.client === client) && job.acked === undefined)
+  /**
+   * `caller`'s jobs it has not acknowledged, in the order they were submitted; for the admin also every account's job
+   * running or queued, the queued in the order they would start.
+   */
+  list(caller: Caller): JobList {
+    const jobs: JobSummary[] = [...this.#jobs.values()]
+      .filter((job) => job.client === caller.client && job.acked === undefined)
       .sort((a, b) => a.n - b.n)
       .map((job) => ({
         job: job.id,
@@ -440,6 +528,42 @@ export class WorkerJobs {
         at: job.at,
         ...(job.key === undefined ? {} : { key: job.key }),
       }))
+    if (!caller.admin) return { jobs }
+    const shown = (job: Job): Omit<QueuedJob, 'state'> => ({
+      id: job.id,
+      account: job.account,
+      kind: job.request.kind,
+      model: job.request.model,
+    })
+    const running = this.#running?.job
+    return {
+      jobs,
+      queue: [
+        ...(running ? [{ ...shown(running), state: 'running' as const }] : []),
+        ...this.#order().map((job, i) => ({ ...shown(job), state: 'queued' as const, position: i + 1 })),
+      ],
+    }
+  }
+
+  /**
+   * The queued jobs in the order `next` would start them if none came meanwhile, each as soon as the one before: an
+   * estimate, as how long each runs moves the window of its model.
+   */
+  #order(): Job[] {
+    const now = this.#deps.now()
+    const started = new Map(this.#started)
+    const running = this.#running?.job
+    let ended = running ? { model: running.request.model, at: now } : this.#ended
+    const left = [...this.#queue]
+    const order: Job[] = []
+    for (let job = next(left, started, ended, now); job; job = next(left, started, ended, now)) {
+      order.push(job)
+      left.splice(left.indexOf(job), 1)
+      // Later than every real start, each of which was at `now` at the latest.
+      started.set(job.account.id, now + order.length)
+      ended = { model: job.request.model, at: now }
+    }
+    return order
   }
 
   /**

@@ -9,7 +9,6 @@ import { SKILLS_DIR } from '@picreation/agent/skills'
 import type { LoginProvider, LogLevel, ModelEntry } from '@picreation/plugin-api'
 import { SYSTEM_PROMPT, type AgentModels } from '@picreation/agent'
 import { mkdir, stat } from 'node:fs/promises'
-import { hostname } from 'node:os'
 import { basename, join } from 'node:path'
 import { APP_MANIFEST, APP_NODE_TYPES } from './appManifest'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -111,7 +110,10 @@ import { registerRunTools } from './tools/run'
 import { ToolRegistry } from './tools/registry'
 import { Views } from './views'
 import { listedByWorker, sweepTakeovers, workerDispatch, workerRoutes } from './worker'
+import { WorkerClients } from './workerClients'
 import { WorkerJobs } from './workerJobs'
+import { DownloadRequests } from './workerRequests'
+import { WorkerUsage } from './workerUsage'
 import { haltMachine, IdleShutdown, underway } from './idleShutdown'
 import { workerCalls } from './shared/calls/worker'
 import { NEW_PROJECT, recordInstall, Workspace } from './workspace'
@@ -193,6 +195,11 @@ export type KernelOptions = CommonOptions &
          */
         worker: true
         projectsDir?: never
+        /**
+         * Never shuts its machine down, whoever asks: a server several people use stays up, as the owner set it up;
+         * no way to halt the machine is made at all.
+         */
+        noHalt?: boolean
       }
   )
 
@@ -204,6 +211,8 @@ export interface Kernel extends Api {
   readonly files: FileStore | null
   /** A worker's jobs, journaled in `<data>/jobs`; null for a kernel that is not a worker. */
   readonly jobs: WorkerJobs | null
+  /** A worker's clients besides the owner's computer (`workerClients.ts`); null for a kernel that is not a worker. */
+  readonly workerClients: WorkerClients | null
   /** Answers a call that came over HTTP, by name, with its arguments as they arrived; the calls above go through it too. */
   dispatch(name: string, args: unknown, ctx: CallContext): Promise<unknown>
   /** The file of one of the open project's assets; null for anything that is not an asset id. */
@@ -281,6 +290,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   // A worker's outputs outlive a restart, as its client may fetch them later, and sit on the data folder's disk.
   const requests = await RequestFolders.create(options.worker ? join(dataDir, 'requests') : undefined)
   const files = options.worker ? new FileStore(join(dataDir, 'store'), () => idle?.activity()) : null
+  const usage = options.worker ? new WorkerUsage(join(dataDir, 'usage.jsonl'), (message) => logs.add('kernel', 'warn', message)) : null
+  const workerClients = options.worker ? new WorkerClients(dataDir) : null
+  const requested = options.worker ? new DownloadRequests(join(dataDir, 'download-requests.json')) : null
   // Made before the GPU's arbiter, which tells it whose turn it is, and given the backends, made later, when it runs a job.
   const jobs = files
     ? new WorkerJobs({
@@ -292,6 +304,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         now: Date.now,
         log: (message) => logs.add('kernel', 'warn', message),
         activity: () => idle?.activity(),
+        ended: (line) => usage?.record(line),
       })
     : null
   const idle = jobs
@@ -306,8 +319,14 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
             envs: envs.list(),
           }),
         now: Date.now,
-        // Tests and the E2E run workers with the fake backend on the developer's own computer, which must stay on.
-        halt: options.fakeBackend ? async () => logs.add('kernel', 'info', 'a test worker does not shut its computer down') : haltMachine,
+        ...(options.worker && options.noHalt
+          ? {}
+          : {
+              // Tests and the E2E run workers with the fake backend on the developer's own computer, which must stay on.
+              halt: options.fakeBackend
+                ? async () => logs.add('kernel', 'info', 'a test worker does not shut its computer down')
+                : haltMachine,
+            }),
         changed: (state) => emit('idle', state),
         log: (message) => logs.add('kernel', 'info', message),
       })
@@ -609,7 +628,6 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     model: (id) => library.state().models.find((m) => m.id === id),
     mirrors: () => net().mirrors,
     downloadsChanged: () => emit('downloads', downloads()),
-    name: hostname(),
     enabled: () => preferences().remoteMachines,
     emit: (state) => emit('machines', state),
     log: (message) => logs.add('kernel', 'warn', message),
@@ -911,7 +929,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   } satisfies Handlers<typeof CALLS>
   const { calls, dispatch } = bindCalls(CALLS, handlers)
   const answer =
-    files && jobs && idle
+    files && jobs && idle && usage && workerClients && requested
       ? workerDispatch(
           bindCalls(
             workerCalls,
@@ -926,6 +944,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
               library,
               queue,
               idle,
+              clients: workerClients,
+              requests: requested,
+              usage,
               state: () => ({
                 backend: listedByWorker(backends.info(), library.list()),
                 models: { ...library.state(), updates: updates.current() },
@@ -939,6 +960,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
             }),
           ).dispatch,
           dispatch,
+          { clients: workerClients, queue, requests: requested },
         )
       : dispatch
   const admin = bindCalls(
@@ -958,6 +980,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...calls,
     files,
     jobs,
+    workerClients,
     dispatch: answer,
     importImage: importImage(parts),
     uploadProject: uploadProject(parts),
@@ -980,7 +1003,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     },
     download: (id) => prepared.get(id),
     share: (id, key) => shares.open(id, key),
-    authenticate: (token) => principals.verify(token),
+    // A worker's clients other than the owner's computer hold tokens of their own (`workerClients.ts`).
+    authenticate: (token) => principals.verify(token) ?? workerClients?.verify(token) ?? null,
     redeem: (code, name) => principals.redeem(code, name),
     onRevoke: (listener) => principals.onRevoke(listener),
     mcp: (request, principal) => mcp.fetch(request, principal),
@@ -1074,6 +1098,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       logs.add('kernel', 'error', `could not load the plugins: ${error instanceof Error ? error.message : String(error)}`),
     )
   await idle?.load()
+  await usage?.load()
+  await requested?.load()
   // Its queued jobs wait for their backends to start.
   await jobs?.open()
   const sweep = () =>
