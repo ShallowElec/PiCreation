@@ -159,7 +159,7 @@ export const SETTINGS = {
   canvas2d: {
     section: 'labs',
     label: '二维画布',
-    note: '正在开发的新画布：深灰点阵背景，星空只在画布为空和镜头远距离移动时出现。尚不完整。',
+    note: '正在开发的新画布：深灰点阵背景，星空只在画布为空和镜头飞向别处时出现。尚不完整。',
     synonyms: ['2D', '新画布', '点阵', '背景', '实验'],
     ...preference('canvas2d'),
   },

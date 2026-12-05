@@ -64,4 +64,14 @@ describe('flight', () => {
     end(view)
     expect(view.flight).toBe(0)
   })
+
+  it.each<[string, (view: View) => void, number]>([
+    ['a plain glide, however long, is a nudge', (view) => view.glide({ x: 100, y: 0, z: 1 }, 420), 0],
+    ['swinging into a picture is a flight', (view) => view.openDepth('a', 1, 460), 460],
+  ])('%s', (_, move, flight) => {
+    setMotion({ motion: 'normal', still: [] })
+    const view = new View()
+    move(view)
+    expect(view.flight).toBe(flight)
+  })
 })

@@ -34,7 +34,7 @@ export class View {
   viewport: Viewport = { w: 1, h: 1 }
   open: Open | null = null
   pulsed: Pulse | null = null
-  /** How long, in ms, the camera's flight under way takes in all (a glide, a fly, the depth opening or closing); 0 at rest. */
+  /** How long, in ms, the camera's flight under way takes in all (a `fly`, the depth opening or closing); 0 at rest and in a plain `glide`. */
   flight = 0
   /**
    * The room, in screen px from the window's edges, that something fixed in a corner takes (the minimap), so what
@@ -147,8 +147,13 @@ export class View {
 
   /** Moves the camera to `target` smoothly; an input during the move takes over from wherever it got to. */
   glide(target: Camera, ms = 320): void {
+    this.#glide(target, ms, false)
+  }
+
+  #glide(target: Camera, ms: number, flight: boolean): void {
     this.#tween(
       ms,
+      flight,
       () => ({ ...this.camera }),
       (from, k) => {
         this.camera = { x: from.x + (target.x - from.x) * k, y: from.y + (target.y - from.y) * k, z: from.z + (target.z - from.z) * k }
@@ -161,7 +166,7 @@ export class View {
    * user's, takes over: whatever was to follow the flight should then not happen.
    */
   fly(target: Camera, ms: number): Promise<boolean> {
-    this.glide(target, ms)
+    this.#glide(target, ms, true)
     return new Promise((resolve) => {
       this.#landing = resolve
     })
@@ -182,6 +187,7 @@ export class View {
     this.open = { node, depth: start, focus: layer, layer }
     this.#tween(
       ms * (1 - start),
+      true,
       () => start,
       (from, k) => {
         if (this.open) this.open = { ...this.open, depth: from + (1 - from) * k }
@@ -213,6 +219,7 @@ export class View {
     const start = this.open.depth
     this.#tween(
       ms * start,
+      true,
       () => start,
       (from, k) => {
         if (this.open) this.open = { ...this.open, depth: from * (1 - k) }
@@ -223,14 +230,15 @@ export class View {
     )
   }
 
-  #tween<T>(ms: number, init: () => T, step: (from: T, k: number) => void, done?: () => void): void {
+  /** A `flight` takes the camera somewhere else; a plain glide is a nudge where it already is, however long it takes. */
+  #tween<T>(ms: number, flight: boolean, init: () => T, step: (from: T, k: number) => void, done?: () => void): void {
     this.#land(false)
     cancelAnimationFrame(this.#animation)
     this.#zoomGoal = null
     const from = init()
     const t0 = performance.now()
     const length = duration('glide', Math.max(0, ms))
-    this.flight = length
+    if (flight) this.flight = length
     const frame = (now: number) => {
       const t = length === 0 ? 1 : Math.min(1, (now - t0) / length)
       step(from, ease(t))
