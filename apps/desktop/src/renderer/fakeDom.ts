@@ -60,6 +60,10 @@ class FakeNode {
   get children(): FakeNode[] {
     return this.childNodes.filter((n) => n.nodeType === 1)
   }
+  // React marks a select's options selected as it sets the select's value.
+  get options(): FakeNode[] {
+    return this.children.filter((n) => n.nodeName.toLowerCase() === 'option')
+  }
   get textContent(): string {
     return this.nodeType === 3 ? this.nodeValue : this.childNodes.map((n) => n.textContent).join('')
   }

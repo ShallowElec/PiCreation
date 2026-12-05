@@ -254,6 +254,18 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
         e.preventDefault()
         store.set({ openAgent: true })
       },
+      // Kept from the new picture's description, which takes the keys as it opens and would otherwise get the letter.
+      add: (e) => {
+        if (!store.state.preferences.canvas2d) return
+        e.preventDefault()
+        store.set({ openAdd: true })
+      },
+      selectTool: () => {
+        if (store.state.preferences.canvas2d) store.set({ tool: 'select' })
+      },
+      panTool: () => {
+        if (store.state.preferences.canvas2d) store.set({ tool: 'pan' })
+      },
       zoomReset: () => view.glide(zoomAt(view.camera, toScreen(view.camera, center()), 1 / view.camera.z)),
       zoomIn: () => view.glide(zoomAt(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, 1.5), 200),
       zoomOut: () => view.glide(zoomAt(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, 1 / 1.5), 200),

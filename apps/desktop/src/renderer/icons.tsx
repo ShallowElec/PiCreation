@@ -186,6 +186,43 @@ export const Plus = () => (
   </Icon>
 )
 
+/** Take one away: zoom out. */
+export const Minus = () => (
+  <Icon>
+    <path d="M5 12h14" />
+  </Icon>
+)
+
+/** A chevron pointing down: what opens a menu under or over it. */
+export const ChevronDown = () => (
+  <Icon size={14}>
+    <path d="m7 10 5 5 5-5" />
+  </Icon>
+)
+
+/** The pointer: the tool that selects. */
+export const Pointer = () => (
+  <Icon>
+    <path d="M6 4.5 18.5 11l-5.6 1.6-2.4 5.4L6 4.5Z" />
+  </Icon>
+)
+
+/** An open hand: the tool that pans. */
+export const Hand = () => (
+  <Icon>
+    <path d="M8 12.5V6.8a1.5 1.5 0 0 1 3 0V11m0-5.5V5a1.5 1.5 0 0 1 3 0v6m0-4.5a1.5 1.5 0 0 1 3 0V13c0 4-2.5 7-6.2 7-2.4 0-3.8-1-5.3-3.2L4.2 13.6a1.5 1.5 0 0 1 2.4-1.7L8 13.5" />
+  </Icon>
+)
+
+/** Three dots: more. */
+export const More = () => (
+  <Icon filled>
+    <circle cx="6" cy="12" r="1.4" />
+    <circle cx="12" cy="12" r="1.4" />
+    <circle cx="18" cy="12" r="1.4" />
+  </Icon>
+)
+
 /** Connect: two links joined. */
 export const Link = () => (
   <Icon>

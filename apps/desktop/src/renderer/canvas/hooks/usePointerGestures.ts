@@ -25,7 +25,7 @@ type Gesture =
 
 /** Controls with clicks of their own: the canvas neither captures the pointer there nor treats a double-click as its own. */
 const UI =
-  'button, input, textarea, select, label, .below, .bar, .ghost, .flyout, .corner, .pulled, .edge-chip, .menu, .frame-name, .minimap, .edit-bar, .edit-tool, .compare, .review, .scrub'
+  'button, input, textarea, select, label, .below, .bar, .ghost, .flyout, .corner, .pulled, .edge-chip, .menu, .frame-name, .minimap, .zoom-cluster, .edit-bar, .edit-tool, .compare, .review, .scrub'
 /** How close, in screen pixels, an edge has to come to another's to snap to it. */
 const SNAP_EDGE = 8
 /** The last part of a pan drag, in ms, whose speed the canvas keeps when let go. */
@@ -192,8 +192,11 @@ export function usePointerGestures(input: Gestures) {
       else view.closeDepth()
       return
     }
-    // Editing one picture, the canvas only moves: the picture's own tools take the pointer before it gets here.
-    if (e.button === 1 || e.button === 2 || (e.button === 0 && (space.current || editingRef.current))) {
+    // Editing one picture, the canvas only moves: the picture's own tools take the pointer before it gets here. The pan
+    // tool pans from anywhere, as a design tool's hand does; the old canvas has no tools, whatever was picked on the 2D one.
+    const panTool = store.state.preferences.canvas2d && store.state.tool === 'pan'
+    const panning = space.current || editingRef.current || panTool
+    if (e.button === 1 || e.button === 2 || (e.button === 0 && panning)) {
       e.preventDefault()
       rootRef.current?.setPointerCapture(e.pointerId)
       track({ kind: 'pan', last: at, trail: [{ t: e.timeStamp, at }] })

@@ -1,0 +1,240 @@
+/**
+ * Where the camera is and where it can go: the view menu (zoom, fitting, the groups in turn, back and forward, the saved
+ * views, tidying), which the ✦ row's 视图 opens, and on the 2D canvas the zoom pill in the bottom-right corner.
+ */
+import { useCallback, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
+import { readFrame } from '@picreation/kernel/shared/frame'
+import { APP } from '@picreation/kernel/shared/nodeTypes'
+import { savedViews } from '@picreation/kernel/shared/savedView'
+import { tidyMoves } from '@picreation/kernel/shared/tidy'
+import * as act from '../actions'
+import { zoomAt } from '../canvas/camera'
+import { useNavigation, type Navigation } from '../canvas/navigation'
+import { useView, type View } from '../canvas/view'
+import * as icon from '../icons'
+import { isEnter } from '../keys'
+import { chordText } from '../keymap'
+import { useKeymap, useKeyOf } from '../registry'
+import { holds, useStore, type Store } from '../store'
+import { Flyout } from './Flyout'
+
+/** A row of a menu: what it does, and its key at the right. */
+export function Item({
+  children,
+  hint,
+  onClick,
+  disabled,
+  tip,
+}: {
+  children: ReactNode
+  hint?: string
+  onClick: (e: MouseEvent<HTMLButtonElement>) => void
+  disabled?: boolean
+  /** Why it cannot be used now, shown while the pointer rests on it. */
+  tip?: string | undefined
+}) {
+  return (
+    <button className="item" onClick={onClick} disabled={disabled} data-tip={tip}>
+      <span>{children}</span>
+      {hint && <kbd>{hint}</kbd>}
+    </button>
+  )
+}
+
+/** The camera's zoom in percent, read on its own so that a zoom renders only what shows it. */
+export function Zoomed({ view, children }: { view: View; children: (percent: number) => ReactNode }) {
+  return children(useView(view, (v) => Math.round(v.camera.z * 100)))
+}
+
+/**
+ * Where the camera is and where it can go: zoom, fitting, the groups in turn, back and forward, the saved views; and
+ * tidying the canvas.
+ */
+export function ViewMenu({ store, view, navigation, close }: { store: Store; view: View; navigation: Navigation; close: () => void }) {
+  const selection = useStore(store, (s) => s.focus.selection)
+  const groups = useStore(store, (s) => Object.values(s.doc.nodes).some((n) => readFrame(n)))
+  const canBack = useNavigation(navigation, (n) => n.canBack)
+  const canForward = useNavigation(navigation, (n) => n.canForward)
+  const keyOf = useKeyOf(store)
+  const middle = () => ({ x: view.viewport.w / 2, y: view.viewport.h / 2 })
+  const noGroups = groups ? undefined : '画布上还没有编组'
+  const doc = useStore(store, (s) => s.doc)
+  const tidied = useMemo(() => tidyMoves(doc, 'canvas')?.length === 0, [doc])
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  return (
+    <Flyout close={close}>
+      <h3>
+        <Zoomed view={view}>{(percent) => `缩放 ${percent}%`}</Zoomed>
+      </h3>
+      <Item hint={keyOf('zoomIn')} onClick={() => view.glide(zoomAt(view.camera, middle(), 1.5), 200)}>
+        放大
+      </Item>
+      <Item hint={keyOf('zoomOut')} onClick={() => view.glide(zoomAt(view.camera, middle(), 1 / 1.5), 200)}>
+        缩小
+      </Item>
+      <Item hint={keyOf('zoomReset')} onClick={() => view.glide(zoomAt(view.camera, middle(), 1 / view.camera.z))}>
+        100%
+      </Item>
+      <hr />
+      <Item hint={keyOf('fitAll')} onClick={() => navigation.fitAll()}>
+        显示全部
+      </Item>
+      <Item
+        hint={keyOf('fitSelection')}
+        onClick={() => navigation.fitSelection()}
+        disabled={!selection}
+        tip={selection ? undefined : '没有选中的'}
+      >
+        显示所选
+      </Item>
+      <hr />
+      <Item hint={keyOf('previousGroup')} onClick={() => navigation.group(-1)} disabled={!groups} tip={noGroups}>
+        上一组
+      </Item>
+      <Item hint={keyOf('nextGroup')} onClick={() => navigation.group(1)} disabled={!groups} tip={noGroups}>
+        下一组
+      </Item>
+      <hr />
+      <Item hint={keyOf('back')} onClick={() => navigation.back()} disabled={!canBack} tip={canBack ? undefined : '没有可后退的'}>
+        后退
+      </Item>
+      <Item
+        hint={keyOf('forward')}
+        onClick={() => navigation.forward()}
+        disabled={!canForward}
+        tip={canForward ? undefined : '没有可前进的'}
+      >
+        前进
+      </Item>
+      {mayEdit && (
+        <>
+          <hr />
+          <Item hint={keyOf('tidy')} onClick={() => act.tidy(doc, 'canvas')} disabled={tidied} tip={tidied ? '已经整理好了' : undefined}>
+            整理画布
+          </Item>
+        </>
+      )}
+      <SavedViews store={store} navigation={navigation} />
+      <p className="quiet">鼠标滚轮或双指捏合缩放，鼠标侧键后退和前进</p>
+    </Flyout>
+  )
+}
+
+/**
+ * The project's saved views: saving what the window shows, and each view to go back to (⌥1–⌥9 for the first nine),
+ * rename in place or delete. Each change is a command, so undo takes it back.
+ */
+function SavedViews({ store, navigation }: { store: Store; navigation: Navigation }) {
+  const doc = useStore(store, (s) => s.doc)
+  const views = useMemo(() => savedViews(doc), [doc])
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const chords = useKeymap(store).find((b) => b.plugin === APP && b.command === 'savedView')?.keys ?? []
+  const [renaming, setRenaming] = useState<string | null>(null)
+  if (!mayEdit && views.length === 0) return null
+  return (
+    <>
+      <hr />
+      {mayEdit && <Item onClick={() => void act.saveView(store, navigation.here())}>保存当前视图</Item>}
+      {views.map((v, i) => {
+        const chord = chords[i]
+        return (
+          <div key={v.id} className="saved-view">
+            {renaming === v.id ? (
+              <RenameField
+                name={v.name}
+                label="视图名称"
+                done={(name) => {
+                  setRenaming(null)
+                  if (name && name !== v.name) void act.rename(v.id, name)
+                }}
+              />
+            ) : (
+              <Item hint={chord ? chordText(chord) : ''} onClick={() => navigation.show(v.rect)}>
+                {v.name}
+              </Item>
+            )}
+            {mayEdit && (
+              <>
+                <icon.IconButton small label="重命名" onClick={() => setRenaming(v.id)}>
+                  <icon.Pencil />
+                </icon.IconButton>
+                <icon.IconButton small label="删除视图" onClick={() => void act.remove([v.id])}>
+                  <icon.Trash />
+                </icon.IconButton>
+              </>
+            )}
+          </div>
+        )
+      })}
+    </>
+  )
+}
+
+/** A name being edited: Enter or leaving the field keeps it, Esc puts the old one back and keeps the panel open. */
+export function RenameField({ name, label, done }: { name: string; label: string; done: (name: string) => void }) {
+  return (
+    <input
+      className="rename"
+      aria-label={label}
+      defaultValue={name}
+      autoFocus
+      onFocus={(e) => e.currentTarget.select()}
+      onBlur={(e) => done(e.currentTarget.value.trim())}
+      onKeyDown={(e) => {
+        if (isEnter(e)) e.currentTarget.blur()
+        if (e.key === 'Escape') {
+          // Esc here only ends the edit: the panel and the canvas, which take it from the window too, must not see it.
+          e.stopPropagation()
+          e.currentTarget.value = name
+          e.currentTarget.blur()
+        }
+      }}
+    />
+  )
+}
+
+/**
+ * The 2D canvas's zoom pill under the minimap (the `canvas2d` preference): the minimap's toggle while there is a map
+ * (`map` says whether it shows), zoom out, the zoom itself, which opens the view menu above the pill, zoom in, and fit
+ * everything.
+ */
+export function ZoomCluster({ store, view, navigation, map }: { store: Store; view: View; navigation: Navigation; map: boolean | null }) {
+  const [menu, setMenu] = useState(false)
+  const close = useCallback(() => setMenu(false), [])
+  const keyOf = useKeyOf(store)
+  const zoom = (by: number) => view.glide(zoomAt(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 }, by), 200)
+  const mapLabel = `${map ? '收起小地图' : '展开小地图'} ${keyOf('minimap')}`
+  return (
+    <div className="zoom-cluster cluster">
+      {map !== null && (
+        <button
+          className={`icon-button small${map ? ' on' : ''}`}
+          aria-label={mapLabel}
+          data-tip={mapLabel}
+          aria-pressed={map}
+          onClick={() => act.savePreferences(store, { minimap: map ? 'hidden' : 'shown' })}
+        >
+          <icon.Minimap />
+        </button>
+      )}
+      <icon.IconButton small label={`缩小 ${keyOf('zoomOut')}`} onClick={() => zoom(1 / 1.5)}>
+        <icon.Minus />
+      </icon.IconButton>
+      <Zoomed view={view}>
+        {(percent) => (
+          <button className="zoom-percent" aria-label={`视图 ${percent}%`} aria-expanded={menu} onClick={() => setMenu(!menu)}>
+            {percent}%
+            <icon.ChevronDown />
+          </button>
+        )}
+      </Zoomed>
+      <icon.IconButton small label={`放大 ${keyOf('zoomIn')}`} onClick={() => zoom(1.5)}>
+        <icon.Plus />
+      </icon.IconButton>
+      <icon.IconButton small label={`显示全部 ${keyOf('fitAll')}`} onClick={() => navigation.fitAll()}>
+        <icon.Viewfinder />
+      </icon.IconButton>
+      {menu && <ViewMenu store={store} view={view} navigation={navigation} close={close} />}
+    </div>
+  )
+}

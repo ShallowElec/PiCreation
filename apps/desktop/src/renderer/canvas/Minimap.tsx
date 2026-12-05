@@ -36,8 +36,12 @@ import {
 import type { Navigation } from './navigation'
 import { useView, type View } from './view'
 
-/** The map's distance from the window's right and bottom edges, as `.minimap` in shell.css places it. */
+/**
+ * The map's distance from the window's right and bottom edges, as `.minimap` in shell.css places it; on the 2D canvas
+ * (canvas2d.css) it stands over the zoom pill, which holds its toggle instead of the map's own button.
+ */
 const EDGE = { right: 24, bottom: 20 }
+const EDGE_2D = { right: 16, bottom: 60 }
 /** The fold button's side and the map's corner radius, as shell.css sizes them. */
 const BUTTON = 34
 const RADIUS = 14
@@ -60,6 +64,7 @@ interface Props {
 
 export function Minimap({ store, view, navigation, pictures, frames }: Props) {
   const setting = useStore(store, (s) => s.preferences.minimap)
+  const canvas2d = useStore(store, (s) => s.preferences.canvas2d)
   const viewport = useView(view, (v) => v.viewport)
   const shown = mapShown(setting, { pictures, frames }, viewport)
   const size = mapSize(viewport)
@@ -77,11 +82,14 @@ export function Minimap({ store, view, navigation, pictures, frames }: Props) {
 
   // The corner it takes, so a bar brought into sight stops above it.
   useLayoutEffect(() => {
-    view.insets.bottomRight = { w: EDGE.right + (shown ? size.w : BUTTON), h: EDGE.bottom + (shown ? size.h : BUTTON) }
+    // The zoom pill under the 2D canvas's map is about as wide as the map, and stays when the map folds.
+    view.insets.bottomRight = canvas2d
+      ? { w: EDGE_2D.right + size.w, h: EDGE_2D.bottom + (shown ? size.h : 0) }
+      : { w: EDGE.right + (shown ? size.w : BUTTON), h: EDGE.bottom + (shown ? size.h : BUTTON) }
     return () => {
       view.insets.bottomRight = { w: 0, h: 0 }
     }
-  }, [view, shown, size.w, size.h])
+  }, [view, shown, size.w, size.h, canvas2d])
 
   return (
     <div className={`minimap${open ? ' open' : ''}`}>

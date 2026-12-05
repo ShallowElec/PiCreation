@@ -219,6 +219,15 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     local,
   })
 
+  // A and the rail's ＋ start a new picture in the middle of the window, where nothing else holds the canvas.
+  const adding = useStore(store, (s) => s.openAdd)
+  useEffect(() => {
+    if (!adding) return
+    store.set({ openAdd: false })
+    if (!view.open && !projectsRef.current.shown && !editingRef.current && !comparingRef.current) startDraft(center())
+  }, [adding, store, view, editingRef, startDraft, center])
+  const panTool = useStore(store, (s) => s.preferences.canvas2d && s.tool === 'pan')
+
   const projectDir = useStore(store, (s) => s.project.dir)
   useLayoutEffect(() => navigation.setScope(projects.shown ? null : projectDir), [navigation, projects.shown, projectDir])
   useLayoutEffect(() => {
@@ -370,7 +379,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   return (
     <div
       ref={rootRef}
-      className={`canvas${editing ? ' editing' : ''}${comparing ? ' comparing' : ''}${review ? ' reviewing' : ''}${onlyLiked ? ' only-liked' : ''}${projects.shown ? ' in-library' : ''}${mayEdit ? '' : ' read-only'}`}
+      className={`canvas${editing ? ' editing' : ''}${comparing ? ' comparing' : ''}${review ? ' reviewing' : ''}${onlyLiked ? ' only-liked' : ''}${projects.shown ? ' in-library' : ''}${mayEdit ? '' : ' read-only'}${panTool ? ' pan-tool' : ''}`}
       style={{ perspective: PERSPECTIVE }}
       {...pointerHandlers}
       {...bring.handlers}
