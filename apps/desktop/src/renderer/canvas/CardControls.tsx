@@ -43,12 +43,18 @@ export interface CardActions extends NodeActions {
 /**
  * The width, in world px, each part of the control row reads well at: the stepper, 模型 and 运行于 at the least they
  * shrink to, 档位, 比例 or 时长, ⚙, and the run button with its word and estimate. The row is one row only on a card
- * that holds them all, gaps and padding included; on a narrower one 模型 and 运行于 take the first row of two.
+ * that holds them all, gaps and padding included; on a narrower one 模型 and 运行于 take the first row of two. A second
+ * row too narrow still drops the run button's word, which its icon and tooltip still say, before its estimate.
  */
-const READS = { count: 68, model: 72, place: 72, tier: 56, shape: 60, more: 26, run: 120 }
+const READS = { count: 68, model: 72, place: 72, tier: 40, shape: 48, more: 26, run: 120 }
 /** The gap between two parts of the row, and the card's padding on both sides of it. */
 const GAP = 6
 const PAD = 24
+/** Whether parts of `widths` fit in one row of a card `w` wide. */
+const fits = (widths: (number | false)[], w: number) => {
+  const shown = widths.filter((n) => n !== false)
+  return shown.reduce((a, b) => a + b, 0) + GAP * (shown.length - 1) + PAD <= w
+}
 /** The most results the strip shows, the newest; 全部 reviews them all. */
 const STRIP = 8
 /** How many pictures or clips one run may make. */
@@ -140,12 +146,15 @@ function PlaceChoice({ store, recipe, close }: { store: Store; recipe: Recipe; c
   )
 }
 
-/** A chip's value, cut short with an ellipsis rather than wrapped, after its icon and before the chevron. */
-const Value = ({ icon, children }: { icon?: ReactNode; children: ReactNode }) => (
+/**
+ * A chip's value, cut short with an ellipsis rather than wrapped, after its icon and, on 模型 and 运行于, before the
+ * chevron; the short ones go without, as the design draws them, which leaves them their value's room.
+ */
+const Value = ({ icon, children, short }: { icon?: ReactNode; children: ReactNode; short?: boolean }) => (
   <>
     {icon}
     <span className="card2d-value">{children}</span>
-    <ChevronDown />
+    {!short && <ChevronDown />}
   </>
 )
 
@@ -212,17 +221,17 @@ export function ControlRow({
     </span>
   )
   const tier = tiered && (
-    <Chip label={<Value>{tierName(recipe.tier)}</Value>} title={`档位：${tierName(recipe.tier)}，质量和速度`}>
+    <Chip label={<Value short>{tierName(recipe.tier)}</Value>} title={`档位：${tierName(recipe.tier)}，质量和速度`}>
       {(close) => <TierItems model={model} recipe={recipe} set={set} close={close} />}
     </Chip>
   )
   // A video's length takes its shape's place on the card; ⚙ still changes its shape.
   const shape = video ? (
-    <Chip label={<Value>{`${recipe.duration} 秒`}</Value>} title={`视频时长 ${recipe.duration} 秒`}>
+    <Chip label={<Value short>{`${recipe.duration} 秒`}</Value>} title={`视频时长 ${recipe.duration} 秒`}>
       {(close) => <DurationItems model={model} recipe={recipe} set={set} close={close} />}
     </Chip>
   ) : (
-    <Chip label={<Value>{shapeOf(recipe.width, recipe.height)}</Value>} title={`尺寸 ${recipe.width}×${recipe.height}`}>
+    <Chip label={<Value short>{shapeOf(recipe.width, recipe.height)}</Value>} title={`尺寸 ${recipe.width}×${recipe.height}`}>
       {(close) => <SizeItems model={model} recipe={recipe} set={set} close={close} />}
     </Chip>
   )
@@ -232,12 +241,9 @@ export function ControlRow({
     </button>
   )
   // The run button counts whether it shows or not, so a card keeps its rows as it is selected or left.
-  const widths = [READS.count, READS.model, placed && READS.place, tiered && READS.tier, READS.shape, READS.more, READS.run].filter(
-    (n) => n !== false,
-  )
-  const oneRow = widths.reduce((a, b) => a + b, 0) + GAP * (widths.length - 1) + PAD <= w
+  const rest = [READS.count, tiered && READS.tier, READS.shape, READS.more, READS.run]
   // The first row is laid out apart from the rest, so the second never borrows its leftover width.
-  return oneRow ? (
+  return fits([READS.model, placed && READS.place, ...rest], w) ? (
     <div className="card2d-row">
       {count}
       {shared}
@@ -249,7 +255,7 @@ export function ControlRow({
   ) : (
     <>
       <div className="card2d-row">{shared}</div>
-      <div className="card2d-row">
+      <div className={fits(rest, w) ? 'card2d-row' : 'card2d-row tight'}>
         {count}
         {tier}
         {shape}

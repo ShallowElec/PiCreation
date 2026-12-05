@@ -425,13 +425,17 @@
 }
 
 /*
- * Every chip gives up width rather than wrap or spill out of the card: 档位, 比例 and 时长 first, down to 40 px, then the
- * run button, down to 96; 模型 and 运行于 take what is left, each at least 72.
+ * Every chip gives up width with an ellipsis rather than wrap or spill out of the card, the run button's word first,
+ * down to 96 px; 模型 and 运行于 take what is left, each at least 72. A row too tight (ControlRow) drops that word.
  */
 .card2d-row .chip-wrap {
-  flex: 0 3 auto;
+  flex: 0 1 auto;
   display: flex;
-  min-width: 40px;
+  min-width: 0;
+}
+
+.card2d-row.tight .card2d-run .card2d-value {
+  display: none;
 }
 
 .card2d-row .chip {
@@ -564,7 +568,7 @@
  * chip of what keeps the recipe from running. A run blocked by where it runs is greyed; its click goes to the fix.
  */
 .card2d-go {
-  flex: 0 1 auto;
+  flex: 0 10 auto;
   min-width: 96px;
   margin-left: auto;
   display: inline-flex;

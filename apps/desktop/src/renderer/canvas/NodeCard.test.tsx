@@ -286,16 +286,19 @@ it.each<[string, Partial<ComponentProps<typeof PictureCard>>, Scope[], { field: 
 })
 
 it.each([
-  [320, [''], 2],
-  [471, [''], 2],
-  [472, [''], 1],
-  [533, ['fast', 'high'], 2],
-  [534, ['fast', 'high'], 1],
-])('a card %i px wide, of a model with tiers %j, lays its controls out in %i rows', async (w, tiers, rows) => {
+  [300, [''], ['card2d-row', 'card2d-row tight']],
+  [320, [''], ['card2d-row', 'card2d-row']],
+  [459, [''], ['card2d-row', 'card2d-row']],
+  [460, [''], ['card2d-row']],
+  [320, ['fast', 'high'], ['card2d-row', 'card2d-row tight']],
+  [350, ['fast', 'high'], ['card2d-row', 'card2d-row']],
+  [505, ['fast', 'high'], ['card2d-row', 'card2d-row']],
+  [506, ['fast', 'high'], ['card2d-row']],
+])('a card %i px wide, of a model with tiers %j, lays its controls out in the rows %j', async (w, tiers, rows) => {
   const info = { ...backend, models: [{ ...backend.models[0], tiers }] }
   const page = mount(soloCard(storeWith(picture({ size: w }), [], undefined, info), { rect: { x: 0, y: 0, w, h: 240 } }))
   await page.settle()
-  expect(page.tagged('div').filter((a) => a.class === 'card2d-row')).toHaveLength(rows)
+  expect(page.tagged('div').flatMap((a) => (a.class?.startsWith('card2d-row') ? [a.class] : []))).toEqual(rows)
 })
 
 it('the count stepper asks for one more picture per run', async () => {
