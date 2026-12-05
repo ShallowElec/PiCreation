@@ -5,23 +5,17 @@
  * quitting asks about, `quitGuard.ts`), or work under way that stopping would cut short: a run, an agent turn or a
  * download. It starts again before the window comes back to 本机.
  */
-import type { RunState } from '@picreation/kernel/shared/api'
+import type { Work } from '@picreation/kernel/shared/admin'
 import type { Principal } from '@picreation/kernel/shared/auth'
 import { staysBilling, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
-import type { DownloadGroup } from '@picreation/kernel/shared/models'
 
-/** What could rely on the kernel besides the window. */
-export interface Reliance {
+/** What could rely on the kernel besides the window: who reaches it, and the work under way on it. */
+export interface Reliance extends Work {
   /** The tokens the kernel issued (`tokens.list`). */
   tokens: Principal[]
   /** Whether remote access is on, which lets other devices reach it. */
   remote: boolean
   machines: MachineInfo[]
-  /** The open project's runs, as on `runs`. */
-  runs: Pick<RunState, 'state'>[]
-  /** The built-in agent's turns under way. */
-  turns: number
-  downloads: Pick<DownloadGroup, 'state'>[]
 }
 
 /** Whether something besides the window relies on the kernel at `now`, so it must keep running. */
