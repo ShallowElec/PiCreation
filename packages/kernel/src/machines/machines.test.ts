@@ -1759,6 +1759,43 @@ it('runs the pictures of a second computer on the machine beside the first one�
   expect(a.machines.list()[0]?.state).toEqual({ state: 'connected' })
 })
 
+it('refuses to change how a machine is reached while a job of another computer’s runs there, staying connected', async () => {
+  relay = await startRelay(server.port)
+  const a = await client()
+  await added(a)
+  const b = await client()
+  const machine = await b.machines.add({ name: '机房', transport: { kind: 'direct', url: relay.url, token: TOKEN }, billed: false })
+  await reaches(b, machine.id, 'connected')
+  const cancel = new AbortController()
+  const { ran, done } = generate(a, job(400), { signal: cancel.signal })
+  await ran.handed
+  const change = vi.fn(async () => ({ kind: 'direct' as const, url: relay.url, token: TOKEN }))
+
+  await expect(b.machines.machine(machine.id).rework(change)).rejects.toMatchObject({ code: 'conflict' })
+  expect(change).not.toHaveBeenCalled()
+  expect(b.machines.list()[0]?.state).toEqual({ state: 'connected' })
+  cancel.abort()
+  await done.catch(() => undefined)
+})
+
+it('connects a machine again as it was reached when changing that fails, disconnected meanwhile', async () => {
+  relay = await startRelay(server.port)
+  const c = await client()
+  const machine = await added(c)
+  let meanwhile: unknown
+
+  await expect(
+    c.machines.machine(machine.id).rework(async () => {
+      meanwhile = c.machines.list()[0]?.state
+      throw new Error('the server did not start')
+    }),
+  ).rejects.toThrow('the server did not start')
+
+  expect(meanwhile).toEqual({ state: 'disconnected' })
+  await reaches(c, machine.id, 'connected')
+  expect(c.machines.list()[0]?.transport).toEqual({ kind: 'direct', url: relay.url })
+})
+
 /** A web server of model files by path; any other path answers slowly, a byte at a time, so its download stays under way. */
 async function fileServer(files: Record<string, Buffer>) {
   const gets: { path: string; authorization?: string }[] = []
