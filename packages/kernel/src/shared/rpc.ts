@@ -18,6 +18,12 @@ export const STATUS: Record<ErrorCode, number> = {
   internal: 500,
 }
 
+/**
+ * The `code` a server's gateway answers, with 503, for a project whose kernel has stopped: only opening the project's
+ * page again starts it, so a page that hears it stops trying. Not an ErrorCode, since no kernel says it.
+ */
+export const PAUSED_CODE = 'paused'
+
 /** A failure the kernel can name. Anything else a call throws is a bug, and answers `internal`. */
 export class KernelError extends Error {
   readonly code: ErrorCode

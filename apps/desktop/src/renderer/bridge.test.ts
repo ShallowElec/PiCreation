@@ -4,6 +4,7 @@ import { api, start, uploadProject } from './bridge'
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  vi.useRealTimers()
 })
 
 it('leaves out an optional argument the call was not given, which JSON would send as a refused null', async () => {
@@ -52,4 +53,38 @@ it('checks the protocol and opens the event stream under the page’s base', asy
   )
   await start()
   expect([underBase(fetch.mock.calls[0]?.[0] ?? ''), underBase(streams[0] ?? '')]).toEqual(['/p/x/hello', '/p/x/events'])
+})
+
+it.each([
+  ['paused, and stops trying', { error: '这个项目已暂停，请重新打开页面', code: 'paused' }, ['offline', 'paused'], 1],
+  ['lost, and tries again while the kernel starts', { error: '正在准备这个项目', code: 'unavailable' }, ['offline'], 2],
+])('when the event stream drops and the server answers %s', async (_, said, heard, streams) => {
+  vi.resetModules()
+  const bridge = await import('./bridge')
+  let dropped = false
+  const answer = () => (dropped ? Response.json(said, { status: 503 }) : Response.json({ protocol: PROTOCOL }))
+  vi.stubGlobal('fetch', () => Promise.resolve(answer()))
+  const opened: Record<string, () => void>[] = []
+  vi.stubGlobal(
+    'EventSource',
+    class {
+      on: Record<string, () => void> = {}
+      constructor() {
+        opened.push(this.on)
+      }
+      addEventListener(type: string, listener: () => void) {
+        this.on[type] = listener
+        if (type === 'open' && opened.length === 1) queueMicrotask(listener)
+      }
+      close() {}
+    },
+  )
+  const states: string[] = []
+  bridge.onConnection((state) => states.push(state))
+  await bridge.start()
+  vi.useFakeTimers()
+  dropped = true
+  opened[0]?.['error']?.()
+  await vi.advanceTimersByTimeAsync(1000)
+  expect([states, opened.length]).toEqual([heard, streams])
 })

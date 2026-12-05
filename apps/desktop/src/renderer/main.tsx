@@ -7,6 +7,7 @@ import { createRoot } from 'react-dom/client'
 import { Canvas } from './canvas/Canvas'
 import { Navigation } from './canvas/navigation'
 import { View } from './canvas/view'
+import { ConnectionNotice } from './chrome/ConnectionNotice'
 import { Corners } from './chrome/Corners'
 import { FileBrowser } from './chrome/FileBrowser'
 import { motionOff, setMotion } from './motion'
@@ -19,6 +20,7 @@ function App({ store }: { store: Store }) {
   const [view] = useState(() => new View())
   const [navigation] = useState(() => new Navigation(view))
   const online = useStore(store, (s) => s.online)
+  const paused = useStore(store, (s) => s.paused)
   return (
     <>
       <Stage store={store} view={view}>
@@ -26,7 +28,7 @@ function App({ store }: { store: Store }) {
       </Stage>
       <Corners store={store} view={view} navigation={navigation} />
       <FileBrowser />
-      {!online && <p className="offline">与内核的连接断开了，正在重连…</p>}
+      <ConnectionNotice online={online} paused={paused} />
     </>
   )
 }

@@ -209,7 +209,8 @@ async function startKernel(token: string, asked: number): Promise<number> {
       if (report.type === 'ready') resolve(report.port)
       else if (report.type === 'failed') reject(new Error(report.message))
       else if (report.type === 'keychain') void answerKeychain(child, report)
-      else applyProxy(report.proxy).catch((error: unknown) => console.error('[proxy] could not apply the proxy:', error))
+      else if (report.type === 'proxy')
+        applyProxy(report.proxy).catch((error: unknown) => console.error('[proxy] could not apply the proxy:', error))
     })
     child.once('exit', (code, signal) => {
       kernel = null
