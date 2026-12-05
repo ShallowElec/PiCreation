@@ -4,7 +4,7 @@ import type * as FsPromises from 'node:fs/promises'
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { tmpdir } from 'node:os'
+import { tmpdir, uptime } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Choice, ModelEntry } from '@picreation/plugin-api'
@@ -526,6 +526,9 @@ it('tells its client its port, token and protocol in a file only its user can re
   await expect(stat(file)).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
+/** A lock as worker `pid` on this machine would write it (see `lock.ts`). */
+const lockOf = (pid: number) => `${pid}\nmachine\n${Math.round(Date.now() - uptime() * 1000)}\nhost\n`
+
 it('refuses a second worker on its data folder, naming the first one’s pid', async () => {
   const data = await mkdtemp(join(dir, 'locked-'))
   const unlock = await lockWorker(data)
@@ -538,7 +541,7 @@ it('refuses a second worker on its data folder, naming the first one’s pid', a
 it('takes over the lock of a worker that died', async () => {
   const data = await mkdtemp(join(dir, 'stale-'))
   const { pid } = spawnSync(process.execPath, ['-e', ''])
-  await writeFile(join(data, 'worker.pid'), String(pid))
+  await writeFile(join(data, 'worker.pid'), lockOf(pid))
   const unlock = await lockWorker(data)
   expect((await readFile(join(data, 'worker.pid'), 'utf8')).split('\n')[0]).toBe(String(process.pid))
   await unlock()
@@ -547,7 +550,7 @@ it('takes over the lock of a worker that died', async () => {
 it('lets one of two workers taking over a dead one’s lock at once have it', async () => {
   const data = await mkdtemp(join(dir, 'race-'))
   const { pid } = spawnSync(process.execPath, ['-e', ''])
-  await writeFile(join(data, 'worker.pid'), String(pid))
+  await writeFile(join(data, 'worker.pid'), lockOf(pid))
   // The lock's second removal waits until one worker has it: a worker that read the dead pid and removes the lock
   // only then would take it from that worker.
   let locked = (): void => undefined
@@ -572,8 +575,8 @@ it('lets one of two workers taking over a dead one’s lock at once have it', as
 it('takes over the lock of a worker that died while taking over a dead one’s', async () => {
   const data = await mkdtemp(join(dir, 'stale-takeover-'))
   const [first, second] = [spawnSync(process.execPath, ['-e', '']).pid, spawnSync(process.execPath, ['-e', '']).pid]
-  await writeFile(join(data, 'worker.pid'), String(first))
-  await writeFile(join(data, `worker.pid.takeover-${first}`), String(second))
+  await writeFile(join(data, 'worker.pid'), lockOf(first))
+  await writeFile(join(data, `worker.pid.takeover-${first}`), lockOf(second))
   const unlock = await lockWorker(data)
   expect(await readdir(data)).toEqual(['worker.pid'])
   await unlock()
@@ -590,8 +593,8 @@ it('leaves a lock another worker took when it unlocks', async () => {
 it('removes the second locks of workers that died taking over a lock, and keeps a live one’s', async () => {
   const data = await mkdtemp(join(dir, 'takeovers-'))
   const { pid } = spawnSync(process.execPath, ['-e', ''])
-  await writeFile(join(data, 'worker.pid.takeover-1'), String(pid))
-  await writeFile(join(data, 'worker.pid.takeover-2'), String(process.ppid))
+  await writeFile(join(data, 'worker.pid.takeover-1'), lockOf(pid))
+  await writeFile(join(data, 'worker.pid.takeover-2'), lockOf(process.ppid))
   await sweepTakeovers(data)
   expect(await readdir(data)).toEqual(['worker.pid.takeover-2'])
 })

@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { readdir, readFile, rename, stat } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { migrate, type RawProject } from './formats'
-import { holderOf, LOCK, projectInUse } from './lock'
+import { refuseInUse } from './lock'
 import type { PrefsStore } from './prefs'
 import { Project } from './project'
 import type { ProjectSummary } from './shared/api'
@@ -61,12 +61,6 @@ async function holdsProject(dir: string): Promise<void> {
     if (gone(error)) throw new KernelError('not-found', '这个文件夹里没有项目')
     throw error
   })
-}
-
-/** Refuses a project another kernel has open: its session writes the file, and the folder is not to move under it. */
-async function notInUse(dir: string): Promise<void> {
-  const holder = await holderOf(join(dir, LOCK))
-  if (holder) throw new KernelError('refused', projectInUse(holder))
 }
 
 /** The pictures of a project file in the current format: how many, the box around them and the miniature. */
@@ -245,7 +239,7 @@ export class Projects {
     const at = resolve(dir)
     if (this.isOpen(at)) throw new KernelError('refused', '这是当前打开的项目')
     await holdsProject(at)
-    await notInUse(at)
+    await refuseInUse(at)
     return Project.open(at, basename(at), app, (message) => this.#o.warn(message))
   }
 
@@ -264,7 +258,7 @@ export class Projects {
     if (this.isOpen(at)) throw new KernelError('refused', '先打开其他项目')
     if (!this.#inProjectsFolder(at)) throw new KernelError('refused', '只能删除项目文件夹里的项目；其他位置的项目可以从列表中移除')
     await holdsProject(at)
-    await notInUse(at)
+    await refuseInUse(at)
     const trash = join(this.#projects, TRASH)
     const batch = await newBatch(trash, `${basename(at)}-`)
     await rename(at, join(trash, batch))
