@@ -77,7 +77,7 @@ export interface SessionBackends {
   /** The id a project names a model or LoRA by now, for one it may name it by from before; see Backends.current. */
   current: CurrentIds
   check(job: Job, assetPath: (asset: string) => string | null): Promise<CheckResult>
-  priced(model: string): boolean
+  priced(job: Job): boolean
   /** Checks and runs edit steps in their plugins' processes; see editSteps.ts. */
   steps: Pick<EditSteps, 'check' | 'run' | 'contribution'>
   /** Runs an engine task on the model `Backends.task` chooses, into `dir`, an empty folder the session removes after. */
@@ -129,7 +129,7 @@ export class Session {
   /** A server's session, where several people spend in one project (`RunHooks.accountNeeded`). */
   readonly #accountNeeded: boolean
   readonly #pricing: Pricing = {
-    priced: (model) => this.#backends.priced(model),
+    priced: (job) => this.#backends.priced(job),
     check: (job) => this.#backends.check(job, (asset) => this.project.assetPath(asset)),
   }
 

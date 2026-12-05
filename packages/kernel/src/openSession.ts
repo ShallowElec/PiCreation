@@ -55,8 +55,7 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
         }),
       current: (kind, id) => backends.current(kind, id),
       check: (job, assetPath) => backends.check(job, assetPath),
-      // A price is the model's, whoever runs it.
-      priced: (model) => !!backends.info(OWNER).models.find((m) => m.id === model)?.prices?.length,
+      priced: (job) => backends.priced(job),
       steps: parts.steps,
       // A selection answers the page's call; nothing cancels it, and it reports no progress.
       task: (call, dir) => backends.task(call, dir, new AbortController().signal, () => undefined),
