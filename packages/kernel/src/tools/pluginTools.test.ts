@@ -15,6 +15,7 @@ import { PluginHost, type HostEvents } from '../pluginHost'
 import { Project } from '../project'
 import { Session, type SessionBackends } from '../session'
 import { SpendGate } from '../spend'
+import { undoAsking } from '../undo'
 import type { Contribution } from '../shared/api'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import { Dispatcher, Plans, type ApprovedPlan, type Tier } from './dispatcher'
@@ -78,7 +79,7 @@ async function setup(o: {
   tools: Contribution<'agentTools'>[]
   invoke: PluginToolsInvoke
   answer?: AskAnswer['action']
-  /** The person the caller acts for, as on a server. */
+  /** The person the caller acts for, on a server's kernel, which keeps each step under the person it was for. */
   account?: string
 }) {
   const grants = new Grants()
@@ -92,6 +93,7 @@ async function setup(o: {
     grants,
     new NodeTypes([]),
     await Ledger.open(join(dir, 'agent', 'ledger.jsonl'), (e) => expect.fail(e)),
+    o.account !== undefined,
   )
   const add = () => {
     const outcome = session.execute(
@@ -261,6 +263,25 @@ describe('PluginTools', () => {
     expect(nameOf(a)).toBe('夜景')
     expect(session.bus.undoTurn('t1', { actor: 'user' })).toMatchObject({ ok: true })
     expect([nameOf(a), session.bus.document.nodes[b]?.position]).toEqual(['灯塔', { x: 0, y: 0 }])
+  })
+
+  it("takes back on a server what a plugin wrote in a person's agent turn with that person's undo, and not with another's", async () => {
+    const set = await setup({
+      tools: [declared('rename', 'edit')],
+      account: 'ann',
+      invoke: answering(async ({ items }, call) => {
+        for (const id of items) tools.execute('test.paint', call, 'node.setParams', { id, params: { name: '夜景' } })
+        return { text: 'renamed' }
+      }),
+    })
+    const [a] = set.pictures as [string]
+    await set.call('paint_rename', { items: ['p1'] })
+    const undo = (account: string) =>
+      undoAsking({ bus: () => session.bus, ask: unused, ...session.stepAccount(account) }, `user:${account}`, undefined)
+    expect(await undo('bob')).toMatchObject({ ok: false })
+    expect(nameOf(a)).toBe('夜景')
+    expect(await undo('ann')).toMatchObject({ ok: true })
+    expect(nameOf(a)).toBe('灯塔')
   })
 
   it('has what the plugin asks during a call go to the person the caller acts for', async () => {
