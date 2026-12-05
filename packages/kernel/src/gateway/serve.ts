@@ -562,9 +562,12 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
 
     /**
      * Who `device` and `account` are to `project`'s kernel: what they may do in it as it is shared with them, and besides
-     * their own folder the folders of every project shared with them, whose pictures their library shows.
+     * their own folder the folders of every project shared with them, whose pictures their library shows; none when
+     * the project is no longer theirs nor shared with them.
      */
-    const personIn = (project: ProjectEntry, { device, account }: Caller): Person => {
+    const personIn = (project: ProjectEntry, { device, account }: Caller): Person | undefined => {
+      const role = roleIn(project, account.id)
+      if (role === undefined) return
       const granted = projects.sharedWith(account.id).map((shared) => join(root, shared.folder))
       return {
         device: { id: device.id, name: device.name, kind: device.kind },
@@ -637,8 +640,11 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         kernels.called(id)
         rule?.activity()
       }
+      // The project may have been unshared from them while the disk was checked.
+      const person = personIn(project, who)
+      if (!person) return turnAway(req, res, 'not-found', NO_PROJECT)
       track(res, who.device.id)
-      forward(req, res, `${url.pathname}${url.search}`, state.port, { token: state.token, person: personIn(project, who) }, body)
+      forward(req, res, `${url.pathname}${url.search}`, state.port, { token: state.token, person }, body)
     }
 
     /**

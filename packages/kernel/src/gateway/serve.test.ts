@@ -32,6 +32,8 @@ let root = ''
 let printed: string[] = []
 /** The free and total bytes of the disk the gateway sees. */
 let space = { free: 500e9, total: 1000e9 }
+/** While set, the gateway's next look at the disk says it has begun and waits for `held`. */
+let diskHeld: { begun(): void; held: Promise<void> } | null = null
 /** How far the gateway's clock is moved ahead of the real one. */
 let ahead = 0
 const running: Gateway[] = []
@@ -40,6 +42,7 @@ beforeEach(async () => {
   printed = []
   ahead = 0
   space = { free: 500e9, total: 1000e9 }
+  diskHeld = null
 })
 afterEach(async () => {
   for (const gateway of running.splice(0)) await gateway.close()
@@ -59,7 +62,13 @@ async function start({ newOwnerInvite = false, maxProjects = 8 } = {}): Promise<
     maxProjects,
     idleProjectMinutes: 15,
     now: () => Date.now() + ahead,
-    diskSpace: () => Promise.resolve(space),
+    diskSpace: async () => {
+      const hold = diskHeld
+      diskHeld = null
+      hold?.begun()
+      await hold?.held
+      return space
+    },
     print: (line) => printed.push(line),
     log: () => undefined,
   })
@@ -1107,6 +1116,25 @@ describe('sharing a project', () => {
     expect(JSON.parse(echo.headers['x-picreation-principal']!)).toMatchObject({ granted: [folder] })
     const { value } = await ask(url, own, cookie, { op: 'list', account: memberId })
     expect(value).toContainEqual({ dir: folder, owner: '阿明' })
+  })
+
+  it('refuses an upload of someone the project stopped being shared with while the disk was looked at', async () => {
+    const { url, owner, cookie, project, memberId } = await ownerAndMember()
+    await callGateway(url, owner, 'projects.share', project, memberId, 'edit')
+    await opened(url, project, cookie)
+    let begun!: () => void
+    let release!: () => void
+    const looking = new Promise<void>((resolve) => (begun = resolve))
+    diskHeld = { begun, held: new Promise<void>((resolve) => (release = resolve)) }
+    const upload = fetch(new URL(`/p/${project}/assets`, url), {
+      method: 'POST',
+      headers: { cookie, 'x-picreation-client': 'tab-1' },
+      body: 'png',
+    })
+    await looking
+    await callGateway(url, owner, 'projects.unshare', project, memberId)
+    release()
+    expect((await upload).status).toBe(404)
   })
 
   it('lets only the owner share a project, rename or trash it', async () => {

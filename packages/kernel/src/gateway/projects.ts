@@ -22,11 +22,15 @@ export function roleIn(project: ProjectEntry, account: string): 'owner' | Projec
 /** What each way of sharing a project lets its person do in it; their own things and the machine's are not the project's. */
 const PROJECT_SCOPES: Record<ProjectRole, readonly Scope[]> = { edit: ['view', 'edit', 'run'], view: ['view'] }
 
-/** What `account` may do in `project`, which they may open: their role's scopes, those in the project as it is shared with them. */
+/**
+ * What `account` may do in `project`: their role's scopes, those in the project as it is shared with them, and none
+ * when it is neither theirs nor shared with them.
+ */
 export function scopesIn(project: ProjectEntry, account: Account): Scope[] {
   const role = roleIn(project, account.id)
+  if (role === undefined) return []
   const all = ROLES[account.role]
-  if (role === 'owner' || role === undefined) return [...all]
+  if (role === 'owner') return [...all]
   return all.filter((scope) => scope === 'own' || scope === 'admin' || PROJECT_SCOPES[role].includes(scope))
 }
 
