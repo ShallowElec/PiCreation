@@ -212,7 +212,7 @@ const PLATFORMS: [RegExp, string][] = [
   [/CrOS/, 'ChromeOS'],
   [/Linux/, 'Linux'],
 ]
-const platform = (userAgent = '') => PLATFORMS.find(([pattern]) => pattern.test(userAgent))?.[1] ?? '新设备'
+export const platform = (userAgent = '') => PLATFORMS.find(([pattern]) => pattern.test(userAgent))?.[1] ?? '新设备'
 
 /**
  * The page a browser without a token is shown: six boxes for the code and the device's name. Its small script only
@@ -271,8 +271,8 @@ function pairingOf(text: string, asJson: boolean): { code: string; name: string 
   return typeof code === 'string' && typeof name === 'string' ? { code, name } : null
 }
 
-/** Whether `address` may try one more pairing code: each may try `limit` in every window of `windowMs`. */
-function attemptLimit(limit: number, windowMs: number): (address: string) => boolean {
+/** Whether `address` may try one more code: each may try `limit` in every window of `windowMs`. */
+export function attemptLimit(limit: number, windowMs: number): (address: string) => boolean {
   const tried = new Map<string, { since: number; count: number }>()
   return (address) => {
     const now = Date.now()
@@ -283,13 +283,13 @@ function attemptLimit(limit: number, windowMs: number): (address: string) => boo
   }
 }
 
-class TooLarge extends Error {}
+export class TooLarge extends Error {}
 
 /**
  * The request's body. One over `limit` is read to its end but not kept, then refused: stopping early would drop the
  * connection before the sender could read why.
  */
-async function body(req: IncomingMessage, limit = Infinity): Promise<Buffer> {
+export async function body(req: IncomingMessage, limit = Infinity): Promise<Buffer> {
   const chunks: Buffer[] = []
   let size = 0
   for await (const chunk of req) {
