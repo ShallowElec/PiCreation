@@ -280,8 +280,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       inspector: () => {
         if (store.state.preferences.canvas2d) store.set({ inspectorFolded: !store.state.inspectorFolded })
       },
-      // Kept from what the editor opens on, which would otherwise get the letter. While the picture is edited it stays
-      // selected, and opening it again would forget the step chosen and where the camera goes back to.
+      // Kept from the editor, which would otherwise get the letter; not again while editing, which would lose the step.
       editPicture: (e) => {
         if (!store.state.preferences.canvas2d || !solo || store.state.focus.edit) return
         if (t.edit(solo)) e.preventDefault()

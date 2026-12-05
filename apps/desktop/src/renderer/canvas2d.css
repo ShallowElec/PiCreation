@@ -1642,7 +1642,6 @@
   border-top: 1px solid var(--sr-field);
 }
 
-/* The card's run button, as wide as the foot. */
 .inspector-foot .card2d-go {
   flex: 1;
   height: 36px;
