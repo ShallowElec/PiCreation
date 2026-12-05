@@ -6,7 +6,7 @@
  * (`routes/<domain>.ts`), so a new domain adds a line here rather than code.
  */
 import { SKILLS_DIR } from '@picreation/agent/skills'
-import type { LoginProvider, LogLevel, ModelEntry } from '@picreation/plugin-api'
+import type { DownloadRequest, LoginProvider, LogLevel, ModelEntry } from '@picreation/plugin-api'
 import { SYSTEM_PROMPT, type AgentModels } from '@picreation/agent'
 import { mkdir, stat } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
@@ -14,7 +14,7 @@ import { APP_MANIFEST, APP_NODE_TYPES } from './appManifest'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { AgentService } from './agentService'
 import { Ask } from './ask'
-import { accountOf, actorOf, OWNER, Principals } from './auth'
+import { accountOf, actorOf, namedAccount, OWNER, Principals } from './auth'
 import { Backends } from './backend'
 import { Clients } from './clients'
 import { codec } from './codec'
@@ -132,7 +132,8 @@ import { DownloadRequests } from './workerRequests'
 import { GpuRate } from './workerRate'
 import { WorkerUsage } from './workerUsage'
 import { haltMachine, IdleShutdown, underway } from './idleShutdown'
-import { workerCalls } from './shared/calls/worker'
+import { workerCalls, type RequestedDownload } from './shared/calls/worker'
+import { SERVER_MACHINE } from './shared/calls/machines'
 import { NEW_PROJECT, recordInstall, Workspace } from './workspace'
 
 interface CommonOptions {
@@ -352,6 +353,8 @@ const SWEEP_MS = 60 * 60 * 1000
 const FAKE_PLUGIN = 'picreation.fake-backend'
 /** How often, in ms, a worker tells its clients what its people see of it, at most. */
 const SERVER_EVERY_MS = 1000
+/** How long a person's download waits for the server's worker to answer before they hear it cannot be reached. */
+const SERVER_REACH_MS = 60_000
 const RUNTIMES_OWNED = '服务器的运行环境由所有者管理'
 const MACHINES_OWNED = '服务器由所有者管理'
 /**
@@ -431,7 +434,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   // Its clients read the rate again with the server's state, which they ask for when told it changed.
   const gpuRate = options.worker ? new GpuRate(join(dataDir, 'gpu-rate.json'), () => serverNews?.changed()) : null
   const workerClients = options.worker ? new WorkerClients(dataDir) : null
-  const requested = options.worker ? new DownloadRequests(join(dataDir, 'download-requests.json')) : null
+  // Its clients ask again what their people asked for once told the server's state changed.
+  const requested = options.worker ? new DownloadRequests(join(dataDir, 'download-requests.json'), () => serverNews?.changed()) : null
   // Made before the GPU's arbiter, which tells it whose turn it is, and given the backends, made later, when it runs a job.
   const jobs = files
     ? new WorkerJobs({
@@ -780,6 +784,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         token: clientOf.adminToken,
         staging: dataDir,
         machineCredentials,
+        ask: (request) => asks.ask(request),
         log: (message) => logs.add('kernel', 'warn', message),
       })
     : null
@@ -1079,6 +1084,19 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     await projects.opened(dir, account)
   }
 
+  /** Where a model download goes on a kernel that runs on a server's worker: to the worker, for the person who asked. */
+  const serverDownload = clientOf
+    ? async (request: DownloadRequest, principal: Principal | undefined) => {
+        // The owner's starts at once, through the admin's token; anyone else's waits for the owner unless they let it.
+        if (serverAdmin && principal?.scopes.includes('admin'))
+          return { id: (await serverAdmin.call('downloadsStart', [request], principal)) as string | null, requested: false }
+        const server = machines.machine(SERVER_MACHINE)
+        const client = await server.reach(AbortSignal.timeout(SERVER_REACH_MS))
+        const id = await server.startDownload(client, request, namedAccount(principal))
+        const asked = id !== null && (await client.call<RequestedDownload[]>('downloadsRequested', [])).some((r) => r.id === id)
+        return { id, requested: asked }
+      }
+    : undefined
   const parts: KernelParts = {
     version,
     base,
@@ -1135,6 +1153,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     accountNeeded: options.principalHeader ?? false,
     gateway,
     serverName: options.serverName,
+    serverDownload,
   }
   const takeNotice = () => {
     const once = notice
@@ -1184,7 +1203,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const dispatch = serverAdmin
     ? async (name: string, args: unknown, ctx: CallContext): Promise<unknown> => {
         const forwarded = serverAdmin.forwarded(name, args, ctx)
-        if (forwarded) return serverAdmin.call(forwarded.name, forwarded.args, ctx.principal)
+        if (forwarded)
+          return forwarded.name === 'downloadsApprove'
+            ? serverAdmin.approve(forwarded.args[0], ctx)
+            : serverAdmin.call(forwarded.name, forwarded.args, ctx.principal)
         const answer = await answerHere(name, args, ctx)
         if (name !== 'session') return answer
         const started = serverAdmin.session(answer as SessionInfo, ctx.principal)
@@ -1194,9 +1216,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     : answerHere
   // What the people using a worker see of it, which every client hears as it changes, and each asks for with its own
   // accounts' places in line.
-  const servedViews = jobs
-    ? serverViews({ dataDir, gpus: () => gpuMonitor.state().devices.map((d) => d.name), jobs, queue, library })
-    : null
+  const servedViews =
+    jobs && requested
+      ? serverViews({ dataDir, gpus: () => gpuMonitor.state().devices.map((d) => d.name), jobs, queue, requests: requested, library })
+      : null
   const serverNews = servedViews
     ? atMostEvery(
         SERVER_EVERY_MS,
@@ -1354,6 +1377,13 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   gateway?.on((message) => {
     if (message.type === 'shutdown' && message.closed !== undefined) emit('closed', message.closed)
     if (message.type === 'server-closing') machines.closing({ at: message.at, reason: message.reason })
+    if (message.type === 'cancelAccount') {
+      const { account } = message
+      // The turns first, so none puts a new question once the person's are cancelled.
+      agent.stopAccount(account)
+      asks.cancel((ask) => ask.account === account)
+      session?.cancelAccount(account)
+    }
     if (message.type !== 'rename') return
     const renamed = (async () => {
       const s = current()

@@ -42,6 +42,11 @@ export class People {
     return person
   }
 
+  /** Forgets what is kept of `account` in memory, as their folder moved, to be read again from where it is next time. */
+  forget(account: string): void {
+    this.#people.delete(account)
+  }
+
   #file(account: string): string {
     return join(this.#root, 'people', account, 'prefs.json')
   }

@@ -46,6 +46,16 @@ function newerFile(model: LibraryEntry, offer: SiteOffer): Choice | undefined {
   return named.length === 1 ? { file: named[0]!.id } : undefined
 }
 
+/** What a member's download on a server comes to: a request the server's owner approves. */
+const REQUESTED = '已请求，等待所有者批准'
+
+/** Has the kernel download the file or group `choice` of `offer`, and says what came of it. */
+async function queue(offer: Pick<SiteOffer, 'id'>, choice: Choice): Promise<string> {
+  const picked = 'group' in choice ? { group: choice.group } : { files: [choice.file] }
+  const { queued, requested = [] } = await api.downloadModel({ offer: offer.id, ...picked })
+  return requested.length ? REQUESTED : queued.length ? '已加入下载队列' : '模型库中已有'
+}
+
 export const sites = {
   /** Opens the site in its window in the desktop app. */
   open: ({ id }: Pick<SiteShellRule, 'id'>) => void shell?.openSite(id).catch(failed),
@@ -88,9 +98,7 @@ export const sites = {
    */
   download: async (offer: Pick<SiteOffer, 'id'>, choice: Choice): Promise<string | undefined> => {
     try {
-      const picked = 'group' in choice ? { group: choice.group } : { files: [choice.file] }
-      const { queued } = await api.downloadModel({ offer: offer.id, ...picked })
-      toast(queued.length ? '已加入下载队列' : '模型库中已有')
+      toast(await queue(offer, choice))
       return undefined
     } catch (error) {
       return reason(error)
@@ -122,7 +130,8 @@ export const sites = {
 
   /**
    * Queues the file a recipe names by `ref` from the first site that knows its hashes: the offer's file with the same
-   * hash, else its only file. The reason when there is none or the kernel refused it, for the recipe bar to show.
+   * hash, else its only file. The reason when there is none or the kernel refused it, or that it waits for the server's
+   * owner (`REQUESTED`), for the recipe bar to show.
    */
   fetchRef: async (ref: ModelRef): Promise<string | undefined> => {
     const sha256 = ref.sha256?.toLowerCase()
@@ -134,7 +143,10 @@ export const sites = {
       const same = offer.files.find((f) => f.sha256 && (f.sha256.toLowerCase() === sha256 || autoV2(f.sha256) === autov2))
       const file = same ?? (offer.files.length === 1 ? offer.files[0] : undefined)
       if (!file) return `「${offer.card.name}」里没有哈希为 ${autov2} 的文件`
-      return await sites.download(offer, { file: file.id })
+      const said = await queue(offer, { file: file.id })
+      if (said === REQUESTED) return said
+      toast(said)
+      return undefined
     } catch (error) {
       return reason(error)
     }

@@ -622,6 +622,17 @@ describe('Session', () => {
     await closed
   })
 
+  it('cancels the runs one person started, running or queued, and keeps another’s', async () => {
+    const { session, create, idle } = await open()
+    const [a1, a2, b] = [create(params()), create(params()), create(params())]
+    session.runs.start([a1, a2], 'generate', { actor: 'user:a', account: 'a' })
+    session.runs.start([b], 'generate', { actor: 'user:b', account: 'b' })
+    session.cancelAccount('a')
+    await idle()
+    expect(readImage(session.bus.document.nodes[b])?.results).toHaveLength(2)
+    expect([a1, a2].map((node) => readImage(session.bus.document.nodes[node])?.results)).toEqual([[], []])
+  })
+
   it('tells the backends a job’s models were used once for each request whose results it kept, and not for a failed one', async () => {
     const used: string[] = []
     const { session, create, idle } = await open(APP_NODE_TYPES, { ...backends, used: (job) => void used.push(job.node) })

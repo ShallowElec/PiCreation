@@ -165,4 +165,6 @@ export interface ModelDownloadResult {
   queued: string[]
   /** The library entries that already had the bytes of a file, which took the offer's card and source instead. */
   already: string[]
+  /** On a server, the downloads asked of its owner, which start once they approve them (`downloadsApprove`). */
+  requested?: string[]
 }

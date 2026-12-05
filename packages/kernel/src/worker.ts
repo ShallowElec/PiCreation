@@ -32,6 +32,7 @@ import { runtimesCalls } from './shared/calls/runtimes'
 import {
   mapInputs,
   OWNER,
+  pickleFormat,
   workerCalls,
   type Account,
   type AskedRequest,
@@ -290,12 +291,14 @@ export function serverViews({
   gpus,
   jobs,
   queue,
+  requests,
   library,
 }: {
   dataDir: string
   gpus: () => string[]
   jobs: Pick<WorkerJobs, 'list'>
   queue: Pick<Downloads, 'list' | 'groups'>
+  requests: Pick<DownloadRequests, 'asked'>
   library: Pick<ModelLibrary, 'dir'>
 }): ServerViews {
   // Kept in memory only: a download started before the worker's last start shows whose it is once named again.
@@ -325,6 +328,7 @@ export function serverViews({
             ...(name === undefined ? {} : { account: name }),
           }
         }),
+        requests: requests.asked(mine),
       }
     },
     named: (account) => void names.set(account.id, account.name),
@@ -491,22 +495,25 @@ export function workerRoutes({
       const account = accountFor(given, ctx)
       const admin = callerOf(ctx.principal).admin
       if (!admin) await roomLeft()
-      if (admin || requests.anyone) return download(account, wanted)
+      // A file that may run code waits for the admin whoever may download, as approving it means knowing it is one.
+      if (admin || (requests.anyone && pickleFormat(wanted.file) === undefined)) return download(account, wanted)
       // Answered now rather than once the admin approves: a file the library holds, and one outside its folder.
       if (held(wanted.sha256)) return null
       within(library.dir, wanted.file)
       return requests.add(account, wanted)
     },
     downloadsRequested: (ctx) => requests.list((account) => mayName(clients, ctx, account)),
-    async downloadsApprove(id) {
+    async downloadsApprove(id, given) {
       const found = requests.find(id)
       if (!found) throw new KernelError('not-found', '没有这个下载请求')
+      if (found.pickle && !given?.pickle)
+        throw new KernelError('refused', `「${basename(found.file)}」是 ${pickleFormat(found.file)} 格式，可能含有可执行代码，批准时要确认`)
       // Removed once queued, so a request refused here, as for a file there meanwhile, still waits.
       await download(found.account, found.asked, id)
       await requests.remove(id)
     },
     async downloadsDecline(id) {
-      if (!(await requests.remove(id))) throw new KernelError('not-found', '没有这个下载请求')
+      if (!(await requests.decline(id))) throw new KernelError('not-found', '没有这个下载请求')
     },
     async downloadsAnyone(anyone) {
       if (anyone !== undefined) await requests.setAnyone(anyone)

@@ -1,24 +1,26 @@
 /**
  * 成员, the server's owner's: everyone on the server with whether they are online, their devices, their GPU time this
- * month and, at a rate, what it comes to, their jobs waiting and what their folder holds; inviting someone, and inviting
- * a member again. Who they are comes from the gateway (`members.list`); their time and jobs from the worker, through the
- * project's kernel (`onWorker`), and stay out when it cannot be reached.
+ * month and, at a rate, what it comes to, their jobs waiting and what their folder holds; inviting someone, inviting a
+ * member again, disabling one, and deleting one into the archive, from where they come back or go for good; and the
+ * downloads members asked for (`Requests`). Who they are comes from the gateway (`members.list`); their time and jobs
+ * from the worker, through the project's kernel (`onWorker`), and stay out when it cannot be reached.
  */
 import { useEffect, useState, type CSSProperties } from 'react'
 import type { Cost } from '@picreation/plugin-api'
 import { OWNER, type QueuedJob, type UsageTotal } from '@picreation/kernel/shared/calls/worker'
-import type { InviteInfo, MemberInfo } from '@picreation/kernel/shared/gateway'
+import type { InviteInfo, MemberInfo, SharedProject } from '@picreation/kernel/shared/gateway'
 import { money } from '@picreation/kernel/shared/image'
 import * as act from '../../actions'
 import { reason } from '../../actions/commands'
 import { gateway, onGateway, onGatewayOpen } from '../../gateway'
-import { Again, IconButton } from '../../icons'
+import { Again, IconButton, Play, Trash, Undo } from '../../icons'
 import { isEnter } from '../../keys'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
 import { Chip, CountBadge, Stat, StatusDot } from '../../ui/labels'
 import { bytes, Foot, Group, Row, timeLeft } from '../settings/primitives'
 import { PairCode } from '../settings/Remote'
+import { Requests } from './Requests'
 import { onWorker } from './worker'
 
 /** What the worker says of everyone's use of it: this month's GPU time, the jobs waiting, and its rate. */
@@ -55,45 +57,46 @@ export function Members({ store }: { store: Store }) {
   }, [])
   if (!members) return null
   const reinvite = (m: MemberInfo) => void gateway['members.reinvite'](m.id).then((made) => setInvite({ name: m.name, made }), act.failed)
+  const archived = members.filter((m) => m.archived)
   return (
     <>
       <Group title="成员">
         <ul className="library">
-          {members.map((m) => (
-            <li key={m.id} className="library-item">
-              <span className="member-dot" style={{ '--hue': hueOf(m.id) } as CSSProperties} aria-hidden="true">
-                {[...m.name][0]}
-              </span>
-              <div className="library-text">
-                <span className="library-name">
-                  {m.name}
-                  <Chip tone={m.role === 'owner' ? 'accent' : 'neutral'}>{m.role === 'owner' ? '所有者' : '成员'}</Chip>
-                  <StatusDot tone={m.online ? 'ok' : 'neutral'} label={m.online ? '在线' : '离线'} />
-                  {m.disabled && <Chip tone="warn">已停用</Chip>}
-                  {m.invited && <Chip tone="info">邀请未接受</Chip>}
+          {members
+            .filter((m) => !m.archived)
+            .map((m) => (
+              <li key={m.id} className="library-item">
+                <span className="member-dot" style={{ '--hue': hueOf(m.id) } as CSSProperties} aria-hidden="true">
+                  {[...m.name][0]}
                 </span>
-                <span className="library-facts">
-                  <Stat label="设备">
-                    <CountBadge count={m.devices.length} />
-                  </Stat>
-                  {typeof use === 'object' && use && <Usage m={m} use={use} />}
-                  {m.disk !== undefined && (
-                    <Stat label="占用空间" mono>
-                      {bytes(m.disk)}
+                <div className="library-text">
+                  <span className="library-name">
+                    {m.name}
+                    <Chip tone={m.role === 'owner' ? 'accent' : 'neutral'}>{m.role === 'owner' ? '所有者' : '成员'}</Chip>
+                    <StatusDot tone={m.online ? 'ok' : 'neutral'} label={m.online ? '在线' : '离线'} />
+                    {m.disabled && <Chip tone="warn">已停用</Chip>}
+                    {m.invited && <Chip tone="info">邀请未接受</Chip>}
+                  </span>
+                  <span className="library-facts">
+                    <Stat label="设备">
+                      <CountBadge count={m.devices.length} />
                     </Stat>
-                  )}
-                </span>
-              </div>
-              {m.role === 'member' && (
-                <IconButton label="重新邀请：旧的邀请随即失效" small onClick={() => reinvite(m)}>
-                  <Again />
-                </IconButton>
-              )}
-            </li>
-          ))}
+                    {typeof use === 'object' && use && <Usage m={m} use={use} />}
+                    {m.disk !== undefined && (
+                      <Stat label="占用空间" mono>
+                        {bytes(m.disk)}
+                      </Stat>
+                    )}
+                  </span>
+                </div>
+                {m.role === 'member' && <MemberActions m={m} onReinvite={() => reinvite(m)} />}
+              </li>
+            ))}
         </ul>
       </Group>
       <Foot text="服务器的所有者能看到服务器上的所有文件。">{null}</Foot>
+      {archived.length > 0 && <Archived members={archived} />}
+      <Requests />
       {typeof use === 'string' && (
         <Foot text={`没有显卡时长和排队任务：${use}`} bad>
           {null}
@@ -101,6 +104,103 @@ export function Members({ store }: { store: Store }) {
       )}
       <Invite server={server} shown={invite} onMade={setInvite} />
     </>
+  )
+}
+
+/**
+ * What the owner does to member `m`: invite them again, disable or enable them, and delete them, which first lists the
+ * projects of theirs others lose with them, as a deleted person's projects are no one's to open.
+ */
+function MemberActions({ m, onReinvite }: { m: MemberInfo; onReinvite(): void }) {
+  const [losing, setLosing] = useState<SharedProject[] | null>(null)
+  const deleting = () => void gateway['members.deletePreview'](m.id).then(setLosing, act.failed)
+  if (losing)
+    return (
+      <span className="links">
+        <span className="quiet-inline">
+          {losing.length
+            ? `删除后，${losing.map((p) => `${p.members.map((x) => x.name).join('、')} 不能再打开「${p.name}」`).join('；')}。`
+            : `删除后，${m.name} 的文件夹移到归档，可以恢复。`}
+        </span>
+        <button className="link bad" onClick={() => void gateway['members.delete'](m.id).then(() => setLosing(null), act.failed)}>
+          确认删除
+        </button>
+        <button className="link quiet-link" onClick={() => setLosing(null)}>
+          取消
+        </button>
+      </span>
+    )
+  return (
+    <span className="links">
+      <IconButton label="重新邀请：旧的邀请随即失效" small onClick={onReinvite}>
+        <Again />
+      </IconButton>
+      {m.disabled ? (
+        <IconButton label="启用：之后用新的邀请登录" small onClick={() => void gateway['members.enable'](m.id).catch(act.failed)}>
+          <Play playing={false} />
+        </IconButton>
+      ) : (
+        <IconButton
+          label="停用：退出全部设备，取消排队的任务和下载请求，文件保留"
+          small
+          onClick={() => void gateway['members.disable'](m.id).catch(act.failed)}
+        >
+          <Play playing />
+        </IconButton>
+      )}
+      <IconButton label="删除：停用，并把文件夹移到归档" small onClick={deleting}>
+        <Trash />
+      </IconButton>
+    </span>
+  )
+}
+
+/** 已归档: the members the owner deleted, whose folders wait in the archive to be restored or deleted for good. */
+function Archived({ members }: { members: MemberInfo[] }) {
+  const [purging, setPurging] = useState<string | null>(null)
+  return (
+    <Group title="已归档">
+      <ul className="library">
+        {members.map((m) => (
+          <li key={m.id} className="library-item">
+            <div className="library-text">
+              <span className="library-name">{m.name}</span>
+              {m.archived && (
+                <span className="library-facts">
+                  <Stat label="归档于">{new Date(m.archived.at).toLocaleDateString()}</Stat>
+                  <Stat label="文件夹" mono>
+                    archive/{m.archived.folder}
+                  </Stat>
+                </span>
+              )}
+            </div>
+            {purging === m.id ? (
+              <span className="links">
+                <button className="link bad" onClick={() => void gateway['members.purge'](m.id).then(() => setPurging(null), act.failed)}>
+                  确认彻底删除
+                </button>
+                <button className="link quiet-link" onClick={() => setPurging(null)}>
+                  取消
+                </button>
+              </span>
+            ) : (
+              <span className="links">
+                <IconButton
+                  label="恢复：文件夹和项目回到原处，之后用新的邀请登录"
+                  small
+                  onClick={() => void gateway['members.restore'](m.id).catch(act.failed)}
+                >
+                  <Undo />
+                </IconButton>
+                <IconButton label="彻底删除：删除归档的文件夹，不能恢复" small onClick={() => setPurging(m.id)}>
+                  <Trash />
+                </IconButton>
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Group>
   )
 }
 

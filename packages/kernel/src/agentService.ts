@@ -339,6 +339,11 @@ export class AgentService {
     for (const running of this.#turns.values()) if (isOf(running, caller)) this.#stop(running)
   }
 
+  /** Stops the turns of `account`'s agent, with the questions they put, as for a person the server's owner disabled. */
+  stopAccount(account: string): void {
+    for (const running of this.#turns.values()) if (running.account === account) this.#stop(running)
+  }
+
   /** Starts the conversation of the calling page over, stopping its turn. */
   reset(caller: CallContext = {}): void {
     this.abort(caller)

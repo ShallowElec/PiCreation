@@ -17,6 +17,7 @@ import type { KernelParts } from '../parts'
 import { pluginIconUrl } from '../shared/api'
 import { defaultRecipe, IMAGE } from '../shared/image'
 import type { sitesCalls } from '../shared/calls/sites'
+import type { Principal } from '../shared/auth'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
 import { onHosts, type ModelDownloadResult, type SiteAnswer, type SiteOffer, type SiteStep } from '../shared/sites'
 import { inLibrary, reproduceExample, type ExampleParts } from '../sites/examples'
@@ -48,9 +49,21 @@ export function sitesRoutes({
   current,
   logs,
   base,
+  serverDownload,
 }: Pick<
   KernelParts,
-  'sites' | 'network' | 'library' | 'queue' | 'plugins' | 'updates' | 'backends' | 'settings' | 'current' | 'logs' | 'base'
+  | 'sites'
+  | 'network'
+  | 'library'
+  | 'queue'
+  | 'plugins'
+  | 'updates'
+  | 'backends'
+  | 'settings'
+  | 'current'
+  | 'logs'
+  | 'base'
+  | 'serverDownload'
 >): Handlers<typeof sitesCalls> {
   const { signIn, drive } = siteReader(network, plugins)
 
@@ -172,7 +185,11 @@ export function sitesRoutes({
       return reproduceExample(examples(ctx), offer, index, cookie)
     },
 
-    lookupModel: async (hashes, ctx) => foundOffer(await updates.lookup(hashes), accountOf(ctx.principal)),
+    lookupModel: async (hashes, ctx) => {
+      // On a server anyone with their own things may look a model up, to ask for its download (`downloadModel`).
+      if (!serverDownload) requireScope(ctx.principal, 'admin')
+      return foundOffer(await updates.lookup(hashes), accountOf(ctx.principal))
+    },
 
     identifyModel: async (id, ctx) => foundOffer(await updates.identify(id), accountOf(ctx.principal)),
 
@@ -199,6 +216,8 @@ export function sitesRoutes({
     },
 
     async downloadModel({ offer: id, files: ids = [], group: groupId, cookie }, ctx) {
+      // Elsewhere a download fills this machine's queue and library, which are its owner's.
+      if (!serverDownload) requireScope(ctx.principal, ['admin', 'sites'])
       const { offer, entry } = await offerWithSite(id)
       const { rule } = entry
       const group = groupId === undefined ? undefined : offer.groups.find((g) => g.id === groupId)
@@ -210,6 +229,7 @@ export function sitesRoutes({
           if (!file) throw new KernelError('refused', '这个模型没有这个文件，请重新打开页面')
           return file
         })
+      if (serverDownload) return toServer(entry, offer, group ? undefined : chosen, cookie, ctx.principal)
       // A model folder's files make one model, so the library keeps the offer's card and source for the folder.
       const folder = group?.folder === undefined ? undefined : within(library.dir, group.folder)
       const models = library.list()
@@ -281,6 +301,52 @@ export function sitesRoutes({
       }
       return { queued: [queue.add(`site:${rule.id}`, wanted)], already: [] }
     },
+  }
+
+  /**
+   * Sends `files` of `offer` to the server's worker to download into its library, each as `principal`'s request or
+   * download (`serverDownload`), with the login of theirs the site signs in with now, as the worker may start it once
+   * they are gone. A group's files, `files` undefined, make one model only in a library told so, which a request to the
+   * worker does not say.
+   */
+  async function toServer(
+    entry: SiteEntry,
+    offer: KitOffer,
+    files: KitOffer['files'] | undefined,
+    cookie: string | undefined,
+    principal: Principal | undefined,
+  ): Promise<ModelDownloadResult> {
+    if (!serverDownload || !files) throw new KernelError('refused', '模型文件夹不能下载到服务器')
+    const { rule } = entry
+    // Every file is checked before any is sent, so a refused one leaves nothing half done.
+    for (const file of files)
+      if (!onHosts(file.url, rule.hosts) || !file.path.startsWith(`${rule.id}/`) || !mayDownload(file.path, false))
+        throw new KernelError('refused', '只能从模型网站下载模型文件')
+    const queued: string[] = []
+    const requested: string[] = []
+    for (const file of files) {
+      const { headers } = await signedIn(entry, file.url, cookie, accountOf(principal))
+      const sent = await serverDownload(
+        {
+          urls: [file.url],
+          file: file.path,
+          into: 'models',
+          name: offer.card.name,
+          ...(file.size !== undefined ? { size: file.size } : {}),
+          ...(file.sha256 ? { sha256: file.sha256 } : {}),
+          ...(headers ? { headers } : {}),
+          model: {
+            ...(file.kind ? { kind: file.kind } : {}),
+            ...(offer.architecture ? { architecture: offer.architecture } : {}),
+            card: offer.card,
+            ...sourceOf(rule, offer, file.ref),
+          },
+        },
+        principal,
+      )
+      if (sent.id !== null) (sent.requested ? requested : queued).push(sent.id)
+    }
+    return { queued, already: [], requested }
   }
 
   /** What making an example again takes: the kernel's own lookups, downloads into the library, and the open project. */

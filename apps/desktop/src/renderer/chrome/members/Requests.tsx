@@ -1,0 +1,93 @@
+/**
+ * 下载请求, in the owner's 成员: the downloads members asked for, each with what it is, how large, where the server would
+ * fetch it from, its format and who asked, declined or approved here. A file that may run code when loaded is marked,
+ * and approving it asks again in the ask card, naming its format (`ServerAdmin.approve`). The worker tells no page of
+ * its requests, so they are read again every few seconds while shown.
+ */
+import { useCallback, useEffect, useState } from 'react'
+import { pickleFormat, type RequestedDownload } from '@picreation/kernel/shared/calls/worker'
+import * as act from '../../actions'
+import { reason } from '../../actions/commands'
+import { Alert, Check, Close, IconButton } from '../../icons'
+import { Chip, Stat } from '../../ui/labels'
+import { bytes, Foot, Group } from '../settings/primitives'
+import { onWorker } from './worker'
+
+const EVERY_MS = 5000
+
+/** The host a request's first source is on, which says where the server would fetch it from. */
+const hostOf = (r: RequestedDownload) => (r.sources[0] === undefined ? undefined : URL.parse(r.sources[0])?.host)
+
+/** The format of a file people know by its extension: GGUF, SafeTensors, or one that unpickles (`pickleFormat`). */
+function formatChip(file: string) {
+  const pickle = pickleFormat(file)
+  if (pickle)
+    return (
+      <Chip tone="warn" icon={<Alert />}>
+        {pickle}
+      </Chip>
+    )
+  return <Chip>{file.toLowerCase().endsWith('.gguf') ? 'GGUF' : 'SafeTensors'}</Chip>
+}
+
+export function Requests() {
+  const [list, setList] = useState<RequestedDownload[] | string | null>(null)
+  const read = useCallback(() => onWorker('downloadsRequested').then(setList, (error: unknown) => setList(reason(error))), [])
+  useEffect(() => {
+    void read()
+    const timer = setInterval(() => void read(), EVERY_MS)
+    return () => clearInterval(timer)
+  }, [read])
+  if (list === null || (Array.isArray(list) && list.length === 0)) return null
+  if (typeof list === 'string')
+    return (
+      <Foot text={`没有下载请求：${list}`} bad>
+        {null}
+      </Foot>
+    )
+  const after = (done: Promise<unknown>) => void done.then(read, act.failed)
+  return (
+    <Group title="下载请求">
+      <ul className="library">
+        {list.map((r) => {
+          const host = hostOf(r)
+          return (
+            <li key={r.id} className="library-item">
+              <div className="library-text">
+                <span className="library-name">
+                  {r.name}
+                  {formatChip(r.file)}
+                </span>
+                <span className="library-facts">
+                  <Stat label="请求者">{r.account.name}</Stat>
+                  {r.size !== undefined && (
+                    <Stat label="大小" mono>
+                      {bytes(r.size)}
+                    </Stat>
+                  )}
+                  {host && (
+                    <Stat label="来源" mono>
+                      {host}
+                    </Stat>
+                  )}
+                </span>
+              </div>
+              <span className="links">
+                <IconButton label="拒绝" small onClick={() => after(onWorker('downloadsDecline', r.id))}>
+                  <Close size={16} />
+                </IconButton>
+                <IconButton
+                  label={r.pickle ? '批准：这种格式可能含有可执行代码，会再确认一次' : '批准'}
+                  small
+                  onClick={() => after(onWorker('downloadsApprove', r.id))}
+                >
+                  <Check />
+                </IconButton>
+              </span>
+            </li>
+          )
+        })}
+      </ul>
+    </Group>
+  )
+}

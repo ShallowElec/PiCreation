@@ -406,6 +406,18 @@ describe('AgentService', () => {
     expect((await receipt(turn)).outcome).toBe('aborted')
   })
 
+  it('stopping a person’s turns ends them with their questions, and leaves another person’s turns alone', async () => {
+    const models = fauxAgentModels([calls(['ask_page', {}]), fauxAssistantMessage('好')])
+    const { agent, asks, receipt } = await setup({ models })
+    const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
+    await expect.poll(() => asks.pending()).toHaveLength(1)
+    agent.stopAccount('someone-else')
+    expect(asks.pending()).toHaveLength(1)
+    agent.stopAccount(OWNER)
+    expect(asks.pending()).toEqual([])
+    expect((await receipt(turn)).outcome).toBe('aborted')
+  })
+
   it('stopping a page stops every turn it runs, the one before its 新对话 included', async () => {
     const models = fauxAgentModels([calls(['hold', {}]), calls(['ask_page', {}]), fauxAssistantMessage('不该到这里')])
     const { agent, asks, receipt, release } = await setup({ models })
