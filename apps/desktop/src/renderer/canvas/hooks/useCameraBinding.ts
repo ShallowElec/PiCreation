@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, type RefObject } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
 import { SkyContext } from '../../places/Stage'
 import { framing, toWorld, worldTransform, type Camera, type Point, type Rect } from '../camera'
 import { bounds } from '../geometry'
@@ -25,17 +25,33 @@ export interface CameraBinding {
   center(): Point
 }
 
+/** How long, in ms, the camera stays still before the canvas counts it as settled and stops being `moving`. */
+const SETTLE_MS = 150
+/** How far, as a factor either way, what keeps one size on screen may drift from that size while the camera moves. */
+const DRIFT = 1.4
+
 /**
  * Keeps the world layer, the sky behind the stage and the viewport in step with the camera, and frames the pictures
- * once when the canvas first shows.
+ * once when the canvas first shows. The canvas is `in-depth` while a picture is open, and `moving` from a move of the
+ * camera until it has been still for SETTLE_MS; the styles draw the world differently in each (shell.css).
  */
 export function useCameraBinding(b: Binding): CameraBinding {
   const { view, rootRef, worldRef, itemsRef, byId, projectsRef, layers } = b
   const sky = useContext(SkyContext)
+  // The camera last applied, once the first framing has placed it: that framing is where the canvas starts, not a move.
+  const placed = useRef<Camera | null>(null)
+  const settle = useRef<ReturnType<typeof setTimeout>>(undefined)
+  // The --inv last written: 1 / the zoom it was written for.
+  const inv = useRef(0)
+  useEffect(() => () => clearTimeout(settle.current), [])
 
   // The world layer follows the camera every frame without React re-rendering the pictures. The pictures are read
   // through their ref; `byId` among the dependencies applies the camera again when the open one moves.
   useLayoutEffect(() => {
+    const setInv = (world: HTMLDivElement) => {
+      inv.current = 1 / view.camera.z
+      world.style.setProperty('--inv', String(inv.current))
+    }
     const apply = () => {
       const world = worldRef.current
       if (!world) return
@@ -46,10 +62,26 @@ export function useCameraBinding(b: Binding): CameraBinding {
         view.viewport,
         open && rect ? { rect, depth: open.depth, focus: open.focus, count: layers } : undefined,
       )
-      world.style.setProperty('--inv', String(1 / view.camera.z))
       world.classList.toggle('far', view.camera.z < TITLES_GROW_BELOW)
       world.style.setProperty('--depth', String(open?.depth ?? 0))
-      rootRef.current?.classList.toggle('in-depth', !!open)
+      const root = rootRef.current
+      root?.classList.toggle('in-depth', !!open)
+      const moved = placed.current !== null && placed.current !== view.camera
+      if (placed.current) placed.current = view.camera
+      if (moved && root) {
+        root.classList.add('moving')
+        clearTimeout(settle.current)
+        settle.current = setTimeout(() => {
+          settle.current = undefined
+          root.classList.remove('moving')
+          setInv(world)
+        }, SETTLE_MS)
+      }
+      // While the camera moves, what keeps one size on screen grows and shrinks with the world, up to DRIFT, and takes
+      // its size back once the camera settles: a new --inv on every frame of a zoom restyled and redrew all of it each
+      // time, and none at all left lines a tenth as thick after a long zoom out.
+      const drift = view.camera.z * inv.current
+      if (settle.current === undefined || drift > DRIFT || drift < 1 / DRIFT) setInv(world)
       sky.follow(projectsRef.current.projectCamera())
     }
     apply()
@@ -64,6 +96,7 @@ export function useCameraBinding(b: Binding): CameraBinding {
     const observer = new ResizeObserver(resize)
     observer.observe(root)
     view.setCamera(framing(bounds([...itemsRef.current.values()].map((i) => i.rect)), view.viewport))
+    placed.current = view.camera
     return () => observer.disconnect()
   }, [view, rootRef, itemsRef])
 

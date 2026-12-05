@@ -1,8 +1,8 @@
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
-import type { BackendInfo, Contribution, RunState } from '@picreation/kernel/shared/api'
-import { connectBlocker, freshness, roles, type ImageParams, type Role } from '@picreation/kernel/shared/image'
+import { assetUrl, type BackendInfo, type Contribution, type RunState } from '@picreation/kernel/shared/api'
+import { connectBlocker, freshness, roles, shownResult, type ImageParams, type Role } from '@picreation/kernel/shared/image'
 import { steppedWidth, THUMB_WIDTHS } from '@picreation/kernel/shared/thumbs'
-import { memo, useLayoutEffect, useMemo, type ComponentProps } from 'react'
+import { memo, useEffect, useLayoutEffect, useMemo, type ComponentProps } from 'react'
 import { useStore, type Store } from '../../store'
 import type { Rect } from '../camera'
 import type { Frame } from '../EditLayer'
@@ -147,6 +147,20 @@ export function NodesLayer({
   const settled = useView(view, (v) => v.settledZoom)
   // This layer draws again on its own as a zoom settles; what reads the tiers follows before the page is painted.
   useLayoutEffect(() => tiers.drew())
+  // Selected on its own, a picture is the one that opens in depth, where it shows its full file whether it is drawn as
+  // a card or a picture until then. Decoding that file now keeps the decode out of the first frames of the camera's turn.
+  const depthView = useStore(store, (s) => s.preferences.depthView)
+  const soloPicture =
+    depthView && solo !== null && solo !== openNode && solo !== editing ? items.find((i) => i.node.id === solo) : undefined
+  const soloResult = soloPicture && shownResult(soloPicture.p)
+  const opensNext = soloResult?.kind === 'video' ? undefined : soloResult?.asset
+  useEffect(() => {
+    if (!opensNext) return
+    const image = new Image()
+    image.src = assetUrl(opensNext)
+    // Only a head start: the picture, once open, loads the file itself and shows when it cannot.
+    image.decode().catch(() => undefined)
+  }, [opensNext])
   return (
     <>
       {items.map(({ node, p, frame, box }) => {
