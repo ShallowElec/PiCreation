@@ -19,7 +19,7 @@ const FIELD = '搜索节点、模型、步骤、命令'
 /** A page that may edit an empty project with one plugin's edit step and nothing that runs. */
 function page() {
   const entries = [
-    { kind: 'editSteps', plugin: 'cutout', id: 'remove-bg', enabled: true, data: { name: '去背景', media: ['image'] } },
+    { kind: 'editSteps', plugin: 'cutout', id: 'remove-bg', enabled: true, data: { name: '去背景', media: ['image'], needs: [] } },
   ] as unknown as Contribution[]
   const session = {
     document: { nodes: {}, edges: {} },
@@ -43,6 +43,7 @@ function panel() {
       at={{ x: 0, y: 0 }}
       room={{ w: 1600, h: 900 }}
       solo={null}
+      canEdit={() => true}
       close={() => closed++}
       pick={(row: AddRow) => picked.push(row.name)}
     />,
@@ -84,6 +85,16 @@ it('Escape clears the query, then leaves the chip, then closes the panel', async
   expect(shown.closed()).toBe(0)
   await shown.press(FIELD, 'Escape')
   expect(shown.closed()).toBe(1)
+})
+
+it.each([
+  ['a chip', 'ui-chip', true],
+  ['the search field itself, to place the caret', FIELD, false],
+])('a press on %s keeps the keys in the search field', async (_, name, kept) => {
+  const shown = panel()
+  const preventDefault = vi.fn()
+  await shown.fire('mousedown', name, { button: 0, preventDefault })
+  expect(preventDefault).toHaveBeenCalledTimes(kept ? 1 : 0)
 })
 
 it('a right-click menu does what its entry says once, and closes', async () => {

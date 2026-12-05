@@ -6,7 +6,7 @@ import { MOD } from '../../labels'
 import { useKeyOf, useMenu } from '../../registry'
 import { holds, type Store } from '../../store'
 import type { MenuEntry } from '../AddPanel'
-import { roleOn, type AddFrom, type AddRow } from '../addRows'
+import { pasteBlocker, roleOn, type AddFrom, type AddRow } from '../addRows'
 import { toWorld, type Point } from '../camera'
 import { copy } from '../clipboard'
 import { newStep } from '../EditLayer'
@@ -121,9 +121,11 @@ export function useAdding(a: Adding) {
       const square = { x: world.x - act.NODE_SIZE / 2, y: world.y - act.NODE_SIZE / 2, w: act.NODE_SIZE, h: act.NODE_SIZE }
       void act.group(store, [square]).then((frame) => frame && setSelection(new Set([frame])))
     } else if (action.do === 'import') {
+      // From an empty port, what is imported feeds it, as a file dropped on the port does.
+      const into = from.from === 'input' ? { node: from.node, zone: from.role } : undefined
       pickFiles((files) => {
         const what = incoming(files, () => '')
-        if (what) bring.bringIn(what, world)
+        if (what) bring.bringIn(what, world, into)
       })
     } else if (action.do === 'node') {
       void act.createNode(action.type, world).then((id) => id && setSelection(new Set([id])))
@@ -173,6 +175,7 @@ export function useAdding(a: Adding) {
       one && mayEdit && a.canEdit(node) && { label: '编辑', run: () => a.enterEdit(node) },
     ]
     const copied = copy(store.state.doc, ids, store.state.project.dir)
+    const unread = pasteBlocker()
     const shown = own.filter((e): e is MenuEntry => !!e)
     return [
       ...shown,
@@ -192,7 +195,7 @@ export function useAdding(a: Adding) {
       },
       ...(mayEdit
         ? [
-            { label: '粘贴', hint: `${MOD}V`, run: () => pasteAt(below(node)) },
+            { label: '粘贴', hint: `${MOD}V`, ...(unread ? { disabled: unread } : {}), run: () => pasteAt(below(node)) },
             { label: '删除', hint: keyOf('remove'), run: () => void act.remove(ids) },
           ]
         : []),

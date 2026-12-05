@@ -704,6 +704,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
               at={opened.at}
               room={view.viewport}
               solo={solo}
+              canEdit={canEdit}
               close={adding.close}
               pick={(row, role) => adding.pick(opened, row, role)}
             />

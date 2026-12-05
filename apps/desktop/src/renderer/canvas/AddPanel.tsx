@@ -63,6 +63,7 @@ export function AddPanel({
   at,
   room,
   solo,
+  canEdit,
   close,
   pick,
 }: {
@@ -72,6 +73,8 @@ export function AddPanel({
   room: { w: number; h: number }
   /** The one picture selected, whose edit steps it lists. */
   solo: string | null
+  /** Whether picture `id` can be edited now. */
+  canEdit(id: string): boolean
   close(): void
   pick(row: AddRow, role: Role): void
 }) {
@@ -89,12 +92,13 @@ export function AddPanel({
   const [active, setActive] = useState(0)
   const [now] = useState(() => Date.now())
   const rows = useMemo(
-    () => addRows({ from, mayEdit, doc, backend, entries, context, keymap, solo, query, role, now }),
-    [from, mayEdit, doc, backend, entries, context, keymap, solo, query, role, now],
+    () => addRows({ from, mayEdit, doc, backend, entries, context, keymap, solo, canEdit, query, role, now }),
+    [from, mayEdit, doc, backend, entries, context, keymap, solo, canEdit, query, role, now],
   )
   const shown = shownRows(rows, category, query, recent)
   const current = shown[Math.min(active, shown.length - 1)]?.row
   const ref = useRef<HTMLDivElement>(null)
+  const field = useRef<HTMLInputElement>(null)
   const activeRow = useRef<HTMLButtonElement>(null)
   useDismiss(ref, close)
   // In braces: Chromium's scrollIntoView now returns a promise, which React would take for the effect's cleanup.
@@ -130,8 +134,18 @@ export function AddPanel({
   const cardLeft = box.x + PANEL.w + GAP + CARD_W <= room.w - GAP ? PANEL.w + GAP : -CARD_W - GAP
   let section: string | null = null
   return (
-    <div ref={ref} className="add-panel" style={{ left: box.x, top: box.y } as CSSProperties} role="dialog" aria-label="添加">
+    <div
+      ref={ref}
+      className="add-panel"
+      style={{ left: box.x, top: box.y } as CSSProperties}
+      role="dialog"
+      aria-label="添加"
+      // The keys are the search field's: a press on a chip, a role or a row leaves the focus there, where a browser
+      // would move it to the button pressed, or to the page.
+      onMouseDown={(e) => e.target !== field.current && e.preventDefault()}
+    >
       <input
+        ref={field}
         className="add-search"
         autoFocus
         value={query}
@@ -179,8 +193,9 @@ export function AddPanel({
                 role="option"
                 aria-selected={row === current}
                 aria-disabled={!!row.disabled}
-                aria-label={row.disabled ? `${row.name}：${row.disabled}` : row.name}
-                className={`add-item tile-${row.tile}${row === current ? ' on' : ''}`}
+                aria-label={row.disabled || row.unable ? `${row.name}：${row.disabled ?? row.unable}` : row.name}
+                title={row.unable}
+                className={`add-item tile-${row.tile}${row === current ? ' on' : ''}${row.unable ? ' unable' : ''}`}
                 onPointerMove={() => i !== active && setActive(i)}
                 onClick={() => choose(row)}
               >
@@ -233,7 +248,7 @@ function AboutCard({ row, left }: { row: AddRow; left: number }) {
       )}
       <b>{row.name}</b>
       {about.text && <p>{about.text}</p>}
-      {row.disabled && <p className="add-why">{row.disabled}</p>}
+      {(row.disabled ?? row.unable) && <p className="add-why">{row.disabled ?? row.unable}</p>}
       {!!about.tags?.length && (
         <div className="add-tags">
           {about.tags.map((t) => (

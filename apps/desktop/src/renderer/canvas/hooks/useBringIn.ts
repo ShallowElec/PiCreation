@@ -1,5 +1,5 @@
 import type { ProjectDocument } from '@picreation/core'
-import { readImage, shownResult, type Recipe } from '@picreation/kernel/shared/image'
+import { readImage, shownResult, type Recipe, type Role } from '@picreation/kernel/shared/image'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import * as act from '../../actions'
 import { duration } from '../../motion'
@@ -42,9 +42,9 @@ interface Bring {
 export interface BringIn {
   /**
    * Brings in what a paste or a drop holds, at `at` in the world: pictures, a recipe file, or a model or words for a
-   * new picture.
+   * new picture. Pictures feed port `into`, or the port `at` lies over when not given.
    */
-  bringIn(what: Incoming, at: Point): void
+  bringIn(what: Incoming, at: Point, into?: { node: string; zone: Role }): void
   /**
    * Pasting or dropping does nothing while a picture is open, edited or compared, a new one is being written, or the
    * library shows.
@@ -161,12 +161,11 @@ export function useBringIn(b: Bring): BringIn {
     [setSelection],
   )
 
-  const bringIn = (what: Incoming, at: Point) => {
+  const bringIn = (what: Incoming, at: Point, into = socketUnder(at)) => {
     if (what.kind === 'copied') void arrive(act.paste(store, what.copied, at))
     else if (what.kind === 'project') void act.projects.importFile(what.file).catch(act.failed)
     else if (what.kind === 'recipes') void arrive(act.pasteRecipes(store, what.text, at))
     else if (what.kind === 'pictures') {
-      const into = socketUnder(at)
       void arrive(act.importPictures(store, what.sources, into ? { into: into.node, role: into.zone } : { at }, inView()))
     } else if (what.kind === 'model') draft(at, act.modelRecipe(store, what.model))
     else draft(at, act.newRecipe(store, what.text))

@@ -1816,7 +1816,8 @@
   cursor: default;
 }
 
-.add-item[aria-disabled='true'] :is(.add-tile, .add-name) {
+/* A step that can be added but not run yet is dimmed as one that cannot be added; its title and card say why. */
+.add-item:is([aria-disabled='true'], .unable) :is(.add-tile, .add-name) {
   opacity: 0.45;
 }
 

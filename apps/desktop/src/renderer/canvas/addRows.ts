@@ -5,11 +5,12 @@
  * edit steps that apply to the one picture selected.
  */
 import type { ProjectDocument } from '@picreation/core'
-import { when, type MediaKind, type WhenContext } from '@picreation/plugin-api'
+import { stepKind, when, type MediaKind, type WhenContext } from '@picreation/plugin-api'
 import { thumbUrl, type BackendInfo, type Contribution } from '@picreation/kernel/shared/api'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
 import {
   canMake,
+  connectBlocker,
   currentResult,
   kindOf,
   modelBlocker,
@@ -22,8 +23,9 @@ import {
   type Role,
 } from '@picreation/kernel/shared/image'
 import { APP, typeOf } from '@picreation/kernel/shared/nodeTypes'
-import { capabilityTags, priceText, runSeconds } from '../labels'
+import { capabilityTags, MOD, priceText, runSeconds } from '../labels'
 import { chordText, type KeyBinding } from '../keymap'
+import { availability } from './EditLayer'
 import { search } from './search'
 
 /** Where the panel opened, which decides what it lists. */
@@ -88,6 +90,8 @@ export interface AddRow {
   runsOn?: 'local' | 'cloud' | 'machine'
   /** Why it cannot be used now; the row stays, saying so. */
   disabled?: string
+  /** Why it cannot run yet, though it can be added: an edit step no backend here can run, which says so once added. */
+  unable?: string
   action: AddAction
   /** What the card beside the panel says of it. */
   about: { text?: string; tags?: readonly string[]; place?: string; cost?: string; seconds?: number; preview?: string }
@@ -105,6 +109,8 @@ export interface AddSources {
   keymap: readonly KeyBinding[]
   /** The one picture selected, which the edit steps apply to; null when not exactly one is. */
   solo: string | null
+  /** Whether picture `id` can be edited now, as its card's 编辑 says. */
+  canEdit(id: string): boolean
   query: string
   /** The role a wire let go on empty canvas feeds the new picture in, from the panel's row of roles. */
   role: Role
@@ -186,18 +192,26 @@ function topRows(s: AddSources): AddRow[] {
     about: { text: '选中画布上的全部图片' },
   }
   if (!s.mayEdit) return [all]
+  const unread = pasteBlocker()
   return [
     {
       key: 'top:paste',
       section: 'top',
       name: '粘贴',
       tile: 'paste',
+      ...(unread ? { disabled: unread } : {}),
       action: { do: 'paste' },
       about: { text: '把剪贴板里的图片、配方或文字放到这里' },
     },
     all,
   ]
 }
+
+/**
+ * Why 粘贴 cannot read the clipboard here: a page on plain http has no clipboard to read, where ⌘V still pastes through
+ * the paste event. Undefined when it can.
+ */
+export const pasteBlocker = (): string | undefined => (typeof navigator.clipboard?.read === 'function' ? undefined : `按 ${MOD}V 粘贴`)
 
 /** A model that makes videos, which a new video starts with; undefined when none can run now. */
 const videoModel = (backend: BackendInfo): string | undefined => runnableModels(backend).find((m) => canMake(backend, m.id, 'video'))?.id
@@ -259,7 +273,9 @@ function modelRows(s: AddSources): AddRow[] {
   return runnableModels(backend).flatMap((m): AddRow[] => {
     if (seen.has(m.id)) return []
     seen.add(m.id)
-    const output: MediaKind = canMake(backend, m.id, 'image') ? 'image' : 'video'
+    // Models that only segment, upscale or make sound serve edit steps; they start no picture.
+    const output: MediaKind | null = canMake(backend, m.id, 'image') ? 'image' : canMake(backend, m.id, 'video') ? 'video' : null
+    if (!output) return []
     // From a wire, only a model that takes the picture in the role asked for.
     if (from.from === 'output' && modelBlocker(backend, m.id, [roleOn(output, s.role)])) return []
     const at = placeOf(backend, m.id)
@@ -274,7 +290,8 @@ function modelRows(s: AddSources): AddRow[] {
         name: m.name,
         tile: output,
         category: output,
-        runsOn: where?.machine ? 'machine' : where?.cloud ? 'cloud' : 'local',
+        // Where it runs is never guessed: with no place chosen yet, no icon, and the card says it is chosen on first use.
+        ...(where ? { runsOn: where.machine ? 'machine' : where.cloud ? 'cloud' : 'local' } : {}),
         action: { do: 'picture', output, model: m.id },
         about: {
           ...(m.note ? { text: m.note } : {}),
@@ -288,24 +305,31 @@ function modelRows(s: AddSources): AddRow[] {
   })
 }
 
-/** The edit steps that edit picture `node`'s kind of media; without one, all of them, each saying a picture is needed. */
+/**
+ * The edit steps that edit picture `node`'s kind of media; without one, all of them, each saying a picture is needed.
+ * Those no backend here can run say why, as the edit timeline's do.
+ */
 function stepRows(s: AddSources, node: string | null): AddRow[] {
   const p = node ? readImage(s.doc.nodes[node]) : null
   const media = p && mediaOf(p)
-  return s.entries.flatMap((e): AddRow[] => {
-    if (e.kind !== 'editSteps' || !e.enabled || (media && !e.data.media.some((m) => m === media))) return []
-    return [
-      {
-        key: `step:${e.plugin}:${e.id}`,
-        section: 'steps',
-        name: e.data.name,
-        tile: 'step',
-        category: 'edit',
-        ...(node && p ? {} : { disabled: '先选中一张图片' }),
-        action: { do: 'step', step: e, node: node ?? '' },
-        about: { ...(e.data.description ? { text: e.data.description } : {}) },
-      },
-    ]
+  const steps = s.entries.filter(
+    (e): e is Contribution<'editSteps'> => e.kind === 'editSteps' && e.enabled && (!media || e.data.media.some((m) => m === media)),
+  )
+  const unable = availability(steps, s.backend)
+  const blocked = !node || !p ? '先选中一张图片' : s.canEdit(node) ? undefined : '这张图现在不能编辑'
+  return steps.map((e): AddRow => {
+    const reason = unable.get(stepKind(e.plugin, e.id))
+    return {
+      key: `step:${e.plugin}:${e.id}`,
+      section: 'steps',
+      name: e.data.name,
+      tile: 'step',
+      category: 'edit',
+      ...(blocked ? { disabled: blocked } : {}),
+      ...(reason ? { unable: reason } : {}),
+      action: { do: 'step', step: e, node: node ?? '' },
+      about: { ...(e.data.description ? { text: e.data.description } : {}) },
+    }
   })
 }
 
@@ -344,7 +368,8 @@ function commandRows(s: AddSources): AddRow[] {
 
 /**
  * The pictures the query finds; from an empty port, also the first ones on the canvas before anything is typed, to
- * feed it. Never the port's own picture.
+ * feed it. Never the port's own picture. From a port, those that cannot feed it (a video, one it feeds already, one
+ * that would close a loop) come last, saying why.
  */
 function pictureRows(s: AddSources): AddRow[] {
   const { doc, from } = s
@@ -354,10 +379,13 @@ function pictureRows(s: AddSources): AddRow[] {
     : from.from === 'input'
       ? Object.values(doc.nodes).flatMap((n) => (readImage(n)?.results.length ? [n.id] : []))
       : []
+  const blocker = (id: string) => (from.from === 'input' ? connectBlocker(doc, id, from.node, from.role, s.backend) : null)
   return found
     .filter((id) => id !== own)
+    .map((id) => ({ id, why: blocker(id) }))
+    .sort((a, b) => Number(!!a.why) - Number(!!b.why))
     .slice(0, PICTURES)
-    .flatMap((id): AddRow[] => {
+    .flatMap(({ id, why }): AddRow[] => {
       const p = readImage(doc.nodes[id])
       if (!p) return []
       const shown = currentResult(p)
@@ -369,6 +397,7 @@ function pictureRows(s: AddSources): AddRow[] {
           name: p.name || '未命名',
           tile: mediaOf(p) === 'video' ? 'video' : 'image',
           category: mediaOf(p) === 'video' ? 'video' : 'image',
+          ...(why ? { disabled: why } : {}),
           action: own ? { do: 'connect', node: id } : { do: 'go', node: id },
           about: { ...(p.recipe?.prompt ? { text: p.recipe.prompt } : {}), ...(still ? { preview: thumbUrl(still) } : {}) },
         },

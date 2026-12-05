@@ -14,12 +14,16 @@ vi.hoisted(() => {
 })
 
 const offered = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
-/** `sketch` takes references, `painter` paints over a picture; `clip` makes videos. All run on this machine. */
+/**
+ * `sketch` takes references, `painter` paints over a picture; `clip` makes videos; `mask` only segments, for edit steps.
+ * All run on this machine.
+ */
 const backend = {
   models: [
     { id: 'sketch', name: 'Sketch', backend: 'local', tiers: ['high'], capabilities: ['text-to-image', 'references'] },
     { id: 'painter', name: 'Painter', backend: 'local', tiers: ['high'], capabilities: ['text-to-image', 'image-to-image'] },
     { id: 'clip', name: 'Clip', backend: 'local', tiers: ['high'], capabilities: ['text-to-video'] },
+    { id: 'mask', name: 'Mask', backend: 'local', tiers: ['high'], capabilities: ['segment'] },
   ],
   backends: [{ id: 'local', name: '本机', plugin: 'p', ready: true, offers: offered }],
   runsOn: {},
@@ -29,14 +33,14 @@ const recipe = defaultRecipe(
   { model: 'sketch', tier: 'high', width: 512, height: 512, count: 1 },
   { models: [], ...offered, capabilities: [] },
 )
-const picture = (id: string, name: string, prompt: string) => ({
+const picture = (id: string, name: string, prompt: string, video = false) => ({
   id,
   type: IMAGE,
   position: { x: 0, y: 0 },
   params: {
     name,
     recipe: { ...recipe, prompt },
-    results: [{ asset: `${'a'.repeat(64)}.png`, width: 512, height: 512 }],
+    results: [{ asset: `${'a'.repeat(64)}.${video ? 'mp4' : 'png'}`, width: 512, height: 512, ...(video ? { kind: 'video' } : {}) }],
     current: 0,
     size: 260,
     steps: [],
@@ -59,21 +63,33 @@ const entries = [
   entry('keybindings', APP, 'like', { command: 'like', keys: ['L'], when: 'selection' }),
   entry('commands', APP, 'queue', { title: '队列', effect: 'read' }),
   entry('commands', 'cutout', 'tidyUp', { title: '收拾抠图', effect: 'edit' }),
-  entry('editSteps', 'cutout', 'remove-bg', { name: '去背景', media: ['image'], description: '把主体抠出来' }),
-  entry('editSteps', 'motion', 'interpolate', { name: '插帧', media: ['video'] }),
+  entry('editSteps', 'cutout', 'remove-bg', { name: '去背景', media: ['image'], needs: ['segment'], description: '把主体抠出来' }),
+  entry('editSteps', 'motion', 'interpolate', { name: '插帧', media: ['video'], needs: ['video-interpolate'] }),
   entry('nodeTypes', 'notes', 'sticky', { name: '便签', version: 1 }),
 ]
 
-function rows(from: AddFrom, o: { mayEdit?: boolean; solo?: string | null; query?: string; role?: Role } = {}) {
+function rows(
+  from: AddFrom,
+  o: {
+    mayEdit?: boolean
+    solo?: string | null
+    canEdit?: boolean
+    query?: string
+    role?: Role
+    doc?: ProjectDocument
+    backend?: BackendInfo
+  } = {},
+) {
   return addRows({
     from,
     mayEdit: o.mayEdit ?? true,
-    doc,
-    backend,
+    doc: o.doc ?? doc,
+    backend: o.backend ?? backend,
     entries,
     context: { canvas: true, 'scope.edit': true },
     keymap: keymapOf(entries),
     solo: o.solo ?? null,
+    canEdit: () => o.canEdit ?? true,
     query: o.query ?? '',
     role: o.role ?? 'reference',
     now: 0,
@@ -104,6 +120,32 @@ it('a right-click on empty canvas puts 粘贴 and 全选 at the top', () => {
 })
 
 it.each([
+  ['a page that can read the clipboard pastes from 粘贴', { read: () => Promise.resolve([]) }, undefined],
+  ['a page on plain http, which cannot, says to press the keys instead', undefined, '按 Ctrl+V 粘贴'],
+])('%s', (_, clipboard, why) => {
+  vi.stubGlobal('navigator', { platform: 'Linux', clipboard })
+  expect(rows({ from: 'canvas', menu: true })[0]?.disabled).toBe(why)
+  vi.stubGlobal('navigator', { platform: 'Linux' })
+})
+
+it('lists no model that makes neither pictures nor videos, such as one that only segments for an edit step', () => {
+  expect(names(rows({ from: 'canvas' }).filter((r) => r.section === 'models'))).toEqual(['Sketch', 'Painter', 'Clip'])
+})
+
+it.each([
+  ['the only place that offers it', ['local'], 'local', '本机'],
+  ['nowhere yet when several offer it and none was chosen, to be chosen on first use', ['local', 'web'], undefined, '第一次用时选择'],
+])('a model row says it runs at %s', (_, places, runsOn, place) => {
+  const two = {
+    ...backend,
+    models: places.map((at) => ({ ...backend.models[0], backend: at })),
+    backends: [...backend.backends, { id: 'web', name: '云', plugin: 'q', ready: true, cloud: true, offers: offered }],
+  } as unknown as BackendInfo
+  const [row] = rows({ from: 'canvas' }, { backend: two }).filter((r) => r.section === 'models')
+  expect([row?.runsOn, row?.about.place]).toEqual([runsOn, place])
+})
+
+it.each([
   ['a reference', 'reference', ['Sketch']],
   ['a picture to paint over', 'init', ['Painter']],
 ] as const)('a wire let go on empty canvas, as %s, lists new pictures and only the models that take it so', (_, role, models) => {
@@ -120,12 +162,34 @@ it('an empty port lists what can feed it: a new picture, an import, and the othe
 })
 
 it.each([
-  ['the one picture selected', 'lighthouse', ['去背景'], undefined],
-  ['nothing selected, listed but saying a picture is needed', null, ['去背景', '插帧'], '先选中一张图片'],
-])('the edit steps apply to %s', (_, solo, steps, why) => {
-  const listed = rows({ from: 'canvas' }, { solo }).filter((r) => r.section === 'steps')
+  ['the one picture selected', 'lighthouse', true, ['去背景'], undefined],
+  ['nothing selected, listed but saying a picture is needed', null, true, ['去背景', '插帧'], '先选中一张图片'],
+  ['a selected picture that cannot be edited now, listed but saying so', 'lighthouse', false, ['去背景'], '这张图现在不能编辑'],
+])('the edit steps apply to %s', (_, solo, canEdit, steps, why) => {
+  const listed = rows({ from: 'canvas' }, { solo, canEdit }).filter((r) => r.section === 'steps')
   expect(names(listed)).toEqual(steps)
   expect(listed.map((r) => r.disabled)).toEqual(steps.map(() => why))
+})
+
+it('an edit step no backend here can run can still be added, saying why it cannot run yet', () => {
+  const listed = rows({ from: 'canvas' }).filter((r) => r.section === 'steps')
+  expect(listed.map((r) => [r.name, r.unable])).toEqual([
+    ['去背景', undefined],
+    ['插帧', expect.stringMatching(/^没有可用的后端能/)],
+  ])
+})
+
+it('an empty port lists the pictures that cannot feed it last, saying why', () => {
+  const tangled = {
+    nodes: { ...doc.nodes, reel: picture('reel', '海浪', '海浪', true), pier: picture('pier', '码头', '码头') },
+    edges: { e: { id: 'e', from: { node: 'lighthouse', port: 'out' }, to: { node: 'harbour', port: 'reference' } } },
+  } as unknown as ProjectDocument
+  const listed = rows({ from: 'input', node: 'lighthouse', role: 'reference' }, { doc: tangled }).filter((r) => r.section === 'pictures')
+  expect(listed.map((r) => [r.name, r.disabled])).toEqual([
+    ['码头', undefined],
+    ['港口', '会连成一个圈'],
+    ['海浪', '只有图片能作为参考'],
+  ])
 })
 
 it('a page that may not edit lists only the pictures found and the commands that only look', () => {
