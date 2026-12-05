@@ -218,6 +218,7 @@ describe("the gateway's projects", () => {
         url: `/p/${id}/rpc/session`,
         project: join(root, 'people', owner, 'projects', `项目${id}`),
         data: join(root, 'kernels', id),
+        people: join(root, 'people'),
       })
     }
   })

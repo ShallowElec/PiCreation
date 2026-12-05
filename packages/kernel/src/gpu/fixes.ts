@@ -118,10 +118,10 @@ function shorterDuration(duration: number, limits: Limits | undefined): number |
 
 export interface GpuRunDeps {
   /**
-   * Whether `model` runs at a provider or on a remote machine (by id), and the limits its catalog gives it; undefined
-   * when no backend offers it.
+   * Whether `model` runs at a provider or on a remote machine (by id) where `account` runs it, and the limits its catalog
+   * gives it; undefined when no backend offers it.
    */
-  model(model: string): { cloud: boolean; machine?: string; limits?: Limits } | undefined
+  model(model: string, account: string | undefined): { cloud: boolean; machine?: string; limits?: Limits } | undefined
   /** The settings `plugin` declares, with what the user set. */
   settings(plugin: string): PluginSetting[]
   /** Who holds the GPU's memory, as last looked. */
@@ -135,7 +135,7 @@ export interface GpuRunDeps {
 export function gpuRunner(runner: Runner, deps: GpuRunDeps): Runner {
   return {
     generate: async (job, hooks) => {
-      const place = deps.model(job.recipe.model)
+      const place = deps.model(job.recipe.model, job.account)
       const machine = place?.machine
       const local = place?.cloud === false && machine === undefined
       const progress: typeof hooks.progress = (p) => {
@@ -148,7 +148,7 @@ export function gpuRunner(runner: Runner, deps: GpuRunDeps): Runner {
         await runner.generate(job, { ...hooks, progress })
       } catch (error) {
         if (!(error instanceof PluginError)) throw error
-        const limits = deps.model(job.recipe.model)?.limits
+        const limits = deps.model(job.recipe.model, job.account)?.limits
         const { message, fixes } = fixesFor(error, {
           recipe: job.recipe,
           ...(limits ? { limits } : {}),

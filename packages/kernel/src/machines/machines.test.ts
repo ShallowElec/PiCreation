@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { BackendCatalog, Cost, JobState, Made } from '@picreation/plugin-api'
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
+import { OWNER } from '../auth'
 import { Backends, type BackendCalls, type GenerateHooks, type Job, type RunProgress } from '../backend'
 import { codec } from '../codec'
 import { serve, type Server } from '../http'
@@ -194,7 +195,7 @@ async function client(data?: string, enabled = () => true): Promise<Client> {
     () => undefined,
     requests,
   )
-  backends.remember({}, async () => undefined)
+  backends.remember({ get: () => ({}), save: async () => undefined })
   backends.attach([{ id: 'local', name: '本机', plugin: 'local', version: '1' }], local)
   backends.catalog('local', LOCAL)
   const held = new Map<string, HeldModel[]>()
@@ -278,7 +279,7 @@ async function client(data?: string, enabled = () => true): Promise<Client> {
 /** Adds the worker, through the relay, to `c` and waits until its backend runs there. */
 async function added(c: Client, billed = false): Promise<MachineInfo> {
   const machine = await c.machines.add({ name: '机房', transport: { kind: 'direct', url: relay.url, token: TOKEN }, billed })
-  await vi.waitFor(() => expect(c.backends.info().backends.find((b) => b.id === `fake@${machine.id}`)?.ready).toBe(true), WAIT)
+  await vi.waitFor(() => expect(c.backends.info(OWNER).backends.find((b) => b.id === `fake@${machine.id}`)?.ready).toBe(true), WAIT)
   return machine
 }
 
@@ -403,7 +404,7 @@ it('offers each backend of a worker on its machine and runs a picture there, inp
   const { ran, done } = generate(c, job(2, init), { init })
   await done
 
-  expect(c.backends.info().backends.find((b) => b.id === `fake@${machine.id}`)).toMatchObject({ machine: machine.id, ready: true })
+  expect(c.backends.info(OWNER).backends.find((b) => b.id === `fake@${machine.id}`)).toMatchObject({ machine: machine.id, ready: true })
   expect(await ran.handed).toEqual({ machine: machine.id, key: expect.any(String), job: expect.stringMatching(/^j-/) })
   const [made] = ran.made
   expect(made?.outputs).toMatchObject([{ kind: 'image', mime: 'image/png' }])
@@ -439,7 +440,7 @@ it('prices a run on a billed machine at its rate for the time the run held the G
   const c = await client()
   const machine = await billedMachine(c)
   await reaches(c, machine.id, 'connected')
-  await c.backends.runOn(MODEL, `fake@${machine.id}`)
+  await c.backends.runOn(MODEL, `fake@${machine.id}`, OWNER)
   const { ran, done } = generate(c, job(2))
   await done
   const [made] = ran.made
@@ -476,7 +477,7 @@ it('refuses a new run on a machine at its cap, offering to raise the cap on its 
   const c = await client()
   const machine = await billedMachine(c, { cap: { amount: 0, currency: 'CNY' } })
   await reaches(c, machine.id, 'connected')
-  await c.backends.runOn(MODEL, `fake@${machine.id}`)
+  await c.backends.runOn(MODEL, `fake@${machine.id}`, OWNER)
   const refused = generate(c, job(2)).done
   await expect(refused).rejects.toThrow('机房 已到花费上限（¥0.00）')
   await expect(refused).rejects.toMatchObject({ fixes: [{ label: '提高上限', action: { kind: 'machineCard', machine: machine.id } }] })
@@ -807,7 +808,7 @@ it('continues the session of a machine after the kernel crashed, charging none o
     const first = await client()
     const machine = await billedMachine(first)
     await reaches(first, machine.id, 'connected')
-    await first.backends.runOn(MODEL, `fake@${machine.id}`)
+    await first.backends.runOn(MODEL, `fake@${machine.id}`, OWNER)
     // Heard from a minute before the increment, so the machine is known up as it is charged.
     vi.advanceTimersByTime(INCREMENT_MS - MINUTE)
     liar.send('idle', { since: 1, shutdownAt: null })
@@ -1206,7 +1207,7 @@ it('runs elsewhere at once while a machine it knows is not connected', async () 
   const { ran, done } = generate(again, local)
   await done
   expect(ran.made).toHaveLength(1)
-  const info = again.backends.info()
+  const info = again.backends.info(OWNER)
   expect(info.starting).toBeUndefined()
   expect(info.backends.find((b) => b.id === `fake@${machine.id}`)).toMatchObject({ ready: false, problem: expect.any(String) })
 })
@@ -1218,7 +1219,7 @@ const taskMoves = async (c: Client) => {
 }
 /** Whether a picture of the model only the machine offers runs there, after the person chose it there with `choose`. */
 const pictureRuns = (choose: boolean) => async (c: Client, machine: string) => {
-  if (choose) await c.backends.runOn(MODEL, `fake@${machine}`)
+  if (choose) await c.backends.runOn(MODEL, `fake@${machine}`, OWNER)
   return generate(c, job(1)).done.then(
     () => true,
     () => false,
@@ -1462,7 +1463,7 @@ it('offers no backend of a worker whose plugin id is a path', async () => {
   relay = await startRelay(Number(new URL(liar.url).port))
   try {
     const machine = await added(c)
-    expect(c.backends.info().backends.map((b) => b.id)).not.toContain(`escape@${machine.id}`)
+    expect(c.backends.info(OWNER).backends.map((b) => b.id)).not.toContain(`escape@${machine.id}`)
   } finally {
     await liar.close()
   }
@@ -1683,7 +1684,7 @@ it.each([
   const machine = await added(c)
   const model = entry(10, { url: 'https://example.com/m10.safetensors' }, { size: 2_500_000_000 })
   c.library.push(model)
-  c.backends.remember({ [model.id]: `fake@${machine.id}` }, async () => undefined)
+  c.backends.remember({ get: () => ({ [model.id]: `fake@${machine.id}` }), save: async () => undefined })
   if (!connected) {
     await c.machines.disconnect(machine.id)
     await reaches(c, machine.id, 'disconnected')

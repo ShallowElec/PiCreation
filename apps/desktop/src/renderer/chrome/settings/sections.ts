@@ -135,7 +135,8 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     name: PLACE_NAMES.engines,
     intro: '在本机运行模型的引擎、云端平台的密钥与花费，以及它们共用的运行环境。',
     Component: Engines,
-    needs: 'admin',
+    // A person's cloud keys are their own; the machine's parts of the page show to `admin` only (`Engines`).
+    needs: 'own',
   },
   {
     id: 'models',

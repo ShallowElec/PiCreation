@@ -13,8 +13,11 @@ import type { SiteEntry } from './registry'
 type Fetch = { fetch: SiteRequest[] }
 
 export interface SiteReader {
-  /** The header that signs a request to the site in with its plugin's saved token; undefined when none is saved. */
-  signIn(entry: SiteEntry): Promise<Record<string, string> | undefined>
+  /**
+   * The header that signs a request to the site in with the token `account` saved for its plugin; undefined when none is
+   * saved. One for no one in particular, as an update check, has the owner's on a single-user kernel and none on a server.
+   */
+  signIn(entry: SiteEntry, account: string | undefined): Promise<Record<string, string> | undefined>
   /** Fetches the requests each step names, with `headers`, until a step gives something else, which it returns. */
   drive<S extends object>(
     rule: Site,
@@ -32,8 +35,8 @@ function failed({ auth }: Site, url: string, status: number, signedIn: boolean):
 
 export function siteReader(network: Pick<Net, 'fetch'>, plugins: Pick<PluginManager, 'credentialsOf'>): SiteReader {
   return {
-    async signIn({ plugin, rule }) {
-      const token = rule.auth && plugins.credentialsOf(plugin).values[rule.auth.credential]
+    async signIn({ plugin, rule }, account) {
+      const token = rule.auth && plugins.credentialsOf(plugin, account).values[rule.auth.credential]
       if (!rule.auth || !token) return undefined
       return { [rule.auth.header]: String(await render(rule.auth.value, { token })) }
     },

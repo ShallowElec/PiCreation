@@ -132,7 +132,7 @@ const viaMirror: MirrorSettings = { mirrors: 'auto', picks: { site: 'm' } }
 
 const request = (
   name: string,
-  rest: Partial<{ sha256: string; priority: number; headers: Record<string, Record<string, string>> }> = {},
+  rest: Partial<{ sha256: string; priority: number; headers: Record<string, Record<string, string>>; account: string }> = {},
 ) => ({
   urls: [`${base}/${name}`],
   file: join(dir, name),
@@ -226,18 +226,20 @@ describe('Downloads', () => {
     expect((await readFile(join(dir, 'downloads.json'), 'utf8')).includes('session=secret')).toBe(kept)
   })
 
-  it('forgets one owner’s headers, so its download under way starts again without them', async () => {
+  it('forgets the headers of one owner’s downloads that carry one person’s login, so that one starts again without them', async () => {
     hold = true
     const { queue, until } = await open()
-    const signed = { headers: { [base]: { authorization: 'Bearer secret' } } }
-    const mine = queue.add('site:a', request('mine', signed))
-    const theirs = queue.add('site:b', request('theirs', signed))
+    queue.limit(3)
+    const signed = (account: string) => ({ headers: { [base]: { authorization: 'Bearer secret' } }, account })
+    const mine = queue.add('site:a', request('mine', signed('ann')))
+    const another = queue.add('site:a', request('another', signed('bob')))
+    const theirs = queue.add('site:b', request('theirs', signed('ann')))
     await until((list) => list.every((d) => d.bytes >= CHUNK))
-    await queue.forget('site:a')
+    await queue.forget('site:a', 'ann')
     release()
-    await Promise.all([queue.finished(mine), queue.finished(theirs)])
+    await Promise.all([queue.finished(mine), queue.finished(another), queue.finished(theirs)])
     expect(seen.some((s) => s.url === '/mine' && !s.auth)).toBe(true)
-    expect(seen.filter((s) => s.url === '/theirs').every((s) => s.auth === 'Bearer secret')).toBe(true)
+    expect(seen.filter((s) => s.url !== '/mine').every((s) => s.auth === 'Bearer secret')).toBe(true)
   })
 
   it('cancels all of a model folder’s files when one is, deleting those it downloaded and leaving one it found', async () => {

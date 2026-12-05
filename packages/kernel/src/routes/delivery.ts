@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { OWNER } from '../auth'
 import { contactSheet, exportToFolder, exportZip, freeName, resolvePictures, type Picture } from '../delivery'
 import { jailed } from '../jail'
 import type { KernelParts } from '../parts'
@@ -55,7 +56,8 @@ export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads):
       s.bus.document,
       picks,
       (a) => s.project.assetPath(a),
-      backends.info().models,
+      // Which models there are is the same for everyone; whose choices order them does not matter here.
+      backends.info(OWNER).models,
       (kind) => steps.files(kind),
     )
     if (found.length === 0) throw new KernelError('refused', '所选的图都还没有画面')

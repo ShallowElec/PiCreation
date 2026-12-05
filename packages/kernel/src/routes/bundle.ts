@@ -1,6 +1,7 @@
 import { rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ProjectDocument } from '@picreation/core'
+import { accountOf } from '../auth'
 import { bundleOf, hasModel, neededModels, receiveUpload, saveBundle, unpackBundle, uploadPath, usedPlugins, writeBundle } from '../bundle'
 import { freeName } from '../delivery'
 import { jailed } from '../jail'
@@ -32,7 +33,7 @@ export function bundleRoutes(parts: KernelParts, prepared: PreparedDownloads): H
   async function unpack(archive: string, by: CallContext) {
     const { dir, name, document, manifest } = await unpackBundle(archive, workspace.projects, (base) => workspace.freeName(base))
     await openProject(dir, name, by)
-    const info = backends.info()
+    const info = backends.info(accountOf(by.principal))
     const found = plugins.info().plugins
     return {
       dir,
@@ -47,7 +48,7 @@ export function bundleRoutes(parts: KernelParts, prepared: PreparedDownloads): H
     async exportProject(given, ctx) {
       const folder = given.folder === undefined ? undefined : await jailed(ctx.principal, given.folder)
       const { project, document } = await saved(given.dir === undefined ? undefined : await jailed(ctx.principal, given.dir, true))
-      const info = backends.info()
+      const info = backends.info(accountOf(ctx.principal))
       const bundle = await bundleOf({
         dir: project.dir,
         app: version,

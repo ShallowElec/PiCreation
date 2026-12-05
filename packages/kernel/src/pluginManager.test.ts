@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
-import { access, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, chmod, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import type { GenerateRequest } from '@picreation/plugin-api'
 import { APP_MANIFEST } from './appManifest'
+import { OWNER } from './auth'
 import { Backends, type BackendCalls, type Call } from './backend'
 import { codec } from './codec'
 import { Components } from './components'
@@ -20,7 +21,7 @@ import { PluginManager, type PluginManagerOptions } from './pluginManager'
 import { PrefsStore } from './prefs'
 import { ProcessSupervisor, READY_TIMEOUT_MS } from './processes'
 import { RequestFolders } from './requestFolders'
-import { keychainVault, vaultWithoutKeychain, type Keychain, type SecretStore, type Secrets } from './secrets'
+import { keychainVault, personVault, vaultWithoutKeychain, type Keychain, type SecretStore, type Secrets } from './secrets'
 import type { PluginEvent, Plugins } from './shared/api'
 import { DEFAULT_NET } from './shared/prefs'
 import { appKey } from './ssh/keys'
@@ -82,6 +83,21 @@ const WAITS_FOR_MODELS = `export function activate(context) {
 
 const BACKENDS: Record<string, string> = { a: CRASHES_ON_CHECK, b: WAITS_FOR_MODELS }
 
+/**
+ * Plugin `test.cloud` declares backend `cloud`, which says it runs at a cloud provider, and a secret `apiKey`; `held`
+ * answers the `apiKey` its process holds.
+ */
+const HOLDS_CLOUD_KEY = `export function activate(context) {
+  context.backends.register({
+    id: 'cloud',
+    catalog: () => ({ ...${CATALOG}, cloud: true }),
+    onCatalog: () => {},
+    check: () => ({ ok: true }),
+    generate: async () => ({}),
+  })
+  context.handle('held', () => context.credentials.get('apiKey') ?? null)
+}`
+
 /** Answers `read` with the text of the file it names; plugin `test.picks` declares a `folders` setting `workflows`. */
 const PICKS = `import { readFileSync } from 'node:fs'
 export function activate(context) {
@@ -137,6 +153,7 @@ async function start(
   options: Partial<PluginManagerOptions> = {},
 ): Promise<{
   plugins: PluginManager
+  backends: Backends
   calls: BackendCalls
   logs: Logs
   events: PluginEvent[]
@@ -157,11 +174,13 @@ async function start(
           ? { backends: [{ id: name, name }] }
           : name === 'keys'
             ? { credentials: { apiKey: { type: 'secret', title: 'API 密钥' } } }
-            : name === 'sox'
-              ? { components: [{ id: 'sox', name: 'SoX', purpose: '转换音频格式。' }] }
-              : name === 'picks'
-                ? { settings: { workflows: { type: 'folders', title: '工作流文件夹' } } }
-                : {},
+            : name === 'cloud'
+              ? { backends: [{ id: name, name }], credentials: { apiKey: { type: 'secret', title: 'API 密钥' } } }
+              : name === 'sox'
+                ? { components: [{ id: 'sox', name: 'SoX', purpose: '转换音频格式。' }] }
+                : name === 'picks'
+                  ? { settings: { workflows: { type: 'folders', title: '工作流文件夹' } } }
+                  : {},
     }
     await writeFile(join(dir, 'plugins', name, 'manifest.json'), JSON.stringify(manifest))
     await writeFile(join(dir, 'plugins', name, 'host.mjs'), source)
@@ -253,7 +272,7 @@ async function start(
   await plugins.load()
   const active = Object.fromEntries(Object.keys(sources).map((name) => [`test.${name}`, 'active']))
   await expect.poll(() => states(), { timeout: 10_000 }).toEqual(active)
-  return { plugins, calls: attach.mock.lastCall![1], logs, events, catalog, components }
+  return { plugins, backends, calls: attach.mock.lastCall![1], logs, events, catalog, components }
 }
 
 const CATALOG_KEY = generateKeyPairSync('ed25519')
@@ -427,8 +446,8 @@ export function activate(context) {
     const vault: SecretStore = { load: async () => ({}), save: async (secrets) => void saved.push(await held.then(() => secrets)) }
     const { plugins } = await start({ keys: 'export function activate() {}' }, { vault })
     const both = Promise.all([
-      plugins.saveCredential('test.keys', 'apiKey', 'sk-plugin'),
-      plugins.agentSecrets().set('picreation.agent.credentials', { anthropic: '{"type":"api_key"}' }),
+      plugins.saveCredential('test.keys', 'apiKey', 'sk-plugin', OWNER),
+      plugins.agentSecrets(OWNER).set('picreation.agent.credentials', { anthropic: '{"type":"api_key"}' }),
     ])
     release()
     await both
@@ -438,13 +457,60 @@ export function activate(context) {
     })
   })
 
+  it.each<[string, Partial<PluginManagerOptions>, string, string | null]>([
+    ['on a single-user kernel, holds the owner’s key saved', {}, OWNER, 'sk-0123456789'],
+    [
+      'on a server, holds no person’s key, which comes only with calls made for them',
+      { people: (account) => personVault(join(dir, 'people', account)) },
+      'ann',
+      null,
+    ],
+  ])('a cloud platform plugin’s process %s', async (_, options, account, held) => {
+    const { plugins, backends } = await start({ cloud: HOLDS_CLOUD_KEY }, options)
+    await expect.poll(() => backends.inCloud('test.cloud', 'cloud')).toBe(true)
+    await plugins.saveCredential('test.cloud', 'apiKey', 'sk-0123456789', account)
+    expect([await plugins.pluginCall('test.cloud', 'held', []), plugins.credentialsOf('test.cloud', account).values]).toEqual([
+      held,
+      { apiKey: 'sk-0123456789' },
+    ])
+  })
+
+  it('on a server, a local engine’s credential an admin saves reaches its process and every person’s calls', async () => {
+    const source = `export function activate(context) {
+  context.handle('held', () => context.credentials.get('apiKey') ?? null)
+}`
+    const { plugins } = await start({ keys: source }, { people: (account) => personVault(join(dir, 'people', account)) })
+    await plugins.saveCredential('test.keys', 'apiKey', 'http://127.0.0.1:8188', 'ann')
+    expect([
+      await plugins.pluginCall('test.keys', 'held', []),
+      plugins.credentialsOf('test.keys', 'bob').values,
+      plugins.credentialsOf('test.keys', undefined).values,
+    ]).toEqual(['http://127.0.0.1:8188', { apiKey: 'http://127.0.0.1:8188' }, { apiKey: 'http://127.0.0.1:8188' }])
+  })
+
+  it('on a server, a person whose vault cannot be read has no keys, and everyone else keeps theirs', async () => {
+    const { plugins, backends, logs } = await start(
+      { cloud: HOLDS_CLOUD_KEY },
+      { people: (account) => personVault(join(dir, 'people', account)) },
+    )
+    await expect.poll(() => backends.inCloud('test.cloud', 'cloud')).toBe(true)
+    await plugins.saveCredential('test.cloud', 'apiKey', 'sk-ann-0123456789', 'ann')
+    await plugins.saveCredential('test.cloud', 'apiKey', 'sk-bob-0123456789', 'bob')
+    await chmod(join(dir, 'people', 'ann', 'vault.key'), 0o644)
+    expect([
+      plugins.credentialsOf('test.cloud', 'ann').missing,
+      plugins.credentialsOf('test.cloud', 'bob').values,
+      logs.state().entries.filter((e) => e.message.includes('vault.key')).length,
+    ]).toEqual(['API 密钥', { apiKey: 'sk-bob-0123456789' }, 1])
+  })
+
   it.each([
     ['the last four characters of a long key', 'sk-0123456789abcd', 'abcd'],
     ['nothing of a key so short that four characters would give much of it away', 'sk-12345', null],
   ])('a saved secret’s hint is %s', async (_, key, hint) => {
     const { plugins } = await start({ keys: 'export function activate() {}' })
-    await plugins.saveCredential('test.keys', 'apiKey', key)
-    expect(plugins.credentialHint('test.keys', 'apiKey')).toBe(hint)
+    await plugins.saveCredential('test.keys', 'apiKey', key, OWNER)
+    expect(plugins.credentialHint('test.keys', 'apiKey', OWNER)).toBe(hint)
   })
 
   it.each([
@@ -459,7 +525,7 @@ export function activate(context) {
     const vault: SecretStore = { load: async () => stored, save: async () => {} }
     const { plugins } = await start({ keys: 'export function activate() {}' }, { vault })
     await plugins.loadSecrets()
-    expect(plugins.credentialHint(plugin, key)).toBeNull()
+    expect(plugins.credentialHint(plugin, key, OWNER)).toBeNull()
   })
 
   it('a start without the keychain that keeps the secrets says so, and makes no new SSH key over them', async () => {

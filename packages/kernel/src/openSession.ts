@@ -37,8 +37,8 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
     {
       runner: (assetPath) =>
         gpuRunner(backends.runner(assetPath), {
-          model: (id) => {
-            const info = backends.info()
+          model: (id, account) => {
+            const info = backends.info(account)
             // A run kept from before its model's id changed names it by the id it had.
             const now = backends.current('model', id) ?? id
             const model = info.models.find((m) => m.id === now)
@@ -55,13 +55,14 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
         }),
       current: (kind, id) => backends.current(kind, id),
       check: (job, assetPath) => backends.check(job, assetPath),
-      priced: (model) => !!backends.info().models.find((m) => m.id === model)?.prices?.length,
+      // A price is the model's, whoever runs it.
+      priced: (model) => !!backends.info(OWNER).models.find((m) => m.id === model)?.prices?.length,
       steps: parts.steps,
       // A selection answers the page's call; nothing cancels it, and it reports no progress.
       task: (call, dir) => backends.task(call, dir, new AbortController().signal, () => undefined),
       checkTask: (call) => backends.checkTask(call),
       // The bus's commands name no person, so a picture made without a recipe takes the owner's defaults.
-      newRecipe: () => newPictureRecipe(parts.settings(OWNER), backends.info()),
+      newRecipe: () => newPictureRecipe(parts.settings(OWNER), backends.info(OWNER)),
       provenance: (job) => {
         const made = backends.provenance(job)
         return made && { app: version, ...made }

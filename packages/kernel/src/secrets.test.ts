@@ -5,7 +5,7 @@ import type * as Os from 'node:os'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { keyFile, keychainVault, machineVault, vaultWithoutKeychain, type Keychain } from './secrets'
+import { keyFile, keychainVault, machineVault, peopleVaults, personVault, vaultWithoutKeychain, type Keychain } from './secrets'
 
 /** The machine's name, which a new container of a server changes. */
 const host = vi.hoisted(() => ({ name: 'box-1' }))
@@ -73,5 +73,32 @@ describe('keyFile', () => {
     await writeFile(key, bytes)
     await chmod(key, mode)
     await expect(keyFile(key)()).rejects.toThrow(key)
+  })
+})
+
+describe('personVault', () => {
+  it('keeps both of two keys two kernels save for one person at once', async () => {
+    // Each kernel of a server opens the person's vault itself.
+    const [first, second] = [personVault(dir), personVault(dir)]
+    await Promise.all([
+      first.change((secrets) => ({ ...secrets, 'acme.cloud': { apiKey: 'sk-1' } })),
+      second.change((secrets) => ({ ...secrets, 'acme.other': { apiKey: 'sk-2' } })),
+    ])
+    const both = { 'acme.cloud': { apiKey: 'sk-1' }, 'acme.other': { apiKey: 'sk-2' } }
+    expect([first.read(), second.read(), personVault(dir).read()]).toEqual([both, both, both])
+  })
+
+  it('opens after the machine’s name changed, as on a server’s new container, with a key only its user reads', async () => {
+    const secrets = { 'acme.cloud': { apiKey: 'sk-1' } }
+    await personVault(dir).change(() => secrets)
+    host.name = 'box-2'
+    expect(personVault(dir).read()).toEqual(secrets)
+    expect((await stat(join(dir, 'vault.key'))).mode & 0o777).toBe(0o600)
+  })
+})
+
+describe('peopleVaults', () => {
+  it.each(['', '.', '..', 'a/b', '../a'])('keeps no vault for an account named %j, which is no one folder', (account) => {
+    expect(peopleVaults(dir)(account)).toBeNull()
   })
 })

@@ -71,6 +71,8 @@ export interface Wanted extends Omit<DownloadRequest, 'file' | 'into'> {
   file: string
   /** The model folder, absolute, this file is one of the files of, such as a diffusers pipeline (see `pending`). */
   folder?: string
+  /** The person whose login `headers` carry, so their signing out forgets only theirs (`forget`). */
+  account?: string
 }
 
 interface Item extends Wanted {
@@ -491,12 +493,12 @@ export class Downloads {
   }
 
   /**
-   * Drops the request headers of every download of `owner`, as when the user signs out of the site that gave them, and
-   * waits for the queue to be saved. One under way starts again from what it has, without them; any other goes on
-   * without them when it runs.
+   * Drops the request headers of every download of `owner` that carry `account`'s login, as when they sign out of the
+   * site that gave them, and waits for the queue to be saved. One under way starts again from what it has, without them;
+   * any other goes on without them when it runs.
    */
-  async forget(owner: string): Promise<void> {
-    for (const item of this.#items.filter((i) => i.owner === owner && i.headers)) {
+  async forget(owner: string, account: string): Promise<void> {
+    for (const item of this.#items.filter((i) => i.owner === owner && i.account === account && i.headers)) {
       delete item.headers
       if (item.state === 'running') this.#running.get(item.id)?.abort.abort('restart' satisfies Stop)
     }

@@ -206,6 +206,8 @@ export class Kernels {
       '--base',
       `/p/${id}/`,
       '--principal-header',
+      '--people',
+      join(root, 'people'),
       '--vault-key',
       join(root, 'vault.key'),
       '--host',

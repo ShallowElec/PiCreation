@@ -1,4 +1,4 @@
-import type { AgentModels } from '@picreation/agent'
+import type { AgentModels, AgentSecrets } from '@picreation/agent'
 import { fauxAgentModels, fauxAssistantMessage, fauxToolCall, type FauxResponseStep } from '@picreation/agent/testing'
 import type { Cost, Kind } from '@picreation/plugin-api'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { AgentService } from './agentService'
 import { Ask } from './ask'
+import { OWNER } from './auth'
 import { KeptRuns } from './keptRuns'
 import { Ledger } from './ledger'
 import { NodeTypes } from './nodeTypes'
@@ -101,7 +102,9 @@ const calls = (...tools: [string, Record<string, string>][]): FauxResponseStep =
  * the turn's signal, and `hold` waits for `release`, taking no signal as the spend gate's weighing does, then pays as
  * `pay` does. `reply` answers each question as it is asked; `use` opens another project in the first one's place.
  */
-async function setup(o: { models?: AgentModels; reply?: (ask: PendingAsk) => AskReply } = {}) {
+async function setup(
+  o: { models?: AgentModels; make?: (secrets: AgentSecrets) => AgentModels; reply?: (ask: PendingAsk) => AskReply } = {},
+) {
   const grants = new Grants()
   const opened = await openSession(dir, grants)
   let current = opened
@@ -236,10 +239,16 @@ async function setup(o: { models?: AgentModels; reply?: (ask: PendingAsk) => Ask
     newId: unused,
   })
   let turns = 0
+  // Each account's vault, kept here.
+  const vaults = new Map<string, Record<string, Record<string, string>>>()
+  const vaultOf = (account: string): AgentSecrets => ({
+    get: async (namespace) => vaults.get(account)?.[namespace] ?? {},
+    set: async (namespace, entries) => void vaults.set(account, { ...vaults.get(account), [namespace]: entries }),
+  })
   const agent = new AgentService({
     open: () => current,
-    secrets: { get: async () => ({}), set: unused },
-    models: () => o.models ?? fauxAgentModels([]),
+    secrets: (account) => vaultOf(account),
+    models: (_providers, secrets) => o.make?.(secrets) ?? o.models ?? fauxAgentModels([]),
     registry,
     dispatcher,
     plans,
@@ -251,9 +260,9 @@ async function setup(o: { models?: AgentModels; reply?: (ask: PendingAsk) => Ask
     warn: (message) => expect.fail(message),
     error: (message) => expect.fail(message),
   })
-  /** The receipt of `turn`, once it ended. */
-  const receipt = async (turn: string): Promise<Receipt> => {
-    const find = async () => (await agent.state()).receipts.find((r) => r.turn === turn)
+  /** The receipt of `turn`, once it ended, as `account`, whose turn it was, is shown it. */
+  const receipt = async (turn: string, account = OWNER): Promise<Receipt> => {
+    const find = async () => (await agent.state(account)).receipts.find((r) => r.turn === turn)
     await expect.poll(find).toBeDefined()
     return (await find())!
   }
@@ -316,7 +325,7 @@ describe('AgentService', () => {
     const models = fauxAgentModels([calls(['add_note', { name: '灯塔' }]), fauxAssistantMessage('好')], { cost: 0.01 })
     const { agent, session, receipt } = await setup({ models })
     const { turn } = await agent.prompt(PROMPT, { client: 'tab', principal: { ...holder('ann'), account: 'ann' } })
-    await receipt(turn)
+    await receipt(turn, 'ann')
     const { entries } = session.ledger.turn(turn)
     expect(new Set(entries.map((e) => e.kind))).toEqual(new Set(['llm', 'tool']))
     expect(new Set(entries.map((e) => `${e.actor} ${e.account}`))).toEqual(new Set(['agent:ann ann']))
@@ -401,7 +410,7 @@ describe('AgentService', () => {
     const models = fauxAgentModels([calls(['hold', {}]), calls(['ask_page', {}]), fauxAssistantMessage('不该到这里')])
     const { agent, asks, receipt, release } = await setup({ models })
     const before = await agent.prompt(PROMPT, { client: 'tab' })
-    await expect.poll(async () => (await agent.state()).running.map((r) => r.status)).toEqual(['等待'])
+    await expect.poll(async () => (await agent.state(OWNER)).running.map((r) => r.status)).toEqual(['等待'])
     agent.reset({ client: 'tab' })
     const after = await agent.prompt(PROMPT, { client: 'tab' })
     await expect.poll(() => asks.pending()).toHaveLength(1)
@@ -415,7 +424,7 @@ describe('AgentService', () => {
     const { agent, session, asks, plans, receipt, release } = await setup({ models })
     plans.approve(session, 'agent:builtin', { turn: 'turn-1', cap: { amount: 2, currency: 'CNY' }, destructive: [] })
     const before = await agent.prompt(PROMPT, { client: 'tab' })
-    await expect.poll(async () => (await agent.state()).running.map((r) => r.status)).toEqual(['等待'])
+    await expect.poll(async () => (await agent.state(OWNER)).running.map((r) => r.status)).toEqual(['等待'])
     agent.reset({ client: 'tab' })
     await agent.prompt(PROMPT, { client: 'tab' })
     await expect.poll(() => asks.pending()).toHaveLength(1)
@@ -458,7 +467,7 @@ describe('AgentService', () => {
     const warned: string[] = []
     const agent = new AgentService({
       open: () => null,
-      secrets: { get: async () => ({}), set: unused },
+      secrets: () => ({ get: async () => ({}), set: unused }),
       registry: new ToolRegistry(),
       dispatcher: { call: unused },
       plans: new Plans(),
@@ -477,7 +486,7 @@ describe('AgentService', () => {
       fileOf: async (_plugin: string, name: string) => join(dir, name),
     }
     agent.read(index)
-    await expect.poll(async () => (await agent.state()).providers.map((p) => p.name)).toEqual(['Anthropic'])
+    await expect.poll(async () => (await agent.state(OWNER)).providers.map((p) => p.name)).toEqual(['Anthropic'])
     expect(warned).toEqual([expect.stringContaining('anthropic is given twice')])
   })
 
@@ -506,12 +515,35 @@ describe('AgentService', () => {
       return { got, models }
     }
 
+    it('logs in only the account that logs in, each keeping its logins in its own vault', async () => {
+      const LOGINS = 'picreation.agent.credentials'
+      const make = (secrets: AgentSecrets): AgentModels => ({
+        ...fauxAgentModels([]),
+        status: async () => [
+          {
+            id: 'faux',
+            name: 'Faux',
+            auth: ['api_key'],
+            billing: 'metered',
+            loggedIn: (await secrets.get(LOGINS))['faux'] ? 'api_key' : null,
+            models: ['faux-opus'],
+            latest: 'faux-opus',
+          },
+        ],
+        login: async () => secrets.set(LOGINS, { faux: 'sk-bob' }),
+      })
+      const { agent } = await setup({ make })
+      await agent.login('faux', 'api_key', { client: 'tab', principal: { ...holder('bob'), account: 'bob' } })
+      const loggedIn = async (account: string) => (await agent.state(account)).providers.map((p) => p.loggedIn)
+      expect([await loggedIn('bob'), await loggedIn('ann')]).toEqual([['api_key'], [null]])
+    })
+
     it('asks the requesting page what the login needs, as a choice and then a secret', async () => {
       const { got, models } = asking()
       const values: Record<string, string> = { choice: 'us', secret: 'sk-1' }
       const reply = (ask: PendingAsk): AskReply => ({ action: 'accept', values: { value: values[ask.fields!.value!.type]! } })
       const { agent, asked } = await setup({ models, reply })
-      await agent.login('faux', 'api_key', 'tab')
+      await agent.login('faux', 'api_key', { client: 'tab' })
       expect(got.values).toEqual(['us', 'sk-1'])
       expect(asked.map((a) => ({ field: a.fields?.value, client: a.client, scope: a.scope, origin: a.origin.kind }))).toEqual([
         {
@@ -534,7 +566,7 @@ describe('AgentService', () => {
     it('declining a question of the login stops the login', async () => {
       const { got, models } = asking()
       const { agent } = await setup({ models, reply: () => ({ action: 'decline' }) })
-      await expect(agent.login('faux', 'api_key', 'tab')).rejects.toThrow('已取消登录')
+      await expect(agent.login('faux', 'api_key', { client: 'tab' })).rejects.toThrow('已取消登录')
       expect(got).toEqual({ stopped: true })
     })
   })
