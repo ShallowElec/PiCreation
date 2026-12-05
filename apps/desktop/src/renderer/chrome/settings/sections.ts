@@ -20,6 +20,7 @@ import { Engines } from './Engine'
 import { ExternalAgents } from './ExternalAgents'
 import { General } from './General'
 import { Keys } from './Keys'
+import { Labs } from './Labs'
 import { Models } from './Models'
 import { Motion } from './Motion'
 import { Network } from './Network'
@@ -118,6 +119,14 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     name: '分享',
     intro: '当前项目通过只读链接分享的图片：访问次数、每张图收到的喜欢，以及复制或撤销链接。',
     Component: ShareList,
+    needs: 'own',
+  },
+  {
+    id: 'labs',
+    group: '偏好设置',
+    name: '实验',
+    intro: '正在开发、默认关闭的功能。开启后可以提前试用，但可能不完整。',
+    Component: Labs,
     needs: 'own',
   },
   {

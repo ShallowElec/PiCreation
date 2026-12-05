@@ -36,7 +36,7 @@ it.each<[string, Where, string[], string | undefined]>([
   [
     'settings, with every section no other place holds',
     { place: 'settings', section: 'keys' },
-    ['general', 'canvas', 'motion', 'new', 'keys', 'network', 'agent', 'shares'],
+    ['general', 'canvas', 'motion', 'new', 'keys', 'network', 'agent', 'shares', 'labs'],
     'keys',
   ],
   ['the canvas, with none', CANVAS, [], undefined],

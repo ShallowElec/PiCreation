@@ -85,12 +85,13 @@ export function useMark(store: Store, id: SettingId): Mark {
 }
 
 /**
- * A setting of the index's, `id`, with its label and note from there; `note` replaces the note with one that depends on
- * the state, or with nothing when null.
+ * A setting of the index's, `id`, with its label and note from there; `label` and `note` replace them with ones that
+ * depend on the state, the note with nothing when null.
  */
 export function Setting({
   store,
   id,
+  label,
   note,
   detail,
   className,
@@ -98,6 +99,7 @@ export function Setting({
 }: {
   store: Store
   id: SettingId
+  label?: string
   note?: ReactNode
   detail?: ReactNode
   className?: string
@@ -106,7 +108,7 @@ export function Setting({
   const def: SettingDef = SETTINGS[id]
   return (
     <Row
-      label={def.label}
+      label={label ?? def.label}
       note={note === undefined ? def.note : note}
       detail={detail}
       {...(className && { className })}

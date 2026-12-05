@@ -18,6 +18,7 @@ import { holds, useStore, type Store } from '../store'
 import { PERSPECTIVE, toWorld } from './camera'
 import { intersects } from './geometry'
 import { masking } from './EditLayer'
+import { Ground } from './Ground'
 import { statusLine } from './ImageNode'
 import { useDetailLayers } from './Layers'
 import { BarsLayer } from './layers/BarsLayer'
@@ -374,6 +375,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         else navigation.forward()
       }}
     >
+      <Ground store={store} view={view} />
       {/* The world layers' marks, which their own place would carry off with the camera. */}
       <div ref={setMarkTray} className="mount-marks" />
       <div ref={worldRef} className="world">
