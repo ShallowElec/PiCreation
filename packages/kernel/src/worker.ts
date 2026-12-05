@@ -130,6 +130,18 @@ const mayName = (clients: Pick<WorkerClients, 'accountsOf'>, ctx: CallContext, a
   callerOf(ctx.principal).admin || clients.accountsOf(ctx.principal?.id ?? '').includes(account)
 
 /**
+ * Refuses the caller of `ctx` account `id` (`forbidden`) unless it may act for it: a kernel client must name one of its
+ * accounts; the admin's are the owner's, named or not.
+ */
+export function checkAccount(clients: Pick<WorkerClients, 'accountsOf'>, ctx: CallContext, id: string | undefined): void {
+  if (callerOf(ctx.principal).admin) {
+    if (id !== undefined && id !== OWNER.id) throw new KernelError('forbidden', '管理客户端只能替所有者使用这台机器')
+    return
+  }
+  if (id === undefined || !mayName(clients, ctx, id)) throw new KernelError('forbidden', '这个客户端不能替这个账号使用这台机器')
+}
+
+/**
  * A worker's dispatch: its own calls (`workerCalls`) by `own`, the kernel's it serves by `kernel`, and no others. A
  * download's calls need `manage`, which only the admin holds; the account that asked for it may make them as well
  * (`REQUESTER_CALLS`), and cancelling one that waits for the admin drops it.
@@ -212,12 +224,8 @@ export function workerRoutes({
 }): Handlers<typeof workerCalls> {
   /** The account a call of `ctx`'s is for: `given`, which a kernel client must name and may; the admin's are the owner's. */
   const accountFor = (given: Account | undefined, ctx: CallContext): Account => {
-    if (callerOf(ctx.principal).admin) {
-      if (given && given.id !== OWNER.id) throw new KernelError('forbidden', '管理客户端只能替所有者使用这台机器')
-      return OWNER
-    }
-    if (!given || !mayName(clients, ctx, given.id)) throw new KernelError('forbidden', '这个客户端不能替这个账号使用这台机器')
-    return given
+    checkAccount(clients, ctx, given?.id)
+    return callerOf(ctx.principal).admin || !given ? OWNER : given
   }
   // Nothing reads the inputs of a request only asked about, so they are named in a folder of the worker's own.
   const asked = (request: AskedRequest): GenerateRequest => ({

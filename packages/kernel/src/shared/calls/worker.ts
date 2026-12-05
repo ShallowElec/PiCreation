@@ -55,6 +55,9 @@ export interface Account {
 
 export const OWNER: Account = { id: 'owner', name: '所有者' }
 
+/** The header naming the account a file is sent for (`PUT /files/<sha256>`), as a call's `account` names it. */
+export const ACCOUNT_HEADER = 'x-picreation-account'
+
 const accountSchema = z.strictObject({ id: z.string().min(1).max(100), name: z.string().min(1).max(200) })
 
 /**

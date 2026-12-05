@@ -13,7 +13,15 @@ import { useProxy } from './download'
 import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
 import type { BackendInfo } from './shared/api'
-import type { Account, JobEvent, JobList, JobRequest, RequestedDownload, WorkerState } from './shared/calls/worker'
+import {
+  ACCOUNT_HEADER,
+  type Account,
+  type JobEvent,
+  type JobList,
+  type JobRequest,
+  type RequestedDownload,
+  type WorkerState,
+} from './shared/calls/worker'
 import { bootedAt, listedByWorker, lockWorker, publishWorker, sweepTakeovers, WORKER_PROTOCOL, workerRefusal } from './worker'
 import { WorkerClients } from './workerClients'
 
@@ -155,6 +163,18 @@ it('keeps a file sent to it only with the token, and sends none back by its hash
   expect((await fetch(`${base}/files/${key}`, { method: 'PUT', headers: bearer, body })).status).toBe(200)
   expect(await worker.dispatch('storeHas', [[key, 'f'.repeat(64)]], {})).toEqual([key])
   expect((await fetch(`${base}/files/${key}`, { headers: bearer })).status).toBe(405)
+})
+
+it.each<[string, string | undefined, number]>([
+  ['one of its accounts', 'alice', 200],
+  ['an account it may not name', 'bob', 403],
+  ['no account', undefined, 403],
+])('takes a file from a kernel client only for an account it may name: %s', async (_, account, status) => {
+  const a = await kernelClient(['alice'])
+  const body = Buffer.from(`a file sent for ${account}`)
+  const key = createHash('sha256').update(body).digest('hex')
+  const headers = { authorization: `Bearer ${a}`, ...(account === undefined ? {} : { [ACCOUNT_HEADER]: account }) }
+  expect((await fetch(`${base}/files/${key}`, { method: 'PUT', headers, body })).status).toBe(status)
 })
 
 /** The events of job `job` from number `from`, sent until it ends, as the client of `token` hears them. */

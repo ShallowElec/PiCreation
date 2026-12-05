@@ -65,6 +65,8 @@ import { refusal } from './auth'
 import type { FileStore } from './fileStore'
 import type { Kernel } from './kernel'
 import { Unreachable } from './machines/client'
+import { checkAccount } from './worker'
+import type { WorkerClients } from './workerClients'
 import { callerOf, type WorkerJobs } from './workerJobs'
 import { sendFetchResponse, toFetchRequest } from './mcp/fetch'
 import { mcpRefusal } from './mcp/server'
@@ -73,6 +75,7 @@ import type { PendingAsk } from './shared/ask'
 import { CALLS, CHANNELS, EVENTS, PROTOCOL, type Hello, type Update } from './shared/api'
 import type { Principal, Scope } from './shared/auth'
 import { ASSET_TYPES } from './shared/image'
+import { ACCOUNT_HEADER } from './shared/calls/worker'
 import { CLIENT_HEADER, KernelError, STATUS, type ErrorCode } from './shared/rpc'
 import { isThumbWidth } from './shared/thumbs'
 
@@ -578,13 +581,23 @@ export async function serve(kernel: Kernel, { host, port, nextFree, adminSecret,
    * A worker's file by its SHA-256: `PUT` keeps the body, as long as its Content-Length says, streamed, as a video is
    * gigabytes. A file is sent back only as what a job made (`job`).
    */
-  async function storeFile(req: IncomingMessage, res: ServerResponse, files: FileStore, key: string, principal: Principal) {
+  async function storeFile(
+    req: IncomingMessage,
+    res: ServerResponse,
+    files: FileStore,
+    clients: WorkerClients,
+    key: string,
+    principal: Principal,
+  ) {
     if (!allowed(res, principal, 'run')) return
     if (req.method !== 'PUT') return fail(res, 405, 'not allowed')
     const length = req.headers['content-length']
     // The length is what the disk is checked for, before a byte is written.
     if (length === undefined) return failCall(res, 411, 'invalid', 'a file is sent with its Content-Length')
+    const account = req.headers[ACCOUNT_HEADER]
     try {
+      // A kernel client sends files only for an account it acts for, as it submits jobs.
+      checkAccount(clients, { principal }, typeof account === 'string' ? account : undefined)
       await files.put(key, Number(length), req)
       return json(res, 200, null)
     } catch (error) {
@@ -836,7 +849,8 @@ export async function serve(kernel: Kernel, { host, port, nextFree, adminSecret,
     // Past the dispatcher an agent could run commands it would be asked about, answer its own questions on the `asks`
     // channel, and do so from any machine the kernel listens to.
     if (principal.kind === 'agent') return refuse(req, res, MCP_ONLY)
-    if (first === 'files' && kernel.files) return storeFile(req, res, kernel.files, rest ?? '', principal)
+    if (first === 'files' && kernel.files && kernel.workerClients)
+      return storeFile(req, res, kernel.files, kernel.workerClients, rest ?? '', principal)
     if (first === 'jobs' && kernel.jobs && kernel.files) return job(req, res, url, kernel.jobs, kernel.files, rest ?? '', principal)
     if (req.method === 'POST' && first === 'rpc' && rest) return rpc(rest, req, res, principal)
     if (req.method === 'POST' && pathname === '/assets') {
