@@ -145,9 +145,9 @@ const PAIR_TRIES = 10
 const PAIR_WINDOW_MS = 60_000
 
 /** A browser extension's own pages, in Chrome and Edge or in Firefox. */
-const EXTENSION_ORIGIN = /^(?:chrome|moz)-extension:\/\/[a-z0-9-]+$/
+export const EXTENSION_ORIGIN = /^(?:chrome|moz)-extension:\/\/[a-z0-9-]+$/
 /** The calls the browser extension's token may make: those that take the `sites` scope. */
-const SITES_CALLS = new Set(
+export const SITES_CALLS = new Set(
   Object.entries(CALLS)
     .filter(([, { scope }]) => (typeof scope === 'string' ? [scope] : scope).includes('sites'))
     .map(([name]) => name),
@@ -353,6 +353,35 @@ const missing = (error: unknown) => ['ENOENT', 'EISDIR', 'ENOTDIR'].includes((er
 export const readTls = async ({ cert, key }: TlsFiles) => {
   const [certPem, keyPem] = await Promise.all([readFile(cert), readFile(key)])
   return { cert: certPem, key: keyPem }
+}
+
+/**
+ * Sends the file of the built web UI in `root` at `path`, `/` separated; false when there is none, or `path` leads out
+ * of `root`.
+ */
+export async function sendWebFile(res: ServerResponse, root: string, path: string): Promise<boolean> {
+  const name = decoded(path)
+  const file = name === null ? null : join(root, name)
+  if (!file?.startsWith(root + sep)) return false
+  const bytes = await readFile(file).catch((error: unknown) => {
+    if (missing(error)) return null
+    throw error
+  })
+  if (!bytes) return false
+  // The page and its scripts change with every build, so the browser asks again rather than run an old one.
+  res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-cache' }).end(bytes)
+  return true
+}
+
+/**
+ * Whether `path` is a file under `/static/` that the share page of the web UI in `root` loads, as its HTML names them:
+ * the only part of the web UI served without a token.
+ */
+export async function sharePageFile(root: string | undefined, path: string): Promise<boolean> {
+  if (!root || !path.startsWith('/static/')) return false
+  const html = await readFile(join(root, 'share.html'), 'utf8').catch(() => null)
+  // The page has <base href="/">, so the names in it are relative to the root.
+  return !!html && [...html.matchAll(/(?:src|href)="([^"]+)"/g)].some((m) => m[1] && new URL(m[1], 'http://kernel/').pathname === path)
 }
 
 /**
@@ -734,13 +763,6 @@ export async function serve(
     return fail(res, 405, 'not allowed')
   }
 
-  /** The files the share page loads, as its HTML names them: the only part of the web UI served without the token. */
-  async function sharePageFile(path: string): Promise<boolean> {
-    const html = root && (await readFile(join(root, 'share.html'), 'utf8').catch(() => null))
-    // The page has <base href="/">, so the names in it are relative to the root.
-    return !!html && [...html.matchAll(/(?:src|href)="([^"]+)"/g)].some((m) => m[1] && new URL(m[1], 'http://kernel/').pathname === path)
-  }
-
   /**
    * A file of a plugin's page module folder, `<id>[@<tag>]/ui/<path>`, or an icon file of its folder,
    * `<id>[@<tag>]/icons/<path>`; 404 for any the kernel does not allow.
@@ -771,15 +793,7 @@ export async function serve(
   const root = webRoot && resolve(webRoot)
   async function page(path: string, res: ServerResponse) {
     if (!root) return fail(res, 404, 'this kernel serves no web UI')
-    const file = join(root, path === '/' ? 'index.html' : decodeURIComponent(path))
-    if (!file.startsWith(root + sep)) return fail(res, 404, 'not found')
-    const bytes = await readFile(file).catch((error: unknown) => {
-      if (missing(error)) return null
-      throw error
-    })
-    if (!bytes) return fail(res, 404, 'not found')
-    // The page and its scripts change with every build, so the browser asks again rather than run an old one.
-    res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-cache' }).end(bytes)
+    if (!(await sendWebFile(res, root, path === '/' ? '/index.html' : path))) fail(res, 404, 'not found')
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse) {
@@ -847,7 +861,7 @@ export async function serve(
       }
     }
     if (!principal) {
-      if (get && pathname.startsWith('/static/') && (await sharePageFile(pathname))) return page(pathname, res)
+      if (get && (await sharePageFile(root, pathname))) return page(pathname, res)
       if (get && pathname === '/' && req.headers.accept?.includes('text/html'))
         return pairingPage(req, res, 200, token === undefined ? undefined : BAD_TOKEN)
       return refuse(req, res, token === undefined ? NO_TOKEN : BAD_TOKEN)

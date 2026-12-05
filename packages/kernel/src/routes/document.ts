@@ -67,6 +67,9 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         app: { name: 'PiCreation', version, projects: scopes.includes('own') ? (persons.get(account).projects ?? workspace.projects) : '' },
         notice: takeNotice(),
         principal: { name, kind, scopes, ...(own === undefined ? {} : { account: own }) },
+        ...(parts.serverName === undefined
+          ? {}
+          : { server: { name: parts.serverName, role: scopes.includes('admin') ? 'owner' : 'member' } }),
       }
     },
     async execute(request, ctx) {

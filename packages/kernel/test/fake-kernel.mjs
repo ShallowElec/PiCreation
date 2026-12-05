@@ -1,8 +1,10 @@
 // A project kernel as the gateway's tests run it: started with a project kernel's arguments, it reports ready over
 // IPC and answers every request with the launch token by echoing it as JSON, except `<base>events`, an event stream
 // that sends one event at once and never ends, `POST <base>busy`, whose JSON `{ runs, turns }` it reports as its
-// runs and agent turns under way, and `POST <base>ask`, whose JSON it asks the gateway (`GatewayLink`), answering
-// `{ value }` or `{ error }`; an array of asks it sends at once, as a kernel serving two pages may, and answers an array.
+// runs and agent turns under way, `POST <base>shares`, whose JSON array it reports as its share links' ids, and
+// `POST <base>ask`, whose JSON it asks the gateway (`GatewayLink`), answering `{ value }` or `{ error }`; an array of
+// asks it sends at once, as a kernel serving two pages may, and answers an array. A share link's requests,
+// `<base>s/…`, it echoes without the launch token too, as a kernel serves them to anyone with the share's key.
 // Each message the gateway pushes it adds as a line to `heard` in its data folder, and it
 // answers a rename at once. With FAKE_KERNEL_FAIL set, or while its data folder has a lock as a kernel's before it would
 // leave, it prints why and exits instead of starting; told to shut down, it leaves `shut-down` there, with why it was
@@ -22,6 +24,7 @@ const { values } = parseArgs({
     people: { type: 'string' },
     'person-store': { type: 'string' },
     'vault-key': { type: 'string' },
+    'server-name': { type: 'string' },
     host: { type: 'string' },
     port: { type: 'string' },
     'next-free-port': { type: 'boolean' },
@@ -39,7 +42,7 @@ const waiting = new Map()
 let next = 0
 
 const server = createServer((req, res) => {
-  if (req.headers.authorization !== `Bearer ${token}`) return res.writeHead(401).end()
+  if (req.headers.authorization !== `Bearer ${token}` && !req.url.startsWith(`${values.base}s/`)) return res.writeHead(401).end()
   if (req.url === `${values.base}events`) {
     res.writeHead(200, { 'content-type': 'text/event-stream' })
     res.write('event: hello\ndata: {}\n\n')
@@ -51,6 +54,10 @@ const server = createServer((req, res) => {
     const body = Buffer.concat(chunks).toString('utf8')
     if (req.method === 'POST' && req.url === `${values.base}busy`) {
       process.send({ type: 'busy', ...JSON.parse(body) })
+      return res.writeHead(204).end()
+    }
+    if (req.method === 'POST' && req.url === `${values.base}shares`) {
+      process.send({ type: 'shares', ids: JSON.parse(body) })
       return res.writeHead(204).end()
     }
     if (req.method === 'POST' && req.url === `${values.base}ask`) {

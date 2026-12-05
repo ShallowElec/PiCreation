@@ -1014,9 +1014,9 @@ describe('a gateway naming the person a request is for', () => {
     expect((await at(gated.url, TOKEN, header, 'session')).status).toBe(403)
   })
 
-  it('never gives the person a scope the launch token lacks', async () => {
+  it("gives the person the browser extension's sites scope, which the launch token's admin covers", async () => {
     const { body } = await at(gated.url, TOKEN, person('小明', ['view', 'sites']), 'session')
-    expect((body as Session).principal.scopes).toEqual(['view'])
+    expect((body as Session).principal.scopes).toEqual(['view', 'sites'])
   })
 
   it('keeps the person to their own folder', async () => {
@@ -1166,12 +1166,21 @@ describe('a gateway naming the person a request is for', () => {
         token: TOKEN,
         principalHeader: true,
         vaultKey: join(dir, 'server-vault.key'),
+        serverName: '工作室',
       })
       served = await serve(server, { host: '127.0.0.1', port: 0, principalHeader: { people: dir } })
     })
     afterAll(async () => {
       await served.close()
       await server.close()
+    })
+
+    it.each([
+      ['a member', [...ROLES.member], 'member'],
+      ['the owner', [...ROLES.owner], 'owner'],
+    ] as const)("tells %s's page the server and their role on it", async (_, scopes, role) => {
+      const { body } = await at(served.url, TOKEN, person('a', [...scopes]), 'session')
+      expect((body as Session).server).toEqual({ name: '工作室', role })
     })
 
     it('asks the person whose undo deletes another’s later edits, at their page, and undoes once they agree', async () => {

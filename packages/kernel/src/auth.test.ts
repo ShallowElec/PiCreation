@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { Principals } from './auth'
+import { principalFor, Principals } from './auth'
 
 const LAUNCH = 'launch-token'
 const HOUR = 60 * 60 * 1000
@@ -113,4 +113,13 @@ it('expires an unused pairing code after five minutes', async () => {
   expect(await store.redeem(inTime.code, '平板')).not.toBeNull()
   vi.setSystemTime(Date.now() + 1)
   expect(await store.redeem(late.code, '平板')).toBeNull()
+})
+
+it.each([
+  ['a viewer', ['view'], ['view']],
+  ['an editor, sites without admin', ['view', 'edit', 'run'], ['view', 'edit']],
+] as const)('never gives the person a gateway names a scope its caller, %s, lacks', (_, holds, given) => {
+  const caller = { id: 'c', name: 'c', kind: 'owner' as const, scopes: [...holds], createdAt: 0, expiresAt: null }
+  const header = JSON.stringify({ account: { id: 'a', name: 'a' }, scopes: ['view', 'edit', 'admin', 'sites'], root: join(dir, 'a') })
+  expect(principalFor(header, caller, dir).scopes).toEqual(given)
 })

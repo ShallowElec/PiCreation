@@ -13,6 +13,8 @@ const MINUTE = 60_000
 
 let root = ''
 let printed: string[] = []
+/** The free and total bytes of the disk the gateway sees. */
+let space = { free: 500e9, total: 1000e9 }
 /** How far the gateway's clock is moved ahead of the real one. */
 let ahead = 0
 const running: Gateway[] = []
@@ -20,6 +22,7 @@ beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'picreation-gateway-'))
   printed = []
   ahead = 0
+  space = { free: 500e9, total: 1000e9 }
 })
 afterEach(async () => {
   for (const gateway of running.splice(0)) await gateway.close()
@@ -39,6 +42,7 @@ async function start({ newOwnerInvite = false, maxProjects = 8 } = {}): Promise<
     maxProjects,
     idleProjectMinutes: 15,
     now: () => Date.now() + ahead,
+    diskSpace: () => Promise.resolve(space),
     print: (line) => printed.push(line),
     log: () => undefined,
   })
@@ -558,5 +562,173 @@ describe("a server's people and their projects", () => {
       { dir: join(home, '作品', '未命名项目') },
       { dir: join(home, '别处'), elsewhere: true },
     ])
+  })
+})
+
+/** The owner signed in on a gateway started anew: its address and their cookie. */
+async function signedInOwner(): Promise<{ url: string; cookie: string }> {
+  const { url } = await start()
+  const { link, code } = await ownerInvite()
+  return { url, cookie: (await redeem(link, code)).headers.get('set-cookie')!.split(';')[0]! }
+}
+
+/** Calls the gateway's own `name` as the device holding `cookie`, as its page does. */
+async function callGateway(url: string, cookie: string, name: string, ...args: unknown[]): Promise<{ status: number; body: unknown }> {
+  const answer = await fetch(new URL(`/gateway/rpc/${name}`, url), {
+    method: 'POST',
+    headers: { cookie, 'x-picreation-client': 'tab-1' },
+    body: JSON.stringify(args),
+  })
+  return { status: answer.status, body: await answer.json() }
+}
+
+/** A member `name` the owner holding `owner` invited, signed in with the invite: their cookie. */
+async function member(url: string, owner: string, name: string): Promise<string> {
+  const { invite } = (await callGateway(url, owner, 'members.invite', name)).body as { invite: { path: string; code: string } }
+  return (await redeem(new URL(invite.path, url).href, invite.code)).headers.get('set-cookie')!.split(';')[0]!
+}
+
+/** The gateway's event stream of the device holding `cookie`: `next` waits for the next event on `channel`. */
+async function gatewayEvents(url: string, cookie: string) {
+  const reader = (await fetch(new URL('/gateway/events', url), { headers: { cookie } })).body!.getReader()
+  let text = ''
+  return {
+    async next<T>(channel: string): Promise<T> {
+      for (;;) {
+        const found = new RegExp(`event: ${channel}\\ndata: (.*)\\n\\n`).exec(text)
+        if (found) {
+          text = text.slice(found.index + found[0].length)
+          return JSON.parse(found[1]!) as T
+        }
+        const { value, done } = await reader.read()
+        if (done) throw new Error('the stream ended')
+        text += new TextDecoder().decode(value)
+      }
+    },
+  }
+}
+
+/** A new browser asking to join with `code` on the join page. */
+const asksToJoin = (url: string, code: string) =>
+  fetch(new URL('/join', url), {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', origin: new URL(url).origin },
+    body: new URLSearchParams([...[...code].map((digit) => ['code', digit]), ['name', '平板']]),
+  })
+
+/** A pairing code of the device holding `cookie`, and the join of a new browser that typed it, with the cookie it waits with. */
+async function joining(url: string, cookie: string) {
+  const stream = await gatewayEvents(url, cookie)
+  const { code } = (await callGateway(url, cookie, 'devices.pairStart')).body as { code: string }
+  const waiting = (await asksToJoin(url, code)).headers.get('set-cookie')!.split(';')[0]!
+  return { code, waiting, join: await stream.next<{ id: string; name: string; kind: string }>('join') }
+}
+
+const EXTENSION = 'chrome-extension://abcdefghijklmnop'
+
+describe("a server's members and their devices", () => {
+  it('lets a member in with their invite, with what a member may do', async () => {
+    const { url, cookie: owner } = await signedInOwner()
+    const cookie = await member(url, owner, '小红')
+    expect((await callGateway(url, cookie, 'me')).body).toMatchObject({ account: { name: '小红' }, role: 'member', server: '测试服务器' })
+    const { heard } = await echoed(url, (await get(url, '/', cookie)).headers.get('location')!, cookie, PAGE)
+    expect(JSON.parse(heard.headers['x-picreation-principal']!)).toMatchObject({ scopes: ['view', 'edit', 'run', 'own'] })
+    expect((await callGateway(url, cookie, 'members.list')).status).toBe(403)
+  })
+
+  it("never lets one person list, remove or let in another's devices", async () => {
+    const { url, cookie: a } = await signedInOwner()
+    const b = await member(url, a, '小红')
+    const [own] = (await callGateway(url, a, 'devices.list')).body as { id: string }[]
+    expect(((await callGateway(url, b, 'devices.list')).body as { id: string }[]).map((d) => d.id)).not.toContain(own!.id)
+    expect((await callGateway(url, b, 'devices.remove', own!.id)).status).toBe(404)
+    const { join } = await joining(url, a)
+    expect((await callGateway(url, b, 'devices.approve', join.id)).status).toBe(404)
+    expect((await get(url, '/', a)).status).toBe(302)
+  })
+
+  it.each([
+    ['approved signs it in', 'devices.approve', [302]],
+    ['rejected leaves it out', 'devices.reject', []],
+  ])('tells the person a new device asks to join, which %s', async (_, decision, statuses) => {
+    const { url, cookie } = await signedInOwner()
+    const { waiting, join } = await joining(url, cookie)
+    expect(join).toMatchObject({ name: '平板', kind: 'browser' })
+    expect(await (await get(url, '/join', waiting)).text()).toContain('等待批准')
+    await callGateway(url, cookie, decision, join.id)
+    const answer = await get(url, '/join', waiting)
+    const token = /picreation=(pd_[^;]+)/.exec(answer.headers.get('set-cookie') ?? '')?.[1]
+    expect(token === undefined ? [] : [(await get(url, '/', `picreation=${token}`)).status]).toEqual(statuses)
+  })
+
+  it('signs a join in only for the secret its browser holds, not for its code typed again', async () => {
+    const { url, cookie } = await signedInOwner()
+    const { code, waiting, join } = await joining(url, cookie)
+    expect((await asksToJoin(url, code)).status).toBe(400)
+    await callGateway(url, cookie, 'devices.approve', join.id)
+    // The id and a secret of the right length, but not the join's.
+    const forged = `${waiting.slice(0, waiting.indexOf('_') + 1)}${'A'.repeat(43)}`
+    expect((await get(url, '/join', forged)).headers.get('set-cookie') ?? '').not.toMatch(/picreation=pd_/)
+    expect((await get(url, '/join', waiting)).headers.get('set-cookie')).toMatch(/picreation=pd_/)
+  })
+
+  it("passes the browser extension's sites calls to its person's last project, as them with sites alone", async () => {
+    const { url, cookie } = await signedInOwner()
+    const home = (await get(url, '/', cookie)).headers.get('location')!
+    await echoed(url, home, cookie, PAGE)
+    const stream = await gatewayEvents(url, cookie)
+    const { code } = (await callGateway(url, cookie, 'devices.pairStart')).body as { code: string }
+    const paired = fetch(new URL('/pair', url), {
+      method: 'POST',
+      headers: { origin: EXTENSION, 'content-type': 'application/json' },
+      body: JSON.stringify({ code, name: 'Chrome 扩展' }),
+    })
+    await callGateway(url, cookie, 'devices.approve', (await stream.next<{ id: string }>('join')).id)
+    const { token } = (await (await paired).json()) as { token: string }
+    const answer = await fetch(new URL('/rpc/siteRules', url), {
+      method: 'POST',
+      headers: { origin: EXTENSION, authorization: `Bearer ${token}` },
+      body: '[]',
+    })
+    const heard = (await answer.json()) as { url: string; headers: Record<string, string> }
+    expect([answer.headers.get('access-control-allow-origin'), heard.url]).toEqual([EXTENSION, `${home}rpc/siteRules`])
+    expect(JSON.parse(heard.headers['x-picreation-principal']!)).toMatchObject({ account: { id: await ownerId() }, scopes: ['sites'] })
+    expect((await get(url, '/', `picreation=${token}`)).status).toBe(401)
+  })
+})
+
+describe('share links and the disk', () => {
+  it("passes a share link to its project's kernel with no one's credentials", async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    const [a] = ids as [string]
+    await opened(url, a, cookie)
+    await fetch(new URL(`/p/${a}/shares`, url), {
+      method: 'POST',
+      headers: { cookie, 'x-picreation-client': 'tab-1' },
+      body: JSON.stringify(['k3J9xQ2bLm0p']),
+    })
+    const { heard } = await echoed(url, '/s/k3J9xQ2bLm0p/data?k=key', '')
+    expect(heard.url).toBe(`/p/${a}/s/k3J9xQ2bLm0p/data?k=key`)
+    expect([heard.headers['authorization'], heard.headers['x-picreation-principal']]).toEqual([undefined, undefined])
+  })
+
+  it('starts no kernel for a link of no share', async () => {
+    const { url } = await serverWith(1)
+    expect((await fetch(new URL('/s/k3J9xQ2bLm0p/data?k=key', url))).status).toBe(404)
+    expect(existsSync(join(root, 'kernels'))).toBe(false)
+  })
+
+  it('refuses uploads while the disk is below the floor, and tells why', async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    await opened(url, ids[0]!, cookie)
+    const upload = () =>
+      fetch(new URL(`/p/${ids[0]}/assets`, url), { method: 'POST', headers: { cookie, 'x-picreation-client': 'tab-1' }, body: 'png' })
+    expect((await upload()).status).toBe(200)
+    // The floor of a 1 TB disk is 5 % of it, 50 GB.
+    space = { free: 49e9, total: 1000e9 }
+    const refused = await upload()
+    expect([refused.status, await refused.json()]).toEqual([422, { error: '服务器磁盘空间不足', code: 'refused' }])
+    expect((await callGateway(url, cookie, 'server.disk')).body).toEqual({ free: 49e9, total: 1000e9, floor: 50e9, low: true })
   })
 })

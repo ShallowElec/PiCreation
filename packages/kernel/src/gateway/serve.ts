@@ -18,13 +18,19 @@
  * project's own, which the project's kernel answers (see `proxy.ts`) to the account that owns it. Opening its page
  * starts the kernel when none runs: meanwhile the page says 正在准备这个项目 and asks again, and every other request is
  * 503 with `Retry-After`. Any other request while none runs is 503 这个项目已暂停，请重新打开页面. The
- * kernel's admin channel, pairing, MCP and `?token=` are not reachable through it. Everything else is 404. Each
+ * kernel's admin channel, pairing, MCP and `?token=` are not reachable through it; uploads to it are refused while the
+ * disk is below its floor (`disk.ts`). `/gateway/rpc/<name>` and `/gateway/events` are the gateway's own calls and
+ * events for a signed-in device's pages (`rpc.ts`, `members.ts`). `GET /join` and `POST /join` let a new device of
+ * someone with an account join it with a code from a device of theirs, and `POST /pair` the browser extension, from
+ * its own pages (`pairing.ts`); `POST /rpc/<sites call>` is the extension's calls, made at its person's last project.
+ * `/s/<share>…` is a share link, passed to its project's kernel (`shares.ts`). Everything else is 404. Each
  * address may try 10 codes a minute. A device is signed in by its token as `Authorization: Bearer`, or as the cookie
  * `__Host-picreation`, Secure, over HTTPS (`picreation` over plain HTTP), HttpOnly and SameSite=Lax, so a project's
- * link opened from a chat arrives signed in; every request but GET and HEAD must come from the gateway's own pages
- * (`Origin`, the public URL's behind a platform's proxy) or name its client in `x-picreation-client`, which no other
- * site's page can send without the gateway's leave, else 403. How the gateway speaks HTTPS, and whom a request
- * through a proxy is from, is `tls.ts`'s.
+ * link opened from a chat arrives signed in; an extension's token reaches its calls alone. Every request but GET and
+ * HEAD must come from the gateway's own pages (`Origin`, the public URL's behind a platform's proxy) or name its
+ * client in `x-picreation-client`, which no other site's page can send without the gateway's leave, else 403; the
+ * extension's pairing and calls, which take no cookie, come from its own origin. How the gateway speaks HTTPS, and
+ * whom a request through a proxy is from, is `tls.ts`'s.
  */
 import { appendFile, mkdir, rm, writeFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
@@ -34,22 +40,28 @@ import { hostname } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { version } from '../../package.json'
-import { attemptLimit, body, platform, readTls, renewTls, TooLarge } from '../http'
+import { attemptLimit, body, EXTENSION_ORIGIN, platform, readTls, renewTls, SITES_CALLS, TooLarge } from '../http'
 import { Held, takeLock } from '../lock'
 import { writeAtomic } from '../project'
 import { PROTOCOL } from '../shared/api'
 import { ROLES } from '../shared/auth'
+import type { DeviceKind } from '../shared/gateway'
 import { CLIENT_HEADER, KernelError, PAUSED_CODE, STATUS, type ErrorCode } from '../shared/rpc'
 import { NEW_PROJECT } from '../workspace'
 import { Accounts, type Account } from './accounts'
-import { Devices, LAPSE_MS, type Device, type DeviceKind } from './devices'
+import { Devices } from './devices'
+import { Disk, diskSpace, type DiskSpace } from './disk'
 import { INVITE_MS, Invites, SERVER_WINDOW_MS, type Refusal } from './invites'
 import { Full, Kernels, type KernelState } from './kernels'
 import { Lifecycle } from './lifecycle'
-import { failedPage, invitePage, noticePage, preparingPage } from './pages'
+import { memberHandlers } from './members'
+import { cookieOf, deviceCookie, failedPage, invitePage, joinCookie, joinPage, json, preparingPage, turnAway, waitingPage } from './pages'
+import { Pairing } from './pairing'
 import { People } from './people'
 import { ProjectIndex, type ProjectEntry } from './projects'
 import { forward } from './proxy'
+import { gatewayCall, GatewayStreams, type Caller } from './rpc'
+import { ShareLinks } from './shares'
 import {
   clientAddress,
   execRun,
@@ -89,6 +101,8 @@ export interface GatewayOptions {
   idleProjectMinutes: number
   /** The time in ms, for when a project was last used and a certificate lapses; `Date.now` unless a test moves it. */
   now?: () => number
+  /** The free and total bytes of the root's disk; `statfs`'s unless a test gives its own. */
+  diskSpace?: DiskSpace
   /** The console: the owner's invite is printed here and nowhere else but `owner-invite.txt`. */
   print(line: string): void
   /** What the gateway did, for its log. */
@@ -114,23 +128,13 @@ const FOREIGN = '只接受来自本服务器页面的请求'
 const NO_PROJECT = '没有这个项目'
 const SERVER_FULL = '服务器正忙，请稍后再试'
 const PAUSED = '这个项目已暂停，请重新打开页面'
+const WRONG_PAIR_CODE = '配对码不对，或已经失效。请在已经登录的设备上重新生成。'
+const NO_EXTENSION = '需要重新配对'
+const DISK_FULL = '服务器磁盘空间不足'
+/** A join's cookie: its id and the secret it is claimed with. */
+const JOIN = /^([0-9a-f]{16})_([A-Za-z0-9_-]{43})$/
 /** How often idle project kernels are looked for. */
 const IDLE_SWEEP_MS = 60_000
-
-const json = (res: ServerResponse, status: number, value: unknown) =>
-  res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(value))
-
-/** Turns a request away: a person in a browser reads why on a page, a program gets `{ error, code }`. */
-function turnAway(
-  req: IncomingMessage,
-  res: ServerResponse,
-  code: ErrorCode | 'unauthorized' | 'busy' | typeof PAUSED_CODE,
-  text: string,
-): void {
-  const status = code === 'unauthorized' ? 401 : code === 'busy' ? 429 : code === PAUSED_CODE ? 503 : STATUS[code]
-  if (req.headers.accept?.includes('text/html')) return noticePage(res, status, status === 401 ? '需要邀请' : '无法继续', text)
-  json(res, status, { error: text, code: code === 'unauthorized' ? 'forbidden' : code === 'busy' ? 'refused' : code })
-}
 
 /**
  * What a redemption posts: a page's form, a digit to a box, or a program's JSON `{ code, name?, kind? }`; null when
@@ -153,6 +157,22 @@ function redemptionOf(text: string, asJson: boolean): { code: string; name: stri
   return typeof code === 'string' && typeof name === 'string' && kinds.includes(kind) ? { code, name, kind: kind as DeviceKind } : null
 }
 
+/** A device's name as given, or else as its browser names its platform. */
+function deviceName(req: IncomingMessage, given: string): string {
+  // Control characters would break the lines the device list is shown in.
+  return given.replace(/\p{C}/gu, ' ').trim().slice(0, 40) || platform(req.headers['user-agent'])
+}
+
+/** The body of `req` as text; null when it is larger than a code and a name would be. */
+async function smallBody(req: IncomingMessage): Promise<string | null> {
+  try {
+    return (await body(req, 4096)).toString('utf8')
+  } catch (error) {
+    if (error instanceof TooLarge) return null
+    throw error
+  }
+}
+
 /** Starts the gateway on `root`, making its owner and their invite on the first start; refused while another runs there. */
 export async function startGateway(options: GatewayOptions): Promise<Gateway> {
   const { root, host, port, name, ownerName, newOwnerInvite, print, log } = options
@@ -160,6 +180,8 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
   const trusted = tls.mode === 'platform' ? trustedProxies(tls.trustProxy) : null
   // Browsers keep a `__Host-` cookie only when it is Secure, for the whole site and from no other.
   const cookieName = secure(tls) ? '__Host-picreation' : 'picreation'
+  // The join cookie is kept to /join, which a __Host- name forbids, so over HTTPS it takes the __Secure- prefix.
+  const joinName = secure(tls) ? '__Secure-picreation-join' : 'picreation-join'
   const now = options.now ?? Date.now
   const run = options.run ?? execRun
   await mkdir(root, { recursive: true, mode: 0o700 })
@@ -177,12 +199,16 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     const kernels: Kernels = new Kernels({
       root,
       entry: options.kernel,
-      args: options.web ? ['--web', options.web] : [],
+      args: ['--server-name', name, ...(options.web ? ['--web', options.web] : [])],
       max: options.maxProjects,
       idleMs: options.idleProjectMinutes * 60_000,
       log,
       ...(options.now ? { now: options.now } : {}),
       asked: (project, ask) => lifecycle.answer(project, ask),
+      shared: (project, ids) =>
+        void projects
+          .share(project, ids)
+          .catch((error: unknown) => log(`could not keep the share links of ${project.id}: ${String(error)}`)),
     })
     const lifecycle = new Lifecycle({ root, version, accounts, projects, people, kernels, log })
     /** Each account's first project while it is being made, so two first visits at once make one. */
@@ -219,6 +245,11 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     /** The address a request is from, which its tries are counted by. */
     const addressOf = (req: IncomingMessage) => clientAddress(req.socket.remoteAddress ?? '', req.headers['x-forwarded-for'], trusted)
     const mayTry = attemptLimit(CODE_TRIES, CODE_WINDOW_MS)
+    const streams = new GatewayStreams()
+    const disk = new Disk(root, options.diskSpace ?? diskSpace, (state) => streams.emit('server', () => state))
+    const pairing = new Pairing(devices, (account, join) => streams.emit('join', (c) => (c.account.id === account ? join : undefined)), log)
+    const handlers = memberHandlers({ root, name, accounts, devices, invites, pairing, disk, streams, log })
+    const shareLinks = new ShareLinks({ projects, kernels, ...(options.web ? { web: options.web } : {}) })
 
     /** The responses open for each device, which its revocation ends. */
     const open = new Map<string, Set<ServerResponse>>()
@@ -234,18 +265,17 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       })
     }
 
-    /** The signed-in device that made `req`, and its account; null without one, or for a disabled account's. */
-    const signedIn = (req: IncomingMessage): { device: Device; account: Account } | null => {
+    /**
+     * The signed-in device that made `req`, and its account; null without one, for a disabled account's, and for a
+     * browser extension's, whose token reaches its sites calls alone (`sitesCall`).
+     */
+    const signedIn = (req: IncomingMessage): Caller | null => {
       const bearer = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1]
       // A token is all base64url, written into the cookie as it is.
-      const cookie = req.headers.cookie
-        ?.split(/;\s*/)
-        .find((c) => c.startsWith(`${cookieName}=`))
-        ?.slice(cookieName.length + 1)
-      const token = bearer ?? cookie
+      const token = bearer ?? cookieOf(req.headers.cookie, cookieName)
       const device = token === undefined ? null : devices.verify(token, addressOf(req))
       const account = device && accounts.get(device.account)
-      return device && account && !account.disabled ? { device, account } : null
+      return device && device.kind !== 'extension' && account && !account.disabled ? { device, account } : null
     }
 
     async function redeem(req: IncomingMessage, res: ServerResponse, id: string) {
@@ -261,8 +291,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       }
       const sent = redemptionOf(text, program)
       if (!sent) return turnAway(req, res, 'invalid', 'an invite is redeemed with { code, name?, kind? }')
-      // Control characters would break the lines the device list is shown in.
-      const device = sent.name.replace(/\p{C}/gu, ' ').trim().slice(0, 40) || platform(req.headers['user-agent'])
+      const device = deviceName(req, sent.name)
       /** Shows the invite again with `problem`, while it still works; else turns the request away with it. */
       const again = (code: ErrorCode, problem: string) => {
         const invite = invites.find(id)
@@ -297,12 +326,103 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       // The owner's invite is used up; its file would only keep a link that opens nothing.
       if (account.role === 'owner') await rm(join(root, OWNER_INVITE), { force: true })
       if (program) return json(res, 200, { token, account: { id: account.id, name: account.name, role: account.role } })
-      res
-        .writeHead(303, {
-          location: '/',
-          'set-cookie': `${cookieName}=${token}; HttpOnly;${secure(tls) ? ' Secure;' : ''} SameSite=Lax; Path=/; Max-Age=${LAPSE_MS / 1000}`,
-        })
-        .end()
+      res.writeHead(303, { location: '/', 'set-cookie': deviceCookie(cookieName, token, secure(tls)) }).end()
+    }
+
+    /**
+     * A new device of someone with an account: `POST` asks to join with a code from a signed-in device of theirs and
+     * keeps the join in a cookie; `GET` with that cookie waits, asking again until a device of theirs approved or
+     * rejected it, and then signs the browser in or says no. Without the cookie it is the page that takes the code.
+     */
+    async function joinRoute(req: IncomingMessage, res: ServerResponse) {
+      const address = addressOf(req)
+      if (req.method === 'POST') {
+        const text = await smallBody(req)
+        if (text === null) return turnAway(req, res, 'invalid', 'the body is larger than a code and a name')
+        const form = new URLSearchParams(text)
+        const code = form.getAll('code').join('')
+        const device = deviceName(req, form.get('name') ?? '')
+        if (!mayTry(address)) return joinPage(res, { status: 429, device, problem: TOO_MANY })
+        // Six digits are all a code can be; anything else is no guess at one, and is not counted.
+        const joined = /^\d{6}$/.test(code) ? pairing.join(code, device, 'browser', address) : { refused: 'wrong' as const }
+        if ('refused' in joined) {
+          const busy = joined.refused === 'busy'
+          return joinPage(res, { status: busy ? 429 : 400, device, problem: busy ? BUSY : WRONG_PAIR_CODE })
+        }
+        return res
+          .writeHead(303, { location: '/join', 'set-cookie': joinCookie(joinName, `${joined.id}_${joined.secret}`, secure(tls)) })
+          .end()
+      }
+      const device = platform(req.headers['user-agent'])
+      const [, id, secret] = JOIN.exec(cookieOf(req.headers.cookie, joinName) ?? '') ?? []
+      if (id === undefined || secret === undefined) return joinPage(res, { device })
+      const claim = pairing.claim(id, secret)
+      if (claim.state === 'waiting') return waitingPage(res, claim.name)
+      if (claim.state === 'approved') {
+        log(`a browser at ${address} joined account ${claim.account}`)
+        return res
+          .writeHead(303, {
+            location: '/',
+            'set-cookie': [deviceCookie(cookieName, claim.token, secure(tls)), joinCookie(joinName, '', secure(tls))],
+          })
+          .end()
+      }
+      res.setHeader('set-cookie', joinCookie(joinName, '', secure(tls)))
+      joinPage(res, { device, problem: claim.state === 'rejected' ? '没有获准加入。' : '等待已经超时，请重新生成配对码。' })
+    }
+
+    /**
+     * The browser extension's pairing, from its own pages: JSON `{ code, name }` with a code from a signed-in device,
+     * answered `{ token, expiresAt: null }` once a device of the account approved it, as the kernel's `/pair` answers.
+     * The request waits until then; the extension going away gives the join up.
+     */
+    async function pairExtension(req: IncomingMessage, res: ServerResponse) {
+      const address = addressOf(req)
+      if (!mayTry(address)) return turnAway(req, res, 'busy', TOO_MANY)
+      const text = await smallBody(req)
+      const sent = text === null ? null : redemptionOf(text, true)
+      if (!sent) return turnAway(req, res, 'invalid', 'a pairing is { code, name? }')
+      const { code, name } = sent
+      const joined = /^\d{6}$/.test(code) ? pairing.join(code, deviceName(req, name), 'extension', address) : { refused: 'wrong' as const }
+      if ('refused' in joined) {
+        const busy = joined.refused === 'busy'
+        return turnAway(req, res, busy ? 'busy' : 'invalid', busy ? BUSY : WRONG_PAIR_CODE)
+      }
+      const gone = new AbortController()
+      res.on('close', () => gone.abort())
+      const claim = await pairing.settled(joined.id, joined.secret, gone.signal)
+      if (claim.state === 'approved') return json(res, 200, { token: claim.token, expiresAt: null })
+      if (res.destroyed) return
+      if (claim.state === 'rejected') return turnAway(req, res, 'forbidden', '没有获准加入')
+      turnAway(req, res, 'refused', '等待批准已经超时，请重新生成配对码')
+    }
+
+    /**
+     * A call of the browser extension (`SITES_CALLS`), with its token: made as its person, holding `sites` only, at the
+     * kernel of the project they opened last, which is started for it.
+     */
+    async function sitesCall(req: IncomingMessage, res: ServerResponse, call: string) {
+      const bearer = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1]
+      const device = bearer === undefined ? null : devices.verify(bearer, addressOf(req))
+      const account = device?.kind === 'extension' ? accounts.get(device.account) : undefined
+      if (!device || !account || account.disabled) return turnAway(req, res, 'unauthorized', NO_EXTENSION)
+      const project = (await lifecycle.last(account.id)) ?? projects.ownedBy(account.id).at(-1)
+      if (!project) return turnAway(req, res, 'not-found', '请先在 PiCreation 里打开一个项目')
+      let state: KernelState
+      try {
+        state = await kernels.ready(project)
+      } catch (error) {
+        if (error instanceof Full) return turnAway(req, res, 'unavailable', SERVER_FULL)
+        throw error
+      }
+      if (state.phase !== 'ready')
+        return turnAway(req, res, 'unavailable', state.phase === 'failed' ? state.message : '这个项目的内核没有启动')
+      kernels.called(project.id)
+      track(res, device.id)
+      forward(req, res, `/p/${project.id}/rpc/${call}`, state.port, {
+        token: state.token,
+        person: { account: { id: account.id, name: account.name }, scopes: ['sites'], root: join(root, 'people', account.id) },
+      })
     }
 
     /** Sends `account` on to the project it opened last, or the newest it owns; one is made on its first visit. */
@@ -325,14 +445,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     }
 
     /** Passes a request for project `id`'s `rest` (after `/p/<id>`) on to its kernel, started first when none runs. */
-    function toProject(
-      req: IncomingMessage,
-      res: ServerResponse,
-      url: URL,
-      id: string,
-      rest: string,
-      who: { device: Device; account: Account },
-    ) {
+    async function toProject(req: IncomingMessage, res: ServerResponse, url: URL, id: string, rest: string, who: Caller) {
       const project = projects.get(id)
       if (!project || project.owner !== who.account.id) return turnAway(req, res, 'not-found', NO_PROJECT)
       const base = `/p/${id}/`
@@ -371,13 +484,20 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         lifecycle
           .opened(who.account.id, project)
           .catch((error: unknown) => log(`could not remember the project opened last: ${String(error)}`))
+      // Below the floor the server takes no more pictures and projects in: they would fill what everyone saves to.
+      if (req.method === 'POST' && (rest === '/assets' || rest === '/projects/import')) {
+        if (!(await disk.takes(Number(req.headers['content-length']) || 0))) return turnAway(req, res, 'refused', DISK_FULL)
+      }
       if (req.method !== 'GET' && req.method !== 'HEAD') kernels.called(id)
       track(res, who.device.id)
       const { account } = who
-      forward(req, res, `${url.pathname}${url.search}`, state.port, state.token, {
-        account: { id: account.id, name: account.name },
-        scopes: [...ROLES[account.role]],
-        root: join(root, 'people', account.id),
+      forward(req, res, `${url.pathname}${url.search}`, state.port, {
+        token: state.token,
+        person: {
+          account: { id: account.id, name: account.name },
+          scopes: [...ROLES[account.role]],
+          root: join(root, 'people', account.id),
+        },
       })
     }
 
@@ -388,11 +508,32 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       const url = new URL(req.url ?? '/', 'http://gateway')
       const { pathname } = url
       const safe = req.method === 'GET' || req.method === 'HEAD'
-      const origin = publicOrigin ?? `${secure(tls) ? 'https' : 'http'}://${req.headers.host}`
-      if (!safe && req.headers.origin !== origin && req.headers[CLIENT_HEADER] === undefined)
-        return turnAway(req, res, 'forbidden', FOREIGN)
+      const own = publicOrigin ?? `${secure(tls) ? 'https' : 'http'}://${req.headers.host}`
+      const sites = /^\/rpc\/([^/]+)$/.exec(pathname)?.[1]
+      // The browser extension pairs and makes its calls from its own pages, with its token and never a cookie; these
+      // headers let it read the answers, and no site's page is given them.
+      const { origin } = req.headers
+      if (origin && EXTENSION_ORIGIN.test(origin) && (pathname === '/pair' || (sites !== undefined && SITES_CALLS.has(sites)))) {
+        res.setHeader('access-control-allow-origin', origin)
+        res.setHeader('vary', 'origin')
+        if (req.method === 'OPTIONS')
+          return res
+            .writeHead(204, {
+              'access-control-allow-methods': 'POST',
+              'access-control-allow-headers': 'authorization, content-type',
+              'access-control-max-age': '600',
+            })
+            .end()
+        if (req.method !== 'POST') return turnAway(req, res, 'not-found', '没有这个页面')
+        return sites === undefined ? pairExtension(req, res) : sitesCall(req, res, sites)
+      }
+      if (!safe && origin !== own && req.headers[CLIENT_HEADER] === undefined) return turnAway(req, res, 'forbidden', FOREIGN)
       if (safe && pathname === '/hello')
         return json(res, 200, { server: true, name, version, protocol: PROTOCOL, ...(shown ? { fingerprints: shown } : {}) })
+      if (pathname === '/join' && (safe || req.method === 'POST')) return joinRoute(req, res)
+      const share = /^\/s\/([A-Za-z0-9_-]+)(?:\/|$)/.exec(pathname)?.[1]
+      if (share !== undefined) return shareLinks.serve(req, res, url, share)
+      if (safe && (await shareLinks.file(res, pathname))) return
       const inviteId = /^\/i\/([0-9a-f]{32})$/.exec(pathname)?.[1]
       if (inviteId !== undefined && req.method === 'POST') return redeem(req, res, inviteId)
       if (inviteId !== undefined && safe) {
@@ -403,8 +544,16 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       }
       if (safe && pathname === '/') {
         const who = signedIn(req)
-        if (!who) return turnAway(req, res, 'unauthorized', NO_DEVICE)
+        if (!who) return turnAway(req, res, 'unauthorized', NO_DEVICE, { href: '/join', text: '我已有账号' })
         return home(res, who.account)
+      }
+      const call = /^\/gateway\/rpc\/([^/]+)$/.exec(pathname)?.[1]
+      if ((call !== undefined && req.method === 'POST') || (safe && pathname === '/gateway/events')) {
+        const who = signedIn(req)
+        if (!who) return turnAway(req, res, 'unauthorized', NO_DEVICE)
+        if (call !== undefined) return gatewayCall(call, req, res, who, handlers)
+        track(res, who.device.id)
+        return streams.open(res, who)
       }
       const [, project, rest] = /^\/p\/([0-9a-f]{16})(\/.*)?$/.exec(pathname) ?? []
       if (project !== undefined) {
@@ -460,7 +609,12 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       log(`made an invite for the owner, also in ${join(root, OWNER_INVITE)}`)
     } else if (shown) for (const line of ['服务器用自签证书，连接时核对：', ...certificate]) print(line)
 
-    const sweep = setInterval(() => void kernels.stopIdle(), IDLE_SWEEP_MS)
+    const sweep = setInterval(() => {
+      void kernels.stopIdle()
+      pairing.sweep()
+      // Its pages hear once the disk falls below the floor, or rises above it again.
+      disk.state().catch((error: unknown) => log(`could not read the disk: ${String(error)}`))
+    }, IDLE_SWEEP_MS)
     sweep.unref()
     return {
       url,

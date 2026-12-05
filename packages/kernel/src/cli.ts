@@ -19,12 +19,13 @@
  * `<data>/../vault.key`, so the credentials open in a new container of the server. With `--project <dir>`, it opens
  * that project at start and never another, as a server runs a kernel per project; and `--person-store gateway` leaves
  * each person's own state, and opening, making and trashing projects, to the gateway that started it (see
- * `gatewayLink.ts`).
+ * `gatewayLink.ts`). `--server-name` is the server's name, which pages show (`Session.server`).
  *
  * A shell that starts it with an IPC channel (`child_process.fork`, with JSON serialization: a shell's V8 may not read
  * the kernel's structured clones) hears `{ type: 'ready', port }` once it listens, or
  * `{ type: 'failed', message }`, and `{ type: 'proxy', proxy }` with the user's proxy at start and whenever it changes;
- * with `--project`, also `{ type: 'busy', runs, turns }` whenever the runs or agent turns under way change in number. It
+ * with `--project`, also `{ type: 'busy', runs, turns }` whenever the runs or agent turns under way change in number,
+ * and `{ type: 'shares', ids }` with the project's share links once it is open and whenever they change. It
  * shuts down after the last save when told `{ type: 'shutdown' }` or when the shell goes away. Started with
  * `--keychain`, the kernel keeps its secrets with the shell's OS keychain, asking it `{ type: 'keychain', id, op, data }`
  * to encrypt or decrypt and hearing `{ type: 'keychain', id, data }` or `{ type: 'keychain', id, error }` back.
@@ -61,6 +62,8 @@ export type KernelReport =
   | { type: 'keychain'; id: number; op: 'encrypt' | 'decrypt'; data: string }
   /** How many runs, queued or running, and agent turns are under way, which a server keeps the kernel up for. */
   | { type: 'busy'; runs: number; turns: number }
+  /** The ids of the project's share links, which a server's gateway routes `/s/<id>` by. */
+  | { type: 'shares'; ids: string[] }
   /** Asks a server's gateway (`GatewayLink`), which answers with the same `id`. */
   | { type: 'ask'; id: number; ask: GatewayAsk }
   /** Has done what a server's gateway asked as `id`, or says why not. */
@@ -78,7 +81,7 @@ export type ShellMessage =
   | { type: 'rename'; id: number; name: string }
 
 const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1] [--port 0 [--next-free-port]] [--base /]
-  [--principal-header --people <dir> [--vault-key <file>] [--project <dir> [--person-store gateway]]]
+  [--principal-header --people <dir> [--vault-key <file>] [--project <dir> [--person-store gateway]] [--server-name <name>]]
   [--token <token>, or PICREATION_TOKEN]
   [--tls-cert <cert.pem> --tls-key <key.pem>] [--web <dir>] [--builtin-plugins <dir>] [--plugins <dir>]...
   [--sample-board <file.picreation>] [--keychain]
@@ -147,6 +150,7 @@ const { values } = parseArgs({
     people: { type: 'string' },
     project: { type: 'string' },
     'person-store': { type: 'string' },
+    'server-name': { type: 'string' },
     token: { type: 'string' },
     'tls-cert': { type: 'string' },
     'tls-key': { type: 'string' },
@@ -204,6 +208,7 @@ if (
   !values['tls-cert'] !== !values['tls-key'] ||
   (values['vault-key'] !== undefined && !values['principal-header']) ||
   (values.project !== undefined && !values['principal-header']) ||
+  (values['server-name'] !== undefined && !values['principal-header']) ||
   values['principal-header'] !== (values.people !== undefined) ||
   (values['person-store'] !== undefined && (values['person-store'] !== 'gateway' || values.project === undefined || !process.send))
 ) {
@@ -274,7 +279,9 @@ try {
       : {
           project: resolve(values.project),
           busyChanged: (busy: { runs: number; turns: number }) => void report({ type: 'busy', ...busy }),
+          sharesChanged: (ids: string[]) => void report({ type: 'shares', ids }),
         }),
+    ...(values['server-name'] === undefined ? {} : { serverName: values['server-name'] }),
     ...(values['person-store'] === 'gateway'
       ? {
           gateway: new GatewayLink(

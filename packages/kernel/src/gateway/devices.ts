@@ -7,10 +7,9 @@
  * within that time keeps it. An account has at most 20 devices that have not lapsed.
  */
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import type { DeviceKind } from '../shared/gateway'
 import { KernelError } from '../shared/rpc'
 import { listWriter, readList } from './store'
-
-export type DeviceKind = 'browser' | 'desktop' | 'extension'
 
 export interface Device {
   id: string
@@ -56,9 +55,8 @@ export class Devices {
    * has `DEVICE_LIMIT` devices already, checked before anything is written.
    */
   async add(account: string, name: string, kind: DeviceKind, address: string): Promise<{ device: Device; token: string }> {
+    if (this.of(account).length >= DEVICE_LIMIT) throw new KernelError('refused', `设备已达 ${DEVICE_LIMIT} 台，请先移除一台`)
     const now = Date.now()
-    const live = [...this.#devices.values()].filter((d) => d.account === account && now - d.lastSeen < LAPSE_MS)
-    if (live.length >= DEVICE_LIMIT) throw new KernelError('refused', `设备已达 ${DEVICE_LIMIT} 台，请先移除一台`)
     const id = randomBytes(8).toString('hex')
     const secret = randomBytes(32).toString('base64url')
     const device: Device = {
@@ -89,6 +87,17 @@ export class Devices {
       this.#save().catch((error: unknown) => this.#warn(`could not note when device ${id} was last seen: ${String(error)}`))
     }
     return device
+  }
+
+  /** The device `id`, lapsed or not. */
+  get(id: string): Device | undefined {
+    return this.#devices.get(id)
+  }
+
+  /** The devices of `account` that have not lapsed, oldest first. */
+  of(account: string): Device[] {
+    const now = Date.now()
+    return [...this.#devices.values()].filter((d) => d.account === account && now - d.lastSeen < LAPSE_MS)
   }
 
   /** Signs a device out; whoever listens with `onRevoke` hears it at once, before it is saved. */

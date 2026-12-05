@@ -50,8 +50,17 @@ function personHeader(person: Person): string {
   return JSON.stringify(person).replace(/[\u007f-￿]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
 }
 
-/** Sends `req` to the kernel on `port` as `path`, with its launch token `token`, as `person`, and its answer to `res`. */
-export function forward(req: IncomingMessage, res: ServerResponse, path: string, port: number, token: string, person: Person): void {
+/**
+ * Sends `req` to the kernel on `port` as `path`, with its launch token `token` as `person`, or as no one, as a share
+ * link's visitor is, and its answer to `res`.
+ */
+export function forward(
+  req: IncomingMessage,
+  res: ServerResponse,
+  path: string,
+  port: number,
+  as: { token: string; person: Person } | null,
+): void {
   const headers = passed(
     req.headers,
     (name) =>
@@ -60,8 +69,10 @@ export function forward(req: IncomingMessage, res: ServerResponse, path: string,
       name.startsWith('x-forwarded-') ||
       (name.startsWith('x-picreation-') && name !== CLIENT_HEADER),
   )
-  headers.authorization = `Bearer ${token}`
-  headers[PRINCIPAL_HEADER] = personHeader(person)
+  if (as) {
+    headers.authorization = `Bearer ${as.token}`
+    headers[PRINCIPAL_HEADER] = personHeader(as.person)
+  }
   const upstream = request({ host: '127.0.0.1', port, method: req.method, path, headers })
   upstream.on('response', (answer) => {
     res.writeHead(
