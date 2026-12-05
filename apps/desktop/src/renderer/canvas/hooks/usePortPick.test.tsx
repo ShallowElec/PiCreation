@@ -38,10 +38,10 @@ const initPort = {
   closest: (s: string) => (s === '[data-port-in]' ? { getAttribute: () => 'init', closest: () => ({ getAttribute: () => 'p' }) } : null),
 }
 
-let execute: ReturnType<typeof vi.spyOn<typeof api, 'execute'>>
+const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: {}, rev: 1 })
 beforeEach(() => {
   keys.length = 0
-  execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: {}, rev: 1 })
+  execute.mockClear()
 })
 
 /** Card `p`'s empty init port picking a picture, on a canvas holding cards `p` and `q`. */
