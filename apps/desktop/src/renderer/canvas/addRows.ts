@@ -145,19 +145,7 @@ export function addRows(s: AddSources): AddRow[] {
   const pictures = pictureRows(s)
   if (!mayEdit) return [...(from.from === 'canvas' ? [...topRows(s), ...commandRows(s)] : []), ...pictures]
   if (from.from === 'input') {
-    return [
-      {
-        key: 'node:image',
-        section: 'nodes',
-        name: '新图片',
-        tile: 'image',
-        category: 'image',
-        action: { do: 'picture', output: 'image' },
-        about: { text: '生成一张新图片，接到这里' },
-      },
-      importRow,
-      ...pictures,
-    ]
+    return [imageRow('生成一张新图片，接到这里'), importRow, ...pictures]
   }
   const source = from.from === 'output' ? readImage(s.doc.nodes[from.node]) : null
   // A video feeds nothing a picture takes; only the steps that edit it apply to it.
@@ -170,6 +158,16 @@ export function addRows(s: AddSources): AddRow[] {
     ...(from.from === 'canvas' ? [...commandRows(s), ...pictures] : []),
   ]
 }
+
+const imageRow = (text: string): AddRow => ({
+  key: 'node:image',
+  section: 'nodes',
+  name: '新图片',
+  tile: 'image',
+  category: 'image',
+  action: { do: 'picture', output: 'image' },
+  about: { text },
+})
 
 const importRow: AddRow = {
   key: 'node:import',
@@ -193,38 +191,26 @@ function topRows(s: AddSources): AddRow[] {
     action: { do: 'selectAll' },
     about: { text: '选中画布上的全部图片' },
   }
-  if (!s.mayEdit) return [all]
-  return [
-    {
-      key: 'top:paste',
-      section: 'top',
-      name: '粘贴',
-      tile: 'paste',
-      ...(s.pasteBlocked ? { disabled: s.pasteBlocked } : {}),
-      action: { do: 'paste' },
-      about: { text: '把剪贴板里的图片、配方或文字放到这里' },
-    },
-    all,
-  ]
+  const paste: AddRow = {
+    key: 'top:paste',
+    section: 'top',
+    name: '粘贴',
+    tile: 'paste',
+    ...(s.pasteBlocked ? { disabled: s.pasteBlocked } : {}),
+    action: { do: 'paste' },
+    about: { text: '把剪贴板里的图片、配方或文字放到这里' },
+  }
+  return s.mayEdit ? [paste, all] : [all]
 }
 
 /** A model that makes videos, which a new video starts with; undefined when none can run now. */
 const videoModel = (backend: BackendInfo): string | undefined => runnableModels(backend).find((m) => canMake(backend, m.id, 'video'))?.id
 
 function nodeRows(s: AddSources): AddRow[] {
-  const outputs = s.from.from === 'output'
   const video = videoModel(s.backend)
   const plugins = s.entries.filter((e): e is Contribution<'nodeTypes'> => e.kind === 'nodeTypes' && e.enabled && e.plugin !== APP)
   return [
-    {
-      key: 'node:image',
-      section: 'nodes',
-      name: '新图片',
-      tile: 'image',
-      category: 'image',
-      action: { do: 'picture', output: 'image' },
-      about: { text: '从描述生成一张图片' },
-    },
+    imageRow('从描述生成一张图片'),
     {
       key: 'node:video',
       section: 'nodes',
@@ -236,7 +222,7 @@ function nodeRows(s: AddSources): AddRow[] {
       about: { text: '从描述或图片生成一段视频' },
     },
     // A wire's picture feeds a picture; a frame, a file or a plugin's node takes no wire.
-    ...(outputs
+    ...(s.from.from === 'output'
       ? []
       : [
           {

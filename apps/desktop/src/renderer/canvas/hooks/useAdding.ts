@@ -72,17 +72,11 @@ function usePasteBlocker(): string | undefined {
   const [refused, setRefused] = useState(false)
   useEffect(() => {
     if (!readable) return
-    let live = true
-    navigator.permissions.query({ name: 'clipboard-read' as PermissionName }).then(
-      (status) => {
-        if (live) setRefused(status.state === 'denied')
-      },
+    void navigator.permissions.query({ name: 'clipboard-read' as PermissionName }).then(
+      (status) => setRefused(status.state === 'denied'),
       // Firefox has no such permission to ask about: it asks the user at the read itself.
       () => undefined,
     )
-    return () => {
-      live = false
-    }
   }, [readable])
   return readable && !refused ? undefined : `按 ${MOD}V 粘贴`
 }

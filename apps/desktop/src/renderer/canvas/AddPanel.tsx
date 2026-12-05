@@ -221,15 +221,16 @@ export function AddPanel({
         })}
       </div>
       <footer className="add-footer">
-        <span>
-          <kbd>↑↓</kbd>选择
-        </span>
-        <span>
-          <kbd>↵</kbd>添加
-        </span>
-        <span>
-          <kbd>Esc</kbd>关闭
-        </span>
+        {[
+          ['↑↓', '选择'],
+          ['↵', '添加'],
+          ['Esc', '关闭'],
+        ].map(([key, what]) => (
+          <span key={key}>
+            <kbd>{key}</kbd>
+            {what}
+          </span>
+        ))}
       </footer>
       {current && <AboutCard row={current} left={cardLeft} />}
     </div>

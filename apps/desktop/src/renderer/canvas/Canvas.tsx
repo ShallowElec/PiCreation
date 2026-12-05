@@ -412,11 +412,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     dragOut: bring,
     ...(canvas2d && {
       contextMenu: (at: Point, target: Element) => plain() && adding.context(at, target),
-      wireDropped: (at: Point, from: string) => {
-        // Beside where it was let go, as the old canvas's new picture lands.
-        const world = toWorld(view.camera, at)
-        adding.add(at, { from: 'output', node: from }, { x: world.x + act.NODE_SIZE / 2 + 8 / view.camera.z, y: world.y })
-      },
+      wireDropped: (at: Point, from: string, world: Point) => adding.add(at, { from: 'output', node: from }, world),
     }),
   })
 

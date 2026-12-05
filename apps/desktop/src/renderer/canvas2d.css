@@ -1708,6 +1708,7 @@
  * opened from, in `pop`, with the one static shadow the clusters have.
  */
 .add-panel,
+.add-about,
 .context-menu {
   position: fixed;
   z-index: 20;
@@ -1753,25 +1754,6 @@
   padding: 8px 8px 0;
 }
 
-.add-roles button {
-  flex: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 28px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: var(--sr-chip);
-  color: var(--sr-t2);
-  font: inherit;
-  cursor: pointer;
-}
-
-.add-roles button.on {
-  border-color: oklch(var(--sr-line-lit) var(--hue));
-  color: var(--sr-t1);
-}
-
 .add-chips .ui-chip[aria-pressed='true'] {
   background: var(--sr-star);
   color: var(--sr-ink);
@@ -1791,13 +1773,11 @@
   color: var(--sr-t4);
 }
 
-.add-item {
+.add-roles button,
+.add-item,
+.context-menu button {
   display: flex;
   align-items: center;
-  gap: 10px;
-  width: 100%;
-  height: 32px;
-  padding: 0 6px;
   border: none;
   border-radius: 8px;
   background: none;
@@ -1807,7 +1787,28 @@
   cursor: pointer;
 }
 
-.add-item.on {
+.add-roles button {
+  flex: 1;
+  justify-content: center;
+  height: 28px;
+  border: 1px solid transparent;
+  background: var(--sr-chip);
+}
+
+.add-roles button.on {
+  border-color: oklch(var(--sr-line-lit) var(--hue));
+  color: var(--sr-t1);
+}
+
+.add-item {
+  gap: 10px;
+  width: 100%;
+  height: 32px;
+  padding: 0 6px;
+}
+
+.add-item.on,
+.context-menu button:hover:not(:disabled) {
   background: var(--sr-chip);
   color: var(--sr-t1);
 }
@@ -1902,16 +1903,11 @@
 .add-about {
   position: absolute;
   top: 0;
-  box-sizing: border-box;
   width: 260px;
   display: flex;
   flex-direction: column;
   gap: 8px;
   padding: 12px;
-  border: 1px solid var(--sr-field);
-  border-radius: 12px;
-  background: var(--sr-pop);
-  box-shadow: var(--sr-float);
 }
 
 .add-about img {
@@ -1961,24 +1957,10 @@
 }
 
 .context-menu button {
-  display: flex;
-  align-items: center;
   justify-content: space-between;
   gap: 16px;
   height: 30px;
   padding: 0 10px;
-  border: none;
-  border-radius: 8px;
-  background: none;
-  color: var(--sr-t2);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.context-menu button:hover:not(:disabled) {
-  background: var(--sr-chip);
-  color: var(--sr-t1);
 }
 
 .context-menu button:disabled {

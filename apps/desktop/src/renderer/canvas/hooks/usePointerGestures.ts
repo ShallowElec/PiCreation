@@ -129,8 +129,11 @@ interface Gestures {
    * screen point `at` on `target`. Without it the right button only pans.
    */
   contextMenu?(at: Point, target: Element): void
-  /** The 2D canvas's wire from picture `from` let go on empty canvas at screen point `at`; without it, a new picture starts there. */
-  wireDropped?(at: Point, from: string): void
+  /**
+   * The 2D canvas's wire from picture `from` let go on empty canvas at screen point `at`, a new picture's place being
+   * `world`; without it, a new picture starts there.
+   */
+  wireDropped?(at: Point, from: string, world: Point): void
 }
 
 /** How far, in screen pixels, the right button may move and still be a click rather than a pan. */
@@ -446,9 +449,10 @@ export function usePointerGestures(input: Gestures) {
       if (g.target) void act.connect(store, g.from, g.target, g.zone)
       else if (Math.hypot(at.x - g.start.x, at.y - g.start.y) > 24) {
         // Let go on empty canvas: a new picture starts there, fed by this one; on the 2D canvas, the add panel asks what.
-        if (input.wireDropped) return input.wireDropped(at, g.from)
         const world = toWorld(view.camera, at)
-        startDraft({ x: world.x + act.NODE_SIZE / 2 + 8 / view.camera.z, y: world.y }, [{ from: g.from, role: 'reference' }])
+        const beside = { x: world.x + act.NODE_SIZE / 2 + 8 / view.camera.z, y: world.y }
+        if (input.wireDropped) return input.wireDropped(at, g.from, beside)
+        startDraft(beside, [{ from: g.from, role: 'reference' }])
       }
     }
   }
