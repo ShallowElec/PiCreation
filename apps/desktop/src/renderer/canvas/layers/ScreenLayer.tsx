@@ -1,5 +1,6 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { RunState } from '@picreation/kernel/shared/api'
+import type { RefObject } from 'react'
 import { freshness } from '@picreation/kernel/shared/image'
 import { FirstRun } from '../../firstRun/FirstRun'
 import type { Store } from '../../store'
@@ -43,6 +44,7 @@ export function ScreenLayer({
   reviewing,
   rectOf,
   marquee,
+  marqueeRef,
   open,
   pulled,
   world,
@@ -74,8 +76,10 @@ export function ScreenLayer({
   closeCompare(): void
   reviewing: ReviewState
   rectOf(id: string): Rect | null
-  /** Where a box being dragged to select started and is now, on screen. */
+  /** Where a box being dragged to select started and is now, on screen, as last rendered. */
   marquee: { start: Point; now: Point } | null
+  /** The box's element, which the pointer's moves size directly (usePointerGestures). */
+  marqueeRef: RefObject<HTMLDivElement | null>
   /** The picture open in depth. */
   open: Picture | undefined
   pulled: readonly Flight[]
@@ -123,7 +127,7 @@ export function ScreenLayer({
             onClosed={reviewing.closed}
           />
         )}
-        {box && <div className="marquee" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} />}
+        {box && <div ref={marqueeRef} className="marquee" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} />}
         {open &&
           world &&
           pulled.map((flight) => (

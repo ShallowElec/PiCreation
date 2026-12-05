@@ -1,7 +1,7 @@
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import type { BackendInfo, Contribution, RunState } from '@picreation/kernel/shared/api'
 import { connectBlocker, freshness, roles, type ImageParams, type Role } from '@picreation/kernel/shared/image'
-import { useMemo } from 'react'
+import { memo, useMemo, type ComponentProps } from 'react'
 import { useStore, type Store } from '../../store'
 import type { Rect } from '../camera'
 import type { Frame } from '../EditLayer'
@@ -27,6 +27,23 @@ export interface Dropping {
   rects: Rect[]
   into: { node: string; zone: Role } | null
 }
+
+/**
+ * A picture that does not take the others off screen when drawing it throws, rendered again only when what it shows
+ * changes. The picture's own memo spares the picture but not its boundary, a class rendered with every render of the
+ * layer.
+ */
+const BoundedImage = memo(function BoundedImage(props: ComponentProps<typeof ImageNode>) {
+  const { store, node, p, rect, selected } = props
+  return (
+    <NodeBoundary
+      node={node}
+      fallback={() => <MissingNode id={node.id} rect={rect} selected={selected} view={{ kind: 'builtin', title: p.name }} store={store} />}
+    >
+      <ImageNode {...props} />
+    </NodeBoundary>
+  )
+})
 
 /**
  * The pictures in reach of the view, the cards of nodes drawn as neither a picture nor a frame, the open picture's
@@ -127,35 +144,28 @@ export function NodesLayer({
         if (!rect) return null
         const isOpen = openNode === id
         return (
-          <NodeBoundary
+          <BoundedImage
             key={id}
+            store={store}
             node={node}
-            fallback={() => (
-              <MissingNode id={id} rect={rect} selected={selected.has(id)} view={{ kind: 'builtin', title: p.name }} store={store} />
-            )}
-          >
-            <ImageNode
-              store={store}
-              node={node}
-              p={p}
-              rect={rect}
-              freshness={freshness(doc, id)}
-              run={runs.get(id)}
-              selected={selected.has(id)}
-              solo={solo === id}
-              open={isOpen}
-              focused={isOpen && layer === 0}
-              drop={zonesOn === id ? zones : null}
-              actions={actions}
-              zoom={zoom}
-              lod={lodOf(rect.w * zoom, busyHere || zonesOn === id)}
-              show={editing === id ? frame : undefined}
-              quiet={quiet}
-              pulse={pulsed?.id === id ? pulsed : null}
-              dimmed={found !== null && !found.has(id)}
-              agent={touched.has(id)}
-            />
-          </NodeBoundary>
+            p={p}
+            rect={rect}
+            freshness={freshness(doc, id)}
+            run={runs.get(id)}
+            selected={selected.has(id)}
+            solo={solo === id}
+            open={isOpen}
+            focused={isOpen && layer === 0}
+            drop={zonesOn === id ? zones : null}
+            actions={actions}
+            zoom={zoom}
+            lod={lodOf(rect.w * zoom, busyHere || zonesOn === id)}
+            show={editing === id ? frame : undefined}
+            quiet={quiet}
+            pulse={pulsed?.id === id ? pulsed : null}
+            dimmed={found !== null && !found.has(id)}
+            agent={touched.has(id)}
+          />
         )
       })}
       {cards.map(({ node }) => {
