@@ -224,6 +224,14 @@ export interface RequestedDownload {
   /** Its file in the worker's models folder. */
   file: string
   size?: number
+  sha256?: string
+  /**
+   * Where the worker would fetch it from, with its own network: each of its addresses with no login, query or fragment,
+   * so the admin sees a private or cloud metadata address before approving it.
+   */
+  sources: string[]
+  /** The site the client says it found it on. */
+  site?: string
   /** When it was asked for. */
   at: number
 }

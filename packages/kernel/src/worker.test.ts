@@ -253,6 +253,19 @@ it('keeps both of two downloads kernel clients ask for at once', async () => {
   for (const id of ids) await call(TOKEN, 'downloadsDecline', id)
 })
 
+it('shows the admin where a requested download comes from, with no login', async () => {
+  const a = await kernelClient(['alice'])
+  const urls = ['http://user:secret@127.0.0.1:1/asked.safetensors?token=secret#part']
+  const id = await call<string>(a, 'downloadsStart', { ...DOWNLOAD, urls, model: { site: 'Hugging Face' } }, ALICE)
+  try {
+    const [shown] = await call<RequestedDownload[]>(TOKEN, 'downloadsRequested')
+    expect(shown).toMatchObject({ id, sources: ['http://127.0.0.1:1/asked.safetensors'], site: 'Hugging Face' })
+    expect(JSON.stringify(shown)).not.toContain('secret')
+  } finally {
+    await call(TOKEN, 'downloadsDecline', id)
+  }
+})
+
 it('starts a kernel client’s download at once while the admin lets anyone download', async () => {
   const a = await kernelClient(['alice'])
   await call(TOKEN, 'downloadsAnyone', true)

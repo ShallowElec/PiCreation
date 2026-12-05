@@ -79,8 +79,23 @@ export class DownloadRequests {
   /** Keeps `asked` for `account` until the admin decides; answers its id, which its download has once started. */
   add(account: Account, asked: Asked): Promise<string> {
     const id = randomUUID()
-    const { name, file, size } = asked
-    const waiting: Waiting = { id, account, name, file, ...(size === undefined ? {} : { size }), at: this.#now(), asked }
+    const { name, file, size, sha256, urls, model } = asked
+    const waiting: Waiting = {
+      id,
+      account,
+      name,
+      file,
+      ...(size === undefined ? {} : { size }),
+      ...(sha256 === undefined ? {} : { sha256 }),
+      // Logins travel in a URL's user part and query as well as in headers; none of them is shown.
+      sources: urls.map((url) => {
+        const { origin, pathname } = new URL(url)
+        return `${origin}${pathname}`
+      }),
+      ...(model?.site === undefined ? {} : { site: model.site }),
+      at: this.#now(),
+      asked,
+    }
     return this.#change((kept) => [{ ...kept, waiting: [...kept.waiting, waiting] }, id])
   }
 
