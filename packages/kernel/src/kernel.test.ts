@@ -476,6 +476,33 @@ it('tells a server how many runs are under way each time the number changes', { 
   }
 })
 
+it('tells a server the ids of its share links once its project is open and each time one is made or revoked', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const sharesChanged = vi.fn()
+  const project = join(dir, 'projects', '海边')
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    project,
+    version: '1.2.3',
+    sharesChanged,
+  })
+  try {
+    const asset = await kernel.importImage(Uint8Array.of(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a))
+    const params = { name: '灯塔', recipe: null, results: [{ asset, width: 1, height: 1 }], current: 0, size: 100, steps: [], outputs: {} }
+    const outcome = await kernel.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    if (!outcome.ok) throw new Error(outcome.message)
+    const share = await kernel.createShare([{ node: (outcome.result as { id: string }).id }], '分享')
+    // A visit changes the share, not which shares there are.
+    await kernel.share(share.id, share.key)?.visit()
+    await kernel.revokeShare(share.id)
+    expect(sharesChanged.mock.calls).toEqual([[[]], [[share.id]], [[]]])
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it('renames a project that is not open in its own file, and leaves the open one as it is', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
   const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3', fakeBackend: true })

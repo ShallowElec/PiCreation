@@ -57,6 +57,8 @@ export interface KernelsOptions {
   now?: () => number
   /** Answers what the kernel of `project` asks; a `KernelError` it throws is the kernel's to pass on. */
   asked(project: ProjectEntry, ask: GatewayAsk): Promise<GatewayAnswer>
+  /** Hears the ids of the share links of `project`, as its kernel reports them at start and after each change. */
+  shared(project: ProjectEntry, ids: string[]): void
 }
 
 /** How long a kernel counts as in use after a page's call that changes something. */
@@ -80,6 +82,8 @@ interface Kernel {
   exited: Promise<void>
   /** What the gateway asked it and waits for, by id. */
   waiting: Map<number, { resolve(): void; reject(error: Error): void }>
+  /** Settles once it is no longer starting: ready, failed, or never started as it was stopped first. */
+  started: PromiseWithResolvers<void>
 }
 
 export class Kernels {
@@ -120,9 +124,22 @@ export class Kernels {
       lastLine: '',
       exited: Promise.resolve(),
       waiting: new Map(),
+      started: Promise.withResolvers(),
     }
     this.#kernels.set(project.id, kernel)
     this.#start(kernel, freed).catch((error: unknown) => this.#fail(kernel, error instanceof Error ? error.message : String(error)))
+    return kernel.state
+  }
+
+  /**
+   * The state of `project`'s kernel once it is no longer starting, started when none runs, for a request that cannot
+   * ask again meanwhile. Throws `Full` as `open` does.
+   */
+  async ready(project: ProjectEntry): Promise<KernelState> {
+    const state = this.open(project)
+    const kernel = this.#kernels.get(project.id)
+    if (state.phase !== 'starting' || !kernel) return state
+    await kernel.started.promise
     return kernel.state
   }
 
@@ -242,6 +259,7 @@ export class Kernels {
 
   #fail(kernel: Kernel, message: string): void {
     kernel.state = { phase: 'failed', message }
+    kernel.started.resolve()
     this.#o.log(`the kernel of project ${kernel.project.id} did not start: ${message}`)
   }
 
@@ -260,7 +278,7 @@ export class Kernels {
       if (this.#now() >= until) return this.#fail(kernel, `${data} 仍被另一个内核占用`)
       await delay(LOCK_POLL_MS)
     }
-    if (this.#closed || this.#kernels.get(id) !== kernel) return
+    if (this.#closed || this.#kernels.get(id) !== kernel) return kernel.started.resolve()
     const token = randomBytes(32).toString('base64url')
     const args = [
       '--data',
@@ -307,10 +325,13 @@ export class Kernels {
       if (report.type === 'ready' && kernel.state.phase === 'starting') {
         clearTimeout(late)
         kernel.state = { phase: 'ready', port: report.port, token }
+        kernel.started.resolve()
         this.#o.log(`started the kernel of project ${id} on port ${report.port}`)
       } else if (report.type === 'failed' && kernel.state.phase === 'starting') {
         clearTimeout(late)
         this.#fail(kernel, report.message)
+      } else if (report.type === 'shares') {
+        this.#o.shared(kernel.project, report.ids)
       } else if (report.type === 'busy') {
         kernel.runs = report.runs
         kernel.turns = report.turns

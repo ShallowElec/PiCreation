@@ -181,6 +181,10 @@ interface CommonOptions {
    * keeps the kernel up while they are.
    */
   busyChanged?(busy: { runs: number; turns: number }): void
+  /** With `project`, hears the ids of its share links once it is open and whenever they change, as a server routes them. */
+  sharesChanged?(ids: string[]): void
+  /** The name of the server whose gateway started the kernel, which its pages show (`Session.server`). */
+  serverName?: string
   /**
    * The server's gateway that started the kernel, with `project`: it keeps each person's own state (`GatewayPersons`)
    * and the projects, so opening, making and trashing one goes to it, and opening another is going to that one's page.
@@ -1004,6 +1008,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     personal,
     accountNeeded: options.principalHeader ?? false,
     gateway,
+    serverName: options.serverName,
   }
   const takeNotice = () => {
     const once = notice
@@ -1224,6 +1229,22 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       }
     }
     if (!opened) await openProject(workspace.dirOf(NEW_PROJECT), NEW_PROJECT, OWNER)
+  }
+  const { sharesChanged } = options
+  // Set by `openProject` above, which the narrowing of `session` cannot see.
+  const started = session as Session | null
+  if (sharesChanged && started) {
+    const project = started.project.dir
+    let told: string | undefined
+    const tell = () => {
+      const ids = shares.list(project).map((share) => share.id)
+      // Views and likes change a share too, and would tell the same ids again.
+      if (ids.join() === told) return
+      told = ids.join()
+      sharesChanged(ids)
+    }
+    tell()
+    kernel.on('shares', tell)
   }
 
   applyNet(parts)

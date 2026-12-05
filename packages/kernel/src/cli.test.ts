@@ -11,6 +11,7 @@ const REPORTS: { [T in KernelReport['type']]: Extract<KernelReport, { type: T }>
   proxy: { type: 'proxy', proxy: 'http://127.0.0.1:7890' },
   keychain: { type: 'keychain', id: 3, op: 'decrypt', data: Buffer.from('sealed').toString('base64') },
   busy: { type: 'busy', runs: 2, turns: 1 },
+  shares: { type: 'shares', ids: ['k3J9xQ2bLm0p'] },
   ask: { type: 'ask', id: 5, ask: { op: 'patch', account: '0123456789abcdef', patch: { lastProject: '/srv/p' } } },
   answer: { type: 'answer', id: 6, error: { code: 'refused', message: '这个项目正在打开，请稍后再试' } },
 }
