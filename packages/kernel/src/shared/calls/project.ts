@@ -1,6 +1,6 @@
 /** Calls that open, name, place, list and trash projects, say which app version ran before, and save what the user likes. */
 import { z } from 'zod'
-import type { Install, ProjectSummary } from '../api'
+import type { Install, Navigation, ProjectSummary } from '../api'
 import { preferencesSchema, settingsSchema } from '../prefs'
 import { absolutePath, call, type CallTable } from '../rpc'
 
@@ -11,10 +11,13 @@ import { absolutePath, call, type CallTable } from '../rpc'
 export const TRASH_BATCH = /^([^/\\]+)-(\d{14})(?:-\d+)?$/
 
 export const projectCalls = {
-  /** Opens a new project; pages hear `project` and load it. */
-  newProject: call('own').returns(),
-  /** Opens the project in `dir`, making one there when it has none; pages hear `project` and load it. */
-  openProject: call('own', absolutePath('项目文件夹')).returns(),
+  /** Opens a new project; pages hear `project` and load it, or on a server the page goes to the address answered. */
+  newProject: call('own').returns<Navigation | null>(),
+  /**
+   * Opens the project in `dir`, making one there when it has none; pages hear `project` and load it, or on a server the
+   * page goes to the address answered.
+   */
+  openProject: call('own', absolutePath('项目文件夹')).returns<Navigation | null>(),
   /** Renames the project in `dir`, the open one without it. */
   renameProject: call('own', z.string().trim().min(1, 'a project needs a name'), absolutePath('项目文件夹').optional()).returns(),
   /** Makes new projects in `dir` from now on; returns it. */

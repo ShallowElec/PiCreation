@@ -32,7 +32,7 @@ export function bundleRoutes(parts: KernelParts, prepared: PreparedDownloads): H
 
   async function unpack(archive: string, by: CallContext) {
     const { dir, name, document, manifest } = await unpackBundle(archive, workspace.projects, (base) => workspace.freeName(base))
-    await openProject(dir, name, by)
+    const opened = await openProject(dir, name, by)
     const info = backends.info(accountOf(by.principal))
     const found = plugins.info().plugins
     return {
@@ -41,6 +41,7 @@ export function bundleRoutes(parts: KernelParts, prepared: PreparedDownloads): H
       pictures: Object.values(document.nodes).filter((n) => n.type === IMAGE).length,
       models: manifest.models.map((m) => ({ ...m, present: hasModel(m, info, library.list()) })),
       plugins: manifest.plugins.map((p) => ({ ...p, installed: found.some((f) => f.id === p.id) })),
+      ...opened,
     }
   }
 

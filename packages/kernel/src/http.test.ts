@@ -12,6 +12,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { basePath, RPC_BODY_LIMIT, serve, type Server } from './http'
 import { FORMAT } from './formats'
+import type { KernelReport, ShellMessage } from './cli'
+import { GatewayLink, type GatewayAsk } from './gatewayLink'
 import { createKernel, type Kernel } from './kernel'
 import { bindCalls } from './routes'
 import type { AskRequest, PendingAsk } from './shared/ask'
@@ -23,6 +25,7 @@ import {
   type ContributionsState,
   type LogBatch,
   type LogState,
+  type PersonNews,
   type ProjectSummary,
   type Session,
   type Update,
@@ -31,6 +34,7 @@ import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './
 import { DEFAULT_NET } from './shared/prefs'
 import { call as defineCall, CLIENT_HEADER, KernelError, PATH_KEYWORD } from './shared/rpc'
 import { Unreachable } from './machines/client'
+import type { Person } from './workspace'
 
 const TOKEN = 'test-token'
 const auth = { authorization: `Bearer ${TOKEN}` }
@@ -1242,6 +1246,97 @@ describe('a gateway naming the person a request is for', () => {
         await deleted
         expect(await asA('undo')).toMatchObject({ ok: true, result: { label: '删除' } })
         expect(await exists()).toBe(true)
+      } finally {
+        await page.close()
+      }
+    })
+  })
+
+  describe('on a project kernel the gateway started, which keeps each person and the projects', () => {
+    let project: Kernel
+    let served: Server
+    /** What the kernel asked the gateway, and what it answered the gateway, in order. */
+    const asked: GatewayAsk[] = []
+    const answered: KernelReport[] = []
+    const listeners: ((message: ShellMessage) => void)[] = []
+    const push = (message: ShellMessage) => {
+      for (const listener of listeners) listener(message)
+    }
+    const people = new Map<string, Person>()
+    const gateway = new GatewayLink(
+      (report) => {
+        if (report.type === 'answer') return void answered.push(report)
+        if (report.type !== 'ask') return
+        const { ask } = report
+        asked.push(ask)
+        const value =
+          ask.op === 'person'
+            ? (people.get(ask.account) ?? {})
+            : ask.op === 'patch'
+              ? { ...people.get(ask.account), ...ask.patch }
+              : ask.op === 'create'
+                ? { navigate: '/p/0123456789abcdef/' }
+                : null
+        queueMicrotask(() => push({ type: 'answer', id: report.id, value }))
+      },
+      (listener) => listeners.push(listener),
+    )
+    const dirOf = () => join(dir, 'gateway-projects', '海边')
+    beforeAll(async () => {
+      project = await createKernel({
+        dataDir: join(dir, 'gateway-data'),
+        projectsDir: join(dir, 'gateway-projects'),
+        version: '1.2.3',
+        token: TOKEN,
+        principalHeader: true,
+        vaultKey: join(dir, 'gateway-vault.key'),
+        project: dirOf(),
+        gateway,
+      })
+      served = await serve(project, { host: '127.0.0.1', port: 0, principalHeader: true })
+    })
+    afterAll(async () => {
+      await served.close()
+      await project.close()
+    })
+    const pageOf = (header: string, client: string) =>
+      openStream(client, TOKEN, served.url.replace(/\/$/, ''), { 'x-picreation-principal': header })
+
+    it('tells a person’s own pages alone of their preferences changed at another kernel', async () => {
+      const [a, b] = [person('a', [...ROLES.member]), person('b', [...ROLES.member])]
+      const [pageA, pageB] = [await pageOf(a, 'tab-a'), await pageOf(b, 'tab-b')]
+      try {
+        push({ type: 'person', account: 'a', person: { preferences: { sky: false } } })
+        push({ type: 'person', account: 'b', person: { preferences: { sky: true } } })
+        const heardA = await pageA.next<PersonNews>('person', () => true)
+        const heardB = await pageB.next<PersonNews>('person', () => true)
+        expect([heardA.account, heardA.preferences.sky, heardB.account, heardB.preferences.sky]).toEqual(['a', false, 'b', true])
+      } finally {
+        await Promise.all([pageA.close(), pageB.close()])
+      }
+    })
+
+    it('has the gateway make a new project and answers its page, keeping its own project open', async () => {
+      const { status, body } = await at(served.url, TOKEN, person('a', [...ROLES.member]), 'newProject')
+      expect([status, body, asked.at(-1)]).toEqual([200, { navigate: '/p/0123456789abcdef/' }, { op: 'create', account: 'a' }])
+      expect(((await at(served.url, TOKEN, person('a', [...ROLES.member]), 'session')).body as Session).project.dir).toBe(dirOf())
+    })
+
+    it('renames its project for the gateway, so its next save keeps the name', async () => {
+      push({ type: 'rename', id: 7, name: '海报' })
+      await vi.waitFor(() => expect(answered).toContainEqual({ type: 'answer', id: 7 }))
+      const note = { command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: {} } }
+      await at(served.url, TOKEN, person('a', [...ROLES.member]), 'execute', note)
+      await vi.waitFor(async () =>
+        expect(JSON.parse(await readFile(join(dirOf(), 'project.json'), 'utf8'))).toMatchObject({ name: '海报' }),
+      )
+    })
+
+    it('tells its pages why the project closed when the gateway stops it', async () => {
+      const page = await pageOf(person('a', [...ROLES.member]), 'tab-closed')
+      try {
+        push({ type: 'shutdown', closed: '阿明 删除了这个项目' })
+        expect(await page.next<string>('closed', () => true)).toBe('阿明 删除了这个项目')
       } finally {
         await page.close()
       }

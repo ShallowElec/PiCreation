@@ -10,7 +10,7 @@ import { netSchema, preferencesSchema, settingsSchema, updatePolicySchema } from
 import { writeAtomic } from './project'
 
 /** What is a person's own (see `PersonStore`): the owner's at the top of the file, anyone else's under `people`. */
-const personSchema = z.object({
+export const personSchema = z.object({
   lastProject: z.string().optional(),
   /** The projects opened last, most recent first; see projects.ts. */
   recentProjects: z.array(z.string()).optional(),

@@ -8,6 +8,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { OWNER } from './auth'
 import { migrate, type RawProject } from './formats'
 import { refuseInUse } from './lock'
+import type { GatewayLink } from './gatewayLink'
 import type { PersonStore } from './person'
 import { Project } from './project'
 import type { ProjectSummary } from './shared/api'
@@ -23,6 +24,9 @@ const ASSETS = 'assets'
 /** In the projects folder; the dot keeps it out of the listing. */
 const TRASH = '.trash'
 const RECENT_LIMIT = 50
+
+/** The projects `recent` names, opened last first, after `dir` was opened. */
+export const openedLast = (recent: string[], dir: string): string[] => [dir, ...recent.filter((d) => d !== dir)].slice(0, RECENT_LIMIT)
 
 /** What a project's files say, kept until its project.json changes. */
 type Contents = Pick<ProjectSummary, 'name' | 'format' | 'app' | 'problem' | 'pictures' | 'bytes' | 'bounds' | 'layout'>
@@ -74,6 +78,11 @@ export interface ProjectsOptions {
   workspace: Workspace
   /** Whose recent and last projects are whose. */
   persons: PersonStore
+  /**
+   * A server's gateway, whose index lists each person's projects in place of the projects folder, and which trashes
+   * them: another kernel may have the project open.
+   */
+  gateway?: GatewayLink
   /** The open project's folder, if one is open. */
   open(): string | null
   /** Closes the open project after its last save, so nothing saves it again; nothing is open afterwards. */
@@ -120,10 +129,7 @@ export class Projects {
   /** Remembers `dir` as the project the person `account` opened last. */
   opened(dir: string, account: string): Promise<void> {
     const at = resolve(dir)
-    return this.#o.persons.patch(account, {
-      lastProject: at,
-      recentProjects: [at, ...this.#recent(account).filter((d) => d !== at)].slice(0, RECENT_LIMIT),
-    })
+    return this.#o.persons.patch(account, { lastProject: at, recentProjects: openedLast(this.#recent(account), at) })
   }
 
   forget(dir: string, account: string): Promise<void> {
@@ -146,13 +152,9 @@ export class Projects {
     )
     const recent = this.#recent(account)
     const open = this.#open()
-    const inFolder = await readdir(this.#projects, { withFileTypes: true }).catch((error: unknown) => {
-      if (!gone(error)) this.#o.warn(`could not read the projects folder: ${messageOf(error)}`)
-      return []
-    })
+    const { gateway } = this.#o
     const dirs = new Set([
-      ...recent,
-      ...inFolder.filter((e) => e.isDirectory() && !e.name.startsWith('.')).map((e) => join(this.#projects, e.name)),
+      ...(gateway ? await gateway.ask('list', { account }) : [...recent, ...(await this.#inFolder())]),
       ...(open === null ? [] : [open]),
     ])
     const read = new Map<string, { mtime: number; contents: Contents }>()
@@ -195,6 +197,15 @@ export class Projects {
     const listed = summaries.filter((s) => s !== null)
     this.#listed = new Map(listed.map((s) => [s.key, s.dir]))
     return listed.sort((a, b) => (a.opened ?? Infinity) - (b.opened ?? Infinity) || b.modified - a.modified)
+  }
+
+  /** The project folders in the projects folder. */
+  async #inFolder(): Promise<string[]> {
+    const entries = await readdir(this.#projects, { withFileTypes: true }).catch((error: unknown) => {
+      if (!gone(error)) this.#o.warn(`could not read the projects folder: ${messageOf(error)}`)
+      return []
+    })
+    return entries.filter((e) => e.isDirectory() && !e.name.startsWith('.')).map((e) => join(this.#projects, e.name))
   }
 
   /**
@@ -268,6 +279,7 @@ export class Projects {
   async trash(dir: string, account: string): Promise<{ batch: string }> {
     const at = resolve(dir)
     if (this.isOpen(at)) throw new KernelError('refused', '先打开其他项目')
+    if (this.#o.gateway) return this.#o.gateway.ask('trash', { account, dir: at })
     if (!this.#inProjectsFolder(at)) throw new KernelError('refused', '只能删除项目文件夹里的项目；其他位置的项目可以从列表中移除')
     await holdsProject(at)
     await refuseInUse(at)
@@ -287,6 +299,10 @@ export class Projects {
 
   /** Moves a trashed project back into the projects folder, under a free name when its own was taken since. */
   async restore(batch: string, account: string): Promise<void> {
+    if (this.#o.gateway) {
+      await this.#o.gateway.ask('restore', { account, batch })
+      return
+    }
     const name = TRASH_BATCH.exec(batch)?.[1]
     const from = join(this.#projects, TRASH, batch)
     const there =

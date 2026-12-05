@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -173,6 +173,7 @@ async function serverWith(count: number, maxProjects = 8): Promise<{ url: string
   const ids = Array.from({ length: count }, (_, i) => `${i + 1}`.padStart(16, '0'))
   const projects = ids.map((id) => ({ id, name: `项目${id}`, owner, folder: `people/${owner}/projects/项目${id}`, members: [] }))
   await writeFile(join(root, 'projects.json'), JSON.stringify({ projects }))
+  await Promise.all(projects.map(({ folder }) => mkdir(join(root, folder), { recursive: true })))
   return { url: (await start({ maxProjects })).url, cookie, ids }
 }
 
@@ -393,5 +394,96 @@ describe("the gateway's projects", () => {
     vi.unstubAllEnvs()
     expect((await get(url, `/p/${ids[0]}/?retry=`, cookie, PAGE)).status).toBe(303)
     await opened(url, ids[0]!, cookie)
+  })
+})
+
+/** What the kernel of project `id` asks the gateway, as a kernel's `GatewayLink` does, and the answer it gets. */
+const ask = async (url: string, id: string, cookie: string, asked: object) =>
+  (await (
+    await fetch(new URL(`/p/${id}/ask`, url), {
+      method: 'POST',
+      headers: { cookie, 'x-picreation-client': 'tab-1' },
+      body: JSON.stringify(asked),
+    })
+  ).json()) as { value?: unknown; error?: { code: string; message: string } }
+
+/** What the gateway pushed to the kernel of project `id`, in order. */
+const heard = async (id: string) =>
+  (await readFile(join(root, 'kernels', id, 'heard'), 'utf8').catch(() => ''))
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as Record<string, unknown>)
+
+const ownerId = async () => ((await accounts()) as { id: string }[])[0]!.id
+
+describe("a server's people and their projects", () => {
+  it('keeps both fields two kernels patch of one person at once, and tells every kernel', async () => {
+    const { url, cookie, ids } = await serverWith(2)
+    const [a, b] = ids as [string, string]
+    const owner = await ownerId()
+    await opened(url, a, cookie)
+    await opened(url, b, cookie)
+    const settings = { model: 'xl', tier: 'fast', width: 1024, height: 1024, count: 1 }
+    await Promise.all([
+      ask(url, a, cookie, { op: 'patch', account: owner, patch: { runsOn: { xl: 'comfyui' } } }),
+      ask(url, b, cookie, { op: 'patch', account: owner, patch: { settings } }),
+    ])
+    const kept = JSON.parse(await readFile(join(root, 'people', owner, 'prefs.json'), 'utf8')) as Record<string, unknown>
+    expect(kept).toMatchObject({ runsOn: { xl: 'comfyui' }, settings })
+    const last = (await heard(a)).filter((m) => m['type'] === 'person').at(-1)
+    expect(last).toMatchObject({ account: owner, person: { runsOn: { xl: 'comfyui' }, settings } })
+  })
+
+  it('sends the person on to the project whose page they opened last, after the gateway started again', async () => {
+    const { url, cookie, ids } = await serverWith(2)
+    await opened(url, ids[0]!, cookie)
+    const prefs = join(root, 'people', await ownerId(), 'prefs.json')
+    await vi.waitFor(async () => expect(await readFile(prefs, 'utf8')).toContain(`项目${ids[0]}`))
+    await stop(running[0]!)
+    const again = await start()
+    expect((await get(again.url, '/', cookie)).headers.get('location')).toBe(`/p/${ids[0]}/`)
+  })
+
+  it('makes a new project for a kernel, whose page opens a kernel of its own on it', async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    await opened(url, ids[0]!, cookie)
+    const { value } = await ask(url, ids[0]!, cookie, { op: 'create', account: await ownerId() })
+    const id = /^\/p\/([0-9a-f]{16})\/$/.exec((value as { navigate: string }).navigate)![1]!
+    expect(id).not.toBe(ids[0])
+    const { heard: there } = await opened(url, id, cookie)
+    expect(there.project).toBe(join(root, 'people', await ownerId(), 'projects', '未命名项目'))
+  })
+
+  it("refuses to open a folder outside the person's own", async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    await opened(url, ids[0]!, cookie)
+    const { error } = await ask(url, ids[0]!, cookie, { op: 'open', account: await ownerId(), dir: join(root, 'people') })
+    expect(error).toEqual({ code: 'refused', message: '只能使用你自己的文件夹' })
+  })
+
+  it('has the kernel that has a project open rename it, as its next save would write the old name back', async () => {
+    const { url, cookie, ids } = await serverWith(2)
+    const [a, b] = ids as [string, string]
+    await opened(url, a, cookie)
+    await opened(url, b, cookie)
+    const dir = join(root, 'people', await ownerId(), 'projects', `项目${b}`)
+    expect(await ask(url, a, cookie, { op: 'rename', account: await ownerId(), dir, name: '海报' })).toEqual({ value: null })
+    expect((await heard(b)).filter((m) => m['type'] === 'rename')).toMatchObject([{ name: '海报' }])
+    expect(await readFile(join(root, 'projects.json'), 'utf8')).toContain('"name": "海报"')
+  })
+
+  it('stops the kernel of a project trashed from another, telling its pages who did it, and brings it back', async () => {
+    const { url, cookie, ids } = await serverWith(2)
+    const [a, b] = ids as [string, string]
+    await opened(url, a, cookie)
+    await opened(url, b, cookie)
+    const projects = join(root, 'people', await ownerId(), 'projects')
+    const { value } = await ask(url, a, cookie, { op: 'trash', account: await ownerId(), dir: join(projects, `项目${b}`) })
+    expect(await readFile(join(root, 'kernels', b, 'shut-down'), 'utf8')).toBe('阿明 删除了这个项目')
+    expect(existsSync(join(projects, `项目${b}`))).toBe(false)
+    expect((await get(url, `/p/${b}/`, cookie, PAGE)).status).toBe(404)
+    await ask(url, a, cookie, { op: 'restore', account: await ownerId(), batch: (value as { batch: string }).batch })
+    expect(existsSync(join(projects, `项目${b}`))).toBe(true)
+    await opened(url, b, cookie)
   })
 })

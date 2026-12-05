@@ -1,10 +1,12 @@
 // A project kernel as the gateway's tests run it: started with a project kernel's arguments, it reports ready over
 // IPC and answers every request with the launch token by echoing it as JSON, except `<base>events`, an event stream
-// that sends one event at once and never ends, and `POST <base>busy`, whose JSON `{ runs, turns }` it reports as its
-// runs and agent turns under way. With FAKE_KERNEL_FAIL set, or while its data folder has a lock as a kernel's before
-// it would leave, it prints why and exits instead of starting; told to shut down, it leaves `shut-down` there, or with
-// FAKE_KERNEL_STUCK set does nothing, as a kernel that hangs on its way out.
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+// that sends one event at once and never ends, `POST <base>busy`, whose JSON `{ runs, turns }` it reports as its
+// runs and agent turns under way, and `POST <base>ask`, whose JSON it asks the gateway (`GatewayLink`), answering
+// `{ value }` or `{ error }`. Each message the gateway pushes it adds as a line to `heard` in its data folder, and it
+// answers a rename at once. With FAKE_KERNEL_FAIL set, or while its data folder has a lock as a kernel's before it would
+// leave, it prints why and exits instead of starting; told to shut down, it leaves `shut-down` there, with why it was
+// closed if it was told, or with FAKE_KERNEL_STUCK set does nothing, as a kernel that hangs on its way out.
+import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -17,6 +19,7 @@ const { values } = parseArgs({
     base: { type: 'string' },
     'principal-header': { type: 'boolean' },
     people: { type: 'string' },
+    'person-store': { type: 'string' },
     'vault-key': { type: 'string' },
     host: { type: 'string' },
     port: { type: 'string' },
@@ -31,6 +34,8 @@ if (failure) {
 }
 const token = process.env['PICREATION_TOKEN']
 const stuck = Boolean(process.env['FAKE_KERNEL_STUCK'])
+const waiting = new Map()
+let next = 0
 
 const server = createServer((req, res) => {
   if (req.headers.authorization !== `Bearer ${token}`) return res.writeHead(401).end()
@@ -46,6 +51,12 @@ const server = createServer((req, res) => {
     if (req.method === 'POST' && req.url === `${values.base}busy`) {
       process.send({ type: 'busy', ...JSON.parse(body) })
       return res.writeHead(204).end()
+    }
+    if (req.method === 'POST' && req.url === `${values.base}ask`) {
+      const id = next++
+      waiting.set(id, (answer) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(answer)))
+      process.send({ type: 'ask', id, ask: JSON.parse(body) })
+      return
     }
     res.writeHead(200, { 'content-type': 'application/json', 'set-cookie': 'kernel=1' })
     res.end(
@@ -63,9 +74,15 @@ const server = createServer((req, res) => {
 })
 server.listen(0, '127.0.0.1', () => process.send({ type: 'ready', port: server.address().port }))
 process.on('message', (message) => {
-  if (message.type !== 'shutdown' || stuck) return
+  if (message.type === 'answer') {
+    waiting.get(message.id)?.({ value: message.value, error: message.error })
+    return waiting.delete(message.id)
+  }
   mkdirSync(values.data, { recursive: true })
-  writeFileSync(join(values.data, 'shut-down'), '')
+  if (message.type === 'rename') process.send({ type: 'answer', id: message.id })
+  if (message.type !== 'shutdown') return appendFileSync(join(values.data, 'heard'), `${JSON.stringify(message)}\n`)
+  if (stuck) return
+  writeFileSync(join(values.data, 'shut-down'), message.closed ?? '')
   process.exit(0)
 })
 process.on('disconnect', () => process.exit(0))

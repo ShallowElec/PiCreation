@@ -6,6 +6,7 @@ import type { Components } from './components'
 import type { Contributions } from './contributions'
 import type { Downloads } from './downloads'
 import type { EditSteps } from './editSteps'
+import type { GatewayLink } from './gatewayLink'
 import type { GpuArbiter } from './gpu/arbiter'
 import type { GpuMonitor } from './gpu/monitor'
 import type { ImageFormats } from './imageFormats'
@@ -31,7 +32,7 @@ import type { SpendGate } from './spend'
 import type { SiteUpdates } from './sites/updates'
 import type { Dispatcher } from './tools/dispatcher'
 import type { ToolRegistry } from './tools/registry'
-import type { Channel, Events, Preferences, Settings } from './shared/api'
+import type { Channel, Events, Navigation, Preferences, Settings } from './shared/api'
 import type { CallContext } from './shared/rpc'
 import type { DownloadsState, NetSettings } from './shared/models'
 import type { Views } from './views'
@@ -51,8 +52,11 @@ export interface KernelParts {
   projects: Projects
   /** The open project's session; throws KernelError('unavailable') when none is open. */
   current(): Session
-  /** Opens the project in `dir` in place of the open one, and tells the pages to load it and who of `by`'s call opened it. */
-  openProject(dir: string, name: string, by: CallContext): Promise<void>
+  /**
+   * Opens the project in `dir` in place of the open one, and tells the pages to load it and who of `by`'s call opened
+   * it. On a server, has the gateway register it instead, and answers the address of its page (`Navigation`).
+   */
+  openProject(dir: string, name: string, by: CallContext): Promise<Navigation | null>
   logs: Logs
   components: Components
   /** The Python environments the plugins declare. */
@@ -121,4 +125,6 @@ export interface KernelParts {
    * for, which its spend is put down to.
    */
   accountNeeded: boolean
+  /** The server's gateway that started the kernel (`KernelOptions.gateway`); none for a single-user kernel. */
+  gateway: GatewayLink | undefined
 }

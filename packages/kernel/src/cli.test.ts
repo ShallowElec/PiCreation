@@ -11,13 +11,21 @@ const REPORTS: { [T in KernelReport['type']]: Extract<KernelReport, { type: T }>
   proxy: { type: 'proxy', proxy: 'http://127.0.0.1:7890' },
   keychain: { type: 'keychain', id: 3, op: 'decrypt', data: Buffer.from('sealed').toString('base64') },
   busy: { type: 'busy', runs: 2, turns: 1 },
+  ask: { type: 'ask', id: 5, ask: { op: 'patch', account: '0123456789abcdef', patch: { lastProject: '/srv/p' } } },
+  answer: { type: 'answer', id: 6, error: { code: 'refused', message: '这个项目正在打开，请稍后再试' } },
 }
 const ANSWERS: { [T in ShellMessage['type']]: Extract<ShellMessage, { type: T }>[] } = {
-  shutdown: [{ type: 'shutdown' }],
+  shutdown: [{ type: 'shutdown' }, { type: 'shutdown', closed: '阿明 删除了这个项目' }],
   keychain: [
     { type: 'keychain', id: 3, data: 'plain text' },
     { type: 'keychain', id: 4, error: 'the keychain is locked' },
   ],
+  answer: [
+    { type: 'answer', id: 5, value: { navigate: '/p/0123456789abcdef/' } },
+    { type: 'answer', id: 6, error: { code: 'not-found', message: '没有这个项目' } },
+  ],
+  person: [{ type: 'person', account: '0123456789abcdef', person: { recentProjects: ['/srv/p'] } }],
+  rename: [{ type: 'rename', id: 7, name: '海报' }],
 }
 
 // eslint-disable-next-line vitest/expect-expect -- the assertions are on types, which `pnpm typecheck` checks

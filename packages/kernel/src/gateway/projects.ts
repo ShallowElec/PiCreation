@@ -16,6 +16,8 @@ export interface ProjectEntry {
   folder: string
   /** The other accounts it is shared with, and whether they may edit it or only look. */
   members: { account: string; role: 'edit' | 'view' }[]
+  /** Its batch in the trash of its projects folder, while it is there; `folder` is then the batch's. */
+  trashed?: string
 }
 
 export class ProjectIndex {
@@ -32,13 +34,44 @@ export class ProjectIndex {
     for (const project of await readList<ProjectEntry>(this.#file, 'projects')) this.#projects.set(project.id, project)
   }
 
+  /** The project of `id`; none for one in the trash. */
   get(id: string): ProjectEntry | undefined {
-    return this.#projects.get(id)
+    const project = this.#projects.get(id)
+    return project?.trashed === undefined ? project : undefined
   }
 
-  /** The projects `account` owns, oldest first. */
+  /** The project whose folder is `folder`, relative to the root, in the trash or not. */
+  at(folder: string): ProjectEntry | undefined {
+    return [...this.#projects.values()].find((project) => project.folder === folder)
+  }
+
+  /** The projects `account` owns, oldest first, but those in the trash. */
   ownedBy(account: string): ProjectEntry[] {
-    return [...this.#projects.values()].filter((project) => project.owner === account)
+    return [...this.#projects.values()].filter((project) => project.owner === account && project.trashed === undefined)
+  }
+
+  /** The projects `account` owns in the trash. */
+  trashedOf(account: string): ProjectEntry[] {
+    return [...this.#projects.values()].filter((project) => project.owner === account && project.trashed !== undefined)
+  }
+
+  /** Entries are changed as they are, so the kernel of one, which holds it, follows. */
+  async rename(project: ProjectEntry, name: string): Promise<void> {
+    project.name = name
+    await this.#save()
+  }
+
+  /** Moves `project` into the trash as `batch`, at `folder`; or back out to `folder` without `batch`. */
+  async trash(project: ProjectEntry, folder: string, batch?: string): Promise<void> {
+    project.folder = folder
+    if (batch === undefined) delete project.trashed
+    else project.trashed = batch
+    await this.#save()
+  }
+
+  async remove(project: ProjectEntry): Promise<void> {
+    this.#projects.delete(project.id)
+    await this.#save()
   }
 
   async add(name: string, owner: string, folder: string): Promise<ProjectEntry> {
