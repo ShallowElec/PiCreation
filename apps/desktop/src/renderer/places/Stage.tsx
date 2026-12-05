@@ -13,7 +13,7 @@ import { groupsOf, useSections, type SectionDef } from '../chrome/settings/secti
 import { modifiedCount } from '../chrome/settings/settingsIndex'
 import { isLocalGpuBusy } from '../gpuBusy'
 import { holdModal, ownsKeys } from '../modal'
-import { duration } from '../motion'
+import { duration, motionOff } from '../motion'
 import { useStore, type Store } from '../store'
 import { Tabs } from '../ui/inputs'
 import { CANVAS, PLACE_NAMES, sectionsAt, TABBED, type Away, type Where } from './places'
@@ -32,11 +32,15 @@ export const SkyContext = createContext<SkyCamera>({ follow: () => undefined })
 /**
  * The star field behind the whole stage, so the canvas and the places are under one sky. Its stars follow the canvas's
  * camera, and while the stage slides they move the same way, only a little, as far things do when a camera crosses the
- * window; a place's page dims them (shell.css). They stand still while a picture is made on this machine's GPU.
+ * window; a place's page dims them (shell.css). They stand still while a picture is made on this machine's GPU, and
+ * hold their twinkle and drift while motion is off.
  */
 function useSky(store: Store, stage: RefObject<HTMLDivElement | null>, away: boolean) {
   const shown = useStore(store, (s) => s.preferences.sky)
   const quiet = useStore(store, (s) => isLocalGpuBusy(s.runs.values(), s.doc.nodes, s.backend))
+  // Renders again when the preference changes; `motionOff` also counts the system's setting under `system`.
+  useStore(store, (s) => s.preferences.motion)
+  const still = motionOff()
   const canvas = useRef<HTMLCanvasElement>(null)
   const field = useRef<StarField | null>(null)
   const at = useRef({ camera: { x: 0, y: 0, z: 1 }, slid: 0 })
@@ -64,6 +68,9 @@ function useSky(store: Store, stage: RefObject<HTMLDivElement | null>, away: boo
       field.current = null
     }
   }, [shown, sky])
+  useEffect(() => {
+    field.current?.set({ still })
+  }, [still, shown])
   useEffect(() => {
     if (quiet) field.current?.pause()
     else field.current?.resume()
