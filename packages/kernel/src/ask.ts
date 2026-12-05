@@ -4,7 +4,7 @@
  * ends as `timeout`, so a caller that goes ahead only on `accept` never acts without the user.
  */
 import { randomUUID } from 'node:crypto'
-import { refusal } from './auth'
+import { accountOf, refusal } from './auth'
 import type { Principal, Scope } from './shared/auth'
 import { validateAnswer, type AskAnswer, type AskReply, type AskRequest, type PendingAsk } from './shared/ask'
 import { KernelError } from './shared/rpc'
@@ -26,19 +26,28 @@ const MAX_TIMEOUT_MS = 60 * 60 * 1000
 export type AskVia = (ask: PendingAsk, over: AbortSignal) => Promise<AskAnswer> | null
 
 export interface AskOptions {
-  /** Whether the page `client` is connected; with no client, whether any page is. With `scope`, one whose token holds it. */
-  present(client?: string, scope?: Scope): boolean
+  /**
+   * Whether the page `client` is connected; with no client, whether any page is. With `scope`, one whose token holds it;
+   * with `account`, one of that person's.
+   */
+  present(client?: string, scope?: Scope, account?: string): boolean
   /** Hands every question still waiting, oldest first, to the pages after each change. */
   emit(list: PendingAsk[]): void
+  /** Refuses a question for no one in particular (`AskRequest.account`), as a server's kernel does. */
+  accountNeeded?: boolean
 }
 
 /** Whether `principal` may answer `ask`; an in-process caller, with none, may answer any. */
-const mayAnswer = (ask: Pick<AskRequest, 'scope'>, principal: Principal | undefined) =>
-  ask.scope === undefined || refusal(principal, ask.scope) === null
+const mayAnswer = (ask: Pick<AskRequest, 'scope' | 'account'>, principal: Principal | undefined) =>
+  (ask.scope === undefined || refusal(principal, ask.scope) === null) &&
+  (principal === undefined || ask.account === undefined || ask.account === accountOf(principal))
 
-/** The questions of `list` that `principal` may answer, the only ones its pages are shown. */
-export const shownTo = (list: PendingAsk[], principal: Principal | undefined): PendingAsk[] =>
-  list.filter((ask) => mayAnswer(ask, principal))
+/**
+ * The questions of `list` that the page `client` of `principal` may answer, the only ones it is shown; all of them for
+ * an in-process caller.
+ */
+export const shownTo = (list: PendingAsk[], principal: Principal | undefined, client: string | undefined): PendingAsk[] =>
+  principal === undefined ? list : list.filter((ask) => mayAnswer(ask, principal) && (ask.client === undefined || ask.client === client))
 
 export class Ask {
   readonly #options: AskOptions
@@ -55,7 +64,8 @@ export class Ask {
    */
   ask(request: AskRequest, signal?: AbortSignal, via?: AskVia): Promise<AskAnswer> {
     if (signal?.aborted) return Promise.resolve({ action: 'cancel' })
-    const shown = this.#options.present(request.client, request.scope)
+    if (this.#options.accountNeeded && request.account === undefined) return Promise.resolve({ action: 'unavailable' })
+    const shown = this.#options.present(request.client, request.scope, request.account)
     const { timeoutMs: asked = DEFAULT_TIMEOUT_MS, ...rest } = request
     const timeoutMs = Math.min(MAX_TIMEOUT_MS, Math.max(MIN_TIMEOUT_MS, asked))
     const at = Date.now()
@@ -83,7 +93,7 @@ export class Ask {
 
   /**
    * The answer of the page `client`, which calls as `principal`, to the question `id`. Refused when no page is named,
-   * the question is for another page or for a scope the principal lacks, when it is over (the first answer wins), and
+   * the question is for another page, another person or a scope the principal lacks, when it is over (the first answer wins), and
    * when the values do not fit its fields, which leaves it waiting for a better answer.
    */
   answer(id: string, reply: AskReply, client: string | undefined, principal?: Principal): void {
@@ -102,12 +112,9 @@ export class Ask {
     for (const { ask } of [...this.#open.values()].filter(({ ask }) => which(ask))) this.#end(ask.id, { action: 'cancel' })
   }
 
-  /** The questions still waiting that `principal` may answer, oldest first; all of them for an in-process caller. */
-  pending(principal?: Principal): PendingAsk[] {
-    return shownTo(
-      [...this.#open.values()].map(({ ask }) => ask),
-      principal,
-    )
+  /** Every question still waiting, oldest first; `shownTo` picks those a page is shown. */
+  pending(): PendingAsk[] {
+    return [...this.#open.values()].map(({ ask }) => ask)
   }
 
   #end(id: string, answer: AskAnswer): void {

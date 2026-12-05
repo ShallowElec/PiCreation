@@ -1,4 +1,5 @@
 import { basename } from 'node:path'
+import { accountOf, OWNER, requireScope } from '../auth'
 import { jailed } from '../jail'
 import type { KernelParts } from '../parts'
 import type { projectCalls } from '../shared/calls/project'
@@ -9,10 +10,12 @@ export function projectRoutes({
   version,
   current,
   prefs,
+  persons,
   workspace,
   projects,
   openProject,
   machines,
+  machinePreferences,
 }: KernelParts): Handlers<typeof projectCalls> {
   return {
     async newProject(ctx) {
@@ -36,18 +39,29 @@ export function projectRoutes({
       await s.project.save(s.bus.document)
     },
     async moveProjects(given, ctx) {
-      workspace.projects = await jailed(ctx.principal, given)
-      await prefs.update({ projects: workspace.projects })
-      return workspace.projects
+      const folder = await jailed(ctx.principal, given)
+      const account = accountOf(ctx.principal)
+      // The kernel's projects folder is its owner's; anyone else's is theirs to keep.
+      if (account === OWNER) workspace.projects = folder
+      await persons.patch(account, { projects: folder })
+      return folder
     },
-    listProjects: () => projects.list(),
-    trashProject: async (dir, ctx) => projects.trash(await jailed(ctx.principal, dir)),
-    restoreProject: (batch) => projects.restore(batch),
-    forgetProject: (dir) => projects.forget(dir),
+    listProjects: (ctx) => projects.list(accountOf(ctx.principal)),
+    trashProject: async (dir, ctx) => projects.trash(await jailed(ctx.principal, dir), accountOf(ctx.principal)),
+    restoreProject: (batch, ctx) => projects.restore(batch, accountOf(ctx.principal)),
+    forgetProject: (dir, ctx) => projects.forget(dir, accountOf(ctx.principal)),
     installs: () => prefs.value.installs?.findLast((i) => i.version !== version) ?? null,
-    saveSettings: (next) => prefs.update({ settings: next }),
-    async savePreferences(next) {
-      await prefs.update({ preferences: next })
+    saveSettings: (next, ctx) => persons.patch(accountOf(ctx.principal), { settings: next }),
+    async savePreferences(next, ctx) {
+      // A page saves every preference it shows, the machine's among them: those change the machine for everyone, so
+      // only a principal who may change the machine changes them.
+      const { remoteMachines, pluginsNoticed, ...own } = next
+      const machine = machinePreferences()
+      const changed = remoteMachines !== machine.remoteMachines || pluginsNoticed !== machine.pluginsNoticed
+      if (changed) requireScope(ctx.principal, 'admin')
+      await persons.patch(accountOf(ctx.principal), { preferences: own })
+      if (!changed) return
+      await prefs.update({ machine: { remoteMachines, pluginsNoticed } })
       await machines.sync()
     },
   }

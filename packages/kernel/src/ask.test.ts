@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Ask, type AskVia } from './ask'
+import { Ask, shownTo, type AskVia } from './ask'
 import type { AskAnswer, AskRequest, PendingAsk } from './shared/ask'
 import type { Principal, Scope } from './shared/auth'
 
@@ -83,11 +83,42 @@ describe('Ask', () => {
     const holder = (scopes: Scope[]): Principal => ({ id: scopes.join(), name: 'p', kind: 'person', scopes, createdAt: 0, expiresAt: null })
     const editor = holder(['view', 'edit', 'run'])
     const { answer, id } = asked({ ...question, client: undefined, fields: {}, scope: 'admin' })
-    expect(asks.pending(editor)).toEqual([])
+    expect(shownTo(asks.pending(), editor, 'tab-2')).toEqual([])
     expect(() => asks.answer(id, { action: 'accept', values: {} }, 'tab-2', editor)).toThrow(expect.objectContaining({ code: 'refused' }))
-    expect(asks.pending(holder(['admin'])).map((a) => a.id)).toEqual([id])
+    expect(shownTo(asks.pending(), holder(['admin']), 'tab-2').map((a) => a.id)).toEqual([id])
     asks.answer(id, { action: 'accept', values: {} }, 'tab-1', holder(['admin']))
     expect(await answer).toEqual({ action: 'accept', values: {} })
+  })
+
+  it('shows a question for a person only to their pages, and takes only their answer', async () => {
+    const of = (account: string): Principal => ({
+      id: account,
+      name: account,
+      kind: 'person',
+      scopes: ['edit'],
+      account,
+      createdAt: 0,
+      expiresAt: null,
+    })
+    const { answer, id } = asked({ ...question, client: undefined, fields: {}, account: 'a' })
+    expect(shownTo(asks.pending(), of('b'), 'tab-2')).toEqual([])
+    expect(() => asks.answer(id, { action: 'accept', values: {} }, 'tab-2', of('b'))).toThrow(expect.objectContaining({ code: 'refused' }))
+    expect(shownTo(asks.pending(), of('a'), 'tab-1').map((a) => a.id)).toEqual([id])
+    asks.answer(id, { action: 'accept', values: {} }, 'tab-1', of('a'))
+    expect(await answer).toEqual({ action: 'accept', values: {} })
+  })
+
+  it('shows a question for a page to that page alone', () => {
+    const page: Principal = { id: 'p', name: 'p', kind: 'person', scopes: ['edit'], createdAt: 0, expiresAt: null }
+    asked()
+    expect([shownTo(asks.pending(), page, 'tab-1').length, shownTo(asks.pending(), page, 'tab-2').length]).toEqual([1, 0])
+  })
+
+  it('refuses a question for no one in particular on a server’s kernel, and asks one for a person', async () => {
+    const server = new Ask({ present: () => true, emit: () => undefined, accountNeeded: true })
+    expect(await server.ask(question)).toEqual({ action: 'unavailable' })
+    void server.ask({ ...question, account: 'a' })
+    expect(server.pending()).toHaveLength(1)
   })
 
   it('times out when nobody answers, by its own time or after five minutes', async () => {

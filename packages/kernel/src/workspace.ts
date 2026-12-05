@@ -9,23 +9,33 @@ import type { Install } from './shared/api'
 import { netSchema, preferencesSchema, settingsSchema, updatePolicySchema } from './shared/prefs'
 import { writeAtomic } from './project'
 
-const prefsSchema = z.object({
+/** What is a person's own (see `PersonStore`): the owner's at the top of the file, anyone else's under `people`. */
+const personSchema = z.object({
   lastProject: z.string().optional(),
   /** The projects opened last, most recent first; see projects.ts. */
   recentProjects: z.array(z.string()).optional(),
   settings: settingsSchema.optional(),
   /** The backend each model runs on, as the person chose it, by model id. */
   runsOn: z.record(z.string(), z.string()).optional(),
-  /** How each backend that is not left to `notify` takes newer engine builds, by backend id. */
-  engineUpdates: z.record(z.string(), updatePolicySchema).optional(),
   // Partial, so preferences saved before a new one existed still load; the defaults fill the rest. A minimap saved as
-  // on or off, from before it could fold itself away, reads as auto.
+  // on or off, from before it could fold itself away, reads as auto. The machine's preferences are read here only to
+  // be moved to `machine`, where older apps did not keep them.
   preferences: preferencesSchema
     .partial()
     .extend({ minimap: preferencesSchema.shape.minimap.catch('auto').optional() })
     .optional(),
   /** Where new projects go, when the user moved them from the default. */
   projects: z.string().optional(),
+})
+export type Person = z.infer<typeof personSchema>
+
+const prefsSchema = personSchema.extend({
+  /** How each backend that is not left to `notify` takes newer engine builds, by backend id. */
+  engineUpdates: z.record(z.string(), updatePolicySchema).optional(),
+  /** The preferences that are the machine's, not a person's, though every person's page shows them among theirs. */
+  machine: preferencesSchema.pick({ remoteMachines: true, pluginsNoticed: true }).partial().optional(),
+  /** The people a server's gateway names, by account, besides the owner. */
+  people: z.record(z.string(), personSchema).optional(),
   /** Plugins the user turned off, by id. */
   disabledPlugins: z.array(z.string()).optional(),
   /** Each plugin's settings, by plugin id. */
@@ -36,6 +46,14 @@ const prefsSchema = z.object({
   installs: z.array(z.object({ version: z.string(), format: z.int().positive(), at: z.number() })).optional(),
 })
 export type Prefs = z.infer<typeof prefsSchema>
+
+/** `prefs` with the machine's preferences, which older apps kept among the owner's, moved to `machine`. */
+function machineMoved(prefs: Prefs): Prefs {
+  const { remoteMachines, pluginsNoticed, ...own } = prefs.preferences ?? {}
+  if (remoteMachines === undefined && pluginsNoticed === undefined) return prefs
+  const moved = { ...(remoteMachines === undefined ? {} : { remoteMachines }), ...(pluginsNoticed === undefined ? {} : { pluginsNoticed }) }
+  return { ...prefs, preferences: own, machine: { ...moved, ...prefs.machine } }
+}
 
 export const NEW_PROJECT = '未命名项目'
 
@@ -82,7 +100,7 @@ export class Workspace {
       })
       .pipe(prefsSchema)
       .safeParse(text)
-    if (parsed.success) return parsed.data
+    if (parsed.success) return machineMoved(parsed.data)
     console.warn(`[prefs] ignoring ${this.#prefsFile}: ${parsed.error.message}`)
     return {}
   }

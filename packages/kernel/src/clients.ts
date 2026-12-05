@@ -1,3 +1,4 @@
+import { accountOf } from './auth'
 import type { Presence, Principal, Scope } from './shared/auth'
 
 interface Page {
@@ -45,9 +46,15 @@ export class Clients {
     }
   }
 
-  /** Whether the page `client` is there; with no client, whether any page is. With `scope`, only a page that holds it counts. */
-  present(client?: string, scope?: Scope): boolean {
-    const counts = (page: Page | undefined) => page !== undefined && (scope === undefined || page.principal.scopes.includes(scope))
+  /**
+   * Whether the page `client` is there; with no client, whether any page is. With `scope`, only a page that holds it
+   * counts, and with `account`, only one of that person's.
+   */
+  present(client?: string, scope?: Scope, account?: string): boolean {
+    const counts = (page: Page | undefined) =>
+      page !== undefined &&
+      (scope === undefined || page.principal.scopes.includes(scope)) &&
+      (account === undefined || accountOf(page.principal) === account)
     return client === undefined ? [...this.#pages.values()].some(counts) : counts(this.#pages.get(client))
   }
 

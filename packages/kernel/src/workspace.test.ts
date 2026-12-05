@@ -28,6 +28,12 @@ describe('Workspace.prefs', () => {
     expect((await new Workspace(dir, join(dir, 'prefs.json')).prefs()).preferences).toEqual({ sky: false, minimap: 'auto' })
   })
 
+  it('moves the machine’s preferences, which older apps kept with the owner’s, to the machine’s', async () => {
+    await writeFile(join(dir, 'prefs.json'), JSON.stringify({ preferences: { sky: false, remoteMachines: false, pluginsNoticed: true } }))
+    const prefs = await new Workspace(dir, join(dir, 'prefs.json')).prefs()
+    expect([prefs.preferences, prefs.machine]).toEqual([{ sky: false }, { remoteMachines: false, pluginsNoticed: true }])
+  })
+
   it('gives network settings saved before the mirror settings existed the defaults: auto, nothing picked', async () => {
     await writeFile(join(dir, 'prefs.json'), JSON.stringify({ net: { proxy: '', bandwidth: 0, parallel: 3 } }))
     expect((await new Workspace(dir, join(dir, 'prefs.json')).prefs()).net).toEqual({

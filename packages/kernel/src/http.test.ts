@@ -185,9 +185,12 @@ const call = (name: string, ...args: unknown[]) => callAs(TOKEN, name, ...args)
 const makeToken = async (scopes: Scope[], ttlMs: number | null = null) =>
   (await kernel.admin('tokens.create', [{ name: '测试', kind: 'person', scopes, ttlMs }])) as { principal: Principal; token: string }
 
-/** Opens the event stream, as the page `client` when given and with `token`; resolves once the kernel listens. */
-async function openStream(client?: string, token = TOKEN, at = base) {
-  const res = await fetch(`${at}/events${client ? `?client=${client}` : ''}`, { headers: { authorization: `Bearer ${token}` } })
+/**
+ * Opens the event stream, as the page `client` when given and with `token`, and any other `headers`; resolves once the
+ * kernel listens.
+ */
+async function openStream(client?: string, token = TOKEN, at = base, headers: Record<string, string> = {}) {
+  const res = await fetch(`${at}/events${client ? `?client=${client}` : ''}`, { headers: { ...headers, authorization: `Bearer ${token}` } })
   if (!res.ok) throw new Error(`the event stream was refused with ${res.status}`)
   const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader()
   let text = ''
@@ -1050,6 +1053,62 @@ describe('a gateway naming the person a request is for', () => {
   it('starts the person browsing in their own folder', async () => {
     const { body } = await at(gated.url, TOKEN, person('小明', [...ROLES.member]), 'folderRoots')
     expect(body).toEqual([{ name: '我的文件夹', path: dir }])
+  })
+
+  it('keeps each person’s preferences their own', async () => {
+    const [a, b] = [person('a', [...ROLES.member]), person('b', [...ROLES.member])]
+    const mine = ((await at(gated.url, TOKEN, a, 'session')).body as Session).preferences
+    expect((await at(gated.url, TOKEN, a, 'savePreferences', { ...mine, sky: !mine.sky })).status).toBe(200)
+    const sky = async (header: string | null) => ((await at(gated.url, TOKEN, header, 'session')).body as Session).preferences.sky
+    expect([await sky(a), await sky(b), await sky(null)]).toEqual([!mine.sky, mine.sky, mine.sky])
+  })
+
+  it('lets only a person who may change the machine change its preferences', async () => {
+    const member = person('a', [...ROLES.member])
+    const mine = ((await at(gated.url, TOKEN, member, 'session')).body as Session).preferences
+    const { status } = await at(gated.url, TOKEN, member, 'savePreferences', { ...mine, remoteMachines: !mine.remoteMachines })
+    expect([status, ((await call('session')).body as Session).preferences.remoteMachines]).toEqual([403, mine.remoteMachines])
+  })
+
+  it('never shows another person the keys, their checks and hints the kernel holds for its owner', { timeout: 20_000 }, async () => {
+    await backendReady
+    const other = person('b', [...ROLES.owner])
+    const page = await openStream('tab-other', TOKEN, gated.url.replace(/\/$/, ''), { 'x-picreation-principal': other })
+    try {
+      const key = 'sk-owner-0123456789'
+      const heard = page.next<Session['plugins']>('plugins', (state) => state.plugins.some((p) => p.id === 'picreation.fake-backend'))
+      expect((await call('saveCredential', 'picreation.fake-backend', 'apiKey', key)).status).toBe(200)
+      expect((await call('checkKey', 'fake')).status).toBe(200)
+      const owner = (await call('session')).body as Session
+      const theirs = (await at(gated.url, TOKEN, other, 'session')).body as Session
+      const fake = (s: Session) => s.plugins.plugins.find((p) => p.id === 'picreation.fake-backend')?.credentials
+      expect([fake(owner), fake(theirs)]).toMatchObject([[{ saved: true }], [{ saved: false }]])
+      expect([owner, theirs].map((s) => s.backend.backends.find((b) => b.id === 'fake')?.key?.state)).toEqual(['valid', undefined])
+      expect((await at(gated.url, TOKEN, other, 'credentialHint', 'picreation.fake-backend', 'apiKey')).body).toBeNull()
+      expect((await heard).plugins.find((p) => p.id === 'picreation.fake-backend')?.credentials).toMatchObject([{ saved: false }])
+    } finally {
+      await page.close()
+    }
+  })
+
+  it('puts a person’s question to their pages alone, and takes only their answer', async () => {
+    const [a, b] = [person('a', [...ROLES.member]), person('b', [...ROLES.member])]
+    const page = await openStream('tab-b', TOKEN, gated.url.replace(/\/$/, ''), { 'x-picreation-principal': b })
+    try {
+      const answer = kernel.ask({ title: '继续吗？', accept: '继续', origin: { kind: 'plugin', label: '测试' }, account: 'b' })
+      const [shown] = await page.next<PendingAsk[]>('asks', (list) => list.length === 1)
+      expect(((await at(gated.url, TOKEN, a, 'session')).body as Session).asks).toEqual([])
+      const reply = (header: string) =>
+        fetch(`${gated.url}rpc/answerAsk`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${TOKEN}`, 'x-picreation-principal': header, [CLIENT_HEADER]: 'tab-b' },
+          body: JSON.stringify([shown?.id, { action: 'accept', values: {} }]),
+        })
+      expect([(await reply(a)).status, (await reply(b)).status]).toEqual([422, 200])
+      expect(await answer).toEqual({ action: 'accept', values: {} })
+    } finally {
+      await page.close()
+    }
   })
 
   it('undoes a person’s steps from any of their devices, and no one else’s', async () => {
