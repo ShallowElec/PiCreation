@@ -510,3 +510,305 @@
 .card2d-why .link {
   color: var(--sr-star);
 }
+
+/*
+ * The chrome's clusters (chrome/Corners.tsx, TopClusters.tsx, ViewMenu.tsx): floating on the canvas, outside the world,
+ * each a pill of `chrome` with a 1 px border and one static shadow; no blur behind them.
+ */
+.cluster {
+  position: fixed;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  padding: 3px;
+  border: 1px solid var(--sr-field);
+  border-radius: 999px;
+  background: var(--sr-chrome);
+  box-shadow: 0 8px 24px #000a;
+}
+
+.cluster:empty {
+  display: none;
+}
+
+.cluster .icon-button {
+  width: 30px;
+  height: 30px;
+}
+
+.cluster .icon-button.on {
+  background: var(--sr-star);
+  color: var(--sr-star-ink);
+}
+
+/* The tool rail, centred down the left edge. */
+.rail {
+  left: 12px;
+  top: 0;
+  bottom: 0;
+  height: fit-content;
+  margin: auto 0;
+  flex-direction: column;
+  width: 44px;
+  padding: 4px;
+  gap: 2px;
+  border-radius: 22px;
+}
+
+.rail .icon-button {
+  width: 34px;
+  height: 34px;
+}
+
+.rail hr {
+  width: 20px;
+  height: 1px;
+  margin: 3px 0;
+  border: 0;
+  background: var(--sr-field);
+}
+
+.rail [data-tip]::after {
+  left: calc(100% + 10px);
+  bottom: auto;
+  top: 50%;
+  transform: translate(-4px, -50%);
+}
+
+.rail [data-tip]:hover::after {
+  transform: translate(0, -50%);
+}
+
+/*
+ * The rail's panels open beside it, level with its foot, where ⋯ is, and grow upwards: the rail's foot is a little
+ * below the window's middle, so 60 % of the window stays clear of its top.
+ */
+.rail > .flyout {
+  left: calc(100% + 10px);
+  bottom: 0;
+  min-width: 280px;
+  max-width: calc(100vw - 84px);
+  max-height: 60vh;
+}
+
+.rail .flyout .item > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* The search's field unfolds to the right of its icon, and what it finds under the field. */
+.rail .search {
+  position: relative;
+}
+
+/* An open button's panel or field says what its tip would, and the tip would cover it. */
+.rail [aria-expanded='true']::after {
+  content: none;
+}
+
+.rail .search-field {
+  position: absolute;
+  left: 46px;
+  top: 0;
+  background: var(--sr-pop);
+  box-shadow: 0 8px 24px #000a;
+}
+
+.rail .search .flyout {
+  left: 46px;
+  top: 44px;
+}
+
+.project-cluster {
+  left: 12px;
+  top: 12px;
+  height: 38px;
+  padding-right: 6px;
+}
+
+.project-name {
+  max-width: 20em;
+  overflow: hidden;
+  padding: 0 6px;
+  color: var(--sr-t1);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-cluster input.rename {
+  width: 14em;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 8px;
+  outline: none;
+  background: var(--sr-field);
+  color: var(--sr-t1);
+  font-size: 13px;
+}
+
+.project-cluster > .flyout {
+  left: 0;
+  top: calc(100% + 8px);
+}
+
+.people-cluster {
+  right: 12px;
+  top: 12px;
+  min-height: 38px;
+  gap: 10px;
+  padding: 3px 12px;
+}
+
+.project-cluster [data-tip]::after,
+.people-cluster [data-tip]::after {
+  bottom: auto;
+  top: calc(100% + 8px);
+  transform: translate(-50%, -4px);
+}
+
+.project-cluster [data-tip]:hover::after,
+.people-cluster [data-tip]:hover::after {
+  transform: translate(-50%, 0);
+}
+
+.presence {
+  position: relative;
+  display: flex;
+  padding-left: 6px;
+}
+
+.presence .person {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-left: -6px;
+  border: 2px solid var(--sr-chrome);
+  border-radius: 50%;
+  background: oklch(var(--sr-line-lit) var(--hue));
+  color: var(--sr-star-ink);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.presence .person.more {
+  background: var(--sr-chip);
+  color: var(--sr-t2);
+}
+
+.spend {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.spend .ui-stat {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.spend .ui-meter-track {
+  width: 64px;
+  height: 3px;
+}
+
+/* The zoom pill in the bottom-right corner, under the minimap; its view menu opens above it, at its right edge. */
+.zoom-cluster {
+  right: 16px;
+  bottom: 16px;
+  height: 36px;
+  gap: 2px;
+}
+
+.zoom-percent {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 52px;
+  padding: 0 4px;
+  color: var(--sr-t1);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.zoom-cluster > .flyout {
+  right: 0;
+  bottom: calc(100% + 8px);
+}
+
+.zoom-cluster [data-tip]::after {
+  left: auto;
+  right: 0;
+  transform: translate(0, 4px);
+}
+
+.zoom-cluster [data-tip]:hover::after {
+  transform: none;
+}
+
+:root[data-canvas2d] .minimap {
+  right: 16px;
+  bottom: 60px;
+}
+
+/* The zoom pill's 地图 toggles the map. */
+:root[data-canvas2d] .minimap > .icon-button {
+  display: none;
+}
+
+:root[data-canvas2d] .minimap-map {
+  box-sizing: border-box;
+  border: 1px solid var(--sr-field);
+  background: var(--sr-chrome);
+}
+
+/* ✦ keeps only the places, in a pill of their own while unfolded. */
+:root[data-canvas2d] .corner {
+  left: 12px;
+  bottom: 16px;
+}
+
+:root[data-canvas2d] .corner .star {
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--sr-field);
+  background: var(--sr-chrome);
+  box-shadow: 0 8px 24px #000a;
+}
+
+:root[data-canvas2d] .corner .unfold.shown {
+  padding: 3px;
+  border: 1px solid var(--sr-field);
+  border-radius: 999px;
+  background: var(--sr-chrome);
+  box-shadow: 0 8px 24px #000a;
+}
+
+/* The agent's line grows along the bottom's middle, its receipt above it. */
+.agent-dock {
+  --agent-width: max(16em, min(36em, calc(100vw - 600px)));
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  z-index: 10;
+  transform: translateX(-50%);
+}
+
+.agent-dock .flyout.receipt {
+  bottom: 52px;
+  left: 0;
+  box-sizing: border-box;
+  width: var(--agent-width);
+  padding: 12px 16px;
+  gap: 6px;
+  user-select: text;
+}

@@ -3,23 +3,25 @@ import type { RunState } from '@picreation/kernel/shared/api'
 import type { RefObject } from 'react'
 import { freshness } from '@picreation/kernel/shared/image'
 import { FirstRun } from '../../firstRun/FirstRun'
-import type { Store } from '../../store'
+import { ZoomCluster } from '../../chrome/ViewMenu'
+import { useStore, type Store } from '../../store'
 import { cardCentre, toScreen, worldTransform, type Point, type Rect } from '../camera'
 import { CompareView } from '../CompareView'
 import { EditBar } from '../EditLayer'
 import { spanned } from '../geometry'
 import { CardFlight, useDetailLayers, type Flight } from '../Layers'
 import { Minimap } from '../Minimap'
-import type { MapFrame, MapPicture } from '../minimapModel'
+import { mapShown, type MapFrame, type MapPicture } from '../minimapModel'
 import { Mount } from '../Mount'
 import type { Navigation } from '../navigation'
 import { ReviewView } from '../ReviewView'
 import type { ReviewState } from '../hooks/useReview'
-import type { View } from '../view'
+import { useView, type View } from '../view'
 import type { Picture } from './NodesLayer'
 
 /**
- * What is drawn flat on the window over the world: the minimap in its corner, the editing timeline at the bottom, and
+ * What is drawn flat on the window over the world: the minimap in its corner, over the zoom pill on the 2D canvas
+ * (the `canvas2d` preference), the editing timeline at the bottom, and
  * on the stage comparing or reviewing, the selection box, cards out of the open picture's stack, the first-run constellation and
  * the empty canvas's hint. Each of the three places is a mount of its own.
  */
@@ -91,6 +93,9 @@ export function ScreenLayer({
   onFirstPicture(): void
 }) {
   const layers = useDetailLayers(store).length
+  const canvas2d = useStore(store, (s) => s.preferences.canvas2d)
+  const setting = useStore(store, (s) => s.preferences.minimap)
+  const viewport = useView(view, (v) => v.viewport)
   /** The world layer's transform as the camera is now, with `rect` the open picture's. */
   const worldNow = (rect: Rect) => {
     const o = view.open
@@ -109,6 +114,14 @@ export function ScreenLayer({
       <Mount id="canvas.screen.corner" store={store}>
         {showMinimap && !empty && !depth && (
           <Minimap store={store} view={view} navigation={navigation} pictures={mapPictures} frames={mapFrames} />
+        )}
+        {canvas2d && showMinimap && !depth && (
+          <ZoomCluster
+            store={store}
+            view={view}
+            navigation={navigation}
+            map={empty ? null : mapShown(setting, { pictures: mapPictures, frames: mapFrames }, viewport)}
+          />
         )}
       </Mount>
       <Mount id="canvas.screen.bottom" store={store}>

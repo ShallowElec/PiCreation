@@ -1,0 +1,57 @@
+import type { Session } from '@picreation/kernel/shared/api'
+import { expect, it, vi } from 'vitest'
+import { mount } from '../fakeDom'
+import { Store } from '../store'
+import { PeopleCluster, ProjectCluster } from './TopClusters'
+
+// The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
+// the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
+vi.hoisted(() => {
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+})
+
+/** A page on project 海边灯塔 whose language models cost `spent` yuan, with a budget of `budget` yuan or none. */
+function page({ spent = 0, budget = null as number | null, scopes = ['view', 'edit', 'own'] } = {}) {
+  const session = {
+    runs: [],
+    document: { nodes: {}, edges: {} },
+    project: { name: '海边灯塔', dir: '/projects/lighthouse' },
+    llmSpent: spent ? [{ amount: spent, currency: 'CNY' }] : [],
+    preferences: { remoteMachines: false, budget: budget === null ? null : { amount: budget, currency: 'CNY' } },
+    principal: { scopes },
+  }
+  return new Store(session as unknown as Session, { state: 'idle' })
+}
+
+it.each([
+  ['below 80 % of it plainly', 30, 'ui-neutral'],
+  ['from 80 % of it as a warning', 40, 'ui-warn'],
+  ['once it is reached as an error', 50, 'ui-danger'],
+])('shows the project’s spend against its budget %s', (_, spent, tone) => {
+  const shown = mount(<PeopleCluster store={page({ spent, budget: 50 })} people={null} />)
+  expect(shown.text()).toContain(`¥${spent}`)
+  expect(shown.tagged('span').map((a) => a.class)).toContain(`ui-meter-fill ${tone}`)
+})
+
+it('shows no spend while nothing is spent and there is no budget', () => {
+  const shown = mount(<PeopleCluster store={page()} people={null} />)
+  expect(shown.text()).not.toContain('本项目')
+})
+
+it.each([
+  ['its owner renames it and opens its menu', ['view', 'edit', 'own'], true],
+  ['a page that may not own it only reads its name', ['view', 'edit'], false],
+])('the project’s name: %s', (_, scopes, owns) => {
+  const shown = mount(<ProjectCluster store={page({ scopes })} back={null} />)
+  expect(shown.text()).toContain('海边灯塔')
+  expect(shown.said().includes('项目菜单')).toBe(owns)
+  expect(shown.said().includes('重命名「海边灯塔」')).toBe(owns)
+})
+
+it('renames the project in place from its name', async () => {
+  const shown = mount(<ProjectCluster store={page()} back={null} />)
+  await shown.click('重命名「海边灯塔」')
+  expect(shown.tagged('input').map((a) => a['aria-label'])).toEqual(['项目名称'])
+})

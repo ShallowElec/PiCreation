@@ -13,21 +13,24 @@
  * failed, while a question waits for an answer in its card (ask/AskCard.tsx), or while a provider plugin an agent wrote
  * needs repair. The first page of a project just
  * imported shows above the row what it lacks (ImportNotice.tsx).
+ *
+ * On the 2D canvas (the `canvas2d` preference) the row's entries spread into clusters around the canvas, each by its
+ * home (homes.ts), and the star keeps only the places. A rail at the left holds the tools (添加, 选择, 平移), the search,
+ * the agent, liked only and the queue, undo and redo, and ⋯ for the rest, plugins' entries with it, opening its panels
+ * beside it; the project is at the top left and the people and the money at the top right (TopClusters.tsx); the view
+ * is the zoom pill's under the minimap (ViewMenu.tsx); and the agent's line grows along the bottom's middle.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
-import { readFrame } from '@picreation/kernel/shared/frame'
 import { anyCanRun, money, projectCost, readImage, sumCosts } from '@picreation/kernel/shared/image'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
-import { savedViews } from '@picreation/kernel/shared/savedView'
-import { tidyMoves } from '@picreation/kernel/shared/tidy'
 import { api, client } from '../bridge'
 import * as act from '../actions'
 import { PromptLine } from '../agent/PromptLine'
 import { visibleAsks } from '../ask/asks'
 import { AskCard } from '../ask/AskCard'
-import { fit, toWorld, zoomAt } from '../canvas/camera'
+import { fit, toWorld } from '../canvas/camera'
 import { nodeRect } from '../canvas/geometry'
 import { Mount } from '../canvas/Mount'
 import { useNavigation, type Navigation } from '../canvas/navigation'
@@ -35,10 +38,8 @@ import { useView, type View } from '../canvas/view'
 import { CANVAS, PLACE_NAMES, placeAt, reopen, type Away } from '../places/places'
 import { shell } from '../shell'
 import * as icon from '../icons'
-import { isEnter } from '../keys'
-import { chordText } from '../keymap'
 import { costText, MOD } from '../labels'
-import { useKeymap, useKeyOf, useMenu } from '../registry'
+import { useKeyOf, useMenu } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { dismiss, keep, useToasts } from '../toast'
 import { Stat } from '../ui/labels'
@@ -46,14 +47,23 @@ import { Meter } from '../ui/meters'
 import { BillingPills } from './BillingPill'
 import { DeliveryHost, openDelivery } from './ExportCard'
 import { Flyout } from './Flyout'
+import { homeOf, type Home } from './homes'
 import { ImportNotice } from './ImportNotice'
 import { LogPanel } from './LogPanel'
 import { SearchPanel } from './SearchPanel'
 import { SettingsText } from './settings/sections'
 import { SitesFlyout } from './SitesFlyout'
+import { PeopleCluster, ProjectCluster } from './TopClusters'
+import { Item, ViewMenu, Zoomed } from './ViewMenu'
 
 /** The panels, each by the command of the row item that opens it. */
-type Panel = 'queue' | 'zoomMenu' | 'search' | 'logs' | 'sites'
+type Panel = 'queue' | 'zoomMenu' | 'search' | 'logs' | 'sites' | 'more'
+
+/** The 2D canvas's tools, as the rail shows them. */
+const TOOLS = [
+  { tool: 'select', label: '选择', command: 'selectTool', Icon: icon.Pointer },
+  { tool: 'pan', label: '平移', command: 'panTool', Icon: icon.Hand },
+] as const
 
 interface RowItem {
   key: string
@@ -95,13 +105,17 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const canBack = useNavigation(navigation, (n) => n.canBack)
   const canForward = useNavigation(navigation, (n) => n.canForward)
   const keyOf = useKeyOf(store)
+  const canvas2d = useStore(store, (s) => s.preferences.canvas2d)
+  const tool = useStore(store, (s) => s.tool)
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   // Runs of pictures that are gone are not shown anywhere, so they are not counted either.
   const shown = [...runs.values()].filter((r) => doc.nodes[r.node])
   const active = shown.filter((r) => r.state !== 'failed').length
   const failed = shown.filter((r) => r.state === 'failed').length
   const asking = useStore(store, (s) => visibleAsks(s.asks, client).length > 0)
   const repair = useStore(store, (s) => s.plugins.plugins.some((p) => p.repair))
-  const starTip = asking ? '菜单：有询问等待回答' : repair ? '菜单：有插件需要处理' : '菜单'
+  const starName = canvas2d ? '地方' : '菜单'
+  const starTip = asking ? `${starName}：有询问等待回答` : repair ? `${starName}：有插件需要处理` : starName
   const toggle = (p: Panel) => setPanel((current) => (current === p ? null : p))
   // While the backends are starting none is known to be unable to run.
   const noBackend = useStore(store, (s) => !s.backend.starting && !anyCanRun(s.backend))
@@ -143,7 +157,8 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const openSearch = useStore(store, (s) => s.openSearch)
   useEffect(() => {
     if (!openSearch) return
-    setUnfolded(true)
+    // On the 2D canvas the search is the rail's, and the row holds only the places.
+    if (!store.state.preferences.canvas2d) setUnfolded(true)
     setPanel('search')
     // Already open, the field takes the keys again; opening, it takes them once it is there.
     searchField.current?.focus()
@@ -270,7 +285,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   })
   // A panel whose item left the row, such as the project's queue once the library shows, would frame its pictures in
   // a camera that is no longer the project's.
-  const offered = row.some((item) => item.key === panel)
+  const offered = panel === 'more' || row.some((item) => item.key === panel)
   useEffect(() => {
     if (!offered) setPanel(null)
   }, [offered])
@@ -285,7 +300,16 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     })
   }
 
-  const rowButton = (item: RowItem, i: number) => (
+  const homes = (home: Home) => row.filter((item) => homeOf(item.key) === home)
+  const more = homes('more')
+  const lib = homes('project')[0]
+  const back = open
+    ? { label: '回到画布 Esc', onClick: () => view.closeDepth() }
+    : lib?.onClick
+      ? { label: lib.label, onClick: lib.onClick }
+      : null
+
+  const rowButton = (item: RowItem, i: number, shown = unfolded) => (
     <button
       key={item.key}
       className={`icon-button${item.on ? ' on' : ''}`}
@@ -294,7 +318,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       data-tip={item.label}
       aria-expanded={item.on}
       disabled={item.disabled}
-      tabIndex={unfolded ? undefined : -1}
+      tabIndex={shown ? undefined : -1}
       onClick={(e) => {
         if (away && !PLACE_ITEMS.has(item.key)) store.set({ place: CANVAS })
         item.onClick?.(e)
@@ -304,6 +328,93 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       {item.mark && <span className={item.bad ? 'mark bad' : 'mark'}>{item.mark}</span>}
     </button>
   )
+
+  const panels = (
+    <>
+      {panel === 'queue' && <QueuePanel store={store} view={view} close={close} />}
+      {panel === 'zoomMenu' && <ViewMenu store={store} view={view} navigation={navigation} close={close} />}
+      {panel === 'sites' && (
+        <Flyout close={close} size="wide">
+          <SitesFlyout store={store} />
+        </Flyout>
+      )}
+      {panel === 'logs' && (
+        <Flyout close={close} size="log">
+          <LogPanel store={store} />
+        </Flyout>
+      )}
+      {panel === 'more' && (
+        <Flyout close={close}>
+          {more.map((item) => (
+            <Item
+              key={item.key}
+              disabled={item.disabled}
+              onClick={(e) => {
+                close()
+                item.onClick?.(e)
+              }}
+            >
+              {item.icon}
+              {item.label}
+            </Item>
+          ))}
+          {mayEdit && !library && (
+            <Item
+              hint={keyOf('tidy')}
+              onClick={() => {
+                close()
+                act.tidy(doc, 'canvas')
+              }}
+            >
+              <icon.Tidy />
+              整理全部
+            </Item>
+          )}
+        </Flyout>
+      )}
+    </>
+  )
+  const prompt = (
+    <PromptLine
+      store={store}
+      open={agentOpen}
+      close={closeAgent}
+      field={agentField}
+      covered={carded || panel !== null || imported !== null || away}
+    />
+  )
+  // The rail's groups, each with the line that ends it while it has something; a page that may not edit has fewer.
+  const railGroups = [
+    [
+      mayEdit && !library && (
+        <icon.IconButton key="add" label={`添加 ${keyOf('add')}`} onClick={() => store.set({ openAdd: true })}>
+          <icon.Plus />
+        </icon.IconButton>
+      ),
+      ...TOOLS.map(({ tool: t, label, command, Icon }) => (
+        <button
+          key={t}
+          className={`icon-button${tool === t ? ' on' : ''}`}
+          aria-label={`${label} ${keyOf(command)}`}
+          data-tip={`${label} ${keyOf(command)}`}
+          aria-pressed={tool === t}
+          onClick={() => store.set({ tool: t })}
+        >
+          <Icon />
+        </button>
+      )),
+    ],
+    homes('find').map((item, i) =>
+      item.key === 'search' && panel === 'search' ? (
+        <SearchPanel key={item.key} store={store} navigation={navigation} close={close} label={item.label} field={searchField} style={{}} />
+      ) : (
+        rowButton(item, i, true)
+      ),
+    ),
+    homes('history').map((item, i) => rowButton(item, i, true)),
+  ].filter((group) => group.some(Boolean))
+  // A mark inside ⋯, such as the log's new errors, shows on ⋯ too.
+  const marked = more.find((item) => item.mark)
 
   return (
     <>
@@ -322,21 +433,16 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
         >
           <icon.Star size={22} />
         </button>
-        {open && !away && (
+        {open && !away && !canvas2d && (
           <button className="icon-button" aria-label="回到画布" data-tip="回到画布 Esc" onClick={() => view.closeDepth()}>
             <icon.Back />
           </button>
         )}
-        <BillingPills store={store} />
-        <PromptLine
-          store={store}
-          open={agentOpen}
-          close={closeAgent}
-          field={agentField}
-          covered={carded || panel !== null || imported !== null || away}
-        />
+        {/* On the 2D canvas they are the top right's, and the star's while a place hides the canvas's clusters. */}
+        {(!canvas2d || away) && <BillingPills store={store} />}
+        {!canvas2d && prompt}
         <div className={`unfold${unfolded ? ' shown' : ''}`} aria-hidden={!unfolded}>
-          {row.map((item, i) =>
+          {(canvas2d ? homes('places') : row).map((item, i) =>
             item.key === 'search' && panel === 'search' && !carded ? (
               <SearchPanel
                 key={item.key}
@@ -357,21 +463,31 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
           )}
         </div>
         {/* A question's card takes the place above the row where the panels open. */}
-        {!carded && panel === 'queue' && <QueuePanel store={store} view={view} close={close} />}
-        {!carded && panel === 'zoomMenu' && <ViewMenu store={store} view={view} navigation={navigation} close={close} />}
-        {!carded && panel === 'sites' && (
-          <Flyout close={close} size="wide">
-            <SitesFlyout store={store} />
-          </Flyout>
-        )}
-        {!carded && panel === 'logs' && (
-          <Flyout close={close} size="log">
-            <LogPanel store={store} />
-          </Flyout>
-        )}
+        {!canvas2d && !carded && panels}
         {/* It stays through clicks elsewhere, unlike a panel: what the project lacks is read while it is set right. */}
         {!carded && !panel && !away && imported && <ImportNotice report={imported} close={() => setImported(null)} />}
       </div>
+      {canvas2d && !away && (
+        <>
+          <nav className="rail cluster" aria-label="工具">
+            {railGroups.map((group, i) => [...group, <hr key={`end${i}`} />])}
+            <button
+              className={`icon-button${panel === 'more' ? ' on' : ''}`}
+              aria-label="更多"
+              data-tip="更多"
+              aria-expanded={panel === 'more'}
+              onClick={() => toggle('more')}
+            >
+              <icon.More />
+              {marked && <span className={marked.bad ? 'mark bad' : 'mark'}>{marked.mark}</span>}
+            </button>
+            {panels}
+          </nav>
+          <ProjectCluster store={store} back={back} />
+          <PeopleCluster store={store} people={homes('people')[0]?.label ?? null} />
+        </>
+      )}
+      {canvas2d && <div className="agent-dock">{prompt}</div>}
       <DeliveryHost store={store} />
       {/* Outside the corner, which would draw it under the cards; a failure leaves its mark beside the star instead. */}
       <Mount id="canvas.screen.corner" store={store} tray={corner}>
@@ -384,28 +500,6 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
 
 /** The row's items that open a place, or a section of one; every other acts on the canvas. */
 const PLACE_ITEMS: ReadonlySet<string> = new Set<AppCommand>(['models', 'engines', 'plugins', 'settings'])
-
-function Item({
-  children,
-  hint,
-  onClick,
-  disabled,
-  tip,
-}: {
-  children: ReactNode
-  hint?: string
-  onClick: () => void
-  disabled?: boolean
-  /** Why it cannot be used now, shown while the pointer rests on it. */
-  tip?: string | undefined
-}) {
-  return (
-    <button className="item" onClick={onClick} disabled={disabled} data-tip={tip}>
-      <span>{children}</span>
-      {hint && <kbd>{hint}</kbd>}
-    </button>
-  )
-}
 
 function QueuePanel({ store, view, close }: { store: Store; view: View; close: () => void }) {
   const runs = useStore(store, (s) => s.runs)
@@ -463,157 +557,6 @@ function QueuePanel({ store, view, close }: { store: Store; view: View; close: (
         </p>
       )}
     </Flyout>
-  )
-}
-
-/** The camera's zoom in percent, read on its own so that a zoom renders only what shows it. */
-function Zoomed({ view, children }: { view: View; children: (percent: number) => ReactNode }) {
-  return children(useView(view, (v) => Math.round(v.camera.z * 100)))
-}
-
-/**
- * Where the camera is and where it can go: zoom, fitting, the groups in turn, back and forward, the saved views; and
- * tidying the canvas.
- */
-function ViewMenu({ store, view, navigation, close }: { store: Store; view: View; navigation: Navigation; close: () => void }) {
-  const selection = useStore(store, (s) => s.focus.selection)
-  const groups = useStore(store, (s) => Object.values(s.doc.nodes).some((n) => readFrame(n)))
-  const canBack = useNavigation(navigation, (n) => n.canBack)
-  const canForward = useNavigation(navigation, (n) => n.canForward)
-  const keyOf = useKeyOf(store)
-  const middle = () => ({ x: view.viewport.w / 2, y: view.viewport.h / 2 })
-  const noGroups = groups ? undefined : '画布上还没有编组'
-  const doc = useStore(store, (s) => s.doc)
-  const tidied = useMemo(() => tidyMoves(doc, 'canvas')?.length === 0, [doc])
-  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
-  return (
-    <Flyout close={close}>
-      <h3>
-        <Zoomed view={view}>{(percent) => `缩放 ${percent}%`}</Zoomed>
-      </h3>
-      <Item hint={keyOf('zoomIn')} onClick={() => view.glide(zoomAt(view.camera, middle(), 1.5), 200)}>
-        放大
-      </Item>
-      <Item hint={keyOf('zoomOut')} onClick={() => view.glide(zoomAt(view.camera, middle(), 1 / 1.5), 200)}>
-        缩小
-      </Item>
-      <Item hint={keyOf('zoomReset')} onClick={() => view.glide(zoomAt(view.camera, middle(), 1 / view.camera.z))}>
-        100%
-      </Item>
-      <hr />
-      <Item hint={keyOf('fitAll')} onClick={() => navigation.fitAll()}>
-        显示全部
-      </Item>
-      <Item
-        hint={keyOf('fitSelection')}
-        onClick={() => navigation.fitSelection()}
-        disabled={!selection}
-        tip={selection ? undefined : '没有选中的'}
-      >
-        显示所选
-      </Item>
-      <hr />
-      <Item hint={keyOf('previousGroup')} onClick={() => navigation.group(-1)} disabled={!groups} tip={noGroups}>
-        上一组
-      </Item>
-      <Item hint={keyOf('nextGroup')} onClick={() => navigation.group(1)} disabled={!groups} tip={noGroups}>
-        下一组
-      </Item>
-      <hr />
-      <Item hint={keyOf('back')} onClick={() => navigation.back()} disabled={!canBack} tip={canBack ? undefined : '没有可后退的'}>
-        后退
-      </Item>
-      <Item
-        hint={keyOf('forward')}
-        onClick={() => navigation.forward()}
-        disabled={!canForward}
-        tip={canForward ? undefined : '没有可前进的'}
-      >
-        前进
-      </Item>
-      {mayEdit && (
-        <>
-          <hr />
-          <Item hint={keyOf('tidy')} onClick={() => act.tidy(doc, 'canvas')} disabled={tidied} tip={tidied ? '已经整理好了' : undefined}>
-            整理画布
-          </Item>
-        </>
-      )}
-      <SavedViews store={store} navigation={navigation} />
-      <p className="quiet">鼠标滚轮或双指捏合缩放，鼠标侧键后退和前进</p>
-    </Flyout>
-  )
-}
-
-/**
- * The project's saved views: saving what the window shows, and each view to go back to (⌥1–⌥9 for the first nine),
- * rename in place or delete. Each change is a command, so undo takes it back.
- */
-function SavedViews({ store, navigation }: { store: Store; navigation: Navigation }) {
-  const doc = useStore(store, (s) => s.doc)
-  const views = useMemo(() => savedViews(doc), [doc])
-  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
-  const chords = useKeymap(store).find((b) => b.plugin === APP && b.command === 'savedView')?.keys ?? []
-  const [renaming, setRenaming] = useState<string | null>(null)
-  if (!mayEdit && views.length === 0) return null
-  return (
-    <>
-      <hr />
-      {mayEdit && <Item onClick={() => void act.saveView(store, navigation.here())}>保存当前视图</Item>}
-      {views.map((v, i) => {
-        const chord = chords[i]
-        return (
-          <div key={v.id} className="saved-view">
-            {renaming === v.id ? (
-              <RenameField
-                name={v.name}
-                done={(name) => {
-                  setRenaming(null)
-                  if (name && name !== v.name) void act.rename(v.id, name)
-                }}
-              />
-            ) : (
-              <Item hint={chord ? chordText(chord) : ''} onClick={() => navigation.show(v.rect)}>
-                {v.name}
-              </Item>
-            )}
-            {mayEdit && (
-              <>
-                <icon.IconButton small label="重命名" onClick={() => setRenaming(v.id)}>
-                  <icon.Pencil />
-                </icon.IconButton>
-                <icon.IconButton small label="删除视图" onClick={() => void act.remove([v.id])}>
-                  <icon.Trash />
-                </icon.IconButton>
-              </>
-            )}
-          </div>
-        )
-      })}
-    </>
-  )
-}
-
-/** A view's name being edited: Enter or leaving the field keeps it, Esc puts the old one back and keeps the panel open. */
-function RenameField({ name, done }: { name: string; done: (name: string) => void }) {
-  return (
-    <input
-      className="rename"
-      aria-label="视图名称"
-      defaultValue={name}
-      autoFocus
-      onFocus={(e) => e.currentTarget.select()}
-      onBlur={(e) => done(e.currentTarget.value.trim())}
-      onKeyDown={(e) => {
-        if (isEnter(e)) e.currentTarget.blur()
-        if (e.key === 'Escape') {
-          // Esc here only ends the edit: the panel and the canvas, which take it from the window too, must not see it.
-          e.stopPropagation()
-          e.currentTarget.value = name
-          e.currentTarget.blur()
-        }
-      }}
-    />
   )
 }
 

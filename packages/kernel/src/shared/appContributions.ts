@@ -33,6 +33,10 @@ export const APP_COMMANDS = [
   { id: 'minimap', title: '展开或收起小地图', category: '画布', effect: 'read' },
   { id: 'search', title: '搜索', category: '画布', effect: 'read' },
   { id: 'agent', title: '让 Agent 做', category: '画布', effect: 'edit', when: 'scope.edit' },
+  // The 2D canvas's tools (the `canvas2d` preference); the old canvas has no tools, so there they do nothing.
+  { id: 'add', title: '添加', category: '画布', effect: 'edit', when: 'scope.edit' },
+  { id: 'selectTool', title: '选择工具', category: '画布', effect: 'read' },
+  { id: 'panTool', title: '平移工具', category: '画布', effect: 'read' },
   { id: 'run', title: '生成所选图片', category: '图片', effect: 'run', when: 'scope.run' },
   { id: 'variant', title: '生成变体', category: '图片', effect: 'run', when: 'scope.edit && scope.run' },
   { id: 'like', title: '喜欢所选图片', category: '图片', effect: 'edit', when: 'scope.edit' },
@@ -107,6 +111,10 @@ export const APP_KEYBINDINGS = [
   bind('minimap', ['M'], 'canvas'),
   bind('search', ['Mod+F'], 'canvas'),
   bind('agent', ['/'], 'canvas'),
+  // A adds, as N already goes to the next group.
+  bind('add', ['A'], 'canvas'),
+  bind('selectTool', ['V'], 'canvas'),
+  bind('panTool', ['H'], 'canvas'),
   bind('run', ['Mod+Enter'], 'canvas'),
   bind('variant', ['Mod+D'], 'canvas'),
   bind('like', ['L'], 'selection'),
