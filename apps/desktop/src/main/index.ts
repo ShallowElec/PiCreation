@@ -300,7 +300,14 @@ const localKernel = new LocalKernel({
       rpc('session'),
       rpc('agentState'),
     ])
-    return { tokens, remote: remote.enabled, machines, runs: session.runs, turns: agent.running.length, downloads: session.downloads.downloads }
+    return {
+      tokens,
+      remote: remote.enabled,
+      machines,
+      runs: session.runs,
+      turns: agent.running.length,
+      downloads: session.downloads.downloads,
+    }
   },
   log: (message) => console.error(`[kernel] ${message}`),
 })
