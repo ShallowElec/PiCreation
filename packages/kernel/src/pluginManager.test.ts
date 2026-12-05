@@ -656,6 +656,12 @@ export function activate(context) {
     expect(states()).toEqual({ 'test.cloud': 'active' })
   })
 
+  it('on a server’s kernel, answers every call that comes while a plugin’s first call starts it', async () => {
+    const { plugins, calls } = await start({ cloud: HOLDS_CLOUD_KEY }, { served: true })
+    await plugins.served([{ id: 'test.cloud', version: '1.0.0', settings: {}, catalogs: [] }])
+    expect(await Promise.all([calls.check('cloud', REQUEST, {}), calls.check('cloud', REQUEST, {})])).toEqual([{ ok: true }, { ok: true }])
+  })
+
   it('on a server’s kernel, runs nothing of a plugin the worker does not list, such as a local engine', async () => {
     const { plugins, calls } = await start({ cloud: HOLDS_CLOUD_KEY, b: WAITS_FOR_MODELS }, { served: true })
     await plugins.served([{ id: 'test.cloud', version: '1.0.0', settings: {}, catalogs: [] }])

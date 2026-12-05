@@ -253,6 +253,8 @@ export class PluginManager {
   #served: Map<string, PersonPlugin> | null = null
   /** With `served`, what to start each process the plugins run with, by plugin id, until its first call does. */
   readonly #startable = new Map<string, { plugin: HostedPlugin; name: string }>()
+  /** With `served`, the plugins whose process their first call is starting, settled once it has activated or failed to. */
+  readonly #waking = new Map<string, Promise<unknown>>()
   constructor(options: PluginManagerOptions) {
     this.#o = options
     this.#installed = join(options.dataDir, 'installed-plugins')
@@ -755,10 +757,12 @@ export class PluginManager {
 
   /**
    * Starts plugin `plugin`'s process if it waits for its first call (`served`), resolving once it has activated or failed
-   * to; undefined when there was none to start, so that a call to a running plugin is sent in the same tick, before
-   * whatever the caller does next reaches the plugin.
+   * to, for every call that comes while it does; undefined when there was none to start or starting, so that a call to a
+   * running plugin is sent in the same tick, before whatever the caller does next reaches the plugin.
    */
   #wake(plugin: string): Promise<unknown> | undefined {
+    const starting = this.#waking.get(plugin)
+    if (starting) return starting
     const waiting = this.#startable.get(plugin)
     if (!waiting || this.#stopped) return undefined
     this.#startable.delete(plugin)
@@ -766,7 +770,9 @@ export class PluginManager {
     this.#hosts.set(plugin, host)
     this.#o.changed(this.info())
     // A call sent before the plugin registered its targets would find none.
-    return host.settled(SETTLE_MS)
+    const settled = host.settled(SETTLE_MS).finally(() => this.#waking.delete(plugin))
+    this.#waking.set(plugin, settled)
+    return settled
   }
 
   /**
