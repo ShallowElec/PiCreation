@@ -10,6 +10,7 @@ const REPORTS: { [T in KernelReport['type']]: Extract<KernelReport, { type: T }>
   failed: { type: 'failed', message: '端口被占用' },
   proxy: { type: 'proxy', proxy: 'http://127.0.0.1:7890' },
   keychain: { type: 'keychain', id: 3, op: 'decrypt', data: Buffer.from('sealed').toString('base64') },
+  busy: { type: 'busy', runs: 2, turns: 1 },
 }
 const ANSWERS: { [T in ShellMessage['type']]: Extract<ShellMessage, { type: T }>[] } = {
   shutdown: [{ type: 'shutdown' }],

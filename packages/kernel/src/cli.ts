@@ -15,11 +15,13 @@
  * `--base /p/<project>/` serves every route under that path instead of the root, as a server does for each project's
  * kernel (see `http.ts`). `--principal-header` serves requests with the launch token as the person a gateway in front of
  * it names in a header, for a kernel only that gateway reaches; its vault's key is then kept in a file, `--vault-key`
- * or `<data>/../vault.key`, so the credentials open in a new container of the server.
+ * or `<data>/../vault.key`, so the credentials open in a new container of the server. With it, `--project <dir>` opens
+ * that project at start and never another, as a server runs a kernel per project.
  *
  * A shell that starts it with an IPC channel (`child_process.fork`, with JSON serialization: a shell's V8 may not read
  * the kernel's structured clones) hears `{ type: 'ready', port }` once it listens, or
- * `{ type: 'failed', message }`, and `{ type: 'proxy', proxy }` with the user's proxy at start and whenever it changes; it
+ * `{ type: 'failed', message }`, and `{ type: 'proxy', proxy }` with the user's proxy at start and whenever it changes;
+ * with `--project`, also `{ type: 'busy', runs, turns }` whenever the runs or agent turns under way change in number. It
  * shuts down after the last save when told `{ type: 'shutdown' }` or when the shell goes away. Started with
  * `--keychain`, the kernel keeps its secrets with the shell's OS keychain, asking it `{ type: 'keychain', id, op, data }`
  * to encrypt or decrypt and hearing `{ type: 'keychain', id, data }` or `{ type: 'keychain', id, error }` back.
@@ -52,11 +54,13 @@ export type KernelReport =
   | { type: 'proxy'; proxy: string }
   /** Asks the keychain to encrypt text (`data`), answered in base64, or to decrypt base64 (`data`), answered as text. */
   | { type: 'keychain'; id: number; op: 'encrypt' | 'decrypt'; data: string }
+  /** How many runs, queued or running, and agent turns are under way, which a server keeps the kernel up for. */
+  | { type: 'busy'; runs: number; turns: number }
 /** What a shell tells the kernel it started. */
 export type ShellMessage = { type: 'shutdown' } | { type: 'keychain'; id: number; data?: string; error?: string }
 
 const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1] [--port 0 [--next-free-port]] [--base /]
-  [--principal-header [--vault-key <file>]]
+  [--principal-header [--vault-key <file>] [--project <dir>]]
   [--token <token>, or PICREATION_TOKEN]
   [--tls-cert <cert.pem> --tls-key <key.pem>] [--web <dir>] [--builtin-plugins <dir>] [--plugins <dir>]...
   [--sample-board <file.picreation>] [--keychain]
@@ -69,7 +73,8 @@ picreation-kernel tokens create|list|revoke --data <dir> ...
 picreation-kernel worker-client add|list|revoke|accounts --data <dir> ...
 picreation-kernel pair --data <dir> --role editor|viewer|--scopes <scopes> --expires <n>d|<n>h|never
 picreation-kernel mcp --data <dir> | --url <url>, with an agent's token in PICREATION_MCP_TOKEN
-picreation-kernel serve --root <dir> [--host 127.0.0.1] [--port 47610] [--name <server name>] [--owner-name <name>] [--new-owner-invite]
+picreation-kernel serve --root <dir> [--host 127.0.0.1] [--port 47610] [--name <server name>] [--owner-name <name>]
+  [--new-owner-invite] [--web <dir>] [--max-projects 8] [--idle-project-minutes 15]
 
 HTTPS with Tailscale, either way:
   tailscale cert <name>.<tailnet>.ts.net, then --tls-cert <name>.<tailnet>.ts.net.crt --tls-key <name>.<tailnet>.ts.net.key
@@ -93,7 +98,13 @@ if (named === 'mcp') {
   }
 }
 
-const subcommands = { tokens: tokensCommand, pair: pairCommand, 'worker-client': workerClientCommand, serve: serveCommand }
+const subcommands = {
+  tokens: tokensCommand,
+  pair: pairCommand,
+  'worker-client': workerClientCommand,
+  // A server runs each project's kernel as this very file.
+  serve: (argv: string[], print: (line: string) => void) => serveCommand(argv, print, fileURLToPath(import.meta.url)),
+}
 const subcommand = named !== undefined && Object.hasOwn(subcommands, named) ? subcommands[named as keyof typeof subcommands] : null
 if (subcommand) {
   try {
@@ -113,6 +124,7 @@ const { values } = parseArgs({
     base: { type: 'string' },
     'principal-header': { type: 'boolean', default: false },
     'vault-key': { type: 'string' },
+    project: { type: 'string' },
     token: { type: 'string' },
     'tls-cert': { type: 'string' },
     'tls-key': { type: 'string' },
@@ -168,7 +180,7 @@ if (
   !values.data ||
   (!worker && (!values.projects || values['no-halt'])) ||
   !values['tls-cert'] !== !values['tls-key'] ||
-  (values['vault-key'] !== undefined && !values['principal-header'])
+  ((values['vault-key'] !== undefined || values.project !== undefined) && !values['principal-header'])
 ) {
   console.error(USAGE)
   process.exit(2)
@@ -226,6 +238,12 @@ try {
     ...(values['principal-header']
       ? { principalHeader: true, vaultKey: resolve(values['vault-key'] ?? join(dataDir, '..', 'vault.key')) }
       : {}),
+    ...(values.project === undefined
+      ? {}
+      : {
+          project: resolve(values.project),
+          busyChanged: (busy: { runs: number; turns: number }) => void report({ type: 'busy', ...busy }),
+        }),
     // Only a shell that started it can be its keychain.
     ...(values.keychain && process.send ? { keychain: shellKeychain() } : {}),
     // The built kernel is the folder of this file; run from source, it is no folder a worker could run.

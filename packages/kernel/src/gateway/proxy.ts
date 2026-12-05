@@ -1,0 +1,88 @@
+/**
+ * Passes a tab's request on to its project's kernel and the answer back, both streamed as they come: an event stream's
+ * each event reaches the tab when the kernel writes it, and an upload reaches the kernel, whose own limits apply, as
+ * it is sent. The path is passed as it is, under the kernel's base.
+ *
+ * The kernel trusts the person a request names only with its launch token, so the gateway sends both and lets nothing
+ * of the tab's stand in for either: the tab's `Authorization`, `Cookie`, `X-Forwarded-*` and `X-PiCreation-*` headers
+ * are dropped, but for `x-picreation-client`, which only names the tab among the person's own. The kernel's
+ * `Set-Cookie` is dropped too: the gateway's cookie is the only one a server's page holds.
+ */
+import { request, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from 'node:http'
+import { PRINCIPAL_HEADER } from '../auth'
+import type { Scope } from '../shared/auth'
+import { CLIENT_HEADER } from '../shared/rpc'
+
+/** Who a request is from, as the kernel reads it from `PRINCIPAL_HEADER` (`principalFor`). */
+export interface Person {
+  account: { id: string; name: string }
+  scopes: Scope[]
+  /** Their folder, the only one whose paths they may use. */
+  root: string
+}
+
+/** Headers about one connection, which are not passed on (RFC 9110 §7.6.1). */
+const HOP = [
+  'connection',
+  'keep-alive',
+  'proxy-connection',
+  'proxy-authenticate',
+  'proxy-authorization',
+  'te',
+  'trailer',
+  'transfer-encoding',
+  'upgrade',
+]
+
+/** `headers` without those about one connection, those `Connection` names among them. */
+function passed(headers: IncomingMessage['headers'], drop: (name: string) => boolean): OutgoingHttpHeaders {
+  const named = String(headers.connection ?? '')
+    .split(',')
+    .map((name) => name.trim().toLowerCase())
+  const out: OutgoingHttpHeaders = {}
+  for (const [name, value] of Object.entries(headers))
+    if (value !== undefined && !HOP.includes(name) && !named.includes(name) && !drop(name)) out[name] = value
+  return out
+}
+
+/** `person` as the header's value: JSON in ASCII alone, as a header carries no other text safely. */
+function personHeader(person: Person): string {
+  return JSON.stringify(person).replace(/[\u007f-￿]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+}
+
+/** Sends `req` to the kernel on `port` as `path`, with its launch token `token`, as `person`, and its answer to `res`. */
+export function forward(req: IncomingMessage, res: ServerResponse, path: string, port: number, token: string, person: Person): void {
+  const headers = passed(
+    req.headers,
+    (name) =>
+      name === 'authorization' ||
+      name === 'cookie' ||
+      name.startsWith('x-forwarded-') ||
+      (name.startsWith('x-picreation-') && name !== CLIENT_HEADER),
+  )
+  headers.authorization = `Bearer ${token}`
+  headers[PRINCIPAL_HEADER] = personHeader(person)
+  const upstream = request({ host: '127.0.0.1', port, method: req.method, path, headers })
+  upstream.on('response', (answer) => {
+    res.writeHead(
+      answer.statusCode ?? 502,
+      passed(answer.headers, (name) => name === 'set-cookie'),
+    )
+    // An event stream's headers go at once, so the tab's stream opens before the kernel's first event.
+    res.flushHeaders()
+    answer.pipe(res)
+    // A kernel that went mid-answer leaves it cut short, which the tab sees as such rather than as whole.
+    answer.on('error', () => res.destroy())
+  })
+  upstream.on('error', (error) => {
+    if (res.headersSent) return res.destroy()
+    res
+      .writeHead(502, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+      .end(JSON.stringify({ error: `这个项目的内核没有回应：${error.message}`, code: 'unavailable' }))
+  })
+  // A tab that went stops what it asked for, an event stream above all, which would never end otherwise.
+  res.on('close', () => {
+    if (!res.writableFinished) upstream.destroy()
+  })
+  req.pipe(upstream)
+}

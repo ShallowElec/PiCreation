@@ -232,6 +232,16 @@ export async function lockDataFolder(dataDir: string): Promise<() => Promise<voi
 }
 
 /**
+ * Whether a live process holds the lock on data folder `dataDir`, judged as `lockDataFolder` judges it, so a server
+ * can wait for a kernel it stopped to let go before starting another on the folder.
+ */
+export async function dataFolderHeld(dataDir: string): Promise<boolean> {
+  const lock = join(dataDir, LOCK)
+  const found = await read(lock)
+  return found !== null && !gone(lock, found.holder, false)
+}
+
+/**
  * Why the project whose lock is `lock` is in use by `holder`, in words for the person. Another machine's lock is never
  * taken over, so they are told which file to remove once that machine is done with it.
  */

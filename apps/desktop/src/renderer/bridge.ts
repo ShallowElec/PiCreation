@@ -5,14 +5,18 @@
  * `/p/<project>/` on a server.
  */
 import { CHANNELS, PROTOCOL, RPC_CALLS, type Api, type Channel, type Hello } from '@picreation/kernel/shared/api'
-import { CLIENT_HEADER, KernelError, type ErrorCode } from '@picreation/kernel/shared/rpc'
+import { CLIENT_HEADER, KernelError, PAUSED_CODE, type ErrorCode } from '@picreation/kernel/shared/rpc'
 
-/** The kernel's `{ error, code }` as a KernelError, or a word on the status when it gave none. */
+/**
+ * The kernel's `{ error, code }` as a KernelError, or a word on the status when it gave none. A server's answer that
+ * the project is paused also pauses the page.
+ */
 async function answer(res: Response): Promise<unknown> {
   const body = (await res.json()) as unknown
   if (!res.ok) {
-    const { error, code } = (body ?? {}) as { error?: string; code?: ErrorCode }
-    throw new KernelError(code ?? 'internal', error ?? `内核没有答应（${res.status}）`)
+    const { error, code } = (body ?? {}) as { error?: string; code?: ErrorCode | typeof PAUSED_CODE }
+    if (code === PAUSED_CODE) tell('paused')
+    throw new KernelError(code === PAUSED_CODE ? 'unavailable' : (code ?? 'internal'), error ?? `内核没有答应（${res.status}）`)
   }
   return body
 }
@@ -35,22 +39,46 @@ const call =
   }
 
 const listeners = new Map<Channel, Set<(payload: never) => void>>()
-const connection = new Set<(online: boolean) => void>()
+
+/**
+ * How the page is joined to its kernel: `offline` while the event stream is lost and the page tries again, `paused`
+ * once a server said the project's kernel has stopped, which only opening the page again starts.
+ */
+export type Connection = 'online' | 'offline' | 'paused'
+const connection = new Set<(state: Connection) => void>()
+let state: Connection = 'online'
+
+/** Tells connection listeners of a change; a paused page stays paused. */
+function tell(next: Connection): void {
+  if (state === next || state === 'paused') return
+  state = next
+  for (const listener of connection) listener(next)
+}
+
+/**
+ * Whether a server answers that this page's project is paused. An answer that is not JSON, or none, is a server or
+ * kernel not back yet, which the next try finds.
+ */
+const isPaused = () =>
+  fetch('hello')
+    .then(async (res) => !res.ok && ((await res.json()) as { code?: unknown }).code === PAUSED_CODE)
+    .catch(() => false)
 
 /** How long, in ms, to wait before the first try to reconnect, and at most between later ones. */
 const RETRY_FIRST_MS = 500
 const RETRY_MAX_MS = 15_000
 
-let online = true
 let wait = RETRY_FIRST_MS
 /** Settles `start` once the stream first opens. */
 let opened = () => {}
 
 /**
  * The one event stream. When it drops, it is opened again after a wait that doubles each time, and connection
- * listeners hear `false` and then, once it is back, `true`: the page may have missed events in between.
+ * listeners hear `offline` and then, once it is back, `online`: the page may have missed events in between. A server
+ * that answers the project is paused gets no more tries.
  */
 function listen(): void {
+  if (state === 'paused') return
   // The same id as the calls carry: while this stream is open, the kernel counts the tab as there to answer questions.
   const source = new EventSource(`events?client=${client}`)
   for (const channel of CHANNELS) {
@@ -62,19 +90,17 @@ function listen(): void {
   source.addEventListener('open', () => {
     wait = RETRY_FIRST_MS
     opened()
-    if (online) return
-    online = true
-    for (const listener of connection) listener(true)
+    tell('online')
   })
   source.addEventListener('error', () => {
-    // EventSource would retry by itself, but at its own steady pace and without saying it was gone.
+    // EventSource would retry by itself, but at its own steady pace, without saying it was gone, and it never sees why.
     source.close()
-    if (online) {
-      online = false
-      for (const listener of connection) listener(false)
-    }
-    setTimeout(listen, wait)
-    wait = Math.min(wait * 2, RETRY_MAX_MS)
+    tell('offline')
+    void isPaused().then((paused) => {
+      if (paused) return tell('paused')
+      setTimeout(listen, wait)
+      wait = Math.min(wait * 2, RETRY_MAX_MS)
+    })
   })
 }
 
@@ -98,8 +124,8 @@ export async function uploadProject(file: Blob): Promise<string> {
   return ((await answer(res)) as { upload: string }).upload
 }
 
-/** Listens for the event stream dropping (`false`) and coming back (`true`). */
-export function onConnection(listener: (online: boolean) => void): void {
+/** Listens for the event stream dropping, coming back, or its project pausing. */
+export function onConnection(listener: (state: Connection) => void): void {
   connection.add(listener)
 }
 
@@ -108,7 +134,7 @@ export function onConnection(listener: (online: boolean) => void): void {
  * asked for after it misses no change.
  */
 export async function start(): Promise<void> {
-  const hello = (await (await fetch('hello')).json()) as Hello
+  const hello = (await answer(await fetch('hello'))) as Hello
   if (hello.protocol !== PROTOCOL)
     throw new Error(`这个页面和内核 ${hello.version} 不匹配（协议 ${PROTOCOL} 对 ${hello.protocol}），请刷新页面`)
   await new Promise<void>((resolve) => {

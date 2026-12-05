@@ -1,6 +1,6 @@
 /**
- * The pages the gateway itself serves, before a person reaches a project: an invite, signed in, and why a request was
- * turned away. They share the kernel's pairing page's look and code form (`codePage.ts`).
+ * The pages the gateway itself serves, before a person reaches a project: an invite, a project being readied or that
+ * did not open, and why a request was turned away. They share the kernel's pairing page's look and code form (`codePage.ts`).
  */
 import type { ServerResponse } from 'node:http'
 import { codePage, escape, sendPage } from '../codePage'
@@ -29,9 +29,20 @@ export function invitePage(
   })
 }
 
-/** What a signed-in device sees at the server's root. */
-export function signedInPage(res: ServerResponse, person: string, server: string): void {
-  sendPage(res, 200, server, `<h1>已登录</h1><p>${escape(person)}，这台设备已经登录 ${escape(server)}。</p>`)
+/** A project whose kernel is starting: the page asks again every 2 s, and is the project once it is ready. */
+export function preparingPage(res: ServerResponse, project: string): void {
+  res.setHeader('retry-after', '2')
+  sendPage(res, 503, project, `<h1>正在准备这个项目</h1><p>${escape(project)} 马上就好。</p>`, 'setTimeout(()=>location.reload(),2000)')
+}
+
+/** A project whose kernel did not start, with why and a button that starts it again at `retry`. */
+export function failedPage(res: ServerResponse, project: string, why: string, retry: string): void {
+  sendPage(
+    res,
+    503,
+    project,
+    `<h1>项目没能打开</h1><p>${escape(why)}</p><form action="${escape(retry)}"><input type="hidden" name="retry"><button>重试</button></form>`,
+  )
 }
 
 /** Why a request was turned away, for a person who opened it in a browser. */

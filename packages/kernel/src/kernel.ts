@@ -166,6 +166,16 @@ interface CommonOptions {
    */
   principalHeader?: boolean
   /**
+   * The project this kernel opens at start and the only one it opens, as a server runs a kernel per project: opening
+   * another is refused, rather than switching the project under everyone else at its pages.
+   */
+  project?: string
+  /**
+   * Hears how many runs, queued or running, and agent turns are under way whenever either number changes, so a server
+   * keeps the kernel up while they are.
+   */
+  busyChanged?(busy: { runs: number; turns: number }): void
+  /**
    * The kernel's built folder (`dist/`) it runs from, which the worker bundle for remote machines is made of; without
    * it, as when run from source, no machine can be set up over SSH.
    */
@@ -871,6 +881,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   /** Opens the project in `dir`, as the person `account` asked, whose last and recent projects it becomes. */
   async function openProject(dir: string, name: string, account: string): Promise<void> {
     const at = resolve(dir)
+    if (options.project !== undefined && at !== resolve(options.project))
+      throw new KernelError('refused', '在服务器上，每个项目在自己的页面里打开')
     // The open project's lock is this kernel's already. Another's is taken before the project is read, so a second
     // kernel never writes it too, and let go when it does not open.
     const unlock = locked?.dir === at ? null : await lockProject(at)
@@ -1107,6 +1119,19 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     },
   }
 
+  const { busyChanged } = options
+  if (busyChanged) {
+    // Heard before the project opens, as the runs it picks up again count too.
+    const busy = { runs: 0, turns: 0 }
+    const tell = (runs: number, turns: number) => {
+      if (runs === busy.runs && turns === busy.turns) return
+      Object.assign(busy, { runs, turns })
+      busyChanged({ runs, turns })
+    }
+    kernel.on('runs', (runs) => tell(runs.filter((r) => r.state !== 'failed').length, busy.turns))
+    kernel.on('agent', (agent) => tell(busy.runs, agent.running.length))
+  }
+
   await mkdir(dataDir, { recursive: true })
   await shares.load()
   await principals.load()
@@ -1121,7 +1146,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     // Before the project opens, so a run it picks up on a machine finds that machine's backends.
     await machines.sync()
     let opened = false
-    if (last) {
+    if (options.project !== undefined) {
+      await openProject(options.project, basename(options.project), OWNER)
+      opened = true
+    } else if (last) {
       try {
         await openProject(last, basename(last), OWNER)
         opened = true
