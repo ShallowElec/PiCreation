@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import type { GenerateRequest } from '@picreation/plugin-api'
 import { APP_MANIFEST } from './appManifest'
+import { OWNER } from './auth'
 import { Backends, type BackendCalls, type Call } from './backend'
 import { codec } from './codec'
 import { Components } from './components'
@@ -20,7 +21,7 @@ import { PluginManager, type PluginManagerOptions } from './pluginManager'
 import { PrefsStore } from './prefs'
 import { ProcessSupervisor, READY_TIMEOUT_MS } from './processes'
 import { RequestFolders } from './requestFolders'
-import { keychainVault, vaultWithoutKeychain, type Keychain, type SecretStore, type Secrets } from './secrets'
+import { keychainVault, personVault, vaultWithoutKeychain, type Keychain, type SecretStore, type Secrets } from './secrets'
 import type { PluginEvent, Plugins } from './shared/api'
 import { DEFAULT_NET } from './shared/prefs'
 import { appKey } from './ssh/keys'
@@ -427,8 +428,8 @@ export function activate(context) {
     const vault: SecretStore = { load: async () => ({}), save: async (secrets) => void saved.push(await held.then(() => secrets)) }
     const { plugins } = await start({ keys: 'export function activate() {}' }, { vault })
     const both = Promise.all([
-      plugins.saveCredential('test.keys', 'apiKey', 'sk-plugin'),
-      plugins.agentSecrets().set('picreation.agent.credentials', { anthropic: '{"type":"api_key"}' }),
+      plugins.saveCredential('test.keys', 'apiKey', 'sk-plugin', OWNER),
+      plugins.agentSecrets(OWNER).set('picreation.agent.credentials', { anthropic: '{"type":"api_key"}' }),
     ])
     release()
     await both
@@ -438,13 +439,33 @@ export function activate(context) {
     })
   })
 
+  it.each<[string, Partial<PluginManagerOptions>, string, string | null]>([
+    ['on a single-user kernel, holds the owner’s key saved', {}, OWNER, 'sk-0123456789'],
+    [
+      'on a server, holds no person’s key, which comes only with calls made for them',
+      { people: (account) => personVault(join(dir, 'people', account)) },
+      'ann',
+      null,
+    ],
+  ])('a plugin’s process %s', async (_, options, account, held) => {
+    const source = `export function activate(context) {
+  context.handle('held', () => context.credentials.get('apiKey') ?? null)
+}`
+    const { plugins } = await start({ keys: source }, options)
+    await plugins.saveCredential('test.keys', 'apiKey', 'sk-0123456789', account)
+    expect([await plugins.pluginCall('test.keys', 'held', []), plugins.credentialsOf('test.keys', account).values]).toEqual([
+      held,
+      { apiKey: 'sk-0123456789' },
+    ])
+  })
+
   it.each([
     ['the last four characters of a long key', 'sk-0123456789abcd', 'abcd'],
     ['nothing of a key so short that four characters would give much of it away', 'sk-12345', null],
   ])('a saved secret’s hint is %s', async (_, key, hint) => {
     const { plugins } = await start({ keys: 'export function activate() {}' })
-    await plugins.saveCredential('test.keys', 'apiKey', key)
-    expect(plugins.credentialHint('test.keys', 'apiKey')).toBe(hint)
+    await plugins.saveCredential('test.keys', 'apiKey', key, OWNER)
+    expect(plugins.credentialHint('test.keys', 'apiKey', OWNER)).toBe(hint)
   })
 
   it.each([
@@ -459,7 +480,7 @@ export function activate(context) {
     const vault: SecretStore = { load: async () => stored, save: async () => {} }
     const { plugins } = await start({ keys: 'export function activate() {}' }, { vault })
     await plugins.loadSecrets()
-    expect(plugins.credentialHint(plugin, key)).toBeNull()
+    expect(plugins.credentialHint(plugin, key, OWNER)).toBeNull()
   })
 
   it('a start without the keychain that keeps the secrets says so, and makes no new SSH key over them', async () => {

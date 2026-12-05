@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { JobState, Made } from '@picreation/plugin-api'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { OWNER } from '../auth'
 import { Backends } from '../backend'
 import { serve, type Server } from '../http'
 import { createKernel, type Kernel } from '../kernel'
@@ -122,7 +123,7 @@ async function connected(t: Swapping): Promise<{ backends: Backends; machine: Ma
     () => undefined,
     requests,
   )
-  backends.remember({}, async () => undefined)
+  backends.remember({ get: () => ({}), save: async () => undefined })
   backends.attach([], {
     check: async () => ({ ok: true }),
     describe: async () => null,
@@ -154,7 +155,7 @@ async function connected(t: Swapping): Promise<{ backends: Backends; machine: Ma
     await requests.close()
   })
   machine.start()
-  await vi.waitFor(() => expect(backends.info().backends.find((b) => b.id === `fake@${machine.id}`)?.ready).toBe(true), WAIT)
+  await vi.waitFor(() => expect(backends.info(OWNER).backends.find((b) => b.id === `fake@${machine.id}`)?.ready).toBe(true), WAIT)
   return { backends, machine }
 }
 

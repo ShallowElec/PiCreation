@@ -5,9 +5,13 @@
  * opens; without one, `vaultWithoutKeychain` keeps an encrypted file in the data folder.
  */
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID, scryptSync } from 'node:crypto'
-import { access, link, open, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { closeSync, fstatSync, linkSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { access, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir, hostname, userInfo } from 'node:os'
+import { basename, dirname, join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
+import { Held, takeLock } from './lock'
 import { KernelError } from './shared/rpc'
 
 /** Every plugin's credentials, by plugin id, then by the key its manifest gives them. */
@@ -40,73 +44,177 @@ const [SALT, IV, TAG] = [16, 12, 16]
  * programs as this user can still read them, which only an OS keychain prevents.
  */
 export function machineVault(file: string, seed: () => Promise<string> = machine): SecretStore {
-  const keyFor = async (salt: Buffer) => scryptSync(await seed(), salt, 32)
   return {
     async load() {
       const data = await readFile(file).catch((error: NodeJS.ErrnoException) => {
         if (error.code === 'ENOENT') return null
         throw error
       })
-      if (!data) return {}
-      if (data[0] !== VERSION) throw new Error(`the credentials file has version ${data[0]}, this app reads ${VERSION}`)
-      const salt = data.subarray(1, 1 + SALT)
-      const iv = data.subarray(1 + SALT, 1 + SALT + IV)
-      const tag = data.subarray(1 + SALT + IV, 1 + SALT + IV + TAG)
-      const decipher = createDecipheriv('aes-256-gcm', await keyFor(salt), iv)
-      decipher.setAuthTag(tag)
-      const text = Buffer.concat([decipher.update(data.subarray(1 + SALT + IV + TAG)), decipher.final()]).toString('utf8')
-      return secretsSchema.parse(JSON.parse(text))
+      return data ? unseal(data, await seed()) : {}
     },
     async save(secrets) {
-      const salt = randomBytes(SALT)
-      const iv = randomBytes(IV)
-      const cipher = createCipheriv('aes-256-gcm', await keyFor(salt), iv)
-      const body = Buffer.concat([cipher.update(JSON.stringify(secrets), 'utf8'), cipher.final()])
-      // Readable by this user only, and replaced whole so a crash never leaves half a file.
-      const temp = `${file}.${randomUUID()}.tmp`
-      await writeFile(temp, Buffer.concat([Buffer.of(VERSION), salt, iv, cipher.getAuthTag(), body]), { mode: 0o600 })
-      await rename(temp, file)
+      await replace(file, seal(secrets, await seed()))
     },
   }
+}
+
+/** `secrets` encrypted with a key made from `seed` and a salt of their own, as a vault file holds them. */
+function seal(secrets: Secrets, seed: string): Buffer {
+  const salt = randomBytes(SALT)
+  const iv = randomBytes(IV)
+  const cipher = createCipheriv('aes-256-gcm', scryptSync(seed, salt, 32), iv)
+  const body = Buffer.concat([cipher.update(JSON.stringify(secrets), 'utf8'), cipher.final()])
+  return Buffer.concat([Buffer.of(VERSION), salt, iv, cipher.getAuthTag(), body])
+}
+
+/** The secrets `seal` made `data` of with `seed`; throws for a file another seed made, or one changed since. */
+function unseal(data: Buffer, seed: string): Secrets {
+  if (data[0] !== VERSION) throw new Error(`the credentials file has version ${data[0]}, this app reads ${VERSION}`)
+  const salt = data.subarray(1, 1 + SALT)
+  const iv = data.subarray(1 + SALT, 1 + SALT + IV)
+  const tag = data.subarray(1 + SALT + IV, 1 + SALT + IV + TAG)
+  const decipher = createDecipheriv('aes-256-gcm', scryptSync(seed, salt, 32), iv)
+  decipher.setAuthTag(tag)
+  const text = Buffer.concat([decipher.update(data.subarray(1 + SALT + IV + TAG)), decipher.final()]).toString('utf8')
+  return secretsSchema.parse(JSON.parse(text))
+}
+
+/** Puts `data` in `file`, readable by this user only, and replaced whole so a crash never leaves half a file. */
+async function replace(file: string, data: Buffer): Promise<void> {
+  const temp = `${file}.${randomUUID()}.tmp`
+  await writeFile(temp, data, { mode: 0o600 })
+  await rename(temp, file)
 }
 
 const KEY_BYTES = 32
 
 /**
- * A vault key kept in `file` instead of one made from this machine, so the secrets open wherever the data goes with it,
- * as a server's do in a new container. The file holds 32 random bytes, readable by this user only, made on first use; one
- * of another length, or that others may read, is refused.
+ * The vault key kept in `file`: 32 random bytes, readable by this user only, made on first use; one of another length,
+ * or that others may read, is refused. Read at once, as a person's vault is read where the kernel answers at once.
  */
-export function keyFile(file: string): () => Promise<string> {
-  const read = async () => {
-    const handle = await open(file, 'r')
+function readKey(file: string): string {
+  const read = () => {
+    const handle = openSync(file, 'r')
     try {
-      const { mode } = await handle.stat()
       // Anyone who can read the key opens the vault; Windows has no such bits to check.
-      if (process.platform !== 'win32' && (mode & 0o077) !== 0)
+      if (process.platform !== 'win32' && (fstatSync(handle).mode & 0o077) !== 0)
         throw new Error(`the vault key ${file} can be read by other users; make it readable by this user only (chmod 600)`)
-      const key = await handle.readFile()
+      const key = readFileSync(handle)
       // An empty or cut-short key would still encrypt, under a key anyone could guess.
       if (key.length !== KEY_BYTES) throw new Error(`the vault key ${file} has ${key.length} bytes, not ${KEY_BYTES}`)
       return key.toString('base64')
     } finally {
-      await handle.close()
+      closeSync(handle)
     }
   }
-  return () =>
-    read().catch(async (error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error
-      // Written whole, then linked into place, which fails if it is there: of two starts making it at once, one key is
-      // kept and both read it, never a half-written file.
-      const temp = `${file}.${randomUUID()}.tmp`
-      await writeFile(temp, randomBytes(KEY_BYTES), { mode: 0o600 })
-      await link(temp, file)
-        .catch((made: NodeJS.ErrnoException) => {
-          if (made.code !== 'EEXIST') throw made
-        })
-        .finally(() => rm(temp, { force: true }))
-      return read()
-    })
+  try {
+    return read()
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  }
+  // Written whole, then linked into place, which fails if it is there: of two starts making it at once, one key is kept
+  // and both read it, never a half-written file.
+  const temp = `${file}.${randomUUID()}.tmp`
+  writeFileSync(temp, randomBytes(KEY_BYTES), { mode: 0o600 })
+  try {
+    linkSync(temp, file)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+  } finally {
+    rmSync(temp, { force: true })
+  }
+  return read()
+}
+
+/**
+ * A vault key kept in `file` instead of one made from this machine, so the secrets open wherever the data goes with it,
+ * as a server's do in a new container (`readKey`).
+ */
+export function keyFile(file: string): () => Promise<string> {
+  return async () => readKey(file)
+}
+
+/** One person's secrets as the kernel uses them: read at once, changed one change after another. */
+export interface Vault {
+  /** The secrets kept now. */
+  read(): Secrets
+  /** Saves `change` of the secrets kept now, after the changes asked for before it, and answers what it saved. */
+  change(change: (secrets: Secrets) => Secrets): Promise<Secrets>
+}
+
+/** How long a change waits for another kernel's change of the same vault, which takes milliseconds, and how often it looks. */
+const VAULT_WAIT_MS = 5000
+const VAULT_RETRY_MS = 20
+
+/**
+ * The vault of one person on a server, in their folder `dir`: `vault/credentials.bin`, keyed by `vault.key` beside it
+ * (`readKey`), never by the machine, so it opens in a new container. Every project kernel the person has open reads and
+ * writes it: a change re-reads the file under the lock `vault/.lock`, changes it and replaces it whole, so two kernels
+ * saving different keys at once both keep theirs, and a read takes the file afresh once another kernel replaced it.
+ */
+export function personVault(dir: string): Vault {
+  const file = join(dir, 'vault', 'credentials.bin')
+  const key = join(dir, 'vault.key')
+  let kept: { secrets: Secrets; of: string } = { secrets: {}, of: '' }
+  /** Which file is there: each change puts a new one in its place, so its inode tells one from the next. */
+  const version = () => {
+    try {
+      const { ino, mtimeMs, size } = statSync(file)
+      return `${ino}:${mtimeMs}:${size}`
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return ''
+      throw error
+    }
+  }
+  const read = (): Secrets => {
+    const of = version()
+    if (of !== kept.of) kept = { secrets: of ? unseal(readFileSync(file), readKey(key)) : {}, of }
+    return kept.secrets
+  }
+  /** The lock, once another kernel changing the vault has let it go. */
+  const locked = async (): Promise<() => Promise<void>> => {
+    for (const deadline = Date.now() + VAULT_WAIT_MS; ; await delay(VAULT_RETRY_MS)) {
+      try {
+        return await takeLock(join(dir, 'vault', '.lock'), false)
+      } catch (error) {
+        if (!(error instanceof Held) || Date.now() > deadline) throw error
+      }
+    }
+  }
+  let changing: Promise<unknown> = Promise.resolve()
+  return {
+    read,
+    change(change) {
+      const changed = changing.then(async () => {
+        await mkdir(dirname(file), { recursive: true })
+        const unlock = await locked()
+        try {
+          const next = change(read())
+          await replace(file, seal(next, readKey(key)))
+          kept = { secrets: next, of: version() }
+          return next
+        } finally {
+          await unlock()
+        }
+      })
+      changing = changed.catch(() => undefined)
+      return changed
+    },
+  }
+}
+
+/**
+ * The vault of each account on a server, in its folder under `people` (`<people>/<account>/`, `personVault`); null for
+ * an account that is not one plain folder name there, so none reaches another's folder or one outside.
+ */
+export function peopleVaults(people: string): (account: string) => Vault | null {
+  const vaults = new Map<string, Vault>()
+  return (account) => {
+    if (!account || basename(account) !== account || account === '.' || account === '..') return null
+    const vault = vaults.get(account) ?? personVault(join(people, account))
+    vaults.set(account, vault)
+    return vault
+  }
 }
 
 /** An OS keychain's encryption, as a shell offers it: only this user, on this computer, can decrypt what it made. */

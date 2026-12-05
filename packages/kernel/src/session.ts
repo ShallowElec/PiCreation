@@ -59,6 +59,12 @@ function spentOn(results: Result[]): Cost | undefined {
   return sumCosts(results.flatMap((r) => r.made?.cost ?? []))[0]
 }
 
+/** `job` for `account`, whose keys it signs in with, when one is named. */
+const forAccount = (job: Job, account: string | undefined): Job => (account === undefined ? job : { ...job, account })
+
+/** `kept`'s job as it runs: for the account that started it, which is kept once with the run, as its origin's. */
+const forRun = ({ job, origin }: KeptRun): Job => forAccount(job, origin?.account)
+
 /**
  * What a session needs from the backends: something to run its jobs, a check of a job before it runs, whether a model
  * has a price, the edit steps the plugins contribute, an engine task to run, the recipe a new picture would get, which
@@ -334,11 +340,14 @@ export class Session {
     }
   }
 
-  /** Whether `node` would run as it is now, or with `recipe` instead of its own, by the backend's own check. */
-  check(node: string, recipe?: Recipe): Promise<CheckResult> {
+  /**
+   * Whether `node` would run for `account` as it is now, or with `recipe` instead of its own, by the backend's own
+   * check, with their keys.
+   */
+  check(node: string, account: string | undefined, recipe?: Recipe): Promise<CheckResult> {
     const job = this.#job(node)
     if (typeof job === 'string') return Promise.resolve({ ok: false, reason: job })
-    return this.#backends.check(recipe ? { ...job, recipe } : job, (asset) => this.project.assetPath(asset))
+    return this.#backends.check(forAccount(recipe ? { ...job, recipe } : job, account), (asset) => this.project.assetPath(asset))
   }
 
   /**
@@ -347,19 +356,20 @@ export class Session {
    * edit steps, what `checkSteps` says the steps out of date would cost, up to the first that cannot run, where the run
    * stops. For making it, only a priced model is checked, since a check can take seconds (an engine still loading) and
    * a free run cannot take the spend anywhere. Edit steps are always checked: a step may draw on a priced model of its
-   * own, whatever the recipe's. A check that fails adds nothing: the run itself reports what goes wrong.
+   * own, whatever the recipe's. A check that fails adds nothing: the run itself reports what goes wrong. Checked as a
+   * run for `account` would be.
    */
-  async estimate(node: string, kind: RunKind, recipe?: Recipe): Promise<Cost[]> {
+  async estimate(node: string, kind: RunKind, account: string | undefined, recipe?: Recipe): Promise<Cost[]> {
     if (kind === 'generate') {
       const job = this.#job(node)
-      const cost = typeof job === 'string' ? null : await estimate(recipe ? { ...job, recipe } : job, this.#pricing)
+      const cost = typeof job === 'string' ? null : await estimate(forAccount(recipe ? { ...job, recipe } : job, account), this.#pricing)
       return cost ? [cost] : []
     }
     const p = readImage(this.bus.document.nodes[node])
     if (!p) return []
     const stale = new Set(staleSteps(stepChain(p)).map((l) => l.step.id))
     const costs: Cost[] = []
-    for (const check of await this.checkSteps(node).catch(() => [])) {
+    for (const check of await this.checkSteps(node, account).catch(() => [])) {
       if (!stale.has(check.id)) continue
       if (check.blocker) break
       costs.push(...check.costs)
@@ -369,36 +379,44 @@ export class Session {
 
   /**
    * What picture `node` would run as now, with the inputs that have a picture and its edit steps that are on, and why
-   * it would not run, when it would not: a draft is shown as far as it goes.
+   * it would not run, when it would not: a draft is shown as far as it goes. As it would run for `account`.
    */
-  async pipeline(node: string): Promise<PipelineInfo> {
+  async pipeline(node: string, account: string | undefined): Promise<PipelineInfo> {
     const doc = this.bus.document
     const p = readImage(doc.nodes[node])
     if (!p?.recipe) throw new Error(p ? '导入的图没有生成流程' : '这不是一张图')
     const inputs = currentInputs(doc, node).filter((i): i is Input => i.asset !== null)
     const blocker = runBlocker(doc, node)
-    const sent = await this.#backends.pipeline({ node, recipe: p.recipe, inputs }, (asset) => this.project.assetPath(asset))
+    const job = forAccount({ node, recipe: p.recipe, inputs }, account)
+    const sent = await this.#backends.pipeline(job, (asset) => this.project.assetPath(asset))
     return { ...sent, ...(blocker ? { blocker } : {}), inputs, steps: p.steps.filter((s) => s.on) }
   }
 
   /**
-   * What each of picture `node`'s edit steps would do as they are now, in order, each from the output the one before
-   * it would make: why it cannot run, the size it makes, what its engine calls cost and who runs them.
+   * What each of picture `node`'s edit steps would do as they are now for `account`, in order, each from the output the
+   * one before it would make: why it cannot run, the size it makes, what its engine calls cost and who runs them.
    */
-  async checkSteps(node: string): Promise<StepCheck[]> {
+  async checkSteps(node: string, account: string | undefined): Promise<StepCheck[]> {
     const p = readImage(this.bus.document.nodes[node])
     if (!p) return []
     const base = currentResult(p)
-    return this.#backends.steps.check(this.#stepJob(p, base ? stepInput(base) : null, p.steps))
+    const job = this.#stepJob(p, base ? stepInput(base) : null, p.steps)
+    return this.#backends.steps.check(account === undefined ? job : { ...job, account })
   }
 
   /**
    * A mask of the object at `points` in picture `asset`, as the engine task `segment` selects it, stored as a new asset:
    * white on black, gray, at the picture's size. Nothing is kept between calls: each click of a selection sends all its
    * points again, and a backend whose model encodes the picture once keeps that itself. The model may be a cloud one
-   * that charges for each click, so the task is handed to `pay`, which puts it through the budget gate.
+   * that charges for each click, so the task is handed to `pay`, which puts it through the budget gate. It runs for
+   * `account`, with their keys.
    */
-  async selectObject(asset: string, points: readonly ObjectPoint[], pay: (spend: Spend) => Promise<unknown>): Promise<string> {
+  async selectObject(
+    asset: string,
+    points: readonly ObjectPoint[],
+    pay: (spend: Spend) => Promise<unknown>,
+    account: string | undefined,
+  ): Promise<string> {
     const path = this.project.assetPath(asset)
     if (!path) throw new KernelError('not-found', `no asset ${asset}`)
     const { width, height } = await pictureSize(path)
@@ -411,6 +429,7 @@ export class Session {
       params: { points: points.map((p) => ({ x: p.x * width, y: p.y * height, include: p.include })) },
       width,
       height,
+      ...(account === undefined ? {} : { account }),
     }
     const dir = await mkdtemp(join(tmpdir(), 'picreation-segment-'))
     try {
@@ -521,7 +540,7 @@ export class Session {
       this.runs.spent(run, spent)
       return
     }
-    void estimate(kept.job, this.#pricing).then((cost) => {
+    void estimate(forRun(kept), this.#pricing).then((cost) => {
       if (cost) this.runs.estimated(run, cost)
     })
   }
@@ -533,7 +552,7 @@ export class Session {
       // The queue calls a run when it starts it, so each request's time counts from then or from the last one stored.
       // A monotonic clock, because the wall clock can step back mid-request and give a negative time.
       let since = performance.now()
-      await this.#runner.generate(kept.job, {
+      await this.#runner.generate(forRun(kept), {
         signal,
         progress,
         preview,
@@ -543,7 +562,7 @@ export class Session {
           this.#keep(kept)
         },
         made: async (index, made) => {
-          const results = await this.#store(kept.job, made, Date.now(), Math.round(performance.now() - since))
+          const results = await this.#store(forRun(kept), made, Date.now(), Math.round(performance.now() - since))
           since = performance.now()
           const { job, origin } = kept
           kept = { job, results: [...kept.results, ...results], index: index + 1, ...(origin ? { origin } : {}) }

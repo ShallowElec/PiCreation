@@ -1,5 +1,6 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { BackendSummary, CredentialInfo, EnvInfo, PluginInfo, Session } from '@picreation/kernel/shared/api'
+import { ROLES } from '@picreation/kernel/shared/auth'
 import { defaultRecipe } from '@picreation/kernel/shared/image'
 import type { LibraryItem, LibraryState } from '@picreation/plugin-api'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -165,4 +166,40 @@ it('a pasted key is saved, then checked', async () => {
   expect(saved).toHaveBeenCalledWith('acme.engine', 'apiKey', 'sk-pasted-0123456789')
   expect(checked).toHaveBeenCalledWith('e')
   expect(saved.mock.invocationCallOrder[0]).toBeLessThan(checked.mock.invocationCallOrder[0]!)
+})
+
+it('a member’s page shows the cloud platforms only, with a key field for those that are theirs to key', () => {
+  const plugin = (id: string, enabled: boolean, title: string): Partial<PluginInfo> => ({
+    id,
+    name: id,
+    dir: `/plugins/${id}`,
+    enabled,
+    settings: [],
+    credentials: [{ plugin: id, key: 'apiKey', type: 'secret', title, saved: false }],
+  })
+  const backend = (id: string, plugin: string, cloud: boolean) => ({ id, name: id, plugin, cloud, ready: true, offers: {} })
+  const session = {
+    document: { nodes: {}, edges: {} },
+    runs: [],
+    llmSpent: [],
+    backend: {
+      models: [],
+      backends: [backend('本机甲', 'acme.local', false), backend('平台甲', 'acme.cloud', true), backend('平台乙', 'acme.off', true)],
+    },
+    plugins: {
+      plugins: [plugin('acme.local', true, '本机令牌'), plugin('acme.cloud', true, '甲的密钥'), plugin('acme.off', false, '乙的密钥')],
+    },
+    contributions: { entries: [] },
+    components: [],
+    envs: [],
+    gpu: { devices: [] },
+    preferences: {},
+    principal: { scopes: [...ROLES.member] },
+  }
+  const shown = mount(<Engines store={new Store(session as unknown as Session, { state: 'idle' })} />)
+  const text = shown.text()
+  expect(['本机甲', '平台甲', '平台乙', '运行环境'].map((part) => text.includes(part))).toEqual([false, true, true, false])
+  const fields = shown.tagged('input').map((a) => a['aria-label'])
+  const unavailable = shown.tagged('button').filter((a) => a['aria-disabled'] === 'true')
+  expect([fields.includes('甲的密钥'), fields.includes('乙的密钥'), unavailable.length]).toEqual([true, false, 1])
 })

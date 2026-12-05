@@ -67,7 +67,8 @@ function project(going: string[] = [], spent = 0, llm: Cost[] = [], charged: Rec
         entries.push(entry)
       },
     },
-    estimate: async (node: string, kind: RunKind, planned?: Recipe) => (planned ? [yuan(planned.count)] : (costs[`${kind}:${node}`] ?? [])),
+    estimate: async (node: string, kind: RunKind, _account: string | undefined, planned?: Recipe) =>
+      planned ? [yuan(planned.count)] : (costs[`${kind}:${node}`] ?? []),
     charged: (node) => charged[node] ?? [],
     runSteps: (node, _origin, cost) => {
       queued.push(`steps:${node}`)
@@ -332,12 +333,12 @@ describe('SpendGate', () => {
     let held = false
     const slow: Spending = {
       ...session,
-      estimate: async (node, kind) => {
+      estimate: async (node, kind, account) => {
         if (held && node === 'b') {
           reached()
           await checked
         }
-        return session.estimate(node, kind)
+        return session.estimate(node, kind, account)
       },
     }
     const asked: AskRequest[] = []

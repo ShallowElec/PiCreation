@@ -39,7 +39,8 @@ import type { PythonEnvs } from './pythonEnvs'
 import { discoverPlugins, fileInside, type FoundPlugin, type PluginProblem } from './plugins'
 import type { PrefsStore } from './prefs'
 import { newer } from './runtimes'
-import { KeychainNeeded, type SecretStore, type Secrets } from './secrets'
+import { OWNER } from './auth'
+import { KeychainNeeded, type SecretStore, type Secrets, type Vault } from './secrets'
 import type { KeyVault } from './ssh/keys'
 import type {
   CatalogPlugin,
@@ -145,8 +146,13 @@ export interface PluginManagerOptions {
   requests: Pick<RequestFolders, 'of' | 'root'>
   /** What plugins install and update from, and its block list. */
   catalog: Pick<PluginCatalog, 'entries' | 'entry' | 'blocked' | 'download' | 'generated'>
-  /** Where plugins' credentials are kept. */
+  /** Where the kernel's own secrets are kept, and on a single-user kernel the plugins' credentials and agent logins. */
   vault: SecretStore
+  /**
+   * Each person's vault of credentials and agent logins, by account, on a server's kernel; null for an account that has
+   * none. Their keys then go to a plugin's process only with the calls made for them, never as its `context.credentials`.
+   */
+  people?: (account: string) => Vault | null
   prefs: PrefsStore
   logs: Logs
   components: Components
@@ -205,6 +211,8 @@ export class PluginManager {
   #secrets: Secrets = {}
   /** The last save of the vault; the next waits for it and starts from what it saved, so no save undoes another. */
   #saving: Promise<unknown> = Promise.resolve()
+  /** The kernel's own vault as a person's, the one every account of a single-user kernel has. */
+  readonly #own: Vault = { read: () => this.#secrets, change: (change) => this.#save(change) }
   readonly #gates = new Map<string, EventGate>()
   /** Built-in and installed plugins whose version the catalog blocks, with why, from the last look. */
   #blocked = new Map<string, string>()
@@ -318,34 +326,58 @@ export class PluginManager {
       }))
   }
 
-  /** The credentials a plugin declares, with whether each is saved; a secret's value never leaves the kernel. */
-  credentialsInfo(plugin: string): CredentialInfo[] {
+  /**
+   * The vault of `account`'s credentials: on a server each person's own, none for a call that names no one, so it
+   * never reaches anyone's keys; on a single-user kernel the owner's, which a call naming no one is, and none for any
+   * other account, which only a gateway in front of it could name.
+   */
+  #vaultOf(account: string | undefined): Vault | null {
+    const { people } = this.#o
+    if (people) return account === undefined ? null : people(account)
+    return account === undefined || account === OWNER ? this.#own : null
+  }
+
+  /** What `account` saved for `plugin`; nothing for a namespace the vault does not hold as its own. */
+  #saved(plugin: string, account: string | undefined): Record<string, string> {
+    const secrets = this.#vaultOf(account)?.read() ?? {}
+    return (Object.hasOwn(secrets, plugin) ? secrets[plugin] : undefined) ?? {}
+  }
+
+  /** The credentials a plugin declares, with whether `account` saved each; a secret's value never leaves the kernel. */
+  credentialsInfo(plugin: string, account: string | undefined): CredentialInfo[] {
+    const saved = this.#saved(plugin, account)
     return this.#o.contributions
       .list('credentials')
       .filter((e) => e.plugin === plugin)
       .map(({ id: key, data: c }) => {
-        const value = this.#secrets[plugin]?.[key]
+        const value = Object.hasOwn(saved, key) ? saved[key] : undefined
         return { plugin, key, ...c, saved: value !== undefined, ...(c.type === 'text' && value !== undefined ? { value } : {}) }
       })
   }
 
   /**
-   * The last four characters of a saved secret, so the user can tell which key is saved without the key coming back to
-   * a page; null when none is saved, or when it is so short that four characters would give much of it away. Only a
-   * secret the plugin declares: the vault also holds the built-in agent's logins, which no page may read any part of.
+   * The last four characters of a secret `account` saved, so they can tell which key is saved without the key coming
+   * back to a page; null when none is saved, or when it is so short that four characters would give much of it away.
+   * Only a secret the plugin declares: the vault also holds the built-in agent's logins, which no page may read any
+   * part of.
    */
-  credentialHint(plugin: string, key: string): string | null {
+  credentialHint(plugin: string, key: string, account: string): string | null {
     if (this.#o.contributions.get('credentials', plugin, key)?.data.type !== 'secret') return null
-    const saved = this.#secrets[plugin]
-    const value = saved && Object.hasOwn(saved, key) ? saved[key] : undefined
+    const saved = this.#saved(plugin, account)
+    const value = Object.hasOwn(saved, key) ? saved[key] : undefined
     return value !== undefined && value.length >= HINT_MIN_LENGTH ? value.slice(-4) : null
   }
 
-  /** What a backend's plugin gets with every call, and the first credential it needs that is missing. */
-  credentialsOf(plugin: string): PluginCredentials {
-    const fields = this.credentialsInfo(plugin)
+  /** What a backend's plugin gets with every call made for `account`, and the first credential it needs that is missing. */
+  credentialsOf(plugin: string, account: string | undefined): PluginCredentials {
+    const fields = this.credentialsInfo(plugin, account)
     const missing = fields.find((c) => !c.saved && !c.optional)
-    return { fields, values: { ...this.#secrets[plugin] }, ...(missing ? { missing: missing.title } : {}) }
+    return { fields, values: { ...this.#saved(plugin, account) }, ...(missing ? { missing: missing.title } : {}) }
+  }
+
+  /** What a plugin's process holds as `context.credentials`: on a server, none of anyone's. */
+  #pushed(plugin: string): Record<string, string> {
+    return this.#o.people ? {} : { ...this.#saved(plugin, OWNER) }
   }
 
   /** Every plugin found and where it stands, for the plugins section of settings. */
@@ -384,7 +416,8 @@ export class PluginManager {
                 : {}),
           ...(manifest.meta && errors ? { repair: { docs: manifest.meta.docs, errors } } : {}),
           settings: this.settingsOf(manifest.id),
-          credentials: this.credentialsInfo(manifest.id),
+          // The owner's, as the `plugins` channel carries them; each other person's page gets their own (`personal.ts`).
+          credentials: this.credentialsInfo(manifest.id, OWNER),
           processes: this.#o.processes.list(manifest.id),
           // A module, once imported, is kept by its address, as are the files it imports by relative paths: the version
           // in the path makes a page import a new version afresh, those files included.
@@ -516,7 +549,7 @@ export class PluginManager {
         entry,
         dataDir: join(dataDir, 'plugins', id),
         settings: prefs.value.plugins?.[id] ?? {},
-        credentials: { ...this.#secrets[id] },
+        credentials: this.#pushed(id),
         backends: this.#declared.filter((b) => b.plugin === id).map((b) => b.id),
         editSteps: contributions
           .list('editSteps', { enabled: true })
@@ -799,32 +832,38 @@ export class PluginManager {
     this.#o.changed(this.info())
   }
 
-  async saveCredential(plugin: string, key: string, value: string): Promise<void> {
+  /** `account`'s vault to save in; refused where they have none. */
+  #savingTo(account: string): Vault {
+    const vault = this.#vaultOf(account)
+    if (!vault) throw new KernelError('unavailable', '这台服务器没有保存个人密钥的位置')
+    return vault
+  }
+
+  async saveCredential(plugin: string, key: string, value: string, account: string): Promise<void> {
     if (!this.#o.contributions.get('credentials', plugin, key)) throw new KernelError('not-found', `no credential ${key} in ${plugin}`)
-    const saved = await this.#save((secrets) => {
+    await this.#savingTo(account).change((secrets) => {
       const { [key]: _replaced, ...others } = secrets[plugin] ?? {}
       return { ...secrets, [plugin]: value.trim() ? { ...others, [key]: value.trim() } : others }
     })
-    const values = saved[plugin] ?? {}
-    this.#hosts.get(plugin)?.credentials(values)
+    if (!this.#o.people) this.#hosts.get(plugin)?.credentials(this.#pushed(plugin))
     this.#o.changed(this.info())
     this.#o.backends.refresh()
   }
 
   /**
-   * The built-in agent's part of the vault, over the same copy and saves as the plugins' credentials. Its namespaces
+   * The built-in agent's part of `account`'s vault, over the same copy and saves as their credentials. Its namespaces
    * have three parts (`picreation.agent.*`) and a plugin id two, so no plugin is ever handed one of them.
    */
-  agentSecrets(): AgentSecrets {
+  agentSecrets(account: string): AgentSecrets {
     const own = (namespace: string) => {
       if (!namespace.startsWith(AGENT_SECRETS)) throw new Error(`the agent keeps no secrets under ${namespace}`)
       return namespace
     }
     return {
-      get: async (namespace) => ({ ...this.#secrets[own(namespace)] }),
+      get: async (namespace) => ({ ...this.#saved(own(namespace), account) }),
       set: async (namespace, entries) => {
         const key = own(namespace)
-        await this.#save((secrets) => ({ ...secrets, [key]: entries }))
+        await this.#savingTo(account).change((secrets) => ({ ...secrets, [key]: entries }))
       },
     }
   }

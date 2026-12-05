@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { ModelEntry } from '@picreation/plugin-api'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { OWNER } from './auth'
 import { Backends, type BackendCalls } from './backend'
 import { hasModel, neededModels } from './bundle'
 import { FORMAT } from './formats'
@@ -329,7 +330,7 @@ describe('the sample board', () => {
         schedulers: [],
         controls: [],
       })
-      const info = backends.info()
+      const info = backends.info(OWNER)
       expect(report.models.map((m) => hasModel(m, info, library))).toEqual([true])
       const recipes = Object.values((await app.session()).document.nodes).map((n) => readImage(n)?.recipe)
       expect(recipes.length).toBeGreaterThan(0)

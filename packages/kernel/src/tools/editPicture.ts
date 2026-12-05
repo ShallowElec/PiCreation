@@ -102,7 +102,7 @@ function toolOf(offered: Contribution<'editSteps'>[], newId: () => string): Tool
         write(ctx, 'image.setSteps', { id: item, steps: [...kept, ...added] }, [item])
       }
       const chain = stepChain(pictureOf(ctx, item))
-      const checks = new Map((await ctx.session.checkSteps(item)).map((c) => [c.id, c]))
+      const checks = new Map((await ctx.session.checkSteps(item, ctx.account)).map((c) => [c.id, c]))
       const lines = stepsText(ctx, item, chain, checks, offered)
       if (!run) return { text: lines.join('\n') }
       // A run stops at the first step that cannot run, after paying for the ones before it; none is started instead.

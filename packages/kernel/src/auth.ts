@@ -12,7 +12,7 @@
  */
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { isAbsolute } from 'node:path'
+import { basename, isAbsolute, join, resolve } from 'node:path'
 import type { Actor, Effect } from '@picreation/core'
 import { z } from 'zod'
 import { writeAtomic } from './project'
@@ -116,9 +116,11 @@ const gatewaySchema = z.object({
 
 /**
  * The person `header` names, acting with what both they and `caller`, the launch token's holder, may do: a gateway
- * cannot hand out more than it holds. Their steps are `user:<account id>`, the same from each of their devices.
+ * cannot hand out more than it holds. Their steps are `user:<account id>`, the same from each of their devices. Their
+ * folder must be `<people>/<account id>`, beside which their vault is kept (`peopleVaults`): a header naming any other
+ * would let one person's page reach another's keys.
  */
-export function principalFor(header: string, caller: Principal): Principal {
+export function principalFor(header: string, caller: Principal, people: string): Principal {
   if (!/^[\x20-\x7e]*$/.test(header)) throw new KernelError('invalid', `${PRINCIPAL_HEADER} is JSON in ASCII, with \\u escapes`)
   let sent: unknown
   try {
@@ -130,6 +132,9 @@ export function principalFor(header: string, caller: Principal): Principal {
   const parsed = gatewaySchema.safeParse(sent)
   if (!parsed.success) throw new KernelError('invalid', z.prettifyError(parsed.error))
   const { account, scopes, root, granted } = parsed.data
+  const plain = basename(account.id) === account.id && account.id !== '.' && account.id !== '..'
+  if (!plain || resolve(root) !== join(resolve(people), account.id))
+    throw new KernelError('forbidden', `${PRINCIPAL_HEADER} names a folder that is not the person's own`)
   return {
     id: account.id,
     name: account.name,

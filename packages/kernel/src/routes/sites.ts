@@ -91,7 +91,7 @@ export function sitesRoutes({
   }
 
   /** What the page `url` offers, the kernel reading the site itself. */
-  async function offerAt(url: string): Promise<SiteStep> {
+  async function offerAt(url: string, account: string | undefined): Promise<SiteStep> {
     const all = await sites.sites()
     const match = matchPage(
       all.map((s) => s.rule),
@@ -99,15 +99,20 @@ export function sitesRoutes({
     )
     const entry = match && all.find((s) => s.rule.id === match.site)
     if (!match || !entry) return NONE
-    return shown(await drive(entry.rule, stepOf(entry, match), (await signIn(entry)) ?? {}))
+    return shown(await drive(entry.rule, stepOf(entry, match), (await signIn(entry, account)) ?? {}))
   }
 
   /**
    * The headers a download of `url` from the site signs in with, for that URL's origin only: the token wins, as it
    * signs in without handing the site's session cookies to the queue.
    */
-  async function signedIn(entry: SiteEntry, url: string, cookie: string | undefined): Promise<Pick<Wanted, 'headers'>> {
-    const credential = (await signIn(entry)) ?? (cookie ? { Cookie: cookie } : undefined)
+  async function signedIn(
+    entry: SiteEntry,
+    url: string,
+    cookie: string | undefined,
+    account: string | undefined,
+  ): Promise<Pick<Wanted, 'headers'>> {
+    const credential = (await signIn(entry, account)) ?? (cookie ? { Cookie: cookie } : undefined)
     return credential ? { headers: { [new URL(url).origin]: credential } } : {}
   }
 
@@ -136,8 +141,8 @@ export function sitesRoutes({
   })
 
   /** The offer of the page a lookup found; null when it found none or the page offers nothing. */
-  async function foundOffer(page: string | null): Promise<SiteOffer | null> {
-    const next = page === null ? NONE : await offerAt(page)
+  async function foundOffer(page: string | null, account: string | undefined): Promise<SiteOffer | null> {
+    const next = page === null ? NONE : await offerAt(page, account)
     return 'offer' in next ? next.offer : null
   }
 
@@ -150,25 +155,25 @@ export function sitesRoutes({
         return { ...shown, token: { plugin, credential, ...(help ? { help } : {}) } }
       }),
 
-    async siteStep(site, url, answers) {
+    async siteStep(site, url, answers, ctx) {
       const entry = await siteOf(site)
       const match = matchPage([entry.rule], url)
       if (!match) return NONE
-      const token = await signIn(entry)
+      const token = await signIn(entry, accountOf(ctx.principal))
       const next = stepOf(entry, match)
       return shown(token ? await drive(entry.rule, next, token) : await next(answers))
     },
 
-    siteOffer: offerAt,
+    siteOffer: (url, ctx) => offerAt(url, accountOf(ctx.principal)),
 
     reproduceExample(offer, index, cookie, ctx) {
       requireScope(ctx.principal, 'edit')
       return reproduceExample(examples(ctx), offer, index, cookie)
     },
 
-    lookupModel: async (hashes) => foundOffer(await updates.lookup(hashes)),
+    lookupModel: async (hashes, ctx) => foundOffer(await updates.lookup(hashes), accountOf(ctx.principal)),
 
-    identifyModel: async (id) => foundOffer(await updates.identify(id)),
+    identifyModel: async (id, ctx) => foundOffer(await updates.identify(id), accountOf(ctx.principal)),
 
     async adoptSiteSource(id, offerId) {
       const { offer, entry } = await offerWithSite(offerId)
@@ -182,15 +187,15 @@ export function sitesRoutes({
 
     checkModelUpdates: () => updates.check(),
 
-    async clearSiteLogin(site) {
+    async clearSiteLogin(site, ctx) {
       const { plugin, rule } = await siteOf(site)
       // Saving none removes the credential; the plugin's other credentials stay.
-      if (rule.auth) await plugins.saveCredential(plugin, rule.auth.credential, '')
+      if (rule.auth) await plugins.saveCredential(plugin, rule.auth.credential, '', accountOf(ctx.principal))
       // The site's downloads hold the token, or the window's cookie, in their headers, and downloads.json with them.
       await queue.forget(`site:${rule.id}`)
     },
 
-    async downloadModel({ offer: id, files: ids = [], group: groupId, cookie }) {
+    async downloadModel({ offer: id, files: ids = [], group: groupId, cookie }, ctx) {
       const { offer, entry } = await offerWithSite(id)
       const { rule } = entry
       const group = groupId === undefined ? undefined : offer.groups.find((g) => g.id === groupId)
@@ -239,7 +244,7 @@ export function sitesRoutes({
           ...(group ? { name: file.name, group: { id: group.id, name: offer.card.name } } : { name: offer.card.name }),
           ...(file.size !== undefined ? { size: file.size } : {}),
           ...(file.sha256 ? { sha256: file.sha256 } : {}),
-          ...(await signedIn(entry, file.url, cookie)),
+          ...(await signedIn(entry, file.url, cookie, accountOf(ctx.principal))),
           ...(folder ? { folder } : {}),
           model: {
             // A file's kind says what it is within the folder; the library works out what the folder is.
@@ -254,7 +259,7 @@ export function sitesRoutes({
       return result
     },
 
-    async captureDownload({ site, page, url, filename, cookie }) {
+    async captureDownload({ site, page, url, filename, cookie }, ctx) {
       const entry = await siteOf(site)
       const { rule } = entry
       const match = matchPage([rule], page)
@@ -268,7 +273,7 @@ export function sitesRoutes({
         urls: [file.url],
         file: target,
         name: file.name,
-        ...(await signedIn(entry, file.url, cookie)),
+        ...(await signedIn(entry, file.url, cookie, accountOf(ctx.principal))),
         model: { card, site: rule.name, page, siteId: rule.id },
       }
       return { queued: [queue.add(`site:${rule.id}`, wanted)], already: [] }
@@ -282,13 +287,13 @@ export function sitesRoutes({
       pageOf: async (site, { ref, sha256, autov2 }) =>
         Object.keys(ref).length ? updates.resolve(site, ref) : sha256 || autov2 ? updates.lookup({ sha256, autov2 }) : null,
       async offerAt(page) {
-        const next = await offerAt(page)
+        const next = await offerAt(page, accountOf(ctx.principal))
         return 'offer' in next ? sites.offer(next.offer.id) : undefined
       },
       download: async (offer, file, cookie) => handlers.downloadModel({ offer, files: [file], cookie }, ctx),
       models: () => library.list(),
-      backend: () => backends.info(),
-      base: () => defaultRecipe(settings(accountOf(ctx.principal)), backends.info()),
+      backend: () => backends.info(accountOf(ctx.principal)),
+      base: () => defaultRecipe(settings(accountOf(ctx.principal)), backends.info(accountOf(ctx.principal))),
       nodes: () => current().bus.document.nodes,
       create(position, params) {
         const outcome = current().execute({ command: 'node.create', args: { type: IMAGE, position, params } }, ctx.principal)

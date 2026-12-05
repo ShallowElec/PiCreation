@@ -27,6 +27,7 @@ import type {
 } from '@picreation/plugin-api'
 import { outsideDefinition, refusedKey } from '@picreation/provider-kit'
 import { capabilityVerb } from '@picreation/provider-kit/verbs'
+import { OWNER } from './auth'
 import type { BackendInfo, CredentialInfo, KeyCheck, LibraryMethod, PipelineInfo, UpdatePolicy } from './shared/api'
 import { capabilitiesOf, resolvePlace, sumCosts, type Input, type Provenance, type Recipe } from './shared/image'
 import { autoV2, entryOf, familyOf, formerRefs, modelRef, renamedRecipe, type LibraryEntry } from './shared/models'
@@ -58,6 +59,8 @@ export interface Job {
   node: string
   recipe: Recipe
   inputs: Input[]
+  /** The account it runs for: whose keys it signs in with and where they chose its model to run. */
+  account?: string
 }
 
 /**
@@ -80,6 +83,8 @@ export interface TaskCall {
   height: number
   duration?: number
   seed?: number | null
+  /** The account it runs for, as a job's (`Job.account`). */
+  account?: string
 }
 
 /**
@@ -369,6 +374,19 @@ function validOutputs(made: Made, dir: string): Made {
   return made
 }
 
+/** Where each person's choices of where models run are kept, by model id: their own preference (`PersonStore`). */
+export interface RunsOnStore {
+  get(account: string): Record<string, string>
+  save(account: string, choices: Record<string, string>): Promise<void>
+}
+
+/** One person's part: the backend each model runs on as they chose it, by model id, and their last key check of each. */
+interface Person {
+  choices: Record<string, string>
+  /** By backend, with a fingerprint of the credentials it checked. */
+  keyChecks: Map<string, { of: string; check: KeyCheck }>
+}
+
 /** How a backend's models, or its LoRAs, are named: by the id recipes name each by, and the other way. */
 interface Names {
   /** The backend's own id of each. */
@@ -394,15 +412,18 @@ export class Backends {
   readonly #libraries = new Map<string, LibraryState>()
   /** The engine builds an `auto` policy has started updating, by backend and item, so each is started once. */
   readonly #autoUpdated = new Set<string>()
-  /** The last key check of each backend, with a fingerprint of the credentials it checked. */
-  readonly #keyChecks = new Map<string, { of: string; check: KeyCheck }>()
+  /** Each person's choices and key checks, by account, read from `#runsOn` when they are first needed. */
+  readonly #people = new Map<string, Person>()
+  #runsOn: RunsOnStore = { get: () => ({}), save: async () => undefined }
+  /** Whose keys and choices a call that names no account uses (`Backends` constructor). */
+  readonly #unnamed: string | undefined
   readonly #updates: (backend: string) => UpdatePolicy
   /** The app's model library, which tells the hash and family of a model whose file a backend names. */
   #files: LibraryEntry[] = []
   /** Runs waiting for a backend to start, woken whenever a catalog arrives. */
   readonly #waiting = new Set<() => void>()
   readonly #changed: (info: BackendInfo) => void
-  readonly #credentials: (plugin: string) => PluginCredentials
+  readonly #credentials: (plugin: string, account: string | undefined) => PluginCredentials
   #declared: DeclaredBackend[] = []
   /** How to reach the plugins' backends, once the plugins are found. */
   #plugins: BackendCalls | null = null
@@ -420,19 +441,23 @@ export class Backends {
     libraryCall: (backend, method, args) => this.#to(backend).libraryCall(backend, method, args),
     taken: async (backend, state) => this.#to(backend).taken?.(backend, state),
   }
-  /** The backend each model runs on, as the person chose it, by model id. */
-  #choices: Record<string, string> = {}
-  #save: (choices: Record<string, string>) => Promise<void> = async () => undefined
   readonly #requests: Pick<RequestFolders, 'root' | 'folder'>
   readonly #health: Pick<ProviderHealth, 'record'> | undefined
 
+  /**
+   * `credentials` are what a plugin's backends sign in with for an account. A call that names no account, as a worker's
+   * or a run kept from before accounts were named, is `unnamed`'s: the owner's on a single-user kernel, where everything
+   * is theirs; undefined on a server's, where it then has no one's keys and no one's choices.
+   */
   constructor(
-    credentials: (plugin: string) => PluginCredentials,
+    credentials: (plugin: string, account: string | undefined) => PluginCredentials,
     changed: (info: BackendInfo) => void,
     requests: Pick<RequestFolders, 'root' | 'folder'>,
     health?: Pick<ProviderHealth, 'record'>,
     updates: (backend: string) => UpdatePolicy = () => 'notify',
+    unnamed: string | undefined = OWNER,
   ) {
+    this.#unnamed = unnamed
     this.#updates = updates
     this.#credentials = credentials
     this.#changed = changed
@@ -476,26 +501,55 @@ export class Backends {
     this.#unify(backend)
     this.#reported.delete(backend)
     this.#libraries.delete(backend)
-    if (forget && Object.values(this.#choices).includes(backend)) {
-      this.#choices = Object.fromEntries(Object.entries(this.#choices).filter(([, chosen]) => chosen !== backend))
-      this.#save(this.#choices).catch((error: unknown) => console.warn(`[backends] could not save where models run: ${String(error)}`))
+    for (const [account, person] of forget ? this.#people : []) {
+      if (!Object.values(person.choices).includes(backend)) continue
+      person.choices = Object.fromEntries(Object.entries(person.choices).filter(([, chosen]) => chosen !== backend))
+      this.#keep(account, person)
     }
     this.#emit()
   }
 
   /**
-   * Keeps where each model runs now that has only one place, as chosen: a machine added next may offer it too, and the
-   * model would then wait for the person to pick one.
+   * Keeps where each model runs now that has only one place, as each person chose it: a machine added next may offer it
+   * too, and the model would then wait for them to pick one.
    */
   async pinPlaces(): Promise<void> {
-    const pinned = { ...this.#choices }
-    for (const model of new Set(this.#listed().flatMap((id) => this.#catalogs.get(id)?.models.map((m) => m.id) ?? []))) {
-      const place = this.#placeOf(model)
-      if (place !== undefined) pinned[model] = place
-    }
-    this.#choices = pinned
+    const models = new Set(this.#listed().flatMap((id) => this.#catalogs.get(id)?.models.map((m) => m.id) ?? []))
+    // The owner's at least, who adds the machine.
+    this.#person(OWNER)
+    const saves = [...this.#people].map(([account, person]) => {
+      const pinned = { ...person.choices }
+      for (const model of models) {
+        const place = this.#placeOf(model, account)
+        if (place !== undefined) pinned[model] = place
+      }
+      person.choices = pinned
+      return this.#runsOn.save(account, pinned)
+    })
     this.#emit()
-    await this.#save(this.#choices)
+    await Promise.all(saves)
+  }
+
+  /**
+   * The part of `account`, read from `#runsOn` when first asked for, its choices then brought up to date (`#rekey`).
+   * One that names no account, nor `unnamed`, is no one's: no choice, no key check, kept nowhere.
+   */
+  #person(account: string | undefined): Person {
+    const who = account ?? this.#unnamed
+    if (who === undefined) return { choices: {}, keyChecks: new Map() }
+    const known = this.#people.get(who)
+    if (known) return known
+    const person: Person = { choices: this.#runsOn.get(who), keyChecks: new Map() }
+    this.#people.set(who, person)
+    this.#rekeyPerson(who, person)
+    return person
+  }
+
+  /** Saves where `account`'s models run, for a change made outside a call that waits for it. */
+  #keep(account: string, person: Person): void {
+    this.#runsOn
+      .save(account, person.choices)
+      .catch((error: unknown) => console.warn(`[backends] could not save where models run: ${String(error)}`))
   }
 
   /** Whether `backend` can be reached yet: a machine's at once, a plugin's once the plugins are found. */
@@ -510,28 +564,33 @@ export class Backends {
     return to
   }
 
-  /** What `declared`'s plugin was given to sign in; none for a machine's, whose worker keeps its own. */
-  #credentialsOf(declared: DeclaredBackend | undefined): PluginCredentials {
-    return declared && declared.machine === undefined ? this.#credentials(declared.plugin) : { fields: [], values: {} }
+  /**
+   * What `declared`'s plugin signs in with for `account`; none for a machine's, whose worker keeps its own. A call that
+   * names no account signs in as `unnamed`, or with nothing.
+   */
+  #credentialsOf(declared: DeclaredBackend | undefined, account: string | undefined): PluginCredentials {
+    return declared && declared.machine === undefined
+      ? this.#credentials(declared.plugin, account ?? this.#unnamed)
+      : { fields: [], values: {} }
   }
 
-  /** Where each model runs, as saved, and how `runOn` keeps a new choice. */
-  remember(choices: Record<string, string>, save: (choices: Record<string, string>) => Promise<void>): void {
-    this.#choices = choices
-    this.#save = save
-    this.#rekey()
+  /** Where each person's models run, as saved, and where a new choice of theirs is kept. */
+  remember(runsOn: RunsOnStore): void {
+    this.#runsOn = runsOn
+    this.#people.clear()
     this.#emit()
   }
 
-  /** Runs `model` on `backend` from now on, and keeps that. */
-  async runOn(model: string, backend: string): Promise<void> {
+  /** Runs `model` on `backend` from now on, for `account`, and keeps that. */
+  async runOn(model: string, backend: string, account: string): Promise<void> {
     const declared = this.#declared.find((d) => d.id === backend)
     if (!declared) throw new KernelError('invalid', `没有名为 ${backend} 的后端`)
     if (!this.#catalogs.get(backend)?.models.some((m) => m.id === model))
       throw new KernelError('invalid', `「${declared.name}」没有模型「${model}」`)
-    this.#choices = { ...this.#choices, [model]: backend }
+    const person = this.#person(account)
+    person.choices = { ...person.choices, [model]: backend }
     this.#emit()
-    await this.#save(this.#choices)
+    await this.#runsOn.save(account, person.choices)
   }
 
   /** A backend's catalog changed; `null` when it is gone. */
@@ -607,11 +666,16 @@ export class Backends {
     return this.current(kind, id) ?? id
   }
 
-  /** Where models run as chosen under ids they no longer go by: each choice moves to the model's id now, and is kept. */
+  /** Where models run as each person chose them under ids they no longer go by: see `#rekeyPerson`. */
   #rekey(): void {
+    for (const [account, person] of this.#people) this.#rekeyPerson(account, person)
+  }
+
+  /** Where models run as `account` chose them under ids they no longer go by: each choice moves to the model's id now, and is kept. */
+  #rekeyPerson(account: string, person: Person): void {
     const moved: Record<string, string> = {}
     const kept: Record<string, string> = {}
-    for (const [id, backend] of Object.entries(this.#choices)) {
+    for (const [id, backend] of Object.entries(person.choices)) {
       const now = this.#names.get(backend)?.models.current.get(id) ?? id
       if (now === id) kept[id] = backend
       else {
@@ -621,8 +685,8 @@ export class Backends {
     }
     if (!Object.keys(moved).length) return
     // A choice already made under the new id stands.
-    this.#choices = { ...moved, ...kept }
-    this.#save(this.#choices).catch((error: unknown) => console.warn(`[backends] could not save where models run: ${String(error)}`))
+    person.choices = { ...moved, ...kept }
+    this.#keep(account, person)
   }
 
   /** A backend's library changed; `null` when it is gone. Every backend's shows in the 引擎与平台 place. */
@@ -687,7 +751,7 @@ export class Backends {
    */
   uses(job: Job): { files: string[]; ids: string[] } {
     const r = this.currentRecipe(job.recipe)
-    const backend = this.#placeOf(r.model)
+    const backend = this.#placeOf(r.model, job.account)
     const catalog = backend === undefined ? undefined : this.#catalogs.get(backend)
     if (backend === undefined || !catalog) return { files: [], ids: [] }
     const model = catalog.models.find((c) => c.id === r.model)
@@ -740,13 +804,16 @@ export class Backends {
     return this.#listed().filter((id) => this.#catalogs.get(id)?.models.some((m) => m.id === now))
   }
 
-  /** The backend `model` runs on, under any id a recipe may name it by; see resolvePlace. */
-  #placeOf(model: string): string | undefined {
+  /** The backend `model` runs on for `account`, under any id a recipe may name it by; see resolvePlace. */
+  #placeOf(model: string, account: string | undefined): string | undefined {
     const now = this.#now('model', model)
-    return resolvePlace(this.#offering(now), this.#choices[now], (id) => this.#billed(id))
+    const { choices } = this.#person(account)
+    return resolvePlace(this.#offering(now), Object.hasOwn(choices, now) ? choices[now] : undefined, (id) => this.#billed(id))
   }
 
-  info(): BackendInfo {
+  /** The backends and their models as `account` sees them: where they chose models to run, their keys and key checks. */
+  info(account: string | undefined): BackendInfo {
+    const person = this.#person(account)
     const models = this.#listed().flatMap((id) => {
       const c = this.#catalogOf(id)
       return c.models.map((m) => {
@@ -766,19 +833,19 @@ export class Backends {
     const first = new Map<string, number>()
     models.forEach((m, i) => first.set(m.id, first.get(m.id) ?? i))
     const ordered = models
-      .map((m, i) => ({ m, i, at: first.get(m.id) ?? i, elsewhere: this.#placeOf(m.id) === m.backend ? 0 : 1 }))
+      .map((m, i) => ({ m, i, at: first.get(m.id) ?? i, elsewhere: this.#placeOf(m.id, account) === m.backend ? 0 : 1 }))
       .sort((a, b) => a.at - b.at || a.elsewhere - b.elsewhere || a.i - b.i)
       .map(({ m }) => m)
     return {
       models: ordered,
-      runsOn: { ...this.#choices },
+      runsOn: { ...person.choices },
       backends: this.#declared.map((d) => {
         const c = this.#catalogs.get(d.id)
         const { vaes, loras, samplers, schedulers, controls, problem } = this.#catalogOf(d.id)
-        const { missing, values } = this.#credentialsOf(d)
+        const { missing, values } = this.#credentialsOf(d, account)
         const shown = this.#shownLibrary(d.id)
         const update = this.#updates(d.id)
-        const checked = this.#keyChecks.get(d.id)
+        const checked = person.keyChecks.get(d.id)
         return {
           id: d.id,
           name: d.name,
@@ -808,7 +875,7 @@ export class Backends {
    */
   provenance(job: Job): Omit<Provenance, 'app'> | undefined {
     const r = this.currentRecipe(job.recipe)
-    const backend = this.#placeOf(r.model)
+    const backend = this.#placeOf(r.model, job.account)
     const declared = this.#declared.find((d) => d.id === backend)
     const catalog = backend === undefined ? undefined : this.#catalogs.get(backend)
     if (!declared || !catalog) return undefined
@@ -841,7 +908,7 @@ export class Backends {
     job: Job,
     assetPath: (asset: string) => string | null,
   ): Promise<Pick<PipelineInfo, 'request' | 'backend' | 'models' | 'description'>> {
-    const owner = this.#placeOf(job.recipe.model)
+    const owner = this.#placeOf(job.recipe.model, job.account)
     const declared = this.#declared.find((d) => d.id === owner)
     // A model that runs nowhere yet still shows what it would send, with no control adapter of anyone's.
     const catalog = owner === undefined ? { controls: [] } : this.#catalogOf(owner)
@@ -849,7 +916,7 @@ export class Backends {
     const request = owner === undefined ? asked : this.#inOwnIds(owner, asked)
     const made = this.provenance(job)
     const description = owner !== undefined && this.#reachable(owner) ? await this.#calls.describe(owner, request) : null
-    const secrets = Object.values(this.#credentialsOf(declared).values)
+    const secrets = Object.values(this.#credentialsOf(declared, job.account).values)
     const info: Pick<PipelineInfo, 'request' | 'backend' | 'models' | 'description'> = {
       request,
       ...(made && declared ? { backend: { ...made.backend, name: declared.name, ...(made.engine ? { engine: made.engine } : {}) } } : {}),
@@ -861,15 +928,15 @@ export class Backends {
   }
 
   /**
-   * Asks `backend`'s platform whether it takes the key saved for its plugin, through the balance call, which spends
-   * nothing; what it found shows with the backend until the credentials change. Only the platform refusing the key
-   * makes it invalid: no connection, too many requests or an empty account say nothing of the key. The reason goes to
-   * every page, so the key is masked out of it, as a platform's answer can echo it.
+   * Asks `backend`'s platform whether it takes the key `account` saved for its plugin, through the balance call, which
+   * spends nothing; what it found shows with the backend on their pages until their credentials change. Only the
+   * platform refusing the key makes it invalid: no connection, too many requests or an empty account say nothing of the
+   * key. The key is masked out of the reason, as a platform's answer can echo it and the reason is shown.
    */
-  async checkKey(backend: string): Promise<KeyCheck> {
+  async checkKey(backend: string, account: string): Promise<KeyCheck> {
     const declared = this.#declared.find((d) => d.id === backend)
     if (!declared || !this.#reachable(backend)) throw new Error(`没有名为 ${backend} 的后端`)
-    const { values, missing } = this.#credentialsOf(declared)
+    const { values, missing } = this.#credentialsOf(declared, account)
     if (missing) throw new Error(`请先填写${missing}`)
     let check: KeyCheck
     try {
@@ -880,7 +947,7 @@ export class Backends {
       const reason = masked(message, Object.values(values))
       check = refusedKey(message) ? { state: 'invalid', reason } : { state: 'unknown', reason }
     }
-    this.#keyChecks.set(backend, { of: fingerprint(values), check })
+    this.#person(account).keyChecks.set(backend, { of: fingerprint(values), check })
     this.#emit()
     return check
   }
@@ -890,30 +957,31 @@ export class Backends {
     return { generate: (job, hooks) => this.#generate(job, assetPath, hooks) }
   }
 
-  /** `spec` drawn again by `recipe`'s model, within the limits its catalog declares; see redraw.ts. */
+  /** `spec` drawn again by `recipe`'s model for `account`, within the limits its catalog declares; see redraw.ts. */
   async redraw(
     recipe: Recipe,
+    account: string | undefined,
     spec: RedrawSpec,
     codec: Codec,
     signal: AbortSignal,
     progress: (progress: RunProgress) => void,
   ): Promise<Redrawn[]> {
     // The limits are the model's, known once its backend has started.
-    await this.#started(signal, recipe.model)
-    const engine: Engine = (init, mask, o, report) => this.#draw(recipe, codec, init, mask, o, signal, report)
-    return redraw(spec, { codec, engine, limits: this.#limits(recipe.model), progress })
+    await this.#started(signal, recipe.model, account)
+    const engine: Engine = (init, mask, o, report) => this.#draw(recipe, account, codec, init, mask, o, signal, report)
+    return redraw(spec, { codec, engine, limits: this.#limits(recipe.model, account), progress })
   }
 
-  /** What `model` draws well and at most, as its catalog says. */
-  #limits(model: string): EngineLimits {
-    const place = this.#placeOf(model)
+  /** What `model` draws well and at most where it runs for `account`, as its catalog says. */
+  #limits(model: string, account: string | undefined): EngineLimits {
+    const place = this.#placeOf(model, account)
     const catalog = place === undefined ? undefined : this.#catalogs.get(place)
     const now = this.#now('model', model)
     return engineLimits(catalog?.models.find((m) => m.id === now)?.limits)
   }
 
   async check(job: Job, assetPath: (asset: string) => string | null): Promise<CheckResult> {
-    const { backend, catalog, calls, credentials } = this.#ready(job.recipe.model)
+    const { backend, catalog, calls, credentials } = this.#ready(job.recipe.model, job.account)
     return calls.check(backend, requestFor(job, 0, catalog, assetPath, join(this.#requests.root, 'check')), credentials)
   }
 
@@ -921,15 +989,16 @@ export class Backends {
    * Whether `redraw` would draw a picture of `size` again on `recipe`'s model, through `mask` when it is given, what all
    * the engine calls that takes would cost, tiles included, and who would run them (`runs`). `mask` may be the box of
    * what a mask not written yet redraws. `masked` with no mask is a redraw through a mask not known at all, so all of
-   * the picture counts as its region.
+   * the picture counts as its region. Checked for `account`, where they run the model, with their keys.
    */
   async checkRedraw(
     recipe: Recipe,
+    account: string | undefined,
     size: Size,
     mask: Bitmap | Box | null,
     masked = mask !== null,
   ): Promise<CheckResult & { runs?: string }> {
-    const { backend, catalog, calls, credentials } = this.#ready(recipe.model)
+    const { backend, catalog, calls, credentials } = this.#ready(recipe.model, account)
     const model = this.#now('model', recipe.model)
     const blocker = redrawBlocker(catalog, model, masked)
     if (blocker) return { ok: false, reason: blocker }
@@ -937,7 +1006,7 @@ export class Backends {
     if (bitmap && (bitmap.width !== size.width || bitmap.height !== size.height)) {
       return { ok: false, reason: `遮罩是 ${bitmap.width}×${bitmap.height}，图片是 ${size.width}×${size.height}` }
     }
-    const limits = this.#limits(recipe.model)
+    const limits = this.#limits(recipe.model, account)
     const region = mask && !('data' in mask) ? mask : masked ? { x: 0, y: 0, ...size } : null
     const plan = bitmap ? redrawPasses(size, bitmap, limits) : redrawPlan(size, region, limits)
     if (typeof plan === 'string') return { ok: false, reason: plan }
@@ -982,10 +1051,12 @@ export class Backends {
 
   /**
    * `spec` edited as its prompt says, on a model that offers `instruct-edit`: `model`, or else the one a task would get
-   * (see #choose). The region goes to it as its reference picture, within its limits and sizes; see redraw.ts.
+   * (see #choose), for `account`. The region goes to it as its reference picture, within its limits and sizes; see
+   * redraw.ts.
    */
   async instruct(
     recipe: Recipe,
+    account: string | undefined,
     model: string | undefined,
     spec: InstructSpec,
     codec: Codec,
@@ -998,6 +1069,7 @@ export class Backends {
       ...(model ? { model } : {}),
       width: spec.input.width,
       height: spec.input.height,
+      ...(account === undefined ? {} : { account }),
     }
     await this.#settled(signal, () => typeof this.#choose(call) !== 'string')
     const chosen = this.#choose(call)
@@ -1028,15 +1100,24 @@ export class Backends {
 
   /**
    * Whether `instruct` would edit a picture of `size`, through `mask` when given (a mask, or the box of what a mask not
-   * written yet changes): what its call would cost, who would run it, and a `note` when the model draws it smaller.
+   * written yet changes), for `account`: what its call would cost, who would run it, and a `note` when the model draws
+   * it smaller.
    */
   async checkInstruct(
     recipe: Recipe,
+    account: string | undefined,
     model: string | undefined,
     size: Size,
     mask: Bitmap | Box | null,
   ): Promise<CheckResult & { runs?: string; note?: string }> {
-    const call: TaskCall = { task: 'instruct-edit', recipe, ...(model ? { model } : {}), width: size.width, height: size.height }
+    const call: TaskCall = {
+      task: 'instruct-edit',
+      recipe,
+      ...(model ? { model } : {}),
+      width: size.width,
+      height: size.height,
+      ...(account === undefined ? {} : { account }),
+    }
     const chosen = this.#choose(call)
     if (typeof chosen === 'string') return { ok: false, reason: chosen }
     const on = chosen.model
@@ -1131,7 +1212,8 @@ export class Backends {
   ): Promise<T> {
     const { signal } = call
     await this.#settled(signal, () => this.#catalogOf(backend).ready)
-    const { calls, credentials } = this.#reach(backend)
+    // A worker is no one's server: what it signs in with is its owner's (`unnamed`).
+    const { calls, credentials } = this.#reach(backend, undefined)
     const dir = await this.#folder(backend, 'job')
     try {
       const out = join(dir, 'out')
@@ -1159,13 +1241,13 @@ export class Backends {
 
   /** Whether `backend` as it is would run `request`, for a worker's client, which chose the backend. */
   checkOn(backend: string, request: GenerateRequest): Promise<CheckResult> {
-    const { calls, credentials } = this.#reach(backend)
+    const { calls, credentials } = this.#reach(backend, undefined)
     return calls.check(backend, request, credentials)
   }
 
   /** `backend`'s own form of `request`, for a worker's client; null when it has none. */
   describeOn(backend: string, request: GenerateRequest): Promise<RequestDescription | null> {
-    return this.#reach(backend).calls.describe(backend, request)
+    return this.#reach(backend, undefined).calls.describe(backend, request)
   }
 
   /** The plugin that declares `backend`; none until the plugins are found. */
@@ -1195,20 +1277,20 @@ export class Backends {
     }
     if (call.model) {
       // A model the user chose is not swapped for another behind their back: it runs the task, or its reason shows.
-      const owner = this.#placeOf(call.model)
+      const owner = this.#placeOf(call.model, call.account)
       // Several backends offering it with none chosen is not a missing model: the person picks where it runs.
       if (owner === undefined) return this.#unplaced(call.model)
       const model = this.#catalogs.get(owner)?.models.find((m) => m.id === call.model)
       if (!model) return `找不到模型「${call.model}」`
       if (!able(owner, model.id)) return `「${model.name}」不能${verb}`
-      const ready = this.#usable(owner)
+      const ready = this.#usable(owner, call.account)
       return typeof ready === 'string' ? ready : { ready, model }
     }
     // A machine billed by the time runs only what the person sent there: a task is never moved onto one.
     const where = (cloud: boolean) =>
       this.#declared.filter((d) => !d.billed && !!this.#catalogs.get(d.id)?.cloud === cloud).map((d) => d.id)
     const tries: [string | undefined, string?][] = [
-      [this.#placeOf(call.recipe.model), call.recipe.model],
+      [this.#placeOf(call.recipe.model, call.account), call.recipe.model],
       ...[...where(false), ...where(true)].map((id): [string] => [id]),
     ]
     // A backend that could do the task but cannot run now says what would let it, so the user is not left at a dead end.
@@ -1216,7 +1298,7 @@ export class Backends {
     for (const [backend, id] of tries) {
       const model = able(backend, id)
       if (backend === undefined || !model) continue
-      const ready = this.#usable(backend)
+      const ready = this.#usable(backend, call.account)
       if (typeof ready !== 'string') return { ready, model }
       blocked ??= `「${this.#declared.find((d) => d.id === backend)?.name ?? backend}」能${verb}，但${ready}`
     }
@@ -1239,8 +1321,8 @@ export class Backends {
    * The backend `model` runs on, ready to take a request; the reason, thrown, when there is none or it is not ready.
    * With `handed`, for a request handed over before (see `#usable`).
    */
-  #ready(model: string, handed = false): Ready {
-    const place = this.#placeOf(model)
+  #ready(model: string, account: string | undefined, handed = false): Ready {
+    const place = this.#placeOf(model, account)
     if (place === undefined) throw new Error(this.#unplaced(model))
     const now = this.#now('model', model)
     const lacks = () => !this.#catalogOf(place).models.some((m) => m.id === now)
@@ -1248,7 +1330,7 @@ export class Backends {
     // too. Anywhere else, a place that has not reported says so rather than that it lacks the model.
     const lacking = this.#proxies.get(place)?.lacking
     if (!handed && lacking && lacks()) throw lacking(place, now)
-    const ready = this.#reach(place, handed)
+    const ready = this.#reach(place, account, handed)
     if (lacks()) throw this.#lacking(place, now)
     return ready
   }
@@ -1280,8 +1362,8 @@ export class Backends {
     return model
   }
 
-  #reach(backend: string, handed = false): Ready {
-    const ready = this.#usable(backend, handed)
+  #reach(backend: string, account: string | undefined, handed = false): Ready {
+    const ready = this.#usable(backend, account, handed)
     // A backend not ready, as one on a machine whose connection went, is a state the page shows, not a bug.
     if (typeof ready === 'string') throw new KernelError('unavailable', ready)
     return ready
@@ -1292,23 +1374,23 @@ export class Backends {
    * A request `handed` to a machine's worker before is picked up whether the machine is connected or not: the job runs
    * on there, and its proxy waits for the machine to come back.
    */
-  #usable(backend: string, handed = false): Ready | string {
+  #usable(backend: string, account: string | undefined, handed = false): Ready | string {
     const catalog = this.#catalogOf(backend)
     const declared = this.#declared.find((d) => d.id === backend)
     const waits = handed && declared?.machine !== undefined
     if ((!catalog.ready && !waits) || !this.#reachable(backend)) return catalog.problem ?? '后端还没准备好'
-    const credentials = this.#credentialsOf(declared)
+    const credentials = this.#credentialsOf(declared, account)
     if (credentials.missing) return `请先在「引擎与平台」中填写「${declared?.name ?? backend}」的${credentials.missing}`
     return { backend, catalog, calls: this.#calls, credentials: credentials.values }
   }
 
   /** Like #ready, but first waits for the backend if it has not started yet: a run asked for at launch is not lost. */
-  async #started(signal: AbortSignal, model: string, handed = false): Promise<Ready> {
+  async #started(signal: AbortSignal, model: string, account: string | undefined, handed = false): Promise<Ready> {
     await this.#settled(signal, () => {
-      const place = this.#placeOf(model)
+      const place = this.#placeOf(model, account)
       return place !== undefined && this.#offering(model).includes(place)
     })
-    return this.#ready(model, handed)
+    return this.#ready(model, account, handed)
   }
 
   /** Waits until `found` holds or every backend has reported, for at most START_WAIT_MS. */
@@ -1333,7 +1415,7 @@ export class Backends {
   async #generate(asked: Job, assetPath: (asset: string) => string | null, hooks: GenerateHooks): Promise<void> {
     const { signal } = hooks
     const handed = hooks.from?.state !== undefined
-    const { backend, catalog, calls, credentials } = await this.#started(signal, asked.recipe.model, handed)
+    const { backend, catalog, calls, credentials } = await this.#started(signal, asked.recipe.model, asked.account, handed)
     const job = { ...asked, recipe: this.currentRecipe(asked.recipe) }
     const count = job.recipe.count
     const typical = catalog.models.find((m) => m.id === job.recipe.model)?.seconds
@@ -1378,6 +1460,7 @@ export class Backends {
   /** One engine call of an edit step, with its pictures as files in a folder of its own. */
   async #draw(
     recipe: Recipe,
+    account: string | undefined,
     codec: Codec,
     init: Bitmap,
     mask: Bitmap | null,
@@ -1385,7 +1468,7 @@ export class Backends {
     signal: AbortSignal,
     progress: (progress: Progress) => void,
   ): Promise<Redrawn> {
-    const { backend, catalog, calls, credentials } = await this.#started(signal, recipe.model)
+    const { backend, catalog, calls, credentials } = await this.#started(signal, recipe.model, account)
     const blocker = redrawBlocker(catalog, this.#now('model', recipe.model), !!mask)
     if (blocker) throw new Error(blocker)
     const dir = await this.#folder(backend, 'edit')
@@ -1438,8 +1521,9 @@ export class Backends {
     }
   }
 
+  /** Tells of a change, as the owner sees it; every other person's page gets theirs (`personal.ts`). */
   #emit(): void {
-    this.#changed(this.info())
+    this.#changed(this.info(OWNER))
   }
 }
 

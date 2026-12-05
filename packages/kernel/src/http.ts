@@ -103,8 +103,9 @@ export interface ServeOptions {
    * Serves a request with the launch token and `PRINCIPAL_HEADER` as the person the header names (`principalFor`), as
    * the gateway in front of a server's kernels sends them; a request with the header and any other token, or none, is
    * refused. Without it the header is ignored. Only a kernel whose listener the gateway alone reaches may be told so.
+   * `people` is the folder each person's own is in, which the header must name as theirs.
    */
-  principalHeader?: boolean
+  principalHeader?: { people: string }
 }
 
 export interface Server {
@@ -831,12 +832,12 @@ export async function serve(
     if (req.method === 'POST' && pathname === '/pair') return pair(req, res)
     const token = credential(req)
     let principal = token === undefined ? null : kernel.authenticate(token)
-    const named = principalHeader ? req.headers[PRINCIPAL_HEADER] : undefined
-    if (typeof named === 'string') {
+    const named = req.headers[PRINCIPAL_HEADER]
+    if (principalHeader && typeof named === 'string') {
       // Anyone else could name themselves anyone with it.
       if (principal?.kind !== 'owner') return failCall(res, STATUS.forbidden, 'forbidden', GATEWAY_ONLY)
       try {
-        principal = principalFor(named, principal)
+        principal = principalFor(named, principal, principalHeader.people)
       } catch (error) {
         if (error instanceof KernelError) return failCall(res, STATUS[error.code], error.code, error.message)
         throw error

@@ -65,6 +65,8 @@ export interface StepJob {
   description: string
   /** The picture's recipe: its model is tried first for each engine call, and the calls' sampling starts from it. */
   recipe: Recipe
+  /** The account a check is for: whose keys its engine calls would sign in with and where they run its models. */
+  account?: string
 }
 
 /** What a run of steps reports and where their outputs go. */
@@ -330,9 +332,10 @@ export class EditSteps implements StepRuns {
     }
     const drawn = await this.#paid(scope, call, () =>
       r.mode === 'instruct'
-        ? this.#d.backends.instruct(scope.recipe, r.model, ask, codec, scope.signal, scope.progress)
+        ? this.#d.backends.instruct(scope.recipe, scope.origin.account, r.model, ask, codec, scope.signal, scope.progress)
         : this.#d.backends.redraw(
             r.model ? { ...scope.recipe, model: r.model } : scope.recipe,
+            scope.origin.account,
             { ...ask, strength: r.strength },
             codec,
             scope.signal,
@@ -368,6 +371,7 @@ export class EditSteps implements StepRuns {
       ...(r.params ? { params: r.params } : {}),
       ...((r.duration ?? scope.input.duration) === undefined ? {} : { duration: r.duration ?? scope.input.duration }),
       ...(r.seed === undefined ? {} : { seed: r.seed }),
+      ...(scope.origin.account === undefined ? {} : { account: scope.origin.account }),
     }
     const planned: PlannedCall = {
       task,
@@ -396,7 +400,7 @@ export class EditSteps implements StepRuns {
       title: `${scope.name}调用估算之外的模型`,
       signal: scope.signal,
       estimate: async () => {
-        const cost = callCost(call, await this.#price(call, scope.recipe, runFiles(scope), scope.input.kind))
+        const cost = callCost(call, await this.#price(call, scope.recipe, scope.origin.account, runFiles(scope), scope.input.kind))
         const past = unpaid(cost, scope.room.left)
         scope.room.left = unpaid(scope.room.left, cost)
         return past
@@ -471,7 +475,7 @@ export class EditSteps implements StepRuns {
     // What a plan's redraw may read, as a run may: its input, when it has run, and the files its settings name.
     const files = { paths: [prepared.call.input.path, ...Object.values(prepared.call.assets)].filter(Boolean) }
     try {
-      const results = await Promise.all(plan.calls.map((c) => this.#price(c, job.recipe, files, kind)))
+      const results = await Promise.all(plan.calls.map((c) => this.#price(c, job.recipe, job.account, files, kind)))
       const refused = results.find((r) => !r.ok)
       const costs = sumCosts(plan.calls.flatMap((c, i) => callCost(c, results[i] ?? {})))
       const runs = [...new Set(results.flatMap((r) => (r.runs ? [r.runs] : [])))].join('、')
@@ -492,12 +496,13 @@ export class EditSteps implements StepRuns {
   }
 
   /**
-   * Engine call `c` checked as a run makes it, drawing with `recipe` on media of `kind` and reading `files`: whether it
-   * can run, and what it costs once.
+   * Engine call `c` checked as a run makes it for `account`, drawing with `recipe` on media of `kind` and reading
+   * `files`: whether it can run, and what it costs once.
    */
   async #price(
     c: PlannedCall,
     recipe: Recipe,
+    account: string | undefined,
     files: { paths: string[]; dir?: string },
     kind: StepMedia['kind'],
   ): Promise<CheckResult & { runs?: string; note?: string }> {
@@ -508,9 +513,9 @@ export class EditSteps implements StepRuns {
       const region = mask ?? c.region ?? null
       // As `redraw` runs it: an instruction edit at the size its model draws, any other on the call's model or else the
       // recipe's, with the tiles it would draw.
-      if (c.task === INSTRUCT) return this.#d.backends.checkInstruct(recipe, c.model, c, region)
+      if (c.task === INSTRUCT) return this.#d.backends.checkInstruct(recipe, account, c.model, c, region)
       const on = c.model ? { ...recipe, model: c.model } : recipe
-      return this.#d.backends.checkRedraw(on, c, region, !!region || !!c.masked || c.task === 'inpaint')
+      return this.#d.backends.checkRedraw(on, account, c, region, !!region || !!c.masked || c.task === 'inpaint')
     }
     return this.#d.backends.checkTask({
       task: c.task,
@@ -520,6 +525,7 @@ export class EditSteps implements StepRuns {
       height: c.height,
       ...(c.model ? { model: c.model } : {}),
       ...(c.duration === undefined ? {} : { duration: c.duration }),
+      ...(account === undefined ? {} : { account }),
     })
   }
 

@@ -1,9 +1,9 @@
 import { expect, it } from 'vitest'
 import { personalViews, type PersonChannel } from './personal'
-import type { Events } from './shared/api'
+import type { AgentState } from './shared/agent'
+import type { BackendInfo, CredentialInfo, Events } from './shared/api'
 import type { Principal } from './shared/auth'
 
-const personal = personalViews((plugin) => (plugin === 'acme.cloud' ? 'API 密钥' : undefined))
 const of = (account?: string): Principal => ({
   id: account ?? 'device',
   name: 'p',
@@ -14,59 +14,22 @@ const of = (account?: string): Principal => ({
   expiresAt: null,
 })
 
-const agent: Events['agent'] = {
-  providers: [
-    {
-      id: 'openai',
-      name: 'OpenAI',
-      auth: ['oauth'],
-      billing: 'plan',
-      loggedIn: 'oauth',
-      models: ['gpt'],
-      latest: 'gpt',
-      login: '等待授权',
-    },
-  ],
-  running: [
-    {
-      turn: 't',
-      label: 'Agent：画',
-      status: '',
-      spent: [],
-      model: { spent: { amount: 0, currency: 'USD' }, cap: { amount: 1, currency: 'USD' } },
-    },
-  ],
-  receipts: [],
-}
-const backend: Events['backend'] = {
-  models: [],
-  runsOn: { xl: 'cloud' },
-  backends: [
-    {
-      id: 'cloud',
-      name: '云',
-      plugin: 'acme.cloud',
-      ready: true,
-      key: { state: 'valid', balance: { amount: 42, currency: 'CNY' } },
-      offers: { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] },
-    },
-  ],
-}
-const spent: Events['llmSpent'] = [{ amount: 3, currency: 'USD' }]
+/** What each account holds, as its own vault, choices and agent would give it. */
+const backendOf = (account: string): BackendInfo => ({ models: [], runsOn: { xl: `cloud-${account}` }, backends: [] })
+const credentialsOf = (plugin: string, account: string): CredentialInfo[] => [
+  { plugin, key: 'apiKey', type: 'secret', title: `${account} 的密钥`, saved: account === 'b' },
+]
+const agentOf = (account: string): AgentState => ({ providers: [], running: [], receipts: [{ turn: account }] }) as unknown as AgentState
+const personal = personalViews({ backend: backendOf, credentials: credentialsOf, agent: agentOf })
+
+const plugins = { plugins: [{ id: 'acme.cloud', credentials: [] }], problems: [], allowsUnlisted: false } as unknown as Events['plugins']
 
 it.each<[PersonChannel, Events[PersonChannel], unknown]>([
-  [
-    'agent',
-    agent,
-    {
-      providers: [{ id: 'openai', name: 'OpenAI', auth: ['oauth'], billing: 'plan', loggedIn: null, models: [], latest: 'gpt' }],
-      running: [],
-      receipts: [],
-    },
-  ],
-  ['backend', backend, { ...backend, runsOn: {}, backends: [{ ...backend.backends[0], key: undefined, missing: 'API 密钥' }] }],
-  ['llmSpent', spent, []],
-])('gives the owner the %s the kernel holds, and anyone else none of it', (channel, payload, stranger) => {
+  ['backend', backendOf('owner'), backendOf('b')],
+  ['agent', agentOf('owner'), agentOf('b')],
+  ['plugins', plugins, { ...plugins, plugins: [{ id: 'acme.cloud', credentials: credentialsOf('acme.cloud', 'b') }] }],
+  ['llmSpent', [{ amount: 3, currency: 'USD' }], []],
+])('gives the owner the %s the kernel made, and another account their own', (channel, payload, theirs) => {
   expect(personal(channel, payload, { principal: of(), client: undefined })).toBe(payload)
-  expect(personal(channel, payload, { principal: of('b'), client: undefined })).toEqual(stranger)
+  expect(personal(channel, payload, { principal: of('b'), client: undefined })).toEqual(theirs)
 })

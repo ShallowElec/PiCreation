@@ -100,7 +100,8 @@ export interface Spending {
     origin(node: string): RunOrigin | undefined
   }
   readonly ledger: Pick<Ledger, 'outsideRuns' | 'add' | 'spentBy'>
-  estimate(node: string, kind: RunKind, recipe?: Recipe): Promise<Cost[]>
+  /** What a run of `node` for `account` would cost, with `recipe` in place of its own when given. */
+  estimate(node: string, kind: RunKind, account: string | undefined, recipe?: Recipe): Promise<Cost[]>
   /** What the run under way for `node` has put down in the ledger so far. */
   charged(node: string): Cost[]
   /** Runs `node`'s edit steps for `origin`; `weighed` is what the gate weighed them at, which their engine calls use up. */
@@ -287,8 +288,8 @@ export class SpendGate {
     const going = goingNodes(session)
     const fresh = [...new Set(nodes)].filter((node) => !going.includes(node))
     const [own, more] = await Promise.all([
-      Promise.all(fresh.map((node) => session.estimate(node, kind))),
-      Promise.all(planned.map(({ on, recipe }) => session.estimate(on, 'generate', recipe))),
+      Promise.all(fresh.map((node) => session.estimate(node, kind, request.account))),
+      Promise.all(planned.map(({ on, recipe }) => session.estimate(on, 'generate', request.account, recipe))),
     ])
     return { own: own.flat(), each: new Map(fresh.map((node, i) => [node, own[i] ?? []])), more: more.flat() }
   }
@@ -356,7 +357,10 @@ export class SpendGate {
     const goingNow = goingNodes(session).filter((node) => theirs(session.runs.origin(node)?.account))
     const ours = goingNow.map((node) => session.runs.origin(node)?.actor === request.actor)
     const held = this.#held().filter((h) => theirs(h.account))
-    const going = budget || allowance ? await Promise.all(goingNow.map((node) => session.estimate(node, 'generate'))) : []
+    const going =
+      budget || allowance
+        ? await Promise.all(goingNow.map((node) => session.estimate(node, 'generate', session.runs.origin(node)?.account)))
+        : []
     // On a server a run puts each part down in the ledger, which `spent` reads, as it is made; only the rest is under way.
     const goingLeft = this.#options.accountNeeded ? goingNow.map((node, i) => unpaid(going[i] ?? [], session.charged(node))) : going
     const under = [...goingLeft.flat(), ...held.flatMap((h) => h.cost)]

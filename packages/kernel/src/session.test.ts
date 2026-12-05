@@ -442,7 +442,7 @@ describe('Session', () => {
   ])('estimates for the budget %s', async (_, own, planned, expected) => {
     const { session, create } = await open()
     const id = create(params(own))
-    expect(await session.estimate(id, 'generate', planned && { ...params().recipe!, ...planned })).toEqual(expected)
+    expect(await session.estimate(id, 'generate', undefined, planned && { ...params().recipe!, ...planned })).toEqual(expected)
   })
 
   describe('through the spend gate', () => {
@@ -945,14 +945,14 @@ describe('Session', () => {
     it('estimates the steps out of date for the budget by what checkSteps says they cost, up to the first that cannot run', async () => {
       const steps = [step('a', PAID), step('b', PAID), step('c', BLOCKED), step('d', PAID)]
       const { session, id } = await edited(steps, { model: 'cloud' })
-      expect(await session.estimate(id, 'steps')).toEqual([yuan(1)])
+      expect(await session.estimate(id, 'steps', undefined)).toEqual([yuan(1)])
     })
 
     it('leaves the steps whose outputs are current out of the estimate', async () => {
       const { session, id, run } = await edited([step('a', PAID), step('b', PAID)], { model: 'cloud' })
       await run()
       session.execute({ command: 'image.setSteps', args: { id, steps: [step('a', PAID), step('b', PAID, { brightness: 1 })] } }, undefined)
-      expect(await session.estimate(id, 'steps')).toEqual([yuan(0.5)])
+      expect(await session.estimate(id, 'steps', undefined)).toEqual([yuan(0.5)])
     })
 
     it.each([
@@ -960,7 +960,7 @@ describe('Session', () => {
       ['a model with no price, as a step may draw on a priced model of its own', 'moss-image-sft'],
     ])('estimates the steps for the budget as checkSteps costs them, for a picture on %s', async (_, model) => {
       const { session, id } = await edited([step('u', PAID)], { model })
-      expect(await session.estimate(id, 'steps')).toEqual([yuan(0.5)])
+      expect(await session.estimate(id, 'steps', undefined)).toEqual([yuan(0.5)])
     })
 
     it.each([
@@ -1060,6 +1060,7 @@ describe('Session', () => {
         { x: 0.75, y: 0.5, include: false },
       ],
       (spend) => spend.spend(),
+      undefined,
     )
     expect(asked).toEqual({
       media: [session.project.assetPath(asset)],
@@ -1090,8 +1091,11 @@ describe('Session', () => {
     const { session } = await open(APP_NODE_TYPES, priced)
     const ask = vi.fn(async () => (answer === 'accept' ? { action: answer, values: {} } : { action: answer }))
     const spend = new SpendGate({ session: () => session, budget: () => yuan(0.4), ask, warn: (m) => expect.fail(m) })
-    const selected = session.selectObject(await photo(session), [{ x: 0.5, y: 0.5, include: true }], (s) =>
-      spend.run({ ...s, actor: 'user' }),
+    const selected = session.selectObject(
+      await photo(session),
+      [{ x: 0.5, y: 0.5, include: true }],
+      (s) => spend.run({ ...s, actor: 'user' }),
+      undefined,
     )
     expect(
       await selected.then(

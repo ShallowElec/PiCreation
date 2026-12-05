@@ -32,7 +32,7 @@ export function assetsRoutes({ current, backends, settings, shares, formats, lib
       const meta = await (await loadSharp())(path).metadata()
       // Turned as EXIF says, which is how the page shows it.
       const { width, height } = meta.autoOrient
-      const backend = backends.info()
+      const backend = backends.info(accountOf(ctx.principal))
       const fit = (v: number) => Math.min(4096, Math.max(64, v))
       const base = { ...defaultRecipe(settings(accountOf(ctx.principal)), backend), width: fit(width), height: fit(height) }
       const type = PICTURE_TYPES[asset.split('.').pop() ?? ''] ?? ''

@@ -23,6 +23,7 @@ import {
 } from '@picreation/plugin-api'
 import { createProvider } from '@picreation/provider-kit'
 import { z } from 'zod'
+import { OWNER } from '../auth'
 import { masked } from '../masked'
 import { plain } from '../plain'
 import type { Net } from '../net/service'
@@ -77,7 +78,8 @@ interface ProviderPlugins {
   generated(id: string): { dir: string; version: string } | undefined
   /** Puts a new version of a plugin an agent wrote, written at `dir`, in its place, and starts it. */
   replace(dir: string): Promise<unknown>
-  saveCredential(plugin: string, key: string, value: string): Promise<void>
+  /** Saves a credential of `plugin` as `account`'s, which only their runs sign in with. */
+  saveCredential(plugin: string, key: string, value: string, account: string): Promise<void>
 }
 
 export interface ProviderTrialOptions {
@@ -440,7 +442,10 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
       name: z.string().trim().min(1).max(40).describe("The platform's name as people know it, such as Pix AI"),
       update: z.boolean().optional().describe('Repair the installed plugin of this id, which an agent wrote, with the draft'),
     }),
-    async run({ draft: id, name: given, update = false }: ProposeArgs, ctx: Pick<ToolContext, 'signal' | 'client'>): Promise<ToolResult> {
+    async run(
+      { draft: id, name: given, update = false }: ProposeArgs,
+      ctx: Pick<ToolContext, 'signal' | 'client' | 'account'>,
+    ): Promise<ToolResult> {
       // The agent words the name, and the question is the only gate, so no character of it may reorder or split a line.
       const name = plain(given, 40)
       if (!name) return failed("Give the platform's name in printable characters.")
@@ -496,7 +501,7 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
         await rm(dir, { recursive: true, force: true })
       }
       // A repair's key is the one its trial worked with, which the new version gets.
-      for (const [key, value] of Object.entries(credentials)) await plugins.saveCredential(plugin, key, value)
+      for (const [key, value] of Object.entries(credentials)) await plugins.saveCredential(plugin, key, value, ctx.account ?? OWNER)
       return {
         text: changes
           ? `Updated ${plugin} to version ${version}, with the key from the trial saved for it.`

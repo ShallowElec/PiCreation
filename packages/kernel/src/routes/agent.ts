@@ -1,16 +1,16 @@
 import type { AgentService } from '../agentService'
-import type { Personal } from '../personal'
+import { accountOf } from '../auth'
 import type { agentCalls } from '../shared/calls/agent'
 import type { Handlers } from '../shared/rpc'
 
-/** `personal` shows the agent's state to each caller as the `agent` channel does. */
-export function agentRoutes(agent: AgentService, personal: Personal): Handlers<typeof agentCalls> {
+/** Each caller's logins are their own account's, as is the agent's state they are shown. */
+export function agentRoutes(agent: AgentService): Handlers<typeof agentCalls> {
   return {
     agentAbort: (ctx) => agent.abort(ctx),
-    agentLogin: (provider, type, ctx) => agent.login(provider, type, ctx.client),
-    agentLogout: (provider) => agent.logout(provider),
+    agentLogin: (provider, type, ctx) => agent.login(provider, type, ctx),
+    agentLogout: (provider, ctx) => agent.logout(provider, accountOf(ctx.principal)),
     agentNew: (ctx) => agent.reset(ctx),
     agentPrompt: (text, ctx) => agent.prompt(text, ctx),
-    agentState: async (ctx) => personal('agent', await agent.state(), { principal: ctx.principal, client: ctx.client }),
+    agentState: (ctx) => agent.state(accountOf(ctx.principal)),
   }
 }

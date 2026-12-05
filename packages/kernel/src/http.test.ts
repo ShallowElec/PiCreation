@@ -960,7 +960,7 @@ describe('a gateway naming the person a request is for', () => {
       device: { id: device, name: device, kind: 'browser' },
       account: { id: account, name: account },
       scopes,
-      root: dir,
+      root: join(dir, account),
     }).replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
   const at = (url: string, token: string | null, header: string | null, name: string, ...args: unknown[]) =>
     fetch(`${url}rpc/${name}`, {
@@ -973,7 +973,7 @@ describe('a gateway naming the person a request is for', () => {
     }).then(async (res) => ({ status: res.status, body: (await res.json()) as unknown }))
   let gated: Server
   beforeAll(async () => {
-    gated = await serve(kernel, { host: '127.0.0.1', port: 0, principalHeader: true })
+    gated = await serve(kernel, { host: '127.0.0.1', port: 0, principalHeader: { people: dir } })
   })
   afterAll(() => gated.close())
 
@@ -994,6 +994,21 @@ describe('a gateway naming the person a request is for', () => {
     expect((body as Session).principal.account).toBe('小明')
   })
 
+  it.each([
+    ['another person’s folder', 'a', 'b'],
+    ['the folder of everyone’s, through an account named ..', '..', ''],
+  ])('refuses a header that gives the person %s', async (_, account, folder) => {
+    // `dir` is made in `beforeAll`, after the table is read.
+    const root = join(dir, folder)
+    const header = JSON.stringify({
+      device: { id: 'd', name: 'd', kind: 'browser' },
+      account: { id: account, name: account },
+      scopes: ['view'],
+      root,
+    })
+    expect((await at(gated.url, TOKEN, header, 'session')).status).toBe(403)
+  })
+
   it('never gives the person a scope the launch token lacks', async () => {
     const { body } = await at(gated.url, TOKEN, person('小明', ['view', 'sites']), 'session')
     expect((body as Session).principal.scopes).toEqual(['view'])
@@ -1001,7 +1016,9 @@ describe('a gateway naming the person a request is for', () => {
 
   it('keeps the person to their own folder', async () => {
     const outside = await at(gated.url, TOKEN, person('小明', [...ROLES.member]), 'listFolder', tmpdir())
-    const inside = await at(gated.url, TOKEN, person('小明', [...ROLES.member]), 'listFolder', dir)
+    const own = join(dir, '小明')
+    await mkdir(own, { recursive: true })
+    const inside = await at(gated.url, TOKEN, person('小明', [...ROLES.member]), 'listFolder', own)
     expect([outside.status, (outside.body as { error: string }).error, inside.status]).toEqual([422, '只能使用你自己的文件夹', 200])
   })
 
@@ -1057,7 +1074,7 @@ describe('a gateway naming the person a request is for', () => {
 
   it('starts the person browsing in their own folder', async () => {
     const { body } = await at(gated.url, TOKEN, person('小明', [...ROLES.member]), 'folderRoots')
-    expect(body).toEqual([{ name: '我的文件夹', path: dir }])
+    expect(body).toEqual([{ name: '我的文件夹', path: join(dir, '小明') }])
   })
 
   it('keeps each person’s preferences their own', async () => {
@@ -1145,7 +1162,7 @@ describe('a gateway naming the person a request is for', () => {
         principalHeader: true,
         vaultKey: join(dir, 'server-vault.key'),
       })
-      served = await serve(server, { host: '127.0.0.1', port: 0, principalHeader: true })
+      served = await serve(server, { host: '127.0.0.1', port: 0, principalHeader: { people: dir } })
     })
     afterAll(async () => {
       await served.close()

@@ -1,7 +1,6 @@
 import { accountOf, EFFECT_SCOPE, originOf, requireScope } from '../auth'
 import { jailed } from '../jail'
 import type { KernelParts } from '../parts'
-import { holdsTheirs } from '../personal'
 import type { Payer } from '../pluginApi'
 import type { pluginsCalls } from '../shared/calls/plugins'
 import type { CallContext, Handlers } from '../shared/rpc'
@@ -40,12 +39,11 @@ export function pluginsRoutes({
     },
     saveCredential: (plugin, key, value, ctx) => {
       mayTouchCredentials(plugin, ctx)
-      return plugins.saveCredential(plugin, key, value)
+      return plugins.saveCredential(plugin, key, value, accountOf(ctx.principal))
     },
     credentialHint: (plugin, key, ctx) => {
       mayTouchCredentials(plugin, ctx)
-      // The vault holds one person's keys, which give no hint to anyone else.
-      return holdsTheirs(ctx.principal) ? plugins.credentialHint(plugin, key) : null
+      return plugins.credentialHint(plugin, key, accountOf(ctx.principal))
     },
     enablePlugin: (id, on) => plugins.enable(id, on),
     installPlugin: async (source, ctx) => plugins.install(await jailed(ctx.principal, source)),
