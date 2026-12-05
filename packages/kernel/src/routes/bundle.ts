@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import type { ProjectDocument } from '@picreation/core'
 import { bundleOf, hasModel, neededModels, receiveUpload, saveBundle, unpackBundle, uploadPath, usedPlugins, writeBundle } from '../bundle'
 import { freeName } from '../delivery'
+import { jailed } from '../jail'
 import type { KernelParts } from '../parts'
 import type { Project } from '../project'
 import { BUNDLE_EXTENSION, type bundleCalls } from '../shared/calls/bundle'
@@ -43,8 +44,9 @@ export function bundleRoutes(parts: KernelParts, prepared: PreparedDownloads): H
   }
 
   return {
-    async exportProject({ folder, dir }) {
-      const { project, document } = await saved(dir)
+    async exportProject(given, ctx) {
+      const folder = given.folder === undefined ? undefined : await jailed(ctx.principal, given.folder)
+      const { project, document } = await saved(given.dir === undefined ? undefined : await jailed(ctx.principal, given.dir, true))
       const info = backends.info()
       const bundle = await bundleOf({
         dir: project.dir,
@@ -67,7 +69,7 @@ export function bundleRoutes(parts: KernelParts, prepared: PreparedDownloads): H
       return { download: prepared.add({ name, type: 'application/octet-stream', send: (write) => writeBundle(bundle, write) }) }
     },
     async importProject(source, ctx) {
-      if ('path' in source) return unpack(source.path, ctx)
+      if ('path' in source) return unpack(await jailed(ctx.principal, source.path), ctx)
       const path = uploadPath(uploadsOf(dataDir), source.upload)
       const there = await stat(path).then(
         () => true,

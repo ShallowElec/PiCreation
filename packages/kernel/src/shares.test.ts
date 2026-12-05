@@ -115,13 +115,14 @@ describe('share links', () => {
 
   it('are kept across restarts, and stop working once revoked', async () => {
     const later = await kernel.createShare([{ node: Object.keys((await kernel.session()).document.nodes)[0] ?? '' }], '')
-    const again = await createKernel(options(join(dir, 'data')))
-    try {
-      expect((await again.listShares()).map((s) => s.id)).toEqual([later.id, share.id])
-      expect(later.title).toBe('未命名项目')
-    } finally {
-      await again.close()
-    }
+    // Closed first, as an app quits: until then the project it has open is locked to it.
+    await server.close()
+    await kernel.close()
+    kernel = await createKernel(options(join(dir, 'data')))
+    server = await serve(kernel, { host: '127.0.0.1', port: 0, webRoot: join(dir, 'web') })
+    base = `http://127.0.0.1:${server.port}`
+    expect((await kernel.listShares()).map((s) => s.id)).toEqual([later.id, share.id])
+    expect(later.title).toBe('未命名项目')
     await kernel.revokeShare(later.id)
     const gone = await fetch(`${base}/s/${later.id}/data?k=${encodeURIComponent(later.key)}`, { headers: { accept: 'text/html' } })
     expect(gone.status).toBe(404)

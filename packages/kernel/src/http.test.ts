@@ -9,6 +9,7 @@ import { SKILLS_DIR } from '@picreation/agent/skills'
 import type { NodeRecord } from '@picreation/core'
 import sharp from 'sharp'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
 import { basePath, RPC_BODY_LIMIT, serve, type Server } from './http'
 import { FORMAT } from './formats'
 import { createKernel, type Kernel } from './kernel'
@@ -16,6 +17,7 @@ import { bindCalls } from './routes'
 import type { AskRequest, PendingAsk } from './shared/ask'
 import { ROLES, type Presence, type Principal, type Scope } from './shared/auth'
 import {
+  CALLS,
   PROTOCOL,
   type BackendInfo,
   type ContributionsState,
@@ -27,7 +29,7 @@ import {
 } from './shared/api'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
 import { DEFAULT_NET } from './shared/prefs'
-import { call as defineCall, CLIENT_HEADER, KernelError } from './shared/rpc'
+import { call as defineCall, CLIENT_HEADER, KernelError, PATH_KEYWORD } from './shared/rpc'
 import { Unreachable } from './machines/client'
 
 const TOKEN = 'test-token'
@@ -80,6 +82,19 @@ beforeAll(async () => {
   await writeFile(
     join(dir, 'plugins', 'rules-only', 'rules.json'),
     JSON.stringify({ schemaVersion: 1, upstreams: [{ id: 'acme', name: 'Acme', match: ['https://acme.invalid/{path*}'] }], mirrors: [] }),
+  )
+  // Settings that name paths on the kernel's machine, which a person on a server may only point into their own folder.
+  await mkdir(join(dir, 'plugins', 'paths-only'))
+  await writeFile(
+    join(dir, 'plugins', 'paths-only', 'manifest.json'),
+    JSON.stringify({
+      schemaVersion: 2,
+      id: 'acme.paths-only',
+      version: '0.1.0',
+      name: '只有路径设置',
+      engines: { '@picreation/plugin-api': '^0.6.0' },
+      contributes: { settings: { workflow: { type: 'file', title: '工作流' }, models: { type: 'folders', title: '模型文件夹' } } },
+    }),
   )
   // Commands of each effect with no host code to handle them, so a call that passes the scope check answers unavailable.
   await mkdir(join(dir, 'plugins', 'commands-only'))
@@ -932,6 +947,124 @@ describe('tokens and their scopes', () => {
   it('offers pages no call that makes a token', async () => {
     const request = { name: '页面', kind: 'person', scopes: ['view'], ttlMs: null }
     expect((await call('tokens.create', request)).status).toBe(404)
+  })
+})
+
+describe('a gateway naming the person a request is for', () => {
+  // A header carries bytes, so a name in it is written with JSON's escapes.
+  const person = (account: string, scopes: Scope[], device = 'laptop') =>
+    JSON.stringify({
+      device: { id: device, name: device, kind: 'browser' },
+      account: { id: account, name: account },
+      scopes,
+      root: dir,
+    }).replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+  const at = (url: string, token: string | null, header: string | null, name: string, ...args: unknown[]) =>
+    fetch(`${url}rpc/${name}`, {
+      method: 'POST',
+      headers: {
+        ...(token === null ? {} : { authorization: `Bearer ${token}` }),
+        ...(header === null ? {} : { 'x-picreation-principal': header }),
+      },
+      body: JSON.stringify(args),
+    }).then(async (res) => ({ status: res.status, body: (await res.json()) as unknown }))
+  let gated: Server
+  beforeAll(async () => {
+    gated = await serve(kernel, { host: '127.0.0.1', port: 0, principalHeader: true })
+  })
+  afterAll(() => gated.close())
+
+  it.each([
+    ['the launch token, to a kernel told to heed it: the person', true, 'launch', 200, '小明'],
+    ['the launch token, to a kernel not told to: the owner', false, 'launch', 200, '所有者'],
+    ['another token: refused', true, 'editor', 403, undefined],
+    ['no token: refused', true, null, 403, undefined],
+  ] as const)('serves a request naming a person with %s', async (_, heeds, token, status, name) => {
+    const editor = (await makeToken([...ROLES.editor])).token
+    const sent = token === 'launch' ? TOKEN : token === 'editor' ? editor : null
+    const { status: got, body } = await at(heeds ? gated.url : `${base}/`, sent, person('小明', [...ROLES.member]), 'session')
+    expect([got, (body as Session).principal?.name]).toEqual([status, name])
+  })
+
+  it('never gives the person a scope the launch token lacks', async () => {
+    const { body } = await at(gated.url, TOKEN, person('小明', ['view', 'sites']), 'session')
+    expect((body as Session).principal.scopes).toEqual(['view'])
+  })
+
+  it('keeps the person to their own folder', async () => {
+    const outside = await at(gated.url, TOKEN, person('小明', [...ROLES.member]), 'listFolder', tmpdir())
+    const inside = await at(gated.url, TOKEN, person('小明', [...ROLES.member]), 'listFolder', dir)
+    expect([outside.status, (outside.body as { error: string }).error, inside.status]).toEqual([422, '只能使用你自己的文件夹', 200])
+  })
+
+  const outside = join(tmpdir(), 'elsewhere')
+  /** Every call that takes a path on the kernel's machine, with that path outside the person's folder. */
+  const PATH_CALLS: [string, keyof typeof CALLS, unknown[]][] = [
+    ['adoptAssets', 'adoptAssets', [outside, []]],
+    [
+      'exportPictures',
+      'exportPictures',
+      [
+        { pictures: [{ node: 'n' }], format: 'png', quality: 90, size: { kind: 'original' }, naming: '{name}', metadata: false },
+        outside,
+        'job',
+      ],
+    ],
+    ['exportProject to a folder', 'exportProject', [{ folder: outside }]],
+    ['exportProject of a project', 'exportProject', [{ dir: outside }]],
+    ['importModels', 'importModels', [[outside]]],
+    ['importProject', 'importProject', [{ path: join(outside, 'x.picreation') }]],
+    ['installPlugin', 'installPlugin', [outside]],
+    ['listFolder', 'listFolder', [outside]],
+    ['moveModels', 'moveModels', [['m'], outside]],
+    ['moveProjects', 'moveProjects', [outside]],
+    ['openProject', 'openProject', [outside]],
+    ['renameProject', 'renameProject', ['新名字', outside]],
+    [
+      'saveSheet',
+      'saveSheet',
+      [{ pictures: [{ node: 'n' }], title: '', columns: 4, tile: 256, background: 'dark', format: 'png' }, outside],
+    ],
+    ['savePluginSetting of a file', 'savePluginSetting', ['acme.paths-only', 'workflow', join(outside, 'flow.json')]],
+    ['savePluginSetting of folders', 'savePluginSetting', ['acme.paths-only', 'models', [dir, outside]]],
+    ['setDownloadFolder', 'setDownloadFolder', [outside]],
+    ['trashProject', 'trashProject', [outside]],
+  ]
+  /** Calls that take a path only to drop it from a list, touching no file. */
+  const LIST_ONLY: (keyof typeof CALLS)[] = ['forgetModels', 'forgetProject']
+
+  it.each(PATH_CALLS)('keeps the person to their own folder in %s', async (_, name, args) => {
+    const { status, body } = await at(gated.url, TOKEN, person('小明', [...ROLES.owner]), name, ...args)
+    expect([status, (body as { error: string }).error]).toEqual([422, '只能使用你自己的文件夹'])
+  })
+
+  it('has every call that takes a path keep the person to their own folder', () => {
+    const takePaths = Object.entries(CALLS)
+      .filter(([, def]) => JSON.stringify(z.toJSONSchema(def.args, { io: 'input', unrepresentable: 'any' })).includes(PATH_KEYWORD))
+      .map(([name]) => name)
+    const checked = new Set<string>([...PATH_CALLS.map(([, name]) => name), ...LIST_ONLY])
+    expect(takePaths.length).toBeGreaterThan(0)
+    expect(takePaths.filter((name) => !checked.has(name))).toEqual([])
+  })
+
+  it('starts the person browsing in their own folder', async () => {
+    const { body } = await at(gated.url, TOKEN, person('小明', [...ROLES.member]), 'folderRoots')
+    expect(body).toEqual([{ name: '我的文件夹', path: dir }])
+  })
+
+  it('undoes a person’s steps from any of their devices, and no one else’s', async () => {
+    const note = { command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: {} } }
+    const { body } = await at(gated.url, TOKEN, person('小明', [...ROLES.member], 'laptop'), 'execute', note)
+    const made = (body as { result: { id: string } }).result.id
+    expect((await at(gated.url, TOKEN, person('小红', [...ROLES.member]), 'undo')).body).toMatchObject({
+      ok: false,
+      code: 'nothing_to_undo',
+    })
+    expect((await at(gated.url, TOKEN, person('小明', [...ROLES.member], 'phone'), 'undo')).body).toMatchObject({
+      ok: true,
+      result: { label: '添加图' },
+    })
+    expect(((await call('session')).body as Session).document.nodes[made]).toBeUndefined()
   })
 })
 

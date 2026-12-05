@@ -12,7 +12,9 @@
  */
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
+import { isAbsolute } from 'node:path'
 import type { Actor, Effect } from '@picreation/core'
+import { z } from 'zod'
 import { writeAtomic } from './project'
 import type { TokenRequest } from './shared/admin'
 import { ROLES, SCOPES, type Needs, type Principal, type Scope } from './shared/auth'
@@ -74,6 +76,51 @@ export function requireScope(principal: Principal | undefined, scope: Needs): vo
  */
 export const actorOf = (principal: Principal | undefined): Actor =>
   !principal || principal.kind === 'owner' ? 'user' : `user:${principal.id}`
+
+/**
+ * The header a gateway in front of the kernel names the person a request is for in, as JSON
+ * `{ account: { id, name }, scopes, root, granted? }` in ASCII, any other character written as a `\u` escape: a
+ * header carries bytes, which Node reads as Latin-1, so a name sent as UTF-8 would arrive garbled. `serve` heeds it
+ * only when told to, and only from the launch token's holder, which the gateway calls as.
+ */
+export const PRINCIPAL_HEADER = 'x-picreation-principal'
+
+const folder = z.string().refine((path) => isAbsolute(path), 'not an absolute path')
+const gatewaySchema = z.object({
+  account: z.object({ id: z.string().min(1), name: z.string() }),
+  scopes: z.array(z.enum(SCOPES)),
+  // Required: a person the gateway forgot to give a folder would otherwise be let use any path.
+  root: folder,
+  granted: z.array(folder).optional(),
+})
+
+/**
+ * The person `header` names, acting with what both they and `caller`, the launch token's holder, may do: a gateway
+ * cannot hand out more than it holds. Their steps are `user:<account id>`, the same from each of their devices.
+ */
+export function principalFor(header: string, caller: Principal): Principal {
+  if (!/^[\x20-\x7e]*$/.test(header)) throw new KernelError('invalid', `${PRINCIPAL_HEADER} is JSON in ASCII, with \\u escapes`)
+  let sent: unknown
+  try {
+    sent = JSON.parse(header)
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new KernelError('invalid', `${PRINCIPAL_HEADER} is not JSON`)
+    throw error
+  }
+  const parsed = gatewaySchema.safeParse(sent)
+  if (!parsed.success) throw new KernelError('invalid', z.prettifyError(parsed.error))
+  const { account, scopes, root, granted } = parsed.data
+  return {
+    id: account.id,
+    name: account.name,
+    kind: 'person',
+    scopes: [...new Set(scopes)].filter((s) => caller.scopes.includes(s)),
+    root,
+    ...(granted ? { granted } : {}),
+    createdAt: Date.now(),
+    expiresAt: null,
+  }
+}
 
 export class Principals {
   readonly #file: string

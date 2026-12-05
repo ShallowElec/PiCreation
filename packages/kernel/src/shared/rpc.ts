@@ -89,9 +89,18 @@ export function parseArgs<D extends CallDef>(def: D, args: unknown): ArgsOut<D> 
 const onWindows = () => (globalThis as { process?: { platform?: string } }).process?.platform === 'win32'
 const ABSOLUTE = { posix: /^\//, win32: /^([a-zA-Z]:)?[\\/]/ }
 
+/**
+ * The JSON Schema keyword `absolutePath` is marked with, so that every call taking a path can be found from `CALLS`:
+ * each must keep a person on a server to their own folder (`jail.ts`).
+ */
+export const PATH_KEYWORD = 'x-picreation-path'
+
 /** A path on the kernel's machine; pages may run on another one, where a relative path means nothing. */
 export const absolutePath = (what: string) =>
-  z.string().refine((path) => (onWindows() ? ABSOLUTE.win32 : ABSOLUTE.posix).test(path), `${what}要用完整路径`)
+  z
+    .string()
+    .refine((path) => (onWindows() ? ABSOLUTE.win32 : ABSOLUTE.posix).test(path), `${what}要用完整路径`)
+    .meta({ [PATH_KEYWORD]: true })
 
 export const nodeId = z.string().min(1)
 export const nodeIds = z.array(nodeId)
