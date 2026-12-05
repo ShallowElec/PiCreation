@@ -28,7 +28,7 @@ import { holdModal, ownsKeys } from '../modal'
 import { duration } from '../motion'
 import { isNarrow } from '../narrow'
 import { sparkleOutline } from '../sparkle'
-import { pickPath } from '../shell'
+import { pickPath, serverShell } from '../shell'
 import { Reveal } from './Reveal'
 import type { Store } from '../store'
 import { toast } from '../toast'
@@ -361,12 +361,21 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
         )
       )}
       <Actions>
-        <button className="link" disabled={busy} onClick={() => void zip()}>
-          下载 .zip
-        </button>
-        <button className="deliver-primary" disabled={busy} onClick={() => void toFolder()}>
-          导出到文件夹…
-        </button>
+        {/* A desktop window on a server has no folder of this computer the server could write to: it downloads. */}
+        {serverShell ? (
+          <button className="deliver-primary" disabled={busy} onClick={() => void zip()}>
+            下载 .zip
+          </button>
+        ) : (
+          <>
+            <button className="link" disabled={busy} onClick={() => void zip()}>
+              下载 .zip
+            </button>
+            <button className="deliver-primary" disabled={busy} onClick={() => void toFolder()}>
+              导出到文件夹…
+            </button>
+          </>
+        )}
       </Actions>
     </>
   )
@@ -456,12 +465,20 @@ function SheetPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
       </div>
       {saved && <Written result={saved} />}
       <Actions>
-        <button className="link" disabled={!preview} onClick={() => preview && act.download(preview)}>
-          下载
-        </button>
-        <button className="deliver-primary" disabled={busy} onClick={() => void save()}>
-          保存到文件夹…
-        </button>
+        {serverShell ? (
+          <button className="deliver-primary" disabled={!preview} onClick={() => preview && act.download(preview)}>
+            下载
+          </button>
+        ) : (
+          <>
+            <button className="link" disabled={!preview} onClick={() => preview && act.download(preview)}>
+              下载
+            </button>
+            <button className="deliver-primary" disabled={busy} onClick={() => void save()}>
+              保存到文件夹…
+            </button>
+          </>
+        )}
       </Actions>
     </>
   )

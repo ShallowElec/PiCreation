@@ -94,9 +94,10 @@ export const Empty = ({ title, text, children }: { title: string; text: string; 
 
 /**
  * Why a control is shown but cannot be used here: `desktop`, only the desktop app can carry it out, as in a browser;
- * `admin`, it changes the machine, and the page's token may not.
+ * `admin`, it changes the machine, and the page's token may not; `server`, in a desktop window on a server, what it
+ * acts on is on the server and not on this computer.
  */
-export type UnavailableReason = 'desktop' | 'admin'
+export type UnavailableReason = 'desktop' | 'admin' | 'server'
 
 /**
  * Whether the page is on a server (`session().server`), whose machine its administrator manages; elsewhere the machine
@@ -107,6 +108,7 @@ export const OnServer = createContext(false)
 const UNAVAILABLE: Record<UnavailableReason, { says: (server: boolean) => string; Badge: (props: { size?: number }) => ReactNode }> = {
   desktop: { says: () => '需要桌面应用', Badge: Monitor },
   admin: { says: (server) => (server ? '由服务器管理员管理' : '需要所有者权限'), Badge: Machine },
+  server: { says: () => '在服务器上', Badge: Machine },
 }
 
 /**

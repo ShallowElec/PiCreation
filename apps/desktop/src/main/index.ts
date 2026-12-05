@@ -31,6 +31,7 @@ import { cleanName } from '@picreation/kernel/shared/delivery'
 import { ASSET_ID } from '@picreation/kernel/shared/image'
 import { shellChannels, type LocalPort, type UpdatePreferences } from '../shared/shell'
 import { siteBrowser } from './browser'
+import { LocalKernel } from './localKernel'
 import { readLocalPort, saveLocalPort } from './localPort'
 import { trackSessions } from './proxy'
 import { mayQuit, QUIT_CHOICES, quitDialog, QuitQuestion } from './quitGuard'
@@ -48,6 +49,10 @@ if (home) app.setPath('userData', join(home, 'user-data'))
 
 const theWindow = new AppWindow<BrowserWindow>()
 let kernel: ChildProcess | null = null
+/** The kernel stopped on purpose, while the window shows a server, whose exit is no failure. */
+let stopping: ChildProcess | null = null
+/** Whether the app got as far as its first window, after which one can be opened again. */
+let started = false
 let quitting = false
 let port = 0
 let local: LocalPort
@@ -107,7 +112,7 @@ const updates = new Updates(
   rollbackKernel,
   () => theWindow.window,
 )
-const applyProxy = trackSessions(app, () => session.defaultSession)
+const proxies = trackSessions(app, () => session.defaultSession)
 
 // electron-vite's dev server, never in a packaged build, where an inherited variable must not redirect the window.
 const devServer = !app.isPackaged && process.env['ELECTRON_RENDERER_URL']
@@ -235,20 +240,64 @@ async function startKernel(token: string, asked: number): Promise<number> {
       else if (report.type === 'failed') reject(new Error(report.message))
       else if (report.type === 'keychain') void answerKeychain(child, report)
       else if (report.type === 'proxy')
-        applyProxy(report.proxy).catch((error: unknown) => console.error('[proxy] could not apply the proxy:', error))
+        proxies.apply(report.proxy).catch((error: unknown) => console.error('[proxy] could not apply the proxy:', error))
     })
     child.once('exit', (code, signal) => {
-      kernel = null
+      if (kernel === child) kernel = null
       const problem = `内核退出了（${code ?? signal}）`
       reject(new Error(problem))
       // Without the kernel the window can do nothing; say so rather than leave it looking alive.
-      if (!quitting && theWindow.window) {
+      if (!quitting && child !== stopping && theWindow.window) {
         dialog.showErrorBox('PiCreation 意外停止', `${problem}，请重新打开应用。`)
         app.quit()
       }
     })
   })
 }
+
+/** Stops the kernel after its last save, as quitting does; resolves once it exited. */
+function stopKernel(): Promise<void> {
+  const child = kernel
+  if (!child) return Promise.resolve()
+  stopping = child
+  // A model site's window downloads through the kernel, which would no longer answer it.
+  sites.close()
+  const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
+  if (child.connected) child.send({ type: 'shutdown' } satisfies ShellMessage)
+  return exited
+}
+
+/** How long quitting, or a window moved to a server, waits for the kernel to list the machines. */
+const MACHINES_MS = 5000
+
+/**
+ * The kernel's remote machines. A kernel that does not answer soon fails, so it cannot keep the app from quitting;
+ * one with remote machines off refuses, and has none.
+ */
+const listMachines = () =>
+  callKernel<MachinesState>('rpc/machinesList', `Bearer ${token}`, [], AbortSignal.timeout(MACHINES_MS)).then(
+    (state) => state.machines,
+    (error: unknown) => {
+      if ((error as { code?: string }).code === 'refused') return []
+      throw error
+    },
+  )
+
+const localKernel = new LocalKernel({
+  start: async () => {
+    // Where it listened before: the address anything outside the app was given this launch.
+    port = await startKernel(token, local.listening)
+    local = { ...local, listening: port }
+  },
+  stop: stopKernel,
+  onServer: () => theWindow.shown.page === 'server',
+  // Settled within `listMachines`' timeout, which fails them all: a kernel that does not answer is kept running.
+  reliance: async () => {
+    const [tokens, remote, machines, work] = await Promise.all([admin('tokens.list'), admin('remote.get'), listMachines(), admin('work')])
+    return { tokens, remote: remote.enabled, machines, ...work }
+  },
+  log: (message) => console.error(`[kernel] ${message}`),
+})
 
 /** Drags `file` out of the window from `sender`, its picture `source` as the icon. */
 function startDrag(sender: Electron.WebContents, file: string, source: string): void {
@@ -354,7 +403,9 @@ function handleShellRequests(): void {
     },
     pickAndUpload: async (_event, target: unknown, title: unknown, extensions: unknown) => {
       const entry = shownServer()
-      return servers.upload(entry, text(target), await pick(['openFile', 'multiSelections'], title, extensions))
+      // A project file opens the project it brings, so only one is taken; pictures come in any number.
+      const many = text(target).endsWith('/assets')
+      return servers.upload(entry, text(target), await pick(many ? ['openFile', 'multiSelections'] : ['openFile'], title, extensions))
     },
     prefetch: (_event, path: unknown, name: unknown) => servers.prefetch(shownServer(), text(path), text(name)),
     dragOutFetched: (event, path: unknown) => {
@@ -374,22 +425,24 @@ function fallBack(to: ServerEntry, error: unknown): Promise<void> {
 }
 
 /**
- * Opens the window on this machine's kernel, or with `to` on that server, in place of the one open: a server's page
- * gets a session and a preload of its own (`servers.ts`), which a window cannot change once made. A move overtaken
- * while it waited makes nothing (`appWindow.ts`). A server that cannot be shown sends the window back to 本机, where the
- * 服务器 place says why.
+ * Opens the window on this machine's kernel, started again if it was stopped, or with `to` on that server, in place of
+ * the one open: a server's page gets a session and a preload of its own (`servers.ts`), which a window cannot change
+ * once made. A move overtaken while it waited makes nothing (`appWindow.ts`). A server that cannot be shown, or speaks
+ * another protocol, sends the window back to 本机, where the 服务器 place says why. Once a server shows, this machine's
+ * kernel stops unless something else relies on it (`localKernel.ts`).
  */
 async function openWindow(to: ServerEntry | null): Promise<void> {
-  const shown: Shown = to
-    ? { page: 'server', origin: to.url }
-    : { page: 'local', origin: devServer ? new URL(devServer).origin : `http://127.0.0.1:${port}` }
+  const ready = async (): Promise<Shown> => {
+    if (to) {
+      await servers.open(to)
+      return { page: 'server', origin: to.url }
+    }
+    await localKernel.run()
+    return { page: 'local', origin: devServer ? new URL(devServer).origin : `http://127.0.0.1:${port}` }
+  }
   let opened: BrowserWindow | null
   try {
-    opened = await theWindow.move(
-      shown,
-      () => (to ? servers.session(to) : Promise.resolve()),
-      (before) => makeWindow(to, before),
-    )
+    opened = await theWindow.move(ready, (before) => makeWindow(to, before))
   } catch (error) {
     if (!to) throw error
     return fallBack(to, error)
@@ -397,6 +450,9 @@ async function openWindow(to: ServerEntry | null): Promise<void> {
   // Another move overtook this one.
   if (!opened) return
   await load(opened, to)
+  if (to && theWindow.is(opened)) {
+    void localKernel.settle().catch((error: unknown) => console.error('[kernel] could not stop the kernel:', error))
+  }
 }
 
 /** A window for `to`, or for this machine's kernel with null, where `before` was. */
@@ -479,25 +535,13 @@ app.on('window-all-closed', () => {
 })
 
 app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0 && kernel) void openWindow(servers.list.current ?? null)
+  if (BrowserWindow.getAllWindows().length === 0 && started && !quitting) void openWindow(servers.list.current ?? null)
 })
-
-/** How long quitting waits for the kernel to list the machines before it quits without asking. */
-const QUIT_ASK_MS = 5000
 
 /** Asks, before the kernel stops, about each remote machine that would go on billing once the app is gone. */
 const askQuit = () =>
   mayQuit({
-    machines: () =>
-      // A kernel that does not answer soon must not keep the app from quitting.
-      callKernel<MachinesState>('rpc/machinesList', `Bearer ${token}`, [], AbortSignal.timeout(QUIT_ASK_MS)).then(
-        (state) => state.machines,
-        // Refused while remote machines are off, when there is none to ask about.
-        (error: unknown) => {
-          if ((error as { code?: string }).code === 'refused') return []
-          throw error
-        },
-      ),
+    machines: listMachines,
     ask: async (message) => {
       const options = quitDialog(message)
       // On macOS the app goes on with its window closed, so the question may have no window to sit on.
@@ -515,7 +559,7 @@ const quitQuestion = new QuitQuestion({
   quit: () => app.quit(),
   hasWindow: () => BrowserWindow.getAllWindows().length > 0,
   openWindow: () => {
-    if (kernel) void openWindow(servers.list.current ?? null)
+    if (started) void openWindow(servers.list.current ?? null)
   },
   log: (message) => console.error(`[quit] ${message}`),
 })
@@ -557,7 +601,7 @@ if (proxying) {
         const asked = devServer ? Number(process.env['PICREATION_DEV_KERNEL_PORT'] ?? 0) : await readLocalPort(localPortFile())
         port = await startKernel(token, asked)
         local = { port: asked, asked, listening: port }
-        servers = new Servers(join(app.getPath('userData'), 'servers.json'), keychain, app.getPath('temp'))
+        servers = new Servers(join(app.getPath('userData'), 'servers.json'), keychain, app.getPath('temp'), proxies.leave)
         await servers.list.load()
       } catch (error) {
         // Without a kernel and its project there is nothing to show; say why instead of running on with no window.
@@ -565,6 +609,7 @@ if (proxying) {
         app.quit()
         return
       }
+      started = true
       await openWindow(servers.list.current ?? null)
     })
     .catch((error: unknown) => console.error('[window] the app did not start:', error))

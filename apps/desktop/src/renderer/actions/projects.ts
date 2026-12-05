@@ -9,7 +9,7 @@ import type { ImportReport, Navigation, ProjectSummary } from '@picreation/kerne
 import { BUNDLE_EXTENSION } from '@picreation/kernel/shared/calls/bundle'
 import { api, uploadProject } from '../bridge'
 import { bytes } from '../chrome/settings/primitives'
-import { pickPath, shell } from '../shell'
+import { pickPath, serverPath, serverShell, shell } from '../shell'
 import { reloadAfter, type Store } from '../store'
 import { toast } from '../toast'
 import { failed } from './commands'
@@ -121,8 +121,18 @@ export const projects = {
   /** Opens the sample board the app came with as a new project. */
   openSampleBoard: (): Promise<void> => opened(api.openSampleBoard()),
 
-  /** Asks for a project file on the kernel's machine and imports it. */
+  /**
+   * Asks for a project file on the kernel's machine and imports it; a desktop window on a server asks for one on this
+   * computer and uploads it, as the server cannot read this computer's files.
+   */
   async importPicked(): Promise<void> {
+    if (serverShell) {
+      const [sent] = (await serverShell.pickAndUpload(serverPath('projects/import'), '导入项目文件', [BUNDLE_EXTENSION])) as {
+        upload: string
+      }[]
+      if (sent) await opened(api.importProject({ upload: sent.upload }))
+      return
+    }
     const path = await pickPath('file', '导入项目文件', [BUNDLE_EXTENSION])
     if (path) await importFrom({ path })
   },

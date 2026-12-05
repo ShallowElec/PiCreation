@@ -225,6 +225,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     doc,
     items,
     byId,
+    solo,
     rootRef,
     projectsRef,
     editingRef,

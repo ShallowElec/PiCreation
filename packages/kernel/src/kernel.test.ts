@@ -67,6 +67,23 @@ it.each([
   }
 })
 
+it('leaves the notice of a project that would not open for the page, after the shell asked what is under way', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  // A file where the project's folder should be.
+  const last = join(dir, 'gone')
+  await writeFile(last, '')
+  await mkdir(join(dir, 'data'))
+  await writeFile(join(dir, 'data', 'prefs.json'), JSON.stringify({ lastProject: last }))
+  const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
+  try {
+    expect(await kernel.admin('work', [])).toEqual({ runs: [], turns: 0, downloads: [] })
+    expect((await kernel.session()).notice).toContain('上次的项目「gone」打不开')
+  } finally {
+    await kernel.close()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 it.each([
   ['it is not asked for', {}, false],
   ['it is asked for', { fakeBackend: true }, true],

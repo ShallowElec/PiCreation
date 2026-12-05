@@ -1235,7 +1235,16 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       : dispatch
   const admin = bindCalls(
     ADMIN_CALLS,
-    adminRoutes(parts, async () => session?.project.saved(), options.mcpLaunch),
+    adminRoutes(
+      parts,
+      async () => session?.project.saved(),
+      async () => ({
+        runs: (session?.runs.states() ?? []).map(({ state }) => ({ state })),
+        turns: (await agent.state(OWNER)).running.length,
+        downloads: downloads().downloads.map(({ state }) => ({ state })),
+      }),
+      options.mcpLaunch,
+    ),
   )
 
   const kernel: Kernel = {

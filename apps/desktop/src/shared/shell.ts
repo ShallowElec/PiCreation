@@ -53,8 +53,14 @@ type AgentTokenRequest = Omit<TokenRequest, 'kind' | 'ttlMs'> & { kind: 'agent';
 /** What the shell's API is at, which a page compares before it calls what a later shell added. */
 export const SHELL_VERSION = 1
 
-/** Why the window is on 本机 although a server was chosen: its certificate changed, or it could not be reached. */
-export type ServerProblem = { kind: 'certificate'; pinned: string; presented: string } | { kind: 'unreachable'; message: string }
+/**
+ * Why the window is on 本机 although a server was chosen: its certificate changed, it could not be reached, or it speaks
+ * another protocol than this app, `message` saying which of the two is older.
+ */
+export type ServerProblem =
+  | { kind: 'certificate'; pinned: string; presented: string }
+  | { kind: 'unreachable'; message: string }
+  | { kind: 'protocol'; message: string }
 
 /** A server this desktop is signed in to, as the 服务器 place lists it. */
 export interface ServerView {
@@ -109,7 +115,7 @@ export interface ServerShell {
   openExternal(url: string): Promise<void>
   /**
    * Asks for files and uploads each, as it is read, to `target`, a project's `<base>assets` or `<base>projects/import`
-   * on the server; the server's answers, none when the user cancels.
+   * on the server: any number of pictures, one project file. The server's answers, none when the user cancels.
    */
   pickAndUpload(target: string, title: string, extensions?: string[]): Promise<unknown[]>
   /** Fetches picture `path` (a project's `<base>assets/<id>`) to a file named `name`, so its `dragOut` starts at once. */
