@@ -505,6 +505,8 @@ export interface ImportReport {
   pictures: number
   models: NeededModel[]
   plugins: { id: string; version: string; installed: boolean }[]
+  /** On a server, the address of the project's page, which the page goes to. */
+  navigate?: string
 }
 
 /** An app version run on this machine, the project format it wrote, and when it last started, in ms since the epoch. */
@@ -586,6 +588,22 @@ export interface Session {
 export interface ProjectSwitch {
   by: string
   client?: string
+}
+
+/**
+ * What a call that opens a project answers on a server, where each project has a page of its own: the address the
+ * page goes to. A single-user kernel opens the project in place, answers null, and its pages hear `project`.
+ */
+export interface Navigation {
+  navigate: string
+}
+
+/** What the `person` channel says: the person's own preferences and defaults for new pictures, after they changed. */
+export interface PersonNews {
+  /** Whose they are; only that person's streams hear them. */
+  account: string
+  settings: Settings
+  preferences: Preferences
 }
 
 /** A change to the document, with the labels of the steps the hearer's undo and redo would take next. */
@@ -709,6 +727,8 @@ export const EVENTS = {
    * from, if it was one, which needs no telling.
    */
   project: project<ProjectSwitch>('view'),
+  /** The project is gone from under its pages, such as trashed by its owner on a server; says who did what. */
+  closed: project<string>('view'),
   /** Who has a page open on the project, after someone came or left; each page hears it once its stream is open. */
   clients: project<Presence[]>('view'),
   /** How far an export to a folder is. */
@@ -728,6 +748,8 @@ export const EVENTS = {
   idle: machine<IdleState>('admin'),
   /** The questions waiting for an answer, after one is asked or ends; each page shows those for it. */
   asks: person<PendingAsk[]>('edit'),
+  /** A person's own preferences and defaults, after a page of theirs elsewhere changed them, as on a server's other kernels. */
+  person: person<PersonNews>('own'),
   /**
    * The plugins' events for their pages, at most 20 a second per plugin. It needs `edit`, as `pluginCall` does: what a
    * plugin emits is up to its code.

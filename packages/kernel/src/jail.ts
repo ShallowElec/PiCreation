@@ -46,9 +46,12 @@ const inside = (folder: string, path: string) => {
  * resolves to, when that is inside the root, or with `shared` (opening and reading, never writing) inside one of the
  * folders granted to them. Refuses any other.
  */
-export async function jailed(principal: Principal | undefined, path: string, shared = false): Promise<string> {
+export async function jailed(principal: Pick<Principal, 'root' | 'granted'> | undefined, path: string, shared = false): Promise<string> {
   if (!principal?.root) return path
   const at = await real(path)
   for (const folder of [principal.root, ...(shared ? (principal.granted ?? []) : [])]) if (inside(await real(folder), at)) return at
   throw new KernelError('refused', OUTSIDE)
 }
+
+/** `path` as the file system resolves it, when that is inside `folder`, as `jailed` judges a principal's root; refused otherwise. */
+export const jailedTo = (folder: string, path: string): Promise<string> => jailed({ root: folder }, path)

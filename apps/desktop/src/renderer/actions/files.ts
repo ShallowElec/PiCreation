@@ -10,11 +10,12 @@ import type { Store } from '../store'
 import { toast } from '../toast'
 import { send } from './commands'
 import { pngOf } from './incoming'
+import { projects } from './projects'
 
 /** Asks for a project folder and opens it; the page loads anew with it. */
 export async function openProject(): Promise<void> {
   const dir = await pickPath('folder', '打开项目')
-  if (dir) await api.openProject(dir)
+  if (dir) await projects.open(dir)
 }
 
 /** Asks for a new folder for new projects; returns it, or null when the user cancels. */

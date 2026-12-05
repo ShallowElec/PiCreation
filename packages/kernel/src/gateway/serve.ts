@@ -42,7 +42,9 @@ import { Accounts, type Account } from './accounts'
 import { Devices, LAPSE_MS, type Device, type DeviceKind } from './devices'
 import { INVITE_MS, Invites, SERVER_WINDOW_MS, type Refusal } from './invites'
 import { Full, Kernels, type KernelState } from './kernels'
+import { Lifecycle } from './lifecycle'
 import { failedPage, invitePage, noticePage, preparingPage } from './pages'
+import { People } from './people'
 import { ProjectIndex, type ProjectEntry } from './projects'
 import { forward } from './proxy'
 
@@ -146,7 +148,8 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     const invites = new Invites(join(root, 'invites.json'))
     const projects = new ProjectIndex(join(root, 'projects.json'))
     await Promise.all([accounts.load(), devices.load(), invites.load(), projects.load()])
-    const kernels = new Kernels({
+    const people = new People(root, log)
+    const kernels: Kernels = new Kernels({
       root,
       entry: options.kernel,
       args: options.web ? ['--web', options.web] : [],
@@ -154,9 +157,9 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       idleMs: options.idleProjectMinutes * 60_000,
       log,
       ...(options.now ? { now: options.now } : {}),
+      asked: (project, ask) => lifecycle.answer(project, ask),
     })
-    /** The project each account opened last through the gateway. */
-    const lastOpened = new Map<string, string>()
+    const lifecycle = new Lifecycle({ root, version, accounts, projects, people, kernels, log })
     /** Each account's first project while it is being made, so two first visits at once make one. */
     const making = new Map<string, Promise<ProjectEntry>>()
     const server = createServer()
@@ -249,8 +252,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
 
     /** Sends `account` on to the project it opened last, or the newest it owns; one is made on its first visit. */
     async function home(res: ServerResponse, account: Account) {
-      const owned = projects.ownedBy(account.id)
-      let project = owned.find((p) => p.id === lastOpened.get(account.id)) ?? owned.at(-1)
+      let project = (await lifecycle.last(account.id)) ?? projects.ownedBy(account.id).at(-1)
       if (!project) {
         const made =
           making.get(account.id) ??
@@ -309,7 +311,11 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         res.setHeader('retry-after', '2')
         return json(res, 503, { error: '正在准备这个项目', code: 'unavailable' })
       }
-      lastOpened.set(who.account.id, id)
+      // Its page, opened: the project the person opened last, which `/` sends them on to.
+      if (page)
+        lifecycle
+          .opened(who.account.id, project)
+          .catch((error: unknown) => log(`could not remember the project opened last: ${String(error)}`))
       if (req.method !== 'GET' && req.method !== 'HEAD') kernels.called(id)
       track(res, who.device.id)
       const { account } = who

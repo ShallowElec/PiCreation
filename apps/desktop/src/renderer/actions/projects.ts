@@ -1,8 +1,11 @@
 /**
  * What the library's project bar does to a project, and bringing a project file in. A step that can be taken back says
  * so in a toast with 撤销; a failure is the caller's to show.
+ *
+ * Opening a project loads the page anew with it when the kernel hears `project`; on a server, where each project has a
+ * page of its own, the kernel answers that page's address instead (`Navigation`), and this page goes there.
  */
-import type { ImportReport, ProjectSummary } from '@picreation/kernel/shared/api'
+import type { ImportReport, Navigation, ProjectSummary } from '@picreation/kernel/shared/api'
 import { BUNDLE_EXTENSION } from '@picreation/kernel/shared/calls/bundle'
 import { api, uploadProject } from '../bridge'
 import { bytes } from '../chrome/settings/primitives'
@@ -29,11 +32,20 @@ function keep(report: ImportReport): void {
   }
 }
 
+/** Goes to the page of the project a server answered, if it did. */
+function go(answer: Navigation | null): void {
+  if (answer) location.assign(answer.navigate)
+}
+
 /** Waits for a project file being imported, keeping its report for the page that then loads anew with the project. */
 async function opened(importing: Promise<ImportReport>): Promise<void> {
-  const imported = importing.then(keep)
+  const imported = importing.then((report) => {
+    keep(report)
+    return report
+  })
   reloadAfter(imported)
-  await imported
+  const { navigate } = await imported
+  go(navigate === undefined ? null : { navigate })
 }
 
 /** Imports a project file, one dropped on the page or one on the kernel's machine. */
@@ -59,6 +71,12 @@ export function importedReport(): ImportReport | null {
 }
 
 export const projects = {
+  /** Opens the project in `dir`. */
+  open: async (dir: string): Promise<void> => go(await api.openProject(dir)),
+
+  /** Opens a new project. */
+  create: async (): Promise<void> => go(await api.newProject()),
+
   async rename(store: Store, p: Listed, name: string): Promise<void> {
     await api.renameProject(name, p.dir)
     if (p.open) store.set({ project: { ...store.state.project, name } })
