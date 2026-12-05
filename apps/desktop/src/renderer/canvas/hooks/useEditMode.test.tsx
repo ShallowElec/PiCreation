@@ -79,18 +79,29 @@ function canvas() {
   return { view, modes }
 }
 
-it('E in a focus view flattens it into the editor, and Esc goes back into the focus view, then to the canvas where it was', () => {
-  const { view, modes } = canvas()
-  const before = view.camera
-  act(() => modes().openDepth('p'))
-  frames(20)
-  act(() => void modes().enterEdit('p'))
-  frames(20)
-  const editing = { open: view.open, moved: view.camera !== before }
-  act(() => modes().exitEdit())
-  frames(20)
-  const focused = view.open?.depth
-  act(() => view.closeDepth())
-  frames(20)
-  expect({ editing, focused, after: view.camera }).toEqual({ editing: { open: null, moved: true }, focused: 1, after: before })
-})
+it.each([
+  ['once the focus view is open again', 20],
+  ['while the camera is still on its way back into it', 3],
+])(
+  'E in a focus view flattens it into the editor, Esc goes back into the focus view, and Esc again %s lands on the canvas where it was',
+  (_, between) => {
+    const { view, modes } = canvas()
+    const before = view.camera
+    act(() => modes().openDepth('p'))
+    frames(20)
+    act(() => void modes().enterEdit('p'))
+    frames(20)
+    const editing = { open: view.open, moved: view.camera !== before }
+    act(() => modes().exitEdit())
+    frames(between)
+    const focused = view.open?.node
+    act(() => view.closeDepth())
+    frames(20)
+    expect({ editing, focused, open: view.open, after: view.camera }).toEqual({
+      editing: { open: null, moved: true },
+      focused: 'p',
+      open: null,
+      after: before,
+    })
+  },
+)

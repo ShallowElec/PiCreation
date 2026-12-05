@@ -138,12 +138,12 @@ export function useEditMode(m: EditMode) {
       const focused = view.open?.node === id
       setSelection(new Set([id]))
       // The camera behind the focus view is the canvas's as it was before; that is where leaving both goes back to.
-      setEditing({ node: id, step, held: false, back: view.camera, focused })
+      setEditing({ node: id, step, held: false, back: view.open?.back ?? view.camera, focused })
       if (focused) {
         // Fully open, the focus view shows the same whatever the flat camera is, so the camera moves there unseen and the
         // focus view closes onto it.
         view.setCamera(target)
-        view.closeDepth(FLATTEN_MS, true)
+        view.closeDepth(FLATTEN_MS, true, target)
       } else view.glide(target, FLATTEN_MS)
       return true
     },
@@ -165,11 +165,9 @@ export function useEditMode(m: EditMode) {
       view.glide(e.back, FLATTEN_MS)
       return
     }
-    // Back into the focus view it came from, from where the camera is; once there, the camera behind it moves back to
-    // the canvas's, unseen, so leaving the focus view lands where the canvas was.
-    view.openDepth(e.node, 0, FLATTEN_MS, (arrived) => {
-      if (arrived && view.open?.node === e.node) view.setCamera(e.back)
-    })
+    // Back into the focus view it came from, from where the camera is; leaving the focus view, even before it is fully
+    // open, lands where the canvas was.
+    view.openDepth(e.node, 0, FLATTEN_MS, e.back)
   }, [view, editingRef, setEditing])
   /** Shows the edited picture as it is after `step` of its timeline; null for the latest. */
   const chooseStep = useCallback((step: string | null) => setEditing((e) => (e ? { ...e, step, held: false } : e)), [setEditing])
