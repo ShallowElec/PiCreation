@@ -92,6 +92,8 @@ picreation-kernel worker-client add|list|revoke|accounts --data <dir> ...
 picreation-kernel pair --data <dir> --role editor|viewer|--scopes <scopes> --expires <n>d|<n>h|never
 picreation-kernel mcp --data <dir> | --url <url>, with an agent's token in PICREATION_MCP_TOKEN
 picreation-kernel serve --root <dir> [--host 127.0.0.1] [--port 47610] [--name <server name>] [--owner-name <name>]
+  [--tls self-signed | --tls own --tls-cert <cert.pem> --tls-key <key.pem>
+    | --tls platform --public-url https://… --trust-proxy <address or range>[,…] | --tls none]
   [--new-owner-invite] [--web <dir>] [--max-projects 8] [--idle-project-minutes 15]
 
 HTTPS with Tailscale, either way:
