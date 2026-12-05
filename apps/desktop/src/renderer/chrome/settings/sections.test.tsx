@@ -82,10 +82,10 @@ it.each([
     ['general', 'canvas', 'motion', 'new', 'keys', 'agent', 'shares', 'labs', 'engine'],
   ],
   [
-    'a member on a server their own devices, and the downloads, too',
+    'a member on a server their own devices, who the project is shared with, and the downloads, too',
     ROLES.member,
     { server: true, worker: true },
-    ['general', 'canvas', 'motion', 'new', 'keys', 'agent', 'devices', 'shares', 'labs', 'engine', 'downloads'],
+    ['general', 'canvas', 'motion', 'new', 'keys', 'agent', 'devices', 'shares', 'sharing', 'labs', 'engine', 'downloads'],
   ],
 ] as const)('a page shows %s', (_, scopes, server, ids) => {
   expect(sectionsOf([section('notes', '扩展')], [...scopes], server).map((s) => s.id)).toEqual(ids)

@@ -483,9 +483,13 @@ export async function serve(
    * The open event streams and MCP exchanges by principal id, so a revoked or expired token's end; each removes itself
    * as it closes.
    */
-  const streams = new Map<string, Set<{ principal: Principal; end(): void }>>()
+  const streams = new Map<string, Set<{ principal: Principal; end(closed?: string): void }>>()
   const stopRevoke = kernel.onRevoke((id) => {
     for (const stream of streams.get(id) ?? []) stream.end()
+  })
+  // A person whose rights in the project a server's gateway changed: their pages hear why, if they lost it, then reconnect.
+  const stopAccounts = kernel.onAccountRevoked((account, closed) => {
+    for (const set of streams.values()) for (const stream of set) if (stream.principal.account === account) stream.end(closed)
   })
   const sweep = setInterval(() => {
     const now = Date.now()
@@ -540,11 +544,18 @@ export async function serve(
     }
   }
 
-  /** Counts `res` among the open streams of `principal`, which its token's end destroys, until it closes. */
-  function track(res: ServerResponse, principal: Principal) {
+  /**
+   * Counts `res` among the open streams of `principal`, which its token's end destroys, until it closes. An event
+   * stream ends with `closed` as its last event when it is given.
+   */
+  function track(res: ServerResponse, principal: Principal, events = false) {
     const open = streams.get(principal.id) ?? new Set()
     streams.set(principal.id, open)
-    const stream = { principal, end: () => res.destroy() }
+    const stream = {
+      principal,
+      end: (closed?: string) =>
+        events && closed !== undefined ? res.end(`event: closed\ndata: ${JSON.stringify(closed)}\n\n`) : res.destroy(),
+    }
     open.add(stream)
     res.on('close', () => {
       open.delete(stream)
@@ -600,7 +611,7 @@ export async function serve(
     )
     const beat = setInterval(() => res.write(': keepalive\n\n'), KEEPALIVE_MS)
     const disconnect = client ? kernel.connect(client, principal) : null
-    track(res, principal)
+    track(res, principal, true)
     req.on('close', () => {
       clearInterval(beat)
       for (const stop of stops) stop()
@@ -956,6 +967,7 @@ export async function serve(
     const failed = (error: Error) => {
       clearInterval(sweep)
       stopRevoke()
+      stopAccounts()
       reject(error)
     }
     let tried = port
@@ -983,6 +995,7 @@ export async function serve(
         clearInterval(sweep)
         stopRenewing()
         stopRevoke()
+        stopAccounts()
         server.close((error) => (error ? reject(error) : resolve()))
         // The event streams never end on their own.
         server.closeAllConnections()

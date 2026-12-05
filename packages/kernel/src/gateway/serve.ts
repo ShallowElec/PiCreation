@@ -65,11 +65,12 @@ import { memberHandlers } from './members'
 import { cookieOf, deviceCookie, failedPage, invitePage, joinCookie, joinPage, json, preparingPage, turnAway, waitingPage } from './pages'
 import { Pairing } from './pairing'
 import { People } from './people'
-import { ProjectIndex, type ProjectEntry } from './projects'
-import { forward } from './proxy'
+import { ProjectIndex, roleIn, scopesIn, type ProjectEntry } from './projects'
+import { forward, type Person } from './proxy'
 import { gatewayCall, GatewayStreams, type Caller } from './rpc'
 import { Settings } from './settings'
 import { ShareLinks } from './shares'
+import { sharingHandlers } from './sharing'
 import {
   clientAddress,
   execRun,
@@ -329,26 +330,29 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     /** With `--tls none`, the loopback address it listens on, once it does: where an SSH tunnel to it ends. */
     let loopback: string | undefined
     const inviteOrigin = () => publicOrigin ?? loopback
-    const handlers = memberHandlers({
-      root,
-      name,
-      accounts,
-      devices,
-      invites,
-      pairing,
-      disk,
-      settings,
-      streams,
-      projects,
-      kernels,
-      people,
-      worker,
-      archive: new Archive(root),
-      online,
-      origin: inviteOrigin,
-      now,
-      log,
-    })
+    const handlers = {
+      ...memberHandlers({
+        root,
+        name,
+        accounts,
+        devices,
+        invites,
+        pairing,
+        disk,
+        settings,
+        streams,
+        projects,
+        kernels,
+        people,
+        worker,
+        archive: new Archive(root),
+        online,
+        origin: inviteOrigin,
+        now,
+        log,
+      }),
+      ...sharingHandlers({ accounts, projects, kernels, workerAccounts: (project) => worker.nameAccounts(project), log }),
+    }
     const shareLinks = new ShareLinks({ projects, kernels, ...(options.web ? { web: options.web } : {}) })
     const uploads = new Uploads(root, now)
 
@@ -522,7 +526,12 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       track(res, device.id)
       forward(req, res, `/p/${project.id}/rpc/${call}`, state.port, {
         token: state.token,
-        person: { account: { id: account.id, name: account.name }, scopes: ['sites'], root: join(root, 'people', account.id) },
+        person: {
+          device: { id: device.id, name: device.name, kind: device.kind },
+          account: { id: account.id, name: account.name },
+          scopes: ['sites'],
+          root: join(root, 'people', account.id),
+        },
       })
     }
 
@@ -545,10 +554,29 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       res.writeHead(302, { location: `/p/${project.id}/` }).end()
     }
 
-    /** Project `id` when `who` may reach it. */
+    /** Project `id` when `who` may reach it: their own, or one shared with them. */
     const reachable = (id: string, who: Caller) => {
       const project = projects.get(id)
-      return project?.owner === who.account.id ? project : undefined
+      return project && roleIn(project, who.account.id) !== undefined ? project : undefined
+    }
+
+    /**
+     * Who `device` and `account` are to `project`'s kernel: what they may do in it as it is shared with them, and besides
+     * their own folder the folders of every project shared with them, whose pictures their library shows; none when
+     * the project is no longer theirs nor shared with them.
+     */
+    const personIn = (project: ProjectEntry, { device, account }: Caller): Person | undefined => {
+      const role = roleIn(project, account.id)
+      if (role === undefined) return
+      const granted = projects.sharedWith(account.id).map((shared) => join(root, shared.folder))
+      return {
+        device: { id: device.id, name: device.name, kind: device.kind },
+        account: { id: account.id, name: account.name },
+        scopes: scopesIn(project, account),
+        root: join(root, 'people', account.id),
+        ...(granted.length ? { granted } : {}),
+        ...(role === 'owner' ? {} : { projectOwner: accounts.get(project.owner)?.name ?? project.owner }),
+      }
     }
 
     /**
@@ -613,23 +641,11 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         kernels.called(id)
         rule?.activity()
       }
+      // The project may have been unshared from them while the disk was checked.
+      const person = personIn(project, who)
+      if (!person) return turnAway(req, res, 'not-found', NO_PROJECT)
       track(res, who.device.id)
-      const { account } = who
-      forward(
-        req,
-        res,
-        `${url.pathname}${url.search}`,
-        state.port,
-        {
-          token: state.token,
-          person: {
-            account: { id: account.id, name: account.name },
-            scopes: [...ROLES[account.role]],
-            root: join(root, 'people', account.id),
-          },
-        },
-        body,
-      )
+      forward(req, res, `${url.pathname}${url.search}`, state.port, { token: state.token, person }, body)
     }
 
     /**

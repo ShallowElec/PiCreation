@@ -107,7 +107,7 @@ export class GatewayWorker {
     const url = await this.url()
     const dir = join(this.#o.root, 'kernels', project.id)
     const file = join(dir, 'worker-token')
-    const accounts = [project.owner, ...project.members.map((member) => member.account)]
+    const accounts = accountsOf(project)
     const known = project.workerClient
     const named = known === undefined ? false : await this.call('clientAccounts', [known, accounts]).then(() => true, notFound)
     if (!named || !(await present(file))) {
@@ -129,6 +129,11 @@ export class GatewayWorker {
       '--plugins',
       join(this.#o.root, WORKER_DIR, 'installed-plugins'),
     ]
+  }
+
+  /** Names the people who may open `project` to its kernel's client, once it has one: a client made later names them. */
+  async nameAccounts(project: ProjectEntry): Promise<void> {
+    if (project.workerClient !== undefined) await this.call('clientAccounts', [project.workerClient, accountsOf(project)]).catch(notFound)
   }
 
   /** Stops the worker, after it stopped its engines, and waits until it has exited. */
@@ -236,6 +241,9 @@ export class GatewayWorker {
     }
   }
 }
+
+/** The people who may open `project`, whom its kernel's client of the worker may name. */
+const accountsOf = (project: ProjectEntry): string[] => [project.owner, ...project.members.map((member) => member.account)]
 
 /** False for a client the worker does not have (any more); anything else is no answer and is thrown. */
 const notFound = (error: unknown): false => {

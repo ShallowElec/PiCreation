@@ -168,6 +168,7 @@ export class Projects {
     const indexed = gateway ? await gateway.ask('list', { account }) : null
     const away = new Set(indexed?.filter((p) => p.elsewhere).map((p) => p.dir))
     const elsewhere = (dir: string) => (indexed ? away.has(dir) : !this.#inProjectsFolder(dir))
+    const owners = new Map(indexed?.flatMap((p) => (p.owner === undefined ? [] : [[p.dir, p.owner] as const])))
     const dirs = new Set([
       ...(indexed ? indexed.map((p) => p.dir) : [...recent, ...(await this.#inFolder())]),
       ...(open === null ? [] : [open]),
@@ -181,6 +182,7 @@ export class Projects {
           dir,
           open: dir === open,
           ...(elsewhere(dir) ? { elsewhere: true as const } : {}),
+          ...(owners.has(dir) ? { owner: owners.get(dir) } : {}),
         }
         const blank = { ...about, name: basename(dir), modified: 0, format: 0, pictures: 0, bytes: 0, bounds: NOWHERE, layout: [] }
         try {

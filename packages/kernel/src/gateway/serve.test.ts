@@ -32,6 +32,8 @@ let root = ''
 let printed: string[] = []
 /** The free and total bytes of the disk the gateway sees. */
 let space = { free: 500e9, total: 1000e9 }
+/** While set, the gateway's next look at the disk says it has begun and waits for `held`. */
+let diskHeld: { begun(): void; held: Promise<void> } | null = null
 /** How far the gateway's clock is moved ahead of the real one. */
 let ahead = 0
 const running: Gateway[] = []
@@ -40,6 +42,7 @@ beforeEach(async () => {
   printed = []
   ahead = 0
   space = { free: 500e9, total: 1000e9 }
+  diskHeld = null
 })
 afterEach(async () => {
   for (const gateway of running.splice(0)) await gateway.close()
@@ -59,7 +62,13 @@ async function start({ newOwnerInvite = false, maxProjects = 8 } = {}): Promise<
     maxProjects,
     idleProjectMinutes: 15,
     now: () => Date.now() + ahead,
-    diskSpace: () => Promise.resolve(space),
+    diskSpace: async () => {
+      const hold = diskHeld
+      diskHeld = null
+      hold?.begun()
+      await hold?.held
+      return space
+    },
     print: (line) => printed.push(line),
     log: () => undefined,
   })
@@ -281,6 +290,7 @@ describe("the gateway's projects", () => {
     expect(heard.headers['x-picreation-client']).toBe('tab-1')
     const owner = ((await accounts()) as { id: string }[])[0]!.id
     expect(JSON.parse(heard.headers['x-picreation-principal']!)).toEqual({
+      device: { id: expect.stringMatching(/^[0-9a-f]{16}$/), name: '书房的电脑', kind: 'browser' },
       account: { id: owner, name: '阿明' },
       scopes: ['view', 'edit', 'run', 'own', 'admin'],
       root: join(root, 'people', owner),
@@ -1041,5 +1051,103 @@ describe('disabling and deleting a member', () => {
     const again = await start()
     expect((await callGateway(again.url, owner, 'members.purge', id)).status).toBe(422)
     expect(existsSync(join(root, 'outside'))).toBe(true)
+  })
+})
+
+/** The owner, signed in, with their first project, and the member 小红 signed in too: their cookies and ids, and the project's id. */
+async function ownerAndMember() {
+  const { url, cookie: owner } = await signedInOwner()
+  const project = /^\/p\/([0-9a-f]{16})\/$/.exec((await get(url, '/', owner)).headers.get('location')!)![1]!
+  const cookie = await member(url, owner, '小红')
+  const people = (await accounts()) as { id: string; name: string }[]
+  return { url, owner, cookie, project, ownerId: people[0]!.id, memberId: people.find((a) => a.name === '小红')!.id }
+}
+
+/** The folder of project `id`, as the index has it. */
+const folderOf = async (id: string) => {
+  const { projects } = JSON.parse(await readFile(join(root, 'projects.json'), 'utf8')) as { projects: { id: string; folder: string }[] }
+  return join(root, projects.find((p) => p.id === id)!.folder)
+}
+
+describe('sharing a project', () => {
+  it.each(['', 'assets/a.png', 'events', 'previews/n', 'rpc/session'])(
+    'refuses /p/<id>/%s to someone the project is not shared with',
+    async (path) => {
+      const { url, owner, cookie, project } = await ownerAndMember()
+      await opened(url, project, owner)
+      expect((await get(url, `/p/${project}/${path}`, cookie, PAGE)).status).toBe(404)
+    },
+  )
+
+  it.each([
+    ['edit', ['view', 'edit', 'run', 'own']],
+    ['view', ['view', 'own']],
+  ])('lets someone a project is shared with to %s do only that in it', async (role, scopes) => {
+    const { url, owner, cookie, project, memberId } = await ownerAndMember()
+    expect((await callGateway(url, owner, 'projects.share', project, memberId, role)).status).toBe(200)
+    const { heard: echo } = await opened(url, project, cookie)
+    expect(JSON.parse(echo.headers['x-picreation-principal']!)).toMatchObject({ account: { id: memberId }, scopes })
+  })
+
+  it('closes the pages of someone it is no longer shared with, and lets them in no more', async () => {
+    const { url, owner, cookie, project, memberId } = await ownerAndMember()
+    await callGateway(url, owner, 'projects.share', project, memberId, 'edit')
+    await opened(url, project, cookie)
+    expect((await callGateway(url, owner, 'projects.unshare', project, memberId)).status).toBe(200)
+    await vi.waitFor(async () =>
+      expect(await heard(project)).toContainEqual({ type: 'revokeAccount', account: memberId, closed: '你已不能访问这个项目' }),
+    )
+    expect((await get(url, `/p/${project}/rpc/session`, cookie)).status).toBe(404)
+  })
+
+  it("names the project's people to its kernel's client of the worker as it is shared", async () => {
+    const { url, owner, project, ownerId, memberId } = await ownerAndMember()
+    await opened(url, project, owner)
+    await callGateway(url, owner, 'projects.share', project, memberId, 'view')
+    expect((await workerCalls()).filter((c) => c.name === 'clientAccounts').at(-1)?.args[1]).toEqual([ownerId, memberId])
+  })
+
+  it("lists a project shared with someone in their library with its owner's name, whose folder they may read", async () => {
+    const { url, owner, cookie, project, memberId } = await ownerAndMember()
+    await callGateway(url, owner, 'projects.share', project, memberId, 'view')
+    const own = /^\/p\/([0-9a-f]{16})\/$/.exec((await get(url, '/', cookie)).headers.get('location')!)![1]!
+    const { heard: echo } = await opened(url, own, cookie)
+    const folder = await folderOf(project)
+    expect(JSON.parse(echo.headers['x-picreation-principal']!)).toMatchObject({ granted: [folder] })
+    const { value } = await ask(url, own, cookie, { op: 'list', account: memberId })
+    expect(value).toContainEqual({ dir: folder, owner: '阿明' })
+  })
+
+  it('refuses an upload of someone the project stopped being shared with while the disk was looked at', async () => {
+    const { url, owner, cookie, project, memberId } = await ownerAndMember()
+    await callGateway(url, owner, 'projects.share', project, memberId, 'edit')
+    await opened(url, project, cookie)
+    let begun!: () => void
+    let release!: () => void
+    const looking = new Promise<void>((resolve) => (begun = resolve))
+    diskHeld = { begun, held: new Promise<void>((resolve) => (release = resolve)) }
+    const upload = fetch(new URL(`/p/${project}/assets`, url), {
+      method: 'POST',
+      headers: { cookie, 'x-picreation-client': 'tab-1' },
+      body: 'png',
+    })
+    await looking
+    await callGateway(url, owner, 'projects.unshare', project, memberId)
+    release()
+    expect((await upload).status).toBe(404)
+  })
+
+  it('lets only the owner share a project, rename or trash it', async () => {
+    const { url, owner, cookie, project, ownerId, memberId } = await ownerAndMember()
+    await callGateway(url, owner, 'projects.share', project, memberId, 'edit')
+    await opened(url, project, cookie)
+    const dir = await folderOf(project)
+    expect((await callGateway(url, cookie, 'projects.share', project, ownerId, 'view')).status).toBe(403)
+    expect((await callGateway(url, cookie, 'projects.members', project)).status).toBe(403)
+    for (const asked of [
+      { op: 'rename', account: memberId, dir, name: '我的' },
+      { op: 'trash', account: memberId, dir },
+    ])
+      expect((await ask(url, project, cookie, asked)).error?.code).toBe('refused')
   })
 })

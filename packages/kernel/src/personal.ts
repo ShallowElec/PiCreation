@@ -20,9 +20,14 @@ export interface Hearer {
 
 export const isPersonChannel = (channel: Channel): channel is PersonChannel => EVENTS[channel].kind === 'person'
 
-/** Whether a stream of `principal` hears `payload` on `channel` at all: a person's own news go to no one else. */
+/**
+ * Whether a stream of `principal` hears `payload` on `channel` at all: a person's own news go to no one else, and a
+ * project's share links, whose ids open them, to no one it is only shared with (`listShares`).
+ */
 export const isFor = (channel: Channel, payload: unknown, principal: Principal | undefined): boolean =>
-  channel !== 'person' || (payload as PersonNews).account === accountOf(principal)
+  channel === 'person'
+    ? (payload as PersonNews).account === accountOf(principal)
+    : channel !== 'shares' || principal?.projectOwner === undefined
 
 /** Where each person's part of the person channels comes from, by account. */
 export interface PersonViews {

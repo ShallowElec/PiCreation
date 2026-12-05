@@ -468,6 +468,8 @@ export interface ProjectSummary {
   open: boolean
   /** Not a folder of the projects folder: the folder is the user's own, so the project is only ever removed from the list. */
   elsewhere?: true
+  /** On a server, the name of the person who shared it with this one; only they rename, trash or share it. */
+  owner?: string
   /** A project opened before whose folder is gone; it has nothing else to show. */
   missing?: boolean
   /**
@@ -555,7 +557,8 @@ export interface History {
  * `project.dir` without `edit` and `app.projects` without `own`: paths on the kernel's machine.
  */
 export interface Session {
-  project: { name: string; dir: string }
+  /** `owner` names, on a server, the person who shared the project with this one, who alone renames and publishes it. */
+  project: { name: string; dir: string; owner?: string }
   document: ProjectDocument
   rev: number
   history: History

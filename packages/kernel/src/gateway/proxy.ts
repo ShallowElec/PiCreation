@@ -11,15 +11,20 @@
 import { request, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from 'node:http'
 import type { Readable } from 'node:stream'
 import { PRINCIPAL_HEADER } from '../auth'
-import type { Scope } from '../shared/auth'
+import type { DeviceRef, Scope } from '../shared/auth'
 import { CLIENT_HEADER } from '../shared/rpc'
 
 /** Who a request is from, as the kernel reads it from `PRINCIPAL_HEADER` (`principalFor`). */
 export interface Person {
+  device: DeviceRef
   account: { id: string; name: string }
   scopes: Scope[]
   /** Their folder, the only one whose paths they may use. */
   root: string
+  /** The folders of the projects shared with them, which they may open and read too. */
+  granted?: string[]
+  /** The name of the project's owner, when the project is not theirs but shared with them. */
+  projectOwner?: string
 }
 
 /** Headers about one connection, which are not passed on (RFC 9110 §7.6.1). */

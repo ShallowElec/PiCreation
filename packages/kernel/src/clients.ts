@@ -5,6 +5,8 @@ interface Page {
   streams: number
   principal: Principal
   since: number
+  /** What the page last reported it has selected (`Views`). */
+  selected: string[]
 }
 
 /**
@@ -32,7 +34,12 @@ export class Clients {
   /** Counts a stream of the page `client`, opened with `principal`'s token, as open; returns what to call when it closes. */
   connect(client: string, principal: Principal): () => void {
     const page = this.#pages.get(client)
-    this.#pages.set(client, { streams: (page?.streams ?? 0) + 1, principal, since: page?.since ?? Date.now() })
+    this.#pages.set(client, {
+      streams: (page?.streams ?? 0) + 1,
+      principal,
+      since: page?.since ?? Date.now(),
+      selected: page?.selected ?? [],
+    })
     this.#changed(this.list())
     let open = true
     return () => {
@@ -58,13 +65,32 @@ export class Clients {
     return client === undefined ? [...this.#pages.values()].some(counts) : counts(this.#pages.get(client))
   }
 
-  /** Who has a page open, each once, in the order they came. */
+  /** Keeps `selected` as what the page `client` has selected; who is there changes only when it differs from before. */
+  select(client: string, selected: string[]): void {
+    const page = this.#pages.get(client)
+    if (!page || (page.selected.length === selected.length && page.selected.every((id, i) => id === selected[i]))) return
+    page.selected = selected
+    this.#changed(this.list())
+  }
+
+  /** Who has a page open, each once with every device and selection of theirs, in the order they came. */
   list(): Presence[] {
     const people = new Map<string, Presence>()
-    for (const { principal, since } of this.#pages.values()) {
-      const known = people.get(principal.id)
-      if (!known || since < known.since)
-        people.set(principal.id, { principalId: principal.id, name: principal.name, kind: principal.kind, since })
+    for (const { principal, since, selected } of this.#pages.values()) {
+      const known = people.get(principal.id) ?? {
+        principalId: principal.id,
+        name: principal.name,
+        kind: principal.kind,
+        account: accountOf(principal),
+        devices: [],
+        selected: [],
+        since,
+      }
+      const { device } = principal
+      if (device && !known.devices.some((d) => d.id === device.id)) known.devices.push(device)
+      known.selected = [...new Set([...known.selected, ...selected])]
+      known.since = Math.min(known.since, since)
+      people.set(principal.id, known)
     }
     return [...people.values()].sort((a, b) => a.since - b.since)
   }

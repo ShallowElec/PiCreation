@@ -92,6 +92,11 @@ export type ShellMessage =
    * runs, those kept from before its start included.
    */
   | { type: 'cancelAccount'; account: string }
+  /**
+   * A server's gateway changed what the person `account` may do in the project: their pages' streams end, and open
+   * again with what they may do now; with `closed`, they may no longer open it at all, which those pages hear first.
+   */
+  | { type: 'revokeAccount'; account: string; closed?: string }
 
 const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1] [--port 0 [--next-free-port]] [--base /]
   [--principal-header --people <dir> [--vault-key <file>] [--project <dir> [--person-store gateway]] [--server-name <name>] [--client-of <url> --worker-token-file <file> [--worker-admin-token-file <file>]]]
