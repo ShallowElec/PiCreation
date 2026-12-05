@@ -12,6 +12,7 @@ import type {
   DownloadInfo,
   JobState,
   Json,
+  Kind,
   Made,
   Manifest,
   ModelEntry,
@@ -30,6 +31,7 @@ import type { ModelLibrary } from './modelLibrary'
 import { plain } from './plain'
 import { pluginApi, type Payer, type PluginApiServices, type PluginCaller } from './pluginApi'
 import type { CatalogEntry, PluginCatalog } from './pluginCatalog'
+import type { HostedPlugin } from './plugin-host/protocol'
 import { INVOKE_TIMEOUT_MS, NoTarget, PluginHost, SETTLE_MS, type HostEvents, type InvokeOptions } from './pluginHost'
 import { installPlugin, unpackPlugin } from './pluginInstall'
 import type { ProviderHealth } from './providerHealth'
@@ -56,6 +58,7 @@ import type {
 } from './shared/api'
 import { contributionId } from './shared/appContributions'
 import { APP } from './shared/nodeTypes'
+import type { PersonPlugin } from './shared/calls/worker'
 import type { NetSettings } from './shared/models'
 import { KernelError } from './shared/rpc'
 
@@ -99,6 +102,9 @@ export function personalCredentials(
   const declared = of('backends')
   return declared.length > 0 ? declared.every((b) => backends.inCloud(plugin, b.id)) : of('sites').length + of('agentProviders').length > 0
 }
+
+/** What a server's kernel takes from every plugin it finds, listed by the worker or not (`served`): kinds that run nothing. */
+const SERVED_KINDS: readonly Kind[] = ['modelFamilies']
 
 /** Throws unless an archive's manifest is the catalog entry's plugin, at its version. */
 function refuseUnlike(manifest: Manifest, entry: CatalogEntry): void {
@@ -154,6 +160,13 @@ export interface PluginManagerOptions {
   pluginDirs?: string[]
   /** Installs plugins from a folder or an archive, not only from the plugin catalog (`--allow-unlisted-plugins`). */
   allowUnlisted?: boolean
+  /**
+   * Runs as a kernel on a server's worker (`KernelOptions.clientOf`): the plugins are the worker's, and this kernel runs
+   * only those the worker lists for it (`served`), with the settings the owner gave them there, none before it has;
+   * each process starts at its plugin's first call, not at once. None is installed, removed, updated, set or turned on
+   * or off here: the owner does that on the worker.
+   */
+  served?: boolean
   /** The open project's folder, whose pictures go to plugins by path; null while none is open. */
   project(): string | null
   /** Which plugins an agent wrote need repair, which their settings show. */
@@ -240,6 +253,12 @@ export class PluginManager {
   #blocked = new Map<string, string>()
   /** The manifests of the built-in plugins a newer catalog copy replaces, by id, from the last look. */
   #bundled = new Map<string, Manifest>()
+  /** With `served`, the plugins the worker last listed for this kernel, by id; null until it has. */
+  #served: Map<string, PersonPlugin> | null = null
+  /** With `served`, what to start each process the plugins run with, by plugin id, until its first call does. */
+  readonly #startable = new Map<string, { plugin: HostedPlugin; name: string }>()
+  /** With `served`, the plugins whose process their first call is starting, settled once it has activated or failed to. */
+  readonly #waking = new Map<string, Promise<unknown>>()
   constructor(options: PluginManagerOptions) {
     this.#o = options
     this.#installed = join(options.dataDir, 'installed-plugins')
@@ -282,34 +301,44 @@ export class PluginManager {
         void processes.stopOwner(plugin)
       },
     }
-    const hostOf = (backend: string): PluginHost => {
+    /**
+     * Runs `use` with backend `backend`'s plugin's process, once started if it waits for its first call (`served`); with
+     * one already running, in the same tick, so the call is under way before whatever the caller does next.
+     */
+    const onHost = async <T>(backend: string, use: (host: PluginHost) => Promise<T>): Promise<T> => {
       const plugin = this.#declared.find((d) => d.id === backend)?.plugin
+      const waking = plugin === undefined ? undefined : this.#wake(plugin)
+      if (waking) await waking
       const host = plugin === undefined ? undefined : this.#hosts.get(plugin)
       if (!host) throw new Error(`后端 ${backend} 的插件没有在运行`)
-      return host
+      return use(host)
     }
     // The targets a backend's plugin registers for it in its process: `backend:<id>` and, with a library, `library:<id>`.
     this.#calls = {
       check: async (backend, request, credentials) =>
-        (await hostOf(backend).invoke(`backend:${backend}`, 'check', [request, credentials], {
-          timeoutMs: CHECK_TIMEOUT_MS,
-        })) as CheckResult,
+        (await onHost(backend, (host) =>
+          host.invoke(`backend:${backend}`, 'check', [request, credentials], { timeoutMs: CHECK_TIMEOUT_MS }),
+        )) as CheckResult,
       generate: async (backend, request, { credentials, signal, progress, submitted, state }) => {
         const [method, args] = state === undefined ? ['generate', [request, credentials]] : ['resume', [request, credentials, state]]
-        const made = await hostOf(backend).invoke(`backend:${backend}`, method, args, {
-          // A run may take as long as it takes; the user sees its progress and can cancel it.
-          timeoutMs: null,
-          signal,
-          progress: (kind, value) => (kind === 'submitted' ? submitted(value as JobState) : progress(value as Progress)),
-        })
+        const made = await onHost(backend, (host) =>
+          host.invoke(`backend:${backend}`, method, args, {
+            // A run may take as long as it takes; the user sees its progress and can cancel it.
+            timeoutMs: null,
+            signal,
+            progress: (kind, value) => (kind === 'submitted' ? submitted(value as JobState) : progress(value as Progress)),
+          }),
+        )
         return made as Made
       },
       describe: async (backend, request) =>
-        (await hostOf(backend).invoke(`backend:${backend}`, 'describe', [request])) as RequestDescription | null,
+        (await onHost(backend, (host) => host.invoke(`backend:${backend}`, 'describe', [request]))) as RequestDescription | null,
       balance: async (backend, credentials) =>
-        (await hostOf(backend).invoke(`backend:${backend}`, 'balance', [credentials])) as Cost | null,
+        (await onHost(backend, (host) => host.invoke(`backend:${backend}`, 'balance', [credentials]))) as Cost | null,
       libraryCall: async (backend, method, args) => {
-        await hostOf(backend).invoke(`library:${backend}`, method, args, RESTARTS_ENGINE.has(method) ? { timeoutMs: null } : {})
+        await onHost(backend, (host) =>
+          host.invoke(`library:${backend}`, method, args, RESTARTS_ENGINE.has(method) ? { timeoutMs: null } : {}),
+        )
       },
     }
   }
@@ -336,7 +365,7 @@ export class PluginManager {
 
   /** The settings a plugin declares, with what the user set. */
   settingsOf(plugin: string): PluginSetting[] {
-    const set = this.#o.prefs.value.plugins?.[plugin]
+    const set = this.#setOf(plugin)
     return this.#o.contributions
       .list('settings')
       .filter((e) => e.plugin === plugin)
@@ -346,6 +375,16 @@ export class PluginManager {
         ...s,
         value: set?.[key] ?? (s.type === 'folders' ? [] : s.type === 'choice' ? s.options[0]?.value : ''),
       }))
+  }
+
+  /** What the user set for plugin `plugin`: on a server's kernel, its owner on the worker (`served`). */
+  #setOf(plugin: string): Record<string, unknown> | undefined {
+    return this.#o.served ? this.#served?.get(plugin)?.settings : this.#o.prefs.value.plugins?.[plugin]
+  }
+
+  /** Whether plugin `id` is off: turned off here, or on a server's kernel, not listed by the worker (`served`). */
+  #off(id: string): boolean {
+    return this.#o.served ? !this.#served?.has(id) : !!this.#o.prefs.value.disabledPlugins?.includes(id)
   }
 
   /**
@@ -429,11 +468,11 @@ export class PluginManager {
 
   /** Every plugin found and where it stands, for the plugins section of settings. */
   info(): Plugins {
-    const off = new Set(this.#o.prefs.value.disabledPlugins)
     return {
       plugins: this.#found.map((found): PluginInfo => {
         const { manifest, dir, entry, ui } = found
-        const status = off.has(manifest.id) ? undefined : this.#hosts.get(manifest.id)?.status()
+        const off = this.#off(manifest.id)
+        const status = off ? undefined : this.#hosts.get(manifest.id)?.status()
         const errors = manifest.meta && this.#o.health?.failing(manifest.id, manifest.version)
         return {
           id: manifest.id,
@@ -446,12 +485,12 @@ export class PluginManager {
           ...(manifest.repository ? { repository: manifest.repository } : {}),
           dir,
           builtIn: this.#isBuiltIn(dir),
-          enabled: !off.has(manifest.id),
+          enabled: !off,
           state: this.#blocked.has(manifest.id)
             ? 'blocked'
-            : off.has(manifest.id)
+            : off
               ? 'off'
-              : !entry
+              : !entry || this.#startable.has(manifest.id)
                 ? 'idle'
                 : (status?.state ?? 'starting'),
           ...(this.#blocked.has(manifest.id)
@@ -510,15 +549,18 @@ export class PluginManager {
   }
 
   async #discover(): Promise<void> {
-    const { builtIn, withheld, pluginDirs, prefs, logs, contributions, catalog } = this.#o
+    const { builtIn, withheld, pluginDirs, logs, contributions, catalog } = this.#o
+    // A server's kernel is given the worker's folders (`served`), whose catalog copies of the built-ins the worker runs.
+    const updated = this.#o.served ? [this.#installed, ...(pluginDirs ?? [])] : [this.#installed]
     const discovered = await discoverPlugins(
       [...(builtIn ? [builtIn] : []), this.#installed, ...(pluginDirs ?? [])],
-      builtIn ? { bundled: builtIn, installed: this.#installed } : undefined,
+      builtIn ? { bundled: builtIn, installed: updated } : undefined,
     )
     const { problems, shadowed, superseded } = discovered
     const plugins = discovered.plugins.filter(({ manifest, dir }) => !(withheld?.has(manifest.id) && this.#isBuiltIn(dir)))
     for (const { dir, reason } of problems) logs.add('kernel', 'warn', `skipped plugin folder ${dir}: ${reason}`)
-    for (const copy of superseded) await this.#dropSuperseded(copy)
+    // The worker's own it removes itself.
+    for (const copy of superseded) if (dirname(copy.dir) === this.#installed) await this.#dropSuperseded(copy)
     this.#bundled = new Map(shadowed.map((p) => [p.manifest.id, p.manifest]))
     // `--plugins` folders are the developer's own, which the catalog's block list does not reach.
     this.#blocked = new Map(
@@ -527,14 +569,16 @@ export class PluginManager {
         return reason ? [[manifest.id, plain(reason, 200)] as const] : []
       }),
     )
-    const off = new Set(prefs.value.disabledPlugins)
     // A blocked plugin declares nothing that runs, as if it were off.
     const left = contributions.rebuild(
       plugins.map(({ manifest, dir }) => ({
         manifest,
         dir,
         builtIn: this.#isBuiltIn(dir),
-        enabled: !off.has(manifest.id) && !this.#blocked.has(manifest.id),
+        enabled: !this.#off(manifest.id) && !this.#blocked.has(manifest.id),
+        // A server's kernel runs none of the plugins the worker keeps to itself (`served`), but names the families of the
+        // server's models they declare.
+        ...(this.#o.served && !this.#blocked.has(manifest.id) ? { alwaysOn: SERVED_KINDS } : {}),
       })),
     )
     for (const { plugin, reason } of left) logs.add('kernel', 'warn', `skipped a declaration of plugin ${plugin}: ${reason}`)
@@ -563,8 +607,7 @@ export class PluginManager {
   }
 
   async #start(restart?: string): Promise<void> {
-    const { dataDir, prefs, backends, contributions } = this.#o
-    const off = new Set(prefs.value.disabledPlugins)
+    const { dataDir, backends, contributions } = this.#o
     this.#declared = contributions.list('backends', { enabled: true }).map(({ id, data, plugin, version }) => ({
       id,
       name: data.name,
@@ -574,7 +617,7 @@ export class PluginManager {
     }))
     const wanted = new Map(
       this.#found.flatMap(({ manifest, entry, dir }) =>
-        entry && !off.has(manifest.id) && !this.#blocked.has(manifest.id)
+        entry && !this.#off(manifest.id) && !this.#blocked.has(manifest.id)
           ? [[manifest.id, { entry, dir, name: manifest.name }] as const]
           : [],
       ),
@@ -587,7 +630,8 @@ export class PluginManager {
         return [this.#stopHost(id, host)]
       }),
     )
-    const starting = [...wanted].filter(([id]) => !this.#hosts.has(id))
+    for (const id of this.#startable.keys()) if (!wanted.has(id) || id === restart) this.#startable.delete(id)
+    const starting = [...wanted].filter(([id]) => !this.#hosts.has(id) && !this.#startable.has(id))
     await Promise.all(starting.map(([id]) => mkdir(join(dataDir, 'plugins', id), { recursive: true })))
     if (this.#stopped) return
     for (const [id, { entry, name }] of starting) {
@@ -595,7 +639,7 @@ export class PluginManager {
         id,
         entry,
         dataDir: join(dataDir, 'plugins', id),
-        settings: prefs.value.plugins?.[id] ?? {},
+        settings: this.#setOf(id) ?? {},
         credentials: this.#pushed(id),
         backends: this.#declared.filter((b) => b.plugin === id).map((b) => b.id),
         editSteps: contributions
@@ -623,7 +667,9 @@ export class PluginManager {
           .filter((c) => c.plugin === id)
           .map((c) => c.id),
       }
-      this.#hosts.set(id, new PluginHost(plugin, name, this.#events))
+      // A server runs a kernel for each project open, and most of its people use few of the plugins.
+      if (this.#o.served) this.#startable.set(id, { plugin, name })
+      else this.#hosts.set(id, new PluginHost(plugin, name, this.#events))
     }
     // The backends of a plugin with no code to run never report, and the app would wait for them for ever.
     for (const { id, plugin } of this.#declared) if (!wanted.has(plugin)) backends.catalog(id, nothing('插件没有可运行的代码'))
@@ -656,7 +702,7 @@ export class PluginManager {
    */
   #uiFolder({ manifest, ui }: FoundPlugin): string | undefined {
     if (!ui || this.#blocked.has(manifest.id)) return undefined
-    if (this.#o.prefs.value.disabledPlugins?.includes(manifest.id)) return undefined
+    if (this.#off(manifest.id)) return undefined
     return this.#hosts.get(manifest.id)?.status().state === 'struck' ? undefined : dirname(ui)
   }
 
@@ -678,7 +724,7 @@ export class PluginManager {
    */
   async pluginIcon(id: string, path: string): Promise<string | null> {
     const found = this.#found.find((p) => p.manifest.id === id)
-    if (!found || this.#blocked.has(id) || this.#o.prefs.value.disabledPlugins?.includes(id)) return null
+    if (!found || this.#blocked.has(id) || this.#off(id)) return null
     const file = await fileInside(found.dir, path)
     return file && ICON_FILES.has(extname(file)) ? file : null
   }
@@ -701,7 +747,8 @@ export class PluginManager {
 
   /** Whether plugin `plugin`'s process is up and activated, so the targets it registered can be called. */
   running(plugin: string): boolean {
-    return this.#hosts.get(plugin)?.status().state === 'active'
+    // One not started yet starts at its first call (`served`).
+    return this.#hosts.get(plugin)?.status().state === 'active' || this.#startable.has(plugin)
   }
 
   /** Resolves once plugin `plugin`'s process has activated or failed to, or has exited, at most SETTLE_MS; at once when none is starting. */
@@ -710,10 +757,32 @@ export class PluginManager {
   }
 
   /** Calls `method` of a target that plugin `plugin` registered in its process, such as `plan` of `editStep:inpaint`. */
-  invoke(plugin: string, target: string, method: string, args: unknown[], options?: InvokeOptions): Promise<unknown> {
+  async invoke(plugin: string, target: string, method: string, args: unknown[], options?: InvokeOptions): Promise<unknown> {
+    const waking = this.#wake(plugin)
+    if (waking) await waking
     const host = this.#hosts.get(plugin)
-    if (!host) return Promise.reject(new Error(`插件 ${plugin} 没有在运行`))
+    if (!host) throw new Error(`插件 ${plugin} 没有在运行`)
     return host.invoke(target, method, args, options)
+  }
+
+  /**
+   * Starts plugin `plugin`'s process if it waits for its first call (`served`), resolving once it has activated or failed
+   * to, for every call that comes while it does; undefined when there was none to start or starting, so that a call to a
+   * running plugin is sent in the same tick, before whatever the caller does next reaches the plugin.
+   */
+  #wake(plugin: string): Promise<unknown> | undefined {
+    const starting = this.#waking.get(plugin)
+    if (starting) return starting
+    const waiting = this.#startable.get(plugin)
+    if (!waiting || this.#stopped) return undefined
+    this.#startable.delete(plugin)
+    const host = new PluginHost(waiting.plugin, waiting.name, this.#events)
+    this.#hosts.set(plugin, host)
+    this.#o.changed(this.info())
+    // A call sent before the plugin registered its targets would find none.
+    const settled = host.settled(SETTLE_MS).finally(() => this.#waking.delete(plugin))
+    this.#waking.set(plugin, settled)
+    return settled
   }
 
   /**
@@ -774,6 +843,8 @@ export class PluginManager {
   async runCommand(entry: Contribution<'commands'>, args: unknown, payer: Payer | undefined, account: string): Promise<unknown> {
     const name = this.#found.find((p) => p.manifest.id === entry.plugin)?.manifest.name ?? entry.plugin
     if (!entry.enabled) throw new KernelError('refused', `插件「${name}」已停用`)
+    const waking = this.#wake(entry.plugin)
+    if (waking) await waking
     const host = this.#hosts.get(entry.plugin)
     if (!host) throw new KernelError('unavailable', `插件「${name}」没有在运行`)
     try {
@@ -792,8 +863,10 @@ export class PluginManager {
     const found = this.#found.find((p) => p.manifest.id === plugin)
     if (!found) throw new KernelError('not-found', `没有插件 ${plugin}`)
     const { name } = found.manifest
-    if (this.#o.prefs.value.disabledPlugins?.includes(plugin)) throw new KernelError('refused', `插件「${name}」已停用`)
+    if (this.#off(plugin)) throw new KernelError('refused', `插件「${name}」已停用`)
     if (this.#blocked.has(plugin)) throw new KernelError('refused', `插件「${name}」已被封禁：${this.#blocked.get(plugin)}`)
+    const waking = this.#wake(plugin)
+    if (waking) await waking
     const host = this.#hosts.get(plugin)
     const state = host?.status().state
     if (state === 'struck') throw new KernelError('refused', `插件「${name}」多次崩溃，已停用`)
@@ -862,6 +935,7 @@ export class PluginManager {
   }
 
   async saveSetting(plugin: string, key: string, value: unknown): Promise<void> {
+    this.#ownersOnly()
     const setting = this.#o.contributions.get('settings', plugin, key)?.data
     if (!setting) throw new KernelError('not-found', `no setting ${key} in ${plugin}`)
     const ok =
@@ -944,6 +1018,35 @@ export class PluginManager {
       .map(({ manifest, dir }) => ({ id: manifest.id, dir }))
   }
 
+  /** Refuses, on a server's kernel (`served`), what only the server's owner does to its plugins, on its worker. */
+  #ownersOnly(): void {
+    if (this.#o.served) throw new KernelError('unavailable', '服务器的插件由所有者管理')
+  }
+
+  /**
+   * On a server's kernel (`served`), takes the plugins the worker lists for it now (`personPlugins`): runs those, with
+   * the owner's settings, and lists the backends of each not started yet as the worker last heard them, until its own
+   * process reports. Answers true when the worker lists a plugin, or a version of one, other than the one found here
+   * when it last listed them: its folder changed under this kernel, which runs it only once it starts again.
+   */
+  async served(list: PersonPlugin[]): Promise<boolean> {
+    const before = this.#served
+    const versions = new Map(this.#found.map((p) => [p.manifest.id, p.manifest.version]))
+    this.#served = new Map(list.map((p) => [p.id, p]))
+    if (before?.size !== list.length || !list.every((p) => before.get(p.id)?.version === p.version)) await this.load()
+    for (const { id, settings, catalogs } of list) {
+      const host = this.#hosts.get(id)
+      if (host) {
+        host.settings(settings)
+        continue
+      }
+      const waiting = this.#startable.get(id)
+      if (waiting) waiting.plugin.settings = settings
+      for (const { backend, catalog } of catalogs) this.#o.backends.catalog(backend, catalog)
+    }
+    return before !== null && list.some((p) => versions.get(p.id) !== p.version)
+  }
+
   /** Saves the vault changed by `change`, after the saves before it; the copy in memory follows once it is on disk. */
   #save(change: (secrets: Secrets) => Secrets): Promise<Secrets> {
     const saving = this.#saving.then(async () => {
@@ -957,6 +1060,7 @@ export class PluginManager {
   }
 
   async enable(id: string, on: boolean): Promise<void> {
+    this.#ownersOnly()
     const found = this.#found.find((p) => p.manifest.id === id)
     if (!found) throw new KernelError('not-found', `no plugin ${id}`)
     const blocked = this.#blocked.get(id)
@@ -975,6 +1079,7 @@ export class PluginManager {
    * listed; returns its name. It runs at once unless the user turned it off.
    */
   async install(source: string, { written = false }: { written?: boolean } = {}): Promise<string> {
+    this.#ownersOnly()
     if (!this.#o.allowUnlisted && !written) throw new KernelError('refused', '只能从插件目录安装；开发者可用 --allow-unlisted-plugins 启动')
     const taken = new Set([...this.#found.filter((p) => this.#isBuiltIn(p.dir)).map((p) => p.manifest.id), ...this.#bundled.keys()])
     const manifest = await installPlugin(source, this.#installed, taken, { models: this.#o.library.dir })
@@ -995,6 +1100,7 @@ export class PluginManager {
    * that one and starts it; the version it replaces comes back should the new one not start. Returns its name.
    */
   async replaceGenerated(source: string): Promise<string> {
+    this.#ownersOnly()
     await mkdir(join(this.#o.dataDir, 'plugin-staging'), { recursive: true })
     const work = await mkdtemp(join(this.#o.dataDir, 'plugin-staging', 'update-'))
     try {
@@ -1061,6 +1167,7 @@ export class PluginManager {
    * id and version of its manifest. Returns its name.
    */
   async #fromCatalog(id: string): Promise<string> {
+    this.#ownersOnly()
     const { catalog, dataDir } = this.#o
     const entry = catalog.entry(id)
     if (!entry) throw new KernelError('not-found', `插件目录里没有 ${id}`)
@@ -1127,6 +1234,7 @@ export class PluginManager {
   }
 
   async remove(id: string): Promise<void> {
+    this.#ownersOnly()
     const plugin = this.#found.find((p) => p.manifest.id === id)
     if (!plugin) throw new KernelError('not-found', `no plugin ${id}`)
     if (this.#isBuiltIn(plugin.dir)) throw new KernelError('refused', '内置插件无法卸载，可将其停用')

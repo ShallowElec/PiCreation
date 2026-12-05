@@ -245,9 +245,11 @@ function InstalledTab({
 }) {
   const { plugins, problems, allowsUnlisted } = info
   const noticed = useStore(store, (s) => s.preferences.pluginsNoticed)
+  // A server's worker installs no plugin from a path of its own, only an archive sent from here.
+  const onServer = useStore(store, (s) => s.serverState !== undefined)
   const open = (where: Where) => store.set({ place: where })
   const install = (kind: 'folder' | 'archive') =>
-    void act.installPlugin(kind).then((name) => name && toast(`已安装「${name}」`), act.failed)
+    void act.installPlugin(kind, onServer).then((name) => name && toast(`已安装「${name}」`), act.failed)
   return (
     <>
       {/* Nothing holds a plugin back from what the app can do, so the person reads it once, as one is first turned on. */}
@@ -314,9 +316,11 @@ function InstalledTab({
       {/* Only a kernel started to install from elsewhere does, so the page cannot open installs to any folder. */}
       {allowsUnlisted && (
         <Foot text="未经插件目录审查">
-          <button className="link" onClick={() => install('folder')}>
-            从文件夹安装…
-          </button>
+          {!onServer && (
+            <button className="link" onClick={() => install('folder')}>
+              从文件夹安装…
+            </button>
+          )}
           <button className="link" onClick={() => install('archive')}>
             从压缩包安装…
           </button>

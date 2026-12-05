@@ -44,6 +44,7 @@ import {
   type IdleState,
   type JobList,
   type JobSummary,
+  type PersonPlugin,
   type ServerState,
   type ServerView,
   type WorkerHello,
@@ -205,6 +206,8 @@ export interface MachineDeps {
    * settings, mirrors and billing to the server's owner.
    */
   kernelClient?: boolean
+  /** For a `kernelClient`, hears what the worker lists for the kernel to run (`personPlugins`), as `#plugins` asks. */
+  personPlugins?(list: PersonPlugin[]): Promise<void>
 }
 
 /** Who asks to connect a machine, as the spend gate puts it down, and the page to ask. */
@@ -908,6 +911,10 @@ export class Machine {
           if (this.#d.kernelClient) this.#look(client)
           continue
         }
+        if (type === 'pluginsChanged') {
+          void this.#plugins(client)
+          continue
+        }
         if (type === 'backend') state = { ...state, backend: JSON.parse(data) as BackendInfo }
         else if (type === 'plugins') state = { ...state, versions: versionsOf(JSON.parse(data) as Plugins) }
         else continue
@@ -925,6 +932,8 @@ export class Machine {
         this.#record = { ...this.#record, known: knownOf(state.backend, state.versions) }
         this.#hold(served.models, true)
         this.#view = checked(serverViewSchema, served.view)
+        // Each connection, as they may have changed while there was none.
+        void this.#plugins(client)
       } else if (!incompatible) {
         const worker = await client.call<WorkerState>('workerState', [])
         state = { backend: worker.backend, versions: versionsOf(worker.plugins) }
@@ -1150,6 +1159,17 @@ export class Machine {
       .finally(() => {
         this.#looking = false
       })
+  }
+
+  /** Asks the worker what it lists for this kernel to run, and hands that on (`personPlugins`); a failure is logged. */
+  async #plugins(client: WorkerClient): Promise<void> {
+    const told = this.#d.personPlugins
+    if (!told) return
+    try {
+      await told(await client.call<PersonPlugin[]>('personPlugins', []))
+    } catch (error) {
+      this.#log(`could not read which plugins to run: ${error instanceof Error ? error.message : String(error)}`)
+    }
   }
 
   /**

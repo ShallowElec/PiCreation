@@ -22,14 +22,16 @@ export const models = {
   query: (search: Partial<ModelSearch>) => api.queryModels(search),
   import: (paths: string[]) => api.importModels(paths).catch(failed),
   importPaths: async (kind: 'file' | 'folder') => {
-    const paths = await pickPaths(kind, kind === 'file' ? '导入模型文件' : '导入模型文件夹').catch((error: unknown) => (failed(error), []))
+    const paths = await pickPaths(kind, kind === 'file' ? '导入模型文件' : '导入模型文件夹', true).catch(
+      (error: unknown) => (failed(error), []),
+    )
     if (paths.length) await api.importModels(paths).catch(failed)
   },
   forget: (path: string) => api.forgetModels(path).catch(failed),
   /** Asks for the folder new downloads go to and sends them there; returns it, or null when cancelled or refused. */
   downloadInto: async (): Promise<string | null> => {
     try {
-      const dir = await pickPath('folder', '新下载的模型放在哪里')
+      const dir = await pickPath('folder', '新下载的模型放在哪里', undefined, true)
       if (dir) await api.setDownloadFolder(dir)
       return dir
     } catch (error) {

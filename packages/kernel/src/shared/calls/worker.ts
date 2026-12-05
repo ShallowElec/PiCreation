@@ -1,5 +1,14 @@
 /** Calls only a worker (`picreation-kernel --worker`) answers, for the kernel that runs pictures on it, its client. */
-import type { CheckResult, Cost, GenerateRequest, GpuDevice, Output, Progress, RequestDescription } from '@picreation/plugin-api'
+import type {
+  BackendCatalog,
+  CheckResult,
+  Cost,
+  GenerateRequest,
+  GpuDevice,
+  Output,
+  Progress,
+  RequestDescription,
+} from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { Session } from '../api'
 import { mediaKinds } from '../image'
@@ -66,6 +75,18 @@ export interface ServerView {
   positions: { account: string; position: number }[]
   disk: { free: number; size: number }
   downloads: ServerDownload[]
+}
+
+/**
+ * A plugin of the worker's that a kernel on its server runs itself, for its people (`personPlugins`): its version, the
+ * settings its owner gave it, and what each of its backends last reported, which that kernel lists until it starts the
+ * plugin's process.
+ */
+export interface PersonPlugin {
+  id: string
+  version: string
+  settings: Record<string, unknown>
+  catalogs: { backend: string; catalog: BackendCatalog }[]
 }
 
 /** What a kernel client starts from (`serverState`), as the admin does from `workerState`, which it may not call. */
@@ -280,6 +301,12 @@ export const workerCalls = {
   workerState: call('admin').returns<WorkerState>(),
   /** What a kernel client starts from, and what the people using the worker may see of it, their accounts' places in line among it. */
   serverState: call('view').returns<ServerState>(),
+  /**
+   * The plugins a kernel on the worker's server runs itself: those turned on whose backends all run at a cloud provider,
+   * and those with no backends that declare nothing of the machine's (runtimes, Python environments, starter plans,
+   * mirrors, tool folders). Local engines run only on the worker.
+   */
+  personPlugins: call('view').returns<PersonPlugin[]>(),
   /** Those of the SHA-256s given that the worker's file store holds, so the client sends only the others. */
   storeHas: call('run', z.array(z.string()).max(10_000)).returns<string[]>(),
   /**

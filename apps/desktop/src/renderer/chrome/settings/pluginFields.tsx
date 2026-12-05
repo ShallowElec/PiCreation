@@ -63,7 +63,8 @@ export function PluginSettingRow({ store, setting, mark }: { store: Store; setti
   // A description may name where something else is set, as a plugin's can only in words.
   const note = setting.description && <SettingsText store={store} text={setting.description} />
   const save = (value: unknown) => void api.savePluginSetting(setting.plugin, setting.key, value).catch(act.failed)
-  const pick = (kind: 'file' | 'folder') => pickPath(kind, setting.title).catch((e: unknown) => (act.failed(e), null))
+  // A plugin's settings are the machine's, as its engine is.
+  const pick = (kind: 'file' | 'folder') => pickPath(kind, setting.title, undefined, true).catch((e: unknown) => (act.failed(e), null))
   if (setting.type === 'file') {
     const path = typeof setting.value === 'string' ? setting.value : ''
     return (

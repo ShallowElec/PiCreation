@@ -1,0 +1,180 @@
+/**
+ * The worker of the server a kernel runs on, as its owner administers it from that kernel's pages: the owner's calls on
+ * the machine go to the worker with the admin's token (`forwarded`), and the worker's own news of its plugins, runtimes,
+ * models, downloads and GPU (`RELAYED`) reach their pages in place of the kernel's, which has none of these of its own.
+ * A person without `admin` never reaches it: their calls are refused before, and their pages hear the kernel's own.
+ */
+import { createHash, randomUUID } from 'node:crypto'
+import { createWriteStream } from 'node:fs'
+import { rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { Transform } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { requireScope } from './auth'
+import { Unreachable, WorkerClient } from './machines/client'
+import { CALLS, type CredentialInfo, type Events, type Session } from './shared/api'
+import type { Principal } from './shared/auth'
+import { SERVER_MACHINE } from './shared/calls/machines'
+import type { WorkerState } from './shared/calls/worker'
+import { KernelError, type CallContext } from './shared/rpc'
+import { servedByWorker } from './worker'
+
+/** The channels an owner's pages hear from the worker rather than from the kernel. */
+const RELAYED = ['plugins', 'components', 'envs', 'downloads', 'models', 'gpu'] as const
+type Relayed = (typeof RELAYED)[number]
+
+const relayed = (channel: string): channel is Relayed => (RELAYED as readonly string[]).includes(channel)
+
+/** Calls the worker serves that are each person's own here: which key works for them, and where they run a model. */
+const PERSONS: ReadonlySet<string> = new Set(['checkKey', 'runOn'])
+/** Calls that act on a backend by its id here, `<backend>@server` for one on the worker, and where that id is. */
+const BACKEND_ARG: Partial<Record<keyof typeof CALLS, number>> = { libraryCall: 2, setEngineUpdate: 0 }
+const ON_SERVER = `@${SERVER_MACHINE}`
+
+/** How long to wait before following the worker again after the `attempt`th failure in a row, from 1. */
+const backoff = (attempt: number) => Math.min(30_000, 1000 * 2 ** (attempt - 1))
+
+export interface ServerAdminDeps {
+  /** The worker's address and the admin's token for it. */
+  url: string
+  token: string
+  /** Where an archive being sent to the worker waits, on this machine. */
+  staging: string
+  /** Whether plugin `plugin`'s credentials are the machine's, not each person's (`personalCredentials`). */
+  machineCredentials(plugin: string): boolean
+  log(message: string): void
+}
+
+export class ServerAdmin {
+  readonly #d: ServerAdminDeps
+  /** What the worker last said on each channel; none before it was first followed. */
+  #state: Partial<Pick<WorkerState, Relayed>> = {}
+  readonly #listeners = new Map<Relayed, Set<(payload: never) => void>>()
+  readonly #stopped = new AbortController()
+
+  constructor(deps: ServerAdminDeps) {
+    this.#d = deps
+  }
+
+  /** Follows the worker's channels until `stop`, again after each time it could not be reached. */
+  start(): void {
+    void this.#follow()
+  }
+
+  stop(): void {
+    this.#stopped.abort(new Unreachable('内核已停止'))
+  }
+
+  /**
+   * The call the worker answers in place of the kernel for `ctx`, as the name and arguments it takes there; null for
+   * one the kernel answers itself. Only a principal holding `admin` has any, and only those on the machine: the calls the
+   * worker serves (`servedByWorker`) but each person's own (`PERSONS`), the credentials of a plugin that are the
+   * machine's, and a folder browsed for a field of the machine's.
+   */
+  forwarded(name: string, args: unknown, ctx: CallContext): { name: string; args: unknown[] } | null {
+    if (!ctx.principal?.scopes.includes('admin') || !Array.isArray(args) || !Object.hasOwn(CALLS, name)) return null
+    const call = name as keyof typeof CALLS
+    if (call === 'listFolder' || call === 'folderRoots') return args.at(-1) === 'machine' ? { name, args } : null
+    if (call === 'saveCredential' || call === 'credentialHint')
+      return typeof args[0] === 'string' && this.#d.machineCredentials(args[0]) ? { name, args } : null
+    if (PERSONS.has(call) || !servedByWorker(call)) return null
+    const at = BACKEND_ARG[call]
+    if (at === undefined) return { name, args }
+    // A backend of this kernel's own, such as a cloud provider's, is not the worker's to act on.
+    const backend: unknown = args[at]
+    if (typeof backend !== 'string' || !backend.endsWith(ON_SERVER)) return null
+    return { name, args: args.map((arg, i) => (i === at ? backend.slice(0, -ON_SERVER.length) : arg)) }
+  }
+
+  /** Makes call `name` of the worker's as the admin; what it refuses comes back as it said, an unreached worker as `unavailable`. */
+  async call(name: string, args: unknown[], principal: Principal | undefined): Promise<unknown> {
+    // Never the admin's token for anyone else, whatever a caller of this got wrong.
+    requireScope(principal, 'admin')
+    try {
+      return await this.#client().call(name, args)
+    } catch (error) {
+      if (error instanceof Unreachable) throw new KernelError('unavailable', `连不上服务器的 worker：${error.message}`)
+      throw error
+    }
+  }
+
+  /**
+   * Sends `body`, a plugin archive from the owner's page, to the worker's store, and answers how `installPlugin` names
+   * it there. It waits in `staging` as it is hashed, since the store takes a file by its SHA-256, given first.
+   */
+  async putArchive(body: AsyncIterable<Uint8Array>, principal: Principal): Promise<string> {
+    requireScope(principal, 'admin')
+    const file = join(this.#d.staging, `plugin-${randomUUID()}`)
+    try {
+      const hash = createHash('sha256')
+      let size = 0
+      const count = new Transform({
+        transform(chunk: Buffer, _, done) {
+          hash.update(chunk)
+          size += chunk.length
+          done(null, chunk)
+        },
+      })
+      await pipeline(body, count, createWriteStream(file, { mode: 0o600 }))
+      const sha256 = hash.digest('hex')
+      await this.#client().put(sha256, file, size)
+      return `store:${sha256}`
+    } finally {
+      await rm(file, { force: true })
+    }
+  }
+
+  /** What the owner's page starts from on the relayed channels: the worker's, once followed, over the kernel's own. */
+  session(session: Session, principal: Principal | undefined): Session {
+    return principal?.scopes.includes('admin') ? { ...session, ...this.#state } : session
+  }
+
+  /** Listens to `channel` as `principal` hears it: from the worker for an owner and a relayed channel; null otherwise. */
+  on<C extends keyof Events>(channel: C, listener: (payload: Events[C]) => void, principal: Principal | undefined): (() => void) | null {
+    if (!relayed(channel) || !principal?.scopes.includes('admin')) return null
+    const set = this.#listeners.get(channel) ?? new Set()
+    this.#listeners.set(channel, set)
+    set.add(listener)
+    return () => set.delete(listener)
+  }
+
+  /** The machine's credentials of a plugin as the worker last told them, if it did. */
+  credentials(plugin: string): CredentialInfo[] | undefined {
+    return this.#state.plugins?.plugins.find((p) => p.id === plugin)?.credentials
+  }
+
+  #client(): WorkerClient {
+    return new WorkerClient(this.#d.url, this.#d.token, this.#stopped.signal)
+  }
+
+  #tell<C extends Relayed>(channel: C, payload: WorkerState[C]): void {
+    this.#state = { ...this.#state, [channel]: payload }
+    for (const listener of this.#listeners.get(channel) ?? []) (listener as (payload: WorkerState[C]) => void)(payload)
+  }
+
+  async #follow(): Promise<void> {
+    const signal = this.#stopped.signal
+    for (let attempt = 1; !signal.aborted; attempt++) {
+      try {
+        const client = this.#client()
+        // Opened before the state is read, so no change after it is missed; one heard before it answered is older.
+        const events = await client.stream('/events')
+        let read = false
+        const follow = (async () => {
+          for await (const { type, data } of events) if (read && relayed(type)) this.#tell(type, JSON.parse(data) as never)
+        })()
+        follow.catch(() => undefined)
+        const state = await client.call<WorkerState>('workerState', [])
+        for (const channel of RELAYED) this.#tell(channel, state[channel] as never)
+        read = true
+        attempt = 0
+        await follow
+      } catch (error) {
+        if (signal.aborted) return
+        this.#d.log(`could not follow the server's worker as its owner: ${error instanceof Error ? error.message : String(error)}`)
+      }
+      await sleep(backoff(Math.max(attempt, 1)), undefined, { signal }).catch(() => undefined)
+    }
+  }
+}

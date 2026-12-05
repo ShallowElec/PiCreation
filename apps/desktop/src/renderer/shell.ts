@@ -24,14 +24,17 @@ export const servers: Servers | undefined = shell?.servers
 /** In a desktop window on a server, the way back to 本机: all of the servers that window reaches. */
 export const backToLocal = given?.kernel === 'server' ? given.backToLocal : undefined
 
-/** Asks for a file or a folder on the kernel's machine; null when the user cancels. */
-export async function pickPath(kind: 'file' | 'folder', title: string, extensions?: string[]): Promise<string | null> {
+/**
+ * Asks for a file or a folder on the kernel's machine; null when the user cancels. `machine` is for a field of the
+ * machine's, not the person's own, which on a server is on the machine its worker runs on (`FileBrowser`).
+ */
+export async function pickPath(kind: 'file' | 'folder', title: string, extensions?: string[], machine = false): Promise<string | null> {
   if (shell) return shell.pickPath(kind, title, extensions)
-  const [path] = await browse({ kind, title, many: false, ...(extensions ? { extensions } : {}) })
+  const [path] = await browse({ kind, title, many: false, machine, ...(extensions ? { extensions } : {}) })
   return path ?? null
 }
 
-/** Asks for any number of files, or of folders; empty when the user cancels. */
-export function pickPaths(kind: 'file' | 'folder', title: string): Promise<string[]> {
-  return shell ? shell.pickPaths(kind, title) : browse({ kind, title, many: true })
+/** Asks for any number of files, or of folders; empty when the user cancels. `machine` as for `pickPath`. */
+export function pickPaths(kind: 'file' | 'folder', title: string, machine = false): Promise<string[]> {
+  return shell ? shell.pickPaths(kind, title) : browse({ kind, title, many: true, machine })
 }

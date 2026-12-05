@@ -226,7 +226,7 @@ async function client(data?: string, enabled = () => true, server?: { url: strin
     budget: () => made.budget,
     downloadsChanged: () => undefined,
     enabled,
-    ...(server ? { server: { ...server, changed: () => undefined } } : {}),
+    ...(server ? { server: { ...server, changed: () => undefined, plugins: async () => undefined } } : {}),
     emit: (state) => (told = state),
     log: (message) => void made.logs.push(message),
     retryMs: (attempt) => {

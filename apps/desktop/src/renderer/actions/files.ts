@@ -3,7 +3,7 @@ import { assetFields } from '@picreation/plugin-api'
 import { readImage, shownResult, stillOf } from '@picreation/kernel/shared/image'
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { importRecipes, RECIPE_EXTENSION, recipeFile } from '@picreation/kernel/shared/recipe'
-import { api } from '../bridge'
+import { api, uploadPluginArchive } from '../bridge'
 import { editStepsOf } from '../registry'
 import { pickPath, shell } from '../shell'
 import type { Store } from '../store'
@@ -24,10 +24,19 @@ export async function moveProjects(): Promise<string | null> {
   return dir && api.moveProjects(dir)
 }
 
-/** Asks for a plugin folder or archive and installs it; returns its name, or null when the user cancels. */
-export async function installPlugin(kind: 'folder' | 'archive'): Promise<string | null> {
+/**
+ * Asks for a plugin folder or archive and installs it; returns its name, or null when the user cancels. On a server the
+ * archive is one on the person's own computer, sent to the server's worker, which installs nothing from a path of its own.
+ */
+export async function installPlugin(kind: 'folder' | 'archive', onServer = false): Promise<string | null> {
+  if (onServer) {
+    const file = await chooseFile('.zip,.tgz,.gz')
+    return file && api.installPlugin(await uploadPluginArchive(file))
+  }
   const source =
-    kind === 'archive' ? await pickPath('file', '选择插件压缩包', ['zip', 'tgz', 'gz']) : await pickPath('folder', '选择插件文件夹')
+    kind === 'archive'
+      ? await pickPath('file', '选择插件压缩包', ['zip', 'tgz', 'gz'], true)
+      : await pickPath('folder', '选择插件文件夹', undefined, true)
   return source && api.installPlugin(source)
 }
 
