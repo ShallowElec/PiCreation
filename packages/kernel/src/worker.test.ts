@@ -240,7 +240,10 @@ it('ends the event stream of a kernel client revoked at the worker’s machine',
     // As `worker-client revoke` does, from another process.
     await new WorkerClients(join(dir, 'data')).revoke(clients?.verify(a)?.id ?? '')
     vi.advanceTimersByTime(60_000)
-    for (;;) if ((await reader?.read().catch(() => ({ done: true })))?.done !== false) break
+    let done = false
+    // Read to its end, whether the worker ends it cleanly or drops the connection.
+    while (!done) done = (await reader?.read().catch(() => ({ done: true })))?.done ?? true
+    expect(done).toBe(true)
   } finally {
     await own.close()
     vi.useRealTimers()
