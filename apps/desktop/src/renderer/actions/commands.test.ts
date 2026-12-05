@@ -1,10 +1,19 @@
-import type { NodeRecord, Outcome } from '@picreation/core'
+import type { Actor, NodeRecord, Outcome } from '@picreation/core'
 import type { Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, type ImageParams } from '@picreation/kernel/shared/image'
-import { expect, it, vi } from 'vitest'
+import type { Step } from '@picreation/kernel/shared/steps'
+import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { Store } from '../store'
-import { latestPrompt, setRecipe } from './commands'
+import { toast } from '../toast'
+import { latestPrompt, setRecipe, setSteps } from './commands'
+
+vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
+
+beforeEach(() => {
+  vi.restoreAllMocks()
+  vi.mocked(toast).mockClear()
+})
 
 // The store reads the page's window and location at import, which unit tests do not have.
 vi.hoisted(() => {
@@ -12,14 +21,14 @@ vi.hoisted(() => {
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
 })
 
-/** Picture `p` described as `prompt`. */
-function picture(prompt: string): NodeRecord {
+/** Picture `p` described as `prompt`, with edit steps of these ids. */
+function picture(prompt: string, steps: string[] = []): NodeRecord {
   const recipe = defaultRecipe(
     { model: 'm', tier: 'high', width: 64, height: 64, count: 1 },
     { models: [], capabilities: [], samplers: [], schedulers: [], controls: [] },
     prompt,
   )
-  const params: ImageParams = { name: '图', recipe, results: [], current: 0, size: 256, steps: [], outputs: {} }
+  const params: ImageParams = { name: '图', recipe, results: [], current: 0, size: 256, steps: steps.map(step), outputs: {} }
   return { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params }
 }
 
@@ -49,4 +58,45 @@ it('a description on its way is the latest until the document shows it, after wh
   store.update(changed(1, 'a cat on grass'))
   store.update(changed(2, 'a dog'))
   await vi.waitFor(() => expect(latestPrompt(store, 'p')).toBe('a dog'))
+})
+
+const step = (id: string) => ({ id, on: true, kind: 'blur', version: 1, settings: {} }) as unknown as Step
+
+/** A page at revision 1 with picture `p`, which 小明 has open too, and `actor`'s write of its steps at revision 2. */
+function stepsPage() {
+  const session = { document: { nodes: { p: picture('a cat') }, edges: {} }, rev: 1, runs: [] }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  store.set({ clients: [{ principalId: 'p1', name: '小明', kind: 'person', since: 0 }] })
+  const written = (actor: Actor, steps: string[]) =>
+    store.update({
+      broadcast: { rev: 2, actor, command: 'image.setSteps', changes: [{ table: 'nodes', id: 'p', after: picture('a cat', steps) }] },
+      history: {},
+    })
+  return { store, written }
+}
+
+it('drops steps someone else changed since the page saw them, shows their change and names them', async () => {
+  const { store, written } = stepsPage()
+  const execute = vi.spyOn(api, 'execute').mockImplementation(() => {
+    written('user:p1', ['theirs'])
+    return Promise.resolve({ ok: false, code: 'stale', message: '', rev: 2, by: 'user:p1' })
+  })
+  await setSteps(store, 'p', [step('mine')])
+  expect(execute.mock.calls.map(([request]) => request.baseRev)).toEqual([1])
+  expect(toast).toHaveBeenCalledWith('小明 刚改过这里，已更新')
+  expect(store.state.doc.nodes['p']?.params['steps']).toEqual([step('theirs')])
+})
+
+it('sends steps again, without a word, once the page has caught up with its own write they were refused over', async () => {
+  const { store, written } = stepsPage()
+  const execute = vi
+    .spyOn(api, 'execute')
+    .mockResolvedValueOnce({ ok: false, code: 'stale', message: '', rev: 2 })
+    .mockResolvedValueOnce({ ok: true, result: null, rev: 3 })
+  const sent = setSteps(store, 'p', [step('again')])
+  await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(1))
+  written('user', ['before'])
+  await sent
+  expect(execute.mock.calls.map(([request]) => request.baseRev)).toEqual([1, 2])
+  expect(toast).not.toHaveBeenCalled()
 })

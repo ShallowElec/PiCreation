@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { Actor, Outcome } from '@picreation/core'
+import type { Outcome } from '@picreation/core'
 import type { Manifest } from '@picreation/plugin-api'
 import { APP_MANIFEST } from '../appManifest'
 import { Contributions } from '../contributions'
@@ -55,7 +55,7 @@ function serve(enabled = true) {
   }
   const session = {
     runs: { fix: (node: string, index: number) => (node === 'n' ? FIXES[index] : undefined) },
-    execute: vi.fn((_request: Request, _actor?: Actor): Outcome => ({ ok: true, result: undefined, rev: 1 })),
+    execute: vi.fn((_request: Request, _principal: Principal | undefined): Outcome => ({ ok: true, result: undefined, rev: 1 })),
   }
   const plugins = { saveSetting: vi.fn(async () => {}) }
   const spend = { run: vi.fn(async () => ({})) }
@@ -139,7 +139,7 @@ describe('runtimes routes', () => {
     expect(plugins.saveSetting.mock.calls).toEqual([['picreation.diffusers', 'vram', 'low']])
     // One command, so one undo takes the new size back.
     expect(session.execute.mock.calls).toEqual([
-      [{ command: 'image.setRecipe', args: { id: 'n', recipe: { width: 1728, height: 1728 } } }, 'user'],
+      [{ command: 'image.setRecipe', args: { id: 'n', recipe: { width: 1728, height: 1728 } } }, owner],
     ])
     expect(spend.run.mock.calls).toEqual(
       [0, 1, 2].map(() => [{ actor: 'user', account: 'owner', kind: 'generate', nodes: ['n'], client: 'page' }]),
@@ -152,7 +152,7 @@ describe('runtimes routes', () => {
     await expect(as(guest, 'applyFix', 'n', 0)).rejects.toMatchObject({ code: 'forbidden' })
     expect(gpuArbiter.free).not.toHaveBeenCalled()
     await as(guest, 'applyFix', 'n', 2)
-    expect(session.execute.mock.calls.map(([, actor]) => actor)).toEqual(['user:p1'])
+    expect(session.execute.mock.calls.map(([, principal]) => principal)).toEqual([guest])
     expect(spend.run).toHaveBeenCalledOnce()
   })
 

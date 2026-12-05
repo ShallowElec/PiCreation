@@ -132,7 +132,7 @@ async function setup(answers: AskAnswer['action'][] = []) {
   const results = [{ asset: `${'a'.repeat(64)}.png`, width: 64, height: 64 }]
   const params = { name: '灯塔', recipe, results, current: 0, size: 200, steps: [], outputs: {} }
   const nodes = [0, 300].map((x) => {
-    const outcome = session.execute({ command: 'node.create', args: { type: IMAGE, position: { x, y: 0 }, params } })
+    const outcome = session.execute({ command: 'node.create', args: { type: IMAGE, position: { x, y: 0 }, params } }, undefined)
     if (!outcome.ok) throw new Error(outcome.message)
     return (outcome.result as { id: string }).id
   })

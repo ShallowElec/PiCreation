@@ -263,9 +263,18 @@ export class Store {
    * broadcasts its change separately, so the answer can come first.
    */
   caughtUp(): Promise<void> {
+    return this.#until(() => this.#state.rev >= sent)
+  }
+
+  /** Resolves once this copy shows the document at revision `rev` or later. */
+  reached(rev: number): Promise<void> {
+    return this.#until(() => this.#state.rev >= rev)
+  }
+
+  #until(done: () => boolean): Promise<void> {
     return new Promise((resolve) => {
       const look = () => {
-        if (this.#state.rev < sent) return
+        if (!done()) return
         stop()
         resolve()
       }

@@ -129,7 +129,7 @@ afterEach(async () => {
 })
 
 function add(type: string, x: number, y: number, params: unknown): string {
-  const outcome = session.execute({ command: 'node.create', args: { type, position: { x, y }, params } })
+  const outcome = session.execute({ command: 'node.create', args: { type, position: { x, y }, params } }, undefined)
   if (!outcome.ok) throw new Error(outcome.message)
   return (outcome.result as { id: string }).id
 }
@@ -274,7 +274,10 @@ describe('inspect_item', () => {
     const r = recipe('雾中灯塔', 'moss-image-sft', 7)
     const source = add(IMAGE, 0, 0, picture('参考', null, [{ asset, width: 2000, height: 1000 }]))
     const target = add(IMAGE, 400, 0, picture('灯塔', r, [{ ...result(r, 7, 20), liked: true }]))
-    session.execute({ command: 'edge.connect', args: { from: { node: source, port: 'image' }, to: { node: target, port: 'reference' } } })
+    session.execute(
+      { command: 'edge.connect', args: { from: { node: source, port: 'image' }, to: { node: target, port: 'reference' } } },
+      undefined,
+    )
     const call = tools(VIEW)
     const view = (await call('canvas_view')).text
     const [, sourceHandle, targetHandle] = /^(p\d+) 「参考」[^]*^(p\d+) 「灯塔」/m.exec(view) ?? []

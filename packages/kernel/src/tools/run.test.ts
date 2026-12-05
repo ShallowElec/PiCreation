@@ -125,10 +125,13 @@ async function setup(models: string[], o: { budget?: Cost; answers?: (AskAnswer[
   )
   const nodes = models.map((model, i) => {
     const [name, count] = model.split('×') as [string, string | undefined]
-    const outcome = session.execute({
-      command: 'node.create',
-      args: { type: IMAGE, position: { x: 300 * i, y: 0 }, params: picture(name, Number(count ?? 1)) },
-    })
+    const outcome = session.execute(
+      {
+        command: 'node.create',
+        args: { type: IMAGE, position: { x: 300 * i, y: 0 }, params: picture(name, Number(count ?? 1)) },
+      },
+      undefined,
+    )
     if (!outcome.ok) throw new Error(outcome.message)
     return (outcome.result as { id: string }).id
   })

@@ -1,8 +1,9 @@
 /** Sending commands to the kernel and saying what went wrong, plus the graph edits that are one command each. */
-import type { Outcome, ProjectDocument, Undone } from '@picreation/core'
+import type { Actor, Outcome, ProjectDocument, Undone } from '@picreation/core'
 import { connectBlocker, nameFromPrompt, OUT, readImage, type Recipe, type Role } from '@picreation/kernel/shared/image'
 import type { Preferences, Settings } from '@picreation/kernel/shared/api'
-import type { UndoOutcome } from '@picreation/kernel/shared/calls/document'
+import type { Presence } from '@picreation/kernel/shared/auth'
+import type { Declined, UndoOutcome } from '@picreation/kernel/shared/calls/document'
 import type { Step } from '@picreation/kernel/shared/steps'
 import { tidyMoves, type TidyTarget } from '@picreation/kernel/shared/tidy'
 import { api } from '../bridge'
@@ -76,19 +77,60 @@ export function runPluginCommand(id: string): void {
   void api.runPluginCommand(id).catch(failed)
 }
 
-/** Runs a command as the person, or as plugin `plugin` for its page components, and says what went wrong. */
-export async function send(command: string, args: unknown, plugin?: string): Promise<Outcome> {
-  const request = { command, args }
+/**
+ * Runs a command as the person, or as plugin `plugin` for its page components, and says what went wrong. A person who
+ * said no when asked first chose so, and a write sent with `baseRev` that is stale is its sender's to tell.
+ */
+export async function send(command: string, args: unknown, plugin?: string, baseRev?: number): Promise<Outcome | Declined> {
+  const request = { command, args, ...(baseRev === undefined ? {} : { baseRev }) }
   const outcome = await (plugin ? api.pluginExecute(plugin, request) : api.execute(request)).catch((error: unknown) => {
     failed(error)
     return { ok: false, code: 'failed', message: String(error), rev: -1 } as const
   })
-  if (!outcome.ok && outcome.rev >= 0) toast(explain(outcome))
+  if (!outcome.ok && outcome.rev >= 0 && outcome.code !== 'declined' && !(outcome.code === 'stale' && baseRev !== undefined))
+    toast(explain(outcome))
   noteSent(outcome.rev)
   return outcome
 }
 
-export const createdId = (outcome: Outcome): string | null => {
+/**
+ * Sends a command that replaces a list someone else may be changing too, such as a picture's edit steps or its lines,
+ * based on the revision the page's copy is at, so it never overwrites what the page has not seen. When someone else
+ * changed it since, the page shows their change and says so, and the command is dropped. When only the page's own
+ * commands still on their way, or a run storing its results, wrote it since, it is sent again once the page has caught
+ * up: the person knows their own changes, and a run never writes these lists.
+ */
+async function sendSeen(store: Store, command: string, args: unknown): Promise<void> {
+  for (;;) {
+    const baseRev = store.state.rev
+    const outcome = await send(command, args, undefined, baseRev)
+    if (outcome.ok || outcome.code !== 'stale') return
+    // A revision past the kernel's is of another document, such as one open before a restart: nothing to wait for.
+    if (outcome.rev <= baseRev) {
+      toast(explain(outcome))
+      return
+    }
+    await store.reached(outcome.rev)
+    if (outcome.by !== undefined) {
+      toast(`${writerName(store.state.clients, outcome.by)} 刚改过这里，已更新`)
+      return
+    }
+  }
+}
+
+/** Who wrote as `actor`, by the name the people at pages know them by; an agent is Agent, anyone not at a page 别人. */
+function writerName(clients: readonly Presence[], actor: Actor): string {
+  if (actor.startsWith('agent:')) return 'Agent'
+  const person =
+    actor === 'user'
+      ? clients.find((c) => c.kind === 'owner')
+      : actor.startsWith('user:')
+        ? clients.find((c) => c.principalId === actor.slice('user:'.length))
+        : undefined
+  return person?.name ?? '别人'
+}
+
+export const createdId = (outcome: Outcome | Declined): string | null => {
   if (!outcome.ok) return null
   const result = outcome.result as { id?: unknown }
   return typeof result.id === 'string' ? result.id : null
@@ -100,10 +142,10 @@ export async function connect(store: Store, from: string, to: string, role: Role
     toast(blocker)
     return
   }
-  await send('edge.connect', { from: { node: from, port: OUT }, to: { node: to, port: role } })
+  await sendSeen(store, 'edge.connect', { from: { node: from, port: OUT }, to: { node: to, port: role } })
 }
 
-export const disconnect = (edge: string) => send('edge.disconnect', { id: edge })
+export const disconnect = (store: Store, edge: string) => sendSeen(store, 'edge.disconnect', { id: edge })
 
 /** Likes (or unlikes) the current result of each of these pictures, as one undo step. */
 export async function like(store: Store, ids: string[], liked: boolean): Promise<void> {
@@ -120,7 +162,7 @@ export const likeResult = (id: string, index: number, liked: boolean) => send('i
 /** Replaces picture `id`'s edit steps: adding, changing, moving, turning off and removing one all come here. */
 export async function setSteps(store: Store, id: string, steps: Step[]): Promise<void> {
   if (!readImage(store.state.doc.nodes[id])) return
-  await send('image.setSteps', { id, steps })
+  await sendSeen(store, 'image.setSteps', { id, steps })
 }
 
 /** Shows variant `variant` of what step `step` of picture `id` made last, as one undo step. */
