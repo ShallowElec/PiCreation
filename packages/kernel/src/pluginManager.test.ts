@@ -270,7 +270,8 @@ async function start(
     ...options,
   })
   await plugins.load()
-  const active = Object.fromEntries(Object.keys(sources).map((name) => [`test.${name}`, 'active']))
+  // A server's kernel runs none until the worker lists them.
+  const active = Object.fromEntries(Object.keys(sources).map((name) => [`test.${name}`, options.served ? 'off' : 'active']))
   await expect.poll(() => states(), { timeout: 10_000 }).toEqual(active)
   return { plugins, backends, calls: attach.mock.lastCall![1], logs, events, catalog, components }
 }
@@ -645,6 +646,29 @@ export function activate(context) {
         ['test.ui', 'b', 'last'],
       ])
     })
+  })
+
+  it('on a server’s kernel, starts a plugin the worker lists at its first check, not before', async () => {
+    const { plugins, calls } = await start({ cloud: HOLDS_CLOUD_KEY }, { served: true })
+    await plugins.served([{ id: 'test.cloud', version: '1.0.0', settings: {}, catalogs: [] }])
+    expect(states()).toEqual({ 'test.cloud': 'idle' })
+    expect(await calls.check('cloud', REQUEST, {})).toEqual({ ok: true })
+    expect(states()).toEqual({ 'test.cloud': 'active' })
+  })
+
+  it('on a server’s kernel, runs nothing of a plugin the worker does not list, such as a local engine', async () => {
+    const { plugins, calls } = await start({ cloud: HOLDS_CLOUD_KEY, b: WAITS_FOR_MODELS }, { served: true })
+    await plugins.served([{ id: 'test.cloud', version: '1.0.0', settings: {}, catalogs: [] }])
+    await expect(calls.check('b', REQUEST, {})).rejects.toThrow('没有在运行')
+    expect(states()['test.b']).toBe('off')
+  })
+
+  it('on a server’s kernel, says a plugin the worker lists at another version runs only once the kernel starts again', async () => {
+    const { plugins } = await start({ cloud: HOLDS_CLOUD_KEY }, { served: true })
+    const listed = (version: string) => [{ id: 'test.cloud', version, settings: {}, catalogs: [] }]
+    expect(await plugins.served(listed('1.0.0'))).toBe(false)
+    expect(await plugins.served(listed('1.0.0'))).toBe(false)
+    expect(await plugins.served(listed('1.1.0'))).toBe(true)
   })
 
   it('saving a plugin’s setting tells the pages its new value', async () => {

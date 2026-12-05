@@ -764,6 +764,12 @@ export const EVENTS = {
    * the same at most once a second, with no account's places in line, as every client hears it alike.
    */
   server: machine<ServerInfo>('view'),
+  /**
+   * The plugins a kernel on a server's worker runs were changed by the server's owner: a worker tells its clients, which
+   * ask again what to run (`personPlugins`), and such a kernel tells its pages when it would now run others, which it
+   * does once it starts again.
+   */
+  pluginsChanged: machine<null>('view'),
   /** The questions waiting for an answer, after one is asked or ends; each page shows those for it. */
   asks: person<PendingAsk[]>('edit'),
   /** A person's own preferences and defaults, after a page of theirs elsewhere changed them, as on a server's other kernels. */

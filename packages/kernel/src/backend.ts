@@ -486,6 +486,11 @@ export class Backends {
     return this.#declared.some((d) => d.id === backend && d.plugin === plugin) && !!this.#catalogs.get(backend)?.cloud
   }
 
+  /** What backend `backend` last reported of itself, as its plugin sent it; undefined before it did. */
+  reported(backend: string): BackendCatalog | undefined {
+    return this.#reportedCatalogs.get(backend)
+  }
+
   /**
    * Adds, or replaces, a backend of a remote machine, reached through `calls`, its machine's proxy, with what it offers
    * now: the proxy declares it with its last known catalog at once, so no run waits for it as for one starting.

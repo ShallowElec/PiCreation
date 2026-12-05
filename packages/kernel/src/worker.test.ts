@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { createReadStream } from 'node:fs'
 import type * as FsPromises from 'node:fs/promises'
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -13,7 +14,7 @@ import { useProxy } from './download'
 import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
 import type { BackendInfo, Session } from './shared/api'
-import type { Principal } from './shared/auth'
+import { ROLES, type Principal } from './shared/auth'
 import {
   ACCOUNT_HEADER,
   type Account,
@@ -24,7 +25,18 @@ import {
   type ServerState,
   type WorkerState,
 } from './shared/calls/worker'
-import { atMostEvery, bootedAt, listedByWorker, lockWorker, publishWorker, sweepTakeovers, WORKER_PROTOCOL, workerRefusal } from './worker'
+import { API_VERSION } from '@picreation/plugin-api'
+import {
+  atMostEvery,
+  bootedAt,
+  listedByWorker,
+  lockWorker,
+  personPlugins,
+  publishWorker,
+  sweepTakeovers,
+  WORKER_PROTOCOL,
+  workerRefusal,
+} from './worker'
 import { WorkerClients } from './workerClients'
 
 // A worker's machine may have no sharp that loads, so starting one must not load it.
@@ -68,6 +80,7 @@ beforeAll(async () => {
     token: TOKEN,
     pluginDirs: [join(dir, 'plugins')],
     fakeBackend: true,
+    allowUnlistedPlugins: true,
   })
   const ready = new Promise<BackendInfo>((resolve) => worker.on('backend', (b) => b.backends.some((x) => x.ready) && resolve(b)))
   server = await serve(worker, { host: '127.0.0.1', port: 0 })
@@ -537,6 +550,173 @@ it('gives a page that may only look the server’s state and not the downloads o
     await kernel.close()
     await rm(other, { recursive: true, force: true })
   }
+})
+
+/** A page of the server's owner, and one of a member, as the gateway names them to a kernel on the server. */
+const OWNER_PAGE: Principal = { id: 'o', name: '主', kind: 'person', scopes: [...ROLES.owner], account: 'o', createdAt: 0, expiresAt: null }
+const MEMBER_PAGE: Principal = { ...OWNER_PAGE, id: 'm', name: '成员', scopes: [...ROLES.member], account: 'm' }
+
+/** Plugin `id` at `version` packed as an archive, with a choice setting `quality` of `low` or `high`; answers its file. */
+async function pluginArchive(id: string, version = '1.0.0'): Promise<string> {
+  const folder = await mkdtemp(join(dir, 'archive-'))
+  await mkdir(join(folder, 'plugin'))
+  const manifest = {
+    schemaVersion: 2,
+    id,
+    version,
+    name: id,
+    engines: { '@picreation/plugin-api': `^${API_VERSION}` },
+    contributes: {
+      settings: {
+        quality: {
+          type: 'choice',
+          title: '质量',
+          options: [
+            { value: 'low', title: '低' },
+            { value: 'high', title: '高' },
+          ],
+        },
+      },
+    },
+  }
+  await writeFile(join(folder, 'plugin', 'manifest.json'), JSON.stringify(manifest))
+  execFileSync('tar', ['-czf', join(folder, 'plugin.tar.gz'), '-C', folder, 'plugin'])
+  return join(folder, 'plugin.tar.gz')
+}
+
+/** Runs `use` with a kernel on a server whose worker is the test's, which its owner administers through it. */
+async function onServer(use: (kernel: Kernel) => Promise<void>, pluginDirs: string[] = []): Promise<void> {
+  const other = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const kernel = await createKernel({
+    dataDir: join(other, 'data'),
+    projectsDir: join(other, 'projects'),
+    version: '1.2.3',
+    pluginDirs,
+    principalHeader: true,
+    clientOf: { url: base, token: await kernelClient(['o', 'm']), adminToken: TOKEN },
+  })
+  try {
+    await use(kernel)
+  } finally {
+    await kernel.close()
+    await rm(other, { recursive: true, force: true })
+  }
+}
+
+/** Where the worker keeps a plugin installed on it. */
+const onWorker = (id: string) => join(dir, 'data', 'installed-plugins', id, 'manifest.json')
+
+it('installs the plugin archive an owner’s page sends among the server worker’s plugins', async () => {
+  await onServer(async (kernel) => {
+    const source = await kernel.uploadPluginArchive(createReadStream(await pluginArchive('test.owned')), OWNER_PAGE)
+    await kernel.dispatch('installPlugin', [source], { principal: OWNER_PAGE })
+    await expect(stat(onWorker('test.owned'))).resolves.toBeTruthy()
+  })
+})
+
+it('refuses a member’s plugin install before it reaches the worker', async () => {
+  await onServer(async (kernel) => {
+    const archive = await pluginArchive('test.members')
+    await expect(kernel.uploadPluginArchive(createReadStream(archive), MEMBER_PAGE)).rejects.toMatchObject({ code: 'forbidden' })
+    const sent = await kernel.uploadPluginArchive(createReadStream(archive), OWNER_PAGE)
+    await expect(kernel.dispatch('installPlugin', [sent], { principal: MEMBER_PAGE })).rejects.toMatchObject({ code: 'forbidden' })
+    await expect(stat(onWorker('test.members'))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+})
+
+it('saves the setting an owner’s page gives a plugin on the server’s worker', async () => {
+  await onServer(async (kernel) => {
+    const source = await kernel.uploadPluginArchive(createReadStream(await pluginArchive('test.tuned')), OWNER_PAGE)
+    await kernel.dispatch('installPlugin', [source], { principal: OWNER_PAGE })
+    await kernel.dispatch('savePluginSetting', ['test.tuned', 'quality', 'high'], { principal: OWNER_PAGE })
+    const { plugins } = (await worker.dispatch('workerState', [], {})) as WorkerState
+    expect(plugins.plugins.find((p) => p.id === 'test.tuned')?.settings[0]?.value).toBe('high')
+  })
+})
+
+it('imports a model at the path an owner’s page names on the server, outside their own folder', async () => {
+  const elsewhere = await mkdtemp(join(dir, 'models-'))
+  await writeFile(join(elsewhere, 'shared.safetensors'), 'weights')
+  await onServer(async (kernel) => {
+    const owner = { ...OWNER_PAGE, root: await mkdtemp(join(dir, 'people-')) }
+    await kernel.dispatch('importModels', [[join(elsewhere, 'shared.safetensors')]], { principal: owner })
+    await vi.waitFor(async () =>
+      expect(((await worker.dispatch('workerState', [], {})) as WorkerState).models.models.map((m) => m.path)).toContain(
+        join(elsewhere, 'shared.safetensors'),
+      ),
+    )
+  })
+})
+
+it('tells an owner’s page of the worker’s models as they change, and a member’s page of the kernel’s', async () => {
+  const elsewhere = await mkdtemp(join(dir, 'models-'))
+  await writeFile(join(elsewhere, 'told.safetensors'), 'weights')
+  await onServer(async (kernel) => {
+    const owner: unknown[] = []
+    const member: unknown[] = []
+    kernel.on('models', (models) => owner.push(...models.models.map((m) => m.path)), OWNER_PAGE)
+    kernel.on('models', (models) => member.push(...models.models.map((m) => m.path)), MEMBER_PAGE)
+    await kernel.dispatch('importModels', [[join(elsewhere, 'told.safetensors')]], { principal: OWNER_PAGE })
+    await vi.waitFor(() => expect(owner).toContain(join(elsewhere, 'told.safetensors')))
+    expect(member).not.toContain(join(elsewhere, 'told.safetensors'))
+  })
+})
+
+it('gives an owner’s page the worker’s plugins and a member’s none of them', async () => {
+  await onServer(async (kernel) => {
+    await vi.waitFor(async () =>
+      expect(((await kernel.dispatch('session', [], { principal: OWNER_PAGE })) as Session).plugins.plugins.map((p) => p.id)).toContain(
+        'picreation.fake-backend',
+      ),
+    )
+    expect(((await kernel.dispatch('session', [], { principal: MEMBER_PAGE })) as Session).plugins.plugins).toEqual([])
+  })
+})
+
+it('tells the pages of a kernel on the server when its owner updated a plugin the kernel runs', async () => {
+  const install = async (kernel: Kernel, version: string) => {
+    const source = await kernel.uploadPluginArchive(createReadStream(await pluginArchive('test.updated', version)), OWNER_PAGE)
+    await kernel.dispatch('installPlugin', [source], { principal: OWNER_PAGE })
+  }
+  await onServer(
+    async (kernel) => {
+      await install(kernel, '1.0.0')
+      // Runs it once the worker lists it, at its first call.
+      await vi.waitFor(async () =>
+        expect((await kernel.session()).plugins.plugins.find((p) => p.id === 'test.updated')?.state).toBe('idle'),
+      )
+      const told = new Promise((resolve) => kernel.on('pluginsChanged', resolve))
+      await install(kernel, '1.1.0')
+      await expect(told).resolves.toBeNull()
+    },
+    [join(dir, 'data', 'installed-plugins')],
+  )
+})
+
+it('refuses to install a plugin from a path, as only its catalog and its store are trusted', async () => {
+  await expect(call(TOKEN, 'installPlugin', await pluginArchive('test.path'))).rejects.toMatchObject({ code: 'invalid' })
+  await expect(stat(onWorker('test.path'))).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+it('browses its folders for the admin only', async () => {
+  expect(await call(TOKEN, 'folderRoots', 'machine')).not.toEqual([])
+  await expect(call(await kernelClient(['alice']), 'listFolder', dir, 'machine')).rejects.toMatchObject({ code: 'forbidden' })
+})
+
+it.each<[string, Record<string, string[]>, string[], boolean]>([
+  ['a plugin whose backends all run in the cloud', { backends: ['c'] }, ['c'], true],
+  ['a plugin with a local backend among its cloud ones', { backends: ['c', 'l'] }, ['c'], false],
+  ['a plugin with no backends that declares nothing of the machine’s', { editSteps: ['s'] }, [], true],
+  ['a plugin with no backends that brings a Python environment', { pythonEnvs: ['e'] }, [], false],
+])('lists to its server’s kernels %s: %s', (_, declares, cloud, listed) => {
+  const entries = Object.entries(declares).flatMap(([kind, ids]) => ids.map((id) => ({ kind, id, plugin: 'p', enabled: true })))
+  const listedNow = personPlugins({
+    plugins: [{ id: 'p', version: '1.0.0', enabled: true, state: 'active' }],
+    contributions: { list: (kind: string) => entries.filter((e) => e.kind === kind) } as never,
+    backends: { inCloud: (_plugin, backend) => cloud.includes(backend), reported: () => undefined },
+    settings: () => ({}),
+  })
+  expect(listedNow.map((p) => p.id)).toEqual(listed ? ['p'] : [])
 })
 
 it.each([
