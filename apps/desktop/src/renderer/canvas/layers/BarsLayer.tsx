@@ -2,12 +2,14 @@ import { useLayoutEffect, useRef, useState, type CSSProperties, type Dispatch, t
 import { createPortal } from 'react-dom'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import type { Draft, ModelPick } from '../../actions'
-import type { Store } from '../../store'
+import { useStore, type Store } from '../../store'
 import type { Rect } from '../camera'
 import { EditTool } from '../EditLayer'
 import { FrameBar } from '../FrameNode'
 import { barSide, bounds, selectionBarAnchor } from '../geometry'
 import { useGuides, type GestureState } from '../hooks/usePointerGestures'
+import { tierOf } from '../lod'
+import { cardBox } from '../NodeCard'
 import { DraftBar, NodeBar } from '../RecipeBar'
 import { SelectionBar } from '../SelectionBar'
 import { useView, type View } from '../view'
@@ -104,6 +106,7 @@ export function BarsLayer({
   })
   const multipleBox = bounds(multiple.map((m) => m.rect))
   const quiet = still && !depth && !draft
+  const cards = useStore(store, (s) => s.preferences.canvas2d)
   /**
    * A recipe bar by `rect` in the world, clear of the pictures but `own`, or in the dock, where it is the same wherever
    * the camera is.
@@ -117,6 +120,7 @@ export function BarsLayer({
         key={own ?? 'draft'}
         view={view}
         rect={rect}
+        card={cards && own !== null}
         follow={own}
         others={[...byId.values()].flatMap((i) => (i.node.id === own || hidden.has(i.node.id) ? [] : [i.rect]))}
       >
@@ -197,12 +201,15 @@ const BAR_GAP = 12
 function RecipeAnchor({
   view,
   rect,
+  card,
   follow,
   others,
   children,
 }: {
   view: View
   rect: Rect
+  /** The picture is a node card (NodeCard), whose title row and prompt the bar keeps clear of. */
+  card: boolean
   /** The picture the bar is under, which it moves with while the picture glides (usePositionGlide). */
   follow: string | null
   others: Rect[]
@@ -222,8 +229,10 @@ function RecipeAnchor({
     watch.observe(bar)
     return () => watch.disconnect()
   }, [])
+  // A selected card is held, so it never drops below `compact`; `zoom` is the settled one, as the card's tier follows.
+  const box = card ? cardBox(rect, tierOf(rect.w * zoom, undefined, true)) : rect
   // The bar keeps its size on screen, so in the world it is as much bigger as the camera is further out.
-  const side = size ? barSide(rect, { w: size.w / zoom, h: size.h / zoom, gap: BAR_GAP / zoom }, others) : 'below'
+  const side = size ? barSide(box, { w: size.w / zoom, h: size.h / zoom, gap: BAR_GAP / zoom }, others) : 'below'
   return (
     <div
       ref={root}
@@ -232,7 +241,7 @@ function RecipeAnchor({
       data-follow={follow ?? undefined}
       style={
         {
-          transform: `translate(${rect.x + rect.w / 2}px, ${side === 'below' ? rect.y + rect.h : rect.y}px) scale(var(--inv))`,
+          transform: `translate(${box.x + box.w / 2}px, ${side === 'below' ? box.y + box.h : box.y}px) scale(var(--inv))`,
           '--w': `${rect.w}px`,
         } as CSSProperties
       }

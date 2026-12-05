@@ -36,3 +36,41 @@ export function lodOf(screenWidth: number, held = false): Lod {
 
 /** A level too small to show more than what the picture is: lines between two of them drop their tags and flow. */
 export const isFar = (lod: Lod): boolean => lod === 'block' || lod === 'dot'
+
+/**
+ * The 2D canvas's levels of detail for a node card (the `canvas2d` preference):
+ * - `full`: the title row, the media and the prompt.
+ * - `compact`: the title row drawn twice as large, the media and its state; no prompt.
+ * - `block`: the media at its smallest thumbnail over a bar in the state's colour; no title or text.
+ * - `dot`: one rounded box, ringed in the state's colour while busy or failed.
+ */
+export type Tier = 'full' | 'compact' | 'block' | 'dot'
+
+/** The on-screen width, in CSS pixels, from which a card is drawn at each tier, largest first. */
+const TIER_FROM: readonly (readonly [Tier, number])[] = [
+  ['full', 220],
+  ['compact', 110],
+  ['block', 36],
+  ['dot', 0],
+]
+
+/**
+ * How far past a bound, as a share of it, a card's width must go before the card leaves the tier it is in, so a zoom
+ * that stops near a bound does not flip the cards there back and forth.
+ */
+const SLACK = 0.1
+
+/**
+ * The tier a card `screenWidth` CSS pixels wide is drawn at, having been at `previous`. A `held` card (selected, being
+ * dragged, or the target of a line or file being dropped) is being worked on, so it never drops below `compact`.
+ */
+export function tierOf(screenWidth: number, previous?: Tier, held = false): Tier {
+  const at = TIER_FROM.findIndex(([tier]) => tier === previous)
+  const from = TIER_FROM[at]?.[1] ?? Infinity
+  const upTo = TIER_FROM[at - 1]?.[1] ?? Infinity
+  const tier =
+    previous !== undefined && screenWidth >= from * (1 - SLACK) && screenWidth < upTo * (1 + SLACK)
+      ? previous
+      : (TIER_FROM.find(([, least]) => screenWidth >= least)?.[0] ?? 'dot')
+  return held && (tier === 'block' || tier === 'dot') ? 'compact' : tier
+}

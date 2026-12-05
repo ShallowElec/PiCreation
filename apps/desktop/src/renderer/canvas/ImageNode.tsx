@@ -6,6 +6,7 @@
  * hovered or selected, then plays muted, with a scrubber along its bottom and its length in the corner.
  */
 import type { NodeRecord } from '@picreation/core'
+import type { MediaKind } from '@picreation/plugin-api'
 import { NoiseVeil } from '@picreation/starry'
 import { memo, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { assetUrl, previewUrl, thumbUrl, type RunState } from '@picreation/kernel/shared/api'
@@ -107,7 +108,7 @@ const clock = (seconds: number): string => {
  * takes the pointer before the canvas does, so dragging along it seeks instead of moving the picture. `src` is the address of
  * a still at the size the picture is shown.
  */
-function Clip({
+export function Clip({
   result,
   name,
   small,
@@ -189,7 +190,7 @@ function Clip({
  * decoded, and the size before stays shown until then: swapping at once would blank the picture while the new size
  * loads, and then decode it inside a frame.
  */
-function useDecodedSrc(asset: string | undefined, url: string | undefined): string | undefined {
+export function useDecodedSrc(asset: string | undefined, url: string | undefined): string | undefined {
   const [shown, setShown] = useState({ asset, url })
   // Another picture, such as a new result, shows at once: the veil develops it from the element as it is.
   const same = shown.asset === asset
@@ -298,7 +299,6 @@ function ImageNodeView({
     '--k': rect.w / LAYER_WIDTH,
   } as CSSProperties
 
-  const sockets = rolesFor(p.recipe?.output ?? 'image')
   const peek = (i: number) => ({
     transform: `translate(${(older.length - i) * 7}px, ${-(older.length - i) * 7}px) rotate(${i % 2 ? 1.6 : -1.6}deg)`,
   })
@@ -372,23 +372,7 @@ function ImageNodeView({
         )}
       </div>
       {ring}
-      {drop && (
-        <div className="sockets">
-          {sockets.map((role, i) => (
-            <div
-              key={role}
-              className={`socket${drop.zone === role ? ' on' : ''}${drop.blockers[role] ? ' blocked' : ''}`}
-              style={{ top: `${((i + 0.5) / sockets.length) * 100}%`, '--hue': roleHue[role] } as CSSProperties}
-            >
-              <span className="socket-label">
-                {roleName[role]}
-                {drop.blockers[role] && drop.zone === role && <small>{drop.blockers[role]}</small>}
-              </span>
-              <span className="socket-dot" />
-            </div>
-          ))}
-        </div>
-      )}
+      {drop && <Sockets drop={drop} output={p.recipe?.output ?? 'image'} />}
       {currentLiked && !open && <span className="liked" aria-label="喜欢" />}
       {!open && <span className="port" data-port={node.id} title="拖到另一张图上作为它的输入，拖到空白处用它画新图" />}
       {!open && !solo && said && (
@@ -406,6 +390,28 @@ function ImageNodeView({
 }
 
 export const ImageNode = memo(ImageNodeView)
+
+/** The sockets a line being dragged onto a picture that makes `output` can land on, along the picture's left edge. */
+export function Sockets({ drop, output }: { drop: DropZones; output: MediaKind }) {
+  const sockets = rolesFor(output)
+  return (
+    <div className="sockets">
+      {sockets.map((role, i) => (
+        <div
+          key={role}
+          className={`socket${drop.zone === role ? ' on' : ''}${drop.blockers[role] ? ' blocked' : ''}`}
+          style={{ top: `${((i + 0.5) / sockets.length) * 100}%`, '--hue': roleHue[role] } as CSSProperties}
+        >
+          <span className="socket-label">
+            {roleName[role]}
+            {drop.blockers[role] && drop.zone === role && <small>{drop.blockers[role]}</small>}
+          </span>
+          <span className="socket-dot" />
+        </div>
+      ))}
+    </div>
+  )
+}
 
 /**
  * The glow round a picture or frame that flashes once to say "here". Its parent keys it by `pulse.n`, so a second flash

@@ -1,0 +1,303 @@
+/**
+ * The node cards of the 2D canvas (the `canvas2d` preference). A card is a bordered box with its title row above it:
+ * the media on top and the prompt under it, and the state of its run on the media whatever else it shows. A card reads
+ * its own node and run from the store, so a change to one node draws that card again and no other; how much of it is
+ * drawn, its `tier`, comes from NodesLayer, which changes it only once a zoom settles.
+ */
+import { memo, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
+import { assetUrl, previewUrl, thumbUrl, type RunState } from '@picreation/kernel/shared/api'
+import { isStale, money, readImage, shownResult, type Freshness, type ImageParams } from '@picreation/kernel/shared/image'
+import { pluginOf } from '@picreation/kernel/shared/nodeTypes'
+import { roleHue } from '@picreation/kernel/shared/roles'
+import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
+import { Film, Heart, Pencil, Picture, Plugin } from '../icons'
+import { PluginMount } from '../plugins/PluginMount'
+import { useStore, type Store } from '../store'
+import type { Rect } from './camera'
+import { Clip, PulseRing, seeThrough, Sockets, useDecodedSrc, type DropZones } from './ImageNode'
+import type { Tier } from './lod'
+import { MissingWhy } from './MissingNode'
+import type { NodeTypeView } from './nodeTypes'
+import type { Pulse } from './view'
+
+/** World px above a card's media that its title row takes at `full`: the row, 20, and the gap under it, 8. */
+const TITLE_ROW = 28
+/** World px under a card's media that its prompt takes at `full`: one 20 px line and its padding. */
+const PROMPT_ROW = 40
+/** World px around a card's box that its outline, port and the results peeking out behind it reach into. */
+const REACH = { x: 30, y: 10 }
+
+/** The world box a card at `tier` takes with its media on `rect`: with its title row above and its prompt below. */
+export function cardBox(rect: Rect, tier: Tier): Rect {
+  const above = tier === 'full' ? TITLE_ROW : tier === 'compact' ? 2 * TITLE_ROW : 0
+  const below = tier === 'full' ? PROMPT_ROW : 0
+  return { x: rect.x, y: rect.y - above, w: rect.w, h: rect.h + above + below }
+}
+
+/**
+ * Where a card is drawn: its wrapper takes in everything the card paints, so it can contain its own layout and paint,
+ * and lets the pointer through outside the card itself. `--w`, the card's width, sizes what a block and a dot show,
+ * which must still read on screen at the zoom they are drawn at.
+ */
+function placed(rect: Rect, tier: Tier): CSSProperties {
+  const box = cardBox(rect, tier)
+  return {
+    transform: `translate(${box.x - REACH.x}px, ${box.y - REACH.y}px)`,
+    width: box.w + 2 * REACH.x,
+    padding: `${REACH.y}px ${REACH.x}px`,
+    '--w': `${rect.w}px`,
+  } as CSSProperties
+}
+
+/** A rect is new on every render of the scene; a card draws again only when one of its numbers changes. */
+function sameProps<P extends { rect: Rect }>(a: P, b: P): boolean {
+  return (Object.keys(a) as (keyof P)[]).every((k) =>
+    k === 'rect' ? a.rect.x === b.rect.x && a.rect.y === b.rect.y && a.rect.w === b.rect.w && a.rect.h === b.rect.h : Object.is(a[k], b[k]),
+  )
+}
+
+/** The title row above a card: what it is, its name, and its badges at the end. */
+function TitleRow({ icon, name, children }: { icon: ReactNode; name: string; children?: ReactNode }) {
+  return (
+    <div className="card2d-title">
+      {icon}
+      <span className="card2d-name">{name}</span>
+      {children}
+    </div>
+  )
+}
+
+/** What a run is doing, on the media's corner; nothing while no run is under way or failed. */
+function RunBadge({ run }: { run: RunState | undefined }) {
+  if (run?.state === 'queued') return <span className="card2d-state">排队</span>
+  if (run?.state === 'failed')
+    return (
+      <span className="card2d-state failed" title={run.message}>
+        失败
+      </span>
+    )
+  if (run?.state !== 'running') return null
+  const eta = run.etaSeconds !== undefined && run.etaSeconds >= 1 ? Math.ceil(run.etaSeconds) : null
+  return (
+    <span className="card2d-state running">
+      {run.phase ?? '生成中'}
+      <b>{Math.round(run.progress * 100)}%</b>
+      {eta !== null && <span className="card2d-eta">约 {eta} 秒</span>}
+    </span>
+  )
+}
+
+interface CardProps {
+  store: Store
+  id: string
+  /** Where the media is, in the world: the node's box. The title row is drawn above it and the prompt below. */
+  rect: Rect
+  tier: Tier
+  /** The width of thumbnail the media loads, or null for its full file. */
+  thumb: ThumbWidth | null
+  selected: boolean
+  freshness: Freshness
+  /** A line or file being dragged onto it: the sockets it can land on. */
+  drop: DropZones | null
+  /** The flash that says "here" (navigation.ts), while it has one. */
+  pulse: Pulse | null
+  /** A search is open that does not find it. */
+  dimmed: boolean
+  /** The agent's running turn has written to it. */
+  agent: boolean
+}
+
+/** The state a card's run is in, as a class: a block's bar and a dot's ring take its colour. */
+const runClass = (run: RunState | undefined): string => (run ? ` ${run.state}` : '')
+
+function PictureCardView({ store, id, rect, tier, thumb, selected, freshness, drop, pulse, dimmed, agent }: CardProps) {
+  const node = useStore(store, (s) => s.doc.nodes[id])
+  const run = useStore(store, (s) => s.runs.get(id))
+  const p = useMemo(() => readImage(node), [node])
+  const result = p && shownResult(p)
+  const clip = result?.kind === 'video' ? result : undefined
+  const still = clip ? clip.poster : result?.asset
+  const src = (asset: string) => (thumb ? thumbUrl(asset, thumb) : assetUrl(asset))
+  // A dot shows no picture, so it loads none.
+  const shown = useDecodedSrc(still, still && tier !== 'dot' ? src(still) : undefined)
+  const [hovered, setHovered] = useState(false)
+  if (!p) return null
+  const busy = run?.state === 'running' || run?.state === 'queued'
+  const liked = !!p.results[p.current]?.liked
+  const video = (p.recipe?.output ?? result?.kind) === 'video'
+  const className =
+    `node card2d${selected ? ' selected' : ''}${liked ? ' is-liked' : ''}${dimmed ? ' dimmed' : ''}${agent ? ' by-agent' : ''}` +
+    `${runClass(run)}${!clip && seeThrough(p, result?.asset) ? ' see-through' : ''}`
+  const dropHue = drop && !drop.blockers[drop.zone] ? ({ '--hue': roleHue[drop.zone] } as CSSProperties) : undefined
+  const ring = pulse && <PulseRing key={pulse.n} pulse={pulse} />
+  const media = { height: rect.h }
+
+  if (tier === 'dot')
+    return (
+      <div className={className} data-node={id} data-tier={tier} style={placed(rect, tier)}>
+        <div className="card2d-box" style={media}>
+          {ring}
+        </div>
+      </div>
+    )
+  if (tier === 'block')
+    return (
+      <div className={className} data-node={id} data-tier={tier} style={placed(rect, tier)}>
+        <div className="card2d-box" style={media}>
+          <div className="card2d-media">{shown && <img src={shown} alt={p.name} draggable={false} />}</div>
+          {liked && <span className="card2d-liked-dot" role="img" aria-label="喜欢" />}
+          {ring}
+        </div>
+      </div>
+    )
+
+  const older = p.results.length - 1
+  return (
+    <div className={className} data-node={id} data-tier={tier} style={placed(rect, tier)}>
+      <TitleRow icon={video ? <Film /> : <Picture />} name={p.name}>
+        <Badges p={p} stale={isStale(freshness) && !busy} liked={liked} />
+      </TitleRow>
+      <div
+        className={`card2d-stack${dropHue ? ' drop' : ''}`}
+        style={dropHue}
+        onPointerEnter={() => setHovered(true)}
+        onPointerLeave={() => setHovered(false)}
+      >
+        {older > 0 && <span className="card2d-peek far" />}
+        {older > 0 && <span className="card2d-peek" />}
+        <div className="card2d-box">
+          <div className="card2d-media" style={media}>
+            {clip ? (
+              <Clip
+                key={clip.asset}
+                result={clip}
+                name={p.name}
+                small={tier !== 'full'}
+                playing={(hovered || selected) && !busy}
+                hidden={false}
+                src={src}
+              />
+            ) : shown ? (
+              <img src={shown} alt={p.name} draggable={false} />
+            ) : (
+              <span className="card2d-empty">
+                {video ? <Film /> : <Picture />}
+                {tier === 'full' && p.recipe && <span>描述你想要的画面</span>}
+              </span>
+            )}
+            {run?.state === 'running' && run.preview && (
+              <img className="card2d-preview" src={previewUrl(id, run.preview)} alt="" draggable={false} />
+            )}
+            <RunBadge run={run} />
+            {older > 0 && <span className="card2d-count">{p.results.length}</span>}
+            {busy && (
+              <span className="card2d-progress">
+                <i style={{ width: `${run.state === 'running' ? Math.round(run.progress * 100) : 0}%` }} />
+              </span>
+            )}
+            {drop && <Sockets drop={drop} output={p.recipe?.output ?? 'image'} />}
+          </div>
+          {tier === 'full' && <Prompt p={p} />}
+          <span className="card2d-out" style={{ top: rect.h / 2 }} data-port={id} title="拖到另一张图上作为它的输入，拖到空白处用它画新图">
+            {video ? <Film /> : <Picture />}
+          </span>
+          {ring}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** What the title row says about a picture besides its name, each as its own badge. */
+function Badges({ p, stale, liked }: { p: ImageParams; stale: boolean; liked: boolean }) {
+  const cost = p.results[p.current]?.made?.cost
+  const steps = p.steps.length
+  return (
+    <>
+      {cost && <span className="card2d-tag">{money(cost)}</span>}
+      {!p.recipe && <span className="card2d-tag">导入</span>}
+      {steps > 0 && (
+        <span className="card2d-tag" title={`${steps} 个编辑步骤`}>
+          <Pencil />
+          {steps}
+        </span>
+      )}
+      {stale && <span className="card2d-tag warn">已改动</span>}
+      {liked && (
+        <span className="card2d-liked" role="img" aria-label="喜欢">
+          <Heart filled />
+        </span>
+      )}
+    </>
+  )
+}
+
+/** The prompt, one line; an imported picture, which has none, says its size instead. */
+function Prompt({ p }: { p: ImageParams }) {
+  const result = p.results[p.current]
+  return (
+    <div className="card2d-body">
+      {p.recipe ? (
+        <span className={`card2d-prompt${p.recipe.prompt.trim() ? '' : ' none'}`}>{p.recipe.prompt.trim() || '还没有描述'}</span>
+      ) : (
+        result && <span className="card2d-tag">{`${result.width} × ${result.height}`}</span>
+      )}
+    </div>
+  )
+}
+
+export const PictureCard = memo(PictureCardView, sameProps)
+
+/**
+ * The card of a node that is not a picture: a plugin's, whose page module draws it in the card by its type's id, or one
+ * the canvas cannot draw, which says why and offers the way out, as MissingNode does on the old canvas.
+ */
+export const OtherCard = memo(function OtherCard({
+  store,
+  id,
+  rect,
+  tier,
+  selected,
+  view,
+}: {
+  store: Store
+  id: string
+  rect: Rect
+  tier: Tier
+  selected: boolean
+  view: NodeTypeView
+}) {
+  const node = useStore(store, (s) => s.doc.nodes[id])
+  if (!node) return null
+  const plugin = pluginOf(node.type)
+  const why = (
+    <div className="card2d-why">
+      <MissingWhy id={id} view={view} store={store} />
+    </div>
+  )
+  const near = tier === 'full' || tier === 'compact'
+  return (
+    <div
+      className={`node card2d other${view.kind === 'undrawn' ? '' : ' missing'}${selected ? ' selected' : ''}`}
+      data-node={id}
+      data-tier={tier}
+      style={placed(rect, tier)}
+    >
+      {near && <TitleRow icon={<Plugin />} name={view.title} />}
+      <div className="card2d-box" style={{ height: rect.h }}>
+        {near &&
+          (view.kind === 'undrawn' ? (
+            <PluginMount
+              store={store}
+              plugin={plugin}
+              component={node.type.slice(plugin.length + 1)}
+              props={{ id, params: node.params }}
+              fallback={why}
+            />
+          ) : (
+            why
+          ))}
+      </div>
+    </div>
+  )
+}, sameProps)

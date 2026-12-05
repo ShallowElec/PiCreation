@@ -410,6 +410,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
             <Mount id="canvas.world.nodes" store={store} tray={markTray}>
               <NodesLayer
                 store={store}
+                view={view}
                 doc={doc}
                 runs={runs}
                 backend={backend}

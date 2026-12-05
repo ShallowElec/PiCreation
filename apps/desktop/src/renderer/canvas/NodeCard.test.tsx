@@ -1,0 +1,162 @@
+import type { PluginInfo, RunState, Session } from '@picreation/kernel/shared/api'
+import { defaultRecipe, IMAGE, type Freshness, type ImageParams } from '@picreation/kernel/shared/image'
+import type { ComponentProps } from 'react'
+import { expect, it, vi } from 'vitest'
+import { mount } from '../fakeDom'
+import { Store } from '../store'
+import { OtherCard, PictureCard } from './NodeCard'
+
+// The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
+// checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
+vi.hoisted(() => {
+  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+})
+
+// A plugin's page module, which draws its `box` nodes, imported already: React reads a settled promise's value at once.
+const module = { box: ({ id, params }: { id: string; params: { text: string } }) => <p>{`${id}：${params.text}`}</p> }
+const notes = Object.assign(Promise.resolve(module), { status: 'fulfilled', value: module })
+vi.mock(import('../plugins/load'), async (original) => ({ ...(await original()), loadPluginModule: () => notes }))
+
+const ASSET = `${'a'.repeat(64)}.png`
+const offers = { models: [], capabilities: {}, samplers: [], schedulers: [], controls: [] }
+const recipe = defaultRecipe({ model: 'm', tier: '', width: 512, height: 512, count: 1 }, offers as never, '海边的灯塔')
+const made = (cost?: { amount: number; currency: string }) => ({ recipe, inputs: [], seed: 1, ...(cost && { cost }) })
+const result = { asset: ASSET, width: 512, height: 384, made: made() }
+
+/** Picture `n1` with `params` over a fresh, made picture of a lighthouse. */
+const picture = (params: Partial<ImageParams> = {}) => ({
+  id: 'n1',
+  type: IMAGE,
+  position: { x: 0, y: 0 },
+  params: { name: '黄昏灯塔', recipe, results: [result], current: 0, size: 320, steps: [], outputs: {}, ...params },
+})
+
+const storeWith = (node = picture(), runs: RunState[] = []) =>
+  new Store({ document: { nodes: { n1: node }, edges: {} }, rev: 0, runs } as unknown as Session, { state: 'idle' })
+
+const card = (store: Store, props: Partial<ComponentProps<typeof PictureCard>> = {}) => (
+  <PictureCard
+    store={store}
+    id="n1"
+    rect={{ x: 0, y: 0, w: 320, h: 240 }}
+    tier="full"
+    thumb={256}
+    selected={false}
+    freshness="fresh"
+    drop={null}
+    pulse={null}
+    dimmed={false}
+    agent={false}
+    {...props}
+  />
+)
+
+/** All a card says: its text, and what its badges and icons are read out as or explain on hover. */
+const said = (page: ReturnType<typeof mount>) =>
+  [page.text(), ...page.tagged('span').flatMap((a) => [a.title ?? '', a['aria-label'] ?? ''])].join(' ')
+
+const step = (id: string) => ({ id, on: true, kind: 'picreation.step-background:remove-background', version: 1, settings: {} })
+
+it.each<[string, Partial<ImageParams>, Freshness, string]>([
+  ['what its current result cost', { results: [{ ...result, made: made({ amount: 0.12, currency: 'CNY' }) }] }, 'fresh', '¥0.12'],
+  ['that it was imported', { recipe: null, results: [{ asset: ASSET, width: 1600, height: 1200 }] }, 'fresh', '导入'],
+  ['how many edit steps it has', { steps: [step('s1'), step('s2')] }, 'fresh', '2 个编辑步骤'],
+  ['that its recipe changed since its picture was made', {}, 'stale-recipe', '已改动'],
+  ['that its current result is liked', { results: [{ ...result, liked: true }] }, 'fresh', '喜欢'],
+])('a card’s title row says %s', async (_, params, freshness, says) => {
+  const page = mount(card(storeWith(picture(params)), { freshness }))
+  await page.settle()
+  expect(said(page)).toContain(says)
+})
+
+it('a fresh picture made for nothing has only its name in its title row', async () => {
+  const page = mount(card(storeWith()))
+  await page.settle()
+  expect(page.tagged('span').filter((a) => a.class?.startsWith('card2d-tag') || a.class === 'card2d-liked')).toEqual([])
+})
+
+it.each<[string, RunState, string]>([
+  ['waits in the queue', { node: 'n1', state: 'queued' }, '排队'],
+  ['runs', { node: 'n1', state: 'running', progress: 0.4, phase: '加载模型', etaSeconds: 5.2 }, '加载模型40%约 6 秒'],
+  ['failed', { node: 'n1', state: 'failed', message: '显存不足' }, '失败'],
+])('a card whose run %s says so on its picture', async (_, run, says) => {
+  const page = mount(card(storeWith(picture(), [run])))
+  await page.settle()
+  expect(page.text()).toContain(says)
+})
+
+it('a card shows a change to its own node from the store, without the canvas drawing it again', async () => {
+  const store = storeWith()
+  const page = mount(card(store))
+  await page.settle(() => store.set({ doc: { nodes: { n1: picture({ name: '夜景灯塔' }) }, edges: {} } }))
+  expect(page.text()).toContain('夜景灯塔')
+})
+
+it.each<[ComponentProps<typeof PictureCard>['tier'], { title: boolean; prompt: boolean; picture: boolean }]>([
+  ['full', { title: true, prompt: true, picture: true }],
+  ['compact', { title: true, prompt: false, picture: true }],
+  ['block', { title: false, prompt: false, picture: true }],
+  ['dot', { title: false, prompt: false, picture: false }],
+])('a card at the %s tier shows only what reads at that size', async (tier, shows) => {
+  const page = mount(card(storeWith(), { tier }))
+  await page.settle()
+  expect({
+    title: page.text().includes('黄昏灯塔'),
+    prompt: page.text().includes('海边的灯塔'),
+    picture: page.tagged('img').length > 0,
+  }).toEqual(shows)
+})
+
+it('a card keeps showing its thumbnail until the larger one it steps up to has decoded', async () => {
+  const decoded = Promise.withResolvers<void>()
+  vi.stubGlobal(
+    'Image',
+    class {
+      src = ''
+      decode = () => decoded.promise
+    },
+  )
+  const store = storeWith()
+  const page = mount(card(store))
+  await page.settle()
+  await page.settle(() => page.show(card(store, { thumb: 512 })))
+  expect(page.tagged('img').map((a) => a.src)).toEqual([`thumbs/256/${ASSET}`])
+  await page.settle(() => decoded.resolve())
+  expect(page.tagged('img').map((a) => a.src)).toEqual([`thumbs/512/${ASSET}`])
+})
+
+const NOTES: PluginInfo = {
+  id: 'someone.notes',
+  name: '便签本',
+  version: '1.0.0',
+  dir: '/plugins/notes',
+  builtIn: false,
+  enabled: true,
+  state: 'active',
+  settings: [],
+  credentials: [],
+  processes: [],
+  ui: { entry: '/plugins/someone.notes@1.0.0/ui/index.js' },
+}
+
+it('a plugin’s node is drawn in its card by what the plugin’s page module exports under the type’s id', async () => {
+  const node = { id: 'b1', type: 'someone.notes/box', position: { x: 0, y: 0 }, params: { text: '记得买牛奶' } }
+  const store = new Store(
+    { document: { nodes: { b1: node }, edges: {} }, rev: 0, runs: [], plugins: { plugins: [NOTES], problems: [] } } as unknown as Session,
+    { state: 'idle' },
+  )
+  const page = mount(
+    <OtherCard
+      store={store}
+      id="b1"
+      rect={{ x: 0, y: 0, w: 240, h: 160 }}
+      tier="full"
+      selected={false}
+      view={{ kind: 'undrawn', title: '便签', name: '便签本' }}
+    />,
+  )
+  await page.settle()
+  expect(page.text()).toContain('b1：记得买牛奶')
+})

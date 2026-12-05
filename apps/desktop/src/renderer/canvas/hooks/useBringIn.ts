@@ -122,7 +122,8 @@ export function useBringIn(b: Bring): BringIn {
     const ms = duration('develop', 560)
     arrived.forEach((id, i) => {
       awaited.current.delete(id)
-      const pile = rootRef.current?.querySelector(`[data-node="${CSS.escape(id)}"] .pile`)
+      // The old canvas's picture, or the 2D canvas's card (NodeCard).
+      const pile = rootRef.current?.querySelector(`[data-node="${CSS.escape(id)}"] :is(.pile, .card2d-stack)`)
       if (!ms || !pile) return
       const delay = Math.min(i, 8) * 70
       pile.animate(
@@ -233,7 +234,7 @@ export function useBringIn(b: Bring): BringIn {
   const armDragOut = (e: React.PointerEvent) => {
     if (!(e.altKey && e.button === 0 && shell && !view.open && !editingRef.current)) return false
     const target = e.target as Element
-    const card = target.closest('[data-node] .card')
+    const card = target.closest('[data-node] :is(.card, .card2d-box)')
     const id = target.closest('[data-node]')?.getAttribute('data-node')
     const p = id ? readImage(doc.nodes[id]) : null
     if (!(card instanceof HTMLElement && p && shownResult(p))) return false
