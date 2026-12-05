@@ -66,6 +66,7 @@ export function AddPanel({
   canEdit,
   close,
   pick,
+  pasteBlocked,
 }: {
   store: Store
   from: AddFrom
@@ -77,6 +78,8 @@ export function AddPanel({
   canEdit(id: string): boolean
   close(): void
   pick(row: AddRow, role: Role): void
+  /** Why 粘贴 cannot read the clipboard on this page; undefined when it can. */
+  pasteBlocked?: string
 }) {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
@@ -92,8 +95,8 @@ export function AddPanel({
   const [active, setActive] = useState(0)
   const [now] = useState(() => Date.now())
   const rows = useMemo(
-    () => addRows({ from, mayEdit, doc, backend, entries, context, keymap, solo, canEdit, query, role, now }),
-    [from, mayEdit, doc, backend, entries, context, keymap, solo, canEdit, query, role, now],
+    () => addRows({ from, mayEdit, doc, backend, entries, context, keymap, solo, canEdit, query, role, now, pasteBlocked }),
+    [from, mayEdit, doc, backend, entries, context, keymap, solo, canEdit, query, role, now, pasteBlocked],
   )
   const shown = shownRows(rows, category, query, recent)
   const current = shown[Math.min(active, shown.length - 1)]?.row

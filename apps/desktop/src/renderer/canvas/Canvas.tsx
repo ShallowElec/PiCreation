@@ -707,6 +707,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
               canEdit={canEdit}
               close={adding.close}
               pick={(row, role) => adding.pick(opened, row, role)}
+              pasteBlocked={adding.pasteBlocked}
             />
           ) : (
             <ContextMenu

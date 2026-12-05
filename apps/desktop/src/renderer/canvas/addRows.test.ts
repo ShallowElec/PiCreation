@@ -78,6 +78,7 @@ function rows(
     role?: Role
     doc?: ProjectDocument
     backend?: BackendInfo
+    pasteBlocked?: string
   } = {},
 ) {
   return addRows({
@@ -93,6 +94,7 @@ function rows(
     query: o.query ?? '',
     role: o.role ?? 'reference',
     now: 0,
+    pasteBlocked: o.pasteBlocked,
   })
 }
 const names = (list: { name: string }[]) => list.map((r) => r.name)
@@ -119,13 +121,8 @@ it('a right-click on empty canvas puts 粘贴 and 全选 at the top', () => {
   expect(names(rows({ from: 'canvas', menu: true }).slice(0, 2))).toEqual(['粘贴', '全选'])
 })
 
-it.each([
-  ['a page that can read the clipboard pastes from 粘贴', { read: () => Promise.resolve([]) }, undefined],
-  ['a page on plain http, which cannot, says to press the keys instead', undefined, '按 Ctrl+V 粘贴'],
-])('%s', (_, clipboard, why) => {
-  vi.stubGlobal('navigator', { platform: 'Linux', clipboard })
-  expect(rows({ from: 'canvas', menu: true })[0]?.disabled).toBe(why)
-  vi.stubGlobal('navigator', { platform: 'Linux' })
+it('a page that cannot read the clipboard shows 粘贴 as unavailable and says why', () => {
+  expect(rows({ from: 'canvas', menu: true }, { pasteBlocked: '按 Ctrl+V 粘贴' })[0]?.disabled).toBe('按 Ctrl+V 粘贴')
 })
 
 it('lists no model that makes neither pictures nor videos, such as one that only segments for an edit step', () => {

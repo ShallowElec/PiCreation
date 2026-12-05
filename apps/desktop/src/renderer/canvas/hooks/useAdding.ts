@@ -1,12 +1,12 @@
 import { contributionId } from '@picreation/kernel/shared/appContributions'
 import { fitRecipe, nodeRect, readImage, rolesFor, type Role } from '@picreation/kernel/shared/image'
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import * as act from '../../actions'
 import { MOD } from '../../labels'
 import { useKeyOf, useMenu } from '../../registry'
 import { holds, type Store } from '../../store'
 import type { MenuEntry } from '../AddPanel'
-import { pasteBlocker, roleOn, type AddFrom, type AddRow } from '../addRows'
+import { roleOn, type AddFrom, type AddRow } from '../addRows'
 import { toWorld, type Point } from '../camera'
 import { copy } from '../clipboard'
 import { newStep } from '../EditLayer'
@@ -62,6 +62,31 @@ async function clipboardContents(): Promise<Incoming | null> {
   return incoming(files, (type) => texts.get(type) ?? '')
 }
 
+/**
+ * Why 粘贴 cannot read the clipboard on this page, where ⌘V still pastes through the paste event; undefined when it can.
+ * A page on plain http has no clipboard to read, and a page refused reading it, as a desktop window on a server is, says
+ * so when asked.
+ */
+function usePasteBlocker(): string | undefined {
+  const readable = typeof navigator.clipboard?.read === 'function'
+  const [refused, setRefused] = useState(false)
+  useEffect(() => {
+    if (!readable) return
+    let live = true
+    navigator.permissions.query({ name: 'clipboard-read' as PermissionName }).then(
+      (status) => {
+        if (live) setRefused(status.state === 'denied')
+      },
+      // Firefox has no such permission to ask about: it asks the user at the read itself.
+      () => undefined,
+    )
+    return () => {
+      live = false
+    }
+  }, [readable])
+  return readable && !refused ? undefined : `按 ${MOD}V 粘贴`
+}
+
 /** Asks for files on this computer and hands over those picked, as a drop of them would; nothing when none is. */
 function pickFiles(take: (files: File[]) => void) {
   const input = document.createElement('input')
@@ -80,6 +105,7 @@ export function useAdding(a: Adding) {
   const close = useCallback(() => setOpened(null), [])
   const plugins = useMenu(store, 'context')
   const keyOf = useKeyOf(store)
+  const pasteBlocked = usePasteBlocker()
 
   /** Opens the add panel at `at` on screen, adding at `world`, or where `at` is when not given. */
   const add = (at: Point, from: AddFrom, world = toWorld(view.camera, at)) => setOpened({ kind: 'add', at, world, from })
@@ -175,7 +201,6 @@ export function useAdding(a: Adding) {
       one && mayEdit && a.canEdit(node) && { label: '编辑', run: () => a.enterEdit(node) },
     ]
     const copied = copy(store.state.doc, ids, store.state.project.dir)
-    const unread = pasteBlocker()
     const shown = own.filter((e): e is MenuEntry => !!e)
     return [
       ...shown,
@@ -195,7 +220,7 @@ export function useAdding(a: Adding) {
       },
       ...(mayEdit
         ? [
-            { label: '粘贴', hint: `${MOD}V`, ...(unread ? { disabled: unread } : {}), run: () => pasteAt(below(node)) },
+            { label: '粘贴', hint: `${MOD}V`, ...(pasteBlocked ? { disabled: pasteBlocked } : {}), run: () => pasteAt(below(node)) },
             { label: '删除', hint: keyOf('remove'), run: () => void act.remove(ids) },
           ]
         : []),
@@ -220,5 +245,5 @@ export function useAdding(a: Adding) {
     ]
   }
 
-  return { opened, add, context, pick, close, cardEntries, wireEntries }
+  return { opened, add, context, pick, close, cardEntries, wireEntries, pasteBlocked }
 }

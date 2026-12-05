@@ -23,7 +23,7 @@ import {
   type Role,
 } from '@picreation/kernel/shared/image'
 import { APP, typeOf } from '@picreation/kernel/shared/nodeTypes'
-import { capabilityTags, MOD, priceText, runSeconds } from '../labels'
+import { capabilityTags, priceText, runSeconds } from '../labels'
 import { chordText, type KeyBinding } from '../keymap'
 import { availability } from './EditLayer'
 import { search } from './search'
@@ -115,6 +115,8 @@ export interface AddSources {
   /** The role a wire let go on empty canvas feeds the new picture in, from the panel's row of roles. */
   role: Role
   now: number
+  /** Why 粘贴 cannot read the clipboard on this page; undefined when it can. */
+  pasteBlocked?: string
 }
 
 /** How many pictures on the canvas it lists at most. */
@@ -192,26 +194,19 @@ function topRows(s: AddSources): AddRow[] {
     about: { text: '选中画布上的全部图片' },
   }
   if (!s.mayEdit) return [all]
-  const unread = pasteBlocker()
   return [
     {
       key: 'top:paste',
       section: 'top',
       name: '粘贴',
       tile: 'paste',
-      ...(unread ? { disabled: unread } : {}),
+      ...(s.pasteBlocked ? { disabled: s.pasteBlocked } : {}),
       action: { do: 'paste' },
       about: { text: '把剪贴板里的图片、配方或文字放到这里' },
     },
     all,
   ]
 }
-
-/**
- * Why 粘贴 cannot read the clipboard here: a page on plain http has no clipboard to read, where ⌘V still pastes through
- * the paste event. Undefined when it can.
- */
-export const pasteBlocker = (): string | undefined => (typeof navigator.clipboard?.read === 'function' ? undefined : `按 ${MOD}V 粘贴`)
 
 /** A model that makes videos, which a new video starts with; undefined when none can run now. */
 const videoModel = (backend: BackendInfo): string | undefined => runnableModels(backend).find((m) => canMake(backend, m.id, 'video'))?.id
