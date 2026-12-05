@@ -65,6 +65,7 @@ import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { acceptsAdmin } from './admin'
 import { isPersonChannel } from './personal'
 import { BUNDLE_LIMIT } from './bundle'
+import { codePage } from './codePage'
 import { PRINCIPAL_HEADER, principalFor, refusal } from './auth'
 import type { FileStore } from './fileStore'
 import type { Kernel } from './kernel'
@@ -214,41 +215,18 @@ const PLATFORMS: [RegExp, string][] = [
 ]
 export const platform = (userAgent = '') => PLATFORMS.find(([pattern]) => pattern.test(userAgent))?.[1] ?? '新设备'
 
-/**
- * The page a browser without a token is shown: six boxes for the code and the device's name. Its small script only
- * moves between the boxes and spreads a pasted code over them; the form works without it. Nothing a request sent is
- * written into it, so it needs no escaping.
- */
+/** The page a browser without a token is shown: six boxes for the code and the device's name. */
 function pairingPage(req: IncomingMessage, res: ServerResponse, status = 200, problem?: string): void {
-  const boxes = Array.from(
-    { length: 6 },
-    (_, i) =>
-      `<input name="code" inputmode="numeric" pattern="[0-9]" required aria-label="第 ${i + 1} 位"${i ? '' : ' autocomplete="one-time-code" autofocus'}>`,
-  ).join('')
-  const page = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>连接 PiCreation</title>
-<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0e0c0a;color:#e8e2d6;font:15px/1.7 system-ui,sans-serif}
-main{width:100%;max-width:360px;padding:24px;box-sizing:border-box}h1{font-size:20px;font-weight:600;margin:0 0 8px}p{margin:0 0 20px;color:#a59f94}
-input,button{box-sizing:border-box;border:0;border-radius:8px;font:inherit;color:inherit}input{background:#1d1a16}
-.code{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-bottom:20px}.code input{height:56px;min-width:0;text-align:center;font-size:24px}
-label{display:block;font-size:13px;color:#a59f94}#name{width:100%;height:44px;padding:0 12px;margin:4px 0 20px}
-button{width:100%;height:44px;background:#e8e2d6;color:#0e0c0a;font-weight:600;cursor:pointer}.problem{margin:16px 0 0;color:#e89a84}</style>
-<main><h1>输入配对码</h1><p>在运行 PiCreation 的电脑上生成配对码，五分钟内在这里输入。</p>
-<form method="post" action="pair"><div class="code">${boxes}</div>
-<label for="name">设备名称</label><input id="name" name="name" maxlength="40" value="${platform(req.headers['user-agent'])}">
-<button>连接</button></form>${problem ? `<p class="problem" role="alert">${problem}</p>` : ''}</main>
-<script>const boxes=[...document.querySelectorAll('.code input')];boxes.forEach((box,i)=>{
-box.addEventListener('input',()=>{const digits=box.value.replace(/\\D/g,'').slice(0,6-i);box.value='';
-[...digits].forEach((d,j)=>{boxes[i+j].value=d});if(digits)boxes[Math.min(i+digits.length,5)].focus()});
-box.addEventListener('keydown',(e)=>{if(e.key==='Backspace'&&!box.value&&i)boxes[i-1].focus()})})</script></html>`
-  res
-    .writeHead(status, {
-      'content-type': 'text/html; charset=utf-8',
-      'cache-control': 'no-store',
-      // Another site may not frame the page and have a person type a code into it unawares.
-      'content-security-policy':
-        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
-    })
-    .end(page)
+  codePage(res, {
+    status,
+    title: '连接 PiCreation',
+    heading: '输入配对码',
+    text: '在运行 PiCreation 的电脑上生成配对码，五分钟内在这里输入。',
+    action: 'pair',
+    device: platform(req.headers['user-agent']),
+    button: '连接',
+    problem,
+  })
 }
 
 /**
