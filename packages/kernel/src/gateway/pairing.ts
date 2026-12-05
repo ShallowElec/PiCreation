@@ -32,6 +32,8 @@ interface Join extends JoinInfo {
   /** Until when it waits for approval, or once approved, to be claimed. */
   expiresAt: number
   state: 'waiting' | 'approved' | 'rejected'
+  /** While its device is being made: a second approval waits for none, a rejection still wins. */
+  approving: boolean
   /** Once approved: the device made and its token, until claimed. */
   device?: { id: string; token: string }
   /** Those waiting for it to be approved or rejected. */
@@ -101,6 +103,7 @@ export class Pairing {
       secretHash: sha256(secret),
       expiresAt: now + CODE_MS,
       state: 'waiting',
+      approving: false,
       settled: new Set(),
     }
     this.#joins.set(id, join)
@@ -112,9 +115,17 @@ export class Pairing {
   /** Lets the device asking as `id` into `account`, making it; its token waits for it to be claimed. */
   async approve(account: string, id: string): Promise<void> {
     const join = this.#waiting(account, id)
-    const { device, token } = await this.#devices.add(account, join.name, join.kind, join.address)
-    // A join dropped while its device was made has no one to take the token.
-    if (this.#joins.get(id) !== join) return this.#devices.revoke(device.id)
+    if (join.approving) throw new KernelError('refused', '这台设备正在加入')
+    join.approving = true
+    let made: Awaited<ReturnType<Devices['add']>>
+    try {
+      made = await this.#devices.add(account, join.name, join.kind, join.address)
+    } finally {
+      join.approving = false
+    }
+    const { device, token } = made
+    // A join dropped or turned away while its device was made has no one to take the token, or must not.
+    if (this.#joins.get(id) !== join || join.state !== 'waiting') return this.#devices.revoke(device.id)
     Object.assign(join, { state: 'approved', device: { id: device.id, token }, expiresAt: Date.now() + CODE_MS })
     this.#log(`approved the ${join.kind} ${JSON.stringify(join.name)} into account ${account}`)
     this.#settle(join)
