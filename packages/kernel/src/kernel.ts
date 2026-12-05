@@ -211,6 +211,8 @@ export interface Kernel extends Api {
   readonly files: FileStore | null
   /** A worker's jobs, journaled in `<data>/jobs`; null for a kernel that is not a worker. */
   readonly jobs: WorkerJobs | null
+  /** A worker's clients besides the owner's computer (`workerClients.ts`); null for a kernel that is not a worker. */
+  readonly workerClients: WorkerClients | null
   /** Answers a call that came over HTTP, by name, with its arguments as they arrived; the calls above go through it too. */
   dispatch(name: string, args: unknown, ctx: CallContext): Promise<unknown>
   /** The file of one of the open project's assets; null for anything that is not an asset id. */
@@ -978,6 +980,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...calls,
     files,
     jobs,
+    workerClients,
     dispatch: answer,
     importImage: importImage(parts),
     uploadProject: uploadProject(parts),

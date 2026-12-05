@@ -42,6 +42,8 @@ export class WorkerClients {
   readonly #file: string
   /** This process's changes of the file, one after the other, so none is lost to another made meanwhile. */
   #writing: Promise<unknown> = Promise.resolve()
+  /** The principals `verify` made, told so from the owner's and those of `tokens.json`, which share their ids' form. */
+  readonly #made = new WeakSet<Principal>()
 
   constructor(dataDir: string) {
     this.#file = join(dataDir, FILE)
@@ -79,7 +81,7 @@ export class WorkerClients {
     const [, id, secret] = TOKEN.exec(token) ?? []
     const client = id === undefined ? undefined : this.#current().get(id)
     if (!client || secret === undefined || !timingSafeEqual(sha256(secret), Buffer.from(client.hash, 'hex'))) return null
-    return {
+    const principal: Principal = {
       id: client.id,
       name: client.name,
       kind: client.kind === 'admin' ? 'person' : 'device',
@@ -87,6 +89,16 @@ export class WorkerClients {
       createdAt: client.createdAt,
       expiresAt: null,
     }
+    this.#made.add(principal)
+    return principal
+  }
+
+  /**
+   * Whether `principal`, as `verify` made it, is of a client revoked since: a revoke at the command line is another
+   * process's, which no listener hears, so the streams it holds open are looked at again.
+   */
+  revoked(principal: Principal): boolean {
+    return this.#made.has(principal) && !this.#current().has(principal.id)
   }
 
   /** The accounts client `id` may name; empty for one that is no kernel client. */

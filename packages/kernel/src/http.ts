@@ -120,7 +120,10 @@ const IMMUTABLE = 'private, max-age=31536000, immutable'
 export const RPC_BODY_LIMIT = 32 * 1024 * 1024
 /** A stream with nothing to say is still written to now and then, so a tunnel or proxy that drops idle connections keeps it. */
 const KEEPALIVE_MS = 25_000
-/** How often open streams are looked at for a token that expired since; a call checks its token as it comes. */
+/**
+ * How often open streams are looked at for a token that expired since, or a worker client's revoked by another process;
+ * a call checks its token as it comes.
+ */
 const EXPIRY_SWEEP_MS = 60_000
 
 /** How many codes one address may try at `/pair` in a minute, on top of the five wrong ones that void a code. */
@@ -458,7 +461,10 @@ export async function serve(kernel: Kernel, { host, port, nextFree, adminSecret,
   const sweep = setInterval(() => {
     const now = Date.now()
     for (const set of streams.values())
-      for (const stream of set) if (stream.principal.expiresAt !== null && now >= stream.principal.expiresAt) stream.end()
+      for (const stream of set) {
+        const { principal } = stream
+        if ((principal.expiresAt !== null && now >= principal.expiresAt) || kernel.workerClients?.revoked(principal)) stream.end()
+      }
   }, EXPIRY_SWEEP_MS)
   sweep.unref()
 

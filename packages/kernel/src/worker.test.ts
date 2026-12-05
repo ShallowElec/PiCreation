@@ -208,6 +208,25 @@ it.each(['events', '0', 'preview'])('sends a kernel client nothing of another’
   expect((await fetch(`${base}/jobs/${job}/${what}`, { headers: { authorization: `Bearer ${b}` } })).status).toBe(404)
 })
 
+it('ends the event stream of a kernel client revoked at the worker’s machine', async () => {
+  // Only the server's sweep of its streams is faked; the sockets run as they do.
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const own = await serve(worker, { host: '127.0.0.1', port: 0 })
+  try {
+    const a = await kernelClient(['alice'])
+    const res = await fetch(`http://127.0.0.1:${own.port}/events`, { headers: { authorization: `Bearer ${a}` } })
+    const reader = res.body?.getReader()
+    await reader?.read()
+    // As `worker-client revoke` does, from another process.
+    await new WorkerClients(join(dir, 'data')).revoke(clients?.verify(a)?.id ?? '')
+    vi.advanceTimersByTime(60_000)
+    for (;;) if ((await reader?.read().catch(() => ({ done: true })))?.done !== false) break
+  } finally {
+    await own.close()
+    vi.useRealTimers()
+  }
+})
+
 it.each<[string, Account | undefined]>([
   ['an account it may not name', BOB],
   ['no account', undefined],
