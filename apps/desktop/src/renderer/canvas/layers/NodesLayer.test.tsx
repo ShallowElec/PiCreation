@@ -67,7 +67,7 @@ function layer(canvas2d: boolean, preferences: Partial<Preferences> = {}) {
       near={new Set(['n1'])}
       zoom={zoom}
       settledZoom={settledZoom}
-      actions={{ run: none, cancel: none, fix: none }}
+      actions={{ run: none, cancel: none, fix: none, review: none }}
       editing={null}
       link={null}
       picking={null}
@@ -77,6 +77,7 @@ function layer(canvas2d: boolean, preferences: Partial<Preferences> = {}) {
       quiet={false}
       pulsed={null}
       found={null}
+      picks={{}}
     />
   )
   const page = mount(scene())

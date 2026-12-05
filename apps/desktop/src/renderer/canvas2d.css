@@ -80,7 +80,8 @@
  * the card's own paint would keep, and over the cards beside it.
  */
 .node.card2d.dropping,
-.node.card2d:hover {
+.node.card2d:hover,
+.node.card2d:focus-within {
   z-index: 2;
   contain: layout style;
 }
@@ -347,12 +348,427 @@
   height: 6px;
 }
 
-/* One line of the prompt: 9 + 20 + 10 px and the border, as NodeCard's PROMPT_ROW counts. */
+/*
+ * Under the media: one line of the prompt, 9 + 20 + 10 px and the border, as NodeCard's PROMPT_ROW counts; then, on a
+ * card worked on, the control row, and on a failed one its reason.
+ */
 .card2d-body {
   display: flex;
-  align-items: center;
-  min-height: 20px;
+  flex-direction: column;
+  gap: 8px;
   padding: 9px 12px 10px;
+}
+
+.card2d-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+}
+
+.card2d-line > :first-child {
+  flex: 1;
+}
+
+.card2d-body fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* A page that may not edit reads the card's settings as values, not as greyed-out controls. */
+.card2d-body fieldset:disabled :is(button, textarea) {
+  opacity: 1;
+}
+
+/* The one card selected: its prompt to write in, up to four lines before it scrolls. */
+.card2d-field {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  max-height: 92px;
+  margin: 0;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: #ffffff06;
+  box-shadow: inset 0 0 0 1px var(--sr-field);
+  outline: none;
+  resize: none;
+  color: var(--sr-t1);
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.card2d-field::placeholder {
+  color: var(--sr-t4);
+}
+
+.card2d-field:focus {
+  box-shadow: inset 0 0 0 1px var(--sr-line-hi);
+}
+
+/* The controls: chips 26 tall and 6 apart that cut their value short rather than wrap; never more than two rows. */
+.card2d-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.card2d-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+/*
+ * Every chip gives up width with an ellipsis rather than wrap or spill out of the card, the run button's word first,
+ * down to 96 px; 模型 and 运行于 take what is left, each at least 72. A row too tight (ControlRow) drops that word.
+ */
+.card2d-row .chip-wrap {
+  flex: 0 1 auto;
+  display: flex;
+  min-width: 0;
+}
+
+.card2d-row.tight .card2d-run .card2d-value {
+  display: none;
+}
+
+.card2d-row .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--sr-chip);
+  transition: none;
+}
+
+.card2d-row .chip:hover,
+.card2d-row .chip[aria-expanded='true'] {
+  background: var(--sr-field);
+}
+
+.card2d-row .chip.warn {
+  background: var(--sr-warn-soft);
+}
+
+.card2d-row .chip svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--sr-t3);
+}
+
+.card2d-row .chip.warn svg {
+  color: inherit;
+}
+
+.card2d-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 模型 and 运行于 share what the row leaves them, each at least 72 px. */
+.card2d-shared {
+  display: flex;
+  flex: 2 1 0;
+  gap: 6px;
+  min-width: 0;
+}
+
+.card2d-shared > .chip-wrap {
+  flex: 1 1 0;
+  min-width: 72px;
+}
+
+.card2d-shared .chip {
+  flex: 1;
+}
+
+.card2d-shared .card2d-value {
+  flex: 1;
+  text-align: left;
+}
+
+.card2d-count-step {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 26px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--sr-chip);
+}
+
+.card2d-count-step b {
+  min-width: 18px;
+  text-align: center;
+  color: var(--sr-t1);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.card2d-count-step button {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  color: var(--sr-t3);
+}
+
+.card2d-count-step button:hover:not(:disabled) {
+  background: var(--sr-field);
+  color: var(--sr-t1);
+}
+
+.card2d-count-step button:disabled {
+  color: var(--sr-mute);
+}
+
+.card2d-count-step svg {
+  width: 14px;
+  height: 14px;
+}
+
+.card2d-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--sr-chip);
+  color: var(--sr-t3);
+}
+
+.card2d-icon:hover {
+  background: var(--sr-field);
+  color: var(--sr-t1);
+}
+
+.card2d-icon svg {
+  width: 15px;
+  height: 15px;
+}
+
+/*
+ * The one run button, at the row's end: the star light, with the estimate dimmer inside it, or in its place a warn
+ * chip of what keeps the recipe from running. A run blocked by where it runs is greyed; its click goes to the fix.
+ */
+.card2d-go {
+  flex: 0 10 auto;
+  min-width: 96px;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  border-radius: 999px;
+  background: var(--sr-star);
+  color: var(--sr-ink);
+}
+
+.card2d-go.blocked {
+  background: var(--sr-chip);
+  color: var(--sr-t3);
+}
+
+.card2d-run {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 12px 0 10px;
+  border-radius: inherit;
+  color: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.card2d-run svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+
+.card2d-estimate {
+  flex: none;
+  font-size: 12px;
+  font-weight: 500;
+  opacity: 0.6;
+  font-variant-numeric: tabular-nums;
+}
+
+.card2d-warn {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--sr-warn);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.card2d-go:not(.blocked) .card2d-warn {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--sr-ink);
+}
+
+/* What the recipe lacks sits at the button's right end, its menu of what gets each. */
+.card2d-go .readiness {
+  display: flex;
+  min-width: 0;
+  margin-right: 4px;
+}
+
+.card2d-go .readiness .chip-wrap {
+  min-width: 0;
+}
+
+.card2d-go .readiness .chip {
+  height: 22px;
+  padding: 0 8px;
+  background: var(--sr-ink);
+  color: var(--sr-warn);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* The results of the one card selected, under its media: the current one ringed in the star light. */
+.card2d-strip {
+  display: flex;
+  gap: 6px;
+  padding: 8px 12px 0;
+}
+
+.card2d-strip button {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 30px;
+  padding: 0;
+  overflow: visible;
+  border-radius: 6px;
+  background: var(--sr-chip);
+}
+
+.card2d-strip img,
+.card2d-strip .thumb-empty {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 6px;
+  object-fit: cover;
+}
+
+.card2d-strip .current {
+  outline: 2px solid var(--sr-star);
+  outline-offset: 1px;
+}
+
+.card2d-strip svg {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 11px;
+  height: 11px;
+  color: var(--liked);
+}
+
+.card2d-strip .card2d-all {
+  width: auto;
+  padding: 0 8px;
+  color: var(--sr-t3);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.card2d-strip .card2d-all:hover {
+  color: var(--sr-t1);
+}
+
+/* The heart on the media's top-right corner, while the pointer is on the card. */
+.card2d-like {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #0e0c09c8;
+  color: var(--sr-t2);
+}
+
+.card2d-like:hover,
+.card2d-like.on {
+  color: var(--liked);
+}
+
+.card2d-like svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* A failed run: why, then 重试 and the kernel's fixes, on the error's soft fill. */
+.card2d-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--sr-err-soft);
+  color: var(--sr-t1);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.card2d-error > svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin-top: 1px;
+  color: var(--sr-err);
+}
+
+.card2d-error .run-status {
+  display: contents;
+}
+
+.card2d-reason {
+  flex: 1 1 calc(100% - 23px);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.card2d-error .chip {
+  order: 2;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--sr-chip);
+}
+
+.card2d-error .card2d-retry {
+  order: 1;
+  background: #ffffff10;
+  color: var(--sr-t1);
 }
 
 .card2d-prompt {

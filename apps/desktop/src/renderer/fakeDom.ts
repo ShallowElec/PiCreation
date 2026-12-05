@@ -137,6 +137,16 @@ export function mount(first: ReactNode) {
         elements().find((n) => n.attrs.class?.split(' ').includes(name)) ?? elements().find((n) => n.attrs['aria-label'] === name)
       for (const listener of page.listeners[type] ?? []) listener({ type, target, timeStamp: 0, ...init })
     })
+  /** The field read out by `name`, or else the one with `name` as its hint, and the handlers React gave it. */
+  const field = (name: string) => {
+    const found = elements().find(
+      (n) => (n.nodeName === 'INPUT' || n.nodeName === 'TEXTAREA') && (n.attrs['aria-label'] ?? n.attrs.placeholder) === name,
+    )
+    const props = Object.entries(found ?? {}).find(([key]) => key.startsWith('__reactProps$'))?.[1] as
+      { onChange?(event: object): void; onKeyDown?(event: object): void } | undefined
+    if (!found || !props) throw new Error(`No field is read out as ${name}`)
+    return { found, props }
+  }
   /**
    * Types `text` into the field read out by `name`, or else the one with `name` as its hint. React hears typing through
    * a browser's input events, which this DOM does not have, so the field's own change handler gets the text, as React
@@ -144,19 +154,30 @@ export function mount(first: ReactNode) {
    */
   const type = (name: string, text: string) =>
     act(async () => {
-      const field = elements().find(
-        (n) => (n.nodeName === 'INPUT' || n.nodeName === 'TEXTAREA') && (n.attrs['aria-label'] ?? n.attrs.placeholder) === name,
-      )
-      const props = Object.entries(field ?? {}).find(([key]) => key.startsWith('__reactProps$'))?.[1] as
-        { onChange?(event: object): void } | undefined
-      if (!field || !props?.onChange) throw new Error(`No field to type in is read out as ${name}`)
-      Object.assign(field, { value: text })
-      props.onChange({ type: 'change', target: field, currentTarget: field })
+      const { found, props } = field(name)
+      if (!props.onChange) throw new Error(`No field to type in is read out as ${name}`)
+      Object.assign(found, { value: text })
+      props.onChange({ type: 'change', target: found, currentTarget: found })
+    })
+  /** Presses `key` in the field read out by `name`, or else the one with `name` as its hint, as `type` types: to its handler. */
+  const press = (name: string, key: string) =>
+    act(async () => {
+      const { found, props } = field(name)
+      const nothing = () => undefined
+      props.onKeyDown?.({
+        type: 'keydown',
+        key,
+        target: found,
+        currentTarget: found,
+        nativeEvent: {},
+        preventDefault: nothing,
+        stopPropagation: nothing,
+      })
     })
   /** Makes `change`, such as to the page's store, lets the promises the mounted parts wait on settle, and draws the result. */
   const settle = (change?: () => void) => act(async () => change?.())
   /** The attributes of each element brought into view so far, and how often it was. */
   const scrolled = () => elements().flatMap((n) => (n.scrolledIntoView ? [{ attrs: n.attrs, times: n.scrolledIntoView }] : []))
   show(first)
-  return { show, said, links, tagged, styleOf, text, click, fire, type, settle, scrolled }
+  return { show, said, links, tagged, styleOf, text, click, fire, type, press, settle, scrolled }
 }

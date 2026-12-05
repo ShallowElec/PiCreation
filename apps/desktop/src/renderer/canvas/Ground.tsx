@@ -96,9 +96,22 @@ export function Ground({ store, view, wires }: { store: Store; view: View; wires
     if (!canvas) return
     const paint = painter(canvas, wires)
     const draw = () => paint(view.camera, view.viewport)
+    // While a wire flows into a running card the wires change every frame; each paint asks for the next until none does.
+    let frame = 0
+    const flow = () => {
+      if (frame || !wires.flows()) return
+      frame = requestAnimationFrame(() => {
+        frame = 0
+        wires.changed()
+      })
+    }
     draw()
-    const off = [view.subscribe(draw), wires.subscribe(draw)]
-    return () => off.forEach((stop) => stop())
+    flow()
+    const off = [view.subscribe(draw), wires.subscribe(draw), wires.subscribe(flow)]
+    return () => {
+      off.forEach((stop) => stop())
+      if (frame) cancelAnimationFrame(frame)
+    }
   }, [on, view, wires])
   return on ? <canvas ref={ref} className="ground" aria-hidden="true" /> : null
 }

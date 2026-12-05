@@ -300,6 +300,14 @@ export const Again = () => (
   </Icon>
 )
 
+/** A warning triangle: what went wrong. */
+export const Alert = () => (
+  <Icon>
+    <path d="M12 4 3 19.5h18z" />
+    <path d="M12 10v4.5M12 17v.01" />
+  </Icon>
+)
+
 export const Close = ({ size }: { size?: number }) => (
   <Icon size={size}>
     <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" />

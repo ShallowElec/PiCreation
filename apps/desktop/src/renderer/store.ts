@@ -121,6 +121,11 @@ export interface State {
   openAdd: boolean
   /** What a left drag on the 2D canvas does: select, or pan as Space held does. A view setting, not saved. */
   tool: 'select' | 'pan'
+  /**
+   * On the 2D canvas, the selected picture's whole recipe bar shows under its card in place of the card's own controls,
+   * as its ⚙ asks; it stays so for the next picture selected until asked back. A view setting, not saved.
+   */
+  fullBar: boolean
 }
 
 export interface SentPrompt {
@@ -236,6 +241,7 @@ export class Store {
       openAgent: false,
       openAdd: false,
       tool: 'select',
+      fullBar: false,
     }
   }
 

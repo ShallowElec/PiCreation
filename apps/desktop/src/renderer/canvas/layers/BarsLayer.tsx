@@ -11,7 +11,7 @@ import {
 import { createPortal } from 'react-dom'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import type { Draft, ModelPick } from '../../actions'
-import type { Store } from '../../store'
+import { useStore, type Store } from '../../store'
 import type { Rect } from '../camera'
 import { EditTool } from '../EditLayer'
 import { FrameBar } from '../FrameNode'
@@ -110,6 +110,11 @@ export function BarsLayer({
   dock: HTMLElement | null
 }) {
   const soloRect = solo && !depth && !draft ? rectOf(solo) : null
+  // A picture drawn as a node card in full holds its prompt, controls and run button itself; its whole recipe bar shows
+  // under it only once its ⚙ asks, and then the card holds none of them, so the selection keeps one run button.
+  const soloTier = useSyncExternalStore(tiers.subscribe, () => (solo ? tiers.of(solo) : undefined))
+  const fullBar = useStore(store, (s) => s.fullBar)
+  const onCard = soloTier === 'full' && !!(solo && byId.get(solo)?.p.recipe)
   const edited = editing ? byId.get(editing.node) : undefined
   // Several pictures selected: the bar under them acts on all of them.
   const multiple = [...selected].flatMap((id) => {
@@ -147,6 +152,7 @@ export function BarsLayer({
       {solo &&
         soloRect &&
         (still || dock) &&
+        (!onCard || fullBar) &&
         recipe(
           soloRect,
           solo,
@@ -165,6 +171,7 @@ export function BarsLayer({
             onModels={(others) => runModels(solo, others)}
             onSweep={(cells, title) => sweep(solo, cells, title)}
             onReview={() => review(solo)}
+            {...(onCard ? { onFold: () => store.set({ fullBar: false }) } : {})}
           />,
         )}
       {/* Held up to compare, the picture shows without the tool that works on it. */}
