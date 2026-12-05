@@ -1,8 +1,10 @@
 /**
  * Updating a server installed from its tarball: `picreation-server update` (see `tools/server/`). An install is a
  * folder with `bin/picreation-server`, `run.sh`, a systemd sample and `app/`, the version itself: the Node it runs on
- * (`app/node`), the kernel (`app/kernel`), the page (`app/web`) and the built-in plugins (`app/plugins`). Node is
- * inside `app/` so that one rename changes the whole version. An update unpacks a release's tarball into
+ * (`app/node`), the kernel (`app/kernel`), the page (`app/web`), the built-in plugins (`app/plugins`), and the scripts
+ * that start it (`app/bin/picreation-server`, `app/run.sh`), which the install's `bin/picreation-server` and `run.sh`
+ * only find and run. Everything a version runs with is inside `app/` so that one rename changes the whole version. An
+ * update unpacks a release's tarball into
  * `<install>/.staged` and checks it, then renames its `app/` into place, keeping the one before as `app.previous/`,
  * which `update --rollback` exchanges back.
  *
@@ -75,7 +77,7 @@ async function stage(tarball: string, install: string): Promise<void> {
     await checkSum(tarball)
     // Under the tarball's one top folder, named for the release, is the install.
     await execRun('tar', ['-xzf', tarball, '-C', staged, '--strip-components=1'])
-    await access(join(staged, APP, 'kernel', 'dist', 'cli.js'))
+    for (const file of [['kernel', 'dist', 'cli.js'], ['bin', 'picreation-server'], ['run.sh']]) await access(join(staged, APP, ...file))
     // A release for another processor has a Node that does not run here.
     const { stdout } = await execRun(join(staged, APP, 'node', 'bin', 'node'), ['--version'])
     if (!/^v\d+\./.test(stdout)) throw new Error(`它的 Node 对 --version 回答 ${JSON.stringify(stdout.trim())}`)

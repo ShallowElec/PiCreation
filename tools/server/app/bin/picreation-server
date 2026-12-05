@@ -1,11 +1,11 @@
 #!/bin/sh
-# The PiCreation server's command, bin/picreation-server in its install: runs the kernel on the Node the install ships
-# (app/node), so the machine needs none. `serve …` is `picreation-kernel serve …` with the install's page and built-in
-# plugins; `update …` updates this install (packages/kernel/src/gateway/update.ts).
+# The PiCreation server's command as one version runs it, app/bin/picreation-server in its install, which the install's
+# bin/picreation-server runs: the kernel on the Node the version ships (app/node), so the machine needs none. `serve …`
+# is `picreation-kernel serve …` with the version's page and built-in plugins; `update …` updates the install
+# (packages/kernel/src/gateway/update.ts).
 set -eu
-here=$(dirname -- "$(readlink -f -- "$0")")
-install=$(dirname -- "$here")
-app="$install/app"
+app=$(dirname -- "$(dirname -- "$(readlink -f -- "$0")")")
+install=$(dirname -- "$app")
 command=${1-}
 [ $# -gt 0 ] && shift
 case $command in

@@ -3,16 +3,18 @@
 // for is a fake that only says which jobs run.
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { LOCK, takeLock } from '../lock'
 import type { JobList } from '../shared/calls/worker'
 import { answerRequest, finishJobs, serveUntil, updateCommand, UpdateAsks, type UpdateRequest } from './update'
 
-const NODE = '#!/bin/sh\necho v26.13.1\n'
+/** The install's own scripts, which only run the version's. */
+const SERVER = fileURLToPath(new URL('../../../../tools/server/', import.meta.url))
 
 let dir: string
 let install: string
@@ -24,6 +26,7 @@ beforeEach(async () => {
   install = join(dir, 'install')
   root = join(dir, 'root')
   await mkdir(root)
+  for (const script of ['bin/picreation-server', 'run.sh']) await cp(join(SERVER, script), join(install, script))
   await release(install, 'v1')
 })
 afterEach(async () => {
@@ -33,19 +36,29 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-/** Lays out release `version` under `top`: its `app/`, with a Node that answers `--version` as `node` does. */
-async function release(top: string, version: string, node = NODE): Promise<void> {
+/** A release's executables: by default a Node that answers `--version` as `node` does and a command that says its version and arguments. */
+interface Scripts {
+  node?: string
+  command?: string
+  run?: string
+}
+
+/** Lays out release `version` under `top`: its `app/`. */
+async function release(top: string, version: string, scripts: Scripts = {}): Promise<void> {
   const app = join(top, 'app')
   await mkdir(join(app, 'node', 'bin'), { recursive: true })
   await mkdir(join(app, 'kernel', 'dist'), { recursive: true })
-  await writeFile(join(app, 'node', 'bin', 'node'), node, { mode: 0o755 })
+  await mkdir(join(app, 'bin'), { recursive: true })
+  await writeFile(join(app, 'node', 'bin', 'node'), scripts.node ?? '#!/bin/sh\necho v26.13.1\n', { mode: 0o755 })
+  await writeFile(join(app, 'bin', 'picreation-server'), scripts.command ?? `#!/bin/sh\necho ${version} "$@"\n`, { mode: 0o755 })
+  await writeFile(join(app, 'run.sh'), scripts.run ?? (await readFile(join(SERVER, 'app', 'run.sh'))), { mode: 0o755 })
   await writeFile(join(app, 'kernel', 'dist', 'cli.js'), `// ${version}\n`)
 }
 
 /** The tarball of release `version`, laid out as `pnpm build:server` makes it. */
-async function tarball(version: string, node = NODE): Promise<string> {
+async function tarball(version: string, scripts?: Scripts): Promise<string> {
   const name = `picreation-server-${version}-linux-x64`
-  await release(join(dir, 'build', name), version, node)
+  await release(join(dir, 'build', name), version, scripts)
   const file = join(dir, `${name}.tar.gz`)
   await promisify(execFile)('tar', ['-czf', file, '-C', join(dir, 'build'), name])
   return file
@@ -62,6 +75,25 @@ it('update keeps the version before, and --rollback puts it back', async () => {
   await update('--rollback')
   expect(await versionIn('app')).toBe('// v1\n')
   expect(await versionIn('app.previous')).toBe('// v2\n')
+})
+
+const run = async (script: string, ...args: string[]) => (await promisify(execFile)(join(install, script), args)).stdout
+
+it('the install’s command is the command of the version an update put in place', async () => {
+  await update(await tarball('v2'))
+
+  expect(await run('bin/picreation-server', 'serve', '--root', root)).toBe(`v2 serve --root ${root}\n`)
+})
+
+it('run.sh starts a server stopped for an update again with the run.sh of the version put in place', async () => {
+  // v1's server does what the gateway does for an update: puts the staged version in place, then exits with 75.
+  await release(install, 'v1', {
+    command:
+      '#!/bin/sh\napp=$(dirname "$(dirname "$(readlink -f "$0")")")\nmv "$app" "$app.previous" && mv "$(dirname "$app")/.staged/app" "$app"\nexit 75\n',
+  })
+  await release(join(install, '.staged'), 'v2', { run: '#!/bin/sh\necho "v2 run.sh $*"\n' })
+
+  expect(await run('run.sh', 'serve', '--root', root)).toBe(`v2 run.sh serve --root ${root}\n`)
 })
 
 it.each([
@@ -82,7 +114,7 @@ it.each([
       return file
     },
   ],
-  ['whose Node does not run here', () => tarball('v3', '#!/bin/sh\nexit 126\n')],
+  ['whose Node does not run here', () => tarball('v3', { node: '#!/bin/sh\nexit 126\n' })],
 ])('a tarball %s changes nothing', async (_, damaged) => {
   await update(await tarball('v2'))
 

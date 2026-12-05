@@ -7,7 +7,7 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmod, cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { join, relative, sep } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const repo = fileURLToPath(new URL('../..', import.meta.url))
@@ -51,13 +51,14 @@ await cp(plugins, join(app, 'plugins'), {
     return !parts.includes('node_modules') && !parts.includes('test') && !/\.test\.ts$|^tsconfig\.json$|^package\.json$/.test(file)
   },
 })
-await mkdir(join(top, 'bin'))
-await cp(join(here, 'picreation-server'), join(top, 'bin', 'picreation-server'))
-await cp(join(here, 'run.sh'), join(top, 'run.sh'))
+// The scripts are laid out here as in the install: bin/ and run.sh only run app/'s, which come with each version.
+for (const script of ['bin/picreation-server', 'run.sh', 'app/bin/picreation-server', 'app/run.sh']) {
+  await mkdir(dirname(join(top, script)), { recursive: true })
+  await cp(join(here, script), join(top, script))
+  await chmod(join(top, script), 0o755)
+}
 await cp(join(here, 'picreation-server.service'), join(top, 'picreation-server.service'))
 await cp(join(repo, 'LICENSE'), join(top, 'LICENSE'))
-await chmod(join(top, 'bin', 'picreation-server'), 0o755)
-await chmod(join(top, 'run.sh'), 0o755)
 
 const tarball = join(out, `${name}.tar.gz`)
 run('tar', ['-czf', tarball, '--owner=0', '--group=0', '--numeric-owner', '-C', out, name])
