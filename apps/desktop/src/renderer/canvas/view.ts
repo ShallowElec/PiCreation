@@ -28,6 +28,8 @@ export interface Pulse {
 
 /** How long a pulse lasts, at normal speed. */
 const PULSE_MS = 1200
+/** How long, in ms, the zoom has to stay put after a step of a pinch or a wheel notch before it counts as settled. */
+export const ZOOM_REST = 120
 
 export class View {
   camera: Camera = { x: 0, y: 0, z: 1 }
@@ -36,6 +38,13 @@ export class View {
   pulsed: Pulse | null = null
   /** How long, in ms, the camera's flight under way takes in all (a `fly`, the depth opening or closing); 0 at rest and in a plain `glide`. */
   flight = 0
+  /**
+   * The camera's zoom as of the last time it came to rest, for what only has to fit the zoom once it stops, such as the
+   * size of thumbnail a picture loads: following every frame of a zoom would re-render the pictures and load sizes that
+   * are passed straight by.
+   */
+  settledZoom = 1
+  #settling: ReturnType<typeof setTimeout> | undefined
   /**
    * The room, in screen px from the window's edges, that something fixed in a corner takes (the minimap), so what
    * brings a bar into sight stops short of it. Read when needed, so setting it emits nothing.
@@ -62,14 +71,32 @@ export class View {
   }
 
   #emit(): void {
+    // Whatever stops the zoom, it settles once the zoom has stayed put for a moment.
+    if (this.camera.z !== this.settledZoom) {
+      clearTimeout(this.#settling)
+      this.#settling = setTimeout(() => {
+        this.#settle()
+        this.#emit()
+      }, ZOOM_REST)
+    }
     for (const listener of this.#listeners) listener()
   }
 
-  setCamera(camera: Camera): void {
+  #settle(): void {
+    clearTimeout(this.#settling)
+    this.settledZoom = this.camera.z
+  }
+
+  /**
+   * Puts the camera at `camera`. `zooming` says it is one step of a zoom the user is still making, such as a pinch, so
+   * the zoom settles only once the steps stop.
+   */
+  setCamera(camera: Camera, { zooming = false } = {}): void {
     this.#land(false)
     cancelAnimationFrame(this.#animation)
     this.#zoomGoal = null
     this.camera = camera
+    if (!zooming) this.#settle()
     this.#emit()
   }
 
@@ -95,9 +122,12 @@ export class View {
       last = now
       const z = this.camera.z + (goal.z - this.camera.z) * k
       this.camera = zoomAt(this.camera, goal.at, z / this.camera.z)
-      this.#emit()
       if (Math.abs(goal.z - this.camera.z) / goal.z > 0.002 && this.#zoomGoal === goal) this.#animation = requestAnimationFrame(frame)
-      else this.#zoomGoal = null
+      else {
+        this.#zoomGoal = null
+        this.#settle()
+      }
+      this.#emit()
     }
     this.#animation = requestAnimationFrame(frame)
   }
@@ -245,6 +275,7 @@ export class View {
       if (t >= 1) {
         done?.()
         this.flight = 0
+        this.#settle()
       } else this.#animation = requestAnimationFrame(frame)
       this.#emit()
       if (t >= 1) this.#land(true)

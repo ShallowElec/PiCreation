@@ -1,7 +1,7 @@
 import type { Preferences } from '@picreation/kernel/shared/api'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setMotion } from '../motion'
-import { View } from './view'
+import { View, ZOOM_REST } from './view'
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -73,5 +73,48 @@ describe('flight', () => {
     const view = new View()
     move(view)
     expect(view.flight).toBe(flight)
+  })
+})
+
+describe('settled zoom', () => {
+  /** The frames asked for and not yet drawn; `frames(n)` draws n of them, 16 ms apart. */
+  let asked: ((now: number) => void)[] = []
+  let clock = 0
+  const frames = (n: number) => {
+    for (let i = 0; i < n; i++) asked.splice(0).forEach((draw) => draw((clock += 16)))
+  }
+  beforeEach(() => {
+    setMotion({ motion: 'normal', still: [] })
+    asked = []
+    clock = performance.now()
+    vi.stubGlobal('requestAnimationFrame', (draw: (now: number) => void) => asked.push(draw))
+    vi.stubGlobal('cancelAnimationFrame', (n: number) => {
+      if (n) asked[n - 1] = () => undefined
+    })
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('stays where it was while wheel notches glide the zoom, and takes the zoom once the glide ends', () => {
+    const view = new View()
+    view.zoomSmoothly(2, { x: 0, y: 0 })
+    view.zoomSmoothly(2, { x: 0, y: 0 })
+    frames(10)
+    expect(view.camera.z).toBeGreaterThan(1.5)
+    expect(view.settledZoom).toBe(1)
+    frames(60)
+    expect(view.settledZoom).toBe(view.camera.z)
+  })
+
+  it('takes the zoom of a pinch only once its steps have stopped for a moment', () => {
+    const view = new View()
+    for (let i = 1; i <= 5; i++) {
+      view.setCamera({ x: 0, y: 0, z: 1 + i / 10 }, { zooming: true })
+      vi.advanceTimersByTime(ZOOM_REST - 1)
+    }
+    expect(view.settledZoom).toBe(1)
+    vi.advanceTimersByTime(1)
+    expect(view.settledZoom).toBe(1.5)
   })
 })

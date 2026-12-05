@@ -96,7 +96,7 @@ export function useWheel({ view, store, rootRef, focusLayer, projectsRef, local 
       } else pull = null
       if (zoom) {
         const dy = Math.max(-60, Math.min(60, e.deltaY * unit))
-        view.setCamera(zoomAt(view.camera, local(e), Math.exp(-dy * 0.012)))
+        view.setCamera(zoomAt(view.camera, local(e), Math.exp(-dy * 0.012)), { zooming: true })
         return
       }
       if (mouse && store.state.preferences.wheel === 'zoom') {

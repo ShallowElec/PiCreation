@@ -99,8 +99,11 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   useEffect(() => {
     if (openNode && !byId.has(openNode)) view.setOpen(null)
   }, [openNode, byId, view])
-  /** The zoom in half steps, for choosing the width of a picture's thumbnail, or its full file. */
-  const zoom = useView(view, (v) => 2 ** (Math.round(Math.log2(v.camera.z) * 2) / 2))
+  /**
+   * The settled zoom in half steps, for choosing the width of a picture's thumbnail, or its full file: a zoom in
+   * progress re-renders no picture and loads no other size of one.
+   */
+  const zoom = useView(view, (v) => 2 ** (Math.round(Math.log2(v.settledZoom) * 2) / 2))
   const onlyLiked = useStore(store, (s) => s.onlyLiked)
   // A page that may not edit shows no sockets, line labels or resize handles, as its gestures change nothing.
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
