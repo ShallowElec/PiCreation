@@ -16,6 +16,7 @@ const { values } = parseArgs({
     project: { type: 'string' },
     base: { type: 'string' },
     'principal-header': { type: 'boolean' },
+    people: { type: 'string' },
     'vault-key': { type: 'string' },
     host: { type: 'string' },
     port: { type: 'string' },
@@ -47,7 +48,17 @@ const server = createServer((req, res) => {
       return res.writeHead(204).end()
     }
     res.writeHead(200, { 'content-type': 'application/json', 'set-cookie': 'kernel=1' })
-    res.end(JSON.stringify({ project: values.project, data: values.data, method: req.method, url: req.url, headers: req.headers, body }))
+    res.end(
+      JSON.stringify({
+        project: values.project,
+        people: values.people,
+        data: values.data,
+        method: req.method,
+        url: req.url,
+        headers: req.headers,
+        body,
+      }),
+    )
   })
 })
 server.listen(0, '127.0.0.1', () => process.send({ type: 'ready', port: server.address().port }))

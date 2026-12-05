@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { BackendCatalog, Made } from '@picreation/plugin-api'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { OWNER } from '../auth'
 import { Backends } from '../backend'
 import { serve, type Server } from '../http'
 import { createKernel, type Kernel } from '../kernel'
@@ -169,7 +170,7 @@ sleep 600 & wait
       () => undefined,
       requests,
     )
-    backends.remember({}, async () => undefined)
+    backends.remember({ get: () => ({}), save: async () => undefined })
     backends.attach([{ id: 'local', name: '本机', plugin: 'local', version: '1' }], {
       check: async () => ({ ok: true }),
       describe: async () => null,
@@ -303,7 +304,7 @@ sleep 600 & wait
     expect(steps.find((s) => s.step === 'node' && s.state === 'done')?.source).toContain('node.tar.gz')
     const size = steps.find((s) => s.step === 'bundle')?.size
     expect(steps.filter((s) => s.step === 'bundle' && s.sent !== undefined).at(-1)).toMatchObject({ sent: size, size })
-    await vi.waitFor(() => expect(backends.info().backends.find((b) => b.id === `fake@${draft}`)?.ready).toBe(true), WAIT)
+    await vi.waitFor(() => expect(backends.info(OWNER).backends.find((b) => b.id === `fake@${draft}`)?.ready).toBe(true), WAIT)
     expect(await tunnels()).toHaveLength(1)
     const { made, done } = generate()
     await done

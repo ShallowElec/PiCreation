@@ -118,7 +118,7 @@ async function setup(
   }
   const installed: string[] = []
   const replaced: string[] = []
-  const saved: [string, string, string][] = []
+  const saved: [string, string, string, string][] = []
   const drafts = new Drafts()
   const handles = new Handles()
   const docs = providerTools({ net, drafts, ask })
@@ -415,7 +415,7 @@ describe('propose_provider_install', () => {
     const read = readManifest(JSON.parse(await readFile(join(replaced[0] ?? '', 'manifest.json'), 'utf8')))
     expect(read.ok && read.manifest).toMatchObject({ id: 'agent.pix', version: '0.1.1', meta: { generatedBy: 'agent' } })
     expect(installed).toEqual([])
-    expect(saved).toEqual([['agent.pix', 'apiKey', 'sk-1']])
+    expect(saved).toEqual([['agent.pix', 'apiKey', 'sk-1', 'owner']])
   })
 
   it.each([
@@ -446,7 +446,7 @@ describe('propose_provider_install', () => {
     await trial()
     expect(saved).toEqual([])
     await install()
-    expect(saved).toEqual([['agent.pix', 'apiKey', 'sk-1']])
+    expect(saved).toEqual([['agent.pix', 'apiKey', 'sk-1', 'owner']])
   })
 })
 

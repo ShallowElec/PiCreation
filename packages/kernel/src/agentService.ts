@@ -10,7 +10,7 @@ import type { Actor, Change, ProjectDocument } from '@picreation/core'
 import { loginProviderSchema, type Cost, type LoginProvider } from '@picreation/plugin-api'
 import type { Ask } from './ask'
 import type { Contributions } from './contributions'
-import { accountOf, refusal } from './auth'
+import { accountOf, OWNER, refusal } from './auth'
 import type { Session } from './session'
 import { builtinAgent, type AgentState, type AgentTurn, type Receipt, type ReceiptCounts } from './shared/agent'
 import type { AgentPreferences } from './shared/api'
@@ -57,15 +57,16 @@ const FIELD = 'value'
 export interface AgentServiceOptions {
   /** The open project's session; null while none is open. */
   open(): Session | null
-  /** The agent's part of the vault, where pi keeps the logins. */
-  secrets: AgentSecrets
-  /** Makes the models of the login providers read; `createAgentModels` over `secrets` when left out. */
-  models?(providers: readonly LoginProvider[]): AgentModels
+  /** The agent's part of `account`'s vault, where pi keeps their logins. */
+  secrets(account: string): AgentSecrets
+  /** Makes the models of the login providers read, over one person's `secrets`; `createAgentModels` when left out. */
+  models?(providers: readonly LoginProvider[], secrets: AgentSecrets): AgentModels
   registry: Pick<ToolRegistry, 'list' | 'schema'>
   dispatcher: Pick<Dispatcher, 'call'>
   plans: Pick<Plans, 'of'>
   asks: Pick<Ask, 'ask' | 'cancel'>
-  preferences(): AgentPreferences
+  /** `account`'s choices of provider, model and effort, and their cap on a turn. */
+  preferences(account: string): AgentPreferences
   systemPrompt: string
   emit(state: AgentState): void
   newId(): string
@@ -105,8 +106,21 @@ interface Running {
   capped: boolean
 }
 
-/** A receipt as the turn left it; what the ledger and the runs still add is read as the receipt is. */
-type Ended = Omit<Receipt, 'entries' | 'total' | 'counts'> & { counts: Omit<ReceiptCounts, 'generated'> }
+/**
+ * A receipt as the turn left it, with the account it was for; what the ledger and the runs still add is read as the
+ * receipt is.
+ */
+type Ended = Omit<Receipt, 'entries' | 'total' | 'counts'> & { counts: Omit<ReceiptCounts, 'generated'>; account: string }
+
+/**
+ * One person's agent: the models of the login providers over their vault, the logins under way, by provider, with what
+ * each is doing, and the state their pages were last told.
+ */
+interface Person {
+  models: AgentModels
+  logins: Map<string, string>
+  shown?: AgentState
+}
 
 /** The provider, model and effort a turn runs with. */
 interface Choice {
@@ -221,8 +235,11 @@ function noticed(event: Exclude<AuthEvent, { type: 'progress' }>): AskDetail[] {
 
 export class AgentService {
   readonly #o: AgentServiceOptions
-  readonly #make: (providers: readonly LoginProvider[]) => AgentModels
-  #models: AgentModels
+  readonly #make: (providers: readonly LoginProvider[], secrets: AgentSecrets) => AgentModels
+  /** The login providers the plugins turned on declare, as last read. */
+  #providers: readonly LoginProvider[] = []
+  /** Each person's agent, by account, made when first needed: one person's logins never log another in. */
+  readonly #people = new Map<string, Person>()
   /** Counts the reads of the login providers, so one that ends after a later one is dropped. */
   #reads = 0
   /** The conversations of each open project, by principal and page; a project opened again starts them afresh. */
@@ -231,15 +248,12 @@ export class AgentService {
   /** The turns that ended in each project, newest first. */
   readonly #ended = new WeakMap<Session, Ended[]>()
   readonly #listened = new WeakSet<Session>()
-  /** The logins under way, by provider, with what each is doing. */
-  readonly #logins = new Map<string, string>()
   #emitting: Promise<void> = Promise.resolve()
   readonly #host: ToolHost
 
   constructor(options: AgentServiceOptions) {
     this.#o = options
-    this.#make = options.models ?? ((providers) => createAgentModels({ providers, secrets: options.secrets }))
-    this.#models = this.#make([])
+    this.#make = options.models ?? ((providers, secrets) => createAgentModels({ providers, secrets }))
     this.#host = {
       tools: () =>
         options.registry.list('builtin').map((def) => ({
@@ -258,12 +272,23 @@ export class AgentService {
     loginProviders(index, this.#o.warn).then(
       (providers) => {
         if (read !== this.#reads) return
-        this.#models = this.#make(providers)
-        for (const { entry, reason } of this.#models.skipped) this.#o.warn(`left out the agent login ${entry.id}: ${reason}`)
+        this.#providers = providers
+        for (const [account, person] of this.#people) person.models = this.#make(providers, this.#o.secrets(account))
+        // Every person's models leave out the same files; the owner's say which.
+        for (const { entry, reason } of this.#person(OWNER).models.skipped) this.#o.warn(`left out the agent login ${entry.id}: ${reason}`)
         this.#changed()
       },
       (error: unknown) => this.#o.error(`could not read the agent logins: ${messageOf(error)}`),
     )
+  }
+
+  /** `account`'s agent, made on first use over their vault. */
+  #person(account: string): Person {
+    const known = this.#people.get(account)
+    if (known) return known
+    const person: Person = { models: this.#make(this.#providers, this.#o.secrets(account)), logins: new Map() }
+    this.#people.set(account, person)
+    return person
   }
 
   /**
@@ -276,7 +301,8 @@ export class AgentService {
     if (!session) throw new KernelError('unavailable', '没有打开的项目')
     const conversation = this.#conversation(session, caller)
     if (conversation.running) return this.#steer(conversation.running, text)
-    const choice = await this.#choose()
+    const account = accountOf(caller.principal)
+    const choice = await this.#choose(account)
     // Another prompt of the page may have started a turn while the logins were looked at.
     if (conversation.running) return this.#steer(conversation.running, text)
     if ([...this.#turns.values()].some((r) => r.client === caller.client && !isOf(r, caller))) throw new KernelError('conflict', TAKEN)
@@ -291,7 +317,7 @@ export class AgentService {
       label: `Agent：${[...text].slice(0, LABEL_LENGTH).join('')}`,
       status: THINKING,
       scope: scopeOf(caller.principal),
-      modelCap: this.#o.preferences().turnCap,
+      modelCap: this.#o.preferences(account).turnCap,
       stop: new AbortController(),
       started: false,
       steers: [],
@@ -320,12 +346,17 @@ export class AgentService {
     if (session) this.#conversations.get(session)?.delete(keyOf(caller))
   }
 
-  /** Logs in with provider `id`, asking the page `client` what the login needs; refused when the person says no. */
-  async login(id: string, type: 'api_key' | 'oauth', client?: string): Promise<void> {
-    const models = this.#models
+  /**
+   * Logs the caller's account in with provider `id`, asking the calling page what the login needs; refused when the
+   * person says no.
+   */
+  async login(id: string, type: 'api_key' | 'oauth', caller: CallContext = {}): Promise<void> {
+    const { client } = caller
+    const account = accountOf(caller.principal)
+    const { models, logins } = this.#person(account)
     const provider = (await models.status()).find((p) => p.id === id)
     if (!provider) throw new KernelError('not-found', `没有登录方式 ${id}`)
-    if (this.#logins.has(id)) throw new KernelError('conflict', `正在登录 ${provider.name}`)
+    if (logins.has(id)) throw new KernelError('conflict', `正在登录 ${provider.name}`)
     const stop = new AbortController()
     const notes: AskDetail[] = []
     const origin: AskOrigin = { kind: 'login', label: `登录 ${provider.name}` }
@@ -342,6 +373,7 @@ export class AgentService {
             origin,
             // The page that asked, whose token reaches credentials; the client id alone is no credential.
             scope: 'own',
+            account,
             ...(client === undefined ? {} : { client }),
           },
           prompt.signal ? AbortSignal.any([prompt.signal, stop.signal]) : stop.signal,
@@ -359,11 +391,11 @@ export class AgentService {
           notes.push(...noticed(event))
           return
         }
-        this.#logins.set(id, '正在完成登录')
+        logins.set(id, '正在完成登录')
         this.#changed()
       },
     }
-    this.#logins.set(id, '等待登录')
+    logins.set(id, '等待登录')
     this.#changed()
     try {
       await models.login(id, type, interaction)
@@ -371,28 +403,33 @@ export class AgentService {
       if (ended !== undefined) throw new KernelError('refused', NOT_LOGGED_IN[ended])
       throw error
     } finally {
-      this.#logins.delete(id)
+      logins.delete(id)
       this.#changed()
     }
   }
 
-  async logout(id: string): Promise<void> {
-    if (!(await this.#models.status()).some((p) => p.id === id)) throw new KernelError('not-found', `没有登录方式 ${id}`)
-    await this.#models.logout(id)
+  /** Logs `account` out of provider `id`. */
+  async logout(id: string, account: string): Promise<void> {
+    const { models } = this.#person(account)
+    if (!(await models.status()).some((p) => p.id === id)) throw new KernelError('not-found', `没有登录方式 ${id}`)
+    await models.logout(id)
     this.#changed()
   }
 
-  async state(): Promise<AgentState> {
-    const providers = (await this.#models.status()).map((p) => {
-      const login = this.#logins.get(p.id)
+  /** The agent as `account` has it: their logins, and their turns running and ended in the open project. */
+  async state(account: string): Promise<AgentState> {
+    const { models, logins } = this.#person(account)
+    const providers = (await models.status()).map((p) => {
+      const login = logins.get(p.id)
       return login === undefined ? p : { ...p, login }
     })
     const session = this.#o.open()
     if (!session) return { providers, running: [], receipts: [] }
+    const theirs = <T extends { account: string }>(list: T[]) => list.filter((t) => t.account === account)
     return {
       providers,
-      running: [...this.#turns.values()].filter((r) => r.session === session).map((r) => this.#turnState(r)),
-      receipts: (this.#ended.get(session) ?? []).map((ended) => {
+      running: theirs([...this.#turns.values()].filter((r) => r.session === session)).map((r) => this.#turnState(r)),
+      receipts: theirs(this.#ended.get(session) ?? []).map(({ account: _account, ...ended }) => {
         const { entries, total } = session.ledger.turn(ended.turn)
         return {
           ...ended,
@@ -427,9 +464,11 @@ export class AgentService {
     }
   }
 
-  async #choose(): Promise<Choice> {
-    const prefs = this.#o.preferences()
-    const chosen = (await this.#models.status()).find((p) => p.loggedIn !== null && (prefs.provider === null || p.id === prefs.provider))
+  /** The provider, model and effort `account` chose, among the providers they logged in to. */
+  async #choose(account: string): Promise<Choice> {
+    const prefs = this.#o.preferences(account)
+    const status = await this.#person(account).models.status()
+    const chosen = status.find((p) => p.loggedIn !== null && (prefs.provider === null || p.id === prefs.provider))
     if (!chosen) throw new KernelError('refused', NO_PROVIDER)
     // A model is one of the provider's; with no provider chosen, it is that provider's newest.
     const model = prefs.provider !== null && prefs.model !== null ? { model: prefs.model } : {}
@@ -441,11 +480,13 @@ export class AgentService {
     this.#conversations.set(session, byPage)
     const known = byPage.get(keyOf(caller))
     if (known) return known
-    // The agent reads the models through the service, so a turn keeps working while the providers are read again.
+    // The agent reads the models through the service, so a turn keeps working while the providers are read again. A
+    // page's conversation is its principal's, whose account's logins it runs on.
+    const person = () => this.#person(accountOf(caller.principal)).models
     const models: ConstructorParameters<typeof BuiltInAgent>[0]['models'] = {
-      resolve: (id, model) => this.#models.resolve(id, model),
-      billing: (id) => this.#models.billing(id),
-      stream: (model, context, options) => this.#models.stream(model, context, options),
+      resolve: (id, model) => person().resolve(id, model),
+      billing: (id) => person().billing(id),
+      stream: (model, context, options) => person().stream(model, context, options),
     }
     const conversation: Conversation = {
       agent: new BuiltInAgent({
@@ -522,6 +563,7 @@ export class AgentService {
     }
     const receipt: Ended = {
       turn,
+      account: running.account,
       ...(running.client === undefined ? {} : { client: running.client }),
       label: running.label,
       at: Date.now(),
@@ -623,10 +665,27 @@ export class AgentService {
     return plan !== undefined && amountIn(total, plan.cap.currency) >= plan.cap.amount
   }
 
-  /** Tells the pages the state, in the order the changes came. */
+  /**
+   * The state `account`'s pages were last told, for a stream that hears the `agent` channel's news, which is the owner's
+   * (`personal.ts`). Asked before their agent was ever made, it is made now and nothing is shown until it is told.
+   */
+  shown(account: string): AgentState {
+    const person = this.#person(account)
+    if (person.shown) return person.shown
+    this.#changed()
+    return { providers: [], running: [], receipts: [] }
+  }
+
+  /**
+   * Tells the pages the state, in the order the changes came: the owner's as the news, everyone else's kept for their
+   * pages to be shown (`shown`).
+   */
   #changed(): void {
     this.#emitting = this.#emitting
-      .then(async () => this.#o.emit(await this.state()))
+      .then(async () => {
+        for (const [account, person] of this.#people) if (account !== OWNER) person.shown = await this.state(account)
+        this.#o.emit(await this.state(OWNER))
+      })
       .catch((error: unknown) => this.#o.error(`could not tell the pages what the agent does: ${messageOf(error)}`))
   }
 }

@@ -61,6 +61,10 @@ export interface PluginContext extends PluginServices {
   /**
    * The credentials the manifest declares, as the user saved them; one not saved is absent. Runs get them with every
    * call; these are for what a backend needs outside a run, such as the address of the server whose models it lists.
+   * On a server several people use, the keys of a plugin whose backends all run at a cloud provider, or of one that
+   * offers only model sites or agent providers, are each person's own and come only with the calls made for them: here
+   * such a plugin gets none of them, so it cannot use a person's key outside their calls. Any other plugin's, such as a
+   * local engine's address, are the machine's, which an admin sets and every call and this get.
    */
   readonly credentials: {
     get(key: string): string | undefined

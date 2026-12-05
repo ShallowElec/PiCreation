@@ -1,6 +1,7 @@
 import { existsSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, parse, relative, resolve, sep } from 'node:path'
+import { OWNER } from '../auth'
 import { jailed } from '../jail'
 import { libraryModels, queryModels } from '../modelQuery'
 import type { KernelParts } from '../parts'
@@ -77,7 +78,8 @@ export function modelsRoutes({ library, backends, queue, updates, plugins, dataD
     libraryModels({
       entries: library.state().models,
       about: (id) => library.about(id),
-      info: backends.info(),
+      // Which models there are, and what each backend offers, is the same for everyone.
+      info: backends.info(OWNER),
       libraries: backends.libraries(),
       incoming: queue.incoming(library.dir),
       updates: updates.current(),

@@ -14,8 +14,9 @@
  * one; turning on remote access through the admin channel adds a second listener for the network (see `remote.ts`). `--tls-cert` and `--tls-key` make the first one HTTPS.
  * `--base /p/<project>/` serves every route under that path instead of the root, as a server does for each project's
  * kernel (see `http.ts`). `--principal-header` serves requests with the launch token as the person a gateway in front of
- * it names in a header, for a kernel only that gateway reaches; its vault's key is then kept in a file, `--vault-key`
- * or `<data>/../vault.key`, so the credentials open in a new container of the server. With it, `--project <dir>` opens
+ * it names in a header, for a kernel only that gateway reaches. That person's folder must be `<people>/<account>`
+ * (`--people`), where their own keys are kept. The kernel's own vault's key is then kept in a file, `--vault-key` or
+ * `<data>/../vault.key`, so the credentials open in a new container of the server. With `--project <dir>`, it opens
  * that project at start and never another, as a server runs a kernel per project.
  *
  * A shell that starts it with an IPC channel (`child_process.fork`, with JSON serialization: a shell's V8 may not read
@@ -60,7 +61,7 @@ export type KernelReport =
 export type ShellMessage = { type: 'shutdown' } | { type: 'keychain'; id: number; data?: string; error?: string }
 
 const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1] [--port 0 [--next-free-port]] [--base /]
-  [--principal-header [--vault-key <file>] [--project <dir>]]
+  [--principal-header --people <dir> [--vault-key <file>] [--project <dir>]]
   [--token <token>, or PICREATION_TOKEN]
   [--tls-cert <cert.pem> --tls-key <key.pem>] [--web <dir>] [--builtin-plugins <dir>] [--plugins <dir>]...
   [--sample-board <file.picreation>] [--keychain]
@@ -124,6 +125,7 @@ const { values } = parseArgs({
     base: { type: 'string' },
     'principal-header': { type: 'boolean', default: false },
     'vault-key': { type: 'string' },
+    people: { type: 'string' },
     project: { type: 'string' },
     token: { type: 'string' },
     'tls-cert': { type: 'string' },
@@ -180,7 +182,9 @@ if (
   !values.data ||
   (!worker && (!values.projects || values['no-halt'])) ||
   !values['tls-cert'] !== !values['tls-key'] ||
-  ((values['vault-key'] !== undefined || values.project !== undefined) && !values['principal-header'])
+  (values['vault-key'] !== undefined && !values['principal-header']) ||
+  (values.project !== undefined && !values['principal-header']) ||
+  values['principal-header'] !== (values.people !== undefined)
 ) {
   console.error(USAGE)
   process.exit(2)
@@ -196,6 +200,8 @@ if (base === null) {
   process.exit(2)
 }
 const tls = values['tls-cert'] && values['tls-key'] ? { cert: resolve(values['tls-cert']), key: resolve(values['tls-key']) } : null
+// Given exactly when `--principal-header` is.
+const people = values.people === undefined ? undefined : resolve(values.people)
 
 // A shell passes the token in the environment, out of the process list; plugins have no use for it.
 const token = values.token ?? process.env['PICREATION_TOKEN'] ?? randomBytes(32).toString('base64url')
@@ -235,8 +241,12 @@ try {
     fakeBackend: values['fake-backend'],
     ...(values['fake-agent'] ? { agentModels: fakeAgentModels } : {}),
     token,
-    ...(values['principal-header']
-      ? { principalHeader: true, vaultKey: resolve(values['vault-key'] ?? join(dataDir, '..', 'vault.key')) }
+    ...(people
+      ? {
+          principalHeader: true,
+          vaultKey: resolve(values['vault-key'] ?? join(dataDir, '..', 'vault.key')),
+          people,
+        }
       : {}),
     ...(values.project === undefined
       ? {}
@@ -274,7 +284,7 @@ try {
     ...(worker ? {} : { adminSecret: secret }),
     ...(tls ? { tls } : {}),
     ...(values.web ? { webRoot: resolve(values.web) } : {}),
-    principalHeader: values['principal-header'],
+    ...(people ? { principalHeader: { people } } : {}),
   })
   if (worker) unpublish = await publishWorker(dataDir, server.port, token, kernel.version)
   else {

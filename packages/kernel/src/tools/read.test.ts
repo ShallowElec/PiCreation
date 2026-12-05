@@ -134,14 +134,17 @@ function add(type: string, x: number, y: number, params: unknown): string {
   return (outcome.result as { id: string }).id
 }
 
-/** The read tools over the session and `models`, with the page `tab` looking at `view` when one is given. */
-function tools(view?: ClientView, models = info) {
+/**
+ * The read tools over the session and `models`, or each account's, with the page `tab` looking at `view` when one is
+ * given, called by an agent acting for `account` when one is given.
+ */
+function tools(view?: ClientView, models: BackendInfo | ((account: string) => BackendInfo) = info, account?: string) {
   const views = new Views({ present: () => true, emit: unused })
   if (view) views.report('tab', view)
   const registry = new ToolRegistry()
   registerReadTools(registry, {
     views,
-    backends: () => models,
+    backends: (of) => (typeof models === 'function' ? models(of) : models),
     budget: () => null,
     spend: new SpendGate({ session: () => session, budget: () => null, ask: unused, warn: unused }),
     thumbnailAt: unused,
@@ -156,7 +159,14 @@ function tools(view?: ClientView, models = info) {
     error: unused,
     newId: unused,
   })
-  const caller = { actor: 'agent:a' as Actor, turn: 't1', client: 'tab', signal: new AbortController().signal, progress: () => undefined }
+  const caller = {
+    actor: 'agent:a' as Actor,
+    turn: 't1',
+    client: 'tab',
+    signal: new AbortController().signal,
+    progress: () => undefined,
+    ...(account === undefined ? {} : { account }),
+  }
   return async (name: string, args: unknown = {}) => {
     const out = await dispatcher.call(name, args, caller, { audience: 'builtin', tier: 'read' })
     if (out.isError) throw new Error(out.text)
@@ -315,6 +325,18 @@ describe('find_models', () => {
         .filter((line) => line.startsWith('twin '))
         .map((line) => line.split(' · ')[3]),
     ).toEqual(said)
+  })
+
+  it('says where a model runs as the person the agent acts for chose it', async () => {
+    const models = [model('twin', 'moss', ['text-to-image']), model('twin', 'cloudy', ['text-to-image'])]
+    const of = (account: string): BackendInfo => ({ ...info, models, runsOn: account === 'ann' ? { twin: 'cloudy' } : {} })
+    const { text } = await tools(undefined, of, 'ann')('find_models')
+    expect(
+      text
+        .split('\n')
+        .filter((line) => line.startsWith('twin '))
+        .map((line) => line.split(' · ')[3]),
+    ).toEqual(['runs on cloudy', 'runs here'])
   })
 
   it('says of a model only a billed machine offers that no backend is chosen yet, as it runs there only when chosen', async () => {

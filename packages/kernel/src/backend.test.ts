@@ -3,10 +3,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Capability, ControlChoice, Cost, GenerateRequest, LibraryState, ModelChoice, ModelEntry } from '@picreation/plugin-api'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { OWNER } from './auth'
 import type { KeyCheck, UpdatePolicy } from './shared/api'
 import { placesOf, type Input, type Recipe } from './shared/image'
 import type { Bitmap, Codec } from './edits'
-import { Backends, estimated, requestFor, type BackendCalls, type Job, type PluginCredentials, type TaskCall } from './backend'
+import { Backends, estimated, requestFor, type BackendCalls, type Call, type Job, type PluginCredentials, type TaskCall } from './backend'
 import { ProviderHealth } from './providerHealth'
 import { RequestFolders } from './requestFolders'
 
@@ -125,7 +126,7 @@ describe('Backends', () => {
     )
     const state: LibraryState = { items: [] }
     backends.library('fake', state)
-    expect(backends.info().backends.map((b) => b.library)).toEqual([undefined, state])
+    expect(backends.info(OWNER).backends.map((b) => b.library)).toEqual([undefined, state])
     backends.library('moss', state)
     await backends.libraryCall('download', ['engine:cu13'], 'moss')
     await backends.libraryCall('download', ['engine:v1'], 'fake')
@@ -165,7 +166,7 @@ describe('Backends', () => {
     backends.catalog('local', offering(['m']))
     backends.catalog('cloud', offering(['c'], true, true))
     backends.catalog('off', offering(['x'], false))
-    const info = backends.info()
+    const info = backends.info(OWNER)
     expect(info.models.map((m) => [m.id, m.backend, m.capabilities])).toEqual([
       ['m', 'local', ['text-to-image']],
       ['cloud:cloud:c', 'cloud', ['text-to-image']],
@@ -201,7 +202,7 @@ describe('Backends', () => {
         () => undefined,
         requests,
       )
-    const listed = (backends: Backends) => backends.info().models.map((m) => m.id)
+    const listed = (backends: Backends) => backends.info(OWNER).models.map((m) => m.id)
 
     it('are listed as each backend reports, none waiting for another, and leave with a backend that drops out', () => {
       const backends = make()
@@ -247,7 +248,7 @@ describe('Backends', () => {
     ])('are said to be still to come %s', (_, arrange, starting) => {
       const backends = make()
       arrange(backends)
-      expect(backends.info().starting === true).toBe(starting)
+      expect(backends.info(OWNER).starting === true).toBe(starting)
     })
   })
 
@@ -299,7 +300,7 @@ describe('Backends', () => {
       ...e,
     }))
     backends.libraryModels(library)
-    const info = backends.info()
+    const info = backends.info(OWNER)
     expect(info.models.map((m) => [m.id, m.sha256, m.family])).toEqual([
       ['sha256:ab', 'ab', 'sd1'],
       ['path:/m/b.safetensors', undefined, 'sdxl'],
@@ -347,7 +348,7 @@ describe('Backends', () => {
         card: { name: 'a' },
       },
     ])
-    expect(backends.info().models.map((m) => [m.id, m.backend, m.family])).toEqual([
+    expect(backends.info(OWNER).models.map((m) => [m.id, m.backend, m.family])).toEqual([
       [`sha256:${sha256}`, 'local', 'sd1'],
       [`sha256:${sha256}`, 'diffusers@m-a', 'sd1'],
     ])
@@ -525,7 +526,7 @@ describe('Backends', () => {
       // A later report of the same listing does not start it again.
       backends.library('local', library('update'))
       expect(libraryCall.mock.calls).toEqual(started.map((id) => ['local', 'download', [id]]))
-      expect(backends.info().backends[0]?.library?.items[0]?.state).toBe(shown)
+      expect(backends.info(OWNER).backends[0]?.library?.items[0]?.state).toBe(shown)
     })
 
     it('under auto starts what is listed as soon as the policy is chosen', () => {
@@ -582,8 +583,8 @@ describe('Backends', () => {
       ],
     ])('%s, and the backend shows it without the key', async (_, balance, check) => {
       const { backends } = setup(balance)
-      expect(await backends.checkKey('cloud')).toEqual(check)
-      const info = backends.info()
+      expect(await backends.checkKey('cloud', OWNER)).toEqual(check)
+      const info = backends.info(OWNER)
       expect(info.backends[0]?.key).toEqual(check)
       expect(JSON.stringify(info)).not.toContain('sk-first')
     })
@@ -596,19 +597,19 @@ describe('Backends', () => {
     ])('keeps the key out of a reason that carries it %s', async (_, message) => {
       const { backends, replaceKey } = setup(() => Promise.reject(new Error(message)))
       replaceKey(KEY)
-      const check = await backends.checkKey('cloud')
+      const check = await backends.checkKey('cloud', OWNER)
       expect(check).toMatchObject({ state: 'unknown', reason: expect.stringContaining('••••') })
       for (const form of [KEY, encodeURIComponent(KEY)]) {
         expect(JSON.stringify(check)).not.toContain(form)
-        expect(JSON.stringify(backends.info())).not.toContain(form)
+        expect(JSON.stringify(backends.info(OWNER))).not.toContain(form)
       }
     })
 
     it('is forgotten once the key is replaced', async () => {
       const { backends, replaceKey } = setup(async () => ({ amount: 1, currency: 'USD' }))
-      await backends.checkKey('cloud')
+      await backends.checkKey('cloud', OWNER)
       replaceKey('sk-second-0123456789')
-      expect(backends.info().backends[0]?.key).toBeUndefined()
+      expect(backends.info(OWNER).backends[0]?.key).toBeUndefined()
     })
   })
 
@@ -633,7 +634,7 @@ describe('Backends', () => {
         () => undefined,
         requests,
       )
-      backends.remember(choices, async () => undefined)
+      backends.remember({ get: () => choices, save: async () => undefined })
       backends.attach(
         [
           { id: 'a', name: 'A', plugin: 'pa', version: '1.0.0' },
@@ -674,17 +675,17 @@ describe('Backends', () => {
 
     it('lists a model several backends offer once for each, the one it runs on first', () => {
       const { backends } = places({ a: ['m', 'n'], b: ['m'] }, { m: 'b' })
-      expect(backends.info().models.map((m) => `${m.id}@${m.backend}`)).toEqual(['m@b', 'm@a', 'n@a'])
+      expect(backends.info(OWNER).models.map((m) => `${m.id}@${m.backend}`)).toEqual(['m@b', 'm@a', 'n@a'])
     })
 
     it('keeps the backend chosen for a model, and refuses one that does not offer it', async () => {
       const { backends } = places({ a: ['m'], b: ['m'] })
-      const save = vi.fn(async () => undefined)
-      backends.remember({}, save)
-      await backends.runOn('m', 'b')
-      expect(save).toHaveBeenCalledWith({ m: 'b' })
-      expect(backends.info().runsOn).toEqual({ m: 'b' })
-      await expect(backends.runOn('n', 'b')).rejects.toThrow('「B」没有模型「n」')
+      const save = vi.fn(async (_account: string, _choices: Record<string, string>) => undefined)
+      backends.remember({ get: () => ({}), save })
+      await backends.runOn('m', 'b', OWNER)
+      expect(save).toHaveBeenCalledWith(OWNER, { m: 'b' })
+      expect(backends.info(OWNER).runsOn).toEqual({ m: 'b' })
+      await expect(backends.runOn('n', 'b', OWNER)).rejects.toThrow('「B」没有模型「n」')
     })
   })
 
@@ -717,7 +718,10 @@ describe('Backends', () => {
     }
     /** How each backend tells the app which file a choice is. */
     const fileOf = (backend: string, path: string) => (backend === 'a1111' ? { fileName: path.replace(/^.*\//, '') } : { file: path })
-    function three(check = vi.fn(async () => ({ ok: true })), save = vi.fn(async () => {})) {
+    function three(
+      check = vi.fn(async () => ({ ok: true })),
+      save = vi.fn(async (_account: string, _choices: Record<string, string>) => {}),
+    ) {
       const backends = new Backends(
         () => ({ fields: [], values: {} }),
         () => undefined,
@@ -728,7 +732,7 @@ describe('Backends', () => {
         { check } as unknown as BackendCalls,
       )
       backends.libraryModels(library)
-      backends.remember({ 'sdxl.safetensors': 'comfyui' }, save)
+      backends.remember({ get: () => ({ 'sdxl.safetensors': 'comfyui' }), save })
       for (const [backend, own] of Object.entries(named))
         backends.catalog(backend, {
           ...empty,
@@ -740,7 +744,7 @@ describe('Backends', () => {
     }
 
     it('is one model, which every backend that has it runs', () => {
-      const info = three().backends.info()
+      const info = three().backends.info(OWNER)
       expect([...new Set(info.models.map((m) => m.id))]).toEqual([SDXL])
       // The one chosen for it first.
       expect(placesOf(info, SDXL)).toEqual(['comfyui', 'diffusers', 'a1111'])
@@ -749,7 +753,7 @@ describe('Backends', () => {
 
     it.each(Object.entries(named))('runs on %s with its model and LoRA as that backend names them', async (backend, own) => {
       const { backends, check } = three()
-      await backends.runOn(SDXL, backend)
+      await backends.runOn(SDXL, backend, OWNER)
       await backends.check(job([], { model: SDXL, loras: [{ id: INK, strength: 0.5 }] }), files)
       expect(check).toHaveBeenCalledWith(
         backend,
@@ -814,8 +818,8 @@ describe('Backends', () => {
 
     it('moves where a model runs, chosen under the id a backend gave it, to its entry, and keeps that', () => {
       const { backends, save } = three()
-      expect(backends.info().runsOn).toEqual({ [SDXL]: 'comfyui' })
-      expect(save).toHaveBeenLastCalledWith({ [SDXL]: 'comfyui' })
+      expect(backends.info(OWNER).runsOn).toEqual({ [SDXL]: 'comfyui' })
+      expect(save).toHaveBeenLastCalledWith(OWNER, { [SDXL]: 'comfyui' })
     })
   })
 
@@ -1015,9 +1019,9 @@ describe('Backends', () => {
       const limits = { pixels: { native: 64 * 64, max: 64 * 64 }, side: 64 }
       const backends = editing({ generate, check: async () => ({ ok: true, cost }) }, undefined, { limits }, controls)
       const on = { ...recipe, model: 'm' }
-      const checked = await backends.checkRedraw(on, { width: side, height: side }, mask)
+      const checked = await backends.checkRedraw(on, OWNER, { width: side, height: side }, mask)
       const spec = { input: square(side), mask, prompt: '灯塔', strength: 0.3, seed: 7 }
-      const made = await backends.redraw(on, spec, codec, new AbortController().signal, () => {})
+      const made = await backends.redraw(on, OWNER, spec, codec, new AbortController().signal, () => {})
       return { checked, made, requests: generate.mock.calls.map((c) => c[1]) }
     }
 
@@ -1056,6 +1060,7 @@ describe('Backends', () => {
       // 128×128 on a model that draws at most 64×64 goes in 3 by 3 tiles of 64, as the upscale above does.
       const result = await editing({ check }, undefined, { name: '画师', limits }).checkRedraw(
         { ...recipe, model: 'm' },
+        OWNER,
         { width: 128, height: 128 },
         null,
       )
@@ -1073,8 +1078,8 @@ describe('Backends', () => {
         { width: 512, height: 512 },
       ]
       // The 8-pixel square in the middle that `painted` whitens, which one call draws; all of the picture would be tiles.
-      const boxed = await backends.checkRedraw(on, size, { x: 252, y: 252, width: 8, height: 8 })
-      expect(boxed).toEqual(await backends.checkRedraw(on, size, painted(512)))
+      const boxed = await backends.checkRedraw(on, OWNER, size, { x: 252, y: 252, width: 8, height: 8 })
+      expect(boxed).toEqual(await backends.checkRedraw(on, OWNER, size, painted(512)))
       expect(boxed.cost?.amount).toBeCloseTo(0.1)
     })
 
@@ -1098,8 +1103,8 @@ describe('Backends', () => {
         resize: async (_b, width, height) => ({ width, height, data: new Uint8Array(width * height * 4) }),
       }
       const spec = { input: picture, mask: null, prompt: '把天空换成黄昏', seed: 7 }
-      const [made] = await backends.instruct(recipe, undefined, spec, codec, new AbortController().signal, () => {})
-      const checked = await backends.checkInstruct(recipe, undefined, picture, null)
+      const [made] = await backends.instruct(recipe, OWNER, undefined, spec, codec, new AbortController().signal, () => {})
+      const checked = await backends.checkInstruct(recipe, OWNER, undefined, picture, null)
       const sent = generate.mock.calls.map((c) => c[1])
       expect(sent.map((r) => [r.task, r.model, r.width, r.height, r.references?.length, r.prompt])).toEqual([
         ['instruct-edit', 'm', 1344, 768, 1, '把天空换成黄昏'],
@@ -1114,6 +1119,7 @@ describe('Backends', () => {
       const check = vi.fn(async () => ({ ok: true }))
       const masked = await editing({ check }, ['image-to-image']).checkRedraw(
         { ...recipe, model: 'm' },
+        OWNER,
         { width: 512, height: 384 },
         null,
         true,
@@ -1194,5 +1200,98 @@ describe('the errors of a provider an agent wrote', () => {
         .catch(() => undefined)
     }
     expect(health.failing('agent.pix', declared.version)).toEqual(failing)
+  })
+})
+
+describe('each person’s keys and choices', () => {
+  const offering = (cloud: boolean, models: ModelChoice[]) => ({
+    ready: true,
+    ...(cloud ? { cloud: true } : {}),
+    models,
+    capabilities: [],
+    vaes: [],
+    loras: [],
+    samplers: [],
+    schedulers: [],
+    controls: [],
+  })
+  const hooks = () => ({
+    signal: new AbortController().signal,
+    progress: () => {},
+    preview: () => {},
+    submitted: () => {},
+    made: async () => {},
+  })
+  const M: ModelChoice = { id: 'm', name: 'M', tiers: ['high'], capabilities: ['text-to-image'] }
+
+  /**
+   * A server's backends: a cloud one offering `models`, whose plugin holds the key each account of `keys` saved, and,
+   * given `local`, one on the machine; a call that names no account is no one's. Each run's key is put in `sent`.
+   */
+  function server(keys: Record<string, string>, models: ModelChoice[], local?: ModelChoice[]) {
+    const sent: (string | undefined)[] = []
+    const backends = new Backends(
+      (_plugin, account): PluginCredentials => {
+        const key = account === undefined ? undefined : keys[account]
+        return key ? { fields: [], values: { apiKey: key } } : { fields: [], values: {}, missing: 'API 密钥' }
+      },
+      () => undefined,
+      requests,
+      undefined,
+      () => 'notify',
+      undefined,
+    )
+    backends.attach(
+      [
+        { id: 'cloud', name: '云端', plugin: 'c', version: '1.0.0' },
+        ...(local ? [{ id: 'local', name: '本机', plugin: 'l', version: '1.0.0' }] : []),
+      ],
+      {
+        check: async () => ({ ok: true }),
+        generate: async (_backend: string, _request: GenerateRequest, call: Call) => {
+          sent.push(call.credentials['apiKey'])
+          return { outputs: [] }
+        },
+      } as unknown as BackendCalls,
+    )
+    backends.catalog('cloud', offering(true, models))
+    if (local) backends.catalog('local', offering(false, local))
+    return { backends, sent }
+  }
+
+  it('runs each person’s picture with the key they saved', async () => {
+    const { backends, sent } = server({ a: 'sk-a', b: 'sk-b' }, [M])
+    for (const account of ['b', 'a'])
+      await backends
+        .runner(files)
+        .generate({ ...job([]), account }, hooks())
+        .catch(() => undefined)
+    expect(sent).toEqual(['sk-b', 'sk-a'])
+  })
+
+  it('runs a picture for no one in particular with no key, refused as a missing key is', async () => {
+    const { backends, sent } = server({ a: 'sk-a' }, [M])
+    await expect(backends.runner(files).generate(job([]), hooks())).rejects.toThrow('请先在「引擎与平台」中填写「云端」的API 密钥')
+    expect(sent).toEqual([])
+  })
+
+  it('never sends a task to a cloud platform only another person has a key for', async () => {
+    const cut: ModelChoice = { id: 'c', name: 'C', tiers: ['standard'], capabilities: ['remove-background'] }
+    const { backends } = server({ a: 'sk-a' }, [cut], [M])
+    const call = (account: string): TaskCall => ({ task: 'remove-background', recipe, width: 64, height: 64, account })
+    const [a, b] = [await backends.checkTask(call('a')), await backends.checkTask(call('b'))]
+    expect([a.ok, b.ok]).toEqual([true, false])
+  })
+
+  it('keeps where one person runs a model apart from where another does', async () => {
+    const { backends } = server({}, [M], [M])
+    const saved = new Map<string, Record<string, string>>()
+    backends.remember({ get: (account) => saved.get(account) ?? {}, save: async (account, choices) => void saved.set(account, choices) })
+    await backends.runOn('m', 'local', 'a')
+    expect([backends.info('a').runsOn, backends.info('b').runsOn, Object.fromEntries(saved)]).toEqual([
+      { m: 'local' },
+      {},
+      { a: { m: 'local' } },
+    ])
   })
 })

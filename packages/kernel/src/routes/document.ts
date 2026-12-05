@@ -50,7 +50,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         document: s.bus.document,
         rev: s.bus.rev,
         history: s.history(actorOf(ctx.principal), account),
-        backend: personal('backend', backends.info(), hearer),
+        backend: backends.info(account),
         runs: s.runs.states(),
         llmSpent: personal('llmSpent', s.ledger.outsideRuns(), hearer),
         settings: parts.settings(account),
@@ -107,12 +107,17 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
     runSteps: async (node, ctx) => {
       await spend.run({ ...originOf(ctx.principal), kind: 'steps', nodes: [node], client: ctx.client })
     },
-    check: (node, recipe) => current().check(node, recipe),
-    pipeline: (node) => current().pipeline(node),
-    checkSteps: (node) => current().checkSteps(node),
+    check: (node, recipe, ctx) => current().check(node, accountOf(ctx.principal), recipe),
+    pipeline: (node, ctx) => current().pipeline(node, accountOf(ctx.principal)),
+    checkSteps: (node, ctx) => current().checkSteps(node, accountOf(ctx.principal)),
     // Each click selects on the model the app picks for the task, which may charge for it, so it is a spend of the person's.
     selectObject: (asset, points, ctx) =>
-      current().selectObject(asset, points, (s) => spend.run({ ...s, ...originOf(ctx.principal), client: ctx.client })),
+      current().selectObject(
+        asset,
+        points,
+        (s) => spend.run({ ...s, ...originOf(ctx.principal), client: ctx.client }),
+        accountOf(ctx.principal),
+      ),
   }
 }
 

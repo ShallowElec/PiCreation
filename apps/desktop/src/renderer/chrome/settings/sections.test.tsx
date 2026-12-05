@@ -73,9 +73,9 @@ it.each<[string, string, string | null, Where, string?]>([
 it.each([
   ['an editor, with neither own nor admin, only those that change nothing', ROLES.editor, ['general', 'keys']],
   [
-    'a member, with own and not admin, their own settings too, and no section of the machine’s or a plugin’s',
+    'a member, with own and not admin, their own settings and cloud keys too, and no section of the machine’s or a plugin’s',
     ROLES.member,
-    ['general', 'canvas', 'motion', 'new', 'keys', 'agent', 'shares', 'labs'],
+    ['general', 'canvas', 'motion', 'new', 'keys', 'agent', 'shares', 'labs', 'engine'],
   ],
 ] as const)('a page shows %s', (_, scopes, ids) => {
   expect(sectionsOf([section('notes', '扩展')], [...scopes]).map((s) => s.id)).toEqual(ids)

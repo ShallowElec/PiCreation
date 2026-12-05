@@ -85,7 +85,7 @@ import { runtimesRoutes } from './routes/runtimes'
 import { sitesRoutes } from './routes/sites'
 import { viewRoutes } from './routes/view'
 import { thisMachine } from './runtimes'
-import { keyFile, keychainVault, vaultWithoutKeychain, type Keychain, type SecretStore } from './secrets'
+import { keyFile, keychainVault, peopleVaults, vaultWithoutKeychain, type Keychain, type SecretStore, type Vault } from './secrets'
 import type { Session } from './session'
 import { Shares, type Access } from './shares'
 import { siteReader } from './sites/reader'
@@ -165,6 +165,11 @@ interface CommonOptions {
    * refused, as it would reach people it is not about.
    */
   principalHeader?: boolean
+  /**
+   * With `principalHeader`, the folder each person's own is in: their saved keys and agent logins are kept in
+   * `<people>/<account>/vault/`, which every kernel of the server writes. Without it a server keeps no one's keys.
+   */
+  people?: string
   /**
    * The project this kernel opens at start and the only one it opens, as a server runs a kernel per project: opening
    * another is refused, rather than switching the project under everyone else at its pages.
@@ -298,6 +303,16 @@ const SWEEP_MS = 60 * 60 * 1000
 const FAKE_PLUGIN = 'picreation.fake-backend'
 
 /**
+ * Each person's vault on a server, by account. `OWNER` there is no one's account, only an in-process caller's, and gets
+ * none, as everyone does on a server given no folder of people.
+ */
+function peopleOf(people: string | undefined): (account: string) => Vault | null {
+  if (people === undefined) return () => null
+  const vaults = peopleVaults(people)
+  return (account) => (account === OWNER ? null : vaults(account))
+}
+
+/**
  * Opens the project used last (when it is gone, the default one) and returns the kernel. The plugins start after it
  * returns, so serving the page is never held up by a plugin. Rejects when no project can be opened at all.
  */
@@ -396,7 +411,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   // closures reach `plugins`, which is built before any of them is called.
   const health = new ProviderHealth(() => emit('plugins', plugins.info()))
   const backends = new Backends(
-    (plugin) => plugins.credentialsOf(plugin),
+    (plugin, account) => plugins.credentialsOf(plugin, account),
     (info) => {
       emit('backend', options.worker ? listedByWorker(info, library.list()) : info)
       // A model's id follows its file once the library knows the file, as each backend reports it or the file is hashed.
@@ -408,8 +423,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     requests,
     health,
     (backend) => prefs.value.engineUpdates?.[backend] ?? 'notify',
+    // On a server a call that names no one is no one's, and signs in with no one's keys.
+    options.principalHeader ? undefined : OWNER,
   )
-  const settings = (account: string): Settings => persons.get(account).settings ?? defaultSettings(runnableModels(backends.info()))
+  const settings = (account: string): Settings => persons.get(account).settings ?? defaultSettings(runnableModels(backends.info(account)))
   /**
    * Each person's default model for new pictures follows its id as the backends' choices of where models run do
    * (`Backends.current`).
@@ -503,7 +520,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     file: join(dataDir, 'site-updates.json'),
     sites,
     library,
-    read: siteReader(network, { credentialsOf: (plugin) => plugins.credentialsOf(plugin) }),
+    read: siteReader(network, { credentialsOf: (plugin, account) => plugins.credentialsOf(plugin, account) }),
     changed: (found) => emit('models', { ...library.state(), updates: found }),
     log: (message) => logs.add('kernel', 'warn', message),
   })
@@ -617,6 +634,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
             join(dataDir, 'credentials.keychain'),
             options.vaultKey === undefined ? undefined : keyFile(options.vaultKey),
           )),
+    ...(options.principalHeader ? { people: peopleOf(options.people) } : {}),
     prefs,
     logs,
     components,
@@ -704,11 +722,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     machine: (id) => machines.machine(id),
     models: () => library.state().models,
     dir: () => library.dir,
-    async login(site, url) {
+    async login(site, url, account) {
       const entry = (await sites.sites()).find((s) => s.rule.id === site)
       // Only to the site's own hosts, as a download on this machine signs in.
       if (!entry || !onHosts(url, entry.rule.hosts)) return null
-      const headers = await siteReader(network, plugins).signIn(entry)
+      const headers = await siteReader(network, plugins).signIn(entry, account)
       return headers ? { site: entry.rule.name, headers } : null
     },
     ask: (request) => asks.ask(request),
@@ -740,8 +758,12 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const shares = new Shares(join(dataDir, 'shares'), (project) => {
     if (session?.project.dir === project) emit('shares', shares.list(project))
   })
-  // The first credential a plugin needs is what anyone with no key saved is missing.
-  const personal = personalViews((plugin) => plugins.credentialsInfo(plugin).find((c) => !c.optional)?.title)
+  // Built before the agent, whose state is read only once a stream is heard.
+  const personal = personalViews({
+    backend: (account) => backends.info(account),
+    credentials: (plugin, account) => plugins.credentialsInfo(plugin, account),
+    agent: (account) => agent.shown(account),
+  })
   const asks = new Ask({
     present: (client, scope, account) => clients.present(client, scope, account),
     emit: (list) => emit('asks', list),
@@ -790,7 +812,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       install: (dir) => plugins.install(dir, { written: true }),
       generated: (id) => plugins.generated(id),
       replace: (dir) => plugins.replaceGenerated(dir),
-      saveCredential: (plugin, key, value) => plugins.saveCredential(plugin, key, value),
+      saveCredential: (plugin, key, value, account) => plugins.saveCredential(plugin, key, value, account),
     },
   })
   tools.register(generatedProviders.trialProvider)
@@ -808,13 +830,13 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   })
   const agent = new AgentService({
     open: () => session,
-    secrets: plugins.agentSecrets(),
+    secrets: (account) => plugins.agentSecrets(account),
     ...(options.agentModels ? { models: options.agentModels } : {}),
     registry: tools,
     dispatcher,
     plans,
     asks,
-    preferences: () => ownerPreferences().agent,
+    preferences: (account) => preferences(account).agent,
     systemPrompt: SYSTEM_PROMPT,
     emit: (state) => emit('agent', state),
     newId: randomUUID,
@@ -824,10 +846,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   tools.register(startTask)
   for (const tool of editTools({
     views,
-    catalog: () => backends.info(),
-    newRecipe: (prompt) => newPictureRecipe(settings(OWNER), backends.info(), prompt),
-    runOn: (model, backend) => backends.runOn(model, backend),
-    billed: (backend) => backends.info().backends.find((b) => b.id === backend && b.billed)?.name,
+    catalog: (account) => backends.info(account),
+    newRecipe: (prompt, account) => newPictureRecipe(settings(account), backends.info(account), prompt),
+    runOn: (model, backend, account) => backends.runOn(model, backend, account),
+    billed: (backend) => backends.info(OWNER).backends.find((b) => b.id === backend && b.billed)?.name,
     newId: randomUUID,
     steps: () => contributions.list('editSteps', { enabled: true }),
   }))
@@ -852,7 +874,13 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const remote = new Remote(join(dataDir, 'remote.json'), base, listen && ((host, port, tls) => listen(kernel, host, port, tls)))
   const prepared = new PreparedDownloads(base)
   const thumbnailAt = thumbnails(join(dataDir, 'thumbs'))
-  registerReadTools(tools, { views, backends: () => backends.info(), budget: (account) => preferences(account).budget, spend, thumbnailAt })
+  registerReadTools(tools, {
+    views,
+    backends: (account) => backends.info(account),
+    budget: (account) => preferences(account).budget,
+    spend,
+    thumbnailAt,
+  })
   registerRunTools(tools, {
     spend,
     plans,
@@ -906,7 +934,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     if (unlock) locked = { dir: at, unlock }
     // Projects made before a model's id followed its file, and files that finished downloading while another was open.
     opened.renameModels()
-    opened.fillRefs(backends.info(), library.list())
+    opened.fillRefs(backends.info(OWNER), library.list())
     await other?.close()
     if (unlock) await before?.unlock()
     await projects.opened(dir, account)
@@ -983,7 +1011,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     tools.register(tool)
   const bundleHandlers = bundleRoutes(parts, prepared)
   const handlers = {
-    ...agentRoutes(agent, personal),
+    ...agentRoutes(agent),
     ...documentRoutes(parts, takeNotice),
     ...assetsRoutes(parts),
     ...projectRoutes(parts),
@@ -1025,7 +1053,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
               requests: requested,
               usage,
               state: () => ({
-                backend: listedByWorker(backends.info(), library.list()),
+                backend: listedByWorker(backends.info(OWNER), library.list()),
                 models: { ...library.state(), updates: updates.current() },
                 downloads: downloads(),
                 components: components.list(),
@@ -1139,8 +1167,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   await prefs.load()
   await prefs.update({ installs: recordInstall(prefs.value.installs ?? [], { version, format: FORMAT, at: Date.now() }) })
   notice = await plugins.loadSecrets()
-  const { runsOn, projects: folder, lastProject: last } = persons.get(OWNER)
-  backends.remember(runsOn ?? {}, (choices) => persons.patch(OWNER, { runsOn: choices }))
+  const { projects: folder, lastProject: last } = persons.get(OWNER)
+  backends.remember({
+    get: (account) => persons.get(account).runsOn ?? {},
+    save: (account, runsOn) => persons.patch(account, { runsOn }),
+  })
   if (folder) workspace.projects = folder
   // A worker has no project to open, and runs on no machine but its own.
   if (!options.worker) {

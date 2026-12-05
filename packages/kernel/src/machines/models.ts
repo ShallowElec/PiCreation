@@ -58,8 +58,8 @@ export interface MachineModelsDeps {
   models(): LibraryEntry[]
   /** The app's own models folder here, whose layout a model of it keeps in the machine's. */
   dir(): string
-  /** The login site `site` (a rule's id) has saved, for a download of `url` on its hosts; null without one. */
-  login(site: string, url: string): Promise<SiteLogin | null>
+  /** The login `account` saved for site `site` (a rule's id), for a download of `url` on its hosts; null without one. */
+  login(site: string, url: string, account: string): Promise<SiteLogin | null>
   ask(request: AskRequest): Promise<AskAnswer>
 }
 
@@ -182,7 +182,7 @@ export class MachineModels {
    */
   async #login(on: Machine, model: LibraryEntry, url: string, account: string): Promise<Record<string, string> | undefined> {
     const site = model.source.siteId
-    const login = site === undefined ? null : await this.#d.login(site, url)
+    const login = site === undefined ? null : await this.#d.login(site, url, account)
     if (site === undefined || !login) return undefined
     const agreed = on.login(site)
     if (agreed !== undefined) return agreed ? login.headers : undefined

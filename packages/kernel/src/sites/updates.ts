@@ -174,7 +174,7 @@ export class SiteUpdates {
 
   async #find(entry: SiteEntry, lookup: SiteLookup, given: Record<string, unknown>): Promise<Found | null> {
     const { read } = this.#options
-    const headers = (await read.signIn(entry)) ?? {}
+    const headers = (await read.signIn(entry, undefined)) ?? {}
     const next = await read.drive(entry.rule, (answers) => lookupStep(entry.rule, lookup, given, answers), headers)
     return 'found' in next ? next.found : null
   }

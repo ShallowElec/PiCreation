@@ -18,8 +18,8 @@ import { isEnter } from '../../keys'
 import { pasteText } from '../../labels'
 import { placeAt } from '../../places/places'
 import { Reveal } from '../Reveal'
-import { useStore, type Store } from '../../store'
-import { Card, Chip, Empty, Stat, Status, type Tone } from '../../ui/labels'
+import { holds, useStore, type Store } from '../../store'
+import { Card, Chip, Empty, Stat, Status, Unavailable, type Tone } from '../../ui/labels'
 import { Meter, SegmentedProgress } from '../../ui/meters'
 import { AddMachine } from './AddMachine'
 import { ComponentList } from './Components'
@@ -98,7 +98,12 @@ export function monthSpent(doc: ProjectDocument, backend: string, now: Date): Co
   )
 }
 
+/**
+ * 引擎与平台. A page without `admin` is a person on someone else's machine: it shows only the cloud platforms, with that
+ * person's own keys, checks, balances and spend; the machine's engines, remote machines and runtimes are the owner's.
+ */
 export function Engines({ store }: { store: Store }) {
+  const mayAdmin = useStore(store, (s) => holds(s, 'admin'))
   const backend = useStore(store, (s) => s.backend)
   const plugins = useStore(store, (s) => s.plugins.plugins)
   const envs = useStore(store, (s) => s.envs)
@@ -118,32 +123,40 @@ export function Engines({ store }: { store: Store }) {
     (b) => platformState(b) === 'valid',
   )
   const pluginOf = (b: BackendSummary) => plugins.find((p) => p.id === b.plugin)
+  // A plugin turned off, or with a backend that is not in the cloud, is the machine's, whose keys need `admin`, as the
+  // kernel holds (`routes/plugins.ts`).
+  const personal = (b: BackendSummary) =>
+    pluginOf(b)?.enabled === true && backend.backends.every((other) => other.plugin !== b.plugin || other.cloud)
   const finding = backend.starting && backend.backends.length === 0
   if (remote && adding) return <AddMachine store={store} onDone={() => setAdding(false)} />
   return (
     <>
-      <GpuHead gpu={gpu} />
-      <section className="engines-part" aria-label="本机引擎">
-        <h3>本机引擎</h3>
-        {finding && <p className="quiet">正在查找引擎…</p>}
-        {!finding && local.length === 0 && (
-          <Missing store={store} title="还没有本机引擎" text="本机引擎由插件提供，装好后用这台电脑的显卡生成图片，模型文件留在本机。" />
-        )}
-        <div className="engine-grid">
-          {local.map((b) => (
-            <div key={b.id} ref={b.plugin === wanted ? inView : undefined}>
-              <EngineCard
-                store={store}
-                b={b}
-                plugin={pluginOf(b)}
-                envs={envs.filter((e) => e.plugin === b.plugin)}
-                wanted={b.plugin === wanted}
-              />
+      {mayAdmin && (
+        <>
+          <GpuHead gpu={gpu} />
+          <section className="engines-part" aria-label="本机引擎">
+            <h3>本机引擎</h3>
+            {finding && <p className="quiet">正在查找引擎…</p>}
+            {!finding && local.length === 0 && (
+              <Missing store={store} title="还没有本机引擎" text="本机引擎由插件提供，装好后用这台电脑的显卡生成图片，模型文件留在本机。" />
+            )}
+            <div className="engine-grid">
+              {local.map((b) => (
+                <div key={b.id} ref={b.plugin === wanted ? inView : undefined}>
+                  <EngineCard
+                    store={store}
+                    b={b}
+                    plugin={pluginOf(b)}
+                    envs={envs.filter((e) => e.plugin === b.plugin)}
+                    wanted={b.plugin === wanted}
+                  />
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
-      </section>
-      {remote && <RemoteMachines store={store} onAdd={() => setAdding(true)} />}
+          </section>
+          {remote && <RemoteMachines store={store} onAdd={() => setAdding(true)} />}
+        </>
+      )}
       <section className="engines-part" aria-label="云端平台">
         <h3>云端平台</h3>
         {finding && <p className="quiet">正在查找云端平台…</p>}
@@ -153,31 +166,42 @@ export function Engines({ store }: { store: Store }) {
         <div className="engine-grid">
           {cloud.map((b) => (
             <div key={b.id} ref={b.plugin === wanted ? inView : undefined}>
-              <PlatformCard store={store} b={b} plugin={pluginOf(b)} />
+              <PlatformCard store={store} b={b} plugin={pluginOf(b)} keyed={mayAdmin || personal(b)} />
             </div>
           ))}
         </div>
         <Spend store={store} />
       </section>
-      <section className="engines-part" aria-label="运行环境">
-        <h3>运行环境</h3>
-        <p className="quiet">
-          引擎共用的运行环境由应用统一提供：优先使用本机已安装的版本，缺失时才下载，下载内容只保存在 PiCreation 的数据文件夹中。
-        </p>
-        <ComponentList store={store} />
-      </section>
+      {mayAdmin && (
+        <section className="engines-part" aria-label="运行环境">
+          <h3>运行环境</h3>
+          <p className="quiet">
+            引擎共用的运行环境由应用统一提供：优先使用本机已安装的版本，缺失时才下载，下载内容只保存在 PiCreation 的数据文件夹中。
+          </p>
+          <ComponentList store={store} />
+        </section>
+      )}
     </>
   )
 }
 
-/** A part with no card: what it would hold, and the way to the plugins that bring one. */
-const Missing = ({ store, title, text }: { store: Store; title: string; text: string }) => (
-  <Empty title={title} text={text}>
-    <button className="pill primary" onClick={() => store.set({ place: placeAt('plugins') })}>
-      安装插件
-    </button>
-  </Empty>
-)
+/** A part with no card: what it would hold, and the way to the plugins that bring one, which only `admin` installs. */
+function Missing({ store, title, text }: { store: Store; title: string; text: string }) {
+  const mayAdmin = useStore(store, (s) => holds(s, 'admin'))
+  return (
+    <Empty title={title} text={text}>
+      {mayAdmin ? (
+        <button className="pill primary" onClick={() => store.set({ place: placeAt('plugins') })}>
+          安装插件
+        </button>
+      ) : (
+        <Unavailable look="pill primary" reason="admin">
+          安装插件
+        </Unavailable>
+      )}
+    </Empty>
+  )
+}
 
 /** The first GPU and how much of its memory is in use; the 运行环境 part below says who holds it. */
 function GpuHead({ gpu }: { gpu: GpuState }) {
@@ -456,7 +480,8 @@ export function NodePacks({ library, backend }: { library: LibraryState; backend
 }
 
 /** A cloud platform: whether it takes its key, what is left and spent there, and the key itself. */
-function PlatformCard({ store, b, plugin }: { store: Store; b: BackendSummary; plugin?: PluginInfo }) {
+/** A cloud platform's card; `keyed` when the page may save its keys, which shows where they would be otherwise. */
+function PlatformCard({ store, b, plugin, keyed }: { store: Store; b: BackendSummary; plugin?: PluginInfo; keyed: boolean }) {
   const [replacing, setReplacing] = useState(false)
   const [checking, setChecking] = useState(false)
   const [hint, setHint] = useState<string | null>(null)
@@ -504,7 +529,13 @@ function PlatformCard({ store, b, plugin }: { store: Store; b: BackendSummary; p
       {b.key && 'reason' in b.key && b.key.reason && (
         <p className={b.key.state === 'invalid' ? 'engine-problem bad' : 'engine-problem'}>{b.key.reason}</p>
       )}
+      {secret && !keyed && (
+        <Unavailable look="pref-input" reason="admin">
+          {secret.title}
+        </Unavailable>
+      )}
       {secret &&
+        keyed &&
         (secret.saved && !replacing ? (
           <div className="engine-actions">
             <span className="platform-key ui-mono">{hint ? `•••• ${hint}` : '••••••••'}</span>
@@ -529,7 +560,7 @@ function PlatformCard({ store, b, plugin }: { store: Store; b: BackendSummary; p
         ) : (
           <KeyField title={secret.title} hint={secret.description} getKeyUrl={secret.getKeyUrl} save={save} />
         ))}
-      {others.length > 0 && (
+      {keyed && others.length > 0 && (
         <div className="engine-details">
           {others.map((c) => (
             <CredentialRow key={c.key} c={c} />

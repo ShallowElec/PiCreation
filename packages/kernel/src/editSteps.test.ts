@@ -232,7 +232,7 @@ describe('EditSteps.check', () => {
     const checkRedraw = vi.fn(async (..._: Parameters<EditStepsDeps['backends']['checkRedraw']>) => ({ ok: true }))
     const plan = () => ({ output: { width: 8, height: 6 }, calls: [{ ...call, width: 8, height: 6 }] })
     await editSteps({ 'cut.plan': plan }, { checkRedraw }).check(job([step('s')]))
-    const [recipeUsed, size, mask, maskedUsed] = checkRedraw.mock.calls[0] ?? []
+    const [recipeUsed, , size, mask, maskedUsed] = checkRedraw.mock.calls[0] ?? []
     expect([recipeUsed?.model, size?.width, mask?.width ?? null, maskedUsed]).toEqual([model, 8, maskWidth, masked])
   })
 
@@ -240,7 +240,7 @@ describe('EditSteps.check', () => {
     const checkRedraw = vi.fn(async (..._: Parameters<EditStepsDeps['backends']['checkRedraw']>) => ({ ok: true }))
     const plan = () => ({ output: { width: 16, height: 12 }, calls: [{ task: 'inpaint', mask: join(ROOT, MASK), width: 16, height: 12 }] })
     await editSteps({ 'cut.plan': plan }, { checkRedraw }).check(job([step('s')]))
-    const mask = checkRedraw.mock.calls[0]?.[2]
+    const mask = checkRedraw.mock.calls[0]?.[3]
     expect(mask && [mask.width, mask.height]).toEqual([16, 12])
   })
 
@@ -250,7 +250,7 @@ describe('EditSteps.check', () => {
     const [check] = await editSteps({ 'cut.plan': () => ({ output: { width: 8, height: 6 }, calls }) }, { checkInstruct }).check(
       job([step('s')]),
     )
-    const [, model, size, mask] = checkInstruct.mock.calls[0] ?? []
+    const [, , model, size, mask] = checkInstruct.mock.calls[0] ?? []
     expect([model, size?.width, mask && 'data' in mask ? mask.width : null]).toEqual(['x', 8, 8])
     expect(check).toMatchObject({ note: '会缩小' })
   })
@@ -582,7 +582,7 @@ describe('EditSteps.run', () => {
       { redraw },
     )
     await steps.run(job([step('s')]), { signal: new AbortController().signal, progress: () => {}, store: storing(), origin: PERSON })
-    const [recipeUsed, spec] = redraw.mock.calls[0] ?? []
+    const [recipeUsed, , spec] = redraw.mock.calls[0] ?? []
     expect([recipeUsed?.model, spec?.input.width, spec?.mask?.width, spec?.prompt, spec?.seed]).toEqual(['x', 8, 8, '海', 3])
     expect(found).toEqual({ inFolder: true, width: 8, read: 8 })
   })

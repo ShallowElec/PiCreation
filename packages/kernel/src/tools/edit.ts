@@ -7,6 +7,7 @@
 import { equal, type Outcome, type ProjectDocument } from '@picreation/core'
 import { assetFields, settingsSchema, stepKind } from '@picreation/plugin-api'
 import { z } from 'zod'
+import { OWNER } from '../auth'
 import type { Contribution } from '../shared/api'
 import { FRAME, frameAround, readFrame } from '../shared/frame'
 import {
@@ -36,12 +37,12 @@ import type { Confirm, ToolContext, ToolDef, ToolResult } from './registry'
 
 export interface EditToolsOptions {
   views: Pick<Views, 'of' | 'active' | 'command'>
-  /** What the backends offer: a recipe is fitted to it and a line is checked against it, as on the page. */
-  catalog(): Offering
-  /** The recipe a new picture with `prompt` starts from: the person's defaults where the backend offers them. */
-  newRecipe(prompt: string): Recipe
-  /** Runs `model` on `backend` from now on, for the person too, as the 运行于 control does. */
-  runOn(model: string, backend: string): Promise<void>
+  /** What the backends offer `account`: a recipe is fitted to it and a line is checked against it, as on their page. */
+  catalog(account: string): Offering
+  /** The recipe a new picture with `prompt` starts from: `account`'s defaults where the backend offers them. */
+  newRecipe(prompt: string, account: string): Recipe
+  /** Runs `model` on `backend` from now on for `account`, as their 运行于 control does. */
+  runOn(model: string, backend: string, account: string): Promise<void>
   /** The name of `backend` when it runs on a machine billed by the time; undefined for any other. */
   billed(backend: string): string | undefined
   /** Makes ids for edit steps. */
@@ -77,6 +78,9 @@ function refusal(outcome: Extract<Outcome, { ok: false }>): KernelError {
 }
 
 /** The handle a record goes by: frames are `f`, everything else on the canvas a picture. */
+/** The person a call acts for, whose 运行于 choices it reads and keeps: the owner's when it names no one. */
+const personOf = (ctx: ToolContext): string => ctx.account ?? OWNER
+
 export const handleOf = (ctx: ToolContext, id: string): string =>
   ctx.handles.of(ctx.session.bus.document.nodes[id]?.type === FRAME ? 'f' : 'p', id)
 
@@ -341,10 +345,10 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     confirm: ({ pictures: wanted }) => billedPlaces(wanted.map((p) => p.runsOn)),
     async run({ pictures: wanted, beside }, ctx) {
       const doc = ctx.session.bus.document
-      const offering = catalog()
+      const offering = catalog(personOf(ctx))
       const placed = new Map<string, string>()
       const made = wanted.map(({ prompt, name, inputs, runsOn, ...fields }) => {
-        const recipe = fitted(newRecipe(prompt), given(fields), offering)
+        const recipe = fitted(newRecipe(prompt, personOf(ctx)), given(fields), offering)
         if (runsOn) {
           offers(offering, recipe.model, runsOn)
           placed.set(recipe.model, runsOn)
@@ -385,7 +389,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       const { ids } = write(ctx, 'canvas.paste', { nodes, edges }, sources) as { ids: string[] }
       ctx.handles.saw(ids, ctx.session.bus.rev)
       const lines = ids.map((id, i) => `${handleOf(ctx, id)} "${made[i]!.params.name}" (${describe(made[i]!.params.recipe!)})`)
-      return { text: `Added ${lines.join('; ')}. Nothing is made yet.${await runOn(placed)}` }
+      return { text: `Added ${lines.join('; ')}. Nothing is made yet.${await runOn(placed, personOf(ctx))}` }
     },
   }
 
@@ -422,7 +426,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     targets: ({ items }) => items,
     confirm: ({ runsOn }) => billedPlaces([runsOn]),
     async run({ items, prompt, runsOn, ...fields }, ctx) {
-      const offering = catalog()
+      const offering = catalog(personOf(ctx))
       const placed = new Map<string, string>()
       const result = each(items, (id) => {
         const p = pictureOf(ctx, id)
@@ -440,7 +444,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         write(ctx, 'image.setRecipe', { id, recipe: changed }, [id])
         return `${handleOf(ctx, id)}: set ${Object.keys(changed).join(', ')} (${describe(next)}).`
       })
-      return { ...result, text: result.text + (await runOn(placed)) }
+      return { ...result, text: result.text + (await runOn(placed, personOf(ctx))) }
     },
   }
 
@@ -454,8 +458,8 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
   }
 
   /** Keeps where each model of `placed` runs, and says so. */
-  async function runOn(placed: Map<string, string>): Promise<string> {
-    for (const [model, backend] of placed) await options.runOn(model, backend)
+  async function runOn(placed: Map<string, string>, account: string): Promise<string> {
+    for (const [model, backend] of placed) await options.runOn(model, backend, account)
     return [...placed].map(([model, backend]) => `\n${model} runs on ${backend} from now on.`).join('')
   }
 
@@ -498,7 +502,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         const fed = `${from} feeds ${to} as ${role}`
         const line = lines[0]
         if (line?.role !== role) {
-          const blocker = connectBlocker(doc, link.from, link.to, role, catalog(), line?.edge.id)
+          const blocker = connectBlocker(doc, link.from, link.to, role, catalog(personOf(ctx)), line?.edge.id)
           if (blocker) throw new KernelError('invalid', `${from} cannot feed ${to} as ${role}: ${blocker}`)
           if (line) write(ctx, 'edge.rewire', { id: line.edge.id, to: { node: link.to, port: role } }, [link.from, link.to])
           else write(ctx, 'edge.connect', { from: { node: link.from, port: OUT }, to: { node: link.to, port: role } }, [link.from, link.to])
