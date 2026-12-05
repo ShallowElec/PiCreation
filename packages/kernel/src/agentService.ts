@@ -12,7 +12,7 @@ import type { Ask } from './ask'
 import type { Contributions } from './contributions'
 import { accountOf, refusal } from './auth'
 import type { Session } from './session'
-import type { AgentState, AgentTurn, Receipt, ReceiptCounts } from './shared/agent'
+import { builtinAgent, type AgentState, type AgentTurn, type Receipt, type ReceiptCounts } from './shared/agent'
 import type { AgentPreferences } from './shared/api'
 import type { AskAnswer, AskDetail, AskOrigin, AskRequest } from './shared/ask'
 import type { Principal } from './shared/auth'
@@ -31,8 +31,9 @@ type AuthEvent = Parameters<Interaction['notify']>[0]
  */
 function agentOf(principal: Principal | undefined): Pick<Running, 'actor' | 'account' | 'accountName'> {
   const account = accountOf(principal)
-  if (principal?.account === undefined) return { actor: 'agent:builtin', account }
-  return { actor: `agent:${principal.account}`, account, accountName: principal.name }
+  const actor = builtinAgent(principal?.account)
+  if (principal?.account === undefined) return { actor, account }
+  return { actor, account, accountName: principal.name }
 }
 const RECEIPTS = 20
 /** How much of the prompt names the turn in the undo history. */

@@ -989,6 +989,11 @@ describe('a gateway naming the person a request is for', () => {
     expect([got, (body as Session).principal?.name]).toEqual([status, name])
   })
 
+  it("tells the person's page their account, by which their own agent's writes are known", async () => {
+    const { body } = await at(gated.url, TOKEN, person('小明', [...ROLES.member]), 'session')
+    expect((body as Session).principal.account).toBe('小明')
+  })
+
   it('never gives the person a scope the launch token lacks', async () => {
     const { body } = await at(gated.url, TOKEN, person('小明', ['view', 'sites']), 'session')
     expect((body as Session).principal.scopes).toEqual(['view'])

@@ -1,5 +1,13 @@
 /** What a page shows of the built-in agent: its login providers, the turns running and the receipts of the last turns. */
+import type { Actor } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
+
+/**
+ * Who the built-in agent acting for the person with `account` is in the history, the ledger and the broadcasts: on a
+ * single-user kernel, where no one has an account, one agent; on a server each person's own, so one person's agent is
+ * never taken for another's.
+ */
+export const builtinAgent = (account: string | undefined): Actor => (account === undefined ? 'agent:builtin' : `agent:${account}`)
 
 /** A way to log the built-in agent in, as the agent providers plugins declare it, and whether the person is. */
 export interface AgentProvider {
