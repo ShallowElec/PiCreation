@@ -124,6 +124,12 @@ export async function uploadProject(file: Blob): Promise<string> {
   return ((await answer(res)) as { upload: string }).upload
 }
 
+/** Sends a plugin archive to the server's worker, for its owner; returns the source `installPlugin` takes for it. */
+export async function uploadPluginArchive(file: Blob): Promise<string> {
+  const res = await fetch('plugin-archive', { method: 'POST', body: file })
+  return ((await answer(res)) as { source: string }).source
+}
+
 /** Listens for the event stream dropping, coming back, or its project pausing. */
 export function onConnection(listener: (state: Connection) => void): void {
   connection.add(listener)

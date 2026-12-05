@@ -11,6 +11,7 @@ import { writeAtomic } from '../project'
 import type { Cost } from '@picreation/plugin-api'
 import type { ServerInfo } from '../shared/api'
 import { SERVER_MACHINE, type KeyProtection, type MachineCap, type MachineInfo, type MachinesState } from '../shared/calls/machines'
+import type { PersonPlugin } from '../shared/calls/worker'
 import type { DownloadGroup } from '../shared/models'
 import { KernelError } from '../shared/rpc'
 import type { KeyVault } from '../ssh/keys'
@@ -62,9 +63,10 @@ export interface MachinesDeps {
   retryMs?: (attempt: number) => number
   /**
    * The worker of the server this kernel runs on, reached at `url` as a kernel client of it with `token`: the one
-   * machine, 服务器, made at start and connected whatever the preference, kept in no file, and told as it changes.
+   * machine, 服务器, made at start and connected whatever the preference, kept in no file, and told as it changes;
+   * `plugins` hears what it lists for this kernel to run (`personPlugins`) at each connection and after each change.
    */
-  server?: { url: string; token: string; changed(info: ServerInfo): void }
+  server?: { url: string; token: string; changed(info: ServerInfo): void; plugins(list: PersonPlugin[]): Promise<void> }
 }
 
 export class Machines {
@@ -188,7 +190,7 @@ export class Machines {
       shown: () => this.#tell(),
       log: this.#d.log,
       retryMs: this.#d.retryMs ?? backoff,
-      ...(this.#d.server ? { kernelClient: true } : {}),
+      ...(this.#d.server ? { kernelClient: true, personPlugins: this.#d.server.plugins } : {}),
     })
   }
 

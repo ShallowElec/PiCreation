@@ -52,7 +52,7 @@ import type { GatewayLink } from './gatewayLink'
 import type { KernelParts } from './parts'
 import { Grants } from './permissions'
 import { CATALOG_URL, PluginCatalog } from './pluginCatalog'
-import { PluginManager } from './pluginManager'
+import { personalCredentials, PluginManager } from './pluginManager'
 import { ProcessSupervisor } from './processes'
 import { PrefsStore } from './prefs'
 import { PROJECT_FILE } from './project'
@@ -88,6 +88,7 @@ import { viewRoutes } from './routes/view'
 import { thisMachine } from './runtimes'
 import { keyFile, keychainVault, peopleVaults, vaultWithoutKeychain, type Keychain, type SecretStore, type Vault } from './secrets'
 import type { Session } from './session'
+import { ServerAdmin } from './serverAdmin'
 import { Shares, type Access } from './shares'
 import { siteReader } from './sites/reader'
 import { SiteRegistry } from './sites/registry'
@@ -95,7 +96,16 @@ import { siteTools } from './sites/tools'
 import { SiteUpdates } from './sites/updates'
 import { SpendGate } from './spend'
 import type { AskAnswer, AskRequest } from './shared/ask'
-import { CALLS, type Api, type Channel, type Events, type History, type Preferences, type Settings } from './shared/api'
+import {
+  CALLS,
+  type Api,
+  type Channel,
+  type Events,
+  type History,
+  type Preferences,
+  type Session as SessionInfo,
+  type Settings,
+} from './shared/api'
 import { isPictureAsset, newPictureRecipe, runnableModels } from './shared/image'
 import type { DownloadsState, NetSettings } from './shared/models'
 import { onHosts } from './shared/sites'
@@ -113,7 +123,7 @@ import { registerReadTools } from './tools/read'
 import { registerRunTools } from './tools/run'
 import { ToolRegistry } from './tools/registry'
 import { Views } from './views'
-import { atMostEvery, listedByWorker, serverViews, sweepTakeovers, workerDispatch, workerRoutes } from './worker'
+import { atMostEvery, listedByWorker, personPlugins, serverViews, sweepTakeovers, workerDispatch, workerRoutes } from './worker'
 import { WorkerClients } from './workerClients'
 import { WorkerJobs } from './workerJobs'
 import { DownloadRequests } from './workerRequests'
@@ -228,9 +238,11 @@ export type KernelOptions = CommonOptions &
         /**
          * The worker of the server this kernel runs on, for a server's gateway (`principalHeader`), reached at `url` as a
          * kernel client of it with `token`: everything runs there, on its one machine, 服务器. The kernel installs no
-         * runtimes or Python environments, scans no model folders, watches no GPU and adds no machine of its own.
+         * runtimes or Python environments, scans no model folders, watches no GPU and adds no machine of its own. It runs
+         * only the plugins the worker lists for it (`personPlugins`), each at its first call. With `adminToken`, the
+         * admin's, an owner's page administers the worker through it (`serverAdmin.ts`).
          */
-        clientOf?: { url: string; token: string }
+        clientOf?: { url: string; token: string; adminToken?: string }
       }
     | {
         /**
@@ -249,6 +261,11 @@ export type KernelOptions = CommonOptions &
   )
 
 export interface Kernel extends Api {
+  /**
+   * Listens to one channel as a stream of `principal` hears it: an owner's hears what a server's worker says on the
+   * channels its kernel relays (`serverAdmin.ts`), and everyone else the kernel's own.
+   */
+  on<C extends Channel>(channel: C, listener: (payload: Events[C]) => void, principal?: Principal): () => void
   readonly version: string
   /** The path it is served under, `KernelOptions.base`. */
   readonly base: string
@@ -262,6 +279,11 @@ export interface Kernel extends Api {
   dispatch(name: string, args: unknown, ctx: CallContext): Promise<unknown>
   /** The file of one of the open project's assets; null for anything that is not an asset id. */
   assetPath(id: string): string | null
+  /**
+   * Sends a plugin archive, the body of `POST /plugin-archive` from an owner's page, to the worker of the server the
+   * kernel runs on; answers the source `installPlugin` takes for it. Refused where there is no such worker.
+   */
+  uploadPluginArchive(body: AsyncIterable<Uint8Array>, principal: Principal): Promise<string>
   /** Keeps a project bundle, the body of `POST /projects/import`, for `importProject`; returns its upload id. */
   uploadProject(body: AsyncIterable<Uint8Array>): Promise<string>
   /**
@@ -377,6 +399,19 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const emit = <C extends Channel>(channel: C, payload: Events[C]) => {
     for (const listener of listeners.get(channel) ?? []) (listener as (payload: Events[C]) => void)(payload)
   }
+  /** The plugins a worker lists for the kernels on its server (`personPlugins`). */
+  const personsNow = () =>
+    personPlugins({ plugins: plugins.info().plugins, contributions, backends, settings: (id) => prefs.value.plugins?.[id] ?? {} })
+  /** What a worker last told its clients it lists for them, but for the backends' catalogs, which change often. */
+  let toldPersons = ''
+  /** Tells a worker's clients when what it lists for them changed, as they then ask again; a kernel that is no worker tells none. */
+  const tellPersons = () => {
+    if (!options.worker) return
+    const now = JSON.stringify(personsNow().map(({ catalogs: _catalogs, ...plugin }) => plugin))
+    if (now === toldPersons) return
+    toldPersons = now
+    emit('pluginsChanged', null)
+  }
 
   let session: Session | null = null
   /** The folder of the project this kernel holds the lock of, the open one, and how to let go of it. */
@@ -470,6 +505,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     (plugin, account) => plugins.credentialsOf(plugin, account),
     (info) => {
       emit('backend', options.worker ? listedByWorker(info, library.list()) : info)
+      // A plugin's backends say they run in the cloud only once its process reports.
+      tellPersons()
       // A model's id follows its file once the library knows the file, as each backend reports it or the file is hashed.
       session?.renameModels()
       renameDefaultModel()
@@ -679,6 +716,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...(options.fakeBackend ? {} : { withheld: new Set([FAKE_PLUGIN]) }),
     pluginDirs: options.pluginDirs,
     allowUnlisted: options.allowUnlistedPlugins ?? false,
+    served: !!clientOf,
     project: () => session?.project.dir ?? null,
     health,
     requests,
@@ -720,9 +758,21 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       pluginTools.sync()
       pictureEdits.sync()
       emit('plugins', info)
+      tellPersons()
     },
     event: (event) => emit('plugin', event),
   })
+  // The machine's credentials of a plugin are the server's, kept by its worker (`personalCredentials`).
+  const machineCredentials = (plugin: string) => !personalCredentials(plugin, contributions, backends)
+  const serverAdmin = clientOf?.adminToken
+    ? new ServerAdmin({
+        url: clientOf.url,
+        token: clientOf.adminToken,
+        staging: dataDir,
+        machineCredentials,
+        log: (message) => logs.add('kernel', 'warn', message),
+      })
+    : null
   const kernelDist = options.kernelDist
   /** This app's worker bundle, which machines are installed and updated with; none for a kernel not started from its build. */
   const bundle = kernelDist
@@ -775,7 +825,19 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       else await s.spend()
     },
     budget: () => ownerPreferences().budget,
-    ...(clientOf ? { server: { ...clientOf, changed: (info) => emit('server', info) } } : {}),
+    ...(clientOf
+      ? {
+          server: {
+            url: clientOf.url,
+            token: clientOf.token,
+            changed: (info) => emit('server', info),
+            // Told to every page, whoever they are: each runs what the kernel runs.
+            plugins: async (list) => {
+              if (await plugins.served(list)) emit('pluginsChanged', null)
+            },
+          },
+        }
+      : {}),
   })
   const machineModels = new MachineModels({
     machine: (id) => machines.machine(id),
@@ -820,7 +882,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   // Built before the agent, whose state is read only once a stream is heard.
   const personal = personalViews({
     backend: (account) => backends.info(account),
-    credentials: (plugin, account) => plugins.credentialsInfo(plugin, account),
+    credentials: (plugin, account) =>
+      (serverAdmin && machineCredentials(plugin) ? serverAdmin.credentials(plugin) : undefined) ?? plugins.credentialsInfo(plugin, account),
     agent: (account) => agent.shown(account),
   })
   const asks = new Ask({
@@ -1099,7 +1162,19 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const refused = Object.fromEntries(
     Object.entries(clientOf ? SERVER_OWNED : {}).map(([name, why]) => [name, () => Promise.reject(new KernelError('unavailable', why))]),
   )
-  const { calls, dispatch } = bindCalls(CALLS, { ...handlers, ...refused })
+  const { calls, dispatch: answerHere } = bindCalls(CALLS, { ...handlers, ...refused })
+  // An owner's calls on the server's machine are its worker's to answer, as is what their page starts from of it.
+  const dispatch = serverAdmin
+    ? async (name: string, args: unknown, ctx: CallContext): Promise<unknown> => {
+        const forwarded = serverAdmin.forwarded(name, args, ctx)
+        if (forwarded) return serverAdmin.call(forwarded.name, forwarded.args, ctx.principal)
+        const answer = await answerHere(name, args, ctx)
+        if (name !== 'session') return answer
+        const started = serverAdmin.session(answer as SessionInfo, ctx.principal)
+        // The worker's plugins carry its own account's keys; a person sees theirs, as their stream shows them.
+        return { ...started, plugins: personal('plugins', started.plugins, { principal: ctx.principal, client: ctx.client }) }
+      }
+    : answerHere
   // What the people using a worker see of it, which every client hears as it changes, and each asks for with its own
   // accounts' places in line.
   const servedViews = jobs
@@ -1137,6 +1212,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
               requests: requested,
               usage,
               views: servedViews,
+              persons: personsNow,
               state: () => ({
                 backend: listedByWorker(backends.info(OWNER), library.list()),
                 models: { ...library.state(), updates: updates.current() },
@@ -1150,7 +1226,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
             }),
           ).dispatch,
           dispatch,
-          { clients: workerClients, queue, requests: requested },
+          { clients: workerClients, queue, requests: requested, files },
         )
       : dispatch
   const admin = bindCalls(
@@ -1161,7 +1237,9 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const kernel: Kernel = {
     version,
     base,
-    on(channel, listener) {
+    on(channel, listener, principal) {
+      const relayed = serverAdmin?.on(channel, listener, principal)
+      if (relayed) return relayed
       const set = listeners.get(channel) ?? new Set()
       listeners.set(channel, set)
       set.add(listener)
@@ -1174,6 +1252,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     dispatch: answer,
     importImage: importImage(parts),
     uploadProject: uploadProject(parts),
+    uploadPluginArchive: (body, principal) => {
+      if (!serverAdmin) return Promise.reject(new KernelError('not-found', '这个内核不在服务器上，插件包从本机的文件安装'))
+      return serverAdmin.putArchive(body, principal)
+    },
     connect: (client, principal) => clients.connect(client, principal),
     // While another project opens, none is, and nothing is there to undo.
     historyOf: (principal) => session?.history(actorOf(principal), accountOf(principal)) ?? {},
@@ -1208,6 +1290,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       jobs?.close()
       idle?.close()
       serverNews?.stop()
+      serverAdmin?.stop()
       clearInterval(sweeping)
       await remote.close()
       clearInterval(checking)
@@ -1329,6 +1412,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   // The server's models are its worker's, which its machine lists; this machine's folders are not looked through.
   if (!clientOf) await library.load()
   updates.start()
+  serverAdmin?.start()
   // The kernel serves this machine all the same, and the error says why the network is not.
   await remote
     .start()

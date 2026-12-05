@@ -347,6 +347,16 @@ export async function connect(): Promise<Store> {
   api.on('update', (update) => (store ? store.update(update) : early.push(update)))
   keepSlices((patch) => (store ? store.set(patch) : (earlySlices = { ...earlySlices, ...patch })))
   api.on('error', toast)
+  // What the kernel runs of the plugins is set as it starts; the gateway starts it again once no one is at it.
+  api.on('pluginsChanged', () =>
+    toast('管理员更新了插件，重新进入后生效', 60_000, {
+      label: '重新进入',
+      run: () => {
+        reloading = true
+        location.reload()
+      },
+    }),
+  )
   api.on(
     'project',
     ({ by, client: from }) =>

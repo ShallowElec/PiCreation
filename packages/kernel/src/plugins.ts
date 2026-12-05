@@ -19,13 +19,13 @@ export interface PluginProblem {
 
 /**
  * Reads every `<dir>/<plugin>/manifest.json` under the given folders. A folder that does not exist is skipped. An id
- * found twice keeps its first copy, except for a copy in `updates.installed` of a plugin in `updates.bundled`: the
- * catalog updates built-in plugins between app releases. With a higher version it replaces the bundled one, which is
+ * found twice keeps its first copy, except for a copy in one of `updates.installed` of a plugin in `updates.bundled`:
+ * the catalog updates built-in plugins between app releases. With a higher version it replaces the bundled one, which is
  * then listed in `shadowed`; otherwise a later app release has caught up with it, and it is listed in `superseded`.
  */
 export async function discoverPlugins(
   dirs: string[],
-  updates?: { bundled: string; installed: string },
+  updates?: { bundled: string; installed: readonly string[] },
 ): Promise<{ plugins: FoundPlugin[]; problems: PluginProblem[]; shadowed: FoundPlugin[]; superseded: FoundPlugin[] }> {
   const plugins: FoundPlugin[] = []
   const problems: PluginProblem[] = []
@@ -56,7 +56,7 @@ export async function discoverPlugins(
       }
       const { manifest } = result
       const earlier = plugins.find((p) => p.manifest.id === manifest.id)
-      const update = earlier !== undefined && bundled.has(earlier) && parent === updates?.installed
+      const update = earlier !== undefined && bundled.has(earlier) && !!updates?.installed.includes(parent)
       if (update && !newer(manifest.version, earlier.manifest.version)) {
         superseded.push({ manifest, dir })
         continue

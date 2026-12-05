@@ -13,7 +13,9 @@ import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import type { Choice, GenerateRequest, ModelEntry } from '@picreation/plugin-api'
 import { z } from 'zod'
+import { requireScope } from './auth'
 import type { Backends } from './backend'
+import type { Contributions } from './contributions'
 import { requestSchema, within, type Downloads } from './downloads'
 import type { FileStore } from './fileStore'
 import type { Gpu } from './gpu/probe'
@@ -21,13 +23,22 @@ import type { IdleShutdown } from './idleShutdown'
 import { Held, sweepTakeovers as sweepLockTakeovers, takeLock } from './lock'
 import { toldSchema, type ModelLibrary } from './modelLibrary'
 import { writeAtomic } from './project'
-import type { BackendInfo } from './shared/api'
+import type { BackendInfo, PluginInfo } from './shared/api'
 import { backendsCalls } from './shared/calls/backends'
 import { componentsCalls } from './shared/calls/components'
 import { downloadsCalls } from './shared/calls/downloads'
 import { modelsCalls } from './shared/calls/models'
 import { runtimesCalls } from './shared/calls/runtimes'
-import { mapInputs, OWNER, workerCalls, type Account, type AskedRequest, type ServerView, type WorkerState } from './shared/calls/worker'
+import {
+  mapInputs,
+  OWNER,
+  workerCalls,
+  type Account,
+  type AskedRequest,
+  type PersonPlugin,
+  type ServerView,
+  type WorkerState,
+} from './shared/calls/worker'
 import { entryOf } from './shared/models'
 import { KernelError, type CallContext, type Handlers } from './shared/rpc'
 import type { WorkerClients } from './workerClients'
@@ -71,7 +82,25 @@ const SERVED: ReadonlySet<string> = new Set([
   'savePluginSetting',
   'saveCredential',
   'enablePlugin',
+  // Its owner installs the plugins every kernel on its server loads, from the catalog or an archive sent to its store
+  // (`STORED`), never from a path, and browses its folders for the fields that name its paths, which only the owner,
+  // holding `own`, may.
+  'installPlugin',
+  'installFromCatalog',
+  'updatePlugin',
+  'removePlugin',
+  'listFolder',
+  'folderRoots',
 ])
+
+/** Whether a worker answers call `name` of the kernel's calls (`CALLS`). */
+export const servedByWorker = (name: string): boolean => SERVED.has(name)
+
+/** How `installPlugin` names an archive in the worker's store, by its SHA-256. */
+const STORED = /^store:([0-9a-f]{64})$/
+
+/** What a plugin declares that only its machine runs; a kernel on the server never runs a plugin that declares any. */
+const MACHINE_KINDS = ['components', 'pythonEnvs', 'starterPlans', 'mirrors', 'toolFolders'] as const
 
 /** The calls on a download (`downloadsCalls`) the account that asked for it may make, as well as the admin. */
 const REQUESTER_CALLS: ReadonlySet<string> = new Set(['pauseDownload', 'resumeDownload', 'cancelDownload', 'downloadFirst'])
@@ -149,11 +178,26 @@ export function checkAccount(clients: Pick<WorkerClients, 'accountsOf'>, ctx: Ca
 export function workerDispatch(
   own: Dispatch,
   kernel: Dispatch,
-  { clients, queue, requests }: { clients: Pick<WorkerClients, 'accountsOf'>; queue: Pick<Downloads, 'list'>; requests: DownloadRequests },
+  {
+    clients,
+    queue,
+    requests,
+    files,
+  }: {
+    clients: Pick<WorkerClients, 'accountsOf'>
+    queue: Pick<Downloads, 'list'>
+    requests: DownloadRequests
+    files: Pick<FileStore, 'has' | 'path'>
+  },
 ): Dispatch {
   return async (name, args, ctx) => {
     if (Object.hasOwn(workerCalls, name)) return own(name, args, ctx)
     if (!SERVED.has(name)) throw new KernelError('not-found', `a worker has no call ${name}`)
+    if (name === 'installPlugin') {
+      // Before the store is looked in, so a client that may not install learns nothing of what it holds.
+      requireScope(ctx.principal, 'admin')
+      return kernel(name, [await stored(files, args)], ctx)
+    }
     const id: unknown = REQUESTER_CALLS.has(name) && Array.isArray(args) ? args[0] : undefined
     if (typeof id !== 'string') return kernel(name, args, ctx)
     const requested = requests.find(id)?.account.id
@@ -166,6 +210,46 @@ export function workerDispatch(
     // In-process, as the call's own scope would refuse the requester's client.
     return kernel(name, args, owner !== undefined && mayName(clients, ctx, owner) ? {} : ctx)
   }
+}
+
+/**
+ * The archive in `files` that `installPlugin`'s one argument names (`STORED`), by its path there. Refused for anything
+ * else: a path could name any file of the machine's, such as one a model site downloaded.
+ */
+async function stored(files: Pick<FileStore, 'has' | 'path'>, args: unknown): Promise<string> {
+  const sha256 = Array.isArray(args) && args.length === 1 && typeof args[0] === 'string' ? STORED.exec(args[0])?.[1] : undefined
+  if (sha256 === undefined) throw new KernelError('invalid', '远程机器只安装插件目录里的插件，或先传到它那里的插件包')
+  if (!(await files.has([sha256])).length) throw new KernelError('not-found', '远程机器没有收到这个插件包')
+  return files.path(sha256)
+}
+
+/** The plugins a kernel on the worker's server runs itself, for its people (`personPlugins`). */
+export function personPlugins({
+  plugins,
+  contributions,
+  backends,
+  settings,
+}: {
+  plugins: Pick<PluginInfo, 'id' | 'version' | 'enabled' | 'state'>[]
+  contributions: Pick<Contributions, 'list'>
+  backends: Pick<Backends, 'inCloud' | 'reported'>
+  /** What the owner set for plugin `id`. */
+  settings(id: string): Record<string, unknown>
+}): PersonPlugin[] {
+  return plugins.flatMap(({ id, version, enabled, state }) => {
+    if (!enabled || state === 'blocked') return []
+    const declared = contributions.list('backends', { enabled: true }).filter((b) => b.plugin === id)
+    const person =
+      declared.length > 0
+        ? declared.every((b) => backends.inCloud(id, b.id))
+        : MACHINE_KINDS.every((kind) => !contributions.list(kind, { enabled: true }).some((e) => e.plugin === id))
+    if (!person) return []
+    const catalogs = declared.flatMap(({ id: backend }) => {
+      const catalog = backends.reported(backend)
+      return catalog ? [{ backend, catalog }] : []
+    })
+    return [{ id, version, settings: settings(id), catalogs }]
+  })
 }
 
 /**
@@ -289,6 +373,7 @@ export function workerRoutes({
   requests,
   usage,
   views,
+  persons,
 }: {
   version: string
   dataDir: string
@@ -306,6 +391,7 @@ export function workerRoutes({
   requests: DownloadRequests
   usage: Pick<WorkerUsage, 'totals' | 'estimate'>
   views: ServerViews
+  persons: () => PersonPlugin[]
 }): Handlers<typeof workerCalls> {
   /** The account a call of `ctx`'s is for: `given`, which a kernel client must name and may; the admin's are the owner's. */
   const accountFor = (given: Account | undefined, ctx: CallContext): Account => {
@@ -355,6 +441,7 @@ export function workerRoutes({
         view: await views.view((account) => mayName(clients, ctx, account)),
       }
     },
+    personPlugins: persons,
     storeHas: (sha256s) => files.has(sha256s),
     jobsSubmit: async (backend, request, key, account, ctx) => ({
       job: await jobs.submit(backend, request, key, callerOf(ctx.principal), accountFor(account, ctx)),

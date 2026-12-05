@@ -13,6 +13,8 @@ interface Request {
   kind: 'file' | 'folder'
   title: string
   many: boolean
+  /** For a field of the machine's, which needs `admin`, and on a server browses the machine its worker runs on. */
+  machine: boolean
   /** Only files with these extensions are offered. */
   extensions?: string[]
   done(paths: string[]): void
@@ -21,8 +23,8 @@ interface Request {
 let request: Request | null = null
 let next = 1
 const listeners = new Set<() => void>()
-/** The folder looked at last, where the next request starts. */
-let last: string | null = null
+/** The folder looked at last, where the next request starts: one for the machine's fields, one for the person's own. */
+const last: { machine: string | null; own: string | null } = { machine: null, own: null }
 
 function settle(paths: string[]): void {
   request?.done(paths)
@@ -61,14 +63,15 @@ const size = (bytes: number) =>
 
 function Browser({ request }: { request: Request }) {
   const [roots, setRoots] = useState<Place[]>([])
-  const [at, setAt] = useState<string | null>(last)
+  const where = request.machine ? 'machine' : 'own'
+  const [at, setAt] = useState<string | null>(last[where])
   const [folder, setFolder] = useState<Folder | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [selected, setSelected] = useState<string[]>([])
   const trail = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    void api.folderRoots().then(
+    void (request.machine ? api.folderRoots('machine') : api.folderRoots()).then(
       (places) => {
         setRoots(places)
         // At first the projects folder, where most things the app asks for are.
@@ -76,15 +79,15 @@ function Browser({ request }: { request: Request }) {
       },
       (error: unknown) => setProblem(String(error)),
     )
-  }, [])
+  }, [request.machine])
 
   useEffect(() => {
     if (!at) return
     let current = true
-    api.listFolder(at).then(
+    ;(request.machine ? api.listFolder(at, 'machine') : api.listFolder(at)).then(
       (listed) => {
         if (!current) return
-        last = listed.path
+        last[where] = listed.path
         setFolder(listed)
         setProblem(null)
         setSelected([])
@@ -94,7 +97,7 @@ function Browser({ request }: { request: Request }) {
     return () => {
       current = false
     }
-  }, [at])
+  }, [at, where, request.machine])
 
   useLayoutEffect(() => {
     const el = trail.current

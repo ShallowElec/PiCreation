@@ -4,7 +4,8 @@
  * and sound at `GET /assets/<id>` (with byte ranges, so a video can be sought without loading it all) and small
  * pictures at `GET /thumbs/<width>/<id>` in the widths of `THUMB_WIDTHS`, a running picture's newest preview at
  * `GET /previews/<node>`, imports as `POST /assets`, and the web UI itself from `webRoot`. A project bundle for
- * `importProject` is posted to `POST /projects/import`, which answers `{ upload }`.
+ * `importProject` is posted to `POST /projects/import`, which answers `{ upload }`; a plugin archive from an owner's page
+ * on a server, to `POST /plugin-archive`, which answers `{ source }` for `installPlugin` (`Kernel.uploadPluginArchive`).
  *
  * Downloads readied by `prepareDownload` are `GET /export/<id>/<file name>`, and the small pictures of a project in the
  * library `GET /library/<key>/thumbs/<width>/<id>`, by the key `listProjects` gave it. A plugin's page module and the
@@ -165,6 +166,9 @@ const BAD_TOKEN = '访问链接已过期或无效，请向项目所有者重新�
 const WRONG_CODE = '配对码不对，或已经失效。请在运行 PiCreation 的电脑上重新生成。'
 const TOO_MANY = '尝试次数太多，请一分钟后再试。'
 const TOO_LARGE_BUNDLE = '项目包超过 4 GB'
+/** The most a plugin archive sent from a page may be: plugins bring code, not models. */
+const PLUGIN_ARCHIVE_LIMIT = 256 * 1024 * 1024
+const TOO_LARGE_PLUGIN = '插件包超过 256 MB'
 const NO_AGENT_TOKEN = 'MCP 需要 Agent 令牌：Authorization: Bearer <令牌>'
 const MCP_ONLY = 'Agent 令牌只能用于 /mcp'
 const GATEWAY_ONLY = '只有网关能替别人访问内核'
@@ -280,11 +284,11 @@ export async function body(req: IncomingMessage, limit = Infinity): Promise<Buff
 }
 
 /** The request's body as it comes, ending in an error once it passes `limit` bytes. */
-async function* limited(req: IncomingMessage, limit: number): AsyncGenerator<Uint8Array> {
+async function* limited(req: IncomingMessage, limit: number, why = TOO_LARGE_BUNDLE): AsyncGenerator<Uint8Array> {
   let size = 0
   for await (const chunk of req) {
     size += (chunk as Buffer).length
-    if (size > limit) throw new TooLarge(TOO_LARGE_BUNDLE)
+    if (size > limit) throw new TooLarge(why)
     yield chunk as Buffer
   }
 }
@@ -577,17 +581,21 @@ export async function serve(
     res.write(': connected\n\n')
     const hearer = { principal, client: client ?? undefined }
     const stops = CHANNELS.filter((channel) => principal.scopes.includes(EVENTS[channel].scope)).map((channel) =>
-      kernel.on(channel, (payload) => {
-        if (!isFor(channel, payload, principal)) return
-        // A person channel's news is made for this principal and page, questions included. A change names the steps
-        // this principal's own undo and redo would take, which for anyone but the owner are only their own.
-        const shown = isPersonChannel(channel)
-          ? kernel.personal(channel, payload as Events[typeof channel], hearer)
-          : channel === 'update' && principal.kind !== 'owner'
-            ? { ...(payload as Update), history: kernel.historyOf(principal) }
-            : payload
-        res.write(`event: ${channel}\ndata: ${JSON.stringify(shown)}\n\n`)
-      }),
+      kernel.on(
+        channel,
+        (payload) => {
+          if (!isFor(channel, payload, principal)) return
+          // A person channel's news is made for this principal and page, questions included. A change names the steps
+          // this principal's own undo and redo would take, which for anyone but the owner are only their own.
+          const shown = isPersonChannel(channel)
+            ? kernel.personal(channel, payload as Events[typeof channel], hearer)
+            : channel === 'update' && principal.kind !== 'owner'
+              ? { ...(payload as Update), history: kernel.historyOf(principal) }
+              : payload
+          res.write(`event: ${channel}\ndata: ${JSON.stringify(shown)}\n\n`)
+        },
+        principal,
+      ),
     )
     const beat = setInterval(() => res.write(': keepalive\n\n'), KEEPALIVE_MS)
     const disconnect = client ? kernel.connect(client, principal) : null
@@ -883,6 +891,11 @@ export async function serve(
       // limit, which drops the connection: reading gigabytes more only to say no is worse.
       if (Number(req.headers['content-length']) > BUNDLE_LIMIT) return failCall(res, 413, 'invalid', TOO_LARGE_BUNDLE)
       return json(res, 200, { upload: await kernel.uploadProject(limited(req, BUNDLE_LIMIT)) })
+    }
+    if (req.method === 'POST' && pathname === '/plugin-archive') {
+      if (!allowed(res, principal, 'admin')) return
+      if (Number(req.headers['content-length']) > PLUGIN_ARCHIVE_LIMIT) return failCall(res, 413, 'invalid', TOO_LARGE_PLUGIN)
+      return json(res, 200, { source: await kernel.uploadPluginArchive(limited(req, PLUGIN_ARCHIVE_LIMIT, TOO_LARGE_PLUGIN), principal) })
     }
     if (!get) return fail(res, 405, 'not allowed')
     // The project library's thumbnails are by the keys `listProjects` gives, so they need what it needs.
