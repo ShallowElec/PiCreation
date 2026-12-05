@@ -23,7 +23,11 @@ import { Ask } from './ask'
 import type { AskRequest } from './shared/ask'
 import { SpendGate, type SpendOptions } from './spend'
 import { OWNER } from './auth'
-import type { Actor } from '@picreation/core'
+import { bindCalls } from './routes'
+import { runtimesRoutes } from './routes/runtimes'
+import { runtimesCalls } from './shared/calls/runtimes'
+import { undoAsking } from './undo'
+import { ROLES, type Principal } from './shared/auth'
 
 /** Each edit step that ran, as `step<input asset`. */
 let edits: string[] = []
@@ -131,6 +135,17 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
+/** A page of person `id`'s, who on a server's kernel is the person `account`. */
+const pageOf = (id: string, account?: string): Principal => ({
+  id,
+  name: id,
+  kind: 'person',
+  scopes: [...ROLES.member],
+  ...(account === undefined ? {} : { account }),
+  createdAt: 0,
+  expiresAt: null,
+})
+
 const params = (overrides: Partial<ImageParams['recipe'] & object> = {}): ImageParams => ({
   name: '灯塔',
   recipe: {
@@ -211,7 +226,7 @@ async function open(types: NodeTypeDef[] = APP_NODE_TYPES, using = backends, acc
   )
   sessions.push(session)
   const create = (p: ImageParams) => {
-    const outcome = session.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params: p } })
+    const outcome = session.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params: p } }, undefined)
     if (!outcome.ok) throw new Error(outcome.message)
     return (outcome.result as { id: string }).id
   }
@@ -275,7 +290,7 @@ describe('Session', () => {
   it('keeps a finished run when undo takes back the edit made before it', async () => {
     const { session, create, idle } = await open()
     const id = create(params())
-    session.execute({ command: 'image.setRecipe', args: { id, recipe: { steps: 8 } } })
+    session.execute({ command: 'image.setRecipe', args: { id, recipe: { steps: 8 } } }, undefined)
     session.runs.start([id])
     await idle()
     session.bus.undo({ actor: 'user' })
@@ -287,8 +302,8 @@ describe('Session', () => {
   it('changes only the recipe fields it is given, so an edit from an older copy keeps the newer ones', async () => {
     const { session, create } = await open()
     const id = create(params())
-    session.execute({ command: 'image.setRecipe', args: { id, recipe: { prompt: '新描述' } } })
-    session.execute({ command: 'image.setRecipe', args: { id, recipe: { tier: 'turbo' } } })
+    session.execute({ command: 'image.setRecipe', args: { id, recipe: { prompt: '新描述' } } }, undefined)
+    session.execute({ command: 'image.setRecipe', args: { id, recipe: { tier: 'turbo' } } }, undefined)
     expect(readImage(session.bus.document.nodes[id])?.recipe).toMatchObject({ prompt: '新描述', tier: 'turbo' })
   })
 
@@ -297,16 +312,19 @@ describe('Session', () => {
     const [a, b] = [create(params()), create(params())]
     session.runs.start([a, b])
     await idle()
-    session.execute({
-      command: 'image.like',
-      args: {
-        items: [
-          { id: a, index: 0 },
-          { id: b, index: 1 },
-        ],
-        liked: true,
+    session.execute(
+      {
+        command: 'image.like',
+        args: {
+          items: [
+            { id: a, index: 0 },
+            { id: b, index: 1 },
+          ],
+          liked: true,
+        },
       },
-    })
+      undefined,
+    )
     const liked = (id: string) => readImage(session.bus.document.nodes[id])?.results.map((r) => r.liked ?? false)
     expect([liked(a), liked(b)]).toEqual([
       [true, false],
@@ -322,13 +340,16 @@ describe('Session', () => {
   it('pastes pictures fed by a picture already there, and one undo takes the pictures and their lines back', async () => {
     const { session, create } = await open()
     const source = create(params())
-    const outcome = session.execute({
-      command: 'canvas.paste',
-      args: {
-        nodes: ['a', 'b'].map((key) => ({ key, type: IMAGE, position: { x: 0, y: 0 }, params: params() })),
-        edges: ['a', 'b'].map((to) => ({ from: source, to, port: 'init', fromPort: 'image' })),
+    const outcome = session.execute(
+      {
+        command: 'canvas.paste',
+        args: {
+          nodes: ['a', 'b'].map((key) => ({ key, type: IMAGE, position: { x: 0, y: 0 }, params: params() })),
+          edges: ['a', 'b'].map((to) => ({ from: source, to, port: 'init', fromPort: 'image' })),
+        },
       },
-    })
+      undefined,
+    )
     if (!outcome.ok) throw new Error(outcome.message)
     const edges = () => Object.values(session.bus.document.edges)
     expect(edges().map((e) => e.from.node)).toEqual([source, source])
@@ -340,12 +361,15 @@ describe('Session', () => {
   it('moves a line to another picture as one step that undo puts back where it was', async () => {
     const { session, create } = await open()
     const [a, b, c] = [create(params()), create(params()), create(params())]
-    const connected = session.execute({
-      command: 'edge.connect',
-      args: { from: { node: a, port: 'image' }, to: { node: b, port: 'reference' } },
-    })
+    const connected = session.execute(
+      {
+        command: 'edge.connect',
+        args: { from: { node: a, port: 'image' }, to: { node: b, port: 'reference' } },
+      },
+      undefined,
+    )
     const edge = (connected.ok && (connected.result as { id: string }).id) || ''
-    session.execute({ command: 'edge.rewire', args: { id: edge, to: { node: c, port: 'init' } } })
+    session.execute({ command: 'edge.rewire', args: { id: edge, to: { node: c, port: 'init' } } }, undefined)
     expect(session.bus.document.edges[edge]?.to).toEqual({ node: c, port: 'init' })
     session.bus.undo({ actor: 'user' })
     expect(session.bus.document.edges[edge]?.to).toEqual({ node: b, port: 'reference' })
@@ -357,7 +381,7 @@ describe('Session', () => {
   ])('refuses %s instead of hiding the picture', async (_, command, args) => {
     const { session, create } = await open()
     const id = create(params())
-    const outcome = session.execute({ command, args: args(id) })
+    const outcome = session.execute({ command, args: args(id) }, undefined)
     expect(outcome).toMatchObject({ ok: false, message: expect.stringContaining('图的参数不对') })
     expect(readImage(session.bus.document.nodes[id])).not.toBeNull()
   })
@@ -378,23 +402,26 @@ describe('Session', () => {
       migrate: (p, from) => (from === 1 ? { count: p['n'] } : p),
     }
     const first = (await open()).session
-    first.execute({ command: 'node.create', args: { type: box.type, position: { x: 0, y: 0 }, params: { n: 3 } } })
+    first.execute({ command: 'node.create', args: { type: box.type, position: { x: 0, y: 0 }, params: { n: 3 } } }, undefined)
     await first.flush()
     const second = (await open([...APP_NODE_TYPES, box])).session
     const [raised] = Object.values(second.bus.document.nodes)
     expect(raised).toMatchObject({ params: { count: 3 }, version: 2 })
     // A move saves the project; opened again, its nodes are at their types' versions and are not raised a second time.
-    second.execute({ command: 'node.move', args: { moves: [{ id: raised!.id, position: { x: 9, y: 0 } }] } })
+    second.execute({ command: 'node.move', args: { moves: [{ id: raised!.id, position: { x: 9, y: 0 } }] } }, undefined)
     await second.flush()
     expect(Object.values((await open([...APP_NODE_TYPES, box])).session.bus.document.nodes)).toMatchObject([{ params: { count: 3 } }])
   })
 
   it('refuses a saved view whose area has no width, saying why', async () => {
     const { session } = await open()
-    const outcome = session.execute({
-      command: 'node.create',
-      args: { type: VIEW, position: { x: 0, y: 0 }, params: { name: '视图 1', w: 0, h: 800, order: 1 } },
-    })
+    const outcome = session.execute(
+      {
+        command: 'node.create',
+        args: { type: VIEW, position: { x: 0, y: 0 }, params: { name: '视图 1', w: 0, h: 800, order: 1 } },
+      },
+      undefined,
+    )
     expect(outcome).toMatchObject({ ok: false, message: expect.stringContaining('视图的参数不对：w') })
     expect(session.bus.document.nodes).toEqual({})
   })
@@ -402,7 +429,7 @@ describe('Session', () => {
   it('keeps a saved view in the project when it is opened again', async () => {
     const first = (await open()).session
     const saved = { type: VIEW, position: { x: -400, y: 120 }, params: { name: '海边', w: 1600, h: 900, order: 1 } }
-    expect(first.execute({ command: 'node.create', args: saved })).toMatchObject({ ok: true })
+    expect(first.execute({ command: 'node.create', args: saved }, undefined)).toMatchObject({ ok: true })
     await first.flush()
     expect(Object.values((await open()).session.bus.document.nodes)).toMatchObject([saved])
   })
@@ -709,7 +736,7 @@ describe('Session', () => {
       const { session, create } = await open(APP_NODE_TYPES, backends, true)
       const id = create(params())
       const set = (change: Partial<ImageParams>) => ({ command: 'node.setParams', args: { id, params: change } })
-      session.execute(set({ name: '夜景' }), ann.actor, ann.account)
+      session.execute(set({ name: '夜景' }), pageOf('ann', 'ann'))
       session.bus.execute({
         ...set({ size: 300 }),
         actor: 'agent:ann',
@@ -717,12 +744,39 @@ describe('Session', () => {
         turnLabel: 'Agent：放大',
         ...session.stepAccount('ann'),
       })
-      session.execute(set({ name: '雪景' }), bob.actor, bob.account)
+      session.execute(set({ name: '雪景' }), pageOf('bob', 'bob'))
       session.bus.undoByAccount('ann', { actor: ann.actor })
       expect([session.history(ann.actor, ann.account), session.history(bob.actor, bob.account)]).toEqual([
         { undo: '修改', redo: 'Agent：放大' },
         { undo: '修改', redo: undefined },
       ])
+    })
+
+    it("takes back a fix a person applied to a picture with that person's undo, and not with another's", async () => {
+      const { session, create } = await open(APP_NODE_TYPES, backends, true)
+      const id = create(params())
+      vi.spyOn(session.runs, 'fix').mockReturnValue({ label: '改小后重试', action: { kind: 'recipe', recipe: { width: 64 } } })
+      const unused = () => expect.fail('not used by a recipe fix')
+      const { dispatch } = bindCalls(
+        runtimesCalls,
+        runtimesRoutes({
+          envs: { list: () => [], install: unused, cancel: unused, remove: unused, repair: unused, rollback: unused },
+          contributions: { get: unused },
+          gpuArbiter: { free: unused },
+          gpuMonitor: { state: unused },
+          current: () => session,
+          plugins: { saveSetting: unused },
+          spend: { run: async () => ({}) },
+          machineModels: { download: unused },
+        }),
+      )
+      await dispatch('applyFix', [id, 0], { principal: pageOf('ann', 'ann'), client: 'page' })
+      const undo = (account: string) =>
+        undoAsking({ bus: () => session.bus, ask: unused, ...session.stepAccount(account) }, `user:${account}`, undefined)
+      expect(await undo('bob')).toMatchObject({ ok: false })
+      expect(readImage(session.bus.document.nodes[id])?.recipe?.width).toBe(64)
+      expect(await undo('ann')).toMatchObject({ ok: true })
+      expect(readImage(session.bus.document.nodes[id])?.recipe?.width).toBe(96)
     })
 
     it('refuses to start a run that names no account, and queues nothing', async () => {
@@ -748,7 +802,7 @@ describe('Session', () => {
       const id = opened.create(params({ count: 1, ...recipe }))
       opened.session.runs.start([id])
       await opened.idle()
-      opened.session.execute({ command: 'image.setSteps', args: { id, steps } })
+      opened.session.execute({ command: 'image.setSteps', args: { id, steps } }, undefined)
       const run = async () => {
         opened.session.runSteps(id)
         await opened.idle()
@@ -767,9 +821,9 @@ describe('Session', () => {
     it('refuses the second of two pages setting steps from one revision, naming the first, and keeps the first', async () => {
       const { session, id, image } = await edited([])
       const from = session.bus.rev
-      const set = (sid: string, actor: Actor) =>
-        session.execute({ command: 'image.setSteps', args: { id, steps: [step(sid)] }, baseRev: from }, actor)
-      expect([set('a', 'user:p1'), set('b', 'user:p2')]).toMatchObject([{ ok: true }, { ok: false, code: 'stale', by: 'user:p1' }])
+      const set = (sid: string, person: string) =>
+        session.execute({ command: 'image.setSteps', args: { id, steps: [step(sid)] }, baseRev: from }, pageOf(person))
+      expect([set('a', 'p1'), set('b', 'p2')]).toMatchObject([{ ok: true }, { ok: false, code: 'stale', by: 'user:p1' }])
       expect(image()?.steps.map((s) => s.id)).toEqual(['a'])
     })
 
@@ -786,7 +840,7 @@ describe('Session', () => {
 
     it('refuses steps that are not steps, as for any picture params', async () => {
       const { session, id } = await edited([])
-      const outcome = session.execute({ command: 'image.setSteps', args: { id, steps: [{ id: 'x', on: true, kind: 'blur' }] } })
+      const outcome = session.execute({ command: 'image.setSteps', args: { id, steps: [{ id: 'x', on: true, kind: 'blur' }] } }, undefined)
       expect(outcome).toMatchObject({ ok: false, message: expect.stringContaining('图的参数不对') })
     })
 
@@ -796,7 +850,7 @@ describe('Session', () => {
       await run()
       const a = image()?.outputs['a']?.asset
       expect(edits).toEqual([`a<${made}`, `b<${a}`])
-      session.execute({ command: 'image.setSteps', args: { id, steps: [step('a'), step('b', FREE, { brightness: 0.5 })] } })
+      session.execute({ command: 'image.setSteps', args: { id, steps: [step('a'), step('b', FREE, { brightness: 0.5 })] } }, undefined)
       await run()
       expect(edits.slice(2)).toEqual([`b<${a}`])
       expect(shownResult(image()!)?.asset).toBe(image()?.outputs['b']?.asset)
@@ -840,7 +894,7 @@ describe('Session', () => {
     it('makes a picture fed by this one out of date when a step makes a new output', async () => {
       const { session, create, idle, id, run } = await edited([step('a')])
       const fed = create(params({ count: 1 }))
-      session.execute({ command: 'edge.connect', args: { from: { node: id, port: 'image' }, to: { node: fed, port: 'init' } } })
+      session.execute({ command: 'edge.connect', args: { from: { node: id, port: 'image' }, to: { node: fed, port: 'init' } } }, undefined)
       session.runs.start([fed])
       await idle()
       expect(freshness(session.bus.document, fed)).toBe('fresh')
@@ -852,7 +906,7 @@ describe('Session', () => {
       const { session, id, run } = await edited([step('a'), step('u', PAID)])
       await run()
       expect(projectCost(session.bus.document)).toEqual([yuan(0.5)])
-      session.execute({ command: 'image.setSteps', args: { id, steps: [step('a')] } })
+      session.execute({ command: 'image.setSteps', args: { id, steps: [step('a')] } }, undefined)
       expect(projectCost(session.bus.document)).toEqual([])
     })
 
@@ -897,7 +951,7 @@ describe('Session', () => {
     it('leaves the steps whose outputs are current out of the estimate', async () => {
       const { session, id, run } = await edited([step('a', PAID), step('b', PAID)], { model: 'cloud' })
       await run()
-      session.execute({ command: 'image.setSteps', args: { id, steps: [step('a', PAID), step('b', PAID, { brightness: 1 })] } })
+      session.execute({ command: 'image.setSteps', args: { id, steps: [step('a', PAID), step('b', PAID, { brightness: 1 })] } }, undefined)
       expect(await session.estimate(id, 'steps')).toEqual([yuan(0.5)])
     })
 
@@ -973,7 +1027,7 @@ describe('Session', () => {
       const clip = await session.project.putFile(await mp4('clip.mp4'))
       const video = { kind: 'video' as const, asset: clip, width: 96, height: 64, duration: 4, fps: 24 }
       const id = create({ ...params({ output: 'video' }), results: [video] })
-      session.execute({ command: 'image.setSteps', args: { id, steps: [step('a')] } })
+      session.execute({ command: 'image.setSteps', args: { id, steps: [step('a')] } }, undefined)
       session.runSteps(id)
       await idle()
       expect(read).toEqual([video])
@@ -1112,10 +1166,13 @@ describe('Session.fillRefs', () => {
   it('keeps a model picked while the files downloaded, and adds only the LoRAs the recipe lacks', async () => {
     const { session, create } = await open()
     const id = create(params({ model: 'V5.1 (VAE)', refs }))
-    session.execute({
-      command: 'image.setRecipe',
-      args: { id, recipe: { model: 'local:other', loras: [{ id: 'lora:ink', strength: 1 }] } },
-    })
+    session.execute(
+      {
+        command: 'image.setRecipe',
+        args: { id, recipe: { model: 'local:other', loras: [{ id: 'lora:ink', strength: 1 }] } },
+      },
+      undefined,
+    )
     session.fillRefs(offering(true), downloaded)
     expect(readImage(session.bus.document.nodes[id])?.recipe).toMatchObject({
       model: 'local:other',
@@ -1129,7 +1186,7 @@ describe('Session.fillRefs', () => {
   it('keeps a model picked while the files downloaded once no backend offers it any more', async () => {
     const { session, create } = await open()
     const id = create(params({ model: 'V5.1 (VAE)', refs }))
-    session.execute({ command: 'image.setRecipe', args: { id, recipe: { model: 'local:other' } } })
+    session.execute({ command: 'image.setRecipe', args: { id, recipe: { model: 'local:other' } } }, undefined)
     session.fillRefs(offering(true), downloaded)
     session.fillRefs(offering(true, false), downloaded)
     expect(readImage(session.bus.document.nodes[id])?.recipe?.model).toBe('local:other')

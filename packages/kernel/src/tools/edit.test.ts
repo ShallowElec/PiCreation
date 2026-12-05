@@ -166,7 +166,7 @@ async function setup(answer: AskAnswer['action'] = 'accept') {
     )
   }
   const user = (command: string, args: unknown) => {
-    const outcome = session.execute({ command, args })
+    const outcome = session.execute({ command, args }, undefined)
     if (!outcome.ok) throw new Error(outcome.message)
     return outcome.result as { id: string }
   }

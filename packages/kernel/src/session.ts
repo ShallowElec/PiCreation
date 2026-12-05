@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { builtinCommands, CommandBus, type Actor, type Effect, type Invocation, type Outcome } from '@picreation/core'
 import type { History, PipelineInfo, Request, RunState, Update } from './shared/api'
+import type { Principal } from './shared/auth'
 import type { ObjectPoint } from './shared/calls/document'
 import {
   currentInputs,
@@ -43,7 +44,7 @@ import type { Spend } from './spend'
 import type { NodeTypes } from './nodeTypes'
 import type { Project } from './project'
 import { RunQueue, type Run, type RunKind, type RunOrigin } from './runs'
-import { isPerson } from './auth'
+import { accountOf, actorOf, isPerson } from './auth'
 import { readiness } from './shared/readiness'
 import { KernelError } from './shared/rpc'
 
@@ -209,9 +210,14 @@ export class Session {
     return EFFECTS.get(id)
   }
 
-  /** Runs a request from a page as `actor` (`actorOf` its principal), for the person `account` (`accountOf` it). */
-  execute({ command, args, baseRev }: Request, actor: Actor = 'user', account?: string): Outcome {
-    return this.bus.execute({ command, args, actor, ...(baseRev === undefined ? {} : { baseRev }), ...this.stepAccount(account) })
+  /**
+   * Runs a request from a page of `principal`'s, as them (`actorOf`) and for their person (`accountOf`); undefined is
+   * an in-process caller, which is the owner. It has no default: a step left without its person on a server's kernel
+   * is one nobody's undo takes.
+   */
+  execute({ command, args, baseRev }: Request, principal: Principal | undefined): Outcome {
+    const by = { actor: actorOf(principal), ...this.stepAccount(accountOf(principal)) }
+    return this.bus.execute({ command, args, ...by, ...(baseRev === undefined ? {} : { baseRev }) })
   }
 
   /** Redoes as `actor`, for the person `account`, what `history(actor, account)` names. */

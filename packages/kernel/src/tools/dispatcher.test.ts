@@ -129,7 +129,10 @@ async function setup(answer: AskAnswer['action'] = 'accept', price = 0.5, via?: 
     await Ledger.open(join(dir, 'agent', 'ledger.jsonl'), (e) => expect.fail(e)),
   )
   const add = () => {
-    const outcome = session.execute({ command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '灯塔' } } })
+    const outcome = session.execute(
+      { command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '灯塔' } } },
+      undefined,
+    )
     if (!outcome.ok) throw new Error(outcome.message)
     return (outcome.result as { id: string }).id
   }

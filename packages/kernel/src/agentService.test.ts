@@ -291,7 +291,7 @@ describe('AgentService', () => {
       '灯塔',
     )
     const params = { name: '灯塔', recipe, results: [], current: 0, size: 260, steps: [], outputs: {} }
-    session.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } })
+    session.execute({ command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } }, undefined)
     const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
     await expect.poll(async () => (await receipt(turn)).counts).toEqual({ created: 2, changed: 1, generated: 1 })
   })
@@ -306,7 +306,7 @@ describe('AgentService', () => {
       },
     ])
     const { agent, session, receipt } = await setup({ models })
-    person = () => void session.execute({ command: 'node.delete', args: { ids: ['node-2'] } })
+    person = () => void session.execute({ command: 'node.delete', args: { ids: ['node-2'] } }, undefined)
     const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
     expect((await receipt(turn)).counts).toEqual({ created: 1, changed: 0, generated: 0 })
     expect(Object.keys(session.bus.document.nodes)).toEqual(['node-1'])

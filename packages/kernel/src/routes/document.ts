@@ -95,7 +95,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         // The person agreed to delete pictures of the project they were shown, not of one opened meanwhile.
         if (now !== s) return { ok: false, code: 'stale', message: 'another project opened while the person was asked', rev: now.bus.rev }
       }
-      return s.execute(request, actorOf(ctx.principal), account)
+      return s.execute(request, ctx.principal)
     },
     undo: (baseRev, ctx) => undoAsking(undoing(ctx.principal), actorOf(ctx.principal), ctx.client, undefined, baseRev),
     redo: (baseRev, ctx) => current().redo(actorOf(ctx.principal), baseRev, accountOf(ctx.principal)),

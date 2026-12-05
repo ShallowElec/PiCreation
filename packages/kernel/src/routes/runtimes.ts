@@ -1,4 +1,4 @@
-import { accountOf, actorOf, originOf, requireScope } from '../auth'
+import { accountOf, originOf, requireScope } from '../auth'
 import type { Contributions } from '../contributions'
 import type { GpuArbiter } from '../gpu/arbiter'
 import type { GpuMonitor } from '../gpu/monitor'
@@ -80,7 +80,7 @@ export function runtimesRoutes({
       if (action.kind === 'free') await gpuArbiter.free(action.plugin)
       else if (action.kind === 'setting') await plugins.saveSetting(action.plugin, action.setting, action.value)
       else {
-        const outcome = session.execute({ command: 'image.setRecipe', args: { id: node, recipe: action.recipe } }, actorOf(ctx.principal))
+        const outcome = session.execute({ command: 'image.setRecipe', args: { id: node, recipe: action.recipe } }, ctx.principal)
         if (!outcome.ok) throw new KernelError('refused', outcome.message)
       }
       // As `run` starts a picture: whoever reaches this call is the person.
