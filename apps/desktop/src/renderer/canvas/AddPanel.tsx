@@ -1,0 +1,317 @@
+/**
+ * The 2D canvas's one add panel (addRows.ts says what it lists), and the menus a right-click on a card or a wire opens.
+ * Both sit over the canvas at the point they opened from, kept inside the window, and hold the keys while they show.
+ */
+import type { Role } from '@picreation/kernel/shared/image'
+import { roleHue } from '@picreation/kernel/shared/roles'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+import * as icon from '../icons'
+import { isEnter } from '../keys'
+import { holdModal } from '../modal'
+import { useKeymap, useWhenContext } from '../registry'
+import { holds, useStore, type Store } from '../store'
+import { Chip, Stat } from '../ui/labels'
+import { addRows, chipsOf, rolesAsked, SECTIONS, shownRows, type AddFrom, type AddRow, type Category } from './addRows'
+import type { Point } from './camera'
+import { portName } from './wires'
+
+/** The panel's width and its greatest height. */
+export const PANEL = { w: 340, h: 460 }
+const CARD_W = 260
+const GAP = 8
+
+const TILES: Record<AddRow['tile'], () => ReactNode> = {
+  image: icon.Picture,
+  video: icon.Film,
+  frame: icon.Frame,
+  plugin: icon.Plugin,
+  step: icon.Pencil,
+  command: icon.Spark,
+  paste: icon.Copy,
+}
+const RUNS_ON: Record<NonNullable<AddRow['runsOn']>, { name: string; Icon: () => ReactNode }> = {
+  local: { name: '本机', Icon: () => <icon.Monitor /> },
+  cloud: { name: '平台', Icon: icon.Globe },
+  machine: { name: '远程机器', Icon: () => <icon.Machine /> },
+}
+
+/** `at` (on the canvas's screen) moved in as far as a box of `size` needs to stay `GAP` inside `room`. */
+const inside = (at: Point, size: { w: number; h: number }, room: { w: number; h: number }): Point => ({
+  x: Math.max(GAP, Math.min(at.x, room.w - size.w - GAP)),
+  y: Math.max(GAP, Math.min(at.y, room.h - size.h - GAP)),
+})
+
+/** Closes on a press anywhere outside `ref`'s element, and holds the canvas's keys while open. */
+function useDismiss(ref: { current: HTMLElement | null }, close: () => void) {
+  useEffect(() => holdModal('add'), [])
+  useEffect(() => {
+    const outside = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) close()
+    }
+    window.addEventListener('pointerdown', outside, true)
+    return () => window.removeEventListener('pointerdown', outside, true)
+  }, [ref, close])
+}
+
+/**
+ * The add panel opened `from` somewhere, at `at` on the canvas whose size is `room`. `pick` does what a row does, with
+ * the role chosen in the row of roles a wire let go on empty canvas asks for.
+ */
+export function AddPanel({
+  store,
+  from,
+  at,
+  room,
+  solo,
+  close,
+  pick,
+}: {
+  store: Store
+  from: AddFrom
+  at: Point
+  room: { w: number; h: number }
+  /** The one picture selected, whose edit steps it lists. */
+  solo: string | null
+  close(): void
+  pick(row: AddRow, role: Role): void
+}) {
+  const doc = useStore(store, (s) => s.doc)
+  const backend = useStore(store, (s) => s.backend)
+  const { entries } = useStore(store, (s) => s.contributions)
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const recent = useStore(store, (s) => s.recentAdds)
+  const context = useWhenContext(store)
+  const keymap = useKeymap(store)
+  const [query, setQuery] = useState('')
+  const [category, setCategory] = useState<Category | 'all'>('all')
+  const asked = rolesAsked(doc, from)
+  const [role, setRole] = useState<Role>(from.from === 'input' ? from.role : 'reference')
+  const [active, setActive] = useState(0)
+  const [now] = useState(() => Date.now())
+  const rows = useMemo(
+    () => addRows({ from, mayEdit, doc, backend, entries, context, keymap, solo, query, role, now }),
+    [from, mayEdit, doc, backend, entries, context, keymap, solo, query, role, now],
+  )
+  const shown = shownRows(rows, category, query, recent)
+  const current = shown[Math.min(active, shown.length - 1)]?.row
+  const ref = useRef<HTMLDivElement>(null)
+  const activeRow = useRef<HTMLButtonElement>(null)
+  useDismiss(ref, close)
+  // In braces: Chromium's scrollIntoView now returns a promise, which React would take for the effect's cleanup.
+  useEffect(() => {
+    activeRow.current?.scrollIntoView({ block: 'nearest' })
+  }, [active])
+
+  const choose = (row: AddRow | undefined) => row && !row.disabled && pick(row, role)
+  const keys = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      const n = shown.length
+      if (n) setActive((a) => (Math.min(a, n - 1) + (e.key === 'ArrowDown' ? 1 : -1) + n) % n)
+    } else if (isEnter(e)) choose(current)
+    else if (e.key === 'Tab') {
+      e.preventDefault()
+      if (current) setQuery(current.name)
+    } else if (e.key === 'Escape') {
+      // One step out at a time: the words typed, then the chip, then the panel.
+      e.stopPropagation()
+      if (query) setQuery('')
+      else if (category !== 'all') setCategory('all')
+      else close()
+    }
+  }
+  const narrow = (next: () => void) => {
+    next()
+    setActive(0)
+  }
+
+  const box = inside(at, PANEL, room)
+  // Beside the panel on the right, or on its left where the window has no room.
+  const cardLeft = box.x + PANEL.w + GAP + CARD_W <= room.w - GAP ? PANEL.w + GAP : -CARD_W - GAP
+  let section: string | null = null
+  return (
+    <div ref={ref} className="add-panel" style={{ left: box.x, top: box.y } as CSSProperties} role="dialog" aria-label="添加">
+      <input
+        className="add-search"
+        autoFocus
+        value={query}
+        placeholder="搜索节点、模型、步骤、命令"
+        aria-label="搜索节点、模型、步骤、命令"
+        onChange={(e) => narrow(() => setQuery(e.target.value))}
+        onKeyDown={keys}
+      />
+      {asked.length > 0 && (
+        <div className="add-roles" role="radiogroup" aria-label="接为">
+          {asked.map((r) => (
+            <button
+              key={r}
+              role="radio"
+              aria-checked={r === role}
+              className={r === role ? 'on' : ''}
+              style={{ '--hue': roleHue[r] } as CSSProperties}
+              onClick={() => narrow(() => setRole(r))}
+            >
+              <span className="role-dot" />
+              {portName[r]}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="add-chips">
+        {chipsOf(rows).map(([c, name]) => (
+          <Chip key={c} selected={c === category} onClick={() => narrow(() => setCategory(c))}>
+            {name}
+          </Chip>
+        ))}
+      </div>
+      <div className="add-list" role="listbox" aria-label="可以添加的">
+        {shown.length === 0 && <p className="add-none">{query ? '没有找到' : '这里没有可以添加的'}</p>}
+        {shown.map(({ row, section: s }, i) => {
+          const label = s !== section && SECTIONS[s]
+          section = s
+          const Tile = TILES[row.tile]
+          const where = row.runsOn && RUNS_ON[row.runsOn]
+          return (
+            <div key={`${s} ${row.key}`} className="add-group">
+              {label && <h4>{label}</h4>}
+              <button
+                ref={row === current ? activeRow : undefined}
+                role="option"
+                aria-selected={row === current}
+                aria-disabled={!!row.disabled}
+                aria-label={row.disabled ? `${row.name}：${row.disabled}` : row.name}
+                className={`add-item tile-${row.tile}${row === current ? ' on' : ''}`}
+                onPointerMove={() => i !== active && setActive(i)}
+                onClick={() => choose(row)}
+              >
+                <span className="add-tile">
+                  <Tile />
+                </span>
+                <span className="add-name">{row.name}</span>
+                {row.disabled ? (
+                  <small className="add-why">{row.disabled}</small>
+                ) : where ? (
+                  <span className="add-where" title={`运行于${where.name}`}>
+                    <where.Icon />
+                  </span>
+                ) : (
+                  row.hint && <kbd>{row.hint}</kbd>
+                )}
+              </button>
+            </div>
+          )
+        })}
+      </div>
+      <footer className="add-footer">
+        <span>
+          <kbd>↑↓</kbd>选择
+        </span>
+        <span>
+          <kbd>↵</kbd>添加
+        </span>
+        <span>
+          <kbd>Esc</kbd>关闭
+        </span>
+      </footer>
+      {current && <AboutCard row={current} left={cardLeft} />}
+    </div>
+  )
+}
+
+/** What the active row is, beside the panel: a preview, a line on it, what a model can do, where it runs and its price. */
+function AboutCard({ row, left }: { row: AddRow; left: number }) {
+  const { about } = row
+  const Tile = TILES[row.tile]
+  return (
+    <aside className={`add-about tile-${row.tile}`} style={{ left }}>
+      {about.preview ? (
+        <img src={about.preview} alt="" draggable={false} />
+      ) : (
+        <span className="add-tile">
+          <Tile />
+        </span>
+      )}
+      <b>{row.name}</b>
+      {about.text && <p>{about.text}</p>}
+      {row.disabled && <p className="add-why">{row.disabled}</p>}
+      {!!about.tags?.length && (
+        <div className="add-tags">
+          {about.tags.map((t) => (
+            <Chip key={t}>{t}</Chip>
+          ))}
+        </div>
+      )}
+      {(about.place || about.cost || about.seconds !== undefined) && (
+        <div className="add-stats">
+          {about.place && <Stat label="运行于">{about.place}</Stat>}
+          {about.cost ? (
+            <Stat label="价格">{about.cost}</Stat>
+          ) : (
+            about.seconds !== undefined && (
+              <Stat label="时间" mono>
+                约 {Math.max(1, Math.round(about.seconds))} 秒
+              </Stat>
+            )
+          )}
+        </div>
+      )}
+    </aside>
+  )
+}
+
+/** One entry of a right-click menu: what it does, its key, and whether it is the current choice. */
+export interface MenuEntry {
+  label: string
+  hint?: string
+  picked?: boolean
+  disabled?: string
+  run(): void
+}
+
+/** A right-click menu at `at` on the canvas whose size is `room`: it closes as an entry is picked, or on Escape. */
+export function ContextMenu({
+  label,
+  entries,
+  at,
+  room,
+  close,
+}: {
+  label: string
+  entries: readonly (MenuEntry | 'line')[]
+  at: Point
+  room: { w: number; h: number }
+  close(): void
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  useDismiss(ref, close)
+  useEffect(() => {
+    const key = (e: globalThis.KeyboardEvent) => e.key === 'Escape' && close()
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [close])
+  const box = inside(at, { w: 200, h: entries.length * 30 }, room)
+  return (
+    <div ref={ref} className="context-menu" role="menu" aria-label={label} style={{ left: box.x, top: box.y }}>
+      {entries.map((e, i) =>
+        e === 'line' ? (
+          <hr key={i} />
+        ) : (
+          <button
+            key={e.label}
+            role={e.picked === undefined ? 'menuitem' : 'menuitemradio'}
+            aria-checked={e.picked}
+            disabled={!!e.disabled}
+            data-tip={e.disabled}
+            onClick={() => {
+              close()
+              e.run()
+            }}
+          >
+            <span>{e.label}</span>
+            {e.hint && <kbd>{e.hint}</kbd>}
+          </button>
+        ),
+      )}
+    </div>
+  )
+}

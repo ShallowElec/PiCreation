@@ -1,0 +1,404 @@
+/**
+ * What the 2D canvas's add panel lists: one list for every way it opens (A, the rail's ＋, a right-click on empty
+ * canvas, an empty port's 添加, a wire let go on empty canvas), filtered by where it opened. From a wire, what can take
+ * the picture it carries; from an empty port, what can feed it; from anywhere else, everything the page may do, with the
+ * edit steps that apply to the one picture selected.
+ */
+import type { ProjectDocument } from '@picreation/core'
+import { when, type MediaKind, type WhenContext } from '@picreation/plugin-api'
+import { thumbUrl, type BackendInfo, type Contribution } from '@picreation/kernel/shared/api'
+import { contributionId } from '@picreation/kernel/shared/appContributions'
+import {
+  canMake,
+  currentResult,
+  kindOf,
+  modelBlocker,
+  placeOf,
+  readImage,
+  rolesFor,
+  runnableModels,
+  stillOf,
+  type ImageParams,
+  type Role,
+} from '@picreation/kernel/shared/image'
+import { APP, typeOf } from '@picreation/kernel/shared/nodeTypes'
+import { capabilityTags, priceText, runSeconds } from '../labels'
+import { chordText, type KeyBinding } from '../keymap'
+import { search } from './search'
+
+/** Where the panel opened, which decides what it lists. */
+export type AddFrom =
+  /** A, the rail's ＋, or a right-click on empty canvas (`menu`), which also offers 粘贴 and 全选. */
+  | { from: 'canvas'; menu?: boolean }
+  /** A wire drawn from picture `node` and let go on empty canvas. */
+  | { from: 'output'; node: string }
+  /** The 添加 of picture `node`'s empty input port `role`. */
+  | { from: 'input'; node: string; role: Role }
+
+export type Category = 'image' | 'video' | 'text' | 'edit' | 'plugin'
+const CATEGORIES: readonly [Category | 'all', string][] = [
+  ['all', '全部'],
+  ['image', '图片'],
+  ['video', '视频'],
+  ['text', '文本'],
+  ['edit', '编辑'],
+  ['plugin', '插件'],
+]
+
+/** The sections, in the order they list; `top` has no label. */
+export const SECTIONS = {
+  top: '',
+  recent: '最近',
+  nodes: '节点',
+  models: '模型',
+  steps: '编辑步骤',
+  commands: '命令',
+  pictures: '画布上的图',
+} as const
+type Section = keyof typeof SECTIONS
+
+type AddAction =
+  /** A new picture or video, with `model` when given, fed by the wire or feeding the port it opened from. */
+  | { do: 'picture'; output: MediaKind; model?: string }
+  | { do: 'frame' }
+  | { do: 'import' }
+  /** A node of a plugin's `type`. */
+  | { do: 'node'; type: string }
+  | { do: 'step'; step: Contribution<'editSteps'>; node: string }
+  | { do: 'command'; id: string; app: boolean }
+  /** Flies the camera to picture `node`. */
+  | { do: 'go'; node: string }
+  /** Connects picture `node` to the port the panel opened from. */
+  | { do: 'connect'; node: string }
+  | { do: 'paste' }
+  | { do: 'selectAll' }
+
+export interface AddRow {
+  /** Unique in the list and the same each time it is made, which is how 最近 remembers it. */
+  key: string
+  section: Exclude<Section, 'recent'>
+  name: string
+  /** What its tile is tinted and drawn as. */
+  tile: 'image' | 'video' | 'frame' | 'plugin' | 'step' | 'command' | 'paste'
+  /** The chip besides 全部 that lists it, if any. */
+  category?: Category
+  /** Its key, at the right. */
+  hint?: string
+  /** Where a model runs, as an icon at the right. */
+  runsOn?: 'local' | 'cloud' | 'machine'
+  /** Why it cannot be used now; the row stays, saying so. */
+  disabled?: string
+  action: AddAction
+  /** What the card beside the panel says of it. */
+  about: { text?: string; tags?: readonly string[]; place?: string; cost?: string; seconds?: number; preview?: string }
+}
+
+export interface AddSources {
+  from: AddFrom
+  /** The page may edit the project; one that may not lists only the pictures and the commands that only look. */
+  mayEdit: boolean
+  doc: ProjectDocument
+  backend: BackendInfo
+  /** The contributions index. */
+  entries: readonly Contribution[]
+  context: WhenContext
+  keymap: readonly KeyBinding[]
+  /** The one picture selected, which the edit steps apply to; null when not exactly one is. */
+  solo: string | null
+  query: string
+  /** The role a wire let go on empty canvas feeds the new picture in, from the panel's row of roles. */
+  role: Role
+  now: number
+}
+
+/** How many pictures on the canvas it lists at most. */
+const PICTURES = 8
+/** The app's commands that run from their keys alone: Escape and the digits read the key pressed, A opens this panel. */
+const KEYS_ONLY: ReadonlySet<string> = new Set(['escape', 'add', 'savedView', 'layer'])
+
+/** What a picture is now: a video when its current result or its recipe is one. */
+function mediaOf(p: ImageParams): MediaKind {
+  const shown = currentResult(p)
+  return shown ? kindOf(shown) : (p.recipe?.output ?? 'image')
+}
+
+/** The role a wire in `role` takes on a new picture making `output`: a video's first frame where it has no such role. */
+export const roleOn = (output: MediaKind, role: Role): Role => (rolesFor(output).includes(role) ? role : 'first')
+
+/** The roles the panel asks for a wire let go on empty canvas: those of a picture, when the wire carries one. */
+export function rolesAsked(doc: ProjectDocument, from: AddFrom): readonly Role[] {
+  const p = from.from === 'output' ? readImage(doc.nodes[from.node]) : null
+  return p && mediaOf(p) === 'image' ? rolesFor('image') : []
+}
+
+/** Every row the panel lists from `s`, before the chips and the query narrow them, but with its pictures found. */
+export function addRows(s: AddSources): AddRow[] {
+  const { from, mayEdit } = s
+  const pictures = pictureRows(s)
+  if (!mayEdit) return [...(from.from === 'canvas' ? [...topRows(s), ...commandRows(s)] : []), ...pictures]
+  if (from.from === 'input') {
+    return [
+      {
+        key: 'node:image',
+        section: 'nodes',
+        name: '新图片',
+        tile: 'image',
+        category: 'image',
+        action: { do: 'picture', output: 'image' },
+        about: { text: '生成一张新图片，接到这里' },
+      },
+      importRow,
+      ...pictures,
+    ]
+  }
+  const source = from.from === 'output' ? readImage(s.doc.nodes[from.node]) : null
+  // A video feeds nothing a picture takes; only the steps that edit it apply to it.
+  const feeds = !source || mediaOf(source) === 'image'
+  return [
+    ...(from.from === 'canvas' ? topRows(s) : []),
+    ...(feeds ? nodeRows(s) : []),
+    ...(feeds ? modelRows(s) : []),
+    ...stepRows(s, from.from === 'output' ? from.node : s.solo),
+    ...(from.from === 'canvas' ? [...commandRows(s), ...pictures] : []),
+  ]
+}
+
+const importRow: AddRow = {
+  key: 'node:import',
+  section: 'nodes',
+  name: '导入图片…',
+  tile: 'image',
+  category: 'image',
+  action: { do: 'import' },
+  about: { text: '从电脑里选图片或视频放到画布上' },
+}
+
+function topRows(s: AddSources): AddRow[] {
+  if (s.from.from !== 'canvas' || !s.from.menu) return []
+  const keyOf = keyHint(s.keymap)
+  const all: AddRow = {
+    key: 'top:selectAll',
+    section: 'top',
+    name: '全选',
+    tile: 'command',
+    hint: keyOf('selectAll'),
+    action: { do: 'selectAll' },
+    about: { text: '选中画布上的全部图片' },
+  }
+  if (!s.mayEdit) return [all]
+  return [
+    {
+      key: 'top:paste',
+      section: 'top',
+      name: '粘贴',
+      tile: 'paste',
+      action: { do: 'paste' },
+      about: { text: '把剪贴板里的图片、配方或文字放到这里' },
+    },
+    all,
+  ]
+}
+
+/** A model that makes videos, which a new video starts with; undefined when none can run now. */
+const videoModel = (backend: BackendInfo): string | undefined => runnableModels(backend).find((m) => canMake(backend, m.id, 'video'))?.id
+
+function nodeRows(s: AddSources): AddRow[] {
+  const outputs = s.from.from === 'output'
+  const video = videoModel(s.backend)
+  const plugins = s.entries.filter((e): e is Contribution<'nodeTypes'> => e.kind === 'nodeTypes' && e.enabled && e.plugin !== APP)
+  return [
+    {
+      key: 'node:image',
+      section: 'nodes',
+      name: '新图片',
+      tile: 'image',
+      category: 'image',
+      action: { do: 'picture', output: 'image' },
+      about: { text: '从描述生成一张图片' },
+    },
+    {
+      key: 'node:video',
+      section: 'nodes',
+      name: '新视频',
+      tile: 'video',
+      category: 'video',
+      ...(video ? {} : { disabled: '还没有能生成视频的模型' }),
+      action: { do: 'picture', output: 'video', ...(video ? { model: video } : {}) },
+      about: { text: '从描述或图片生成一段视频' },
+    },
+    // A wire's picture feeds a picture; a frame, a file or a plugin's node takes no wire.
+    ...(outputs
+      ? []
+      : [
+          {
+            key: 'node:frame',
+            section: 'nodes',
+            name: '画框',
+            tile: 'frame',
+            action: { do: 'frame' },
+            about: { text: '把几张图框在一起，一起移动和整理' },
+          } satisfies AddRow,
+          importRow,
+          ...plugins.map((e): AddRow => ({
+            key: `node:${typeOf(e)}`,
+            section: 'nodes',
+            name: e.data.name,
+            tile: 'plugin',
+            category: 'plugin',
+            action: { do: 'node', type: typeOf(e) },
+            about: { text: `来自插件 ${e.plugin}` },
+          })),
+        ]),
+  ]
+}
+
+function modelRows(s: AddSources): AddRow[] {
+  const { backend, doc, from } = s
+  const results = Object.values(doc.nodes).flatMap((n) => readImage(n)?.results ?? [])
+  const seen = new Set<string>()
+  return runnableModels(backend).flatMap((m): AddRow[] => {
+    if (seen.has(m.id)) return []
+    seen.add(m.id)
+    const output: MediaKind = canMake(backend, m.id, 'image') ? 'image' : 'video'
+    // From a wire, only a model that takes the picture in the role asked for.
+    if (from.from === 'output' && modelBlocker(backend, m.id, [roleOn(output, s.role)])) return []
+    const at = placeOf(backend, m.id)
+    const where = at === undefined ? undefined : backend.backends.find((b) => b.id === at)
+    const here = backend.models.find((x) => x.id === m.id && x.backend === at) ?? m
+    const price = here.prices?.[0]
+    const seconds = runSeconds(here, results)
+    return [
+      {
+        key: `model:${m.id}`,
+        section: 'models',
+        name: m.name,
+        tile: output,
+        category: output,
+        runsOn: where?.machine ? 'machine' : where?.cloud ? 'cloud' : 'local',
+        action: { do: 'picture', output, model: m.id },
+        about: {
+          ...(m.note ? { text: m.note } : {}),
+          tags: capabilityTags(m.capabilities),
+          place: where?.name ?? '第一次用时选择',
+          ...(price ? { cost: priceText(price) } : {}),
+          ...(seconds === undefined ? {} : { seconds }),
+        },
+      },
+    ]
+  })
+}
+
+/** The edit steps that edit picture `node`'s kind of media; without one, all of them, each saying a picture is needed. */
+function stepRows(s: AddSources, node: string | null): AddRow[] {
+  const p = node ? readImage(s.doc.nodes[node]) : null
+  const media = p && mediaOf(p)
+  return s.entries.flatMap((e): AddRow[] => {
+    if (e.kind !== 'editSteps' || !e.enabled || (media && !e.data.media.some((m) => m === media))) return []
+    return [
+      {
+        key: `step:${e.plugin}:${e.id}`,
+        section: 'steps',
+        name: e.data.name,
+        tile: 'step',
+        category: 'edit',
+        ...(node && p ? {} : { disabled: '先选中一张图片' }),
+        action: { do: 'step', step: e, node: node ?? '' },
+        about: { ...(e.data.description ? { text: e.data.description } : {}) },
+      },
+    ]
+  })
+}
+
+/** The first key of command `id`, as its hints write it; empty when it has none. */
+const keyHint = (keymap: readonly KeyBinding[]) => (id: string) => {
+  const chord = keymap.find((b) => b.command === id)?.keys[0]
+  return chord ? chordText(chord) : ''
+}
+
+/**
+ * The commands that apply now: the app's that have keys (the rest are the rail's and the ✦'s), and every plugin's;
+ * for a page that may not edit, only those that look.
+ */
+function commandRows(s: AddSources): AddRow[] {
+  const keyOf = keyHint(s.keymap)
+  return s.entries.flatMap((e): AddRow[] => {
+    if (e.kind !== 'commands' || !e.enabled || !when(e.data.when).test(s.context)) return []
+    const id = contributionId(e)
+    const app = e.plugin === APP
+    const keyed = s.keymap.find((b) => b.command === id && when(b.when).test(s.context))
+    if ((app && (!keyed || KEYS_ONLY.has(id))) || (!s.mayEdit && e.data.effect !== 'read')) return []
+    return [
+      {
+        key: `command:${id}`,
+        section: 'commands',
+        name: e.data.title,
+        tile: 'command',
+        ...(app ? {} : { category: 'plugin' as const }),
+        ...(keyOf(id) ? { hint: keyOf(id) } : {}),
+        action: { do: 'command', id, app },
+        about: { ...(e.data.category ? { text: e.data.category } : {}) },
+      },
+    ]
+  })
+}
+
+/**
+ * The pictures the query finds; from an empty port, also the first ones on the canvas before anything is typed, to
+ * feed it. Never the port's own picture.
+ */
+function pictureRows(s: AddSources): AddRow[] {
+  const { doc, from } = s
+  const own = from.from === 'input' ? from.node : null
+  const found = s.query.trim()
+    ? search(s.query, { doc, models: s.backend.models, now: s.now }).map((h) => h.node)
+    : from.from === 'input'
+      ? Object.values(doc.nodes).flatMap((n) => (readImage(n)?.results.length ? [n.id] : []))
+      : []
+  return found
+    .filter((id) => id !== own)
+    .slice(0, PICTURES)
+    .flatMap((id): AddRow[] => {
+      const p = readImage(doc.nodes[id])
+      if (!p) return []
+      const shown = currentResult(p)
+      const still = shown && stillOf(shown)
+      return [
+        {
+          key: `picture:${id}`,
+          section: 'pictures',
+          name: p.name || '未命名',
+          tile: mediaOf(p) === 'video' ? 'video' : 'image',
+          category: mediaOf(p) === 'video' ? 'video' : 'image',
+          action: own ? { do: 'connect', node: id } : { do: 'go', node: id },
+          about: { ...(p.recipe?.prompt ? { text: p.recipe.prompt } : {}), ...(still ? { preview: thumbUrl(still) } : {}) },
+        },
+      ]
+    })
+}
+
+/** Matched without case and with full-width forms as half-width ones. */
+const fold = (text: string) => text.normalize('NFKC').toLowerCase()
+
+/**
+ * The rows shown for `category` and `query`, in the order they list: 最近 first (those used last, newest first) while
+ * nothing narrows the list, then each section. The pictures were found by the query already; the rest match by name.
+ */
+export function shownRows(rows: readonly AddRow[], category: Category | 'all', query: string, recent: readonly string[]) {
+  const q = fold(query.trim())
+  const kept = rows.filter(
+    (r) => (category === 'all' || r.category === category) && (r.section === 'pictures' || !q || fold(r.name).includes(q)),
+  )
+  const latest = !q && category === 'all' ? recent.flatMap((key) => kept.find((r) => r.key === key && r.section !== 'top') ?? []) : []
+  const order = Object.keys(SECTIONS) as Section[]
+  return [
+    ...kept.filter((r) => r.section === 'top').map((row) => ({ row, section: 'top' as Section })),
+    ...latest.map((row) => ({ row, section: 'recent' as Section })),
+    ...kept
+      .filter((r) => r.section !== 'top' && !latest.includes(r))
+      .sort((a, b) => order.indexOf(a.section) - order.indexOf(b.section))
+      .map((row) => ({ row, section: row.section as Section })),
+  ]
+}
+
+/** The chips worth showing: 全部, and each category some row is in. */
+export const chipsOf = (rows: readonly AddRow[]) => CATEGORIES.filter(([c]) => c === 'all' || rows.some((r) => r.category === c))

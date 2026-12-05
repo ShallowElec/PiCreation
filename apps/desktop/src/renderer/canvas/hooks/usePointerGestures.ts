@@ -25,7 +25,7 @@ type Gesture =
 
 /** Controls with clicks of their own: the canvas neither captures the pointer there nor treats a double-click as its own. */
 const UI =
-  'button, input, textarea, select, label, .below, .bar, .ghost, .flyout, .corner, .pulled, .edge-chip, .menu, .frame-name, .minimap, .zoom-cluster, .edit-bar, .edit-tool, .compare, .review, .scrub, .inspector'
+  'button, input, textarea, select, label, .below, .bar, .ghost, .flyout, .corner, .pulled, .edge-chip, .menu, .frame-name, .minimap, .zoom-cluster, .edit-bar, .edit-tool, .compare, .review, .scrub, .inspector, .add-panel, .context-menu'
 /** How close, in screen pixels, an edge has to come to another's to snap to it. */
 const SNAP_EDGE = 8
 /** The last part of a pan drag, in ms, whose speed the canvas keeps when let go. */
@@ -124,7 +124,17 @@ interface Gestures {
   /** The 2D canvas's wire under screen point `at`, which no element stands for; null when none is. */
   wireAt?(at: Point): string | null
   dragOut: Pick<BringIn, 'armDragOut' | 'releaseDragSource'>
+  /**
+   * The 2D canvas's right-click: the right button let go where it was pressed, or a finger held still and lifted, at
+   * screen point `at` on `target`. Without it the right button only pans.
+   */
+  contextMenu?(at: Point, target: Element): void
+  /** The 2D canvas's wire from picture `from` let go on empty canvas at screen point `at`; without it, a new picture starts there. */
+  wireDropped?(at: Point, from: string): void
 }
+
+/** How far, in screen pixels, the right button may move and still be a click rather than a pan. */
+const CLICK_SLOP = 4
 
 /**
  * The pointer on the canvas: a press pans, moves (snapping to the others' edges), resizes a frame, draws or rewires a
@@ -146,11 +156,16 @@ export function usePointerGestures(input: Gestures) {
    * most once a frame, and only when what it holds changed, since each selection renders the canvas.
    */
   const boxed = useRef<{ made: ReadonlySet<string>; frame: number }>({ made: NOTHING, frame: 0 })
+  /** A right press or a finger that may still turn out a right-click, until it moves away. */
+  const contextPress = useRef<(Stamp & { touch: boolean }) | null>(null)
 
   const onPointerDown = (e: React.PointerEvent) => {
     lastPointer.current = e.pointerType
     const target = e.target as Element
     if (target.closest(UI)) return
+    const touch = e.pointerType === 'touch'
+    contextPress.current =
+      input.contextMenu && !projects.shown && (e.button === 2 || (touch && e.isPrimary)) ? { at: local(e), t: e.timeStamp, touch } : null
     if (e.pointerType === 'touch') {
       // The first finger down while no other is: any finger still listed lifted where the canvas did not hear it.
       if (e.isPrimary) fingers.clear()
@@ -290,6 +305,8 @@ export function usePointerGestures(input: Gestures) {
   const onPointerMove = (e: React.PointerEvent) => {
     pointer.current = local(e)
     const at = local(e)
+    const held = contextPress.current
+    if (held && Math.hypot(at.x - held.at.x, at.y - held.at.y) > (held.touch ? TOUCH_SLOP : CLICK_SLOP)) contextPress.current = null
     if (e.pointerType === 'touch') {
       const finger = fingers.get(e.pointerId)
       if (!finger) return
@@ -374,6 +391,12 @@ export function usePointerGestures(input: Gestures) {
     } else if (e.pointerType === 'touch') return
     endGesture(e)
     const up = { at: local(e), t: e.timeStamp }
+    const held = contextPress.current
+    contextPress.current = null
+    // A finger has to be held as long as a long press; the right button opens the menu as it is let go.
+    if (held && (!held.touch || press(held, up) === 'held')) {
+      input.contextMenu?.(held.at, document.elementFromPoint(e.clientX, e.clientY) ?? (e.target as Element))
+    }
     if (!finger?.down || press(finger.down, up) !== 'tap') return
     const before = lastTap.current
     lastTap.current = up
@@ -422,7 +445,8 @@ export function usePointerGestures(input: Gestures) {
       const at = local(e)
       if (g.target) void act.connect(store, g.from, g.target, g.zone)
       else if (Math.hypot(at.x - g.start.x, at.y - g.start.y) > 24) {
-        // Let go on empty canvas: a new picture starts there, fed by this one.
+        // Let go on empty canvas: a new picture starts there, fed by this one; on the 2D canvas, the add panel asks what.
+        if (input.wireDropped) return input.wireDropped(at, g.from)
         const world = toWorld(view.camera, at)
         startDraft({ x: world.x + act.NODE_SIZE / 2 + 8 / view.camera.z, y: world.y }, [{ from: g.from, role: 'reference' }])
       }

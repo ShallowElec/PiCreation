@@ -1702,3 +1702,296 @@
     translate: 0 100%;
   }
 }
+
+/*
+ * The add panel and the right-click menus (canvas/AddPanel.tsx): over the canvas and its clusters at the point they
+ * opened from, in `pop`, with the one static shadow the clusters have.
+ */
+.add-panel,
+.context-menu {
+  position: fixed;
+  z-index: 20;
+  box-sizing: border-box;
+  border: 1px solid var(--sr-field);
+  border-radius: 12px;
+  background: var(--sr-pop);
+  box-shadow: var(--sr-float);
+  color: var(--sr-t2);
+  font-size: 13px;
+}
+
+.add-panel {
+  display: flex;
+  flex-direction: column;
+  width: 340px;
+  max-height: 460px;
+}
+
+.add-search {
+  flex: none;
+  height: 36px;
+  margin: 8px 8px 0;
+  padding: 0 10px;
+  border: none;
+  border-radius: 8px;
+  background: var(--sr-field);
+  color: var(--sr-t1);
+  font: inherit;
+  outline: none;
+}
+
+.add-search::placeholder {
+  color: var(--sr-t4);
+}
+
+.add-roles,
+.add-chips {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 8px 8px 0;
+}
+
+.add-roles button {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--sr-chip);
+  color: var(--sr-t2);
+  font: inherit;
+  cursor: pointer;
+}
+
+.add-roles button.on {
+  border-color: oklch(var(--sr-line-lit) var(--hue));
+  color: var(--sr-t1);
+}
+
+.add-chips .ui-chip[aria-pressed='true'] {
+  background: var(--sr-star);
+  color: var(--sr-ink);
+}
+
+.add-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 6px;
+}
+
+.add-group h4 {
+  margin: 8px 6px 2px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--sr-t4);
+}
+
+.add-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 32px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: var(--sr-t2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.add-item.on {
+  background: var(--sr-chip);
+  color: var(--sr-t1);
+}
+
+.add-item[aria-disabled='true'] {
+  cursor: default;
+}
+
+.add-item[aria-disabled='true'] :is(.add-tile, .add-name) {
+  opacity: 0.45;
+}
+
+/* A 24 px tile tinted with the rest colour of what the row makes, its icon in that type's lit colour. */
+.add-tile {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--sr-chip);
+  color: var(--sr-t2);
+}
+
+.tile-image .add-tile {
+  background: var(--sr-type-image-rest);
+  color: var(--sr-type-image);
+}
+
+.tile-video .add-tile {
+  background: var(--sr-type-video-rest);
+  color: var(--sr-type-video);
+}
+
+.add-tile svg,
+.add-where svg {
+  width: 14px;
+  height: 14px;
+}
+
+.add-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.add-item kbd,
+.context-menu kbd {
+  font: inherit;
+  font-size: 11px;
+  color: var(--sr-t4);
+}
+
+.add-where {
+  display: grid;
+  color: var(--sr-t3);
+}
+
+.add-why {
+  color: var(--sr-warn);
+  font-size: 11px;
+}
+
+.add-none {
+  margin: 16px 8px;
+  color: var(--sr-t4);
+}
+
+.add-footer {
+  flex: none;
+  display: flex;
+  gap: 14px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--sr-field);
+  color: var(--sr-t4);
+  font-size: 11px;
+}
+
+.add-footer kbd {
+  margin-right: 4px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--sr-chip);
+  color: var(--sr-t2);
+  font: inherit;
+}
+
+/* The card beside the panel on the row the keys or the pointer are on. */
+.add-about {
+  position: absolute;
+  top: 0;
+  box-sizing: border-box;
+  width: 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--sr-field);
+  border-radius: 12px;
+  background: var(--sr-pop);
+  box-shadow: var(--sr-float);
+}
+
+.add-about img {
+  width: 100%;
+  max-height: 160px;
+  object-fit: contain;
+  border-radius: 8px;
+}
+
+.add-about .add-tile {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+}
+
+.add-about .add-tile svg {
+  width: 20px;
+  height: 20px;
+}
+
+.add-about b {
+  color: var(--sr-t1);
+  font-size: 14px;
+}
+
+.add-about p {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.add-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.add-stats {
+  display: flex;
+  gap: 20px;
+}
+
+.context-menu {
+  display: flex;
+  flex-direction: column;
+  min-width: 200px;
+  padding: 4px;
+}
+
+.context-menu button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 30px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 8px;
+  background: none;
+  color: var(--sr-t2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.context-menu button:hover:not(:disabled) {
+  background: var(--sr-chip);
+  color: var(--sr-t1);
+}
+
+.context-menu button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.context-menu button[aria-checked='true'] {
+  color: var(--sr-star);
+}
+
+.context-menu hr {
+  width: 100%;
+  margin: 4px 0;
+  border: none;
+  border-top: 1px solid var(--sr-field);
+}

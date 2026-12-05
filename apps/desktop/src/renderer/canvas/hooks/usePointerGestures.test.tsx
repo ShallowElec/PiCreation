@@ -133,3 +133,31 @@ it('a press on a wire of the 2D canvas, which no element stands for, selects tha
   send('onPointerDown', 40, 10)
   expect(said.edges.at(-1)).toBe('e1')
 })
+
+it.each([
+  ['let go where it was pressed opens the right-click menu there', 2, 2, [{ x: 40, y: 10 }]],
+  ['dragged pans and opens none', 2, 30, []],
+  ['of the left button opens none', 0, 2, []],
+])('a press %s', (_, button, to, menus) => {
+  const opened: { x: number; y: number }[] = []
+  const { send } = canvas(() => [], 'select', true, { contextMenu: (at) => opened.push(at) })
+  Object.assign(document, { elementFromPoint: () => null })
+  send('onPointerDown', 40, 10, button)
+  send('onPointerMove', 40 + to, 10, button, 10)
+  send('onPointerUp', 40 + to, 10, button, 20)
+  expect(opened).toEqual(menus)
+})
+
+it('a wire let go on empty canvas of the 2D canvas asks what to add there instead of starting a picture', () => {
+  const dropped: [number, string][] = []
+  const drafts: unknown[] = []
+  const { send } = canvas(() => [], 'select', true, {
+    wireDropped: (at, from) => dropped.push([at.x, from]),
+    startDraft: (at) => drafts.push(at),
+  })
+  send('onPointerDown', 0, 0, 0, 0, ['[data-port]', 'a'])
+  send('onPointerMove', 200, 0)
+  send('onPointerUp', 200, 0)
+  expect(dropped).toEqual([[200, 'a']])
+  expect(drafts).toEqual([])
+})

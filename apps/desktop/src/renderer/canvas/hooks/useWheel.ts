@@ -53,7 +53,7 @@ export function useWheel({ view, store, rootRef, focusLayer, projectsRef, local 
         pulled = false
       }
       last = e.timeStamp
-      if (e.target instanceof Element && e.target.closest('.flyout, .menu, .inspector')) return
+      if (e.target instanceof Element && e.target.closest('.flyout, .menu, .inspector, .add-panel, .context-menu')) return
       // Comparing zooms the compared pictures, and reviewing covers the canvas: either way the canvas behind stays where it was.
       if (e.target instanceof Element && e.target.closest('.compare, .review')) {
         e.preventDefault()

@@ -6,6 +6,7 @@
  * and compares, and nothing it does changes the project.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { createPortal } from 'react-dom'
 import { connectBlocker, freshness, readImage, runnableModels } from '@picreation/kernel/shared/image'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import * as act from '../actions'
@@ -16,8 +17,9 @@ import { quietSparkles } from '../sparkle'
 import { useEditSteps, useKeymap, useWhenContext } from '../registry'
 import { useNarrow } from '../narrow'
 import { holds, useStore, type Store } from '../store'
-import { PERSPECTIVE, toWorld } from './camera'
+import { PERSPECTIVE, toScreen, toWorld, type Point } from './camera'
 import { bounds, intersects } from './geometry'
+import { AddPanel, ContextMenu, PANEL } from './AddPanel'
 import { masking } from './EditLayer'
 import { Ground } from './Ground'
 import { statusLine } from './ImageNode'
@@ -38,6 +40,7 @@ import { cardBox } from './NodeCard'
 import { PortPopover, WireLabels } from './Ports'
 import { SelectionBar } from './SelectionBar'
 import { MoreMenu, PictureTools, SelectionToolbar } from './SelectionToolbar'
+import { useAdding } from './hooks/useAdding'
 import { useBringIn } from './hooks/useBringIn'
 import { useCameraBinding } from './hooks/useCameraBinding'
 import { useDepthCards } from './hooks/useDepthCards'
@@ -54,7 +57,7 @@ import type { Navigation } from './navigation'
 import { keyHandlers, useCanvasKeys } from './useCanvasKeys'
 import { useView, type View } from './view'
 import { useViewChannel } from './viewReport'
-import { Wires } from './wires'
+import { inputPort, Wires } from './wires'
 
 /** No wire flows. */
 const NO_FLOW: ReadonlySet<string> = new Set()
@@ -242,13 +245,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     local,
   })
 
-  // A and the rail's ＋ start a new picture in the middle of the window, where nothing else holds the canvas.
-  const adding = useStore(store, (s) => s.openAdd)
-  useEffect(() => {
-    if (!adding) return
-    store.set({ openAdd: false })
-    if (!view.open && !projectsRef.current.shown && !editingRef.current && !comparingRef.current) startDraft(center())
-  }, [adding, store, view, editingRef, startDraft, center])
   const panTool = useStore(store, (s) => s.preferences.canvas2d && s.tool === 'pan')
 
   const projectDir = useStore(store, (s) => s.project.dir)
@@ -316,6 +312,31 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   }, [store, inDepth, inLibrary, anySelected, inEdit, inMask, inReview])
   const keymap = useKeymap(store)
   const context = useWhenContext(store)
+  const keys = keyHandlers({
+    store,
+    view,
+    doc,
+    scene,
+    projects,
+    edgeSelected,
+    setEdgeSelected,
+    setSelection,
+    focusLayer,
+    runPicture,
+    openDepth,
+    edit: enterEdit,
+    variant,
+    moveStep: edit.moveChosen,
+    holdCompare: edit.holdCompare,
+    compare: compareSelected,
+    review: reviewing.commands,
+    group: groupSelected,
+    tidy: tidySelected,
+    navigation,
+    center,
+    pointer,
+    bring,
+  })
   const space = useCanvasKeys(
     {
       keymap,
@@ -329,35 +350,43 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       cancelDraft,
       exitEdit,
       closeReview: reviewing.commands.close,
-      ...keyHandlers({
-        store,
-        view,
-        doc,
-        scene,
-        projects,
-        edgeSelected,
-        setEdgeSelected,
-        setSelection,
-        focusLayer,
-        runPicture,
-        openDepth,
-        edit: enterEdit,
-        variant,
-        moveStep: edit.moveChosen,
-        holdCompare: edit.holdCompare,
-        compare: compareSelected,
-        review: reviewing.commands,
-        group: groupSelected,
-        tidy: tidySelected,
-        navigation,
-        center,
-        pointer,
-        bring,
-      }),
+      ...keys,
     },
     rootRef,
   )
   const port = usePortPick(store, space, mayEdit)
+  const adding = useAdding({
+    store,
+    view,
+    navigation,
+    scene,
+    setSelection,
+    setEdgeSelected,
+    startDraft,
+    bring,
+    enterEdit,
+    canEdit,
+    chooseStep,
+    openDepth,
+    variant,
+    keys,
+    wireAt: (at) => wires.at(at),
+  })
+  const opened = adding.opened
+  // What the 2D canvas adds and its right-click menus open on: the canvas itself, not a picture looked into, edited,
+  // compared or reviewed, the library, or a new picture being written.
+  const plain = () =>
+    canvas2d && !view.open && !projectsRef.current.shown && !editingRef.current && !comparingRef.current && !draftRef.current
+  // A and the rail's ＋ open the add panel in the middle of the window, adding there. After every render, as what it
+  // asks of the canvas is read as rendered; the flag keeps it to once per asking.
+  const addAsked = useStore(store, (s) => s.openAdd)
+  useEffect(() => {
+    if (!addAsked) return
+    store.set({ openAdd: false })
+    if (!plain()) return
+    const { w, h } = view.viewport
+    adding.add({ x: w / 2 - PANEL.w / 2, y: h / 2 - PANEL.h / 2 }, { from: 'canvas' }, center())
+  })
 
   const pointerHandlers = usePointerGestures({
     state: gestureState,
@@ -381,6 +410,14 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     landing,
     wireAt: (at) => (canvas2d ? wires.at(at) : null),
     dragOut: bring,
+    ...(canvas2d && {
+      contextMenu: (at: Point, target: Element) => plain() && adding.context(at, target),
+      wireDropped: (at: Point, from: string) => {
+        // Beside where it was let go, as the old canvas's new picture lands.
+        const world = toWorld(view.camera, at)
+        adding.add(at, { from: 'output', node: from }, { x: world.x + act.NODE_SIZE / 2 + 8 / view.camera.z, y: world.y })
+      },
+    }),
   })
 
   // A wire being drawn moves outside React; the ground draws it again with every move.
@@ -645,8 +682,10 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
           blocker={connectBlocker(doc, null, popped.node, popped.role, backend)}
           add={() => {
             port.close()
-            // Left of the picture it feeds, as a picture dropped on the port lands.
-            startDraft({ x: popRect.x - 160 - act.NODE_SIZE / 2, y: popRect.y + popRect.h / 2 }, [], undefined, popped)
+            // The panel left of the port; what it adds, left of the picture it feeds, as a picture dropped on the port lands.
+            const at = toScreen(view.camera, inputPort(popRect, popped.role))
+            const world = { x: popRect.x - 160 - act.NODE_SIZE / 2, y: popRect.y + popRect.h / 2 }
+            adding.add({ x: at.x - PANEL.w - 24, y: at.y - 24 }, { from: 'input', ...popped }, world)
           }}
           pick={port.pick}
           changeModel={() => {
@@ -655,6 +694,30 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
           }}
         />
       )}
+      {/* Over the clusters, which the canvas's own layer stays under. */}
+      {opened &&
+        createPortal(
+          opened.kind === 'add' ? (
+            <AddPanel
+              store={store}
+              from={opened.from}
+              at={opened.at}
+              room={view.viewport}
+              solo={solo}
+              close={adding.close}
+              pick={(row, role) => adding.pick(opened, row, role)}
+            />
+          ) : (
+            <ContextMenu
+              label={opened.kind === 'card' ? '这张图' : '这条线'}
+              entries={opened.kind === 'card' ? adding.cardEntries(opened.node) : adding.wireEntries(opened.edge)}
+              at={opened.at}
+              room={view.viewport}
+              close={adding.close}
+            />
+          ),
+          document.body,
+        )}
       <ScreenLayer
         store={store}
         view={view}
