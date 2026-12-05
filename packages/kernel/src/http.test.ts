@@ -190,11 +190,14 @@ const makeToken = async (scopes: Scope[], ttlMs: number | null = null) =>
   (await kernel.admin('tokens.create', [{ name: '测试', kind: 'person', scopes, ttlMs }])) as { principal: Principal; token: string }
 
 /**
- * Opens the event stream, as the page `client` when given and with `token`, and any other `headers`; resolves once the
- * kernel listens.
+ * Opens the event stream, as the page `client` when given and with `token`, and any other `headers`, with `method`;
+ * resolves once the kernel listens.
  */
-async function openStream(client?: string, token = TOKEN, at = base, headers: Record<string, string> = {}) {
-  const res = await fetch(`${at}/events${client ? `?client=${client}` : ''}`, { headers: { ...headers, authorization: `Bearer ${token}` } })
+async function openStream(client?: string, token = TOKEN, at = base, headers: Record<string, string> = {}, method = 'GET') {
+  const res = await fetch(`${at}/events${client ? `?client=${client}` : ''}`, {
+    method,
+    headers: { ...headers, authorization: `Bearer ${token}` },
+  })
   if (!res.ok) throw new Error(`the event stream was refused with ${res.status}`)
   const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader()
   let text = ''
@@ -229,9 +232,9 @@ async function openStream(client?: string, token = TOKEN, at = base, headers: Re
   }
 }
 
-/** Reads the event stream until `match` takes an event, then stops reading. */
-async function nextEvent<T>(channel: string, match: (payload: T) => boolean, cause: () => Promise<unknown>): Promise<T> {
-  const stream = await openStream()
+/** Reads the event stream, opened with `method`, until `match` takes an event, then stops reading. */
+async function nextEvent<T>(channel: string, match: (payload: T) => boolean, cause: () => Promise<unknown>, method = 'GET'): Promise<T> {
+  const stream = await openStream(undefined, TOKEN, base, {}, method)
   await cause()
   try {
     return await stream.next(channel, match)
@@ -378,11 +381,13 @@ describe('the HTTP layer', () => {
     expect(await answer).toEqual({ action: 'cancel' })
   })
 
-  it('pushes the change a call made to the event stream', async () => {
+  // A POST stream is for a page behind a proxy that holds a GET's answer back until it ends.
+  it.each(['GET', 'POST'])('pushes the change a call made to the event stream opened with %s', async (method) => {
     const update = await nextEvent<Update>(
       'update',
       (u) => u.broadcast.changes.some((c) => c.table === 'nodes'),
       () => call('execute', { command: 'node.create', args: { type: 'note', position: { x: 1, y: 2 }, params: {} } }),
+      method,
     )
     expect(update.broadcast.changes[0]?.after).toMatchObject({ type: 'note', position: { x: 1, y: 2 } })
   })

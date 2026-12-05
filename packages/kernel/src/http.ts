@@ -14,7 +14,8 @@
  * files.
  *
  * A page names its browser tab with the same id in the `x-picreation-client` header of its calls and in
- * `GET /events?client=<id>`; it counts as there while that stream is open.
+ * `GET /events?client=<id>`; it counts as there while that stream is open. `POST /events` is the same stream, for a page
+ * behind a proxy that holds a GET's answer back until it ends, as Cloudflare's quick tunnels do, but streams a POST's.
  *
  * Everything but `GET /hello` and share links needs a token, the launch token or one made through the admin channel
  * (see `Principals`): as `Authorization: Bearer <token>` from programs, or as the cookie a page gets by opening
@@ -897,7 +898,8 @@ export async function serve(
       if (Number(req.headers['content-length']) > PLUGIN_ARCHIVE_LIMIT) return failCall(res, 413, 'invalid', TOO_LARGE_PLUGIN)
       return json(res, 200, { source: await kernel.uploadPluginArchive(limited(req, PLUGIN_ARCHIVE_LIMIT, TOO_LARGE_PLUGIN), principal) })
     }
-    if (!get) return fail(res, 405, 'not allowed')
+    const eventStream = pathname === '/events' && (get || req.method === 'POST')
+    if (!get && !eventStream) return fail(res, 405, 'not allowed')
     // The project library's thumbnails are by the keys `listProjects` gives, so they need what it needs.
     const scope =
       first === 'library'
@@ -906,7 +908,7 @@ export async function serve(
           ? 'view'
           : null
     if (scope && !allowed(res, principal, scope)) return
-    if (pathname === '/events') return events(req, res, url.searchParams.get('client'), principal)
+    if (eventStream) return events(req, res, url.searchParams.get('client'), principal)
     if ((first === 'assets' || first === 'thumbs') && rest) return picture(req, res, first, rest)
     if (first === 'export' && rest) {
       const download = kernel.download(rest.split('/')[0] ?? '')

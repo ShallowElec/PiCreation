@@ -5,6 +5,7 @@
  * `/p/<project>/` on a server.
  */
 import { CHANNELS, PROTOCOL, RPC_CALLS, type Api, type Channel, type Hello } from '@picreation/kernel/shared/api'
+import { UPLOAD_PART } from '@picreation/kernel/shared/gateway'
 import { CLIENT_HEADER, KernelError, PAUSED_CODE, type ErrorCode } from '@picreation/kernel/shared/rpc'
 
 /**
@@ -21,8 +22,11 @@ export async function answer(res: Response): Promise<unknown> {
   return body
 }
 
-/** This tab, as the kernel tells its pages apart. Not randomUUID: that needs a secure context, and a kernel reached by a network address is none. */
-export const client = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
+/** 32 random hex. Not randomUUID: that needs a secure context, and a kernel reached by a network address is none. */
+const randomId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
+
+/** This tab, as the kernel tells its pages apart. */
+export const client = randomId()
 
 const call =
   (name: string) =>
@@ -67,10 +71,73 @@ const isPaused = () =>
 /** How long, in ms, to wait before the first try to reconnect, and at most between later ones. */
 const RETRY_FIRST_MS = 500
 const RETRY_MAX_MS = 15_000
+/** How long, in ms, a GET event stream may take to open before the page asks for it as a POST. */
+const OPEN_WAIT_MS = 5_000
 
 let wait = RETRY_FIRST_MS
 /** Settles `start` once the stream first opens. */
 let opened = () => {}
+/**
+ * Whether the event stream is asked for as a POST and read with fetch: once a GET's did not open, as behind a proxy
+ * that holds a GET's answer back until it ends (Cloudflare's quick tunnels) but streams a POST's.
+ */
+let asPost = false
+/** Where the stream is asked for, with the same id as the calls carry: while it is open, the kernel counts the tab as there to answer questions. */
+const EVENTS = `events?client=${client}`
+
+/** Gives an event's payload to the listeners of its channel. */
+function heard(channel: string, data: string): void {
+  const payload = JSON.parse(data) as never
+  for (const listener of listeners.get(channel as Channel) ?? []) listener(payload)
+}
+
+/** The stream opened: `start` settles, and a page that was offline is told it is back. */
+function connected(): void {
+  wait = RETRY_FIRST_MS
+  opened()
+  tell('online')
+}
+
+/** The stream dropped: it is asked for again after a wait that doubles each time, unless a server paused the project. */
+function lost(): void {
+  tell('offline')
+  void isPaused().then((paused) => {
+    if (paused) return tell('paused')
+    setTimeout(listen, wait)
+    wait = Math.min(wait * 2, RETRY_MAX_MS)
+  })
+}
+
+/** Hands each event of a Server-Sent Events body, as the kernel writes them, to `heard`; settles once the body ends. */
+async function readEvents(body: NonNullable<Response['body']>): Promise<void> {
+  const reader = body.pipeThrough(new TextDecoderStream()).getReader()
+  let text = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) return
+    text += value
+    let end: number
+    while ((end = text.indexOf('\n\n')) >= 0) {
+      const block = text.slice(0, end)
+      text = text.slice(end + 2)
+      // A line starting with a colon is a comment, as the kernel's first line and keepalives are.
+      const channel = /^event: (.*)$/m.exec(block)?.[1]
+      const data = /^data: (.*)$/m.exec(block)?.[1]
+      if (channel !== undefined && data !== undefined) heard(channel, data)
+    }
+  }
+}
+
+/** The event stream as a POST, read until it ends or fails, either of which is the stream lost. */
+function listenAsPost(): void {
+  fetch(EVENTS, { method: 'POST', headers: { [CLIENT_HEADER]: client } })
+    .then(async (res) => {
+      if (!res.ok || !res.body) return
+      connected()
+      await readEvents(res.body)
+    })
+    .then(lost, lost)
+}
 
 /**
  * The one event stream. When it drops, it is opened again after a wait that doubles each time, and connection
@@ -79,37 +146,74 @@ let opened = () => {}
  */
 function listen(): void {
   if (state === 'paused') return
-  // The same id as the calls carry: while this stream is open, the kernel counts the tab as there to answer questions.
-  const source = new EventSource(`events?client=${client}`)
-  for (const channel of CHANNELS) {
-    source.addEventListener(channel, (event) => {
-      const payload = JSON.parse((event as MessageEvent<string>).data) as never
-      for (const listener of listeners.get(channel) ?? []) listener(payload)
-    })
-  }
+  if (asPost) return listenAsPost()
+  const source = new EventSource(EVENTS)
+  for (const channel of CHANNELS) source.addEventListener(channel, (event) => heard(channel, (event as MessageEvent<string>).data))
+  const slow = setTimeout(() => {
+    source.close()
+    asPost = true
+    listenAsPost()
+  }, OPEN_WAIT_MS)
   source.addEventListener('open', () => {
-    wait = RETRY_FIRST_MS
-    opened()
-    tell('online')
+    clearTimeout(slow)
+    connected()
   })
   source.addEventListener('error', () => {
+    clearTimeout(slow)
     // EventSource would retry by itself, but at its own steady pace, without saying it was gone, and it never sees why.
     source.close()
-    tell('offline')
-    void isPaused().then((paused) => {
-      if (paused) return tell('paused')
-      setTimeout(listen, wait)
-      wait = Math.min(wait * 2, RETRY_MAX_MS)
-    })
+    lost()
   })
+}
+
+/** How many failed requests for parts in a row fail an upload. */
+const PART_TRIES = 3
+
+/** Whether the kernel runs on a server, whose gateway takes a large upload in parts. */
+const onServer = async () => (await api.session()).server !== undefined
+
+/**
+ * Sends `body` in parts of `UPLOAD_PART` to the gateway, for `path` under the page's base, and answers what the part
+ * that completes it is answered, the kernel's answer to the whole. A part whose request failed, as a platform's proxy
+ * may cut a long one off, is sent again from the first part the gateway lacks, until `PART_TRIES` failed in a row.
+ */
+async function inParts(path: string, body: Blob): Promise<Response> {
+  const id = randomId()
+  const count = Math.ceil(body.size / UPLOAD_PART)
+  const to = encodeURIComponent(new URL(path, document.baseURI).pathname)
+  let n = 0
+  let failed = 0
+  for (;;) {
+    const last = n === count - 1
+    try {
+      const res = await fetch(`../../uploads/${id}/${n}?of=${count}&to=${to}`, {
+        method: 'PUT',
+        headers: { [CLIENT_HEADER]: client },
+        body: body.slice(n * UPLOAD_PART, (n + 1) * UPLOAD_PART),
+      })
+      if (last || !res.ok) return res
+      n += 1
+      failed = 0
+    } catch (error) {
+      // The last part's answer is the kernel's, which may have taken the whole before the answer was lost: sending it
+      // again could import it twice.
+      if (last || ++failed >= PART_TRIES) throw error
+      const kept = new Set((await (await fetch(`../../uploads/${id}`)).json()) as number[])
+      n = 0
+      while (kept.has(n)) n += 1
+    }
+  }
+}
+
+/** Posts `body` to `path` under the page's base; on a server, one larger than a part goes in parts. */
+async function upload(path: 'assets' | 'projects/import', body: Blob): Promise<unknown> {
+  const res = body.size > UPLOAD_PART && (await onServer()) ? await inParts(path, body) : await fetch(path, { method: 'POST', body })
+  return answer(res)
 }
 
 export const api: Api = {
   ...(Object.fromEntries(RPC_CALLS.map((name) => [name, call(name)])) as Omit<Api, 'importImage' | 'on'>),
-  importImage: async (bytes) => {
-    const res = await fetch('assets', { method: 'POST', body: bytes as Uint8Array<ArrayBuffer> })
-    return ((await answer(res)) as { id: string }).id
-  },
+  importImage: async (bytes) => ((await upload('assets', new Blob([bytes as Uint8Array<ArrayBuffer>]))) as { id: string }).id,
   on(channel, listener) {
     const set = listeners.get(channel) ?? new Set()
     listeners.set(channel, set)
@@ -120,8 +224,7 @@ export const api: Api = {
 
 /** Sends a project file to the kernel for `importProject`; returns the upload id it answers. */
 export async function uploadProject(file: Blob): Promise<string> {
-  const res = await fetch('projects/import', { method: 'POST', body: file })
-  return ((await answer(res)) as { upload: string }).upload
+  return ((await upload('projects/import', file)) as { upload: string }).upload
 }
 
 /** Sends a plugin archive to the server's worker, for its owner; returns the source `installPlugin` takes for it. */
