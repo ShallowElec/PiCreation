@@ -27,10 +27,12 @@ export const sitesCalls = {
   siteOffer: call(['admin', 'sites'], z.string()).returns<SiteStep>(),
   /**
    * Downloads files of an offer into the library, by their ids, or one of its groups whole: never an address or a path
-   * a caller names. `cookie` is the site's session cookies, sent only to the site when no token is saved for it.
+   * a caller names. `cookie` is the site's session cookies, sent only to the site when no token is saved for it. On a
+   * kernel that runs on a server's worker, `own` may too: the files go to the worker's library, a person's as a request
+   * its owner approves (`requested`); elsewhere the handler requires `admin` or `sites`.
    */
   downloadModel: call(
-    ['admin', 'sites'],
+    ['admin', 'own', 'sites'],
     z
       .strictObject({
         offer: z.string(),
@@ -52,9 +54,10 @@ export const sitesCalls = {
   /**
    * The offer of the model a file with these hashes is, as the first site that knows it describes it; null when none
    * does. For a model a recipe names that the library does not have. Only this call and `identifyModel` send a hash.
+   * `own` on a kernel that runs on a server's worker, where a person asks for the download; `admin` elsewhere.
    */
   lookupModel: call(
-    'admin',
+    ['admin', 'own'],
     z
       .strictObject({
         sha256: z

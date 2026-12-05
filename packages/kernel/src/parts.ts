@@ -1,4 +1,5 @@
 /** What the kernel's route modules share: its parts, built once by `createKernel`. */
+import type { DownloadRequest } from '@picreation/plugin-api'
 import type { Ask } from './ask'
 import type { Principals } from './auth'
 import type { Backends } from './backend'
@@ -34,6 +35,7 @@ import type { SiteUpdates } from './sites/updates'
 import type { Dispatcher } from './tools/dispatcher'
 import type { ToolRegistry } from './tools/registry'
 import type { Channel, Events, Navigation, Preferences, Settings } from './shared/api'
+import type { Principal } from './shared/auth'
 import type { CallContext } from './shared/rpc'
 import type { DownloadsState, NetSettings } from './shared/models'
 import type { Views } from './views'
@@ -132,4 +134,11 @@ export interface KernelParts {
   gateway: GatewayLink | undefined
   /** The name of that server (`KernelOptions.serverName`). */
   serverName: string | undefined
+  /**
+   * On a kernel that runs on a server's worker (`KernelOptions.clientOf`), where a model download goes: to the worker,
+   * as `principal`'s. Answers its id, null when the worker holds the file, and whether it waits for the owner's approval.
+   * None elsewhere, where downloads go to this machine's own queue.
+   */
+  serverDownload:
+    ((request: DownloadRequest, principal: Principal | undefined) => Promise<{ id: string | null; requested: boolean }>) | undefined
 }

@@ -87,6 +87,11 @@ export type ShellMessage =
   | { type: 'rename'; id: number; name: string }
   /** A server's gateway shuts its machine down at `at`, as it reached the cost cap its owner set; pages are told. */
   | { type: 'server-closing'; at: number; reason: 'cap' }
+  /**
+   * A server's owner disabled the person `account`: the kernel cancels their questions, their agent's turns and their
+   * runs, those kept from before its start included.
+   */
+  | { type: 'cancelAccount'; account: string }
 
 const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1] [--port 0 [--next-free-port]] [--base /]
   [--principal-header --people <dir> [--vault-key <file>] [--project <dir> [--person-store gateway]] [--server-name <name>] [--client-of <url> --worker-token-file <file> [--worker-admin-token-file <file>]]]

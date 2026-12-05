@@ -642,6 +642,8 @@ function NeedRow({ store, need, onUse }: { store: Store; need: Need; onUse: () =
   const [note, setNote] = useState<string | null>(null)
   const backend = useStore(store, (s) => s.backend)
   const mayAdmin = useStore(store, (s) => holds(s, 'admin'))
+  // On a server a member asks its owner for a model's download, which starts once approved.
+  const mayAsk = useStore(store, (s) => s.serverState !== undefined && holds(s, 'own'))
   const remote = need.kind !== 'plugin' && need.here === 'remote' ? need.machines : []
   const { machines } = useMachines(store, remote.length > 0)
   /** A remote place by its machine's name, or by its backend's where that machine has two that offer the model. */
@@ -668,6 +670,8 @@ function NeedRow({ store, need, onUse }: { store: Store; need: Need; onUse: () =
         {label}
       </Unavailable>
     )
+  const downloadLink = (ref: ModelRef) =>
+    !mayAdmin && mayAsk ? link('请求下载', () => void get(ref)) : machineLink('下载', () => void get(ref))
   const quiet = (text: string) => <span className="quiet-inline">{text}</span>
   const action =
     need.kind === 'plugin' ? (
@@ -690,12 +694,12 @@ function NeedRow({ store, need, onUse }: { store: Store; need: Need; onUse: () =
             })}
           </Fragment>
         ))}
-        {hash && machineLink('下载', () => void get(need.ref))}
+        {hash && downloadLink(need.ref)}
       </>
     ) : need.here === 'library' ? (
       quiet('本机已有，后端尚未提供')
     ) : hash ? (
-      machineLink('下载', () => void get(need.ref))
+      downloadLink(need.ref)
     ) : (
       quiet('没有记下哈希，无法查找')
     )

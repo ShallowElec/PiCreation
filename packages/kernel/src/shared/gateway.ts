@@ -46,6 +46,16 @@ export interface MemberInfo {
   online: boolean
   /** The bytes their folder, `people/<id>/`, holds, as measured within the hour; absent before it was. */
   disk?: number
+  /** Once the owner deleted them: their folder's name under `archive/`, and when. */
+  archived?: { folder: string; at: number }
+}
+
+/** A project a person shares with others, which they lose once the person is deleted (`members.deletePreview`). */
+export interface SharedProject {
+  id: string
+  name: string
+  /** Who it is shared with. */
+  members: { id: string; name: string }[]
 }
 
 /** An invite as made: its link's path at the server, `/i/<id>`, and the code given beside it, shown this once. */
@@ -114,6 +124,21 @@ export const GATEWAY_CALLS = {
   'members.reinvite': call('admin', z.string()).returns<InviteInfo>(),
   /** Signs anyone's device out. */
   'members.removeDevice': call('admin', z.string()).returns(),
+  /**
+   * Disables a member: signs out each of their devices, closing their pages, and cancels their jobs and requested
+   * downloads on the worker, and their questions, agent turns and runs in every project's kernel. Never the owner.
+   */
+  'members.disable': call('admin', z.string()).returns(),
+  /** Lets a disabled member in again; their devices stay signed out, so they sign in with a new invite. */
+  'members.enable': call('admin', z.string()).returns(),
+  /** The member's projects shared with others, who lose them once the member is deleted. */
+  'members.deletePreview': call('admin', z.string()).returns<SharedProject[]>(),
+  /** Disables a member, stops their projects' kernels, takes the projects off the index and moves their folder to the archive. */
+  'members.delete': call('admin', z.string()).returns(),
+  /** Brings a deleted member back from the archive: their folder and projects, enabled with no devices. */
+  'members.restore': call('admin', z.string()).returns(),
+  /** Deletes a deleted member's archived folder and account for good. */
+  'members.purge': call('admin', z.string()).returns(),
   /** The server's disk. */
   'server.disk': call('view').returns<DiskInfo>(),
   /** How the server runs. */

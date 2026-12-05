@@ -1330,6 +1330,22 @@ describe('a gateway naming the person a request is for', () => {
       }
     })
 
+    it('cancels the questions of a person the server’s owner disabled, and no one else’s', async () => {
+      const [pageA, pageB] = [await pageOf(person('a', [...ROLES.member]), 'tab-a'), await pageOf(person('b', [...ROLES.member]), 'tab-b')]
+      try {
+        const asked = (account: string) =>
+          project.ask({ title: '继续？', accept: '继续', origin: { kind: 'plugin', label: '测试' }, account })
+        const [a, b] = [asked('a'), asked('b')]
+        push({ type: 'cancelAccount', account: 'a' })
+        expect(await a).toEqual({ action: 'cancel' })
+        expect(await Promise.race([b, Promise.resolve('waiting')])).toBe('waiting')
+        push({ type: 'cancelAccount', account: 'b' })
+        await b
+      } finally {
+        await Promise.all([pageA.close(), pageB.close()])
+      }
+    })
+
     it('has the gateway make a new project and answers its page, keeping its own project open', async () => {
       const { status, body } = await at(served.url, TOKEN, person('a', [...ROLES.member]), 'newProject')
       expect([status, body, asked.at(-1)]).toEqual([200, { navigate: '/p/0123456789abcdef/' }, { op: 'create', account: 'a' }])

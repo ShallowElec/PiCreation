@@ -7,16 +7,17 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
 import { rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { requireScope } from './auth'
+import { accountOf, requireScope } from './auth'
 import { Unreachable, WorkerClient } from './machines/client'
 import { CALLS, type CredentialInfo, type Events, type Session } from './shared/api'
 import type { Principal } from './shared/auth'
+import type { AskAnswer, AskRequest } from './shared/ask'
 import { SERVER_MACHINE } from './shared/calls/machines'
-import type { WorkerState } from './shared/calls/worker'
+import { pickleFormat, type RequestedDownload, type WorkerState } from './shared/calls/worker'
 import { KernelError, parseArgs, type CallContext } from './shared/rpc'
 import { servedByWorker } from './worker'
 
@@ -43,6 +44,8 @@ export interface ServerAdminDeps {
   staging: string
   /** Whether plugin `plugin`'s credentials are the machine's, not each person's (`personalCredentials`). */
   machineCredentials(plugin: string): boolean
+  /** Asks the owner's page a question (`Ask`). */
+  ask(request: AskRequest): Promise<AskAnswer>
   log(message: string): void
 }
 
@@ -102,6 +105,32 @@ export class ServerAdmin {
       if (error instanceof Unreachable) throw new KernelError('unavailable', `连不上服务器的 worker：${error.message}`)
       throw error
     }
+  }
+
+  /**
+   * Approves the download `id` a person asked for (`downloadsApprove`); one of a file that may run code when loaded
+   * (`pickle`) only once the owner, asked on the page that approves it, says yes knowing so.
+   */
+  async approve(id: unknown, ctx: CallContext): Promise<void> {
+    const requested = (await this.call('downloadsRequested', [], ctx.principal)) as RequestedDownload[]
+    const found = requested.find((r) => r.id === id)
+    const format = found && pickleFormat(found.file)
+    if (!found || format === undefined) {
+      await this.call('downloadsApprove', [id], ctx.principal)
+      return
+    }
+    const answer = await this.#d.ask({
+      title: `「${basename(found.file)}」是 ${format} 格式，可能含有可执行代码`,
+      message: `${found.account.name} 请求下载「${found.name}」。服务器加载这个文件时可能运行其中的代码，只批准来自可信来源的文件。`,
+      accept: '批准',
+      danger: true,
+      origin: { kind: 'machine', label: '服务器' },
+      scope: 'admin',
+      account: accountOf(ctx.principal),
+      ...(ctx.client === undefined ? {} : { client: ctx.client }),
+    })
+    if (answer.action !== 'accept') throw new KernelError('refused', '没有批准')
+    await this.call('downloadsApprove', [id, { pickle: true }], ctx.principal)
   }
 
   /**
