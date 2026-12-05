@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs'
+import type * as FsPromises from 'node:fs/promises'
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -7,6 +8,20 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { takeLock } from '../lock'
 import { OWNER_INVITE, startGateway, type Gateway } from './serve'
+
+// A file or folder whose name ends in `.vanishing` is deleted just as the gateway looks at it, as a project's kernel
+// renames its temporary files and deletes others while the gateway walks a person's folder.
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof FsPromises>()
+  const vanish = async (path: unknown) => {
+    if (String(path).endsWith('.vanishing')) await fs.rm(String(path), { recursive: true })
+  }
+  return {
+    ...fs,
+    lstat: (async (path: string, ...rest: []) => (await vanish(path), fs.lstat(path, ...rest))) as typeof fs.lstat,
+    readdir: (async (path: string, ...rest: []) => (await vanish(path), fs.readdir(path, ...rest))) as typeof fs.readdir,
+  }
+})
 
 /** Answers as a project kernel would, echoing each request (see the file). */
 const KERNEL = fileURLToPath(new URL('../../test/fake-kernel.mjs', import.meta.url))
@@ -684,6 +699,22 @@ describe("a server's members and their devices", () => {
     const stream = (await fetch(new URL('/gateway/events', url), { headers: { cookie } })).body!.getReader()
     expect(await listed()).toMatchObject({ online: true })
     await stream.cancel()
+  })
+
+  it.each([
+    ['a file', (at: string) => writeFile(at, Buffer.alloc(99))],
+    [
+      'a folder',
+      (at: string) => mkdir(join(at, '草稿'), { recursive: true }).then(() => writeFile(join(at, '草稿', 'a.png'), Buffer.alloc(99))),
+    ],
+  ])("lists everyone though %s goes from a person's folder while it is measured", async (_, make) => {
+    const { url, cookie: owner } = await signedInOwner()
+    await member(url, owner, '小红')
+    const id = ((await accounts()) as { id: string; name: string }[]).find((a) => a.name === '小红')!.id
+    await writeFile(join(root, 'people', id, 'picture.png'), Buffer.alloc(1234))
+    await make(join(root, 'people', id, 'picture.png.1f2e.vanishing'))
+    const { status, body } = await callGateway(url, owner, 'members.list')
+    expect([status, (body as { id: string; disk: number }[]).find((m) => m.id === id)?.disk]).toEqual([200, 1234])
   })
 
   it("never lets one person list, remove or let in another's devices", async () => {

@@ -39,11 +39,27 @@ const NO_DEVICE = '没有这台设备'
 /** How long a folder's measure stands: walking a person's every picture is not for each look at the list. */
 const MEASURE_MS = 60 * 60_000
 
+/**
+ * What `pending` gives, or `otherwise` when the path it looks at is gone: project kernels write files through a
+ * temporary one they rename, and delete files and folders, while a person's folder is walked.
+ */
+async function unlessGone<T>(pending: Promise<T>, otherwise: T): Promise<T> {
+  try {
+    return await pending
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return otherwise
+    throw error
+  }
+}
+
 /** The bytes the files under `dir` hold, links not followed, as a link to elsewhere holds nothing of the person's. */
 async function folderBytes(dir: string): Promise<number> {
   let bytes = 0
-  for (const entry of await readdir(dir, { recursive: true, withFileTypes: true }))
-    if (entry.isFile()) bytes += (await lstat(join(entry.parentPath, entry.name))).size
+  for (const entry of await unlessGone(readdir(dir, { withFileTypes: true }), [])) {
+    const path = join(dir, entry.name)
+    if (entry.isDirectory()) bytes += await folderBytes(path)
+    else if (entry.isFile()) bytes += (await unlessGone(lstat(path), undefined))?.size ?? 0
+  }
   return bytes
 }
 
@@ -56,6 +72,8 @@ export function memberHandlers(o: MembersOptions): GatewayHandlers {
   const { accounts, devices, invites, pairing, streams } = o
   /** Each person's folder as last measured, and when. */
   const measured = new Map<string, { bytes: number; at: number }>()
+  /** The measures under way, which a second look at the list waits for rather than walking the same folder again. */
+  const measuring = new Map<string, Promise<void>>()
   const member = (account: Account): MemberInfo => {
     const { id, name, role, disabled, createdAt } = account
     const invited = invites.expiryOf(id)
@@ -79,7 +97,14 @@ export function memberHandlers(o: MembersOptions): GatewayHandlers {
       accounts.list().map(async ({ id }) => {
         const at = o.now()
         if (at - (measured.get(id)?.at ?? -Infinity) < MEASURE_MS) return
-        measured.set(id, { bytes: await folderBytes(join(o.root, 'people', id)), at })
+        let running = measuring.get(id)
+        if (!running) {
+          running = folderBytes(join(o.root, 'people', id))
+            .then((bytes) => void measured.set(id, { bytes, at }))
+            .finally(() => measuring.delete(id))
+          measuring.set(id, running)
+        }
+        await running
       }),
     )
   const everyone = () => accounts.list().map(member)
