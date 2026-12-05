@@ -25,6 +25,9 @@ const ASSETS = 'assets'
 const TRASH = '.trash'
 const RECENT_LIMIT = 50
 
+/** Why a project outside the projects folder is not trashed, here and at a server's gateway. */
+export const ONLY_IN_FOLDER = '只能删除项目文件夹里的项目；其他位置的项目可以从列表中移除'
+
 /** The projects `recent` names, opened last first, after `dir` was opened. */
 export const openedLast = (recent: string[], dir: string): string[] => [dir, ...recent.filter((d) => d !== dir)].slice(0, RECENT_LIMIT)
 
@@ -132,8 +135,16 @@ export class Projects {
     return this.#o.persons.patch(account, { lastProject: at, recentProjects: openedLast(this.#recent(account), at) })
   }
 
-  forget(dir: string, account: string): Promise<void> {
+  /** Takes a project off the person's list, its folder left as it is: off their recent ones, or on a server off the gateway's index. */
+  async forget(dir: string, account: string): Promise<void> {
     const at = resolve(dir)
+    const { gateway } = this.#o
+    if (gateway) {
+      // Its own kernel, which would be stopped, is this one, still to answer the page.
+      if (this.isOpen(at)) throw new KernelError('refused', '先打开其他项目')
+      await gateway.ask('forget', { account, dir: at })
+      return
+    }
     return this.#saveRecent(
       account,
       this.#recent(account).filter((d) => d !== at),
@@ -153,8 +164,12 @@ export class Projects {
     const recent = this.#recent(account)
     const open = this.#open()
     const { gateway } = this.#o
+    // On a server the gateway judges which are elsewhere, against the person's projects folder rather than this kernel's.
+    const indexed = gateway ? await gateway.ask('list', { account }) : null
+    const away = new Set(indexed?.filter((p) => p.elsewhere).map((p) => p.dir))
+    const elsewhere = (dir: string) => (indexed ? away.has(dir) : !this.#inProjectsFolder(dir))
     const dirs = new Set([
-      ...(gateway ? await gateway.ask('list', { account }) : [...recent, ...(await this.#inFolder())]),
+      ...(indexed ? indexed.map((p) => p.dir) : [...recent, ...(await this.#inFolder())]),
       ...(open === null ? [] : [open]),
     ])
     const read = new Map<string, { mtime: number; contents: Contents }>()
@@ -165,7 +180,7 @@ export class Projects {
           key: createHash('sha256').update(dir).digest('hex').slice(0, 16),
           dir,
           open: dir === open,
-          ...(this.#inProjectsFolder(dir) ? {} : { elsewhere: true as const }),
+          ...(elsewhere(dir) ? { elsewhere: true as const } : {}),
         }
         const blank = { ...about, name: basename(dir), modified: 0, format: 0, pictures: 0, bytes: 0, bounds: NOWHERE, layout: [] }
         try {
@@ -280,7 +295,7 @@ export class Projects {
     const at = resolve(dir)
     if (this.isOpen(at)) throw new KernelError('refused', '先打开其他项目')
     if (this.#o.gateway) return this.#o.gateway.ask('trash', { account, dir: at })
-    if (!this.#inProjectsFolder(at)) throw new KernelError('refused', '只能删除项目文件夹里的项目；其他位置的项目可以从列表中移除')
+    if (!this.#inProjectsFolder(at)) throw new KernelError('refused', ONLY_IN_FOLDER)
     await holdsProject(at)
     await refuseInUse(at)
     const trash = join(this.#projects, TRASH)

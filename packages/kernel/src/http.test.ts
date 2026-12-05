@@ -1293,7 +1293,7 @@ describe('a gateway naming the person a request is for', () => {
         project: dirOf(),
         gateway,
       })
-      served = await serve(project, { host: '127.0.0.1', port: 0, principalHeader: true })
+      served = await serve(project, { host: '127.0.0.1', port: 0, principalHeader: { people: dir } })
     })
     afterAll(async () => {
       await served.close()
@@ -1320,6 +1320,12 @@ describe('a gateway naming the person a request is for', () => {
       const { status, body } = await at(served.url, TOKEN, person('a', [...ROLES.member]), 'newProject')
       expect([status, body, asked.at(-1)]).toEqual([200, { navigate: '/p/0123456789abcdef/' }, { op: 'create', account: 'a' }])
       expect(((await at(served.url, TOKEN, person('a', [...ROLES.member]), 'session')).body as Session).project.dir).toBe(dirOf())
+    })
+
+    it('has the gateway take a project removed from the list off its index, which the library lists from', async () => {
+      const other = join(dir, 'gateway-projects', '山间')
+      const { status } = await at(served.url, TOKEN, person('a', [...ROLES.member]), 'forgetProject', other)
+      expect([status, asked.at(-1)]).toEqual([200, { op: 'forget', account: 'a', dir: other }])
     })
 
     it('renames its project for the gateway, so its next save keeps the name', async () => {

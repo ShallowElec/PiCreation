@@ -161,8 +161,11 @@ describe('the gateway', () => {
   })
 })
 
-/** The owner signed in on a gateway whose index holds `count` projects of theirs; gives its address, the cookie and their ids. */
-async function serverWith(count: number, maxProjects = 8): Promise<{ url: string; cookie: string; ids: string[] }> {
+/**
+ * The owner signed in on a gateway whose index holds `count` projects of theirs, then one at each folder `also` gives,
+ * from their own folder; gives its address, the cookie and their ids.
+ */
+async function serverWith(count: number, maxProjects = 8, also: string[] = []): Promise<{ url: string; cookie: string; ids: string[] }> {
   await stop(await start())
   // A gateway started anew serves the invite at the link written for the one before, on another port.
   const { link, code } = await ownerInvite()
@@ -170,8 +173,11 @@ async function serverWith(count: number, maxProjects = 8): Promise<{ url: string
   const cookie = (await redeem(new URL(new URL(link).pathname, first.url).href, code)).headers.get('set-cookie')!.split(';')[0]!
   const owner = ((await accounts()) as { id: string }[])[0]!.id
   await stop(first)
-  const ids = Array.from({ length: count }, (_, i) => `${i + 1}`.padStart(16, '0'))
-  const projects = ids.map((id) => ({ id, name: `项目${id}`, owner, folder: `people/${owner}/projects/项目${id}`, members: [] }))
+  const ids = Array.from({ length: count + also.length }, (_, i) => `${i + 1}`.padStart(16, '0'))
+  const projects = ids.map((id, i) => {
+    const folder = i < count ? `people/${owner}/projects/项目${id}` : join('people', owner, also[i - count]!)
+    return { id, name: `项目${id}`, owner, folder, members: [] }
+  })
   await writeFile(join(root, 'projects.json'), JSON.stringify({ projects }))
   await Promise.all(projects.map(({ folder }) => mkdir(join(root, folder), { recursive: true })))
   return { url: (await start({ maxProjects })).url, cookie, ids }
@@ -485,5 +491,72 @@ describe("a server's people and their projects", () => {
     await ask(url, a, cookie, { op: 'restore', account: await ownerId(), batch: (value as { batch: string }).batch })
     expect(existsSync(join(projects, `项目${b}`))).toBe(true)
     await opened(url, b, cookie)
+  })
+
+  it('trashes a project asked to be trashed twice at once only once, and brings it back', async () => {
+    const { url, cookie, ids } = await serverWith(2)
+    const [a, b] = ids as [string, string]
+    await opened(url, a, cookie)
+    const owner = await ownerId()
+    const dir = join(root, 'people', owner, 'projects', `项目${b}`)
+    const trash = { op: 'trash', account: owner, dir }
+    const answers = (await ask(url, a, cookie, [trash, trash])) as unknown as Awaited<ReturnType<typeof ask>>[]
+    const batches = answers.flatMap(({ value }) => (value ? [(value as { batch: string }).batch] : []))
+    expect([batches.length, answers.find((answer) => answer.error)?.error]).toEqual([1, { code: 'not-found', message: '没有这个项目' }])
+    expect(await ask(url, a, cookie, { op: 'restore', account: owner, batch: batches[0]! })).toEqual({ value: null })
+    expect(existsSync(dir)).toBe(true)
+    await opened(url, b, cookie)
+  })
+
+  it.each([
+    ['their own folder', ''],
+    ['their projects folder', 'projects'],
+  ])('refuses to trash a project registered at %s, which holds their other projects', async (_, folder) => {
+    const { url, cookie, ids } = await serverWith(1, 8, [folder])
+    await opened(url, ids[0]!, cookie)
+    const owner = await ownerId()
+    const { error } = await ask(url, ids[0]!, cookie, { op: 'trash', account: owner, dir: join(root, 'people', owner, folder) })
+    expect(error).toEqual({ code: 'refused', message: '只能删除项目文件夹里的项目；其他位置的项目可以从列表中移除' })
+    expect(existsSync(join(root, 'people', owner, 'projects', `项目${ids[0]}`))).toBe(true)
+  })
+
+  it.each([
+    ['their own folder', '', '这个文件夹不能作为项目打开'],
+    ['their projects folder', 'projects', '这个文件夹不能作为项目打开'],
+    ['a hidden folder', '.trash/草稿', '这个文件夹不能作为项目打开'],
+    ['a folder holding a project', '作品', '这个文件夹里有别的项目，或者在别的项目里'],
+    ['a folder in a project', '作品/海报/草稿', '这个文件夹里有别的项目，或者在别的项目里'],
+  ])('refuses to open %s as a project', async (_, folder, message) => {
+    const { url, cookie, ids } = await serverWith(1, 8, ['作品/海报'])
+    await opened(url, ids[0]!, cookie)
+    const owner = await ownerId()
+    const { error } = await ask(url, ids[0]!, cookie, { op: 'open', account: owner, dir: join(root, 'people', owner, folder) })
+    expect(error).toEqual({ code: 'refused', message })
+  })
+
+  it('takes a project removed from the list off the index, leaving its folder', async () => {
+    const { url, cookie, ids } = await serverWith(2)
+    const [a, b] = ids as [string, string]
+    await opened(url, a, cookie)
+    const owner = await ownerId()
+    const projects = join(root, 'people', owner, 'projects')
+    expect(await ask(url, a, cookie, { op: 'forget', account: owner, dir: join(projects, `项目${b}`) })).toEqual({ value: null })
+    expect(await ask(url, a, cookie, { op: 'list', account: owner })).toEqual({ value: [{ dir: join(projects, `项目${a}`) }] })
+    expect(existsSync(join(projects, `项目${b}`))).toBe(true)
+  })
+
+  it("lists as elsewhere the projects outside the person's own projects folder, wherever they moved it", async () => {
+    const { url, cookie, ids } = await serverWith(1)
+    await opened(url, ids[0]!, cookie)
+    const owner = await ownerId()
+    const home = join(root, 'people', owner)
+    await ask(url, ids[0]!, cookie, { op: 'patch', account: owner, patch: { projects: join(home, '作品') } })
+    await ask(url, ids[0]!, cookie, { op: 'create', account: owner })
+    await ask(url, ids[0]!, cookie, { op: 'open', account: owner, dir: join(home, '别处') })
+    expect((await ask(url, ids[0]!, cookie, { op: 'list', account: owner })).value).toEqual([
+      { dir: join(home, 'projects', `项目${ids[0]}`), elsewhere: true },
+      { dir: join(home, '作品', '未命名项目') },
+      { dir: join(home, '别处'), elsewhere: true },
+    ])
   })
 })

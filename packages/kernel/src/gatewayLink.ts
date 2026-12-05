@@ -17,8 +17,11 @@ export interface GatewayAsks {
   create: { ask: { account: string }; answer: { navigate: string } }
   /** The project in folder `dir` of the person's, registered if it was not; answers its address. */
   open: { ask: { account: string; dir: string }; answer: { navigate: string } }
-  /** The folders of the projects the person may open. */
-  list: { ask: { account: string }; answer: string[] }
+  /**
+   * The folders of the projects the person may open, each `elsewhere` when it is not in their projects folder, so it
+   * cannot be trashed, only forgotten.
+   */
+  list: { ask: { account: string }; answer: { dir: string; elsewhere?: true }[] }
   /** Renames the project in `dir`, another kernel's or none's. */
   rename: { ask: { account: string; dir: string; name: string }; answer: null }
   /** The kernel's own project was renamed `name`. */
@@ -27,6 +30,8 @@ export interface GatewayAsks {
   trash: { ask: { account: string; dir: string }; answer: { batch: string } }
   /** Moves a trashed project back. */
   restore: { ask: { account: string; batch: string }; answer: null }
+  /** Takes the person's project in `dir` off their list, leaving its folder as it is. */
+  forget: { ask: { account: string; dir: string }; answer: null }
 }
 
 export type GatewayOp = keyof GatewayAsks

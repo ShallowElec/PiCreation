@@ -4,7 +4,11 @@
  * is kept relative to the root, so a root mounted elsewhere, as a container's volume may be, still finds it.
  */
 import { randomBytes } from 'node:crypto'
+import { sep } from 'node:path'
 import { listWriter, readList } from './store'
+
+/** Whether folder `inner` lies in folder `outer`, both relative to the root as the index keeps them. */
+export const holds = (outer: string, inner: string): boolean => inner.startsWith(`${outer}${sep}`)
 
 export interface ProjectEntry {
   /** 16 hex digits. */
@@ -43,6 +47,11 @@ export class ProjectIndex {
   /** The project whose folder is `folder`, relative to the root, in the trash or not. */
   at(folder: string): ProjectEntry | undefined {
     return [...this.#projects.values()].find((project) => project.folder === folder)
+  }
+
+  /** A project whose folder holds `folder` or lies in it, in the trash or not. */
+  nested(folder: string): ProjectEntry | undefined {
+    return [...this.#projects.values()].find((project) => holds(project.folder, folder) || holds(folder, project.folder))
   }
 
   /** The projects `account` owns, oldest first, but those in the trash. */
