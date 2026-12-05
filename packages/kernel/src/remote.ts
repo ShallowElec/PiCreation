@@ -22,8 +22,11 @@ export type Listen = (host: string, port: number, tls: TlsFiles | null) => Promi
 /** Off until the owner turns it on, then every address of this machine; not ComfyUI's 8188, which may run beside it. */
 const DEFAULT: RemoteSettings = { enabled: false, host: '0.0.0.0', port: 47600, tls: null }
 
-/** Where another device opens the kernel served as `settings` say: for 0.0.0.0 or ::, each address of this machine. */
-function urls({ enabled, host, port, tls }: RemoteSettings): string[] {
+/**
+ * Where another device opens the kernel served as `settings` say, under `base` as every listener serves it: for
+ * 0.0.0.0 or ::, each address of this machine.
+ */
+function urls({ enabled, host, port, tls }: RemoteSettings, base: string): string[] {
   if (!enabled) return []
   const hosts =
     host === '0.0.0.0' || host === '::'
@@ -34,21 +37,26 @@ function urls({ enabled, host, port, tls }: RemoteSettings): string[] {
           // A link-local IPv6 address needs its interface named, which a browser's address bar does not take.
           .filter((address) => !address.toLowerCase().startsWith('fe80:'))
       : [host]
-  return hosts.map((h) => `${tls ? 'https' : 'http'}://${h.includes(':') ? `[${h}]` : h}:${port}/`)
+  return hosts.map((h) => `${tls ? 'https' : 'http'}://${h.includes(':') ? `[${h}]` : h}:${port}${base}`)
 }
 
 export class Remote {
   readonly #file: string
   readonly #listen: Listen | undefined
+  readonly #base: string
   #settings = DEFAULT
   #listener: Listener | null = null
   /** Changes run one after another, so two at once never leave two listeners open. */
   #changing: Promise<unknown> = Promise.resolve()
 
-  /** `listen` opens the network listener; a kernel without one, as in tests, cannot turn remote access on. */
-  constructor(file: string, listen?: Listen) {
+  /**
+   * `base` is the path every listener serves the kernel under, `KernelOptions.base`. `listen` opens the network
+   * listener; a kernel without one, as in tests, cannot turn remote access on.
+   */
+  constructor(file: string, base: string, listen?: Listen) {
     this.#file = file
     this.#listen = listen
+    this.#base = base
   }
 
   /**
@@ -76,7 +84,7 @@ export class Remote {
   /** The settings as served: `enabled` only while the listener is open, so one that failed to open shows as off. */
   get(): RemoteState {
     const served = { ...this.#settings, enabled: this.#listener !== null }
-    return { ...served, urls: urls(served) }
+    return { ...served, urls: urls(served, this.#base) }
   }
 
   /**

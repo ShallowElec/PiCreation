@@ -65,7 +65,7 @@ test('makes a short video from a picture connected as its first frame, plays and
     // Copied as it is: the asset's name is the hash of its bytes.
     const src = (await video.getAttribute('src')) ?? ''
     expect(
-      `/assets/${createHash('sha256')
+      `assets/${createHash('sha256')
         .update(readFileSync(join(folder, '海浪.mp4')))
         .digest('hex')}.mp4`,
     ).toBe(src)
@@ -74,7 +74,7 @@ test('makes a short video from a picture connected as its first frame, plays and
   }
 })
 
-/** The frame rate of the project asset at `src` (/assets/<hash>.mp4), as the machine's ffprobe reads it. */
+/** The frame rate of the project asset at `src` (assets/<hash>.mp4), as the machine's ffprobe reads it. */
 function frameRate(home: string, src: string): number {
   const name = src.split('/').pop() ?? ''
   const file = readdirSync(home, { recursive: true, encoding: 'utf8' }).find((f) => f.endsWith(name))
@@ -102,7 +102,7 @@ test('interpolating a video doubles its frame rate', async () => {
     await window.keyboard.type('海浪')
     await window.keyboard.press('Enter')
     const video = window.locator('video[aria-label="海浪"]')
-    await expect(video).toHaveAttribute('src', /^\/assets\//)
+    await expect(video).toHaveAttribute('src', /^assets\//)
     const made = (await video.getAttribute('src')) ?? ''
     await window.keyboard.press('Escape')
 
@@ -117,7 +117,7 @@ test('interpolating a video doubles its frame rate', async () => {
     await window.keyboard.press('Escape')
     await expect(window.getByRole('list', { name: '编辑步骤' })).toHaveCount(0)
     await clip.click()
-    await expect(video).toHaveAttribute('src', /^\/assets\//)
+    await expect(video).toHaveAttribute('src', /^assets\//)
     await expect(video).not.toHaveAttribute('src', made)
     const interpolated = (await video.getAttribute('src')) ?? ''
     expect(frameRate(home, interpolated)).toBe(frameRate(home, made) * 2)

@@ -290,7 +290,8 @@ export interface PluginInfo {
   /** The programs the kernel keeps running for it (`context.process`). */
   processes: PluginProcess[]
   /**
-   * Its page module while the page may load it, with the address to import it from, `/plugins/<id>@<version>/ui/<file>`.
+   * Its page module while the page may load it, with the address to import it from, `<base>plugins/<id>@<version>/ui/<file>`
+   * (`base` as the kernel is served under).
    * The kernel serves the same files whatever follows the `@`, so a page that must import the module afresh adds to it.
    */
   ui?: { entry: string }
@@ -448,7 +449,7 @@ export interface IslandItem {
 
 /** A project in the library: one in the projects folder, or one opened from elsewhere. */
 export interface ProjectSummary {
-  /** Stands for the folder in addresses, so a thumbnail is never fetched by path: `/library/<key>/thumbs/<width>/<asset>`. */
+  /** Stands for the folder in addresses, so a thumbnail is never fetched by path: `library/<key>/thumbs/<width>/<asset>`. */
   key: string
   dir: string
   name: string
@@ -744,14 +745,19 @@ export interface Hello {
   protocol: number
 }
 
+/*
+ * The addresses below are relative to the page's base (`document.baseURI`), which is the kernel's `base`: `/` on a
+ * desktop, `/p/<project>/` on a server. A page uses them as they are, in `src`, `href` and `fetch`, which resolve them
+ * against the base; the kernel prefixes its base to the one it hands out.
+ */
 /** A picture, video or sound, served by the kernel with ranges for seeking; ids are hashes of the bytes, so the URL never changes what it shows. */
-export const assetUrl = (asset: string): string => `/assets/${asset}`
+export const assetUrl = (asset: string): string => `assets/${asset}`
 /** A WebP of an asset `width` pixels wide at most, for pictures shown small; made on first use and kept. */
-export const thumbUrl = (asset: string, width: ThumbWidth = 256): string => `/thumbs/${width}/${asset}`
+export const thumbUrl = (asset: string, width: ThumbWidth = 256): string => `thumbs/${width}/${asset}`
 /** `thumbUrl` of a picture in another project of the last `listProjects`, which names that project by its `key`. */
-export const libraryThumbUrl = (key: string, asset: string, width: ThumbWidth): string => `/library/${key}/thumbs/${width}/${asset}`
+export const libraryThumbUrl = (key: string, asset: string, width: ThumbWidth): string => `library/${key}/thumbs/${width}/${asset}`
 /** An icon file of plugin `plugin` that its manifest or a site of it names, by its path in the plugin folder. */
 export const pluginIconUrl = (plugin: string, path: string): string =>
-  `/plugins/${encodeURIComponent(plugin)}/icons/${path.split('/').map(encodeURIComponent).join('/')}`
+  `plugins/${encodeURIComponent(plugin)}/icons/${path.split('/').map(encodeURIComponent).join('/')}`
 /** The newest preview of a running picture; the count makes each new one a new address, so no cache serves the last. */
-export const previewUrl = (node: string, count: number): string => `/previews/${encodeURIComponent(node)}?v=${count}`
+export const previewUrl = (node: string, count: number): string => `previews/${encodeURIComponent(node)}?v=${count}`

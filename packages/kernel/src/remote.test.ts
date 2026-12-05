@@ -33,12 +33,13 @@ const freePort = () =>
   })
 
 const token = 'launch'
-const startKernel = () =>
+const startKernel = (base = '/') =>
   createKernel({
     dataDir: join(dir, 'data'),
     projectsDir: join(dir, 'projects'),
     version: '1.0.0',
     token,
+    base,
     listen: (served, host, port, tls) => serve(served, { host, port, ...(tls ? { tls } : {}) }),
   })
 
@@ -58,6 +59,20 @@ it('opens and closes the network listener on remote.set, closing its event strea
     for (;;) if ((await reader.read().catch(() => ({ done: true }))).done) break
     await expect(fetch(`${at}/hello`)).rejects.toThrow()
     expect(JSON.parse(await readFile(join(dir, 'data', 'remote.json'), 'utf8'))).toMatchObject({ enabled: false, port })
+  } finally {
+    await kernel.close()
+  }
+})
+
+it('gives the addresses of a kernel under a base with the base, where it answers', async () => {
+  const kernel = await startKernel('/p/x/')
+  try {
+    const port = await freePort()
+    const { urls } = (await kernel.admin('remote.set', [{ enabled: true, host: '127.0.0.1', port }])) as RemoteState
+    expect(urls).toEqual([`http://127.0.0.1:${port}/p/x/`])
+    const res = await fetch(new URL('hello', urls[0]), { headers: { authorization: `Bearer ${token}` } })
+    await res.body?.cancel()
+    expect(res.status).toBe(200)
   } finally {
     await kernel.close()
   }
@@ -92,7 +107,7 @@ it.each([
   const file = join(dir, 'remote.json')
   await writeFile(file, text)
   const listen = vi.fn()
-  const remote = new Remote(file, listen)
+  const remote = new Remote(file, '/', listen)
   await expect(remote.start()).rejects.toThrow(file)
   expect([listen.mock.calls, remote.get()]).toEqual([[], expect.objectContaining({ enabled: false, urls: [] })])
 })

@@ -21,7 +21,7 @@ it.each<[string, AskDetail, string[]]>([
     { type: 'steps', steps: [{ text: '发布', effect: 'publish' as never }] },
     ['发布', 'aria-label="删除，或覆盖已有的"'],
   ],
-  ['a picture as its thumbnail', { type: 'image', asset: 'abc.png' }, ['src="/thumbs/256/abc.png"']],
+  ['a picture as its thumbnail', { type: 'image', asset: 'abc.png' }, ['src="thumbs/256/abc.png"']],
   ['a change side by side', { type: 'diff', before: '白天', after: '夜晚' }, ['之前', '白天', '之后', '夜晚']],
 ])('shows %s', (_, detail, parts) => {
   const html = render([detail])

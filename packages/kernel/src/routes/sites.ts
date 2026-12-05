@@ -47,9 +47,10 @@ export function sitesRoutes({
   settings,
   current,
   logs,
+  base,
 }: Pick<
   KernelParts,
-  'sites' | 'network' | 'library' | 'queue' | 'plugins' | 'updates' | 'backends' | 'settings' | 'current' | 'logs'
+  'sites' | 'network' | 'library' | 'queue' | 'plugins' | 'updates' | 'backends' | 'settings' | 'current' | 'logs' | 'base'
 >): Handlers<typeof sitesCalls> {
   const { signIn, drive } = siteReader(network, plugins)
 
@@ -143,7 +144,7 @@ export function sitesRoutes({
   const handlers: Handlers<typeof sitesCalls> = {
     siteRules: async () =>
       (await sites.sites()).map(({ plugin, rule }) => {
-        const shown = { ...shellRule(rule), ...(rule.icon ? { icon: pluginIconUrl(plugin, rule.icon) } : {}) }
+        const shown = { ...shellRule(rule), ...(rule.icon ? { icon: base + pluginIconUrl(plugin, rule.icon) } : {}) }
         if (!rule.auth) return shown
         const { credential, help } = rule.auth
         return { ...shown, token: { plugin, credential, ...(help ? { help } : {}) } }

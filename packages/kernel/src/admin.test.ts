@@ -125,4 +125,20 @@ describe('the tokens and pair CLI', () => {
       await secure.close()
     }
   })
+
+  it('reaches the admin channel of a kernel served under a base', async () => {
+    const secret = adminSecret()
+    const based = await serve({ ...kernel, base: '/p/x/' }, { host: '127.0.0.1', port: 0, adminSecret: secret })
+    const data = join(dir, 'based')
+    await mkdir(data)
+    const unpublishBased = await publishAdmin(data, based.port, false, secret, '/p/x/')
+    try {
+      const printed: string[] = []
+      await tokensCommand(['create', '--data', data, '--name', '项目', '--role', 'viewer', '--expires', '1d'], (line) => printed.push(line))
+      expect(kernel.authenticate(printed[0]!)).toMatchObject({ name: '项目', scopes: ['view'] })
+    } finally {
+      await unpublishBased()
+      await based.close()
+    }
+  })
 })

@@ -235,6 +235,7 @@ it.each([
   ['--projects', { projects: '/p' }],
   ['--web', { web: '/w' }],
   ['--sample-board', { 'sample-board': '/b.picreation' }],
+  ['--base', { base: '/p/x/' }],
   ['--host', { host: '0.0.0.0' }],
 ])('refuses to start with %s', (flag, given) => {
   expect(workerRefusal({ host: '127.0.0.1', ...given })).toContain(flag.slice(2))

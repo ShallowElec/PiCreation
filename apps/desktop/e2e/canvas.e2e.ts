@@ -687,11 +687,11 @@ test('a picture loads the file that fits its size on screen: its smallest thumbn
     const img = picture.locator('.card img')
     // About a tenth: further out the picture is a dot and loads nothing at all.
     await zoom(3, 100)
-    await expect(img).toHaveAttribute('src', /^\/thumbs\/64\//)
+    await expect(img).toHaveAttribute('src', /^thumbs\/64\//)
     // The kernel serves the width the canvas asked for.
     await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0)
     await zoom(12, -100)
-    await expect(img).toHaveAttribute('src', /^\/assets\//)
+    await expect(img).toHaveAttribute('src', /^assets\//)
   } finally {
     await app.close()
   }
