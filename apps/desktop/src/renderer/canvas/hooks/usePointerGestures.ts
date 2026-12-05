@@ -292,7 +292,7 @@ export function usePointerGestures(input: Gestures) {
         const before = [a.at, b.at] as const
         finger.at = at
         // Both fingers' moves arrive in one task, before the frame is drawn, so the frame shows them as one step.
-        view.setCamera(pinch(before, [a.at, b.at], view.camera))
+        view.setCamera(pinch(before, [a.at, b.at], view.camera), { zooming: true })
         return
       }
       finger.at = at

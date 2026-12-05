@@ -208,7 +208,8 @@ function RecipeAnchor({
   others: Rect[]
   children: ReactNode
 }) {
-  const zoom = useView(view, (v) => v.camera.z)
+  // The side is chosen at rest: following every frame of a zoom would render the anchor and its bar on each.
+  const zoom = useView(view, (v) => v.settledZoom)
   const root = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState<{ w: number; h: number } | null>(null)
   useLayoutEffect(() => {

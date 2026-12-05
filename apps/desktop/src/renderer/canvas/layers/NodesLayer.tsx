@@ -65,6 +65,7 @@ export function NodesLayer({
   moving,
   near,
   zoom,
+  settledZoom,
   actions,
   editing,
   link,
@@ -94,6 +95,8 @@ export function NodesLayer({
   near: ReadonlySet<string>
   /** The zoom in half steps: a picture changes its level of detail only when it changes, not on every frame of a zoom. */
   zoom: number
+  /** The settled zoom in half steps, which picks the width of a picture's thumbnail once a zoom stops. */
+  settledZoom: number
   actions: NodeActions
   /** The picture being edited on its own. */
   editing: string | null
@@ -158,7 +161,7 @@ export function NodesLayer({
             focused={isOpen && layer === 0}
             drop={zonesOn === id ? zones : null}
             actions={actions}
-            zoom={zoom}
+            zoom={settledZoom}
             lod={lodOf(rect.w * zoom, busyHere || zonesOn === id)}
             show={editing === id ? frame : undefined}
             quiet={quiet}

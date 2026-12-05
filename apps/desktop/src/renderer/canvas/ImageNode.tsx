@@ -74,7 +74,10 @@ interface Props {
   focused: boolean
   drop: DropZones | null
   actions: NodeActions
-  /** The camera's zoom, roughly: a picture loads the narrowest thumbnail as wide as it is on screen, or its full file. */
+  /**
+   * The camera's zoom as of when it last settled, roughly: a picture loads the narrowest thumbnail as wide as it is on
+   * screen then, or its full file.
+   */
   zoom: number
   /** How much of it is drawn for its size on screen. */
   lod: Lod
@@ -181,6 +184,33 @@ function Clip({
   )
 }
 
+/**
+ * `url`, the address of picture `asset` at some size. Another size of the same picture takes its place only once it is
+ * decoded, and the size before stays shown until then: swapping at once would blank the picture while the new size
+ * loads, and then decode it inside a frame.
+ */
+function useDecodedSrc(asset: string | undefined, url: string | undefined): string | undefined {
+  const [shown, setShown] = useState({ asset, url })
+  // Another picture, such as a new result, shows at once: the veil develops it from the element as it is.
+  const same = shown.asset === asset
+  if (!same) setShown({ asset, url })
+  useEffect(() => {
+    if (!same || !url || url === shown.url) return
+    let wanted = true
+    const swap = () => {
+      if (wanted) setShown({ asset, url })
+    }
+    const next = new Image()
+    next.src = url
+    // A size that does not decode is swapped in all the same, so the picture fails where everyone sees it.
+    next.decode().then(swap, swap)
+    return () => {
+      wanted = false
+    }
+  }, [same, asset, url, shown.url])
+  return same ? shown.url : url
+}
+
 /** Older results that peek out from under the current one. */
 const PEEK = 2
 function ImageNodeView({
@@ -210,6 +240,9 @@ function ImageNodeView({
   const src = (asset: string) => (thumb ? thumbUrl(asset, thumb) : assetUrl(asset))
   const result = show ?? shownResult(p)
   const clip = result?.kind === 'video' ? result : undefined
+  // What the picture's <img> shows: a block's still, or a full picture's result (a video plays in Clip instead).
+  const still = lod === 'block' ? (clip ? clip.poster : result?.asset) : clip ? undefined : result?.asset
+  const stillSrc = useDecodedSrc(still, still && src(still))
   const busy = run?.state === 'running' || run?.state === 'queued'
   const preview = run?.state === 'running' ? run.preview : undefined
   const [hovered, setHovered] = useState(false)
@@ -282,11 +315,10 @@ function ImageNodeView({
   if (lod === 'dot') return <div {...shell}>{ring}</div>
   // A block is the picture, small: no veil to develop through, no previews and nothing said underneath.
   if (lod === 'block') {
-    const still = clip ? clip.poster : result?.asset
     return (
       <div {...shell}>
         <div className="pile">
-          <div className="card">{still && <img src={src(still)} alt={p.name} draggable={false} />}</div>
+          <div className="card">{stillSrc && <img src={stillSrc} alt={p.name} draggable={false} />}</div>
         </div>
         {ring}
       </div>
@@ -318,14 +350,8 @@ function ImageNodeView({
               src={src}
             />
           ) : (
-            result && (
-              <img
-                ref={imgRef}
-                src={src(result.asset)}
-                alt={p.name}
-                draggable={false}
-                style={busy ? { visibility: 'hidden' } : undefined}
-              />
+            stillSrc && (
+              <img ref={imgRef} src={stillSrc} alt={p.name} draggable={false} style={busy ? { visibility: 'hidden' } : undefined} />
             )
           )}
           {preview && (

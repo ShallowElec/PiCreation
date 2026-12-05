@@ -90,7 +90,6 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const onlyLiked = useStore(store, (s) => s.onlyLiked)
   const library = useStore(store, (s) => s.library)
   const history = useStore(store, (s) => s.history)
-  const zoom = useView(view, (v) => Math.round(v.camera.z * 100))
   const open = useView(view, (v) => v.open !== null)
   const doc = useStore(store, (s) => s.doc)
   const canBack = useNavigation(navigation, (n) => n.canBack)
@@ -193,7 +192,8 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     // Shown only while they can go somewhere, as a browser's arrows would be greyed out.
     ...(canBack && { back: { label: `后退 ${keyOf('back')}`, icon: <icon.ArrowBack />, onClick: () => navigation.back() } }),
     ...(canForward && { forward: { label: `前进 ${keyOf('forward')}`, icon: <icon.ArrowForward />, onClick: () => navigation.forward() } }),
-    zoomMenu: { label: `视图 ${zoom}%`, icon: <icon.Viewfinder />, onClick: () => toggle('zoomMenu'), on: panel === 'zoomMenu' },
+    // The zoom joins the label in the row (Zoomed), so a zoom renders that button alone.
+    zoomMenu: { label: '视图', icon: <icon.Viewfinder />, onClick: () => toggle('zoomMenu'), on: panel === 'zoomMenu' },
     search: { label: `搜索 ${keyOf('search')}`, icon: <icon.Search />, onClick: () => toggle('search'), on: panel === 'search' },
     agent: { label: `让 Agent 做（${keyOf('agent')}）`, icon: <icon.Spark />, onClick: openLine, on: agentOpen },
     onlyLiked: {
@@ -285,6 +285,26 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     })
   }
 
+  const rowButton = (item: RowItem, i: number) => (
+    <button
+      key={item.key}
+      className={`icon-button${item.on ? ' on' : ''}`}
+      style={{ '--i': i } as CSSProperties}
+      aria-label={item.label}
+      data-tip={item.label}
+      aria-expanded={item.on}
+      disabled={item.disabled}
+      tabIndex={unfolded ? undefined : -1}
+      onClick={(e) => {
+        if (away && !PLACE_ITEMS.has(item.key)) store.set({ place: CANVAS })
+        item.onClick?.(e)
+      }}
+    >
+      {item.icon}
+      {item.mark && <span className={item.bad ? 'mark bad' : 'mark'}>{item.mark}</span>}
+    </button>
+  )
+
   return (
     <>
       <div ref={setCorner} className="corner">
@@ -327,24 +347,12 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
                 field={searchField}
                 style={{ '--i': i } as CSSProperties}
               />
+            ) : item.key === 'zoomMenu' ? (
+              <Zoomed key={item.key} view={view}>
+                {(percent) => rowButton({ ...item, label: `${item.label} ${percent}%` }, i)}
+              </Zoomed>
             ) : (
-              <button
-                key={item.key}
-                className={`icon-button${item.on ? ' on' : ''}`}
-                style={{ '--i': i } as CSSProperties}
-                aria-label={item.label}
-                data-tip={item.label}
-                aria-expanded={item.on}
-                disabled={item.disabled}
-                tabIndex={unfolded ? undefined : -1}
-                onClick={(e) => {
-                  if (away && !PLACE_ITEMS.has(item.key)) store.set({ place: CANVAS })
-                  item.onClick?.(e)
-                }}
-              >
-                {item.icon}
-                {item.mark && <span className={item.bad ? 'mark bad' : 'mark'}>{item.mark}</span>}
-              </button>
+              rowButton(item, i)
             ),
           )}
         </div>
@@ -458,12 +466,16 @@ function QueuePanel({ store, view, close }: { store: Store; view: View; close: (
   )
 }
 
+/** The camera's zoom in percent, read on its own so that a zoom renders only what shows it. */
+function Zoomed({ view, children }: { view: View; children: (percent: number) => ReactNode }) {
+  return children(useView(view, (v) => Math.round(v.camera.z * 100)))
+}
+
 /**
  * Where the camera is and where it can go: zoom, fitting, the groups in turn, back and forward, the saved views; and
  * tidying the canvas.
  */
 function ViewMenu({ store, view, navigation, close }: { store: Store; view: View; navigation: Navigation; close: () => void }) {
-  const zoom = useView(view, (v) => Math.round(v.camera.z * 100))
   const selection = useStore(store, (s) => s.focus.selection)
   const groups = useStore(store, (s) => Object.values(s.doc.nodes).some((n) => readFrame(n)))
   const canBack = useNavigation(navigation, (n) => n.canBack)
@@ -476,7 +488,9 @@ function ViewMenu({ store, view, navigation, close }: { store: Store; view: View
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   return (
     <Flyout close={close}>
-      <h3>缩放 {zoom}%</h3>
+      <h3>
+        <Zoomed view={view}>{(percent) => `缩放 ${percent}%`}</Zoomed>
+      </h3>
       <Item hint={keyOf('zoomIn')} onClick={() => view.glide(zoomAt(view.camera, middle(), 1.5), 200)}>
         放大
       </Item>
