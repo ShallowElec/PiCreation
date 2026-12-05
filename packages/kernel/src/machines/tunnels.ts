@@ -130,12 +130,14 @@ export class ServerTunnels {
       try {
         tunnel.listener = await listen((socket) => this.#pass(tunnel, socket), local)
         await this.#connect(tunnel)
+        // Closed while ssh logged in: there is no port to answer.
+        if (tunnel.closed) throw new KernelError('unavailable', CLOSED)
+        tunnel.state = 'up'
+        return (tunnel.listener.address() as AddressInfo).port
       } catch (error) {
         await this.#end(tunnel)
         throw refusal(error)
       }
-      tunnel.state = 'up'
-      return (tunnel.listener.address() as AddressInfo).port
     })()
     this.#tunnels.set(server.alias, tunnel)
     return tunnel.opened
