@@ -85,10 +85,23 @@ let asPost = false
 /** Where the stream is asked for, with the same id as the calls carry: while it is open, the kernel counts the tab as there to answer questions. */
 const EVENTS = `events?client=${client}`
 
-/** Gives an event's payload to the listeners of its channel. */
+/**
+ * Gives an event's payload to the listeners of its channel. A payload that does not parse, or a listener that throws,
+ * is reported and the rest go on, as EventSource does: only failing to read the stream is the stream lost.
+ */
 function heard(channel: string, data: string): void {
-  const payload = JSON.parse(data) as never
-  for (const listener of listeners.get(channel as Channel) ?? []) listener(payload)
+  let payload: never
+  try {
+    payload = JSON.parse(data) as never
+  } catch (error) {
+    return reportError(error)
+  }
+  for (const listener of listeners.get(channel as Channel) ?? [])
+    try {
+      listener(payload)
+    } catch (error) {
+      reportError(error)
+    }
 }
 
 /** The stream opened: `start` settles, and a page that was offline is told it is back. */

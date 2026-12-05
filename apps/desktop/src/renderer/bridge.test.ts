@@ -150,3 +150,34 @@ it.each([
   expect(await uploadProject(largeFile(3))).toBe('u1')
   expect(requests).toEqual(sent)
 })
+
+it('hears the rest of a POST event stream when a listener throws or a payload does not parse, and reports both', async () => {
+  vi.resetModules()
+  const bridge = await import('./bridge')
+  const reported: unknown[] = []
+  vi.stubGlobal('reportError', (error: unknown) => reported.push(error))
+  vi.stubGlobal('fetch', (_url: string, init?: RequestInit) => {
+    if (init?.method !== 'POST') return Promise.resolve(Response.json({ protocol: PROTOCOL }))
+    const text = 'event: log\ndata: {"entries":[1]}\n\nevent: log\ndata: {\n\nevent: log\ndata: {"entries":[2]}\n\n'
+    return Promise.resolve(new Response(new Blob([text]).stream(), { headers: { 'content-type': 'text/event-stream' } }))
+  })
+  vi.stubGlobal(
+    'EventSource',
+    class {
+      addEventListener() {}
+      close() {}
+    },
+  )
+  const heard: unknown[] = []
+  bridge.api.on('log', () => {
+    throw new Error('a bug in a listener')
+  })
+  bridge.api.on('log', (batch) => heard.push(batch))
+  vi.useFakeTimers()
+  const started = bridge.start()
+  await vi.advanceTimersByTimeAsync(5000)
+  await started
+  await vi.waitFor(() => expect(heard).toEqual([{ entries: [1] }, { entries: [2] }]))
+  // A stream an earlier test's page opened may report here too, so which kinds, not how many.
+  expect(new Set(reported.map((error) => (error as Error).constructor.name))).toEqual(new Set(['Error', 'SyntaxError']))
+})
