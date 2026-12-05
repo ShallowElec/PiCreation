@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { BackendCatalog, Cost, JobState, Made } from '@picreation/plugin-api'
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest'
+import { APP_NODE_TYPES } from '../appManifest'
 import { OWNER } from '../auth'
 import { Backends, type BackendCalls, type GenerateHooks, type Job, type RunProgress } from '../backend'
 import { codec } from '../codec'
@@ -21,8 +22,14 @@ import { OWNER as OWNER_ACCOUNT, type Account, type JobEvent, type JobList, type
 import type { DownloadsState, LibraryEntry, NetSettings } from '../shared/models'
 import { DEFAULT_NET } from '../shared/prefs'
 import { KernelError } from '../shared/rpc'
-import type { Spend } from '../spend'
-import { defaultRecipe, type Recipe } from '../shared/image'
+import { SpendGate, type Spend } from '../spend'
+import { defaultRecipe, IMAGE, type Recipe } from '../shared/image'
+import { KeptRuns } from '../keptRuns'
+import { Ledger } from '../ledger'
+import { NodeTypes } from '../nodeTypes'
+import { Grants } from '../permissions'
+import { Project } from '../project'
+import { Session } from '../session'
 import { WORKER_PROTOCOL } from '../worker'
 import { WorkerClients } from '../workerClients'
 import { INCREMENT_MS } from './billing'
@@ -440,6 +447,139 @@ it('submits no run to 服务器 that names no account', async () => {
   expect(((await worker.dispatch('jobsList', [], {})) as JobList).queue?.length ?? 0).toBe(before)
   expect(await usageOf('dave')).toBe(0)
 })
+
+/** Runs `use` while the test's worker charges `rate` for a GPU hour, which other tests' runs must not pay. */
+async function charging(rate: Cost, use: () => Promise<void>): Promise<void> {
+  await worker.dispatch('setGpuRate', [rate], {})
+  try {
+    await use()
+  } finally {
+    await worker.dispatch('setGpuRate', [null], {})
+  }
+}
+
+it.each([
+  ['before the kernel connects', true],
+  ['while the kernel is connected', false],
+])(
+  'prices a picture on 服务器 at the GPU rate its owner set %s: weighed at its model’s usual time, charged at its own',
+  async (_, first) => {
+    const rate = { amount: 4, currency: 'CNY' }
+    const priced = async (c: Client) => {
+      const model = () => c.backends.info(OWNER).models.find((m) => m.id === MODEL && m.backend === 'fake@server')
+      await vi.waitFor(() => expect(model()?.prices).toContainEqual({ tier: 'turbo', per: 'hour', ...rate }), WAIT)
+      const usual = (await worker.dispatch('estimateGpuSeconds', [MODEL], {})) as number
+      expect((await c.backends.check(job(2), () => null)).cost).toEqual({ amount: (4 * usual) / 3600, currency: 'CNY' })
+      const { ran, done } = generate(c, job(2), { account: { id: 'frank', name: '己' } })
+      await done
+      const [made] = ran.made
+      expect(made?.cost).toEqual({ amount: (4 * (made?.gpuSeconds ?? NaN)) / 3600, currency: 'CNY' })
+      // The server's own time, connecting, idle or otherwise, is its owner's.
+      expect([c.weighed, c.charged]).toEqual([[], []])
+    }
+    if (first) return charging(rate, async () => priced(await onServer(['frank'])))
+    const c = await onServer(['frank'])
+    await charging(rate, () => priced(c))
+  },
+)
+
+it('prices nothing on 服务器 while its owner charges nothing for the GPU', async () => {
+  const c = await onServer(['grace'])
+  expect(c.backends.info(OWNER).models.find((m) => m.backend === 'fake@server')?.prices).toBeUndefined()
+  expect((await c.backends.check(job(2), () => null)).cost).toBeUndefined()
+  const { ran, done } = generate(c, job(2), { account: { id: 'grace', name: '庚' } })
+  await done
+  expect(ran.made[0]?.cost).toBeUndefined()
+})
+
+it.each([
+  ['alone', false],
+  ['beside a free backend of the owner’s that offers the same model, listed first', true],
+])(
+  'asks a person about a picture on 服务器, weighed at its rate against their budget, before the job reaches the worker, %s',
+  async (_, free) => {
+    const c = await onServer(['heidi'])
+    if (free) {
+      c.backends.attach([{ id: 'free', name: '本机', plugin: 'free', version: '1' }], local)
+      c.backends.catalog('free', { ...LOCAL, models: [{ id: MODEL, name: '同名模型', tiers: ['turbo'] }] })
+      await c.backends.runOn(MODEL, 'free', OWNER)
+    }
+    await c.backends.runOn(MODEL, 'fake@server', 'heidi')
+    // What the owner lists first is what a lookup by the model's id alone finds.
+    expect(c.backends.info(OWNER).models.find((m) => m.id === MODEL)?.backend).toBe(free ? 'free' : 'fake@server')
+    const gate = async () => {
+      const root = join(dir, `session-${free}`)
+      await mkdir(root, { recursive: true })
+      const session = new Session(
+        await Project.open(root, 'p', '0.1.0'),
+        {
+          runner: (assetPath) => c.backends.runner(assetPath),
+          current: (kind, id) => c.backends.current(kind, id),
+          check: (j, assetPath) => c.backends.check(j, assetPath),
+          priced: (j) => c.backends.priced(j),
+          steps: { contribution: () => null, check: async () => [], run: async () => undefined },
+          task: () => Promise.reject(new Error('no task here')),
+          checkTask: () => Promise.reject(new Error('no task here')),
+          newRecipe: () => job(2).recipe,
+          provenance: () => undefined,
+          used: () => undefined,
+          pipeline: () => Promise.reject(new Error('no pipeline here')),
+          embed: async () => undefined,
+        },
+        { update: () => undefined, runs: () => undefined, llmSpent: () => undefined, error: (e) => expect.fail(String(e)) },
+        () => 'n1',
+        await KeptRuns.open(join(root, 'runs.json'), (e) => expect.fail(String(e))),
+        new Grants(),
+        new NodeTypes(APP_NODE_TYPES),
+        await Ledger.open(join(root, 'ledger.jsonl'), (m) => expect.fail(m)),
+        true,
+      )
+      return session
+    }
+    const session = await gate()
+    const outcome = session.execute(
+      {
+        command: 'node.create',
+        args: {
+          type: IMAGE,
+          position: { x: 0, y: 0 },
+          params: { name: 'a', recipe: { ...job(2).recipe, prompt: '灯塔' }, results: [], current: 0, size: 260, steps: [], outputs: {} },
+        },
+      },
+      undefined,
+    )
+    if (!outcome.ok) throw new Error(outcome.message)
+    const id = (outcome.result as { id: string }).id
+    const asks: AskRequest[] = []
+    const spend = new SpendGate({
+      session: () => session,
+      // Less than a picture costs at the rate below, for the half minute the worker says it takes.
+      budget: () => ({ amount: 0.01, currency: 'CNY' }),
+      accountNeeded: true,
+      ask: async (request) => {
+        asks.push(request)
+        return { action: 'decline' }
+      },
+      warn: (m) => expect.fail(m),
+    })
+    // The fake's pictures take no time, which would make them cost nothing.
+    const dispatch = worker.dispatch.bind(worker)
+    const usual = vi
+      .spyOn(worker, 'dispatch')
+      .mockImplementation(async (name, args, ctx) => (name === 'estimateGpuSeconds' ? 30 : dispatch(name, args, ctx)))
+    await charging({ amount: 4, currency: 'CNY' }, async () => {
+      const model = () => c.backends.info(OWNER).models.find((m) => m.id === MODEL && m.backend === 'fake@server')
+      await vi.waitFor(() => expect(model()?.prices?.length).toBeGreaterThan(0), WAIT)
+      await expect(spend.run({ actor: 'user', kind: 'generate', nodes: [id], account: 'heidi', accountName: '辛' })).rejects.toMatchObject({
+        code: 'refused',
+      })
+    })
+    usual.mockRestore()
+    expect(asks).toHaveLength(1)
+    expect(await usageOf('heidi')).toBe(0)
+    await session.close(true)
+  },
+)
 
 it('offers each backend of a worker on its machine and runs a picture there, inputs and all', async () => {
   relay = await startRelay(server.port)

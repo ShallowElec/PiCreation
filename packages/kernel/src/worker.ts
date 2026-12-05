@@ -44,6 +44,7 @@ import { KernelError, type CallContext, type Handlers } from './shared/rpc'
 import type { WorkerClients } from './workerClients'
 import { callerOf, type WorkerJobs } from './workerJobs'
 import type { Asked, DownloadRequests } from './workerRequests'
+import type { GpuRate } from './workerRate'
 import type { WorkerUsage } from './workerUsage'
 
 /** The worker's calls and files as a client sees them; a client and a worker that differ in it do not talk. */
@@ -372,6 +373,7 @@ export function workerRoutes({
   clients,
   requests,
   usage,
+  rate,
   views,
   persons,
 }: {
@@ -390,6 +392,7 @@ export function workerRoutes({
   clients: Pick<WorkerClients, 'accountsOf' | 'setAccounts'>
   requests: DownloadRequests
   usage: Pick<WorkerUsage, 'totals' | 'estimate'>
+  rate: Pick<GpuRate, 'get' | 'set'>
   views: ServerViews
   persons: () => PersonPlugin[]
 }): Handlers<typeof workerCalls> {
@@ -429,6 +432,7 @@ export function workerRoutes({
         size: blocks * bsize,
         bootedAt: await bootedAt(),
         now,
+        rate: rate.get(),
       }
     },
     workerState: state,
@@ -439,6 +443,7 @@ export function workerRoutes({
         models: models.models,
         versions: Object.fromEntries(plugins.plugins.map((plugin) => [plugin.id, plugin.version])),
         view: await views.view((account) => mayName(clients, ctx, account)),
+        rate: rate.get(),
       }
     },
     personPlugins: persons,
@@ -457,6 +462,7 @@ export function workerRoutes({
     },
     clientAccounts: (id, list) => clients.setAccounts(id, list),
     usage: ({ since }, ctx) => usage.totals(since ?? 0, (account) => mayName(clients, ctx, account)),
+    setGpuRate: (to) => rate.set(to),
     estimateGpuSeconds: (model) => usage.estimate(model),
     backendCheck: (backend, request) => backends.checkOn(backend, asked(request)),
     backendDescribe: (backend, request) => backends.describeOn(backend, asked(request)),

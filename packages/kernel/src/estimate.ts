@@ -4,8 +4,8 @@ import type { Job } from './backend'
 
 /** What an estimate asks of the backends. */
 export interface Pricing {
-  /** Whether `model` has a price, so that a check of it says what a run costs. */
-  priced(model: string): boolean
+  /** Whether `job` has a price, on the backend it goes to for its account, so that a check of it says what a run costs. */
+  priced(job: Job): boolean
   check(job: Job): Promise<CheckResult>
 }
 
@@ -15,7 +15,7 @@ export interface Pricing {
  * engine still loading) and a free run has nothing to show.
  */
 export async function estimate(job: Job, backends: Pricing): Promise<Cost | null> {
-  if (!backends.priced(job.recipe.model)) return null
+  if (!backends.priced(job)) return null
   // A check that cannot be made leaves the run without an estimate; the run itself reports what goes wrong.
   const cost = await backends.check(job).then(
     (c) => c.cost,

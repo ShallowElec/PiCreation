@@ -368,16 +368,17 @@ export class WorkerJobs {
         (made) => this.#keep(made),
       )
     } catch (error) {
-      const held = this.#used(job, gpuSeconds())
-      if (signal.aborted) return this.#record(job, { type: 'cancelled', gpuSeconds: held })
-      return this.#record(job, { type: 'failed', reason: error instanceof Error ? error.message : String(error), gpuSeconds: held })
+      const status = signal.aborted ? 'cancelled' : 'failed'
+      const held = this.#used(job, gpuSeconds(), status)
+      if (status === 'cancelled') return this.#record(job, { type: status, gpuSeconds: held })
+      return this.#record(job, { type: status, reason: error instanceof Error ? error.message : String(error), gpuSeconds: held })
     }
-    await this.#record(job, { type: 'done', ...made, gpuSeconds: this.#used(job, gpuSeconds()) })
+    await this.#record(job, { type: 'done', ...made, gpuSeconds: this.#used(job, gpuSeconds(), 'done') })
   }
 
-  /** Counts the `gpuSeconds` a job that ran held against its account; answers them. */
-  #used(job: Job, gpuSeconds: number): number {
-    this.#deps.ended?.({ account: job.account.id, job: job.id, gpuSeconds, model: job.request.model, ended: this.#deps.now() })
+  /** Counts the `gpuSeconds` a job that ran held against its account, saying how it ended; answers them. */
+  #used(job: Job, gpuSeconds: number, status: UsageLine['status']): number {
+    this.#deps.ended?.({ account: job.account.id, job: job.id, gpuSeconds, model: job.request.model, ended: this.#deps.now(), status })
     return gpuSeconds
   }
 

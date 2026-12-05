@@ -1,12 +1,20 @@
 /**
  * How long each account's jobs held a worker's GPU: a line per ended job in `<data>/usage.jsonl`, appended as it ends,
- * which totals per account are summed from and a model's next job is estimated by.
+ * which totals per account are summed from and a model's next job is estimated by, from those that made something.
  */
 import { appendFile, readFile } from 'node:fs/promises'
 import { z } from 'zod'
 import type { UsageTotal } from './shared/calls/worker'
 
-const lineSchema = z.object({ account: z.string(), job: z.string(), gpuSeconds: z.number(), model: z.string(), ended: z.number() })
+const lineSchema = z.object({
+  account: z.string(),
+  job: z.string(),
+  gpuSeconds: z.number(),
+  model: z.string(),
+  ended: z.number(),
+  // Lines written before a job's end was told apart are read as made.
+  status: z.enum(['done', 'failed', 'cancelled']).default('done'),
+})
 export type UsageLine = z.infer<typeof lineSchema>
 
 /** `line` as JSON; undefined for one that is not, which the schema then refuses. */
@@ -26,7 +34,7 @@ const UNKNOWN_SECONDS = 30
 export class WorkerUsage {
   readonly #file: string
   readonly #log: (message: string) => void
-  /** Each model's last `RECENT` jobs' GPU seconds, the oldest first. */
+  /** Each model's last `RECENT` jobs that made something, their GPU seconds, the oldest first. */
   readonly #recent = new Map<string, number[]>()
   #writing = Promise.resolve()
 
@@ -51,7 +59,9 @@ export class WorkerUsage {
     for (const line of await this.#lines()) this.#remember(line)
   }
 
-  #remember({ model, gpuSeconds }: UsageLine): void {
+  /** Counts a job that made something toward its model's estimate: one that failed or was cancelled may have stopped at once. */
+  #remember({ model, gpuSeconds, status }: UsageLine): void {
+    if (status !== 'done') return
     this.#recent.set(model, [...(this.#recent.get(model) ?? []), gpuSeconds].slice(-RECENT))
   }
 
@@ -75,7 +85,7 @@ export class WorkerUsage {
     return [...totals.values()]
   }
 
-  /** About how many GPU seconds a job of `model` takes: the median of its last jobs, or a default before any ended. */
+  /** About how many GPU seconds a job of `model` takes: the median of its last jobs that made something, or a default before any did. */
   estimate(model: string): number {
     const sorted = [...(this.#recent.get(model) ?? [])].sort((a, b) => a - b)
     if (!sorted.length) return UNKNOWN_SECONDS

@@ -822,6 +822,16 @@ export class Backends {
     return resolvePlace(this.#offering(now), Object.hasOwn(choices, now) ? choices[now] : undefined, (id) => this.#billed(id))
   }
 
+  /**
+   * Whether the model of `job` has a price where the job goes, the backend it runs on for its account: the same model
+   * may be free on another backend, which must not let a run skip the spend gate that is then charged.
+   */
+  priced(job: Job): boolean {
+    const place = this.#placeOf(job.recipe.model, job.account)
+    const now = this.#now('model', job.recipe.model)
+    return place !== undefined && !!this.#catalogOf(place).models.find((m) => m.id === now)?.prices?.length
+  }
+
   /** The backends and their models as `account` sees them: where they chose models to run, their keys and key checks. */
   info(account: string | undefined): BackendInfo {
     const person = this.#person(account)

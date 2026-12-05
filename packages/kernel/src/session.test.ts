@@ -109,7 +109,7 @@ const backends: SessionBackends = {
     },
   }),
   check: async () => ({ ok: true, cost: yuan(0.25) }),
-  priced: (model) => model === 'cloud',
+  priced: (job) => job.recipe.model === 'cloud',
   steps: stepsOf(),
   task: () => Promise.reject(new Error('no session test runs a task but the one that says so')),
   checkTask: () => Promise.reject(new Error('no session test checks a task but the one that says so')),
