@@ -49,10 +49,19 @@ function placed(rect: Rect, tier: Tier): CSSProperties {
   } as CSSProperties
 }
 
-/** A rect is new on every render of the scene; a card draws again only when one of its numbers changes. */
+/** Whether two objects hold the same values under the same keys. */
+function sameFields(a: object, b: object): boolean {
+  const keys = Object.keys(a) as (keyof typeof a)[]
+  return keys.length === Object.keys(b).length && keys.every((k) => Object.is(a[k], b[k]))
+}
+
+/**
+ * A card's rect, and an other card's view of its type, are new objects on every render of the layer; a card draws again
+ * only when one of their values changes.
+ */
 function sameProps<P extends { rect: Rect }>(a: P, b: P): boolean {
   return (Object.keys(a) as (keyof P)[]).every((k) =>
-    k === 'rect' ? a.rect.x === b.rect.x && a.rect.y === b.rect.y && a.rect.w === b.rect.w && a.rect.h === b.rect.h : Object.is(a[k], b[k]),
+    k === 'rect' || k === 'view' ? sameFields(a[k] as object, b[k] as object) : Object.is(a[k], b[k]),
   )
 }
 

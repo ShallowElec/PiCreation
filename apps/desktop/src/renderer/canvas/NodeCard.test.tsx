@@ -14,8 +14,15 @@ vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
-// A plugin's page module, which draws its `box` nodes, imported already: React reads a settled promise's value at once.
-const module = { box: ({ id, params }: { id: string; params: { text: string } }) => <p>{`${id}：${params.text}`}</p> }
+// A plugin's page module, which draws its `box` nodes and counts how often it has, imported already: React reads a
+// settled promise's value at once.
+const drawn = { boxes: 0 }
+const module = {
+  box: ({ id, params }: { id: string; params: { text: string } }) => {
+    drawn.boxes++
+    return <p>{`${id}：${params.text}`}</p>
+  },
+}
 const notes = Object.assign(Promise.resolve(module), { status: 'fulfilled', value: module })
 vi.mock(import('../plugins/load'), async (original) => ({ ...(await original()), loadPluginModule: () => notes }))
 
@@ -141,13 +148,14 @@ const NOTES: PluginInfo = {
   ui: { entry: '/plugins/someone.notes@1.0.0/ui/index.js' },
 }
 
-it('a plugin’s node is drawn in its card by what the plugin’s page module exports under the type’s id', async () => {
+/** The card of note `b1` of plugin NOTES as the canvas draws it, with a new rect and view each time. */
+function noteCard() {
   const node = { id: 'b1', type: 'someone.notes/box', position: { x: 0, y: 0 }, params: { text: '记得买牛奶' } }
   const store = new Store(
     { document: { nodes: { b1: node }, edges: {} }, rev: 0, runs: [], plugins: { plugins: [NOTES], problems: [] } } as unknown as Session,
     { state: 'idle' },
   )
-  const page = mount(
+  return () => (
     <OtherCard
       store={store}
       id="b1"
@@ -155,8 +163,21 @@ it('a plugin’s node is drawn in its card by what the plugin’s page module ex
       tier="full"
       selected={false}
       view={{ kind: 'undrawn', title: '便签', name: '便签本' }}
-    />,
+    />
   )
+}
+
+it('a plugin’s node is drawn in its card by what the plugin’s page module exports under the type’s id', async () => {
+  const page = mount(noteCard()())
   await page.settle()
   expect(page.text()).toContain('b1：记得买牛奶')
+})
+
+it('a plugin’s card the canvas draws again with the same values does not draw the plugin’s component again', async () => {
+  const card = noteCard()
+  const page = mount(card())
+  await page.settle()
+  const before = drawn.boxes
+  await page.settle(() => page.show(card()))
+  expect(drawn.boxes).toBe(before)
 })
