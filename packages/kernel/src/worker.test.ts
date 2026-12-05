@@ -448,6 +448,10 @@ it.each([
   ).rejects.toThrow(join(data, 'gpu-rate.json'))
 })
 
+it.each(['cny', '¥', 'RMB1', 'CN', ''])('refuses a GPU rate in the currency %j, which is no ISO 4217 code', async (currency) => {
+  await expect(worker.dispatch('setGpuRate', [{ amount: 1, currency }], {})).rejects.toMatchObject({ code: 'invalid' })
+})
+
 it('lets no kernel client set the GPU rate its people pay', async () => {
   await expect(call(await kernelClient(['alice']), 'setGpuRate', { amount: 0.01, currency: 'CNY' })).rejects.toMatchObject({
     code: 'forbidden',

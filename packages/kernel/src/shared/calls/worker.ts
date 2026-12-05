@@ -115,8 +115,8 @@ export const OWNER: Account = { id: 'owner', name: '所有者' }
 /** The header naming the account a file is sent for (`PUT /files/<sha256>`), as a call's `account` names it. */
 export const ACCOUNT_HEADER = 'x-picreation-account'
 
-/** A price of a GPU hour. */
-export const rateSchema = z.strictObject({ amount: z.number().positive().finite(), currency: z.string().min(1).max(10) })
+/** A price of a GPU hour; the currency is an ISO 4217 code, which budgets compare by. */
+export const rateSchema = z.strictObject({ amount: z.number().positive().finite(), currency: z.string().regex(/^[A-Z]{3}$/) })
 
 const accountSchema = z.strictObject({ id: z.string().min(1).max(100), name: z.string().min(1).max(200) })
 
