@@ -43,7 +43,8 @@ import type { Ledger } from './ledger'
 import type { Spend } from './spend'
 import type { NodeTypes } from './nodeTypes'
 import type { Project } from './project'
-import { RunQueue, type Run, type RunKind, type RunOrigin } from './runs'
+import type { Account } from './shared/calls/worker'
+import { originAccount, RunQueue, type Run, type RunKind, type RunOrigin } from './runs'
 import { accountOf, actorOf, isPerson } from './auth'
 import { readiness } from './shared/readiness'
 import { KernelError } from './shared/rpc'
@@ -409,13 +410,13 @@ export class Session {
    * white on black, gray, at the picture's size. Nothing is kept between calls: each click of a selection sends all its
    * points again, and a backend whose model encodes the picture once keeps that itself. The model may be a cloud one
    * that charges for each click, so the task is handed to `pay`, which puts it through the budget gate. It runs for
-   * `account`, with their keys.
+   * `account` (`Call.account`), the one who clicked, with their keys.
    */
   async selectObject(
     asset: string,
     points: readonly ObjectPoint[],
     pay: (spend: Spend) => Promise<unknown>,
-    account: string | undefined,
+    account: Account | undefined,
   ): Promise<string> {
     const path = this.project.assetPath(asset)
     if (!path) throw new KernelError('not-found', `no asset ${asset}`)
@@ -429,7 +430,7 @@ export class Session {
       params: { points: points.map((p) => ({ x: p.x * width, y: p.y * height, include: p.include })) },
       width,
       height,
-      ...(account === undefined ? {} : { account }),
+      ...(account === undefined ? {} : { account: account.id, accountName: account.name }),
     }
     const dir = await mkdtemp(join(tmpdir(), 'picreation-segment-'))
     try {
@@ -552,14 +553,13 @@ export class Session {
       // The queue calls a run when it starts it, so each request's time counts from then or from the last one stored.
       // A monotonic clock, because the wall clock can step back mid-request and give a negative time.
       let since = performance.now()
+      const account = originAccount(kept.origin)
       await this.#runner.generate(forRun(kept), {
         signal,
         progress,
         preview,
         from: { index: kept.index, ...(kept.state === undefined ? {} : { state: kept.state }) },
-        ...(kept.origin?.account === undefined
-          ? {}
-          : { account: { id: kept.origin.account, name: kept.origin.accountName ?? kept.origin.account } }),
+        ...(account ? { account } : {}),
         submitted: (index, state) => {
           kept = { ...kept, index, state }
           this.#keep(kept)

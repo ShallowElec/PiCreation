@@ -17,7 +17,7 @@ import { RequestFolders } from '../requestFolders'
 import type { BackendInfo } from '../shared/api'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import { AWAY, AWAY_SUBMITTING, type MachineInfo, type MachinesState } from '../shared/calls/machines'
-import { OWNER, type Account, type JobEvent, type JobList, type UsageTotal } from '../shared/calls/worker'
+import { OWNER as OWNER_ACCOUNT, type Account, type JobEvent, type JobList, type UsageTotal } from '../shared/calls/worker'
 import type { DownloadsState, LibraryEntry, NetSettings } from '../shared/models'
 import { DEFAULT_NET } from '../shared/prefs'
 import { KernelError } from '../shared/rpc'
@@ -404,7 +404,7 @@ async function onServer(accounts: string[]): Promise<Client> {
   const { client: kernel, token } = await clients.add('kernel', accounts.join(' '))
   await clients.setAccounts(kernel.id, accounts)
   const c = await client(undefined, () => false, { url: relay.url, token })
-  await vi.waitFor(() => expect(c.backends.info().backends.find((b) => b.id === 'fake@server')?.ready).toBe(true), WAIT)
+  await vi.waitFor(() => expect(c.backends.info(OWNER).backends.find((b) => b.id === 'fake@server')?.ready).toBe(true), WAIT)
   return c
 }
 
@@ -417,6 +417,19 @@ it('runs a picture on 服务器 for the account of the run’s origin', async ()
   const { done } = generate(c, job(2), { account: { id: 'carol', name: '丙' } })
   await done
   expect(await usageOf('carol')).toBe(1)
+})
+
+it('runs a task on 服务器 for the account it names', async () => {
+  const c = await onServer(['erin'])
+  const media = join(dir, 'task.png')
+  await writeFile(media, await codec.encode({ width: 64, height: 64, data: new Uint8Array(64 * 64 * 4).fill(90) }))
+  await c.backends.task(
+    { task: 'remove-background', recipe: job(1).recipe, media: [media], width: 64, height: 64, account: 'erin', accountName: '戊' },
+    await mkdtemp(join(dir, 'task-')),
+    new AbortController().signal,
+    () => undefined,
+  )
+  expect(await usageOf('erin')).toBe(1)
 })
 
 it('submits no run to 服务器 that names no account', async () => {
@@ -1630,7 +1643,7 @@ it.each([
     const machine = await added(c)
     const model = entry(n, { url: `${files.url}/m${n}.safetensors` })
     c.library.push(model)
-    const id = await c.models.download(machine.id, model.id, OWNER)
+    const id = await c.models.download(machine.id, model.id, OWNER_ACCOUNT)
     await vi.waitFor(() => expect(downloadsOn(c, machine.id).find((d) => d.id === id)?.state).toBe(state), WAIT)
     // What the client lists of it says nothing of where it is on the worker.
     expect(downloadsOn(c, machine.id).find((d) => d.id === id)).not.toHaveProperty('path')
@@ -1654,7 +1667,8 @@ it.each([
     await writeFile(file, lora(n))
     const model = entry(n, source(`${files.url}/m${n}.safetensors`), { path: file, size: 2 ** 60 })
     c.library.push(model)
-    const asked = how === 'download' ? c.models.download(machine.id, model.id, OWNER) : c.models.upload(machine.id, model.id, 'owner')
+    const asked =
+      how === 'download' ? c.models.download(machine.id, model.id, OWNER_ACCOUNT) : c.models.upload(machine.id, model.id, 'owner')
     await expect(asked).rejects.toMatchObject({
       code: 'refused',
       message: expect.stringContaining('磁盘空间不够'),
@@ -1680,7 +1694,7 @@ it.each([
     for (const n of [first, second]) {
       const model = entry(n, { url: `${files.url}/m${n}.safetensors`, siteId: 'hub' })
       c.library.push(model)
-      const id = await c.models.download(machine.id, model.id, OWNER)
+      const id = await c.models.download(machine.id, model.id, OWNER_ACCOUNT)
       await vi.waitFor(() => expect(downloadsOn(c, machine.id).find((d) => d.id === id)?.state).toBe('done'), WAIT)
     }
     expect(c.asked.map((a) => a.title)).toEqual(['把 Hub 的登录凭据发给 机房？'])
@@ -1698,7 +1712,7 @@ it('pauses and cancels a machine’s download on its worker, and leaves a downlo
     const machine = await added(c)
     const model = entry(9, { url: `${files.url}/slow.safetensors` }, { size: 1_000_000 })
     c.library.push(model)
-    const id = (await c.models.download(machine.id, model.id, OWNER)) ?? ''
+    const id = (await c.models.download(machine.id, model.id, OWNER_ACCOUNT)) ?? ''
     const state = () => downloadsOn(c, machine.id).find((d) => d.id === id)?.state
     await vi.waitFor(() => expect(state()).toBe('running'), WAIT)
     expect(await c.machines.forward('pauseDownload', id)).toBe(true)

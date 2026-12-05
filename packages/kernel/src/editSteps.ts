@@ -31,7 +31,7 @@ import type { Bitmap, Codec } from './edits'
 import type { StepRunScope } from './plugin-host/protocol'
 import type { InvokeOptions } from './pluginHost'
 import type { RequestFolders } from './requestFolders'
-import type { RunOrigin } from './runs'
+import { originAccount, type RunOrigin } from './runs'
 import { sumCosts, type Recipe } from './shared/image'
 import { costSchema, sizeBlocker, type StepCheck } from './shared/steps'
 import { unpaid, type SpendGate } from './spend'
@@ -330,12 +330,13 @@ export class EditSteps implements StepRuns {
       ...(r.mask ? { mask: r.mask } : {}),
       ...(r.model ? { model: r.model } : {}),
     }
+    const account = originAccount(scope.origin)
     const drawn = await this.#paid(scope, call, () =>
       r.mode === 'instruct'
-        ? this.#d.backends.instruct(scope.recipe, scope.origin.account, r.model, ask, codec, scope.signal, scope.progress)
+        ? this.#d.backends.instruct(scope.recipe, account, r.model, ask, codec, scope.signal, scope.progress)
         : this.#d.backends.redraw(
             r.model ? { ...scope.recipe, model: r.model } : scope.recipe,
-            scope.origin.account,
+            account,
             { ...ask, strength: r.strength },
             codec,
             scope.signal,
@@ -359,6 +360,7 @@ export class EditSteps implements StepRuns {
     const files = runFiles(scope)
     for (const file of r.media ?? []) readable(files, file)
     const dir = await mkdtemp(join(scope.dir, 'engine-'))
+    const account = originAccount(scope.origin)
     const call = {
       task,
       recipe: scope.recipe,
@@ -371,7 +373,7 @@ export class EditSteps implements StepRuns {
       ...(r.params ? { params: r.params } : {}),
       ...((r.duration ?? scope.input.duration) === undefined ? {} : { duration: r.duration ?? scope.input.duration }),
       ...(r.seed === undefined ? {} : { seed: r.seed }),
-      ...(scope.origin.account === undefined ? {} : { account: scope.origin.account }),
+      ...(account ? { account: account.id, accountName: account.name } : {}),
     }
     const planned: PlannedCall = {
       task,

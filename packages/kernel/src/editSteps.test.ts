@@ -587,6 +587,43 @@ describe('EditSteps.run', () => {
     expect(found).toEqual({ inFolder: true, width: 8, read: 8 })
   })
 
+  it.each<[string, (steps: EditSteps, call: StepCall, run: string) => Promise<unknown>]>([
+    ['an engine task', (steps, _, run) => steps.engine(PLUGIN, run, 'remove-background', {})],
+    ['a redraw', (steps, call, run) => steps.redraw(PLUGIN, run, { input: call.input.path, prompt: '海', strength: 0.5, seed: 3 })],
+    [
+      'an instruction edit',
+      (steps, call, run) => steps.redraw(PLUGIN, run, { input: call.input.path, prompt: '海', strength: 0.5, seed: 3, mode: 'instruct' }),
+    ],
+  ])('makes %s for the account of the run’s origin', async (_, engineCall) => {
+    const accounts: unknown[] = []
+    const steps: EditSteps = editSteps(
+      {
+        'cut.run': async (args) => {
+          const [call, { run }] = args as [StepCall, StepRunScope]
+          await engineCall(steps, call, run)
+          return doubles(args)
+        },
+      },
+      {
+        task: async (call) => {
+          accounts.push(call.account === undefined ? undefined : { id: call.account, name: call.accountName })
+          return { outputs: [] }
+        },
+        redraw: async (...args) => {
+          accounts.push(args[1])
+          return []
+        },
+        instruct: async (...args) => {
+          accounts.push(args[1])
+          return []
+        },
+      },
+    )
+    const origin: RunOrigin = { actor: 'user:carol', account: 'carol', accountName: '丙' }
+    await steps.run(job([step('s')]), { signal: new AbortController().signal, progress: () => {}, store: storing(), origin })
+    expect(accounts).toEqual([{ id: 'carol', name: '丙' }])
+  })
+
   it.each([
     ['its own folder', (dir: string) => join(dir, 'made.webp'), 'written'],
     ['the project', () => join(ROOT, 'base.png'), '编辑步骤只能写进它自己的文件夹'],

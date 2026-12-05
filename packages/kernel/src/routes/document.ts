@@ -1,5 +1,5 @@
 import type { ProjectDocument } from '@picreation/core'
-import { accountOf, actorOf, EFFECT_SCOPE, originOf, requireScope } from '../auth'
+import { accountOf, actorOf, EFFECT_SCOPE, namedAccount, originOf, requireScope } from '../auth'
 import type { KernelParts } from '../parts'
 import { EVENTS, type Channel, type Request, type Session } from '../shared/api'
 import type { documentCalls } from '../shared/calls/document'
@@ -118,7 +118,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         asset,
         points,
         (s) => spend.run({ ...s, ...originOf(ctx.principal), client: ctx.client }),
-        accountOf(ctx.principal),
+        namedAccount(ctx.principal),
       ),
   }
 }
