@@ -82,7 +82,7 @@ import {
   type GatewayTls,
   type Run,
 } from './tls'
-import { answerRequest, finishJobs, readRequest, UPDATE_EXIT, type UpdateRequest } from './update'
+import { answerRequest, finishJobs, serveUntil, UPDATE_EXIT, UpdateAsks } from './update'
 import { Uploads } from './uploads'
 import { GatewayWorker, WORKER_DIR } from './worker'
 
@@ -885,6 +885,8 @@ export async function serveCommand(argv: string[], print: (line: string) => void
       .then(() => appendFile(logFile, `${new Date().toISOString()} ${line}\n`, { mode: 0o600 }))
       .catch((error: unknown) => print(`could not write ${logFile}: ${String(error)}`))
   }
+  // Before the gateway takes the root's lock, by which `update` finds it.
+  const asks = new UpdateAsks()
   const gateway = await startGateway({
     root,
     host: values.host,
@@ -906,23 +908,7 @@ export async function serveCommand(argv: string[], print: (line: string) => void
   const stopped = Promise.withResolvers<void>()
   process.once('SIGINT', () => stopped.resolve())
   process.once('SIGTERM', () => stopped.resolve())
-  let asked = Promise.withResolvers<void>()
-  process.on('SIGUSR2', () => asked.resolve())
-  let request: UpdateRequest | null = null
-  while (!request && (await Promise.race([stopped.promise.then(() => false), asked.promise.then(() => true)]))) {
-    asked = Promise.withResolvers()
-    // A request it cannot read is no reason to stop serving.
-    request = await readRequest(root).catch((error: unknown) => {
-      log(`could not read ${join(root, 'update.json')}: ${String(error)}`)
-      return null
-    })
-    if (!request) log(`asked to update without a request in ${join(root, 'update.json')}; running on`)
-  }
-  if (request) {
-    log(request.rollback ? 'stopping to go back to the version before' : 'stopping for an update')
-    // Stopped meanwhile, as by systemd, the gateway stops at once and the version stays.
-    if (!(await Promise.race([gateway.finishJobs(!request.now).then(() => true), stopped.promise.then(() => false)]))) request = null
-  }
+  const request = await serveUntil(root, stopped.promise, asks, gateway.finishJobs, log)
   await rm(pidFile, { force: true })
   await gateway.close()
   if (request) {

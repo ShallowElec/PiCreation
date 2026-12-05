@@ -1,26 +1,35 @@
-// Updates of a server installed in a temporary folder, from tarballs made here with `tar`, with no gateway running; the
-// worker the gateway waits for is a fake that only says which jobs run.
-import { execFile } from 'node:child_process'
+// Updates of a server installed in a temporary folder, from tarballs made here with `tar`. The gateway is either a
+// child process that only answers SIGUSR2 or its own part, `serveUntil`, on signals emitted here; the worker it waits
+// for is a fake that only says which jobs run.
+import { execFile, spawn, type ChildProcess } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { LOCK, takeLock } from '../lock'
 import type { JobList } from '../shared/calls/worker'
-import { finishJobs, updateCommand } from './update'
+import { answerRequest, finishJobs, serveUntil, updateCommand, UpdateAsks, type UpdateRequest } from './update'
 
 const NODE = '#!/bin/sh\necho v26.13.1\n'
 
 let dir: string
 let install: string
+let root: string
+let gateway: ChildProcess | undefined
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-update-'))
   install = join(dir, 'install')
+  root = join(dir, 'root')
+  await mkdir(root)
   await release(install, 'v1')
 })
 afterEach(async () => {
   vi.useRealTimers()
+  gateway?.kill('SIGKILL')
+  gateway = undefined
   await rm(dir, { recursive: true, force: true })
 })
 
@@ -42,7 +51,7 @@ async function tarball(version: string, node = NODE): Promise<string> {
   return file
 }
 
-const update = (...args: string[]) => updateCommand(['--install', install, '--root', join(dir, 'root'), ...args], () => undefined)
+const update = (...args: string[]) => updateCommand(['--install', install, '--root', root, ...args], () => undefined)
 const versionIn = (folder: string) => readFile(join(install, folder, 'kernel', 'dist', 'cli.js'), 'utf8')
 
 it('update keeps the version before, and --rollback puts it back', async () => {
@@ -129,4 +138,114 @@ it('the gateway stops for an update after 10 minutes with a job still running', 
   await vi.advanceTimersByTimeAsync(2 * 60_000)
   expect(finished).toBe(true)
   expect(lines).toEqual([expect.stringContaining('1 jobs still running')])
+})
+
+const asking = (request: Partial<UpdateRequest> = {}) =>
+  writeFile(join(root, 'update.json'), JSON.stringify({ install, rollback: false, now: false, ...request }))
+const never = new Promise<void>(() => undefined)
+
+it.each([
+  ['an update with no release staged', false],
+  ['a rollback with no version before', true],
+])('a gateway that cannot make %s keeps the version in place and says why', async (_, rollback) => {
+  const request = { install, rollback, now: false }
+
+  const error = await answerRequest(root, request)
+  expect(error).toMatch(/ENOENT/)
+  expect(await versionIn('app')).toBe('// v1\n')
+  expect(JSON.parse(await readFile(join(root, 'update.json'), 'utf8'))).toEqual({ ...request, done: true, error })
+})
+
+it('an update asked while the gateway starts is acted on once it serves', async () => {
+  const signals = new EventEmitter()
+  const asks = new UpdateAsks(signals)
+  await asking()
+  signals.emit('SIGUSR2')
+
+  expect(
+    await serveUntil(
+      root,
+      never,
+      asks,
+      async () => undefined,
+      () => undefined,
+    ),
+  ).toEqual({ install, rollback: false, now: false })
+})
+
+it('a gateway asked to update without a request serves on', async () => {
+  const signals = new EventEmitter()
+  const lines: string[] = []
+  let request: UpdateRequest | null | undefined
+  const serving = serveUntil(
+    root,
+    never,
+    new UpdateAsks(signals),
+    async () => undefined,
+    (line) => lines.push(line),
+  )
+  void serving.then((answer) => (request = answer))
+
+  signals.emit('SIGUSR2')
+  await vi.waitFor(() => expect(lines).toEqual([expect.stringContaining('without a request')]))
+  expect(request).toBeUndefined()
+  await asking({ now: true })
+  signals.emit('SIGUSR2')
+  expect(await serving).toEqual({ install, rollback: false, now: true })
+})
+
+it('a gateway stopped while it waits for the jobs does not update', async () => {
+  const signals = new EventEmitter()
+  const stopped = Promise.withResolvers<void>()
+  const lines: string[] = []
+  const waits: boolean[] = []
+  const finish = (wait: boolean) => {
+    waits.push(wait)
+    return never
+  }
+  const serving = serveUntil(root, stopped.promise, new UpdateAsks(signals), finish, (line) => lines.push(line))
+  await asking()
+
+  signals.emit('SIGUSR2')
+  await vi.waitFor(() => expect(waits).toEqual([true]))
+  stopped.resolve()
+  expect(await serving).toBeNull()
+  expect(lines).toEqual(['stopping for an update'])
+})
+
+/**
+ * A gateway holding `root`'s lock that, on SIGUSR2, exits without answering (`gone`) or answers that it could not put
+ * the release in place (`error`).
+ */
+async function fakeGateway(answer: 'gone' | 'error'): Promise<void> {
+  const script = `
+    const { readFileSync, writeFileSync } = process.getBuiltinModule('node:fs')
+    const [file, answer] = process.argv.slice(1)
+    process.on('SIGUSR2', () => {
+      if (answer === 'error') writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), done: true, error: 'disk full' }))
+      process.exit(answer === 'error' ? 75 : 0)
+    })
+    setInterval(() => undefined, 60_000)
+    console.log('ready')`
+  const child = spawn(process.execPath, ['-e', script, join(root, 'update.json'), answer], { stdio: ['ignore', 'pipe', 'inherit'] })
+  gateway = child
+  await new Promise((resolve) => child.stdout.once('data', resolve))
+  // The lock as the gateway's start leaves it: as this process's, with the gateway's pid.
+  const lock = join(root, LOCK)
+  const unlock = await takeLock(lock, false)
+  const held = await readFile(lock, 'utf8')
+  await unlock()
+  await writeFile(lock, held.replace(/^\d+/, String(child.pid)))
+}
+
+it.each([
+  ['exits without answering', 'gone' as const, /没有换版本就退出了/],
+  ['cannot put the release in place', 'error' as const, /没能换上这个版本.*disk full/],
+])('update with a gateway that %s fails and leaves the version in place', async (_, answer, said) => {
+  await fakeGateway(answer)
+
+  await expect(update(await tarball('v2'), '--now')).rejects.toThrow(said)
+  expect(await versionIn('app')).toBe('// v1\n')
+  await expect(access(join(install, '.staged'))).rejects.toThrow(/ENOENT/)
+  await expect(access(join(root, 'update.json'))).rejects.toThrow(/ENOENT/)
 })

@@ -142,8 +142,56 @@ export async function finishJobs(
   }
 }
 
+/**
+ * The SIGUSR2 that `update` sends, heard from the moment `serve` starts. `update` finds the gateway by the root's lock,
+ * which the gateway takes long before it serves, and a process with no listener for SIGUSR2 is ended by it, leaving its
+ * worker running. One heard while the gateway starts is acted on once it serves.
+ */
+export class UpdateAsks {
+  #asked = Promise.withResolvers<void>()
+
+  constructor(signals: Pick<NodeJS.EventEmitter, 'on'> = process) {
+    signals.on('SIGUSR2', () => this.#asked.resolve())
+  }
+
+  /** Resolves on the next SIGUSR2, at once for one heard since the last call. */
+  async next(): Promise<void> {
+    await this.#asked.promise
+    this.#asked = Promise.withResolvers()
+  }
+}
+
+/**
+ * Serves until `stopped`, or until asked with a request in `<root>/update.json` and the jobs are finished (`finish`):
+ * the request to answer once the gateway has closed. Null when it stops without one, as when stopped while it waits for
+ * the jobs (by systemd, say): the version in place stays.
+ */
+export async function serveUntil(
+  root: string,
+  stopped: Promise<void>,
+  asks: UpdateAsks,
+  finish: (wait: boolean) => Promise<void>,
+  log: (line: string) => void,
+): Promise<UpdateRequest | null> {
+  const stop = stopped.then(() => null)
+  for (;;) {
+    if ((await Promise.race([stop, asks.next().then(() => true)])) === null) return null
+    // A request it cannot read is no reason to stop serving.
+    const request = await readRequest(root).catch((error: unknown) => {
+      log(`could not read ${join(root, REQUEST)}: ${String(error)}`)
+      return null
+    })
+    if (!request) {
+      log(`asked to update without a request in ${join(root, REQUEST)}; running on`)
+      continue
+    }
+    log(request.rollback ? 'stopping to go back to the version before' : 'stopping for an update')
+    return Promise.race([finish(!request.now).then(() => request), stop])
+  }
+}
+
 /** The update `<root>/update.json` asks for and the gateway has not answered; null when there is none. */
-export async function readRequest(root: string): Promise<UpdateRequest | null> {
+async function readRequest(root: string): Promise<UpdateRequest | null> {
   const request = await readJson(root)
   return request && !request.done ? request : null
 }
