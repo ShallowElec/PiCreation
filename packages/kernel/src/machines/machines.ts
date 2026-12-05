@@ -2,14 +2,15 @@
  * The remote machines this kernel runs pictures on, kept in `<data>/machines.json` with this kernel's id as their
  * workers know it, and their workers' tokens in the key vault, never in the file. Everything here waits behind the
  * preference `remoteMachines`: while it is off, no machine is connected or offered, and every call about machines is
- * refused.
+ * refused. A kernel that runs on a server's worker has that worker as its one machine instead (`MachinesDeps.server`).
  */
 import { randomBytes } from 'node:crypto'
 import { readFile, rm } from 'node:fs/promises'
 import type { Backends } from '../backend'
 import { writeAtomic } from '../project'
 import type { Cost } from '@picreation/plugin-api'
-import type { KeyProtection, MachineCap, MachineInfo, MachinesState } from '../shared/calls/machines'
+import type { ServerInfo } from '../shared/api'
+import { SERVER_MACHINE, type KeyProtection, type MachineCap, type MachineInfo, type MachinesState } from '../shared/calls/machines'
 import type { DownloadGroup } from '../shared/models'
 import { KernelError } from '../shared/rpc'
 import type { KeyVault } from '../ssh/keys'
@@ -59,6 +60,11 @@ export interface MachinesDeps {
   emit(state: MachinesState): void
   log(message: string): void
   retryMs?: (attempt: number) => number
+  /**
+   * The worker of the server this kernel runs on, reached at `url` as a kernel client of it with `token`: the one
+   * machine, 服务器, made at start and connected whatever the preference, kept in no file, and told as it changes.
+   */
+  server?: { url: string; token: string; changed(info: ServerInfo): void }
 }
 
 export class Machines {
@@ -71,6 +77,8 @@ export class Machines {
   #savedTokens = '{}'
   /** Pages are told the machines once a change is done, not once per part of it. */
   #telling = false
+  /** The server's worker as last told, so pages hear it only when it changed. */
+  #toldServer = ''
 
   constructor(deps: MachinesDeps) {
     this.#d = deps
@@ -81,7 +89,7 @@ export class Machines {
    * connecting it would, and stops and hides them once it is off.
    */
   async sync(): Promise<void> {
-    const on = this.#d.enabled()
+    const on = this.#d.server !== undefined || this.#d.enabled()
     if (on === this.#on) return
     this.#on = on
     if (!on) {
@@ -104,7 +112,17 @@ export class Machines {
     queueMicrotask(() => {
       this.#telling = false
       this.#d.emit({ keyProtection: this.#d.keyProtection, machines: this.#on ? this.#infos() : [] })
+      const server = this.server()
+      const told = JSON.stringify(server)
+      if (!server || told === this.#toldServer) return
+      this.#toldServer = told
+      this.#d.server?.changed(server)
     })
+  }
+
+  /** The server's worker as its people see it, for a kernel that runs on one; undefined for any other. */
+  server(): ServerInfo | undefined {
+    return this.#d.server && this.#machines.get(SERVER_MACHINE)?.serverInfo()
   }
 
   #infos(): MachineInfo[] {
@@ -113,7 +131,19 @@ export class Machines {
 
   /** The machines, once read from their file, which this kernel's id is made in the first time. */
   async #load(): Promise<Machine[]> {
-    if (!this.#file) {
+    const { server } = this.#d
+    // Nothing of it is kept: `#file` stays unset, so nothing is saved either.
+    if (server && !this.#machines.size)
+      this.#machines.set(
+        SERVER_MACHINE,
+        this.#machine({
+          id: SERVER_MACHINE,
+          name: '服务器',
+          transport: { kind: 'direct', url: server.url, token: server.token },
+          billed: false,
+        }),
+      )
+    if (!server && !this.#file) {
       const read = await readFile(this.#d.file, 'utf8').catch((error: unknown) => {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
         throw error
@@ -158,6 +188,7 @@ export class Machines {
       shown: () => this.#tell(),
       log: this.#d.log,
       retryMs: this.#d.retryMs ?? backoff,
+      ...(this.#d.server ? { kernelClient: true } : {}),
     })
   }
 
@@ -229,6 +260,8 @@ export class Machines {
   async clearDownloads(): Promise<void> {
     if (!this.#on) return
     for (const machine of this.#machines.values()) machine.clearUploads()
+    // The server's downloads are its owner's to clear.
+    if (this.#d.server) return
     const clear = (m: Machine) =>
       m.call('clearDownloads', []).catch((error: unknown) => {
         if (!(error instanceof Unreachable)) throw error

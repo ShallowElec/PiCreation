@@ -17,9 +17,11 @@
  * it names in a header, for a kernel only that gateway reaches. That person's folder must be `<people>/<account>`
  * (`--people`), where their own keys are kept. The kernel's own vault's key is then kept in a file, `--vault-key` or
  * `<data>/../vault.key`, so the credentials open in a new container of the server. With `--project <dir>`, it opens
- * that project at start and never another, as a server runs a kernel per project; and `--person-store gateway` leaves
+ * that project at start and never another, as a server runs a kernel per project; `--person-store gateway` leaves
  * each person's own state, and opening, making and trashing projects, to the gateway that started it (see
- * `gatewayLink.ts`). `--server-name` is the server's name, which pages show (`Session.server`).
+ * `gatewayLink.ts`). `--server-name` is the server's name, which pages show (`Session.server`); and `--client-of <url>`
+ * with `--worker-token-file <file>` runs everything on the server's worker at `url`, a kernel client of it with the token
+ * in that file, which only its user may read.
  *
  * A shell that starts it with an IPC channel (`child_process.fork`, with JSON serialization: a shell's V8 may not read
  * the kernel's structured clones) hears `{ type: 'ready', port }` once it listens, or
@@ -48,7 +50,7 @@ import { lockDataFolder } from './lock'
 import { mcpCommand, publishMcp } from './mcp/stdio'
 import { CATALOG_URL } from './pluginCatalog'
 import type { TlsFiles } from './shared/admin'
-import { lockWorker, publishWorker, workerRefusal } from './worker'
+import { lockWorker, publishWorker, workerClientOf, workerRefusal } from './worker'
 import { workerClientCommand } from './workerClients'
 import type { Person } from './workspace'
 
@@ -81,7 +83,7 @@ export type ShellMessage =
   | { type: 'rename'; id: number; name: string }
 
 const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1] [--port 0 [--next-free-port]] [--base /]
-  [--principal-header --people <dir> [--vault-key <file>] [--project <dir> [--person-store gateway]] [--server-name <name>]]
+  [--principal-header --people <dir> [--vault-key <file>] [--project <dir> [--person-store gateway]] [--server-name <name>] [--client-of <url> --worker-token-file <file>]]
   [--token <token>, or PICREATION_TOKEN]
   [--tls-cert <cert.pem> --tls-key <key.pem>] [--web <dir>] [--builtin-plugins <dir>] [--plugins <dir>]...
   [--sample-board <file.picreation>] [--keychain]
@@ -151,6 +153,8 @@ const { values } = parseArgs({
     project: { type: 'string' },
     'person-store': { type: 'string' },
     'server-name': { type: 'string' },
+    'client-of': { type: 'string' },
+    'worker-token-file': { type: 'string' },
     token: { type: 'string' },
     'tls-cert': { type: 'string' },
     'tls-key': { type: 'string' },
@@ -209,6 +213,8 @@ if (
   (values['vault-key'] !== undefined && !values['principal-header']) ||
   (values.project !== undefined && !values['principal-header']) ||
   (values['server-name'] !== undefined && !values['principal-header']) ||
+  (values['client-of'] !== undefined && !values['principal-header']) ||
+  (values['client-of'] === undefined) !== (values['worker-token-file'] === undefined) ||
   values['principal-header'] !== (values.people !== undefined) ||
   (values['person-store'] !== undefined && (values['person-store'] !== 'gateway' || values.project === undefined || !process.send))
 ) {
@@ -228,6 +234,15 @@ if (base === null) {
 const tls = values['tls-cert'] && values['tls-key'] ? { cert: resolve(values['tls-cert']), key: resolve(values['tls-key']) } : null
 // Given exactly when `--principal-header` is.
 const people = values.people === undefined ? undefined : resolve(values.people)
+let clientOf: { url: string; token: string } | undefined
+if (values['client-of'] !== undefined && values['worker-token-file'] !== undefined) {
+  try {
+    clientOf = await workerClientOf(values['client-of'], resolve(values['worker-token-file']))
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error))
+    process.exit(2)
+  }
+}
 
 // A shell passes the token in the environment, out of the process list; plugins have no use for it.
 const token = values.token ?? process.env['PICREATION_TOKEN'] ?? randomBytes(32).toString('base64url')
@@ -255,7 +270,9 @@ try {
   kernel = await createKernel({
     dataDir,
     // Only a worker comes without `--projects`: the options were refused above otherwise.
-    ...(values.projects === undefined ? { worker: true as const, noHalt: values['no-halt'] } : { projectsDir: resolve(values.projects) }),
+    ...(values.projects === undefined
+      ? { worker: true as const, noHalt: values['no-halt'] }
+      : { projectsDir: resolve(values.projects), ...(clientOf ? { clientOf } : {}) }),
     ...(values['builtin-plugins'] ? { builtInPlugins: resolve(values['builtin-plugins']) } : {}),
     pluginDirs: values.plugins.map((dir) => resolve(dir)),
     ...(values['sample-board'] ? { sampleBoard: resolve(values['sample-board']) } : {}),
@@ -297,8 +314,9 @@ try {
     // Without an IPC channel there is no shell to tell, and `report` sends nothing.
     proxyChanged: (proxy) => void report({ type: 'proxy', proxy }),
     // The network gets the same web UI and no admin channel, which only this machine may use. A worker gets no
-    // listener, so not even a `remote.json` in its data folder can put it on a network.
-    ...(worker
+    // listener, so not even a `remote.json` in its data folder can put it on a network; nor does a kernel on a server,
+    // whose gateway is the one listener people reach.
+    ...(worker || clientOf
       ? {}
       : {
           listen: (served: Kernel, host: string, port: number, remoteTls: TlsFiles | null) =>

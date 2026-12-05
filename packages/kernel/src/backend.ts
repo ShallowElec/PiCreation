@@ -29,6 +29,7 @@ import { outsideDefinition, refusedKey } from '@picreation/provider-kit'
 import { capabilityVerb } from '@picreation/provider-kit/verbs'
 import { OWNER } from './auth'
 import type { BackendInfo, CredentialInfo, KeyCheck, LibraryMethod, PipelineInfo, UpdatePolicy } from './shared/api'
+import type { Account } from './shared/calls/worker'
 import { capabilitiesOf, resolvePlace, sumCosts, type Input, type Provenance, type Recipe } from './shared/image'
 import { autoV2, entryOf, familyOf, formerRefs, modelRef, renamedRecipe, type LibraryEntry } from './shared/models'
 import { KernelError } from './shared/rpc'
@@ -83,8 +84,9 @@ export interface TaskCall {
   height: number
   duration?: number
   seed?: number | null
-  /** The account it runs for, as a job's (`Job.account`). */
+  /** The account it runs for, as a job's (`Job.account`), and its name, which a server's worker is told with it. */
   account?: string
+  accountName?: string
 }
 
 /**
@@ -111,6 +113,8 @@ export interface GenerateHooks {
   submitted(index: number, state: JobState): void
   /** Takes what request `index` made, with the seed it used, before its files are deleted. */
   made(index: number, made: Made & { seed: number }): Promise<void>
+  /** Whose run it is, as its origin names them (`RunOrigin`). */
+  account?: Account
 }
 
 /** What runs a picture's jobs. */
@@ -130,6 +134,8 @@ export interface Call {
    * it running; one it would run again instead is cancelled then, so it is not paid for twice.
    */
   resumes?: boolean
+  /** Whose request it is, which a server's worker, serving several people, is told. */
+  account?: Account
 }
 
 /** How to reach backends: the plugin host, or a stand-in in tests. */
@@ -957,19 +963,19 @@ export class Backends {
     return { generate: (job, hooks) => this.#generate(job, assetPath, hooks) }
   }
 
-  /** `spec` drawn again by `recipe`'s model for `account`, within the limits its catalog declares; see redraw.ts. */
+  /** `spec` drawn again by `recipe`'s model for `account` (`Call.account`), within the limits its catalog declares; see redraw.ts. */
   async redraw(
     recipe: Recipe,
-    account: string | undefined,
+    account: Account | undefined,
     spec: RedrawSpec,
     codec: Codec,
     signal: AbortSignal,
     progress: (progress: RunProgress) => void,
   ): Promise<Redrawn[]> {
     // The limits are the model's, known once its backend has started.
-    await this.#started(signal, recipe.model, account)
+    await this.#started(signal, recipe.model, account?.id)
     const engine: Engine = (init, mask, o, report) => this.#draw(recipe, account, codec, init, mask, o, signal, report)
-    return redraw(spec, { codec, engine, limits: this.#limits(recipe.model, account), progress })
+    return redraw(spec, { codec, engine, limits: this.#limits(recipe.model, account?.id), progress })
   }
 
   /** What `model` draws well and at most where it runs for `account`, as its catalog says. */
@@ -1051,12 +1057,12 @@ export class Backends {
 
   /**
    * `spec` edited as its prompt says, on a model that offers `instruct-edit`: `model`, or else the one a task would get
-   * (see #choose), for `account`. The region goes to it as its reference picture, within its limits and sizes; see
-   * redraw.ts.
+   * (see #choose), for `account` (`Call.account`). The region goes to it as its reference picture, within its limits and
+   * sizes; see redraw.ts.
    */
   async instruct(
     recipe: Recipe,
-    account: string | undefined,
+    account: Account | undefined,
     model: string | undefined,
     spec: InstructSpec,
     codec: Codec,
@@ -1069,7 +1075,7 @@ export class Backends {
       ...(model ? { model } : {}),
       width: spec.input.width,
       height: spec.input.height,
-      ...(account === undefined ? {} : { account }),
+      ...(account === undefined ? {} : { account: account.id, accountName: account.name }),
     }
     await this.#settled(signal, () => typeof this.#choose(call) !== 'string')
     const chosen = this.#choose(call)
@@ -1169,6 +1175,7 @@ export class Backends {
         await this.#request(ready.backend, ready.calls, request, {
           credentials: ready.credentials,
           signal,
+          ...(call.account ? { account: { id: call.account, name: call.accountName ?? call.account } } : {}),
           // A task runs again after a restart rather than being picked up, as an edit step does: nothing is kept but what
           // lets its files go once they are moved, and the request is cancelled as the kernel stops.
           submitted: (state) => (handed = state),
@@ -1432,6 +1439,7 @@ export class Backends {
           signal,
           ...(state === undefined ? {} : { state }),
           resumes: true,
+          ...(hooks.account ? { account: hooks.account } : {}),
           submitted: (s) => {
             kept = s
             hooks.submitted(i, s)
@@ -1460,7 +1468,7 @@ export class Backends {
   /** One engine call of an edit step, with its pictures as files in a folder of its own. */
   async #draw(
     recipe: Recipe,
-    account: string | undefined,
+    account: Account | undefined,
     codec: Codec,
     init: Bitmap,
     mask: Bitmap | null,
@@ -1468,7 +1476,7 @@ export class Backends {
     signal: AbortSignal,
     progress: (progress: Progress) => void,
   ): Promise<Redrawn> {
-    const { backend, catalog, calls, credentials } = await this.#started(signal, recipe.model, account)
+    const { backend, catalog, calls, credentials } = await this.#started(signal, recipe.model, account?.id)
     const blocker = redrawBlocker(catalog, this.#now('model', recipe.model), !!mask)
     if (blocker) throw new Error(blocker)
     const dir = await this.#folder(backend, 'edit')
@@ -1484,6 +1492,7 @@ export class Backends {
         await this.#request(backend, calls, request, {
           credentials,
           signal,
+          ...(account ? { account } : {}),
           // An edit step runs again after a restart rather than being picked up: nothing is kept but what lets its files
           // go once they are read, and the request is cancelled as the kernel stops.
           submitted: (state) => (handed = state),

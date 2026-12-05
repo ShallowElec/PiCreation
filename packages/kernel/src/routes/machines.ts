@@ -1,4 +1,4 @@
-import { accountOf, originOf } from '../auth'
+import { accountOf, namedAccount, originOf } from '../auth'
 import type { KernelParts } from '../parts'
 import type { machinesCalls } from '../shared/calls/machines'
 import type { Handlers } from '../shared/rpc'
@@ -17,7 +17,7 @@ export function machinesRoutes({ machines, adding, machineModels }: KernelParts)
     machineTrust: (draft, password) => adding.trust(draft, password),
     machineProbe: (draft) => adding.probe(draft),
     machineInstall: (draft, options) => adding.install(draft, options),
-    machineDownload: (machine, model, ctx) => machineModels.download(machine, model, accountOf(ctx.principal)),
+    machineDownload: (machine, model, ctx) => machineModels.download(machine, model, namedAccount(ctx.principal)),
     machineUpload: (machine, model, ctx) => machineModels.upload(machine, model, accountOf(ctx.principal)),
     machineSettings: (machine, changes) => machines.settings(machine, changes),
     machineKeep: (machine, minutes) => machines.keep(machine, minutes),
