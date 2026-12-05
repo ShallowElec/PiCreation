@@ -9,6 +9,7 @@ import type { DownloadRequest } from '@picreation/plugin-api'
 import { RunFailure } from '../runs'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import { RESERVE } from '../shared/calls/machines'
+import type { Account } from '../shared/calls/worker'
 import { sourceOf, type LibraryEntry } from '../shared/models'
 import { KernelError } from '../shared/rpc'
 import type { Machine } from './machine'
@@ -92,10 +93,10 @@ export class MachineModels {
 
   /**
    * Has `machine` download model `id` from where it came from, connecting to the machine first if need be, and answers
-   * the download's id; null when the machine holds the model already. A question on the way goes to `account`, whose
-   * page asked.
+   * the download's id; null when the machine holds the model already. It is `account`'s, whose page asked and whom a
+   * question on the way goes to.
    */
-  async download(machine: string, id: string, account: string): Promise<string | null> {
+  async download(machine: string, id: string, account: Account): Promise<string | null> {
     const on = this.#d.machine(machine)
     const model = this.#model(id)
     if (model.machines?.[machine]?.present) return null
@@ -107,7 +108,7 @@ export class MachineModels {
       )
     const worker = await on.reach(AbortSignal.timeout(CONNECT_MS))
     await this.#fits(on, model)
-    const headers = await this.#login(on, model, url, account)
+    const headers = await this.#login(on, model, url, account.id)
     const { site, page, siteId, ref, version } = model.source
     const request: DownloadRequest = {
       urls: [url],
@@ -126,7 +127,7 @@ export class MachineModels {
         ...(version ? { version } : {}),
       },
     }
-    return worker.call<string | null>('downloadsStart', [request])
+    return on.startDownload(worker, request, account)
   }
 
   /**

@@ -3,6 +3,7 @@ import type { CheckResult, Cost, GenerateRequest, GpuDevice, Output, Progress, R
 import { z } from 'zod'
 import type { Session } from '../api'
 import { mediaKinds } from '../image'
+import type { DownloadStage } from '../models'
 import { call, type CallTable } from '../rpc'
 
 /** What `workerHello` answers: enough for a client to decide whether it can use the worker. */
@@ -42,6 +43,37 @@ export interface IdleState {
  */
 export type WorkerState = Pick<Session, 'backend' | 'models' | 'downloads' | 'components' | 'envs' | 'gpu' | 'plugins'> & {
   idle: IdleState
+}
+
+/** A download of the server's as everyone using it sees it: what, how far and whose; never where from or with which login. */
+export interface ServerDownload {
+  name: string
+  size?: number
+  received: number
+  state: DownloadStage
+  /** The name of the person it is for, once the worker was told it since it started. */
+  account?: string
+}
+
+/** What the people using a server see of its worker: its GPUs, its queue, its disk and its downloads. */
+export interface ServerView {
+  gpus: string[]
+  /** A job runs now. */
+  busy: boolean
+  /** How many jobs wait their turn, everyone's. */
+  queued: number
+  /** Where the caller's accounts' jobs wait in line, 1 for the next to start: none in what the worker tells every client. */
+  positions: { account: string; position: number }[]
+  disk: { free: number; size: number }
+  downloads: ServerDownload[]
+}
+
+/** What a kernel client starts from (`serverState`), as the admin does from `workerState`, which it may not call. */
+export interface ServerState extends Pick<WorkerState, 'backend'> {
+  models: WorkerState['models']['models']
+  /** Each plugin's version by its id, which what its backends make records. */
+  versions: Record<string, string>
+  view: ServerView
 }
 
 /**
@@ -246,6 +278,8 @@ export interface RequestedDownload {
 export const workerCalls = {
   workerHello: call('view').returns<WorkerHello>(),
   workerState: call('admin').returns<WorkerState>(),
+  /** What a kernel client starts from, and what the people using the worker may see of it, their accounts' places in line among it. */
+  serverState: call('view').returns<ServerState>(),
   /** Those of the SHA-256s given that the worker's file store holds, so the client sends only the others. */
   storeHas: call('run', z.array(z.string()).max(10_000)).returns<string[]>(),
   /**

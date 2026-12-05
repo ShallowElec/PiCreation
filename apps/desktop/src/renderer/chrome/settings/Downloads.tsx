@@ -3,17 +3,20 @@
  * is, how long it still takes, where it comes from and, for a remote machine's, which machine it goes to, and pauses,
  * resumes, cancels or retries from another source.
  * Above the rows are the speed of all of them and the disk they fill; how downloads reach the network is 网络's, in
- * settings, which an icon there opens.
+ * settings, which an icon there opens. A page of a kernel on a server shows the server's downloads, read-only: its
+ * owner runs them.
  */
 import { useEffect, useState, type ReactNode } from 'react'
+import type { ServerInfo } from '@picreation/kernel/shared/api'
 import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
+import type { ServerDownload } from '@picreation/kernel/shared/calls/worker'
 import type { DownloadGroup, DownloadPart, DownloadStage } from '@picreation/kernel/shared/models'
 import type { ModelKind } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { Again, Close, First, Globe, IconButton, Play } from '../../icons'
 import { placeAt } from '../../places/places'
 import { Reveal } from '../Reveal'
-import { useStore, type Store } from '../../store'
+import { holds, useStore, type Store } from '../../store'
 import { Card, Chip, Empty, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
 import { Meter, SegmentedProgress, Sparkline } from '../../ui/meters'
 import { MachineChip, useMachines } from './Machines'
@@ -265,8 +268,67 @@ function Finished({ done, machines }: { done: DownloadGroup[]; machines: readonl
   )
 }
 
+/** One of the server's downloads: what it is, how far, and whose; nothing to do to it here. */
+function ServerDownloadRow({ d }: { d: ServerDownload }) {
+  const { tone, label } = STATES[d.state]
+  const ended = d.state === 'done' || d.state === 'cancelled'
+  return (
+    <li>
+      <Card className={`download ${d.state}`}>
+        <span className="download-thumb" style={{ background: thumbOf(d.name) }} aria-hidden="true" />
+        <div className="download-main">
+          <div className="download-name">
+            <span>{d.name}</span>
+            {label && <Status tone={tone}>{label}</Status>}
+          </div>
+          {!ended && d.size !== undefined && (
+            <Meter max={d.size} label="下载进度" valueText={amount(d.received, d.size)} value={d.received} />
+          )}
+        </div>
+        <div className="download-facts">
+          {ended && d.size !== undefined && (
+            <Stat label="大小" mono>
+              {bytes(d.size)}
+            </Stat>
+          )}
+          {!ended && d.size === undefined && (
+            <Stat label="已下载" mono>
+              {bytes(d.received)}
+            </Stat>
+          )}
+          {d.account && (
+            <Stat label="为">
+              <Chip>{d.account}</Chip>
+            </Stat>
+          )}
+        </div>
+      </Card>
+    </li>
+  )
+}
+
+/** The server's downloads, as everyone using it sees them. */
+function ServerDownloads({ server }: { server: ServerInfo }) {
+  const listed = (server.view?.downloads ?? []).filter((d) => d.state !== 'cancelled').sort((a, b) => RANK[a.state] - RANK[b.state])
+  return (
+    <section className="downloads-queue" aria-label="服务器的下载">
+      {listed.length === 0 ? (
+        <p className="quiet">服务器上没有下载任务</p>
+      ) : (
+        <ul className="downloads">
+          {listed.map((d, i) => (
+            <ServerDownloadRow key={i} d={d} />
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
 /** The download queue; how downloads reach the network is 网络's, in settings. */
 export function DownloadList({ store }: { store: Store }) {
+  const server = useStore(store, (s) => s.serverState)
+  const mayAdmin = useStore(store, (s) => holds(s, 'admin'))
   const downloads = useStore(store, (s) => s.downloads.downloads)
   // A cancelled download is gone for the user; the list keeps it only until it is cleared.
   const listed = downloads.filter((g) => g.state !== 'cancelled')
@@ -280,8 +342,10 @@ export function DownloadList({ store }: { store: Store }) {
       store,
       downloads.some((g) => g.machine !== undefined),
     ).machines?.machines ?? []
+  if (server && !mayAdmin) return <ServerDownloads server={server} />
   return (
     <>
+      {server && <ServerDownloads server={server} />}
       {/* Each download is a card of its own, so the queue sits on the page rather than in a group's card. */}
       <section className="downloads-queue" aria-label="下载队列">
         <div className="downloads-head">
