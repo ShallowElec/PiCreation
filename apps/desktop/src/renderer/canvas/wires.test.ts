@@ -173,11 +173,13 @@ it.each<[string, { x: number; y: number }, string | null]>([
   expect(wires.at(at)).toBe(id)
 })
 
-it('labels the wire hovered, and the one selected, only while the card it feeds is drawn in full', () => {
+it('labels the wire hovered only while the card it feeds is drawn in full, and the one selected at any tier', () => {
+  const hoverE1 = (w: Wires) => w.hover(wireMiddle(wireCurve(outputPort(rects.a as Rect), inputPort(b.rect, 'reference'))))
   const { wires } = painted([line('e1', 'a', 'reference'), line('e2', 'c', 'control')], { wire: 'e2' })
-  wires.hover(wireMiddle(wireCurve(outputPort(rects.a as Rect), inputPort(b.rect, 'reference'))))
-  const far = painted([line('e1', 'a', 'reference')], { wire: 'e1', tierOf: () => 'compact' })
-  expect([wires.labelled(), far.wires.labelled()]).toEqual(['e2 e1', ''])
+  hoverE1(wires)
+  const far = painted([line('e1', 'a', 'reference'), line('e2', 'c', 'control')], { wire: 'e2', tierOf: () => 'compact' })
+  hoverE1(far.wires)
+  expect([wires.labelled(), far.wires.labelled()]).toEqual(['e2 e1', 'e2'])
 })
 
 it('a wire into a card a run is under way in carries dots along it, and keeps the ground painting until none does', () => {

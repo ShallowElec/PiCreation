@@ -4,7 +4,7 @@
  * a bar with what can be done to the whole group.
  */
 import type { NodeRecord } from '@picreation/core'
-import { memo, useState, type CSSProperties } from 'react'
+import { memo, useState, type CSSProperties, type ReactNode } from 'react'
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import type { Box, FrameParams } from '@picreation/kernel/shared/frame'
 import * as act from '../actions'
@@ -77,14 +77,29 @@ export const FrameNode = memo(FrameNodeView)
  * The bar under a selected frame: fold or unfold it, tidy what is in it, undo the group, or run its pictures, as far as
  * the page's token allows.
  */
-export function FrameBar({ store, id, f, members }: { store: Store; id: string; f: FrameParams; members: string[] }) {
+export function FrameBar({
+  store,
+  id,
+  f,
+  members,
+  toolbar,
+}: {
+  store: Store
+  id: string
+  f: FrameParams
+  members: string[]
+  /** In the 2D canvas's selection toolbar: `more` ends it, and the inspector holds the name, the count and the run button. */
+  toolbar?: { more: ReactNode }
+}) {
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   return (
     <div className="bar selection-bar">
-      <span className="bar-status">
-        {f.name} · {members.length} 张图
-      </span>
+      {!toolbar && (
+        <span className="bar-status">
+          {f.name} · {members.length} 张图
+        </span>
+      )}
       <div className="bar-actions">
         {mayEdit && (
           <icon.IconButton label={f.collapsed ? '展开' : '折叠'} onClick={() => void act.setFrame(id, { collapsed: !f.collapsed })}>
@@ -101,7 +116,8 @@ export function FrameBar({ store, id, f, members }: { store: Store; id: string; 
             <icon.Frame />
           </icon.IconButton>
         )}
-        {mayRun && members.length > 0 && (
+        {toolbar?.more}
+        {mayRun && !toolbar && members.length > 0 && (
           <icon.IconButton label="全部生成" primary onClick={() => void act.run(store, members)}>
             <icon.Generate />
           </icon.IconButton>
