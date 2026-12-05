@@ -159,6 +159,7 @@ async function start(
   events: PluginEvent[]
   catalog: PluginCatalog
   components: Components
+  contributions: Contributions
 }> {
   for (const [name, source] of Object.entries(sources)) {
     await mkdir(join(dir, 'plugins', name), { recursive: true })
@@ -180,7 +181,9 @@ async function start(
                 ? { components: [{ id: 'sox', name: 'SoX', purpose: '转换音频格式。' }] }
                 : name === 'picks'
                   ? { settings: { workflows: { type: 'folders', title: '工作流文件夹' } } }
-                  : {},
+                  : name === 'families'
+                    ? { modelFamilies: [{ id: 'test-family', name: '测试家族', kind: 'image' }] }
+                    : {},
     }
     await writeFile(join(dir, 'plugins', name, 'manifest.json'), JSON.stringify(manifest))
     await writeFile(join(dir, 'plugins', name, 'host.mjs'), source)
@@ -273,7 +276,7 @@ async function start(
   // A server's kernel runs none until the worker lists them.
   const active = Object.fromEntries(Object.keys(sources).map((name) => [`test.${name}`, options.served ? 'off' : 'active']))
   await expect.poll(() => states(), { timeout: 10_000 }).toEqual(active)
-  return { plugins, backends, calls: attach.mock.lastCall![1], logs, events, catalog, components }
+  return { plugins, backends, calls: attach.mock.lastCall![1], logs, events, catalog, components, contributions }
 }
 
 const CATALOG_KEY = generateKeyPairSync('ed25519')
@@ -660,6 +663,11 @@ export function activate(context) {
     const { plugins, calls } = await start({ cloud: HOLDS_CLOUD_KEY }, { served: true })
     await plugins.served([{ id: 'test.cloud', version: '1.0.0', settings: {}, catalogs: [] }])
     expect(await Promise.all([calls.check('cloud', REQUEST, {}), calls.check('cloud', REQUEST, {})])).toEqual([{ ok: true }, { ok: true }])
+  })
+
+  it('on a server’s kernel, names the model families of a plugin the worker does not list', async () => {
+    const { contributions } = await start({ families: 'export function activate() {}' }, { served: true })
+    expect(contributions.list('modelFamilies', { enabled: true }).map((f) => f.data.name)).toEqual(['测试家族'])
   })
 
   it('on a server’s kernel, runs nothing of a plugin the worker does not list, such as a local engine', async () => {

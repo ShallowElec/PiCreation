@@ -12,6 +12,7 @@ import type {
   DownloadInfo,
   JobState,
   Json,
+  Kind,
   Made,
   Manifest,
   ModelEntry,
@@ -101,6 +102,9 @@ export function personalCredentials(
   const declared = of('backends')
   return declared.length > 0 ? declared.every((b) => backends.inCloud(plugin, b.id)) : of('sites').length + of('agentProviders').length > 0
 }
+
+/** What a server's kernel takes from every plugin it finds, listed by the worker or not (`served`): kinds that run nothing. */
+const SERVED_KINDS: readonly Kind[] = ['modelFamilies']
 
 /** Throws unless an archive's manifest is the catalog entry's plugin, at its version. */
 function refuseUnlike(manifest: Manifest, entry: CatalogEntry): void {
@@ -572,6 +576,9 @@ export class PluginManager {
         dir,
         builtIn: this.#isBuiltIn(dir),
         enabled: !this.#off(manifest.id) && !this.#blocked.has(manifest.id),
+        // A server's kernel runs none of the plugins the worker keeps to itself (`served`), but names the families of the
+        // server's models they declare.
+        ...(this.#o.served && !this.#blocked.has(manifest.id) ? { alwaysOn: SERVED_KINDS } : {}),
       })),
     )
     for (const { plugin, reason } of left) logs.add('kernel', 'warn', `skipped a declaration of plugin ${plugin}: ${reason}`)

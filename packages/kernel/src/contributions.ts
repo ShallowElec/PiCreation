@@ -12,6 +12,8 @@ export interface ContributionSource {
   builtIn: boolean
   /** Not turned off by the user. A plugin without host code counts too: it starts no process, but what it declares holds. */
   enabled: boolean
+  /** The kinds whose entries count as on while the plugin is off, which must be kinds that run nothing. */
+  alwaysOn?: readonly Kind[]
   /** The plugin's folder, against which the files its declarations name are read. */
   dir?: string
 }
@@ -50,11 +52,12 @@ export class Contributions {
     // Runs store their backend by its bare id, and plugins need a component by its bare id, so one id of either can
     // belong to one enabled plugin only; the app comes first, so none can take one of its own.
     const owners = { backends: new Map<string, string>(), components: new Map<string, string>() }
-    for (const { manifest, builtIn, enabled } of [{ manifest: this.#app, builtIn: true, enabled: true }, ...plugins]) {
+    for (const { manifest, builtIn, enabled: on, alwaysOn } of [{ manifest: this.#app, builtIn: true, enabled: true }, ...plugins]) {
       const { id: plugin, version, contributes } = manifest
       for (const kind of Object.keys(KINDS) as Kind[]) {
         const value = contributes?.[kind]
         if (value === undefined) continue
+        const enabled = on || !!alwaysOn?.includes(kind)
         // Each kind's entries take its own schema's value, which the manifest was checked against.
         const declared = (KINDS[kind].entries as (value: unknown) => { id: string; data: unknown }[])(value)
         for (const { id, data } of declared) {
