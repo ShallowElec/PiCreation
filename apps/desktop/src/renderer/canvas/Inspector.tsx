@@ -134,7 +134,7 @@ function Panel({
           <Close />
         </button>
       </header>
-      <div className="inspector-body">{children}</div>
+      {children && <div className="inspector-body">{children}</div>}
       {foot && <footer className="inspector-foot">{foot}</footer>}
     </>
   )

@@ -1683,7 +1683,14 @@
     height: 45%;
     max-height: none;
     border-radius: 14px 14px 0 0;
+    /* Over the bottom clusters, as a phone's sheet is, so its run button is never under them. */
+    z-index: 11;
     animation-name: inspector-up;
+  }
+
+  /* The rail, which is outside the canvas and over it, centres in the room above the sheet. */
+  #root:has(.canvas > .inspector) .rail {
+    bottom: 45%;
   }
 
   :root[data-canvas2d] .canvas:has(> .inspector) :is(.minimap, .zoom-cluster) {
