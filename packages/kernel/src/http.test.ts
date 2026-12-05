@@ -1063,11 +1063,13 @@ describe('a gateway naming the person a request is for', () => {
     expect([await sky(a), await sky(b), await sky(null)]).toEqual([!mine.sky, mine.sky, mine.sky])
   })
 
-  it('lets only a person who may change the machine change its preferences', async () => {
+  it('saves a member’s own preferences and leaves the machine’s as they are, however old the page’s copy', async () => {
     const member = person('a', [...ROLES.member])
     const mine = ((await at(gated.url, TOKEN, member, 'session')).body as Session).preferences
-    const { status } = await at(gated.url, TOKEN, member, 'savePreferences', { ...mine, remoteMachines: !mine.remoteMachines })
-    expect([status, ((await call('session')).body as Session).preferences.remoteMachines]).toEqual([403, mine.remoteMachines])
+    const saved = { ...mine, sky: !mine.sky, remoteMachines: !mine.remoteMachines }
+    expect((await at(gated.url, TOKEN, member, 'savePreferences', saved)).status).toBe(200)
+    const after = ((await at(gated.url, TOKEN, member, 'session')).body as Session).preferences
+    expect([after.sky, ((await call('session')).body as Session).preferences.remoteMachines]).toEqual([!mine.sky, mine.remoteMachines])
   })
 
   it('never shows another person the keys, their checks and hints the kernel holds for its owner', { timeout: 20_000 }, async () => {

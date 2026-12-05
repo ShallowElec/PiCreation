@@ -1,5 +1,5 @@
 import { basename } from 'node:path'
-import { accountOf, OWNER, requireScope } from '../auth'
+import { accountOf, OWNER, refusal } from '../auth'
 import { jailed } from '../jail'
 import type { KernelParts } from '../parts'
 import type { projectCalls } from '../shared/calls/project'
@@ -54,13 +54,13 @@ export function projectRoutes({
     saveSettings: (next, ctx) => persons.patch(accountOf(ctx.principal), { settings: next }),
     async savePreferences(next, ctx) {
       // A page saves every preference it shows, the machine's among them: those change the machine for everyone, so
-      // only a principal who may change the machine changes them.
+      // only a principal who may change the machine changes them. Anyone else's page may hold machine values from before
+      // the owner changed them, which are left as they are rather than refuse the person's own.
       const { remoteMachines, pluginsNoticed, ...own } = next
-      const machine = machinePreferences()
-      const changed = remoteMachines !== machine.remoteMachines || pluginsNoticed !== machine.pluginsNoticed
-      if (changed) requireScope(ctx.principal, 'admin')
       await persons.patch(accountOf(ctx.principal), { preferences: own })
-      if (!changed) return
+      if (refusal(ctx.principal, 'admin') !== null) return
+      const machine = machinePreferences()
+      if (remoteMachines === machine.remoteMachines && pluginsNoticed === machine.pluginsNoticed) return
       await prefs.update({ machine: { remoteMachines, pluginsNoticed } })
       await machines.sync()
     },
