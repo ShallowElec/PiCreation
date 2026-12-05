@@ -18,6 +18,7 @@ import { FRAME } from '../shared/frame'
 import { defaultRecipe, IMAGE, OUT, readImage, type Offering } from '../shared/image'
 import { tidyMoves, type TidyTarget } from '../shared/tidy'
 import type { ClientView, ViewCommand } from '../shared/view'
+import { undoAsking } from '../undo'
 import { Views } from '../views'
 import { Dispatcher, Plans, startTask, type ApprovedPlan } from './dispatcher'
 import { editTools } from './edit'
@@ -83,7 +84,8 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true })
 })
 
-async function setup(answer: AskAnswer['action'] = 'accept') {
+/** `server` makes it a server's kernel, which keeps each step under the person it was for. */
+async function setup(answer: AskAnswer['action'] = 'accept', server = false) {
   const grants = new Grants()
   let ids = 0
   session = new Session(
@@ -95,6 +97,7 @@ async function setup(answer: AskAnswer['action'] = 'accept') {
     grants,
     new NodeTypes(APP_NODE_TYPES),
     await Ledger.open(join(dir, 'agent', 'ledger.jsonl'), (e) => expect.fail(e)),
+    server,
   )
   const shown: ViewCommand[] = []
   const views = new Views({ present: () => true, emit: (command) => shown.push(command) })
@@ -166,7 +169,7 @@ async function setup(answer: AskAnswer['action'] = 'accept') {
     )
   }
   const user = (command: string, args: unknown) => {
-    const outcome = session.execute({ command, args })
+    const outcome = session.execute({ command, args }, undefined)
     if (!outcome.ok) throw new Error(outcome.message)
     return outcome.result as { id: string }
   }
@@ -211,6 +214,19 @@ describe('edit tools', () => {
     expect(session.bus.undoLabel).toBe('Agent：画一座灯塔')
     expect(session.bus.undoTurn('turn1', { actor: 'user' })).toMatchObject({ ok: true })
     expect(doc()).toEqual({ nodes: {}, edges: {} })
+  })
+
+  it("takes back on a server a person's agent turn with that person's undo, and not with another's", async () => {
+    const { call } = await setup('accept', true)
+    expect(await call('create_pictures', { pictures: [{ prompt: '灯塔' }] }, { actor: 'agent:ann', account: 'ann' })).not.toMatchObject({
+      isError: true,
+    })
+    const undo = (account: string) =>
+      undoAsking({ bus: () => session.bus, ask: unused, ...session.stepAccount(account) }, `user:${account}`, undefined)
+    expect(await undo('bob')).toMatchObject({ ok: false })
+    expect(pictureIds()).toHaveLength(1)
+    expect(await undo('ann')).toMatchObject({ ok: true, result: { label: 'Agent：画一座灯塔' } })
+    expect(pictureIds()).toEqual([])
   })
 
   it('keeps where the model of a picture runs when told, and refuses a backend that does not offer it', async () => {

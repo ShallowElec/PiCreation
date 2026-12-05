@@ -145,6 +145,7 @@ export class PluginTools {
       ...(ctx.turn === undefined ? {} : { turn: ctx.turn }),
       // The turn's step keeps the first write's label, which may be the plugin's.
       ...(ctx.turnLabel === undefined ? {} : { turnLabel: ctx.turnLabel }),
+      ...session.stepAccount(ctx.account),
       ...grant,
     })
   }

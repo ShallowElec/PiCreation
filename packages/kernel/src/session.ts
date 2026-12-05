@@ -6,8 +6,9 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { builtinCommands, CommandBus, type Actor, type Effect, type Outcome } from '@picreation/core'
+import { builtinCommands, CommandBus, type Actor, type Effect, type Invocation, type Outcome } from '@picreation/core'
 import type { History, PipelineInfo, Request, RunState, Update } from './shared/api'
+import type { Principal } from './shared/auth'
 import type { ObjectPoint } from './shared/calls/document'
 import {
   currentInputs,
@@ -36,13 +37,14 @@ import { referencedAssets, unusedFiles, type AssetFile } from './assetUsage'
 import { appCommands } from './commands'
 import { estimate, type Pricing } from './estimate'
 import { throttleRuns } from './runsThrottle'
+import { undoTarget } from './undo'
 import type { KeptRun, KeptRuns } from './keptRuns'
 import type { Ledger } from './ledger'
 import type { Spend } from './spend'
 import type { NodeTypes } from './nodeTypes'
 import type { Project } from './project'
 import { RunQueue, type Run, type RunKind, type RunOrigin } from './runs'
-import { isPerson } from './auth'
+import { accountOf, actorOf, isPerson } from './auth'
 import { readiness } from './shared/readiness'
 import { KernelError } from './shared/rpc'
 
@@ -189,13 +191,18 @@ export class Session {
     })
   }
 
+  /** The steps the undo and redo of `actor`, at a page of the person `account`, would take (`undoTarget`). */
+  history(actor: Actor = 'user', account?: string): History {
+    const target = undoTarget(actor, this.stepAccount(account).account)
+    return { undo: this.bus.undoLabelOf(target), redo: this.bus.redoLabelOf(target) }
+  }
+
   /**
-   * The steps `actor`'s undo and redo would take: the owner's are the newest of anyone's but the other people's at
-   * pages; anyone else's are only their own.
+   * What a command for the person `account` adds to its invocation, so its step is kept under them: their account on
+   * a server's kernel, which undoes by person (`undoTarget`); nothing elsewhere, where undo is as it always was.
    */
-  history(actor: Actor = 'user'): History {
-    if (actor === 'user') return { undo: this.bus.undoLabel, redo: this.bus.redoLabel }
-    return { undo: this.bus.undoLabelOf(actor), redo: this.bus.redoLabelOf(actor) }
+  stepAccount(account: string | undefined): Pick<Invocation, 'account'> {
+    return this.#accountNeeded && account !== undefined ? { account } : {}
   }
 
   /** What the command `id` does to the project, which decides the scope a page needs to send it; undefined for none such. */
@@ -203,15 +210,22 @@ export class Session {
     return EFFECTS.get(id)
   }
 
-  /** Runs a request from a page as `actor` (`actorOf` its principal). */
-  execute({ command, args, baseRev }: Request, actor: Actor = 'user'): Outcome {
-    return this.bus.execute({ command, args, actor, ...(baseRev === undefined ? {} : { baseRev }) })
+  /**
+   * Runs a request from a page of `principal`'s, as them (`actorOf`) and for their person (`accountOf`); undefined is
+   * an in-process caller, which is the owner. It has no default: a step left without its person on a server's kernel
+   * is one nobody's undo takes.
+   */
+  execute({ command, args, baseRev }: Request, principal: Principal | undefined): Outcome {
+    const by = { actor: actorOf(principal), ...this.stepAccount(accountOf(principal)) }
+    return this.bus.execute({ command, args, ...by, ...(baseRev === undefined ? {} : { baseRev }) })
   }
 
-  /** Redoes as `actor` what `history(actor)` names. */
-  redo(actor: Actor, baseRev?: number): Outcome {
+  /** Redoes as `actor`, for the person `account`, what `history(actor, account)` names. */
+  redo(actor: Actor, baseRev?: number, account?: string): Outcome {
     const travel = { actor, ...(baseRev === undefined ? {} : { baseRev }) }
-    return actor === 'user' ? this.bus.redo(travel) : this.bus.redoByActor(actor, travel)
+    const target = undoTarget(actor, this.stepAccount(account).account)
+    if (target === undefined) return this.bus.redo(travel)
+    return 'account' in target ? this.bus.redoByAccount(target.account, travel) : this.bus.redoByActor(actor, travel)
   }
 
   /**

@@ -595,7 +595,7 @@ export interface Update {
 }
 
 /** A page is always the person at the keyboard; the kernel fills in the actor. */
-export type Request = Omit<Invocation, 'actor' | 'turn'>
+export type Request = Omit<Invocation, 'actor' | 'turn' | 'account'>
 
 /** A folder or file on the kernel's machine, by its absolute path, which a page cannot build itself. */
 export interface Place {

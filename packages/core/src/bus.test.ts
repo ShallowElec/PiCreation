@@ -292,10 +292,61 @@ describe('CommandBus', () => {
     const b = create({ actor: 'user:p2' })
     bus.undoByActor('user:p1', { actor: 'user:p1' })
     bus.undoByActor('user:p2', { actor: 'user:p2' })
-    expect([bus.redoLabelOf('user:p1'), bus.undoLabelOf('user:p1')]).toEqual(['添加图', undefined])
+    const [p1, p2] = [{ actor: 'user:p1' }, { actor: 'user:p2' }] as const
+    expect([bus.redoLabelOf(p1), bus.undoLabelOf(p1)]).toEqual(['添加图', undefined])
     expect(bus.redoByActor('user:p1', { actor: 'user:p1' })).toMatchObject({ ok: true })
     expect([bus.document.nodes[a], bus.document.nodes[b]]).toEqual([expect.anything(), undefined])
-    expect([bus.redoLabelOf('user:p1'), bus.undoLabelOf('user:p1'), bus.redoLabelOf('user:p2')]).toEqual([undefined, '添加图', '添加图'])
+    expect([bus.redoLabelOf(p1), bus.undoLabelOf(p1), bus.redoLabelOf(p2)]).toEqual([undefined, '添加图', '添加图'])
+  })
+
+  /** A's step, A's agent's turn and B's step after them, each kept under its person's account. */
+  function twoPeople() {
+    const { bus, run, create } = setup()
+    const mine = create({ actor: 'user:a', account: 'a' })
+    const agents = create({ actor: 'agent:a', turn: 't1', turnLabel: 'Agent：加一张', account: 'a' })
+    const theirs = create({ actor: 'user:b', account: 'b' })
+    return { bus, run, create, mine, agents, theirs }
+  }
+
+  it("undoByAccount takes back a person's own steps and their agent's turns, never another person's", () => {
+    const { bus, mine, agents, theirs } = twoPeople()
+    const undo = () => bus.undoByAccount('a', { actor: 'user:a' })
+    expect([undo(), undo(), undo()]).toMatchObject([
+      { ok: true, result: { label: 'Agent：加一张' } },
+      { ok: true, result: { label: '添加图' } },
+      { ok: false, code: 'nothing_to_undo' },
+    ])
+    expect([mine, agents, theirs].map((id) => bus.document.nodes[id] !== undefined)).toEqual([false, false, true])
+  })
+
+  it("redoByAccount brings back a person's undone step and leaves another's to redo", () => {
+    const { bus, agents, theirs } = twoPeople()
+    bus.undoByAccount('a', { actor: 'user:a' })
+    bus.undoByAccount('b', { actor: 'user:b' })
+    expect(bus.redoByAccount('a', { actor: 'user:a' })).toMatchObject({ ok: true, result: { label: 'Agent：加一张' } })
+    expect([bus.document.nodes[agents] !== undefined, bus.document.nodes[theirs]]).toEqual([true, undefined])
+    expect([bus.redoLabelOf({ account: 'a' }), bus.redoLabelOf({ account: 'b' })]).toEqual([undefined, '添加图'])
+  })
+
+  it('ends the redo of the person a new step is kept under, whichever of their actors made the undone step', () => {
+    const { bus, create } = twoPeople()
+    bus.undoByAccount('a', { actor: 'user:a' })
+    create({ actor: 'user:a', account: 'a' })
+    expect(bus.redoByAccount('a', { actor: 'user:a' })).toMatchObject({ ok: false, code: 'nothing_to_redo' })
+  })
+
+  it.each([
+    ['someone else wrote it since', ['agent:x'], 'agent:x'],
+    ['someone else wrote it, then the sender', ['agent:x', 'user:p1'], 'agent:x'],
+    ['the newest of two others', ['agent:x', 'user:p2', 'user:p1'], 'user:p2'],
+    ['only the sender wrote it since', ['user:p1'], undefined],
+    ['only a run stored its results since', ['system'], undefined],
+  ] as const)('names who else wrote what a stale write changes: %s', (_, writers, by) => {
+    const { run, create } = setup()
+    const a = create()
+    for (const [i, actor] of writers.entries()) run('node.setParams', { id: a, params: { steps: i } }, { actor })
+    const stale = run('node.setParams', { id: a, params: { prompt: 'fox' } }, { actor: 'user:p1', baseRev: 1 })
+    expect(stale).toEqual({ ok: false, code: 'stale', message: expect.any(String), rev: 1 + writers.length, ...(by ? { by } : {}) })
   })
 
   it('previews the later writes an undo keeps or deletes without changing the document', () => {

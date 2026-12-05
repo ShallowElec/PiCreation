@@ -631,7 +631,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     envs,
     network,
     net: netAtWork,
-    execute: (invocation) => current().bus.execute(invocation),
+    // A plugin's write is kept under the person whose action it runs in only where undo goes by person.
+    execute: ({ account, ...invocation }) => current().bus.execute({ ...invocation, ...current().stepAccount(account) }),
     read: () => ({ document: current().bus.document, rev: current().bus.rev }),
     agentTools: { execute: (plugin, call, command, args) => pluginTools.execute(plugin, call, command, args) },
     ask: (request, signal) => asks.ask(request, signal),
@@ -1062,7 +1063,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     uploadProject: uploadProject(parts),
     connect: (client, principal) => clients.connect(client, principal),
     // While another project opens, none is, and nothing is there to undo.
-    historyOf: (principal) => session?.history(actorOf(principal)) ?? {},
+    historyOf: (principal) => session?.history(actorOf(principal), accountOf(principal)) ?? {},
     personal,
     ask: (request, signal) => asks.ask(request, signal),
     assetPath: (id) => session?.project.assetPath(id) ?? null,

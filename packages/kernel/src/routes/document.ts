@@ -1,8 +1,10 @@
+import type { ProjectDocument } from '@picreation/core'
 import { accountOf, actorOf, EFFECT_SCOPE, originOf, requireScope } from '../auth'
 import type { KernelParts } from '../parts'
-import { EVENTS, type Channel, type Session } from '../shared/api'
+import { EVENTS, type Channel, type Request, type Session } from '../shared/api'
 import type { documentCalls } from '../shared/calls/document'
 import type { Principal } from '../shared/auth'
+import { readImage } from '../shared/image'
 import type { Handlers } from '../shared/rpc'
 import { undoAsking, type UndoParts } from '../undo'
 import { DEFAULT_NET } from '../shared/prefs'
@@ -25,11 +27,13 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
     spend,
     persons,
     personal,
+    accountNeeded,
   } = parts
   // The question goes to the person undoing, whose page it is: a server's kernel asks no one for no one in particular.
   const undoing = (principal: Principal | undefined): UndoParts => ({
     bus: () => current().bus,
     ask: (request) => asks.ask({ ...request, account: accountOf(principal) }),
+    ...current().stepAccount(accountOf(principal)),
   })
   return {
     async session(ctx): Promise<Session> {
@@ -45,7 +49,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         project: { name: s.project.name, dir: scopes.includes('edit') ? s.project.dir : '' },
         document: s.bus.document,
         rev: s.bus.rev,
-        history: s.history(actorOf(ctx.principal)),
+        history: s.history(actorOf(ctx.principal), account),
         backend: personal('backend', backends.info(), hearer),
         runs: s.runs.states(),
         llmSpent: personal('llmSpent', s.ledger.outsideRuns(), hearer),
@@ -65,13 +69,36 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         principal: { name, kind, scopes, ...(own === undefined ? {} : { account: own }) },
       }
     },
-    execute(request, ctx) {
+    async execute(request, ctx) {
       // A command that is not there needs `edit`, so a token that may not edit learns nothing of which ones are.
       requireScope(ctx.principal, EFFECT_SCOPE[current().effectOf(request.command) ?? 'edit'])
-      return current().execute(request, actorOf(ctx.principal))
+      const s = current()
+      const account = accountOf(ctx.principal)
+      const theirs = accountNeeded ? othersPictures(s.bus.document, request, account) : []
+      if (theirs.length > 0) {
+        // The person who made a picture cannot undo its deletion by someone else (undo is by person), so the deleter
+        // is asked at their own page first; their own undo still brings it back.
+        const names = [...new Set(theirs.map((p) => p.by))]
+        const answer = await asks.ask({
+          title: `这是 ${names.join('、')} 做的图，删除后${names.length > 1 ? '他们' : '他'}不能撤销`,
+          details: theirs.map((p) => ({ type: 'text', text: `「${p.name}」` })),
+          accept: '删除',
+          decline: '取消',
+          danger: true,
+          origin: { kind: 'delete', label: '删除' },
+          account,
+          ...(ctx.client === undefined ? {} : { client: ctx.client }),
+        })
+        const now = current()
+        if (answer.action !== 'accept')
+          return { ok: false, code: 'declined', message: `deleting others' pictures not agreed (${answer.action})`, rev: now.bus.rev }
+        // The person agreed to delete pictures of the project they were shown, not of one opened meanwhile.
+        if (now !== s) return { ok: false, code: 'stale', message: 'another project opened while the person was asked', rev: now.bus.rev }
+      }
+      return s.execute(request, ctx.principal)
     },
     undo: (baseRev, ctx) => undoAsking(undoing(ctx.principal), actorOf(ctx.principal), ctx.client, undefined, baseRev),
-    redo: (baseRev, ctx) => current().redo(actorOf(ctx.principal), baseRev),
+    redo: (baseRev, ctx) => current().redo(actorOf(ctx.principal), baseRev, accountOf(ctx.principal)),
     undoTurn: (turn, ctx) => undoAsking(undoing(ctx.principal), actorOf(ctx.principal), ctx.client, turn),
     // A run past the budget asks the page that started it. Agents' tokens never reach these calls (see `http.ts`), so
     // whoever starts one is the person, who spends of their own budget.
@@ -87,4 +114,18 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
     selectObject: (asset, points, ctx) =>
       current().selectObject(asset, points, (s) => spend.run({ ...s, ...originOf(ctx.principal), client: ctx.client })),
   }
+}
+
+/**
+ * The pictures `request` deletes that someone other than the person `account` started (`startedBy`), with that
+ * person's name. Deleting pictures is `node.delete`, the one command that deletes them by name.
+ */
+function othersPictures(doc: ProjectDocument, { command, args }: Request, account: string): { name: string; by: string }[] {
+  if (command !== 'node.delete') return []
+  const ids = (args as { ids?: unknown } | null)?.ids
+  if (!Array.isArray(ids)) return []
+  return ids.flatMap((id) => {
+    const p = typeof id === 'string' ? readImage(doc.nodes[id]) : null
+    return p?.startedBy && p.startedBy.account !== account ? [{ name: p.name, by: p.startedBy.name }] : []
+  })
 }

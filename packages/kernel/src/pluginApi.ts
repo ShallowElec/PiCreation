@@ -367,15 +367,16 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
     },
     'document.execute': {
       args: z.tuple([z.string().min(1), z.unknown(), z.strictObject({ baseRev: z.int().nonnegative().optional() }).optional()]),
-      // The actor and the turn are the facade's, never the process's word, so the history names the plugin for what it
-      // changes, and a plugin's process cannot put its edits into a turn of another's.
-      run: ({ actor, turn }, [command, args, options]) =>
+      // The actor, the turn and the account are the facade's, never the process's word, so the history names the plugin
+      // for what it changes, and a plugin's process cannot put its edits into a turn, or the undo, of another's.
+      run: ({ actor, turn, account }, [command, args, options]) =>
         result(
           s.execute({
             command,
             args,
             actor,
             ...(turn ? { turn } : {}),
+            ...(account === undefined ? {} : { account }),
             ...(options?.baseRev === undefined ? {} : { baseRev: options.baseRev }),
           }),
         ),

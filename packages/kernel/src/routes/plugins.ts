@@ -67,7 +67,10 @@ export function pluginsRoutes({
       // As `execute`: a command that is not there needs `edit`, so a token that may not edit learns nothing of which ones are.
       requireScope(ctx.principal, EFFECT_SCOPE[current().effectOf(command) ?? 'edit'])
       const actor = plugins.pageActor(plugin)
-      return current().bus.execute({ command, args, actor, ...(baseRev === undefined ? {} : { baseRev }) })
+      const s = current()
+      // The person at the page is who the plugin's page edits for, so their undo takes it back.
+      const account = s.stepAccount(accountOf(ctx.principal))
+      return s.bus.execute({ command, args, actor, ...(baseRev === undefined ? {} : { baseRev }), ...account })
     },
   }
 }

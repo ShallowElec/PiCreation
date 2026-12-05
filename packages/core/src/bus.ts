@@ -21,6 +21,11 @@ export interface Invocation {
   baseRev?: number
   /** A single-use approval for a command the actor may not run on its own; `BusOptions.authorize` checks it. */
   grant?: string
+  /**
+   * The person the write is for, when the host keeps steps by person: their own commands, their agent's turns and the
+   * plugin actions they started. Their undo then takes back the newest step kept under it (`UndoTarget`).
+   */
+  account?: string
 }
 
 /**
@@ -49,10 +54,10 @@ export interface UndoPreview {
 }
 
 /**
- * The step a selective undo takes back: a turn's newest, or the newest an actor made, wherever it is in history. With
- * none, the undo is the owner's (`CommandBus.undo`).
+ * The step a selective undo takes back: a turn's newest, the newest an actor made, or the newest kept under a person's
+ * account, wherever it is in history. With none, the undo is the owner's (`CommandBus.undo`).
  */
-export type UndoTarget = { turn: string } | { actor: Actor }
+export type UndoTarget = { turn: string } | { actor: Actor } | { account: string }
 
 export type Outcome =
   | { ok: true; result: unknown; rev: number }
@@ -61,6 +66,12 @@ export type Outcome =
       code: 'unknown_command' | 'invalid_args' | 'denied' | 'stale' | 'failed' | 'nothing_to_undo' | 'nothing_to_redo'
       message: string
       rev: number
+      /**
+       * For a write refused as `stale`: who else wrote the newest of the records it changes since its base revision.
+       * Absent when only the sender and runs storing their results (`system`) did, which the sender knows of or which
+       * are no one's edit, and for a base revision of another document.
+       */
+      by?: Actor
     }
 
 /** Sent to every subscriber after each change to the document, in revision order. */
@@ -120,6 +131,11 @@ export class CommandBus {
   readonly #open = new Set<HistoryEntry>()
   /** The revision each record was last written at, by `table:id`; a record untouched since the document was loaded is absent. */
   readonly #written = new Map<string, number>()
+  /**
+   * By `table:id`, the newest write by anyone but `system`, then the newest by anyone else than its writer: between
+   * them they hold the newest write by anyone but any one sender, which a stale write names (`Outcome.by`).
+   */
+  readonly #writers = new Map<string, [Writer] | [Writer, Writer]>()
 
   constructor(commands: CommandDef[], options: BusOptions) {
     for (const command of commands) {
@@ -140,21 +156,21 @@ export class CommandBus {
 
   /** The label of the step `undo` would take back, if any. */
   get undoLabel(): string | undefined {
-    return this.#undo.findLast((entry) => matches(entry, undefined))?.label
+    return this.undoLabelOf(undefined)
   }
 
   get redoLabel(): string | undefined {
-    return this.#redo.findLast((entry) => matches(entry, undefined))?.label
+    return this.redoLabelOf(undefined)
   }
 
-  /** The label of the step `undoByActor(actor)` would take back, if any. */
-  undoLabelOf(actor: Actor): string | undefined {
-    return this.#undo.findLast((entry) => entry.actor === actor)?.label
+  /** The label of the step an undo of `target` (`undoByActor`, `undoByAccount`, or with none `undo`) would take back, if any. */
+  undoLabelOf(target: UndoTarget | undefined): string | undefined {
+    return this.#undo.findLast((entry) => matches(entry, target))?.label
   }
 
-  /** The label of the step `redoByActor(actor)` would bring back, if any. */
-  redoLabelOf(actor: Actor): string | undefined {
-    return this.#redo.findLast((entry) => entry.actor === actor)?.label
+  /** The label of the step a redo of `target` would bring back, if any. */
+  redoLabelOf(target: UndoTarget | undefined): string | undefined {
+    return this.#redo.findLast((entry) => matches(entry, target))?.label
   }
 
   /**
@@ -194,7 +210,7 @@ export class CommandBus {
     if (changes.length > 0) {
       if (command.effect === 'read') throw new Error(`read command ${command.id} changed the document`)
       if (baseRev !== undefined && changes.some((c) => (this.#written.get(`${c.table}:${c.id}`) ?? 0) > baseRev))
-        return this.#staleOutcome(baseRev)
+        return this.#staleOutcome(baseRev, this.#writerSince(changes, baseRev, invocation.actor))
       const problem = this.#options.check?.(changes, tx.document) ?? null
       if (problem !== null) return this.#fail('invalid_args', problem)
       if (invocation.actor !== 'system')
@@ -203,6 +219,7 @@ export class CommandBus {
           label: invocation.turnLabel ?? command.title,
           changes: written(changes, this.#rev + 1),
           ...turnOf(invocation),
+          ...(invocation.account === undefined ? {} : { account: invocation.account }),
         })
       this.#commit(tx.document, invocation.actor, command.id, changes)
     }
@@ -236,6 +253,16 @@ export class CommandBus {
   /** Brings back the newest undone step `actor` made and leaves the other undone steps to redo. */
   redoByActor(actor: Actor, travel: Travel): Outcome {
     return this.#travel(travel, this.#redo, this.#undo, 'redo', { actor })
+  }
+
+  /** Takes back the newest step kept under `account`, whichever of the person's actors made it, as `undoByActor` does. */
+  undoByAccount(account: string, travel: Travel): Outcome {
+    return this.#travel(travel, this.#undo, this.#redo, 'undo', { account })
+  }
+
+  /** Brings back the newest undone step kept under `account` and leaves the other undone steps to redo. */
+  redoByAccount(account: string, travel: Travel): Outcome {
+    return this.#travel(travel, this.#redo, this.#undo, 'redo', { account })
   }
 
   /** What `undo`, or a selective undo of `target`, would take back and which later writes it meets; null if nothing. */
@@ -308,11 +335,12 @@ export class CommandBus {
     }
     this.#undo.push(entry)
     if (entry.turn) this.#open.add(entry)
-    // A new step ends what its own actor could redo. Another's redo puts a value back only where it still holds what the
-    // undo left, so it keeps this step's writes, and one person's typing does not take away another's redo. A redo that
-    // deletes a record this step wrote, or a node this step connected an edge to, would take this step's work with it,
-    // so that redo ends too.
-    const own: UndoTarget | undefined = entry.actor === 'user' ? undefined : { actor: entry.actor }
+    // A new step ends what its own actor could redo, or the person it is kept under. Another's redo puts a value back
+    // only where it still holds what the undo left, so it keeps this step's writes, and one person's typing does not
+    // take away another's redo. A redo that deletes a record this step wrote, or a node this step connected an edge to,
+    // would take this step's work with it, so that redo ends too.
+    const own: UndoTarget | undefined =
+      entry.account !== undefined ? { account: entry.account } : entry.actor === 'user' ? undefined : { actor: entry.actor }
     this.#redo = this.#redo.filter(
       (other) => !matches(other, own) && !other.changes.some((w) => !w.before && touched.has(`${w.table}:${w.id}`)),
     )
@@ -323,7 +351,15 @@ export class CommandBus {
     deepFreeze(changes)
     this.#doc = doc
     this.#rev += 1
-    for (const change of changes) this.#written.set(`${change.table}:${change.id}`, this.#rev)
+    for (const change of changes) {
+      const key = `${change.table}:${change.id}`
+      this.#written.set(key, this.#rev)
+      if (actor === 'system') continue
+      const [last, other] = this.#writers.get(key) ?? []
+      const now = { actor, rev: this.#rev }
+      const before = last && last.actor !== actor ? last : other
+      this.#writers.set(key, before ? [now, before] : [now])
+    }
     this.#pending.push({ rev: this.#rev, actor, command, changes })
     this.#deliver()
   }
@@ -351,8 +387,15 @@ export class CommandBus {
     return baseRev !== undefined && baseRev !== this.#rev
   }
 
-  #staleOutcome(baseRev: number | undefined): Outcome {
-    return this.#fail('stale', `the document changed after revision ${baseRev} and is at ${this.#rev}; read it again`)
+  #staleOutcome(baseRev: number | undefined, by?: Actor): Outcome {
+    const message = `the document changed after revision ${baseRev} and is at ${this.#rev}; read it again`
+    return { ok: false, code: 'stale', message, rev: this.#rev, ...(by === undefined ? {} : { by }) }
+  }
+
+  /** Who other than `sender` and `system` wrote the newest write after `baseRev` to a record `changes` changes, if anyone. */
+  #writerSince(changes: readonly Change[], baseRev: number, sender: Actor): Actor | undefined {
+    const since = changes.flatMap((c) => this.#writers.get(`${c.table}:${c.id}`) ?? []).filter((w) => w.actor !== sender && w.rev > baseRev)
+    return since.sort((a, b) => b.rev - a.rev)[0]?.actor
   }
 
   #fail(code: Extract<Outcome, { ok: false }>['code'], message: string): Outcome {
@@ -371,7 +414,19 @@ const touches = ({ table, id, after }: Change): string[] => {
 }
 
 const matches = (entry: HistoryEntry, target: UndoTarget | undefined) =>
-  !target ? !entry.actor.startsWith('user:') : 'turn' in target ? entry.turn === target.turn : entry.actor === target.actor
+  !target
+    ? !entry.actor.startsWith('user:')
+    : 'turn' in target
+      ? entry.turn === target.turn
+      : 'account' in target
+        ? entry.account === target.account
+        : entry.actor === target.actor
+
+/** A write to a record, as `CommandBus` keeps who wrote it. */
+interface Writer {
+  actor: Actor
+  rev: number
+}
 
 /** Arguments are JSON by contract (they cross processes as JSON), so a JSON round trip is a full copy. */
 const jsonCopy = <T>(value: T): T => (value === undefined ? value : (JSON.parse(JSON.stringify(value)) as T))

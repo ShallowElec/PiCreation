@@ -291,7 +291,7 @@ export function sitesRoutes({
       base: () => defaultRecipe(settings(accountOf(ctx.principal)), backends.info()),
       nodes: () => current().bus.document.nodes,
       create(position, params) {
-        const outcome = current().execute({ command: 'node.create', args: { type: IMAGE, position, params } })
+        const outcome = current().execute({ command: 'node.create', args: { type: IMAGE, position, params } }, ctx.principal)
         if (!outcome.ok) throw new KernelError('internal', outcome.message)
         return (outcome.result as { id: string }).id
       },

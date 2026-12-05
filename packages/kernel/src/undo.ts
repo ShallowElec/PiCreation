@@ -12,12 +12,23 @@ export interface UndoParts {
   /** The open project's bus. It is looked up again after the question, since another project may have opened meanwhile. */
   bus(): CommandBus
   ask(request: AskRequest): Promise<AskAnswer>
+  /** On a server's kernel, the account of the person undoing (`Session.stepAccount`), whose steps their undo takes. */
+  account?: string
 }
 
 /**
- * Undoes as `actor`, the person at page `client`, the newest step: for the owner (`user`) of anyone but the other
- * people at pages, for anyone else of their own; or with `turn` that turn's newest step. A step whose undo deletes
- * records someone else edited since is undone only once the person agrees; any other at once.
+ * Whose steps the undo and redo of `actor` take, for the person `account`, given only on a server's kernel. There the
+ * person's, whoever made them: their own, their agent's turns and the plugin actions they started, the owner's too, so
+ * nobody's undo takes back what another person or their agent did. Elsewhere the owner's (`user`, no target) are the
+ * newest of anyone's but the other people's at pages, and anyone else's are only their own.
+ */
+export const undoTarget = (actor: Actor, account: string | undefined): UndoTarget | undefined =>
+  account !== undefined ? { account } : actor === 'user' ? undefined : { actor }
+
+/**
+ * Undoes as `actor`, the person at page `client`, the newest step of theirs (`undoTarget`), or with `turn` that turn's
+ * newest step. A step whose undo deletes records someone else edited since is undone only once the person agrees; any
+ * other at once.
  */
 export async function undoAsking(
   parts: UndoParts,
@@ -27,9 +38,15 @@ export async function undoAsking(
   baseRev?: number,
 ): Promise<UndoOutcome> {
   const bus = parts.bus()
-  const target: UndoTarget | undefined = turn !== undefined ? { turn } : actor === 'user' ? undefined : { actor }
+  const target: UndoTarget | undefined = turn !== undefined ? { turn } : undoTarget(actor, parts.account)
   const undo = (travel: Travel) =>
-    target === undefined ? bus.undo(travel) : 'turn' in target ? bus.undoTurn(target.turn, travel) : bus.undoByActor(actor, travel)
+    target === undefined
+      ? bus.undo(travel)
+      : 'turn' in target
+        ? bus.undoTurn(target.turn, travel)
+        : 'account' in target
+          ? bus.undoByAccount(target.account, travel)
+          : bus.undoByActor(target.actor, travel)
   const given: Travel = { actor, ...(baseRev === undefined ? {} : { baseRev }) }
   // A page behind the document would be asked about a step it has not seen; the bus refuses that as stale instead.
   if (baseRev !== undefined && baseRev !== bus.rev) return undo(given)
