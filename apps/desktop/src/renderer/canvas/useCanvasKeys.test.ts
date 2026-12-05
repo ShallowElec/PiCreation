@@ -47,13 +47,17 @@ it.each([
 })
 
 it.each([
-  ['on the 2D canvas opens the one picture selected to edit, keeping its letter', true, { edited: ['n1'], kept: true }],
-  ['on the old canvas does nothing', false, { edited: [], kept: false }],
-] as const)('E %s', (_, canvas2d, after) => {
+  ['on the 2D canvas opens the one picture selected to edit, keeping its letter', true, false, true, { edited: ['n1'], kept: true }],
+  // Opening it again would forget the chosen step and where Esc takes the camera back to.
+  ['while editing keeps the edit and its return camera', true, true, true, { edited: [], kept: false }],
+  ['on a picture no step can edit leaves the letter alone', true, false, false, { edited: [], kept: false }],
+  ['on the old canvas does nothing', false, false, true, { edited: [], kept: false }],
+] as const)('E %s', (_, canvas2d, editing, editable, after) => {
   const store = new Store({ runs: [], preferences: { canvas2d } } as unknown as Session, { state: 'idle' })
+  store.set({ focus: { ...store.state.focus, edit: editing } })
   const edited: string[] = []
-  const targets = { store, scene: { solo: 'n1' }, edit: (id: string) => edited.push(id) }
-  const { handlers } = keyHandlers(targets as unknown as Parameters<typeof keyHandlers>[0])
+  const edit = (id: string) => editable && edited.push(id) > 0
+  const { handlers } = keyHandlers({ store, scene: { solo: 'n1' }, edit } as unknown as Parameters<typeof keyHandlers>[0])
   let kept = false
   handlers.editPicture({ preventDefault: () => (kept = true) } as unknown as KeyboardEvent)
   expect({ edited, kept }).toEqual(after)
