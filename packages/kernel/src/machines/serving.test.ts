@@ -112,8 +112,13 @@ describe.skipIf(process.platform !== 'linux')('opening a machine to several peop
   it.each<[string, Partial<MachineRecord>, object]>([
     [
       'billed',
-      { billed: true, rate: { amount: 2, currency: 'CNY' }, cap: { amount: 50, currency: 'CNY' }, idleMinutes: 20 },
+      { billed: true, rate: { amount: 2, currency: 'CNY' }, cap: { amount: 50, currency: 'CNY' }, idleShutdown: true, idleMinutes: 20 },
       { haltAllowed: true, rate: { amount: 2, currency: 'CNY' }, cap: { amount: 50, currency: 'CNY' }, idleMinutes: 20 },
+    ],
+    [
+      'billed with idle shutdown off',
+      { billed: true, rate: { amount: 2, currency: 'CNY' }, idleMinutes: 20 },
+      { haltAllowed: true, rate: { amount: 2, currency: 'CNY' }, idleShutdown: false },
     ],
     ['not billed', { idleMinutes: 20 }, { haltAllowed: false }],
   ])('lets the gateway of a machine %s shut it down only as its billing says', async (_, billing, settings) => {

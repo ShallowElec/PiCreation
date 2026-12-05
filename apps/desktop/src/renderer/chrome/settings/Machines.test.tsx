@@ -202,3 +202,27 @@ it.each<[string, (shown: Shown) => Promise<void>, object]>([
   await change(shown)
   expect(settings).toHaveBeenCalledExactlyOnceWith(MACHINE.id, saved)
 })
+
+it('keeps a server’s billing as it was opened with, changing nothing on its card', async () => {
+  const served: MachineInfo = {
+    ...MACHINE,
+    transport: {
+      kind: 'ssh',
+      host: 'gpu.example.com',
+      port: 10309,
+      user: 'root',
+      dataDir: '/workspace/picreation',
+      server: { port: 47610, tls: { mode: 'ssh' } },
+    },
+    idleShutdown: true,
+    idleMinutes: 20,
+  }
+  vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [served] })
+  const settings = vi.spyOn(api, 'machineSettings').mockResolvedValue(undefined)
+  const { shown } = place()
+  await shown.settle()
+  await shown.click('多 5 分钟')
+  expect(shown.said()).not.toContain('空闲时关机')
+  expect(shown.text()).toContain('空闲时关机20 分钟')
+  expect(settings).not.toHaveBeenCalled()
+})

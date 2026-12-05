@@ -242,7 +242,11 @@ function OpenToPeople({
           : mode === 'platform'
             ? `平台把这个 HTTPS 地址转到机器的 ${port} 端口。`
             : '只有能用 SSH 登录这台机器的人能访问。'}
-        {m.rate ? '这台机器计费：服务器按上面的上限和空闲时间自己关机，这台电脑关着也一样。' : '这台机器不计费：服务器不会让它关机。'}
+        {!m.billed
+          ? '这台机器不计费：服务器不会让它关机。'
+          : m.idleShutdown
+            ? '这台机器计费：服务器按现在的上限和空闲时间自己关机，这台电脑关着也一样；开放后不能再改。'
+            : '这台机器计费：服务器到上限时自己关机，空闲时不关，这台电脑关着也一样；开放后不能再改。'}
       </p>
       {(busy || error) && <Progress steps={steps} order={['bundle', 'start']} />}
       <Problem text={error} />

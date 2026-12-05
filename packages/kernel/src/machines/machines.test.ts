@@ -837,6 +837,38 @@ it('tells the worker of the cap again after its settings change while the machin
   }
 })
 
+it('refuses to change the billing of a machine opened to several people, as its gateway keeps the billing it was opened with', async () => {
+  relay = await startRelay(server.port)
+  const folder = await mkdtemp(join(dir, 'client-'))
+  const served = {
+    id: 'm-aaaaaaaaaa',
+    name: '机房',
+    transport: {
+      kind: 'ssh',
+      host: '127.0.0.1',
+      port: 22,
+      user: 'root',
+      dataDir: '/srv/p',
+      node: '/srv/p/node',
+      worker: '/srv/p/w',
+      server: { install: '/srv/p/server', root: '/srv/p/server-root', port: 47610, tls: { mode: 'ssh' }, name: '机房' },
+    },
+    billed: true,
+    rate: { amount: 6, currency: 'CNY' },
+  }
+  await writeFile(join(folder, 'machines.json'), JSON.stringify({ machines: [served] }))
+  let on = false
+  const c = await client(folder, () => on)
+  // A billed machine connects once the spend gate lets it, which it never does here: nothing is reached over SSH.
+  c.refuse = true
+  on = true
+  await c.machines.sync()
+  await vi.waitFor(() => expect(c.weighed).toHaveLength(1), WAIT)
+
+  await expect(c.machines.settings(served.id, { idleShutdown: true })).rejects.toThrow('不能再改')
+  expect(c.machines.list()[0]?.idleShutdown).toBeUndefined()
+})
+
 it('sends the worker idle settings the person set while the first were still on their way', async () => {
   const c = await client()
   const liar = await lyingWorker([])

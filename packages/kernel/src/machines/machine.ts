@@ -1307,9 +1307,13 @@ export class Machine {
 
   /**
    * Changes how the machine is billed and shut down: with a rate it is billed by the time, without one it is not. A
-   * connected worker hears the idle settings at once.
+   * connected worker hears the idle settings at once. Refused on a machine opened to several people, whose gateway
+   * shuts it down as its billing was when it was opened (`gateway.json`), which nothing here changes.
    */
   async settings(changes: { rate?: Cost | null; cap?: MachineCap | null; idleMinutes?: number; idleShutdown?: boolean }): Promise<void> {
+    const { transport } = this.#record
+    if (transport.kind === 'ssh' && transport.server)
+      throw new KernelError('refused', `「${this.#record.name}」开放给多人使用时已定下计费和关机设置，不能再改`)
     const { rate: _rate, cap: _cap, ...record } = this.#record
     const rate = changes.rate === undefined ? _rate : (changes.rate ?? undefined)
     const cap = changes.cap === undefined ? _cap : (changes.cap ?? undefined)

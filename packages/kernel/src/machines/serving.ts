@@ -4,8 +4,9 @@
  * with the machine disconnected, it stops the worker and starts the server's gateway in its place on the same folder,
  * which `<root>/worker` links to: the gateway runs the worker from then on, its library, store, environments and
  * clients as they were, and this computer connects to it as its admin. Only a billed machine's gateway may shut the
- * machine down (`gateway.json`), at its cost cap and when idle, as its billing here says, which then holds while this
- * computer is off too. A start that fails leaves the worker running as before.
+ * machine down (`gateway.json`), at its cost cap and when idle, as its billing here said when it was opened, which
+ * then holds while this computer is off too and is not changed after (`Machine.settings`). A start that fails leaves
+ * the worker running as before.
  */
 import { posix } from 'node:path'
 import type { GatewayFile } from '../gateway/halt'
@@ -44,10 +45,14 @@ export interface ServingDeps {
   remote?(connection: Connection): Remote
 }
 
-/** What the gateway of machine `record` may do: shut a billed machine down at its cap and when idle, no other. */
-function gatewayFile({ billed, rate, cap, idleMinutes }: MachineRecord): GatewayFile {
+/**
+ * What the gateway of machine `record` may do: shut a billed machine down at its cap, and when idle if its idle shutdown
+ * is on; no other.
+ */
+function gatewayFile({ billed, rate, cap, idleShutdown, idleMinutes }: MachineRecord): GatewayFile {
   if (!billed) return { haltAllowed: false }
-  return { haltAllowed: true, ...(rate ? { rate } : {}), ...(cap ? { cap } : {}), ...(idleMinutes ? { idleMinutes } : {}) }
+  const idle = idleShutdown ? (idleMinutes ? { idleMinutes } : {}) : { idleShutdown: false }
+  return { haltAllowed: true, ...(rate ? { rate } : {}), ...(cap ? { cap } : {}), ...idle }
 }
 
 /**

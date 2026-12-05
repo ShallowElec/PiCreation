@@ -139,9 +139,28 @@ const CURRENCIES = ['CNY', 'USD'].map((c) => ({ value: c, label: c }))
 
 /**
  * How machine `m` is billed and shut down, changed in place: its rate and currency, its cap in the rate's currency, and
- * idle shutdown with its minutes. A fix that asks to raise the cap brings the page to the cap's field with the keys.
+ * idle shutdown with its minutes. A fix that asks to raise the cap brings the page to the cap's field with the keys. On
+ * a machine opened to several people they are as they were when it was opened, which its server shuts it down by.
  */
 export function BillingSettings({ m, store }: { m: MachineInfo; store: Store }) {
+  if (m.transport.kind === 'ssh' && m.transport.server) return <OpenedBilling m={m} />
+  return <EditBilling m={m} store={store} />
+}
+
+/** The billing of a machine opened to several people, which its rate and cap chips show the rest of. */
+function OpenedBilling({ m }: { m: MachineInfo }) {
+  return (
+    <div className="machine-billing">
+      <span className="machine-label">计费和关机</span>
+      <Stat label="空闲时关机" mono>
+        {m.idleShutdown ? `${m.idleMinutes ?? 15} 分钟` : '关'}
+      </Stat>
+      <p className="quiet">开放给多人使用时已定下，服务器按这些设置关机，之后不能再改。</p>
+    </div>
+  )
+}
+
+function EditBilling({ m, store }: { m: MachineInfo; store: Store }) {
   const save = (changes: Parameters<typeof api.machineSettings>[1]) => void api.machineSettings(m.id, changes).catch(act.failed)
   // The currency a rate is typed in before the machine has one.
   const [typedCurrency, setTypedCurrency] = useState('CNY')

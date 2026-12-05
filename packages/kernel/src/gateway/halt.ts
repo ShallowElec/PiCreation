@@ -7,7 +7,7 @@
  * The cap counts what the machine cost since it started, `rate` an hour, or its hours. Five minutes before it the
  * worker's queue is closed, starting and taking no job, and every project's pages are told when the machine goes; at
  * the cap the worker shuts it down as soon as no job runs, the jobs waiting kept for when it starts again. Meanwhile the worker shuts it down after `idleMinutes` with nothing under way, which a
- * person working at a page puts off as their job would.
+ * person working at a page puts off as their job would, unless `idleShutdown` is false: then only the cap shuts it down.
  */
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -37,6 +37,8 @@ const gatewayFileSchema = z
       .min(1)
       .max(24 * 60)
       .optional(),
+    /** False when the machine's owner turned idle shutdown off: the machine stays on while idle, until its cap. */
+    idleShutdown: z.boolean().optional(),
   })
   .refine(({ rate, cap }) => !rate || !cap || !('currency' in cap) || cap.currency === rate.currency, {
     message: 'the cap and the rate are in different currencies',
@@ -78,6 +80,7 @@ export interface HaltDeps {
 export class HaltRule {
   readonly #d: HaltDeps
   readonly #idleMinutes: number
+  readonly #idleShutdown: boolean
   /** When the cap is reached, on the gateway's clock; null without one. */
   #capAt: number | null = null
   #timer: NodeJS.Timeout | undefined
@@ -92,6 +95,7 @@ export class HaltRule {
   constructor(deps: HaltDeps) {
     this.#d = deps
     this.#idleMinutes = deps.settings.idleMinutes ?? IDLE_MINUTES
+    this.#idleShutdown = deps.settings.idleShutdown !== false
   }
 
   /**
@@ -102,7 +106,7 @@ export class HaltRule {
     clearTimeout(this.#timer)
     this.#warned = false
     this.#shut = false
-    await this.#d.call('idleSettings', [{ shutdown: true, minutes: this.#idleMinutes }])
+    await this.#d.call('idleSettings', [{ shutdown: this.#idleShutdown, minutes: this.#idleMinutes }])
     const ms = capMs(this.#d.settings)
     if (ms === null) return
     const { bootedAt, now } = await this.#d.call<WorkerHello>('workerHello', [])
