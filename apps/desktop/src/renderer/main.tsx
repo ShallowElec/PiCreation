@@ -1,5 +1,6 @@
 import '@picreation/starry/tokens.css'
 import './shell.css'
+import './canvas2d.css'
 import './ui/ui.css'
 import { StrictMode, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -20,7 +21,7 @@ function App({ store }: { store: Store }) {
   const online = useStore(store, (s) => s.online)
   return (
     <>
-      <Stage store={store}>
+      <Stage store={store} view={view}>
         <Canvas store={store} view={view} navigation={navigation} />
       </Stage>
       <Corners store={store} view={view} navigation={navigation} />
@@ -41,9 +42,11 @@ let updating = ''
 // Motion preferences reach every animation through one module; CSS reads whether anything moves from the page. The
 // shell hears the update preferences only when they change, since telling it starts a check.
 const applyPreferences = () => {
-  const { motion, still, updateChannel, autoUpdate } = store.state.preferences
+  const { motion, still, updateChannel, autoUpdate, canvas2d } = store.state.preferences
   setMotion({ motion, still })
   document.documentElement.dataset['motion'] = motionOff() ? 'off' : 'on'
+  // The 2D canvas's tokens and ground (canvas2d.css) apply only under this mark, so the old canvas looks as it did.
+  document.documentElement.toggleAttribute('data-canvas2d', canvas2d)
   if (`${updateChannel}/${autoUpdate}` === updating) return
   updating = `${updateChannel}/${autoUpdate}`
   void shell?.configureUpdates({ updateChannel, autoUpdate })
