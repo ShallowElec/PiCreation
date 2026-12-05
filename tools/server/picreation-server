@@ -1,0 +1,19 @@
+#!/bin/sh
+# The PiCreation server's command, bin/picreation-server in its install: runs the kernel on the Node the install ships
+# (app/node), so the machine needs none. `serve …` is `picreation-kernel serve …` with the install's page and built-in
+# plugins; `update …` updates this install (packages/kernel/src/gateway/update.ts).
+set -eu
+here=$(dirname -- "$(readlink -f -- "$0")")
+install=$(dirname -- "$here")
+app="$install/app"
+command=${1-}
+[ $# -gt 0 ] && shift
+case $command in
+  serve) exec "$app/node/bin/node" "$app/kernel/dist/cli.js" serve --web "$app/web" --builtin-plugins "$app/plugins" "$@" ;;
+  update) exec "$app/node/bin/node" "$app/kernel/dist/cli.js" update --install "$install" "$@" ;;
+  *)
+    echo "usage: picreation-server serve --root <dir> [--host 0.0.0.0] [--port 47610] [--tls …] …" >&2
+    echo "       picreation-server update <picreation-server-<version>-linux-<arch>.tar.gz> | --latest | --rollback --root <dir> [--now]" >&2
+    exit 2
+    ;;
+esac

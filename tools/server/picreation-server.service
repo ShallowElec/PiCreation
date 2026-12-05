@@ -1,0 +1,20 @@
+# The PiCreation server as a systemd user service. Copy it to ~/.config/systemd/user/, change ExecStart's install and
+# --root to yours, then:
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now picreation-server
+#   loginctl enable-linger "$USER"
+# Without the last line the server stops when its user logs out, and starts only once they log in.
+[Unit]
+Description=PiCreation server
+
+[Service]
+ExecStart=%h/picreation-server/bin/picreation-server serve --root %h/picreation-data --host 0.0.0.0
+# A failure, and a stop for an update (exit 75), start it again; `systemctl --user stop` does not.
+Restart=on-failure
+RestartSec=5
+# Only the gateway hears SIGTERM: it stops its project kernels and its worker after their last saves, a minute each at most.
+KillMode=mixed
+TimeoutStopSec=150
+
+[Install]
+WantedBy=default.target
