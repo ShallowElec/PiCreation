@@ -238,7 +238,7 @@ export class Store {
       doc: applyBroadcast(this.#state.doc, broadcast),
       rev: broadcast.rev,
       history,
-      ...(broadcast.actor === builtinAgent(this.#state.principal.account) && this.#state.agent?.running.length
+      ...(this.#state.agent?.running.length && broadcast.actor === builtinAgent(this.#state.principal.account)
         ? { agentTouched: touched(this.#state.agentTouched, broadcast) }
         : {}),
     })
