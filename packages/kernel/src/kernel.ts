@@ -258,6 +258,11 @@ export type KernelOptions = CommonOptions &
          * no way to halt the machine is made at all.
          */
         noHalt?: boolean
+        /**
+         * The free bytes of its disk below which it takes no new job and no download a kernel client starts, as a
+         * server's gateway sets it: the disk holds everyone's projects too.
+         */
+        diskFloor?: number
       }
   )
 
@@ -1217,6 +1222,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
               rate: gpuRate,
               views: servedViews,
               persons: personsNow,
+              floor: options.worker ? (options.diskFloor ?? 0) : 0,
               state: () => ({
                 backend: listedByWorker(backends.info(OWNER), library.list()),
                 models: { ...library.state(), updates: updates.current() },
@@ -1338,6 +1344,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   })
   gateway?.on((message) => {
     if (message.type === 'shutdown' && message.closed !== undefined) emit('closed', message.closed)
+    if (message.type === 'server-closing') machines.closing({ at: message.at, reason: message.reason })
     if (message.type !== 'rename') return
     const renamed = (async () => {
       const s = current()

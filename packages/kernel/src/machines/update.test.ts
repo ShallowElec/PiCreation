@@ -1,5 +1,6 @@
-// Updating a machine's worker to this app's version, with real workers on localhost: the transport here swaps one
-// worker kernel for another on the same data folder, as an SSH machine's does with the bundles (`sshTransport.ts`).
+// Updating a machine's worker to this app's version, or leaving it to the server's gateway that runs it, with real
+// workers on localhost: the transport here swaps one worker kernel for another on the same data folder, as an SSH
+// machine's does with the bundles (`sshTransport.ts`).
 import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,7 +14,7 @@ import { createKernel, type Kernel } from '../kernel'
 import { RequestFolders } from '../requestFolders'
 import type { BackendInfo } from '../shared/api'
 import type { TransportConfig } from '../shared/calls/machines'
-import type { JobEvent, JobList } from '../shared/calls/worker'
+import type { JobEvent, JobList, WorkerState } from '../shared/calls/worker'
 import { KernelError } from '../shared/rpc'
 import { defaultRecipe } from '../shared/image'
 import { WORKER_PROTOCOL } from '../worker'
@@ -214,6 +215,17 @@ async function appUpdated(t: Swapping, machine: Machine, older = false): Promise
   machine.start()
   await vi.waitFor(() => expect(machine.info()).toMatchObject({ state: { state: 'connected' }, update: 'waiting' }), WAIT)
 }
+
+it('leaves the idle shutdown of a worker a server’s gateway runs as the gateway set it', async () => {
+  const t = await swapping()
+  t.connect = async () => ({ baseUrl: `http://127.0.0.1:${t.worker.server.port}`, token: TOKEN, managed: true })
+  // As the gateway sets it at the worker's start, before the owner's desktop connects with idle shutdown off.
+  await t.worker.kernel.dispatch('idleSettings', [{ shutdown: true, minutes: 30 }], {})
+  const { machine } = await connected(t)
+  await machine.settings({ idleShutdown: false, idleMinutes: 5 })
+  const { idle } = (await t.worker.kernel.dispatch('workerState', [], {})) as WorkerState
+  expect(idle.shutdownAt).toBe((idle.since ?? 0) + 30 * 60_000)
+})
 
 it('marks a worker of another version 待更新, lets its running job finish, then runs the next job on the new one', async () => {
   const t = await swapping()

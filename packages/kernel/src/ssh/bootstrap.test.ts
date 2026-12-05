@@ -321,9 +321,16 @@ describe.skipIf(process.platform !== 'linux')('start, status and stop (Linux onl
     const started = await start(remote, data, worker(data))
 
     expect(started).toMatchObject({ port: 4242, token: 't' })
-    expect(await status(remote, data)).toEqual({ ...started, bundle })
+    expect(await status(remote, data)).toEqual({ gateway: false, worker: { ...started, bundle } })
     await stop(remote, data)
-    expect(await status(remote, data)).toBeNull()
+    expect((await status(remote, data)).worker).toBeNull()
+  })
+
+  it('tells a worker that a server’s gateway runs by its gateway.json', async () => {
+    const started = await start(remote, data, worker(data))
+    await writeFile(join(data, 'gateway.json'), JSON.stringify({ haltAllowed: false }))
+
+    expect(await status(remote, data)).toEqual({ gateway: true, worker: { ...started, bundle } })
   })
 
   it('finds the worker already running rather than starting a second', async () => {
@@ -340,7 +347,7 @@ describe.skipIf(process.platform !== 'linux')('start, status and stop (Linux onl
       await mkdir(data, { recursive: true })
       await leftBehind()
 
-      expect(await status(remote, data)).toBeNull()
+      expect((await status(remote, data)).worker).toBeNull()
       await stop(remote, data)
       expect(alive(other.pid ?? 0)).toBe(true)
       await leftBehind()
@@ -359,7 +366,7 @@ describe.skipIf(process.platform !== 'linux')('start, status and stop (Linux onl
       await stop(remote, data, 1)
 
       await vi.waitFor(() => expect(alive(sleeper)).toBe(false))
-      expect(await status(remote, data)).toBeNull()
+      expect((await status(remote, data)).worker).toBeNull()
     } finally {
       await run('kill', ['-KILL', String(sleeper)])
     }

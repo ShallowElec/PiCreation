@@ -81,6 +81,8 @@ export class Machines {
   #telling = false
   /** The server's worker as last told, so pages hear it only when it changed. */
   #toldServer = ''
+  /** When the server's gateway said it shuts the machine down, as it reached its owner's cost cap. */
+  #closing: ServerInfo['closing']
 
   constructor(deps: MachinesDeps) {
     this.#d = deps
@@ -124,7 +126,14 @@ export class Machines {
 
   /** The server's worker as its people see it, for a kernel that runs on one; undefined for any other. */
   server(): ServerInfo | undefined {
-    return this.#d.server && this.#machines.get(SERVER_MACHINE)?.serverInfo()
+    const info = this.#d.server && this.#machines.get(SERVER_MACHINE)?.serverInfo()
+    return info && (this.#closing ? { ...info, closing: this.#closing } : info)
+  }
+
+  /** The server's gateway shuts the machine down at `at`, as it reached the cost cap; pages hear it with the server. */
+  closing(closing: NonNullable<ServerInfo['closing']>): void {
+    this.#closing = closing
+    this.#tell()
   }
 
   #infos(): MachineInfo[] {

@@ -79,7 +79,7 @@ export const AWAY_SUBMITTING = '连接中断，连上后继续提交'
  * A billed machine's limit, in money or in hours since its session began: once there, it runs no new job, and shuts
  * down after the one running when idle shutdown is on.
  */
-const capSchema = z.union([money, z.strictObject({ hours: z.number().positive() })])
+export const capSchema = z.union([money, z.strictObject({ hours: z.number().positive() })])
 export type MachineCap = z.infer<typeof capSchema>
 
 /** Minutes without a job after which idle shutdown turns a machine off, and how long 「保持开机」 keeps it on. */

@@ -160,6 +160,8 @@ export class WorkerJobs {
   #ended: Ended | undefined
   /** The admin paused the queue: no job starts. */
   #paused = false
+  /** The machine shuts down soon (`closing`): the queue is paused and takes no job. */
+  #closing = false
 
   constructor(deps: JobsDeps) {
     this.#deps = deps
@@ -288,6 +290,7 @@ export class WorkerJobs {
     // Looked for after the last wait, so the same submit come again meanwhile finds the job the first made.
     const made = [...this.#jobs.values()].find((job) => job.client === client && job.key === key)
     if (made) return made.id
+    if (this.#closing) throw new KernelError('refused', '服务器即将关闭，不再接受新任务')
     if (this.#queue.filter((job) => job.account.id === account.id).length >= QUEUED_MAX)
       throw new KernelError('refused', '你的排队任务已达上限')
     const missing = inputs.filter((sha256) => !held.has(sha256))
@@ -320,9 +323,9 @@ export class WorkerJobs {
     return id
   }
 
-  /** Whether a job runs or waits its turn. */
+  /** Whether a job runs, or waits its turn in a queue that is not closing. */
   busy(): boolean {
-    return this.#running !== undefined || this.#queue.length > 0
+    return this.#running !== undefined || (!this.#closing && this.#queue.length > 0)
   }
 
   #pump(): void {
@@ -501,8 +504,20 @@ export class WorkerJobs {
     this.#paused = true
   }
 
+  /**
+   * Starts no new job and takes none until `resume`, as the machine shuts down soon at its cost cap. The jobs waiting
+   * stay in the journal for when the worker starts again, and no longer count as under way, so they do not keep it on.
+   */
+  closing(): void {
+    this.#paused = true
+    this.#closing = true
+    this.#deps.activity?.()
+  }
+
   resume(): void {
     this.#paused = false
+    this.#closing = false
+    this.#deps.activity?.()
     this.#pump()
   }
 

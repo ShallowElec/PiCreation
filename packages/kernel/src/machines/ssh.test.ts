@@ -354,7 +354,7 @@ sleep 600 & wait
     await vi.waitFor(async () => expect(await readdir(join(dataDir, 'worker'))).toEqual([sha256]), WAIT)
     await vi.waitFor(() => expect([state(), machines.list()[0]?.update]).toEqual([{ state: 'connected' }, undefined]), WAIT)
     const running = await status(sshRemote(await home.connection(machineId, target())), workerData({ dataDir }))
-    expect(running?.bundle).toBe(join(dataDir, 'worker', sha256))
+    expect(running.worker?.bundle).toBe(join(dataDir, 'worker', sha256))
     const { made, done } = generate()
     await done
     expect(made).toHaveLength(1)

@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
+import { lockWorker } from './worker'
 import { WorkerClients, workerClientCommand } from './workerClients'
 
 let dir: string
@@ -49,4 +50,14 @@ it('lists the accounts set for a kernel client, which the worker running then re
   await command('accounts', id, 'alice', 'bob')
   expect(running.accountsOf(id)).toEqual(['alice', 'bob'])
   expect(await command('list')).toEqual([`${id}\tkernel\t项目\talice\tbob`])
+})
+
+it('refuses a change while a worker runs on the folder, as its gateway manages the clients then', async () => {
+  const unlock = await lockWorker(dir)
+  try {
+    await expect(command('add', '--kind', 'kernel', '--name', '项目')).rejects.toThrow('worker 正在运行，请在应用里管理客户端')
+    expect(new WorkerClients(dir).list()).toEqual([])
+  } finally {
+    await unlock()
+  }
 })

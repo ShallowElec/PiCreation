@@ -190,7 +190,7 @@ export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }
  * The server, as everyone using it sees it: whether it is reached, its GPUs, whether it generates now, its queue with
  * where the person's own jobs wait, and its disk. Read-only: its owner sets it up.
  */
-function ServerCard({ server: { online, view }, account }: { server: ServerInfo; account: string | undefined }) {
+function ServerCard({ server: { online, view, closing }, account }: { server: ServerInfo; account: string | undefined }) {
   const look = online
     ? machineLook({ state: 'connected' })
     : view
@@ -210,6 +210,7 @@ function ServerCard({ server: { online, view }, account }: { server: ServerInfo;
           <Status tone={look.tone}>{look.label}</Status>
         </span>
       </header>
+      {closing && <p className="engine-problem bad">服务器即将关闭（已到所有者设的费用上限）</p>}
       {view && (
         <>
           <span className="engine-chips">

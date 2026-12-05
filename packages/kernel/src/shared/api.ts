@@ -595,6 +595,8 @@ export interface Session {
 export interface ServerInfo {
   online: boolean
   view: ServerView | null
+  /** The server shuts its machine down at `at`, ms since the epoch: it reached the cost cap its owner set. */
+  closing?: { at: number; reason: 'cap' }
 }
 
 /** What the `project` channel says when another project opened. */
