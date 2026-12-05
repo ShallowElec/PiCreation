@@ -350,7 +350,7 @@ function decoded(path: string): string | null {
 
 const missing = (error: unknown) => ['ENOENT', 'EISDIR', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')
 
-const readTls = async ({ cert, key }: TlsFiles) => {
+export const readTls = async ({ cert, key }: TlsFiles) => {
   const [certPem, keyPem] = await Promise.all([readFile(cert), readFile(key)])
   return { cert: certPem, key: keyPem }
 }
@@ -360,7 +360,7 @@ const readTls = async ({ cert, key }: TlsFiles) => {
  * are watched rather than the files: a renewal (certbot, `tailscale cert`) replaces a file by renaming another over it,
  * after which a watch on the old file hears nothing more.
  */
-function renewTls(server: SecureServer, tls: TlsFiles, failed: (message: string) => void): () => void {
+export function renewTls(server: SecureServer, tls: TlsFiles, failed: (message: string) => void): () => void {
   const names = new Set([basename(tls.cert), basename(tls.key)])
   let timer: NodeJS.Timeout | undefined
   const reload = () =>
