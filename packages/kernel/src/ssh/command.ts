@@ -212,16 +212,19 @@ export interface Forward {
 const MAX_STDERR = 16 * 1024
 
 /**
- * Forwards `127.0.0.1:<local>` on this computer to `127.0.0.1:<remote>` on the machine, through one ssh connection that
- * runs no command (`-N`) until it is killed or fails. ssh refuses to start without its listener
- * (`ExitOnForwardFailure`), and opens it only once logged in, so a connection to it means the login is done. It asks
- * through `connection.ask` for as long as it runs.
+ * Forwards `127.0.0.1:<local>` on this computer, or the Unix socket at path `local`, to `127.0.0.1:<remote>` on the
+ * machine, through one ssh connection that runs no command (`-N`) until it is killed or fails. ssh refuses to start
+ * without its listener (`ExitOnForwardFailure`), and opens it only once logged in, so a connection to it means the login
+ * is done. It asks through `connection.ask` for as long as it runs.
  */
-export function forward(connection: Connection, local: number, remote: number): Forward {
+export function forward(connection: Connection, local: number | string, remote: number): Forward {
+  // ssh splits the forwarding at its colons, so a path with one would name another socket.
+  if (typeof local === 'string' && local.includes(':')) throw new Error(`ssh cannot listen on a path with a colon: ${local}`)
   const grant = connection.askpass.grant(connection.ask)
+  const listen = typeof local === 'number' ? `127.0.0.1:${local}` : local
   const args = [
     ...options(connection),
-    ...['-o', 'ExitOnForwardFailure=yes', '-N', '-T', '-L', `127.0.0.1:${local}:127.0.0.1:${remote}`],
+    ...['-o', 'ExitOnForwardFailure=yes', '-N', '-T', '-L', `${listen}:127.0.0.1:${remote}`],
     ...['--', connection.target.host],
   ]
   const child = spawn('ssh', args, { env: environment(connection, grant.env), stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true })

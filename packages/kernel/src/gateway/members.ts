@@ -30,6 +30,8 @@ export interface MembersOptions {
   streams: GatewayStreams
   /** Whether device `id` has a page or call open at the gateway now. */
   online(id: string): boolean
+  /** Where an invite's link starts, when the gateway knows it better than its page (`InviteInfo.origin`). */
+  origin(): string | undefined
   /** The time in ms, for when a folder was last measured. */
   now(): number
   log(line: string): void
@@ -117,7 +119,8 @@ export function memberHandlers(o: MembersOptions): GatewayHandlers {
   }
   const invite = async (account: Account): Promise<InviteInfo> => {
     const { id, code, expiresAt } = await invites.create(account.id)
-    return { path: `/i/${id}`, code, expiresAt }
+    const origin = o.origin()
+    return { path: `/i/${id}`, code, expiresAt, ...(origin && { origin }) }
   }
 
   return {

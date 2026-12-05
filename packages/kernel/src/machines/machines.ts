@@ -36,7 +36,7 @@ const BASE32 = 'abcdefghijklmnopqrstuvwxyz234567'
 export const newMachineId = () => `m-${[...randomBytes(10)].map((byte) => BASE32[byte % 32]).join('')}`
 
 /** Waits longer after each failed try in a row, from a second up to half a minute. */
-const backoff = (attempt: number) => Math.min(30_000, 1000 * 2 ** (attempt - 1))
+export const backoff = (attempt: number) => Math.min(30_000, 1000 * 2 ** (attempt - 1))
 
 export interface MachinesDeps {
   file: string

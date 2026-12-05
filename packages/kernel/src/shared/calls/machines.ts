@@ -1,6 +1,6 @@
 /**
- * Calls on the remote machines this kernel runs pictures on through their workers (`machines/`). All of them are
- * refused while the preference `remoteMachines` is off.
+ * Calls on the remote machines this kernel runs pictures on through their workers (`machines/`). All of them but the
+ * tunnels to servers (`sshTunnel`) are refused while the preference `remoteMachines` is off.
  */
 import { z } from 'zod'
 import type { Cost } from '@picreation/plugin-api'
@@ -249,6 +249,13 @@ export const SERVER_WORKER_CALLS = [
   'downloadsAnyone',
 ] as const satisfies readonly (keyof typeof workerCalls)[]
 
+/**
+ * A server the desktop app reaches over SSH: its gateway listens on port `remote` of the server's own loopback, and its
+ * host keys are pinned under `alias`, the id of the draft that trusted it (`machineTrust`), as a machine's are.
+ */
+const sshServer = z.strictObject({ alias: draftId, host: sshHost, port, user: sshUser, remote: port })
+export type SshServer = z.infer<typeof sshServer>
+
 export const machinesCalls = {
   machinesList: call('admin').returns<MachinesState>(),
   /** Adds a machine and connects to it. The first one added keeps where each model runs now, as if chosen. */
@@ -331,4 +338,16 @@ export const machinesCalls = {
    * no admin token for a server's worker.
    */
   serverWorker: call('admin', z.enum(SERVER_WORKER_CALLS), z.array(z.json()).max(4)).returns<unknown>(),
+  /**
+   * Opens a tunnel to server `server`'s gateway, or answers the one open, and keeps it open, opening it again after a
+   * drop, until `sshTunnelClose`; answers the port of this computer's 127.0.0.1 it listens on: `local` when that is free.
+   */
+  sshTunnel: call('admin', sshServer, port.optional()).returns<number>(),
+  /** Closes the tunnel to the server whose keys are pinned under `alias`. */
+  sshTunnelClose: call('admin', draftId).returns(),
+  /**
+   * Answers nothing while the tunnel to the server whose keys are pinned under `alias` stands, up or being opened
+   * again; refuses with why it closed for good, as `sshTunnel` would, or as `unavailable` when none is open.
+   */
+  sshTunnelCheck: call('admin', draftId).returns(),
 } satisfies CallTable

@@ -290,7 +290,8 @@ const localKernel = new LocalKernel({
     local = { ...local, listening: port }
   },
   stop: stopKernel,
-  onServer: () => theWindow.shown.page === 'server',
+  // A server reached over SSH is reached through this kernel's tunnel.
+  onServer: () => theWindow.shown.page === 'server' && !servers.list.current?.ssh,
   // Settled within `listMachines`' timeout, which fails them all: a kernel that does not answer is kept running.
   reliance: async () => {
     const [tokens, remote, machines, work] = await Promise.all([admin('tokens.list'), admin('remote.get'), listMachines(), admin('work')])
@@ -395,6 +396,12 @@ function handleShellRequests(): void {
     serverStatus: (_event, id: unknown) => servers.status(text(id)),
     chooseServer: (_event, id: unknown) => choose(id === null ? null : text(id)),
     addServer: (_event, invite: unknown, trust: unknown) => servers.add(text(invite), trust === undefined ? undefined : text(trust)),
+    addSshServer: (_event, invite: unknown, login: unknown) => {
+      const { alias, host, port, user } = (login ?? {}) as Record<string, unknown>
+      if (typeof port !== 'number') throw new Error('expected an SSH login')
+      // The kernel checks each part again before ssh is given any.
+      return servers.addSsh(text(invite), { alias: text(alias), host: text(host), port, user: text(user) })
+    },
     removeServer: (_event, id: unknown) => servers.remove(text(id)),
     trustServer: (_event, id: unknown, typed: unknown) => servers.trust(text(id), text(typed)),
     openExternal: (_event, url: unknown) => {
@@ -417,10 +424,8 @@ function handleShellRequests(): void {
 }
 
 /** Sends the window back to 本机 from server `to`, which could not be shown, keeping why for the 服务器 place. */
-function fallBack(to: ServerEntry, error: unknown): Promise<void> {
-  if (!servers.problems.has(to.id)) {
-    servers.problems.set(to.id, { kind: 'unreachable', message: error instanceof Error ? error.message : String(error) })
-  }
+async function fallBack(to: ServerEntry, error: unknown): Promise<void> {
+  await servers.unreachable(to, error)
   return openWindow(null)
 }
 
@@ -432,26 +437,32 @@ function fallBack(to: ServerEntry, error: unknown): Promise<void> {
  * kernel stops unless something else relies on it (`localKernel.ts`).
  */
 async function openWindow(to: ServerEntry | null): Promise<void> {
+  // A server reached over SSH is where its tunnel opened, which may be another port than last time.
+  let at = to
   const ready = async (): Promise<Shown> => {
     if (to) {
-      await servers.open(to)
-      return { page: 'server', origin: to.url }
+      if (to.ssh) await localKernel.run()
+      at = await servers.open(to)
+      return { page: 'server', origin: at.url }
     }
     await localKernel.run()
     return { page: 'local', origin: devServer ? new URL(devServer).origin : `http://127.0.0.1:${port}` }
   }
   let opened: BrowserWindow | null
   try {
-    opened = await theWindow.move(ready, (before) => makeWindow(to, before))
+    opened = await theWindow.move(ready, (before) => makeWindow(at, before))
   } catch (error) {
     if (!to) throw error
     return fallBack(to, error)
   }
   // Another move overtook this one.
   if (!opened) return
-  await load(opened, to)
+  await load(opened, at)
   if (to && theWindow.is(opened)) {
     void localKernel.settle().catch((error: unknown) => console.error('[kernel] could not stop the kernel:', error))
+    // A tunnel that closes for good, as for a changed host key, leaves a page that no longer answers: 本机 says why.
+    const shown = at ?? to
+    servers.watch(shown, (error) => void fallBack(shown, error))
   }
 }
 
@@ -601,7 +612,11 @@ if (proxying) {
         const asked = devServer ? Number(process.env['PICREATION_DEV_KERNEL_PORT'] ?? 0) : await readLocalPort(localPortFile())
         port = await startKernel(token, asked)
         local = { port: asked, asked, listening: port }
-        servers = new Servers(join(app.getPath('userData'), 'servers.json'), keychain, app.getPath('temp'), proxies.leave)
+        servers = new Servers(join(app.getPath('userData'), 'servers.json'), keychain, app.getPath('temp'), proxies.leave, {
+          open: (server, local) => rpc('sshTunnel', server, local),
+          close: async (alias) => void (await rpc('sshTunnelClose', alias)),
+          check: async (alias) => void (await rpc('sshTunnelCheck', alias)),
+        })
         await servers.list.load()
       } catch (error) {
         // Without a kernel and its project there is nothing to show; say why instead of running on with no window.

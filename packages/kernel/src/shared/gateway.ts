@@ -51,6 +51,12 @@ export interface MemberInfo {
 /** An invite as made: its link's path at the server, `/i/<id>`, and the code given beside it, shown this once. */
 export interface InviteInfo {
   path: string
+  /**
+   * Where the link starts when the gateway knows it better than the address its page is open at: its public URL behind
+   * a platform's proxy, or with `--tls none` its own loopback address, which an owner's page through an SSH tunnel is
+   * not at.
+   */
+  origin?: string
   code: string
   expiresAt: number
 }

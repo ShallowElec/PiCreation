@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import type * as FsPromises from 'node:fs/promises'
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { request } from 'node:http'
+import { connect, createServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -715,6 +716,26 @@ describe("a server's members and their devices", () => {
     await make(join(root, 'people', id, 'picture.png.1f2e.vanishing'))
     const { status, body } = await callGateway(url, owner, 'members.list')
     expect([status, (body as { id: string; disk: number }[]).find((m) => m.id === id)?.disk]).toEqual([200, 1234])
+  })
+
+  it('links an invite to the gateway’s own loopback port when the owner’s page is reached through a tunnel on another', async () => {
+    const { url, cookie: owner } = await signedInOwner()
+    const piped = new Set<Socket>()
+    const tunnel = createServer((socket) => {
+      const gateway = connect(Number(new URL(url).port), '127.0.0.1')
+      piped.add(socket).add(gateway)
+      socket.pipe(gateway).pipe(socket)
+    })
+    await new Promise<void>((resolve) => tunnel.listen(0, '127.0.0.1', resolve))
+    try {
+      const through = `http://127.0.0.1:${(tunnel.address() as { port: number }).port}/`
+      const { invite } = (await callGateway(through, owner, 'members.invite', '小红')).body as { invite: { path: string; origin?: string } }
+
+      expect(new URL(invite.path, invite.origin).origin).toBe(new URL(url).origin)
+    } finally {
+      for (const socket of piped) socket.destroy()
+      await new Promise((resolve) => tunnel.close(resolve))
+    }
   })
 
   it("never lets one person list, remove or let in another's devices", async () => {
