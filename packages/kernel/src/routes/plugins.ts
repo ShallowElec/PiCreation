@@ -2,17 +2,41 @@ import { EFFECT_SCOPE, requireScope } from '../auth'
 import type { KernelParts } from '../parts'
 import type { Payer } from '../pluginApi'
 import type { pluginsCalls } from '../shared/calls/plugins'
-import type { Handlers } from '../shared/rpc'
+import type { CallContext, Handlers } from '../shared/rpc'
 
 export function pluginsRoutes({
   plugins,
+  backends,
+  contributions,
   current,
   spend,
-}: Pick<KernelParts, 'plugins' | 'current' | 'spend'>): Handlers<typeof pluginsCalls> {
+}: Pick<KernelParts, 'plugins' | 'backends' | 'contributions' | 'current' | 'spend'>): Handlers<typeof pluginsCalls> {
+  /**
+   * Whether plugin `plugin`'s credentials are a person's: it declares backends and each is turned on and has said it
+   * runs at a cloud provider, or it declares none but a model site or an agent provider. Any other plugin's, one whose
+   * backends are turned off or one not found yet included, may be an engine's address and login on the machine.
+   */
+  const personal = (plugin: string) => {
+    const of = (kind: 'backends' | 'sites' | 'agentProviders') => contributions.list(kind).filter((e) => e.plugin === plugin)
+    const declared = of('backends')
+    return declared.length > 0
+      ? declared.every((b) => backends.inCloud(plugin, b.id))
+      : of('sites').length + of('agentProviders').length > 0
+  }
+  // The calls on credentials need `own`; a plugin's that are not shown to be the person's are the machine's and need `admin` too.
+  const mayTouchCredentials = (plugin: string, ctx: CallContext) => {
+    if (!personal(plugin)) requireScope(ctx.principal, 'admin')
+  }
   return {
     savePluginSetting: (plugin, key, value) => plugins.saveSetting(plugin, key, value),
-    saveCredential: (plugin, key, value) => plugins.saveCredential(plugin, key, value),
-    credentialHint: (plugin, key) => plugins.credentialHint(plugin, key),
+    saveCredential: (plugin, key, value, ctx) => {
+      mayTouchCredentials(plugin, ctx)
+      return plugins.saveCredential(plugin, key, value)
+    },
+    credentialHint: (plugin, key, ctx) => {
+      mayTouchCredentials(plugin, ctx)
+      return plugins.credentialHint(plugin, key)
+    },
     enablePlugin: (id, on) => plugins.enable(id, on),
     installPlugin: (source) => plugins.install(source),
     removePlugin: (id) => plugins.remove(id),

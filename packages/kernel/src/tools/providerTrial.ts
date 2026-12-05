@@ -5,7 +5,7 @@
  * writes and installs it and saves the key from the trial for it. A repair of such a plugin goes the same way, as a new
  * version that replaces the installed one, the question listing what it changes in the definition. The question is the
  * tool's own, not one the agent words, and a plugin runs with the app's rights, so the person's yes is the only gate.
- * Offered to the built-in agent only, and only as a caller that holds `manage`, since both reach the owner's app: the
+ * Offered to the built-in agent only, and only as a caller that holds `admin`, since both reach the owner's app: the
  * key ends up in a plugin installed there.
  */
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -302,8 +302,8 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
       'approves the cost first. Refused before anything is sent when the estimate is over cap. Returns the result ' +
       "picture, or the platform's error to fix the definition by.",
     effect: 'run',
-    // The key the person enters ends up in a plugin of the owner's app, so only a page that holds manage is asked for it.
-    manage: true,
+    // The key the person enters ends up in a plugin of the owner's app, so only a page that holds admin is asked for it.
+    admin: true,
     source: 'builtin',
     audience: ['builtin'],
     input: z.object({
@@ -359,7 +359,7 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
           // Money spent cannot be taken back, so no key press says yes.
           danger: true,
           origin: { kind: 'provider', label: 'Agent' },
-          scope: 'manage',
+          scope: 'admin',
           ...(ctx.client === undefined ? {} : { client: ctx.client }),
         },
         ctx.signal,
@@ -431,8 +431,8 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
       'draft repairs the plugin an agent wrote for the same id: the question lists what it changes, and the new version ' +
       'replaces the installed one.',
     effect: 'read',
-    // It installs a plugin into the owner's app and saves a key for it, as installPlugin and saveCredential need manage.
-    manage: true,
+    // It installs a plugin into the owner's app and saves a key for it, as installPlugin needs admin.
+    admin: true,
     source: 'builtin',
     audience: ['builtin'],
     input: z.object({
@@ -481,7 +481,7 @@ export function providerTrialTools({ net, drafts, plugins, ask }: ProviderTrialO
           // The plugin runs with the app's rights and spends the person's money, so no key press says yes.
           danger: true,
           origin: { kind: 'provider', label: 'Agent' },
-          scope: 'manage',
+          scope: 'admin',
           ...(ctx.client === undefined ? {} : { client: ctx.client }),
         },
         ctx.signal,

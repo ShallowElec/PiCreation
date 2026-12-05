@@ -132,7 +132,7 @@ const amountIn = (costs: Cost[], currency: string) => costs.reduce((sum, c) => (
 const scopeOf = (principal: Principal | undefined): Scope => ({
   audience: 'builtin',
   tier: principal ? (tierOf(principal.scopes) ?? 'read') : 'run',
-  manage: refusal(principal, 'manage') === null,
+  admin: refusal(principal, 'admin') === null,
 })
 
 /** A login provider file as the agent reads it, or why it cannot be used. */
@@ -327,7 +327,7 @@ export class AgentService {
             accept: '继续',
             origin,
             // The page that asked, whose token reaches credentials; the client id alone is no credential.
-            scope: 'manage',
+            scope: 'own',
             ...(client === undefined ? {} : { client }),
           },
           prompt.signal ? AbortSignal.any([prompt.signal, stop.signal]) : stop.signal,

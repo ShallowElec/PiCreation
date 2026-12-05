@@ -1,3 +1,4 @@
+import type { Scope } from '@picreation/kernel/shared/auth'
 import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
 import type { MachineInfo, MachineState } from '@picreation/kernel/shared/calls/machines'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
@@ -296,9 +297,9 @@ const HELD = 'c'.repeat(64)
 
 /**
  * Picture `n`, whose recipe names a model by its hash that only remote machine 机房 holds, offered there by a backend
- * for each of `engines`, with its bar's list of what it lacks open.
+ * for each of `engines`, with its bar's list of what it lacks open, on a page whose token holds `scopes`.
  */
-async function heldRemotely(engines: string[]) {
+async function heldRemotely(engines: string[], scopes: Scope[] = ['view', 'edit', 'run']) {
   const store = firstRun()
   const machine: MachineInfo = {
     id: ROOM,
@@ -338,6 +339,7 @@ async function heldRemotely(engines: string[]) {
     models: { ...store.state.models, models: [held] },
     machines: { keyProtection: 'keychain', machines: [machine] },
     doc: { nodes: { n: { id: 'n', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} },
+    principal: { ...store.state.principal, scopes },
   })
   const none = () => undefined
   const page = mount(
@@ -372,4 +374,20 @@ it.each<[string, string[], string[]]>([
   expect(page.said().filter((s) => s.startsWith('改到'))).toEqual(offers)
   await page.click(offers.at(-1)!)
   expect(runOn).toHaveBeenCalledExactlyOnceWith(`sha256:${HELD}`, `${engines.at(-1)}@${ROOM}`)
+})
+
+it.each<[string, Scope[], string | undefined, number]>([
+  ['looks the model up on its sites for a page that may administer the machine', ['view', 'edit', 'run', 'own', 'admin'], undefined, 1],
+  [
+    'is marked as the server admin’s, and fetches nothing, for a page that may not',
+    ['view', 'edit', 'run', 'own'],
+    '由服务器管理员管理',
+    0,
+  ],
+])('a missing model’s 下载 %s', async (_, scopes, tip, lookups) => {
+  const lookupModel = vi.spyOn(api, 'lookupModel').mockResolvedValue(null)
+  const page = await heldRemotely(['gpu'], scopes)
+  expect(page.tagged('button').find((b) => b['data-tip'] === '由服务器管理员管理')?.['data-tip']).toBe(tip)
+  await page.click('下载')
+  expect(lookupModel).toHaveBeenCalledTimes(lookups)
 })

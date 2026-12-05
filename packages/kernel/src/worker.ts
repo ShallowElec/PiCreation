@@ -143,7 +143,7 @@ export function checkAccount(clients: Pick<WorkerClients, 'accountsOf'>, ctx: Ca
 
 /**
  * A worker's dispatch: its own calls (`workerCalls`) by `own`, the kernel's it serves by `kernel`, and no others. A
- * download's calls need `manage`, which only the admin holds; the account that asked for it may make them as well
+ * download's calls need `admin`, which only the admin holds; the account that asked for it may make them as well
  * (`REQUESTER_CALLS`), and cancelling one that waits for the admin drops it.
  */
 export function workerDispatch(

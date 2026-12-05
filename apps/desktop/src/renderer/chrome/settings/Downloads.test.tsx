@@ -100,7 +100,7 @@ it.each([
 
 /** The 下载 tab with nothing downloading. */
 function emptyQueue() {
-  const session = { runs: [], downloads: { downloads: [] }, principal: { scopes: ['view', 'manage'] } }
+  const session = { runs: [], downloads: { downloads: [] }, principal: { scopes: ['view', 'own', 'admin'] } }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   return { store, page: mount(<DownloadList store={store} />) }
 }

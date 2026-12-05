@@ -248,7 +248,7 @@ describe('context.ask at the facade', () => {
     ['timeout', false],
     ['unavailable', false],
     ['cancel', false],
-  ] as const)('puts the question as the plugin’s to a page that may manage, and only %s says yes: %s', async (action, yes) => {
+  ] as const)('puts the question as the plugin’s to a page that may administer, and only %s says yes: %s', async (action, yes) => {
     const asked: AskRequest[] = []
     const ask = async (request: AskRequest): Promise<AskAnswer> => {
       asked.push(request)
@@ -256,7 +256,7 @@ describe('context.ask at the facade', () => {
     }
     const api = pluginApi(services({ ask, name: () => 'ComfyUI' }))
     expect(await api.call(caller, 'ask', [QUESTION])).toBe(yes)
-    expect(asked).toEqual([{ ...QUESTION, origin: { kind: 'plugin', label: 'ComfyUI' }, scope: 'manage' }])
+    expect(asked).toEqual([{ ...QUESTION, origin: { kind: 'plugin', label: 'ComfyUI' }, scope: 'admin' }])
   })
 
   it.each([

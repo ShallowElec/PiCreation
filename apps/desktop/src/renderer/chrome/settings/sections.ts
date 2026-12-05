@@ -6,11 +6,12 @@
 import { createElement, Fragment, useMemo, type ReactNode } from 'react'
 import { pluginIconUrl, type Contribution } from '@picreation/kernel/shared/api'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
+import type { Scope } from '@picreation/kernel/shared/auth'
 import { listedCloudModels } from '@picreation/kernel/shared/models'
 import { isSectionIcon } from '@picreation/plugin-api'
 import { PluginImage, SECTION_ICON } from '../../icons'
 import { PLACE_NAMES, placeAt } from '../../places/places'
-import { holds, useStore, type State, type Store } from '../../store'
+import { useStore, type State, type Store } from '../../store'
 import type { Tab } from '../../ui/inputs'
 import { Agent } from './Agent'
 import { CanvasInput } from './CanvasInput'
@@ -46,8 +47,11 @@ export interface SectionDef {
   plugin?: string
   /** For a plugin's own, the settings and credentials it shows, which the plugin's page leaves out of 其他设置. */
   fields?: readonly string[]
-  /** Shown to a page whose token may not `manage` too, as it changes nothing; the others save through calls that need it. */
-  anyone?: true
+  /**
+   * The scope a page's token must hold to be shown it, as what it saves through needs it: `own` for the person's own
+   * settings, `admin` for the machine's. None for one that changes nothing, shown to every page.
+   */
+  needs?: Extract<Scope, 'own' | 'admin'>
   /** How many things it holds, for the badge on its tab in a place of tabs (places/places.ts `TABBED`); 0 shows none. */
   count?: (state: State) => number
   countTone?: Tab['countTone']
@@ -67,7 +71,6 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     name: '通用',
     intro: '版本与软件更新、项目的存放位置，以及从其他设备访问这个画布。',
     Component: General,
-    anyone: true,
   },
   {
     id: 'canvas',
@@ -75,14 +78,23 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     name: '画布与输入',
     intro: '鼠标与触控板在画布上的操作方式，以及小地图和图片详情的显示方式。',
     Component: CanvasInput,
+    needs: 'own',
   },
-  { id: 'motion', group: '偏好设置', name: '外观与动画', intro: '画布的显示内容，以及界面动画的速度与开关。', Component: Motion },
+  {
+    id: 'motion',
+    group: '偏好设置',
+    name: '外观与动画',
+    intro: '画布的显示内容，以及界面动画的速度与开关。',
+    Component: Motion,
+    needs: 'own',
+  },
   {
     id: 'new',
     group: '偏好设置',
     name: '新建图片的默认值',
     intro: '在画布空白处双击新建图片时使用的默认参数。创建后，每张图片可单独修改。',
     Component: NewPictures,
+    needs: 'own',
   },
   {
     id: 'keys',
@@ -90,15 +102,15 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     name: '快捷键',
     intro: '画布与图片的常用操作。点击铅笔，再按下新的按键即可更改。',
     Component: Keys,
-    anyone: true,
   },
-  { id: 'network', group: '偏好设置', name: '网络', intro: '下载与联网请求使用的代理、速度和镜像。', Component: Network },
+  { id: 'network', group: '偏好设置', name: '网络', intro: '下载与联网请求使用的代理、速度和镜像。', Component: Network, needs: 'admin' },
   {
     id: 'agent',
     group: '偏好设置',
     name: 'Agent',
     intro: '内置 Agent 登录的模型提供方、使用的模型、思考强度，以及每轮的花费上限。',
     Component: Agent,
+    needs: 'own',
   },
   {
     id: 'shares',
@@ -106,6 +118,7 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     name: '分享',
     intro: '当前项目通过只读链接分享的图片：访问次数、每张图收到的喜欢，以及复制或撤销链接。',
     Component: ShareList,
+    needs: 'own',
   },
   {
     id: 'engine',
@@ -113,6 +126,7 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     name: PLACE_NAMES.engines,
     intro: '在本机运行模型的引擎、云端平台的密钥与花费，以及它们共用的运行环境。',
     Component: Engines,
+    needs: 'admin',
   },
   {
     id: 'models',
@@ -121,6 +135,7 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     intro: '本机与云端平台的全部模型。导入只记录位置，不复制文件。',
     Component: Models,
     count: listedModels,
+    needs: 'admin',
   },
   {
     id: 'downloads',
@@ -130,6 +145,7 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     Component: DownloadList,
     count: openDownloads,
     countTone: 'accent',
+    needs: 'admin',
   },
   {
     id: 'sites',
@@ -137,18 +153,21 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     name: '网站',
     intro: '下载模型的网站：打开网站，读取受限或私有模型所用的 API 令牌，以及清除登录。令牌只发送给对应的网站。',
     Component: SitesSection,
+    needs: 'admin',
   },
   {
     id: 'plugins',
     group: '扩展',
     name: '插件',
     intro: '为 PiCreation 增加后端、引擎与功能。从插件目录一键安装。',
+    needs: 'admin',
   },
   {
     id: 'catalog',
     group: '扩展',
     name: '插件目录',
     intro: '经过审查、可以安装的插件，以及已安装插件的新版本。',
+    needs: 'admin',
   },
   {
     id: 'external-agents',
@@ -156,6 +175,7 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     name: '外部 Agent',
     intro: '外部 Agent 以你授予的权限操作画布；删除和超出额度的花费总要你在这里确认。',
     Component: ExternalAgents,
+    needs: 'admin',
   },
 ]
 
@@ -163,9 +183,9 @@ type Sections = [SectionDef, ...SectionDef[]]
 
 /**
  * The app's sections and those of the plugins turned on; a plugin's shows the settings and credentials it names, then
- * the component of its page module it names, on the plugin's page. Without `manage`, only those `anyone` may see.
+ * the component of its page module it names, on the plugin's page; only those a token of `scopes` may see.
  */
-export function sectionsOf(entries: readonly Contribution[], manage: boolean): Sections {
+export function sectionsOf(entries: readonly Contribution[], scopes: readonly Scope[]): Sections {
   const declared = entries.flatMap((e): SectionDef[] => {
     if (e.kind !== 'settingsSections' || !e.enabled) return []
     const { name, group, intro, icon, fields = [], component } = e.data
@@ -181,9 +201,10 @@ export function sectionsOf(entries: readonly Contribution[], manage: boolean): S
         ...(drawn && { icon: drawn }),
         ...(component && { component }),
       })
-    return [{ id: contributionId(e), group, name, intro, Component, plugin: e.plugin, fields }]
+    // A plugin's section shows its settings and credentials, which change the machine.
+    return [{ id: contributionId(e), group, name, intro, Component, plugin: e.plugin, fields, needs: 'admin' }]
   })
-  const [first, ...rest] = [...SECTIONS, ...declared].filter((s) => manage || s.anyone)
+  const [first, ...rest] = [...SECTIONS, ...declared].filter((s) => !s.needs || scopes.includes(s.needs))
   if (!first) throw new Error('no settings section is open to every page')
   return [first, ...rest]
 }
@@ -191,8 +212,8 @@ export function sectionsOf(entries: readonly Contribution[], manage: boolean): S
 /** The sections as the index has them now, for the page's token. */
 export function useSections(store: Store): Sections {
   const { entries } = useStore(store, (s) => s.contributions)
-  const manage = useStore(store, (s) => holds(s, 'manage'))
-  return useMemo(() => sectionsOf(entries, manage), [entries, manage])
+  const scopes = useStore(store, (s) => s.principal.scopes)
+  return useMemo(() => sectionsOf(entries, scopes), [entries, scopes])
 }
 
 /** The navigation's groups: the app's, then any other a section names, in the order they come. */

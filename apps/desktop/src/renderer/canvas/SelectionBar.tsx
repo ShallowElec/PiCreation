@@ -37,7 +37,7 @@ export function SelectionBar({
   const move = (moves: { id: string; position: { x: number; y: number } }[]) => moves.length && void act.move(moves)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const mayRun = useStore(store, (s) => holds(s, 'run'))
-  const mayShare = useStore(store, (s) => holds(s, 'manage'))
+  const mayShare = useStore(store, (s) => holds(s, 'own'))
   const key = useKeyOf(store)
   return (
     <div className="bar selection-bar">

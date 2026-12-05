@@ -4,7 +4,7 @@ import { absolutePath, call, type CallTable } from '../rpc'
 
 export const filesCalls = {
   /** What is in a folder, for picking paths without a native dialog. */
-  listFolder: call('manage', absolutePath('文件夹')).returns<Folder>(),
+  listFolder: call('own', absolutePath('文件夹')).returns<Folder>(),
   /** Where to start browsing: the home folder, the projects folder, the drives. */
-  folderRoots: call('manage').returns<Place[]>(),
+  folderRoots: call('own').returns<Place[]>(),
 } satisfies CallTable

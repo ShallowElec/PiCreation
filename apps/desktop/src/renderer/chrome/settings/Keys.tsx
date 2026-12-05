@@ -59,12 +59,12 @@ function refusal(keymap: readonly KeyBinding[], command: string, chord: string):
   return holder && `${chordText(chord)} 已用于「${holder.label}」，请换一个`
 }
 
-/** The key table, searchable, and with `manage`, each command's chord changed by pressing a new one. */
+/** The key table, searchable, and with `own`, each command's chord changed by pressing a new one. */
 export function Keys({ store }: { store: Store }) {
   const keymap = useKeymap(store)
   const plugins = useStore(store, (s) => s.plugins.plugins)
   const own = useStore(store, (s) => s.preferences.keys)
-  const manage = useStore(store, (s) => holds(s, 'manage'))
+  const mayChange = useStore(store, (s) => holds(s, 'own'))
   const [query, setQuery] = useState('')
   const [recording, setRecording] = useState<{ command: string; problem?: string } | null>(null)
   const rows = new Map<string, Shortcut>()
@@ -149,7 +149,7 @@ export function Keys({ store }: { store: Store }) {
                     ))}
                   </span>
                 )}
-                {manage && b && !numbered(b) && !editing && (
+                {mayChange && b && !numbered(b) && !editing && (
                   <IconButton label={`更改「${s.label}」的快捷键`} small onClick={() => setRecording({ command: b.command })}>
                     <Pencil />
                   </IconButton>

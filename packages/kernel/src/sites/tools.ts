@@ -2,7 +2,7 @@
  * Agent tools for model sites: what a site offers for a page or a model file's hash, and downloading files of such an
  * offer into the library. They are workflow steps over the sites routes' own lookups and `downloadModel`, so an agent
  * downloads only what the kernel offered, by id, as the person does in a site window. Both reach the owner's library
- * and saved site tokens, as those calls do, so they are `manage` tools.
+ * and saved site tokens, as those calls do, so they are `admin` tools.
  */
 import { z } from 'zod'
 import { KernelError } from '../shared/rpc'
@@ -54,7 +54,7 @@ export function siteTools(parts: SiteToolParts): ToolDef[] {
         'when the library has that file already) and groups of files that make one model. Pass the offer id and file or ' +
         'group ids to download_model.',
       effect: 'read',
-      manage: true,
+      admin: true,
       input: findInput,
       source: 'builtin',
       async run({ url, sha256 }) {
@@ -88,7 +88,7 @@ export function siteTools(parts: SiteToolParts): ToolDef[] {
         'Give either file ids or one group id. Returns the ids of the queued downloads and, for files the library has ' +
         'already, the library model ids.',
       effect: 'run',
-      manage: true,
+      admin: true,
       input: downloadInput,
       source: 'builtin',
       // A download fills the disk and may take hours, so the person agrees to each one an agent starts.

@@ -17,7 +17,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
       // What a channel carries is left out of the session for whoever may not hear that channel, as the stream leaves it out.
       const hears = (channel: Channel) => scopes.includes(EVENTS[channel].scope)
       return {
-        // The project's folder is a path on the kernel's machine; `adoptAssets` is the one call short of `manage` that takes it.
+        // The project's folder is a path on the kernel's machine; `adoptAssets` is the one call short of `own` that takes it.
         project: { name: s.project.name, dir: scopes.includes('edit') ? s.project.dir : '' },
         document: s.bus.document,
         rev: s.bus.rev,
@@ -29,14 +29,14 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         preferences: parts.preferences(),
         plugins: hears('plugins') ? plugins.info() : { plugins: [], problems: [], allowsUnlisted: false },
         contributions: contributions.state(),
-        components: components.list(),
+        components: hears('components') ? components.list() : [],
         envs: envs.list(),
         gpu: hears('gpu') ? parts.gpuMonitor.state() : { devices: [], holders: [], others: [], pressure: 'ok' },
         models: { ...library.state(), updates: parts.updates.current() },
         downloads: hears('downloads') ? parts.downloads() : { downloads: [], net: DEFAULT_NET, upstreams: [] },
         asks: hears('asks') ? asks.pending(ctx.principal) : [],
         unseenLogs: hears('log') ? logs.unseen : 0,
-        app: { name: 'PiCreation', version, projects: scopes.includes('manage') ? workspace.projects : '' },
+        app: { name: 'PiCreation', version, projects: scopes.includes('own') ? workspace.projects : '' },
         notice: takeNotice(),
         principal: { name, kind, scopes },
       }

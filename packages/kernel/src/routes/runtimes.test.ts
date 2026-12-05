@@ -133,7 +133,7 @@ describe('runtimes routes', () => {
 
   it('applyFix makes the fix the kernel stored for that place, then starts the picture again through the budget', async () => {
     const { gpuArbiter, plugins, session, spend, as } = serve()
-    const owner: Principal = { ...person('view', 'edit', 'run', 'manage'), kind: 'owner' }
+    const owner: Principal = { ...person('view', 'edit', 'run', 'own', 'admin'), kind: 'owner' }
     for (const index of [0, 1, 2]) await as(owner, 'applyFix', 'n', index)
     expect(gpuArbiter.free.mock.calls).toEqual([['picreation.comfyui']])
     expect(plugins.saveSetting.mock.calls).toEqual([['picreation.diffusers', 'vram', 'low']])

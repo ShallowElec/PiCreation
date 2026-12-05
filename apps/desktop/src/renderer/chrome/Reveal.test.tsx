@@ -29,7 +29,12 @@ async function page(render: () => Promise<ReactNode>, desktop: boolean) {
 /** The 通用 section's 关于 with nothing to update yet. */
 async function about() {
   const [{ About }, { Store }] = await Promise.all([import('./settings/About'), import('../store')])
-  const session = { runs: [], principal: { scopes: ['view', 'manage'] }, preferences: {}, app: { name: 'PiCreation', version: '1.0.0' } }
+  const session = {
+    runs: [],
+    principal: { scopes: ['view', 'own', 'admin'] },
+    preferences: {},
+    app: { name: 'PiCreation', version: '1.0.0' },
+  }
   return <About store={new Store(session as unknown as Session, { state: 'idle' })} />
 }
 

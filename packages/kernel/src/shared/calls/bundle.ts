@@ -12,15 +12,12 @@ export const bundleCalls = {
    * machine, answering its `path`, or, without one, as a download at the address it answers in `download`.
    */
   exportProject: call(
-    'manage',
+    'own',
     z.object({ folder: absolutePath('导出位置').optional(), dir: absolutePath('项目文件夹').optional() }),
   ).returns<{ path?: string; download?: string }>(),
   /**
    * Unpacks a bundle into a new folder of the projects folder, never over one, and opens it. The bundle is a file on the
    * kernel's machine, or one posted to `POST /projects/import`, by the `upload` it answered.
    */
-  importProject: call(
-    'manage',
-    z.union([z.object({ path: absolutePath('项目包') }), z.object({ upload: z.uuid() })]),
-  ).returns<ImportReport>(),
+  importProject: call('own', z.union([z.object({ path: absolutePath('项目包') }), z.object({ upload: z.uuid() })])).returns<ImportReport>(),
 } satisfies CallTable

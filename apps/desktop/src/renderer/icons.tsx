@@ -155,8 +155,8 @@ export const Monitor = ({ size }: { size?: number }) => (
 )
 
 /** A remote machine: a server's two units, each with its light. */
-export const Machine = () => (
-  <Icon>
+export const Machine = ({ size }: { size?: number }) => (
+  <Icon size={size}>
     <rect x="3.5" y="4" width="17" height="7" rx="1.8" />
     <rect x="3.5" y="13" width="17" height="7" rx="1.8" />
     <path d="M7.5 7.5h.01M7.5 16.5h.01" strokeWidth={2.6} />

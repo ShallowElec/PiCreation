@@ -31,7 +31,7 @@ const EXPIRIES = [
   { value: 'never', label: '永久' },
 ]
 
-const SCOPE_LABELS: Record<Scope, string> = { view: '查看', edit: '修改', run: '生成', manage: '管理', sites: '模型网站' }
+const SCOPE_LABELS: Record<Scope, string> = { view: '查看', edit: '修改', run: '生成', own: '个人', admin: '管理', sites: '模型网站' }
 
 const same = (a: readonly Scope[], b: readonly Scope[]) => a.length === b.length && a.every((s) => b.includes(s))
 

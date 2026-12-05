@@ -25,13 +25,13 @@ function entryCost({ cost, estimated, billing }: ReceiptEntry): string {
 
 /**
  * 让 Agent 修复 for `plugin`, with what the repair is expected to cost; while this page's agent works, it waits. Only a
- * page that may manage plugins offers it, as the repair's trial and proposal need that; with no provider logged in, it
+ * page that may administer plugins offers it, as the repair's trial and proposal need that; with no provider logged in, it
  * leads to the Agent settings instead.
  */
 export function RepairLink({ store, plugin }: { store: Store; plugin: Failing }) {
   const estimate = useStore(store, (s) => repairEstimate(s.agent?.receipts ?? [], s.preferences.agent.turnCap))
   const busy = useStore(store, (s) => s.agent?.running.some((t) => t.client === client) ?? false)
-  const offered = useStore(store, (s) => s.agent !== null && holds(s, 'manage'))
+  const offered = useStore(store, (s) => s.agent !== null && holds(s, 'admin'))
   const signedOut = useStore(store, (s) => s.agent !== null && !s.agent.providers.some((p) => p.loggedIn !== null))
   if (!offered) return null
   if (signedOut)

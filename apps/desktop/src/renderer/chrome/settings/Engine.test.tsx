@@ -120,7 +120,7 @@ function place(b: Partial<BackendSummary>, credentials: Omit<CredentialInfo, 'pl
     envs: [],
     gpu: { devices: [] },
     preferences: {},
-    principal: { scopes: ['view', 'edit', 'run', 'manage'] },
+    principal: { scopes: ['view', 'edit', 'run', 'own', 'admin'] },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   if (wanted) store.set({ place: placeAt('engine', 'acme.engine') })

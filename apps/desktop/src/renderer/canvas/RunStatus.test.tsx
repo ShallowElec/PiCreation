@@ -104,7 +104,7 @@ it.each(Object.keys(PLACES))('the %s offers no fixes to a page that may not run'
 
 it('takes the page to the cap of a machine whose cap refused the run, instead of asking the kernel to fix it', async () => {
   const fix = vi.fn()
-  const store = storeWith(['view', 'edit', 'run', 'manage'])
+  const store = storeWith(['view', 'edit', 'run', 'own', 'admin'])
   const capped: RunState = {
     node: 'n',
     state: 'failed',
@@ -137,7 +137,7 @@ function shown(state: MachineState, billed: boolean, phase = AWAY) {
     engines: [],
     models: 0,
   }
-  const session = { runs: [], backend: { backends: [] }, contributions: { entries: [] }, principal: { scopes: ['view', 'manage'] } }
+  const session = { runs: [], backend: { backends: [] }, contributions: { entries: [] }, principal: { scopes: ['view', 'own', 'admin'] } }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   store.set({ machines: { keyProtection: 'keychain', machines: [machine] } })
   const run: RunState = { node: 'n', state: 'running', progress: 0.4, phase, machine: machine.id }

@@ -900,7 +900,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     pageOf: (sha256) => updates.lookup({ sha256 }),
     offer: (id) => sites.offer(id),
     // An agent has no browser session to hand over: a site signs it in with the token saved for it, if any. The call
-    // goes as the kernel's own, as the dispatcher lets only a caller that holds `manage` reach a `manage` tool.
+    // goes as the kernel's own, as the dispatcher lets only a caller that holds `admin` reach an `admin` tool.
     download: async (request) => siteHandlers.downloadModel(request, {}),
   }))
     tools.register(tool)

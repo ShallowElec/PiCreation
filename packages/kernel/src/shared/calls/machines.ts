@@ -236,23 +236,23 @@ const remoteFolder = z
   .regex(/^\/[^\0\n\r]*$/, 'not an absolute folder')
 
 export const machinesCalls = {
-  machinesList: call('manage').returns<MachinesState>(),
+  machinesList: call('admin').returns<MachinesState>(),
   /** Adds a machine and connects to it. The first one added keeps where each model runs now, as if chosen. */
-  machinesAdd: call('manage', newMachineSchema).returns<MachineInfo>(),
+  machinesAdd: call('admin', newMachineSchema).returns<MachineInfo>(),
   /** Disconnects from a machine and forgets it; the models chosen to run there run where the app finds them again. */
-  machinesRemove: call('manage', machineId).returns(),
-  machinesRename: call('manage', machineId, machineName).returns(),
+  machinesRemove: call('admin', machineId).returns(),
+  machinesRename: call('admin', machineId, machineName).returns(),
   /** Connects to a machine. */
-  machinesConnect: call('manage', machineId).returns(),
+  machinesConnect: call('admin', machineId).returns(),
   /** Stops talking to a machine; what runs there goes on, and its results are fetched once it is connected again. */
-  machinesDisconnect: call('manage', machineId).returns(),
+  machinesDisconnect: call('admin', machineId).returns(),
   /**
    * Adding a machine over SSH, in the order of its screens. `machineParse` reads a pasted command such as
    * `ssh -p 10309 root@host`, `ssh root@host -p 10309` or `ssh://root@host:10309`.
    */
-  machineParse: call('manage', z.string().max(2000)).returns<SshTarget & { note?: string }>(),
+  machineParse: call('admin', z.string().max(2000)).returns<SshTarget & { note?: string }>(),
   /** Reads the machine's host keys, for the person to compare, and starts a draft that lasts 30 minutes. */
-  machineScan: call('manage', z.strictObject({ name: machineName, host: sshHost, port, user: sshUser })).returns<{
+  machineScan: call('admin', z.strictObject({ name: machineName, host: sshHost, port, user: sshUser })).returns<{
     draft: string
     keys: HostKeyInfo[]
   }>(),
@@ -260,15 +260,15 @@ export const machinesCalls = {
    * Pins the host keys scanned and installs the app's key on the machine, logging in once with `password`, which is
    * neither kept nor logged; then proves that the key alone logs in. A machine that already takes the key needs none.
    */
-  machineTrust: call('manage', draftId, z.string().max(1024).optional()).returns(),
+  machineTrust: call('admin', draftId, z.string().max(1024).optional()).returns(),
   /** What the machine has, with the sources it reaches, and the data folder suggested. */
-  machineProbe: call('manage', draftId).returns<MachineProbe>(),
+  machineProbe: call('admin', draftId).returns<MachineProbe>(),
   /**
    * Installs the worker in `dataDir` (Node, the bundle, a start), telling each step on the channel `machineInstall`,
    * and adds the machine; with `rate` it is billed.
    */
   machineInstall: call(
-    'manage',
+    'admin',
     draftId,
     z.strictObject({
       dataDir: remoteFolder,
@@ -283,7 +283,7 @@ export const machinesCalls = {
    * billed by the time.
    */
   machineSettings: call(
-    'manage',
+    'admin',
     machineId,
     z.strictObject({
       rate: money.nullable().optional(),
@@ -293,22 +293,22 @@ export const machinesCalls = {
     }),
   ).returns(),
   /** Keeps machine `machine` on `minutes` longer than idle shutdown would: the billing pill's 「保持开机 +15 分钟」. */
-  machineKeep: call('manage', machineId, minutes).returns(),
+  machineKeep: call('admin', machineId, minutes).returns(),
   /**
    * Shuts machine `machine` down as soon as no job runs or waits there, whether or not idle shutdown is on: what the
    * person chooses on quitting the app while the machine would go on billing (`staysBilling`).
    */
-  machineShutdown: call('manage', machineId).returns(),
+  machineShutdown: call('admin', machineId).returns(),
   /**
    * Has machine `machine` download model `model` of the library from where it came from, as this machine would, through
    * its own queue and mirror rules; its site's login goes along only once the person agreed for that machine and site.
    * Answers the download's id, or null when the machine has the model already. Refused when it would not fit.
    */
-  machineDownload: call('manage', machineId, z.string().min(1)).returns<string | null>(),
+  machineDownload: call('admin', machineId, z.string().min(1)).returns<string | null>(),
   /**
    * Starts sending model `model`, a file of this machine's with no source to download from, to machine `machine`'s
    * library, once the person agreed to its size and expected time, and answers the id the downloads list shows it by;
    * null when the machine holds it already. Refused when it would not fit.
    */
-  machineUpload: call('manage', machineId, z.string().min(1)).returns<string | null>(),
+  machineUpload: call('admin', machineId, z.string().min(1)).returns<string | null>(),
 } satisfies CallTable

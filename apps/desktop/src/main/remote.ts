@@ -28,14 +28,15 @@ const SCOPE_WORDS: Record<Scope, string> = {
   view: '查看画布',
   edit: '修改画布',
   run: '生成图片（可能产生费用）',
-  manage: '管理应用、插件和这台电脑上的文件',
+  own: '打开其他项目、改设置、分享和登录 Agent',
+  admin: '管理插件、引擎、模型、下载和这台电脑上的文件',
   sites: '从模型网站发送下载',
 }
 
 const ROLE_WORDS = { editor: '可编辑', viewer: '只读' } as const
 
 /** Remote access settings in full, as the kernel checks them. */
-const SETTINGS = call('manage', remoteSettingsSchema).returns()
+const SETTINGS = call('admin', remoteSettingsSchema).returns()
 
 /** The days a token works, as ms; a count that is not a whole number of days is refused before anything is asked. */
 function ttlMs(days: number | null): number | null {

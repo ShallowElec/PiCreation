@@ -8,7 +8,7 @@ import { call, type CallTable } from '../rpc'
 
 export const accessCalls = {
   /** Every token made, people, devices and agents, newest first; expired ones too, until revoked. */
-  devices: call('manage').returns<Principal[]>(),
+  devices: call('admin').returns<Principal[]>(),
   /** Revokes a token: it stops working at once, and its open event streams close. */
-  revokeDevice: call('manage', z.string()).returns(),
+  revokeDevice: call('admin', z.string()).returns(),
 } satisfies CallTable

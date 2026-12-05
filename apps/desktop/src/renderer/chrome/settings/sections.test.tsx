@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import type { Contribution, Session } from '@picreation/kernel/shared/api'
+import { ROLES } from '@picreation/kernel/shared/auth'
 import { mount } from '../../fakeDom'
 import { CANVAS, type Where } from '../../places/places'
 import { Store } from '../../store'
@@ -30,7 +31,7 @@ it('every section id is unique and belongs to a nav group', () => {
 })
 
 it("a plugin's section follows the app's, in a group of its own after the app's when the app has none by its name", () => {
-  const sections = sectionsOf([section('notes', '扩展'), section('sync', '同步'), section('off', '扩展', false)], true)
+  const sections = sectionsOf([section('notes', '扩展'), section('sync', '同步'), section('off', '扩展', false)], [...ROLES.owner])
   expect(sections.slice(SECTIONS.length).map((s) => [s.id, s.group])).toEqual([
     ['test.notes.notes', '扩展'],
     ['test.notes.sync', '同步'],
@@ -59,7 +60,7 @@ it.each<[string, string, string | null, Where, string?]>([
 ])(
   'a settings path a message names opens the place holding the section of that name, at it: %s',
   async (_, text, link, where, shown = text) => {
-    const session = { runs: [], contributions: { entries: [section('sync', '同步')] }, principal: { scopes: ['view', 'manage'] } }
+    const session = { runs: [], contributions: { entries: [section('sync', '同步')] }, principal: { scopes: ['view', 'own', 'admin'] } }
     const store = new Store(session as unknown as Session, { state: 'idle' })
     const page = mount(<SettingsText store={store} text={text} />)
     expect(page.text()).toBe(shown)
@@ -69,6 +70,13 @@ it.each<[string, string, string | null, Where, string?]>([
   },
 )
 
-it('a page that may not manage sees only the sections that change nothing, and no plugin’s', () => {
-  expect(sectionsOf([section('notes', '扩展')], false).map((s) => s.id)).toEqual(['general', 'keys'])
+it.each([
+  ['an editor, with neither own nor admin, only those that change nothing', ROLES.editor, ['general', 'keys']],
+  [
+    'a member, with own and not admin, their own settings too, and no section of the machine’s or a plugin’s',
+    ROLES.member,
+    ['general', 'canvas', 'motion', 'new', 'keys', 'agent', 'shares'],
+  ],
+] as const)('a page shows %s', (_, scopes, ids) => {
+  expect(sectionsOf([section('notes', '扩展')], [...scopes]).map((s) => s.id)).toEqual(ids)
 })

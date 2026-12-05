@@ -448,6 +448,14 @@ export class Backends {
   }
 
   /**
+   * Whether backend `backend` of plugin `plugin` is turned on and has said it runs at a cloud provider. One of a plugin
+   * turned off, or one that has not said yet, may run an engine on a machine.
+   */
+  inCloud(plugin: string, backend: string): boolean {
+    return this.#declared.some((d) => d.id === backend && d.plugin === plugin) && !!this.#catalogs.get(backend)?.cloud
+  }
+
+  /**
    * Adds, or replaces, a backend of a remote machine, reached through `calls`, its machine's proxy, with what it offers
    * now: the proxy declares it with its last known catalog at once, so no run waits for it as for one starting.
    */

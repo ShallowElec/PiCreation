@@ -159,28 +159,28 @@ button.ui-chip[aria-pressed='true'] {
 }
 
 /*
- * A control only the desktop app has (DesktopOnly): greyed out however it is drawn, and still, unlike a disabled one, the
- * pointer and the keyboard bring up its tip. `button…[aria-disabled]` outranks the hover of the icon button and the link
- * it is drawn as; a field it is drawn as keeps its own background.
+ * A control that cannot be used here (Unavailable): greyed out however it is drawn, and still, unlike a disabled one,
+ * the pointer and the keyboard bring up its tip. `button…[aria-disabled]` outranks the hover of the icon button and the
+ * link it is drawn as; a field it is drawn as keeps its own background.
  */
-button.desktop-only[aria-disabled] {
+button.unavailable[aria-disabled] {
   position: relative;
   cursor: default;
   color: var(--sr-t4);
 }
 
-button.desktop-only[aria-disabled]:not(.pref-input):hover {
+button.unavailable[aria-disabled]:not(.pref-input):hover {
   background: none;
   color: var(--sr-t4);
   text-decoration: none;
 }
 
-.desktop-only:focus-visible::after {
+.unavailable:focus-visible::after {
   opacity: 1;
   transform: translate(-50%, 0);
 }
 
-.desktop-only-badge {
+.unavailable-badge {
   display: inline-grid;
   margin-left: 4px;
   color: var(--sr-t3);
@@ -188,14 +188,14 @@ button.desktop-only[aria-disabled]:not(.pref-input):hover {
 }
 
 /* On an icon button the badge sits at its corner; the icon keeps its place. */
-.icon-button.desktop-only .desktop-only-badge {
+.icon-button.unavailable .unavailable-badge {
   position: absolute;
   right: -1px;
   bottom: -1px;
   margin: 0;
 }
 
-.desktop-only .desktop-only-badge svg {
+.unavailable .unavailable-badge svg {
   width: 10px;
   height: 10px;
 }

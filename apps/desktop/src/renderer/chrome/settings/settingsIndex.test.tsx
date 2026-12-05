@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { PluginInfo, Preferences, Session, Settings } from '@picreation/kernel/shared/api'
+import { ROLES } from '@picreation/kernel/shared/auth'
 import type { NetSettings } from '@picreation/kernel/shared/models'
 import { DEFAULT_NET, defaultPreferences, defaultSettings } from '@picreation/kernel/shared/prefs'
 import { api } from '../../bridge'
@@ -49,7 +50,7 @@ const UPSTREAM = {
 
 function storeWith(
   changes: { preferences?: Partial<Preferences>; settings?: Partial<Settings>; net?: Partial<NetSettings> } = {},
-  scopes = ['view', 'manage'],
+  scopes = ['view', 'own', 'admin'],
 ) {
   const session = {
     runs: [],
@@ -101,14 +102,14 @@ it.each<[string, string, string, Where]>([
   ],
 ])('search finds %s', (_, query, at, where) => {
   const store = storeWith()
-  const [first] = search(query, store.state, sectionsOf([], true))
+  const [first] = search(query, store.state, sectionsOf([], [...ROLES.owner]))
   expect(first?.at).toBe(at)
   expect(first?.where).toEqual(where)
 })
 
-it('search leads a page that may not manage only to what it may open', () => {
+it('search leads a page that that may not change settings only to what it may open', () => {
   const store = storeWith({}, ['view'])
-  expect(search('代理', store.state, sectionsOf([], false))).toEqual([])
+  expect(search('代理', store.state, sectionsOf([], [...ROLES.editor]))).toEqual([])
 })
 
 it.each<[string, Parameters<typeof storeWith>[0], number]>([
@@ -125,7 +126,7 @@ it.each<[string, Parameters<typeof storeWith>[0], number]>([
   ],
 ])('已修改 counts %s', (_, changes, count) => {
   const store = storeWith(changes)
-  expect(modifiedCount(store.state, sectionsOf([], true))).toBe(count)
+  expect(modifiedCount(store.state, sectionsOf([], [...ROLES.owner]))).toBe(count)
 })
 
 it.each<[SettingId, Parameters<typeof storeWith>[0], (store: Store) => unknown, unknown]>([
