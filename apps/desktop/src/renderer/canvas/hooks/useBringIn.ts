@@ -1,9 +1,9 @@
 import type { ProjectDocument } from '@picreation/core'
 import { readImage, shownResult, type Recipe } from '@picreation/kernel/shared/image'
-import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import * as act from '../../actions'
 import { duration } from '../../motion'
-import { shell } from '../../shell'
+import { canDragOut, dragOut, prepareDragOut } from '../../shell'
 import { sparkleOutline } from '../../sparkle'
 import type { Store } from '../../store'
 import { fit, toWorld, type Point, type Rect } from '../camera'
@@ -23,6 +23,8 @@ interface Bring {
   doc: ProjectDocument
   items: readonly Picture[]
   byId: ReadonlyMap<string, Picture>
+  /** The one selected picture, if what is selected is one picture: the one a window on a server gets ready to drag out. */
+  solo: string | null
   rootRef: RefObject<HTMLDivElement | null>
   /** Whether the library shows, and its way to bring a project file in at a point of the sky. */
   projectsRef: RefObject<Pick<LibraryState, 'shown' | 'bring'>>
@@ -72,6 +74,7 @@ export function useBringIn(b: Bring): BringIn {
     doc,
     items,
     byId,
+    solo,
     rootRef,
     projectsRef,
     editingRef,
@@ -224,20 +227,28 @@ export function useBringIn(b: Bring): BringIn {
 
   /**
    * Alt + drag on a picture drags its file out of the window, to the desktop or another app; a plain drag still moves
-   * it. Only the desktop app can hand the system a file. The card becomes draggable for that one press.
+   * it. Only the desktop app can hand the system a file, and a window on a server only one it fetched before: the
+   * picture selected alone. The card becomes draggable for that one press.
    */
+  const soloPicture = solo ? readImage(doc.nodes[solo]) : null
+  const soloAsset = soloPicture && shownResult(soloPicture)?.asset
+  const soloName = soloPicture?.name
+  useEffect(() => {
+    if (soloAsset && soloName !== undefined) prepareDragOut(soloAsset, soloName).catch(act.failed)
+  }, [soloAsset, soloName])
   const dragSource = useRef<HTMLElement | null>(null)
   const releaseDragSource = () => {
     if (dragSource.current) dragSource.current.draggable = false
     dragSource.current = null
   }
   const armDragOut = (e: React.PointerEvent) => {
-    if (!(e.altKey && e.button === 0 && shell && !view.open && !editingRef.current)) return false
+    if (!(e.altKey && e.button === 0 && !view.open && !editingRef.current)) return false
     const target = e.target as Element
     const card = target.closest('[data-node] :is(.card, .card2d-box)')
     const id = target.closest('[data-node]')?.getAttribute('data-node')
     const p = id ? readImage(doc.nodes[id]) : null
-    if (!(card instanceof HTMLElement && p && shownResult(p))) return false
+    const shown = p && shownResult(p)
+    if (!(card instanceof HTMLElement && p && shown && canDragOut(shown.asset, p.name))) return false
     card.draggable = true
     dragSource.current = card
     return true
@@ -251,7 +262,7 @@ export function useBringIn(b: Bring): BringIn {
     e.preventDefault()
     const p = id ? readImage(doc.nodes[id]) : null
     const shown = p && shownResult(p)
-    if (shell && p && shown) void shell.dragOut(store.state.project.dir, shown.asset, p.name).catch(act.failed)
+    if (p && shown) dragOut(store.state.project.dir, shown.asset, p.name).catch(act.failed)
   }
 
   return {

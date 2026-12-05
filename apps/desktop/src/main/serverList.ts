@@ -69,6 +69,16 @@ export function pinOf(pem: string): string {
  */
 export const verdict = (pin: string | undefined, presented: string): 0 | -2 | -3 => (pin === undefined ? -3 : presented === pin ? 0 : -2)
 
+/**
+ * Why a server whose `/hello` says protocol `server` cannot be shown by an app of protocol `app`; null when they match.
+ * A gateway that names none predates the protocol and is the older one.
+ */
+export function protocolProblem(server: number | undefined, app: number): Extract<ServerProblem, { kind: 'protocol' }> | null {
+  if (server === app) return null
+  const message = (server ?? 0) < app ? '服务器版本较旧，请让所有者更新服务器' : '应用版本较旧，请更新应用'
+  return { kind: 'protocol', message }
+}
+
 /** The headers to send a request for `url` with: the server's token added when `url` is the server's own origin. */
 export function withToken(url: string, origin: string, token: string, headers: Record<string, string>): Record<string, string> {
   return new URL(url).origin === origin ? { ...headers, Authorization: `Bearer ${token}` } : headers

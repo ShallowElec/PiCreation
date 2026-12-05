@@ -15,12 +15,12 @@ class FakeWindow {
   }
 }
 
-const now = () => Promise.resolve()
+const now = (shown: Shown) => () => Promise.resolve(shown)
 
 /** A move's wait, such as a server's session being made, ended when the test says. */
-function wait() {
+function wait(shown: Shown) {
   let done!: () => void
-  const promise = new Promise<void>((resolve) => (done = resolve))
+  const promise = new Promise<Shown>((resolve) => (done = () => resolve(shown)))
   return { ready: () => promise, done }
 }
 
@@ -29,12 +29,12 @@ it.each([
   ['the second move’s wait ends first', [1, 0]],
 ] as const)('leaves one live window, the last one asked for, when two moves overlap: %s', async (_, order) => {
   const app = new AppWindow<FakeWindow>()
-  const first = await app.move(LOCAL, now, () => new FakeWindow())
+  const first = await app.move(now(LOCAL), () => new FakeWindow())
   const made: FakeWindow[] = []
-  const waits = [wait(), wait()]
+  const waits = [wait(SERVER), wait(LOCAL)]
   const moves = [
-    app.move(SERVER, waits[0]!.ready, () => (made[0] = new FakeWindow())),
-    app.move(LOCAL, waits[1]!.ready, () => (made[1] = new FakeWindow())),
+    app.move(waits[0]!.ready, () => (made[0] = new FakeWindow())),
+    app.move(waits[1]!.ready, () => (made[1] = new FakeWindow())),
   ]
   for (const i of order) waits[i]!.done()
   await Promise.all(moves)
@@ -47,9 +47,9 @@ it.each([
 
 it('keeps the window where it is when told to stay after a move began', async () => {
   const app = new AppWindow<FakeWindow>()
-  const first = await app.move(LOCAL, now, () => new FakeWindow())
-  const server = wait()
-  const move = app.move(SERVER, server.ready, () => new FakeWindow())
+  const first = await app.move(now(LOCAL), () => new FakeWindow())
+  const server = wait(SERVER)
+  const move = app.move(server.ready, () => new FakeWindow())
   app.stay()
   server.done()
 

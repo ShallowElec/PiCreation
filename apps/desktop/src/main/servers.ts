@@ -10,11 +10,12 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { hostname } from 'node:os'
 import { basename, extname, join } from 'node:path'
 import { session, type Session } from 'electron'
+import { PROTOCOL } from '@picreation/kernel/shared/api'
 import { ASSET_ID } from '@picreation/kernel/shared/image'
 import { cleanName } from '@picreation/kernel/shared/delivery'
 import { CLIENT_HEADER } from '@picreation/kernel/shared/rpc'
 import type { ServerAdded, ServerProblem, ServerStatus } from '../shared/shell'
-import { parseInvite, pinOf, ServerList, verdict, withToken, type Keychain, type ServerEntry } from './serverList'
+import { parseInvite, pinOf, protocolProblem, ServerList, verdict, withToken, type Keychain, type ServerEntry } from './serverList'
 
 const HELLO_MS = 10_000
 /** A project's picture on a server, which a drag out may fetch. */
@@ -42,10 +43,16 @@ export class Servers {
   /** The pictures fetched for dragging out, by their path on the server. */
   readonly #fetched = new Map<string, string>()
   readonly #temp: string
+  readonly #ownProxy: (session: Session) => Promise<void>
 
-  constructor(file: string, keychain: Keychain, temp: string) {
+  /**
+   * `ownProxy` takes a session out of the proxy the user set for this machine's kernel: a server is reached the way the
+   * system reaches it, whether or not this machine's kernel runs.
+   */
+  constructor(file: string, keychain: Keychain, temp: string, ownProxy: (session: Session) => Promise<void>) {
     this.list = new ServerList(file, keychain)
     this.#temp = temp
+    this.#ownProxy = ownProxy
   }
 
   /**
@@ -57,6 +64,7 @@ export class Servers {
   /** The session `entry` loads in, pinned to its certificate and signed in as this desktop. */
   async session(entry: ServerEntry): Promise<Session> {
     const ses = session.fromPartition(this.partition(entry))
+    await this.#ownProxy(ses)
     const host = new URL(entry.url).hostname
     ses.setCertificateVerifyProc((request, callback) => {
       if (request.hostname !== host) return callback(-3)
@@ -84,11 +92,26 @@ export class Servers {
     return ses.fetch(`${entry.url}${path}`, { ...init, headers: withToken(entry.url, entry.url, await this.list.token(entry), headers) })
   }
 
-  /** Chooses server `id`, or 本机 with null, for the window and the next start, forgetting the servers not reached. */
+  /**
+   * Chooses server `id`, or 本机 with null, for the window and the next start, forgetting why servers were not shown but
+   * for a changed certificate: the next move finds the rest again.
+   */
   async choose(id: string | null): Promise<void> {
     if (id !== null && !this.list.get(id)) throw new Error('没有这台服务器')
-    for (const [server, problem] of this.problems) if (problem.kind === 'unreachable') this.problems.delete(server)
+    for (const [server, problem] of this.problems) if (problem.kind !== 'certificate') this.problems.delete(server)
     await this.list.choose(id)
+  }
+
+  /**
+   * Gets server `entry` ready to show: its session, and its `/hello` read through it. One that speaks another protocol
+   * than this app is refused, keeping why, rather than shown to fail in ways the person cannot act on.
+   */
+  async open(entry: ServerEntry): Promise<void> {
+    const hello = await answer<{ protocol?: number }>(await this.#fetch(entry, '/hello', { signal: AbortSignal.timeout(HELLO_MS) }))
+    const problem = protocolProblem(hello.protocol, PROTOCOL)
+    if (!problem) return
+    this.problems.set(entry.id, problem)
+    throw new Error(problem.message)
   }
 
   async status(id: string): Promise<ServerStatus> {
@@ -96,7 +119,11 @@ export class Servers {
     if (!entry) throw new Error('没有这台服务器')
     try {
       const res = await this.#fetch(entry, '/hello', { signal: AbortSignal.timeout(HELLO_MS) })
-      if (res.ok) this.problems.delete(id)
+      if (res.ok) {
+        const problem = protocolProblem(((await res.json()) as { protocol?: number }).protocol, PROTOCOL)
+        if (problem) this.problems.set(id, problem)
+        else this.problems.delete(id)
+      }
       return res.ok ? 'online' : 'offline'
     } catch (error) {
       if (this.problems.get(id)?.kind === 'certificate') return 'changed'
@@ -110,6 +137,7 @@ export class Servers {
     const invite = parseInvite(text)
     const expected = invite.spki ?? trust
     const probe = session.fromPartition(`probe-${randomBytes(8).toString('hex')}`)
+    await this.#ownProxy(probe)
     const host = new URL(invite.origin).hostname
     let presented: string | undefined
     let vouched = false

@@ -30,7 +30,7 @@ afterEach(async () => {
 async function oneServer() {
   const folder = await mkdtemp(join(tmpdir(), 'servers-'))
   folders.push(folder)
-  const servers = new Servers(join(folder, 'servers.json'), keychain, folder)
+  const servers = new Servers(join(folder, 'servers.json'), keychain, folder, () => Promise.resolve())
   const account = { id: 'a1', name: '小林', role: 'member' as const }
   const { id } = await servers.list.add(
     { url: 'https://gpu.example.com', name: 'GPU', spki: OLD, account },
@@ -44,6 +44,12 @@ it.each([
   [
     'not a server that could not be reached',
     { kind: 'unreachable', message: 'net::ERR_CONNECTION_REFUSED' } as const,
+    undefined,
+    'offline',
+  ],
+  [
+    'not a server on another protocol, which may have been updated since',
+    { kind: 'protocol', message: '服务器版本较旧，请让所有者更新服务器' } as const,
     undefined,
     'offline',
   ],

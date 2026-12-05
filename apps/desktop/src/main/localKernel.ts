@@ -1,0 +1,89 @@
+/**
+ * This machine's kernel while the window moves between it and servers. A window on a server needs nothing of it, so it
+ * stops there unless something else relies on it: the browser extension or an external agent paired to it, a device
+ * reaching it over remote access, or a remote machine that would go on billing with no kernel to turn it off (what
+ * quitting asks about, `quitGuard.ts`). It starts again before the window comes back to 本机.
+ */
+import type { Principal } from '@picreation/kernel/shared/auth'
+import { staysBilling, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
+
+/** What could rely on the kernel besides the window. */
+export interface Reliance {
+  /** The tokens the kernel issued (`tokens.list`). */
+  tokens: Principal[]
+  /** Whether remote access is on, which lets other devices reach it. */
+  remote: boolean
+  machines: MachineInfo[]
+}
+
+/** Whether something besides the window relies on the kernel at `now`, so it must keep running. */
+function reliedOn({ tokens, remote, machines }: Reliance, now: number): boolean {
+  const paired = tokens.some(
+    (t) => (t.expiresAt === null || t.expiresAt > now) && (t.kind === 'agent' || (t.kind === 'device' && t.scopes.includes('sites'))),
+  )
+  return paired || remote || machines.some(staysBilling)
+}
+
+export interface KernelDeps {
+  /** Starts the kernel; resolves once it listens. */
+  start(): Promise<void>
+  /** Stops the kernel after its last save; resolves once it exited. */
+  stop(): Promise<void>
+  /** Whether the window shows a server now. */
+  onServer(): boolean
+  reliance(): Promise<Reliance>
+  log(message: string): void
+}
+
+/** Starts and stops the kernel as the window moves, one step after another, so moves asked for quickly never overlap. */
+export class LocalKernel {
+  readonly #d: KernelDeps
+  #running = true
+  #steps: Promise<void> = Promise.resolve()
+
+  /** For the kernel started with the app. */
+  constructor(deps: KernelDeps) {
+    this.#d = deps
+  }
+
+  get running(): boolean {
+    return this.#running
+  }
+
+  /** Starts the kernel unless it runs: the window is about to show it. */
+  run(): Promise<void> {
+    return this.#step(async () => {
+      if (this.#running) return
+      await this.#d.start()
+      this.#running = true
+    })
+  }
+
+  /** Stops the kernel if the window shows a server and nothing else relies on it. */
+  settle(): Promise<void> {
+    return this.#step(async () => {
+      if (!this.#running || !this.#d.onServer()) return
+      const relied = await this.#d.reliance().then(
+        (reliance) => reliedOn(reliance, Date.now()),
+        // Kept running: stopping a kernel that could not say what relies on it might cut off what does.
+        (error: unknown) => {
+          this.#d.log(
+            `could not tell what relies on the kernel, so it keeps running: ${error instanceof Error ? error.message : String(error)}`,
+          )
+          return true
+        },
+      )
+      // The window may have come back to 本机 while the kernel was asked.
+      if (relied || !this.#d.onServer()) return
+      this.#running = false
+      await this.#d.stop()
+    })
+  }
+
+  #step(step: () => Promise<void>): Promise<void> {
+    const next = this.#steps.then(step)
+    // The caller hears a step's failure; the steps after it still run.
+    this.#steps = next.catch(() => undefined)
+    return next
+  }
+}
