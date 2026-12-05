@@ -74,7 +74,10 @@ interface Props {
   focused: boolean
   drop: DropZones | null
   actions: NodeActions
-  /** The camera's zoom, roughly: a picture loads the narrowest thumbnail as wide as it is on screen, or its full file. */
+  /**
+   * The camera's zoom as of when it last settled, roughly: a picture loads the narrowest thumbnail as wide as it is on
+   * screen then, or its full file.
+   */
   zoom: number
   /** How much of it is drawn for its size on screen. */
   lod: Lod
