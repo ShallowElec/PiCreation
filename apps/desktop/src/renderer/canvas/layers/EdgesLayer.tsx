@@ -5,7 +5,7 @@ import { roleHue } from '@picreation/kernel/shared/roles'
 import type { Store } from '../../store'
 import type { Point, Rect } from '../camera'
 import { EdgeChip } from '../EdgeChip'
-import { edgeEnd, edgeMiddle, edgePath } from '../geometry'
+import { edgeBox, edgeEnd, edgeMiddle, edgePath, intersects } from '../geometry'
 import { isFar, lodOf } from '../lod'
 
 /** Below this zoom the tags on lines show only for selected pictures and lines, so a far view stays quiet. */
@@ -75,7 +75,11 @@ export function lines(
   ]
 }
 
-/** The lines under the pictures, the line being drawn, and the tags in their middles. */
+/**
+ * The lines under the pictures, the line being drawn, and the tags in their middles. Only lines that pass through
+ * `near`, the part of the world in view and round it, are drawn: zoomed in, the lines' layer is then about the size of
+ * what is in view rather than of the whole board, and the flow of lines nobody can see costs nothing.
+ */
 export function EdgesLayer({
   store,
   edges,
@@ -85,6 +89,7 @@ export function EdgesLayer({
   selected,
   zoom,
   depth,
+  near,
 }: {
   store: Store
   edges: readonly Line[]
@@ -95,16 +100,18 @@ export function EdgesLayer({
   zoom: number
   /** A picture is open in depth. */
   depth: boolean
+  near: Rect
 }) {
   const linkFrom = link ? rectOf(link.from) : null
   const linkTo = link?.target ? rectOf(link.target) : null
   // Between two pictures too small to tell apart, a line only says that they are linked: its tag could not be read, and
   // its flow would keep animating across a view the user is only looking over.
   const far = (e: Line) => isFar(lodOf(e.a.w * zoom, selected.has(e.from))) && isFar(lodOf(e.b.w * zoom, selected.has(e.to)))
+  const shown = edges.filter((e) => intersects(edgeBox(e.a, e.b, e.role), near))
   return (
     <>
       <svg className="edges" width="1" height="1" aria-hidden="true">
-        {edges.map((e) => {
+        {shown.map((e) => {
           const { id, a, b, role, real } = e
           const d = edgePath(a, b, role)
           return (
@@ -129,7 +136,7 @@ export function EdgesLayer({
         )}
       </svg>
       {!depth &&
-        edges
+        shown
           .filter(
             (e) =>
               e.real &&

@@ -254,6 +254,17 @@ function ImageNodeView({
   const quietRef = useRef(quiet)
   quietRef.current = quiet
 
+  // Selected on its own, a picture is the one that opens in depth, where it shows its full file. Decoding that file now
+  // keeps the decode out of the first frames of the camera's turn.
+  const opensNext = solo && !open && !clip && store.state.preferences.depthView ? result?.asset : undefined
+  useEffect(() => {
+    if (!opensNext) return
+    const image = new Image()
+    image.src = assetUrl(opensNext)
+    // Only a head start: the picture, once open, loads the file itself and shows when it cannot.
+    image.decode().catch(() => undefined)
+  }, [opensNext])
+
   // A veil lives only while it is needed. Reusing one after hiding it left it blank under GPU compositing, so each
   // covering gets a fresh canvas.
   const veilRef = useCallback((canvas: HTMLCanvasElement | null) => {

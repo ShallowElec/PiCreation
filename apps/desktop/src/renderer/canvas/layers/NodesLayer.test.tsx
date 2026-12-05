@@ -31,14 +31,14 @@ const p = readImage(node)
 if (!p) throw new Error('not a picture')
 const picture: Picture = { node, p, rect: nodeRect(node, p), frame: undefined }
 
-/** The nodes layer with picture `n1` in view, on a canvas whose 2D cards are `canvas2d`. */
-function layer(canvas2d: boolean) {
+/** The nodes layer with picture `n1` in view, on a canvas whose 2D cards are `canvas2d`, with other `preferences`. */
+function layer(canvas2d: boolean, preferences: Partial<Preferences> = {}) {
   const store = new Store(
     {
       document: { nodes: { n1: node }, edges: {} },
       rev: 0,
       runs: [],
-      preferences: { canvas2d } as Preferences,
+      preferences: { canvas2d, ...preferences } as Preferences,
       contributions: { entries: [] },
       plugins: { plugins: [], problems: [] },
     } as unknown as Session,
@@ -46,8 +46,8 @@ function layer(canvas2d: boolean) {
   )
   const view = new View()
   const none = () => undefined
-  /** The layer as drawn at `zoom`, with its thumbnails sized for `settledZoom`. */
-  const scene = (zoom = 1, settledZoom = 1) => (
+  /** The layer as drawn at `zoom`, with its thumbnails sized for `settledZoom` and `solo` selected on its own. */
+  const scene = (zoom = 1, settledZoom = 1, solo: string | null = null) => (
     <NodesLayer
       store={store}
       view={view}
@@ -59,8 +59,8 @@ function layer(canvas2d: boolean) {
       cards={[]}
       rectOf={() => picture.rect}
       hidden={new Map()}
-      selected={new Set()}
-      solo={null}
+      selected={new Set(solo ? [solo] : [])}
+      solo={solo}
       open={undefined}
       layer={null}
       moving={[]}
@@ -121,4 +121,24 @@ it('a card changes its tier only once the zoom has stood still for 120 ms', asyn
   expect(tier()).toBe('full')
   await page.settle(() => vi.advanceTimersByTime(20))
   expect(tier()).toBe('compact')
+})
+
+it('decodes the full file of a picture selected on its own, ahead of it opening in depth', async () => {
+  const decoded: string[] = []
+  vi.stubGlobal(
+    'Image',
+    class {
+      src = ''
+      decode = () => {
+        decoded.push(this.src)
+        return Promise.resolve()
+      }
+    },
+  )
+  const { page, scene } = layer(false, { depthView: true })
+  await page.settle()
+  const before = decoded.length
+  page.show(scene(1, 1, 'n1'))
+  await page.settle()
+  expect(decoded.slice(before)).toEqual([`assets/${MADE}`])
 })

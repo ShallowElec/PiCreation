@@ -1,8 +1,8 @@
 /**
  * Starlight: a few faint specks of light that come off things as they move (a dragged picture, a picture gliding into
- * line, a card unfolding) and drift and fade within a second. One canvas over the whole window draws them, above
- * everything and never in the way of the pointer, and only while some are alive. They are a trace of the motion, not
- * a decoration: few, small and dim.
+ * line, a card unfolding) and drift and fade within a second. One canvas draws them, above everything and never in the
+ * way of the pointer, and only while some are alive. They are a trace of the motion, not a decoration: few, small and
+ * dim.
  */
 import { duration } from './motion'
 
@@ -25,13 +25,22 @@ const specks: Speck[] = []
 let canvas: HTMLCanvasElement | null = null
 let frame = 0
 let last = 0
-/** While a picture is made on this machine's GPU: specks keep a window-sized canvas redrawing every frame they live. */
+/** While a picture is made on this machine's GPU: specks keep their canvas redrawing every frame they live. */
 let quiet = false
 
 export function quietSparkles(on: boolean): void {
   quiet = on
 }
 
+/**
+ * The part of the window, in CSS px, the canvas covers: round the specks alive, as one over the whole window cost the
+ * compositor a window of pixels on every frame a speck lived, a picture opening in depth among them. It keeps ROOM
+ * round them so that it is seldom resized as they drift, and is fitted to them again once it is far bigger.
+ */
+let box = { x: 0, y: 0, w: 0, h: 0 }
+const ROOM = 96
+
+/** The canvas over the specks alive, drawn on in window coordinates. */
 function surface(): CanvasRenderingContext2D | null {
   if (!canvas) {
     canvas = document.createElement('canvas')
@@ -39,23 +48,37 @@ function surface(): CanvasRenderingContext2D | null {
     canvas.setAttribute('aria-hidden', 'true')
     document.body.append(canvas)
   }
+  const glow = (s: Speck) => s.size * 3
+  const left = Math.min(...specks.map((s) => s.x - glow(s)))
+  const top = Math.min(...specks.map((s) => s.y - glow(s)))
+  const right = Math.max(...specks.map((s) => s.x + glow(s)))
+  const bottom = Math.max(...specks.map((s) => s.y + glow(s)))
+  const outside = left < box.x || top < box.y || right > box.x + box.w || bottom > box.y + box.h
+  const loose = box.w > right - left + 4 * ROOM || box.h > bottom - top + 4 * ROOM
+  if (outside || loose) {
+    const x = Math.max(0, Math.floor(left - ROOM))
+    const y = Math.max(0, Math.floor(top - ROOM))
+    box = {
+      x,
+      y,
+      w: Math.max(0, Math.min(innerWidth, Math.ceil(right + ROOM)) - x),
+      h: Math.max(0, Math.min(innerHeight, Math.ceil(bottom + ROOM)) - y),
+    }
+    Object.assign(canvas.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.w}px`, height: `${box.h}px` })
+  }
   const ratio = devicePixelRatio
-  if (canvas.width !== innerWidth * ratio || canvas.height !== innerHeight * ratio) {
-    canvas.width = innerWidth * ratio
-    canvas.height = innerHeight * ratio
+  if (canvas.width !== Math.round(box.w * ratio) || canvas.height !== Math.round(box.h * ratio)) {
+    canvas.width = Math.round(box.w * ratio)
+    canvas.height = Math.round(box.h * ratio)
   }
   const context = canvas.getContext('2d')
-  context?.setTransform(ratio, 0, 0, ratio, 0, 0)
+  context?.setTransform(ratio, 0, 0, ratio, -box.x * ratio, -box.y * ratio)
   return context
 }
 
 function draw(now: number): void {
-  const context = surface()
   const dt = Math.min(0.05, (now - last) / 1000)
   last = now
-  if (!context) return
-  context.clearRect(0, 0, innerWidth, innerHeight)
-  context.globalCompositeOperation = 'lighter'
   for (let i = specks.length - 1; i >= 0; i--) {
     const s = specks[i]!
     s.age += dt
@@ -68,6 +91,19 @@ function draw(now: number): void {
     s.vy = s.vy * (1 - 1.8 * dt) - 6 * dt
     s.x += s.vx * dt
     s.y += s.vy * dt
+  }
+  if (!specks.length) {
+    frame = 0
+    // An empty canvas holds no pixels; the next specks size it afresh round themselves.
+    box = { x: 0, y: 0, w: 0, h: 0 }
+    if (canvas) canvas.width = canvas.height = 0
+    return
+  }
+  const context = surface()
+  if (!context) return
+  context.clearRect(box.x, box.y, box.w, box.h)
+  context.globalCompositeOperation = 'lighter'
+  for (const s of specks) {
     const t = s.age / s.life
     const fade = t < 0.15 ? t / 0.15 : (1 - t) / 0.85
     const twinkle = 0.65 + 0.35 * Math.sin(s.phase + s.age * 14)
@@ -79,8 +115,7 @@ function draw(now: number): void {
     context.fillStyle = glow
     context.fillRect(s.x - s.size * 3, s.y - s.size * 3, s.size * 6, s.size * 6)
   }
-  frame = specks.length ? requestAnimationFrame(draw) : 0
-  if (!frame) context.clearRect(0, 0, innerWidth, innerHeight)
+  frame = requestAnimationFrame(draw)
 }
 
 /**

@@ -727,7 +727,8 @@ test('far out, pictures become blocks and frame names keep one size on screen, a
     const far = await height()
     await zoomOut(1)
     await expect(window.locator('.node.block')).toHaveCount(2)
-    expect(Math.abs((await height()) - far)).toBeLessThan(1)
+    // Through a zoom the name grows and shrinks with the world, and takes its size back once the zoom settles.
+    await expect.poll(async () => Math.abs((await height()) - far)).toBeLessThan(1)
     // A heart is wider than a block this far out, so a liked block is outlined instead.
     await expect(window.locator('.node.block.is-liked')).toHaveCount(1)
     await expect(window.locator('.node.block .liked')).toHaveCount(0)

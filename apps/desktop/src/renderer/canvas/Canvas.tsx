@@ -5,7 +5,7 @@
  * button. Every gesture has a key or a visible control too. A page whose token may not edit pans, zooms, selects, opens
  * and compares, and nothing it does changes the project.
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { freshness, readImage, runnableModels } from '@picreation/kernel/shared/image'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import * as act from '../actions'
@@ -380,7 +380,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     <div
       ref={rootRef}
       className={`canvas${editing ? ' editing' : ''}${comparing ? ' comparing' : ''}${review ? ' reviewing' : ''}${onlyLiked ? ' only-liked' : ''}${projects.shown ? ' in-library' : ''}${mayEdit ? '' : ' read-only'}${panTool ? ' pan-tool' : ''}`}
-      style={{ perspective: PERSPECTIVE }}
+      style={{ '--perspective': `${PERSPECTIVE}px` } as CSSProperties}
       {...pointerHandlers}
       {...bring.handlers}
       onContextMenu={(e) => e.preventDefault()}
@@ -416,6 +416,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 selected={selected}
                 zoom={zoom}
                 depth={!!openNode}
+                near={scene.near}
               />
             </Mount>
             <Mount id="canvas.world.nodes" store={store} tray={markTray}>
