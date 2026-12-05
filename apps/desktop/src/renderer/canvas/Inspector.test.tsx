@@ -156,6 +156,15 @@ it('the inspector’s run button for a model not yet told where it runs says wha
   expect({ fixes: count('选择运行位置'), runs: count('生成') }).toEqual({ fixes: 2, runs: 0 })
 })
 
+it('its run button opens 运行于 even with 模型 folded, unfolding it', async () => {
+  const { page } = askingWhere()
+  await page.settle()
+  await page.click('模型')
+  const folded = page.text().includes('运行于')
+  await page.click('选择运行位置')
+  expect([folded, page.text().includes('第一次用这个模型时问一次')]).toEqual([false, true])
+})
+
 it('folding the inspector leaves a tab on the edge, and the card’s ⚙ opens it again', async () => {
   const { page } = selectedCard()
   await page.settle()

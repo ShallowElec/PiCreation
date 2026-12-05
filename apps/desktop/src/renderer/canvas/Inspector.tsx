@@ -182,7 +182,12 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
   const busy = run?.state === 'running' || run?.state === 'queued'
   const blocked = recipe ? runBlocker(backend, recipe.model) : null
   const status = blocked && !busy ? { text: blocked.reason, bad: true } : busy || run?.state === 'failed' ? statusOf(run, fresh) : null
-  const go = () => runOrFix(store, id, actions, () => choosing[1](true))
+  // The chooser is in 模型, which unfolds to show it.
+  const choose = () => {
+    store.set({ foldedSections: store.state.foldedSections.filter((n) => n !== '模型') })
+    choosing[1](true)
+  }
+  const go = () => runOrFix(store, id, actions, choose)
   const roles = inputEdges(doc, id).map((e) => e.role)
   const others = recipe ? othersOf(picks[id], recipe, backend, roles) : []
   const video = (recipe?.output ?? p.results[p.current]?.kind) === 'video'
