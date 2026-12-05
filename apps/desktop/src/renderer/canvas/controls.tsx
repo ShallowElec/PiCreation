@@ -212,15 +212,19 @@ export function Chip({
   title,
   warn,
   wide,
+  shown,
   children,
 }: {
   label: ReactNode
   title?: string
   warn?: boolean
   wide?: boolean
+  /** Whether the menu is open and how to open or close it, for a chip whose menu something else opens too. */
+  shown?: readonly [boolean, (open: boolean) => void]
   children: (close: () => void) => ReactNode
 }) {
-  const [open, setOpen] = useState(false)
+  const own = useState(false)
+  const [open, setOpen] = shown ?? own
   const [up, setUp] = useState(false)
   const root = useRef<HTMLSpanElement>(null)
   useEffect(() => {
@@ -240,7 +244,7 @@ export function Chip({
       document.removeEventListener('pointerdown', away, true)
       window.removeEventListener('keydown', key, true)
     }
-  }, [open])
+  }, [open, setOpen])
   // A menu opens below its chip, or above when it would not fit below and there is more room above, and scrolls within
   // that room rather than running off the window; one wider than the room right of its chip moves left. On the canvas
   // the camera scales it, so the room is measured on screen and divided by that scale.

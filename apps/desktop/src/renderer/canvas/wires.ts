@@ -23,6 +23,9 @@ const WIRE_HIT = 8
 const BEND = 60
 /** Straight pieces a wire is cut into to find the pointer's distance from it. */
 const PIECES = 24
+/** Screen px between the dots that travel along a wire into a running card, and the ms each takes to move that far. */
+const FLOW = 56
+const FLOW_MS = 2800
 
 /** What each input port is called; it shows the first character. 底图 is the input's name on a port, 重绘 its use. */
 export const portName: Record<Role, string> = { reference: '参考', init: '底图', control: '构图', first: '首帧', last: '尾帧' }
@@ -162,6 +165,8 @@ export interface WireState {
   drawing(): Drawing | null
   /** The tier each card is drawn at: a wire's mid-label shows only while the card it feeds is drawn in full. */
   tierOf(id: string): Tier | undefined
+  /** The cards a run is under way in, whose wires show what they take flowing in; none while nothing may move. */
+  flowing: ReadonlySet<string>
 }
 
 /** The colours a wire is drawn in, from the page's tokens. */
@@ -185,6 +190,7 @@ export class Wires {
     wire: null,
     drawing: () => null,
     tierOf: () => undefined,
+    flowing: new Set(),
   }
   private hovered: string | null = null
   private camera: Camera = { x: 0, y: 0, z: 1 }
@@ -232,21 +238,25 @@ export class Wires {
     const corner = toWorld(camera, { x: 0, y: 0 })
     const seen = { ...corner, w: ctx.canvas.width / ratio / z, h: ctx.canvas.height / ratio / z }
     ctx.lineCap = 'round'
-    const stroke = (c: Curve, colour: string, px: number, dash: number[] = []) => {
+    const stroke = (c: Curve, colour: string, px: number, dash: number[] = [], offset = 0) => {
       ctx.beginPath()
       ctx.moveTo(c[0].x, c[0].y)
       ctx.bezierCurveTo(c[1].x, c[1].y, c[2].x, c[2].y, c[3].x, c[3].y)
       ctx.strokeStyle = colour
       ctx.lineWidth = px / z
       ctx.setLineDash(dash.map((d) => d / z))
+      ctx.lineDashOffset = offset / z
       ctx.stroke()
     }
+    // Dashes of no length are round dots; a falling offset moves them along the wire, from its start to its end.
+    const flow = FLOW * (1 - (performance.now() % FLOW_MS) / FLOW_MS)
     const drawing = this.state.drawing()
     const drawn = this.drawn()
     for (const { line, curve } of drawn) {
       if (line.id === drawing?.rewire || !intersects(curveBox(curve), seen)) continue
       const lit = this.lit(line)
       stroke(curve, `oklch(${lit ? tokens.lit : tokens.rest} ${roleHue[line.role]})`, lit ? 2.5 : 1.5, line.real ? [] : [6, 5])
+      if (line.real && this.state.flowing.has(line.to)) stroke(curve, `oklch(${tokens.lit} ${roleHue[line.role]})`, 3, [0, FLOW], flow)
     }
     const from = drawing && this.state.rectOf(drawing.from)
     if (drawing && from) {
@@ -262,6 +272,12 @@ export class Wires {
       const middle = toScreen(camera, wireMiddle(curve))
       label.style.transform = `translate(${middle.x}px, ${middle.y}px)`
     }
+  }
+
+  /** Whether a wire runs into a card a run is under way in, so the wires must be painted again on the next frame. */
+  flows(): boolean {
+    const { lines, flowing } = this.state
+    return flowing.size > 0 && lines.some((l) => l.real && flowing.has(l.to))
   }
 
   /** The wire under screen point `p`, the nearest within WIRE_HIT px; null when none is. */

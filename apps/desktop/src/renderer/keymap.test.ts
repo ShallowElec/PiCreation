@@ -174,7 +174,7 @@ describe('changing a chord', () => {
     ['another command’s however its modifiers are ordered and cased', 'tidy', 'Mod+Shift+g', '取消编组'],
     ['a selection command’s, as the selection comes with the canvas', 'minimap', 'L', '喜欢所选图片'],
     ['a canvas command’s, which the selection would take', 'like', 'N', '下一组'],
-    ['none for a chord only another mode uses', 'like', 'ArrowRight', undefined],
+    ['none for a chord only another mode uses', 'like', 'ArrowDown', undefined],
     ['none for the command’s own chord', 'minimap', 'M', undefined],
   ])('a chord a command would take is held by %s', (_, command, chord, holder) => {
     expect(holderOf(APP_KEYS, command, chord, EVERY_CONTEXT)?.label).toBe(holder)

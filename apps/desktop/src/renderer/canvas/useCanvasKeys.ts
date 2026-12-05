@@ -169,6 +169,13 @@ type KeyHandler = 'handlers' | 'runCommand' | 'closeDepth' | 'leaveLibrary' | 'd
 export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
   const { store, view, doc, scene, projects, edgeSelected, setEdgeSelected, setSelection, focusLayer, navigation, center } = t
   const { selected, solo, byId, frameById, items, cards } = scene
+  /** Shows the selected card's result `by` places on from the one it shows, stopping at either end. */
+  const stepResult = (by: number) => {
+    const p = solo ? byId.get(solo)?.p : undefined
+    if (!store.state.preferences.canvas2d || !solo || !p || store.state.focus.edit) return
+    const next = p.current + by
+    if (next >= 0 && next < p.results.length) void act.setCurrent(solo, next)
+  }
   return {
     handlers: {
       undo: () => void act.undo(),
@@ -225,6 +232,8 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
         })
         void act.like(store, ids, !all)
       },
+      previousResult: () => stepResult(-1),
+      nextResult: () => stepResult(1),
       export: () => openDelivery(store, 'export', [...selected]),
       variant: () => solo && t.variant(solo),
       group: () => t.group(),

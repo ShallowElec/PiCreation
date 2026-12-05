@@ -1,0 +1,413 @@
+/**
+ * What a node card of the 2D canvas holds besides its picture: the prompt as a field and the control row of what most
+ * runs need, shown while the pointer is on the card or it is the one picture selected; the results strip and the run
+ * button, only for the one selected; and a failed run's reason with what fixes it, always. Each part reads the backend
+ * and the project itself, and only while it is mounted, so the cards nobody is working on read neither.
+ */
+import { thumbUrl, type RunState } from '@picreation/kernel/shared/api'
+import {
+  fitChange,
+  inputEdges,
+  money,
+  placeOf,
+  placesOf,
+  readImage,
+  stillOf,
+  type Freshness,
+  type ImageParams,
+  type Provenance,
+  type Recipe,
+} from '@picreation/kernel/shared/image'
+import { readiness } from '@picreation/kernel/shared/readiness'
+import type { ReactNode } from 'react'
+import * as act from '../actions'
+import type { ModelPick } from '../actions'
+import { api } from '../bridge'
+import { Again, Alert, ChevronDown, Close, Generate, Globe, Heart, Machine, Minus, Models, Monitor, Plus, Settings } from '../icons'
+import { tierName } from '../labels'
+import { placeAt } from '../places/places'
+import { useKeyOf } from '../registry'
+import { useStore, type Store } from '../store'
+import { Chip, Text } from './controls'
+import { useCheck } from './hooks/useCheck'
+import type { NodeActions } from './ImageNode'
+import { ModelMenu, PlaceChooser, placeName, runBlocker, type PlaceBlocker } from './ModelPicker'
+import { checked, DurationItems, othersOf, ReadinessChip, runLabel, shapeOf, SizeItems, TierItems, type Estimated } from './RecipeBar'
+import { RunStatus } from './RunStatus'
+
+/** What a card does that the canvas knows how: run a picture as its run button does, and review its results. */
+export interface CardActions extends NodeActions {
+  review(id: string): void
+}
+
+/**
+ * The width, in world px, each part of the control row reads well at: the stepper, 模型 and 运行于 at the least they
+ * shrink to, 档位, 比例 or 时长, ⚙, and the run button with its word and estimate. The row is one row only on a card
+ * that holds them all, gaps and padding included; on a narrower one 模型 and 运行于 take the first row of two. A second
+ * row too narrow still drops the run button's word, which its icon and tooltip still say, before its estimate.
+ */
+const READS = { count: 68, model: 72, place: 72, tier: 40, shape: 48, more: 26, run: 120 }
+/** The gap between two parts of the row, and the card's padding on both sides of it. */
+const GAP = 6
+const PAD = 24
+/** Whether parts of `widths` fit in one row of a card `w` wide. */
+const fits = (widths: (number | false)[], w: number) => {
+  const shown = widths.filter((n) => n !== false)
+  return shown.reduce((a, b) => a + b, 0) + GAP * (shown.length - 1) + PAD <= w
+}
+/** The most results the strip shows, the newest; 全部 reviews them all. */
+const STRIP = 8
+/** How many pictures or clips one run may make. */
+const MOST = 4
+
+/** The estimate on the run button: what a run costs where it is priced, else about how long it takes. */
+function estimateText(e: Estimated | null): string | null {
+  if (e?.costs.length) return e.costs.map(money).join(' + ')
+  return e?.seconds === undefined ? null : `≈${Math.max(1, Math.round(e.seconds))}秒`
+}
+
+/** What a blocked run's button says in place of its estimate, by what fixes it. */
+const BLOCKED: Record<PlaceBlocker['fix'], string> = { choose: '选择运行位置', key: '填密钥', engine: '引擎未启动' }
+
+/**
+ * What every way a card runs its picture does, its run button, Enter in its prompt and 重试 alike: it runs, or, while
+ * where the picture runs keeps it from running, goes to what fixes that: the 运行于 chooser, which `choose` opens, or the
+ * settings of the platform or engine.
+ */
+export function runOrFix(store: Store, id: string, actions: CardActions, choose: () => void): void {
+  const recipe = readImage(store.state.doc.nodes[id])?.recipe
+  const blocked = recipe && runBlocker(store.state.backend, recipe.model)
+  if (!blocked) actions.run(id)
+  else if (blocked.fix === 'choose') choose()
+  else store.set({ place: placeAt('engine', blocked.plugin) })
+}
+
+/** The prompt of the one picture selected, to edit: Enter makes it, Shift+Enter breaks the line, Esc leaves the field. */
+export function PromptField({ store, id, recipe, run }: { store: Store; id: string; recipe: Recipe; run?: () => void }) {
+  return (
+    <Text
+      className="card2d-field"
+      value={recipe.prompt}
+      placeholder="描述这张图，回车生成"
+      onCommit={(prompt) => void act.setRecipe(store, id, { prompt })}
+      onSubmit={(prompt) => void act.setRecipe(store, id, { prompt }).then(run)}
+      onEscape={() => (document.activeElement as HTMLElement | null)?.blur()}
+    />
+  )
+}
+
+/** The 模型 chip's menu, which reads the project and the library only while it is open. */
+function ModelChoice({ store, id, recipe, close }: { store: Store; id: string; recipe: Recipe; close(): void }) {
+  const doc = useStore(store, (s) => s.doc)
+  const backend = useStore(store, (s) => s.backend)
+  const library = useStore(store, (s) => s.models.models)
+  const gpu = useStore(store, (s) => s.gpu)
+  return (
+    <ModelMenu
+      store={store}
+      doc={doc}
+      info={backend}
+      library={library}
+      gpu={gpu}
+      recipe={recipe}
+      roles={inputEdges(doc, id).map((e) => e.role)}
+      fit={(patch) => void act.setRecipe(store, id, fitChange(recipe, patch, backend))}
+      close={close}
+      onKeys={(plugin) => {
+        close()
+        store.set({ place: placeAt('engine', plugin) })
+      }}
+    />
+  )
+}
+
+/** The 运行于 chip's menu, likewise. */
+function PlaceChoice({ store, recipe, close }: { store: Store; recipe: Recipe; close(): void }) {
+  const doc = useStore(store, (s) => s.doc)
+  const backend = useStore(store, (s) => s.backend)
+  const library = useStore(store, (s) => s.models.models)
+  const gpu = useStore(store, (s) => s.gpu)
+  return (
+    <PlaceChooser
+      store={store}
+      info={backend}
+      doc={doc}
+      library={library}
+      gpu={gpu}
+      model={recipe.model}
+      tier={recipe.tier}
+      ask={placeOf(backend, recipe.model) === undefined}
+      choose={(b) => void api.runOn(recipe.model, b).then(close, act.failed)}
+      onKeys={(plugin) => {
+        close()
+        store.set({ place: placeAt('engine', plugin) })
+      }}
+    />
+  )
+}
+
+/**
+ * A chip's value, cut short with an ellipsis rather than wrapped, after its icon and, on 模型 and 运行于, before the
+ * chevron; the short ones go without, as the design draws them, which leaves them their value's room.
+ */
+const Value = ({ icon, children, short }: { icon?: ReactNode; children: ReactNode; short?: boolean }) => (
+  <>
+    {icon}
+    <span className="card2d-value">{children}</span>
+    {!short && <ChevronDown />}
+  </>
+)
+
+/**
+ * The control row: 张数, 模型, 运行于, 档位 (for a model that has tiers), 比例 or, for a video, 时长, ⚙, and `run` at the
+ * end. On a card too narrow for all of them in one row (READS) it is two: 模型 and 运行于, then the rest. `choosing`
+ * opens and closes the 运行于 chooser, which a run that must first be told where opens.
+ */
+export function ControlRow({
+  store,
+  id,
+  recipe,
+  w,
+  run,
+  choosing,
+}: {
+  store: Store
+  id: string
+  recipe: Recipe
+  w: number
+  run?: ReactNode
+  choosing?: readonly [boolean, (open: boolean) => void]
+}) {
+  const backend = useStore(store, (s) => s.backend)
+  const model = backend.models.find((m) => m.id === recipe.model)
+  const at = placeOf(backend, recipe.model)
+  const where = at === undefined ? undefined : backend.backends.find((b) => b.id === at)
+  const blocked = runBlocker(backend, recipe.model)
+  const set = (patch: Partial<Recipe>) => void act.setRecipe(store, id, patch)
+  const video = recipe.output === 'video'
+  const unit = video ? '段' : '张'
+  const modelName = model?.name ?? (recipe.model || '未选')
+  const place = at === undefined ? '选择运行位置' : placeName(backend, at).name
+  const kind = where?.machine ? <Machine /> : where?.cloud ? <Globe /> : <Monitor />
+  const placed = at !== undefined || placesOf(backend, recipe.model).length > 0
+  const tiered = !!model && model.tiers.length > 1
+  const shared = (
+    <span className="card2d-shared">
+      <Chip label={<Value icon={<Models />}>{modelName}</Value>} title={`模型：${modelName}`} wide>
+        {(close) => <ModelChoice store={store} id={id} recipe={recipe} close={close} />}
+      </Chip>
+      {placed && (
+        <Chip
+          label={<Value icon={kind}>{place}</Value>}
+          title={blocked?.reason ?? `运行于：${place}`}
+          warn={!!blocked}
+          wide
+          {...(choosing ? { shown: choosing } : {})}
+        >
+          {(close) => <PlaceChoice store={store} recipe={recipe} close={close} />}
+        </Chip>
+      )}
+    </span>
+  )
+  const count = (
+    <span className="card2d-count-step" title={`每次生成几${unit}`}>
+      <button aria-label={`少一${unit}`} disabled={recipe.count <= 1} onClick={() => set({ count: recipe.count - 1 })}>
+        <Minus />
+      </button>
+      <b>{recipe.count}</b>
+      <button aria-label={`多一${unit}`} disabled={recipe.count >= MOST} onClick={() => set({ count: recipe.count + 1 })}>
+        <Plus />
+      </button>
+    </span>
+  )
+  const tier = tiered && (
+    <Chip label={<Value short>{tierName(recipe.tier)}</Value>} title={`档位：${tierName(recipe.tier)}，质量和速度`}>
+      {(close) => <TierItems model={model} recipe={recipe} set={set} close={close} />}
+    </Chip>
+  )
+  // A video's length takes its shape's place on the card; ⚙ still changes its shape.
+  const shape = video ? (
+    <Chip label={<Value short>{`${recipe.duration} 秒`}</Value>} title={`视频时长 ${recipe.duration} 秒`}>
+      {(close) => <DurationItems model={model} recipe={recipe} set={set} close={close} />}
+    </Chip>
+  ) : (
+    <Chip label={<Value short>{shapeOf(recipe.width, recipe.height)}</Value>} title={`尺寸 ${recipe.width}×${recipe.height}`}>
+      {(close) => <SizeItems model={model} recipe={recipe} set={set} close={close} />}
+    </Chip>
+  )
+  const more = (
+    <button className="card2d-icon" aria-label="更多设置：种子、不要出现、对比和细节" onClick={() => store.set({ fullBar: true })}>
+      <Settings />
+    </button>
+  )
+  // The run button counts whether it shows or not, so a card keeps its rows as it is selected or left.
+  const rest = [READS.count, tiered && READS.tier, READS.shape, READS.more, READS.run]
+  // The first row is laid out apart from the rest, so the second never borrows its leftover width.
+  return fits([READS.model, placed && READS.place, ...rest], w) ? (
+    <div className="card2d-row">
+      {count}
+      {shared}
+      {tier}
+      {shape}
+      {more}
+      {run}
+    </div>
+  ) : (
+    <>
+      <div className="card2d-row">{shared}</div>
+      <div className={fits(rest, w) ? 'card2d-row' : 'card2d-row tight'}>
+        {count}
+        {tier}
+        {shape}
+        {more}
+        {run}
+      </div>
+    </>
+  )
+}
+
+/**
+ * The control row of the one picture selected, on a page that may run: its run button with the estimate of every model
+ * a run makes it with, the recipe's own and `also` as the bar picked them; none while a run is under way. A warn chip
+ * takes the estimate's place while something keeps the recipe from running: where it runs, which the button then goes
+ * to fix (`go`), what it lacks, in a menu that gets each, or the backend's refusal.
+ */
+export function SoloControls({
+  store,
+  id,
+  recipe,
+  w,
+  made,
+  run,
+  freshness,
+  also,
+  go,
+  choosing,
+}: {
+  store: Store
+  id: string
+  recipe: Recipe
+  w: number
+  /** Where the current result came from, which tells the files the recipe needs by their hashes. */
+  made: Provenance | undefined
+  run: RunState | undefined
+  freshness: Freshness
+  also: ModelPick[] | undefined
+  go(): void
+  choosing: readonly [boolean, (open: boolean) => void]
+}) {
+  const doc = useStore(store, (s) => s.doc)
+  const backend = useStore(store, (s) => s.backend)
+  const library = useStore(store, (s) => s.models.models)
+  const plugins = useStore(store, (s) => s.plugins.plugins)
+  const others = othersOf(
+    also,
+    recipe,
+    backend,
+    inputEdges(doc, id).map((e) => e.role),
+  )
+  const check = useCheck(store, id, others)
+  const key = useKeyOf(store)
+  const blocked = runBlocker(backend, recipe.model)
+  const ready = readiness(recipe, backend, library, plugins, made)
+  const needs = !blocked && ready && 'needs' in ready ? ready : null
+  const refusal = check?.find((c) => !c.result.ok)?.result.reason
+  const estimate = blocked || needs || refusal ? null : estimateText(checked(check, recipe.count))
+  const label = runLabel(run, freshness)
+  const busy = run?.state === 'running' || run?.state === 'queued'
+  const compared = others.length ? `，另用 ${others.length} 个模型对比` : ''
+  const button = !busy && (
+    <span className={`card2d-go${blocked ? ' blocked' : ''}`}>
+      <button className="card2d-run" title={blocked?.reason ?? refusal ?? `${label}${compared} ${key('run')}`} onClick={go}>
+        {label === '生成' ? <Generate /> : <Again />}
+        {/* A blocked run does not run, so its button says only what it goes to fix. */}
+        {!blocked && <span className="card2d-value">{label}</span>}
+        {estimate && <span className="card2d-estimate">{estimate}</span>}
+        {(blocked || refusal) && <span className="card2d-warn">{blocked ? BLOCKED[blocked.fix] : '无法运行'}</span>}
+      </button>
+      {needs && <ReadinessChip store={store} state={needs} onUse={() => void (needs.fill && act.setRecipe(store, id, needs.fill))} />}
+    </span>
+  )
+  return <ControlRow store={store} id={id} recipe={recipe} w={w} run={button} choosing={choosing} />
+}
+
+/** The results of the one picture selected, newest last: a click shows one on the canvas, 全部 reviews them all. */
+export function ResultsStrip({ id, p, mayEdit, review }: { id: string; p: ImageParams; mayEdit: boolean; review(): void }) {
+  const shown = p.results.map((r, i) => ({ r, i, still: stillOf(r) })).slice(-STRIP)
+  return (
+    <div className="card2d-strip">
+      {shown.map(({ r, i, still }) => (
+        <button
+          key={r.asset + i}
+          className={i === p.current ? 'current' : undefined}
+          disabled={!mayEdit}
+          aria-label={`第 ${i + 1} ${r.kind === 'video' ? '段' : '张'}${r.liked ? '，喜欢' : ''}`}
+          onClick={() => void act.setCurrent(id, i)}
+        >
+          {still ? <img src={thumbUrl(still)} alt="" draggable={false} /> : <span className="thumb-empty" />}
+          {r.liked && <Heart filled />}
+        </button>
+      ))}
+      <button className="card2d-all" aria-label={`检阅全部 ${p.results.length} 个结果`} onClick={review}>
+        全部 {p.results.length}
+      </button>
+    </div>
+  )
+}
+
+/** The heart on the picture under the pointer, which likes it or takes the like back. */
+export function LikeButton({ store, id, liked }: { store: Store; id: string; liked: boolean }) {
+  const key = useKeyOf(store)
+  return (
+    <button
+      className={`card2d-like${liked ? ' on' : ''}`}
+      aria-label={`${liked ? '取消喜欢' : '喜欢'} ${key('like')}`}
+      onClick={() => void act.like(store, [id], !liked)}
+    >
+      <Heart filled={liked} />
+    </button>
+  )
+}
+
+/** A failed run: why, in a sentence, then 重试 and what the kernel offers to fix it, for a page that may run. */
+export function Failed({
+  store,
+  id,
+  run,
+  mayRun,
+  actions,
+  retry,
+}: {
+  store: Store
+  id: string
+  run: Extract<RunState, { state: 'failed' }>
+  mayRun: boolean
+  actions: CardActions
+  /** Runs it again as the card's run button does. */
+  retry(): void
+}) {
+  return (
+    <div className="card2d-error">
+      <Alert />
+      <RunStatus
+        store={store}
+        status={{ text: run.message, bad: true }}
+        run={run}
+        className="card2d-reason"
+        {...(mayRun ? { onFix: (i: number) => actions.fix(id, i) } : {})}
+      />
+      {mayRun && (
+        <button className="chip card2d-retry" onClick={retry}>
+          重试
+        </button>
+      )}
+    </div>
+  )
+}
+
+/** Cancels a run that waits or is under way. */
+export const CancelRun = ({ id, actions }: { id: string; actions: CardActions }) => (
+  <button className="card2d-icon" aria-label="取消" onClick={() => actions.cancel(id)}>
+    <Close />
+  </button>
+)

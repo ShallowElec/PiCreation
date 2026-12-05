@@ -115,6 +115,7 @@ function painted(lines: Line[], state: Partial<WireState> = {}, camera: Camera =
     wire: null,
     drawing: () => null,
     tierOf: () => 'full',
+    flowing: new Set(),
     ...state,
   })
   const strokes: { colour: string; width: number; dashed: boolean }[] = []
@@ -177,4 +178,18 @@ it('labels the wire hovered, and the one selected, only while the card it feeds 
   wires.hover(wireMiddle(wireCurve(outputPort(rects.a as Rect), inputPort(b.rect, 'reference'))))
   const far = painted([line('e1', 'a', 'reference')], { wire: 'e1', tierOf: () => 'compact' })
   expect([wires.labelled(), far.wires.labelled()]).toEqual(['e2 e1', ''])
+})
+
+it('a wire into a card a run is under way in carries dots along it, and keeps the ground painting until none does', () => {
+  const lines = [line('e1', 'a', 'reference'), line('d', 'c', 'init', false)]
+  const running = painted(lines, { flowing: new Set(['b']) })
+  const idle = painted(lines)
+  expect({ strokes: running.strokes, flows: [running.wires.flows(), idle.wires.flows()] }).toEqual({
+    strokes: [
+      { colour: 'oklch(R 265)', width: 1.5, dashed: false },
+      { colour: 'oklch(L 265)', width: 3, dashed: true },
+      { colour: 'oklch(R 40)', width: 1.5, dashed: true },
+    ],
+    flows: [true, false],
+  })
 })
