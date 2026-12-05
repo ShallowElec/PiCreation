@@ -127,7 +127,7 @@ function PictureCardView({ store, id, rect, tier, thumb, selected, freshness, dr
   const video = (p.recipe?.output ?? result?.kind) === 'video'
   const className =
     `node card2d${selected ? ' selected' : ''}${liked ? ' is-liked' : ''}${dimmed ? ' dimmed' : ''}${agent ? ' by-agent' : ''}` +
-    `${runClass(run)}${!clip && seeThrough(p, result?.asset) ? ' see-through' : ''}`
+    `${runClass(run)}${!clip && seeThrough(p, result?.asset) ? ' see-through' : ''}${drop ? ' dropping' : ''}`
   const dropHue = drop && !drop.blockers[drop.zone] ? ({ '--hue': roleHue[drop.zone] } as CSSProperties) : undefined
   const ring = pulse && <PulseRing key={pulse.n} pulse={pulse} />
   const media = { height: rect.h }
@@ -195,9 +195,13 @@ function PictureCardView({ store, id, rect, tier, thumb, selected, freshness, dr
                 <i style={{ width: `${run.state === 'running' ? Math.round(run.progress * 100) : 0}%` }} />
               </span>
             )}
-            {drop && <Sockets drop={drop} output={p.recipe?.output ?? 'image'} />}
           </div>
           {tier === 'full' && <Prompt p={p} />}
+          {drop && (
+            <div className="card2d-sockets" style={media}>
+              <Sockets drop={drop} output={p.recipe?.output ?? 'image'} />
+            </div>
+          )}
           <span className="card2d-out" style={{ top: rect.h / 2 }} data-port={id} title="拖到另一张图上作为它的输入，拖到空白处用它画新图">
             {video ? <Film /> : <Picture />}
           </span>

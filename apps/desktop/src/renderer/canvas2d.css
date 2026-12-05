@@ -73,6 +73,15 @@
   z-index: 1;
 }
 
+/*
+ * A line or file being dragged onto the card: its sockets' labels keep their size on screen and reach out left of it
+ * as far as the zoom makes them, past what the card's own paint would keep, and over the cards beside it.
+ */
+.node.card2d.dropping {
+  z-index: 2;
+  contain: layout style;
+}
+
 /* Twice as large at `compact`, where the card is 110–220 px wide on screen, so its name still reads. */
 .card2d[data-tier='compact'] .card2d-title {
   --t: 2;
@@ -206,6 +215,14 @@
 
 .card2d.see-through .card2d-media {
   background: repeating-conic-gradient(oklch(0.27 0.008 64) 0 25%, oklch(0.21 0.008 64) 0 50%) 0 0 / 16px 16px;
+}
+
+/* The sockets sit along the media's left edge, outside the media, which clips what it holds. */
+.card2d-sockets {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
 }
 
 .card2d-media img,
