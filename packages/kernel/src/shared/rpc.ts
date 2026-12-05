@@ -68,7 +68,7 @@ export type Handlers<T extends CallTable> = {
 }
 
 /**
- * `call('manage', z.string(), absolutePath('项目文件夹')).returns<void>()`: a call that needs the scope `manage`, takes
+ * `call('own', z.string(), absolutePath('项目文件夹')).returns<void>()`: a call that needs the scope `own`, takes
  * two arguments and answers nothing.
  */
 export function call<const A extends Schemas>(scope: Needs, ...args: A): { returns<R = void>(): CallDef<A, R> } {

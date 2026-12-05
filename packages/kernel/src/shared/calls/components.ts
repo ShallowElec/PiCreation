@@ -7,9 +7,9 @@ const componentId = z.string()
 
 export const componentsCalls = {
   /** Downloads a runtime, or its update; resolves when it is done. */
-  componentInstall: call('manage', componentId).returns(),
+  componentInstall: call('admin', componentId).returns(),
   /** Deletes what the app downloaded of a runtime. */
-  componentRemove: call('manage', componentId).returns(),
+  componentRemove: call('admin', componentId).returns(),
   /** Looks on the machine again and asks for newer versions. */
-  componentCheck: call('manage').returns(),
+  componentCheck: call('admin').returns(),
 } satisfies CallTable

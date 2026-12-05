@@ -70,16 +70,16 @@ export const ADMIN_CALLS = {
    * Makes a token; the token is in this answer only and never stored. An agent's comes with how its MCP client reaches
    * the kernel, when the kernel knows (the CLI serving it does).
    */
-  'tokens.create': call('manage', tokenRequestSchema).returns<{ principal: Principal; token: string; mcp?: McpLaunch }>(),
-  'tokens.list': call('manage').returns<Principal[]>(),
-  'tokens.revoke': call('manage', z.strictObject({ id: z.string() })).returns(),
+  'tokens.create': call('admin', tokenRequestSchema).returns<{ principal: Principal; token: string; mcp?: McpLaunch }>(),
+  'tokens.list': call('admin').returns<Principal[]>(),
+  'tokens.revoke': call('admin', z.strictObject({ id: z.string() })).returns(),
   /** Makes a one-time code a device redeems at `/pair` for a token of kind `device`; see `Principals.startPairing`. */
-  'pair.start': call('manage', pairRequestSchema).returns<{ code: string; expiresAt: number; urls: string[] }>(),
-  'remote.get': call('manage').returns<RemoteState>(),
+  'pair.start': call('admin', pairRequestSchema).returns<{ code: string; expiresAt: number; urls: string[] }>(),
+  'remote.get': call('admin').returns<RemoteState>(),
   /** Changes what is given and opens, moves or closes the network listener to match, without restarting the kernel. */
-  'remote.set': call('manage', remoteSettingsSchema.partial()).returns<RemoteState>(),
+  'remote.set': call('admin', remoteSettingsSchema.partial()).returns<RemoteState>(),
   /** Takes every library project above format `to` down to it before an older app is installed; see `Projects.downgrade`. */
-  'projects.downgrade': call('manage', z.strictObject({ to: z.int().nonnegative(), force: z.boolean().optional() })).returns<
+  'projects.downgrade': call('admin', z.strictObject({ to: z.int().nonnegative(), force: z.boolean().optional() })).returns<
     { dir: string; name: string; lost: string[] }[]
   >(),
 } satisfies CallTable

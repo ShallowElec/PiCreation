@@ -48,7 +48,7 @@ import { placeAt } from '../places/places'
 import { useKeyOf } from '../registry'
 import { shell } from '../shell'
 import { holds, useStore, type Store } from '../store'
-import { CountBadge, Chip as Tag } from '../ui/labels'
+import { CountBadge, Chip as Tag, Unavailable } from '../ui/labels'
 import { Chip, MenuItem, NumberField, Text } from './controls'
 import { useCheck, type ModelCheck } from './hooks/useCheck'
 import { useCardContent, useDetailLayers, useSummaries } from './Layers'
@@ -551,6 +551,7 @@ const shortHash = (ref: ModelRef) => ref.autov2 ?? (ref.sha256 ? autoV2(ref.sha2
 function NeedRow({ store, need, onUse }: { store: Store; need: Need; onUse: () => void }) {
   const [note, setNote] = useState<string | null>(null)
   const backend = useStore(store, (s) => s.backend)
+  const mayAdmin = useStore(store, (s) => holds(s, 'admin'))
   const remote = need.kind !== 'plugin' && need.here === 'remote' ? need.machines : []
   const { machines } = useMachines(store, remote.length > 0)
   /** A remote place by its machine's name, or by its backend's where that machine has two that offer the model. */
@@ -568,13 +569,22 @@ function NeedRow({ store, need, onUse }: { store: Store; need: Need; onUse: () =
       {label}
     </button>
   )
+  // Downloading a model and turning a plugin on change the machine: a page that may not shows where they would be.
+  const machineLink = (label: string, onClick: () => void) =>
+    mayAdmin ? (
+      link(label, onClick)
+    ) : (
+      <Unavailable look="link" reason="admin">
+        {label}
+      </Unavailable>
+    )
   const quiet = (text: string) => <span className="quiet-inline">{text}</span>
   const action =
     need.kind === 'plugin' ? (
       need.state === 'missing' ? (
         <CatalogInstall store={store} plugin={need.id} />
       ) : need.state === 'off' || need.state === 'struck' ? (
-        link('启用', () => void api.enablePlugin(need.id, true).catch(act.failed))
+        machineLink('启用', () => void api.enablePlugin(need.id, true).catch(act.failed))
       ) : (
         quiet(PLUGIN_STATE[need.state])
       )
@@ -590,12 +600,12 @@ function NeedRow({ store, need, onUse }: { store: Store; need: Need; onUse: () =
             })}
           </Fragment>
         ))}
-        {hash && link('下载', () => void get(need.ref))}
+        {hash && machineLink('下载', () => void get(need.ref))}
       </>
     ) : need.here === 'library' ? (
       quiet('本机已有，后端尚未提供')
     ) : hash ? (
-      link('下载', () => void get(need.ref))
+      machineLink('下载', () => void get(need.ref))
     ) : (
       quiet('没有记下哈希，无法查找')
     )

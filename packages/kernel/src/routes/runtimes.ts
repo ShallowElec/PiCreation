@@ -72,7 +72,7 @@ export function runtimesRoutes({
       const fix = session.runs.fix(node, index)
       if (!fix) throw new KernelError('not-found', '这个修复已经不能用了')
       const { action } = fix
-      requireScope(ctx.principal, action.kind === 'recipe' ? 'edit' : 'manage')
+      requireScope(ctx.principal, action.kind === 'recipe' ? 'edit' : 'admin')
       // The model takes a while to get there, so the run is not tried again now; the download shows in the list.
       if (action.kind === 'machineDownload') return void (await machineModels.download(action.machine, action.model))
       if (action.kind === 'machineCard') throw new KernelError('refused', '这个修复要在机器的卡片上改')

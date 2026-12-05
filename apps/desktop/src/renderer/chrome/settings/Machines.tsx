@@ -114,14 +114,14 @@ export function useNow(ticking: boolean): number {
   return now
 }
 
-/** The machines, asked for once while the page has none, `wanted` them and may manage them (a viewer is refused), and again after a failed ask on request. */
+/** The machines, asked for once while the page has none, `wanted` them and may administer them (a viewer is refused), and again after a failed ask on request. */
 export function useMachines(store: Store, wanted = true) {
   const machines = useStore(store, (s) => s.machines)
   const [error, setError] = useState<string | null>(null)
   const [asked, setAsked] = useState(0)
-  const manage = useStore(store, (s) => holds(s, 'manage'))
+  const mayAdmin = useStore(store, (s) => holds(s, 'admin'))
   useEffect(() => {
-    if (machines !== null || !wanted || !manage) return
+    if (machines !== null || !wanted || !mayAdmin) return
     let gone = false
     setError(null)
     api.machinesList().then(
@@ -132,7 +132,7 @@ export function useMachines(store: Store, wanted = true) {
     return () => {
       gone = true
     }
-  }, [machines, store, asked, wanted, manage])
+  }, [machines, store, asked, wanted, mayAdmin])
   return { machines, error, again: () => setAsked(asked + 1) }
 }
 

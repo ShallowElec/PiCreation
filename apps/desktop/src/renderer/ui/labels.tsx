@@ -1,11 +1,11 @@
 /**
  * The kit's small labels: what a thing is (Chip), how many (CountBadge), how it stands (StatusDot, Status), a value
  * under its name (Stat), the surface they sit on (Card), what a page with nothing on it yet says (Empty), and a control
- * only the desktop app has (DesktopOnly). Pages show information with these instead of joining
- * words with 「·」, and never restyle them locally.
+ * that cannot be used here and why (Unavailable). Pages show information with these instead of joining words with
+ * 「·」, and never restyle them locally.
  */
 import type { ReactNode } from 'react'
-import { Monitor } from '../icons'
+import { Machine, Monitor } from '../icons'
 
 /** The meaning a label's colour carries. `accent` is the star's own light: what is chosen or the app's own. */
 export type Tone = 'neutral' | 'ok' | 'warn' | 'danger' | 'info' | 'video' | 'accent'
@@ -93,41 +93,56 @@ export const Empty = ({ title, text, children }: { title: string; text: string; 
 )
 
 /**
- * A control only the desktop app can carry out, as a page in a browser shows it: where it would be, greyed out, with a
- * monitor badge and a tip that says it needs the desktop app, and `why` when one clause helps. Left out instead, it
- * would leave the person unsure whether the app has it at all. It is `aria-disabled` rather than `disabled`, which would
- * take it out of the tab order and so keep its tip from the keyboard. `look` is the class of the control it stands for
- * (`icon-button`, `link`, a field's `pref-input`); `label` names one that shows only an icon or nothing. `tip`
- * replaces what it needs, which is also what a screen reader is told beyond the label; `lead` goes before it in the
- * visible tip where the control's own tip says something first, such as where a file is.
+ * Why a control is shown but cannot be used here: `desktop`, only the desktop app can carry it out, as in a browser;
+ * `admin`, it changes the machine, and the page's token may not.
  */
-export function DesktopOnly({
+export type UnavailableReason = 'desktop' | 'admin'
+
+const UNAVAILABLE: Record<UnavailableReason, { says: string; Badge: (props: { size?: number }) => ReactNode }> = {
+  desktop: { says: '需要桌面应用', Badge: Monitor },
+  admin: { says: '由服务器管理员管理', Badge: Machine },
+}
+
+/**
+ * A control that cannot be used here, as a page shows it: where it would be, greyed out, with the badge of its
+ * `reason` and a tip that says it, and `why` when one clause helps. Left out instead, it would leave the person unsure
+ * whether the app has it at all. It is `aria-disabled` rather than `disabled`, which would take it out of the tab order
+ * and so keep its tip from the keyboard. `look` is the class of the control it stands for (`icon-button`, `link`, a
+ * field's `pref-input`); `label` names one that shows only an icon or nothing. `tip` replaces what the reason says,
+ * which is also what a screen reader is told beyond the label; `lead` goes before it in the visible tip where the
+ * control's own tip says something first, such as where a file is.
+ */
+export function Unavailable({
   look,
+  reason = 'desktop',
   label,
   why,
-  tip = why ? `需要桌面应用：${why}` : '需要桌面应用',
+  tip,
   lead,
   children,
 }: {
   look: string
+  reason?: UnavailableReason
   label?: string
   why?: string
   tip?: string
   lead?: string
   children?: ReactNode
 }) {
+  const { says, Badge } = UNAVAILABLE[reason]
+  const told = tip ?? (why ? `${says}：${why}` : says)
   return (
     <button
       type="button"
-      className={`${look} desktop-only`}
+      className={`${look} unavailable`}
       aria-disabled="true"
       aria-label={label}
-      aria-description={tip}
-      data-tip={lead ? `${lead}；${tip}` : tip}
+      aria-description={told}
+      data-tip={lead ? `${lead}；${told}` : told}
     >
       {children}
-      <span className="desktop-only-badge">
-        <Monitor size={10} />
+      <span className="unavailable-badge">
+        <Badge size={10} />
       </span>
     </button>
   )

@@ -12,23 +12,23 @@ export const TRASH_BATCH = /^([^/\\]+)-(\d{14})(?:-\d+)?$/
 
 export const projectCalls = {
   /** Opens a new project; pages hear `project` and load it. */
-  newProject: call('manage').returns(),
+  newProject: call('own').returns(),
   /** Opens the project in `dir`, making one there when it has none; pages hear `project` and load it. */
-  openProject: call('manage', absolutePath('项目文件夹')).returns(),
+  openProject: call('own', absolutePath('项目文件夹')).returns(),
   /** Renames the project in `dir`, the open one without it. */
-  renameProject: call('manage', z.string().trim().min(1, 'a project needs a name'), absolutePath('项目文件夹').optional()).returns(),
+  renameProject: call('own', z.string().trim().min(1, 'a project needs a name'), absolutePath('项目文件夹').optional()).returns(),
   /** Makes new projects in `dir` from now on; returns it. */
-  moveProjects: call('manage', absolutePath('项目位置')).returns<string>(),
+  moveProjects: call('own', absolutePath('项目位置')).returns<string>(),
   /** Every project in the projects folder and every one opened from elsewhere, those opened last first. */
-  listProjects: call('manage').returns<ProjectSummary[]>(),
+  listProjects: call('own').returns<ProjectSummary[]>(),
   /** Moves a project in the projects folder, not the open one, to its trash; `batch` brings it back. */
-  trashProject: call('manage', absolutePath('项目文件夹')).returns<{ batch: string }>(),
+  trashProject: call('own', absolutePath('项目文件夹')).returns<{ batch: string }>(),
   /** Moves a trashed project back, under another name when its own was taken since. */
-  restoreProject: call('manage', z.string().regex(TRASH_BATCH, '回收站里没有这个项目')).returns(),
+  restoreProject: call('own', z.string().regex(TRASH_BATCH, '回收站里没有这个项目')).returns(),
   /** Leaves a project out of those opened last, without touching its folder. */
-  forgetProject: call('manage', absolutePath('项目文件夹')).returns(),
+  forgetProject: call('own', absolutePath('项目文件夹')).returns(),
   /** The app version run before this one, with the project format it wrote; null when no other ran here. */
   installs: call('view').returns<Install | null>(),
-  saveSettings: call('manage', settingsSchema).returns(),
-  savePreferences: call('manage', preferencesSchema).returns(),
+  saveSettings: call('own', settingsSchema).returns(),
+  savePreferences: call('own', preferencesSchema).returns(),
 } satisfies CallTable

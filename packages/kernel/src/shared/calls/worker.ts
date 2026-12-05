@@ -241,11 +241,11 @@ export interface RequestedDownload {
 
 /**
  * Each call's scope is what a client's token must hold: a kernel client holds `view` and `run`, the admin every scope,
- * so a call needing `manage` is the admin's alone. The client is the token's, never what a call says.
+ * so a call needing `admin` is the admin's alone. The client is the token's, never what a call says.
  */
 export const workerCalls = {
   workerHello: call('view').returns<WorkerHello>(),
-  workerState: call('manage').returns<WorkerState>(),
+  workerState: call('admin').returns<WorkerState>(),
   /** Those of the SHA-256s given that the worker's file store holds, so the client sends only the others. */
   storeHas: call('run', z.array(z.string()).max(10_000)).returns<string[]>(),
   /**
@@ -267,15 +267,15 @@ export const workerCalls = {
    */
   jobsList: call('run').returns<JobList>(),
   /** Starts no new job until `queueResume`; those running go on. */
-  queuePause: call('manage').returns(),
-  queueResume: call('manage').returns(),
+  queuePause: call('admin').returns(),
+  queueResume: call('admin').returns(),
   /**
    * Cancels every queued and running job of `account` and drops its requested downloads, as for a person disabled while
    * their kernel is not running.
    */
-  cancelAccount: call('manage', z.string().min(1).max(100)).returns(),
+  cancelAccount: call('admin', z.string().min(1).max(100)).returns(),
   /** Sets the accounts kernel client `id` may name. */
-  clientAccounts: call('manage', z.string().min(1), z.array(z.string().min(1).max(100)).max(10_000)).returns(),
+  clientAccounts: call('admin', z.string().min(1), z.array(z.string().min(1).max(100)).max(10_000)).returns(),
   /** Each account's GPU time and jobs since `since` (ms since the epoch): the caller's accounts', or for the admin every one's. */
   usage: call('view', z.strictObject({ since: z.number().optional() })).returns<UsageTotal[]>(),
   /** About how many GPU seconds a job of `model` takes here: the median of its last 20 jobs, else 30. */
@@ -295,22 +295,22 @@ export const workerCalls = {
   /** The downloads asked for and not yet started: the caller's accounts', or for the admin every one's. */
   downloadsRequested: call('view').returns<RequestedDownload[]>(),
   /** Starts a requested download, under the id it was asked for with. */
-  downloadsApprove: call('manage', z.string().min(1)).returns(),
+  downloadsApprove: call('admin', z.string().min(1)).returns(),
   /** Drops a requested download. */
-  downloadsDecline: call('manage', z.string().min(1)).returns(),
+  downloadsDecline: call('admin', z.string().min(1)).returns(),
   /** Whether a kernel client's download starts at once rather than waiting for the admin; kept on the worker's disk. */
-  downloadsAnyone: call('manage', z.boolean()).returns(),
+  downloadsAnyone: call('admin', z.boolean()).returns(),
   /**
    * Lists the store's file `sha256`, which the client sent as a model of its library that has no source to download
    * from, in the worker's library as `file` of its models folder, with what the client's library says of it.
    */
-  libraryFromStore: call('manage', z.string().regex(/^[0-9a-f]{64}$/), z.string().min(1).max(500), json).returns(),
+  libraryFromStore: call('admin', z.string().regex(/^[0-9a-f]{64}$/), z.string().min(1).max(500), json).returns(),
   /**
    * Turns shutting the machine down when idle on or off, and after how many minutes; kept on the worker's disk. Turning
    * it on is refused by a worker started with `--no-halt`.
    */
   idleSettings: call(
-    'manage',
+    'admin',
     z.strictObject({
       shutdown: z.boolean(),
       minutes: z
@@ -321,7 +321,7 @@ export const workerCalls = {
   ).returns(),
   /** Keeps the machine on `minutes` longer than idle shutdown would. */
   idleKeep: call(
-    'manage',
+    'admin',
     z
       .int()
       .min(1)
@@ -331,5 +331,5 @@ export const workerCalls = {
    * Shuts the machine down as soon as no job runs or waits, as when it reached its cost cap or the person quit the app
    * asking for it, whether or not idle shutdown is on; turning idle shutdown off calls it off. Refused with `--no-halt`.
    */
-  idleShutdown: call('manage').returns(),
+  idleShutdown: call('admin').returns(),
 } satisfies CallTable

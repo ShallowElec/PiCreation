@@ -152,7 +152,7 @@ export class MachineModels {
       message: `${sizeText(model.size)}，${speed ? `预计 ${timeText(model.size / speed)}` : '预计用时未知'}。`,
       accept: '上传',
       origin: { kind: 'machine', label: on.name },
-      scope: 'manage',
+      scope: 'admin',
     })
     if (answer.action !== 'accept') throw new KernelError('refused', '没有上传')
     const { sha256, path, size, kind, card } = model
@@ -189,7 +189,7 @@ export class MachineModels {
       accept: '发送',
       decline: '不发送',
       origin: { kind: 'machine', label: on.name },
-      scope: 'manage',
+      scope: 'admin',
     })
     // Only an answer is kept: a question nobody saw is asked again next time.
     if (answer.action === 'accept' || answer.action === 'decline') on.rememberLogin(site, answer.action === 'accept')

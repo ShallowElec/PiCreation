@@ -121,7 +121,7 @@ function firstRun({
     components: [],
     models: { models: [], found: left },
     contributions: { entries: [] },
-    principal: { scopes: ['view', 'manage'] },
+    principal: { scopes: ['view', 'own', 'admin'] },
   }
   return new Store(session as unknown as Session, { state: 'idle' })
 }

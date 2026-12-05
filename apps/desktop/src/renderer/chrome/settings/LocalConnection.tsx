@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react'
 import type { LocalPort } from '../../../shared/shell'
 import * as act from '../../actions'
 import { shell } from '../../shell'
-import { DesktopOnly, Status } from '../../ui/labels'
+import { Unavailable, Status } from '../../ui/labels'
 import { Group, PortInput, Row } from './primitives'
 
 /** The shell's kernel port, null in a browser and until the shell answers, and how to set it for the next launch. */
@@ -39,7 +39,7 @@ export function LocalConnection() {
         {local ? (
           <PortInput value={local.port} label="本机端口" onChange={change} />
         ) : (
-          <DesktopOnly look="pref-input port-field" label="本机端口" why="命令行启动的内核用 --port 指定端口" />
+          <Unavailable look="pref-input port-field" label="本机端口" why="命令行启动的内核用 --port 指定端口" />
         )}
       </Row>
     </Group>

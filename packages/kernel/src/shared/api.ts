@@ -548,7 +548,7 @@ export interface History {
 
 /**
  * Everything a page starts from. What a channel carries is empty for a principal that may not hear that channel, as are
- * `project.dir` without `edit` and `app.projects` without `manage`: paths on the kernel's machine.
+ * `project.dir` without `edit` and `app.projects` without `own`: paths on the kernel's machine.
  */
 export interface Session {
   project: { name: string; dir: string }
@@ -677,17 +677,18 @@ export const EVENTS = {
   /** Problems the kernel hit on its own, such as a failed save, in words for the user. */
   error: event<string>('view'),
   backend: event<BackendInfo>('view'),
-  plugins: event<Plugins>('manage'),
+  plugins: event<Plugins>('admin'),
   /** Everything the app and the plugins declare, after the plugins were (re)loaded. */
   contributions: event<ContributionsState>('view'),
-  components: event<ComponentInfo[]>('view'),
+  /** The app's runtimes; it needs `admin`, as their calls do, and names where each is on the kernel's machine. */
+  components: event<ComponentInfo[]>('admin'),
   /** The plugins' Python environments, after one was declared or moved on, and by the percent while one installs. */
   envs: event<EnvInfo[]>('view'),
   /**
-   * Who holds the GPU's memory, when a figure moved by more than 64 MiB or the holders changed. It needs `manage`, as
+   * Who holds the GPU's memory, when a figure moved by more than 64 MiB or the holders changed. It needs `admin`, as
    * `gpuFree` does: it names the other programs running on the kernel's machine.
    */
-  gpu: event<GpuState>('manage'),
+  gpu: event<GpuState>('admin'),
   /**
    * Another project was opened; the session is a new one. `by` names who opened it, and `client` is the page they did it
    * from, if it was one, which needs no telling.
@@ -696,20 +697,20 @@ export const EVENTS = {
   /** Who has a page open on the project, after someone came or left; each page hears it once its stream is open. */
   clients: event<Presence[]>('view'),
   /** How far an export to a folder is. */
-  export: event<ExportProgress>('manage'),
+  export: event<ExportProgress>('own'),
   /** The open project's shares, after one was made, revoked, viewed or liked. */
-  shares: event<ShareInfo[]>('manage'),
+  shares: event<ShareInfo[]>('own'),
   /** New log lines, a few times a second at most. */
-  log: event<LogBatch>('manage'),
+  log: event<LogBatch>('admin'),
   models: event<ModelsState>('view'),
   /** The queue, a few times a second at most while something downloads. */
-  downloads: event<DownloadsState>('manage'),
+  downloads: event<DownloadsState>('admin'),
   /** The remote machines, as `machinesList` answers, after any of them changed; none while `remoteMachines` is off. */
-  machines: event<MachinesState>('manage'),
+  machines: event<MachinesState>('admin'),
   /** Each step of installing the worker on a machine being added, as it begins, ends or fails (`machineInstall`). */
-  machineInstall: event<MachineInstallStep>('manage'),
+  machineInstall: event<MachineInstallStep>('admin'),
   /** A worker's idle time, for its client, after each change; a kernel that is no worker never sends it. */
-  idle: event<IdleState>('manage'),
+  idle: event<IdleState>('admin'),
   /** The questions waiting for an answer, after one is asked or ends; each page shows those for it. */
   asks: event<PendingAsk[]>('edit'),
   /**

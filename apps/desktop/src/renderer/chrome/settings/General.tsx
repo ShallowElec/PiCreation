@@ -8,17 +8,19 @@ import { Storage } from './Storage'
 
 /**
  * 通用: the app and its updates, where projects go, the kernel's port on this machine, remote access, and remote
- * machines. A page that may not manage sees only the app's version, as the others change the machine.
+ * machines. Where projects go is the person's own (`own`); the others change the machine (`admin`). A page with
+ * neither sees only the app's version.
  */
 export function General({ store }: { store: Store }) {
-  const manage = useStore(store, (s) => holds(s, 'manage'))
+  const own = useStore(store, (s) => holds(s, 'own'))
+  const admin = useStore(store, (s) => holds(s, 'admin'))
   return (
     <>
       <About store={store} />
-      {manage && <Storage store={store} />}
-      {manage && <LocalConnection />}
-      {manage && <Remote />}
-      {manage && <RemoteCompute store={store} />}
+      {own && <Storage store={store} />}
+      {admin && <LocalConnection />}
+      {admin && <Remote />}
+      {admin && <RemoteCompute store={store} />}
     </>
   )
 }

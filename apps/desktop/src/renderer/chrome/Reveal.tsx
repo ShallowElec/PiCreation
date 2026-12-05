@@ -6,7 +6,7 @@ import type { ReactNode } from 'react'
 import * as act from '../actions'
 import { Folder, IconButton } from '../icons'
 import { shell } from '../shell'
-import { DesktopOnly } from '../ui/labels'
+import { Unavailable } from '../ui/labels'
 
 const WHY = '浏览器不能打开本机文件夹'
 
@@ -34,13 +34,13 @@ export function Reveal({
   const name = tip ?? label
   if (!shell)
     return link ? (
-      <DesktopOnly look={look} why={WHY}>
+      <Unavailable look={look} why={WHY}>
         {label}
-      </DesktopOnly>
+      </Unavailable>
     ) : (
-      <DesktopOnly look={look} label={name} why={WHY} {...(tip ? { lead: tip, tip: '需要桌面应用才能在文件夹中显示' } : {})}>
+      <Unavailable look={look} label={name} why={WHY} {...(tip ? { lead: tip, tip: '需要桌面应用才能在文件夹中显示' } : {})}>
         {icon}
-      </DesktopOnly>
+      </Unavailable>
     )
   const { reveal } = shell
   const show = () => void reveal(path).catch(act.failed)

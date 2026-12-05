@@ -5,7 +5,7 @@ import { Choice } from '../../canvas/controls'
 import type { Shell } from '../../../shared/shell'
 import { shell } from '../../shell'
 import { useStore, type Store } from '../../store'
-import { DesktopOnly, Stat } from '../../ui/labels'
+import { Unavailable, Stat } from '../../ui/labels'
 import { Switch } from '../../ui/inputs'
 import { Meter } from '../../ui/meters'
 import { Group, Row, Setting, usePreferences } from './primitives'
@@ -75,7 +75,7 @@ export function About({ store }: { store: Store }) {
         // with its source. The row stays, so that updating is seen to be the desktop app's.
         <Group title="软件更新">
           <Row label="更新状态">
-            <DesktopOnly look="link">检查更新</DesktopOnly>
+            <Unavailable look="link">检查更新</Unavailable>
           </Row>
         </Group>
       )}

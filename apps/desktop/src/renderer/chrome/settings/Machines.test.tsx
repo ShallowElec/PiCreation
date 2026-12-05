@@ -67,7 +67,7 @@ function place(remoteMachines = true) {
     envs: [],
     gpu: { devices: [] },
     preferences: { remoteMachines },
-    principal: { scopes: ['view', 'edit', 'run', 'manage'] },
+    principal: { scopes: ['view', 'edit', 'run', 'own', 'admin'] },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   return { store, shown: mount(<Engines store={store} />) }

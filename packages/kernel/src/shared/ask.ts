@@ -41,7 +41,7 @@ export interface AskRequest {
   /** The page (its tab's id) that must answer; any page when left out. */
   client?: string
   /**
-   * The scope the answering page's token must hold, such as `manage` for a yes that reaches the owner's machine; only
+   * The scope the answering page's token must hold, such as `admin` for a yes that reaches the owner's machine; only
    * such pages are shown the question. Any page that hears questions when left out.
    */
   scope?: Scope

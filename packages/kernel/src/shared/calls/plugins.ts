@@ -7,22 +7,22 @@ import { absolutePath, call, type CallTable } from '../rpc'
 import { request } from './document'
 
 export const pluginsCalls = {
-  savePluginSetting: call('manage', z.string(), z.string(), z.unknown()).returns(),
+  savePluginSetting: call('admin', z.string(), z.string(), z.unknown()).returns(),
   /** Saves one of a plugin's credentials outside the project and the preferences; '' removes it. */
-  saveCredential: call('manage', z.string(), z.string(), z.string()).returns(),
+  saveCredential: call('own', z.string(), z.string(), z.string()).returns(),
   /** The last four characters of a saved secret, to tell which one it is; null when none is saved or it is too short. */
-  credentialHint: call('manage', z.string(), z.string()).returns<string | null>(),
+  credentialHint: call('own', z.string(), z.string()).returns<string | null>(),
   /** Turns a plugin on or off; the plugins load again. */
-  enablePlugin: call('manage', z.string(), z.boolean()).returns(),
+  enablePlugin: call('admin', z.string(), z.boolean()).returns(),
   /** Installs the plugin folder or archive at `source`; returns its name. */
-  installPlugin: call('manage', absolutePath('插件位置')).returns<string>(),
-  removePlugin: call('manage', z.string()).returns(),
+  installPlugin: call('admin', absolutePath('插件位置')).returns<string>(),
+  removePlugin: call('admin', z.string()).returns(),
   /** What the plugin catalog offers, each plugin against the copy on this machine. */
-  pluginCatalog: call('manage').returns<PluginCatalogInfo>(),
+  pluginCatalog: call('admin').returns<PluginCatalogInfo>(),
   /** Installs plugin `id` from the plugin catalog, its archive checked against the catalog; returns its name. */
-  installFromCatalog: call('manage', z.string()).returns<string>(),
+  installFromCatalog: call('admin', z.string()).returns<string>(),
   /** Updates plugin `id` to the catalog's newer version; returns its name. */
-  updatePlugin: call('manage', z.string()).returns<string>(),
+  updatePlugin: call('admin', z.string()).returns<string>(),
   /**
    * Runs a plugin's command by its global id, `<plugin id>.<id>`, and answers what its handler did. It needs `edit`
    * whatever the command's declared effect, since nothing holds the plugin's code to it; a `run` command needs `run`

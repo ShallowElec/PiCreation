@@ -37,8 +37,8 @@ export interface Scope {
   tier: Tier
   /** What the caller may spend on runs without asking. */
   allowance?: Allowance
-  /** Whether the caller's token holds `manage`, which a tool that reaches the owner's machine or app needs. */
-  manage?: boolean
+  /** Whether the caller's token holds `admin`, which a tool that reaches the owner's machine or app needs. */
+  admin?: boolean
 }
 
 /** What the person approved for a turn: what it may spend, and the pictures it may delete without asking again. */
@@ -148,7 +148,7 @@ export class Dispatcher {
     // Checked before the arguments, so a model is never asked to fix a call it may not make at all.
     if (RANK[scope.tier] < RANK[NEEDS[def.effect]])
       throw new KernelError('forbidden', `${name} ${VERB[def.effect]}, which this connection may not do.`)
-    if (def.manage && !scope.manage)
+    if (def.admin && !scope.admin)
       throw new KernelError('forbidden', `${name} reaches this machine and the app, which this connection may not do.`)
     const session = this.#options.session()
     const handles = this.#handlesOf(session, caller.actor)
@@ -240,15 +240,15 @@ export class Dispatcher {
   }
 
   /**
-   * Asks the caller's page about a call of `def`, or the person the caller's way when no page can; for a `manage` tool,
-   * only a page that holds `manage` may answer.
+   * Asks the caller's page about a call of `def`, or the person the caller's way when no page can; for an `admin` tool,
+   * only a page that holds `admin` may answer.
    */
   #ask(def: ToolDef, confirm: Confirm, targets: string[], { actor, client, signal, via }: CallerContext): Promise<AskAnswer> {
     const request: AskRequest = {
       ...confirm,
       origin: origin(actor, targets[0]),
       ...(client === undefined ? {} : { client }),
-      ...(def.manage ? { scope: 'manage' as const } : {}),
+      ...(def.admin ? { scope: 'admin' as const } : {}),
     }
     return this.#options.ask(request, signal, via)
   }

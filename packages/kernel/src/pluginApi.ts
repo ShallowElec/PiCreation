@@ -306,7 +306,7 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
       },
     },
     // The plugin chooses only the words: who asks is the facade's, so a question cannot pass for the app's own, and only
-    // a page that may manage the machine is shown it, as a yes there reaches the machine.
+    // a page that may administer the machine is shown it, as a yes there reaches the machine.
     ask: {
       args: z.tuple([
         z.strictObject({
@@ -323,7 +323,7 @@ export function pluginApi(s: PluginApiServices): PluginApi & {
         asking.set(id, own.add(abort))
         try {
           const origin = { kind: 'plugin' as const, label: s.name(id) }
-          const answer = await s.ask({ ...question, origin, scope: 'manage' }, abort.signal)
+          const answer = await s.ask({ ...question, origin, scope: 'admin' }, abort.signal)
           return answer.action === 'accept'
         } finally {
           own.delete(abort)
