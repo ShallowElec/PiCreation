@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { personalViews, type PersonChannel } from './personal'
+import { isFor, personalViews, type PersonChannel } from './personal'
 import type { AgentState } from './shared/agent'
 import type { BackendInfo, CredentialInfo, Events } from './shared/api'
 import type { Principal } from './shared/auth'
@@ -32,4 +32,11 @@ it.each<[PersonChannel, Events[PersonChannel], unknown]>([
 ])('gives the owner the %s the kernel made, and another account their own', (channel, payload, theirs) => {
   expect(personal(channel, payload, { principal: of(), client: undefined })).toBe(payload)
   expect(personal(channel, payload, { principal: of('b'), client: undefined })).toEqual(theirs)
+})
+
+it.each([
+  ['its owner hears them', of('a'), true],
+  ['someone it is only shared with does not', { ...of('b'), projectOwner: 'a' }, false],
+])("a project's share links, whose ids open them: %s", (_, principal, hears) => {
+  expect(isFor('shares', [], principal)).toBe(hears)
 })

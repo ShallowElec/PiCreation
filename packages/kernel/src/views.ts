@@ -9,6 +9,8 @@ export interface ViewsOptions {
   present(client: string): boolean
   /** Hands a command to the pages; only the one it names acts on it. */
   emit(command: ViewCommand): void
+  /** Hears what the page `client` has selected, with each view it reports, so others see it among who is there. */
+  selected?(client: string, selection: string[]): void
 }
 
 /** A page's latest view, with the page it is of. */
@@ -42,6 +44,7 @@ export class Views {
     const reportedAt = ++this.#reports
     const focusedAt = view.focused ? reportedAt : (this.#kept.get(client)?.focusedAt ?? 0)
     this.#kept.set(client, { view, focusedAt, reportedAt })
+    this.#options.selected?.(client, view.selection)
   }
 
   of(client: string): PageView | undefined {

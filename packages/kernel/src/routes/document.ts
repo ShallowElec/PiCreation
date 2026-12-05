@@ -47,7 +47,11 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
       const server = parts.machines.server()
       return {
         // The project's folder is a path on the kernel's machine; `adoptAssets` is the one call short of `own` that takes it.
-        project: { name: s.project.name, dir: scopes.includes('edit') ? s.project.dir : '' },
+        project: {
+          name: s.project.name,
+          dir: scopes.includes('edit') ? s.project.dir : '',
+          ...(ctx.principal?.projectOwner === undefined ? {} : { owner: ctx.principal.projectOwner }),
+        },
         document: s.bus.document,
         rev: s.bus.rev,
         history: s.history(actorOf(ctx.principal), account),

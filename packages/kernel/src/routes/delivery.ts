@@ -3,7 +3,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { OWNER } from '../auth'
 import { contactSheet, exportToFolder, exportZip, freeName, resolvePictures, type Picture } from '../delivery'
-import { jailed } from '../jail'
+import { jailed, ownersOnly } from '../jail'
 import type { KernelParts } from '../parts'
 import type { deliveryCalls } from '../shared/calls/delivery'
 import { day, extensionOf, type PicturePick } from '../shared/delivery'
@@ -101,8 +101,11 @@ export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads):
       } else throw new KernelError('invalid', `the options are not those of a ${kind} download`)
       return prepared.add(download)
     },
-    async createShare(picks, title) {
+    async createShare(picks, title, ctx) {
       const s = current()
+      // A project only shared with the person on a server is its owner's to publish.
+      ownersOnly(ctx.principal, '创建分享链接')
+      await jailed(ctx.principal, s.project.dir)
       const pictures = await picturesOf(picks)
       if (pictures.some((p) => p.kind !== 'image')) throw new KernelError('refused', '分享链接只能分享图片，请不要选择视频')
       return shares.create(
@@ -111,7 +114,18 @@ export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads):
         pictures.map(({ name, asset, width, height }) => ({ name, asset, width, height })),
       )
     },
-    listShares: async () => shares.list(current().project.dir),
-    revokeShare: (id) => shares.revoke(current().project.dir, id),
+    // A link's id is what opens it: whoever may not make one may not see one either, to pass it on.
+    async listShares(ctx) {
+      ownersOnly(ctx.principal, '查看分享链接')
+      const { dir } = current().project
+      await jailed(ctx.principal, dir)
+      return shares.list(dir)
+    },
+    async revokeShare(id, ctx) {
+      ownersOnly(ctx.principal, '撤销分享链接')
+      const { dir } = current().project
+      await jailed(ctx.principal, dir)
+      return shares.revoke(dir, id)
+    },
   }
 }

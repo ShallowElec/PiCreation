@@ -66,7 +66,7 @@ const step = (id: string) => ({ id, on: true, kind: 'blur', version: 1, settings
 function stepsPage() {
   const session = { document: { nodes: { p: picture('a cat') }, edges: {} }, rev: 1, runs: [] }
   const store = new Store(session as unknown as Session, { state: 'idle' })
-  store.set({ clients: [{ principalId: 'p1', name: '小明', kind: 'person', since: 0 }] })
+  store.set({ clients: [{ principalId: 'p1', name: '小明', kind: 'person', account: 'p1', devices: [], selected: [], since: 0 }] })
   const written = (actor: Actor, steps: string[]) =>
     store.update({
       broadcast: { rev: 2, actor, command: 'image.setSteps', changes: [{ table: 'nodes', id: 'p', after: picture('a cat', steps) }] },

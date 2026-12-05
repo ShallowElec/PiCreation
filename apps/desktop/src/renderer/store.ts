@@ -37,7 +37,7 @@ import { shell } from './shell'
 import { toast } from './toast'
 
 export interface State {
-  project: { name: string; dir: string }
+  project: Session['project']
   doc: ProjectDocument
   rev: number
   history: History

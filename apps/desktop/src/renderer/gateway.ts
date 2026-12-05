@@ -22,6 +22,9 @@ export const gateway = Object.fromEntries(
   ]),
 ) as ClientCalls<typeof GATEWAY_CALLS>
 
+/** The server's id of the project this page is of, from its address, `/p/<id>/`. */
+export const pageProject = (): string => /\/p\/([0-9a-f]{16})\//.exec(location.pathname)?.[1] ?? ''
+
 let source: EventSource | null = null
 const stream = () => (source ??= new EventSource('../../gateway/events'))
 

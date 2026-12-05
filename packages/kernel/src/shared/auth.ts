@@ -1,5 +1,6 @@
 /** Who may do what: the scopes a call or channel needs, the roles that bundle them, and who holds a token. */
 import type { Cost } from '@picreation/plugin-api'
+import type { DeviceKind } from './gateway'
 
 /**
  * `view` reads the project, `edit` changes it, `run` makes pictures (and may spend). `own` reaches the person's own
@@ -51,6 +52,13 @@ export interface Principal {
   /** Folders of projects shared with them, which besides `root` they may open and read but not write to. */
   granted?: string[]
   /**
+   * On a server, the name of the owner of the project the kernel serves, when it is not this person's own but shared
+   * with them: only its owner renames it or publishes it by share links (`ownersOnly`).
+   */
+  projectOwner?: string
+  /** The device of theirs a server's gateway says the request came from; none on a single-user kernel. */
+  device?: DeviceRef
+  /**
    * The account of a person a server's gateway names, whose preferences and questions are theirs alone; without it, as
    * for every token of a single-user kernel, the kernel owner's (`accountOf`).
    */
@@ -66,11 +74,24 @@ export interface Principal {
 /** What a page learns about who it is in `session()`. */
 export type PrincipalInfo = Pick<Principal, 'name' | 'kind' | 'scopes' | 'account'>
 
+/** A device signed in to a server, as a request from it names it. */
+export interface DeviceRef {
+  id: string
+  name: string
+  kind: DeviceKind
+}
+
 /** Someone with a page open on the project, as the `clients` channel lists them: once however many tabs they have open. */
 export interface Presence {
   principalId: string
   name: string
   kind: PrincipalKind
+  /** Their account (`accountOf`): on a server the person's, the same from each of their devices. */
+  account: string
+  /** The devices their open pages are on, each once; none where a token names no device, as on a single-user kernel. */
+  devices: DeviceRef[]
+  /** What their open pages have selected, each node once. */
+  selected: string[]
   /** When their first page still open connected, in ms since the epoch. */
   since: number
 }

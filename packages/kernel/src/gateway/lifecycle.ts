@@ -184,8 +184,11 @@ export class Lifecycle {
     }
   }
 
-  /** The project in folder `dir` of `account`'s, registered if it is not yet. */
+  /** The project in folder `dir` of `account`'s, registered if it is not yet, or one shared with them. */
   async #open(account: string, dir: string): Promise<ProjectEntry> {
+    // Theirs to open, though not in their folder: the kernel let only such a folder of another's through (`jailed`).
+    const shared = this.#o.projects.at(await this.#folder(dir))
+    if (shared?.trashed === undefined && shared?.members.some((member) => member.account === account)) return shared
     const home = await jailedTo(this.#home(account), this.#home(account))
     const at = await jailedTo(home, dir)
     const [folder, own, projects] = await Promise.all([
@@ -230,16 +233,22 @@ export class Lifecycle {
   }
 
   /**
-   * The folders of `account`'s projects, those outside their projects folder marked; those trashed and gone from the
-   * trash since are forgotten.
+   * The folders of `account`'s projects, those outside their projects folder marked, then those shared with them with
+   * their owner's name; those trashed and gone from the trash since are forgotten.
    */
-  async #list(account: string): Promise<{ dir: string; elsewhere?: true }[]> {
-    const { projects, root } = this.#o
+  async #list(account: string): Promise<{ dir: string; elsewhere?: true; owner?: string }[]> {
+    const { projects, root, accounts } = this.#o
     for (const project of projects.trashedOf(account)) if (!(await exists(join(root, project.folder)))) await projects.remove(project)
     const folder = await this.#folder(await this.#projectsFolder(account))
-    return projects
-      .ownedBy(account)
-      .map((project) => ({ dir: join(root, project.folder), ...(directlyIn(folder, project.folder) ? {} : { elsewhere: true as const }) }))
+    return [
+      ...projects.ownedBy(account).map((project) => ({
+        dir: join(root, project.folder),
+        ...(directlyIn(folder, project.folder) ? {} : { elsewhere: true as const }),
+      })),
+      ...projects
+        .sharedWith(account)
+        .map((project) => ({ dir: join(root, project.folder), owner: accounts.get(project.owner)?.name ?? project.owner })),
+    ]
   }
 
   /** `account`'s own project in folder `dir`. */

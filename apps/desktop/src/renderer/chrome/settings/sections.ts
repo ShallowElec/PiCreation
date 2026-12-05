@@ -31,6 +31,7 @@ import { Members } from '../members/Members'
 import { Queue } from '../members/Queue'
 import { ServerSection } from '../members/ServerSection'
 import { ShareList } from './Shares'
+import { Sharing } from './Sharing'
 import { SitesSection } from './SitesSection'
 
 /**
@@ -141,6 +142,15 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     intro: '当前项目通过只读链接分享的图片：访问次数、每张图收到的喜欢，以及复制或撤销链接。',
     Component: ShareList,
     needs: 'own',
+  },
+  {
+    id: 'sharing',
+    group: '偏好设置',
+    name: '共享给成员',
+    intro: '把当前项目共享给服务器上的其他人，可编辑或只看；共享后它会出现在对方的项目列表里。',
+    Component: Sharing,
+    needs: 'own',
+    serverOnly: true,
   },
   {
     id: 'labs',

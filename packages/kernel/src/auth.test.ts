@@ -120,6 +120,11 @@ it.each([
   ['an editor, sites without admin', ['view', 'edit', 'run'], ['view', 'edit']],
 ] as const)('never gives the person a gateway names a scope its caller, %s, lacks', (_, holds, given) => {
   const caller = { id: 'c', name: 'c', kind: 'owner' as const, scopes: [...holds], createdAt: 0, expiresAt: null }
-  const header = JSON.stringify({ account: { id: 'a', name: 'a' }, scopes: ['view', 'edit', 'admin', 'sites'], root: join(dir, 'a') })
+  const header = JSON.stringify({
+    device: { id: 'd', name: 'd', kind: 'browser' },
+    account: { id: 'a', name: 'a' },
+    scopes: ['view', 'edit', 'admin', 'sites'],
+    root: join(dir, 'a'),
+  })
   expect(principalFor(header, caller, dir).scopes).toEqual(given)
 })
