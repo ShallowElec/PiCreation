@@ -1,6 +1,8 @@
 import type { Session } from '@picreation/kernel/shared/api'
+import type { ReactNode } from 'react'
 import { expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
+import { VIEW_ONLY } from '../canvas/library/ProjectBar'
 import { Store } from '../store'
 import { PeopleCluster, presenceLabel, ProjectCluster } from './TopClusters'
 
@@ -12,12 +14,23 @@ vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
-/** A page on project 海边灯塔 whose language models cost `spent` yuan, with a budget of `budget` yuan or none. */
-function page({ spent = 0, budget = null as number | null, scopes = ['view', 'edit', 'own'] } = {}) {
+// The fake DOM does not animate, which the menu's flyout does as it opens.
+vi.mock('./Flyout', () => ({ Flyout: ({ children }: { children: ReactNode }) => <div>{children}</div> }))
+
+/**
+ * A page on project 海边灯塔 whose language models cost `spent` yuan, with a budget of `budget` yuan or none; with
+ * `owner`, the project is theirs, shared with the page's person.
+ */
+function page({
+  spent = 0,
+  budget = null as number | null,
+  scopes = ['view', 'edit', 'own'],
+  owner = undefined as string | undefined,
+} = {}) {
   const session = {
     runs: [],
     document: { nodes: {}, edges: {} },
-    project: { name: '海边灯塔', dir: '/projects/lighthouse' },
+    project: { name: '海边灯塔', dir: '/projects/lighthouse', ...(owner ? { owner } : {}) },
     llmSpent: spent ? [{ amount: spent, currency: 'CNY' }] : [],
     preferences: { remoteMachines: false, budget: budget === null ? null : { amount: budget, currency: 'CNY' } },
     principal: { scopes },
@@ -48,6 +61,27 @@ it.each([
   expect(shown.text()).toContain('海边灯塔')
   expect(shown.said().includes('项目菜单')).toBe(owns)
   expect(shown.said().includes('重命名「海边灯塔」')).toBe(owns)
+})
+
+it.each([
+  ['to edit, leaves renaming it to its owner', ['view', 'edit', 'run', 'own'], ['只有项目的主人可以操作：这是阿明共享给你的项目']],
+  [
+    'only to look, leaves cleaning it up to those who may change it too',
+    ['view', 'own'],
+    ['只有项目的主人可以操作：这是阿明共享给你的项目', VIEW_ONLY],
+  ],
+])('the menu of a project another person shared %s', async (_, scopes, unavailable) => {
+  const shown = mount(<ProjectCluster store={page({ scopes, owner: '阿明' })} back={null} />)
+  expect(shown.said()).not.toContain('重命名「海边灯塔」')
+  await shown.click('项目菜单')
+  await shown.click('重命名')
+  expect(shown.tagged('input')).toEqual([])
+  // Showing the folder needs the desktop app, as this page is in a browser.
+  const tips = shown
+    .tagged('button')
+    .filter((b) => b['aria-disabled'] === 'true')
+    .map((b) => b['data-tip'])
+  expect(tips.filter((tip) => !tip?.startsWith('需要桌面应用'))).toEqual(unavailable)
 })
 
 it('renames the project in place from its name', async () => {

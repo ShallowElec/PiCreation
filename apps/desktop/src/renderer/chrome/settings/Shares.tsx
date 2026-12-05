@@ -3,20 +3,33 @@ import { thumbUrl } from '@picreation/kernel/shared/api'
 import { shareUrl, type ShareInfo } from '@picreation/kernel/shared/delivery'
 import * as act from '../../actions'
 import { api } from '../../bridge'
+import { useStore, type Store } from '../../store'
 import { Heart } from '../../icons'
 import { Chip, Stat } from '../../ui/labels'
 import { copyLink, loopback, LOOPBACK_NOTE } from '../ExportCard'
 import { Foot, Group, Row } from './primitives'
 
-/** The open project's share links, newest first, with what viewers did with them; they change as viewers like. */
-export function ShareList() {
+/**
+ * The open project's share links, newest first, with what viewers did with them; they change as viewers like. On a
+ * server, a project another person shared is theirs to publish: the page only says so, as the kernel shows the links to
+ * no one else.
+ */
+export function ShareList({ store }: { store: Store }) {
+  const owner = useStore(store, (s) => s.project.owner)
   const [shares, setShares] = useState<ShareInfo[] | null>(null)
   const [revoking, setRevoking] = useState<string | null>(null)
   useEffect(() => {
+    if (owner !== undefined) return
     const stop = api.on('shares', setShares)
     void api.listShares().then(setShares, act.failed)
     return stop
-  }, [])
+  }, [owner])
+  if (owner !== undefined)
+    return (
+      <Group title="分享链接">
+        <Row label="这个项目是别人共享给你的" note={`只有项目的主人${owner}能查看、创建和撤销分享链接。`} />
+      </Group>
+    )
   if (!shares) return null
   return (
     <>

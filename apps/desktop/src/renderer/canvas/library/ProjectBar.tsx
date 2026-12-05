@@ -1,7 +1,7 @@
 /**
  * The bar under the selected island, as the recipe bar is under a selected picture: what can be done to that project
  * without opening it, each one step. Cleaning up files is the open project's only, since only its session knows every
- * file it uses. On a server, a project another person shared is marked with their name, and renaming, deleting and
+ * file it uses, and is for a page that may change it. On a server, a project another person shared is marked with their name, and renaming, deleting and
  * sharing it are theirs; the open project of one's own is shared from here.
  */
 import { useCallback, useContext, useEffect, useState } from 'react'
@@ -14,15 +14,19 @@ import { Chip, OnServer, Unavailable } from '../../ui/labels'
 import type { Island } from './layout'
 import type { LibraryState } from './Library'
 
+/** Why a page that may only look at the open project cannot clean its files up. */
+export const VIEW_ONLY = '这个项目共享给你时只能看，不能清理其中的文件'
+
 export function ProjectBar({ island, library }: { island: Island; library: LibraryState }) {
   const p = island.project
   const server = useContext(OnServer)
   const theirs = p.owner && `这是${p.owner}共享给你的项目`
   const [unused, setUnused] = useState<{ count: number; bytes: number } | null>(null)
   const count = useCallback(() => void api.unusedFiles().then(setUnused, act.failed), [])
+  const cleans = p.open && library.editable
   useEffect(() => {
-    if (p.open) count()
-  }, [p.open, count])
+    if (cleans) count()
+  }, [cleans, count])
   const cleanLabel = !unused
     ? '清理未使用的文件'
     : unused.count
@@ -62,7 +66,7 @@ export function ProjectBar({ island, library }: { island: Island; library: Libra
         <icon.IconButton label="导出为文件" onClick={() => void act.projects.export(p).catch(act.failed)}>
           <icon.Export />
         </icon.IconButton>
-        {p.open && (
+        {cleans ? (
           <icon.IconButton
             label={cleanLabel}
             disabled={unused?.count === 0}
@@ -70,6 +74,12 @@ export function ProjectBar({ island, library }: { island: Island; library: Libra
           >
             <icon.Sweep />
           </icon.IconButton>
+        ) : (
+          p.open && (
+            <Unavailable look="icon-button" reason="owner" label="清理未使用的文件" tip={VIEW_ONLY}>
+              <icon.Sweep />
+            </Unavailable>
+          )
         )}
         <Reveal path={p.dir} />
         {theirs ? (

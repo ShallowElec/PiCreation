@@ -9,9 +9,10 @@ import { useCallback, useMemo, useState, type CSSProperties, type MouseEvent } f
 import { money, projectCost, sumCosts } from '@picreation/kernel/shared/image'
 import type { Presence } from '@picreation/kernel/shared/auth'
 import * as act from '../actions'
+import { VIEW_ONLY } from '../canvas/library/ProjectBar'
 import * as icon from '../icons'
 import { holds, useStore, type Store } from '../store'
-import { Stat, type Tone } from '../ui/labels'
+import { Stat, Unavailable, type Tone } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { BillingPills } from './BillingPill'
 import { ServerStatus } from './ServerStatus'
@@ -27,8 +28,11 @@ export function ProjectCluster({
   back: { label: string; onClick(e: MouseEvent<HTMLButtonElement>): void } | null
 }) {
   const project = useStore(store, (s) => s.project)
-  // Renaming, exporting and cleaning a project are its owner's, as in the library.
+  // Renaming, exporting and cleaning a project are its owner's, as in the library; on a server, renaming one another
+  // person shared is theirs alone, and cleaning it up is for whoever may change it.
   const mayOwn = useStore(store, (s) => holds(s, 'own'))
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const theirs = project.owner && `这是${project.owner}共享给你的项目`
   const [renaming, setRenaming] = useState(false)
   const [menu, setMenu] = useState(false)
   const close = useCallback(() => setMenu(false), [])
@@ -46,7 +50,7 @@ export function ProjectCluster({
       )}
       {renaming ? (
         <RenameField name={project.name} label="项目名称" done={rename} />
-      ) : mayOwn ? (
+      ) : mayOwn && !theirs ? (
         <button className="project-name" aria-label={`重命名「${project.name}」`} onClick={() => setRenaming(true)}>
           {project.name}
         </button>
@@ -60,17 +64,29 @@ export function ProjectCluster({
       )}
       {menu && (
         <Flyout close={close}>
-          <Item
-            onClick={() => {
-              close()
-              setRenaming(true)
-            }}
-          >
-            重命名
-          </Item>
+          {theirs ? (
+            <Unavailable look="item" reason="owner" why={theirs}>
+              重命名
+            </Unavailable>
+          ) : (
+            <Item
+              onClick={() => {
+                close()
+                setRenaming(true)
+              }}
+            >
+              重命名
+            </Item>
+          )}
           <Item onClick={() => void act.projects.export(listed).catch(act.failed)}>导出为文件</Item>
           {/* The count of what it moves away is the library's; its toast says what went and offers 撤销. */}
-          <Item onClick={() => void act.projects.clean(() => undefined).catch(act.failed)}>清理未使用的文件</Item>
+          {mayEdit ? (
+            <Item onClick={() => void act.projects.clean(() => undefined).catch(act.failed)}>清理未使用的文件</Item>
+          ) : (
+            <Unavailable look="item" reason="owner" tip={VIEW_ONLY}>
+              清理未使用的文件
+            </Unavailable>
+          )}
           <Reveal path={project.dir} link="item" />
         </Flyout>
       )}

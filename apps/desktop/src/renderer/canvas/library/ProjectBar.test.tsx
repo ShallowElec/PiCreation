@@ -1,5 +1,6 @@
 import type { ProjectSummary } from '@picreation/kernel/shared/api'
 import { expect, it, vi } from 'vitest'
+import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { OnServer } from '../../ui/labels'
 import type { Island } from './layout'
@@ -29,7 +30,7 @@ const island = (more: Partial<ProjectSummary> = {}) =>
     },
   }) as unknown as Island
 
-const library = () => ({ rename: vi.fn(), share: vi.fn(), open: vi.fn(), forget: vi.fn(), refresh: vi.fn() })
+const library = (editable = true) => ({ rename: vi.fn(), share: vi.fn(), open: vi.fn(), forget: vi.fn(), refresh: vi.fn(), editable })
 
 it('marks a project another person shared with their name, and leaves renaming and sharing it to them', async () => {
   const lib = library()
@@ -63,4 +64,20 @@ it.each([
   expect(bar.said().includes('共享给成员')).toBe(offered)
   if (offered) await bar.click('共享给成员')
   expect(lib.share).toHaveBeenCalledTimes(offered ? 1 : 0)
+})
+
+it.each([
+  ['counts and cleans up the unused files of the open project to a page that may change it', true],
+  ['leaves cleaning up the open project to those who may change it, asking nothing', false],
+])('%s', async (_, editable) => {
+  const unused = vi.spyOn(api, 'unusedFiles').mockResolvedValue({ count: 2, bytes: 2048 })
+  const bar = mount(
+    <OnServer value>
+      <ProjectBar island={island({ open: true, owner: '阿明' })} library={library(editable) as unknown as LibraryState} />
+    </OnServer>,
+  )
+  await bar.settle()
+  expect(unused).toHaveBeenCalledTimes(editable ? 1 : 0)
+  const clean = bar.tagged('button').find((b) => b['aria-label']?.startsWith('清理未使用的文件'))
+  expect(clean?.['aria-disabled'] === 'true').toBe(!editable)
 })

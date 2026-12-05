@@ -14,7 +14,7 @@ import { api } from '../../bridge'
 import * as icon from '../../icons'
 import { isEnter } from '../../keys'
 import { placeAt } from '../../places/places'
-import { useStore, type Store } from '../../store'
+import { holds, useStore, type Store } from '../../store'
 import { framing, type Camera, type Point, type Rect } from '../camera'
 import type { View } from '../view'
 import { islandsOf, newIsland, onIsland, overview, toLibraryCamera, toProjectCamera, type Island, type Placed } from './layout'
@@ -56,6 +56,8 @@ export interface LibraryState {
   named(name: string): void
   /** Opens 共享给成员 in 设置, where the open project's owner shares it on a server. */
   share(): void
+  /** The page may change the open project, which cleaning up its files does. */
+  editable: boolean
   /** The camera of the project behind the library: the star field follows it, so it never jumps when they trade. */
   projectCamera(): Camera
 }
@@ -73,6 +75,7 @@ export function useLibrary(store: Store, view: View, doc: ProjectDocument, prepa
   })
   const wanted = useStore(store, (s) => s.library)
   const project = useStore(store, (s) => s.project)
+  const editable = useStore(store, (s) => holds(s, 'edit'))
   /** The project's camera when the library was entered; null while the project shows. */
   const [back, setBack] = useState<Camera | null>(null)
   const [summaries, setSummaries] = useState<ProjectSummary[]>([])
@@ -217,6 +220,7 @@ export function useLibrary(store: Store, view: View, doc: ProjectDocument, prepa
     rename,
     named,
     share,
+    editable,
     projectCamera,
   }
 }
