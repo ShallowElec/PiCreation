@@ -669,6 +669,22 @@ export function activate(context) {
     expect(states()['test.b']).toBe('off')
   })
 
+  it('on a server’s kernel, runs the worker’s catalog copy of a built-in plugin, which it lists', async () => {
+    const copy = join(dir, 'worker', 'test.cloud')
+    await mkdir(copy, { recursive: true })
+    await writeFile(join(copy, 'host.mjs'), HOLDS_CLOUD_KEY)
+    const manifest = { schemaVersion: 2, id: 'test.cloud', version: '1.1.0', name: 'test.cloud', host: 'host.mjs' }
+    await writeFile(join(copy, 'manifest.json'), JSON.stringify({ ...manifest, engines: { '@picreation/plugin-api': '^0.6.0' } }))
+    const { plugins } = await start(
+      { cloud: HOLDS_CLOUD_KEY },
+      { served: true, builtIn: join(dir, 'plugins'), pluginDirs: [join(dir, 'worker')] },
+    )
+    const listed = [{ id: 'test.cloud', version: '1.1.0', settings: {}, catalogs: [] }]
+    expect([await plugins.served(listed), await plugins.served(listed)]).toEqual([false, false])
+    expect(plugins.info().plugins).toMatchObject([{ id: 'test.cloud', version: '1.1.0', dir: copy }])
+    await expect(access(join(copy, 'manifest.json'))).resolves.toBeUndefined()
+  })
+
   it('on a server’s kernel, says a plugin the worker lists at another version runs only once the kernel starts again', async () => {
     const { plugins } = await start({ cloud: HOLDS_CLOUD_KEY }, { served: true })
     const listed = (version: string) => [{ id: 'test.cloud', version, settings: {}, catalogs: [] }]

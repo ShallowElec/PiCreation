@@ -85,8 +85,8 @@ describe('discoverPlugins', () => {
     async (_, used, version) => {
       await plugin('built-in', 'a', manifest('test.a'))
       await plugin('installed', 'test.a', { ...manifest('test.a'), version })
-      const updates = { bundled: join(root, 'built-in'), installed: join(root, 'installed') }
-      const { plugins, problems, shadowed, superseded } = await discoverPlugins([updates.bundled, updates.installed], updates)
+      const updates = { bundled: join(root, 'built-in'), installed: [join(root, 'installed')] }
+      const { plugins, problems, shadowed, superseded } = await discoverPlugins([updates.bundled, ...updates.installed], updates)
       expect(plugins.map((p) => relative(root, p.dir))).toEqual([
         used === 'installed' ? join('installed', 'test.a') : join('built-in', 'a'),
       ])

@@ -546,14 +546,17 @@ export class PluginManager {
 
   async #discover(): Promise<void> {
     const { builtIn, withheld, pluginDirs, logs, contributions, catalog } = this.#o
+    // A server's kernel is given the worker's folders (`served`), whose catalog copies of the built-ins the worker runs.
+    const updated = this.#o.served ? [this.#installed, ...(pluginDirs ?? [])] : [this.#installed]
     const discovered = await discoverPlugins(
       [...(builtIn ? [builtIn] : []), this.#installed, ...(pluginDirs ?? [])],
-      builtIn ? { bundled: builtIn, installed: this.#installed } : undefined,
+      builtIn ? { bundled: builtIn, installed: updated } : undefined,
     )
     const { problems, shadowed, superseded } = discovered
     const plugins = discovered.plugins.filter(({ manifest, dir }) => !(withheld?.has(manifest.id) && this.#isBuiltIn(dir)))
     for (const { dir, reason } of problems) logs.add('kernel', 'warn', `skipped plugin folder ${dir}: ${reason}`)
-    for (const copy of superseded) await this.#dropSuperseded(copy)
+    // The worker's own it removes itself.
+    for (const copy of superseded) if (dirname(copy.dir) === this.#installed) await this.#dropSuperseded(copy)
     this.#bundled = new Map(shadowed.map((p) => [p.manifest.id, p.manifest]))
     // `--plugins` folders are the developer's own, which the catalog's block list does not reach.
     this.#blocked = new Map(
