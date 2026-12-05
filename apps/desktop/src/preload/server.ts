@@ -1,0 +1,39 @@
+/**
+ * The shell for a window on a server: the clipboard, uploads and drags of the server's own pictures, the user's browser
+ * for an https address, and the servers to move to, as fixed calls. A server's page is not the user's own code, so it
+ * gets nothing else of the desktop (`main/senders.ts` refuses the rest to its origin as well).
+ */
+import { contextBridge, ipcRenderer } from 'electron'
+import type { SHELL_VERSION, ServerShell, shellChannels } from '../shared/shell'
+
+// Written out, and checked against the shell's, rather than imported: a sandboxed preload cannot load another file,
+// and a module shared with the app window's preload would be split into one.
+const channels = {
+  copyImage: 'shell:copy-image',
+  openExternal: 'server:open-external',
+  pickAndUpload: 'server:pick-upload',
+  prefetch: 'server:prefetch',
+  dragOutFetched: 'server:drag-out',
+  servers: 'servers:list',
+  serverStatus: 'servers:status',
+  chooseServer: 'servers:choose',
+} as const satisfies Partial<typeof shellChannels>
+const version = 1 satisfies typeof SHELL_VERSION
+
+const shell: ServerShell = {
+  version,
+  kernel: 'server',
+  versions: { electron: process.versions.electron ?? '', chromium: process.versions.chrome ?? '' },
+  copyImage: (png, text) => ipcRenderer.invoke(channels.copyImage, png, text),
+  openExternal: (url) => ipcRenderer.invoke(channels.openExternal, url),
+  pickAndUpload: (target, title, extensions) => ipcRenderer.invoke(channels.pickAndUpload, target, title, extensions),
+  prefetch: (path, name) => ipcRenderer.invoke(channels.prefetch, path, name),
+  dragOut: (path) => ipcRenderer.invoke(channels.dragOutFetched, path),
+  servers: {
+    list: () => ipcRenderer.invoke(channels.servers),
+    status: (id) => ipcRenderer.invoke(channels.serverStatus, id),
+    choose: (id) => ipcRenderer.invoke(channels.chooseServer, id),
+  },
+}
+
+contextBridge.exposeInMainWorld('picreationShell', shell)

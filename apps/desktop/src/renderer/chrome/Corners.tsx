@@ -37,7 +37,7 @@ import { Mount } from '../canvas/Mount'
 import { useNavigation, type Navigation } from '../canvas/navigation'
 import { useView, type View } from '../canvas/view'
 import { CANVAS, PLACE_NAMES, placeAt, reopen, type Away } from '../places/places'
-import { shell } from '../shell'
+import { servers, shell } from '../shell'
 import * as icon from '../icons'
 import { costText, MOD } from '../labels'
 import { useKeyOf, useMenu } from '../registry'
@@ -52,6 +52,7 @@ import { homeOf, type Home } from './homes'
 import { ImportNotice } from './ImportNotice'
 import { LogPanel } from './LogPanel'
 import { SearchPanel } from './SearchPanel'
+import { useServerTrouble } from './servers/Servers'
 import { ENGINE_LOGS } from './settings/Engine'
 import { SettingsText } from './settings/sections'
 import { SitesFlyout } from './SitesFlyout'
@@ -117,7 +118,14 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const asking = useStore(store, (s) => visibleAsks(s.asks, client).length > 0)
   const repair = useStore(store, (s) => s.plugins.plugins.some((p) => p.repair))
   const starName = canvas2d ? '地方' : '菜单'
-  const starTip = asking ? `${starName}：有询问等待回答` : repair ? `${starName}：有插件需要处理` : starName
+  const serverTrouble = useServerTrouble(store)
+  const starTip = asking
+    ? `${starName}：有询问等待回答`
+    : repair
+      ? `${starName}：有插件需要处理`
+      : serverTrouble
+        ? `${starName}：没能连接到上次选的服务器`
+        : starName
   const toggle = (p: Panel) => setPanel((current) => (current === p ? null : p))
   // While the backends are starting none is known to be unable to run.
   const noBackend = useStore(store, (s) => !s.backend.starting && !anyCanRun(s.backend))
@@ -286,6 +294,16 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       mark: String(present.length),
     },
     settings: { label: PLACE_NAMES.settings, icon: <icon.Settings />, onClick: () => again('settings'), on: place === 'settings' },
+    // The desktop app's alone, where a window can move between this machine and servers.
+    ...(servers && {
+      servers: {
+        label: serverTrouble ? `${PLACE_NAMES.servers}：没能连接到上次选的服务器` : PLACE_NAMES.servers,
+        icon: <icon.Machine />,
+        onClick: () => store.set({ place: { place: 'servers' } }),
+        on: place === 'servers',
+        ...(serverTrouble ? { mark: '!', bad: true } : {}),
+      },
+    }),
   }
   const row = useMenu(store, 'star.row').flatMap((command): RowItem[] => {
     const id = contributionId(command)
@@ -429,7 +447,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     <>
       <div ref={setCorner} className="corner">
         <button
-          className={`star${unfolded ? ' unfolded' : ''}${failed ? ' bad' : active || agentRunning ? ' busy' : ''}${updates.state === 'ready' || asking || repair ? ' marked' : ''}`}
+          className={`star${unfolded ? ' unfolded' : ''}${failed ? ' bad' : active || agentRunning ? ' busy' : ''}${updates.state === 'ready' || asking || repair || serverTrouble ? ' marked' : ''}`}
           aria-expanded={unfolded}
           aria-label={away ? '回到画布' : starTip}
           data-tip={away ? '回到画布 Esc' : unfolded ? undefined : starTip}
@@ -507,7 +525,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
 }
 
 /** The row's items that open a place, or a section of one; every other acts on the canvas. */
-const PLACE_ITEMS: ReadonlySet<string> = new Set<AppCommand>(['models', 'engines', 'plugins', 'settings'])
+const PLACE_ITEMS: ReadonlySet<string> = new Set<AppCommand>(['models', 'engines', 'plugins', 'settings', 'servers'])
 
 function QueuePanel({ store, view, close }: { store: Store; view: View; close: () => void }) {
   const runs = useStore(store, (s) => s.runs)

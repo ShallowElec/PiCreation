@@ -17,6 +17,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { isLoopback } from '../admin'
 import { writeAtomic } from '../project'
+import { spkiPin } from '../shared/gateway'
 
 export type GatewayTls =
   | { mode: 'none' }
@@ -146,17 +147,13 @@ export async function selfSigned(dir: string, name: string, host: string, run: R
   return { key, cert: made, made: true }
 }
 
-/**
- * The fingerprints of the certificate `cert`. The key's is its first 128 bits, in groups joined by `-` so a double
- * click copies it whole: short enough to compare by eye, and still far beyond finding another key that matches.
- */
+/** The fingerprints of the certificate `cert`, the key's as `spkiPin` writes it. */
 export function fingerprints(cert: string): Fingerprints {
   const parsed = new X509Certificate(cert)
   const spki = createHash('sha256')
     .update(parsed.publicKey.export({ type: 'spki', format: 'der' }))
     .digest('hex')
-    .toUpperCase()
-  return { spki: spki.slice(0, 32).match(/.{4}/g)!.join('-'), certificate: parsed.fingerprint256 }
+  return { spki: spkiPin(spki), certificate: parsed.fingerprint256 }
 }
 
 /** The proxies `--trust-proxy` names, each an address or a range `<address>/<bits>`; refused when one is neither. */

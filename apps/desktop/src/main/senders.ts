@@ -1,0 +1,77 @@
+/**
+ * Which page may call each of the shell's channels. The window shows either this machine's kernel or a server, and a
+ * server's page, with the plugins its owner installed, is not the user's own code: it reaches the clipboard, the
+ * servers to move to, its own uploads and drags, and the user's browser for an https address, never remote access,
+ * updates, the model sites, the file manager or the kernel's port. A call is told apart by the origin of the frame
+ * that sent it, which a page cannot choose.
+ */
+import type { IpcMain, IpcMainInvokeEvent } from 'electron'
+import { shellChannels } from '../shared/shell'
+
+export type Page = 'local' | 'server'
+
+type Channel = Exclude<keyof typeof shellChannels, 'updateState'>
+
+const AUDIENCE: Record<Channel, Page | 'both'> = {
+  pickPath: 'local',
+  pickPaths: 'local',
+  reveal: 'local',
+  copyImage: 'both',
+  dragOut: 'local',
+  updates: 'local',
+  configureUpdates: 'local',
+  checkUpdates: 'local',
+  installUpdate: 'local',
+  previous: 'local',
+  rollback: 'local',
+  resumeUpdates: 'local',
+  openSite: 'local',
+  clearSiteSession: 'local',
+  localPort: 'local',
+  setLocalPort: 'local',
+  remote: 'local',
+  setRemote: 'local',
+  pair: 'local',
+  createToken: 'local',
+  servers: 'both',
+  serverStatus: 'both',
+  chooseServer: 'both',
+  addServer: 'local',
+  removeServer: 'local',
+  trustServer: 'local',
+  openExternal: 'server',
+  pickAndUpload: 'server',
+  prefetch: 'server',
+  dragOutFetched: 'server',
+}
+
+/** What the window shows: this machine's kernel or a server, at `origin`. */
+export interface Shown {
+  page: Page
+  origin: string
+}
+
+/** Which page sent a call from a frame at `origin`, of a window showing `shown`; null for any other. */
+export const pageAt = (origin: string | undefined, shown: Shown): Page | null => (origin === shown.origin ? shown.page : null)
+
+type Handler = (event: IpcMainInvokeEvent, ...args: never[]) => unknown
+
+/**
+ * Registers a handler for each channel, answering only the pages its audience names; `pageOf` says which page sent a
+ * call, null for none of the window's.
+ */
+export function serve(
+  ipc: Pick<IpcMain, 'handle'>,
+  pageOf: (event: IpcMainInvokeEvent) => Page | null,
+  handlers: Record<Channel, Handler>,
+) {
+  for (const channel of Object.keys(handlers) as Channel[]) {
+    const audience = AUDIENCE[channel]
+    const handler = handlers[channel] as (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown
+    ipc.handle(shellChannels[channel], (event, ...args: unknown[]) => {
+      const page = pageOf(event)
+      if (!page || (audience !== 'both' && audience !== page)) throw new Error(`${shellChannels[channel]} is not open to this page`)
+      return handler(event, ...args)
+    })
+  }
+}

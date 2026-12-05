@@ -9,6 +9,7 @@ import { createContext, useEffect, useLayoutEffect, useMemo, useRef, useState, t
 import type { Camera } from '../canvas/camera'
 import { useView, type View } from '../canvas/view'
 import { Finder } from '../chrome/settings/Finder'
+import { ServersPlace } from '../chrome/servers/Servers'
 import { PluginsPlace } from '../chrome/settings/Plugins'
 import { groupsOf, useSections, type SectionDef } from '../chrome/settings/sections'
 import { modifiedCount } from '../chrome/settings/settingsIndex'
@@ -239,10 +240,14 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
             <kbd>Esc</kbd> 回画布
           </button>
         </header>
-        {/* 插件 lays out its own sections: two tabs over its lists, and a page for each plugin. */}
+        {/* 插件 lays out its own sections: two tabs over its lists, and a page for each plugin; 服务器 has none. */}
         {place === 'plugins' ? (
           <div className="place-main single">
             <PluginsPlace store={store} where={where} sections={list} />
+          </div>
+        ) : place === 'servers' ? (
+          <div className="place-main single">
+            <ServersPlace />
           </div>
         ) : (
           <div className={`place-main${list.length > 1 && !tabbed ? '' : ' single'}`}>

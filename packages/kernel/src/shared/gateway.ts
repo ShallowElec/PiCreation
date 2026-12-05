@@ -11,6 +11,13 @@ import { call, type CallTable } from './rpc'
 
 export type DeviceKind = 'browser' | 'desktop' | 'extension'
 
+/**
+ * A certificate's key fingerprint as people compare it and the desktop app pins it, from the hex SHA-256 of its SPKI:
+ * the first 128 bits, in 8 groups of 4 upper-case hex joined by `-` so a double click copies it whole. Short enough to
+ * compare by eye, and still far beyond finding another key that matches.
+ */
+export const spkiPin = (sha256: string): string => sha256.toUpperCase().slice(0, 32).match(/.{4}/g)!.join('-')
+
 /** A device signed in to the server, as its person and the owner see it. */
 export interface DeviceInfo {
   id: string

@@ -1,8 +1,9 @@
 /**
  * What the Electron shell adds to the page, as `window.picreationShell`: native dialogs, the file manager, the system
- * clipboard and dragging files out, its own versions and updates, the model sites' windows, and turning on remote
- * access. A browser has no shell, and the page does without it. The shell always runs its own kernel on the same
- * machine, so the paths it picks are paths the kernel can open.
+ * clipboard and dragging files out, its own versions and updates, the model sites' windows, turning on remote access,
+ * and the servers the window can move to. A browser has no shell, and the page does without it. On this machine's own
+ * kernel (`kernel: 'local'`) the paths the shell picks are paths the kernel can open. A window on a server gets the
+ * narrower `ServerShell` instead: the server's page, and the plugins its owner installed, are not the user's own code.
  */
 import type { Preferences } from '@picreation/kernel/shared/api'
 import type { McpLaunch, RemoteSettings, RemoteState, TokenRequest } from '@picreation/kernel/shared/admin'
@@ -49,7 +50,82 @@ export interface LocalPort {
 /** A token for an external agent, working for `ttlDays` days or, with null, for good. */
 type AgentTokenRequest = Omit<TokenRequest, 'kind' | 'ttlMs'> & { kind: 'agent'; ttlDays: number | null }
 
+/** What the shell's API is at, which a page compares before it calls what a later shell added. */
+export const SHELL_VERSION = 1
+
+/** Why the window is on 本机 although a server was chosen: its certificate changed, or it could not be reached. */
+export type ServerProblem = { kind: 'certificate'; pinned: string; presented: string } | { kind: 'unreachable'; message: string }
+
+/** A server this desktop is signed in to, as the 服务器 place lists it. */
+export interface ServerView {
+  id: string
+  /** What its `/hello` named it when it was added. */
+  name: string
+  /** Its origin; absent for a server's page, which has no business knowing where the others are. */
+  url?: string
+  /** The account this desktop is signed in as there. */
+  account: { name: string; role: 'owner' | 'member' }
+  problem?: ServerProblem
+}
+
+export interface ServersState {
+  /** The server the window is on, or null for 本机. */
+  current: string | null
+  servers: ServerView[]
+}
+
+/** How a server answers now: `changed` when it presents another certificate than the one pinned. */
+export type ServerStatus = 'online' | 'offline' | 'changed'
+
+/** What adding a server came to. Fingerprints are the SPKI's, as `spkiPin` writes them. */
+export type ServerAdded =
+  | { state: 'added'; id: string }
+  /** The invite names no fingerprint and no public authority vouches for the certificate: the user compares it first. */
+  | { state: 'trust'; presented: string }
+  /** The certificate is not the one the invite names; nothing was sent. */
+  | { state: 'mismatch'; expected: string; presented: string }
+
+/** The servers, in every desktop window. */
+export interface ServersReach {
+  list(): Promise<ServersState>
+  status(id: string): Promise<ServerStatus>
+  /** Moves the window to server `id`, or with null to 本机; the next start opens there too. */
+  choose(id: string | null): Promise<void>
+}
+
+/** The servers, as the window on this machine's kernel manages them. */
+export interface Servers extends ServersReach {
+  /** Signs this desktop in with a pasted invite: its link, code and fingerprint; `trust` is a presented one accepted. */
+  add(invite: string, trust?: string): Promise<ServerAdded>
+  /** Signs this desktop out of server `id` and forgets it; false when the server could not be told. */
+  remove(id: string): Promise<boolean>
+  /** Pins the certificate server `id` presents now, once `typed` is its first group. */
+  trust(id: string, typed: string): Promise<void>
+}
+
+/** The shell of a window on a server. */
+export interface ServerShell {
+  version: number
+  kernel: 'server'
+  versions: { electron: string; chromium: string }
+  copyImage(png: Uint8Array, text: string): Promise<void>
+  /** Opens an `https:` address in the user's browser. */
+  openExternal(url: string): Promise<void>
+  /**
+   * Asks for files and uploads each, as it is read, to `target`, a project's `<base>assets` or `<base>projects/import`
+   * on the server; the server's answers, none when the user cancels.
+   */
+  pickAndUpload(target: string, title: string, extensions?: string[]): Promise<unknown[]>
+  /** Fetches picture `path` (a project's `<base>assets/<id>`) to a file named `name`, so its `dragOut` starts at once. */
+  prefetch(path: string, name: string): Promise<void>
+  /** Drags the picture `prefetch` fetched out of the window; called as `Shell.dragOut` is. */
+  dragOut(path: string): Promise<void>
+  servers: ServersReach
+}
+
 export interface Shell {
+  version: number
+  kernel: 'local'
   versions: { electron: string; chromium: string }
   /** Asks the user for a file or a folder; null when they cancel. `extensions` limits the files offered. */
   pickPath(kind: 'file' | 'folder', title: string, extensions?: string[]): Promise<string | null>
@@ -107,6 +183,7 @@ export interface Shell {
      */
     createToken(request: AgentTokenRequest): Promise<{ token: string; mcp?: McpLaunch } | null>
   }
+  servers: Servers
 }
 
 export const shellChannels = {
@@ -131,4 +208,14 @@ export const shellChannels = {
   setRemote: 'security:set-remote',
   pair: 'security:pair',
   createToken: 'security:create-token',
+  servers: 'servers:list',
+  serverStatus: 'servers:status',
+  chooseServer: 'servers:choose',
+  addServer: 'servers:add',
+  removeServer: 'servers:remove',
+  trustServer: 'servers:trust',
+  openExternal: 'server:open-external',
+  pickAndUpload: 'server:pick-upload',
+  prefetch: 'server:prefetch',
+  dragOutFetched: 'server:drag-out',
 } as const

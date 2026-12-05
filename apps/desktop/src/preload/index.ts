@@ -1,8 +1,10 @@
 /** The shell's capabilities for the page: a fixed set of calls, never raw IPC. Everything else the page asks the kernel. */
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import { shellChannels, type Shell, type UpdateState } from '../shared/shell'
+import { SHELL_VERSION, shellChannels, type Shell, type UpdateState } from '../shared/shell'
 
 const shell: Shell = {
+  version: SHELL_VERSION,
+  kernel: 'local',
   versions: { electron: process.versions.electron ?? '', chromium: process.versions.chrome ?? '' },
   pickPath: (kind, title, extensions) => ipcRenderer.invoke(shellChannels.pickPath, kind, title, extensions),
   pickPaths: (kind, title) => ipcRenderer.invoke(shellChannels.pickPaths, kind, title),
@@ -30,6 +32,14 @@ const shell: Shell = {
     setRemote: (change) => ipcRenderer.invoke(shellChannels.setRemote, change),
     pair: (request) => ipcRenderer.invoke(shellChannels.pair, request),
     createToken: (request) => ipcRenderer.invoke(shellChannels.createToken, request),
+  },
+  servers: {
+    list: () => ipcRenderer.invoke(shellChannels.servers),
+    status: (id) => ipcRenderer.invoke(shellChannels.serverStatus, id),
+    choose: (id) => ipcRenderer.invoke(shellChannels.chooseServer, id),
+    add: (invite, trust) => ipcRenderer.invoke(shellChannels.addServer, invite, trust),
+    remove: (id) => ipcRenderer.invoke(shellChannels.removeServer, id),
+    trust: (id, typed) => ipcRenderer.invoke(shellChannels.trustServer, id, typed),
   },
 }
 
