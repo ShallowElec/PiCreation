@@ -5,7 +5,7 @@ import { roleHue } from '@picreation/kernel/shared/roles'
 import type { Store } from '../../store'
 import type { Point, Rect } from '../camera'
 import { EdgeChip } from '../EdgeChip'
-import { edgeEnd, edgePath } from '../geometry'
+import { edgeEnd, edgeMiddle, edgePath } from '../geometry'
 import { isFar, lodOf } from '../lod'
 
 /** Below this zoom the tags on lines show only for selected pictures and lines, so a far view stays quiet. */
@@ -18,6 +18,8 @@ export interface Line {
   to: string
   a: Rect
   b: Rect
+  /** What the line is drawn between: `from` and `to`, or the folded frames they are in. */
+  ends: readonly [string, string]
   role: Role
   real: boolean
 }
@@ -42,19 +44,32 @@ export function lines(
   draft: Draft | null,
   ghost: Rect | null,
 ): Line[] {
-  const end = (id: string) => rectOf(hidden.get(id) ?? id)
   return [
     ...Object.values(doc.edges).flatMap((edge) => {
       if (hidden.has(edge.from.node) && hidden.get(edge.from.node) === hidden.get(edge.to.node)) return []
-      const a = end(edge.from.node)
-      const b = end(edge.to.node)
+      const ends = [hidden.get(edge.from.node) ?? edge.from.node, hidden.get(edge.to.node) ?? edge.to.node] as const
+      const a = rectOf(ends[0])
+      const b = rectOf(ends[1])
       const role = roles.find((r) => r === edge.to.port)
-      return a && b && role ? [{ id: edge.id, from: edge.from.node, to: edge.to.node, a, b, role, real: true }] : []
+      return a && b && role ? [{ id: edge.id, from: edge.from.node, to: edge.to.node, a, b, ends, role, real: true }] : []
     }),
     ...(draft && ghost
       ? draft.inputs.flatMap((input) => {
           const a = rectOf(input.from)
-          return a ? [{ id: `draft-${input.from}`, from: input.from, to: '', a, b: ghost, role: input.role, real: false }] : []
+          return a
+            ? [
+                {
+                  id: `draft-${input.from}`,
+                  from: input.from,
+                  to: '',
+                  a,
+                  b: ghost,
+                  ends: [input.from, ''] as const,
+                  role: input.role,
+                  real: false,
+                },
+              ]
+            : []
         })
       : []),
   ]
@@ -122,9 +137,8 @@ export function EdgesLayer({
               (edgeSelected === e.id || (!far(e) && (zoom >= CHIPS_FROM || selected.has(e.from) || selected.has(e.to)))),
           )
           .map(({ id, a, b, role, to }) => {
-            const tip = edgeEnd(b, role)
-            const at = { x: (a.x + a.w + tip.x) / 2, y: (a.y + a.h / 2 + tip.y) / 2 }
-            return <EdgeChip key={id} store={store} id={id} role={role} to={to} at={at} />
+            const at = edgeMiddle(a, b, role)
+            return <EdgeChip key={id} store={store} id={id} role={role} to={to} x={at.x} y={at.y} />
           })}
     </>
   )

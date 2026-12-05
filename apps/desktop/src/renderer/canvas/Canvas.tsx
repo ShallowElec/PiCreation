@@ -21,7 +21,7 @@ import { masking } from './EditLayer'
 import { statusLine } from './ImageNode'
 import { useDetailLayers } from './Layers'
 import { BarsLayer } from './layers/BarsLayer'
-import { EdgeEnds, EdgesLayer, lines } from './layers/EdgesLayer'
+import { EdgeEnds, EdgesLayer, lines, type Line } from './layers/EdgesLayer'
 import { FramesLayer } from './layers/FramesLayer'
 import { Library, useLibrary } from './library/Library'
 import { NodesLayer } from './layers/NodesLayer'
@@ -127,8 +127,10 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     compare: setComparing,
   })
 
-  const placed = usePositionGlide(view, gestureRef, gesture, { byId, frameById, cardById })
-  const { rectOf } = placed
+  /** The lines as last rendered, which the glide redraws to whatever it moves. */
+  const linesRef = useRef<readonly Line[]>([])
+  const placed = usePositionGlide(view, gestureRef, { byId, frameById, cardById }, worldRef, linesRef)
+  const { rectOf, restOf } = placed
 
   const projects = useLibrary(store, view, doc, () => {
     // The depth view has its own camera swing; the library waits for it to close.
@@ -341,7 +343,9 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     return !!p && statusLine(p, runs.get(id), freshness(doc, id)) !== null
   }
 
-  const edges = lines(doc, hidden, rectOf, draft, ghost)
+  // The world's layers draw things where the document has them; the glide shifts what moves (usePositionGlide).
+  const edges = lines(doc, hidden, restOf, draft, ghost)
+  linesRef.current = edges
   const link = gesture?.kind === 'link' ? gesture : null
   const openItem = openNode ? byId.get(openNode) : undefined
   // The index knows where the document has each picture; one drawn away from there while it moves (dragged, just
@@ -380,7 +384,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         ) : (
           <>
             <Mount id="canvas.world.frames" store={store} tray={markTray}>
-              <FramesLayer frames={frames} rectOf={rectOf} membersOf={membersOfFrame} selected={selected} byId={byId} pulsed={pulsed} />
+              <FramesLayer frames={frames} rectOf={restOf} membersOf={membersOfFrame} selected={selected} byId={byId} pulsed={pulsed} />
             </Mount>
             <Mount id="canvas.world.edges" store={store} tray={markTray}>
               <EdgesLayer
@@ -402,7 +406,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 backend={backend}
                 items={items}
                 cards={cards}
-                rectOf={rectOf}
+                rectOf={restOf}
                 hidden={hidden}
                 selected={selected}
                 solo={solo}
@@ -435,7 +439,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 finishDraft={(start, others) => void finishDraft(start, others)}
                 cancelDraft={cancelDraft}
                 solo={solo}
-                rectOf={rectOf}
+                rectOf={restOf}
                 depth={!!openNode}
                 still={!gesture}
                 details={details}
@@ -450,7 +454,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 sweep={sweep}
                 editing={editing}
                 byId={byId}
-                guides={gesture?.kind === 'move' ? gesture.guides : null}
+                gestures={gestureState}
                 selected={selected}
                 hidden={hidden}
                 showsStatus={showsStatus}
@@ -488,6 +492,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         reviewing={reviewing}
         rectOf={rectOf}
         marquee={gesture?.kind === 'marquee' ? gesture : null}
+        marqueeRef={gestureState.marquee}
         open={openItem}
         pulled={pulled}
         world={worldRef.current}

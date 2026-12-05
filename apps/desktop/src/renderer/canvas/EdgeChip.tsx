@@ -2,12 +2,11 @@
  * The tag in the middle of a line: what the line does, in the role's colour, and how strongly when that can be set.
  * Opened, it changes the role, sets the strength, or takes the line away.
  */
-import type { CSSProperties } from 'react'
+import { memo, type CSSProperties } from 'react'
 import { readImage, roleName, rolesFor, type Role } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { useStore, type Store } from '../store'
-import type { Point } from './camera'
 import { Chip, Field, MenuItem, Slider } from './controls'
 
 const roleNote: Record<Role, string> = {
@@ -20,14 +19,29 @@ const roleNote: Record<Role, string> = {
 
 const fixed2 = (v: number) => v.toFixed(2)
 
-export function EdgeChip({ store, id, role, to, at }: { store: Store; id: string; role: Role; to: string; at: Point }) {
+/** `x` and `y` are where the tag sits in the world; as plain numbers, a render of the lines leaves an unmoved tag alone. */
+export const EdgeChip = memo(function EdgeChip({
+  store,
+  id,
+  role,
+  to,
+  x,
+  y,
+}: {
+  store: Store
+  id: string
+  role: Role
+  to: string
+  x: number
+  y: number
+}) {
   const doc = useStore(store, (s) => s.doc)
   const recipe = readImage(doc.nodes[to])?.recipe
   const strength = !recipe ? undefined : role === 'init' ? recipe.strength : role === 'control' ? recipe.control.strength : undefined
   const set = (value: number) =>
     recipe && void act.setRecipe(store, to, role === 'init' ? { strength: value } : { control: { ...recipe.control, strength: value } })
   return (
-    <span className="edge-chip" style={{ left: at.x, top: at.y, '--hue': roleHue[role] } as CSSProperties}>
+    <span className="edge-chip" data-chip={id} style={{ left: x, top: y, '--hue': roleHue[role] } as CSSProperties}>
       <Chip
         label={
           <>
@@ -77,4 +91,4 @@ export function EdgeChip({ store, id, role, to, at }: { store: Store; id: string
       </Chip>
     </span>
   )
-}
+})
