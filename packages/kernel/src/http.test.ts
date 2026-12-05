@@ -935,6 +935,74 @@ describe('tokens and their scopes', () => {
   })
 })
 
+describe('a gateway naming the person a request is for', () => {
+  // A header carries bytes, so a name in it is written with JSON's escapes.
+  const person = (account: string, scopes: Scope[], device = 'laptop') =>
+    JSON.stringify({
+      device: { id: device, name: device, kind: 'browser' },
+      account: { id: account, name: account },
+      scopes,
+      root: dir,
+    }).replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+  const at = (url: string, token: string | null, header: string | null, name: string, ...args: unknown[]) =>
+    fetch(`${url}rpc/${name}`, {
+      method: 'POST',
+      headers: {
+        ...(token === null ? {} : { authorization: `Bearer ${token}` }),
+        ...(header === null ? {} : { 'x-picreation-principal': header }),
+      },
+      body: JSON.stringify(args),
+    }).then(async (res) => ({ status: res.status, body: (await res.json()) as unknown }))
+  let gated: Server
+  beforeAll(async () => {
+    gated = await serve(kernel, { host: '127.0.0.1', port: 0, principalHeader: true })
+  })
+  afterAll(() => gated.close())
+
+  it.each([
+    ['the launch token, to a kernel told to heed it: the person', true, 'launch', 200, '小明'],
+    ['the launch token, to a kernel not told to: the owner', false, 'launch', 200, '所有者'],
+    ['another token: refused', true, 'editor', 403, undefined],
+    ['no token: refused', true, null, 403, undefined],
+  ] as const)('serves a request naming a person with %s', async (_, heeds, token, status, name) => {
+    const editor = (await makeToken([...ROLES.editor])).token
+    const sent = token === 'launch' ? TOKEN : token === 'editor' ? editor : null
+    const { status: got, body } = await at(heeds ? gated.url : `${base}/`, sent, person('小明', [...ROLES.member]), 'session')
+    expect([got, (body as Session).principal?.name]).toEqual([status, name])
+  })
+
+  it('never gives the person a scope the launch token lacks', async () => {
+    const { body } = await at(gated.url, TOKEN, person('小明', ['view', 'sites']), 'session')
+    expect((body as Session).principal.scopes).toEqual(['view'])
+  })
+
+  it('keeps the person to their own folder', async () => {
+    const outside = await at(gated.url, TOKEN, person('小明', [...ROLES.member]), 'listFolder', tmpdir())
+    const inside = await at(gated.url, TOKEN, person('小明', [...ROLES.member]), 'listFolder', dir)
+    expect([outside.status, (outside.body as { error: string }).error, inside.status]).toEqual([422, '只能使用你自己的文件夹', 200])
+  })
+
+  it('starts the person browsing in their own folder', async () => {
+    const { body } = await at(gated.url, TOKEN, person('小明', [...ROLES.member]), 'folderRoots')
+    expect(body).toEqual([{ name: '我的文件夹', path: dir }])
+  })
+
+  it('undoes a person’s steps from any of their devices, and no one else’s', async () => {
+    const note = { command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: {} } }
+    const { body } = await at(gated.url, TOKEN, person('小明', [...ROLES.member], 'laptop'), 'execute', note)
+    const made = (body as { result: { id: string } }).result.id
+    expect((await at(gated.url, TOKEN, person('小红', [...ROLES.member]), 'undo')).body).toMatchObject({
+      ok: false,
+      code: 'nothing_to_undo',
+    })
+    expect((await at(gated.url, TOKEN, person('小明', [...ROLES.member], 'phone'), 'undo')).body).toMatchObject({
+      ok: true,
+      result: { label: '添加图' },
+    })
+    expect(((await call('session')).body as Session).document.nodes[made]).toBeUndefined()
+  })
+})
+
 describe('the MCP endpoint', () => {
   type Era = '2025-11-25' | '2026-07-28'
   /**

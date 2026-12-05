@@ -12,7 +12,8 @@
  * `--host` and `--port` are where the kernel always listens, or with `--next-free-port` the next free port above a taken
  * one; turning on remote access through the admin channel adds a second listener for the network (see `remote.ts`). `--tls-cert` and `--tls-key` make the first one HTTPS.
  * `--base /p/<project>/` serves every route under that path instead of the root, as a server does for each project's
- * kernel (see `http.ts`).
+ * kernel (see `http.ts`). `--principal-header` serves requests with the launch token as the person a gateway in front of
+ * it names in a header, for a kernel only that gateway reaches.
  *
  * A shell that starts it with an IPC channel (`child_process.fork`, with JSON serialization: a shell's V8 may not read
  * the kernel's structured clones) hears `{ type: 'ready', port }` once it listens, or
@@ -33,6 +34,7 @@ import { fakeAgentModels } from './fakeAgent'
 import { basePath, serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
 import type { Keychain } from './secrets'
+import { lockDataFolder } from './lock'
 import { mcpCommand, publishMcp } from './mcp/stdio'
 import { CATALOG_URL } from './pluginCatalog'
 import type { TlsFiles } from './shared/admin'
@@ -51,6 +53,7 @@ export type KernelReport =
 export type ShellMessage = { type: 'shutdown' } | { type: 'keychain'; id: number; data?: string; error?: string }
 
 const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1] [--port 0 [--next-free-port]] [--base /]
+  [--principal-header]
   [--token <token>, or PICREATION_TOKEN]
   [--tls-cert <cert.pem> --tls-key <key.pem>] [--web <dir>] [--builtin-plugins <dir>] [--plugins <dir>]...
   [--sample-board <file.picreation>] [--keychain]
@@ -104,6 +107,7 @@ const { values } = parseArgs({
     port: { type: 'string', default: '0' },
     'next-free-port': { type: 'boolean', default: false },
     base: { type: 'string' },
+    'principal-header': { type: 'boolean', default: false },
     token: { type: 'string' },
     'tls-cert': { type: 'string' },
     'tls-key': { type: 'string' },
@@ -178,15 +182,15 @@ const dataDir = resolve(values.data)
 const secret = adminSecret()
 const mcpUrl = (served: Server) => new URL('mcp', served.url).href
 
-// Taken before the kernel reads anything of the data folder, which a second worker would share.
-let unlock: () => Promise<void> = async () => undefined
-if (worker) {
-  try {
-    unlock = await lockWorker(dataDir)
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error))
-    process.exit(1)
-  }
+// Taken before the kernel reads anything of the data folder, which a second kernel or worker would share.
+let unlock: () => Promise<void>
+try {
+  unlock = worker ? await lockWorker(dataDir) : await lockDataFolder(dataDir)
+} catch (error) {
+  const message = error instanceof Error ? error.message : String(error)
+  console.error(message)
+  await report({ type: 'failed', message })
+  process.exit(1)
 }
 
 let kernel: Kernel
@@ -239,6 +243,7 @@ try {
     ...(worker ? {} : { adminSecret: secret }),
     ...(tls ? { tls } : {}),
     ...(values.web ? { webRoot: resolve(values.web) } : {}),
+    principalHeader: values['principal-header'],
   })
   if (worker) unpublish = await publishWorker(dataDir, server.port, token, kernel.version)
   else {
@@ -269,7 +274,7 @@ async function stop(): Promise<void> {
   await unpublish()
   await server.close()
   await kernel.close()
-  // Only now may another worker use the data folder.
+  // Only now may another kernel or worker use the data folder.
   await unlock()
   process.exit(0)
 }

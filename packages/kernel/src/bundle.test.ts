@@ -55,6 +55,8 @@ async function picture(params: Pick<ImageParams, 'results'> & Partial<ImageParam
 }
 
 const projects = () => join(dir, 'projects')
+/** Another kernel's projects: `kernel` holds the lock of the project it has open in `projects()`. */
+const appProjects = () => join(dir, 'app-projects')
 const openDir = async () => (await kernel.session()).project.dir
 const savedDocument = async (project: string) =>
   (JSON.parse(await readFile(join(project, 'project.json'), 'utf8')) as { document: unknown }).document
@@ -254,7 +256,7 @@ describe('the sample board', () => {
     const shipped = await readFile(board)
     const app = await createKernel({
       dataDir: join(dir, 'app'),
-      projectsDir: projects(),
+      projectsDir: appProjects(),
       version: '1.2.3',
       fakeBackend: true,
       sampleBoard: board,
@@ -262,7 +264,7 @@ describe('the sample board', () => {
     try {
       const one = await app.openSampleBoard()
       const two = await app.openSampleBoard()
-      expect([one.dir, two.dir]).toEqual([join(projects(), '带来的'), join(projects(), '带来的 2')])
+      expect([one.dir, two.dir]).toEqual([join(appProjects(), '带来的'), join(appProjects(), '带来的 2')])
       expect((await app.session()).project.dir).toBe(two.dir)
       expect(await readFile(board)).toEqual(shipped)
     } finally {
@@ -280,7 +282,7 @@ describe('the sample board', () => {
     const sha256 = '31e35c80fc4829d14f90153f4c74cd59c90b779f6afe05a74cd6120b893f7e5b'
     const app = await createKernel({
       dataDir: join(dir, 'app'),
-      projectsDir: projects(),
+      projectsDir: appProjects(),
       version: '1.2.3',
       fakeBackend: true,
       sampleBoard: shipped,
@@ -342,7 +344,7 @@ describe('the sample board', () => {
     const shipped = fileURLToPath(new URL('../../../apps/desktop/resources/sample-board.picreation', import.meta.url))
     // The folder's identity at Hugging Face revision 462165984030, from the site's listing.
     const identity = '5bc72210b5ed718e74f76a2c027c0863736fcfe6cba0aed04f7faa2aa216095c'
-    const app = await createKernel({ dataDir: join(dir, 'app'), projectsDir: projects(), version: '1.2.3', sampleBoard: shipped })
+    const app = await createKernel({ dataDir: join(dir, 'app'), projectsDir: appProjects(), version: '1.2.3', sampleBoard: shipped })
     try {
       const report = await app.openSampleBoard()
       const folder: ModelEntry = {

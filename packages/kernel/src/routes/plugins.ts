@@ -1,4 +1,5 @@
 import { EFFECT_SCOPE, requireScope } from '../auth'
+import { jailed } from '../jail'
 import type { KernelParts } from '../parts'
 import type { Payer } from '../pluginApi'
 import type { pluginsCalls } from '../shared/calls/plugins'
@@ -28,7 +29,14 @@ export function pluginsRoutes({
     if (!personal(plugin)) requireScope(ctx.principal, 'admin')
   }
   return {
-    savePluginSetting: (plugin, key, value) => plugins.saveSetting(plugin, key, value),
+    async savePluginSetting(plugin, key, value, ctx) {
+      // A file setting and a folders one name paths on the kernel's machine, which the plugin goes on to read.
+      const type = contributions.get('settings', plugin, key)?.data.type
+      const jail = (v: unknown) => (typeof v === 'string' ? jailed(ctx.principal, v) : v)
+      const paths =
+        type === 'file' ? await jail(value) : type === 'folders' && Array.isArray(value) ? await Promise.all(value.map(jail)) : value
+      return plugins.saveSetting(plugin, key, paths)
+    },
     saveCredential: (plugin, key, value, ctx) => {
       mayTouchCredentials(plugin, ctx)
       return plugins.saveCredential(plugin, key, value)
@@ -38,7 +46,7 @@ export function pluginsRoutes({
       return plugins.credentialHint(plugin, key)
     },
     enablePlugin: (id, on) => plugins.enable(id, on),
-    installPlugin: (source) => plugins.install(source),
+    installPlugin: async (source, ctx) => plugins.install(await jailed(ctx.principal, source)),
     removePlugin: (id) => plugins.remove(id),
     pluginCatalog: () => plugins.catalog(),
     installFromCatalog: (id) => plugins.installFromCatalog(id),

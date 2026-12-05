@@ -540,7 +540,7 @@ it('takes over the lock of a worker that died', async () => {
   const { pid } = spawnSync(process.execPath, ['-e', ''])
   await writeFile(join(data, 'worker.pid'), String(pid))
   const unlock = await lockWorker(data)
-  expect(await readFile(join(data, 'worker.pid'), 'utf8')).toBe(String(process.pid))
+  expect((await readFile(join(data, 'worker.pid'), 'utf8')).split('\n')[0]).toBe(String(process.pid))
   await unlock()
 })
 
@@ -591,7 +591,7 @@ it('removes the second locks of workers that died taking over a lock, and keeps 
   const data = await mkdtemp(join(dir, 'takeovers-'))
   const { pid } = spawnSync(process.execPath, ['-e', ''])
   await writeFile(join(data, 'worker.pid.takeover-1'), String(pid))
-  await writeFile(join(data, 'worker.pid.takeover-2'), String(process.pid))
+  await writeFile(join(data, 'worker.pid.takeover-2'), String(process.ppid))
   await sweepTakeovers(data)
   expect(await readdir(data)).toEqual(['worker.pid.takeover-2'])
 })

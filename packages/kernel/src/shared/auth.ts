@@ -43,6 +43,13 @@ export interface Principal {
   scopes: Scope[]
   /** For kind `agent` only: what it may spend, and whether it may ask the person questions. */
   limits?: { allowance?: Cost; elicit?: boolean }
+  /**
+   * The folder a person on a server keeps their things in, the only one whose paths they may use (`jailed`); without
+   * it, as for everyone on a single-user kernel, any path is theirs to use.
+   */
+  root?: string
+  /** Folders of projects shared with them, which besides `root` they may open and read but not write to. */
+  granted?: string[]
   /** In ms since the epoch. */
   createdAt: number
   /** null never expires. */
