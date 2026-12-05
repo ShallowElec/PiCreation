@@ -182,40 +182,65 @@ function listen(): void {
 /** How many failed requests for parts in a row fail an upload. */
 const PART_TRIES = 3
 
+/**
+ * What a platform's proxy answers in the gateway's place for a request it cut off or could not pass on, as Cloudflare's
+ * 524 for one that ran too long.
+ */
+const CUT_OFF = new Set([502, 503, 504, 524])
+
+/** `fetch`, where a proxy's `CUT_OFF` answer fails the request as a lost connection does. */
+async function fromGateway(url: string, init?: RequestInit): Promise<Response> {
+  const res = await fetch(url, init)
+  if (CUT_OFF.has(res.status)) throw new KernelError('unavailable', `上传被中断（${res.status}）`)
+  return res
+}
+
 /** Whether the kernel runs on a server, whose gateway takes a large upload in parts. */
 const onServer = async () => (await api.session()).server !== undefined
 
 /**
  * Sends `body` in parts of `UPLOAD_PART` to the gateway, for `path` under the page's base, and answers what the part
- * that completes it is answered, the kernel's answer to the whole. A part whose request failed, as a platform's proxy
- * may cut a long one off, is sent again from the first part the gateway lacks, until `PART_TRIES` failed in a row.
+ * that completes it is answered, the kernel's answer to the whole. After a failed request, as a platform's proxy may
+ * cut a long one off, the page asks the gateway which parts it keeps and goes on from the first it lacks, until
+ * `PART_TRIES` requests failed in a row.
  */
 async function inParts(path: string, body: Blob): Promise<Response> {
   const id = randomId()
   const count = Math.ceil(body.size / UPLOAD_PART)
   const to = encodeURIComponent(new URL(path, document.baseURI).pathname)
+  const send = (n: number, request: (url: string, init: RequestInit) => Promise<Response>) =>
+    request(`../../uploads/${id}/${n}?of=${count}&to=${to}`, {
+      method: 'PUT',
+      headers: { [CLIENT_HEADER]: client },
+      body: body.slice(n * UPLOAD_PART, (n + 1) * UPLOAD_PART),
+    })
   let n = 0
   let failed = 0
-  for (;;) {
-    const last = n === count - 1
+  // Whether a request failed since the gateway last said which parts it keeps.
+  let lost = false
+  while (lost || n < count - 1) {
     try {
-      const res = await fetch(`../../uploads/${id}/${n}?of=${count}&to=${to}`, {
-        method: 'PUT',
-        headers: { [CLIENT_HEADER]: client },
-        body: body.slice(n * UPLOAD_PART, (n + 1) * UPLOAD_PART),
-      })
-      if (last || !res.ok) return res
+      if (lost) {
+        const res = await fromGateway(`../../uploads/${id}`)
+        if (!res.ok) return res
+        const kept = new Set((await res.json()) as number[])
+        n = 0
+        while (kept.has(n)) n += 1
+        lost = false
+        continue
+      }
+      const res = await send(n, fromGateway)
+      if (!res.ok) return res
       n += 1
       failed = 0
     } catch (error) {
-      // The last part's answer is the kernel's, which may have taken the whole before the answer was lost: sending it
-      // again could import it twice.
-      if (last || ++failed >= PART_TRIES) throw error
-      const kept = new Set((await (await fetch(`../../uploads/${id}`)).json()) as number[])
-      n = 0
-      while (kept.has(n)) n += 1
+      if (++failed >= PART_TRIES) throw error
+      lost = true
     }
   }
+  // The last part's answer is the kernel's, which may have taken the whole before the answer was lost: sent again, it
+  // could import it twice.
+  return send(n, fetch)
 }
 
 /** Posts `body` to `path` under the page's base; on a server, one larger than a part goes in parts. */

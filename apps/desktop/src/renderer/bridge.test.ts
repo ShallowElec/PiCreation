@@ -125,26 +125,41 @@ const largeFile = (parts: number) =>
 const partOf = (url: string) =>
   new RegExp(`^\\.\\./\\.\\./uploads/[0-9a-f]{32}/(\\d)\\?of=4&to=%2Fp%2Fx%2Fprojects%2Fimport$`).exec(url)?.[1]
 
+/** A request cut off: the connection lost, or a proxy answering in the gateway's place. */
+const lostConnection = () => Promise.reject(new TypeError('network error'))
+const timedOut = () => Promise.resolve(new Response('<html>A timeout occurred</html>', { status: 524 }))
+
 it.each([
   [
     'on a server in parts, again from the part the gateway lacks after a request failed',
     { name: 'GPU' },
+    { 'PUT 2': [lostConnection] },
     ['PUT 0', 'PUT 1', 'PUT 2', 'GET', 'PUT 2', 'PUT 3'],
   ],
-  ['to a kernel on no server whole', undefined, ['POST']],
-])('sends a project file larger than a part %s', async (_, server, sent) => {
+  [
+    'on a server in parts, again from the part the gateway lacks after a proxy answered 524',
+    { name: 'GPU' },
+    { 'PUT 2': [timedOut] },
+    ['PUT 0', 'PUT 1', 'PUT 2', 'GET', 'PUT 2', 'PUT 3'],
+  ],
+  [
+    'on a server in parts, asking again which parts the gateway has when asking failed too',
+    { name: 'GPU' },
+    { 'PUT 2': [lostConnection], GET: [lostConnection] },
+    ['PUT 0', 'PUT 1', 'PUT 2', 'GET', 'GET', 'PUT 2', 'PUT 3'],
+  ],
+  ['to a kernel on no server whole', undefined, {}, ['POST']],
+])('sends a project file larger than a part %s', async (_, server, cuts: Record<string, (() => Promise<Response>)[]>, sent) => {
   vi.stubGlobal('document', { baseURI: 'http://kernel/p/x/' })
   const requests: string[] = []
-  let cut = false
   vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
     if (url === 'rpc/session') return Promise.resolve(Response.json({ server }))
     const part = partOf(url)
-    requests.push(part === undefined ? (init?.method ?? 'GET') : `PUT ${part}`)
-    // The connection drops once, with part 2 under way; the gateway has parts 0 and 1.
-    if (part === '2' && !cut) {
-      cut = true
-      return Promise.reject(new TypeError('network error'))
-    }
+    const request = part === undefined ? (init?.method ?? 'GET') : `PUT ${part}`
+    requests.push(request)
+    // Each request in `cuts` is cut off the first time it is made; the gateway has parts 0 and 1.
+    const cut = cuts[request]?.shift()
+    if (cut) return cut()
     return Promise.resolve(url.includes('/uploads/') && part === undefined ? Response.json([0, 1]) : Response.json({ upload: 'u1' }))
   })
   expect(await uploadProject(largeFile(3))).toBe('u1')
