@@ -180,6 +180,18 @@ describe('Components', () => {
     expect(await components.need('uv')).toBe('/usr/bin/uv')
   })
 
+  it.each<[string, (components: Components) => Promise<unknown>]>([
+    ['need', (c) => c.need('uv')],
+    ['found', (c) => c.found('python')],
+    ['install', (c) => c.install('uv')],
+  ])('on a server’s project kernel, lists none and refuses %s without looking on the machine', async (_, ask) => {
+    const m = machine(['/usr/bin/uv'], { '/usr/bin/uv --version': 'uv 0.9.7' })
+    const components = new Components(root, fakeNet(), () => {}, appOnly, m, undefined, '服务器的运行环境由所有者管理')
+    expect(components.list()).toEqual([])
+    await expect(ask(components)).rejects.toMatchObject({ code: 'unavailable', message: '服务器的运行环境由所有者管理' })
+    expect(ran).toEqual([])
+  })
+
   it('downloads its own Python when the one on the machine is of another version than asked for', async () => {
     const own = join(root, 'python/cpython-3.12.7-linux-x86_64-gnu/bin/python3')
     const m = machine(['/usr/bin/uv'], {

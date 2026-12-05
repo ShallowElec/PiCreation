@@ -510,6 +510,7 @@ it('runs a kernel on a server’s worker with nothing of its own machine: no mac
     ] as const)
       await expect(kernel.dispatch(name, args, {})).rejects.toMatchObject({ code: 'unavailable' })
     expect((await kernel.session()).models.models.map((m) => m.card.name)).not.toContain('here')
+    expect((await kernel.session()).components).toEqual([])
     await expect(stat(join(other, 'data', 'machines.json'))).rejects.toMatchObject({ code: 'ENOENT' })
   } finally {
     await kernel.close()

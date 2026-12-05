@@ -3,14 +3,15 @@
  * every plugin. The app provides its own (runtimes.ts, under userData/components); a plugin provides the ones its
  * manifest declares under `components`, which run in its process and stay here while it runs. A plugin asks with
  * `need`, which waits for a download when there must be one; the settings show where each one stands, with who
- * provides it, and let the user install, update or remove it.
+ * provides it, and let the user install, update or remove it. A project kernel on a server has none: the runtimes are
+ * its worker's, which the server's owner manages.
  */
 import { rm } from 'node:fs/promises'
 import { z } from 'zod'
 import type { ComponentId } from '@picreation/plugin-api'
 import type { ComponentInfo } from './shared/api'
 import { APP } from './shared/nodeTypes'
-import { absolutePath } from './shared/rpc'
+import { absolutePath, KernelError } from './shared/rpc'
 import type { Progress } from './net/service'
 import { Gpu } from './gpu/probe'
 import { newer, runtimes, thisMachine, type Found, type Machine, type Runtime, type RuntimeNet } from './runtimes'
@@ -121,6 +122,8 @@ export class Components {
   readonly #plugins: ComponentPlugins
   /** Who waits in `need` for a plugin that is starting to provide a component, by the component's id. */
   readonly #waiting = new Map<ComponentId, Set<() => void>>()
+  /** Why there are none here, on a server's project kernel, which lists none and refuses every ask. */
+  readonly #elsewhere: string | undefined
 
   constructor(
     root: string,
@@ -129,7 +132,9 @@ export class Components {
     plugins: ComponentPlugins,
     machine: Machine = thisMachine,
     gpu: Pick<Gpu, 'devices' | 'forget'> = new Gpu(machine),
+    elsewhere?: string,
   ) {
+    this.#elsewhere = elsewhere
     this.#gpu = gpu
     this.#changed = changed
     this.#plugins = plugins
@@ -141,6 +146,7 @@ export class Components {
 
   /** The components declared and provided, in the index's order: the app's, then the plugins'. */
   list(): ComponentInfo[] {
+    if (this.#elsewhere !== undefined) return []
     return this.#plugins.declared().flatMap(({ id, plugin, data }) => {
       const e = this.#entries.get(id)
       return e?.owner === plugin ? [this.#info(e, data)] : []
@@ -259,6 +265,7 @@ export class Components {
    * e.g. a Python of another version than a lock is made for, the app's own is downloaded and given instead.
    */
   async found(id: ComponentId, fits: (found: Found) => boolean = () => true): Promise<Found> {
+    this.#here()
     const e = await this.#provided(id)
     const s = e.status
     await (e.looked ?? this.#look(e))
@@ -276,6 +283,7 @@ export class Components {
 
   /** Downloads it (again, for an update); resolves when done, and says why it failed in the state as well. */
   install(id: ComponentId): Promise<void> {
+    if (this.#elsewhere !== undefined) return Promise.reject(new KernelError('unavailable', this.#elsewhere))
     const { runtime, status: s } = this.#entryOf(id)
     if (s.job) return s.job.done
     const abort = new AbortController()
@@ -314,6 +322,7 @@ export class Components {
 
   /** Deletes what the app or the plugin downloaded; a runtime found on the machine is never touched. */
   async remove(id: ComponentId): Promise<void> {
+    this.#here()
     const { runtime, status: s } = this.#entryOf(id)
     s.job?.abort.abort()
     await s.job?.done
@@ -341,6 +350,11 @@ export class Components {
       }
     }
     return this.#entryOf(id)
+  }
+
+  /** Refuses, on a server's project kernel, what would look for or download a runtime here. */
+  #here(): void {
+    if (this.#elsewhere !== undefined) throw new KernelError('unavailable', this.#elsewhere)
   }
 
   #entryOf(id: ComponentId): Entry {

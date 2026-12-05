@@ -526,6 +526,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     { declared: () => contributions.list('components', { enabled: true }), settled: (plugin) => plugins.settled(plugin) },
     thisMachine,
     gpu,
+    clientOf ? RUNTIMES_OWNED : undefined,
   )
   // The uv cache sits by the environments on one disk, so uv links each package into every environment that has it.
   const envs = new PythonEnvs({
