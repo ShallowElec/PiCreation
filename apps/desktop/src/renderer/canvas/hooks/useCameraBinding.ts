@@ -27,6 +27,8 @@ export interface CameraBinding {
 
 /** How long, in ms, the camera stays still before the canvas counts it as settled and stops being `moving`. */
 const SETTLE_MS = 150
+/** How far, as a factor either way, what keeps one size on screen may drift from that size while the camera moves. */
+const DRIFT = 1.4
 
 /**
  * Keeps the world layer, the sky behind the stage and the viewport in step with the camera, and frames the pictures
@@ -39,11 +41,17 @@ export function useCameraBinding(b: Binding): CameraBinding {
   // The camera last applied, once the first framing has placed it: that framing is where the canvas starts, not a move.
   const placed = useRef<Camera | null>(null)
   const settle = useRef<ReturnType<typeof setTimeout>>(undefined)
+  // The --inv last written: 1 / the zoom it was written for.
+  const inv = useRef(0)
   useEffect(() => () => clearTimeout(settle.current), [])
 
   // The world layer follows the camera every frame without React re-rendering the pictures. The pictures are read
   // through their ref; `byId` among the dependencies applies the camera again when the open one moves.
   useLayoutEffect(() => {
+    const setInv = (world: HTMLDivElement) => {
+      inv.current = 1 / view.camera.z
+      world.style.setProperty('--inv', String(inv.current))
+    }
     const apply = () => {
       const world = worldRef.current
       if (!world) return
@@ -66,12 +74,14 @@ export function useCameraBinding(b: Binding): CameraBinding {
         settle.current = setTimeout(() => {
           settle.current = undefined
           root.classList.remove('moving')
-          world.style.setProperty('--inv', String(1 / view.camera.z))
+          setInv(world)
         }, SETTLE_MS)
       }
-      // While the camera moves, what keeps one size on screen grows and shrinks with the world, and takes its size back
-      // once the camera settles: a new --inv on every frame of a zoom restyled and redrew all of it each time.
-      if (settle.current === undefined) world.style.setProperty('--inv', String(1 / view.camera.z))
+      // While the camera moves, what keeps one size on screen grows and shrinks with the world, up to DRIFT, and takes
+      // its size back once the camera settles: a new --inv on every frame of a zoom restyled and redrew all of it each
+      // time, and none at all left lines a tenth as thick after a long zoom out.
+      const drift = view.camera.z * inv.current
+      if (settle.current === undefined || drift > DRIFT || drift < 1 / DRIFT) setInv(world)
       sky.follow(projectsRef.current.projectCamera())
     }
     apply()

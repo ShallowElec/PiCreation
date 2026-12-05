@@ -110,12 +110,17 @@ it('counts the canvas as moving from a move of the camera until it has been stil
   expect(root.has('moving')).toBe(false)
 })
 
-it('keeps what has one size on screen at its size through a zoom, and sizes it for the new zoom once the zoom settles', () => {
+it('lets what has one size on screen drift at most 1.4 times from it through a zoom, and sizes it exactly once the zoom settles', () => {
   const { view, inv } = canvas()
+  const zoomBy = (f: number) => act(() => view.setCamera({ ...view.camera, z: view.camera.z * f }))
   const before = inv()
-  act(() => view.setCamera({ ...view.camera, z: view.camera.z * 2 }))
-  act(() => view.setCamera({ ...view.camera, z: view.camera.z * 2 }))
+  zoomBy(1.2)
   expect(inv()).toBe(before)
+  zoomBy(1.2)
+  expect(inv()).toBe(String(1 / view.camera.z))
+  const banded = inv()
+  zoomBy(1 / 1.3)
+  expect(inv()).toBe(banded)
   act(() => {
     vi.advanceTimersByTime(1000)
   })
