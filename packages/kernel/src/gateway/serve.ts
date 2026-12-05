@@ -20,18 +20,21 @@
  * 503 with `Retry-After`. Any other request while none runs is 503 这个项目已暂停，请重新打开页面. The
  * kernel's admin channel, pairing, MCP and `?token=` are not reachable through it. Everything else is 404. Each
  * address may try 10 codes a minute. A device is signed in by its token as `Authorization: Bearer`, or as the cookie
- * `picreation`, HttpOnly and SameSite=Lax, so a project's link opened from a chat arrives signed in;
- * every request but GET and HEAD must come from the gateway's own pages (`Origin`) or name its client in
- * `x-picreation-client`, which no other site's page can send without the gateway's leave, else 403.
+ * `__Host-picreation`, Secure, over HTTPS (`picreation` over plain HTTP), HttpOnly and SameSite=Lax, so a project's
+ * link opened from a chat arrives signed in; every request but GET and HEAD must come from the gateway's own pages
+ * (`Origin`, the public URL's behind a platform's proxy) or name its client in `x-picreation-client`, which no other
+ * site's page can send without the gateway's leave, else 403. How the gateway speaks HTTPS, and whom a request
+ * through a proxy is from, is `tls.ts`'s.
  */
 import { appendFile, mkdir, rm, writeFile } from 'node:fs/promises'
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { createServer as createSecureServer, type Server as SecureServer } from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { hostname } from 'node:os'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { version } from '../../package.json'
-import { attemptLimit, body, platform, TooLarge } from '../http'
+import { attemptLimit, body, platform, readTls, renewTls, TooLarge } from '../http'
 import { Held, takeLock } from '../lock'
 import { writeAtomic } from '../project'
 import { PROTOCOL } from '../shared/api'
@@ -47,6 +50,19 @@ import { failedPage, invitePage, noticePage, preparingPage } from './pages'
 import { People } from './people'
 import { ProjectIndex, type ProjectEntry } from './projects'
 import { forward } from './proxy'
+import {
+  clientAddress,
+  execRun,
+  fingerprints,
+  RENEW_CHECK_MS,
+  secure,
+  selfSigned,
+  tlsFor,
+  trustedProxies,
+  type Fingerprints,
+  type GatewayTls,
+  type Run,
+} from './tls'
 
 export interface GatewayOptions {
   root: string
@@ -54,6 +70,10 @@ export interface GatewayOptions {
   host: string
   /** 0 picks a free port. */
   port: number
+  /** How people reach the gateway; without it, the default for `host` (`tlsFor`). */
+  tls?: GatewayTls
+  /** Runs `openssl` for a self-signed certificate: the real command unless a test stands in for it. */
+  run?: Run
   /** The server's name, as people see it. */
   name: string
   /** The owner's name, for the account the first start makes. */
@@ -67,7 +87,7 @@ export interface GatewayOptions {
   maxProjects: number
   /** How long a project kernel with nothing under way runs on, in minutes, before it stops. */
   idleProjectMinutes: number
-  /** The time in ms, for when a project was last used; `Date.now` unless a test moves it. */
+  /** The time in ms, for when a project was last used and a certificate lapses; `Date.now` unless a test moves it. */
   now?: () => number
   /** The console: the owner's invite is printed here and nowhere else but `owner-invite.txt`. */
   print(line: string): void
@@ -81,7 +101,6 @@ export interface Gateway {
 }
 
 export const OWNER_INVITE = 'owner-invite.txt'
-const COOKIE = 'picreation'
 const CODE_TRIES = 10
 const CODE_WINDOW_MS = 60_000
 
@@ -137,6 +156,12 @@ function redemptionOf(text: string, asJson: boolean): { code: string; name: stri
 /** Starts the gateway on `root`, making its owner and their invite on the first start; refused while another runs there. */
 export async function startGateway(options: GatewayOptions): Promise<Gateway> {
   const { root, host, port, name, ownerName, newOwnerInvite, print, log } = options
+  const tls = tlsFor(host, options.tls)
+  const trusted = tls.mode === 'platform' ? trustedProxies(tls.trustProxy) : null
+  // Browsers keep a `__Host-` cookie only when it is Secure, for the whole site and from no other.
+  const cookieName = secure(tls) ? '__Host-picreation' : 'picreation'
+  const now = options.now ?? Date.now
+  const run = options.run ?? execRun
   await mkdir(root, { recursive: true, mode: 0o700 })
   const unlock = await takeLock(join(root, '.lock'), false).catch((error: unknown) => {
     if (error instanceof Held) throw new Error(`另一个 PiCreation 服务器（pid ${error.holder.pid}）正在使用 ${root}`)
@@ -162,7 +187,37 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     const lifecycle = new Lifecycle({ root, version, accounts, projects, people, kernels, log })
     /** Each account's first project while it is being made, so two first visits at once make one. */
     const making = new Map<string, Promise<ProjectEntry>>()
-    const server = createServer()
+    /** The self-signed certificate's fingerprints, which people compare before they trust the server. */
+    let shown: Fingerprints | null = null
+    let server: Server | SecureServer
+    if (tls.mode === 'self-signed') {
+      const pair = await selfSigned(join(root, 'tls'), name, host, run, now())
+      if (pair.made) log(`made a self-signed certificate in ${join(root, 'tls')}`)
+      server = createSecureServer(pair)
+      shown = fingerprints(pair.cert)
+    } else if (tls.mode === 'own') server = createSecureServer(await readTls(tls))
+    else server = createServer()
+    /** Looks each day whether the self-signed certificate is due, and serves the new one on the same key once made. */
+    const renewSelfSigned = (secureServer: SecureServer) => {
+      const timer = setInterval(() => {
+        selfSigned(join(root, 'tls'), name, host, run, now())
+          .then((pair) => {
+            if (!pair.made) return
+            secureServer.setSecureContext(pair)
+            shown = fingerprints(pair.cert)
+            log(`renewed the self-signed certificate, now ${shown.certificate}`)
+          })
+          .catch((error: unknown) =>
+            log(
+              `could not renew the self-signed certificate, still serving the one before: ${error instanceof Error ? error.message : String(error)}`,
+            ),
+          )
+      }, RENEW_CHECK_MS)
+      timer.unref()
+      return () => clearInterval(timer)
+    }
+    /** The address a request is from, which its tries are counted by. */
+    const addressOf = (req: IncomingMessage) => clientAddress(req.socket.remoteAddress ?? '', req.headers['x-forwarded-for'], trusted)
     const mayTry = attemptLimit(CODE_TRIES, CODE_WINDOW_MS)
 
     /** The responses open for each device, which its revocation ends. */
@@ -185,16 +240,16 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       // A token is all base64url, written into the cookie as it is.
       const cookie = req.headers.cookie
         ?.split(/;\s*/)
-        .find((c) => c.startsWith(`${COOKIE}=`))
-        ?.slice(COOKIE.length + 1)
+        .find((c) => c.startsWith(`${cookieName}=`))
+        ?.slice(cookieName.length + 1)
       const token = bearer ?? cookie
-      const device = token === undefined ? null : devices.verify(token, req.socket.remoteAddress ?? '')
+      const device = token === undefined ? null : devices.verify(token, addressOf(req))
       const account = device && accounts.get(device.account)
       return device && account && !account.disabled ? { device, account } : null
     }
 
     async function redeem(req: IncomingMessage, res: ServerResponse, id: string) {
-      const address = req.socket.remoteAddress ?? ''
+      const address = addressOf(req)
       if (!mayTry(address)) return turnAway(req, res, 'busy', TOO_MANY)
       const program = req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() === 'application/json'
       let text: string
@@ -245,7 +300,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       res
         .writeHead(303, {
           location: '/',
-          'set-cookie': `${COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${LAPSE_MS / 1000}`,
+          'set-cookie': `${cookieName}=${token}; HttpOnly;${secure(tls) ? ' Secure;' : ''} SameSite=Lax; Path=/; Max-Age=${LAPSE_MS / 1000}`,
         })
         .end()
     }
@@ -326,13 +381,18 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       })
     }
 
+    /** Where people reach the gateway behind a platform's proxy, which its own address is not. */
+    const publicOrigin = tls.mode === 'platform' ? new URL(tls.publicUrl).origin : null
+
     async function handle(req: IncomingMessage, res: ServerResponse) {
       const url = new URL(req.url ?? '/', 'http://gateway')
       const { pathname } = url
       const safe = req.method === 'GET' || req.method === 'HEAD'
-      if (!safe && req.headers.origin !== `http://${req.headers.host}` && req.headers[CLIENT_HEADER] === undefined)
+      const origin = publicOrigin ?? `${secure(tls) ? 'https' : 'http'}://${req.headers.host}`
+      if (!safe && req.headers.origin !== origin && req.headers[CLIENT_HEADER] === undefined)
         return turnAway(req, res, 'forbidden', FOREIGN)
-      if (safe && pathname === '/hello') return json(res, 200, { server: true, name, version, protocol: PROTOCOL })
+      if (safe && pathname === '/hello')
+        return json(res, 200, { server: true, name, version, protocol: PROTOCOL, ...(shown ? { fingerprints: shown } : {}) })
       const inviteId = /^\/i\/([0-9a-f]{32})$/.exec(pathname)?.[1]
       if (inviteId !== undefined && req.method === 'POST') return redeem(req, res, inviteId)
       if (inviteId !== undefined && safe) {
@@ -369,9 +429,15 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         resolve()
       })
     })
-    const shown = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host.includes(':') ? `[${host}]` : host
-    const url = `http://${shown}:${(server.address() as AddressInfo).port}/`
-    log(`PiCreation server ${JSON.stringify(name)} ${version} on ${url}`)
+    const address = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host.includes(':') ? `[${host}]` : host
+    const url = `${tls.mode === 'self-signed' || tls.mode === 'own' ? 'https' : 'http'}://${address}:${(server.address() as AddressInfo).port}/`
+    log(`PiCreation server ${JSON.stringify(name)} ${version} on ${url}${publicOrigin ? `, reached at ${publicOrigin}/` : ''}`)
+    const stopRenewing =
+      tls.mode === 'own'
+        ? renewTls(server as SecureServer, tls, log)
+        : tls.mode === 'self-signed'
+          ? renewSelfSigned(server as SecureServer)
+          : () => undefined
 
     let owner = accounts.owner()
     if (!owner) {
@@ -380,17 +446,19 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       log(`made the owner's account ${owner.id}`)
     } else if (newOwnerInvite) await invites.voidFor(owner.id)
     else owner = undefined
+    const certificate = shown ? [`  证书指纹（桌面应用核对）  ${shown.spki}`, `  证书 SHA-256（浏览器显示）  ${shown.certificate}`] : []
     if (owner) {
       const { id, code } = await invites.create(owner.id)
       const lines = [
         `PiCreation 服务器所有者的邀请，${INVITE_MS / 3_600_000} 小时内有效，只能用一次：`,
-        `  链接    ${url}i/${id}`,
+        `  链接    ${publicOrigin ? `${publicOrigin}/` : url}i/${id}`,
         `  验证码  ${code}`,
+        ...certificate,
       ]
       await writeAtomic(join(root, OWNER_INVITE), `${lines.join('\n')}\n`, 0o600)
       for (const line of lines) print(line)
       log(`made an invite for the owner, also in ${join(root, OWNER_INVITE)}`)
-    }
+    } else if (shown) for (const line of ['服务器用自签证书，连接时核对：', ...certificate]) print(line)
 
     const sweep = setInterval(() => void kernels.stopIdle(), IDLE_SWEEP_MS)
     sweep.unref()
@@ -398,6 +466,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       url,
       close: async () => {
         clearInterval(sweep)
+        stopRenewing()
         stopRevoke()
         await new Promise<void>((resolve, reject) => {
           server.close((error) => (error ? reject(error) : resolve()))
@@ -415,7 +484,28 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
 }
 
 const USAGE = `picreation-kernel serve --root <dir> [--host 127.0.0.1] [--port 47610] [--name <server name>] [--owner-name <name>]
+  [--tls self-signed | --tls own --tls-cert <cert.pem> --tls-key <key.pem>
+    | --tls platform --public-url https://… --trust-proxy <address or range>[,…] | --tls none]
   [--new-owner-invite] [--web <dir>] [--max-projects 8] [--idle-project-minutes 15]`
+
+/** The `--tls` mode the flags ask for; none when they name none, so the host's default applies. */
+function tlsOf(values: {
+  tls?: string | undefined
+  'tls-cert'?: string | undefined
+  'tls-key'?: string | undefined
+  'public-url'?: string | undefined
+  'trust-proxy'?: string[] | undefined
+}): GatewayTls | undefined {
+  const { tls: mode, 'tls-cert': cert, 'tls-key': key, 'public-url': publicUrl, 'trust-proxy': trustProxy } = values
+  const own = cert !== undefined || key !== undefined
+  const platform = publicUrl !== undefined || trustProxy !== undefined
+  if (mode === undefined && !own && !platform) return undefined
+  if ((mode === 'self-signed' || mode === 'none') && !own && !platform) return { mode }
+  if (mode === 'own' && cert && key && !platform) return { mode, cert: resolve(cert), key: resolve(key) }
+  if (mode === 'platform' && publicUrl && trustProxy && !own)
+    return { mode, publicUrl, trustProxy: trustProxy.flatMap((entry) => entry.split(',')) }
+  throw new Error(USAGE)
+}
 
 /**
  * `picreation-kernel serve`: runs the gateway on `--root` until SIGINT or SIGTERM, with the projects' kernels run from
@@ -434,8 +524,14 @@ export async function serveCommand(argv: string[], print: (line: string) => void
       web: { type: 'string' },
       'max-projects': { type: 'string', default: '8' },
       'idle-project-minutes': { type: 'string', default: '15' },
+      tls: { type: 'string' },
+      'tls-cert': { type: 'string' },
+      'tls-key': { type: 'string' },
+      'public-url': { type: 'string' },
+      'trust-proxy': { type: 'string', multiple: true },
     },
   })
+  const tls = tlsOf(values)
   const port = Number(values.port)
   const maxProjects = Number(values['max-projects'])
   const idleProjectMinutes = Number(values['idle-project-minutes'])
@@ -462,6 +558,7 @@ export async function serveCommand(argv: string[], print: (line: string) => void
     root,
     host: values.host,
     port,
+    ...(tls ? { tls } : {}),
     name: values.name,
     ownerName: values['owner-name'],
     newOwnerInvite: values['new-owner-invite'],
