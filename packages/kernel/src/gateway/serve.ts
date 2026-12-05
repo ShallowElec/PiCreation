@@ -43,8 +43,8 @@ import { version } from '../../package.json'
 import { attemptLimit, body, EXTENSION_ORIGIN, platform, readTls, renewTls, SITES_CALLS, TooLarge } from '../http'
 import { Held, takeLock } from '../lock'
 import { writeAtomic } from '../project'
-import { PROTOCOL } from '../shared/api'
-import { ROLES } from '../shared/auth'
+import { CALLS, PROTOCOL } from '../shared/api'
+import { ROLES, type Scope } from '../shared/auth'
 import type { DeviceKind } from '../shared/gateway'
 import { CLIENT_HEADER, KernelError, PAUSED_CODE, STATUS, type ErrorCode } from '../shared/rpc'
 import { NEW_PROJECT } from '../workspace'
@@ -131,6 +131,17 @@ const PAUSED = '这个项目已暂停，请重新打开页面'
 const WRONG_PAIR_CODE = '配对码不对，或已经失效。请在已经登录的设备上重新生成。'
 const NO_EXTENSION = '需要重新配对'
 const DISK_FULL = '服务器磁盘空间不足'
+/**
+ * The sites calls a member's extension may make: those a member may make on their page too. The rest fetch with the
+ * site tokens the owner saved and fill the shared library and download queue, which a member may not do without the
+ * owner's approval.
+ */
+const MEMBER_SITES_CALLS = new Set(
+  [...SITES_CALLS].filter((name) => {
+    const { scope } = CALLS[name as keyof typeof CALLS]
+    return (typeof scope === 'string' ? [scope] : scope).some((one: Scope) => (ROLES.member as readonly Scope[]).includes(one))
+  }),
+)
 /** A join's cookie: its id and the secret it is claimed with. */
 const JOIN = /^([0-9a-f]{16})_([A-Za-z0-9_-]{43})$/
 /** How often idle project kernels are looked for. */
@@ -406,6 +417,8 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       const device = bearer === undefined ? null : devices.verify(bearer, addressOf(req))
       const account = device?.kind === 'extension' ? accounts.get(device.account) : undefined
       if (!device || !account || account.disabled) return turnAway(req, res, 'unauthorized', NO_EXTENSION)
+      if (account.role !== 'owner' && !MEMBER_SITES_CALLS.has(call))
+        return turnAway(req, res, 'forbidden', '只有服务器所有者的浏览器扩展能读取模型页和下载模型')
       const project = (await lifecycle.last(account.id)) ?? projects.ownedBy(account.id).at(-1)
       if (!project) return turnAway(req, res, 'not-found', '请先在 PiCreation 里打开一个项目')
       let state: KernelState

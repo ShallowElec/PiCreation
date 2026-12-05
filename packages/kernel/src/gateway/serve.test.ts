@@ -627,6 +627,25 @@ async function joining(url: string, cookie: string) {
 
 const EXTENSION = 'chrome-extension://abcdefghijklmnop'
 
+/** The browser extension of the person holding `cookie`, paired once their last project runs: its token, and that project's path. */
+async function extension(url: string, cookie: string): Promise<{ token: string; home: string }> {
+  const home = (await get(url, '/', cookie)).headers.get('location')!
+  await echoed(url, home, cookie, PAGE)
+  const stream = await gatewayEvents(url, cookie)
+  const { code } = (await callGateway(url, cookie, 'devices.pairStart')).body as { code: string }
+  const paired = fetch(new URL('/pair', url), {
+    method: 'POST',
+    headers: { origin: EXTENSION, 'content-type': 'application/json' },
+    body: JSON.stringify({ code, name: 'Chrome 扩展' }),
+  })
+  await callGateway(url, cookie, 'devices.approve', (await stream.next<{ id: string }>('join')).id)
+  return { token: ((await (await paired).json()) as { token: string }).token, home }
+}
+
+/** The sites call `name` of the extension holding `token`. */
+const sitesCall = (url: string, token: string, name: string) =>
+  fetch(new URL(`/rpc/${name}`, url), { method: 'POST', headers: { origin: EXTENSION, authorization: `Bearer ${token}` }, body: '[]' })
+
 describe("a server's members and their devices", () => {
   it('lets a member in with their invite, with what a member may do', async () => {
     const { url, cookie: owner } = await signedInOwner()
@@ -675,26 +694,26 @@ describe("a server's members and their devices", () => {
 
   it("passes the browser extension's sites calls to its person's last project, as them with sites alone", async () => {
     const { url, cookie } = await signedInOwner()
-    const home = (await get(url, '/', cookie)).headers.get('location')!
-    await echoed(url, home, cookie, PAGE)
-    const stream = await gatewayEvents(url, cookie)
-    const { code } = (await callGateway(url, cookie, 'devices.pairStart')).body as { code: string }
-    const paired = fetch(new URL('/pair', url), {
-      method: 'POST',
-      headers: { origin: EXTENSION, 'content-type': 'application/json' },
-      body: JSON.stringify({ code, name: 'Chrome 扩展' }),
-    })
-    await callGateway(url, cookie, 'devices.approve', (await stream.next<{ id: string }>('join')).id)
-    const { token } = (await (await paired).json()) as { token: string }
-    const answer = await fetch(new URL('/rpc/siteRules', url), {
-      method: 'POST',
-      headers: { origin: EXTENSION, authorization: `Bearer ${token}` },
-      body: '[]',
-    })
+    const { token, home } = await extension(url, cookie)
+    const answer = await sitesCall(url, token, 'siteRules')
     const heard = (await answer.json()) as { url: string; headers: Record<string, string> }
     expect([answer.headers.get('access-control-allow-origin'), heard.url]).toEqual([EXTENSION, `${home}rpc/siteRules`])
     expect(JSON.parse(heard.headers['x-picreation-principal']!)).toMatchObject({ account: { id: await ownerId() }, scopes: ['sites'] })
     expect((await get(url, '/', `picreation=${token}`)).status).toBe(401)
+  })
+
+  it.each([
+    ['the owner', 'downloadModel', 200],
+    ['the owner', 'siteOffer', 200],
+    ['a member', 'downloadModel', 403],
+    ['a member', 'captureDownload', 403],
+    ['a member', 'siteStep', 403],
+    ['a member', 'siteOffer', 403],
+    ['a member', 'siteRules', 200],
+  ])("answers %s's extension calling %s with %i, as a member downloads only with the owner's approval", async (who, call, status) => {
+    const { url, cookie: owner } = await signedInOwner()
+    const { token } = await extension(url, who === 'a member' ? await member(url, owner, '小红') : owner)
+    expect((await sitesCall(url, token, call)).status).toBe(status)
   })
 })
 
