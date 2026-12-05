@@ -56,16 +56,15 @@ export type NewMachine = z.infer<typeof newMachineSchema>
 
 /**
  * Where the kernel is with a machine: reaching it, connected, connection lost and being tried again, disconnected by
- * the person, failed for a reason trying again would not mend, or working for another computer (`by`), which the person
- * may take it over from. A lost connection has been tried `retries` times since it went, and is tried next at
- * `retryAt`, in ms since the epoch. One that went after the worker said it was shutting the machine down is `stopped`:
- * the machine is most likely off, so it is tried again only now and then, until the person starts it again.
+ * the person, or failed for a reason trying again would not mend. A lost connection has been tried `retries` times
+ * since it went, and is tried next at `retryAt`, in ms since the epoch. One that went after the worker said it was
+ * shutting the machine down is `stopped`: the machine is most likely off, so it is tried again only now and then, until
+ * the person starts it again.
  */
 export type MachineState =
   | { state: 'connecting' | 'connected' | 'disconnected' | 'stopped' }
   | { state: 'lost'; retries: number; retryAt: number }
   | { state: 'failed'; reason: string }
-  | { state: 'in_use'; by: string }
 
 /**
  * The phase of a run on a machine while the connection to it is gone, as pages show it: its job goes on there, or the
@@ -243,8 +242,8 @@ export const machinesCalls = {
   /** Disconnects from a machine and forgets it; the models chosen to run there run where the app finds them again. */
   machinesRemove: call('manage', machineId).returns(),
   machinesRename: call('manage', machineId, machineName).returns(),
-  /** Connects to a machine; with `takeOver`, also when another computer is using it, which then can no longer run there. */
-  machinesConnect: call('manage', machineId, z.boolean().optional()).returns(),
+  /** Connects to a machine. */
+  machinesConnect: call('manage', machineId).returns(),
   /** Stops talking to a machine; what runs there goes on, and its results are fetched once it is connected again. */
   machinesDisconnect: call('manage', machineId).returns(),
   /**

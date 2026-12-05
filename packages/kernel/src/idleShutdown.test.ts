@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -47,6 +47,34 @@ async function idleAfter(minutes: number, halt: () => Promise<void> = async () =
   }
   return { idle, halts, job }
 }
+
+/** The idle shutdown of a worker started with `--no-halt`, given no way to halt its machine, after `kept` was saved. */
+async function neverHalting(kept: string) {
+  await writeFile(join(dir, 'idle.json'), kept)
+  const idle = new IdleShutdown({
+    file: join(dir, 'idle.json'),
+    busy: () => false,
+    now: Date.now,
+    changed: () => undefined,
+    log: () => undefined,
+  })
+  made.push(idle)
+  await idle.load()
+  return idle
+}
+
+it.each<[string, (idle: IdleShutdown) => unknown]>([
+  ['turning idle shutdown on', (idle) => idle.set({ shutdown: true, minutes: 15 })],
+  ['shutting down once idle', (idle) => idle.soon()],
+])('refuses %s on a machine it may not halt', async (_, ask) => {
+  const idle = await neverHalting(JSON.stringify({ shutdown: false, minutes: 15 }))
+  await expect(Promise.resolve().then(() => ask(idle))).rejects.toMatchObject({ code: 'refused', message: '这台服务器不会自动关机' })
+})
+
+it('never counts down to halting a machine it may not halt, though its kept settings turned that on', async () => {
+  const idle = await neverHalting(JSON.stringify({ shutdown: true, minutes: 15 }))
+  expect(idle.state().shutdownAt).toBeNull()
+})
 
 it('shuts the machine down once it has had no job for its idle minutes', async () => {
   const { halts } = await idleAfter(15)

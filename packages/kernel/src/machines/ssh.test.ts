@@ -199,7 +199,6 @@ sleep 600 & wait
       approve: async (spend) => void (await spend.spend()),
       budget: () => null,
       downloadsChanged: () => undefined,
-      name: 'A',
       enabled: () => true,
       emit: () => undefined,
       log: () => undefined,

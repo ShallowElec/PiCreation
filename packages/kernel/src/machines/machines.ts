@@ -4,7 +4,7 @@
  * preference `remoteMachines`: while it is off, no machine is connected or offered, and every call about machines is
  * refused.
  */
-import { randomBytes, randomUUID } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import { readFile, rm } from 'node:fs/promises'
 import type { Backends } from '../backend'
 import { writeAtomic } from '../project'
@@ -22,8 +22,6 @@ import { transportOf, type SshDeps } from './transport'
  * written before that has it, and gives it to the vault when read.
  */
 interface MachinesFile {
-  /** This kernel's id, as each worker knows the client it works for. */
-  client: string
   machines: MachineRecord[]
 }
 
@@ -55,8 +53,6 @@ export interface MachinesDeps {
   budget: MachineDeps['budget']
   /** A machine's downloads changed (`downloads`). */
   downloadsChanged(): void
-  /** This computer's name, which another computer that finds a machine in use reads. */
-  name: string
   /** Whether the preference `remoteMachines` is on. */
   enabled(): boolean
   /** Tells pages the machines after any of them changed: none while the preference is off. */
@@ -122,7 +118,7 @@ export class Machines {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
         throw error
       })
-      const file = read === null ? { client: randomUUID(), machines: [] } : (JSON.parse(read) as MachinesFile)
+      const file = read === null ? { machines: [] } : (JSON.parse(read) as MachinesFile)
       const tokens = await this.#d.tokens.get()
       this.#savedTokens = JSON.stringify(tokens)
       const inFile = file.machines.some((m) => m.transport.kind === 'direct' && m.transport.token)
@@ -157,7 +153,6 @@ export class Machines {
       approve: this.#d.approve,
       budget: this.#d.budget,
       downloadsChanged: this.#d.downloadsChanged,
-      client: { id: this.#file?.client ?? '', name: this.#d.name },
       transport: (config) => transportOf(config, record.id, this.#d.ssh),
       changed: () => void this.#save(),
       shown: () => this.#tell(),
@@ -182,7 +177,7 @@ export class Machines {
           await this.#d.tokens.set(tokens)
           this.#savedTokens = JSON.stringify(tokens)
         }
-        await writeAtomic(this.#d.file, JSON.stringify({ client: this.#file.client, machines }), 0o600)
+        await writeAtomic(this.#d.file, JSON.stringify({ machines }), 0o600)
       } catch (error) {
         this.#d.log(`could not save the machines: ${error instanceof Error ? error.message : String(error)}`)
       }
@@ -288,8 +283,8 @@ export class Machines {
   }
 
   /** Connects to machine `id`, once the spend gate let a billed one connect, asking page `client` if it must. */
-  connect(id: string, takeOver = false, client?: string): Promise<void> {
-    return this.#get(id).connect(takeOver, client)
+  connect(id: string, client?: string): Promise<void> {
+    return this.#get(id).connect(client)
   }
 
   async settings(

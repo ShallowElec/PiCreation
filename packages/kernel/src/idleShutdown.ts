@@ -11,6 +11,7 @@ import type { DownloadInfo } from '@picreation/plugin-api'
 import { z } from 'zod'
 import { writeAtomic } from './project'
 import type { ComponentInfo, EnvInfo } from './shared/api'
+import { KernelError } from './shared/rpc'
 import type { IdleSettings, IdleState } from './shared/calls/worker'
 
 const settingsSchema = z.object({ shutdown: z.boolean(), minutes: z.int().min(1) }) satisfies z.ZodType<IdleSettings>
@@ -41,8 +42,11 @@ export interface IdleDeps {
   /** Whether anything is under way (`underway`); first asked by `load`. */
   busy(): boolean
   now(): number
-  /** Shuts the machine down; rejects, saying why, when it could not, with a `HaltFailure` when it knows whether trying again helps. */
-  halt(): Promise<void>
+  /**
+   * Shuts the machine down; rejects, saying why, when it could not, with a `HaltFailure` when it knows whether trying
+   * again helps. Without it the machine is never shut down (`--no-halt`), and turning that on is refused.
+   */
+  halt?(): Promise<void>
   /** The state changed, as `state` tells it now. */
   changed(state: IdleState): void
   /** Writes down each attempt and how it ended, on the worker's own disk. */
@@ -130,7 +134,7 @@ export class IdleShutdown {
 
   /** When the machine is shut down if no job comes first; null while a job runs, or while idle shutdown is off and none was asked for. */
   #deadline(): number | null {
-    if (this.#cannot || this.#since === null || !(this.#settings.shutdown || this.#soon)) return null
+    if (!this.#d.halt || this.#cannot || this.#since === null || !(this.#settings.shutdown || this.#soon)) return null
     const idle = this.#soon ? this.#since : this.#since + this.#settings.minutes * 60_000
     return Math.max(idle, this.#keptUntil)
   }
@@ -145,6 +149,7 @@ export class IdleShutdown {
 
   async set(settings: IdleSettings): Promise<void> {
     const read = settingsSchema.parse(settings)
+    if (read.shutdown) this.#halts()
     await writeAtomic(this.#d.file, JSON.stringify(read))
     this.#settings = read
     this.#soon = false
@@ -159,12 +164,18 @@ export class IdleShutdown {
 
   /** Shuts the machine down as soon as no job runs or waits, as when it reached its cost cap. */
   soon(): void {
+    this.#halts()
     this.#soon = true
     this.#schedule()
   }
 
   close(): void {
     clearTimeout(this.#timer)
+  }
+
+  /** Refuses what would shut down a machine that is never shut down. */
+  #halts(): void {
+    if (!this.#d.halt) throw new KernelError('refused', '这台服务器不会自动关机')
   }
 
   #schedule(): void {
@@ -184,7 +195,8 @@ export class IdleShutdown {
     this.#d.log(`idle for ${Math.round((at - (this.#since ?? at)) / 60_000)} minutes: shutting the machine down`)
     this.#d.changed(this.state())
     try {
-      await this.#d.halt()
+      // Never scheduled without it (`#deadline`).
+      await this.#d.halt?.()
       this.#d.log('the machine is shutting down')
     } catch (error) {
       const failed = error instanceof Error ? error.message : String(error)
