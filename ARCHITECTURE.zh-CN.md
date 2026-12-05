@@ -83,6 +83,15 @@ Agent 的令牌在「外部 Agent」分区（`src/renderer/chrome/settings/Exter
 
 事件流断开时，页面在顶部说明，0.5 秒后重连，等待时间逐次加倍，最多 15 秒，连上后重新获取整个会话。另一个项目打开时（`project`），页面重新加载。
 
+## 服务器
+
+`picreation-kernel serve --root <目录>` 运行服务器的网关（`src/gateway/`）：多人共用的服务器只有它一个对外监听，地址是 `--host`（127.0.0.1）和 `--port`（47610）。它管理服务器的账号、设备和邀请；经它访问项目还没有做。一个根目录同时只能运行一个网关（`<根目录>/.lock`）；运行期间写 `gateway.pid`，并在 `gateway.log` 里记下它做了什么，从不记密钥。
+
+- 账号在 `<根目录>/accounts.json`，`{ id, name, role: 'owner' | 'member', disabled, createdAt }`，每个账号有一个文件夹 `people/<id>/`。第一次启动时创建所有者的账号（名字取 `--owner-name`）和给他的邀请，邀请打印在控制台，并写进 `<根目录>/owner-invite.txt`（只有本用户能读），邀请用掉后删除这个文件；第一个账号不由任何页面创建，否则谁先打开谁就成了服务器的主人。之后再启动不会再建；`--new-owner-invite` 作废所有者已有的邀请，再生成一个新的。
+- 邀请是一个链接 `/i/<32 位十六进制>` 加一个六位验证码，对应一个账号，24 小时内只能用一次。`<根目录>/invites.json` 只存 id 的 sha256 和用 id 加盐的验证码的 sha256，拿到它也打不开任何东西。`GET /i/<id>` 显示邀请给谁、多久后失效、验证码和设备名称的输入框，并说明服务器的所有者能看到服务器上的所有文件。`POST /i/<id>` 兑换邀请：表单得到 cookie 并 `303 /`，JSON `{ code, name, kind? }`（不给 `kind` 时为 `desktop`）得到 `{ token, account: { id, name, role } }`。一个邀请输错五次作废；十分钟内（从第一次输错算起）对存在的邀请输错 30 次，在这十分钟结束前停止所有兑换（尝试次数过多，请 10 分钟后再试）；不存在的 id 两项都不计；每个地址每分钟最多尝试 10 次。兑换一个接一个进行，设备建好后邀请才算用掉。
+- 设备是某个账号的浏览器、桌面应用或浏览器扩展，存在 `<根目录>/devices.json`，`{ id, account, name, kind, hash, createdAt, lastSeen, lastAddress }`；令牌形如 `pd_<16 位十六进制>_<43 位 base64url>`，只存 secret 的 sha256，按常数时间比较。设备用 `Authorization: Bearer <令牌>` 或 cookie `picreation` 登录（HttpOnly；SameSite=Lax，所以从聊天里打开的链接也是登录状态；Path `/`；400 天）。被停用账号的设备、400 天没出现过的设备一律拒绝；`lastSeen` 最多每分钟写一次。每个账号最多 20 台未过期的设备（设备已达 20 台，请先移除一台）。撤销一台设备时，结束它所有未完成的响应。
+- 路由：`GET /hello` 不需要设备，返回 `{ server: true, name, version, protocol }`（名字取 `--name`，没有时用机器名）；邀请的两个路由；`GET /`，已登录的设备看到「已登录」页面，其他请求得到 401。其余一律 404。GET 和 HEAD 以外的请求，`Origin` 必须是网关自己的源，或者带 `x-picreation-client` 请求头，否则 403。网关从不执行关机类命令。
+
 ## 文档和命令
 
 项目文档包含 `nodes` 和 `edges`，各是一个按 id 存放的 map（`packages/core/src/document.ts`）。它只能通过 `CommandBus.execute` 修改：传入命令 id、参数、操作者（`user`、`user:<主体 id>`、`agent:<会话>`、`external:<客户端>`、`plugin:<id>` 或 `system`）、可选的 agent 轮次、可选的基准版本号和可选的授权。命令总线用命令的 zod schema 校验参数，基准版本号比文档到过的版本还新就以 `stale` 拒绝，在运行前问宿主的 `authorize` 这个操作者能不能运行这条命令（不能就以 `denied` 拒绝；排在版本号检查之后，所以不可能成功的写入不会用掉授权），在事务上用参数的副本运行命令；如果它改动的某条记录在基准版本号之后被写过，就以 `stale` 拒绝这次写入（之后改的是别的记录则不算），然后广播变化了的记录及其前后的值。文档、它的表和记录都是冻结的，广播和历史里的变更列表也是。抛出 `CommandError` 的命令不会改动任何东西。广播按版本号顺序送达订阅者，订阅者自己运行命令时也一样；订阅者抛出的错误交给命令总线的 `onListenerError`，而不是抛给命令的调用方，因为修改已经生效。内置命令有 `node.create`、`node.move`、`node.setParams`、`node.delete`（同时删掉节点的连线）、`edge.connect` 和 `edge.disconnect`。内核的 `authorize`（`packages/kernel/src/permissions.ts`）让页面前的人（`user` 和 `user:<id>`，内核事先检查过他们令牌的作用域）和 `system` 运行任何命令；其他操作者可以运行 `read` 和 `edit` 命令，但 `run` 和 `destructive` 命令要带内核的 `Grants` 发出的一次性授权。授权代表有人同意过，只对这个操作者和这条命令有效，一分钟后失效。撤销和重做（包括 `undoTurn` 和 `undoByActor`）在 `authorize` 看来是 destructive 命令 `undo` 和 `redo`，因为撤回一步可能删掉别人建的东西。所以绕过内核自身检查的调用，也会在命令总线被拒绝。
