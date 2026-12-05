@@ -1,10 +1,12 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Servers } from './servers'
 
-// A server's session refuses its certificate as the network service does once a refusal is kept: without asking again.
+// A server's session refuses its certificate as the network service does once a refusal is kept: without asking again;
+// a test that needs the server to answer serves `served` instead.
+const net = vi.hoisted(() => ({ served: undefined as Record<string, string> | undefined }))
 vi.mock('electron', () => ({
   session: {
     fromPartition: () => ({
@@ -12,7 +14,10 @@ vi.mock('electron', () => ({
       setCertificateVerifyProc: () => undefined,
       setPermissionRequestHandler: () => undefined,
       webRequest: { onBeforeSendHeaders: () => undefined },
-      fetch: () => Promise.reject(new Error('net::ERR_CERT_AUTHORITY_INVALID')),
+      fetch: (url: string) => {
+        const body = net.served?.[new URL(url).pathname]
+        return body === undefined ? Promise.reject(new Error('net::ERR_CERT_AUTHORITY_INVALID')) : Promise.resolve(new Response(body))
+      },
     }),
   },
 }))
@@ -23,6 +28,7 @@ const keychain = { seal: (text: string) => Promise.resolve(text), open: (sealed:
 
 const folders: string[] = []
 afterEach(async () => {
+  net.served = undefined
   for (const folder of folders.splice(0)) await rm(folder, { recursive: true, force: true })
 })
 
@@ -78,4 +84,18 @@ it.each([
   )
   expect(answer).toBe(trusted ? 'trusted' : 'Error: 输入的不是新证书指纹的第一组')
   expect(servers.list.get(id)?.spki).toBe(trusted ? NEW : OLD)
+})
+
+it('drags out each picture’s own bytes when two pictures share a name', async () => {
+  const { servers, id } = await oneServer()
+  const entry = servers.list.get(id)!
+  const first = `/p/0123456789abcdef/assets/${'a'.repeat(64)}.png`
+  const second = `/p/0123456789abcdef/assets/${'b'.repeat(64)}.png`
+  net.served = { [first]: 'first picture', [second]: 'second picture' }
+
+  await servers.prefetch(entry, first, '灯塔')
+  await servers.prefetch(entry, second, '灯塔')
+
+  expect(await readFile(servers.fetched(first), 'utf8')).toBe('first picture')
+  expect(servers.fetched(first).endsWith('灯塔.png')).toBe(true)
 })

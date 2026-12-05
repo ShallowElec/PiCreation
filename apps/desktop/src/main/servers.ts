@@ -217,10 +217,12 @@ export class Servers {
     if (!asset || !ASSET_ID.test(asset)) throw new Error('expected a picture of a project')
     const res = await this.#fetch(entry, path)
     if (!res.ok) throw new Error(`服务器返回了 ${res.status}`)
-    const folder = join(this.#temp, 'picreation-drag')
+    // A dropped file keeps the name it is dragged with, and an asset's own name is the hash of its bytes; pictures share
+    // a name when they come from one description, so each is kept in a folder of its own hash.
+    const ext = extname(asset)
+    const folder = join(this.#temp, 'picreation-drag', basename(asset, ext))
     await mkdir(folder, { recursive: true })
-    // A dropped file keeps the name it is dragged with, and an asset's own name is the hash of its bytes.
-    const file = join(folder, `${cleanName(basename(name))}${extname(asset)}`)
+    const file = join(folder, `${cleanName(basename(name))}${ext}`)
     await writeFile(file, Buffer.from(await res.arrayBuffer()))
     this.#fetched.set(path, file)
   }
