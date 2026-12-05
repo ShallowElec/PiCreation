@@ -1,13 +1,13 @@
 /**
  * 服务器, the desktop app's place for where the window works: 本机, this machine's own kernel, or a server signed in to
- * with an invite, each with how it answers. Choosing one moves the window there. Only the window on this machine adds
- * and removes servers, and trusts a certificate that changed; a server's own page lists them by name, to go back.
+ * with an invite, each with how it answers. Choosing one moves the window there. Only the window on this machine sees
+ * and manages the servers; a server's own page offers the way back to 本机 alone.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ServerAdded, ServerProblem, Servers, ServerStatus, ServersState, ServerView } from '../../../shared/shell'
 import * as act from '../../actions'
 import { IconButton, Machine, Monitor, Trash } from '../../icons'
-import { servers, shell } from '../../shell'
+import { backToLocal, servers } from '../../shell'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
 import { Switch } from '../../ui/inputs'
@@ -26,7 +26,8 @@ const ROLE = { owner: '所有者', member: '成员' } as const
 
 /**
  * Whether the server chosen last could not be shown, which marks ✦. Read again whenever the window changes place, so
- * the mark goes once 服务器 resolved it; the page that opens after falling back to 本机 opens 服务器 to say why.
+ * the mark goes once 服务器 resolved it; the page that opens after falling back to 本机 opens 服务器 to say why. A
+ * changed certificate left after 断开 stays in its server's row alone.
  */
 export function useServerTrouble(store: Store): boolean {
   const place = useStore(store, (s) => s.place.place)
@@ -34,7 +35,7 @@ export function useServerTrouble(store: Store): boolean {
   const first = useRef(true)
   useEffect(() => {
     void servers?.list().then((state) => {
-      const any = state.servers.some((s) => s.problem)
+      const any = state.servers.some((s) => s.id === state.current && s.problem)
       if (any && first.current) store.set({ place: { place: 'servers' } })
       first.current = false
       setTrouble(any)
@@ -44,56 +45,113 @@ export function useServerTrouble(store: Store): boolean {
 }
 
 export function ServersPlace() {
+  if (backToLocal) return <OnServer back={backToLocal} />
+  return servers ? <Places manage={servers} /> : null
+}
+
+const LOCAL = { label: '本机', note: '这台电脑上的项目', detail: <Chip icon={<Monitor size={14} />}>这台电脑</Chip> }
+
+/** On a server's page: the way back to 本机, as the servers and the accounts there are kept from the server. */
+function OnServer({ back }: { back: () => Promise<void> }) {
+  const [moving, setMoving] = useState(false)
+  const go = () => {
+    setMoving(true)
+    back().catch((error: unknown) => {
+      setMoving(false)
+      act.failed(error)
+    })
+  }
+  return (
+    <div className="settings-page">
+      <header className="settings-head">
+        <p>这个窗口在服务器上。服务器的列表和登录在本机的窗口里管理。</p>
+      </header>
+      <Group title="位置">
+        <Row {...LOCAL}>
+          <button className="pill" disabled={moving} onClick={go}>
+            回到本机
+          </button>
+        </Row>
+      </Group>
+    </div>
+  )
+}
+
+/** Moves the window to server `id`, or to 本机 with null; the buttons that move it wait while one is asked. */
+type Choose = (id: string | null) => void
+
+function Places({ manage }: { manage: Servers }) {
   const [state, setState] = useState<ServersState | null>(null)
-  const refresh = useCallback(() => void servers?.list().then(setState, act.failed), [])
+  const [moving, setMoving] = useState(false)
+  const refresh = useCallback(() => void manage.list().then(setState, act.failed), [manage])
   useEffect(refresh, [refresh])
-  if (!servers || !state) return null
-  const manage = shell?.servers
+  // The window is replaced when it moves; one that stays where it is reads the list again.
+  const choose: Choose = (id) => {
+    setMoving(true)
+    manage
+      .choose(id)
+      .then(refresh, act.failed)
+      .finally(() => setMoving(false))
+  }
+  if (!state) return null
   return (
     <div className="settings-page">
       <header className="settings-head">
         <p>选择窗口在哪里工作：本机的项目，或用邀请登录的服务器。服务器上的项目和显卡由它的所有者管理。</p>
       </header>
       <Group title="位置">
-        <Row label="本机" note="这台电脑上的项目" detail={<Chip icon={<Monitor size={14} />}>这台电脑</Chip>}>
-          {state.current === null ? <Chip tone="ok">当前</Chip> : <Choose id={null} />}
+        <Row {...LOCAL}>
+          {state.current === null ? (
+            <Chip tone="ok">当前</Chip>
+          ) : (
+            <button className="pill" disabled={moving} onClick={() => choose(null)}>
+              切换
+            </button>
+          )}
         </Row>
         {state.servers.map((s) => (
-          <ServerRow key={s.id} server={s} current={state.current === s.id} manage={manage} refresh={refresh} />
+          <ServerRow
+            key={s.id}
+            server={s}
+            current={state.current === s.id}
+            manage={manage}
+            refresh={refresh}
+            choose={choose}
+            moving={moving}
+          />
         ))}
       </Group>
-      {manage && <AddServer manage={manage} />}
+      <AddServer manage={manage} choose={choose} />
     </div>
   )
 }
-
-/** Moves the window to server `id`, or to 本机. */
-const Choose = ({ id, label = '切换' }: { id: string | null; label?: string }) => (
-  <button className="pill" onClick={() => void servers?.choose(id).catch(act.failed)}>
-    {label}
-  </button>
-)
 
 function ServerRow({
   server,
   current,
   manage,
   refresh,
+  choose,
+  moving,
 }: {
   server: ServerView
   current: boolean
-  manage: Servers | undefined
+  manage: Servers
   refresh(): void
+  choose: Choose
+  moving: boolean
 }) {
   const [status, setStatus] = useState<ServerStatus | 'checking'>('checking')
   const [removing, setRemoving] = useState(false)
+  const problem = server.problem?.kind
+  // Asked again when the list says something else went wrong, or nothing does any more.
   useEffect(() => {
-    void servers?.status(server.id).then(setStatus, act.failed)
-  }, [server.id])
+    void manage.status(server.id).then(setStatus, act.failed)
+  }, [manage, server.id, problem])
   const { tone, text } = STATUS[status]
   const remove = () =>
     void manage
-      ?.remove(server.id)
+      .remove(server.id)
       .then((told) => {
         if (!told) toast(`没能通知「${server.name}」移除这台电脑，可以在服务器的「我的设备」里移除它`, 8000)
         refresh()
@@ -103,7 +161,7 @@ function ServerRow({
     <>
       <Row
         label={server.name}
-        note={server.url && <span className="ui-mono">{server.url}</span>}
+        note={<span className="ui-mono">{server.url}</span>}
         detail={
           <span className="engine-chips">
             <Status tone={tone}>{text}</Status>
@@ -113,12 +171,12 @@ function ServerRow({
         }
       >
         <span className="engine-actions">
-          {current ? <Choose id={null} label="断开" /> : <Choose id={server.id} label="连接" />}
-          {manage && (
-            <IconButton label="移除" onClick={() => setRemoving(true)}>
-              <Trash />
-            </IconButton>
-          )}
+          <button className="pill" disabled={moving} onClick={() => choose(current ? null : server.id)}>
+            {current ? '断开' : '连接'}
+          </button>
+          <IconButton label="移除" onClick={() => setRemoving(true)}>
+            <Trash />
+          </IconButton>
         </span>
       </Row>
       {removing && (
@@ -132,19 +190,38 @@ function ServerRow({
           </button>
         </div>
       )}
-      {server.problem && manage && <Trouble id={server.id} problem={server.problem} manage={manage} refresh={refresh} />}
+      {server.problem && (
+        <Trouble id={server.id} problem={server.problem} current={current} manage={manage} choose={choose} moving={moving} />
+      )}
     </>
   )
 }
 
-/** Why the window is on 本机 although this server was chosen, and, for a changed certificate, the way to trust it. */
-function Trouble({ id, problem, manage, refresh }: { id: string; problem: ServerProblem; manage: Servers; refresh(): void }) {
+/**
+ * Why the window is on 本机 although this server was chosen, and, for a changed certificate, the way to trust it, which
+ * stays after 断开 until it is trusted or the server removed.
+ */
+function Trouble({
+  id,
+  problem,
+  current,
+  manage,
+  choose,
+  moving,
+}: {
+  id: string
+  problem: ServerProblem
+  current: boolean
+  manage: Servers
+  choose: Choose
+  moving: boolean
+}) {
   const [typed, setTyped] = useState('')
   if (problem.kind === 'unreachable') return <Problem text={`没能连接：${problem.message}`} />
   const trust = () =>
     void manage
       .trust(id, typed)
-      .then(() => manage.choose(id))
+      .then(() => choose(id))
       .catch(act.failed)
   return (
     <div className="add-keys">
@@ -169,10 +246,12 @@ function Trouble({ id, problem, manage, refresh }: { id: string; problem: Server
         />
       </label>
       <div className="add-actions">
-        <button className="pill" onClick={() => void manage.choose(null).then(refresh, act.failed)}>
-          断开
-        </button>
-        <button className="pill primary" disabled={typed.trim().toUpperCase() !== problem.presented.slice(0, 4)} onClick={trust}>
+        {current && (
+          <button className="pill" disabled={moving} onClick={() => choose(null)}>
+            断开
+          </button>
+        )}
+        <button className="pill primary" disabled={moving || typed.trim().toUpperCase() !== problem.presented.slice(0, 4)} onClick={trust}>
           信任新证书
         </button>
       </div>
@@ -181,7 +260,7 @@ function Trouble({ id, problem, manage, refresh }: { id: string; problem: Server
 }
 
 /** 连接服务器: an invite pasted, its certificate checked or compared, then the window moves to the server. */
-function AddServer({ manage }: { manage: Servers }) {
+function AddServer({ manage, choose }: { manage: Servers; choose: Choose }) {
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [asked, setAsked] = useState<Exclude<ServerAdded, { state: 'added' }> | null>(null)
@@ -193,7 +272,7 @@ function AddServer({ manage }: { manage: Servers }) {
     manage
       .add(text, trust)
       .then(async (added) => {
-        if (added.state === 'added') return manage.choose(added.id)
+        if (added.state === 'added') return choose(added.id)
         setAsked(added)
         setSame(false)
       })

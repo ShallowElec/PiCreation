@@ -4,7 +4,18 @@ import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Servers } from './servers'
 
-vi.mock('electron', () => ({ session: { fromPartition: () => ({ clearStorageData: () => Promise.resolve() }) } }))
+// A server's session refuses its certificate as the network service does once a refusal is kept: without asking again.
+vi.mock('electron', () => ({
+  session: {
+    fromPartition: () => ({
+      clearStorageData: () => Promise.resolve(),
+      setCertificateVerifyProc: () => undefined,
+      setPermissionRequestHandler: () => undefined,
+      webRequest: { onBeforeSendHeaders: () => undefined },
+      fetch: () => Promise.reject(new Error('net::ERR_CERT_AUTHORITY_INVALID')),
+    }),
+  },
+}))
 
 const OLD = '35F9-C4DE-7819-F3D9-C589-B154-38C0-4921'
 const NEW = 'A1B2-0000-1111-2222-3333-4444-5555-6666'
@@ -15,11 +26,8 @@ afterEach(async () => {
   for (const folder of folders.splice(0)) await rm(folder, { recursive: true, force: true })
 })
 
-it.each([
-  ['nothing typed', '', false],
-  ['the old fingerprint’s first group', '35F9', false],
-  ['the new one’s first group', 'a1b2', true],
-])('trusts a changed certificate only once its first group is typed: %s', async (_, typed, trusted) => {
+/** Servers kept in a new folder, with one signed in to and pinned to `OLD`. */
+async function oneServer() {
   const folder = await mkdtemp(join(tmpdir(), 'servers-'))
   folders.push(folder)
   const servers = new Servers(join(folder, 'servers.json'), keychain, folder)
@@ -28,6 +36,34 @@ it.each([
     { url: 'https://gpu.example.com', name: 'GPU', spki: OLD, account },
     `pd_00112233aabbccdd_${'x'.repeat(43)}`,
   )
+  return { servers, id }
+}
+
+it.each([
+  ['a changed certificate, until it is trusted', { kind: 'certificate', pinned: OLD, presented: NEW } as const, 'certificate', 'changed'],
+  [
+    'not a server that could not be reached',
+    { kind: 'unreachable', message: 'net::ERR_CONNECTION_REFUSED' } as const,
+    undefined,
+    'offline',
+  ],
+])('keeps through 断开 and 连接 again %s', async (_, problem, kept, status) => {
+  const { servers, id } = await oneServer()
+  servers.problems.set(id, problem)
+
+  await servers.choose(null)
+  await servers.choose(id)
+
+  expect(servers.list.view(servers.problems).servers[0]?.problem?.kind).toBe(kept)
+  expect(await servers.status(id)).toBe(status)
+})
+
+it.each([
+  ['nothing typed', '', false],
+  ['the old fingerprint’s first group', '35F9', false],
+  ['the new one’s first group', 'a1b2', true],
+])('trusts a changed certificate only once its first group is typed: %s', async (_, typed, trusted) => {
+  const { servers, id } = await oneServer()
   servers.problems.set(id, { kind: 'certificate', pinned: OLD, presented: NEW })
 
   const answer = await servers.trust(id, typed).then(

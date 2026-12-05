@@ -112,16 +112,13 @@ export class ServerList {
     return this.#kept.servers.find((s) => s.id === id)
   }
 
-  /**
-   * The list as a page sees it; `full` for this machine's page, which also sees each server's address and why the
-   * window is not on it, while a server's page sees only names.
-   */
-  view(problems: ReadonlyMap<string, ServerProblem>, full: boolean): ServersState {
+  /** The list as this machine's page sees it, with why the window is not on a server, from `problems`. */
+  view(problems: ReadonlyMap<string, ServerProblem>): ServersState {
     return {
       current: this.#kept.current,
       servers: this.#kept.servers.map(({ id, name, url, account }) => {
-        const problem = full && problems.get(id)
-        return { id, name, account: { name: account.name, role: account.role }, ...(full && { url }), ...(problem && { problem }) }
+        const problem = problems.get(id)
+        return { id, name, url, account: { name: account.name, role: account.role }, ...(problem && { problem }) }
       }),
     }
   }

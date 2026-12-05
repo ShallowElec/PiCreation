@@ -35,7 +35,8 @@ import { readLocalPort, saveLocalPort } from './localPort'
 import { trackSessions } from './proxy'
 import { mayQuit, QUIT_CHOICES, quitDialog, QuitQuestion } from './quitGuard'
 import { ownAppImage, security, type AdminCalls } from './remote'
-import { pageAt, serve, type Shown } from './senders'
+import { AppWindow } from './appWindow'
+import { serve, type Shown } from './senders'
 import type { Keychain, ServerEntry } from './serverList'
 import { Servers } from './servers'
 import { Updates, type RollbackKernel } from './updates'
@@ -45,14 +46,12 @@ import icon from '../../build/icon.png?asset'
 const home = process.env['PICREATION_HOME']
 if (home) app.setPath('userData', join(home, 'user-data'))
 
-let window: BrowserWindow | null = null
+const theWindow = new AppWindow<BrowserWindow>()
 let kernel: ChildProcess | null = null
 let quitting = false
 let port = 0
 let local: LocalPort
 const token = randomBytes(32).toString('base64url')
-/** What the window shows, whose page alone its calls are taken from. */
-let shown: Shown = { page: 'local', origin: '' }
 let servers: Servers
 
 /**
@@ -102,10 +101,11 @@ const rollbackKernel: RollbackKernel = {
 
 const updates = new Updates(
   (state) => {
-    if (window && !window.isDestroyed() && shown.page === 'local') window.webContents.send(shellChannels.updateState, state)
+    const window = theWindow.window
+    if (window && theWindow.shown.page === 'local') window.webContents.send(shellChannels.updateState, state)
   },
   rollbackKernel,
-  () => (window && !window.isDestroyed() ? window : null),
+  () => theWindow.window,
 )
 const applyProxy = trackSessions(app, () => session.defaultSession)
 
@@ -242,7 +242,7 @@ async function startKernel(token: string, asked: number): Promise<number> {
       const problem = `内核退出了（${code ?? signal}）`
       reject(new Error(problem))
       // Without the kernel the window can do nothing; say so rather than leave it looking alive.
-      if (!quitting && window) {
+      if (!quitting && theWindow.window) {
         dialog.showErrorBox('PiCreation 意外停止', `${problem}，请重新打开应用。`)
         app.quit()
       }
@@ -261,20 +261,19 @@ function startDrag(sender: Electron.WebContents, file: string, source: string): 
 /** The server the window shows, which a server's own calls act on. */
 function shownServer(): ServerEntry {
   const entry = servers.list.current
+  const { shown } = theWindow
   if (shown.page !== 'server' || !entry || entry.url !== shown.origin) throw new Error('the window shows no server')
   return entry
 }
 
 /** Moves the window to server `id`, or to 本机 with null, and opens there at the next start. */
 async function choose(id: string | null): Promise<void> {
-  const entry = id === null ? null : servers.list.get(id)
-  if (entry === undefined) throw new Error('没有这台服务器')
-  // Going back to 本机 is what 断开 does, which answers why the window stayed there.
-  if (entry) servers.problems.delete(entry.id)
-  else servers.problems.clear()
-  await servers.list.choose(id)
-  // A window already there stays, as 断开 is asked from 本机 after a server was not shown.
-  if (entry ? shown.page === 'server' && shown.origin === entry.url : shown.page === 'local') return
+  await servers.choose(id)
+  const entry = id === null ? null : servers.list.get(id)!
+  const { shown } = theWindow
+  // A window already there stays, as 断开 is asked from 本机 after a server was not shown, and a move under way to
+  // elsewhere is dropped: the window goes where it was asked to last.
+  if (entry ? shown.page === 'server' && shown.origin === entry.url : shown.page === 'local') return theWindow.stay()
   // Not awaited: the page that asked is replaced before the new one loads.
   void openWindow(entry).catch((error: unknown) => console.error('[window] could not move the window:', error))
 }
@@ -283,20 +282,20 @@ function handleShellRequests(): void {
   const pick = async (properties: Electron.OpenDialogOptions['properties'], title: unknown, extensions?: unknown) => {
     const filters = Array.isArray(extensions) ? [{ name: String(title), extensions: extensions.map(String) }] : undefined
     const options: Electron.OpenDialogOptions = { title: String(title), properties, ...(filters ? { filters } : {}) }
+    const window = theWindow.window
     const picked = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options)
     return picked.canceled ? [] : picked.filePaths
   }
   const which = (kind: unknown) => (kind === 'folder' ? 'openDirectory' : 'openFile')
   // An AppImage's own file is the one path to it that lasts: it runs from a new mount at each launch.
-  const access = security(admin, () => window, app.isPackaged ? ownAppImage(process.env, process.execPath) : undefined)
+  const access = security(admin, () => theWindow.window, app.isPackaged ? ownAppImage(process.env, process.execPath) : undefined)
   const text = (value: unknown) => {
     if (typeof value !== 'string') throw new Error('expected a text')
     return value
   }
   // Only the app's own window may call, and each channel only from the page its audience names (`senders.ts`): a
   // model site's window has a preload of its own and no business here.
-  const pageOf = (event: IpcMainInvokeEvent) =>
-    window && event.sender === window.webContents ? pageAt(event.senderFrame?.origin, shown) : null
+  const pageOf = (event: IpcMainInvokeEvent) => theWindow.pageOf(event.sender, event.senderFrame?.origin)
   serve(ipcMain, pageOf, {
     pickPath: async (_event, kind: unknown, title: unknown, extensions: unknown) => {
       const [path] = await pick([which(kind), 'createDirectory'], title, extensions)
@@ -343,7 +342,7 @@ function handleShellRequests(): void {
     setRemote: (_event, change: Parameters<typeof access.setRemote>[0]) => access.setRemote(change),
     pair: (_event, request: Parameters<typeof access.pair>[0]) => access.pair(request),
     createToken: (_event, request: Parameters<typeof access.createToken>[0]) => access.createToken(request),
-    servers: () => servers.list.view(servers.problems, shown.page === 'local'),
+    servers: () => servers.list.view(servers.problems),
     serverStatus: (_event, id: unknown) => servers.status(text(id)),
     chooseServer: (_event, id: unknown) => choose(id === null ? null : text(id)),
     addServer: (_event, invite: unknown, trust: unknown) => servers.add(text(invite), trust === undefined ? undefined : text(trust)),
@@ -362,6 +361,7 @@ function handleShellRequests(): void {
       const file = servers.fetched(text(path))
       startDrag(event.sender, file, file)
     },
+    backToLocal: () => choose(null),
   })
 }
 
@@ -375,19 +375,33 @@ function fallBack(to: ServerEntry, error: unknown): Promise<void> {
 
 /**
  * Opens the window on this machine's kernel, or with `to` on that server, in place of the one open: a server's page
- * gets a session and a preload of its own (`servers.ts`), which a window cannot change once made. A server that cannot
- * be shown sends the window back to 本机, where the 服务器 place says why.
+ * gets a session and a preload of its own (`servers.ts`), which a window cannot change once made. A move overtaken
+ * while it waited makes nothing (`appWindow.ts`). A server that cannot be shown sends the window back to 本机, where the
+ * 服务器 place says why.
  */
 async function openWindow(to: ServerEntry | null): Promise<void> {
-  const before = window && !window.isDestroyed() ? window : null
-  if (to) {
-    try {
-      await servers.session(to)
-    } catch (error) {
-      return fallBack(to, error)
-    }
+  const shown: Shown = to
+    ? { page: 'server', origin: to.url }
+    : { page: 'local', origin: devServer ? new URL(devServer).origin : `http://127.0.0.1:${port}` }
+  let opened: BrowserWindow | null
+  try {
+    opened = await theWindow.move(
+      shown,
+      () => (to ? servers.session(to) : Promise.resolve()),
+      (before) => makeWindow(to, before),
+    )
+  } catch (error) {
+    if (!to) throw error
+    return fallBack(to, error)
   }
-  const opened = new BrowserWindow({
+  // Another move overtook this one.
+  if (!opened) return
+  await load(opened, to)
+}
+
+/** A window for `to`, or for this machine's kernel with null, where `before` was. */
+function makeWindow(to: ServerEntry | null, before: BrowserWindow | null): BrowserWindow {
+  return new BrowserWindow({
     width: 1600,
     height: 1000,
     ...before?.getBounds(),
@@ -406,15 +420,13 @@ async function openWindow(to: ServerEntry | null): Promise<void> {
       ...(to && { partition: servers.partition(to) }),
     },
   })
-  window = opened
-  shown = to
-    ? { page: 'server', origin: to.url }
-    : { page: 'local', origin: devServer ? new URL(devServer).origin : `http://127.0.0.1:${port}` }
-  // Destroyed, not closed: closing asks about machines left billing, and the app goes on in the new window.
-  before?.destroy()
+}
+
+/** Loads the page of `to`, or of this machine's kernel with null, in `opened`, the app's window now. */
+async function load(opened: BrowserWindow, to: ServerEntry | null): Promise<void> {
   opened.once('ready-to-show', () => opened.show())
   opened.on('closed', () => {
-    if (window === opened) sites.close()
+    if (theWindow.is(opened)) sites.close()
   })
   // Closing the window quits the app on Linux and Windows, so it asks first about machines left billing, over the window.
   opened.on('close', (event) => {
@@ -435,6 +447,8 @@ async function openWindow(to: ServerEntry | null): Promise<void> {
   try {
     if (to) {
       await opened.loadURL(`${to.url}/`)
+      // There, its certificate is the one pinned again.
+      servers.problems.delete(to.id)
     } else if (devServer) {
       // The dev server passes the kernel's routes on with the cookies, so the page gets the kernel's cookie up front.
       await session.defaultSession.cookies.set({
@@ -451,7 +465,7 @@ async function openWindow(to: ServerEntry | null): Promise<void> {
     }
   } catch (error) {
     // A page the window moved on from while it loaded is no matter.
-    if (opened !== window) return
+    if (!theWindow.is(opened)) return
     if (!to) throw error
     return fallBack(to, error)
   } finally {
@@ -487,7 +501,7 @@ const askQuit = () =>
     ask: async (message) => {
       const options = quitDialog(message)
       // On macOS the app goes on with its window closed, so the question may have no window to sit on.
-      const parent = window && !window.isDestroyed() ? window : null
+      const parent = theWindow.window
       const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options)
       return QUIT_CHOICES[response]?.answer ?? 'cancel'
     },

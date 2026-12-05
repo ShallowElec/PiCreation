@@ -61,8 +61,8 @@ export interface ServerView {
   id: string
   /** What its `/hello` named it when it was added. */
   name: string
-  /** Its origin; absent for a server's page, which has no business knowing where the others are. */
-  url?: string
+  /** Its origin. */
+  url: string
   /** The account this desktop is signed in as there. */
   account: { name: string; role: 'owner' | 'member' }
   problem?: ServerProblem
@@ -85,16 +85,12 @@ export type ServerAdded =
   /** The certificate is not the one the invite names; nothing was sent. */
   | { state: 'mismatch'; expected: string; presented: string }
 
-/** The servers, in every desktop window. */
-export interface ServersReach {
+/** The servers, as the window on this machine's kernel manages them. */
+export interface Servers {
   list(): Promise<ServersState>
   status(id: string): Promise<ServerStatus>
   /** Moves the window to server `id`, or with null to 本机; the next start opens there too. */
   choose(id: string | null): Promise<void>
-}
-
-/** The servers, as the window on this machine's kernel manages them. */
-export interface Servers extends ServersReach {
   /** Signs this desktop in with a pasted invite: its link, code and fingerprint; `trust` is a presented one accepted. */
   add(invite: string, trust?: string): Promise<ServerAdded>
   /** Signs this desktop out of server `id` and forgets it; false when the server could not be told. */
@@ -120,7 +116,11 @@ export interface ServerShell {
   prefetch(path: string, name: string): Promise<void>
   /** Drags the picture `prefetch` fetched out of the window; called as `Shell.dragOut` is. */
   dragOut(path: string): Promise<void>
-  servers: ServersReach
+  /**
+   * Moves the window back to 本机, which the next start opens too. It is all a server's page reaches of the servers:
+   * which others there are, and who the user is on them, is none of its business.
+   */
+  backToLocal(): Promise<void>
 }
 
 export interface Shell {
@@ -218,4 +218,5 @@ export const shellChannels = {
   pickAndUpload: 'server:pick-upload',
   prefetch: 'server:prefetch',
   dragOutFetched: 'server:drag-out',
+  backToLocal: 'server:back-to-local',
 } as const

@@ -33,7 +33,11 @@ async function answer<T>(res: Response): Promise<T> {
 
 export class Servers {
   readonly list: ServerList
-  /** Why the window is not on a server it was sent to, by server; gone once it gets there or the user goes back. */
+  /**
+   * Why the window is not on a server it was sent to, by server. One that could not be reached is forgotten at the next
+   * move; a changed certificate only once it is trusted, the server removed, or reached: the network service keeps a
+   * session's refusal and does not ask the proc again, so it would not be found a second time.
+   */
   readonly problems = new Map<string, ServerProblem>()
   /** The pictures fetched for dragging out, by their path on the server. */
   readonly #fetched = new Map<string, string>()
@@ -78,6 +82,13 @@ export class Servers {
     const ses = await this.session(entry)
     const headers = { ...(init.headers as Record<string, string>), [CLIENT_HEADER]: 'desktop' }
     return ses.fetch(`${entry.url}${path}`, { ...init, headers: withToken(entry.url, entry.url, await this.list.token(entry), headers) })
+  }
+
+  /** Chooses server `id`, or 本机 with null, for the window and the next start, forgetting the servers not reached. */
+  async choose(id: string | null): Promise<void> {
+    if (id !== null && !this.list.get(id)) throw new Error('没有这台服务器')
+    for (const [server, problem] of this.problems) if (problem.kind === 'unreachable') this.problems.delete(server)
+    await this.list.choose(id)
   }
 
   async status(id: string): Promise<ServerStatus> {

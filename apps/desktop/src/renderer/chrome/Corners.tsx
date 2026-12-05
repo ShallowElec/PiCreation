@@ -37,7 +37,7 @@ import { Mount } from '../canvas/Mount'
 import { useNavigation, type Navigation } from '../canvas/navigation'
 import { useView, type View } from '../canvas/view'
 import { CANVAS, PLACE_NAMES, placeAt, reopen, type Away } from '../places/places'
-import { servers, shell } from '../shell'
+import { backToLocal, servers, shell } from '../shell'
 import * as icon from '../icons'
 import { costText, MOD } from '../labels'
 import { useKeyOf, useMenu } from '../registry'
@@ -295,7 +295,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     },
     settings: { label: PLACE_NAMES.settings, icon: <icon.Settings />, onClick: () => again('settings'), on: place === 'settings' },
     // The desktop app's alone, where a window can move between this machine and servers.
-    ...(servers && {
+    ...((servers || backToLocal) && {
       servers: {
         label: serverTrouble ? `${PLACE_NAMES.servers}：没能连接到上次选的服务器` : PLACE_NAMES.servers,
         icon: <icon.Machine />,

@@ -1,6 +1,6 @@
 /**
  * The shell for a window on a server: the clipboard, uploads and drags of the server's own pictures, the user's browser
- * for an https address, and the servers to move to, as fixed calls. A server's page is not the user's own code, so it
+ * for an https address, and the way back to 本机, as fixed calls. A server's page is not the user's own code, so it
  * gets nothing else of the desktop (`main/senders.ts` refuses the rest to its origin as well).
  */
 import { contextBridge, ipcRenderer } from 'electron'
@@ -14,9 +14,7 @@ const channels = {
   pickAndUpload: 'server:pick-upload',
   prefetch: 'server:prefetch',
   dragOutFetched: 'server:drag-out',
-  servers: 'servers:list',
-  serverStatus: 'servers:status',
-  chooseServer: 'servers:choose',
+  backToLocal: 'server:back-to-local',
 } as const satisfies Partial<typeof shellChannels>
 const version = 1 satisfies typeof SHELL_VERSION
 
@@ -29,11 +27,7 @@ const shell: ServerShell = {
   pickAndUpload: (target, title, extensions) => ipcRenderer.invoke(channels.pickAndUpload, target, title, extensions),
   prefetch: (path, name) => ipcRenderer.invoke(channels.prefetch, path, name),
   dragOut: (path) => ipcRenderer.invoke(channels.dragOutFetched, path),
-  servers: {
-    list: () => ipcRenderer.invoke(channels.servers),
-    status: (id) => ipcRenderer.invoke(channels.serverStatus, id),
-    choose: (id) => ipcRenderer.invoke(channels.chooseServer, id),
-  },
+  backToLocal: () => ipcRenderer.invoke(channels.backToLocal),
 }
 
 contextBridge.exposeInMainWorld('picreationShell', shell)

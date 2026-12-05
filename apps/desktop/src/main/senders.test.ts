@@ -31,6 +31,9 @@ const DESKTOP_ONLY = [
   'openSite',
   'setLocalPort',
   'reveal',
+  'servers',
+  'serverStatus',
+  'chooseServer',
 ] as const
 
 it.each(DESKTOP_ONLY)('refuses %s to a server’s page', (channel) => {
@@ -59,6 +62,8 @@ it.each([
   ['this machine’s page, a server’s uploads', LOCAL, 'pickAndUpload', LOCAL.origin, 'refused'],
   ['this machine’s page, adding a server', LOCAL, 'addServer', LOCAL.origin, 'done'],
   ['a server’s page, adding a server', SERVER, 'addServer', SERVER.origin, 'refused'],
+  ['a server’s page, the way back to 本机', SERVER, 'backToLocal', SERVER.origin, 'done'],
+  ['this machine’s page, the way back to 本机', LOCAL, 'backToLocal', LOCAL.origin, 'refused'],
   ['a frame of another origin in the window, even what is open to every page', SERVER, 'copyImage', 'https://ads.example.net', 'refused'],
   ['the local origin while the window shows a server', SERVER, 'setRemote', LOCAL.origin, 'refused'],
 ] as const)('answers %s only where it may', (_, shown, channel, origin, answered) => {
