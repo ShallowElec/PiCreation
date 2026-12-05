@@ -3,7 +3,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { OWNER } from './auth'
-import { PersonStore } from './person'
+import type { ShellMessage } from './cli'
+import { GatewayLink } from './gatewayLink'
+import { GatewayPersons, PrefsPersons } from './person'
 import { PrefsStore } from './prefs'
 import { Workspace } from './workspace'
 
@@ -16,10 +18,10 @@ afterEach(async () => {
 })
 
 /** The people kept in `dir`'s preferences file, as a kernel starting there reads them. */
-async function load(): Promise<PersonStore> {
+async function load(): Promise<PrefsPersons> {
   const prefs = new PrefsStore(new Workspace(dir, join(dir, 'prefs.json')))
   await prefs.load()
-  return new PersonStore(prefs)
+  return new PrefsPersons(prefs)
 }
 
 it.each([OWNER, 'a'])('keeps both of two fields one person (%s) patched at once', async (account) => {
@@ -34,4 +36,27 @@ it('keeps each person’s fields apart from the others’', async () => {
   await persons.patch(OWNER, { recentProjects: ['/o'] })
   const kept = await load()
   expect([kept.get('a').recentProjects, kept.get('b').recentProjects, kept.get(OWNER).recentProjects]).toEqual([['/a'], undefined, ['/o']])
+})
+
+it('shows a patch sent to the gateway at once, over what the gateway says of a change before it', async () => {
+  const listeners: ((message: ShellMessage) => void)[] = []
+  const tell = (message: ShellMessage) => listeners.forEach((listener) => listener(message))
+  const answers: (() => void)[] = []
+  const gateway = new GatewayLink(
+    (report) => {
+      if (report.type !== 'ask') return
+      if (report.ask.op === 'person') return queueMicrotask(() => tell({ type: 'answer', id: report.id, value: {} }))
+      answers.push(() => tell({ type: 'answer', id: report.id, value: { lastProject: '/b', recentProjects: ['/a'] } }))
+    },
+    (listener) => listeners.push(listener),
+  )
+  const persons = new GatewayPersons(await load(), gateway)
+  await persons.load('a')
+  const patched = persons.patch('a', { lastProject: '/b' })
+  // Another kernel's patch, which the gateway applied before this one.
+  tell({ type: 'person', account: 'a', person: { recentProjects: ['/a'] } })
+  expect(persons.get('a')).toEqual({ lastProject: '/b', recentProjects: ['/a'] })
+  answers.shift()?.()
+  await patched
+  expect(persons.get('a')).toEqual({ lastProject: '/b', recentProjects: ['/a'] })
 })

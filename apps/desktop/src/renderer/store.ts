@@ -147,6 +147,7 @@ const SLICES: { [C in Channel]?: (payload: Events[C]) => Partial<State> } = {
   log: ({ unseen }) => ({ unseenLogs: unseen }),
   agent: (agent) => ({ agent }),
   clients: (clients) => ({ clients }),
+  person: ({ settings, preferences }) => ({ settings, preferences }),
 }
 
 /** Hands each kept channel's part of the state to `apply`, as it arrives. */

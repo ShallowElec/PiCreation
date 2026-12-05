@@ -16,19 +16,27 @@ export function projectRoutes({
   openProject,
   machines,
   machinePreferences,
+  gateway,
 }: KernelParts): Handlers<typeof projectCalls> {
   return {
     async newProject(ctx) {
+      // On a server the new project gets a page of its own, which the gateway makes.
+      if (gateway) return gateway.ask('create', { account: accountOf(ctx.principal) })
       const name = await workspace.freeName(NEW_PROJECT)
-      await openProject(workspace.dirOf(name), name, ctx)
+      return openProject(workspace.dirOf(name), name, ctx)
     },
     async openProject(given, ctx) {
       const dir = await jailed(ctx.principal, given, true)
-      await openProject(dir, basename(dir), ctx)
+      return openProject(dir, basename(dir), ctx)
     },
     async renameProject(name, given, ctx) {
       const dir = given === undefined ? undefined : await jailed(ctx.principal, given)
       if (dir !== undefined && !projects.isOpen(dir)) {
+        // Another kernel of a server's may have it open, and its next save would write the old name back.
+        if (gateway) {
+          await gateway.ask('rename', { account: accountOf(ctx.principal), dir, name })
+          return
+        }
         const other = await projects.other(dir, version)
         other.name = name
         await other.save(other.document)
@@ -37,6 +45,7 @@ export function projectRoutes({
       const s = current()
       s.project.name = name
       await s.project.save(s.bus.document)
+      await gateway?.ask('renamed', { name })
     },
     async moveProjects(given, ctx) {
       const folder = await jailed(ctx.principal, given)

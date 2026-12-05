@@ -5,7 +5,7 @@ import type { NodeRecord } from '@picreation/core'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { FORMAT } from './formats'
 import { OWNER } from './auth'
-import { PersonStore } from './person'
+import { PrefsPersons } from './person'
 import { PrefsStore } from './prefs'
 import { Projects } from './projects'
 import { IMAGE } from './shared/image'
@@ -29,7 +29,7 @@ beforeEach(async () => {
   await prefs.load()
   library = new Projects({
     workspace,
-    persons: new PersonStore(prefs),
+    persons: new PrefsPersons(prefs),
     open: () => open,
     close: () => {
       open = null

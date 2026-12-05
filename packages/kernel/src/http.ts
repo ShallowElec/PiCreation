@@ -63,10 +63,10 @@ import { createServer as createSecureServer, type Server as SecureServer } from 
 import type { AddressInfo } from 'node:net'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { acceptsAdmin } from './admin'
-import { isPersonChannel } from './personal'
+import { isFor, isPersonChannel } from './personal'
 import { BUNDLE_LIMIT } from './bundle'
 import { codePage } from './codePage'
-import { PRINCIPAL_HEADER, principalFor, refusal } from './auth'
+import { accountOf, PRINCIPAL_HEADER, principalFor, refusal } from './auth'
 import type { FileStore } from './fileStore'
 import type { Kernel } from './kernel'
 import { Unreachable } from './machines/client'
@@ -549,6 +549,7 @@ export async function serve(
     const hearer = { principal, client: client ?? undefined }
     const stops = CHANNELS.filter((channel) => principal.scopes.includes(EVENTS[channel].scope)).map((channel) =>
       kernel.on(channel, (payload) => {
+        if (!isFor(channel, payload, principal)) return
         // A person channel's news is made for this principal and page, questions included. A change names the steps
         // this principal's own undo and redo would take, which for anyone but the owner are only their own.
         const shown = isPersonChannel(channel)
@@ -838,6 +839,8 @@ export async function serve(
       if (principal?.kind !== 'owner') return failCall(res, STATUS.forbidden, 'forbidden', GATEWAY_ONLY)
       try {
         principal = principalFor(named, principal, principalHeader.people)
+        // What is theirs is the gateway's, and read before anything of theirs is answered or pushed to them.
+        await kernel.loadPerson(accountOf(principal))
       } catch (error) {
         if (error instanceof KernelError) return failCall(res, STATUS[error.code], error.code, error.message)
         throw error

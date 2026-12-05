@@ -147,14 +147,13 @@ export function useLibrary(store: Store, view: View, doc: ProjectDocument, prepa
       }
       if (p.missing) return
       const before = view.camera
-      void view.fly(landing(island, p.bounds, view), IN_MS).then(
-        (arrived) =>
-          arrived &&
-          api.openProject(p.dir).catch((error: unknown) => {
-            act.failed(error)
-            view.glide(before, IN_MS)
-          }),
-      )
+      void view.fly(landing(island, p.bounds, view), IN_MS).then(async (arrived) => {
+        if (!arrived) return
+        await act.projects.open(p.dir).catch((error: unknown) => {
+          act.failed(error)
+          view.glide(before, IN_MS)
+        })
+      })
     },
     [store, view],
   )
@@ -180,7 +179,7 @@ export function useLibrary(store: Store, view: View, doc: ProjectDocument, prepa
     },
     [view],
   )
-  const create = useCallback((at: Point) => arrive(at, () => api.newProject()), [arrive])
+  const create = useCallback((at: Point) => arrive(at, () => act.projects.create()), [arrive])
   const bring = useCallback((file: File, at: Point) => arrive(at, () => act.projects.importFile(file)), [arrive])
 
   const projectCamera = useCallback(() => {

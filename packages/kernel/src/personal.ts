@@ -8,7 +8,7 @@ import { shownTo } from './ask'
 import { accountOf, OWNER } from './auth'
 import type { AgentState } from './shared/agent'
 import type { Principal } from './shared/auth'
-import { EVENTS, type BackendInfo, type Channel, type CredentialInfo, type Events } from './shared/api'
+import { EVENTS, type BackendInfo, type Channel, type CredentialInfo, type Events, type PersonNews } from './shared/api'
 
 export type PersonChannel = { [C in Channel]: (typeof EVENTS)[C]['kind'] extends 'person' ? C : never }[Channel]
 
@@ -19,6 +19,10 @@ export interface Hearer {
 }
 
 export const isPersonChannel = (channel: Channel): channel is PersonChannel => EVENTS[channel].kind === 'person'
+
+/** Whether a stream of `principal` hears `payload` on `channel` at all: a person's own news go to no one else. */
+export const isFor = (channel: Channel, payload: unknown, principal: Principal | undefined): boolean =>
+  channel !== 'person' || (payload as PersonNews).account === accountOf(principal)
 
 /** Where each person's part of the person channels comes from, by account. */
 export interface PersonViews {
@@ -38,6 +42,8 @@ export function personalViews(of: PersonViews) {
     backend: (_info, _hearer, account) => of.backend(account),
     agent: (_state, _hearer, account) => of.agent(account),
     llmSpent: () => [],
+    // Only the person's own streams hear it (`isFor`).
+    person: (news) => news,
   }
   return <C extends PersonChannel>(channel: C, payload: Events[C], hearer: Hearer): Events[C] => {
     const account = accountOf(hearer.principal)

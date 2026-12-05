@@ -46,8 +46,9 @@ import { Net } from './net/service'
 import { NodeTypes } from './nodeTypes'
 import { lockProject } from './lock'
 import { openSession } from './openSession'
-import { PersonStore } from './person'
+import { GatewayPersons, PrefsPersons } from './person'
 import { personalViews, type Personal } from './personal'
+import type { GatewayLink } from './gatewayLink'
 import type { KernelParts } from './parts'
 import { Grants } from './permissions'
 import { CATALOG_URL, PluginCatalog } from './pluginCatalog'
@@ -181,6 +182,11 @@ interface CommonOptions {
    */
   busyChanged?(busy: { runs: number; turns: number }): void
   /**
+   * The server's gateway that started the kernel, with `project`: it keeps each person's own state (`GatewayPersons`)
+   * and the projects, so opening, making and trashing one goes to it, and opening another is going to that one's page.
+   */
+  gateway?: GatewayLink
+  /**
    * The kernel's built folder (`dist/`) it runs from, which the worker bundle for remote machines is made of; without
    * it, as when run from source, no machine can be set up over SSH.
    */
@@ -256,6 +262,8 @@ export interface Kernel extends Api {
   historyOf(principal: Principal): History
   /** A `person` channel's news as the stream of `hearer` gets it (`personal.ts`). */
   personal: Personal
+  /** Has the person `account`'s own state at hand, which a server's gateway keeps, before they are served. */
+  loadPerson(account: string): Promise<void>
   /** Asks the person at a page, as the kernel's own services do; see `Ask.ask`. */
   ask(request: AskRequest, signal?: AbortSignal): Promise<AskAnswer>
   /** A WebP of an asset `width` pixels wide at most, made on first use and kept; null when the project has no such asset. */
@@ -321,7 +329,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   // A worker opens no project, so it never makes this folder.
   const workspace = new Workspace(options.projectsDir ?? join(dataDir, 'projects'), join(dataDir, 'prefs.json'))
   const prefs = new PrefsStore(workspace)
-  const persons = new PersonStore(prefs)
+  const { gateway } = options
+  const persons = gateway ? new GatewayPersons(new PrefsPersons(prefs), gateway) : new PrefsPersons(prefs)
   const listeners = new Map<Channel, Set<(payload: never) => void>>()
   const emit = <C extends Channel>(channel: C, payload: Events[C]) => {
     for (const listener of listeners.get(channel) ?? []) (listener as (payload: Events[C]) => void)(payload)
@@ -892,6 +901,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const projects = new Projects({
     workspace,
     persons,
+    ...(gateway ? { gateway } : {}),
     open: () => session?.project.dir ?? null,
     async close() {
       // The plugins still run, so the backends hear its runs cancelled: they are forgotten, not kept for a next start.
@@ -950,9 +960,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     workspace,
     projects,
     current,
-    openProject: async (dir, name, { principal, client }) => {
+    async openProject(dir, name, { principal, client }) {
+      if (gateway) return gateway.ask('open', { account: accountOf(principal), dir: resolve(dir) })
       await openProject(dir, name, accountOf(principal))
       emit('project', { by: (principal ?? principals.owner).name, ...(client === undefined ? {} : { client }) })
+      return null
     },
     logs,
     components,
@@ -991,6 +1003,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     machinePreferences,
     personal,
     accountNeeded: options.principalHeader ?? false,
+    gateway,
   }
   const takeNotice = () => {
     const once = notice
@@ -1093,6 +1106,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     // While another project opens, none is, and nothing is there to undo.
     historyOf: (principal) => session?.history(actorOf(principal), accountOf(principal)) ?? {},
     personal,
+    loadPerson: (account) => persons.load(account),
     ask: (request, signal) => asks.ask(request, signal),
     assetPath: (id) => session?.project.assetPath(id) ?? null,
     preview: (node) => session?.runs.preview(node) ?? null,
@@ -1147,6 +1161,25 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       await logs.close()
     },
   }
+
+  // A person's own state changed at another of a server's kernels, or was first read here.
+  persons.on((account) => {
+    renameDefaultModel()
+    emit('person', { account, settings: settings(account), preferences: preferences(account) })
+  })
+  gateway?.on((message) => {
+    if (message.type === 'shutdown' && message.closed !== undefined) emit('closed', message.closed)
+    if (message.type !== 'rename') return
+    const renamed = (async () => {
+      const s = current()
+      s.project.name = message.name
+      await s.project.save(s.bus.document)
+    })()
+    renamed.then(
+      () => gateway.answer(message.id),
+      (error: unknown) => gateway.answer(message.id, error),
+    )
+  })
 
   const { busyChanged } = options
   if (busyChanged) {
