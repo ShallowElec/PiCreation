@@ -84,6 +84,22 @@ const RESTARTS_ENGINE = new Set<LibraryMethod>(['use', 'remove'])
 
 const JSON_VALUE = z.json()
 
+/**
+ * Whether plugin `plugin`'s credentials are a person's: it declares backends and each is turned on and has said it
+ * runs at a cloud provider, or it declares none but a model site or an agent provider. Any other plugin's, one whose
+ * backends are turned off or one not found yet included, may be an engine's address and login on the machine, which
+ * on a server are the machine's: kept in the kernel's own vault and used for everyone's calls.
+ */
+export function personalCredentials(
+  plugin: string,
+  contributions: Pick<Contributions, 'list'>,
+  backends: Pick<Backends, 'inCloud'>,
+): boolean {
+  const of = (kind: 'backends' | 'sites' | 'agentProviders') => contributions.list(kind).filter((e) => e.plugin === plugin)
+  const declared = of('backends')
+  return declared.length > 0 ? declared.every((b) => backends.inCloud(plugin, b.id)) : of('sites').length + of('agentProviders').length > 0
+}
+
 /** Throws unless an archive's manifest is the catalog entry's plugin, at its version. */
 function refuseUnlike(manifest: Manifest, entry: CatalogEntry): void {
   if (manifest.id !== entry.id || manifest.version !== entry.version)
@@ -146,11 +162,15 @@ export interface PluginManagerOptions {
   requests: Pick<RequestFolders, 'of' | 'root'>
   /** What plugins install and update from, and its block list. */
   catalog: Pick<PluginCatalog, 'entries' | 'entry' | 'blocked' | 'download' | 'generated'>
-  /** Where the kernel's own secrets are kept, and on a single-user kernel the plugins' credentials and agent logins. */
+  /**
+   * Where the kernel's own secrets are kept, the machine's credentials of plugins among them (`personalCredentials`),
+   * and on a single-user kernel every plugin's credentials and the agent's logins.
+   */
   vault: SecretStore
   /**
-   * Each person's vault of credentials and agent logins, by account, on a server's kernel; null for an account that has
-   * none. Their keys then go to a plugin's process only with the calls made for them, never as its `context.credentials`.
+   * Each person's vault of their credentials and agent logins, by account, on a server's kernel; null for an account
+   * that has none. Their keys then go to a plugin's process only with the calls made for them, never as its
+   * `context.credentials`.
    */
   people?: (account: string) => Vault | null
   prefs: PrefsStore
@@ -213,6 +233,8 @@ export class PluginManager {
   #saving: Promise<unknown> = Promise.resolve()
   /** The kernel's own vault as a person's, the one every account of a single-user kernel has. */
   readonly #own: Vault = { read: () => this.#secrets, change: (change) => this.#save(change) }
+  /** The accounts whose vault could not be read, with why, so each reason is logged once and not at every read. */
+  readonly #unreadable = new Map<string | undefined, string>()
   readonly #gates = new Map<string, EventGate>()
   /** Built-in and installed plugins whose version the catalog blocks, with why, from the last look. */
   #blocked = new Map<string, string>()
@@ -327,20 +349,42 @@ export class PluginManager {
   }
 
   /**
-   * The vault of `account`'s credentials: on a server each person's own, none for a call that names no one, so it
-   * never reaches anyone's keys; on a single-user kernel the owner's, which a call naming no one is, and none for any
-   * other account, which only a gateway in front of it could name.
+   * The vault that holds `account`'s secrets of `namespace`. On a server, a person's credentials and agent logins are
+   * in their own, and a call that names no one has none, so it never reaches anyone's keys; the credentials of a plugin
+   * that are not a person's (`personalCredentials`), such as a local engine's address, are the machine's, in the
+   * kernel's own vault for everyone's calls. On a single-user kernel everything is the owner's, which a call naming no
+   * one is, and no other account, which only a gateway in front of it could name, has any.
    */
-  #vaultOf(account: string | undefined): Vault | null {
-    const { people } = this.#o
-    if (people) return account === undefined ? null : people(account)
-    return account === undefined || account === OWNER ? this.#own : null
+  #vaultOf(account: string | undefined, namespace: string): Vault | null {
+    const { people, contributions, backends } = this.#o
+    if (!people) return account === undefined || account === OWNER ? this.#own : null
+    if (!namespace.startsWith(AGENT_SECRETS) && !personalCredentials(namespace, contributions, backends)) return this.#own
+    return account === undefined ? null : people(account)
   }
 
-  /** What `account` saved for `plugin`; nothing for a namespace the vault does not hold as its own. */
-  #saved(plugin: string, account: string | undefined): Record<string, string> {
-    const secrets = this.#vaultOf(account)?.read() ?? {}
-    return (Object.hasOwn(secrets, plugin) ? secrets[plugin] : undefined) ?? {}
+  /** What `account` saved under `namespace`; nothing for a namespace the vault does not hold as its own. */
+  #saved(namespace: string, account: string | undefined): Record<string, string> {
+    const vault = this.#vaultOf(account, namespace)
+    const secrets = !vault ? {} : vault === this.#own ? this.#secrets : this.#personal(vault, account)
+    return (Object.hasOwn(secrets, namespace) ? secrets[namespace] : undefined) ?? {}
+  }
+
+  /**
+   * The secrets in `account`'s own vault. One that cannot be read, its key lost or open to others, counts as empty for
+   * them alone, so it stops no one else's news or calls; it is logged once for each reason, and saving to it still fails
+   * with why.
+   */
+  #personal(vault: Vault, account: string | undefined): Secrets {
+    try {
+      const secrets = vault.read()
+      this.#unreadable.delete(account)
+      return secrets
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error)
+      if (this.#unreadable.get(account) !== why) this.#o.logs.add('kernel', 'error', `could not read the vault of ${account}: ${why}`)
+      this.#unreadable.set(account, why)
+      return {}
+    }
   }
 
   /** The credentials a plugin declares, with whether `account` saved each; a secret's value never leaves the kernel. */
@@ -375,9 +419,12 @@ export class PluginManager {
     return { fields, values: { ...this.#saved(plugin, account) }, ...(missing ? { missing: missing.title } : {}) }
   }
 
-  /** What a plugin's process holds as `context.credentials`: on a server, none of anyone's. */
+  /**
+   * What a plugin's process holds as `context.credentials`: what a call naming no one gets (`#vaultOf`), so on a server
+   * the machine's and none of any person's.
+   */
   #pushed(plugin: string): Record<string, string> {
-    return this.#o.people ? {} : { ...this.#saved(plugin, OWNER) }
+    return { ...this.#saved(plugin, undefined) }
   }
 
   /** Every plugin found and where it stands, for the plugins section of settings. */
@@ -832,20 +879,22 @@ export class PluginManager {
     this.#o.changed(this.info())
   }
 
-  /** `account`'s vault to save in; refused where they have none. */
-  #savingTo(account: string): Vault {
-    const vault = this.#vaultOf(account)
+  /** The vault to save `account`'s secrets of `namespace` in; refused where they have none. */
+  #savingTo(account: string, namespace: string): Vault {
+    const vault = this.#vaultOf(account, namespace)
     if (!vault) throw new KernelError('unavailable', '这台服务器没有保存个人密钥的位置')
     return vault
   }
 
   async saveCredential(plugin: string, key: string, value: string, account: string): Promise<void> {
     if (!this.#o.contributions.get('credentials', plugin, key)) throw new KernelError('not-found', `no credential ${key} in ${plugin}`)
-    await this.#savingTo(account).change((secrets) => {
+    const vault = this.#savingTo(account, plugin)
+    await vault.change((secrets) => {
       const { [key]: _replaced, ...others } = secrets[plugin] ?? {}
       return { ...secrets, [plugin]: value.trim() ? { ...others, [key]: value.trim() } : others }
     })
-    if (!this.#o.people) this.#hosts.get(plugin)?.credentials(this.#pushed(plugin))
+    // Only the kernel's own vault is pushed (`#pushed`); a person's keys go only with their calls.
+    if (vault === this.#own) this.#hosts.get(plugin)?.credentials(this.#pushed(plugin))
     this.#o.changed(this.info())
     this.#o.backends.refresh()
   }
@@ -863,7 +912,7 @@ export class PluginManager {
       get: async (namespace) => ({ ...this.#saved(own(namespace), account) }),
       set: async (namespace, entries) => {
         const key = own(namespace)
-        await this.#savingTo(account).change((secrets) => ({ ...secrets, [key]: entries }))
+        await this.#savingTo(account, key).change((secrets) => ({ ...secrets, [key]: entries }))
       },
     }
   }

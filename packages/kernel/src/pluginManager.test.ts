@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
-import { access, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, chmod, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
@@ -83,6 +83,21 @@ const WAITS_FOR_MODELS = `export function activate(context) {
 
 const BACKENDS: Record<string, string> = { a: CRASHES_ON_CHECK, b: WAITS_FOR_MODELS }
 
+/**
+ * Plugin `test.cloud` declares backend `cloud`, which says it runs at a cloud provider, and a secret `apiKey`; `held`
+ * answers the `apiKey` its process holds.
+ */
+const HOLDS_CLOUD_KEY = `export function activate(context) {
+  context.backends.register({
+    id: 'cloud',
+    catalog: () => ({ ...${CATALOG}, cloud: true }),
+    onCatalog: () => {},
+    check: () => ({ ok: true }),
+    generate: async () => ({}),
+  })
+  context.handle('held', () => context.credentials.get('apiKey') ?? null)
+}`
+
 /** Answers `read` with the text of the file it names; plugin `test.picks` declares a `folders` setting `workflows`. */
 const PICKS = `import { readFileSync } from 'node:fs'
 export function activate(context) {
@@ -138,6 +153,7 @@ async function start(
   options: Partial<PluginManagerOptions> = {},
 ): Promise<{
   plugins: PluginManager
+  backends: Backends
   calls: BackendCalls
   logs: Logs
   events: PluginEvent[]
@@ -158,11 +174,13 @@ async function start(
           ? { backends: [{ id: name, name }] }
           : name === 'keys'
             ? { credentials: { apiKey: { type: 'secret', title: 'API 密钥' } } }
-            : name === 'sox'
-              ? { components: [{ id: 'sox', name: 'SoX', purpose: '转换音频格式。' }] }
-              : name === 'picks'
-                ? { settings: { workflows: { type: 'folders', title: '工作流文件夹' } } }
-                : {},
+            : name === 'cloud'
+              ? { backends: [{ id: name, name }], credentials: { apiKey: { type: 'secret', title: 'API 密钥' } } }
+              : name === 'sox'
+                ? { components: [{ id: 'sox', name: 'SoX', purpose: '转换音频格式。' }] }
+                : name === 'picks'
+                  ? { settings: { workflows: { type: 'folders', title: '工作流文件夹' } } }
+                  : {},
     }
     await writeFile(join(dir, 'plugins', name, 'manifest.json'), JSON.stringify(manifest))
     await writeFile(join(dir, 'plugins', name, 'host.mjs'), source)
@@ -254,7 +272,7 @@ async function start(
   await plugins.load()
   const active = Object.fromEntries(Object.keys(sources).map((name) => [`test.${name}`, 'active']))
   await expect.poll(() => states(), { timeout: 10_000 }).toEqual(active)
-  return { plugins, calls: attach.mock.lastCall![1], logs, events, catalog, components }
+  return { plugins, backends, calls: attach.mock.lastCall![1], logs, events, catalog, components }
 }
 
 const CATALOG_KEY = generateKeyPairSync('ed25519')
@@ -447,16 +465,43 @@ export function activate(context) {
       'ann',
       null,
     ],
-  ])('a plugin’s process %s', async (_, options, account, held) => {
-    const source = `export function activate(context) {
-  context.handle('held', () => context.credentials.get('apiKey') ?? null)
-}`
-    const { plugins } = await start({ keys: source }, options)
-    await plugins.saveCredential('test.keys', 'apiKey', 'sk-0123456789', account)
-    expect([await plugins.pluginCall('test.keys', 'held', []), plugins.credentialsOf('test.keys', account).values]).toEqual([
+  ])('a cloud platform plugin’s process %s', async (_, options, account, held) => {
+    const { plugins, backends } = await start({ cloud: HOLDS_CLOUD_KEY }, options)
+    await expect.poll(() => backends.inCloud('test.cloud', 'cloud')).toBe(true)
+    await plugins.saveCredential('test.cloud', 'apiKey', 'sk-0123456789', account)
+    expect([await plugins.pluginCall('test.cloud', 'held', []), plugins.credentialsOf('test.cloud', account).values]).toEqual([
       held,
       { apiKey: 'sk-0123456789' },
     ])
+  })
+
+  it('on a server, a local engine’s credential an admin saves reaches its process and every person’s calls', async () => {
+    const source = `export function activate(context) {
+  context.handle('held', () => context.credentials.get('apiKey') ?? null)
+}`
+    const { plugins } = await start({ keys: source }, { people: (account) => personVault(join(dir, 'people', account)) })
+    await plugins.saveCredential('test.keys', 'apiKey', 'http://127.0.0.1:8188', 'ann')
+    expect([
+      await plugins.pluginCall('test.keys', 'held', []),
+      plugins.credentialsOf('test.keys', 'bob').values,
+      plugins.credentialsOf('test.keys', undefined).values,
+    ]).toEqual(['http://127.0.0.1:8188', { apiKey: 'http://127.0.0.1:8188' }, { apiKey: 'http://127.0.0.1:8188' }])
+  })
+
+  it('on a server, a person whose vault cannot be read has no keys, and everyone else keeps theirs', async () => {
+    const { plugins, backends, logs } = await start(
+      { cloud: HOLDS_CLOUD_KEY },
+      { people: (account) => personVault(join(dir, 'people', account)) },
+    )
+    await expect.poll(() => backends.inCloud('test.cloud', 'cloud')).toBe(true)
+    await plugins.saveCredential('test.cloud', 'apiKey', 'sk-ann-0123456789', 'ann')
+    await plugins.saveCredential('test.cloud', 'apiKey', 'sk-bob-0123456789', 'bob')
+    await chmod(join(dir, 'people', 'ann', 'vault.key'), 0o644)
+    expect([
+      plugins.credentialsOf('test.cloud', 'ann').missing,
+      plugins.credentialsOf('test.cloud', 'bob').values,
+      logs.state().entries.filter((e) => e.message.includes('vault.key')).length,
+    ]).toEqual(['API 密钥', { apiKey: 'sk-bob-0123456789' }, 1])
   })
 
   it.each([
