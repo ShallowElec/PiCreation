@@ -7,13 +7,19 @@ import { Servers, type Tunnels } from './servers'
 
 // A server's session refuses its certificate as the network service does once a refusal is kept: without asking again;
 // a test that needs the server to answer serves `served` instead.
-const net = vi.hoisted(() => ({ served: undefined as Record<string, string> | undefined }))
+const net = vi.hoisted(() => ({
+  served: undefined as Record<string, string> | undefined,
+  /** What the session last answered a page asking for permission. */
+  permits: undefined as ((contents: unknown, permission: string, answer: (granted: boolean) => void) => void) | undefined,
+}))
 vi.mock('electron', () => ({
   session: {
     fromPartition: () => ({
       clearStorageData: () => Promise.resolve(),
       setCertificateVerifyProc: () => undefined,
-      setPermissionRequestHandler: () => undefined,
+      setPermissionRequestHandler: (handler: typeof net.permits) => {
+        net.permits = handler
+      },
       webRequest: { onBeforeSendHeaders: () => undefined },
       fetch: (url: string) => {
         const body = net.served?.[new URL(url).pathname]
@@ -112,6 +118,17 @@ it.each([
   )
   expect(answer).toBe(trusted ? 'trusted' : 'Error: 输入的不是新证书指纹的第一组')
   expect(servers.list.get(id)?.spki).toBe(trusted ? NEW : OLD)
+})
+
+it.each([
+  ['reads the clipboard, which it does as the person picks 粘贴', 'clipboard-read', true],
+  ['is not given the camera without asking', 'media', false],
+])('a server’s page %s', async (_, permission, granted) => {
+  const { servers, id } = await oneServer()
+  await servers.session(servers.list.get(id)!)
+  let answered: boolean | undefined
+  net.permits?.(null, permission, (yes) => (answered = yes))
+  expect(answered).toBe(granted)
 })
 
 it('drags out each picture’s own bytes when two pictures share a name', async () => {
