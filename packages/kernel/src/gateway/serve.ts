@@ -15,8 +15,9 @@
  * and `POST /i/<id>`, which redeems it: a form with the code and a device name gets the cookie and goes on to `/`, and
  * JSON `{ code, name, kind? }` gets `{ token, account }`; `GET /`, which sends a signed-in device on to the project its
  * account opened last through the gateway, the first one it owns made on its first visit; and `/p/<project>/…`, a
- * project's own, which the project's kernel answers (see `proxy.ts`) to the account that owns it, starting it first:
- * meanwhile a page says 正在准备这个项目 and asks again, and every other request is 503 with `Retry-After`. The
+ * project's own, which the project's kernel answers (see `proxy.ts`) to the account that owns it. Opening its page
+ * starts the kernel when none runs: meanwhile the page says 正在准备这个项目 and asks again, and every other request is
+ * 503 with `Retry-After`. Any other request while none runs is 503 这个项目已暂停，请重新打开页面. The
  * kernel's admin channel, pairing, MCP and `?token=` are not reachable through it. Everything else is 404. Each
  * address may try 10 codes a minute. A device is signed in by its token as `Authorization: Bearer`, or as the cookie
  * `picreation`, HttpOnly and SameSite=Lax, so a project's link opened from a chat arrives signed in;
@@ -91,6 +92,7 @@ const BUSY = `尝试次数过多，请 ${SERVER_WINDOW_MS / 60_000} 分钟后再
 const FOREIGN = '只接受来自本服务器页面的请求'
 const NO_PROJECT = '没有这个项目'
 const SERVER_FULL = '服务器正忙，请稍后再试'
+const PAUSED = '这个项目已暂停，请重新打开页面'
 /** How often idle project kernels are looked for. */
 const IDLE_SWEEP_MS = 60_000
 
@@ -278,6 +280,10 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       // launch token in the address would hand out a token of the kernel's own.
       if (/^\/(admin|mcp)(\/|$)|^\/pair$/.test(rest) || (rest === '/' && url.searchParams.has('token')))
         return turnAway(req, res, 'not-found', '没有这个页面')
+      const page = req.method === 'GET' && req.headers.accept?.includes('text/html')
+      // Only someone opening the project starts its kernel: a tab left open asks again forever once its kernel stopped,
+      // and would otherwise start it anew every time it went idle.
+      if (!page && !kernels.has(id)) return turnAway(req, res, 'unavailable', PAUSED)
       let state: KernelState
       try {
         state = kernels.open(project)
@@ -285,7 +291,6 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         if (error instanceof Full) return turnAway(req, res, 'unavailable', SERVER_FULL)
         throw error
       }
-      const page = req.method === 'GET' && req.headers.accept?.includes('text/html')
       if (state.phase === 'failed') {
         if (page && url.searchParams.has('retry')) {
           kernels.retry(id)

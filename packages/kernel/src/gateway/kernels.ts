@@ -3,11 +3,13 @@
  * its address `/p/<id>/` (`--project`, `--base`), on 127.0.0.1 behind the gateway, which names the person of each
  * request (`--principal-header`) with the launch token only the gateway knows. Its data folder is `kernels/<id>/`.
  *
- * A kernel starts at the first request for its project, and the server holds at most `max` of them. A kernel is busy
+ * A kernel starts when the gateway opens its project, and the server holds at most `max` of them. A kernel is busy
  * while it reports runs or agent turns under way (`KernelReport` `busy`), or while a page made a call that changes
  * something in the last 10 minutes: a page left open with its event stream alone is not. When the server is full, the
  * kernel idle longest stops for the next; when none is idle, the next is refused. A kernel with no such call for
- * `idleMs` and nothing under way stops (`stopIdle`). Stopping tells it `shutdown`, which it does after its last save.
+ * `idleMs` and nothing under way stops (`stopIdle`). Stopping tells it `shutdown`, which it does after its last save;
+ * one that has not exited a minute later is killed, as a kernel that hangs would hold its slot, and the gateway's close,
+ * for good. The kernel that takes its place waits at most 30 s for it, and fails with why after that.
  *
  * Each kernel gets the gateway's IPC channel and stops when it goes, as the gateway's own children; a gateway started
  * again waits for the lock on a kernel's folder (`dataFolderHeld`) before it starts the folder's kernel anew.
@@ -53,9 +55,11 @@ export interface KernelsOptions {
 
 /** How long a kernel counts as in use after a page's call that changes something. */
 const ACTIVE_MS = 10 * 60_000
-/** How long a kernel has to report it is ready, and how long its folder's lock is waited for before it starts. */
+/** How long a kernel has to report it is ready, and how long the one before it is waited for before it starts. */
 const START_MS = 30_000
 const LOCK_POLL_MS = 250
+/** How long a kernel told to stop has to exit, its last save included, before it is killed. */
+const KILL_MS = 60_000
 
 interface Kernel {
   project: ProjectEntry
@@ -112,6 +116,11 @@ export class Kernels {
     return kernel.state
   }
 
+  /** Whether `project` has a kernel, starting, ready or failed to start. */
+  has(project: string): boolean {
+    return this.#kernels.has(project)
+  }
+
   /** Counts a page's call that changes something in `project`, which keeps its kernel from counting as idle. */
   called(project: string): void {
     const kernel = this.#kernels.get(project)
@@ -152,6 +161,11 @@ export class Kernels {
       if (kernel.state.phase === 'ready' && child.connected) child.send({ type: 'shutdown' } satisfies ShellMessage)
       // Until it is ready a kernel hears no shutdown; its signal's default ends it.
       else child.kill('SIGTERM')
+      const kill = setTimeout(() => {
+        this.#o.log(`killing the kernel of project ${id}, which had not exited ${KILL_MS / 1000} s after it was told to stop`)
+        child.kill('SIGKILL')
+      }, KILL_MS)
+      void kernel.exited.then(() => clearTimeout(kill))
     }
     const stopped = kernel.exited.finally(() => {
       if (this.#stopping.get(id) === stopped) this.#stopping.delete(id)
@@ -170,12 +184,14 @@ export class Kernels {
     const { root } = this.#o
     const { id, owner, folder } = kernel.project
     const data = join(root, 'kernels', id)
+    const until = this.#now() + START_MS
     // The server holds no more kernels than it may at any moment. The project's kernel before, stopped by this gateway
     // or left by one before it, saves to the folder until it exits.
-    await Promise.all([freed, this.#stopping.get(id)])
-    const until = Date.now() + START_MS
+    const before = Promise.all([freed, this.#stopping.get(id)]).then(() => true)
+    while (!(await Promise.race([before, delay(LOCK_POLL_MS, false)])))
+      if (this.#now() >= until) return this.#fail(kernel, `上一个内核没有在 ${START_MS / 1000} 秒内退出`)
     while (await dataFolderHeld(data)) {
-      if (Date.now() >= until) return this.#fail(kernel, `${data} 仍被另一个内核占用`)
+      if (this.#now() >= until) return this.#fail(kernel, `${data} 仍被另一个内核占用`)
       await delay(LOCK_POLL_MS)
     }
     if (this.#closed || this.#kernels.get(id) !== kernel) return

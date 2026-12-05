@@ -2,7 +2,8 @@
 // IPC and answers every request with the launch token by echoing it as JSON, except `<base>events`, an event stream
 // that sends one event at once and never ends, and `POST <base>busy`, whose JSON `{ runs, turns }` it reports as its
 // runs and agent turns under way. With FAKE_KERNEL_FAIL set, or while its data folder has a lock as a kernel's before
-// it would leave, it prints why and exits instead of starting; told to shut down, it leaves `shut-down` there.
+// it would leave, it prints why and exits instead of starting; told to shut down, it leaves `shut-down` there, or with
+// FAKE_KERNEL_STUCK set does nothing, as a kernel that hangs on its way out.
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
@@ -28,6 +29,7 @@ if (failure) {
   process.exit(1)
 }
 const token = process.env['PICREATION_TOKEN']
+const stuck = Boolean(process.env['FAKE_KERNEL_STUCK'])
 
 const server = createServer((req, res) => {
   if (req.headers.authorization !== `Bearer ${token}`) return res.writeHead(401).end()
@@ -50,7 +52,7 @@ const server = createServer((req, res) => {
 })
 server.listen(0, '127.0.0.1', () => process.send({ type: 'ready', port: server.address().port }))
 process.on('message', (message) => {
-  if (message.type !== 'shutdown') return
+  if (message.type !== 'shutdown' || stuck) return
   mkdirSync(values.data, { recursive: true })
   writeFileSync(join(values.data, 'shut-down'), '')
   process.exit(0)

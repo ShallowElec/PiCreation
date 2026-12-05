@@ -190,6 +190,10 @@ const echoed = (url: string, path: string, cookie: string, headers: Record<strin
     { timeout: 4_000, interval: 50 },
   )
 
+/** A browser opening project `id`'s page, which starts its kernel; resolves once the kernel answers. */
+const PAGE = { accept: 'text/html' }
+const opened = (url: string, id: string, cookie: string) => echoed(url, `/p/${id}/`, cookie, PAGE)
+
 const shutDown = (id: string) => existsSync(join(root, 'kernels', id, 'shut-down'))
 
 describe("the gateway's projects", () => {
@@ -208,6 +212,7 @@ describe("the gateway's projects", () => {
     const { url, cookie, ids } = await serverWith(2)
     const owner = ((await accounts()) as { id: string }[])[0]!.id
     for (const id of ids) {
+      await opened(url, id, cookie)
       const { heard } = await echoed(url, `/p/${id}/rpc/session`, cookie)
       expect(heard).toMatchObject({
         url: `/p/${id}/rpc/session`,
@@ -226,13 +231,14 @@ describe("the gateway's projects", () => {
 
   it.each(['admin/tokens.list', 'admin', 'mcp', 'pair', '?token=abc'])('never lets <base>%s reach the kernel', async (path) => {
     const { url, cookie, ids } = await serverWith(1)
-    await echoed(url, `/p/${ids[0]}/`, cookie)
+    await opened(url, ids[0]!, cookie)
     expect((await get(url, `/p/${ids[0]}/${path}`, cookie)).status).toBe(404)
   })
 
   it("passes on none of the tab's credentials or the principal it names, and the kernel's cookie back to no tab", async () => {
     const { url, cookie, ids } = await serverWith(1)
     const token = cookie.split('=')[1]!
+    await opened(url, ids[0]!, cookie)
     const { answer, heard } = await echoed(url, `/p/${ids[0]}/rpc/session`, '', {
       authorization: `Bearer ${token}`,
       cookie: 'other=1',
@@ -255,7 +261,7 @@ describe("the gateway's projects", () => {
 
   it('gives the tab an event as soon as the kernel sends it', async () => {
     const { url, cookie, ids } = await serverWith(1)
-    await echoed(url, `/p/${ids[0]}/`, cookie)
+    await opened(url, ids[0]!, cookie)
     const stream = (await get(url, `/p/${ids[0]}/events`, cookie)).body!.getReader()
     // The kernel's stream never ends: a gateway that kept it until then would never pass on the event.
     expect(new TextDecoder().decode((await stream.read()).value)).toContain('event: hello')
@@ -265,21 +271,22 @@ describe("the gateway's projects", () => {
   it('stops the kernel idle longest for another when the server is full, and refuses one when none is idle', async () => {
     const { url, cookie, ids } = await serverWith(3, 2)
     const [a, b, c] = ids as [string, string, string]
-    await echoed(url, `/p/${a}/`, cookie)
+    await opened(url, a, cookie)
     ahead += 5 * MINUTE
-    await echoed(url, `/p/${b}/`, cookie)
+    await opened(url, b, cookie)
     ahead += 6 * MINUTE
-    await echoed(url, `/p/${c}/`, cookie)
+    await opened(url, c, cookie)
     expect(shutDown(a)).toBe(true)
     expect(shutDown(b)).toBe(false)
-    const refused = await get(url, `/p/${a}/`, cookie)
-    expect([refused.status, ((await refused.json()) as { error: string }).error]).toEqual([503, '服务器正忙，请稍后再试'])
+    const refused = await get(url, `/p/${a}/`, cookie, PAGE)
+    expect(refused.status).toBe(503)
+    expect(await refused.text()).toContain('服务器正忙，请稍后再试')
   })
 
   it('keeps a kernel up while it has a run under way', async () => {
     const { url, cookie, ids } = await serverWith(2, 1)
     const [a, b] = ids as [string, string]
-    await echoed(url, `/p/${a}/`, cookie)
+    await opened(url, a, cookie)
     const busy = await fetch(new URL(`/p/${a}/busy`, url), {
       method: 'POST',
       headers: { cookie, 'x-picreation-client': 'tab-1' },
@@ -287,14 +294,14 @@ describe("the gateway's projects", () => {
     })
     expect(busy.status).toBe(204)
     ahead += 20 * MINUTE
-    expect((await get(url, `/p/${b}/`, cookie)).status).toBe(503)
+    expect(await (await get(url, `/p/${b}/`, cookie, PAGE)).text()).toContain('服务器正忙，请稍后再试')
     expect(shutDown(a)).toBe(false)
   })
 
   it('stops a kernel with nothing under way once it has been idle for the idle minutes', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     const { url, cookie, ids } = await serverWith(1)
-    await echoed(url, `/p/${ids[0]}/`, cookie)
+    await opened(url, ids[0]!, cookie)
     ahead += 14 * MINUTE
     vi.advanceTimersByTime(MINUTE)
     ahead += MINUTE
@@ -302,13 +309,68 @@ describe("the gateway's projects", () => {
     await vi.waitFor(() => expect(shutDown(ids[0]!)).toBe(true))
   })
 
+  it('starts a stopped kernel again only when its page is opened, not when a tab left open reconnects', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const { url, cookie, ids } = await serverWith(1)
+    const [a] = ids as [string]
+    await opened(url, a, cookie)
+    ahead += 15 * MINUTE
+    vi.advanceTimersByTime(MINUTE)
+    await vi.waitFor(() => expect(shutDown(a)).toBe(true))
+    const reconnect = await get(url, `/p/${a}/events?client=tab-1`, cookie)
+    expect([reconnect.status, ((await reconnect.json()) as { error: string }).error]).toEqual([503, '这个项目已暂停，请重新打开页面'])
+    // Had the reconnect started it, the kernel would be starting now.
+    expect(((await (await get(url, `/p/${a}/rpc/session`, cookie)).json()) as { error: string }).error).toBe(
+      '这个项目已暂停，请重新打开页面',
+    )
+    await opened(url, a, cookie)
+  })
+
+  it('shows the next project as failed when the kernel it takes the place of has not exited in 30 s', async () => {
+    vi.stubEnv('FAKE_KERNEL_STUCK', '1')
+    const { url, cookie, ids } = await serverWith(2, 1)
+    const [a, b] = ids as [string, string]
+    await opened(url, a, cookie)
+    vi.unstubAllEnvs()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    ahead += 11 * MINUTE
+    await get(url, `/p/${b}/`, cookie, PAGE)
+    ahead += 30_000
+    const failed = await vi.waitFor(
+      async () => {
+        const text = await (await get(url, `/p/${b}/`, cookie, PAGE)).text()
+        if (!text.includes('项目没能打开')) throw new Error('still starting')
+        return text
+      },
+      { timeout: 4_000, interval: 50 },
+    )
+    expect(failed).toContain('上一个内核没有在 30 秒内退出')
+    // The hung kernel is killed a minute after it was told to stop, and only then can the gateway close.
+    vi.advanceTimersByTime(MINUTE)
+  })
+
+  it('kills a kernel that has not exited a minute after it was told to stop', async () => {
+    vi.stubEnv('FAKE_KERNEL_STUCK', '1')
+    const { url, cookie, ids } = await serverWith(2, 1)
+    const [a, b] = ids as [string, string]
+    await opened(url, a, cookie)
+    vi.unstubAllEnvs()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    ahead += 11 * MINUTE
+    await get(url, `/p/${b}/`, cookie, PAGE)
+    vi.advanceTimersByTime(MINUTE)
+    // The project after it starts only once it has exited.
+    await opened(url, b, cookie)
+    expect(shutDown(a)).toBe(false)
+  })
+
   it('starts a kernel only once the one before it has let go of its folder', async () => {
     const { url, cookie, ids } = await serverWith(2)
     const [a, b] = ids as [string, string]
     const release = await takeLock(join(root, 'kernels', a, '.lock'), false)
-    expect((await get(url, `/p/${a}/`, cookie)).status).toBe(503)
+    expect((await get(url, `/p/${a}/`, cookie, PAGE)).status).toBe(503)
     // A kernel started after it is up by now, so one started without waiting would have found the lock and failed.
-    await echoed(url, `/p/${b}/`, cookie)
+    await opened(url, b, cookie)
     expect(await (await get(url, `/p/${a}/`, cookie)).json()).toMatchObject({ error: '正在准备这个项目' })
     await release()
     await echoed(url, `/p/${a}/`, cookie)
@@ -316,11 +378,10 @@ describe("the gateway's projects", () => {
 
   it("shows why a project's kernel did not start, and starts it again on 重试", async () => {
     const { url, cookie, ids } = await serverWith(1)
-    const page = { accept: 'text/html' }
     vi.stubEnv('FAKE_KERNEL_FAIL', '找不到显卡驱动')
     const failed = await vi.waitFor(
       async () => {
-        const text = await (await get(url, `/p/${ids[0]}/`, cookie, page)).text()
+        const text = await (await get(url, `/p/${ids[0]}/`, cookie, PAGE)).text()
         if (!text.includes('项目没能打开')) throw new Error('still starting')
         return text
       },
@@ -328,7 +389,7 @@ describe("the gateway's projects", () => {
     )
     expect(failed).toContain('找不到显卡驱动')
     vi.unstubAllEnvs()
-    expect((await get(url, `/p/${ids[0]}/?retry=`, cookie, page)).status).toBe(303)
-    await echoed(url, `/p/${ids[0]}/`, cookie)
+    expect((await get(url, `/p/${ids[0]}/?retry=`, cookie, PAGE)).status).toBe(303)
+    await opened(url, ids[0]!, cookie)
   })
 })
