@@ -70,8 +70,8 @@ export interface StepJob {
 /** What a run of steps reports and where their outputs go. */
 export interface StepHooks {
   signal: AbortSignal
-  /** Who started the run, who pays for its engine calls past what it was weighed at; the person when left out. */
-  origin?: RunOrigin
+  /** Who started the run, who pays for its engine calls past what it was weighed at, and whose questions its plugin asks. */
+  origin: RunOrigin
   /**
    * What the budget gate weighed the run at, which its engine calls use up as they are made; none when it was not
    * weighed, as a run of the person's with no budget is not.
@@ -282,7 +282,7 @@ export class EditSteps implements StepRuns {
         spent: [],
         name: prepared.contribution.name,
         room,
-        origin: hooks.origin ?? { actor: 'user' },
+        origin: hooks.origin,
       }
       this.#runs.set(run, scope)
       try {
@@ -291,7 +291,9 @@ export class EditSteps implements StepRuns {
           timeoutMs: null,
           signal: hooks.signal,
           progress: (kind, value) => kind === 'progress' && progress(value as Progress),
-          // What the step spends on its plugin's own platform is the run's starter's, as its engine calls are.
+          // What the step spends on its plugin's own platform is the run's starter's, as its engine calls are, and so are
+          // the questions it asks.
+          ...(scope.origin.account === undefined ? {} : { account: scope.origin.account }),
           spend: ({ signal, ...spend }) =>
             this.#d.spend.run({ ...scope.origin, ...spend, signal: signal ? AbortSignal.any([scope.signal, signal]) : scope.signal }),
         })

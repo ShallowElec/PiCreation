@@ -688,16 +688,16 @@ export class PluginManager {
 
   /**
    * Runs a plugin's command in the plugin's process; what its handler changes in the document is the plugin's doing
-   * (pluginApi.ts), and what it spends `payer` pays for. A plugin that is off runs nothing, and one with no handler for
-   * it cannot run it.
+   * (pluginApi.ts), what it spends `payer` pays for, and what it asks goes to the person `account`. A plugin that is off
+   * runs nothing, and one with no handler for it cannot run it.
    */
-  async runCommand(entry: Contribution<'commands'>, args: unknown, payer?: Payer): Promise<unknown> {
+  async runCommand(entry: Contribution<'commands'>, args: unknown, payer: Payer | undefined, account: string): Promise<unknown> {
     const name = this.#found.find((p) => p.manifest.id === entry.plugin)?.manifest.name ?? entry.plugin
     if (!entry.enabled) throw new KernelError('refused', `插件「${name}」已停用`)
     const host = this.#hosts.get(entry.plugin)
     if (!host) throw new KernelError('unavailable', `插件「${name}」没有在运行`)
     try {
-      return await host.invoke(`command:${entry.id}`, 'run', [args], payer ? { spend: payer } : {})
+      return await host.invoke(`command:${entry.id}`, 'run', [args], { ...(payer ? { spend: payer } : {}), account })
     } catch (error) {
       if (error instanceof NoTarget) throw new KernelError('unavailable', `插件「${name}」没有处理「${entry.data.title}」的代码`)
       throw error

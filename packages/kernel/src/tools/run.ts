@@ -6,6 +6,7 @@
 import type { Actor } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
+import { OWNER } from '../auth'
 import type { RunKind, RunPlace, RunQueue } from '../runs'
 import type { Session } from '../session'
 import type { AskAnswer, AskRequest } from '../shared/ask'
@@ -24,7 +25,8 @@ export interface RunToolsOptions {
   /** Where `propose_plan` puts what the person approved, which the dispatcher holds the turn's calls to. */
   plans: Plans
   ask(request: AskRequest, signal?: AbortSignal): Promise<AskAnswer>
-  budget(): Cost | null
+  /** The budget of the person `account`. */
+  budget(account: string): Cost | null
   /** What a turn may spend when its plan's estimate comes to less. */
   turnCap(): Cost
 }
@@ -304,7 +306,7 @@ export function registerRunTools(registry: ToolRegistry, options: RunToolsOption
       // The cap is in the budget's currency, which what the turn spends is weighed against; with no budget, in that of
       // the kernel's estimates, never the model's, so the model does not pick the currency the person approves. What is
       // estimated in another currency is not covered, so those runs ask again when they start.
-      const currency = options.budget()?.currency ?? priced[0]?.currency ?? turnCap.currency
+      const currency = options.budget(ctx.account ?? OWNER)?.currency ?? priced[0]?.currency ?? turnCap.currency
       const expected = total.find((c) => c.currency === currency)?.amount ?? 0
       const cap = Math.max(upToCent(expected * HEADROOM), turnCap.currency === currency ? turnCap.amount : 0)
       const uncovered = total.filter((c) => c.currency !== currency)

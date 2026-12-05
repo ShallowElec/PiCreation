@@ -22,6 +22,7 @@ import {
   type Tool,
 } from '@modelcontextprotocol/server'
 import { isLoopback } from '../admin'
+import { accountOf } from '../auth'
 import type { Principal } from '../shared/auth'
 import { KernelError } from '../shared/rpc'
 import { tierOf, type Dispatcher, type Scope, type Tier } from '../tools/dispatcher'
@@ -164,7 +165,14 @@ export function mcpHandler(options: McpOptions): Mcp {
       const capabilities = (ctx.mcpReq.envelope as Record<string, unknown> | undefined)?.[CLIENT_CAPABILITIES_META_KEY]
       const elicit = principal.limits?.elicit === true && takesForms(capabilities as ClientCapabilities | undefined)
       return held.start(principal, params.name, elicit, { signal: ctx.mcpReq.signal, report }, async (caller) => {
-        const context = { actor, ...(client === undefined ? {} : { client }), ...(turn === undefined ? {} : { turn }), ...caller }
+        // What it spends weighs on the budget of the person whose token it holds.
+        const context = {
+          actor,
+          account: accountOf(principal),
+          ...(client === undefined ? {} : { client }),
+          ...(turn === undefined ? {} : { turn }),
+          ...caller,
+        }
         const result = await dispatcher.call(params.name, own ? given : rest, context, scope)
         return { content: content(result), ...(result.isError ? { isError: true } : {}) }
       })

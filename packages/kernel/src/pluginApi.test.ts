@@ -13,7 +13,7 @@ import type { ProcessSupervisor } from './processes'
 import type { EnvInfo } from './shared/api'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { GpuArbiter } from './gpu/arbiter'
-import type { OutsideSpend, SpendRequest } from './spend'
+import { SpendGate, type OutsideSpend, type SpendRequest } from './spend'
 
 /** A caller from plugin `id`. */
 const from = (id: string): PluginCaller => ({ id, actor: `plugin:${id}` })
@@ -259,6 +259,17 @@ describe('context.ask at the facade', () => {
     expect(asked).toEqual([{ ...QUESTION, origin: { kind: 'plugin', label: 'ComfyUI' }, scope: 'admin' }])
   })
 
+  it('puts the question to the person the call it is asked in is for', async () => {
+    const asked: AskRequest[] = []
+    const ask = async (request: AskRequest): Promise<AskAnswer> => {
+      asked.push(request)
+      return { action: 'decline' }
+    }
+    const api = pluginApi(services({ ask, name: () => 'ComfyUI' }))
+    await api.call({ ...caller, account: 'ann' }, 'ask', [QUESTION])
+    expect(asked.map((r) => r.account)).toEqual(['ann'])
+  })
+
   it.each([
     ['says who asks', { ...QUESTION, origin: { kind: 'budget', label: '预算' } }],
     ['breaks the card’s lines', { ...QUESTION, message: '第一行\n第二行' }],
@@ -306,6 +317,36 @@ describe('context.spend at the facade', () => {
     expect(paid).toEqual([])
     await api.call(from, 'spend.end', [handle, { amount: 0.6, currency: 'CNY' }])
     await vi.waitFor(() => expect(paid).toEqual([{ by, cost: [{ amount: 0.6, currency: 'CNY' }] }]))
+  })
+
+  it('hands a spend of the plugin’s own to the gate as the spend of the person the call is for', async () => {
+    const accounts: (string | undefined)[] = []
+    const gate = {
+      run: async (s: SpendRequest | OutsideSpend) => {
+        accounts.push(s.account)
+        await (s as OutsideSpend).spend()
+        return {}
+      },
+    }
+    const api = pluginApi(services({ spend: gate }))
+    const from = { ...caller, account: 'ann' }
+    await api.call(from, 'spend.end', [await api.call(from, 'spend.begin', [DUB]), null])
+    expect(accounts).toEqual(['ann'])
+  })
+
+  it('refuses on a server a spend of the plugin’s own in a call that names nobody', async () => {
+    const gate = new SpendGate({
+      session: () => expect.fail('weighed a spend that names nobody'),
+      budget: () => null,
+      accountNeeded: true,
+      ask: async () => expect.fail('asked about a spend that names nobody'),
+      warn: (message) => expect.fail(message),
+    })
+    const api = pluginApi(services({ spend: gate }))
+    await expect(api.call(caller, 'spend.begin', [DUB])).rejects.toMatchObject({
+      code: 'refused',
+      message: expect.stringContaining('没有说是谁的'),
+    })
   })
 
   it('counts the estimate of a spend whose process exits before it says what it cost', async () => {

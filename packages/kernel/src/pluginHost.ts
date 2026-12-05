@@ -51,9 +51,15 @@ export interface HostEvents {
   shared(): SharedState
   /**
    * The plugin calls the kernel's facade (pluginApi.ts), while answering the kernel's `invoke` `call` if one is given:
-   * `during` is who pays for what it spends then, and the signal that ends with that call.
+   * `during` is who pays for what it spends then, whom it asks, and the signal that ends with that call.
    */
-  api(plugin: string, method: string, args: unknown[], call?: number, during?: Pick<PluginCaller, 'payer' | 'signal'>): Promise<unknown>
+  api(
+    plugin: string,
+    method: string,
+    args: unknown[],
+    call?: number,
+    during?: Pick<PluginCaller, 'payer' | 'account' | 'signal'>,
+  ): Promise<unknown>
   /** The plugin emitted an event for its pages, as its process sent it: unchecked. */
   emit(plugin: string, topic: unknown, payload: unknown): void
   /** The plugin's process exited, stopped or crashed; the programs run for it end with it. */
@@ -100,6 +106,11 @@ export interface InvokeOptions {
    * whose every priced spend is asked about.
    */
   spend?: Payer
+  /**
+   * The person (`accountOf`) the call is for, whom what the plugin asks while it answers goes to; a server's kernel asks
+   * nobody for a call that names none.
+   */
+  account?: string
 }
 
 /** Where a plugin given to its host stands. */
@@ -117,6 +128,7 @@ interface Pending {
   reject(error: Error): void
   progress?: InvokeOptions['progress']
   spend?: Payer
+  account?: string
   /** Aborts once the call is answered, cancelled or out of time. */
   over: AbortSignal
 }
@@ -226,7 +238,7 @@ export class PluginHost {
     target: string,
     method: string,
     args: unknown[],
-    { signal, progress, timeoutMs = INVOKE_TIMEOUT_MS, spend }: InvokeOptions = {},
+    { signal, progress, timeoutMs = INVOKE_TIMEOUT_MS, spend, account }: InvokeOptions = {},
   ): Promise<unknown> {
     const call = nextCall++
     return new Promise((resolve, reject) => {
@@ -272,6 +284,7 @@ export class PluginHost {
         reject: done(reject),
         ...(progress ? { progress } : {}),
         ...(spend ? { spend } : {}),
+        ...(account === undefined ? {} : { account }),
         over: over.signal,
       })
       this.#send({ type: 'invoke', call, target, method, args })
@@ -361,7 +374,11 @@ export class PluginHost {
   #api(from: ChildProcess, { request, call, method, args }: Extract<HostMessage, { type: 'api' }>): void {
     const answer = (reply: KernelMessage) => from.connected && from.send(reply)
     const pending = call === undefined ? undefined : this.#pending.get(call)
-    const during = pending && { signal: pending.over, ...(pending.spend ? { payer: pending.spend } : {}) }
+    const during = pending && {
+      signal: pending.over,
+      ...(pending.spend ? { payer: pending.spend } : {}),
+      ...(pending.account === undefined ? {} : { account: pending.account }),
+    }
     this.#events.api(this.#plugin.id, method, args, pending ? call : undefined, during).then(
       (value) => request !== undefined && answer({ type: 'reply', request, ok: true, value }),
       (error: unknown) => {

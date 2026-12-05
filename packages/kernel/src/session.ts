@@ -42,6 +42,7 @@ import type { Spend } from './spend'
 import type { NodeTypes } from './nodeTypes'
 import type { Project } from './project'
 import { RunQueue, type Run, type RunKind, type RunOrigin } from './runs'
+import { isPerson } from './auth'
 import { readiness } from './shared/readiness'
 import { KernelError } from './shared/rpc'
 
@@ -116,6 +117,8 @@ export class Session {
   readonly #kept: KeptRuns
   /** Where a failed save of the kept runs is reported. */
   readonly #keepError: (error: unknown) => void
+  /** A server's session, where several people spend in one project (`RunHooks.accountNeeded`). */
+  readonly #accountNeeded: boolean
   readonly #pricing: Pricing = {
     priced: (model) => this.#backends.priced(model),
     check: (job) => this.#backends.check(job, (asset) => this.project.assetPath(asset)),
@@ -124,7 +127,8 @@ export class Session {
   /**
    * `grants` are the kernel's; the bus checks them for actors other than the person and the app. Every write is checked
    * against `nodeTypes`, and as the document opens, a node whose type can raise its params is raised to that type's
-   * version. `ledger` is the project's.
+   * version. `ledger` is the project's. `accountNeeded` makes it a server's session: every run names the account it is
+   * for, which its spend is put down to and its picture records as who started it.
    */
   constructor(
     project: Project,
@@ -135,9 +139,11 @@ export class Session {
     grants: Grants,
     nodeTypes: NodeTypes,
     ledger: Ledger,
+    accountNeeded = false,
   ) {
     this.project = project
     this.ledger = ledger
+    this.#accountNeeded = accountNeeded
     this.#backends = backends
     this.#kept = kept
     // A closed session's late runs and saves must not reach the pages, which by then show another project.
@@ -158,7 +164,12 @@ export class Session {
     // Held-back progress is sent later, so whether the session is still open is asked when it goes, not when it came.
     const report = throttleRuns(open(events.runs))
     this.runs = new RunQueue({
-      job: (node, kind, origin) => (kind === 'steps' ? this.#stepsRun(node, origin) : this.#generateRun(node, origin)),
+      accountNeeded,
+      job: (node, kind, origin) => {
+        const run = kind === 'steps' ? this.#stepsRun(node, origin) : this.#generateRun(node, origin)
+        if (typeof run !== 'string') this.#startedBy(node, origin)
+        return run
+      },
       changed: open((runs) => {
         // A kept run is done with once its node is neither queued nor running: made, failed or cancelled.
         const live = new Set(runs.flatMap((r) => (r.state === 'failed' ? [] : [r.node])))
@@ -616,7 +627,8 @@ export class Session {
         {
           signal,
           progress,
-          ...(origin ? { origin } : {}),
+          // Only a single-user session runs steps nobody named, as the kernel's own calls do; those are the owner's.
+          origin: origin ?? { actor: 'user' },
           weighed,
           store: async (step, made, from, spent) => {
             // A step the engine made spent its cost, even one whose output comes too late to be kept.
@@ -672,16 +684,26 @@ export class Session {
 
   /**
    * Puts what a run of `node` just spent down to `origin` in the ledger when that is an actor other than the person,
-   * whose spend the document records in the results.
+   * whose spend the document records in the results; on a server the person's too, as the results do not say whose a
+   * cost is, and each person's spend is weighed on its own.
    */
   #charge(origin: RunOrigin | undefined, verb: string, node: string, cost: Cost[]): void {
-    if (!origin || origin.actor === 'user' || !cost.length) return
+    if (!origin || (!this.#accountNeeded && isPerson(origin.actor)) || !cost.length) return
     this.#charged.set(node, [...(this.#charged.get(node) ?? []), ...cost])
     const name = readImage(this.bus.document.nodes[node])?.name
     const title = name ? `${verb}「${name}」` : verb
     this.ledger
       .add({ at: Date.now(), ...origin, kind: 'run', title, targets: [node], cost: sumCosts(cost), estimated: false })
       .catch(this.#keepError)
+  }
+
+  /**
+   * Has picture `node` say who started the run it is getting, on a server, where the person who made a picture is not
+   * always the one looking at it.
+   */
+  #startedBy(node: string, origin: RunOrigin | undefined): void {
+    if (!this.#accountNeeded || origin?.account === undefined) return
+    this.#system(node, { startedBy: { account: origin.account, name: origin.accountName ?? origin.account } })
   }
 
   /** Stores what a run made. It is the app's doing, not an edit: undo takes back the edits around a run, never the run. */

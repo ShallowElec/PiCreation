@@ -22,6 +22,7 @@ import { Session } from './session'
 import { Ask } from './ask'
 import type { AskRequest } from './shared/ask'
 import { SpendGate, type SpendOptions } from './spend'
+import { OWNER } from './auth'
 
 /** Each edit step that ran, as `step<input asset`. */
 let edits: string[] = []
@@ -170,7 +171,8 @@ async function photo(session: Session): Promise<string> {
   return session.project.putAsset(new Uint8Array(png))
 }
 
-async function open(types: NodeTypeDef[] = APP_NODE_TYPES, using = backends) {
+/** A session of the project in `dir`; with `accountNeeded`, a server's, where several people spend. */
+async function open(types: NodeTypeDef[] = APP_NODE_TYPES, using = backends, accountNeeded = false) {
   let ids = 0
   let runs: RunState[] = []
   /** Every list of runs the session reported, oldest first. */
@@ -204,6 +206,7 @@ async function open(types: NodeTypeDef[] = APP_NODE_TYPES, using = backends) {
     await Ledger.open(join(dir, 'agent', 'ledger.jsonl'), (message) => {
       throw new Error(message)
     }),
+    accountNeeded,
   )
   sessions.push(session)
   const create = (p: ImageParams) => {
@@ -456,13 +459,13 @@ describe('Session', () => {
       await spend.run({ actor: 'agent:a', kind: 'generate', nodes: [id] })
       await idle()
       await session.ledger.add(llmCall(0.01))
-      expect(spend.spent()).toEqual([yuan(0.4), usd(0.01)])
+      expect(spend.spent(OWNER)).toEqual([yuan(0.4), usd(0.01)])
     })
 
     it('counts what a tool spent itself, such as a provider trial, in what the project spent', async () => {
       const { session, spend } = await gated(async () => ({ action: 'accept', values: {} }))
       await session.ledger.add({ ...llmCall(0.04), kind: 'tool', title: '试用平台' })
-      expect(spend.spent()).toEqual([usd(0.04)])
+      expect(spend.spent(OWNER)).toEqual([usd(0.04)])
     })
 
     it('enqueues a run past the budget once the person agrees, asking once', async () => {
@@ -675,6 +678,38 @@ describe('Session', () => {
     await idle()
     expect(runs()).toEqual([{ node: id, state: 'failed', message: expect.stringContaining('显存不足') }])
     expect(readImage(session.bus.document.nodes[id])?.results).toEqual([])
+  })
+
+  describe('on a server', () => {
+    const ann = { actor: 'user:ann', account: 'ann', accountName: 'Ann' } as const
+    const bob = { actor: 'user:bob', account: 'bob', accountName: 'Bob' } as const
+
+    it("puts a person's run down to their account, so re-running someone else's picture is the re-runner's spend", async () => {
+      const { session, create, idle } = await open(APP_NODE_TYPES, backends, true)
+      const id = create(params({ model: 'cloud' }))
+      session.runs.start([id], 'generate', bob)
+      await idle()
+      session.runs.start([id], 'generate', ann)
+      await idle()
+      expect([session.ledger.spentBy('ann'), session.ledger.spentBy('bob')]).toEqual([[yuan(0.4)], [yuan(0.4)]])
+    })
+
+    it('has a picture say who started its newest run', async () => {
+      const { session, create, idle } = await open(APP_NODE_TYPES, backends, true)
+      const id = create(params())
+      session.runs.start([id], 'generate', bob)
+      await idle()
+      session.runs.start([id], 'generate', ann)
+      await idle()
+      expect(readImage(session.bus.document.nodes[id])?.startedBy).toEqual({ account: 'ann', name: 'Ann' })
+    })
+
+    it('refuses to start a run that names no account, and queues nothing', async () => {
+      const { session, create } = await open(APP_NODE_TYPES, backends, true)
+      const id = create(params())
+      expect(() => session.runs.start([id], 'generate', { actor: 'user:ann' })).toThrow(expect.objectContaining({ code: 'invalid' }))
+      expect(session.runs.states()).toEqual([])
+    })
   })
 
   describe('edit steps', () => {
@@ -970,7 +1005,7 @@ describe('Session', () => {
       ),
     ).toBe(selects ? 'mask' : 'refused')
     expect([ask.mock.calls.length, segment.mock.calls.length]).toEqual([1, selects])
-    expect(spend.spent()).toEqual(spent)
+    expect(spend.spent(OWNER)).toEqual(spent)
   })
 
   it('saves every change to the project folder', async () => {

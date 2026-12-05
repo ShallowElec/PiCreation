@@ -1,4 +1,4 @@
-import { EFFECT_SCOPE, requireScope } from '../auth'
+import { accountOf, EFFECT_SCOPE, originOf, requireScope } from '../auth'
 import { jailed } from '../jail'
 import type { KernelParts } from '../parts'
 import { holdsTheirs } from '../personal'
@@ -59,8 +59,8 @@ export function pluginsRoutes({
       // A command that may spend spends as the person who ran it, as a run they start does; the money of any other is
       // the plugin's, which the person is asked about.
       const payer: Payer | undefined =
-        command.data.effect === 'run' ? (s) => spend.run({ ...s, actor: 'user', client: ctx.client }) : undefined
-      return plugins.runCommand(command, args, payer)
+        command.data.effect === 'run' ? (s) => spend.run({ ...s, ...originOf(ctx.principal), client: ctx.client }) : undefined
+      return plugins.runCommand(command, args, payer, accountOf(ctx.principal))
     },
     pluginCall: (plugin, method, args) => plugins.pluginCall(plugin, method, args),
     pluginExecute: (plugin, { command, args, baseRev }, ctx) => {
