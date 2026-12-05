@@ -198,7 +198,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       maskLasso: () => chooseMaskMode('lasso'),
       maskObject: () => chooseMaskMode('object', taskBlocker('segment', store.state.backend)),
       remove: () => {
-        if (edgeSelected) void act.disconnect(edgeSelected).then(() => setEdgeSelected(null))
+        if (edgeSelected) void act.disconnect(store, edgeSelected).then(() => setEdgeSelected(null))
         else if (selected.size) void act.remove([...selected])
       },
       run: () => {

@@ -23,6 +23,7 @@ import { Ask } from './ask'
 import type { AskRequest } from './shared/ask'
 import { SpendGate, type SpendOptions } from './spend'
 import { OWNER } from './auth'
+import type { Actor } from '@picreation/core'
 
 /** Each edit step that ran, as `step<input asset`. */
 let edits: string[] = []
@@ -704,6 +705,26 @@ describe('Session', () => {
       expect(readImage(session.bus.document.nodes[id])?.startedBy).toEqual({ account: 'ann', name: 'Ann' })
     })
 
+    it("keeps each step under its person's account, so a person's undo takes their own and their agent's, never another's", async () => {
+      const { session, create } = await open(APP_NODE_TYPES, backends, true)
+      const id = create(params())
+      const set = (change: Partial<ImageParams>) => ({ command: 'node.setParams', args: { id, params: change } })
+      session.execute(set({ name: '夜景' }), ann.actor, ann.account)
+      session.bus.execute({
+        ...set({ size: 300 }),
+        actor: 'agent:ann',
+        turn: 't1',
+        turnLabel: 'Agent：放大',
+        ...session.stepAccount('ann'),
+      })
+      session.execute(set({ name: '雪景' }), bob.actor, bob.account)
+      session.bus.undoByAccount('ann', { actor: ann.actor })
+      expect([session.history(ann.actor, ann.account), session.history(bob.actor, bob.account)]).toEqual([
+        { undo: '修改', redo: 'Agent：放大' },
+        { undo: '修改', redo: undefined },
+      ])
+    })
+
     it('refuses to start a run that names no account, and queues nothing', async () => {
       const { session, create } = await open(APP_NODE_TYPES, backends, true)
       const id = create(params())
@@ -741,6 +762,26 @@ describe('Session', () => {
       expect(image()?.steps.map((s) => s.id)).toEqual(['a'])
       session.bus.undo({ actor: 'user' })
       expect(image()?.steps).toEqual([])
+    })
+
+    it('refuses the second of two pages setting steps from one revision, naming the first, and keeps the first', async () => {
+      const { session, id, image } = await edited([])
+      const from = session.bus.rev
+      const set = (sid: string, actor: Actor) =>
+        session.execute({ command: 'image.setSteps', args: { id, steps: [step(sid)] }, baseRev: from }, actor)
+      expect([set('a', 'user:p1'), set('b', 'user:p2')]).toMatchObject([{ ok: true }, { ok: false, code: 'stale', by: 'user:p1' }])
+      expect(image()?.steps.map((s) => s.id)).toEqual(['a'])
+    })
+
+    it("lets a single-user owner's undo take back a plugin's step, whomever it ran for", async () => {
+      const { session, id } = await edited([])
+      session.bus.execute({
+        command: 'image.setSteps',
+        args: { id, steps: [step('a')] },
+        actor: 'plugin:acme',
+        ...session.stepAccount(OWNER),
+      })
+      expect(session.history('user', OWNER).undo).toBe('修改编辑步骤')
     })
 
     it('refuses steps that are not steps, as for any picture params', async () => {

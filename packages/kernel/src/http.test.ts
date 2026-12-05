@@ -1175,6 +1175,59 @@ describe('a gateway naming the person a request is for', () => {
         await page.close()
       }
     })
+
+    /**
+     * B's picture, which B started, and a page of A's: `deleting` sends A's deletion of it, `answer` gives what A is
+     * asked and answers it, and `exists` says whether the picture is still there.
+     */
+    async function othersPicture() {
+      const [a, b] = [person('a', [...ROLES.member]), person('b', [...ROLES.member])]
+      const params = { ...picture('灯塔', await backendReady), startedBy: { account: 'b', name: '小红' } }
+      const create = { command: 'node.create', args: { type: IMAGE, position: { x: 0, y: 0 }, params } }
+      const made = ((await at(served.url, TOKEN, b, 'execute', create)).body as { result: { id: string } }).result.id
+      const page = await openStream('tab-a', TOKEN, served.url.replace(/\/$/, ''), { 'x-picreation-principal': a })
+      const asA = (name: string, ...args: unknown[]) =>
+        fetch(`${served.url}rpc/${name}`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${TOKEN}`, 'x-picreation-principal': a, [CLIENT_HEADER]: 'tab-a' },
+          body: JSON.stringify(args),
+        }).then(async (res) => (await res.json()) as unknown)
+      const answer = async (action: 'accept' | 'decline') => {
+        const [shown] = await page.next<PendingAsk[]>('asks', (list) => list.length === 1)
+        await asA('answerAsk', shown?.id, action === 'accept' ? { action, values: {} } : { action })
+        return shown?.title
+      }
+      const exists = async () => ((await at(served.url, TOKEN, a, 'session')).body as Session).document.nodes[made] !== undefined
+      return { page, asA, answer, exists, deleting: () => asA('execute', { command: 'node.delete', args: { ids: [made] } }) }
+    }
+
+    it.each([
+      ['取消 keeps it', 'decline', { ok: false, code: 'declined' }, true],
+      ['删除 deletes it', 'accept', { ok: true }, false],
+    ] as const)('asks at their page a person deleting a picture someone else started: %s', async (_, action, outcome, stays) => {
+      const { page, answer, exists, deleting } = await othersPicture()
+      try {
+        const deleted = deleting()
+        expect(await answer(action)).toBe('这是 小红 做的图，删除后他不能撤销')
+        expect(await deleted).toMatchObject(outcome)
+        expect(await exists()).toBe(stays)
+      } finally {
+        await page.close()
+      }
+    })
+
+    it('brings back with the deleter’s own undo a picture someone else started', async () => {
+      const { page, asA, answer, exists, deleting } = await othersPicture()
+      try {
+        const deleted = deleting()
+        await answer('accept')
+        await deleted
+        expect(await asA('undo')).toMatchObject({ ok: true, result: { label: '删除' } })
+        expect(await exists()).toBe(true)
+      } finally {
+        await page.close()
+      }
+    })
   })
 })
 

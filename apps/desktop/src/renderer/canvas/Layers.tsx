@@ -501,7 +501,7 @@ export function useCardContent(
             <span>
               {roleName[role]} · {source?.name ?? '?'}
             </span>
-            <CancelButton small label="断开" onClick={() => void act.disconnect(edge.id)} />
+            <CancelButton small label="断开" onClick={() => void act.disconnect(store, edge.id)} />
           </div>
         )
       })}

@@ -16,6 +16,8 @@ export interface HistoryEntry {
   label: string
   /** Set for a turn's commands; they form one entry until the turn ends. */
   turn?: string
+  /** The person the step is kept under (`Invocation.account`). */
+  account?: string
   changes: Write[]
 }
 

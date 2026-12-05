@@ -8,10 +8,13 @@ import type { StepCheck } from '../steps'
 import { call, nodeId, nodeIds, type CallTable } from '../rpc'
 
 /**
- * What an undo by the person at a page comes to. `declined`: the undo would delete what they edited since, they were
- * asked, and they did not agree (or did not answer), so nothing changed.
+ * A write the person at a page was asked about first, such as an undo that would delete what someone edited since or a
+ * deletion of someone else's pictures, and did not agree to (or did not answer): nothing changed.
  */
-export type UndoOutcome = Outcome | { ok: false; code: 'declined'; message: string; rev: number }
+export type Declined = { ok: false; code: 'declined'; message: string; rev: number }
+
+/** What an undo by the person at a page comes to. */
+export type UndoOutcome = Outcome | Declined
 
 /** The revision the page last saw; a write based on an older one is refused. */
 const baseRev = z.int().nonnegative().optional()
@@ -30,9 +33,10 @@ export const documentCalls = {
   session: call('view').returns<Session>(),
   /**
    * Runs a command as the person at the keyboard; the kernel fills in the actor, so a page cannot claim another. Its
-   * scope is only the least: the command's effect also needs `edit` (edit, destructive) or `run`.
+   * scope is only the least: the command's effect also needs `edit` (edit, destructive) or `run`. On a server's
+   * kernel, deleting pictures someone else started asks the person first.
    */
-  execute: call('view', request).returns<Outcome>(),
+  execute: call('view', request).returns<Outcome | Declined>(),
   /**
    * Takes back the newest step, the owner's of anyone, anyone else's only of their own; when that is a turn whose undo
    * deletes what the person edited since, it asks them first.

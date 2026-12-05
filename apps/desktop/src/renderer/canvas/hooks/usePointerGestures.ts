@@ -406,7 +406,7 @@ export function usePointerGestures(input: Gestures) {
       const edge = doc.edges[g.rewire]
       // Let go on a picture: the line now arrives there. Pulled off into empty canvas: the line is taken away.
       if (g.target && edge && (g.target !== edge.to.node || g.zone !== edge.to.port)) void act.rewire(store, g.rewire, g.target, g.zone)
-      else if (!g.target) void act.disconnect(g.rewire)
+      else if (!g.target) void act.disconnect(store, g.rewire)
     } else if (g.kind === 'link') {
       const at = local(e)
       if (g.target) void act.connect(store, g.from, g.target, g.zone)

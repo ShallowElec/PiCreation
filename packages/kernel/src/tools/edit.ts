@@ -301,6 +301,7 @@ export function write(ctx: ToolContext, command: string, args: unknown, read: st
     ...(ctx.turn === undefined ? {} : { turn: ctx.turn }),
     ...(ctx.turnLabel === undefined ? {} : { turnLabel: ctx.turnLabel }),
     ...(read.length ? { baseRev: ctx.handles.readAt(read) } : {}),
+    ...ctx.session.stepAccount(ctx.account),
     ...(grant === undefined ? {} : { grant }),
   })
   if (!outcome.ok) throw refusal(outcome)

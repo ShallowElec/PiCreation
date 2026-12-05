@@ -79,7 +79,7 @@ export const EdgeChip = memo(function EdgeChip({
             <MenuItem
               picked={false}
               onPick={() => {
-                void act.disconnect(id)
+                void act.disconnect(store, id)
                 close()
               }}
             >

@@ -131,5 +131,6 @@ it.each([
   expect(execute).toHaveBeenCalledExactlyOnceWith({
     command: 'image.setSteps',
     args: { id: 'p', steps: [{ ...step, settings: { area: mask, count: 4 } }] },
+    baseRev: 0,
   })
 })

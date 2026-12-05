@@ -976,7 +976,7 @@ export function NodeBar({
   const inputs = inputEdges(doc, id).map(({ edge, role }) => {
     const source = readImage(doc.nodes[edge.from.node])
     const r = source && currentResult(source)
-    return { key: edge.id, role, name: source?.name ?? '?', asset: r ? r.asset : null, remove: () => void act.disconnect(edge.id) }
+    return { key: edge.id, role, name: source?.name ?? '?', asset: r ? r.asset : null, remove: () => void act.disconnect(store, edge.id) }
   })
 
   return (
