@@ -774,7 +774,11 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   principals.onRevoke((id) => mcp.revoke(id))
   const { listen } = options
   // Called only once `kernel` below exists: at the end of this function, or by a call of the admin channel.
-  const remote = new Remote(join(dataDir, 'remote.json'), listen && ((host, port, tls) => listen(kernel, host, port, tls)))
+  const remote = new Remote(
+    join(dataDir, 'remote.json'),
+    base,
+    listen && ((host, port, tls) => listen(kernel, host, port, tls)),
+  )
   const prepared = new PreparedDownloads(base)
   const thumbnailAt = thumbnails(join(dataDir, 'thumbs'))
   registerReadTools(tools, { views, backends: () => backends.info(), budget: () => preferences().budget, spend, thumbnailAt })
