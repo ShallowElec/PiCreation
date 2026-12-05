@@ -355,6 +355,23 @@ export const Heart = ({ filled }: { filled?: boolean }) => (
   </Icon>
 )
 
+/** A landscape in a frame: a picture. */
+export const Picture = () => (
+  <Icon>
+    <rect x="3.5" y="5" width="17" height="14" rx="2.5" />
+    <path d="M3.5 16l5-4.5 4 3.5 2.5-2 5.5 4.5" />
+    <circle cx="15.5" cy="9.5" r="1.5" />
+  </Icon>
+)
+
+/** A frame with a play mark: a video. */
+export const Film = () => (
+  <Icon>
+    <rect x="3.5" y="5" width="17" height="14" rx="2.5" />
+    <path d="M10.5 9.3v5.4l4.5-2.7z" />
+  </Icon>
+)
+
 /** Pictures side by side: compare them. */
 export const Compare = () => (
   <Icon>
