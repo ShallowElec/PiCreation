@@ -4,17 +4,24 @@ import { mount } from '../../fakeDom'
 import { gateway } from '../../gateway'
 import { Devices } from './Devices'
 
-vi.hoisted(() => {
+/** The gateway's event stream: `reopen` tells its listeners that it connected again. */
+const stream = vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {} })
   vi.stubGlobal('location', { origin: 'https://gpu.example' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const opened = new Set<() => void>()
   vi.stubGlobal(
     'EventSource',
     class {
-      addEventListener() {}
-      removeEventListener() {}
+      addEventListener(channel: string, listener: () => void) {
+        if (channel === 'open') opened.add(listener)
+      }
+      removeEventListener(channel: string, listener: () => void) {
+        if (channel === 'open') opened.delete(listener)
+      }
     },
   )
+  return { reopen: () => opened.forEach((listener) => listener()) }
 })
 
 const device = (id: string, name: string, more: Partial<DeviceInfo> = {}): DeviceInfo => ({
@@ -47,4 +54,14 @@ it('shows a new code with where to type it', async () => {
   await page.click('生成配对码')
   expect(page.text()).toContain('123 456')
   expect(page.text()).toContain('https://gpu.example')
+})
+
+it('shows a device signed out while the stream was down once it reopens', async () => {
+  const list = vi.spyOn(gateway, 'devices.list').mockResolvedValue([device('d1', '笔记本', { current: true }), device('d2', '平板')])
+  const page = mount(<Devices />)
+  await page.settle()
+  list.mockResolvedValue([device('d1', '笔记本', { current: true })])
+  stream.reopen()
+  await page.settle()
+  expect(page.text()).not.toContain('平板')
 })

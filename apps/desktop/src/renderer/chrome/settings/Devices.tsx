@@ -6,7 +6,7 @@
 import { useEffect, useState, type ComponentType } from 'react'
 import type { DeviceInfo, DeviceKind } from '@picreation/kernel/shared/gateway'
 import * as act from '../../actions'
-import { gateway, onGateway } from '../../gateway'
+import { gateway, onGateway, onGatewayOpen } from '../../gateway'
 import { Globe, IconButton, Monitor, Plugin, Trash } from '../../icons'
 import { Chip, Stat } from '../../ui/labels'
 import { PairCode } from './Remote'
@@ -22,9 +22,11 @@ export function Devices() {
   const [devices, setDevices] = useState<DeviceInfo[] | null>(null)
   const [removing, setRemoving] = useState<string | null>(null)
   useEffect(() => {
-    const stop = onGateway('devices', setDevices)
-    void gateway['devices.list']().then(setDevices, act.failed)
-    return stop
+    const read = () => void gateway['devices.list']().then(setDevices, act.failed)
+    // A change told while the stream was down is lost, so the list is read again when it is back.
+    const stops = [onGateway('devices', setDevices), onGatewayOpen(read)]
+    read()
+    return () => stops.forEach((stop) => stop())
   }, [])
   if (!devices) return null
   const remove = (id: string) => {

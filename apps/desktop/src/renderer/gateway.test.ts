@@ -6,7 +6,10 @@ import { client } from './bridge'
 import { followGateway, gateway } from './gateway'
 import { Store } from './store'
 
-/** The gateway's one event stream as the page opened it: `send` delivers an event on a channel to it. */
+/**
+ * The gateway's one event stream as the page opened it: `send` delivers an event on a channel to it, `open` tells it
+ * that it (re)connected.
+ */
 const stream = vi.hoisted(() => {
   // A page in a browser, which has no shell; the page's modules read the window at import.
   vi.stubGlobal('window', {})
@@ -23,6 +26,9 @@ const stream = vi.hoisted(() => {
     send: (channel: string, payload: unknown) => {
       for (const listener of listeners.get(channel) ?? []) listener({ data: JSON.stringify(payload) })
     },
+    open: () => {
+      for (const listener of listeners.get('open') ?? []) listener({ data: '' })
+    },
     reset: () => listeners.clear(),
   }
 })
@@ -36,16 +42,17 @@ const NOW = 1_000_000
 const JOIN: JoinInfo = { id: 'j1', name: '平板', kind: 'browser', address: '10.0.0.2', at: NOW, expiresAt: NOW + 300_000 }
 const DISK: DiskInfo = { free: 50e9, total: 500e9, floor: 25e9, low: false }
 
-/** A page of a member on a server that follows its gateway, whose `server.disk` answers `disk`. */
+/** A page of a member on a server that follows its gateway, whose `server.disk` answers `disk`, once its stream opened. */
 async function page(disk: Promise<DiskInfo> = Promise.resolve(DISK)) {
   vi.useFakeTimers({ now: NOW })
-  vi.spyOn(gateway, 'server.disk').mockReturnValue(disk)
+  const read = vi.spyOn(gateway, 'server.disk').mockReturnValue(disk)
   const session = { runs: [], asks: [], principal: { scopes: ['view', 'edit', 'run', 'own'] }, server: { name: '机房', role: 'member' } }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   followGateway(store)
+  stream.open()
   await vi.advanceTimersByTimeAsync(0)
   const asked = () => visibleAsks(pageAsks(store.state.asks, store.state.joins), client).map((a) => a.title)
-  return { store, asked }
+  return { store, asked, read }
 }
 
 it('asks about a device joining until another page of the person answered it', async () => {
@@ -70,4 +77,21 @@ it('keeps the disk the stream told over an older one read before it', async () =
   read.resolve(DISK)
   await vi.advanceTimersByTimeAsync(0)
   expect(store.state.serverDisk?.low).toBe(true)
+})
+
+it('shows a disk change told while the stream was down once it reopens', async () => {
+  const { store, read } = await page()
+  read.mockResolvedValue({ ...DISK, low: true })
+  stream.open()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(store.state.serverDisk?.low).toBe(true)
+})
+
+it('stops asking about a join that lapsed while the computer slept once the stream reopens', async () => {
+  const { asked } = await page()
+  stream.send('join', JOIN)
+  // Asleep, the clock moved on but the join's timer did not run.
+  vi.setSystemTime(JOIN.expiresAt + 1)
+  stream.open()
+  expect(asked()).toEqual([])
 })

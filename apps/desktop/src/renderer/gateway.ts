@@ -23,17 +23,23 @@ export const gateway = Object.fromEntries(
 ) as ClientCalls<typeof GATEWAY_CALLS>
 
 let source: EventSource | null = null
+const stream = () => (source ??= new EventSource('../../gateway/events'))
 
 /**
  * Listens to the gateway's `channel`; returns a function that stops listening. The one stream opens with the first
- * listener. It reconnects by itself: what it carries is news the page can do without for a moment, and the kernel's
- * own stream already tells the person when the server is out of reach.
+ * listener and reconnects by itself, but sends nothing on open: what it told while it was down is lost, so whoever
+ * keeps its news reads it again from the gateway when `onGatewayOpen` calls.
  */
 export function onGateway<C extends GatewayChannel>(channel: C, listener: (payload: GatewayEvents[C]) => void): () => void {
-  source ??= new EventSource('../../gateway/events')
   const heard = (event: Event) => listener(JSON.parse((event as MessageEvent<string>).data) as GatewayEvents[C])
-  source.addEventListener(channel, heard)
+  stream().addEventListener(channel, heard)
   return () => source?.removeEventListener(channel, heard)
+}
+
+/** Calls `listener` each time the gateway's stream opens or reopens; returns a function that stops calling it. */
+export function onGatewayOpen(listener: () => void): () => void {
+  stream().addEventListener('open', listener)
+  return () => source?.removeEventListener('open', listener)
 }
 
 /**
@@ -50,10 +56,16 @@ export function followGateway(store: Store): void {
   onGateway('server', (serverDisk) => store.set({ serverDisk }))
   onGateway('join', asked)
   onGateway('joinEnded', without)
-  const before = store.state.serverDisk
-  void gateway['server.disk']().then(
-    // The disk the stream told meanwhile is newer.
-    (serverDisk) => store.state.serverDisk === before && store.set({ serverDisk }),
-    (error: unknown) => console.error('[server] could not read the disk:', error),
-  )
+  // Each time the stream (re)opens, take again what it may have told while it was down. A join answered meanwhile
+  // stays until it lapses: the gateway has no call that lists the joins still waiting. The lapse timers above do not
+  // run while the computer sleeps, which is when the stream drops, so lapsed joins go here too.
+  onGatewayOpen(() => {
+    store.set({ joins: store.state.joins.filter((j) => j.expiresAt > Date.now()) })
+    const before = store.state.serverDisk
+    void gateway['server.disk']().then(
+      // The disk the stream told meanwhile is newer.
+      (serverDisk) => store.state.serverDisk === before && store.set({ serverDisk }),
+      (error: unknown) => console.error('[server] could not read the disk:', error),
+    )
+  })
 }
