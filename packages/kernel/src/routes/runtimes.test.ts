@@ -157,7 +157,7 @@ describe('runtimes routes', () => {
   it('applyFix of a machine that lacks the model starts its download there and does not run the picture yet', async () => {
     const { machineModels, spend, call } = serve()
     await call('applyFix', 'n', 3)
-    expect(machineModels.download.mock.calls).toEqual([['m-aaaaaaaaaa', 'sha256:abc']])
+    expect(machineModels.download.mock.calls).toEqual([['m-aaaaaaaaaa', 'sha256:abc', 'owner']])
     expect(spend.run).not.toHaveBeenCalled()
   })
 

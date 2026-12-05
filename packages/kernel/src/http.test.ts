@@ -1127,6 +1127,50 @@ describe('a gateway naming the person a request is for', () => {
     })
     expect(((await call('session')).body as Session).document.nodes[made]).toBeUndefined()
   })
+
+  describe('on a server’s kernel, which asks no one for no one in particular', () => {
+    let server: Kernel
+    let served: Server
+    beforeAll(async () => {
+      server = await createKernel({
+        dataDir: join(dir, 'server-data'),
+        projectsDir: join(dir, 'server-projects'),
+        version: '1.2.3',
+        token: TOKEN,
+        principalHeader: true,
+        vaultKey: join(dir, 'server-vault.key'),
+      })
+      served = await serve(server, { host: '127.0.0.1', port: 0, principalHeader: true })
+    })
+    afterAll(async () => {
+      await served.close()
+      await server.close()
+    })
+
+    it('asks the person whose undo deletes another’s later edits, at their page, and undoes once they agree', async () => {
+      const [a, b] = [person('a', [...ROLES.member]), person('b', [...ROLES.member])]
+      const note = { command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: {} } }
+      const made = ((await at(served.url, TOKEN, a, 'execute', note)).body as { result: { id: string } }).result.id
+      await at(served.url, TOKEN, b, 'execute', { command: 'node.setParams', args: { id: made, params: { name: 'B 改的' } } })
+      const page = await openStream('tab-a', TOKEN, served.url.replace(/\/$/, ''), { 'x-picreation-principal': a })
+      try {
+        const asA = (name: string, ...args: unknown[]) =>
+          fetch(`${served.url}rpc/${name}`, {
+            method: 'POST',
+            headers: { authorization: `Bearer ${TOKEN}`, 'x-picreation-principal': a, [CLIENT_HEADER]: 'tab-a' },
+            body: JSON.stringify(args),
+          }).then(async (res) => (await res.json()) as unknown)
+        const undone = asA('undo')
+        // An undo that ends without asking ends the race with nothing shown.
+        const shown = await Promise.race([page.next<PendingAsk[]>('asks', (list) => list.length === 1), undone.then(() => [])])
+        expect(shown.map((ask) => ask.title)).toEqual(['撤销这一步会删掉别人之后改过的 1 处'])
+        await asA('answerAsk', shown[0]?.id, { action: 'accept', values: {} })
+        expect(await undone).toMatchObject({ ok: true, result: { label: '添加图' } })
+      } finally {
+        await page.close()
+      }
+    })
+  })
 })
 
 describe('the MCP endpoint', () => {

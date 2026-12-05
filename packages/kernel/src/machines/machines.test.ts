@@ -1580,7 +1580,7 @@ it.each([
     const machine = await added(c)
     const model = entry(n, { url: `${files.url}/m${n}.safetensors` })
     c.library.push(model)
-    const id = await c.models.download(machine.id, model.id)
+    const id = await c.models.download(machine.id, model.id, 'owner')
     await vi.waitFor(() => expect(downloadsOn(c, machine.id).find((d) => d.id === id)?.state).toBe(state), WAIT)
     // What the client lists of it says nothing of where it is on the worker.
     expect(downloadsOn(c, machine.id).find((d) => d.id === id)).not.toHaveProperty('path')
@@ -1604,7 +1604,7 @@ it.each([
     await writeFile(file, lora(n))
     const model = entry(n, source(`${files.url}/m${n}.safetensors`), { path: file, size: 2 ** 60 })
     c.library.push(model)
-    await expect(c.models[how](machine.id, model.id)).rejects.toMatchObject({
+    await expect(c.models[how](machine.id, model.id, 'owner')).rejects.toMatchObject({
       code: 'refused',
       message: expect.stringContaining('磁盘空间不够'),
     })
@@ -1629,7 +1629,7 @@ it.each([
     for (const n of [first, second]) {
       const model = entry(n, { url: `${files.url}/m${n}.safetensors`, siteId: 'hub' })
       c.library.push(model)
-      const id = await c.models.download(machine.id, model.id)
+      const id = await c.models.download(machine.id, model.id, 'owner')
       await vi.waitFor(() => expect(downloadsOn(c, machine.id).find((d) => d.id === id)?.state).toBe('done'), WAIT)
     }
     expect(c.asked.map((a) => a.title)).toEqual(['把 Hub 的登录凭据发给 机房？'])
@@ -1647,7 +1647,7 @@ it('pauses and cancels a machine’s download on its worker, and leaves a downlo
     const machine = await added(c)
     const model = entry(9, { url: `${files.url}/slow.safetensors` }, { size: 1_000_000 })
     c.library.push(model)
-    const id = (await c.models.download(machine.id, model.id)) ?? ''
+    const id = (await c.models.download(machine.id, model.id, 'owner')) ?? ''
     const state = () => downloadsOn(c, machine.id).find((d) => d.id === id)?.state
     await vi.waitFor(() => expect(state()).toBe('running'), WAIT)
     expect(await c.machines.forward('pauseDownload', id)).toBe(true)
@@ -1695,12 +1695,12 @@ it.each([
   await writeFile(file, lora(n))
   const model = entry(n, {}, { path: file })
   c.library.push(model)
-  const outcome = await c.models.upload(machine.id, model.id).then(
+  const outcome = await c.models.upload(machine.id, model.id, 'a').then(
     (id) => id,
     (error: unknown) => (error as { code?: string }).code,
   )
   expect(c.asked).toEqual([
-    expect.objectContaining({ title: `把「Film ${n}」上传到 机房？`, message: expect.stringMatching(/^\d+ KB，预计/) }),
+    expect.objectContaining({ title: `把「Film ${n}」上传到 机房？`, account: 'a', message: expect.stringMatching(/^\d+ KB，预计/) }),
   ])
   const held = () => c.held.get(machine.id)?.some((m) => m.sha256 === model.sha256 && m.present) ?? false
   await vi.waitFor(() => expect(held()).toBe(sent), WAIT)

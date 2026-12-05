@@ -2,6 +2,7 @@ import { accountOf, actorOf, EFFECT_SCOPE, requireScope } from '../auth'
 import type { KernelParts } from '../parts'
 import { EVENTS, type Channel, type Session } from '../shared/api'
 import type { documentCalls } from '../shared/calls/document'
+import type { Principal } from '../shared/auth'
 import type { Handlers } from '../shared/rpc'
 import { undoAsking, type UndoParts } from '../undo'
 import { DEFAULT_NET } from '../shared/prefs'
@@ -25,7 +26,11 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
     persons,
     personal,
   } = parts
-  const undoing: UndoParts = { bus: () => current().bus, ask: (request) => asks.ask(request) }
+  // The question goes to the person undoing, whose page it is: a server's kernel asks no one for no one in particular.
+  const undoing = (principal: Principal | undefined): UndoParts => ({
+    bus: () => current().bus,
+    ask: (request) => asks.ask({ ...request, account: accountOf(principal) }),
+  })
   return {
     async session(ctx): Promise<Session> {
       const s = current()
@@ -65,9 +70,9 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
       requireScope(ctx.principal, EFFECT_SCOPE[current().effectOf(request.command) ?? 'edit'])
       return current().execute(request, actorOf(ctx.principal))
     },
-    undo: (baseRev, ctx) => undoAsking(undoing, actorOf(ctx.principal), ctx.client, undefined, baseRev),
+    undo: (baseRev, ctx) => undoAsking(undoing(ctx.principal), actorOf(ctx.principal), ctx.client, undefined, baseRev),
     redo: (baseRev, ctx) => current().redo(actorOf(ctx.principal), baseRev),
-    undoTurn: (turn, ctx) => undoAsking(undoing, actorOf(ctx.principal), ctx.client, turn),
+    undoTurn: (turn, ctx) => undoAsking(undoing(ctx.principal), actorOf(ctx.principal), ctx.client, turn),
     // A run past the budget asks the page that started it. Agents' tokens never reach these calls (see `http.ts`), so
     // whoever starts one is the person.
     run: (nodes, options, ctx) => spend.run({ ...options, actor: 'user', kind: 'generate', nodes, client: ctx.client }),
