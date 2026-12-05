@@ -876,7 +876,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const thumbnailAt = thumbnails(join(dataDir, 'thumbs'))
   registerReadTools(tools, {
     views,
-    backends: () => backends.info(OWNER),
+    backends: (account) => backends.info(account),
     budget: (account) => preferences(account).budget,
     spend,
     thumbnailAt,

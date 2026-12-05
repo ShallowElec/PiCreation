@@ -40,7 +40,8 @@ import type { ToolContext, ToolRegistry } from './registry'
 
 export interface ReadToolsOptions {
   views: Pick<Views, 'of' | 'active'>
-  backends(): BackendInfo
+  /** The backends and models as the person `account` sees them: their own keys, key checks and choices of where models run. */
+  backends(account: string): BackendInfo
   /** The budget of the person `account`. */
   budget(account: string): Cost | null
   spend: Pick<SpendGate, 'spent'>
@@ -433,8 +434,8 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       ready: z.boolean().optional().describe('true: only models that can run now'),
     }),
     source: 'builtin',
-    async run({ text, capability, ready }) {
-      const info = options.backends()
+    async run({ text, capability, ready }, ctx) {
+      const info = options.backends(ctx.account ?? OWNER)
       const backends = new Map(info.backends.map((b) => [b.id, b]))
       const words = text?.toLowerCase()
       const found = info.models.filter((m) => {
