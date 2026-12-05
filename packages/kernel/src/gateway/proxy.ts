@@ -9,6 +9,7 @@
  * `Set-Cookie` is dropped too: the gateway's cookie is the only one a server's page holds.
  */
 import { request, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from 'node:http'
+import type { Readable } from 'node:stream'
 import { PRINCIPAL_HEADER } from '../auth'
 import type { Scope } from '../shared/auth'
 import { CLIENT_HEADER } from '../shared/rpc'
@@ -52,7 +53,8 @@ function personHeader(person: Person): string {
 
 /**
  * Sends `req` to the kernel on `port` as `path`, with its launch token `token` as `person`, or as no one, as a share
- * link's visitor is, and its answer to `res`.
+ * link's visitor is, and its answer to `res`. With `body`, `req` goes as a POST of that body in place of its own: an
+ * upload put together from its parts (`uploads.ts`).
  */
 export function forward(
   req: IncomingMessage,
@@ -60,6 +62,7 @@ export function forward(
   path: string,
   port: number,
   as: { token: string; person: Person } | null,
+  body?: { stream: Readable; length: number },
 ): void {
   const headers = passed(
     req.headers,
@@ -73,7 +76,8 @@ export function forward(
     headers.authorization = `Bearer ${as.token}`
     headers[PRINCIPAL_HEADER] = personHeader(as.person)
   }
-  const upstream = request({ host: '127.0.0.1', port, method: req.method, path, headers })
+  if (body) headers['content-length'] = String(body.length)
+  const upstream = request({ host: '127.0.0.1', port, method: body ? 'POST' : req.method, path, headers })
   upstream.on('response', (answer) => {
     res.writeHead(
       answer.statusCode ?? 502,
@@ -93,7 +97,14 @@ export function forward(
   })
   // A tab that went stops what it asked for, an event stream above all, which would never end otherwise.
   res.on('close', () => {
-    if (!res.writableFinished) upstream.destroy()
+    if (res.writableFinished) return
+    upstream.destroy()
+    // The file of the part being read is let go of, as its upload is removed.
+    body?.stream.destroy()
   })
-  req.pipe(upstream)
+  if (body) {
+    // A part that could not be read leaves the kernel's request cut short, which it refuses rather than keeps.
+    body.stream.on('error', (error) => upstream.destroy(error))
+    body.stream.pipe(upstream)
+  } else req.pipe(upstream)
 }

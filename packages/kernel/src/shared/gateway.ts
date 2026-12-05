@@ -71,6 +71,12 @@ export interface DiskInfo {
   low: boolean
 }
 
+/**
+ * The size of the parts a page sends a larger picture or project file to a server in, `PUT /uploads/<id>/<n>` at the
+ * gateway's root (`../../uploads/…` from a page): a platform's proxy may cut off or refuse one request of gigabytes.
+ */
+export const UPLOAD_PART = 64 * 1024 * 1024
+
 export const GATEWAY_CALLS = {
   /** The caller's account, its role and the server's name. */
   me: call('view').returns<{ account: { id: string; name: string }; role: 'owner' | 'member'; server: string }>(),

@@ -14,7 +14,8 @@
  * files.
  *
  * A page names its browser tab with the same id in the `x-picreation-client` header of its calls and in
- * `GET /events?client=<id>`; it counts as there while that stream is open.
+ * `GET /events?client=<id>`; it counts as there while that stream is open. `POST /events` is the same stream, for a page
+ * behind a proxy that holds a GET's answer back until it ends, as Cloudflare's quick tunnels do, but streams a POST's.
  *
  * Everything but `GET /hello` and share links needs a token, the launch token or one made through the admin channel
  * (see `Principals`): as `Authorization: Bearer <token>` from programs, or as the cookie a page gets by opening
@@ -165,7 +166,7 @@ const NO_TOKEN = '需要令牌。请使用内核启动时给出的完整地址�
 const BAD_TOKEN = '访问链接已过期或无效，请向项目所有者重新获取。'
 const WRONG_CODE = '配对码不对，或已经失效。请在运行 PiCreation 的电脑上重新生成。'
 const TOO_MANY = '尝试次数太多，请一分钟后再试。'
-const TOO_LARGE_BUNDLE = '项目包超过 4 GB'
+export const TOO_LARGE_BUNDLE = '项目包超过 4 GB'
 /** The most a plugin archive sent from a page may be: plugins bring code, not models. */
 const PLUGIN_ARCHIVE_LIMIT = 256 * 1024 * 1024
 const TOO_LARGE_PLUGIN = '插件包超过 256 MB'
@@ -897,7 +898,8 @@ export async function serve(
       if (Number(req.headers['content-length']) > PLUGIN_ARCHIVE_LIMIT) return failCall(res, 413, 'invalid', TOO_LARGE_PLUGIN)
       return json(res, 200, { source: await kernel.uploadPluginArchive(limited(req, PLUGIN_ARCHIVE_LIMIT, TOO_LARGE_PLUGIN), principal) })
     }
-    if (!get) return fail(res, 405, 'not allowed')
+    const eventStream = pathname === '/events' && (get || req.method === 'POST')
+    if (!get && !eventStream) return fail(res, 405, 'not allowed')
     // The project library's thumbnails are by the keys `listProjects` gives, so they need what it needs.
     const scope =
       first === 'library'
@@ -906,7 +908,7 @@ export async function serve(
           ? 'view'
           : null
     if (scope && !allowed(res, principal, scope)) return
-    if (pathname === '/events') return events(req, res, url.searchParams.get('client'), principal)
+    if (eventStream) return events(req, res, url.searchParams.get('client'), principal)
     if ((first === 'assets' || first === 'thumbs') && rest) return picture(req, res, first, rest)
     if (first === 'export' && rest) {
       const download = kernel.download(rest.split('/')[0] ?? '')

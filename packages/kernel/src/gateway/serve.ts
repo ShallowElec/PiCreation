@@ -23,8 +23,8 @@
  * events for a signed-in device's pages (`rpc.ts`, `members.ts`). `GET /join` and `POST /join` let a new device of
  * someone with an account join it with a code from a device of theirs, and `POST /pair` the browser extension, from
  * its own pages (`pairing.ts`); `POST /rpc/<sites call>` is the extension's calls, made at its person's last project.
- * `/s/<share>…` is a share link, passed to its project's kernel (`shares.ts`). Everything else is 404. Each
- * address may try 10 codes a minute. A device is signed in by its token as `Authorization: Bearer`, or as the cookie
+ * `/s/<share>…` is a share link, passed to its project's kernel (`shares.ts`). `/uploads/<id>…` is a large upload
+ * in parts (`uploads.ts`). Everything else is 404. Each address may try 10 codes a minute. A device is signed in by its token as `Authorization: Bearer`, or as the cookie
  * `__Host-picreation`, Secure, over HTTPS (`picreation` over plain HTTP), HttpOnly and SameSite=Lax, so a project's
  * link opened from a chat arrives signed in; an extension's token reaches its calls alone. Every request but GET and
  * HEAD must come from the gateway's own pages (`Origin`, the public URL's behind a platform's proxy) or name its
@@ -38,14 +38,16 @@ import { createServer as createSecureServer, type Server as SecureServer } from 
 import type { AddressInfo } from 'node:net'
 import { hostname } from 'node:os'
 import { join, resolve } from 'node:path'
+import type { Readable } from 'node:stream'
 import { parseArgs } from 'node:util'
 import { version } from '../../package.json'
-import { attemptLimit, body, EXTENSION_ORIGIN, platform, readTls, renewTls, SITES_CALLS, TooLarge } from '../http'
+import { BUNDLE_LIMIT } from '../bundle'
+import { attemptLimit, body, EXTENSION_ORIGIN, platform, readTls, renewTls, SITES_CALLS, TOO_LARGE_BUNDLE, TooLarge } from '../http'
 import { Held, takeLock } from '../lock'
 import { writeAtomic } from '../project'
 import { CALLS, PROTOCOL } from '../shared/api'
 import { ROLES, type Scope } from '../shared/auth'
-import type { DeviceKind } from '../shared/gateway'
+import { UPLOAD_PART, type DeviceKind } from '../shared/gateway'
 import { CLIENT_HEADER, KernelError, PAUSED_CODE, STATUS, type ErrorCode } from '../shared/rpc'
 import { NEW_PROJECT } from '../workspace'
 import { Accounts, type Account } from './accounts'
@@ -75,6 +77,7 @@ import {
   type GatewayTls,
   type Run,
 } from './tls'
+import { Uploads } from './uploads'
 
 export interface GatewayOptions {
   root: string
@@ -146,6 +149,12 @@ const MEMBER_SITES_CALLS = new Set(
 const JOIN = /^([0-9a-f]{16})_([A-Za-z0-9_-]{43})$/
 /** How often idle project kernels are looked for. */
 const IDLE_SWEEP_MS = 60_000
+/** Where a part's upload goes when whole: a project's pictures or its project files. */
+const UPLOAD_TO = /^\/p\/([0-9a-f]{16})(\/assets|\/projects\/import)$/
+/** The most parts an upload has: as many as the largest project file takes. */
+const MOST_PARTS = Math.ceil(BUNDLE_LIMIT / UPLOAD_PART)
+const TOO_LARGE_PICTURE = '图片超过 4 GB'
+const BAD_PART = 'a part is PUT /uploads/<id>/<n>?of=<count>&to=/p/<project>/(assets|projects/import), at most 64 MiB'
 
 /**
  * What a redemption posts: a page's form, a digit to a box, or a program's JSON `{ code, name?, kind? }`; null when
@@ -265,6 +274,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     )
     const handlers = memberHandlers({ root, name, accounts, devices, invites, pairing, disk, streams, log })
     const shareLinks = new ShareLinks({ projects, kernels, ...(options.web ? { web: options.web } : {}) })
+    const uploads = new Uploads(root, now)
 
     /** The responses open for each device, which its revocation ends. */
     const open = new Map<string, Set<ServerResponse>>()
@@ -461,10 +471,27 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       res.writeHead(302, { location: `/p/${project.id}/` }).end()
     }
 
-    /** Passes a request for project `id`'s `rest` (after `/p/<id>`) on to its kernel, started first when none runs. */
-    async function toProject(req: IncomingMessage, res: ServerResponse, url: URL, id: string, rest: string, who: Caller) {
+    /** Project `id` when `who` may reach it. */
+    const reachable = (id: string, who: Caller) => {
       const project = projects.get(id)
-      if (!project || project.owner !== who.account.id) return turnAway(req, res, 'not-found', NO_PROJECT)
+      return project?.owner === who.account.id ? project : undefined
+    }
+
+    /**
+     * Passes a request for project `id`'s `rest` (after `/p/<id>`) on to its kernel, started first when none runs; with
+     * `body`, as a POST of that body (`forward`).
+     */
+    async function toProject(
+      req: IncomingMessage,
+      res: ServerResponse,
+      url: URL,
+      id: string,
+      rest: string,
+      who: Caller,
+      body?: { stream: Readable; length: number },
+    ) {
+      const project = reachable(id, who)
+      if (!project) return turnAway(req, res, 'not-found', NO_PROJECT)
       const base = `/p/${id}/`
       // Without the slash, the page's relative addresses would resolve against `/p/`.
       if (!rest) return res.writeHead(308, { location: `${base}${url.search}` }).end()
@@ -502,20 +529,70 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
           .opened(who.account.id, project)
           .catch((error: unknown) => log(`could not remember the project opened last: ${String(error)}`))
       // Below the floor the server takes no more pictures and projects in: they would fill what everyone saves to.
-      if (req.method === 'POST' && (rest === '/assets' || rest === '/projects/import')) {
-        if (!(await disk.takes(Number(req.headers['content-length']) || 0))) return turnAway(req, res, 'refused', DISK_FULL)
+      // An upload in parts is checked whole too: the kernel writes all of it again.
+      if ((body || req.method === 'POST') && (rest === '/assets' || rest === '/projects/import')) {
+        const length = body ? body.length : Number(req.headers['content-length']) || 0
+        if (!(await disk.takes(length))) return turnAway(req, res, 'refused', DISK_FULL)
       }
-      if (req.method !== 'GET' && req.method !== 'HEAD') kernels.called(id)
+      // An event stream is no one using the project, whichever way it is opened.
+      if (req.method !== 'GET' && req.method !== 'HEAD' && rest !== '/events') kernels.called(id)
       track(res, who.device.id)
       const { account } = who
-      forward(req, res, `${url.pathname}${url.search}`, state.port, {
-        token: state.token,
-        person: {
-          account: { id: account.id, name: account.name },
-          scopes: [...ROLES[account.role]],
-          root: join(root, 'people', account.id),
+      forward(
+        req,
+        res,
+        `${url.pathname}${url.search}`,
+        state.port,
+        {
+          token: state.token,
+          person: {
+            account: { id: account.id, name: account.name },
+            scopes: [...ROLES[account.role]],
+            root: join(root, 'people', account.id),
+          },
         },
+        body,
+      )
+    }
+
+    /**
+     * Upload `id` of `who` (`uploads.ts`): `GET` lists the parts kept; `PUT` with part `n` keeps it, and the part that
+     * completes the upload sends the whole on to its project's kernel, whose answer it gets.
+     */
+    async function uploadPart(req: IncomingMessage, res: ServerResponse, url: URL, who: Caller, id: string, n: string | undefined) {
+      const account = who.account.id
+      track(res, who.device.id)
+      if (n === undefined) {
+        if (req.method !== 'GET' && req.method !== 'HEAD') return turnAway(req, res, 'not-found', '没有这个页面')
+        return json(res, 200, await uploads.received(account, id))
+      }
+      if (req.method !== 'PUT') return turnAway(req, res, 'not-found', '没有这个页面')
+      const to = url.searchParams.get('to') ?? ''
+      const [, project, rest] = UPLOAD_TO.exec(to) ?? []
+      const count = Number(url.searchParams.get('of'))
+      const length = Number(req.headers['content-length'])
+      if (!project || !rest || !Number.isInteger(count) || Number(n) >= count || !(length <= UPLOAD_PART))
+        return turnAway(req, res, 'invalid', BAD_PART)
+      // What the kernel answers a file over its limit sent whole.
+      if (count > MOST_PARTS) return json(res, 413, { error: rest === '/assets' ? TOO_LARGE_PICTURE : TOO_LARGE_BUNDLE, code: 'invalid' })
+      if (!reachable(project, who)) return turnAway(req, res, 'not-found', NO_PROJECT)
+      if (!(await disk.takes(length))) return turnAway(req, res, 'refused', DISK_FULL)
+      // Sending the parts is using the project, as long as it takes, as its one request would be.
+      if (kernels.has(project)) kernels.called(project)
+      try {
+        await uploads.put(account, id, Number(n), req)
+      } catch (error) {
+        // A page that went mid-part sends it again.
+        if (req.destroyed) return
+        throw error
+      }
+      const whole = await uploads.whole(account, id, count)
+      if (!whole) return res.writeHead(204).end()
+      // Once the kernel answered, or the page went, the parts are of no more use: a page sends a failed upload anew.
+      res.on('close', () => {
+        uploads.remove(account, id).catch((error: unknown) => log(`could not remove upload ${id}: ${String(error)}`))
       })
+      return toProject(req, res, new URL(to, url), project, rest, who, whole)
     }
 
     /** Where people reach the gateway behind a platform's proxy, which its own address is not. */
@@ -571,6 +648,12 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         if (call !== undefined) return gatewayCall(call, req, res, who, handlers)
         track(res, who.device.id)
         return streams.open(res, who)
+      }
+      const [, upload, part] = /^\/uploads\/([0-9a-f]{32})(?:\/(\d{1,2}))?$/.exec(pathname) ?? []
+      if (upload !== undefined) {
+        const who = signedIn(req)
+        if (!who) return turnAway(req, res, 'unauthorized', NO_DEVICE)
+        return uploadPart(req, res, url, who, upload, part)
       }
       const [, project, rest] = /^\/p\/([0-9a-f]{16})(\/.*)?$/.exec(pathname) ?? []
       if (project !== undefined) {
@@ -629,6 +712,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     const sweep = setInterval(() => {
       void kernels.stopIdle()
       pairing.sweep()
+      uploads.sweep().catch((error: unknown) => log(`could not remove old uploads: ${String(error)}`))
       // Its pages hear once the disk falls below the floor, or rises above it again.
       disk.state().catch((error: unknown) => log(`could not read the disk: ${String(error)}`))
     }, IDLE_SWEEP_MS)

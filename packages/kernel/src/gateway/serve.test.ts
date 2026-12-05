@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -749,5 +750,80 @@ describe('share links and the disk', () => {
     const refused = await upload()
     expect([refused.status, await refused.json()]).toEqual([422, { error: '服务器磁盘空间不足', code: 'refused' }])
     expect((await callGateway(url, cookie, 'server.disk')).body).toEqual({ free: 49e9, total: 1000e9, floor: 50e9, low: true })
+  })
+})
+
+/** Part `n` of `count` of upload `id` for `to`, sent as the page of the device holding `cookie` sends it. */
+const putPart = (url: string, cookie: string, id: string, n: number, count: number, to: string, body: string) =>
+  fetch(new URL(`/uploads/${id}/${n}?of=${count}&to=${encodeURIComponent(to)}`, url), {
+    method: 'PUT',
+    headers: { cookie, 'x-picreation-client': 'tab-1' },
+    body,
+  })
+
+/** The numbers of the parts of upload `id` the gateway has kept for the device holding `cookie`. */
+const partsKept = async (url: string, cookie: string, id: string) => (await (await get(url, `/uploads/${id}`, cookie)).json()) as number[]
+
+describe('uploads in parts', () => {
+  it('takes up an upload cut off in part 4 again from part 4, and gives the kernel the whole as it was sent', async () => {
+    const { url, cookie } = await signedInOwner()
+    const home = (await get(url, '/', cookie)).headers.get('location')!
+    await echoed(url, home, cookie, PAGE)
+    const id = 'a'.repeat(32)
+    const parts = ['part0;', 'part1;', 'part2;', 'part3;', 'part4;']
+    for (const n of [0, 1, 2, 3]) expect((await putPart(url, cookie, id, n, 5, `${home}assets`, parts[n]!)).status).toBe(204)
+    // The connection drops with part 4 half sent.
+    await new Promise<void>((resolve) => {
+      const { port } = new URL(url)
+      const cut = request({
+        host: '127.0.0.1',
+        port,
+        method: 'PUT',
+        path: `/uploads/${id}/4?of=5&to=${encodeURIComponent(`${home}assets`)}`,
+        headers: { cookie, 'x-picreation-client': 'tab-1', 'content-length': parts[4]!.length },
+      })
+      cut.on('error', () => resolve())
+      cut.write('par', () => setImmediate(() => cut.destroy()))
+    })
+    await vi.waitFor(async () => expect(await partsKept(url, cookie, id)).toEqual([0, 1, 2, 3]))
+    const last = await putPart(url, cookie, id, 4, 5, `${home}assets`, parts[4]!)
+    expect(await last.json()).toMatchObject({ method: 'POST', url: `${home}assets`, body: parts.join('') })
+    await vi.waitFor(async () => expect(await partsKept(url, cookie, id)).toEqual([]))
+  })
+
+  it('refuses the part that completes an upload when the whole would take the disk below the floor', async () => {
+    const { url, cookie } = await signedInOwner()
+    const home = (await get(url, '/', cookie)).headers.get('location')!
+    await echoed(url, home, cookie, PAGE)
+    // 10 bytes above the 50 GB floor of a 1 TB disk: room for either part, not for both.
+    space = { free: 50e9 + 10, total: 1000e9 }
+    const id = 'c'.repeat(32)
+    expect((await putPart(url, cookie, id, 0, 2, `${home}assets`, 'part0;')).status).toBe(204)
+    const last = await putPart(url, cookie, id, 1, 2, `${home}assets`, 'part1;')
+    expect([last.status, await last.json()]).toEqual([422, { error: '服务器磁盘空间不足', code: 'refused' }])
+  })
+
+  it.each([
+    ['project file', 'projects/import', '项目包超过 4 GB'],
+    ['picture', 'assets', '图片超过 4 GB'],
+  ])('refuses a %s of more parts than 4 GB takes as the kernel refuses one sent whole', async (_, to, error) => {
+    const { url, cookie } = await signedInOwner()
+    const home = (await get(url, '/', cookie)).headers.get('location')!
+    const first = await putPart(url, cookie, 'd'.repeat(32), 0, 65, `${home}${to}`, 'part0;')
+    expect([first.status, await first.json()]).toEqual([413, { error, code: 'invalid' }])
+  })
+
+  it("never lets one person add to or list another's upload", async () => {
+    const { url, cookie: a } = await signedInOwner()
+    const b = await member(url, a, '小红')
+    const [homeA, homeB] = await Promise.all([a, b].map(async (cookie) => (await get(url, '/', cookie)).headers.get('location')!))
+    const id = 'b'.repeat(32)
+    await putPart(url, a, id, 0, 2, `${homeA!}assets`, 'mine')
+    expect(await partsKept(url, b, id)).toEqual([])
+    expect((await putPart(url, b, id, 1, 2, `${homeA!}assets`, 'theirs')).status).toBe(404)
+    expect((await putPart(url, b, id, 0, 2, `${homeB!}assets`, 'theirs')).status).toBe(204)
+    expect(await partsKept(url, a, id)).toEqual([0])
+    await echoed(url, homeA!, a, PAGE)
+    expect(await (await putPart(url, a, id, 1, 2, `${homeA!}assets`, ';also mine')).json()).toMatchObject({ body: 'mine;also mine' })
   })
 })
