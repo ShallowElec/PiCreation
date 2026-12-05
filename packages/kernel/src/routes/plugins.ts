@@ -2,17 +2,29 @@ import { EFFECT_SCOPE, requireScope } from '../auth'
 import type { KernelParts } from '../parts'
 import type { Payer } from '../pluginApi'
 import type { pluginsCalls } from '../shared/calls/plugins'
-import type { Handlers } from '../shared/rpc'
+import type { CallContext, Handlers } from '../shared/rpc'
 
 export function pluginsRoutes({
   plugins,
+  backends,
   current,
   spend,
-}: Pick<KernelParts, 'plugins' | 'current' | 'spend'>): Handlers<typeof pluginsCalls> {
+}: Pick<KernelParts, 'plugins' | 'backends' | 'current' | 'spend'>): Handlers<typeof pluginsCalls> {
+  // The calls on credentials need `own`, as a cloud platform's key, an agent provider's or a site's is the person's; a
+  // plugin's that runs an engine on the machine is the machine's, its address and login, and needs `admin` too.
+  const mayTouchCredentials = (plugin: string, ctx: CallContext) => {
+    if (backends.runsEngine(plugin)) requireScope(ctx.principal, 'admin')
+  }
   return {
     savePluginSetting: (plugin, key, value) => plugins.saveSetting(plugin, key, value),
-    saveCredential: (plugin, key, value) => plugins.saveCredential(plugin, key, value),
-    credentialHint: (plugin, key) => plugins.credentialHint(plugin, key),
+    saveCredential: (plugin, key, value, ctx) => {
+      mayTouchCredentials(plugin, ctx)
+      return plugins.saveCredential(plugin, key, value)
+    },
+    credentialHint: (plugin, key, ctx) => {
+      mayTouchCredentials(plugin, ctx)
+      return plugins.credentialHint(plugin, key)
+    },
     enablePlugin: (id, on) => plugins.enable(id, on),
     installPlugin: (source) => plugins.install(source),
     removePlugin: (id) => plugins.remove(id),

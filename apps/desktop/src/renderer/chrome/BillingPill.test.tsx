@@ -68,7 +68,7 @@ it.each<[string, Partial<MachineInfo>, IdleLook | null]>([
 })
 
 /** The pills of a page that knows `machines`, with remote machines on. */
-function pills(machines: MachineInfo[], scopes = ['view', 'manage']) {
+function pills(machines: MachineInfo[], scopes = ['view', 'own', 'admin']) {
   vi.useFakeTimers({ now: NOW, toFake: ['Date'] })
   const session = { runs: [], preferences: { remoteMachines: true }, principal: { scopes } }
   const store = new Store(session as unknown as Session, { state: 'idle' })
@@ -137,7 +137,7 @@ it.each<[string, Partial<MachineInfo>, boolean]>([
   expect(prevent).toHaveBeenCalledTimes(asks ? 1 : 0)
 })
 
-it('asks for no machines on a page that may not manage them', () => {
+it('asks for no machines on a page that may not administer them', () => {
   const list = vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [] })
   const store = new Store({ runs: [], preferences: { remoteMachines: true }, principal: { scopes: ['view'] } } as unknown as Session, {
     state: 'idle',

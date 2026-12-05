@@ -76,7 +76,7 @@ function adding() {
     envs: [],
     gpu: { devices: [] },
     preferences: { remoteMachines: true },
-    principal: { scopes: ['manage'] },
+    principal: { scopes: ['own', 'admin'] },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   const shown = mount(<AddMachine store={store} onDone={() => undefined} />)

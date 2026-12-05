@@ -51,7 +51,7 @@ export interface Caller {
 /** The caller of a call that came with `principal`: an in-process caller, with none, is the admin, as the owner. */
 export const callerOf = (principal: Principal | undefined): Caller => ({
   client: principal?.id ?? 'owner',
-  admin: !principal || principal.scopes.includes('manage'),
+  admin: !principal || principal.scopes.includes('admin'),
 })
 
 /** An event as it is recorded, before it has its number and time. */

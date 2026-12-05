@@ -88,10 +88,10 @@ export interface ToolDef<A = unknown> {
   audience?: Audience[]
   /**
    * The tool reaches the owner's machine or app, such as the model library, the disk or a site's saved token, as the
-   * calls that need `manage` do: only a caller whose scope says `manage` may call it, and only a page that holds
-   * `manage` is asked about it.
+   * calls that need `admin` do: only a caller whose scope says `admin` may call it, and only a page that holds
+   * `admin` is asked about it.
    */
-  manage?: boolean
+  admin?: boolean
   /** The most images a result of it may hold; 2 when left out, as more crowd a model's context. */
   maxImages?: number
   /** The node ids the call acts on, which a destructive call is approved for by the turn's plan or by asking. */

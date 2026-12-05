@@ -2,23 +2,30 @@
 import type { Cost } from '@picreation/plugin-api'
 
 /**
- * `view` reads the project, `edit` changes it, `run` makes pictures (and may spend), `manage` reaches the machine and
- * the app (plugins, credentials, settings, files, other projects). `sites` is the browser extension's narrow scope and
- * part of no role.
+ * `view` reads the project, `edit` changes it, `run` makes pictures (and may spend). `own` reaches the person's own
+ * things: their projects and files, preferences, shares, agent login and the keys they pay with. `admin` reaches the
+ * machine: plugins, engines and their settings, models, downloads, runtimes, remote machines, logs and tokens. They are
+ * apart so that on a server a person can have their own projects without running code on the owner's machine. `sites`
+ * is the browser extension's narrow scope and part of no role.
  */
-export type Scope = 'view' | 'edit' | 'run' | 'manage' | 'sites'
+export type Scope = 'view' | 'edit' | 'run' | 'own' | 'admin' | 'sites'
 
-export const SCOPES = ['view', 'edit', 'run', 'manage', 'sites'] as const satisfies readonly Scope[]
+export const SCOPES = ['view', 'edit', 'run', 'own', 'admin', 'sites'] as const satisfies readonly Scope[]
 
 /**
- * What a call needs: one scope, or a list of which any one will do, such as `['manage', 'sites']` for a call the browser
+ * What a call needs: one scope, or a list of which any one will do, such as `['admin', 'sites']` for a call the browser
  * extension's narrow token may make too. The first in a list says why a token holding none is refused.
  */
 export type Needs = Scope | readonly [Scope, ...Scope[]]
 
-/** The presets a person or device is given; an agent's token names its scopes one by one. */
+/**
+ * The presets a person or device is given; an agent's token names its scopes one by one. An editor gets neither `own`
+ * nor `admin`: on the owner's kernel the owner's own things are the owner's, keys and agent login included. `member` is
+ * a person on a server, with their own things there and not the machine's; a single-user kernel never gives it.
+ */
 export const ROLES = {
-  owner: ['view', 'edit', 'run', 'manage'],
+  owner: ['view', 'edit', 'run', 'own', 'admin'],
+  member: ['view', 'edit', 'run', 'own'],
   editor: ['view', 'edit', 'run'],
   viewer: ['view'],
 } as const satisfies Record<string, readonly Scope[]>

@@ -734,6 +734,11 @@ describe('tokens and their scopes', () => {
     ['editor', 'downloadModel', [{ offer: 'o', files: ['f'] }], 403, 'forbidden'],
     ['editor', 'captureDownload', [{ site: 'acme', page: 'p', url: 'u', filename: 'f' }], 403, 'forbidden'],
     ['editor', 'clearSiteLogin', ['acme'], 403, 'forbidden'],
+    ['editor', 'savePreferences', [{}], 403, 'forbidden'],
+    ['editor', 'credentialHint', ['acme.keys-only', 'token'], 403, 'forbidden'],
+    ['editor', 'revokeDevice', ['nobody'], 403, 'forbidden'],
+    ['member', 'installPlugin', ['/nowhere'], 403, 'forbidden'],
+    ['member', 'probeMirrors', [], 403, 'forbidden'],
   ] as const)('refuses a call outside the principal’s scopes with 403: a %s calling %s', async (role, name, args, status, code) => {
     const { token } = await makeToken([...ROLES[role]])
     const { status: got, body } = await callAs(token, name, ...args)
@@ -793,19 +798,25 @@ describe('tokens and their scopes', () => {
     expect((await callAs(token, 'runPluginCommand', `acme.commands-only.${command}`)).status).toBe(status)
   })
 
-  it('sends a viewer only the channels it may see', async () => {
-    const { token } = await makeToken([...ROLES.viewer])
-    const viewer = await openStream(undefined, token)
+  it('lets a member save their own preferences', async () => {
+    const { token } = await makeToken([...ROLES.member])
+    const { preferences } = (await call('session')).body as Session
+    expect((await callAs(token, 'savePreferences', preferences)).status).toBe(200)
+  })
+
+  it.each(['viewer', 'editor'] as const)('sends a %s only the channels it may see, no admin one', async (role) => {
+    const { token } = await makeToken([...ROLES[role]])
+    const guest = await openStream(undefined, token)
     const owner = await openStream()
     try {
       await call('clearDownloads')
       await call('execute', note)
       await owner.next('update', () => true)
-      await viewer.next('update', () => true)
+      await guest.next('update', () => true)
       expect(owner.heard).toContain('downloads')
-      expect(viewer.heard).not.toContain('downloads')
+      expect(guest.heard).not.toContain('downloads')
     } finally {
-      await viewer.close()
+      await guest.close()
       await owner.close()
     }
   })

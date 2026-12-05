@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import type { Cost } from '@picreation/plugin-api'
+import type { BackendCatalog, Cost } from '@picreation/plugin-api'
+import { Backends, type BackendCalls } from '../backend'
 import type { LedgerEntry } from '../ledger'
 import type { Payer } from '../pluginApi'
 import type { PluginManager } from '../pluginManager'
+import type { RequestFolders } from '../requestFolders'
 import type { Contribution } from '../shared/api'
 import type { AskAnswer, AskRequest } from '../shared/ask'
+import { ROLES, type Scope } from '../shared/auth'
 import { pluginsCalls } from '../shared/calls/plugins'
 import { SpendGate, type Spending } from '../spend'
 import { bindCalls } from '.'
@@ -42,9 +45,63 @@ function serve(answer: AskAnswer['action']) {
     runCommand: async (_: unknown, __: unknown, payer?: Payer) =>
       payer?.({ kind: 'spend', title: '生成配音', estimate: async () => [yuan(0.5)], spend: async () => [yuan(0.6)] }),
   } as unknown as PluginManager
-  const { dispatch } = bindCalls(pluginsCalls, pluginsRoutes({ plugins, current: () => expect.fail('no project call'), spend }))
+  const backends = new Backends(
+    () => ({ fields: [], values: {} }),
+    () => {},
+    {} as RequestFolders,
+  )
+  const { dispatch } = bindCalls(pluginsCalls, pluginsRoutes({ plugins, backends, current: () => expect.fail('no project call'), spend }))
   return { entries, asked, run: () => dispatch('runPluginCommand', ['acme.voice.dub'], { client: 'page' }) }
 }
+
+/**
+ * The credential calls over plugins `acme.cloud`, whose backend runs at a platform, `acme.engine`, whose backend runs
+ * on this machine, `acme.later`, whose backend has not said where it runs yet, and `acme.site`, a model site's.
+ */
+function credentials() {
+  const saved: string[] = []
+  const plugins = {
+    saveCredential: async (plugin: string) => void saved.push(plugin),
+    credentialHint: () => '1234',
+  } as unknown as PluginManager
+  const backends = new Backends(
+    () => ({ fields: [], values: {} }),
+    () => {},
+    {} as RequestFolders,
+  )
+  backends.attach(
+    ['cloud', 'engine', 'later'].map((id) => ({ id, name: id, plugin: `acme.${id}`, version: '1.0.0' })),
+    {} as BackendCalls,
+  )
+  const offering = (cloud: boolean): BackendCatalog => ({
+    ready: true,
+    ...(cloud ? { cloud } : {}),
+    models: [],
+    capabilities: [],
+    vaes: [],
+    loras: [],
+    samplers: [],
+    schedulers: [],
+    controls: [],
+  })
+  backends.catalog('cloud', offering(true))
+  backends.catalog('engine', offering(false))
+  const { dispatch } = bindCalls(
+    pluginsCalls,
+    pluginsRoutes({ plugins, backends, current: () => expect.fail('no project call'), spend: {} as SpendGate }),
+  )
+  const as = (scopes: Scope[], name: 'saveCredential' | 'credentialHint', plugin: string) =>
+    dispatch(name, name === 'saveCredential' ? [plugin, 'apiKey', 'sk-1'] : [plugin, 'apiKey'], {
+      principal: { id: 'p1', name: '小林', kind: 'person', scopes, createdAt: 0, expiresAt: null },
+    }).then(
+      () => 'done',
+      (error: { code: string }) => error.code,
+    )
+  return { saved, as }
+}
+
+const MEMBER: Scope[] = [...ROLES.member]
+const OWNER: Scope[] = [...ROLES.owner]
 
 describe('plugins routes', () => {
   it.each([
@@ -60,5 +117,24 @@ describe('plugins routes', () => {
     ).toBe(outcome)
     expect(asked).toEqual([expect.objectContaining({ title: '生成配音后会超出预算', client: 'page' })])
     expect(entries.flatMap((e) => (e.actor === 'user' ? e.cost : []))).toEqual(cost)
+  })
+
+  it.each([
+    ['a cloud platform’s key with own', 'acme.cloud', MEMBER, 'done'],
+    ['a model site’s token with own', 'acme.site', MEMBER, 'done'],
+    ['an engine’s on this machine only with admin', 'acme.engine', MEMBER, 'forbidden'],
+    ['an engine’s on this machine with admin', 'acme.engine', OWNER, 'done'],
+    ['a backend’s that has not said where it runs only with admin', 'acme.later', MEMBER, 'forbidden'],
+  ] as const)('saves and hints at %s', async (_, plugin, scopes, outcome) => {
+    const { saved, as } = credentials()
+    expect([await as(scopes, 'saveCredential', plugin), await as(scopes, 'credentialHint', plugin)]).toEqual([outcome, outcome])
+    expect(saved).toEqual(outcome === 'done' ? [plugin] : [])
+  })
+
+  it('lets an editor neither save nor hint at any credential', async () => {
+    const { saved, as } = credentials()
+    expect(await as([...ROLES.editor], 'saveCredential', 'acme.cloud')).toBe('forbidden')
+    expect(await as([...ROLES.editor], 'credentialHint', 'acme.cloud')).toBe('forbidden')
+    expect(saved).toEqual([])
   })
 })

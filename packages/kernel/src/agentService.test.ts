@@ -514,10 +514,10 @@ describe('AgentService', () => {
             ],
           },
           client: 'tab',
-          scope: 'manage',
+          scope: 'own',
           origin: 'login',
         },
-        { field: { type: 'secret', title: 'API 密钥' }, client: 'tab', scope: 'manage', origin: 'login' },
+        { field: { type: 'secret', title: 'API 密钥' }, client: 'tab', scope: 'own', origin: 'login' },
       ])
     })
 

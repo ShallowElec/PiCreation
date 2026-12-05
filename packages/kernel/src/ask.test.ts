@@ -82,11 +82,11 @@ describe('Ask', () => {
   it('shows a question for a scope only to principals that hold it, and takes only their answer', async () => {
     const holder = (scopes: Scope[]): Principal => ({ id: scopes.join(), name: 'p', kind: 'person', scopes, createdAt: 0, expiresAt: null })
     const editor = holder(['view', 'edit', 'run'])
-    const { answer, id } = asked({ ...question, client: undefined, fields: {}, scope: 'manage' })
+    const { answer, id } = asked({ ...question, client: undefined, fields: {}, scope: 'admin' })
     expect(asks.pending(editor)).toEqual([])
     expect(() => asks.answer(id, { action: 'accept', values: {} }, 'tab-2', editor)).toThrow(expect.objectContaining({ code: 'refused' }))
-    expect(asks.pending(holder(['manage'])).map((a) => a.id)).toEqual([id])
-    asks.answer(id, { action: 'accept', values: {} }, 'tab-1', holder(['manage']))
+    expect(asks.pending(holder(['admin'])).map((a) => a.id)).toEqual([id])
+    asks.answer(id, { action: 'accept', values: {} }, 'tab-1', holder(['admin']))
     expect(await answer).toEqual({ action: 'accept', values: {} })
   })
 
@@ -155,7 +155,7 @@ describe('Ask', () => {
     ['the other way cannot carry it', {}, null],
     [
       'it is for a scope, which no one the other way holds',
-      { scope: 'manage' },
+      { scope: 'admin' },
       Promise.resolve({ action: 'accept', values: { count: 1 } }),
     ],
   ])('with no page, answers unavailable at once, showing nothing, when %s', async (_, request, answer) => {

@@ -57,7 +57,7 @@ const pressing = (chord: string): KeyEvent => {
 }
 /** The owner's page in `contexts`, whose token holds every scope a key may need. */
 const on = (...contexts: string[]) =>
-  Object.fromEntries([...contexts, 'scope.view', 'scope.edit', 'scope.run', 'scope.manage'].map((c) => [c, true]))
+  Object.fromEntries([...contexts, 'scope.view', 'scope.edit', 'scope.run', 'scope.own', 'scope.admin'].map((c) => [c, true]))
 const viewing = (...contexts: string[]) => Object.fromEntries([...contexts, 'scope.view'].map((c) => [c, true]))
 
 describe('matchKey', () => {

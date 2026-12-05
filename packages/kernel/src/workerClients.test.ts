@@ -21,7 +21,7 @@ async function command(...argv: string[]): Promise<string[]> {
 
 it.each<[string, string, string[]]>([
   ['a kernel client, which may only see the worker and run on it', 'kernel', ['view', 'run']],
-  ['an admin client, which may do anything', 'admin', ['view', 'edit', 'run', 'manage']],
+  ['an admin client, which may do anything', 'admin', ['view', 'edit', 'run', 'own', 'admin']],
 ])('lets in a token made at the command line as %s, keeping only its hash', async (_, kind, scopes) => {
   const [token = ''] = await command('add', '--kind', kind, '--name', '服务器')
   const principal = new WorkerClients(dir).verify(token)

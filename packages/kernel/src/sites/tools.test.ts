@@ -59,8 +59,8 @@ function setup() {
   return { tools, call, confirm, downloads }
 }
 
-it('lets only a caller that holds manage use either tool, as their calls need manage', () => {
-  expect(setup().tools.map((t) => [t.name, t.manage])).toEqual([
+it('lets only a caller that holds admin use either tool, as their calls need admin', () => {
+  expect(setup().tools.map((t) => [t.name, t.admin])).toEqual([
     ['find_model_on_site', true],
     ['download_model', true],
   ])

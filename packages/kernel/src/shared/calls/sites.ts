@@ -17,20 +17,20 @@ export const sitesCalls = {
   /**
    * The next step on the page `url` of the site `site`, from the answers so far (none at first): requests to fetch with
    * the site's session, the offer once all are answered, or none. With the site's token saved, the kernel fetches the
-   * requests itself and answers with the offer. `manage`, as the two calls below: the kernel fetches with the token
+   * requests itself and answers with the offer. `admin`, as the two calls below: the kernel fetches with the token
    * the owner saved for the site, and `downloadModel` fills the download queue and the library. Or `sites`, as for
    * `siteRules`, `siteOffer`, `downloadModel` and `captureDownload`: the browser extension's token holds that scope
    * only, and these five, which send a site's model page to the library, are all it may call.
    */
-  siteStep: call(['manage', 'sites'], z.string(), z.string(), answersSchema).returns<SiteStep>(),
+  siteStep: call(['admin', 'sites'], z.string(), z.string(), answersSchema).returns<SiteStep>(),
   /** What the page `url` offers, the kernel fetching the site's API itself, as for a pasted link. */
-  siteOffer: call(['manage', 'sites'], z.string()).returns<SiteStep>(),
+  siteOffer: call(['admin', 'sites'], z.string()).returns<SiteStep>(),
   /**
    * Downloads files of an offer into the library, by their ids, or one of its groups whole: never an address or a path
    * a caller names. `cookie` is the site's session cookies, sent only to the site when no token is saved for it.
    */
   downloadModel: call(
-    ['manage', 'sites'],
+    ['admin', 'sites'],
     z
       .strictObject({
         offer: z.string(),
@@ -46,7 +46,7 @@ export const sitesCalls = {
    * page's model's folder under the site's, and never over a file already there. `cookie` as for `downloadModel`.
    */
   captureDownload: call(
-    ['manage', 'sites'],
+    ['admin', 'sites'],
     z.strictObject({ site: z.string(), page: z.string(), url: z.string(), filename: z.string(), cookie: cookieSchema }),
   ).returns<ModelDownloadResult>(),
   /**
@@ -54,7 +54,7 @@ export const sitesCalls = {
    * does. For a model a recipe names that the library does not have. Only this call and `identifyModel` send a hash.
    */
   lookupModel: call(
-    'manage',
+    'admin',
     z
       .strictObject({
         sha256: z
@@ -72,22 +72,22 @@ export const sitesCalls = {
    * Adds a picture whose recipe is example `index` of offer `offer`, as one step that undo takes back, and queues the
    * models it was made with that the library lacks, from their sites; answers the picture's id and the downloads queued.
    * `cookie` is the site window's session cookies, sent as for `downloadModel` and only with a model from the example's
-   * own site. `manage`, as it fills the download queue, and `edit` too, as it changes the project.
+   * own site. `admin`, as it fills the download queue, and `edit` too, as it changes the project.
    */
-  reproduceExample: call('manage', z.string(), z.int().nonnegative(), cookieSchema).returns<{ node: string; queued: string[] }>(),
+  reproduceExample: call('admin', z.string(), z.int().nonnegative(), cookieSchema).returns<{ node: string; queued: string[] }>(),
   /** `lookupModel` for the library's model `id`, by its hash. */
-  identifyModel: call('manage', z.string()).returns<SiteOffer | null>(),
+  identifyModel: call('admin', z.string()).returns<SiteOffer | null>(),
   /**
    * Records that the library's model `id` is the model of offer `offer`, as the user confirmed what `identifyModel`
    * found: the offer's card merged into the model's, and its site, page, version and what the site names it by, so it is
    * checked for newer versions as a model downloaded from there is. Refused, changing nothing, once the offer expired.
    */
-  adoptSiteSource: call('manage', z.string(), z.string()).returns(),
+  adoptSiteSource: call('admin', z.string(), z.string()).returns(),
   /** Asks the sites the library's models came from for newer versions; what they have shows in `ModelsState.updates`. */
-  checkModelUpdates: call('manage').returns(),
+  checkModelUpdates: call('admin').returns(),
   /**
    * Signs the kernel out of the site `site`: removes the API token saved for it, and only that credential of its plugin.
    * A shell clears the site window's own session itself (`clearSiteSession`).
    */
-  clearSiteLogin: call('manage', z.string()).returns(),
+  clearSiteLogin: call('own', z.string()).returns(),
 } satisfies CallTable

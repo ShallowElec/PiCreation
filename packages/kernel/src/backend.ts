@@ -448,6 +448,14 @@ export class Backends {
   }
 
   /**
+   * Whether plugin `plugin` runs an engine on a machine: one of its backends is not at a cloud provider, or has not said
+   * yet. Its credentials are then the machine's, such as an engine's address and login, not a person's key.
+   */
+  runsEngine(plugin: string): boolean {
+    return this.#declared.some((d) => d.plugin === plugin && !this.#catalogs.get(d.id)?.cloud)
+  }
+
+  /**
    * Adds, or replaces, a backend of a remote machine, reached through `calls`, its machine's proxy, with what it offers
    * now: the proxy declares it with its last known catalog at once, so no run waits for it as for one starting.
    */

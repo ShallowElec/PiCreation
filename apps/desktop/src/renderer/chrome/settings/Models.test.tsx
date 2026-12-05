@@ -262,7 +262,7 @@ const offering = (backends: unknown[], machines: MachineInfo[] = []) => {
       runs: [],
       backend: { backends },
       preferences: { remoteMachines: machines.length > 0 },
-      principal: { scopes: ['view', 'manage'] },
+      principal: { scopes: ['view', 'own', 'admin'] },
     } as unknown as Session,
     { state: 'idle' },
   )
@@ -328,7 +328,7 @@ it('an empty library offers each way in: the recommended models, a folder to imp
     downloads: { downloads: [] },
     contributions: { entries: [] },
     preferences: { remoteMachines: false },
-    principal: { scopes: ['view', 'manage'] },
+    principal: { scopes: ['view', 'own', 'admin'] },
   }
   const shown = mount(<Models store={new Store(session as unknown as Session, { state: 'idle' })} />)
   await shown.settle()
@@ -351,7 +351,7 @@ it.each([
     downloads: { downloads: [] },
     contributions: { entries: [] },
     preferences: { remoteMachines: false },
-    principal: { scopes: ['view', 'manage'] },
+    principal: { scopes: ['view', 'own', 'admin'] },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   store.set({ place: where })
@@ -378,7 +378,7 @@ it('Escape on the 模型库 lets go of the selected models first, and leaves the
     downloads: { downloads: [] },
     contributions: { entries: [] },
     preferences: { remoteMachines: false },
-    principal: { scopes: ['view', 'manage'] },
+    principal: { scopes: ['view', 'own', 'admin'] },
   }
   // Held as the place holds it while it shows, which leaves on Escape when the keys are its own (places/Stage.tsx).
   const place = holdModal('place')

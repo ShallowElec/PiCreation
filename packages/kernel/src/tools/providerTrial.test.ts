@@ -243,7 +243,7 @@ describe('trial_provider', () => {
         title: 'Agent 想试用平台「pix」一次',
         accept: '试用一次',
         danger: true,
-        scope: 'manage',
+        scope: 'admin',
         client: 'tab-1',
         fields: {
           'credentials.apiKey': { type: 'secret', title: 'API 密钥' },
@@ -369,7 +369,7 @@ describe('propose_provider_install', () => {
       message: expect.stringContaining('按次付费：每次 US$0.04'),
       details: [{ type: 'link', url: 'https://docs.pix.example/api' }],
       danger: true,
-      scope: 'manage',
+      scope: 'admin',
       client: 'tab-1',
     })
     // Nothing holds the installed plugin to its hosts, so the question names where the key goes.
@@ -462,7 +462,7 @@ it('lists what a repair changes in a definition, a line a value, the models by t
 })
 
 it.each(['trial_provider', 'propose_provider_install'])(
-  'refuses %s to a caller without manage before asking or sending anything',
+  'refuses %s to a caller without admin before asking or sending anything',
   async (name) => {
     const { tools, questions, sent } = await setup()
     const registry = new ToolRegistry()

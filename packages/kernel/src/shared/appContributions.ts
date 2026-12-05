@@ -14,8 +14,8 @@ export const contributionId = (entry: Pick<Contribution, 'plugin' | 'id'>): stri
 /**
  * Each command the page offers only while its `when` holds; `scope.<scope>` holds while the page's token has that scope,
  * so a page is not offered what the kernel would refuse it: what a command's effect needs (edit or destructive need
- * `edit`, run needs `run`), and `manage` for what reaches the machine and the app. `presence` holds while someone else
- * has a page open on the project.
+ * `edit`, run needs `run`), `own` for the person's other projects and `admin` for the machine. `presence` holds while
+ * someone else has a page open on the project.
  */
 export const APP_COMMANDS = [
   { id: 'fitAll', title: '显示全部', category: '画布', effect: 'read' },
@@ -66,19 +66,19 @@ export const APP_COMMANDS = [
   { id: 'reviewLikedOnly', title: '只看喜欢的', category: '检阅', effect: 'read' },
   { id: 'reviewPick', title: '设为当前并返回画布', category: '检阅', effect: 'edit', when: 'scope.edit' },
   { id: 'reviewExport', title: '导出显示的结果', category: '检阅', effect: 'read' },
-  { id: 'library', title: '查看所有项目，或回到当前项目', category: '项目', effect: 'read', when: 'scope.manage' },
-  { id: 'openIsland', title: '打开所选项目', category: '项目', effect: 'read', when: 'scope.manage' },
-  { id: 'openElsewhere', title: '打开其他位置的项目…', effect: 'read', when: 'scope.manage' },
-  { id: 'importProject', title: '导入项目文件', effect: 'edit', when: 'scope.manage' },
+  { id: 'library', title: '查看所有项目，或回到当前项目', category: '项目', effect: 'read', when: 'scope.own' },
+  { id: 'openIsland', title: '打开所选项目', category: '项目', effect: 'read', when: 'scope.own' },
+  { id: 'openElsewhere', title: '打开其他位置的项目…', effect: 'read', when: 'scope.own' },
+  { id: 'importProject', title: '导入项目文件', effect: 'edit', when: 'scope.own' },
   { id: 'zoomMenu', title: '视图', effect: 'read' },
   { id: 'queue', title: '队列', effect: 'read' },
   { id: 'importRecipes', title: '导入配方', effect: 'edit', when: 'scope.edit' },
   { id: 'exportLiked', title: '导出全部喜欢的图', effect: 'read' },
-  { id: 'models', title: '模型库', effect: 'read', when: 'scope.manage' },
-  { id: 'engines', title: '引擎与平台', effect: 'read', when: 'scope.manage' },
-  { id: 'plugins', title: '插件', effect: 'read', when: 'scope.manage' },
-  { id: 'sites', title: '模型网站', effect: 'read', when: 'scope.manage' },
-  { id: 'logs', title: '引擎日志', effect: 'read', when: 'scope.manage' },
+  { id: 'models', title: '模型库', effect: 'read', when: 'scope.admin' },
+  { id: 'engines', title: '引擎与平台', effect: 'read', when: 'scope.admin' },
+  { id: 'plugins', title: '插件', effect: 'read', when: 'scope.admin' },
+  { id: 'sites', title: '模型网站', effect: 'read', when: 'scope.admin' },
+  { id: 'logs', title: '引擎日志', effect: 'read', when: 'scope.admin' },
   { id: 'settings', title: '设置', effect: 'read' },
   { id: 'presence', title: '在线', effect: 'read', when: 'presence' },
 ] as const satisfies NonNullable<Contributes['commands']>

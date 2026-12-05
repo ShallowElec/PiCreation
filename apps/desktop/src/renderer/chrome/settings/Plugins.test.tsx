@@ -1,6 +1,6 @@
 import type { AgentState } from '@picreation/kernel/shared/agent'
 import type { CatalogPlugin, Contribution, PluginCatalogInfo, PluginInfo, Session } from '@picreation/kernel/shared/api'
-import type { Scope } from '@picreation/kernel/shared/auth'
+import { ROLES, type Scope } from '@picreation/kernel/shared/auth'
 import { expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
@@ -44,7 +44,8 @@ const entry = (patch: Partial<CatalogPlugin> = {}): CatalogPlugin => ({
 const contribution = (kind: string, id: string, data: object): Contribution =>
   ({ plugin: 'acme.stamp', version: '1.0.0', enabled: true, builtIn: false, kind, id, data }) as Contribution
 
-const OWNER: Scope[] = ['view', 'edit', 'run', 'manage']
+const OWNER: Scope[] = [...ROLES.owner]
+const EDITOR: Scope[] = [...ROLES.editor]
 
 interface Page {
   catalog?: PluginCatalogInfo
@@ -80,7 +81,7 @@ function storeFor(
 /** The 插件 place at `where`, as the stage shows it, once the catalog has been read. */
 async function place(store: Store, where: Where) {
   store.set({ place: where })
-  const { list } = sectionsAt(where, sectionsOf(store.state.contributions.entries, true))
+  const { list } = sectionsAt(where, sectionsOf(store.state.contributions.entries, OWNER))
   const shown = mount(<PluginsPlace store={store} where={where} sections={list} />)
   await shown.settle()
   return shown
@@ -120,7 +121,7 @@ it('a plugin’s row opens its page, and the page goes back to the list', async 
   const shown = await place(store, INSTALLED)
   await shown.click('印章')
   expect(store.state.place).toEqual(PAGE)
-  shown.show(<PluginsPlace store={store} where={store.state.place} sections={sectionsAt(PAGE, sectionsOf([], true)).list} />)
+  shown.show(<PluginsPlace store={store} where={store.state.place} sections={sectionsAt(PAGE, sectionsOf([], OWNER)).list} />)
   expect(shown.text()).toContain('/data/installed-plugins/acme.stamp')
   await shown.click('全部插件')
   expect(store.state.place).toEqual(INSTALLED)
@@ -179,7 +180,7 @@ it('a plugin’s page slides in beside the list, which stays drawn until it has 
   const store = storeFor([plugin()])
   const shown = await place(store, INSTALLED)
   await shown.click('印章')
-  shown.show(<PluginsPlace store={store} where={store.state.place} sections={sectionsAt(PAGE, sectionsOf([], true)).list} />)
+  shown.show(<PluginsPlace store={store} where={store.state.place} sections={sectionsAt(PAGE, sectionsOf([], OWNER)).list} />)
   expect(shown.text()).toMatch(/已安装1.*全部插件/)
   await shown.fire('animationend', 'leaving')
   expect(shown.text()).not.toContain('已安装1')
@@ -206,7 +207,7 @@ it('a plugin’s setting that settings search finds opens the plugin’s page', 
   const store = storeFor([
     plugin({ credentials: [{ plugin: 'acme.stamp', key: 'token', type: 'secret', title: '印章令牌', saved: false }] }),
   ])
-  const [hit] = search('印章令牌', store.state, sectionsAt(INSTALLED, sectionsOf([], true)).list)
+  const [hit] = search('印章令牌', store.state, sectionsAt(INSTALLED, sectionsOf([], OWNER)).list)
   expect(hit?.where).toMatchObject(PAGE)
   const text = (await place(store, hit?.where ?? INSTALLED)).text()
   expect(text).toContain('标识')
@@ -286,7 +287,7 @@ it('the notice goes once the person has read it, and the kernel keeps that they 
   const shown = await place(store, INSTALLED)
   await shown.click('知道了')
   expect(saved).toHaveBeenCalledWith(expect.objectContaining({ pluginsNoticed: true }))
-  shown.show(<PluginsPlace store={store} where={INSTALLED} sections={sectionsAt(INSTALLED, sectionsOf([], true)).list} />)
+  shown.show(<PluginsPlace store={store} where={INSTALLED} sections={sectionsAt(INSTALLED, sectionsOf([], OWNER)).list} />)
   expect(shown.text()).not.toContain(NOTICE)
 })
 
@@ -342,9 +343,9 @@ const agent = (loggedIn: boolean): AgentState => ({
 const REPAIR = { repair: { docs: 'https://docs.pix.example', errors: ['平台拒绝了这个请求（HTTP 404）'] } }
 
 it.each<[string, Partial<PluginInfo>, { scopes?: Scope[]; agent?: AgentState | null }, string | undefined]>([
-  ['a page that manages plugins, with a provider logged in', REPAIR, { agent: agent(true) }, '让 Agent 修复（预计不超过 US$1.00）'],
+  ['a page that administers plugins, with a provider logged in', REPAIR, { agent: agent(true) }, '让 Agent 修复（预计不超过 US$1.00）'],
   ['with no provider logged in, as the way to log in', REPAIR, { agent: agent(false) }, '先登录模型提供方，再让 Agent 修复'],
-  ['no page that may not manage plugins', REPAIR, { scopes: ['view', 'edit', 'run'], agent: agent(true) }, undefined],
+  ['no page that may not administer plugins', REPAIR, { scopes: ['view', 'edit', 'run'], agent: agent(true) }, undefined],
   ['no page without the agent', REPAIR, {}, undefined],
 ])('a plugin that needs repair offers the agent’s repair to %s', async (_, patch, page, offered) => {
   const shown = await place(storeFor([plugin(patch)], page), INSTALLED)
@@ -353,9 +354,9 @@ it.each<[string, Partial<PluginInfo>, { scopes?: Scope[]; agent?: AgentState | n
   expect(shown.said().find((s) => s.includes('修复'))).toBe(offered)
 })
 
-it('a page that may not manage plugins is shown no plugins', async () => {
+it('a page that may not administer plugins is shown no plugins', async () => {
   const store = storeFor([plugin(REPAIR)], { scopes: ['view', 'edit', 'run'], agent: agent(true) })
-  const { list } = sectionsAt(INSTALLED, sectionsOf([], false))
+  const { list } = sectionsAt(INSTALLED, sectionsOf([], EDITOR))
   const shown = mount(<PluginsPlace store={store} where={INSTALLED} sections={list} />)
   await shown.settle()
   expect(shown.text()).toBe('')

@@ -858,7 +858,7 @@ export async function serve(kernel: Kernel, { host, port, nextFree, adminSecret,
       return json(res, 200, { id: await kernel.importImage(new Uint8Array(await body(req))) })
     }
     if (req.method === 'POST' && pathname === '/projects/import') {
-      if (!allowed(res, principal, 'manage')) return
+      if (!allowed(res, principal, 'own')) return
       // Refused before it is sent when the sender says how large it is. One that turns out larger is cut off at the
       // limit, which drops the connection: reading gigabytes more only to say no is worse.
       if (Number(req.headers['content-length']) > BUNDLE_LIMIT) return failCall(res, 413, 'invalid', TOO_LARGE_BUNDLE)
@@ -868,7 +868,7 @@ export async function serve(kernel: Kernel, { host, port, nextFree, adminSecret,
     // The project library's thumbnails are by the keys `listProjects` gives, so they need what it needs.
     const scope =
       first === 'library'
-        ? 'manage'
+        ? 'own'
         : ['events', 'assets', 'thumbs', 'export', 'previews', 'plugins', 'skills'].includes(first ?? '')
           ? 'view'
           : null

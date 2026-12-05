@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -42,7 +42,22 @@ it('takes the launch token as the owner, with every scope of the owner and no ex
   vi.useFakeTimers({ toFake: ['Date'] })
   const store = await principals()
   vi.setSystemTime(Date.now() + 10_000 * HOUR)
-  expect(store.verify(LAUNCH)).toMatchObject({ kind: 'owner', scopes: ['view', 'edit', 'run', 'manage'], expiresAt: null })
+  expect(store.verify(LAUNCH)).toMatchObject({ kind: 'owner', scopes: ['view', 'edit', 'run', 'own', 'admin'], expiresAt: null })
+})
+
+it('gives a token kept with manage own and admin in its place, writes that back once, and drops one with a scope it does not know', async () => {
+  const { principal, token } = await (await principals()).create(request(null))
+  const kept = JSON.parse(await readFile(file, 'utf8')) as { principals: { id: string; scopes: string[] }[] }
+  const old = { ...kept.principals[0], scopes: ['view', 'manage'] }
+  await writeFile(file, JSON.stringify({ principals: [old, { ...old, id: 'f'.repeat(16), scopes: ['view', 'publish'] }] }))
+  const warned: string[] = []
+  const store = new Principals(file, LAUNCH, (message) => warned.push(message))
+  await store.load()
+  expect(store.verify(token)).toMatchObject({ id: principal.id, scopes: ['view', 'own', 'admin'] })
+  expect(store.list().map((p) => p.id)).toEqual([principal.id])
+  expect(warned).toEqual([expect.stringContaining('publish')])
+  const written = JSON.parse(await readFile(file, 'utf8')) as typeof kept
+  expect(written.principals.map((p) => p.scopes)).toEqual([['view', 'own', 'admin']])
 })
 
 it('stores only hashes of tokens, readable by the user alone, which still verify after a restart', async () => {

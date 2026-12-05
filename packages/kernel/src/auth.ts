@@ -15,7 +15,7 @@ import { readFile } from 'node:fs/promises'
 import type { Actor, Effect } from '@picreation/core'
 import { writeAtomic } from './project'
 import type { TokenRequest } from './shared/admin'
-import { ROLES, type Needs, type Principal, type Scope } from './shared/auth'
+import { ROLES, SCOPES, type Needs, type Principal, type Scope } from './shared/auth'
 import { KernelError } from './shared/rpc'
 
 /** How often a token's last use is written down at most: a page makes many calls a second. */
@@ -51,7 +51,8 @@ const MISSING: Record<Scope, string> = {
   view: '这个访问链接不能查看项目。',
   edit: '只读访问，不能修改项目。',
   run: '这个访问链接不能生成图片。',
-  manage: '只有项目所有者能管理插件、设置、模型和本机文件。',
+  own: '只有所有者能打开其他项目、改设置、分享和登录 Agent。',
+  admin: '只有管理员能管理插件、引擎、模型、下载和远程机器。',
   sites: '这个访问链接不能把网站上的模型交给应用。',
 }
 
@@ -85,7 +86,7 @@ export class Principals {
   readonly #pairings = new Map<string, Pairing>()
   #saving = Promise.resolve()
 
-  /** `file` keeps the tokens made; `warn` hears a failed write of when one was last used, which costs nothing else. */
+  /** `file` keeps the tokens made; `warn` hears what costs nothing else: a failed write of when one was last used, a token dropped. */
   constructor(file: string, launchToken: string, warn: (message: string) => void) {
     this.#file = file
     this.#launch = Buffer.from(launchToken)
@@ -98,13 +99,30 @@ export class Principals {
     return this.#owner
   }
 
+  /**
+   * Reads the tokens made. One kept from before `manage` was split holds `own` and `admin` in its place, as that is
+   * what it could do; the file is written so once. One with a scope no longer known is dropped, said in the log, as it
+   * would be refused what it was made for anyway.
+   */
   async load(): Promise<void> {
     const text = await readFile(this.#file, 'utf8').catch((error: unknown) => {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
       throw error
     })
     if (text === null) return
-    for (const stored of (JSON.parse(text) as { principals: Stored[] }).principals) this.#stored.set(stored.id, stored)
+    let changed = false
+    for (const stored of (JSON.parse(text) as { principals: Stored[] }).principals) {
+      const scopes = [...new Set((stored.scopes as string[]).flatMap((s) => (s === 'manage' ? ['own', 'admin'] : [s])))]
+      changed ||= scopes.join() !== stored.scopes.join()
+      const unknown = scopes.filter((s) => !(SCOPES as readonly string[]).includes(s))
+      if (unknown.length) {
+        this.#warn(`dropped token ${stored.id} (${stored.name}): it names scopes no longer known, ${unknown.join(', ')}`)
+        changed = true
+        continue
+      }
+      this.#stored.set(stored.id, { ...stored, scopes: scopes as Scope[] })
+    }
+    if (changed) await this.#save()
   }
 
   /** Who holds `token`; null for one that is unknown, revoked or expired. */
