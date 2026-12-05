@@ -13,6 +13,7 @@ import type {
   BackendCatalog,
   CheckResult,
   Cost,
+  DownloadRequest,
   GenerateRequest,
   JobState,
   LibraryState,
@@ -25,7 +26,7 @@ import { z } from 'zod'
 import type { BackendCalls, Backends, Call } from '../backend'
 import type { HeldModel } from '../modelLibrary'
 import { RunFailure } from '../runs'
-import type { BackendInfo, GpuState, Plugins } from '../shared/api'
+import type { BackendInfo, GpuState, Plugins, ServerInfo } from '../shared/api'
 import {
   AWAY,
   AWAY_SUBMITTING,
@@ -39,9 +40,12 @@ import {
 import {
   inputsOf,
   mapInputs,
+  type Account,
   type IdleState,
   type JobList,
   type JobSummary,
+  type ServerState,
+  type ServerView,
   type WorkerHello,
   type WorkerState,
 } from '../shared/calls/worker'
@@ -195,6 +199,12 @@ export interface MachineDeps {
   approve(spend: Spend, by?: MachineCaller): Promise<void>
   /** The project budget, whose currency a rate counts toward only if it is the same. */
   budget(): Cost | null
+  /**
+   * The machine is the worker of the server this kernel runs on, which it is a kernel client of: it names the account
+   * of each job, file and download, reads `serverState` rather than the admin's `workerState`, and leaves the idle
+   * settings, mirrors and billing to the server's owner.
+   */
+  kernelClient?: boolean
 }
 
 /** Who asks to connect a machine, as the spend gate puts it down, and the page to ask. */
@@ -328,6 +338,23 @@ const idleSchema = z.object({
   shutdownAt: instant.nullable(),
   shutdown: z.object({ at: instant, failed: z.string().max(2000).optional() }).optional(),
 }) satisfies z.ZodType<IdleState>
+/** What a server's worker says the people using it see, which pages show as it is: anything else it sent is left out. */
+const serverViewSchema = z.object({
+  gpus: z.array(z.string().max(200)),
+  busy: z.boolean(),
+  queued: count,
+  positions: z.array(z.object({ account: z.string().max(100), position: count })),
+  disk: diskSchema,
+  downloads: z.array(
+    z.object({
+      name: z.string().max(500),
+      size: count.optional(),
+      received: count,
+      state: z.enum(['queued', 'running', 'paused', 'done', 'failed', 'cancelled', 'verifying']),
+      account: z.string().max(200).optional(),
+    }),
+  ),
+}) satisfies z.ZodType<ServerView>
 /** The worker's GPUs, which pages show as they are: names and figures only. */
 const gpuDevices = z.array(
   z.object({
@@ -361,8 +388,11 @@ function heldNow(before: HeldModel[], listed: ModelsState['models'], now: number
   return [...models.values(), ...gone]
 }
 
-/** The worker's backends that run on its machine, in the terms this kernel offers them in. */
-function knownOf(info: BackendInfo, plugins: Plugins | undefined): KnownBackend[] {
+/** Each plugin's version by its id, as the worker's plugins say. */
+const versionsOf = (plugins: Plugins): Record<string, string> => Object.fromEntries(plugins.plugins.map((p) => [p.id, p.version]))
+
+/** The worker's backends that run on its machine, in the terms this kernel offers them in, with its plugins' `versions`. */
+function knownOf(info: BackendInfo, versions: Record<string, string>): KnownBackend[] {
   // Its cloud platforms bill an account of the worker's from the worker's network, which is no use from here.
   return info.backends
     .filter((b) => !b.cloud && remoteBackend.safeParse(b).success)
@@ -370,7 +400,7 @@ function knownOf(info: BackendInfo, plugins: Plugins | undefined): KnownBackend[
       id: b.id,
       name: b.name,
       plugin: b.plugin,
-      version: plugins?.plugins.find((p) => p.id === b.plugin)?.version ?? '',
+      version: versions[b.plugin] ?? '',
       catalog: {
         ready: b.ready,
         ...(b.problem ? { problem: b.problem } : b.starting ? { problem: '远程机器上的后端还在启动' } : {}),
@@ -471,6 +501,11 @@ export class Machine {
   #bootedAt: number | null = null
   /** How often the machine was stopped or hidden, which a connect waiting for the spend gate checks it was not since. */
   #stops = 0
+  /** A server's worker's view, as last heard (`kernelClient`). */
+  #view: ServerView | null = null
+  /** The view is being asked for, and asked for again once that answers. */
+  #looking = false
+  #lookAgain = false
 
   constructor(record: MachineRecord, deps: MachineDeps) {
     const { session } = record
@@ -537,6 +572,11 @@ export class Machine {
       ...(this.#idle && connected ? { idle: this.#idle } : {}),
       ...(budget && shown.rate && shown.rate.currency !== budget.currency ? { budgetCounted: false as const } : {}),
     }
+  }
+
+  /** The server's worker as its people see it, for a machine that is one (`kernelClient`). */
+  serverInfo(): ServerInfo {
+    return { online: this.#connectedNow(), view: this.#view }
   }
 
   #connectedNow(): boolean {
@@ -841,7 +881,7 @@ export class Machine {
     await this.#flush(client)
     // Opened before the state is read, so no change after it is missed; one heard before the state answered is older.
     const events = await client.stream('/events')
-    let state: WorkerState | undefined
+    let state: { backend: BackendInfo; versions: Record<string, string> } | undefined
     let connected = false
     const follow = (async () => {
       for await (const { type, data } of events) {
@@ -863,10 +903,15 @@ export class Machine {
           this.#idleHeard(heard(idleSchema, data))
           continue
         }
+        // Without the places in line of this kernel's accounts, which only asking gives.
+        if (type === 'server') {
+          if (this.#d.kernelClient) this.#look(client)
+          continue
+        }
         if (type === 'backend') state = { ...state, backend: JSON.parse(data) as BackendInfo }
-        else if (type === 'plugins') state = { ...state, plugins: JSON.parse(data) as Plugins }
+        else if (type === 'plugins') state = { ...state, versions: versionsOf(JSON.parse(data) as Plugins) }
         else continue
-        this.#record = { ...this.#record, known: knownOf(state.backend, state.plugins) }
+        this.#record = { ...this.#record, known: knownOf(state.backend, state.versions) }
         this.#declare()
       }
     })()
@@ -874,13 +919,20 @@ export class Machine {
     follow.catch(() => undefined)
     try {
       // What a worker of another protocol says of its state may not read as this app's: its backends stay as last heard.
-      if (!incompatible) {
-        state = await client.call<WorkerState>('workerState', [])
-        this.#record = { ...this.#record, known: knownOf(state.backend, state.plugins) }
-        this.#gpus(state.gpu)
-        this.#hold(state.models.models, true)
-        this.#heardDownloads(state.downloads.downloads, state.downloads.net)
-        this.#idle = checked(idleSchema.nullable(), state.idle ?? null)
+      if (!incompatible && this.#d.kernelClient) {
+        const served = await client.call<ServerState>('serverState', [])
+        state = { backend: served.backend, versions: served.versions }
+        this.#record = { ...this.#record, known: knownOf(state.backend, state.versions) }
+        this.#hold(served.models, true)
+        this.#view = checked(serverViewSchema, served.view)
+      } else if (!incompatible) {
+        const worker = await client.call<WorkerState>('workerState', [])
+        state = { backend: worker.backend, versions: versionsOf(worker.plugins) }
+        this.#record = { ...this.#record, known: knownOf(state.backend, state.versions) }
+        this.#gpus(worker.gpu)
+        this.#hold(worker.models.models, true)
+        this.#heardDownloads(worker.downloads.downloads, worker.downloads.net)
+        this.#idle = checked(idleSchema.nullable(), worker.idle ?? null)
         // Settings changed while others were on their way are not sent by `settings` or `mirrorsChanged`, as there is no
         // client yet, so each pass sends what is set now. It ends on a pass whose mirror choice, checked last, needed no
         // sending: nothing was awaited after the idle settings were found current, so neither changed unsent.
@@ -893,7 +945,8 @@ export class Machine {
       connected = true
       this.#set({ state: 'connected' })
       this.#log(again ? 'reconnected' : 'connected')
-      this.#began()
+      // The server's owner pays for it, not the people using it.
+      if (!this.#d.kernelClient) this.#began()
       // The idle settings just sent undid a shutdown at the cap the worker was told of in this session.
       this.#capCheck()
       const update = this.#update
@@ -1073,6 +1126,47 @@ export class Machine {
     this.#d.shown()
   }
 
+  /** Asks the server's worker its view again, one ask at a time: one asked for meanwhile follows it. */
+  #look(client: WorkerClient): void {
+    if (this.#looking) {
+      this.#lookAgain = true
+      return
+    }
+    this.#looking = true
+    const look = async () => {
+      do {
+        this.#lookAgain = false
+        const { view } = await client.call<ServerState>('serverState', [])
+        this.#view = checked(serverViewSchema, view)
+        this.#d.shown()
+      } while (this.#lookAgain && this.#client === client)
+    }
+    void look()
+      .catch((error: unknown) => {
+        // A connection that went is found by the loop, which asks again once it is back.
+        if (!(error instanceof Unreachable))
+          this.#log(`could not read the server's state: ${error instanceof Error ? error.message : String(error)}`)
+      })
+      .finally(() => {
+        this.#looking = false
+      })
+  }
+
+  /**
+   * Who a call on the worker is for: the server's worker is told the account of each job, file and download; another
+   * machine's takes them all as its owner's. Refused, as a bug, for the server's without one.
+   */
+  #named(account: Account | undefined): Account[] {
+    if (!this.#d.kernelClient) return []
+    if (!account) throw new KernelError('invalid', '服务器上的任务、文件和下载要写明是谁的')
+    return [account]
+  }
+
+  /** Has the worker download `request` into its library for `account`; answers its id, or null when it holds the file. */
+  startDownload(client: WorkerClient, request: DownloadRequest, account: Account): Promise<string | null> {
+    return client.call<string | null>('downloadsStart', [request, ...this.#named(account)])
+  }
+
   /** The worker's idle time changed. */
   #idleHeard(idle: IdleState): void {
     this.#idle = idle
@@ -1226,9 +1320,10 @@ export class Machine {
     size: number,
     signal?: AbortSignal,
     sent?: (bytes: number) => void,
+    account?: Account,
   ): Promise<void> {
     const started = performance.now()
-    await client.put(sha256, file, size, signal, sent)
+    await client.put(sha256, file, size, signal, sent, account)
     const seconds = (performance.now() - started) / 1000
     if (size < TIMED_PUT || seconds <= 0) return
     this.#record = { ...this.#record, upload: size / seconds }
@@ -1466,6 +1561,7 @@ export class Machine {
         if (capped) throw new RunFailure(capped, [{ label: '提高上限', action: { kind: 'machineCard', machine: this.id } }])
         // A new run is refused at once while the machine is not connected; one handed over waits for it below.
         this.#connected()
+        this.#named(call.account)
         const key = randomUUID()
         // Kept before the submit, so a submit whose answer is lost, with the connection or as the kernel stops, is made
         // again under the same key, which gets the job the first made rather than a second.
@@ -1505,7 +1601,7 @@ export class Machine {
         }
         this.#submitting += 1
         try {
-          return await this.#submit(client, remote, request, key, signal)
+          return await this.#submit(client, remote, request, key, signal, call.account)
         } catch (error) {
           if (signal.aborted) throw signal.reason
           // Another computer took the machine over, so the worker made no job; connecting again finds out which.
@@ -1555,13 +1651,21 @@ export class Machine {
    * job. `signal` does not cut the submit itself short: the worker may make the job all the same, which is then known,
    * and cancelled rather than left running.
    */
-  async #submit(client: WorkerClient, remote: string, request: GenerateRequest, key: string, signal: AbortSignal): Promise<string> {
+  async #submit(
+    client: WorkerClient,
+    remote: string,
+    request: GenerateRequest,
+    key: string,
+    signal: AbortSignal,
+    account: Account | undefined,
+  ): Promise<string> {
+    const named = this.#named(account)
     const files = new Map<string, { sha256: string; size: number }>()
     for (const file of inputsOf(request)) if (!files.has(file)) files.set(file, await hashOf(file))
     const held = new Set(await client.call<string[]>('storeHas', [[...new Set([...files.values()].map((f) => f.sha256))]], signal))
     for (const [file, { sha256, size }] of files) {
       if (held.has(sha256)) continue
-      await this.put(client, sha256, file, size, signal)
+      await this.put(client, sha256, file, size, signal, undefined, named[0])
       held.add(sha256)
     }
     // The extension tells the worker what to name its copy, as a backend may know a format by it.
@@ -1570,7 +1674,7 @@ export class Machine {
       return `store:${files.get(file)?.sha256}${/^\.[a-z0-9]{1,10}$/.test(extension) ? extension : ''}`
     }
     const { dir: _dir, preview: _preview, ...asked } = mapInputs(request, stored)
-    const { job } = await client.call<{ job: string }>('jobsSubmit', [remote, asked, key])
+    const { job } = await client.call<{ job: string }>('jobsSubmit', [remote, asked, key, ...named])
     return job
   }
 

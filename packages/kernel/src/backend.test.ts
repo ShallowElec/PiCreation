@@ -5,6 +5,7 @@ import type { Capability, ControlChoice, Cost, GenerateRequest, LibraryState, Mo
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { OWNER } from './auth'
 import type { KeyCheck, UpdatePolicy } from './shared/api'
+import { OWNER as OWNER_ACCOUNT } from './shared/calls/worker'
 import { placesOf, type Input, type Recipe } from './shared/image'
 import type { Bitmap, Codec } from './edits'
 import { Backends, estimated, requestFor, type BackendCalls, type Call, type Job, type PluginCredentials, type TaskCall } from './backend'
@@ -1021,7 +1022,7 @@ describe('Backends', () => {
       const on = { ...recipe, model: 'm' }
       const checked = await backends.checkRedraw(on, OWNER, { width: side, height: side }, mask)
       const spec = { input: square(side), mask, prompt: '灯塔', strength: 0.3, seed: 7 }
-      const made = await backends.redraw(on, OWNER, spec, codec, new AbortController().signal, () => {})
+      const made = await backends.redraw(on, OWNER_ACCOUNT, spec, codec, new AbortController().signal, () => {})
       return { checked, made, requests: generate.mock.calls.map((c) => c[1]) }
     }
 
@@ -1103,7 +1104,7 @@ describe('Backends', () => {
         resize: async (_b, width, height) => ({ width, height, data: new Uint8Array(width * height * 4) }),
       }
       const spec = { input: picture, mask: null, prompt: '把天空换成黄昏', seed: 7 }
-      const [made] = await backends.instruct(recipe, OWNER, undefined, spec, codec, new AbortController().signal, () => {})
+      const [made] = await backends.instruct(recipe, OWNER_ACCOUNT, undefined, spec, codec, new AbortController().signal, () => {})
       const checked = await backends.checkInstruct(recipe, OWNER, undefined, picture, null)
       const sent = generate.mock.calls.map((c) => c[1])
       expect(sent.map((r) => [r.task, r.model, r.width, r.height, r.references?.length, r.prompt])).toEqual([

@@ -37,7 +37,7 @@ import { pluginsCalls } from './calls/plugins'
 import { projectCalls } from './calls/project'
 import { runtimesCalls } from './calls/runtimes'
 import { machinesCalls, type MachineInstallStep, type MachinesState } from './calls/machines'
-import type { IdleState } from './calls/worker'
+import type { IdleState, ServerView } from './calls/worker'
 import { sitesCalls } from './calls/sites'
 import { viewCalls } from './calls/view'
 import type { ExportProgress, ShareInfo } from './delivery'
@@ -584,6 +584,17 @@ export interface Session {
   server?: { name: string; role: 'owner' | 'member' }
   /** Something to tell the user once, when the page loads. */
   notice?: string
+  /** The server's worker, as `server` is on the channel; only a kernel that runs on one has it (`KernelOptions.clientOf`). */
+  serverState?: ServerInfo
+}
+
+/**
+ * The server's worker as its people see it: whether the kernel reaches it now, and what it last said of itself (none
+ * before it was first reached).
+ */
+export interface ServerInfo {
+  online: boolean
+  view: ServerView | null
 }
 
 /** What the `project` channel says when another project opened. */
@@ -748,6 +759,11 @@ export const EVENTS = {
   machineInstall: machine<MachineInstallStep>('admin'),
   /** A worker's idle time, for its client, after each change; a kernel that is no worker never sends it. */
   idle: machine<IdleState>('admin'),
+  /**
+   * The server's worker a kernel runs on, after it changed, which everyone at a page may see. A worker tells its clients
+   * the same at most once a second, with no account's places in line, as every client hears it alike.
+   */
+  server: machine<ServerInfo>('view'),
   /** The questions waiting for an answer, after one is asked or ends; each page shows those for it. */
   asks: person<PendingAsk[]>('edit'),
   /** A person's own preferences and defaults, after a page of theirs elsewhere changed them, as on a server's other kernels. */

@@ -19,6 +19,7 @@ import { writeAtomic } from './project'
 import type { RunOrigin } from './runs'
 import type { TokenRequest } from './shared/admin'
 import { ROLES, SCOPES, type Needs, type Principal, type Scope } from './shared/auth'
+import { OWNER as OWNER_ACCOUNT, type Account } from './shared/calls/worker'
 import { KernelError } from './shared/rpc'
 
 /** How often a token's last use is written down at most: a page makes many calls a second. */
@@ -86,6 +87,10 @@ export const OWNER = 'owner'
  * owner's, as everyone at a single-user kernel is the one person. An in-process caller, with none, is the owner too.
  */
 export const accountOf = (principal: Principal | undefined): string => principal?.account ?? OWNER
+
+/** The account `principal` acts for, with its name, as a server's worker is told whose a job or download is. */
+export const namedAccount = (principal: Principal | undefined): Account =>
+  principal?.account === undefined ? OWNER_ACCOUNT : { id: principal.account, name: principal.name }
 
 /** Whether `actor` is a person at a page, the owner (`user`) or anyone else (`user:<id>`), rather than an agent or the app. */
 export const isPerson = (actor: Actor): boolean => actor === 'user' || actor.startsWith('user:')

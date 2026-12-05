@@ -8,6 +8,7 @@ import { z } from 'zod'
 import type { RunProgress as Progress } from './backend'
 import type { Fix } from './gpu/fixes'
 import type { RunState } from './shared/api'
+import type { Account } from './shared/calls/worker'
 import { KernelError } from './shared/rpc'
 
 /**
@@ -51,6 +52,10 @@ export const originSchema = z.object({
   account: z.string().min(1).optional(),
   accountName: z.string().optional(),
 }) satisfies z.ZodType<RunOrigin>
+
+/** The account `origin` names, with its name, as a server's worker is told whose a run's calls are; none if it names none. */
+export const originAccount = (origin: RunOrigin | undefined): Account | undefined =>
+  origin?.account === undefined ? undefined : { id: origin.account, name: origin.accountName ?? origin.account }
 
 export interface RunHooks {
   /** The run for a node now, started by `origin`, or why it cannot run. */
