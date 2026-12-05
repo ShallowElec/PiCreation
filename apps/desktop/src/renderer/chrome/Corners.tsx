@@ -18,7 +18,8 @@
  * home (homes.ts), and the star keeps only the places. A rail at the left holds the tools (添加, 选择, 平移), the search,
  * the agent, liked only and the queue, undo and redo, and ⋯ for the rest, plugins' entries with it, opening its panels
  * beside it; the project is at the top left and the people and the money at the top right (TopClusters.tsx); the view
- * is the zoom pill's under the minimap (ViewMenu.tsx); and the agent's line grows along the bottom's middle.
+ * is the zoom pill's under the minimap (ViewMenu.tsx); the log is a part of 引擎与平台, whose icon counts its new
+ * lines; and the agent's line grows along the bottom's middle.
  */
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
@@ -51,6 +52,7 @@ import { homeOf, type Home } from './homes'
 import { ImportNotice } from './ImportNotice'
 import { LogPanel } from './LogPanel'
 import { SearchPanel } from './SearchPanel'
+import { ENGINE_LOGS } from './settings/Engine'
 import { SettingsText } from './settings/sections'
 import { SitesFlyout } from './SitesFlyout'
 import { PeopleCluster, ProjectCluster } from './TopClusters'
@@ -133,7 +135,9 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const openLogs = useStore(store, (s) => s.openLogs)
   useEffect(() => {
     if (!openLogs) return
-    setPanel('logs')
+    // On the 2D canvas the log is the engines place's.
+    if (store.state.preferences.canvas2d) store.set({ place: ENGINE_LOGS })
+    else setPanel('logs')
     store.set({ openLogs: false })
   }, [openLogs, store])
   const closeAgent = useCallback(() => setAgentOpen(false), [])
@@ -167,6 +171,8 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
 
   const updates = useStore(store, (s) => s.updates)
   const unseenLogs = useStore(store, (s) => s.unseenLogs)
+  const newLogs = canvas2d && unseenLogs > 0
+  const logMark = unseenLogs > 99 ? '99+' : String(unseenLogs)
   const downloads = useStore(store, (s) => s.downloads.downloads)
   const downloading = downloads.filter((d) => d.state === 'queued' || d.state === 'running' || d.state === 'verifying').length
   const stalled = downloads.some((d) => d.state === 'failed')
@@ -247,12 +253,17 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       ...(downloading ? { mark: String(downloading) } : stalled ? { mark: '!' } : {}),
       ...(stalled ? { bad: true } : {}),
     },
+    // On the 2D canvas the place holds the log too, so it counts the log's new lines and opens at them.
     engines: {
-      label: noBackend ? `${PLACE_NAMES.engines}：没有可用的引擎或平台` : PLACE_NAMES.engines,
+      label: noBackend
+        ? `${PLACE_NAMES.engines}：没有可用的引擎或平台`
+        : newLogs
+          ? `${PLACE_NAMES.engines}：${unseenLogs} 条新的提示或错误`
+          : PLACE_NAMES.engines,
       icon: <icon.Engine />,
-      onClick: () => again('engines'),
+      onClick: () => (newLogs ? store.set({ place: ENGINE_LOGS }) : again('engines')),
       on: place === 'engines',
-      ...(noBackend ? { mark: '!' } : {}),
+      ...(noBackend ? { mark: '!' } : newLogs ? { mark: logMark } : {}),
     },
     plugins: {
       label: repair ? `${PLACE_NAMES.plugins}：有插件需要处理` : PLACE_NAMES.plugins,
@@ -267,7 +278,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       icon: <icon.Log />,
       onClick: () => toggle('logs'),
       on: panel === 'logs',
-      ...(unseenLogs ? { mark: unseenLogs > 99 ? '99+' : String(unseenLogs) } : {}),
+      ...(unseenLogs ? { mark: logMark } : {}),
     },
     presence: {
       label: `在线 ${present.length} 人：${present.map((p) => p.name).join('、')}`,
@@ -413,8 +424,6 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     ),
     homes('history').map((item, i) => rowButton(item, i, true)),
   ].filter((group) => group.some(Boolean))
-  // A mark inside ⋯, such as the log's new errors, shows on ⋯ too.
-  const marked = more.find((item) => item.mark)
 
   return (
     <>
@@ -479,7 +488,6 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
               onClick={() => toggle('more')}
             >
               <icon.More />
-              {marked && <span className={marked.bad ? 'mark bad' : 'mark'}>{marked.mark}</span>}
             </button>
             {panels}
           </nav>
