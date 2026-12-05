@@ -1,5 +1,23 @@
-import { describe, expect, it } from 'vitest'
-import { nodeRelease, parseSshCommand, suggestDataDir } from './adding'
+import { existsSync } from 'node:fs'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
+import type { Connection } from '../ssh/command'
+import { MachineDrafts, nodeRelease, parseSshCommand, suggestDataDir } from './adding'
+import type { SshHome } from './ssh'
+
+/** Whether the app's key logs in to the machine being added; a refused one is what ssh says to a key it does not know. */
+let logsIn = true
+vi.mock(import('../ssh/command'), async (original) => {
+  const actual = await original()
+  const refused = new actual.SshError('auth', 255, 'Permission denied (publickey).')
+  return { ...actual, ssh: () => (logsIn ? Promise.resolve('') : Promise.reject(refused)) }
+})
+vi.mock(import('../ssh/hostKeys'), async (original) => ({
+  ...(await original()),
+  scanHostKeys: () => Promise.resolve([{ type: 'ssh-ed25519', key: 'AAAAC3NzaC1lZDI1NTE5AAAAIExample', fingerprint: 'SHA256:example' }]),
+}))
 
 describe('parseSshCommand', () => {
   it.each([
@@ -76,5 +94,46 @@ describe('suggestDataDir', () => {
     ['nothing when no disk takes writing', [disk('/', 30, false), disk('/dev/shm', 900, true, 'shm')], '', null],
   ])('suggests %s', (_, disks, home, dataDir) => {
     expect(suggestDataDir({ disks, home })).toBe(dataDir)
+  })
+})
+
+describe('MachineDrafts', () => {
+  it.each([
+    ['keeps the keys pinned for a trusted draft handed over to a server once the draft’s time is up', true, true],
+    ['forgets the keys pinned for a draft never trusted, which is not handed over', false, false],
+  ])('%s', async (_, trusted, kept) => {
+    const dir = await mkdtemp(join(tmpdir(), 'drafts-'))
+    let now = 0
+    const home = { knownHosts: (id: string) => join(dir, id), connection: async () => ({}) as Connection } as unknown as SshHome
+    const drafts = new MachineDrafts({
+      home,
+      machines: { add: () => Promise.reject(new Error('no machine is added here')) },
+      workerArgs: [],
+      probeUrls: async () => [],
+      node: () => Promise.reject(new Error('no Node is fetched here')),
+      bundle: () => Promise.reject(new Error('no bundle is made here')),
+      progress: () => undefined,
+      enabled: () => true,
+      now: () => now,
+    })
+    const target = { name: 'GPU', host: 'gpu.example', port: 22, user: 'root' }
+    try {
+      const { draft } = await drafts.scan(target)
+      logsIn = trusted
+      const trust = await drafts.trust(draft).then(
+        () => 'trusted',
+        (error: { code?: string }) => error.code,
+      )
+      expect(trust).toBe(trusted ? 'trusted' : 'refused')
+      drafts.release(draft)
+
+      now += 31 * 60_000
+      await drafts.scan(target)
+
+      expect(existsSync(home.knownHosts(draft))).toBe(kept)
+    } finally {
+      logsIn = true
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })
