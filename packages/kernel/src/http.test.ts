@@ -9,6 +9,7 @@ import { SKILLS_DIR } from '@picreation/agent/skills'
 import type { NodeRecord } from '@picreation/core'
 import sharp from 'sharp'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
 import { basePath, RPC_BODY_LIMIT, serve, type Server } from './http'
 import { FORMAT } from './formats'
 import { createKernel, type Kernel } from './kernel'
@@ -16,6 +17,7 @@ import { bindCalls } from './routes'
 import type { AskRequest, PendingAsk } from './shared/ask'
 import { ROLES, type Presence, type Principal, type Scope } from './shared/auth'
 import {
+  CALLS,
   PROTOCOL,
   type BackendInfo,
   type ContributionsState,
@@ -27,7 +29,7 @@ import {
 } from './shared/api'
 import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
 import { DEFAULT_NET } from './shared/prefs'
-import { call as defineCall, CLIENT_HEADER, KernelError } from './shared/rpc'
+import { call as defineCall, CLIENT_HEADER, KernelError, PATH_KEYWORD } from './shared/rpc'
 import { Unreachable } from './machines/client'
 
 const TOKEN = 'test-token'
@@ -80,6 +82,19 @@ beforeAll(async () => {
   await writeFile(
     join(dir, 'plugins', 'rules-only', 'rules.json'),
     JSON.stringify({ schemaVersion: 1, upstreams: [{ id: 'acme', name: 'Acme', match: ['https://acme.invalid/{path*}'] }], mirrors: [] }),
+  )
+  // Settings that name paths on the kernel's machine, which a person on a server may only point into their own folder.
+  await mkdir(join(dir, 'plugins', 'paths-only'))
+  await writeFile(
+    join(dir, 'plugins', 'paths-only', 'manifest.json'),
+    JSON.stringify({
+      schemaVersion: 2,
+      id: 'acme.paths-only',
+      version: '0.1.0',
+      name: '只有路径设置',
+      engines: { '@picreation/plugin-api': '^0.6.0' },
+      contributes: { settings: { workflow: { type: 'file', title: '工作流' }, models: { type: 'folders', title: '模型文件夹' } } },
+    }),
   )
   // Commands of each effect with no host code to handle them, so a call that passes the scope check answers unavailable.
   await mkdir(join(dir, 'plugins', 'commands-only'))
@@ -980,6 +995,56 @@ describe('a gateway naming the person a request is for', () => {
     const outside = await at(gated.url, TOKEN, person('小明', [...ROLES.member]), 'listFolder', tmpdir())
     const inside = await at(gated.url, TOKEN, person('小明', [...ROLES.member]), 'listFolder', dir)
     expect([outside.status, (outside.body as { error: string }).error, inside.status]).toEqual([422, '只能使用你自己的文件夹', 200])
+  })
+
+  const outside = join(tmpdir(), 'elsewhere')
+  /** Every call that takes a path on the kernel's machine, with that path outside the person's folder. */
+  const PATH_CALLS: [string, keyof typeof CALLS, unknown[]][] = [
+    ['adoptAssets', 'adoptAssets', [outside, []]],
+    [
+      'exportPictures',
+      'exportPictures',
+      [
+        { pictures: [{ node: 'n' }], format: 'png', quality: 90, size: { kind: 'original' }, naming: '{name}', metadata: false },
+        outside,
+        'job',
+      ],
+    ],
+    ['exportProject to a folder', 'exportProject', [{ folder: outside }]],
+    ['exportProject of a project', 'exportProject', [{ dir: outside }]],
+    ['importModels', 'importModels', [[outside]]],
+    ['importProject', 'importProject', [{ path: join(outside, 'x.picreation') }]],
+    ['installPlugin', 'installPlugin', [outside]],
+    ['listFolder', 'listFolder', [outside]],
+    ['moveModels', 'moveModels', [['m'], outside]],
+    ['moveProjects', 'moveProjects', [outside]],
+    ['openProject', 'openProject', [outside]],
+    ['renameProject', 'renameProject', ['新名字', outside]],
+    [
+      'saveSheet',
+      'saveSheet',
+      [{ pictures: [{ node: 'n' }], title: '', columns: 4, tile: 256, background: 'dark', format: 'png' }, outside],
+    ],
+    ['savePluginSetting of a file', 'savePluginSetting', ['acme.paths-only', 'workflow', join(outside, 'flow.json')]],
+    ['savePluginSetting of folders', 'savePluginSetting', ['acme.paths-only', 'models', [dir, outside]]],
+    ['setDownloadFolder', 'setDownloadFolder', [outside]],
+    ['trashProject', 'trashProject', [outside]],
+  ]
+  /** Calls that take a path only to drop it from a list, touching no file. */
+  const LIST_ONLY: (keyof typeof CALLS)[] = ['forgetModels', 'forgetProject']
+
+  it.each(PATH_CALLS)('keeps the person to their own folder in %s', async (_, name, args) => {
+    const { status, body } = await at(gated.url, TOKEN, person('小明', [...ROLES.owner]), name, ...args)
+    expect([status, (body as { error: string }).error]).toEqual([422, '只能使用你自己的文件夹'])
+  })
+
+  it('has every call that takes a path keep the person to their own folder', () => {
+    const takePaths = Object.entries(CALLS)
+      .filter(([, def]) => JSON.stringify(z.toJSONSchema(def.args, { io: 'input', unrepresentable: 'any' })).includes(PATH_KEYWORD))
+      .map(([name]) => name)
+    const checked = new Set<string>([...PATH_CALLS.map(([, name]) => name), ...LIST_ONLY])
+    expect(takePaths.length).toBeGreaterThan(0)
+    expect(takePaths.filter((name) => !checked.has(name))).toEqual([])
   })
 
   it('starts the person browsing in their own folder', async () => {
