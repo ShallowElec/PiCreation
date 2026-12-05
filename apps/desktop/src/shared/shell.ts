@@ -71,6 +71,8 @@ export interface ServerView {
   url: string
   /** The account this desktop is signed in as there. */
   account: { name: string; role: 'owner' | 'member' }
+  /** The SSH login it is reached through, for one reached over SSH. */
+  ssh?: { host: string; port: number; user: string }
   problem?: ServerProblem
 }
 
@@ -91,6 +93,14 @@ export type ServerAdded =
   /** The certificate is not the one the invite names; nothing was sent. */
   | { state: 'mismatch'; expected: string; presented: string }
 
+/** An SSH login to a server, its host keys pinned under `alias`. */
+export interface SshLogin {
+  alias: string
+  host: string
+  port: number
+  user: string
+}
+
 /** The servers, as the window on this machine's kernel manages them. */
 export interface Servers {
   list(): Promise<ServersState>
@@ -99,6 +109,12 @@ export interface Servers {
   choose(id: string | null): Promise<void>
   /** Signs this desktop in with a pasted invite: its link, code and fingerprint; `trust` is a presented one accepted. */
   add(invite: string, trust?: string): Promise<ServerAdded>
+  /**
+   * Signs this desktop in with a pasted invite to a server reached over SSH as `login`, whose host keys the user
+   * compared and trusted under draft `login.alias` (`machineScan`, `machineTrust`); its gateway listens on the port of
+   * the invite's link on the server's own loopback.
+   */
+  addSsh(invite: string, login: SshLogin): Promise<string>
   /** Signs this desktop out of server `id` and forgets it; false when the server could not be told. */
   remove(id: string): Promise<boolean>
   /** Pins the certificate server `id` presents now, once `typed` is its first group. */
@@ -218,6 +234,7 @@ export const shellChannels = {
   serverStatus: 'servers:status',
   chooseServer: 'servers:choose',
   addServer: 'servers:add',
+  addSshServer: 'servers:add-ssh',
   removeServer: 'servers:remove',
   trustServer: 'servers:trust',
   openExternal: 'server:open-external',

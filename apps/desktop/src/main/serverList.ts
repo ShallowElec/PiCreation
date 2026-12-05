@@ -5,13 +5,19 @@
  */
 import { createHash, randomBytes, X509Certificate } from 'node:crypto'
 import { readFile, rename, writeFile } from 'node:fs/promises'
+import type { SshServer } from '@picreation/kernel/shared/calls/machines'
 import { spkiPin } from '@picreation/kernel/shared/gateway'
 import type { ServerProblem, ServersState } from '../shared/shell'
 
 export interface ServerEntry {
   id: string
-  /** Its origin: `https:`, or `http:` on this machine's loopback only, where nothing crosses a network. */
+  /**
+   * Its origin: `https:`, or `http:` on this machine's loopback only, where nothing crosses a network; for a server
+   * reached over SSH, the local end of its tunnel, which moves when that port is taken.
+   */
   url: string
+  /** Reached through a tunnel this machine's kernel keeps open (`sshTunnel`), whose host key check stands for a pin. */
+  ssh?: SshServer
   name: string
   /** The pin its certificate must match; none when a public authority vouches for it, or over loopback HTTP. */
   spki?: string
@@ -126,18 +132,23 @@ export class ServerList {
   view(problems: ReadonlyMap<string, ServerProblem>): ServersState {
     return {
       current: this.#kept.current,
-      servers: this.#kept.servers.map(({ id, name, url, account }) => {
+      servers: this.#kept.servers.map(({ id, name, url, account, ssh }) => {
         const problem = problems.get(id)
-        return { id, name, url, account: { name: account.name, role: account.role }, ...(problem && { problem }) }
+        const at = ssh && { ssh: { host: ssh.host, port: ssh.port, user: ssh.user } }
+        return { id, name, url, account: { name: account.name, role: account.role }, ...at, ...(problem && { problem }) }
       }),
     }
   }
 
-  /** Keeps a server signed in to with `token`; one already listed at the same address is replaced and keeps its id. */
+  /**
+   * Keeps a server signed in to with `token`; one already listed at the same address, or behind the same SSH login and
+   * port, is replaced and keeps its id.
+   */
   async add(server: Omit<ServerEntry, 'id' | 'deviceId' | 'sealed'>, token: string): Promise<ServerEntry> {
     const deviceId = TOKEN.exec(token)?.[1]
     if (!deviceId) throw new Error('服务器给的设备令牌格式不对')
-    const before = this.#kept.servers.find((s) => s.url === server.url)
+    const at = ({ url, ssh }: Pick<ServerEntry, 'url' | 'ssh'>) => (ssh ? `ssh://${ssh.user}@${ssh.host}:${ssh.port}/${ssh.remote}` : url)
+    const before = this.#kept.servers.find((s) => at(s) === at(server))
     const entry: ServerEntry = {
       ...server,
       id: before?.id ?? randomBytes(8).toString('hex'),
@@ -163,6 +174,15 @@ export class ServerList {
     const pinned = { ...entry, spki }
     await this.#save({ ...this.#kept, servers: this.#kept.servers.map((s) => (s === entry ? pinned : s)) })
     return pinned
+  }
+
+  /** Moves server `id`, reached over SSH, to `url`, its tunnel's local end now. */
+  async move(id: string, url: string): Promise<ServerEntry> {
+    const entry = this.get(id)
+    if (!entry) throw new Error('没有这台服务器')
+    const moved = { ...entry, url }
+    await this.#save({ ...this.#kept, servers: this.#kept.servers.map((s) => (s === entry ? moved : s)) })
+    return moved
   }
 
   async remove(id: string): Promise<void> {

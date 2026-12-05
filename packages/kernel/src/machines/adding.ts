@@ -269,6 +269,14 @@ export class MachineDrafts {
     draft.trusted = true
   }
 
+  /**
+   * Hands trusted draft `id` over to a server reached over SSH (`ServerTunnels`), whose keys stay pinned under its id
+   * once it is no draft to expire; nothing for any other id.
+   */
+  release(id: string): void {
+    if (this.#drafts.get(id)?.trusted) this.#drafts.delete(id)
+  }
+
   async #trusted(id: string): Promise<Draft> {
     const draft = await this.#draft(id)
     if (!draft.trusted) throw new KernelError('refused', '先信任这台机器')

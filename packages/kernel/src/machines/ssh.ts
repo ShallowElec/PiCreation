@@ -55,6 +55,11 @@ export class SshHome {
     return this.#running
   }
 
+  /** A path for a socket named `name` in the private folder, where no other user may connect. */
+  async socket(name: string): Promise<string> {
+    return join((await this.#started()).folder.dir, name)
+  }
+
   /** The app's key as a line of a server's `~/.ssh/authorized_keys`. */
   async authorizedKey(): Promise<string> {
     return authorizedKey((await this.#started()).key)

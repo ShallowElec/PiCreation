@@ -1,9 +1,9 @@
 /**
- * This machine's kernel while the window moves between it and servers. A window on a server needs nothing of it, so it
- * stops there unless something else relies on it: the browser extension or an external agent paired to it, a device
- * reaching it over remote access, a remote machine that would go on billing with no kernel to turn it off (what
- * quitting asks about, `quitGuard.ts`), or work under way that stopping would cut short: a run, an agent turn or a
- * download. It starts again before the window comes back to 本机.
+ * This machine's kernel while the window moves between it and servers. A window on a server needs nothing of it but
+ * the tunnel to one reached over SSH, so on any other it stops unless something else relies on it: the browser extension
+ * or an external agent paired to it, a device reaching it over remote access, a remote machine that would go on billing
+ * with no kernel to turn it off (what quitting asks about, `quitGuard.ts`), or work under way that stopping would cut
+ * short: a run, an agent turn or a download. It starts again before the window comes back to 本机.
  */
 import type { Work } from '@picreation/kernel/shared/admin'
 import type { Principal } from '@picreation/kernel/shared/auth'
@@ -36,7 +36,7 @@ export interface KernelDeps {
   start(): Promise<void>
   /** Stops the kernel after its last save; resolves once it exited. */
   stop(): Promise<void>
-  /** Whether the window shows a server now. */
+  /** Whether the window shows a server now that it reaches without the kernel. */
   onServer(): boolean
   reliance(): Promise<Reliance>
   log(message: string): void

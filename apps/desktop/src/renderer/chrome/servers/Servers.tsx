@@ -1,12 +1,17 @@
 /**
  * 服务器, the desktop app's place for where the window works: 本机, this machine's own kernel, or a server signed in to
  * with an invite, each with how it answers. Choosing one moves the window there. Only the window on this machine sees
- * and manages the servers; a server's own page offers the way back to 本机 alone.
+ * and manages the servers; a server's own page offers the way back to 本机 alone. A server may be reached over SSH
+ * instead of over the network: its host keys are compared and the app's key installed as for a machine, through this
+ * machine's kernel, which then keeps the tunnel.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { HostKeyInfo, SshTarget } from '@picreation/kernel/shared/calls/machines'
 import type { ServerAdded, ServerProblem, Servers, ServerStatus, ServersState, ServerView } from '../../../shared/shell'
 import * as act from '../../actions'
-import { IconButton, Machine, Monitor, Trash } from '../../icons'
+import { api } from '../../bridge'
+import { Choice } from '../../canvas/controls'
+import { IconButton, Machine, Monitor, Terminal, Trash } from '../../icons'
 import { backToLocal, servers } from '../../shell'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
@@ -161,10 +166,11 @@ function ServerRow({
     <>
       <Row
         label={server.name}
-        note={<span className="ui-mono">{server.url}</span>}
+        note={<span className="ui-mono">{server.ssh ? `${server.ssh.user}@${server.ssh.host}:${server.ssh.port}` : server.url}</span>}
         detail={
           <span className="engine-chips">
             <Status tone={tone}>{text}</Status>
+            {server.ssh && <Chip icon={<Terminal />}>SSH</Chip>}
             <Chip icon={<Machine size={14} />}>{server.account.name}</Chip>
             <Chip>{ROLE[server.account.role]}</Chip>
           </span>
@@ -260,8 +266,153 @@ function Trouble({
   )
 }
 
-/** 连接服务器: an invite pasted, its certificate checked or compared, then the window moves to the server. */
+/** 连接服务器: by an invite over the network, or over SSH. */
 function AddServer({ manage, choose }: { manage: Servers; choose: Choose }) {
+  const [via, setVia] = useState('network')
+  return (
+    <Group title="连接服务器" note="粘贴服务器所有者发来的邀请。服务器只在它自己的 127.0.0.1 上监听时，用 SSH 登录它来连接。">
+      <Choice
+        value={via}
+        options={[
+          { value: 'network', label: '邀请链接' },
+          { value: 'ssh', label: '通过 SSH' },
+        ]}
+        onChange={setVia}
+      />
+      {via === 'ssh' ? <AddSshServer manage={manage} choose={choose} /> : <AddNetworkServer manage={manage} choose={choose} />}
+    </Group>
+  )
+}
+
+/** The invite as pasted: its link, its code, and the certificate's fingerprint if it has one. */
+function InviteField({ text, busy, onChange }: { text: string; busy: boolean; onChange(text: string): void }) {
+  return (
+    <label className="add-input">
+      <span className="add-field-label">邀请</span>
+      <textarea
+        className="ui-mono"
+        rows={4}
+        value={text}
+        placeholder={'https://服务器地址/i/…\n验证码  123456\n证书指纹  ABCD-…'}
+        spellCheck={false}
+        disabled={busy}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </label>
+  )
+}
+
+/**
+ * Over SSH: the ssh command read and the server's host keys shown to compare, the password once if the app's key is not
+ * there yet, then the invite, whose link names the gateway's port on the server.
+ */
+function AddSshServer({ manage, choose }: { manage: Servers; choose: Choose }) {
+  const [command, setCommand] = useState('')
+  const [scan, setScan] = useState<{ target: SshTarget; draft: string; keys: HostKeyInfo[] } | null>(null)
+  const [password, setPassword] = useState('')
+  const [same, setSame] = useState(false)
+  // Trusting twice would find the draft gone once a tunnel took it, so a retry after a wrong code skips it.
+  const [trusted, setTrusted] = useState(false)
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const run = (step: () => Promise<void>) => {
+    setBusy(true)
+    setError(null)
+    step()
+      .catch((e: unknown) => setError(act.reason(e)))
+      .finally(() => setBusy(false))
+  }
+  const read = () =>
+    run(async () => {
+      const target = await api.machineParse(command)
+      const found = await api.machineScan({ name: target.host, host: target.host, port: target.port, user: target.user })
+      setScan({ target, ...found })
+      setSame(false)
+      setTrusted(false)
+    })
+  const connect = (found: NonNullable<typeof scan>) =>
+    run(async () => {
+      if (!trusted) {
+        await api.machineTrust(found.draft, password || undefined)
+        setPassword('')
+        setTrusted(true)
+      }
+      const { host, port, user } = found.target
+      choose(await manage.addSsh(text, { alias: found.draft, host, port, user }))
+    })
+  return (
+    <div className="add-keys">
+      <label className="add-input">
+        <span className="add-field-label">SSH 登录命令</span>
+        <span className="add-input-box">
+          <Terminal />
+          <input
+            className="ui-mono"
+            value={command}
+            placeholder="ssh -p 22 root@主机"
+            spellCheck={false}
+            autoComplete="off"
+            disabled={busy}
+            onChange={(e) => {
+              setCommand(e.target.value)
+              setScan(null)
+            }}
+          />
+        </span>
+      </label>
+      {scan ? (
+        <>
+          <span className="add-field-label">主机指纹</span>
+          <span className="engine-chips">
+            {scan.keys.map((k) => (
+              <Chip key={k.fingerprint}>
+                <span>{k.type}</span>
+                <span className="ui-mono">{k.fingerprint}</span>
+              </Chip>
+            ))}
+          </span>
+          <label className="add-confirm">
+            <Switch checked={same} label="指纹和服务器上看到的一致" disabled={busy || trusted} onChange={setSame} />
+            指纹和服务器上看到的一致
+          </label>
+          {!trusted && (
+            <label className="add-input">
+              <span className="add-field-label">密码</span>
+              <span className="add-input-box">
+                <input
+                  type="password"
+                  value={password}
+                  placeholder="这台电脑的密钥还没装到服务器上时才需要"
+                  autoComplete="off"
+                  disabled={busy}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+                <Chip>只用一次</Chip>
+              </span>
+            </label>
+          )}
+          <InviteField text={text} busy={busy} onChange={setText} />
+        </>
+      ) : null}
+      <Problem text={error} />
+      <div className="add-actions">
+        {scan ? (
+          <button className="pill primary" disabled={!same || !text.trim() || busy} onClick={() => connect(scan)}>
+            {busy ? '正在连接…' : '信任并连接'}
+          </button>
+        ) : (
+          <button className="pill primary" disabled={!command.trim() || busy} onClick={read}>
+            {busy ? '正在读取…' : '读取主机指纹'}
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** Over the network: an invite pasted, its certificate checked or compared, then the window moves to the server. */
+function AddNetworkServer({ manage, choose }: { manage: Servers; choose: Choose }) {
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [asked, setAsked] = useState<Exclude<ServerAdded, { state: 'added' }> | null>(null)
@@ -281,61 +432,52 @@ function AddServer({ manage, choose }: { manage: Servers; choose: Choose }) {
       .finally(() => setBusy(false))
   }
   return (
-    <Group title="连接服务器" note="粘贴服务器所有者发来的邀请：链接、六位验证码，以及证书指纹（如果有）。">
-      <div className="add-keys">
-        <label className="add-input">
-          <span className="add-field-label">邀请</span>
-          <textarea
-            className="ui-mono"
-            rows={4}
-            value={text}
-            placeholder={'https://服务器地址/i/…\n验证码  123456\n证书指纹  ABCD-…'}
-            spellCheck={false}
-            disabled={busy}
-            onChange={(e) => {
-              setText(e.target.value)
-              setAsked(null)
-            }}
-          />
-        </label>
-        {asked?.state === 'trust' && (
-          <>
-            <p className="quiet">这台服务器用的是自签证书，邀请里没有它的指纹。请向所有者核对下面的指纹，一致再信任。</p>
+    <div className="add-keys">
+      <InviteField
+        text={text}
+        busy={busy}
+        onChange={(changed) => {
+          setText(changed)
+          setAsked(null)
+        }}
+      />
+      {asked?.state === 'trust' && (
+        <>
+          <p className="quiet">这台服务器用的是自签证书，邀请里没有它的指纹。请向所有者核对下面的指纹，一致再信任。</p>
+          <Stat label="服务器出示的指纹" mono>
+            {asked.presented}
+          </Stat>
+          <label className="add-confirm">
+            <Switch checked={same} label="指纹和所有者给的一致" onChange={setSame} />
+            指纹和所有者给的一致
+          </label>
+        </>
+      )}
+      {asked?.state === 'mismatch' && (
+        <>
+          <Problem text="服务器出示的证书和邀请里的指纹不一致，没有连接。请向所有者核对邀请。" />
+          <span className="engine-chips">
+            <Stat label="邀请里的指纹" mono>
+              {asked.expected}
+            </Stat>
             <Stat label="服务器出示的指纹" mono>
               {asked.presented}
             </Stat>
-            <label className="add-confirm">
-              <Switch checked={same} label="指纹和所有者给的一致" onChange={setSame} />
-              指纹和所有者给的一致
-            </label>
-          </>
+          </span>
+        </>
+      )}
+      <Problem text={error} />
+      <div className="add-actions">
+        {asked?.state === 'trust' ? (
+          <button className="pill primary" disabled={!same || busy} onClick={() => add(asked.presented)}>
+            {busy ? '正在连接…' : '信任并连接'}
+          </button>
+        ) : (
+          <button className="pill primary" disabled={!text.trim() || busy} onClick={() => add()}>
+            {busy ? '正在连接…' : '连接'}
+          </button>
         )}
-        {asked?.state === 'mismatch' && (
-          <>
-            <Problem text="服务器出示的证书和邀请里的指纹不一致，没有连接。请向所有者核对邀请。" />
-            <span className="engine-chips">
-              <Stat label="邀请里的指纹" mono>
-                {asked.expected}
-              </Stat>
-              <Stat label="服务器出示的指纹" mono>
-                {asked.presented}
-              </Stat>
-            </span>
-          </>
-        )}
-        <Problem text={error} />
-        <div className="add-actions">
-          {asked?.state === 'trust' ? (
-            <button className="pill primary" disabled={!same || busy} onClick={() => add(asked.presented)}>
-              {busy ? '正在连接…' : '信任并连接'}
-            </button>
-          ) : (
-            <button className="pill primary" disabled={!text.trim() || busy} onClick={() => add()}>
-              {busy ? '正在连接…' : '连接'}
-            </button>
-          )}
-        </div>
       </div>
-    </Group>
+    </div>
   )
 }
