@@ -1,8 +1,9 @@
 /**
  * The 引擎与平台 place: the machine's GPU, a card for each backend that runs on this machine, for each remote machine
- * while the preference `remoteMachines` is on, and for each cloud platform, what the project spent and may spend, and
- * the runtimes the engines share. Ready cards come first; each card that is not ready says what to do next. Adding a
- * machine takes the place's page over until it is done.
+ * while the preference `remoteMachines` is on, and for each cloud platform, what the project spent and may spend, the
+ * runtimes the engines share, and on the 2D canvas the whole log, which has no other home there. Ready cards come
+ * first; each card that is not ready says what to do next. Adding a machine takes the place's page over until it is
+ * done.
  */
 import { useCallback, useState, type ClipboardEvent } from 'react'
 import type { ProjectDocument } from '@picreation/core'
@@ -16,7 +17,7 @@ import { Choice } from '../../canvas/controls'
 import { Again, Close, Engine as EngineIcon, Eye, IconButton, Log, Settings, Trash } from '../../icons'
 import { isEnter } from '../../keys'
 import { pasteText } from '../../labels'
-import { placeAt } from '../../places/places'
+import { placeAt, type Where } from '../../places/places'
 import { Reveal } from '../Reveal'
 import { holds, useStore, type Store } from '../../store'
 import { Card, Chip, Empty, Stat, Status, Unavailable, type Tone } from '../../ui/labels'
@@ -98,6 +99,9 @@ export function monthSpent(doc: ProjectDocument, backend: string, now: Date): Co
   )
 }
 
+/** The whole log at the foot of the place on the 2D canvas, where the place's count of new lines and a page's error lead. */
+export const ENGINE_LOGS: Where = { ...placeAt('engine'), setting: 'logs' }
+
 /**
  * 引擎与平台. A page without `admin` is a person on someone else's machine: it shows only the cloud platforms, with that
  * person's own keys, checks, balances and spend; the machine's engines, remote machines and runtimes are the owner's.
@@ -112,6 +116,7 @@ export function Engines({ store }: { store: Store }) {
   const wanted = useStore(store, (s) => s.place.plugin)
   const inView = useCallback((el: HTMLElement | null) => el?.scrollIntoView({ block: 'nearest' }), [])
   const remote = useStore(store, (s) => s.preferences.remoteMachines)
+  const canvas2d = useStore(store, (s) => s.preferences.canvas2d)
   const [adding, setAdding] = useState(false)
   // A machine's backends show on its own card, not as this machine's engines.
   const local = readyFirst(
@@ -179,6 +184,14 @@ export function Engines({ store }: { store: Store }) {
             引擎共用的运行环境由应用统一提供：优先使用本机已安装的版本，缺失时才下载，下载内容只保存在 PiCreation 的数据文件夹中。
           </p>
           <ComponentList store={store} />
+        </section>
+      )}
+      {/* The kernel's lines and the page's errors belong to no engine's card, so the log in full has a part of its own. */}
+      {mayAdmin && canvas2d && (
+        <section className="engines-part" aria-label="日志">
+          <div className="engine-log" data-setting={ENGINE_LOGS.setting}>
+            <LogPanel store={store} />
+          </div>
         </section>
       )}
     </>

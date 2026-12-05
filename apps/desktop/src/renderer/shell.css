@@ -68,7 +68,9 @@ button:disabled {
 }
 
 .canvas.panning,
-.canvas.panning * {
+.canvas.panning *,
+.canvas.pan-tool,
+.canvas.pan-tool * {
   cursor: grab !important;
 }
 
@@ -5533,6 +5535,7 @@ input.frame-name {
 .canvas.editing .frame,
 .canvas.editing .bar-anchor,
 .canvas.editing .minimap,
+.canvas.editing .zoom-cluster,
 .canvas.editing .node .port,
 .canvas.editing .node .below {
   opacity: 0;
@@ -6412,12 +6415,14 @@ input.frame-name {
 .canvas.comparing .frame,
 .canvas.comparing .bar-anchor,
 .canvas.comparing .minimap,
+.canvas.comparing .zoom-cluster,
 .canvas.reviewing .node,
 .canvas.reviewing .edges,
 .canvas.reviewing .edge-chip,
 .canvas.reviewing .frame,
 .canvas.reviewing .bar-anchor,
-.canvas.reviewing .minimap {
+.canvas.reviewing .minimap,
+.canvas.reviewing .zoom-cluster {
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--sr-slow) var(--sr-drift);

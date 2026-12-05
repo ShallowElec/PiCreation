@@ -9,7 +9,7 @@ import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { placeAt } from '../../places/places'
 import { Store } from '../../store'
-import { Engines, engineState, monthSpent, NodePacks, platformState, type EngineState, type PlatformState } from './Engine'
+import { ENGINE_LOGS, Engines, engineState, monthSpent, NodePacks, platformState, type EngineState, type PlatformState } from './Engine'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import.
 // React checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -101,8 +101,11 @@ it('counts what a platform made this month, not before it or by another backend'
   expect(monthSpent(doc, 'fal', now)).toEqual([{ amount: 2, currency: 'USD' }])
 })
 
-/** The 引擎与平台 place with one backend `b` of a plugin that asks for `credentials`, opened for that plugin if `wanted`. */
-function place(b: Partial<BackendSummary>, credentials: Omit<CredentialInfo, 'plugin'>[], wanted = false) {
+/**
+ * The page's state for the 引擎与平台 place with one backend `b` of a plugin that asks for `credentials`, opened for that plugin if `wanted`,
+ * beside the 2D canvas if `canvas2d`.
+ */
+function placeStore(b: Partial<BackendSummary>, credentials: Omit<CredentialInfo, 'plugin'>[], wanted = false, canvas2d = false) {
   const plugin: Partial<PluginInfo> = {
     id: 'acme.engine',
     name: '引擎',
@@ -120,13 +123,15 @@ function place(b: Partial<BackendSummary>, credentials: Omit<CredentialInfo, 'pl
     components: [],
     envs: [],
     gpu: { devices: [] },
-    preferences: {},
+    preferences: { canvas2d },
     principal: { scopes: ['view', 'edit', 'run', 'own', 'admin'] },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   if (wanted) store.set({ place: placeAt('engine', 'acme.engine') })
-  return mount(<Engines store={store} />)
+  return store
 }
+
+const place = (...args: Parameters<typeof placeStore>) => mount(<Engines store={placeStore(...args)} />)
 
 it('an engine’s address and login, which its plugin keeps as credentials, are set on its card', async () => {
   const shown = place({ problem: '无法连接到 WebUI' }, [
@@ -202,4 +207,16 @@ it('a member’s page shows the cloud platforms only, with a key field for those
   const fields = shown.tagged('input').map((a) => a['aria-label'])
   const unavailable = shown.tagged('button').filter((a) => a['aria-disabled'] === 'true')
   expect([fields.includes('甲的密钥'), fields.includes('乙的密钥'), unavailable.length]).toEqual([true, false, 1])
+})
+
+it.each([
+  ['holds the whole log at its foot beside the 2D canvas, which has no other way to it', true],
+  ['leaves the log to the ✦ row beside the old canvas', false],
+])('the place %s', async (_, canvas2d) => {
+  vi.spyOn(api, 'logs').mockResolvedValue({ entries: [], unseen: 0 })
+  vi.spyOn(api, 'markLogsSeen').mockResolvedValue(undefined)
+  const shown = place({ ready: true }, [], false, canvas2d)
+  await shown.settle()
+  expect(shown.tagged('div').some((a) => a['data-setting'] === ENGINE_LOGS.setting)).toBe(canvas2d)
+  expect(shown.text().includes('引擎日志')).toBe(canvas2d)
 })

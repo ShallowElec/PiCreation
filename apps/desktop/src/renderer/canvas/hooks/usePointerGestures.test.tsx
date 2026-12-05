@@ -29,12 +29,12 @@ type Input = Parameters<typeof usePointerGestures>[0]
 type Handlers = ReturnType<typeof usePointerGestures>
 
 /** The canvas's pointer handling with pictures where `query` finds them, counting how often it renders. */
-function canvas(query: () => string[] = () => []) {
+function canvas(query: () => string[] = () => [], tool: 'select' | 'pan' = 'select', canvas2d = true) {
   const view = new View()
   const said = { renders: 0, selections: [] as ReadonlySet<string>[] }
   let handlers: Handlers | undefined
   const input: Omit<Input, 'state'> = {
-    store: { state: { principal: { scopes: ['view', 'edit'] } } } as unknown as Store,
+    store: { state: { principal: { scopes: ['view', 'edit'] }, preferences: { canvas2d }, tool } } as unknown as Store,
     view,
     doc: { nodes: {}, edges: {} },
     rootRef: { current: null },
@@ -101,4 +101,17 @@ it('a box dragged over pictures selects at most once a frame, and not again whil
   send('onPointerMove', 50, 50)
   frame()
   expect(said.selections.slice(before).map((ids) => [...ids])).toEqual([['a'], ['a', 'b']])
+})
+
+it.each([
+  ['on the 2D canvas pans instead of boxing them in', true],
+  ['on the old canvas, which has no tools, still boxes them in', false],
+])('with the pan tool picked, a left drag over pictures %s', (_, canvas2d) => {
+  const { view, said, send } = canvas(() => ['a'], 'pan', canvas2d)
+  send('onPointerDown', 0, 0)
+  for (let i = 1; i <= 20; i++) send('onPointerMove', 5 * i, 3 * i, 0, i * 4)
+  frame()
+  send('onPointerUp', 100, 60, 0, 1000)
+  expect(said.selections.some((ids) => ids.has('a'))).toBe(!canvas2d)
+  expect(view.camera).toMatchObject(canvas2d ? { x: 100, y: 60 } : { x: 0, y: 0 })
 })

@@ -104,6 +104,10 @@ export interface State {
   agentPrompts: readonly SentPrompt[]
   /** The prompt line to open, or to type into again, from elsewhere on the page, as / does; false once done. */
   openAgent: boolean
+  /** A new picture to start in the middle of the window, as A and the tool rail's ＋ ask; false once started. */
+  openAdd: boolean
+  /** What a left drag on the 2D canvas does: select, or pan as Space held does. A view setting, not saved. */
+  tool: 'select' | 'pan'
 }
 
 export interface SentPrompt {
@@ -212,6 +216,8 @@ export class Store {
       agentTouched: NONE,
       agentPrompts: [],
       openAgent: false,
+      openAdd: false,
+      tool: 'select',
     }
   }
 
