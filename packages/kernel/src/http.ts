@@ -39,6 +39,11 @@
  * `GET /s/<id>/data` (the share as viewer `v` sees it), `GET /s/<id>/p/<n>` and `/t/<n>` (its pictures, full and small)
  * and `POST /s/<id>/like`, each with `k`, and the files the share page itself loads.
  *
+ * A kernel with a `base` other than `/` serves all of this under it, `/p/x/rpc/<name>` for `/rpc/<name>` at base
+ * `/p/x/`: a request outside it is 404, and the base without its trailing slash is redirected to it, as the page's
+ * relative addresses resolve against the folder it is in. Share links the page makes stay at the root (`/s/…`); routing
+ * them to the kernel is the server's.
+ *
  * A worker (`Kernel.files`) serves its client alone: `GET /hello`, calls, events, the inputs of its jobs as
  * `PUT /files/<sha256>` with the bytes, and of each job (see `workerJobs.ts`) its events as Server-Sent Events from
  * number `from` on at `GET /jobs/<job>/events?from=<n>`, its newest preview at `GET /jobs/<job>/preview` and the files
@@ -90,9 +95,19 @@ export interface ServeOptions {
 
 export interface Server {
   port: number
-  /** The address to open, without a token. */
+  /** The address to open, without a token: the kernel's base on the listener. */
   url: string
   close(): Promise<void>
+}
+
+/**
+ * `given` as a kernel's base: a path that starts and ends with `/`, the end added when it lacks it; null for one that is
+ * not a plain path, whose routes a browser would not reach as written (`..`, or characters it escapes).
+ */
+export function basePath(given: string): string | null {
+  const base = given.endsWith('/') ? given : `${given}/`
+  const plain = /^\/(?:[A-Za-z0-9._~-]+\/)*$/.test(base) && !base.split('/').some((part) => part === '.' || part === '..')
+  return plain ? base : null
 }
 
 /** How many ports above a taken one `nextFree` tries; a run of taken ports that long means something else is wrong. */
@@ -201,7 +216,7 @@ input,button{box-sizing:border-box;border:0;border-radius:8px;font:inherit;color
 label{display:block;font-size:13px;color:#a59f94}#name{width:100%;height:44px;padding:0 12px;margin:4px 0 20px}
 button{width:100%;height:44px;background:#e8e2d6;color:#0e0c0a;font-weight:600;cursor:pointer}.problem{margin:16px 0 0;color:#e89a84}</style>
 <main><h1>输入配对码</h1><p>在运行 PiCreation 的电脑上生成配对码，五分钟内在这里输入。</p>
-<form method="post" action="/pair"><div class="code">${boxes}</div>
+<form method="post" action="pair"><div class="code">${boxes}</div>
 <label for="name">设备名称</label><input id="name" name="name" maxlength="40" value="${platform(req.headers['user-agent'])}">
 <button>连接</button></form>${problem ? `<p class="problem" role="alert">${problem}</p>` : ''}</main>
 <script>const boxes=[...document.querySelectorAll('.code input')];boxes.forEach((box,i)=>{
@@ -391,6 +406,7 @@ export async function serve(kernel: Kernel, { host, port, nextFree, adminSecret,
   const server = secure || createServer()
   // Cookies are not kept apart by port, so two kernels on one host need a cookie each.
   let cookie = ''
+  const { base } = kernel
   /** The token a request carries, from its header or else its cookie; undefined when it carries none. */
   const credential = (req: IncomingMessage) => {
     const bearer = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1]
@@ -404,7 +420,7 @@ export async function serve(kernel: Kernel, { host, port, nextFree, adminSecret,
 
   /** Sets the cookie that carries `token`; one with a lifetime outlives the browser's session for as long. */
   const setCookie = (token: string, maxAgeS?: number) =>
-    `${cookie}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/${tls ? '; Secure' : ''}${maxAgeS === undefined ? '' : `; Max-Age=${maxAgeS}`}`
+    `${cookie}=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=${base}${tls ? '; Secure' : ''}${maxAgeS === undefined ? '' : `; Max-Age=${maxAgeS}`}`
 
   const mayTry = attemptLimit(PAIR_TRIES, PAIR_WINDOW_MS)
   /**
@@ -427,7 +443,7 @@ export async function serve(kernel: Kernel, { host, port, nextFree, adminSecret,
     const { expiresAt } = redeemed.principal
     if (program) return json(res, 200, { token: redeemed.token, expiresAt })
     const maxAgeS = expiresAt === null ? COOKIE_MAX_S : Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000))
-    res.writeHead(303, { location: '/', 'set-cookie': setCookie(redeemed.token, maxAgeS) }).end()
+    res.writeHead(303, { location: base, 'set-cookie': setCookie(redeemed.token, maxAgeS) }).end()
   }
 
   /**
@@ -753,6 +769,13 @@ export async function serve(kernel: Kernel, { host, port, nextFree, adminSecret,
 
   async function handle(req: IncomingMessage, res: ServerResponse) {
     const url = new URL(req.url ?? '/', 'http://kernel')
+    if (base !== '/') {
+      // Without the slash, the page's relative addresses would resolve against the base's parent.
+      if (url.pathname === base.slice(0, -1)) return res.writeHead(308, { location: `${base}${url.search}` }).end()
+      if (!url.pathname.startsWith(base)) return fail(res, 404, 'not found')
+      // Every route below is matched as at a kernel served at the root.
+      url.pathname = url.pathname.slice(base.length - 1)
+    }
     const { pathname } = url
     const get = req.method === 'GET'
     if (get && pathname === '/hello')
@@ -787,7 +810,7 @@ export async function serve(kernel: Kernel, { host, port, nextFree, adminSecret,
       const principal = kernel.authenticate(given)
       if (!principal) return refuse(req, res, BAD_TOKEN)
       if (principal.kind === 'agent') return refuse(req, res, MCP_ONLY)
-      res.writeHead(302, { location: '/', 'set-cookie': setCookie(given) }).end()
+      res.writeHead(302, { location: base, 'set-cookie': setCookie(given) }).end()
       return
     }
     const share = pathname.match(/^\/s\/([A-Za-z0-9_-]+)(?:\/(data|like|p|t)(?:\/(\d+))?)?$/)
@@ -896,7 +919,7 @@ export async function serve(kernel: Kernel, { host, port, nextFree, adminSecret,
   const shown = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host.includes(':') ? `[${host}]` : host
   return {
     port: bound,
-    url: `${tls ? 'https' : 'http'}://${shown}:${bound}/`,
+    url: `${tls ? 'https' : 'http'}://${shown}:${bound}${base}`,
     close: () =>
       new Promise<void>((resolve, reject) => {
         clearInterval(sweep)

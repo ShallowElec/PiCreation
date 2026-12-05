@@ -164,7 +164,7 @@ it.each<[string, boolean, RegExp]>([
 
 it.each<[string, string | undefined, { titled: boolean; img: string[] }]>([
   ['the app’s icon it names', 'globe', { titled: true, img: [] }],
-  ['its own icon file', 'icons/look.svg', { titled: true, img: ['/plugins/acme.stamp/icons/icons/look.svg'] }],
+  ['its own icon file', 'icons/look.svg', { titled: true, img: ['plugins/acme.stamp/icons/icons/look.svg'] }],
   ['no icon when it names none', undefined, { titled: false, img: [] }],
 ])('a plugin’s section on its page is titled with %s', async (_, icon, drawn) => {
   const look = { name: '外观', group: '扩展', intro: '印章的样子。', ...(icon && { icon }) }

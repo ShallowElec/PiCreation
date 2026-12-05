@@ -64,8 +64,7 @@ export function bundleRoutes(parts: KernelParts, prepared: PreparedDownloads): H
       }
       const name = `${cleanName(base)}.${BUNDLE_EXTENSION}`
       // Not application/zip: Safari unpacks a zip it downloads, and the user would get a folder instead of the file.
-      const id = prepared.add({ name, type: 'application/octet-stream', send: (write) => writeBundle(bundle, write) })
-      return { download: `/export/${id}/${encodeURIComponent(name)}` }
+      return { download: prepared.add({ name, type: 'application/octet-stream', send: (write) => writeBundle(bundle, write) }) }
     },
     async importProject(source, ctx) {
       if ('path' in source) return unpack(source.path, ctx)

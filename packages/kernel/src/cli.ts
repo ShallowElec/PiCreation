@@ -9,6 +9,8 @@
  *
  * `--host` and `--port` are where the kernel always listens, or with `--next-free-port` the next free port above a taken
  * one; turning on remote access through the admin channel adds a second listener for the network (see `remote.ts`). `--tls-cert` and `--tls-key` make the first one HTTPS.
+ * `--base /p/<project>/` serves every route under that path instead of the root, as a server does for each project's
+ * kernel (see `http.ts`).
  *
  * A shell that starts it with an IPC channel (`child_process.fork`, with JSON serialization: a shell's V8 may not read
  * the kernel's structured clones) hears `{ type: 'ready', port }` once it listens, or
@@ -26,7 +28,7 @@ import { parseArgs } from 'node:util'
 import { version } from '../package.json'
 import { adminSecret, pairCommand, publishAdmin, tokensCommand } from './admin'
 import { fakeAgentModels } from './fakeAgent'
-import { serve, type Server } from './http'
+import { basePath, serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
 import type { Keychain } from './secrets'
 import { mcpCommand, publishMcp } from './mcp/stdio'
@@ -45,7 +47,8 @@ export type KernelReport =
 /** What a shell tells the kernel it started. */
 export type ShellMessage = { type: 'shutdown' } | { type: 'keychain'; id: number; data?: string; error?: string }
 
-const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1] [--port 0 [--next-free-port]] [--token <token>, or PICREATION_TOKEN]
+const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1] [--port 0 [--next-free-port]] [--base /]
+  [--token <token>, or PICREATION_TOKEN]
   [--tls-cert <cert.pem> --tls-key <key.pem>] [--web <dir>] [--builtin-plugins <dir>] [--plugins <dir>]...
   [--sample-board <file.picreation>] [--keychain]
   [--allow-unlisted-plugins] [--plugin-catalog <url|path>]
@@ -96,6 +99,7 @@ const { values } = parseArgs({
     host: { type: 'string', default: '127.0.0.1' },
     port: { type: 'string', default: '0' },
     'next-free-port': { type: 'boolean', default: false },
+    base: { type: 'string' },
     token: { type: 'string' },
     'tls-cert': { type: 'string' },
     'tls-key': { type: 'string' },
@@ -155,6 +159,11 @@ if (notWorker) {
   console.error(notWorker)
   process.exit(2)
 }
+const base = values.base === undefined ? '/' : basePath(values.base)
+if (base === null) {
+  console.error(`--base takes a path such as /p/<project>/, not ${values.base}`)
+  process.exit(2)
+}
 const tls = values['tls-cert'] && values['tls-key'] ? { cert: resolve(values['tls-cert']), key: resolve(values['tls-key']) } : null
 
 // A shell passes the token in the environment, out of the process list; plugins have no use for it.
@@ -191,6 +200,7 @@ try {
     pluginCatalog: values['plugin-catalog'],
     ...(values['plugin-catalog-key'] ? { pluginCatalogKey: await readFile(resolve(values['plugin-catalog-key']), 'utf8') } : {}),
     version: values['app-version'] ?? version,
+    base,
     fakeBackend: values['fake-backend'],
     ...(values['fake-agent'] ? { agentModels: fakeAgentModels } : {}),
     token,
@@ -227,7 +237,7 @@ try {
   })
   if (worker) unpublish = await publishWorker(dataDir, server.port, token, kernel.version)
   else {
-    const unpublishAdmin = await publishAdmin(dataDir, server.port, tls !== null, secret)
+    const unpublishAdmin = await publishAdmin(dataDir, server.port, tls !== null, secret, base)
     const unpublishMcp = await publishMcp(dataDir, mcpUrl(server))
     unpublish = async () => {
       await unpublishMcp()

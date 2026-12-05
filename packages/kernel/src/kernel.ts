@@ -160,6 +160,11 @@ interface CommonOptions {
    * it then makes one that only its own process knows.
    */
   token?: string
+  /**
+   * The path every route is served under and every address the kernel hands out starts with, beginning and ending with
+   * `/` (see `basePath`); `/` when not given. A server gives each project's kernel its own, `/p/<project>/`.
+   */
+  base?: string
   /** Hears the proxy the user set (empty for none) at start and whenever it changes, so the shell can use it too. */
   proxyChanged?(proxy: string): void
   /**
@@ -193,6 +198,8 @@ export type KernelOptions = CommonOptions &
 
 export interface Kernel extends Api {
   readonly version: string
+  /** The path it is served under, `KernelOptions.base`. */
+  readonly base: string
   /** A worker's file store, `<data>/store`; null for a kernel that is not a worker, which `serve` gives no files routes. */
   readonly files: FileStore | null
   /** A worker's jobs, journaled in `<data>/jobs`; null for a kernel that is not a worker. */
@@ -261,7 +268,7 @@ const FAKE_PLUGIN = 'picreation.fake-backend'
  * returns, so serving the page is never held up by a plugin. Rejects when no project can be opened at all.
  */
 export async function createKernel(options: KernelOptions): Promise<Kernel> {
-  const { dataDir, version } = options
+  const { dataDir, version, base = '/' } = options
   // A worker opens no project, so it never makes this folder.
   const workspace = new Workspace(options.projectsDir ?? join(dataDir, 'projects'), join(dataDir, 'prefs.json'))
   const prefs = new PrefsStore(workspace)
@@ -528,6 +535,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const discovered = Promise.withResolvers<void>()
   const plugins: PluginManager = new PluginManager({
     dataDir,
+    base,
     builtIn: options.builtInPlugins,
     // The demo backend paints the same canned pictures whatever is asked: a user who met it would take it for the app.
     ...(options.fakeBackend ? {} : { withheld: new Set([FAKE_PLUGIN]) }),
@@ -767,7 +775,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const { listen } = options
   // Called only once `kernel` below exists: at the end of this function, or by a call of the admin channel.
   const remote = new Remote(join(dataDir, 'remote.json'), listen && ((host, port, tls) => listen(kernel, host, port, tls)))
-  const prepared = new PreparedDownloads()
+  const prepared = new PreparedDownloads(base)
   const thumbnailAt = thumbnails(join(dataDir, 'thumbs'))
   registerReadTools(tools, { views, backends: () => backends.info(), budget: () => preferences().budget, spend, thumbnailAt })
   registerRunTools(tools, {
@@ -815,6 +823,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
 
   const parts: KernelParts = {
     version,
+    base,
     dataDir,
     emit,
     prefs,
@@ -939,6 +948,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
 
   const kernel: Kernel = {
     version,
+    base,
     on(channel, listener) {
       const set = listeners.get(channel) ?? new Set()
       listeners.set(channel, set)
