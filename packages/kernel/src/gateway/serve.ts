@@ -59,6 +59,7 @@ import { Disk, diskSpace, floorOf, type DiskSpace } from './disk'
 import { INVITE_MS, Invites, SERVER_WINDOW_MS, type Refusal } from './invites'
 import { HaltRule, readGatewayFile } from './halt'
 import { Full, Kernels, type KernelState } from './kernels'
+import { Archive } from './archive'
 import { Lifecycle } from './lifecycle'
 import { memberHandlers } from './members'
 import { cookieOf, deviceCookie, failedPage, invitePage, joinCookie, joinPage, json, preparingPage, turnAway, waitingPage } from './pages'
@@ -149,9 +150,9 @@ const WRONG_PAIR_CODE = '配对码不对，或已经失效。请在已经登录�
 const NO_EXTENSION = '需要重新配对'
 const DISK_FULL = '服务器磁盘空间不足'
 /**
- * The sites calls a member's extension may make: those a member may make on their page too. The rest fetch with the
- * site tokens the owner saved and fill the shared library and download queue, which a member may not do without the
- * owner's approval.
+ * The sites calls a member's extension may make: those a member may make on their page too, such as `downloadModel`,
+ * which their kernel sends the worker as a request for the owner to approve. The rest fetch with the site tokens the
+ * owner saved and fill the shared library and download queue, which a member may not do without the owner's approval.
  */
 const MEMBER_SITES_CALLS = new Set(
   [...SITES_CALLS].filter((name) => {
@@ -272,6 +273,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       log,
       ...(options.now ? { now: options.now } : {}),
       asked: (project, ask) => lifecycle.answer(project, ask),
+      cancelled: () => accounts.list().flatMap((account) => (account.disabled ? [account.id] : [])),
       shared: (project, ids) =>
         void projects
           .share(project, ids)
@@ -337,6 +339,11 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       disk,
       settings,
       streams,
+      projects,
+      kernels,
+      people,
+      worker,
+      archive: new Archive(root),
       online,
       origin: inviteOrigin,
       now,

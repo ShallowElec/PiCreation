@@ -62,6 +62,11 @@ export interface KernelsOptions {
   asked(project: ProjectEntry, ask: GatewayAsk): Promise<GatewayAnswer>
   /** Hears the ids of the share links of `project`, as its kernel reports them at start and after each change. */
   shared(project: ProjectEntry, ids: string[]): void
+  /**
+   * The accounts whose runs, questions and agent turns each kernel cancels once it is ready (`cancelAccount`), as the
+   * people disabled: a kernel picks up the runs kept from before its start, a disabled person's among them.
+   */
+  cancelled(): string[]
 }
 
 /** How long a kernel counts as in use after a page's call that changes something. */
@@ -363,6 +368,7 @@ export class Kernels {
         kernel.started.resolve()
         this.#o.log(`started the kernel of project ${id} on port ${report.port}`)
         for (const message of this.#announced) this.#send(kernel, message)
+        for (const account of this.#o.cancelled()) this.#send(kernel, { type: 'cancelAccount', account })
       } else if (report.type === 'failed' && kernel.state.phase === 'starting') {
         clearTimeout(late)
         this.#fail(kernel, report.message)

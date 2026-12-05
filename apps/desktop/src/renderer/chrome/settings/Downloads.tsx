@@ -4,7 +4,7 @@
  * resumes, cancels or retries from another source.
  * Above the rows are the speed of all of them and the disk they fill; how downloads reach the network is 网络's, in
  * settings, which an icon there opens. A page of a kernel on a server shows the server's downloads, read-only: its
- * owner runs them.
+ * owner runs them, and a member's own requests above them, waiting for the owner's approval or declined.
  */
 import { useEffect, useState, type ReactNode } from 'react'
 import type { ServerInfo } from '@picreation/kernel/shared/api'
@@ -307,6 +307,41 @@ function ServerDownloadRow({ d }: { d: ServerDownload }) {
   )
 }
 
+/**
+ * The downloads the page's person asked the server's owner for: waiting for approval, or declined, which the server
+ * keeps showing for a week. One approved is among the server's downloads.
+ */
+function Requested({ server, account }: { server: ServerInfo; account: string | undefined }) {
+  const mine = (server.view?.requests ?? []).filter((r) => r.account.id === account)
+  if (!mine.length) return null
+  return (
+    <section className="downloads-queue" aria-label="下载请求">
+      <ul className="downloads">
+        {mine.map((r) => (
+          <li key={r.id}>
+            <Card className="download">
+              <span className="download-thumb" style={{ background: thumbOf(r.name) }} aria-hidden="true" />
+              <div className="download-main">
+                <div className="download-name">
+                  <span>{r.name}</span>
+                  {r.declinedAt === undefined ? <Status tone="warn">等待批准</Status> : <Status tone="danger">已拒绝</Status>}
+                </div>
+              </div>
+              <div className="download-facts">
+                {r.size !== undefined && (
+                  <Stat label="大小" mono>
+                    {bytes(r.size)}
+                  </Stat>
+                )}
+              </div>
+            </Card>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
 /** The server's downloads, as everyone using it sees them. */
 function ServerDownloads({ server }: { server: ServerInfo }) {
   const listed = (server.view?.downloads ?? []).filter((d) => d.state !== 'cancelled').sort((a, b) => RANK[a.state] - RANK[b.state])
@@ -329,6 +364,7 @@ function ServerDownloads({ server }: { server: ServerInfo }) {
 export function DownloadList({ store }: { store: Store }) {
   const server = useStore(store, (s) => s.serverState)
   const mayAdmin = useStore(store, (s) => holds(s, 'admin'))
+  const account = useStore(store, (s) => s.principal.account)
   const downloads = useStore(store, (s) => s.downloads.downloads)
   // A cancelled download is gone for the user; the list keeps it only until it is cleared.
   const listed = downloads.filter((g) => g.state !== 'cancelled')
@@ -342,7 +378,13 @@ export function DownloadList({ store }: { store: Store }) {
       store,
       downloads.some((g) => g.machine !== undefined),
     ).machines?.machines ?? []
-  if (server && !mayAdmin) return <ServerDownloads server={server} />
+  if (server && !mayAdmin)
+    return (
+      <>
+        <Requested server={server} account={account} />
+        <ServerDownloads server={server} />
+      </>
+    )
   return (
     <>
       {server && <ServerDownloads server={server} />}

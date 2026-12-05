@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from 
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir, uptime } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Choice, ModelEntry } from '@picreation/plugin-api'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
@@ -16,6 +16,8 @@ import { GatewayLink } from './gatewayLink'
 import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
 import type { BackendInfo, ServerInfo, Session } from './shared/api'
+import type { PendingAsk } from './shared/ask'
+import type { ModelDownloadResult, SiteStep } from './shared/sites'
 import { ROLES, type Principal } from './shared/auth'
 import {
   ACCOUNT_HEADER,
@@ -401,6 +403,43 @@ it('lets only the account that asked for a download cancel its request', async (
   expect(await call(TOKEN, 'downloadsRequested')).toEqual([])
 })
 
+it('starts a requested file that may run code only when the admin approves it knowing so', async () => {
+  const a = await kernelClient(['alice'])
+  const id = await call<string>(a, 'downloadsStart', { ...DOWNLOAD, file: 'asked.ckpt' }, ALICE)
+  expect(await call<RequestedDownload[]>(TOKEN, 'downloadsRequested')).toEqual([expect.objectContaining({ id, pickle: true })])
+  await expect(call(TOKEN, 'downloadsApprove', id)).rejects.toMatchObject({ code: 'refused' })
+  expect(await queued()).not.toContain(id)
+  await call(TOKEN, 'downloadsApprove', id, { pickle: true })
+  expect(await queued()).toContain(id)
+  await worker.dispatch('cancelDownload', [id], {})
+})
+
+it('keeps a file that may run code a request while the admin lets anyone download', async () => {
+  const a = await kernelClient(['alice'])
+  await call(TOKEN, 'downloadsAnyone', true)
+  try {
+    const id = await call<string>(a, 'downloadsStart', { ...DOWNLOAD, file: 'asked.pt' }, ALICE)
+    expect(await queued()).not.toContain(id)
+    expect((await call<RequestedDownload[]>(TOKEN, 'downloadsRequested')).map((r) => r.id)).toEqual([id])
+    await call(a, 'cancelDownload', id)
+  } finally {
+    await call(TOKEN, 'downloadsAnyone', false)
+  }
+})
+
+it('shows a kernel client its accounts’ requests in the server’s view, one the admin declined as declined', async () => {
+  const carol = { id: 'carol', name: '丙' }
+  const [c, d] = await Promise.all([kernelClient(['carol']), kernelClient(['dave'])])
+  const id = await call<string>(c, 'downloadsStart', DOWNLOAD, carol)
+  await call(TOKEN, 'downloadsDecline', id)
+  expect(await call(TOKEN, 'downloadsRequested')).toEqual([])
+  expect((await call<ServerState>(c, 'serverState')).view.requests).toEqual([
+    expect.objectContaining({ id, declinedAt: expect.any(Number) }),
+  ])
+  expect((await call<ServerState>(d, 'serverState')).view.requests).toEqual([])
+  await call(TOKEN, 'cancelAccount', 'carol')
+})
+
 it('drops the requested downloads of an account the admin cancels', async () => {
   const a = await kernelClient(['alice'])
   await call<string>(a, 'downloadsStart', DOWNLOAD, ALICE)
@@ -688,12 +727,21 @@ const OWNER_PAGE: Principal = { id: 'o', name: '主', kind: 'person', scopes: [.
 const MEMBER_PAGE: Principal = { ...OWNER_PAGE, id: 'm', name: '成员', scopes: [...ROLES.member], account: 'm' }
 
 /**
- * Plugin `id` at `version` packed as an archive, with a choice setting `quality` of `low` or `high` and what `more`
- * declares; answers its file.
+ * Plugin `id` at `version` packed as an archive, with a choice setting `quality` of `low` or `high`, what `more`
+ * declares and `files` by their paths in it; answers its file.
  */
-async function pluginArchive(id: string, version = '1.0.0', more: Record<string, unknown> = {}): Promise<string> {
+async function pluginArchive(
+  id: string,
+  version = '1.0.0',
+  more: Record<string, unknown> = {},
+  files: Record<string, string> = {},
+): Promise<string> {
   const folder = await mkdtemp(join(dir, 'archive-'))
   await mkdir(join(folder, 'plugin'))
+  for (const [name, text] of Object.entries(files)) {
+    await mkdir(dirname(join(folder, 'plugin', name)), { recursive: true })
+    await writeFile(join(folder, 'plugin', name), text)
+  }
   const manifest = {
     schemaVersion: 2,
     id,
@@ -738,6 +786,26 @@ async function onServer(use: (kernel: Kernel) => Promise<void>, pluginDirs: stri
   }
 }
 
+/** Opens `kernel`'s page `client` of `principal` and answers `accept` to the next question put to it; resolves with the question. */
+function answerNext(kernel: Kernel, principal: Principal, client: string): Promise<PendingAsk> {
+  const leave = kernel.connect(client, principal)
+  return new Promise((resolve) => {
+    const stop = kernel.on(
+      'asks',
+      (asks) => {
+        const [ask] = asks
+        if (!ask) return
+        stop()
+        void kernel.dispatch('answerAsk', [ask.id, { action: 'accept', values: {} }], { principal, client }).then(() => {
+          leave()
+          resolve(ask)
+        })
+      },
+      principal,
+    )
+  })
+}
+
 /** Where the worker keeps a plugin installed on it. */
 const onWorker = (id: string) => join(dir, 'data', 'installed-plugins', id, 'manifest.json')
 
@@ -779,6 +847,64 @@ it('gives an owner’s page the server’s queue with another person’s job but
   } finally {
     await call(TOKEN, 'queueResume')
   }
+})
+
+it('asks the owner’s page before approving a member’s download of a file that may run code', async () => {
+  const m = await kernelClient(['m'])
+  const id = await call<string>(m, 'downloadsStart', { ...DOWNLOAD, file: 'asked.ckpt' }, { id: 'm', name: '成员' })
+  await onServer(async (kernel) => {
+    const asked = answerNext(kernel, OWNER_PAGE, 'tab-o')
+    await kernel.dispatch('serverWorker', ['downloadsApprove', [id]], { principal: OWNER_PAGE, client: 'tab-o' })
+    expect((await asked).title).toBe('「asked.ckpt」是 CKPT 格式，可能含有可执行代码')
+    expect(await queued()).toContain(id)
+  })
+  await worker.dispatch('cancelDownload', [id], {})
+})
+
+it('sends a member’s download of a site’s model to the server’s worker as a request, with no download started', async () => {
+  const site = {
+    schemaVersion: 1,
+    id: 'hub',
+    name: 'Hub',
+    home: 'https://hub.example/',
+    hosts: ['hub.example'],
+    pages: [
+      {
+        id: 'model',
+        match: { hostname: 'hub.example', pathname: '/m/:id' },
+        requests: { model: { url: 'https://hub.example/api/{{params.id}}' } },
+        offer: {
+          card: { name: '{{model.name}}' },
+          files: { each: 'model.files[]', as: 'f', name: '{{f}}', path: '{{params.id}}/{{f}}', url: 'https://hub.example/files/{{f}}' },
+        },
+      },
+    ],
+  }
+  const archive = await pluginArchive('test.hub', '1.0.0', { sites: ['sites/hub.json'] }, { 'sites/hub.json': JSON.stringify(site) })
+  await onServer(
+    async (kernel) => {
+      const source = await kernel.uploadPluginArchive(createReadStream(archive), OWNER_PAGE)
+      await kernel.dispatch('installPlugin', [source], { principal: OWNER_PAGE })
+      const answers = { model: { status: 200, body: { name: '像素', files: ['pixel.safetensors'] } } }
+      const step = await vi.waitFor(async () => {
+        const next = (await kernel.dispatch('siteStep', ['hub', 'https://hub.example/m/1', answers], {})) as SiteStep
+        if (!('offer' in next)) throw new Error('no offer yet')
+        return next
+      })
+      const { offer } = step
+      const result = (await kernel.dispatch('downloadModel', [{ offer: offer.id, files: [offer.files[0]!.id] }], {
+        principal: MEMBER_PAGE,
+      })) as ModelDownloadResult
+      expect(result).toMatchObject({ queued: [], requested: [expect.any(String)] })
+      const [id] = result.requested ?? []
+      expect(await call<RequestedDownload[]>(TOKEN, 'downloadsRequested')).toEqual([
+        expect.objectContaining({ id, account: { id: 'm', name: '成员' }, file: 'hub/1/pixel.safetensors' }),
+      ])
+      expect(await queued()).not.toContain(id)
+      await call(TOKEN, 'cancelAccount', 'm')
+    },
+    [join(dir, 'data', 'installed-plugins')],
+  )
 })
 
 it('refuses a member’s plugin install before it reaches the worker', async () => {

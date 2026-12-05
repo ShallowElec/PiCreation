@@ -483,6 +483,11 @@ export class Session {
     return unusedFiles(files, used, Date.now())
   }
 
+  /** Cancels the runs, queued or running, that `account` started; a kept one is forgotten with it. */
+  cancelAccount(account: string): void {
+    for (const { node } of this.runs.states()) if (this.runs.origin(node)?.account === account) this.runs.cancel(node)
+  }
+
   /** Queues the runs kept from before, to finish what they started. */
   resume(): void {
     for (const kept of this.#kept.list()) {

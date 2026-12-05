@@ -77,6 +77,11 @@ export interface ServerView {
   positions: { account: string; position: number }[]
   disk: { free: number; size: number }
   downloads: ServerDownload[]
+  /**
+   * The downloads the caller's accounts asked for that the admin has not started, those declined within the week
+   * among them, with nothing of where from: none in what the worker tells every client.
+   */
+  requests: ServerRequest[]
 }
 
 /**
@@ -298,7 +303,29 @@ export interface RequestedDownload {
   site?: string
   /** When it was asked for. */
   at: number
+  /**
+   * Its file is in a format Python unpickles to load (`PICKLE_FORMATS`), which may run any code on the worker's machine:
+   * the admin approves it only by saying so, and letting anyone download does not start it.
+   */
+  pickle: boolean
+  /** When the admin declined it; the person who asked sees it so in the server's view for a week (`DECLINED_MS`). */
+  declinedAt?: number
 }
+
+/** A download asked for as its person's page shows it (`ServerView.requests`). */
+export type ServerRequest = Pick<RequestedDownload, 'id' | 'account' | 'name' | 'size' | 'at' | 'pickle' | 'declinedAt'>
+
+/** The file extensions of the model formats that load by unpickling, which can run code: every other is SafeTensors or GGUF. */
+const PICKLE_FORMATS: ReadonlySet<string> = new Set(['.ckpt', '.pt', '.pth', '.bin', '.pkl'])
+
+/** The format `file` is in when it loads by unpickling, going by its extension, as people name it (`CKPT`); undefined for any other. */
+export function pickleFormat(file: string): string | undefined {
+  const extension = /\.[^./\\]+$/.exec(file)?.[0].toLowerCase()
+  return extension !== undefined && PICKLE_FORMATS.has(extension) ? extension.slice(1).toUpperCase() : undefined
+}
+
+/** How long a declined download stays in its person's list before the worker drops it. */
+export const DECLINED_MS = 7 * 24 * 60 * 60 * 1000
 
 /**
  * Each call's scope is what a client's token must hold: a kernel client holds `view` and `run`, the admin every scope,
@@ -379,11 +406,14 @@ export const workerCalls = {
    * lets anyone download (`downloadsAnyone`), and is refused while the worker's disk is below its floor.
    */
   downloadsStart: call('run', json, accountSchema.optional()).returns<string | null>(),
-  /** The downloads asked for and not yet started: the caller's accounts', or for the admin every one's. */
+  /** The downloads asked for and waiting for the admin: the caller's accounts', or for the admin every one's. */
   downloadsRequested: call('view').returns<RequestedDownload[]>(),
-  /** Starts a requested download, under the id it was asked for with. */
-  downloadsApprove: call('admin', z.string().min(1)).returns(),
-  /** Drops a requested download. */
+  /**
+   * Starts a requested download, under the id it was asked for with; one of a `pickle` file only when `pickle` says the
+   * admin knows it is one.
+   */
+  downloadsApprove: call('admin', z.string().min(1), z.strictObject({ pickle: z.literal(true) }).optional()).returns(),
+  /** Declines a requested download, which its person then sees as declined. */
   downloadsDecline: call('admin', z.string().min(1)).returns(),
   /**
    * Whether a kernel client's download starts at once rather than waiting for the admin, set first when given; kept on

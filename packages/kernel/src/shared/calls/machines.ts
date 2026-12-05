@@ -237,7 +237,11 @@ const remoteFolder = z
   .max(500)
   .regex(/^\/[^\0\n\r]*$/, 'not an absolute folder')
 
-/** The calls of the server's worker its owner makes from 成员 (`serverWorker`): the queue, usage, the GPU rate and who downloads without asking. */
+/**
+ * The calls of the server's worker its owner makes from 成员 (`serverWorker`): the queue, usage, the GPU rate, the
+ * downloads people asked for and who downloads without asking. `downloadsApprove` asks the owner's page first about a
+ * file that may run code (`ServerAdmin.approve`).
+ */
 export const SERVER_WORKER_CALLS = [
   'workerHello',
   'jobsList',
@@ -246,6 +250,9 @@ export const SERVER_WORKER_CALLS = [
   'queueResume',
   'usage',
   'setGpuRate',
+  'downloadsRequested',
+  'downloadsApprove',
+  'downloadsDecline',
   'downloadsAnyone',
 ] as const satisfies readonly (keyof typeof workerCalls)[]
 

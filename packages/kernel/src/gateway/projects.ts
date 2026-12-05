@@ -99,6 +99,12 @@ export class ProjectIndex {
     await this.#save()
   }
 
+  /** Lists `entries` again as they were kept, as for a person brought back from the archive; one whose id is taken meanwhile is not. */
+  async put(entries: ProjectEntry[]): Promise<void> {
+    for (const entry of entries) if (!this.#projects.has(entry.id)) this.#projects.set(entry.id, entry)
+    await this.#save()
+  }
+
   async remove(project: ProjectEntry): Promise<void> {
     this.#projects.delete(project.id)
     await this.#save()

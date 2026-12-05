@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import type * as FsPromises from 'node:fs/promises'
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { request } from 'node:http'
 import { connect, createServer, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -787,7 +787,8 @@ describe("a server's members and their devices", () => {
   it.each([
     ['the owner', 'downloadModel', 200],
     ['the owner', 'siteOffer', 200],
-    ['a member', 'downloadModel', 403],
+    // Which the member's kernel on the server keeps as a request for the owner to approve.
+    ['a member', 'downloadModel', 200],
     ['a member', 'captureDownload', 403],
     ['a member', 'siteStep', 403],
     ['a member', 'siteOffer', 403],
@@ -980,5 +981,65 @@ describe("the server's worker", () => {
     } finally {
       delete process.env['FAKE_WORKER_UP_MS']
     }
+  })
+})
+
+describe('disabling and deleting a member', () => {
+  /** The owner and member 小红 signed in, with the member's first project made: their cookies, the member's id and project. */
+  async function withMember() {
+    const { url, cookie: owner } = await signedInOwner()
+    const cookie = await member(url, owner, '小红')
+    const id = ((await accounts()) as { id: string; name: string }[]).find((a) => a.name === '小红')!.id
+    const home = (await get(url, '/', cookie)).headers.get('location')!
+    return { url, owner, cookie, id, project: /^\/p\/([0-9a-f]{16})\/$/.exec(home)![1]! }
+  }
+  const indexed = async () =>
+    (JSON.parse(await readFile(join(root, 'projects.json'), 'utf8')) as { projects: { id: string }[] }).projects.map((p) => p.id)
+
+  it('signs a disabled member out and has the worker and every running project kernel cancel what they have under way', async () => {
+    const { url, owner, cookie, id } = await withMember()
+    const home = (await get(url, '/', owner)).headers.get('location')!
+    await echoed(url, home, owner, PAGE)
+    expect((await callGateway(url, owner, 'members.disable', id)).status).toBe(200)
+    expect((await callGateway(url, cookie, 'me')).status).toBe(401)
+    expect(await workerCalls()).toContainEqual({ name: 'cancelAccount', args: [id] })
+    expect(await heard(/^\/p\/([0-9a-f]{16})\/$/.exec(home)![1]!)).toContainEqual({ type: 'cancelAccount', account: id })
+  })
+
+  it.each(['members.disable', 'members.delete'])('refuses %s of the owner', async (call) => {
+    const { url, cookie } = await signedInOwner()
+    expect((await callGateway(url, cookie, call, await ownerId())).status).toBe(404)
+    expect((await callGateway(url, cookie, 'me')).status).toBe(200)
+  })
+
+  it('moves a deleted member’s folder to the archive and their projects off the index, and brings both back on restore', async () => {
+    const { url, owner, id, project } = await withMember()
+    expect((await callGateway(url, owner, 'members.delete', id)).status).toBe(200)
+    const [archived] = await readdir(join(root, 'archive'))
+    expect(archived).toMatch(/^小红-\d{4}-\d{2}-\d{2}$/)
+    expect(existsSync(join(root, 'archive', archived!, 'projects', '未命名项目'))).toBe(true)
+    expect(existsSync(join(root, 'people', id))).toBe(false)
+    expect(await indexed()).not.toContain(project)
+    expect((await callGateway(url, owner, 'members.restore', id)).status).toBe(200)
+    expect(existsSync(join(root, 'people', id, 'projects', '未命名项目'))).toBe(true)
+    expect(await indexed()).toContain(project)
+    const listed = (await callGateway(url, owner, 'members.list')).body as { id: string; disabled: boolean }[]
+    expect(listed.find((m) => m.id === id)).toMatchObject({ disabled: false })
+    expect(listed.find((m) => m.id === id)).not.toHaveProperty('archived')
+  })
+
+  it('deletes for good only a folder inside the archive', async () => {
+    const { url, owner, id } = await withMember()
+    await callGateway(url, owner, 'members.delete', id)
+    await stop(running[0]!)
+    const kept = JSON.parse(await readFile(join(root, 'accounts.json'), 'utf8')) as {
+      accounts: { id: string; archived?: { folder: string } }[]
+    }
+    kept.accounts.find((a) => a.id === id)!.archived!.folder = '../outside'
+    await writeFile(join(root, 'accounts.json'), JSON.stringify(kept))
+    await mkdir(join(root, 'outside'))
+    const again = await start()
+    expect((await callGateway(again.url, owner, 'members.purge', id)).status).toBe(422)
+    expect(existsSync(join(root, 'outside'))).toBe(true)
   })
 })

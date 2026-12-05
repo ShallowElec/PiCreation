@@ -1,21 +1,26 @@
 /**
  * The people of a server and their devices, as the gateway's calls answer them (`shared/gateway.ts`): each person sees
  * and signs out their own devices and lets new ones join (`devices.*`, `own`), and the owner invites members, invites
- * them again, signs out anyone's device, sees who is online and what each one's folder holds, and sets how the server
- * runs (`members.*`, `server.settings`, `admin`). A member holds `ROLES.member`: their own projects and things, and
- * nothing of the machine's.
+ * them again, signs out anyone's device, sees who is online and what each one's folder holds, disables a member or
+ * deletes them into the archive and back, and sets how the server runs (`members.*`, `server.settings`, `admin`). A
+ * member holds `ROLES.member`: their own projects and things, and nothing of the machine's.
  */
 import { lstat, mkdir, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { DeviceInfo, InviteInfo, MemberInfo } from '../shared/gateway'
+import type { DeviceInfo, InviteInfo, MemberInfo, SharedProject } from '../shared/gateway'
 import { KernelError } from '../shared/rpc'
 import type { Account, Accounts } from './accounts'
+import type { Archive } from './archive'
 import type { Device, Devices } from './devices'
 import type { Disk } from './disk'
 import type { Invites } from './invites'
+import type { Kernels } from './kernels'
 import type { Pairing } from './pairing'
+import type { People } from './people'
+import type { ProjectIndex } from './projects'
 import type { GatewayHandlers, GatewayStreams } from './rpc'
 import type { Settings } from './settings'
+import type { GatewayWorker } from './worker'
 
 export interface MembersOptions {
   root: string
@@ -28,6 +33,11 @@ export interface MembersOptions {
   disk: Disk
   settings: Settings
   streams: GatewayStreams
+  projects: Pick<ProjectIndex, 'ownedBy' | 'trashedOf' | 'remove' | 'put'>
+  kernels: Pick<Kernels, 'tell' | 'alone'>
+  people: Pick<People, 'forget'>
+  worker: Pick<GatewayWorker, 'call'>
+  archive: Pick<Archive, 'put' | 'restore' | 'purge'>
   /** Whether device `id` has a page or call open at the gateway now. */
   online(id: string): boolean
   /** Where an invite's link starts, when the gateway knows it better than its page (`InviteInfo.origin`). */
@@ -38,6 +48,7 @@ export interface MembersOptions {
 }
 
 const NO_DEVICE = '没有这台设备'
+const NO_MEMBER = '没有这个成员'
 /** How long a folder's measure stands: walking a person's every picture is not for each look at the list. */
 const MEASURE_MS = 60 * 60_000
 
@@ -77,7 +88,7 @@ export function memberHandlers(o: MembersOptions): GatewayHandlers {
   /** The measures under way, which a second look at the list waits for rather than walking the same folder again. */
   const measuring = new Map<string, Promise<void>>()
   const member = (account: Account): MemberInfo => {
-    const { id, name, role, disabled, createdAt } = account
+    const { id, name, role, disabled, createdAt, archived } = account
     const invited = invites.expiryOf(id)
     const own = devices.of(id)
     const disk = measured.get(id)?.bytes
@@ -91,7 +102,31 @@ export function memberHandlers(o: MembersOptions): GatewayHandlers {
       ...(invited ? { invited } : {}),
       online: own.some((d) => o.online(d.id)),
       ...(disk === undefined ? {} : { disk }),
+      ...(archived ? { archived: { folder: archived.folder, at: archived.at } } : {}),
     }
+  }
+  /** The member `id` who is not archived; the owner is no member, and is never disabled or deleted. */
+  const memberOf = (id: string): Account => {
+    const account = accounts.get(id)
+    if (account?.role !== 'member' || account.archived) throw new KernelError('not-found', NO_MEMBER)
+    return account
+  }
+  /** The member `id` who is archived, with where. */
+  const archivedOf = (id: string): { account: Account; archived: NonNullable<Account['archived']> } => {
+    const account = accounts.get(id)
+    if (account?.role !== 'member' || !account.archived) throw new KernelError('not-found', NO_MEMBER)
+    return { account, archived: account.archived }
+  }
+  /**
+   * Disables `account` and ends what they have under way: their devices are signed out, which closes their pages, and
+   * every project's kernel cancels their questions, agent turns and runs, as the worker does their jobs and requests.
+   */
+  const disable = async (account: Account) => {
+    if (!account.disabled) await accounts.set(account, { disabled: true })
+    for (const device of devices.of(account.id)) await devices.revoke(device.id)
+    o.kernels.tell({ type: 'cancelAccount', account: account.id })
+    await o.worker.call('cancelAccount', [account.id])
+    changed(account.id)
   }
   /** Measures again each person's folder whose measure is an hour old. */
   const measure = () =>
@@ -168,6 +203,59 @@ export function memberHandlers(o: MembersOptions): GatewayHandlers {
       await devices.revoke(id)
       o.log(`signed out the device ${id} of ${device.account}`)
       changed(device.account)
+    },
+    'members.disable': async (id) => {
+      await disable(memberOf(id))
+      o.log(`disabled the member ${id}`)
+    },
+    'members.enable': async (id) => {
+      await accounts.set(memberOf(id), { disabled: false })
+      o.log(`enabled the member ${id}`)
+      streams.emit('members', everyone)
+    },
+    'members.deletePreview': (id) =>
+      o.projects
+        .ownedBy(memberOf(id).id)
+        .filter((project) => project.members.length > 0)
+        .map(({ id: project, name, members }): SharedProject => ({
+          id: project,
+          name,
+          members: members.map((m) => ({ id: m.account, name: accounts.get(m.account)?.name ?? m.account })),
+        })),
+    'members.delete': async (id) => {
+      const account = memberOf(id)
+      await disable(account)
+      const projects = [...o.projects.ownedBy(id), ...o.projects.trashedOf(id)]
+      // Off the index before their folder moves, so no page opens them meanwhile; each kernel stops first, telling its pages.
+      for (const project of projects) await o.kernels.alone(project.id, () => o.projects.remove(project), `${account.name} 的账号已删除`)
+      const at = o.now()
+      let folder: string
+      try {
+        folder = await o.archive.put(id, account.name, at)
+      } catch (error) {
+        await o.projects.put(projects)
+        throw error
+      }
+      o.people.forget(id)
+      await accounts.set(account, { disabled: true, archived: { folder, at, projects } })
+      o.log(`deleted the member ${id}, their folder archived as ${folder}`)
+      streams.emit('members', everyone)
+    },
+    'members.restore': async (id) => {
+      const { account, archived } = archivedOf(id)
+      const { folder, projects } = archived
+      await o.archive.restore(folder, id)
+      await o.projects.put(projects)
+      await accounts.set(account, { disabled: false, archived: null })
+      o.log(`restored the member ${id} from ${folder}`)
+      streams.emit('members', everyone)
+    },
+    'members.purge': async (id) => {
+      const { account, archived } = archivedOf(id)
+      await o.archive.purge(archived.folder)
+      await accounts.remove(account)
+      o.log(`deleted the member ${id} and their archived folder for good`)
+      streams.emit('members', everyone)
     },
     'server.disk': () => o.disk.state(),
     'server.settings': () => o.settings.get(),
