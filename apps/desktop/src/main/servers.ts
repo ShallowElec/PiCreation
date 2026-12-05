@@ -38,9 +38,6 @@ const PICTURE = /^\/p\/[0-9a-f]{16}\/assets\/([^/]+)$/
 /** Where on a server an upload may go: a project's pictures, or its bundles to import. */
 const UPLOAD = /^\/p\/[0-9a-f]{16}\/(assets|projects\/import)$/
 
-/** The permissions a server's page is given without asking. */
-const PAGE_MAY: ReadonlySet<string> = new Set(['clipboard-read', 'clipboard-sanitized-write', 'fullscreen'])
-
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
 
 /** How often main asks this machine's kernel whether the tunnel of the server the window shows still stands. */
@@ -173,9 +170,14 @@ export class Servers {
     ses.webRequest.onBeforeSendHeaders((details, callback) =>
       callback({ requestHeaders: withToken(details.url, entry.url, token, details.requestHeaders) }),
     )
-    // The server's page may write to the clipboard, read it (which a page does only as the user picks 粘贴) and go full
-    // screen; it is not given the camera, the microphone, the location or notifications without the user's say.
-    ses.setPermissionRequestHandler((_contents, permission, callback) => callback(PAGE_MAY.has(permission)))
+    // The server's page may write to the clipboard and go full screen; it is not given the camera, the microphone, the
+    // location or notifications without the user's say. Nor may it read the clipboard: a read needs no user gesture, so
+    // the plugins the server's owner installed could read what the user copied, passwords too, whenever the window has
+    // focus. The check says so as well, so the page shows 粘贴 as unavailable rather than failing when it is picked.
+    ses.setPermissionRequestHandler((_contents, permission, callback) =>
+      callback(permission === 'clipboard-sanitized-write' || permission === 'fullscreen'),
+    )
+    ses.setPermissionCheckHandler((_contents, permission) => permission !== 'clipboard-read')
     return ses
   }
 
