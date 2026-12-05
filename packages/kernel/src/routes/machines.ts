@@ -1,7 +1,7 @@
 import { accountOf, namedAccount, originOf } from '../auth'
 import type { KernelParts } from '../parts'
 import type { machinesCalls } from '../shared/calls/machines'
-import type { Handlers } from '../shared/rpc'
+import { KernelError, type Handlers } from '../shared/rpc'
 
 export function machinesRoutes({ machines, adding, machineModels }: KernelParts): Handlers<typeof machinesCalls> {
   return {
@@ -22,5 +22,7 @@ export function machinesRoutes({ machines, adding, machineModels }: KernelParts)
     machineSettings: (machine, changes) => machines.settings(machine, changes),
     machineKeep: (machine, minutes) => machines.keep(machine, minutes),
     machineShutdown: (machine) => machines.shutdown(machine),
+    // A kernel on a server's worker with its admin token makes it there (`serverAdmin.ts`), before this is reached.
+    serverWorker: () => Promise.reject(new KernelError('unavailable', '这个项目不在服务器上，或它的内核不能管理服务器的 worker')),
   }
 }

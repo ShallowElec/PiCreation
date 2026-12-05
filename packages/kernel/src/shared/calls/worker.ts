@@ -266,10 +266,11 @@ export interface QueuedJob {
   position?: number
 }
 
-/** What `jobsList` answers: the caller's own jobs, and for the admin every account's queue too. */
+/** What `jobsList` answers: the caller's own jobs, and for the admin every account's queue too and whether it is paused. */
 export interface JobList {
   jobs: JobSummary[]
   queue?: QueuedJob[]
+  paused?: boolean
 }
 
 /** One account's time on the GPU, as `usage` sums it. */
@@ -384,8 +385,11 @@ export const workerCalls = {
   downloadsApprove: call('admin', z.string().min(1)).returns(),
   /** Drops a requested download. */
   downloadsDecline: call('admin', z.string().min(1)).returns(),
-  /** Whether a kernel client's download starts at once rather than waiting for the admin; kept on the worker's disk. */
-  downloadsAnyone: call('admin', z.boolean()).returns(),
+  /**
+   * Whether a kernel client's download starts at once rather than waiting for the admin, set first when given; kept on
+   * the worker's disk.
+   */
+  downloadsAnyone: call('admin', z.boolean().optional()).returns<boolean>(),
   /**
    * Lists the store's file `sha256`, which the client sent as a model of its library that has no source to download
    * from, in the worker's library as `file` of its models folder, with what the client's library says of it.

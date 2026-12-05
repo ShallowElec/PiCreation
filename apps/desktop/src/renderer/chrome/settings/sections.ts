@@ -27,14 +27,18 @@ import { Motion } from './Motion'
 import { Network } from './Network'
 import { NewPictures } from './NewPictures'
 import { DeclaredSection } from './pluginFields'
+import { Members } from '../members/Members'
+import { Queue } from '../members/Queue'
+import { ServerSection } from '../members/ServerSection'
 import { ShareList } from './Shares'
 import { SitesSection } from './SitesSection'
 
 /**
  * The app's navigation groups, by what their sections are about: how the app behaves, which is all of settings, what
- * makes pictures, and what extends it. A group only a plugin's section names follows them.
+ * makes pictures, what extends it, and on a server its people and machine, which is all of 成员. A group only a
+ * plugin's section names follows them.
  */
-export const GROUPS = ['偏好设置', '生成', '扩展']
+export const GROUPS = ['偏好设置', '生成', '扩展', '服务器']
 
 export interface SectionDef {
   /** What `placeAt` names to open the section: bare for the app's own, `<plugin id>.<id>` for a plugin's. */
@@ -201,6 +205,33 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     intro: '外部 Agent 以你授予的权限操作画布；删除和超出额度的花费总要你在这里确认。',
     Component: ExternalAgents,
     needs: 'admin',
+  },
+  {
+    id: 'members',
+    group: '服务器',
+    name: '成员',
+    intro: '使用这台服务器的人：是否在线、设备、本月的显卡时长和占用的空间；邀请新成员。',
+    Component: Members,
+    needs: 'admin',
+    serverOnly: true,
+  },
+  {
+    id: 'queue',
+    group: '服务器',
+    name: '队列',
+    intro: '所有人在服务器显卡上正在生成和排队的任务：取消其中一个，或暂停整个队列。',
+    Component: Queue,
+    needs: 'admin',
+    serverOnly: true,
+  },
+  {
+    id: 'server',
+    group: '服务器',
+    name: '服务器',
+    intro: '服务器的磁盘、显卡费率、成员下载要不要批准，以及无人使用的项目何时停止。',
+    Component: ServerSection,
+    needs: 'admin',
+    serverOnly: true,
   },
 ]
 

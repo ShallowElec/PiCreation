@@ -52,8 +52,8 @@ export interface KernelsOptions {
   workerArgs(project: ProjectEntry): Promise<string[]>
   /** How many kernels may run at once. */
   max: number
-  /** How long a kernel with nothing under way and no call that changes something runs on before it stops. */
-  idleMs: number
+  /** How long a kernel with nothing under way and no call that changes something runs on before it stops, as the owner set it now. */
+  idleMs(): number
   /** What the gateway did, for its log. */
   log(line: string): void
   /** The time in ms, for when calls were made; `Date.now` unless a test moves it. */
@@ -235,9 +235,8 @@ export class Kernels {
   /** Stops the kernels idle for `idleMs`; the gateway calls it every minute. */
   async stopIdle(): Promise<void> {
     const now = this.#now()
-    const idle = [...this.#kernels.values()].filter(
-      (k) => k.state.phase === 'ready' && !k.runs && !k.turns && now - k.lastCall >= this.#o.idleMs,
-    )
+    const idleMs = this.#o.idleMs()
+    const idle = [...this.#kernels.values()].filter((k) => k.state.phase === 'ready' && !k.runs && !k.turns && now - k.lastCall >= idleMs)
     for (const kernel of idle) this.#o.log(`stopping the kernel of project ${kernel.project.id}, idle`)
     await Promise.all(idle.map((kernel) => this.#stop(kernel)))
   }

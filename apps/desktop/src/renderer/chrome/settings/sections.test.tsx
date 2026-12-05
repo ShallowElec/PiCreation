@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest'
 import type { Contribution, Session } from '@picreation/kernel/shared/api'
 import { ROLES } from '@picreation/kernel/shared/auth'
 import { mount } from '../../fakeDom'
-import { CANVAS, type Where } from '../../places/places'
+import { CANVAS, sectionsAt, type Where } from '../../places/places'
 import { Store } from '../../store'
 import { GROUPS, groupsOf, SECTIONS, sectionsOf, SettingsText } from './sections'
 
@@ -86,6 +86,13 @@ it.each([
   ],
 ] as const)('a page shows %s', (_, scopes, server, ids) => {
   expect(sectionsOf([section('notes', '扩展')], [...scopes], server).map((s) => s.id)).toEqual(ids)
+})
+
+it.each([
+  ['on a server holds the server’s people, queue and machine', true, ['members', 'queue', 'server']],
+  ['elsewhere holds nothing', false, []],
+])('the owner’s 成员 %s', (_, server, ids) => {
+  expect(sectionsAt({ place: 'members' }, sectionsOf([], [...ROLES.owner], server)).list.map((s) => s.id)).toEqual(ids)
 })
 
 it('a member’s page on a server shows its downloads too, which every page there may see', () => {

@@ -233,6 +233,25 @@ export const SETTINGS = {
     synonyms: ['Agent', '花费', '预算', '美元'],
     ...agent('turnCap'),
   },
+  // The server's, whose defaults are the server's own, so none is marked 已修改.
+  gpuRate: {
+    section: 'server',
+    label: '显卡费率',
+    note: '用这台服务器的人每用一小时显卡付的钱，计入各人自己的预算；留空则免费。',
+    synonyms: ['费用', '价格', 'GPU', '计费', '收费'],
+  },
+  downloadsAnyone: {
+    section: 'server',
+    label: '允许所有人直接下载',
+    note: '关闭时，成员下载模型要等你批准。',
+    synonyms: ['下载', '批准', '审批', '模型'],
+  },
+  idleProjects: {
+    section: 'server',
+    label: '无人使用时停止项目',
+    note: '项目没有任务、也没有人操作这么久后，它的内核停止，下次打开时重新启动。',
+    synonyms: ['空闲', '内核', '分钟', '内存'],
+  },
 } satisfies Record<string, SettingDef>
 
 export type SettingId = keyof typeof SETTINGS
@@ -247,6 +266,9 @@ const SECTION_WORDS: Readonly<Record<string, readonly string[]>> = {
   'external-agents': ['MCP', '令牌', 'SKILL.md'],
   general: ['远程访问', '配对码', '手机', '版本', '关于', '存储', '本机连接', '端口', '浏览器扩展'],
   keys: ['快捷键', '按键', '键盘'],
+  members: ['邀请', '用户', '账号', '设备', '在线', '显卡时长'],
+  queue: ['任务', '排队', '暂停', '取消', 'GPU'],
+  server: ['磁盘', '空间'],
 }
 
 /**

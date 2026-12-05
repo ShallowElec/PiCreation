@@ -508,7 +508,10 @@ export function workerRoutes({
     async downloadsDecline(id) {
       if (!(await requests.remove(id))) throw new KernelError('not-found', '没有这个下载请求')
     },
-    downloadsAnyone: (anyone) => requests.setAnyone(anyone),
+    async downloadsAnyone(anyone) {
+      if (anyone !== undefined) await requests.setAnyone(anyone)
+      return requests.anyone
+    },
     async libraryFromStore(sha256, file, told) {
       const model = read(toldSchema, told)
       if (held(sha256)) return

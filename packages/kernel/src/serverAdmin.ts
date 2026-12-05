@@ -17,7 +17,7 @@ import { CALLS, type CredentialInfo, type Events, type Session } from './shared/
 import type { Principal } from './shared/auth'
 import { SERVER_MACHINE } from './shared/calls/machines'
 import type { WorkerState } from './shared/calls/worker'
-import { KernelError, type CallContext } from './shared/rpc'
+import { KernelError, parseArgs, type CallContext } from './shared/rpc'
 import { servedByWorker } from './worker'
 
 /** The channels an owner's pages hear from the worker rather than from the kernel. */
@@ -70,11 +70,16 @@ export class ServerAdmin {
    * The call the worker answers in place of the kernel for `ctx`, as the name and arguments it takes there; null for
    * one the kernel answers itself. Only a principal holding `admin` has any, and only those on the machine: the calls the
    * worker serves (`servedByWorker`) but each person's own (`PERSONS`), the credentials of a plugin that are the
-   * machine's, and a folder browsed for a field of the machine's.
+   * machine's, a folder browsed for a field of the machine's, and the worker's own calls `serverWorker` names.
    */
   forwarded(name: string, args: unknown, ctx: CallContext): { name: string; args: unknown[] } | null {
     if (!ctx.principal?.scopes.includes('admin') || !Array.isArray(args) || !Object.hasOwn(CALLS, name)) return null
     const call = name as keyof typeof CALLS
+    if (call === 'serverWorker') {
+      // Checked here, as a forwarded call is not checked on its way to the kernel's own handler.
+      const [worker, given] = parseArgs(CALLS.serverWorker, args)
+      return { name: worker, args: given }
+    }
     if (call === 'listFolder' || call === 'folderRoots') return args.at(-1) === 'machine' ? { name, args } : null
     if (call === 'saveCredential' || call === 'credentialHint')
       return typeof args[0] === 'string' && this.#d.machineCredentials(args[0]) ? { name, args } : null
