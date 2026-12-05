@@ -477,9 +477,13 @@ done
 cat "$data/worker.json"
 `
 
-/** Prints the worker's worker.json, then on a line of its own the bundle it runs. */
+/**
+ * Prints `gateway` when a server's gateway runs the worker of the folder (its `gateway.json`), then the worker's
+ * worker.json, then on a line of its own the bundle it runs.
+ */
 const STATUS = `set -eu
 ${PROCESSES}
+if [ -f "$1/gateway.json" ]; then echo gateway; fi
 if worker "$1"; then
   cat "$1/worker.json"
   echo
@@ -523,14 +527,22 @@ export async function start(remote: Remote, workerData: string, argv: readonly s
   return workerFile(await remote.sh(START, [workerData, ...argv]))
 }
 
-/**
- * The `worker.json` of the worker running on `workerData`, with the folder of the bundle it runs (null when its argv
- * names none); null when none runs.
- */
-export async function status(remote: Remote, workerData: string): Promise<(WorkerFile & { bundle: string | null }) | null> {
-  const [file = '', ...rest] = (await remote.sh(STATUS, [workerData])).trim().split('\n')
-  if (!file) return null
-  return { ...workerFile(file), bundle: rest.map((line) => line.trim()).find(Boolean) ?? null }
+/** What `status` finds on a worker's data folder. */
+export interface Status {
+  /**
+   * The `worker.json` of the worker running there, with the folder of the bundle it runs (null when its argv names
+   * none); null when none runs.
+   */
+  worker: (WorkerFile & { bundle: string | null }) | null
+  /** A server's gateway runs the folder's worker (`gateway.json`), which then it alone starts, updates and replaces. */
+  gateway: boolean
+}
+
+export async function status(remote: Remote, workerData: string): Promise<Status> {
+  const lines = (await remote.sh(STATUS, [workerData])).trim().split('\n')
+  const gateway = lines[0] === 'gateway'
+  const [file = '', ...rest] = gateway ? lines.slice(1) : lines
+  return { gateway, worker: file ? { ...workerFile(file), bundle: rest.map((line) => line.trim()).find(Boolean) ?? null } : null }
 }
 
 /** Stops the worker running on `workerData`, killing it after `graceSeconds`. */

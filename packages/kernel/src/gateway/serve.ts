@@ -5,7 +5,8 @@
  * `<root>` holds `accounts.json`, `devices.json` and `invites.json`, a folder `people/<account>/` for each person,
  * `projects.json` with the projects (see `projects.ts`) and a folder `kernels/<project>/` for each project's kernel (see
  * `kernels.ts`), `gateway.log` with what the gateway did, never a secret, and `gateway.pid` while it runs. One gateway
- * runs on a root at a time (`<root>/.lock`).
+ * runs on a root at a time (`<root>/.lock`). It runs the server's worker on `worker/`, which every project's kernel
+ * runs its pictures on (`worker.ts`), and with `worker/gateway.json` keeps its owner's cost cap (`halt.ts`).
  *
  * The first start makes the owner's account and an invite for them, printed to the console and written to
  * `<root>/owner-invite.txt`: no page on the network makes the first account, as whoever reached it first would own the
@@ -46,14 +47,16 @@ import { attemptLimit, body, EXTENSION_ORIGIN, platform, readTls, renewTls, SITE
 import { Held, takeLock } from '../lock'
 import { writeAtomic } from '../project'
 import { CALLS, PROTOCOL } from '../shared/api'
+import type { IdleState } from '../shared/calls/worker'
 import { ROLES, type Scope } from '../shared/auth'
 import { UPLOAD_PART, type DeviceKind } from '../shared/gateway'
 import { CLIENT_HEADER, KernelError, PAUSED_CODE, STATUS, type ErrorCode } from '../shared/rpc'
 import { NEW_PROJECT } from '../workspace'
 import { Accounts, type Account } from './accounts'
 import { Devices } from './devices'
-import { Disk, diskSpace, type DiskSpace } from './disk'
+import { Disk, diskSpace, floorOf, type DiskSpace } from './disk'
 import { INVITE_MS, Invites, SERVER_WINDOW_MS, type Refusal } from './invites'
+import { HaltRule, readGatewayFile } from './halt'
 import { Full, Kernels, type KernelState } from './kernels'
 import { Lifecycle } from './lifecycle'
 import { memberHandlers } from './members'
@@ -78,6 +81,7 @@ import {
   type Run,
 } from './tls'
 import { Uploads } from './uploads'
+import { GatewayWorker, WORKER_DIR } from './worker'
 
 export interface GatewayOptions {
   root: string
@@ -216,10 +220,40 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     const projects = new ProjectIndex(join(root, 'projects.json'))
     await Promise.all([accounts.load(), devices.load(), invites.load(), projects.load()])
     const people = new People(root, log)
+    const space = options.diskSpace ?? diskSpace
+    const halting = await readGatewayFile(join(root, WORKER_DIR))
+    const worker = new GatewayWorker({
+      root,
+      entry: options.kernel,
+      halt: halting?.haltAllowed === true,
+      floor: floorOf((await space(root)).total),
+      log,
+      started: () =>
+        void rule
+          ?.start()
+          .catch((error: unknown) =>
+            log(`could not set when the machine shuts down: ${error instanceof Error ? error.message : String(error)}`),
+          ),
+      heard: (type, data) => {
+        if (type === 'idle') rule?.heard(JSON.parse(data) as IdleState)
+        else if (type === 'pluginsChanged')
+          kernels.restartIdle().catch((error: unknown) => log(`could not start the idle kernels again: ${String(error)}`))
+      },
+    })
+    const rule = halting?.haltAllowed
+      ? new HaltRule({
+          settings: halting,
+          call: (call, args) => worker.call(call, args),
+          now,
+          closing: (at) => kernels.announce({ type: 'server-closing', at, reason: 'cap' }),
+          log,
+        })
+      : null
     const kernels: Kernels = new Kernels({
       root,
       entry: options.kernel,
       args: ['--server-name', name, ...(options.web ? ['--web', options.web] : [])],
+      workerArgs: (project) => worker.clientFor(project, projects),
       max: options.maxProjects,
       idleMs: options.idleProjectMinutes * 60_000,
       log,
@@ -266,7 +300,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     const addressOf = (req: IncomingMessage) => clientAddress(req.socket.remoteAddress ?? '', req.headers['x-forwarded-for'], trusted)
     const mayTry = attemptLimit(CODE_TRIES, CODE_WINDOW_MS)
     const streams = new GatewayStreams()
-    const disk = new Disk(root, options.diskSpace ?? diskSpace, (state) => streams.emit('server', () => state))
+    const disk = new Disk(root, space, (state) => streams.emit('server', () => state))
     const pairing = new Pairing(
       devices,
       (account, channel, news) => streams.emit(channel, (c) => (c.account.id === account ? news : undefined)),
@@ -535,7 +569,10 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         if (!(await disk.takes(length))) return turnAway(req, res, 'refused', DISK_FULL)
       }
       // An event stream is no one using the project, whichever way it is opened.
-      if (req.method !== 'GET' && req.method !== 'HEAD' && rest !== '/events') kernels.called(id)
+      if (req.method !== 'GET' && req.method !== 'HEAD' && rest !== '/events') {
+        kernels.called(id)
+        rule?.activity()
+      }
       track(res, who.device.id)
       const { account } = who
       forward(
@@ -579,6 +616,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       if (!(await disk.takes(length))) return turnAway(req, res, 'refused', DISK_FULL)
       // Sending the parts is using the project, as long as it takes, as its one request would be.
       if (kernels.has(project)) kernels.called(project)
+      rule?.activity()
       try {
         await uploads.put(account, id, Number(n), req)
       } catch (error) {
@@ -709,6 +747,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       log(`made an invite for the owner, also in ${join(root, OWNER_INVITE)}`)
     } else if (shown) for (const line of ['服务器用自签证书，连接时核对：', ...certificate]) print(line)
 
+    await worker.start()
     const sweep = setInterval(() => {
       void kernels.stopIdle()
       pairing.sweep()
@@ -729,6 +768,9 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         })
         // Only once no request can start another; the root is let go only once each has saved and exited.
         await kernels.close()
+        rule?.close()
+        // After the kernels, whose runs it finishes no more and whose last calls it answers.
+        await worker.close()
         await unlock()
       },
     }

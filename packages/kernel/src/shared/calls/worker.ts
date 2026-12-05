@@ -320,7 +320,7 @@ export const workerCalls = {
    * Queues `request` on backend `backend` for `account` under `key`, which the client makes once per job: the same key
    * again, as when the answer to the first submit was lost, answers the job the first made. Refused when an input is not
    * in the store, when the client may not name `account` (a kernel client must name one; the admin's are the owner's),
-   * or when the account has as many jobs queued as one may.
+   * when the account has as many jobs queued as one may, or while the worker's disk is below its floor (`--disk-floor`).
    */
   jobsSubmit: call('run', z.string().min(1), jobRequestSchema, z.string().min(1).max(100), accountSchema.optional()).returns<{
     job: string
@@ -342,6 +342,13 @@ export const workerCalls = {
    * their kernel is not running.
    */
   cancelAccount: call('admin', z.string().min(1).max(100)).returns(),
+  /**
+   * Makes a client of the worker, as `worker-client add` does at its machine, for a server's gateway, which runs the
+   * worker and makes one per project kernel; answers its id and token, which is not kept and not shown again.
+   */
+  clientAdd: call('admin', z.enum(['admin', 'kernel']), z.string().min(1).max(200)).returns<{ id: string; token: string }>(),
+  /** Revokes client `id`: its token works no more. */
+  clientRevoke: call('admin', z.string().min(1)).returns(),
   /** Sets the accounts kernel client `id` may name. */
   clientAccounts: call('admin', z.string().min(1), z.array(z.string().min(1).max(100)).max(10_000)).returns(),
   /** Each account's GPU time and jobs since `since` (ms since the epoch): the caller's accounts', or for the admin every one's. */
@@ -362,7 +369,7 @@ export const workerCalls = {
    * library (checked by the worker as a plugin's is, `into` the models only), for `account` as `jobsSubmit` names it;
    * answers the download's id, or null when the library has the file's bytes already. Through the worker's queue, so
    * its own mirror rules and network apply. A kernel client's only asks for it (`downloadsRequested`) unless the admin
-   * lets anyone download (`downloadsAnyone`).
+   * lets anyone download (`downloadsAnyone`), and is refused while the worker's disk is below its floor.
    */
   downloadsStart: call('run', json, accountSchema.optional()).returns<string | null>(),
   /** The downloads asked for and not yet started: the caller's accounts', or for the admin every one's. */

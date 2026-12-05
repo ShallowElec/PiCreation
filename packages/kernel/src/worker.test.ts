@@ -10,10 +10,12 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Choice, ModelEntry } from '@picreation/plugin-api'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
+import type { ShellMessage } from './cli'
 import { useProxy } from './download'
+import { GatewayLink } from './gatewayLink'
 import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
-import type { BackendInfo, Session } from './shared/api'
+import type { BackendInfo, ServerInfo, Session } from './shared/api'
 import { ROLES, type Principal } from './shared/auth'
 import {
   ACCOUNT_HEADER,
@@ -282,6 +284,8 @@ it.each([
   'workerState',
   'cancelAccount',
   'downloadsApprove',
+  'clientAdd',
+  'clientRevoke',
 ])('refuses a kernel client %s, which only the admin may make', async (name) => {
   const a = await kernelClient(['alice'])
   await expect(call(a, name)).rejects.toMatchObject({ code: 'forbidden' })
@@ -418,6 +422,40 @@ it('refuses turning on idle shutdown when started never to halt its machine', as
     await expect(kept.dispatch('idleSettings', [{ shutdown: true, minutes: 5 }], {})).rejects.toMatchObject({ code: 'refused' })
   } finally {
     await kept.close()
+  }
+})
+
+it('lets in a client the admin makes through its calls, for the accounts the admin names, until the admin revokes it', async () => {
+  const { id, token } = await call<{ id: string; token: string }>(TOKEN, 'clientAdd', 'kernel', '项目')
+  await call(TOKEN, 'clientAccounts', id, ['alice'])
+  await expect(call(token, 'jobsSubmit', 'fake', request, 'by-added', BOB)).rejects.toMatchObject({ code: 'forbidden' })
+  expect(await call(token, 'workerHello')).toMatchObject({ protocol: WORKER_PROTOCOL })
+  await call(TOKEN, 'clientRevoke', id)
+  await expect(call(token, 'workerHello')).rejects.toThrow('访问链接已过期或无效')
+})
+
+it('takes no new job, nor a download a kernel client asks for, while its disk is below its floor', async () => {
+  const data = join(dir, 'full-disk')
+  const full = await createKernel({
+    dataDir: data,
+    worker: true,
+    diskFloor: Number.MAX_SAFE_INTEGER,
+    version: '1.2.3',
+    token: TOKEN,
+    pluginDirs: [],
+    fakeBackend: true,
+  })
+  try {
+    const clients = new WorkerClients(data)
+    const { client, token } = await clients.add('kernel', '项目')
+    await clients.setAccounts(client.id, ['alice'])
+    const asClient = { principal: clients.verify(token) ?? undefined }
+    const refused = { code: 'refused', message: '服务器磁盘空间不足' }
+    await expect(full.dispatch('jobsSubmit', ['fake', request, 'full', ALICE], asClient)).rejects.toMatchObject(refused)
+    await expect(full.dispatch('jobsSubmit', ['fake', request, 'full'], {})).rejects.toMatchObject(refused)
+    await expect(full.dispatch('downloadsStart', [DOWNLOAD, ALICE], asClient)).rejects.toMatchObject(refused)
+  } finally {
+    await full.close()
   }
 })
 
@@ -562,6 +600,34 @@ it('runs a kernel on a server’s worker with nothing of its own machine: no mac
     expect((await kernel.session()).models.models.map((m) => m.card.name)).not.toContain('here')
     expect((await kernel.session()).components).toEqual([])
     await expect(stat(join(other, 'data', 'machines.json'))).rejects.toMatchObject({ code: 'ENOENT' })
+  } finally {
+    await kernel.close()
+    await rm(other, { recursive: true, force: true })
+  }
+})
+
+it('tells the pages of a kernel on the server when its gateway says the machine shuts down at the cost cap', async () => {
+  const other = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const listeners: ((message: ShellMessage) => void)[] = []
+  const gateway = new GatewayLink(
+    () => undefined,
+    (listener) => listeners.push(listener),
+  )
+  const kernel = await createKernel({
+    dataDir: join(other, 'data'),
+    projectsDir: join(other, 'projects'),
+    version: '1.2.3',
+    principalHeader: true,
+    gateway,
+    clientOf: { url: base, token: await kernelClient(['alice']) },
+  })
+  try {
+    await vi.waitFor(async () => expect((await kernel.session()).serverState).toMatchObject({ online: true }))
+    const told = new Promise<ServerInfo>((resolve) => kernel.on('server', (info) => info.closing && resolve(info)))
+    for (const listener of listeners) listener({ type: 'server-closing', at: 1_765_000_000_000, reason: 'cap' })
+
+    expect((await told).closing).toEqual({ at: 1_765_000_000_000, reason: 'cap' })
+    expect((await kernel.session()).serverState?.closing).toEqual({ at: 1_765_000_000_000, reason: 'cap' })
   } finally {
     await kernel.close()
     await rm(other, { recursive: true, force: true })

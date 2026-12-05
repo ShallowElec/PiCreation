@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { KeychainNeeded } from '../secrets'
+import type { Connection } from '../ssh/command'
+import { WORKER_PROTOCOL } from '../worker'
 import { Unreachable } from './client'
 import { SshTransport } from './sshTransport'
 
@@ -42,6 +44,37 @@ it.skipIf(process.platform === 'win32')('tries a machine it cannot reach again f
     await transport.close()
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+it.each<[string, number | null, string]>([
+  ['speaks another protocol', WORKER_PROTOCOL - 1, '服务器由 PiCreation 服务器管理，请先更新服务器'],
+  ['is not running', null, '服务器的 worker 没有在运行'],
+])('never starts, uploads to or replaces a worker a server’s gateway runs that %s', async (_, protocol, said) => {
+  const scripts: string[] = []
+  const uploads: string[] = []
+  const worker = protocol === null ? '' : JSON.stringify({ port: 4242, token: 't', protocol, version: '0.9.0', pid: 7 })
+  const transport = new SshTransport(
+    { kind: 'ssh', host: 'gpu.example', port: 22, user: 'root', dataDir: '/data', node: '/data/node', worker: '/data/worker' },
+    {
+      connection: async () => ({}) as Connection,
+      workerArgs: [],
+      bundle: async () => ({ file: '/bundle.tar', sha256: 'b'.repeat(64), size: 1 }),
+      remote: () => ({
+        sh: async (script) => {
+          scripts.push(script)
+          return script.includes('gateway.json') ? `gateway\n${worker}\n/opt/picreation-server` : ''
+        },
+        upload: async (from) => void uploads.push(from),
+      }),
+    },
+  )
+
+  await expect(transport.connect()).rejects.toThrow(said)
+  expect(await transport.updates?.stale()).toBe(false)
+  await expect(transport.updates?.upload()).rejects.toThrow('服务器由 PiCreation 服务器管理，请先更新服务器')
+  await expect(transport.updates?.replace()).rejects.toThrow('服务器由 PiCreation 服务器管理，请先更新服务器')
+  expect(scripts).toHaveLength(1)
+  expect(uploads).toEqual([])
 })
 
 it('fails for good, saying why, when the app’s key is locked in a keychain this start has not got', async () => {

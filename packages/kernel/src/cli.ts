@@ -6,7 +6,8 @@
  * gateway instead (see `gateway/serve.ts`).
  *
  * `--worker` runs it as a worker instead (see `worker.ts`): on 127.0.0.1 only, without projects, page, admin channel or
- * MCP, and it writes `<data>/worker.json` once it listens; with `--no-halt` it never shuts its machine down.
+ * MCP, and it writes `<data>/worker.json` once it listens; with `--no-halt` it never shuts its machine down, and with
+ * `--disk-floor <bytes>` it takes no new job, nor a download a kernel client starts, while its disk has less free.
  * `picreation-kernel worker-client …` makes, lists and revokes the tokens of a worker's other clients, and sets the
  * accounts a kernel client may name (see `workerClients.ts`).
  *
@@ -82,6 +83,8 @@ export type ShellMessage =
   | { type: 'person'; account: string; person: Person }
   /** A server's gateway has the open project renamed `name`, and hears an answer with the same `id`. */
   | { type: 'rename'; id: number; name: string }
+  /** A server's gateway shuts its machine down at `at`, as it reached the cost cap its owner set; pages are told. */
+  | { type: 'server-closing'; at: number; reason: 'cap' }
 
 const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1] [--port 0 [--next-free-port]] [--base /]
   [--principal-header --people <dir> [--vault-key <file>] [--project <dir> [--person-store gateway]] [--server-name <name>] [--client-of <url> --worker-token-file <file> [--worker-admin-token-file <file>]]]
@@ -90,7 +93,7 @@ const USAGE = `picreation-kernel --data <dir> --projects <dir> [--host 127.0.0.1
   [--sample-board <file.picreation>] [--keychain]
   [--allow-unlisted-plugins] [--plugin-catalog <url|path>]
   [--plugin-catalog-key <public-key.pem>] [--fake-backend] [--fake-agent] [--app-version <version>]
-picreation-kernel --worker --data <dir> [--no-halt] [--port 0 [--next-free-port]] [--builtin-plugins <dir>] [--plugins <dir>]...
+picreation-kernel --worker --data <dir> [--no-halt] [--disk-floor <bytes>] [--port 0 [--next-free-port]] [--builtin-plugins <dir>] [--plugins <dir>]...
   [--allow-unlisted-plugins] [--plugin-catalog <url|path>] [--plugin-catalog-key <public-key.pem>] [--fake-backend]
   [--app-version <version>], with its client's token in PICREATION_TOKEN (random without it)
 picreation-kernel tokens create|list|revoke --data <dir> ...
@@ -174,6 +177,7 @@ const { values } = parseArgs({
     'app-version': { type: 'string' },
     worker: { type: 'boolean', default: false },
     'no-halt': { type: 'boolean', default: false },
+    'disk-floor': { type: 'string' },
     keychain: { type: 'boolean', default: false },
   },
 })
@@ -210,7 +214,8 @@ function shellKeychain(): Keychain {
 const { worker } = values
 if (
   !values.data ||
-  (!worker && (!values.projects || values['no-halt'])) ||
+  (!worker && (!values.projects || values['no-halt'] || values['disk-floor'] !== undefined)) ||
+  (values['disk-floor'] !== undefined && !(Number(values['disk-floor']) >= 0)) ||
   !values['tls-cert'] !== !values['tls-key'] ||
   (values['vault-key'] !== undefined && !values['principal-header']) ||
   (values.project !== undefined && !values['principal-header']) ||
@@ -278,7 +283,11 @@ try {
     dataDir,
     // Only a worker comes without `--projects`: the options were refused above otherwise.
     ...(values.projects === undefined
-      ? { worker: true as const, noHalt: values['no-halt'] }
+      ? {
+          worker: true as const,
+          noHalt: values['no-halt'],
+          ...(values['disk-floor'] === undefined ? {} : { diskFloor: Number(values['disk-floor']) }),
+        }
       : { projectsDir: resolve(values.projects), ...(clientOf ? { clientOf } : {}) }),
     ...(values['builtin-plugins'] ? { builtInPlugins: resolve(values['builtin-plugins']) } : {}),
     pluginDirs: values.plugins.map((dir) => resolve(dir)),

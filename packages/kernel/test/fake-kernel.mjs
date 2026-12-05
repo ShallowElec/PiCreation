@@ -1,5 +1,6 @@
 // A project kernel as the gateway's tests run it: started with a project kernel's arguments, it reports ready over
-// IPC and answers every request with the launch token by echoing it as JSON, except `<base>events`, an event stream
+// IPC and answers every request with the launch token by echoing it as JSON, with the worker's address and the token
+// in its `--worker-token-file`, except `<base>events`, an event stream
 // that sends one event at once and never ends, `POST <base>busy`, whose JSON `{ runs, turns }` it reports as its
 // runs and agent turns under way, `POST <base>shares`, whose JSON array it reports as its share links' ids, and
 // `POST <base>ask`, whose JSON it asks the gateway (`GatewayLink`), answering `{ value }` or `{ error }`; an array of
@@ -9,98 +10,175 @@
 // answers a rename at once. With FAKE_KERNEL_FAIL set, or while its data folder has a lock as a kernel's before it would
 // leave, it prints why and exits instead of starting; told to shut down, it leaves `shut-down` there, with why it was
 // closed if it was told, or with FAKE_KERNEL_STUCK set does nothing, as a kernel that hangs on its way out.
-import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+//
+// Started with `--worker`, it is the server's worker instead (see `fakeWorker`).
+import { randomBytes } from 'node:crypto'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 
-const { values } = parseArgs({
-  options: {
-    data: { type: 'string' },
-    projects: { type: 'string' },
-    project: { type: 'string' },
-    base: { type: 'string' },
-    'principal-header': { type: 'boolean' },
-    people: { type: 'string' },
-    'person-store': { type: 'string' },
-    'vault-key': { type: 'string' },
-    'server-name': { type: 'string' },
-    host: { type: 'string' },
-    port: { type: 'string' },
-    'next-free-port': { type: 'boolean' },
-    web: { type: 'string' },
-  },
-})
-const failure = process.env['FAKE_KERNEL_FAIL'] || (existsSync(join(values.data, '.lock')) && 'the data folder is in use')
-if (failure) {
-  console.error(failure)
-  process.exit(1)
-}
-const token = process.env['PICREATION_TOKEN']
-const stuck = Boolean(process.env['FAKE_KERNEL_STUCK'])
-const waiting = new Map()
-let next = 0
+if (process.argv.includes('--worker')) fakeWorker()
+else fakeKernel()
 
-const server = createServer((req, res) => {
-  if (req.headers.authorization !== `Bearer ${token}` && !req.url.startsWith(`${values.base}s/`)) return res.writeHead(401).end()
-  if (req.url === `${values.base}events`) {
-    res.writeHead(200, { 'content-type': 'text/event-stream' })
-    res.write('event: hello\ndata: {}\n\n')
-    return
+/**
+ * The server's worker as the gateway's tests run it: it writes its arguments to `args.json` in its data folder and its
+ * `worker.json` there once it listens, reports ready, and with its launch token answers each call `POST /rpc/<name>`,
+ * adding it to `calls` there as a line: `clientAdd` with a new client's id and token, `workerHello` with the machine
+ * booted FAKE_WORKER_UP_MS ago, others with null. `GET /events` is its event stream, which sends what
+ * `POST /emit` with `{ type, data }` gives it.
+ */
+function fakeWorker() {
+  const { values } = parseArgs({
+    options: {
+      worker: { type: 'boolean' },
+      data: { type: 'string' },
+      'no-halt': { type: 'boolean' },
+      'disk-floor': { type: 'string' },
+      port: { type: 'string' },
+    },
+  })
+  const token = process.env['PICREATION_TOKEN']
+  const up = Number(process.env['FAKE_WORKER_UP_MS'] ?? 0)
+  mkdirSync(values.data, { recursive: true })
+  writeFileSync(join(values.data, 'args.json'), JSON.stringify(process.argv.slice(2)))
+  const streams = new Set()
+  const server = createServer((req, res) => {
+    if (req.headers.authorization !== `Bearer ${token}`) return res.writeHead(401).end()
+    if (req.url === '/events') {
+      res.writeHead(200, { 'content-type': 'text/event-stream' }).write(': open\n\n')
+      streams.add(res)
+      return res.on('close', () => streams.delete(res))
+    }
+    const chunks = []
+    req.on('data', (chunk) => chunks.push(chunk))
+    req.on('end', () => {
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || 'null')
+      if (req.url === '/emit') {
+        for (const stream of streams) stream.write(`event: ${body.type}\ndata: ${JSON.stringify(body.data)}\n\n`)
+        return res.writeHead(204).end()
+      }
+      const name = /^\/rpc\/(.+)$/.exec(req.url)?.[1]
+      appendFileSync(join(values.data, 'calls'), `${JSON.stringify({ name, args: body })}\n`)
+      const id = randomBytes(8).toString('hex')
+      const answer =
+        name === 'clientAdd'
+          ? { id, token: `pcw_${id}_${randomBytes(32).toString('base64url')}` }
+          : name === 'workerHello'
+            ? { bootedAt: Date.now() - up, now: Date.now() }
+            : null
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(answer))
+    })
+  })
+  server.listen(Number(values.port), '127.0.0.1', () => {
+    const { port } = server.address()
+    writeFileSync(join(values.data, 'worker.json'), JSON.stringify({ port, token, protocol: 3, version: '0.0.0', pid: process.pid }))
+    process.send({ type: 'ready', port })
+  })
+  const stop = () => {
+    for (const stream of streams) stream.destroy()
+    server.close(() => process.exit(0))
   }
-  const chunks = []
-  req.on('data', (chunk) => chunks.push(chunk))
-  req.on('end', () => {
-    const body = Buffer.concat(chunks).toString('utf8')
-    if (req.method === 'POST' && req.url === `${values.base}busy`) {
-      process.send({ type: 'busy', ...JSON.parse(body) })
-      return res.writeHead(204).end()
-    }
-    if (req.method === 'POST' && req.url === `${values.base}shares`) {
-      process.send({ type: 'shares', ids: JSON.parse(body) })
-      return res.writeHead(204).end()
-    }
-    if (req.method === 'POST' && req.url === `${values.base}ask`) {
-      const asked = JSON.parse(body)
-      const asks = Array.isArray(asked) ? asked : [asked]
-      const answers = asks.map(
-        (ask) =>
-          new Promise((resolve) => {
-            const id = next++
-            waiting.set(id, resolve)
-            process.send({ type: 'ask', id, ask })
-          }),
-      )
-      void Promise.all(answers).then((all) =>
-        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(Array.isArray(asked) ? all : all[0])),
-      )
+  process.on('message', (message) => message.type === 'shutdown' && stop())
+  process.on('disconnect', stop)
+}
+
+/** The project kernel, as the top of this file says. */
+function fakeKernel() {
+  const { values } = parseArgs({
+    options: {
+      data: { type: 'string' },
+      projects: { type: 'string' },
+      project: { type: 'string' },
+      base: { type: 'string' },
+      'principal-header': { type: 'boolean' },
+      people: { type: 'string' },
+      'person-store': { type: 'string' },
+      'vault-key': { type: 'string' },
+      'server-name': { type: 'string' },
+      host: { type: 'string' },
+      port: { type: 'string' },
+      'next-free-port': { type: 'boolean' },
+      web: { type: 'string' },
+      'client-of': { type: 'string' },
+      'worker-token-file': { type: 'string' },
+      'worker-admin-token-file': { type: 'string' },
+      plugins: { type: 'string', multiple: true },
+    },
+  })
+  const failure = process.env['FAKE_KERNEL_FAIL'] || (existsSync(join(values.data, '.lock')) && 'the data folder is in use')
+  if (failure) {
+    console.error(failure)
+    process.exit(1)
+  }
+  const token = process.env['PICREATION_TOKEN']
+  const stuck = Boolean(process.env['FAKE_KERNEL_STUCK'])
+  const waiting = new Map()
+  let next = 0
+
+  const server = createServer((req, res) => {
+    if (req.headers.authorization !== `Bearer ${token}` && !req.url.startsWith(`${values.base}s/`)) return res.writeHead(401).end()
+    if (req.url === `${values.base}events`) {
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      res.write('event: hello\ndata: {}\n\n')
       return
     }
-    res.writeHead(200, { 'content-type': 'application/json', 'set-cookie': 'kernel=1' })
-    res.end(
-      JSON.stringify({
-        project: values.project,
-        people: values.people,
-        data: values.data,
-        method: req.method,
-        url: req.url,
-        headers: req.headers,
-        body,
-      }),
-    )
+    const chunks = []
+    req.on('data', (chunk) => chunks.push(chunk))
+    req.on('end', () => {
+      const body = Buffer.concat(chunks).toString('utf8')
+      if (req.method === 'POST' && req.url === `${values.base}busy`) {
+        process.send({ type: 'busy', ...JSON.parse(body) })
+        return res.writeHead(204).end()
+      }
+      if (req.method === 'POST' && req.url === `${values.base}shares`) {
+        process.send({ type: 'shares', ids: JSON.parse(body) })
+        return res.writeHead(204).end()
+      }
+      if (req.method === 'POST' && req.url === `${values.base}ask`) {
+        const asked = JSON.parse(body)
+        const asks = Array.isArray(asked) ? asked : [asked]
+        const answers = asks.map(
+          (ask) =>
+            new Promise((resolve) => {
+              const id = next++
+              waiting.set(id, resolve)
+              process.send({ type: 'ask', id, ask })
+            }),
+        )
+        void Promise.all(answers).then((all) =>
+          res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(Array.isArray(asked) ? all : all[0])),
+        )
+        return
+      }
+      res.writeHead(200, { 'content-type': 'application/json', 'set-cookie': 'kernel=1' })
+      res.end(
+        JSON.stringify({
+          project: values.project,
+          people: values.people,
+          data: values.data,
+          worker: values['client-of'],
+          workerToken: values['worker-token-file'] && readFileSync(values['worker-token-file'], 'utf8'),
+          method: req.method,
+          url: req.url,
+          headers: req.headers,
+          body,
+        }),
+      )
+    })
   })
-})
-server.listen(0, '127.0.0.1', () => process.send({ type: 'ready', port: server.address().port }))
-process.on('message', (message) => {
-  if (message.type === 'answer') {
-    waiting.get(message.id)?.({ value: message.value, error: message.error })
-    return waiting.delete(message.id)
-  }
-  mkdirSync(values.data, { recursive: true })
-  if (message.type === 'rename') process.send({ type: 'answer', id: message.id })
-  if (message.type !== 'shutdown') return appendFileSync(join(values.data, 'heard'), `${JSON.stringify(message)}\n`)
-  if (stuck) return
-  writeFileSync(join(values.data, 'shut-down'), message.closed ?? '')
-  process.exit(0)
-})
-process.on('disconnect', () => process.exit(0))
+  server.listen(0, '127.0.0.1', () => process.send({ type: 'ready', port: server.address().port }))
+  process.on('message', (message) => {
+    if (message.type === 'answer') {
+      waiting.get(message.id)?.({ value: message.value, error: message.error })
+      return waiting.delete(message.id)
+    }
+    mkdirSync(values.data, { recursive: true })
+    if (message.type === 'rename') process.send({ type: 'answer', id: message.id })
+    if (message.type !== 'shutdown') return appendFileSync(join(values.data, 'heard'), `${JSON.stringify(message)}\n`)
+    if (stuck) return
+    writeFileSync(join(values.data, 'shut-down'), message.closed ?? '')
+    process.exit(0)
+  })
+  process.on('disconnect', () => process.exit(0))
+}

@@ -13,6 +13,7 @@ import { z } from 'zod'
 import { writeAtomic } from './project'
 import { ROLES, type Principal } from './shared/auth'
 import { KernelError } from './shared/rpc'
+import { lockWorker, WorkerRunning } from './worker'
 
 const FILE = 'clients.json'
 const TOKEN = /^pcw_([0-9a-f]{16})_([A-Za-z0-9_-]{43})$/
@@ -141,7 +142,11 @@ picreation-kernel worker-client list --data <dir>
 picreation-kernel worker-client revoke --data <dir> <id>
 picreation-kernel worker-client accounts --data <dir> <id> [<account>...]`
 
-/** `picreation-kernel worker-client …` on the worker data folder `--data`, at the worker's machine. */
+/**
+ * `picreation-kernel worker-client …` on the worker data folder `--data`, at the worker's machine. A change is refused
+ * while a worker runs there, which a server's gateway does with the clients of its project kernels, by the worker's
+ * calls (`clientAdd`); the command holds the worker's lock while it writes, so none starts meanwhile.
+ */
 export async function workerClientCommand(argv: string[], print: (line: string) => void): Promise<void> {
   const { values, positionals } = parseArgs({
     args: argv,
@@ -152,16 +157,24 @@ export async function workerClientCommand(argv: string[], print: (line: string) 
   const { data, kind, name } = values
   if (!data) throw new Error(USAGE)
   const clients = new WorkerClients(data)
-  if (command === 'add') {
-    if ((kind !== 'kernel' && kind !== 'admin') || !name || id !== undefined) throw new Error(USAGE)
-    // The token is shown this once; only its hash is kept.
-    return print((await clients.add(kind, name)).token)
-  }
   if (command === 'list' && id === undefined) {
     for (const c of clients.list()) print([c.id, c.kind, c.name, ...(c.accounts ?? [])].join('\t'))
     return
   }
-  if (command === 'revoke' && id !== undefined && !rest.length) return clients.revoke(id)
-  if (command === 'accounts' && id !== undefined) return clients.setAccounts(id, rest)
-  throw new Error(USAGE)
+  const unlock = await lockWorker(data).catch((error: unknown) => {
+    if (error instanceof WorkerRunning) throw new Error('worker 正在运行，请在应用里管理客户端')
+    throw error
+  })
+  try {
+    if (command === 'add') {
+      if ((kind !== 'kernel' && kind !== 'admin') || !name || id !== undefined) throw new Error(USAGE)
+      // The token is shown this once; only its hash is kept.
+      return print((await clients.add(kind, name)).token)
+    }
+    if (command === 'revoke' && id !== undefined && !rest.length) return await clients.revoke(id)
+    if (command === 'accounts' && id !== undefined) return await clients.setAccounts(id, rest)
+    throw new Error(USAGE)
+  } finally {
+    await unlock()
+  }
 }

@@ -24,6 +24,8 @@ export interface ProjectEntry {
   trashed?: string
   /** The ids of its share links, as its kernel last reported them, so a link reaches it while no kernel of it runs. */
   shares?: string[]
+  /** The id of its kernel's client of the server's worker, whose token is in `kernels/<id>/worker-token`. */
+  workerClient?: string
 }
 
 export class ProjectIndex {
@@ -75,6 +77,12 @@ export class ProjectIndex {
   /** The projects `account` owns in the trash. */
   trashedOf(account: string): ProjectEntry[] {
     return [...this.#projects.values()].filter((project) => project.owner === account && project.trashed !== undefined)
+  }
+
+  /** Keeps `id` as the worker client of `project`'s kernel. */
+  async setWorkerClient(project: ProjectEntry, id: string): Promise<void> {
+    project.workerClient = id
+    await this.#save()
   }
 
   /** Entries are changed as they are, so the kernel of one, which holds it, follows. */
