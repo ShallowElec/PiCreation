@@ -7,19 +7,8 @@
  * and the project only while something is selected, and checks a run only while it holds the run button.
  */
 import { useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
-import type { RunState } from '@picreation/kernel/shared/api'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
-import {
-  fitChange,
-  freshness,
-  inputEdges,
-  offersFor,
-  placeOf,
-  readImage,
-  type Freshness,
-  type Recipe,
-} from '@picreation/kernel/shared/image'
-import { readiness } from '@picreation/kernel/shared/readiness'
+import { fitChange, freshness, inputEdges, offersFor, placeOf, readImage, type Recipe } from '@picreation/kernel/shared/image'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import { recipeTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
@@ -29,26 +18,21 @@ import { tierName } from '../labels'
 import { useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { CountBadge } from '../ui/labels'
-import { ModelChoice, PlaceChoice, PromptField, ResultsStrip, runOrFix, type CardActions } from './CardControls'
+import { ModelChoice, PlaceChoice, PromptField, ResultsStrip, RunGo, runOrFix, type CardActions } from './CardControls'
 import { Chip, Field, Text } from './controls'
-import { useCheck } from './hooks/useCheck'
 import { SectionBody, useDetailBodies, useDetailSections } from './Layers'
 import type { CardTiers } from './lod'
 import { placeName, runBlocker } from './ModelPicker'
 import {
-  checked,
   CompareMenu,
   CountItems,
   DurationItems,
-  Estimate,
   FpsItems,
   othersOf,
   OutputItems,
   outputName,
   outputsOf,
-  ReadinessChip,
   Rename,
-  runLabel,
   SeedItems,
   sizeLabel,
   SizeItems,
@@ -203,19 +187,24 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
   const others = recipe ? othersOf(picks[id], recipe, backend, roles) : []
   const video = (recipe?.output ?? p.results[p.current]?.kind) === 'video'
   // The card holds the run button only in full; elsewhere the inspector does, so the selection keeps exactly one.
-  const foot = recipe && mayRun && tier !== 'full' && (
-    <RunFoot
-      store={store}
-      id={id}
-      recipe={recipe}
-      p={p}
-      run={run}
-      fresh={fresh}
-      others={others}
-      go={go}
-      cancel={() => actions.cancel(id)}
-    />
-  )
+  const foot =
+    recipe &&
+    mayRun &&
+    tier !== 'full' &&
+    (busy ? (
+      <CancelButton onClick={() => actions.cancel(id)} />
+    ) : (
+      <RunGo
+        store={store}
+        id={id}
+        recipe={recipe}
+        made={p.results[p.current]?.made?.provenance}
+        run={run}
+        freshness={fresh}
+        others={others}
+        go={go}
+      />
+    ))
   return (
     <Panel
       store={store}
@@ -428,48 +417,6 @@ function RecipeSections({
         </button>
         {sweeping[0] && <SweepFields store={store} id={id} recipe={recipe} backend={backend} roles={roles} create={sweep} />}
       </Section>
-    </>
-  )
-}
-
-/**
- * The run button with what it needs and the estimate, for a picture whose card holds none: what the recipe lacks, in
- * a menu that gets each, about how long and how much a run with each model picked takes, and 取消 while it runs.
- */
-function RunFoot({
-  store,
-  id,
-  recipe,
-  p,
-  run,
-  fresh,
-  others,
-  go,
-  cancel,
-}: {
-  store: Store
-  id: string
-  recipe: Recipe
-  p: NonNullable<ReturnType<typeof readImage>>
-  run: RunState | undefined
-  fresh: Freshness
-  others: ModelPick[]
-  go(): void
-  cancel(): void
-}) {
-  const backend = useStore(store, (s) => s.backend)
-  const library = useStore(store, (s) => s.models.models)
-  const plugins = useStore(store, (s) => s.plugins.plugins)
-  const check = useCheck(store, id, others)
-  const ready = readiness(recipe, backend, library, plugins, p.results[p.current]?.made?.provenance)
-  if (run?.state === 'running' || run?.state === 'queued') return <CancelButton onClick={cancel} />
-  return (
-    <>
-      {ready && 'needs' in ready && (
-        <ReadinessChip store={store} state={ready} onUse={() => void (ready.fill && act.setRecipe(store, id, ready.fill))} />
-      )}
-      <Estimate estimate={checked(check, recipe.count)} />
-      <RunButton label={runLabel(run, fresh)} onClick={go} />
     </>
   )
 }

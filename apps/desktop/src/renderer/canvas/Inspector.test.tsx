@@ -43,13 +43,13 @@ const picture = (id: string, recipe = made()) => ({
   params: { name: '灯塔', recipe, results: [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 3 }], current: 0, size: 320 },
 })
 
-const storeWith = (nodes: ReturnType<typeof picture>[], entries: Contribution[] = []) =>
+const storeWith = (nodes: ReturnType<typeof picture>[], entries: Contribution[] = [], info = backend) =>
   new Store(
     {
       document: { nodes: Object.fromEntries(nodes.map((n) => [n.id, n])), edges: {} },
       rev: 0,
       runs: [],
-      backend,
+      backend: info,
       settings: { model: 'm', tier: '', width: 512, height: 384, count: 1 },
       models: { models: [] },
       preferences: { canvas2d: true },
@@ -126,8 +126,34 @@ it.each([
   await page.settle(() => vi.advanceTimersByTime(120))
   expect({
     runs: page.said().filter((b) => b.includes('再生成一张')).length,
-    onCard: page.tagged('button').filter((a) => a.class === 'card2d-run').length,
+    onCard: page.tagged('button').filter((a) => a.class === 'card2d-run').length - page.tagged('footer').length,
   }).toEqual(where)
+})
+
+/** Picture `n1` in the inspector, its card too small for its run button, with model `m` offered in two places, neither chosen yet. */
+function askingWhere() {
+  const model = { id: 'm', name: 'SDXL', tiers: [''], capabilities: ['text-to-image'] }
+  const twoPlaces = {
+    models: [
+      { ...model, backend: 'a' },
+      { ...model, backend: 'b' },
+    ],
+    backends: [
+      { id: 'a', name: '本机', ready: true },
+      { id: 'b', name: '另一台', ready: true },
+    ],
+    runsOn: {},
+  } as unknown as BackendInfo
+  const store = storeWith([picture('n1')], [], twoPlaces)
+  return { store, page: mount(inspector(store, { kind: 'picture', id: 'n1' })) }
+}
+
+it('the inspector’s run button for a model not yet told where it runs says what fixes it, as the card’s does', async () => {
+  const { page } = askingWhere()
+  await page.settle()
+  const count = (word: string) => page.said().filter((b) => b.includes(word)).length
+  // 运行于 in 模型 says it too.
+  expect({ fixes: count('选择运行位置'), runs: count('生成') }).toEqual({ fixes: 2, runs: 0 })
 })
 
 it('folding the inspector leaves a tab on the edge, and the card’s ⚙ opens it again', async () => {

@@ -839,7 +839,7 @@ export function checked(checks: ModelCheck[] | null, count: number): Estimated |
 }
 
 /** The estimate beside the run button: a time chip and a chip per currency it costs in, each only when known. */
-export function Estimate({ estimate }: { estimate: Estimated | null }) {
+function Estimate({ estimate }: { estimate: Estimated | null }) {
   if (!estimate || (estimate.seconds === undefined && !estimate.costs.length)) return null
   return (
     <span className="run-estimate" title="预计时间和花费">

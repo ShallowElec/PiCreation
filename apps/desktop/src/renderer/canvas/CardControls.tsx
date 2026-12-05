@@ -266,12 +266,7 @@ export function ControlRow({
   )
 }
 
-/**
- * The control row of the one picture selected, on a page that may run: its run button with the estimate of every model
- * a run makes it with, the recipe's own and `also` as the bar picked them; none while a run is under way. A warn chip
- * takes the estimate's place while something keeps the recipe from running: where it runs, which the button then goes
- * to fix (`go`), what it lacks, in a menu that gets each, or the backend's refusal.
- */
+/** The control row of the one picture selected, on a page that may run, with its run button (RunGo). */
 export function SoloControls({
   store,
   id,
@@ -288,7 +283,6 @@ export function SoloControls({
   id: string
   recipe: Recipe
   w: number
-  /** Where the current result came from, which tells the files the recipe needs by their hashes. */
   made: Provenance | undefined
   run: RunState | undefined
   freshness: Freshness
@@ -298,14 +292,45 @@ export function SoloControls({
 }) {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
-  const library = useStore(store, (s) => s.models.models)
-  const plugins = useStore(store, (s) => s.plugins.plugins)
   const others = othersOf(
     also,
     recipe,
     backend,
     inputEdges(doc, id).map((e) => e.role),
   )
+  const button = <RunGo store={store} id={id} recipe={recipe} made={made} run={run} freshness={freshness} others={others} go={go} />
+  return <ControlRow store={store} id={id} recipe={recipe} w={w} run={button} choosing={choosing} />
+}
+
+/**
+ * The one run button of the one picture selected, in its card's control row or, where the card has none, the
+ * inspector's foot: the estimate of every model a run makes it with, the recipe's own and `others`; none while a run is
+ * under way. A warn chip takes the estimate's place while something keeps the recipe from running: where it runs, which
+ * the button then goes to fix (`go`), what it lacks, in a menu that gets each, or the backend's refusal.
+ */
+export function RunGo({
+  store,
+  id,
+  recipe,
+  made,
+  run,
+  freshness,
+  others,
+  go,
+}: {
+  store: Store
+  id: string
+  recipe: Recipe
+  /** Where the current result came from, which tells the files the recipe needs by their hashes. */
+  made: Provenance | undefined
+  run: RunState | undefined
+  freshness: Freshness
+  others: ModelPick[]
+  go(): void
+}) {
+  const backend = useStore(store, (s) => s.backend)
+  const library = useStore(store, (s) => s.models.models)
+  const plugins = useStore(store, (s) => s.plugins.plugins)
   const check = useCheck(store, id, others)
   const key = useKeyOf(store)
   const blocked = runBlocker(backend, recipe.model)
@@ -316,7 +341,7 @@ export function SoloControls({
   const label = runLabel(run, freshness)
   const busy = run?.state === 'running' || run?.state === 'queued'
   const compared = others.length ? `，另用 ${others.length} 个模型对比` : ''
-  const button = !busy && (
+  return busy ? null : (
     <span className={`card2d-go${blocked ? ' blocked' : ''}`}>
       <button className="card2d-run" title={blocked?.reason ?? refusal ?? `${label}${compared} ${key('run')}`} onClick={go}>
         {label === '生成' ? <Generate /> : <Again />}
@@ -328,7 +353,6 @@ export function SoloControls({
       {needs && <ReadinessChip store={store} state={needs} onUse={() => void (needs.fill && act.setRecipe(store, id, needs.fill))} />}
     </span>
   )
-  return <ControlRow store={store} id={id} recipe={recipe} w={w} run={button} choosing={choosing} />
 }
 
 /** The results of the one picture selected, newest last: a click shows one on the canvas, 全部 reviews them all. */
