@@ -1,11 +1,14 @@
 /**
  * This machine's kernel while the window moves between it and servers. A window on a server needs nothing of it, so it
  * stops there unless something else relies on it: the browser extension or an external agent paired to it, a device
- * reaching it over remote access, or a remote machine that would go on billing with no kernel to turn it off (what
- * quitting asks about, `quitGuard.ts`). It starts again before the window comes back to 本机.
+ * reaching it over remote access, a remote machine that would go on billing with no kernel to turn it off (what
+ * quitting asks about, `quitGuard.ts`), or work under way that stopping would cut short: a run, an agent turn or a
+ * download. It starts again before the window comes back to 本机.
  */
+import type { RunState } from '@picreation/kernel/shared/api'
 import type { Principal } from '@picreation/kernel/shared/auth'
 import { staysBilling, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
+import type { DownloadGroup } from '@picreation/kernel/shared/models'
 
 /** What could rely on the kernel besides the window. */
 export interface Reliance {
@@ -14,14 +17,24 @@ export interface Reliance {
   /** Whether remote access is on, which lets other devices reach it. */
   remote: boolean
   machines: MachineInfo[]
+  /** The open project's runs, as on `runs`. */
+  runs: Pick<RunState, 'state'>[]
+  /** The built-in agent's turns under way. */
+  turns: number
+  downloads: Pick<DownloadGroup, 'state'>[]
 }
 
 /** Whether something besides the window relies on the kernel at `now`, so it must keep running. */
-function reliedOn({ tokens, remote, machines }: Reliance, now: number): boolean {
+function reliedOn({ tokens, remote, machines, runs, turns, downloads }: Reliance, now: number): boolean {
   const paired = tokens.some(
     (t) => (t.expiresAt === null || t.expiresAt > now) && (t.kind === 'agent' || (t.kind === 'device' && t.scopes.includes('sites'))),
   )
-  return paired || remote || machines.some(staysBilling)
+  // A run or a turn cut short loses what was paid for it, and a download left queued waits until the window is back.
+  const working =
+    runs.some((r) => r.state !== 'failed') ||
+    turns > 0 ||
+    downloads.some((d) => d.state === 'queued' || d.state === 'running' || d.state === 'verifying')
+  return paired || remote || machines.some(staysBilling) || working
 }
 
 export interface KernelDeps {

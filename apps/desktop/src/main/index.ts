@@ -291,9 +291,16 @@ const localKernel = new LocalKernel({
   },
   stop: stopKernel,
   onServer: () => theWindow.shown.page === 'server',
+  // Settled within `listMachines`' timeout, which fails them all: a kernel that does not answer is kept running.
   reliance: async () => {
-    const [tokens, remote, machines] = await Promise.all([admin('tokens.list'), admin('remote.get'), listMachines()])
-    return { tokens, remote: remote.enabled, machines }
+    const [tokens, remote, machines, session, agent] = await Promise.all([
+      admin('tokens.list'),
+      admin('remote.get'),
+      listMachines(),
+      rpc('session'),
+      rpc('agentState'),
+    ])
+    return { tokens, remote: remote.enabled, machines, runs: session.runs, turns: agent.running.length, downloads: session.downloads.downloads }
   },
   log: (message) => console.error(`[kernel] ${message}`),
 })
