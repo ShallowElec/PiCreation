@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { ACCOUNT_HEADER, type Account } from '../shared/calls/worker'
 import { KernelError, STATUS, type ErrorCode } from '../shared/rpc'
 
 /**
@@ -159,9 +160,16 @@ export class WorkerClient {
 
   /**
    * Sends `file`, `size` bytes hashing to `sha256`, into the worker's store, as a stream: a video is gigabytes. `sent`
-   * hears how many bytes went so far.
+   * hears how many bytes went so far; `account` is who it is for, which a server's worker is told.
    */
-  async put(sha256: string, file: string, size: number, caller?: AbortSignal, sent?: (bytes: number) => void): Promise<void> {
+  async put(
+    sha256: string,
+    file: string,
+    size: number,
+    caller?: AbortSignal,
+    sent?: (bytes: number) => void,
+    account?: Account,
+  ): Promise<void> {
     const signal = this.#either(caller)
     const read = createReadStream(file)
     const body = Readable.toWeb(read) as ReadableStream<Uint8Array>
@@ -169,7 +177,7 @@ export class WorkerClient {
     if (sent) read.on('data', (chunk) => sent((bytes += chunk.length)))
     const init: RequestInit & { signal: AbortSignal; duplex: 'half' } = {
       method: 'PUT',
-      headers: { 'content-length': String(size) },
+      headers: { 'content-length': String(size), ...(account ? { [ACCOUNT_HEADER]: account.id } : {}) },
       body,
       // A body that streams goes one way at a time, as fetch requires to be said.
       duplex: 'half',

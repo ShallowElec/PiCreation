@@ -44,6 +44,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
       // out, and a person channel's part is the caller's own, as their stream has it.
       const hears = (channel: Channel) => scopes.includes(EVENTS[channel].scope)
       const hearer = { principal: ctx.principal, client: ctx.client }
+      const server = parts.machines.server()
       return {
         // The project's folder is a path on the kernel's machine; `adoptAssets` is the one call short of `own` that takes it.
         project: { name: s.project.name, dir: scopes.includes('edit') ? s.project.dir : '' },
@@ -67,6 +68,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         app: { name: 'PiCreation', version, projects: scopes.includes('own') ? (persons.get(account).projects ?? workspace.projects) : '' },
         notice: takeNotice(),
         principal: { name, kind, scopes, ...(own === undefined ? {} : { account: own }) },
+        ...(server && hears('server') ? { server } : {}),
       }
     },
     async execute(request, ctx) {

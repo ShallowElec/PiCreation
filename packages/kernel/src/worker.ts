@@ -27,7 +27,7 @@ import { componentsCalls } from './shared/calls/components'
 import { downloadsCalls } from './shared/calls/downloads'
 import { modelsCalls } from './shared/calls/models'
 import { runtimesCalls } from './shared/calls/runtimes'
-import { mapInputs, OWNER, workerCalls, type Account, type AskedRequest, type WorkerState } from './shared/calls/worker'
+import { mapInputs, OWNER, workerCalls, type Account, type AskedRequest, type ServerView, type WorkerState } from './shared/calls/worker'
 import { entryOf } from './shared/models'
 import { KernelError, type CallContext, type Handlers } from './shared/rpc'
 import type { WorkerClients } from './workerClients'
@@ -190,6 +190,89 @@ export function listedByWorker(info: BackendInfo, models: ModelEntry[]): Backend
   }
 }
 
+/** What the people using the worker see of it (`ServerView`), and the names of the accounts its downloads are for. */
+export interface ServerViews {
+  /** The view with the places in line of the accounts `mine` says are the caller's. */
+  view(mine: (account: string) => boolean): Promise<ServerView>
+  /** A download was started for `account`, whose name its row then shows. */
+  named(account: Account): void
+}
+
+export function serverViews({
+  dataDir,
+  gpus,
+  jobs,
+  queue,
+  library,
+}: {
+  dataDir: string
+  gpus: () => string[]
+  jobs: Pick<WorkerJobs, 'list'>
+  queue: Pick<Downloads, 'list' | 'groups'>
+  library: Pick<ModelLibrary, 'dir'>
+}): ServerViews {
+  // Kept in memory only: a download started before the worker's last start shows whose it is once named again.
+  const names = new Map([[OWNER.id, OWNER.name]])
+  return {
+    async view(mine) {
+      // The admin's list has every account's jobs, the queued in the order they would start.
+      const queued = jobs.list({ client: OWNER.id, admin: true }).queue ?? []
+      const { bavail, blocks, bsize } = await statfs(dataDir)
+      const owners = new Map(queue.list().map((d) => [d.id, d.owner]))
+      return {
+        gpus: gpus(),
+        busy: queued.some((job) => job.state === 'running'),
+        queued: queued.filter((job) => job.state === 'queued').length,
+        positions: queued.flatMap((job) =>
+          job.position !== undefined && mine(job.account.id) ? [{ account: job.account.id, position: job.position }] : [],
+        ),
+        disk: { free: bavail * bsize, size: blocks * bsize },
+        downloads: queue.groups(library.dir).map((group) => {
+          const owner = owners.get(group.id)
+          const name = owner === undefined ? undefined : names.get(owner)
+          return {
+            name: group.name,
+            ...(group.size === undefined ? {} : { size: group.size }),
+            received: group.bytes,
+            state: group.state,
+            ...(name === undefined ? {} : { account: name }),
+          }
+        }),
+      }
+    },
+    named: (account) => void names.set(account.id, account.name),
+  }
+}
+
+/**
+ * Calls `tell` at once, and when called again within `ms` of that, once more at the end of the wait, however often it
+ * was called meanwhile; `failed` hears why a call failed. `stop` drops the call waiting.
+ */
+export function atMostEvery(ms: number, tell: () => Promise<void>, failed: (error: unknown) => void): { changed(): void; stop(): void } {
+  let timer: NodeJS.Timeout | undefined
+  let again = false
+  const fire = () => {
+    tell().catch(failed)
+    timer = setTimeout(() => {
+      timer = undefined
+      if (!again) return
+      again = false
+      fire()
+    }, ms).unref()
+  }
+  return {
+    changed: () => {
+      if (timer) again = true
+      else fire()
+    },
+    stop: () => {
+      clearTimeout(timer)
+      timer = undefined
+      again = false
+    },
+  }
+}
+
 export function workerRoutes({
   version,
   dataDir,
@@ -205,6 +288,7 @@ export function workerRoutes({
   clients,
   requests,
   usage,
+  views,
 }: {
   version: string
   dataDir: string
@@ -221,6 +305,7 @@ export function workerRoutes({
   clients: Pick<WorkerClients, 'accountsOf' | 'setAccounts'>
   requests: DownloadRequests
   usage: Pick<WorkerUsage, 'totals' | 'estimate'>
+  views: ServerViews
 }): Handlers<typeof workerCalls> {
   /** The account a call of `ctx`'s is for: `given`, which a kernel client must name and may; the admin's are the owner's. */
   const accountFor = (given: Account | undefined, ctx: CallContext): Account => {
@@ -242,7 +327,9 @@ export function workerRoutes({
   /** Queues `asked` for `account`, under `id` when it was requested by it; null when the library has its bytes already. */
   const download = async (account: Account, { file, ...wanted }: Asked, id?: string) => {
     if (held(wanted.sha256)) return null
-    return queue.add(account.id, { ...wanted, file: await target(file) }, id)
+    const queued = queue.add(account.id, { ...wanted, file: await target(file) }, id)
+    views.named(account)
+    return queued
   }
   return {
     async workerHello() {
@@ -259,6 +346,15 @@ export function workerRoutes({
       }
     },
     workerState: state,
+    async serverState(ctx) {
+      const { backend, models, plugins } = state()
+      return {
+        backend,
+        models: models.models,
+        versions: Object.fromEntries(plugins.plugins.map((plugin) => [plugin.id, plugin.version])),
+        view: await views.view((account) => mayName(clients, ctx, account)),
+      }
+    },
     storeHas: (sha256s) => files.has(sha256s),
     jobsSubmit: async (backend, request, key, account, ctx) => ({
       job: await jobs.submit(backend, request, key, callerOf(ctx.principal), accountFor(account, ctx)),
@@ -317,6 +413,21 @@ export function workerRoutes({
   }
 }
 
+/**
+ * What `--client-of <url> --worker-token-file <file>` reach a server's worker with: the address, and the kernel client's
+ * token in the file. Refused when the address is not http(s), or the file is empty or open to anyone but its user, as
+ * the token runs jobs for every person of the project.
+ */
+export async function workerClientOf(url: string, tokenFile: string): Promise<{ url: string; token: string }> {
+  if (!/^https?:$/.test(URL.parse(url)?.protocol ?? '')) throw new Error(`--client-of takes the worker's http(s) address, not ${url}`)
+  const { mode } = await stat(tokenFile)
+  if (process.platform !== 'win32' && (mode & 0o077) !== 0)
+    throw new Error(`${tokenFile} may be read by others; only its user may read a worker's token (chmod 600)`)
+  const token = (await readFile(tokenFile, 'utf8')).trim()
+  if (!token) throw new Error(`${tokenFile} holds no token`)
+  return { url, token }
+}
+
 /** Why the command line's options cannot start a worker; null when they can. */
 export function workerRefusal(options: {
   host: string
@@ -324,9 +435,10 @@ export function workerRefusal(options: {
   web?: string
   'sample-board'?: string
   base?: string
+  'client-of'?: string
 }): string | null {
-  // Its client reaches its routes at the root.
-  const given = (['projects', 'web', 'sample-board', 'base'] as const).filter((name) => options[name] !== undefined)
+  // Its client reaches its routes at the root, and it runs on no other worker.
+  const given = (['projects', 'web', 'sample-board', 'base', 'client-of'] as const).filter((name) => options[name] !== undefined)
   if (given.length) return `--worker takes no ${given.map((name) => `--${name}`).join(', ')}: a worker has no projects and serves no page`
   // Its client reaches it through a tunnel; any other address would put the machine's GPU on a network.
   if (options.host !== '127.0.0.1') return `--worker listens on 127.0.0.1 only, not --host ${options.host}`

@@ -557,6 +557,9 @@ export class Session {
         progress,
         preview,
         from: { index: kept.index, ...(kept.state === undefined ? {} : { state: kept.state }) },
+        ...(kept.origin?.account === undefined
+          ? {}
+          : { account: { id: kept.origin.account, name: kept.origin.accountName ?? kept.origin.account } }),
         submitted: (index, state) => {
           kept = { ...kept, index, state }
           this.#keep(kept)

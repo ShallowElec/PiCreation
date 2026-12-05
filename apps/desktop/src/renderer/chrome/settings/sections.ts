@@ -53,6 +53,8 @@ export interface SectionDef {
    * settings, `admin` for the machine's. None for one that changes nothing, shown to every page.
    */
   needs?: Extract<Scope, 'own' | 'admin'>
+  /** Shown to every page on a server whatever it `needs`, as what it shows of the server is everyone's to see, read-only. */
+  server?: true
   /** How many things it holds, for the badge on its tab in a place of tabs (places/places.ts `TABBED`); 0 shows none. */
   count?: (state: State) => number
   countTone?: Tab['countTone']
@@ -156,6 +158,7 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     count: openDownloads,
     countTone: 'accent',
     needs: 'admin',
+    server: true,
   },
   {
     id: 'sites',
@@ -193,9 +196,10 @@ type Sections = [SectionDef, ...SectionDef[]]
 
 /**
  * The app's sections and those of the plugins turned on; a plugin's shows the settings and credentials it names, then
- * the component of its page module it names, on the plugin's page; only those a token of `scopes` may see.
+ * the component of its page module it names, on the plugin's page; only those a token of `scopes` may see, and on a
+ * `server` those that show it.
  */
-export function sectionsOf(entries: readonly Contribution[], scopes: readonly Scope[]): Sections {
+export function sectionsOf(entries: readonly Contribution[], scopes: readonly Scope[], server = false): Sections {
   const declared = entries.flatMap((e): SectionDef[] => {
     if (e.kind !== 'settingsSections' || !e.enabled) return []
     const { name, group, intro, icon, fields = [], component } = e.data
@@ -214,7 +218,7 @@ export function sectionsOf(entries: readonly Contribution[], scopes: readonly Sc
     // A plugin's section shows its settings and credentials, which change the machine.
     return [{ id: contributionId(e), group, name, intro, Component, plugin: e.plugin, fields, needs: 'admin' }]
   })
-  const [first, ...rest] = [...SECTIONS, ...declared].filter((s) => !s.needs || scopes.includes(s.needs))
+  const [first, ...rest] = [...SECTIONS, ...declared].filter((s) => !s.needs || scopes.includes(s.needs) || (server && s.server))
   if (!first) throw new Error('no settings section is open to every page')
   return [first, ...rest]
 }
@@ -223,7 +227,8 @@ export function sectionsOf(entries: readonly Contribution[], scopes: readonly Sc
 export function useSections(store: Store): Sections {
   const { entries } = useStore(store, (s) => s.contributions)
   const scopes = useStore(store, (s) => s.principal.scopes)
-  return useMemo(() => sectionsOf(entries, scopes), [entries, scopes])
+  const server = useStore(store, (s) => s.server !== undefined)
+  return useMemo(() => sectionsOf(entries, scopes, server), [entries, scopes, server])
 }
 
 /** The navigation's groups: the app's, then any other a section names, in the order they come. */

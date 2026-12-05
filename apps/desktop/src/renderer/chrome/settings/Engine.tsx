@@ -115,7 +115,8 @@ export function Engines({ store }: { store: Store }) {
   // Opened for one plugin, such as a model whose platform needs its key: its card comes into view.
   const wanted = useStore(store, (s) => s.place.plugin)
   const inView = useCallback((el: HTMLElement | null) => el?.scrollIntoView({ block: 'nearest' }), [])
-  const remote = useStore(store, (s) => s.preferences.remoteMachines)
+  // A kernel on a server shows its one machine, the server, whatever the preference.
+  const remote = useStore(store, (s) => s.preferences.remoteMachines || s.server !== undefined)
   const canvas2d = useStore(store, (s) => s.preferences.canvas2d)
   const [adding, setAdding] = useState(false)
   // A machine's backends show on its own card, not as this machine's engines.

@@ -12,7 +12,8 @@ import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { useProxy } from './download'
 import { serve, type Server } from './http'
 import { createKernel, type Kernel } from './kernel'
-import type { BackendInfo } from './shared/api'
+import type { BackendInfo, Session } from './shared/api'
+import type { Principal } from './shared/auth'
 import {
   ACCOUNT_HEADER,
   type Account,
@@ -20,9 +21,10 @@ import {
   type JobList,
   type JobRequest,
   type RequestedDownload,
+  type ServerState,
   type WorkerState,
 } from './shared/calls/worker'
-import { bootedAt, listedByWorker, lockWorker, publishWorker, sweepTakeovers, WORKER_PROTOCOL, workerRefusal } from './worker'
+import { atMostEvery, bootedAt, listedByWorker, lockWorker, publishWorker, sweepTakeovers, WORKER_PROTOCOL, workerRefusal } from './worker'
 import { WorkerClients } from './workerClients'
 
 // A worker's machine may have no sharp that loads, so starting one must not load it.
@@ -320,6 +322,59 @@ it('starts a kernel client’s download at once while the admin lets anyone down
   }
 })
 
+it('shows a kernel client the server’s downloads and whose they are, never where from or with which login', async () => {
+  const a = await kernelClient(['alice'])
+  const urls = ['http://user:secret@127.0.0.1:1/asked.safetensors?token=secret']
+  const headers = { 'http://127.0.0.1:1': { authorization: 'Bearer secret' } }
+  await call(TOKEN, 'downloadsAnyone', true)
+  try {
+    const id = await call<string>(a, 'downloadsStart', { ...DOWNLOAD, urls, headers }, ALICE)
+    const { view } = await call<ServerState>(a, 'serverState')
+    expect(view.downloads).toContainEqual(expect.objectContaining({ name: 'asked', account: '甲' }))
+    expect(JSON.stringify(view)).not.toMatch(/secret|127\.0\.0\.1/)
+    await call(a, 'cancelDownload', id)
+  } finally {
+    await call(TOKEN, 'downloadsAnyone', false)
+  }
+})
+
+it('tells a kernel client where its own accounts’ jobs wait in line, and of others’ only how many', async () => {
+  const [a, b] = await Promise.all([kernelClient(['alice']), kernelClient(['bob'])])
+  await call(TOKEN, 'queuePause')
+  try {
+    const ja = await call<{ job: string }>(a, 'jobsSubmit', 'fake', request, 'wa', ALICE)
+    const jb = await call<{ job: string }>(b, 'jobsSubmit', 'fake', request, 'wb', BOB)
+    const { view } = await call<ServerState>(a, 'serverState')
+    expect(view).toMatchObject({ busy: false, queued: 2, positions: [{ account: 'alice', position: expect.any(Number) }] })
+    await call(a, 'jobsCancel', ja.job)
+    await call(b, 'jobsCancel', jb.job)
+  } finally {
+    await call(TOKEN, 'queueResume')
+  }
+})
+
+it('tells at once, then once at the end of the wait however often told meanwhile', () => {
+  vi.useFakeTimers()
+  try {
+    let told = 0
+    const news = atMostEvery(
+      1000,
+      async () => void told++,
+      () => undefined,
+    )
+    news.changed()
+    news.changed()
+    news.changed()
+    expect(told).toBe(1)
+    vi.advanceTimersByTime(1000)
+    expect(told).toBe(2)
+    vi.advanceTimersByTime(1000)
+    expect(told).toBe(2)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it('lets only the account that asked for a download cancel its request', async () => {
   const [a, b] = await Promise.all([kernelClient(['alice']), kernelClient(['bob'])])
   const id = await call<string>(a, 'downloadsStart', DOWNLOAD, ALICE)
@@ -426,6 +481,57 @@ it('is not answered by a kernel that is not a worker', async () => {
   const kernel = await createKernel({ dataDir: join(other, 'data'), projectsDir: join(other, 'projects'), version: '1.2.3' })
   try {
     await expect(kernel.dispatch('workerHello', [], {})).rejects.toMatchObject({ code: 'not-found' })
+  } finally {
+    await kernel.close()
+    await rm(other, { recursive: true, force: true })
+  }
+})
+
+it('runs a kernel on a server’s worker with nothing of its own machine: no machine but 服务器, no runtimes, no model scan', async () => {
+  const other = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  // A model the kernel would list from its own folder, were it to look through it.
+  await mkdir(join(other, 'data', 'models'), { recursive: true })
+  await writeFile(join(other, 'data', 'models', 'here.safetensors'), 'weights')
+  const kernel = await createKernel({
+    dataDir: join(other, 'data'),
+    projectsDir: join(other, 'projects'),
+    version: '1.2.3',
+    principalHeader: true,
+    clientOf: { url: base, token: await kernelClient(['alice']) },
+  })
+  try {
+    await vi.waitFor(() => expect(kernel.machinesList()).resolves.toMatchObject({ machines: [{ id: 'server', name: '服务器' }] }))
+    await vi.waitFor(async () => expect((await kernel.session()).server).toMatchObject({ online: true }))
+    for (const [name, args] of [
+      ['machinesRemove', ['server']],
+      ['machinesRename', ['server', '我的']],
+      ['machinesAdd', [{ name: '机房', transport: { kind: 'direct', url: base, token: 't' }, billed: false }]],
+      ['componentCheck', []],
+    ] as const)
+      await expect(kernel.dispatch(name, args, {})).rejects.toMatchObject({ code: 'unavailable' })
+    expect((await kernel.session()).models.models.map((m) => m.card.name)).not.toContain('here')
+    await expect(stat(join(other, 'data', 'machines.json'))).rejects.toMatchObject({ code: 'ENOENT' })
+  } finally {
+    await kernel.close()
+    await rm(other, { recursive: true, force: true })
+  }
+})
+
+it('gives a page that may only look the server’s state and not the downloads of the kernel’s machine', async () => {
+  const other = await mkdtemp(join(tmpdir(), 'picreation-kernel-'))
+  const kernel = await createKernel({
+    dataDir: join(other, 'data'),
+    projectsDir: join(other, 'projects'),
+    version: '1.2.3',
+    principalHeader: true,
+    clientOf: { url: base, token: await kernelClient(['alice']) },
+  })
+  const viewer: Principal = { id: 'alice', name: '甲', kind: 'person', scopes: ['view'], account: 'alice', createdAt: 0, expiresAt: null }
+  try {
+    await vi.waitFor(async () => expect((await kernel.session()).server).toMatchObject({ online: true }))
+    const session = (await kernel.dispatch('session', [], { principal: viewer })) as Session
+    expect(session.server).toMatchObject({ online: true, view: { disk: { size: expect.any(Number) } } })
+    expect(session.downloads.downloads).toEqual([])
   } finally {
     await kernel.close()
     await rm(other, { recursive: true, force: true })

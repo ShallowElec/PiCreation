@@ -3,10 +3,11 @@
  * stands, what the machine has, what it costs and how it is billed (MachineBilling.tsx), and what can be done with it,
  * and the tile that starts adding one (AddMachine.tsx).
  * The kernel tells the machines on the channel `machines`; a part that shows them asks once when the page has none yet
- * (`useMachines`), as 运行于, the model library and a run on a machine do too.
+ * (`useMachines`), as 运行于, the model library and a run on a machine do too. A kernel on a server has one machine, the
+ * server, which every page sees read-only from the channel `server` (`ServerCard`).
  */
 import { useEffect, useState, type KeyboardEvent } from 'react'
-import type { GpuState } from '@picreation/kernel/shared/api'
+import type { GpuState, ServerInfo } from '@picreation/kernel/shared/api'
 import type { KeyProtection, MachineInfo, MachineState } from '@picreation/kernel/shared/calls/machines'
 import { gb } from '@picreation/kernel/shared/gpu'
 import { money } from '@picreation/kernel/shared/image'
@@ -137,10 +138,21 @@ export function useMachines(store: Store, wanted = true) {
 }
 
 export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }) {
-  const { machines, error, again } = useMachines(store)
+  const server = useStore(store, (s) => s.server)
+  const account = useStore(store, (s) => s.principal.account)
+  const { machines, error, again } = useMachines(store, server === undefined)
   // A countdown to the next try, or a session whose time and cost go on.
   const now = useNow(machines?.machines.some((m) => m.state.state === 'lost' || (m.billed && m.session)) ?? false)
   const list = machines?.machines ?? []
+  if (server)
+    return (
+      <section className="engines-part" aria-label="服务器">
+        <h3 className="machines-title">服务器</h3>
+        <div className="engine-grid">
+          <ServerCard server={server} account={account} />
+        </div>
+      </section>
+    )
   return (
     <section className="engines-part" aria-label="远程机器">
       <h3 className="machines-title">
@@ -171,6 +183,66 @@ export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }
         </div>
       )}
     </section>
+  )
+}
+
+/**
+ * The server, as everyone using it sees it: whether it is reached, its GPUs, whether it generates now, its queue with
+ * where the person's own jobs wait, and its disk. Read-only: its owner sets it up.
+ */
+function ServerCard({ server: { online, view }, account }: { server: ServerInfo; account: string | undefined }) {
+  const look = online
+    ? machineLook({ state: 'connected' })
+    : view
+      ? machineLook({ state: 'lost', retries: 0, retryAt: 0 })
+      : machineLook({ state: 'connecting' })
+  const mine = view?.positions.filter((p) => p.account === account).map((p) => p.position) ?? []
+  return (
+    <Card className="machine-card">
+      <header className="engine-card-head">
+        <span className="machine-title">
+          <span className="machine-name">
+            <MachineIcon />
+            服务器
+          </span>
+        </span>
+        <span className="machine-state">
+          <Status tone={look.tone}>{look.label}</Status>
+        </span>
+      </header>
+      {view && (
+        <>
+          <span className="engine-chips">
+            {view.gpus.length ? (
+              view.gpus.map((name, i) => (
+                <Chip key={i} tone="ok" icon={<EngineIcon />}>
+                  {name}
+                </Chip>
+              ))
+            ) : (
+              <Chip tone="warn">无显卡</Chip>
+            )}
+            <Chip icon={<StatusDot tone={view.busy ? 'accent' : 'neutral'} />}>{view.busy ? '正在生成' : '空闲'}</Chip>
+          </span>
+          <span className="machine-part">
+            <span className="machine-label">
+              {online ? '排队' : '排队，上次所见'}
+              <CountBadge count={view.queued} />
+            </span>
+            {mine.length > 0 && (
+              <span className="engine-chips" aria-label="我的任务">
+                {mine.map((position) => (
+                  <Chip key={position} tone="info">
+                    第 {position} 位
+                  </Chip>
+                ))}
+              </span>
+            )}
+          </span>
+          {view.disk.size > 0 && <Disk disk={view.disk} />}
+        </>
+      )}
+    </Card>
   )
 }
 

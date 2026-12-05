@@ -113,7 +113,7 @@ import { registerReadTools } from './tools/read'
 import { registerRunTools } from './tools/run'
 import { ToolRegistry } from './tools/registry'
 import { Views } from './views'
-import { listedByWorker, sweepTakeovers, workerDispatch, workerRoutes } from './worker'
+import { atMostEvery, listedByWorker, serverViews, sweepTakeovers, workerDispatch, workerRoutes } from './worker'
 import { WorkerClients } from './workerClients'
 import { WorkerJobs } from './workerJobs'
 import { DownloadRequests } from './workerRequests'
@@ -221,6 +221,12 @@ export type KernelOptions = CommonOptions &
         /** Where new projects go until the user picks another folder. */
         projectsDir: string
         worker?: false
+        /**
+         * The worker of the server this kernel runs on, for a server's gateway (`principalHeader`), reached at `url` as a
+         * kernel client of it with `token`: everything runs there, on its one machine, 服务器. The kernel installs no
+         * runtimes or Python environments, scans no model folders, watches no GPU and adds no machine of its own.
+         */
+        clientOf?: { url: string; token: string }
       }
     | {
         /**
@@ -229,6 +235,7 @@ export type KernelOptions = CommonOptions &
          */
         worker: true
         projectsDir?: never
+        clientOf?: never
         /**
          * Never shuts its machine down, whoever asks: a server several people use stays up, as the owner set it up;
          * no way to halt the machine is made at all.
@@ -309,6 +316,36 @@ const COMPONENT_CHECK_MS = 6 * 60 * 60 * 1000
 const SWEEP_MS = 60 * 60 * 1000
 /** The built-in plugin that brings the demo backend tests make pictures with. */
 const FAKE_PLUGIN = 'picreation.fake-backend'
+/** How often, in ms, a worker tells its clients what its people see of it, at most. */
+const SERVER_EVERY_MS = 1000
+const RUNTIMES_OWNED = '服务器的运行环境由所有者管理'
+const MACHINES_OWNED = '服务器由所有者管理'
+/**
+ * The calls a kernel that runs on a server's worker refuses, and why: the runtimes are the worker's, and its one
+ * machine is the server, which only its owner sets up.
+ */
+const SERVER_OWNED = {
+  componentInstall: RUNTIMES_OWNED,
+  componentRemove: RUNTIMES_OWNED,
+  componentCheck: RUNTIMES_OWNED,
+  envInstall: RUNTIMES_OWNED,
+  envCancel: RUNTIMES_OWNED,
+  envRemove: RUNTIMES_OWNED,
+  envRepair: RUNTIMES_OWNED,
+  envRollback: RUNTIMES_OWNED,
+  gpuFree: RUNTIMES_OWNED,
+  machinesAdd: MACHINES_OWNED,
+  machinesRemove: MACHINES_OWNED,
+  machinesRename: MACHINES_OWNED,
+  machineParse: MACHINES_OWNED,
+  machineScan: MACHINES_OWNED,
+  machineTrust: MACHINES_OWNED,
+  machineProbe: MACHINES_OWNED,
+  machineInstall: MACHINES_OWNED,
+  machineSettings: MACHINES_OWNED,
+  machineKeep: MACHINES_OWNED,
+  machineShutdown: MACHINES_OWNED,
+} satisfies Partial<Record<keyof typeof CALLS, string>>
 
 /**
  * Each person's vault on a server, by account. `OWNER` there is no one's account, only an in-process caller's, and gets
@@ -326,6 +363,7 @@ function peopleOf(people: string | undefined): (account: string) => Vault | null
  */
 export async function createKernel(options: KernelOptions): Promise<Kernel> {
   const { dataDir, version, base = '/' } = options
+  const clientOf = options.worker ? undefined : options.clientOf
   // A worker opens no project, so it never makes this folder.
   const workspace = new Workspace(options.projectsDir ?? join(dataDir, 'projects'), join(dataDir, 'prefs.json'))
   const prefs = new PrefsStore(workspace)
@@ -355,7 +393,10 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         turn: () => gpuArbiter.holders().find((holder) => holder.busy)?.plugin,
         now: Date.now,
         log: (message) => logs.add('kernel', 'warn', message),
-        activity: () => idle?.activity(),
+        activity: () => {
+          idle?.activity()
+          serverNews?.changed()
+        },
         ended: (line) => usage?.record(line),
       })
     : null
@@ -398,11 +439,13 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     network.rulesChanged()
     sites.read(contributions)
     agent.read(contributions)
-    envs
-      .read(contributions)
-      .catch((error: unknown) =>
-        logs.add('kernel', 'error', `could not read the Python environments: ${error instanceof Error ? error.message : String(error)}`),
-      )
+    // The server's environments are built on its worker.
+    if (!clientOf)
+      envs
+        .read(contributions)
+        .catch((error: unknown) =>
+          logs.add('kernel', 'error', `could not read the Python environments: ${error instanceof Error ? error.message : String(error)}`),
+        )
   })
   /** The preferences that are the machine's, the same on every person's page. */
   const machinePreferences = () => {
@@ -540,6 +583,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         emit('downloads', downloads())
         plugins.downloads(list)
         idle?.activity()
+        serverNews?.changed()
       },
       finished: async ({ file, urls, sha256, model, folder }, served) => {
         // One queued before the person moved downloads elsewhere finishes where it was queued for.
@@ -726,6 +770,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       else await s.spend()
     },
     budget: () => ownerPreferences().budget,
+    ...(clientOf ? { server: { ...clientOf, changed: (info) => emit('server', info) } } : {}),
   })
   const machineModels = new MachineModels({
     machine: (id) => machines.machine(id),
@@ -1045,9 +1090,29 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     ...siteHandlers,
     ...viewRoutes(parts),
   } satisfies Handlers<typeof CALLS>
-  const { calls, dispatch } = bindCalls(CALLS, handlers)
+  const refused = Object.fromEntries(
+    Object.entries(clientOf ? SERVER_OWNED : {}).map(([name, why]) => [name, () => Promise.reject(new KernelError('unavailable', why))]),
+  )
+  const { calls, dispatch } = bindCalls(CALLS, { ...handlers, ...refused })
+  // What the people using a worker see of it, which every client hears as it changes, and each asks for with its own
+  // accounts' places in line.
+  const servedViews = jobs
+    ? serverViews({ dataDir, gpus: () => gpuMonitor.state().devices.map((d) => d.name), jobs, queue, library })
+    : null
+  const serverNews = servedViews
+    ? atMostEvery(
+        SERVER_EVERY_MS,
+        async () => emit('server', { online: true, view: await servedViews.view(() => false) }),
+        (error) =>
+          logs.add(
+            'kernel',
+            'warn',
+            `could not tell the clients the server's state: ${error instanceof Error ? error.message : String(error)}`,
+          ),
+      )
+    : null
   const answer =
-    files && jobs && idle && usage && workerClients && requested
+    files && jobs && idle && usage && workerClients && requested && servedViews
       ? workerDispatch(
           bindCalls(
             workerCalls,
@@ -1065,6 +1130,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
               clients: workerClients,
               requests: requested,
               usage,
+              views: servedViews,
               state: () => ({
                 backend: listedByWorker(backends.info(OWNER), library.list()),
                 models: { ...library.state(), updates: updates.current() },
@@ -1135,6 +1201,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       // Before the plugins stop, so the jobs they were running are found interrupted at the next start, not failed.
       jobs?.close()
       idle?.close()
+      serverNews?.stop()
       clearInterval(sweeping)
       await remote.close()
       clearInterval(checking)
@@ -1237,7 +1304,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   // finishes meanwhile waits for the library to have read what it keeps.
   await queue.load()
   await updates.load()
-  await library.load()
+  // The server's models are its worker's, which its machine lists; this machine's folders are not looked through.
+  if (!clientOf) await library.load()
   updates.start()
   // The kernel serves this machine all the same, and the error says why the network is not.
   await remote
@@ -1246,10 +1314,12 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       logs.add('kernel', 'error', `could not serve the network: ${error instanceof Error ? error.message : String(error)}`),
     )
 
-  gpuMonitor.start()
-  void components.detect().then(() => components.check())
-  const checking = setInterval(() => void components.check(), COMPONENT_CHECK_MS)
-  checking.unref()
+  // The GPU and the runtimes a kernel on a server runs with are its worker's.
+  if (!clientOf) {
+    gpuMonitor.start()
+    void components.detect().then(() => components.check())
+  }
+  const checking = clientOf ? undefined : setInterval(() => void components.check(), COMPONENT_CHECK_MS).unref()
   if (options.pluginCatalog) catalog.start()
   found
     .then(() => plugins.start())

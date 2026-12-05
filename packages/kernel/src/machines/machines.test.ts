@@ -17,13 +17,14 @@ import { RequestFolders } from '../requestFolders'
 import type { BackendInfo } from '../shared/api'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import { AWAY, AWAY_SUBMITTING, type MachineInfo, type MachinesState } from '../shared/calls/machines'
-import type { JobEvent, JobList } from '../shared/calls/worker'
+import { OWNER, type Account, type JobEvent, type JobList, type UsageTotal } from '../shared/calls/worker'
 import type { DownloadsState, LibraryEntry, NetSettings } from '../shared/models'
 import { DEFAULT_NET } from '../shared/prefs'
 import { KernelError } from '../shared/rpc'
 import type { Spend } from '../spend'
 import { defaultRecipe, type Recipe } from '../shared/image'
 import { WORKER_PROTOCOL } from '../worker'
+import { WorkerClients } from '../workerClients'
 import { INCREMENT_MS } from './billing'
 import type { MachineCaller, MachineRecord } from './machine'
 import { Machines } from './machines'
@@ -185,9 +186,9 @@ const vaultOf = (folder: string) => ({
 
 /**
  * Client `name`, the computer with that id, on data folder `data` (a new one unless given), with the preference
- * `remoteMachines` as `enabled` says.
+ * `remoteMachines` as `enabled` says; a kernel on a server whose worker it reaches as `server` says, if given.
  */
-async function client(data?: string, enabled = () => true): Promise<Client> {
+async function client(data?: string, enabled = () => true, server?: { url: string; token: string }): Promise<Client> {
   const folder = data ?? (await mkdtemp(join(dir, 'client-')))
   const requests = await RequestFolders.create(join(folder, 'requests'))
   const backends = new Backends(
@@ -225,6 +226,7 @@ async function client(data?: string, enabled = () => true): Promise<Client> {
     budget: () => made.budget,
     downloadsChanged: () => undefined,
     enabled,
+    ...(server ? { server: { ...server, changed: () => undefined } } : {}),
     emit: (state) => (told = state),
     log: (message) => void made.logs.push(message),
     retryMs: (attempt) => {
@@ -337,6 +339,7 @@ function generate(
   options: {
     signal?: AbortSignal
     from?: GenerateHooks['from']
+    account?: Account
     made?: (made: Made) => Promise<void>
     progress?: () => void
     init?: string
@@ -357,6 +360,7 @@ function generate(
       },
       preview: () => undefined,
       ...(options.from ? { from: options.from } : {}),
+      ...(options.account ? { account: options.account } : {}),
       submitted: (_, state) => {
         ran.states.push(state)
         if (jobOf(state)) {
@@ -392,6 +396,37 @@ const ended = (id: string) =>
       () => resolve(got),
     )
   })
+
+/** A client of the worker as a kernel on its server is, through the relay, for accounts `accounts`. */
+async function onServer(accounts: string[]): Promise<Client> {
+  relay = await startRelay(server.port)
+  const clients = new WorkerClients(join(dir, 'worker'))
+  const { client: kernel, token } = await clients.add('kernel', accounts.join(' '))
+  await clients.setAccounts(kernel.id, accounts)
+  const c = await client(undefined, () => false, { url: relay.url, token })
+  await vi.waitFor(() => expect(c.backends.info().backends.find((b) => b.id === 'fake@server')?.ready).toBe(true), WAIT)
+  return c
+}
+
+/** The worker's jobs and GPU time of account `account` so far. */
+const usageOf = async (account: string) =>
+  ((await worker.dispatch('usage', [{}], {})) as UsageTotal[]).find((u) => u.account === account)?.jobs ?? 0
+
+it('runs a picture on 服务器 for the account of the run’s origin', async () => {
+  const c = await onServer(['carol'])
+  const { done } = generate(c, job(2), { account: { id: 'carol', name: '丙' } })
+  await done
+  expect(await usageOf('carol')).toBe(1)
+})
+
+it('submits no run to 服务器 that names no account', async () => {
+  const c = await onServer(['dave'])
+  const before = ((await worker.dispatch('jobsList', [], {})) as JobList).queue?.length ?? 0
+  const { done } = generate(c, job(2))
+  await expect(done).rejects.toMatchObject({ code: 'invalid' })
+  expect(((await worker.dispatch('jobsList', [], {})) as JobList).queue?.length ?? 0).toBe(before)
+  expect(await usageOf('dave')).toBe(0)
+})
 
 it('offers each backend of a worker on its machine and runs a picture there, inputs and all', async () => {
   relay = await startRelay(server.port)
@@ -1595,7 +1630,7 @@ it.each([
     const machine = await added(c)
     const model = entry(n, { url: `${files.url}/m${n}.safetensors` })
     c.library.push(model)
-    const id = await c.models.download(machine.id, model.id, 'owner')
+    const id = await c.models.download(machine.id, model.id, OWNER)
     await vi.waitFor(() => expect(downloadsOn(c, machine.id).find((d) => d.id === id)?.state).toBe(state), WAIT)
     // What the client lists of it says nothing of where it is on the worker.
     expect(downloadsOn(c, machine.id).find((d) => d.id === id)).not.toHaveProperty('path')
@@ -1619,7 +1654,8 @@ it.each([
     await writeFile(file, lora(n))
     const model = entry(n, source(`${files.url}/m${n}.safetensors`), { path: file, size: 2 ** 60 })
     c.library.push(model)
-    await expect(c.models[how](machine.id, model.id, 'owner')).rejects.toMatchObject({
+    const asked = how === 'download' ? c.models.download(machine.id, model.id, OWNER) : c.models.upload(machine.id, model.id, 'owner')
+    await expect(asked).rejects.toMatchObject({
       code: 'refused',
       message: expect.stringContaining('磁盘空间不够'),
     })
@@ -1644,7 +1680,7 @@ it.each([
     for (const n of [first, second]) {
       const model = entry(n, { url: `${files.url}/m${n}.safetensors`, siteId: 'hub' })
       c.library.push(model)
-      const id = await c.models.download(machine.id, model.id, 'owner')
+      const id = await c.models.download(machine.id, model.id, OWNER)
       await vi.waitFor(() => expect(downloadsOn(c, machine.id).find((d) => d.id === id)?.state).toBe('done'), WAIT)
     }
     expect(c.asked.map((a) => a.title)).toEqual(['把 Hub 的登录凭据发给 机房？'])
@@ -1662,7 +1698,7 @@ it('pauses and cancels a machine’s download on its worker, and leaves a downlo
     const machine = await added(c)
     const model = entry(9, { url: `${files.url}/slow.safetensors` }, { size: 1_000_000 })
     c.library.push(model)
-    const id = (await c.models.download(machine.id, model.id, 'owner')) ?? ''
+    const id = (await c.models.download(machine.id, model.id, OWNER)) ?? ''
     const state = () => downloadsOn(c, machine.id).find((d) => d.id === id)?.state
     await vi.waitFor(() => expect(state()).toBe('running'), WAIT)
     expect(await c.machines.forward('pauseDownload', id)).toBe(true)

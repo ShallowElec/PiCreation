@@ -29,6 +29,7 @@ import { outsideDefinition, refusedKey } from '@picreation/provider-kit'
 import { capabilityVerb } from '@picreation/provider-kit/verbs'
 import { OWNER } from './auth'
 import type { BackendInfo, CredentialInfo, KeyCheck, LibraryMethod, PipelineInfo, UpdatePolicy } from './shared/api'
+import type { Account } from './shared/calls/worker'
 import { capabilitiesOf, resolvePlace, sumCosts, type Input, type Provenance, type Recipe } from './shared/image'
 import { autoV2, entryOf, familyOf, formerRefs, modelRef, renamedRecipe, type LibraryEntry } from './shared/models'
 import { KernelError } from './shared/rpc'
@@ -111,6 +112,8 @@ export interface GenerateHooks {
   submitted(index: number, state: JobState): void
   /** Takes what request `index` made, with the seed it used, before its files are deleted. */
   made(index: number, made: Made & { seed: number }): Promise<void>
+  /** Whose run it is, as its origin names them (`RunOrigin`). */
+  account?: Account
 }
 
 /** What runs a picture's jobs. */
@@ -130,6 +133,8 @@ export interface Call {
    * it running; one it would run again instead is cancelled then, so it is not paid for twice.
    */
   resumes?: boolean
+  /** Whose request it is, which a server's worker, serving several people, is told. */
+  account?: Account
 }
 
 /** How to reach backends: the plugin host, or a stand-in in tests. */
@@ -1432,6 +1437,7 @@ export class Backends {
           signal,
           ...(state === undefined ? {} : { state }),
           resumes: true,
+          ...(hooks.account ? { account: hooks.account } : {}),
           submitted: (s) => {
             kept = s
             hooks.submitted(i, s)

@@ -18,6 +18,7 @@ import type {
   Plugins,
   Preferences,
   RunState,
+  ServerInfo,
   Session,
   Settings,
   Update,
@@ -63,6 +64,8 @@ export interface State {
    * that shows them asked (`machinesList`) or the kernel told.
    */
   machines: MachinesState | null
+  /** The server's worker, for a page of a kernel that runs on one (`Session.server`). */
+  server?: ServerInfo
   /** The kernel's questions still waiting for an answer, to every page; each tab shows those for it (ask/asks.ts). */
   asks: PendingAsk[]
   /** Warnings and errors in the log the user has not seen. */
@@ -147,6 +150,7 @@ const SLICES: { [C in Channel]?: (payload: Events[C]) => Partial<State> } = {
   models: (models) => ({ models }),
   downloads: (downloads) => ({ downloads }),
   machines: (machines) => ({ machines }),
+  server: (server) => ({ server }),
   asks: (asks) => ({ asks }),
   log: ({ unseen }) => ({ unseenLogs: unseen }),
   agent: (agent) => ({ agent }),

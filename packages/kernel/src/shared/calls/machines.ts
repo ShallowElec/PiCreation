@@ -10,7 +10,9 @@ import type { IdleState } from './worker'
 
 /** A machine's id: `m-` and 10 base32 digits the kernel picks, so renaming a machine changes no place a recipe runs on. */
 export const MACHINE_ID = /^m-[a-z2-7]{10}$/
-const machineId = z.string().regex(MACHINE_ID, 'not a machine')
+/** The id of 服务器, the one machine of a kernel that runs on a server's worker (`KernelOptions.clientOf`). */
+export const SERVER_MACHINE = 'server'
+const machineId = z.union([z.string().regex(MACHINE_ID, 'not a machine'), z.literal(SERVER_MACHINE)])
 
 /**
  * How the kernel reaches a machine's worker that a page may add. `direct`: at an address it already answers on from

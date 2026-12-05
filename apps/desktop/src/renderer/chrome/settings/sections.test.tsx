@@ -80,3 +80,7 @@ it.each([
 ] as const)('a page shows %s', (_, scopes, ids) => {
   expect(sectionsOf([section('notes', '扩展')], [...scopes]).map((s) => s.id)).toEqual(ids)
 })
+
+it('a member’s page on a server shows its downloads too, which every page there may see', () => {
+  expect(sectionsOf([], [...ROLES.member], true).map((s) => s.id)).toContain('downloads')
+})

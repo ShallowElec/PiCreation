@@ -117,3 +117,21 @@ it('with nothing downloading, says what the tab is for and leads to the recommen
   await page.click('挑选推荐的模型')
   expect(store.state.place).toEqual(OFFERED)
 })
+
+it('on a server, shows a member the server’s downloads with how far each is and whose, and nothing to do to them', () => {
+  const server = {
+    online: true,
+    view: {
+      gpus: [],
+      busy: false,
+      queued: 0,
+      positions: [],
+      disk: { free: 1, size: 2 },
+      downloads: [{ name: 'flux.safetensors', size: 4e9, received: 1e9, state: 'running', account: '甲' }],
+    },
+  }
+  const session = { runs: [], downloads: { downloads: [] }, principal: { scopes: ['view', 'own'] }, server }
+  const page = mount(<DownloadList store={new Store(session as unknown as Session, { state: 'idle' })} />)
+  for (const word of ['flux.safetensors', '1.0 / 4.0 GB', '甲']) expect(page.text()).toContain(word)
+  expect(page.said()).toEqual([])
+})
