@@ -392,7 +392,7 @@ function ImageNodeView({
 export const ImageNode = memo(ImageNodeView)
 
 /** The sockets a line being dragged onto a picture that makes `output` can land on, along the picture's left edge. */
-export function Sockets({ drop, output }: { drop: DropZones; output: MediaKind }) {
+function Sockets({ drop, output }: { drop: DropZones; output: MediaKind }) {
   const sockets = rolesFor(output)
   return (
     <div className="sockets">

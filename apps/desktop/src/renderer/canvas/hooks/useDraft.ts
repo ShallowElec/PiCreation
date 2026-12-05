@@ -42,8 +42,11 @@ export interface DraftState {
   ghost: Rect | null
   changeDraft(update: (d: act.Draft) => act.Draft): void
   cancelDraft(): void
-  /** Starts a new picture at `at` with `inputs`, from a fresh recipe unless given one, and selects nothing. */
-  startDraft(at: Point, inputs?: act.Draft['inputs'], recipe?: act.Draft['recipe']): void
+  /**
+   * Starts a new picture at `at` with `inputs`, from a fresh recipe unless given one, feeding the picture `feeds` names
+   * once made, and selects nothing.
+   */
+  startDraft(at: Point, inputs?: act.Draft['inputs'], recipe?: act.Draft['recipe'], feeds?: act.Draft['feeds']): void
   /** Makes the drafted picture. Leaving a draft with words in it keeps them as a picture not run yet; an empty one goes. */
   finishDraft(start: boolean, others?: act.ModelPick[]): Promise<void>
   /**
@@ -151,9 +154,9 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     [store, setDraft, withModels, selectUnmoved],
   )
   const startDraft = useCallback(
-    (at: Point, inputs: act.Draft['inputs'] = [], recipe: act.Draft['recipe'] = act.newRecipe(store)) => {
+    (at: Point, inputs: act.Draft['inputs'] = [], recipe: act.Draft['recipe'] = act.newRecipe(store), feeds?: act.Draft['feeds']) => {
       select(NOTHING)
-      setDraft({ at, recipe, inputs })
+      setDraft({ at, recipe, inputs, ...(feeds && { feeds }) })
     },
     [store, setDraft, select],
   )

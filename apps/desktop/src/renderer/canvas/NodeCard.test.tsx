@@ -40,8 +40,14 @@ const picture = (params: Partial<ImageParams> = {}) => ({
   params: { name: '黄昏灯塔', recipe, results: [result], current: 0, size: 320, steps: [], outputs: {}, ...params },
 })
 
+/** What model `m` can do: make a picture, from references and over another, but follow no layout. */
+const backend = {
+  models: [{ id: 'm', backend: 'b', capabilities: ['text-to-image', 'image-to-image', 'references'] }],
+  backends: [{ id: 'b', offers: { controls: [] } }],
+}
+
 const storeWith = (node = picture(), runs: RunState[] = []) =>
-  new Store({ document: { nodes: { n1: node }, edges: {} }, rev: 0, runs } as unknown as Session, { state: 'idle' })
+  new Store({ document: { nodes: { n1: node }, edges: {} }, rev: 0, runs, backend } as unknown as Session, { state: 'idle' })
 
 const card = (store: Store, props: Partial<ComponentProps<typeof PictureCard>> = {}) => (
   <PictureCard
@@ -53,6 +59,10 @@ const card = (store: Store, props: Partial<ComponentProps<typeof PictureCard>> =
     selected={false}
     freshness="fresh"
     drop={null}
+    wired=""
+    feeds={false}
+    takes={null}
+    away={false}
     pulse={null}
     dimmed={false}
     agent={false}
@@ -132,6 +142,48 @@ it('a card keeps showing its thumbnail until the larger one it steps up to has d
   expect(page.tagged('img').map((a) => a.src)).toEqual([`thumbs/256/${ASSET}`])
   await page.settle(() => decoded.resolve())
   expect(page.tagged('img').map((a) => a.src)).toEqual([`thumbs/512/${ASSET}`])
+})
+
+/** Each input port of a card: the character it shows, how it is drawn, and what it says. */
+const ports = (page: ReturnType<typeof mount>) =>
+  [...page.tagged('button'), ...page.tagged('span')]
+    .filter((a) => a.class?.split(' ')[0] === 'port2d')
+    .map((a) => ({ class: a.class, says: a['aria-label'] ?? a['data-edge-end'] }))
+
+it.each<[string, Partial<ImageParams>, string[]]>([
+  ['a picture takes a reference, a picture to redraw and a layout', {}, ['参考：还没有连接', '底图：还没有连接', '构图：还没有连接']],
+  [
+    'a video takes a reference, a first and a last frame',
+    { recipe: { ...recipe, output: 'video' } },
+    ['参考：还没有连接', '首帧：还没有连接', '尾帧：还没有连接'],
+  ],
+  ['an imported picture takes nothing', { recipe: null }, []],
+])('%s, each on a port of its own', async (_, params, says) => {
+  const page = mount(card(storeWith(picture(params))))
+  await page.settle()
+  expect(ports(page).map((p) => p.says)).toEqual(says)
+})
+
+it('a connected port picks up its last line and counts its lines, and a port the model cannot take says why', async () => {
+  const page = mount(card(storeWith(), { wired: 'reference:e1 reference:e2' }))
+  await page.settle()
+  expect(new Set(ports(page))).toEqual(
+    new Set([
+      { class: 'port2d connected', says: 'e2' },
+      { class: 'port2d', says: '底图：还没有连接' },
+      { class: 'port2d refused', says: '构图：还没有连接' },
+    ]),
+  )
+  expect(page.tagged('sup')).toHaveLength(1)
+  expect(page.text()).toContain('当前模型没有构图用的控制适配器')
+})
+
+it('while a wire is drawn, a card lights the ports it may land on and shows why the one it snaps to refuses', async () => {
+  const blockers = { reference: null, init: '已经有一张重绘的图', control: null, first: null, last: null }
+  const page = mount(card(storeWith(), { takes: 'reference control', drop: { zone: 'init', blockers } }))
+  await page.settle()
+  expect(ports(page).map((p) => p.class)).toEqual(['port2d lit', 'port2d target', 'port2d refused lit'])
+  expect(page.text()).toContain('已经有一张重绘的图')
 })
 
 const NOTES: PluginInfo = {
