@@ -2,7 +2,7 @@
  * What an older result of a picture was made with differently from its current result: what the focus view's history
  * cards mark with a chip each, and the inspector marks on the older result's recipe.
  */
-import { roleName, type Recipe, type Result } from '@picreation/kernel/shared/image'
+import { RECIPE_TITLES, roleName, type Recipe, type Result } from '@picreation/kernel/shared/image'
 import { tierName } from '../labels'
 
 /** A kind of difference, which has one chip; in the order the chips stand. */
@@ -10,9 +10,9 @@ const DIFF_KINDS = ['prompt', 'model', 'seed', 'size', 'inputs', 'settings'] as 
 export type DiffKind = (typeof DIFF_KINDS)[number]
 
 export const diffName: Record<DiffKind, string> = {
-  prompt: '描述',
-  model: '模型',
-  seed: '种子',
+  prompt: RECIPE_TITLES.prompt,
+  model: RECIPE_TITLES.model,
+  seed: RECIPE_TITLES.seed,
   size: '尺寸',
   inputs: '输入',
   settings: '设置',
@@ -28,23 +28,29 @@ export interface Difference {
   values?: { then: string; now: string }
 }
 
-/** How the fields `differences` counts as settings read, by recipe field. The seed field is the `seed` the run drew. */
+/**
+ * How the fields `differences` counts as settings read, by recipe field, named by the recipe's field titles. The seed
+ * field is the `seed` the run drew.
+ */
 const SETTINGS: Partial<Record<keyof Recipe, { label: string; show?(r: Recipe): string }>> = {
-  output: { label: '生成', show: (r) => (r.output === 'video' ? '视频' : r.output === 'audio' ? '声音' : '图片') },
-  negative: { label: '不要出现', show: (r) => r.negative || '无' },
-  tier: { label: '档位', show: (r) => tierName(r.tier) },
-  loras: { label: 'LoRA', show: (r) => (r.loras.length ? r.loras.map((l) => `${l.id} ${l.strength}`).join('、') : '无') },
-  sampler: { label: '采样器' },
-  scheduler: { label: '调度器' },
-  vae: { label: 'VAE', show: (r) => r.vae || '模型自带' },
-  steps: { label: '步数' },
-  cfg: { label: '引导' },
-  shift: { label: '偏移' },
-  count: { label: '张数' },
-  duration: { label: '时长', show: (r) => `${r.duration} 秒` },
-  fps: { label: '帧率', show: (r) => `${r.fps} 帧/秒` },
-  strength: { label: '重绘强度' },
-  control: { label: '构图控制', show: (r) => `${r.control.kind || '默认'} ${r.control.strength}` },
+  output: { label: RECIPE_TITLES.output, show: (r) => (r.output === 'video' ? '视频' : r.output === 'audio' ? '声音' : '图片') },
+  negative: { label: RECIPE_TITLES.negative, show: (r) => r.negative || '无' },
+  tier: { label: RECIPE_TITLES.tier, show: (r) => tierName(r.tier) },
+  loras: {
+    label: RECIPE_TITLES.loras.title,
+    show: (r) => (r.loras.length ? r.loras.map((l) => `${l.id} ${l.strength}`).join('、') : '无'),
+  },
+  sampler: { label: RECIPE_TITLES.sampler },
+  scheduler: { label: RECIPE_TITLES.scheduler },
+  vae: { label: RECIPE_TITLES.vae, show: (r) => r.vae || '模型自带' },
+  steps: { label: RECIPE_TITLES.steps },
+  cfg: { label: RECIPE_TITLES.cfg },
+  shift: { label: RECIPE_TITLES.shift },
+  count: { label: RECIPE_TITLES.count },
+  duration: { label: RECIPE_TITLES.duration, show: (r) => `${r.duration} 秒` },
+  fps: { label: RECIPE_TITLES.fps, show: (r) => `${r.fps} 帧/秒` },
+  strength: { label: RECIPE_TITLES.strength },
+  control: { label: RECIPE_TITLES.control.title, show: (r) => `${r.control.kind || '默认'} ${r.control.strength}` },
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
@@ -62,9 +68,11 @@ export function differences(
   if (!a || !b) return []
   const [r, s] = [a.recipe, b.recipe]
   const out: Difference[] = []
-  if (r.prompt !== s.prompt) out.push({ kind: 'prompt', field: 'prompt', label: '描述不同' })
-  if (r.model !== s.model) out.push({ kind: 'model', field: 'model', label: '模型', values: { then: name.model(r), now: name.model(s) } })
-  if (a.seed !== b.seed) out.push({ kind: 'seed', field: 'seed', label: '种子', values: { then: String(a.seed), now: String(b.seed) } })
+  if (r.prompt !== s.prompt) out.push({ kind: 'prompt', field: 'prompt', label: `${RECIPE_TITLES.prompt}不同` })
+  if (r.model !== s.model)
+    out.push({ kind: 'model', field: 'model', label: RECIPE_TITLES.model, values: { then: name.model(r), now: name.model(s) } })
+  if (a.seed !== b.seed)
+    out.push({ kind: 'seed', field: 'seed', label: RECIPE_TITLES.seed, values: { then: String(a.seed), now: String(b.seed) } })
   if (r.width !== s.width || r.height !== s.height) {
     out.push({ kind: 'size', field: 'size', label: '尺寸', values: { then: `${r.width}×${r.height}`, now: `${s.width}×${s.height}` } })
   }
