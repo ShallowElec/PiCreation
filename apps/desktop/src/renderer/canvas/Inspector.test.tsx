@@ -250,6 +250,55 @@ it('several pictures that differ in 张数 say 混合 there, and a count picked 
   ])
 })
 
+/** Pictures `a`, making one, and `b`, making three, of a model no backend here offers; their recipes name it SDXL, as model `m` is called. */
+const lacking = () => {
+  const recipe = (count: number) => made({ model: 'old', count, refs: [{ kind: 'model', name: 'SDXL' }] })
+  return storeWith([picture('a', recipe(1)), picture('b', recipe(3))], [], offered)
+}
+
+it.each<[string, Inspected, Record<string, { seconds: number; cost?: { amount: number; currency: string } }>, string]>([
+  [
+    '全部生成 of several pictures says each one’s price times its count, added up',
+    { kind: 'pictures', ids: ['a', 'b'] },
+    { a: { seconds: 8, cost: { amount: 0.1, currency: 'USD' } }, b: { seconds: 5, cost: { amount: 0.2, currency: 'USD' } } },
+    '全部生成US$0.70',
+  ],
+  [
+    '全部生成 of a frame whose pictures have no price says their times added up',
+    { kind: 'frame', id: 'f', name: '海', members: ['a', 'b'] },
+    { a: { seconds: 8 }, b: { seconds: 5 } },
+    '全部生成≈13秒',
+  ],
+])('%s', async (_, inspected, checks, button) => {
+  vi.spyOn(api, 'check').mockImplementation((id: string) => Promise.resolve({ ok: true, ...checks[id] }))
+  const page = mount(inspector(lacking(), inspected))
+  await page.settle()
+  await page.settle(() => vi.advanceTimersByTime(400))
+  expect(page.said().find((b) => b.startsWith('全部生成'))).toBe(button)
+})
+
+it('what several pictures lack is listed once, and 使用本机文件 puts it into all of them in one step', async () => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const page = mount(inspector(lacking(), { kind: 'pictures', ids: ['a', 'b'] }))
+  await page.settle()
+  await page.click('缺 1 项')
+  await page.click('使用本机文件')
+  expect(execute.mock.calls).toEqual([
+    [
+      {
+        command: 'image.setRecipes',
+        args: {
+          items: [
+            { id: 'a', recipe: { model: 'm', refs: [] } },
+            { id: 'b', recipe: { model: 'm', refs: [] } },
+          ],
+        },
+      },
+    ],
+  ])
+})
+
 it('an older result chosen in a picture’s focus view is made the current one again by 用这一张', async () => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
   const node = picture('n1')
