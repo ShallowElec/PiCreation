@@ -15,8 +15,8 @@ import { Session, type SessionBackends } from '../session'
 import type { Contribution } from '../shared/api'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import { FRAME } from '../shared/frame'
-import { defaultRecipe, IMAGE, OUT, PROMPT, readImage, type Offering } from '../shared/image'
-import { TEXT, TEXT_OUT } from '../shared/text'
+import { defaultRecipe, IMAGE, OUT, PROMPT, readImage, runRecipe, type Offering } from '../shared/image'
+import { readText, TEXT, TEXT_OUT } from '../shared/text'
 import { tidyMoves, type TidyTarget } from '../shared/tidy'
 import type { ClientView, ViewCommand } from '../shared/view'
 import { undoAsking } from '../undo'
@@ -297,6 +297,54 @@ describe('edit tools', () => {
     await call('inspect_item', { item: 'p1' })
     const result = await call('edit_recipes', { items: ['p1'], prompt: { set: '夜里的灯塔' } })
     expect([result.isError, result.text.includes('文本 1'), picture(first!)?.recipe?.prompt]).toEqual([true, true, '灯塔'])
+    expect(result.text).toContain('edit_texts {"texts":[{"item":"x1","text":"…"}]}')
+    // The call the refusal suggests goes through: reading the picture read the text its prompt comes from.
+    expect(await call('edit_texts', { texts: [{ item: 'x1', text: '夜里的灯塔' }] })).toEqual({ text: 'x1: set text.' })
+    expect(runRecipe(doc(), first!, picture(first!)!.recipe!).prompt).toBe('夜里的灯塔')
+  })
+
+  it('adds a text that gives pictures their description by lines into their prompt ports, undone with the turn', async () => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '海浪' }] })
+    const added = await call('edit_texts', { texts: [{ create: '雪中灯塔', feeds: ['p1', 'p2'] }] })
+    expect(added.text).toBe('Added x1 "文本 1", the description of p1, p2.')
+    const [text] = Object.values(doc().nodes).filter((n) => n.type === TEXT)
+    expect(Object.values(doc().edges).map((e) => [e.from, e.to.port])).toEqual([
+      [{ node: text!.id, port: TEXT_OUT }, PROMPT],
+      [{ node: text!.id, port: TEXT_OUT }, PROMPT],
+    ])
+    expect(pictureIds().map((id) => runRecipe(doc(), id, picture(id)!.recipe!).prompt)).toEqual(['雪中灯塔', '雪中灯塔'])
+    expect(session.bus.undoTurn('turn1', { actor: 'user' })).toMatchObject({ ok: true })
+    expect(doc()).toEqual({ nodes: {}, edges: {} })
+  })
+
+  it('changes the words and name of a text, which the pictures it feeds are then drawn from', async () => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    await call('edit_texts', { texts: [{ create: '雪中灯塔', feeds: ['p1'] }] })
+    const changed = await call('edit_texts', { texts: [{ item: 'x1', text: '雾中灯塔', name: '天气' }] })
+    expect(changed.text).toBe('x1: set text, name.')
+    const [text] = Object.values(doc().nodes).filter((n) => n.type === TEXT)
+    const [first] = pictureIds()
+    expect([readText(text), runRecipe(doc(), first!, picture(first!)!.recipe!).prompt]).toEqual([
+      { name: '天气', text: '雾中灯塔' },
+      '雾中灯塔',
+    ])
+  })
+
+  it.each([
+    ['feeds a text into a picture as its description', [{ from: 'x1', to: 'p1', role: 'prompt' }], false, [PROMPT]],
+    ['takes a text away from a picture', [{ from: 'x1', to: 'p2', disconnect: true }], false, []],
+    ['refuses a text in a role for pictures', [{ from: 'x1', to: 'p1', role: 'reference' }], true, []],
+  ])('connect %s', async (_, links, refused, ports) => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '海浪' }] })
+    await call('edit_texts', { texts: [{ create: '雪中灯塔', feeds: ['p2'] }] })
+    const result = await call('connect', { links })
+    expect(result.isError === true).toBe(refused)
+    const [first] = pictureIds()
+    expect(Object.values(doc().edges).flatMap((e) => (e.to.node === first ? [e.to.port] : []))).toEqual(ports)
+    expect(Object.values(doc().edges).some((e) => e.to.node !== first)).toBe(!('disconnect' in links[0]!))
   })
 
   it('drops the ref to the model a recipe had when the agent picks another', async () => {
@@ -315,6 +363,8 @@ describe('edit tools', () => {
     ['a picture find_items lists', 'find_items', {}, 'edit_recipes', recipeEdit],
     ['a picture canvas_view lists', 'canvas_view', {}, 'edit_recipes', recipeEdit],
     ['a frame canvas_view lists', 'canvas_view', {}, 'arrange', { items: ['f1'], rename: '海边夜景' }],
+    ['a text canvas_view lists', 'canvas_view', {}, 'edit_texts', { texts: [{ item: 'x1', text: '夜里的灯塔' }] }],
+    ['a text find_items finds', 'find_items', { text: '文本' }, 'edit_texts', { texts: [{ item: 'x1', text: '夜里的灯塔' }] }],
   ])('changes %s after someone changed it, but not once it changes again unseen', async (_, read, args, edit, change) => {
     const { call, user, views } = await setup()
     views.report('tab', view(0, 0))
@@ -322,11 +372,13 @@ describe('edit tools', () => {
     await call('arrange', { items: ['p1'], frame: '海边' })
     const [first] = pictureIds()
     const frame = Object.keys(doc().nodes).find((id) => id !== first)
+    const text = user('node.create', { type: TEXT, position: { x: 600, y: 0 }, params: { name: '文本 1', text: '灯塔' } }).id
     let edits = 0
     const someoneChanges = () => {
       edits++
       user('image.setRecipe', { id: first, recipe: { prompt: `人改的灯塔${edits}` } })
       user('node.setParams', { id: frame, params: { name: `人改的海边${edits}` } })
+      user('node.setParams', { id: text, params: { text: `人改的文本${edits}` } })
     }
     someoneChanges()
     await call(read, args)

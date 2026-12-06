@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { IMAGE, type ImageParams } from '../shared/image'
+import { TEXT } from '../shared/text'
 import type { ClientView } from '../shared/view'
 import { composeView, downscale } from './picture'
 
@@ -65,6 +66,23 @@ describe('composeView', () => {
     expect(g + b).toBeLessThan(80)
     const [r2] = at(100, 115) as [number]
     expect(r2).toBeLessThan(60)
+  })
+
+  it('draws a text as a card where it is, labelled with its handle', async () => {
+    const labelled: string[] = []
+    const withText: ProjectDocument = {
+      ...doc,
+      nodes: { ...doc.nodes, t: { id: 't', type: TEXT, position: { x: 2500, y: 1500 }, params: { name: '文本 1', text: '雪' } } },
+    }
+    const made = await composeView(withText, view, redThumbnail, (id) => {
+      labelled.push(id)
+      return id === 't' ? 'x1' : 'p1'
+    })
+    // At 1024 / 4000 to the world, the text's 320×160 card covers 512–594 across and 320–361 down.
+    const { at } = await pixels(made.data)
+    const card = at(585, 355)
+    const ground = at(700, 355)
+    expect([card.some((c, i) => Math.abs(c - (ground[i] ?? 0)) > 12), labelled.sort()]).toEqual([true, ['a', 't']])
   })
 })
 

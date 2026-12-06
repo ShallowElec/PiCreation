@@ -15,22 +15,24 @@ import {
   currentResult,
   fitChange,
   IMAGE,
-  inputEdges,
   mediaKinds,
   nameFromPrompt,
   nodeRect,
   OUT,
+  PROMPT,
   promptSource,
   readImage,
   roles,
+  sockets,
   type ImageParams,
   type Offering,
   type Recipe,
-  type Role,
+  type Socket,
 } from '../shared/image'
 import { aligned, besides, bounds, distributed, NODE_SIZE, placeAround, type Alignment } from '../shared/layout'
 import { KernelError } from '../shared/rpc'
 import type { Step } from '../shared/steps'
+import { nextTextName, readText, TEXT, TEXT_BOX, TEXT_OUT, type TextParams } from '../shared/text'
 import { tidyMoves } from '../shared/tidy'
 import type { Views } from '../views'
 import { handle } from './handles'
@@ -54,6 +56,7 @@ export interface EditToolsOptions {
 
 const picture = handle('p')
 const pictures = z.array(picture).min(1)
+const text = handle('x')
 const pictureOrFrame = z.union([picture, handle('f')])
 
 const STALE =
@@ -78,12 +81,14 @@ function refusal(outcome: Extract<Outcome, { ok: false }>): KernelError {
   }
 }
 
-/** The handle a record goes by: frames are `f`, everything else on the canvas a picture. */
 /** The person a call acts for, whose 运行于 choices it reads and keeps: the owner's when it names no one. */
 const personOf = (ctx: ToolContext): string => ctx.account ?? OWNER
 
-export const handleOf = (ctx: ToolContext, id: string): string =>
-  ctx.handles.of(ctx.session.bus.document.nodes[id]?.type === FRAME ? 'f' : 'p', id)
+/** The handle a record goes by: frames are `f`, texts `x`, everything else on the canvas a picture. */
+export function handleOf(ctx: ToolContext, id: string): string {
+  const type = ctx.session.bus.document.nodes[id]?.type
+  return ctx.handles.of(type === FRAME ? 'f' : type === TEXT ? 'x' : 'p', id)
+}
 
 /** The picture `id`, or an error naming its handle when it is none. */
 export function pictureOf(ctx: ToolContext, id: string): ImageParams {
@@ -146,11 +151,9 @@ const recipeFields = {
   seed: z.int().nullable().optional().describe('null draws a new seed for every run.'),
 }
 
-const lineRoles = z
-  .enum(roles)
-  .describe(
-    'reference: a picture to take style or content from; init: the picture to redraw; control: the layout to follow; first, last: the frames a video starts and ends on.',
-  )
+const ROLES =
+  'reference: a picture to take style or content from; init: the picture to redraw; control: the layout to follow; first, last: the frames a video starts and ends on.'
+const lineRoles = z.enum(roles).describe(ROLES)
 
 const createInput = z.object({
   pictures: z
@@ -192,15 +195,41 @@ const connectInput = z.object({
     .array(
       z.union([
         z.object({
-          from: picture,
+          from: z.union([picture, text]),
           to: picture,
-          role: lineRoles,
+          role: z
+            .enum(sockets)
+            .describe(
+              `${ROLES} prompt: a text gives the picture its description in place of its own; only a text feeds prompt, and a text feeds nothing else.`,
+            ),
           strength: z.number().optional().describe('For init (0–1, how far the redraw may move) and control (0–2) lines.'),
         }),
-        z.object({ from: picture, to: picture, disconnect: z.literal(true) }),
+        z.object({ from: z.union([picture, text]), to: picture, disconnect: z.literal(true) }),
       ]),
     )
     .min(1),
+})
+
+const textsInput = z.object({
+  texts: z
+    .array(
+      z.union([
+        z.object({
+          create: z.string().describe('The words of a new text.'),
+          name: z.string().min(1).optional().describe('Left out, 文本 and a number.'),
+          feeds: pictures
+            .optional()
+            .describe('Pictures that take its words as their description from now on, by a line into their prompt port.'),
+        }),
+        z.object({
+          item: text,
+          text: z.string().optional().describe('Its new words, which every picture it feeds is then drawn from.'),
+          name: z.string().min(1).optional(),
+        }),
+      ]),
+    )
+    .min(1)
+    .max(8),
 })
 
 const ALIGNMENTS = ['left', 'center', 'right', 'top', 'middle', 'bottom'] as const satisfies readonly Alignment[]
@@ -468,11 +497,15 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     if (!patch) return prompt
     // The description under a text is not the one the picture is drawn from, so changing it would change nothing.
     const source = promptSource(ctx.session.bus.document, id)
-    if (source)
+    if (source) {
+      const [own, from] = [handleOf(ctx, id), handleOf(ctx, source.edge.from.node)]
       throw new KernelError(
         'invalid',
-        `The description of ${handleOf(ctx, id)} comes from the text 「${source.text.name}」 on the canvas, which edit_recipes cannot change. Leave prompt out, or ask the person to edit that text.`,
+        `The description of ${own} comes from the text ${from} 「${source.text.name}」, which edit_recipes cannot change. ` +
+          `To change the words of every picture ${from} feeds, call edit_texts {"texts":[{"item":"${from}","text":"…"}]}; ` +
+          `to give ${own} a description of its own again, call connect {"links":[{"from":"${from}","to":"${own}","disconnect":true}]} first.`,
       )
+    }
     if ('set' in patch) return patch.set
     if ('append' in patch) return prompt + patch.append
     if (!prompt.includes(patch.replace.find))
@@ -484,7 +517,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     name: 'connect',
     title: '连线',
     description:
-      'Feeds one picture into another by a line of a role, changes the role or strength of a line there is, or takes a line away. Lines are checked as on the canvas: the model must take the role, and some roles take one line only.',
+      'Feeds one picture into another by a line of a role, or a text into a picture as its description (role prompt), changes the role or strength of a line there is, or takes a line away. Lines are checked as on the canvas: the model must take the role, and some roles take one line only.',
     effect: 'edit',
     input: connectInput,
     source: 'builtin',
@@ -500,7 +533,10 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       return each(links, (link) => {
         const [from, to] = [handleOf(ctx, link.from), handleOf(ctx, link.to)]
         const doc = ctx.session.bus.document
-        const lines = inputEdges(doc, link.to).filter(({ edge }) => edge.from.node === link.from)
+        const lines = Object.values(doc.edges).flatMap((edge) => {
+          const role = sockets.find((r) => r === edge.to.port)
+          return edge.from.node === link.from && edge.to.node === link.to && role ? [{ edge, role }] : []
+        })
         if ('disconnect' in link) {
           if (!lines.length) throw new KernelError('invalid', `${from} does not feed ${to}.`)
           for (const { edge } of lines) write(ctx, 'edge.disconnect', { id: edge.id }, [link.from, link.to])
@@ -513,7 +549,10 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           const blocker = connectBlocker(doc, link.from, link.to, role, catalog(personOf(ctx)), line?.edge.id)
           if (blocker) throw new KernelError('invalid', `${from} cannot feed ${to} as ${role}: ${blocker}`)
           if (line) write(ctx, 'edge.rewire', { id: line.edge.id, to: { node: link.to, port: role } }, [link.from, link.to])
-          else write(ctx, 'edge.connect', { from: { node: link.from, port: OUT }, to: { node: link.to, port: role } }, [link.from, link.to])
+          else {
+            const port = readText(doc.nodes[link.from]) ? TEXT_OUT : OUT
+            write(ctx, 'edge.connect', { from: { node: link.from, port }, to: { node: link.to, port: role } }, [link.from, link.to])
+          }
         }
         if (strength === undefined) return `${fed}.`
         try {
@@ -528,12 +567,64 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     },
   }
 
-  const hasStrength = (ctx: ToolContext, id: string, role: Role) =>
+  const hasStrength = (ctx: ToolContext, id: string, role: Socket) =>
     (role === 'init' || role === 'control') && pictureOf(ctx, id).recipe !== null
 
-  function setStrength(ctx: ToolContext, id: string, role: Role, strength: number): void {
+  function setStrength(ctx: ToolContext, id: string, role: Socket, strength: number): void {
     const { control } = pictureOf(ctx, id).recipe!
     write(ctx, 'image.setRecipe', { id, recipe: role === 'init' ? { strength } : { control: { ...control, strength } } }, [id])
+  }
+
+  /** The text `id`, or an error naming its handle when it is none. */
+  function textOf(ctx: ToolContext, id: string): TextParams {
+    const t = readText(ctx.session.bus.document.nodes[id])
+    if (!t) throw new KernelError('invalid', `${handleOf(ctx, id)} is not a text.`)
+    return t
+  }
+
+  const editTexts: ToolDef<z.infer<typeof textsInput>> = {
+    name: 'edit_texts',
+    title: '写文本',
+    description:
+      'Adds texts, or changes the words or name of texts there are. A text is a description written once on the canvas: each picture it feeds (by a line into its prompt port) is drawn from its words in place of its own, so changing a text changes every picture it feeds. A new text can feed pictures at once; connect feeds it to more or takes a line away. Pictures are not made again until generate.',
+    effect: 'edit',
+    input: textsInput,
+    source: 'builtin',
+    targets: ({ texts }) => texts.flatMap((t) => ('item' in t ? [t.item] : (t.feeds ?? []))),
+    async run({ texts }, ctx) {
+      return each(texts, (op) => {
+        if ('item' in op) {
+          const was = textOf(ctx, op.item)
+          const params = given({ text: op.text, name: op.name })
+          const changed = Object.keys(params).filter((key) => params[key as keyof typeof params] !== was[key as keyof TextParams])
+          if (!changed.length) return `${handleOf(ctx, op.item)}: already so.`
+          write(ctx, 'node.setParams', { id: op.item, params }, [op.item])
+          return `${handleOf(ctx, op.item)}: set ${changed.join(', ')}.`
+        }
+        const feeds = op.feeds ?? []
+        const doc = ctx.session.bus.document
+        const params: TextParams = { name: op.name ?? nextTextName(doc), text: op.create }
+        // Left of the pictures it feeds, where their prompt ports are, as the page puts a text made from a port.
+        const fed = bounds(feeds.map((id) => nodeRect(doc.nodes[id]!, pictureOf(ctx, id))))
+        const position = fed
+          ? { x: fed.x - TEXT_BOX.w - 120, y: fed.y + fed.h / 2 - TEXT_BOX.h / 2 }
+          : place(ctx, [TEXT_BOX], undefined)[0]!
+        // Each line is checked on the canvas as it will be, with the new text and the lines before it in place.
+        let ahead: ProjectDocument = { ...doc, nodes: { ...doc.nodes, new: { id: 'new', type: TEXT, position, params } } }
+        const edges = feeds.map((to) => {
+          const blocker = connectBlocker(ahead, 'new', to, PROMPT, catalog(personOf(ctx)))
+          if (blocker) throw new KernelError('invalid', `No text added: it cannot feed ${handleOf(ctx, to)}: ${blocker}`)
+          const edge = { id: `new-${to}`, from: { node: 'new', port: TEXT_OUT }, to: { node: to, port: PROMPT } }
+          ahead = { ...ahead, edges: { ...ahead.edges, [edge.id]: edge } }
+          return { from: 'new', to, port: PROMPT, fromPort: TEXT_OUT }
+        })
+        const nodes = [{ key: 'new', type: TEXT, position, params }]
+        const { ids } = write(ctx, 'canvas.paste', { nodes, edges }, feeds) as { ids: string[] }
+        ctx.handles.saw(ids, ctx.session.bus.rev)
+        const made = handleOf(ctx, ids[0]!)
+        return `Added ${made} "${params.name}"${feeds.length ? `, the description of ${feeds.map((id) => handleOf(ctx, id)).join(', ')}` : ''}.`
+      })
+    },
   }
 
   const arrange: ToolDef<z.infer<typeof arrangeInput>> = {
@@ -668,9 +759,9 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     name: 'delete_items',
     title: '删除',
     description:
-      'Deletes pictures or frames, with the lines into and out of them. The person is asked first unless the plan they approved names them; undo brings them back.',
+      'Deletes pictures, frames or texts, with the lines into and out of them. The person is asked first unless the plan they approved names them; undo brings them back.',
     effect: 'destructive',
-    input: z.object({ items: z.array(pictureOrFrame).min(1) }),
+    input: z.object({ items: z.array(z.union([picture, handle('f'), text])).min(1) }),
     source: 'builtin',
     targets: ({ items }) => items,
     async run({ items }, ctx) {
@@ -698,5 +789,5 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     },
   }
 
-  return [createPictures, editRecipes, connect, arrange, setLiked, editSteps, deleteItems, show]
+  return [createPictures, editRecipes, connect, editTexts, arrange, setLiked, editSteps, deleteItems, show]
 }

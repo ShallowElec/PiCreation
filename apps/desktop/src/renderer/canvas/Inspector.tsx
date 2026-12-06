@@ -28,10 +28,11 @@ import {
   type Result,
 } from '@picreation/kernel/shared/image'
 import type { Cell } from '@picreation/kernel/shared/sweep'
+import { readText } from '@picreation/kernel/shared/text'
 import { recipeTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
 import type { ModelPick } from '../actions'
-import { CancelButton, ChevronDown, Clock, Close, Copy, Film, Frame, Heart, Pencil, Picture } from '../icons'
+import { CancelButton, ChevronDown, Clock, Close, Copy, Film, Frame, Heart, Pencil, Picture, Text as TextGlyph } from '../icons'
 import { modelTitle, tierName } from '../labels'
 import { useEditSteps, useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
@@ -84,7 +85,7 @@ export type Inspected =
   | { kind: 'picture'; id: string }
   | { kind: 'pictures'; ids: string[] }
   | { kind: 'frame'; id: string; name: string; members: string[] }
-  | { kind: 'focus'; id: string; card: Extract<FocusCard, { kind: 'input' | 'result' }> }
+  | { kind: 'focus'; id: string; card: Extract<FocusCard, { kind: 'input' | 'text' | 'result' }> }
   | { kind: 'step'; id: string; step: string }
 
 interface Props {
@@ -348,7 +349,7 @@ function RecipeSections({
   const outputs = outputsOf(backend, recipe)
   const roles = inputEdges(doc, id).map((e) => e.role)
   // A text that gives the picture its description takes the place of its own, which stays under it.
-  const from = promptSource(doc, id)?.edge.id
+  const from = promptSource(doc, id)?.edge
   const video = recipe.output === 'video'
   const unit = video ? '段' : '张'
   const field = (label: string, chip: ReactNode) => <Field label={label}>{chip}</Field>
@@ -356,7 +357,7 @@ function RecipeSections({
     <>
       <Section store={store} name="描述" locked={locked}>
         {from ? (
-          <PromptFrom store={store} edge={from} mayEdit={!locked} />
+          <PromptFrom store={store} from={from.from.node} {...(locked ? {} : { unlink: () => void act.disconnect(store, from.id) })} />
         ) : (
           <>
             <PromptField store={store} id={id} recipe={recipe} {...(go ? { run: go } : {})} />
@@ -482,17 +483,30 @@ function RecipeSections({
 }
 
 /**
- * A card chosen in picture `id`'s focus view: an input, with the picture's inputs to set; or an older result, with the
+ * A card chosen in picture `id`'s focus view: an input, with the picture's inputs to set; the text it takes its
+ * description from, with its words to write, which every picture it feeds is drawn from; or an older result, with the
  * whole recipe it was made with, what differs from the current result marked, and the way to make it the current one
  * again or to take its recipe.
  */
 function FocusInspector({ store, id, card, deselect }: Props & { id: string; card: Extract<Inspected, { kind: 'focus' }>['card'] }) {
   const node = useStore(store, (s) => s.doc.nodes[id])
-  const source = useStore(store, (s) => (card.kind === 'input' ? s.doc.nodes[card.from] : undefined))
+  const source = useStore(store, (s) => (card.kind === 'result' ? undefined : s.doc.nodes[card.from]))
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const own = useDetailBodies(store, id)
   const p = useMemo(() => readImage(node), [node])
   if (!p) return null
+  if (card.kind === 'text') {
+    const text = readText(source)
+    return (
+      text && (
+        <Panel store={store} icon={<TextGlyph />} name={`文本：${text.name}`} deselect={deselect}>
+          <Section store={store} name="文本" locked={!mayEdit}>
+            <Text value={text.text} placeholder="写一段描述" onCommit={(words) => void act.setText(card.from, words)} />
+          </Section>
+        </Panel>
+      )
+    )
+  }
   if (card.kind === 'input')
     return (
       <Panel store={store} icon={<Picture />} name={`${roleName[card.role]}：${readImage(source)?.name ?? '未命名'}`} deselect={deselect}>

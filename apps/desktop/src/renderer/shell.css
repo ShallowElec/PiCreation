@@ -1451,6 +1451,18 @@ input.number {
   min-width: 0;
 }
 
+/* A text has no picture: its mark in the picture's place. */
+.flyout .hit .none {
+  align-items: center;
+  justify-content: center;
+  color: var(--sr-t3);
+}
+
+.flyout .hit .none svg {
+  width: 16px;
+  height: 16px;
+}
+
 .flyout .hit b,
 .flyout .hit small {
   overflow: hidden;

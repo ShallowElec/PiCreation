@@ -1,5 +1,5 @@
 import type { ProjectDocument } from '@picreation/core'
-import { readImage, sockets, type Socket } from '@picreation/kernel/shared/image'
+import { PROMPT, readImage, sockets, type Socket } from '@picreation/kernel/shared/image'
 import { readText } from '@picreation/kernel/shared/text'
 import { useCallback, useRef, useState, type RefObject } from 'react'
 import * as act from '../../actions'
@@ -110,7 +110,7 @@ interface Gestures {
   editingRef: RefObject<unknown>
   draftRef: RefObject<unknown>
   finishDraft(start: boolean): Promise<void>
-  startDraft(at: Point, inputs?: act.Draft['inputs']): void
+  startDraft(at: Point, inputs?: act.Draft['inputs'], recipe?: act.Draft['recipe']): void
   enterEdit(id: string): void
   /** Opens picture `id`'s focus view, as a double-click on its media does. */
   focus(id: string): void
@@ -438,11 +438,15 @@ export function usePointerGestures(input: Gestures) {
     } else if (g.kind === 'link') {
       const at = local(e)
       if (g.target) void act.connect(store, g.from, g.target, g.zone)
-      // A text feeds only a picture already there, so its line let go on empty canvas makes nothing.
-      else if (Math.hypot(at.x - g.start.x, at.y - g.start.y) > 24 && !readText(doc.nodes[g.from])) {
-        // Let go on empty canvas: the add panel asks what to make there, fed by this one.
+      else if (Math.hypot(at.x - g.start.x, at.y - g.start.y) > 24) {
+        // Let go on empty canvas: a new picture there, its ports where the line ends, fed by this one.
         const world = toWorld(view.camera, at)
-        input.wireDropped(at, g.from, { x: world.x + act.NODE_SIZE / 2 + 8 / view.camera.z, y: world.y })
+        const middle = { x: world.x + act.NODE_SIZE / 2 + 8 / view.camera.z, y: world.y }
+        const text = readText(doc.nodes[g.from])
+        // A text feeds pictures only, so its line makes a new picture's card at once, the text as its description;
+        // a picture's asks in the add panel what to make.
+        if (text) startDraft(middle, [{ from: g.from, role: PROMPT }], { ...act.newRecipe(store), prompt: text.text })
+        else input.wireDropped(at, g.from, middle)
       }
     }
   }

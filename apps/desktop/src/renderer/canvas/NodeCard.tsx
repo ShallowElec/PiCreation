@@ -184,6 +184,9 @@ function PictureCardView(props: CardProps) {
   const [hovered, setHovered] = useState(false)
   // The 运行于 chooser, open while a run of a model not yet told where it runs asks first.
   const choosing = useState(false)
+  // A text that gives the picture its description shows in place of its own, which stays under it.
+  const from = readInputs(wired).get(PROMPT)?.[0]
+  const fromText = useStore(store, (s) => (from ? s.doc.edges[from]?.from.node : undefined))
   if (!p) return null
   const busy = run?.state === 'running' || run?.state === 'queued'
   const liked = !!p.results[p.current]?.liked
@@ -219,8 +222,6 @@ function PictureCardView(props: CardProps) {
   // Several selected, no card grows; the one selected keeps its controls with the pointer gone, a hovered one only then.
   const controls = !!recipe && (solo || choosing[0] || (hovered && !selected))
   const prompt = <Prompt p={p} />
-  // A text that gives the picture its description shows in place of its own, which stays under it.
-  const from = readInputs(wired).get(PROMPT)?.[0]
   const go = () => runOrFix(store, id, actions, () => choosing[1](true))
   return (
     <div className={className} data-node={id} data-tier={tier} style={placed(rect, tier)}>
@@ -271,8 +272,8 @@ function PictureCardView(props: CardProps) {
           {tier === 'full' && (
             <div className="card2d-body">
               <div className="card2d-line">
-                {from && recipe ? (
-                  <PromptFrom store={store} edge={from} mayEdit={mayEdit} />
+                {from && fromText && recipe ? (
+                  <PromptFrom store={store} from={fromText} {...(mayEdit ? { unlink: () => void act.disconnect(store, from) } : {})} />
                 ) : controls && solo && recipe ? (
                   <fieldset disabled={!mayEdit}>
                     <PromptField store={store} id={id} recipe={recipe} {...(mayRun ? { run: go } : {})} />
@@ -402,7 +403,10 @@ export function DraftCard({
     given.current = model
     change((d) => ({ ...d, recipe: fitChange(d.recipe, { model, tier }, store.state.backend) }))
   }, [refill, store, change])
-  const roles = draft.inputs.map((i) => i.role)
+  // A text the draft was drawn from gives it its description, as a picture's 文本 port does once it is made.
+  const fromText = draft.inputs.find((i) => i.role === PROMPT)?.from
+  const pictures = draft.inputs.flatMap(({ from, role }) => (role === PROMPT ? [] : [{ from, role }]))
+  const roles = pictures.map((i) => i.role)
   const edit: act.RecipeEdit = { set: (patch) => change((d) => ({ ...d, recipe: { ...d.recipe, ...patch } })), roles: () => roles }
   const others = othersOf(draft.also, recipe, backend, roles)
   const outputs = outputsOf(backend, recipe)
@@ -456,9 +460,9 @@ export function DraftCard({
           <MenuGroup name="种子">
             <SeedItems recipe={recipe} set={edit.set} lastSeed={undefined} />
           </MenuGroup>
-          {draft.inputs.length > 0 && (
+          {pictures.length > 0 && (
             <MenuGroup name="输入">
-              {draft.inputs.map((input) => {
+              {pictures.map((input) => {
                 const source = readImage(doc.nodes[input.from])
                 const r = source && currentResult(source)
                 const still = r && stillOf(r)
@@ -516,15 +520,23 @@ export function DraftCard({
           </div>
           <div className="card2d-body">
             <div className="card2d-line">
-              <Text
-                className="card2d-field"
-                value={recipe.prompt}
-                placeholder="描述这张图，回车生成"
-                autoFocus
-                onCommit={setPrompt}
-                onSubmit={go}
-                onEscape={cancel}
-              />
+              {fromText ? (
+                <PromptFrom
+                  store={store}
+                  from={fromText}
+                  unlink={() => change((d) => ({ ...d, inputs: d.inputs.filter((i) => i.role !== PROMPT) }))}
+                />
+              ) : (
+                <Text
+                  className="card2d-field"
+                  value={recipe.prompt}
+                  placeholder="描述这张图，回车生成"
+                  autoFocus
+                  onCommit={setPrompt}
+                  onSubmit={go}
+                  onEscape={cancel}
+                />
+              )}
             </div>
             <Triggers
               words={recipeTriggers(offersFor(backend, recipe.model).loras, library, recipe.loras)}
@@ -581,6 +593,7 @@ export const TextCard = memo(function TextCard({
   tier,
   selected,
   feeds,
+  dimmed,
 }: {
   store: Store
   id: string
@@ -588,6 +601,8 @@ export const TextCard = memo(function TextCard({
   tier: Tier
   selected: boolean
   feeds: boolean
+  /** A search is open that does not find it: it steps back, as a picture does. */
+  dimmed: boolean
 }) {
   const node = useStore(store, (s) => s.doc.nodes[id])
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
@@ -596,7 +611,12 @@ export const TextCard = memo(function TextCard({
   const near = tier === 'full' || tier === 'compact'
   const hint = '写一段描述，连到图片的「文本」插口'
   return (
-    <div className={`node card2d text${selected ? ' selected' : ''}`} data-node={id} data-tier={tier} style={placed(rect, tier)}>
+    <div
+      className={`node card2d text${selected ? ' selected' : ''}${dimmed ? ' dimmed' : ''}`}
+      data-node={id}
+      data-tier={tier}
+      style={placed(rect, tier)}
+    >
       {near && <TitleRow icon={<TextGlyph />} name={text.name} />}
       <div className="card2d-box" style={{ height: rect.h }}>
         {tier === 'full' && (

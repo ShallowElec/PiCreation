@@ -1076,8 +1076,8 @@ body,
 
 .port-pop-card {
   position: absolute;
-  right: 22px;
-  translate: 0 -50%;
+  left: 0;
+  top: 0;
   box-sizing: border-box;
   width: 200px;
   padding: 12px;
@@ -1832,7 +1832,7 @@ body,
   transition: translate var(--sr-slow) var(--sr-drift);
 }
 
-.focus-scene.leaving :is(.focus-wires, .focus-card.input) {
+.focus-scene.leaving :is(.focus-wires, .focus-card.input, .focus-card.text) {
   translate: calc(-1 * var(--away)) 0;
 }
 
@@ -1898,8 +1898,22 @@ body,
   white-space: nowrap;
 }
 
-.focus-card.input .focus-tab {
+.focus-card:is(.input, .text) .focus-tab {
   background: oklch(var(--sr-line-lit) var(--hue));
+}
+
+/* A text's words fill its card, as on the canvas. */
+.focus-words {
+  box-sizing: border-box;
+  height: 100%;
+  margin: 0;
+  padding: 10px 12px;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--sr-t2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /*

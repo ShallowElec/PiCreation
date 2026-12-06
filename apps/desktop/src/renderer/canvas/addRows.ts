@@ -371,29 +371,32 @@ function pictureRows(s: AddSources): AddRow[] {
       ? Object.values(doc.nodes).flatMap((n) => (readImage(n)?.results.length ? [n.id] : []))
       : []
   const blocker = (id: string) => (from.from === 'input' ? connectBlocker(doc, id, from.node, from.role, s.backend) : null)
-  return found
-    .filter((id) => id !== own)
-    .map((id) => ({ id, why: blocker(id) }))
-    .sort((a, b) => Number(!!a.why) - Number(!!b.why))
-    .slice(0, PICTURES)
-    .flatMap(({ id, why }): AddRow[] => {
-      const p = readImage(doc.nodes[id])
-      if (!p) return []
-      const shown = currentResult(p)
-      const still = shown && stillOf(shown)
-      return [
-        {
-          key: `picture:${id}`,
-          section: 'pictures',
-          name: p.name || '未命名',
-          tile: mediaOf(p) === 'video' ? 'video' : 'image',
-          category: mediaOf(p) === 'video' ? 'video' : 'image',
-          ...(why ? { disabled: why } : {}),
-          action: own ? { do: 'connect', node: id } : { do: 'go', node: id },
-          about: { ...(p.recipe?.prompt ? { text: p.recipe.prompt } : {}), ...(still ? { preview: thumbUrl(still) } : {}) },
-        },
-      ]
-    })
+  return (
+    found
+      // The search finds texts too, which are not pictures to add.
+      .filter((id) => id !== own && readImage(doc.nodes[id]))
+      .map((id) => ({ id, why: blocker(id) }))
+      .sort((a, b) => Number(!!a.why) - Number(!!b.why))
+      .slice(0, PICTURES)
+      .flatMap(({ id, why }): AddRow[] => {
+        const p = readImage(doc.nodes[id])
+        if (!p) return []
+        const shown = currentResult(p)
+        const still = shown && stillOf(shown)
+        return [
+          {
+            key: `picture:${id}`,
+            section: 'pictures',
+            name: p.name || '未命名',
+            tile: mediaOf(p) === 'video' ? 'video' : 'image',
+            category: mediaOf(p) === 'video' ? 'video' : 'image',
+            ...(why ? { disabled: why } : {}),
+            action: own ? { do: 'connect', node: id } : { do: 'go', node: id },
+            about: { ...(p.recipe?.prompt ? { text: p.recipe.prompt } : {}), ...(still ? { preview: thumbUrl(still) } : {}) },
+          },
+        ]
+      })
+  )
 }
 
 /** Matched without case and with full-width forms as half-width ones. */
