@@ -838,8 +838,31 @@ test('N and the view panel step from one group to the next, and Alt+← and Alt+
         })
         return frame?.querySelector('.frame-name')?.textContent ?? null
       })
+    // Wait for the camera to rest: the glide that clears the inspector may still be on when N is pressed.
+    await window.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          let at = ''
+          let same = 0
+          const frame = () => {
+            const now = [...document.querySelectorAll('.frame')].map((f) => f.getBoundingClientRect().x).join()
+            same = now === at ? same + 1 : 0
+            at = now
+            if (same >= 3) resolve()
+            else requestAnimationFrame(frame)
+          }
+          frame()
+        }),
+    )
+    // From inside a frame N goes to the other one, from between them to the nearest: so which one it is depends on where the camera rests.
+    const start = await centred()
     await window.keyboard.press('n')
-    await expect.poll(centred).not.toBeNull()
+    await expect
+      .poll(async () => {
+        const now = await centred()
+        return now !== null && now !== start
+      })
+      .toBe(true)
     const first = await centred()
     const second = first === '分组 1' ? '分组 2' : '分组 1'
     await window.getByRole('button', { name: /^视图/ }).click()
