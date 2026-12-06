@@ -168,8 +168,8 @@ const WRONG_CODE = '配对码不对，或已经失效。请在运行 PiCreation 
 const TOO_MANY = '尝试次数太多，请一分钟后再试。'
 export const TOO_LARGE_BUNDLE = '项目包超过 4 GB'
 /** The most a plugin archive sent from a page may be: plugins bring code, not models. */
-const PLUGIN_ARCHIVE_LIMIT = 256 * 1024 * 1024
-const TOO_LARGE_PLUGIN = '插件包超过 256 MB'
+export const PLUGIN_ARCHIVE_LIMIT = 256 * 1024 * 1024
+export const TOO_LARGE_PLUGIN = '插件包超过 256 MB'
 const NO_AGENT_TOKEN = 'MCP 需要 Agent 令牌：Authorization: Bearer <令牌>'
 const MCP_ONLY = 'Agent 令牌只能用于 /mcp'
 const GATEWAY_ONLY = '只有网关能替别人访问内核'

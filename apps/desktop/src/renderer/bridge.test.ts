@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { PROTOCOL } from '@picreation/kernel/shared/api'
 import { UPLOAD_PART } from '@picreation/kernel/shared/gateway'
-import { api, start, uploadProject } from './bridge'
+import { api, start, uploadPluginArchive, uploadProject } from './bridge'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -164,6 +164,19 @@ it.each([
   })
   expect(await uploadProject(largeFile(3))).toBe('u1')
   expect(requests).toEqual(sent)
+})
+
+it('sends a 150 MB plugin archive to a server in parts, for its plugin-archive', async () => {
+  vi.stubGlobal('document', { baseURI: 'http://kernel/p/x/' })
+  const sent: string[] = []
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+    if (url === 'rpc/session') return Promise.resolve(Response.json({ server: { name: 'GPU' } }))
+    sent.push(`${init?.method ?? 'GET'} ${url.replace(/[0-9a-f]{32}/, '<id>')}`)
+    return Promise.resolve(Response.json({ source: 'upload:p1' }))
+  })
+  const archive = { size: 150 * 1024 * 1024, slice: () => 'part' } as unknown as Blob
+  expect(await uploadPluginArchive(archive)).toBe('upload:p1')
+  expect(sent).toEqual([0, 1, 2].map((n) => `PUT ../../uploads/<id>/${n}?of=3&to=%2Fp%2Fx%2Fplugin-archive`))
 })
 
 it('hears the rest of a POST event stream when a listener throws or a payload does not parse, and reports both', async () => {

@@ -44,7 +44,20 @@ import type { Readable } from 'node:stream'
 import { parseArgs } from 'node:util'
 import { version } from '../../package.json'
 import { BUNDLE_LIMIT } from '../bundle'
-import { attemptLimit, body, EXTENSION_ORIGIN, platform, readTls, renewTls, SITES_CALLS, TOO_LARGE_BUNDLE, TooLarge } from '../http'
+import { refusal } from '../auth'
+import {
+  attemptLimit,
+  body,
+  EXTENSION_ORIGIN,
+  platform,
+  PLUGIN_ARCHIVE_LIMIT,
+  readTls,
+  renewTls,
+  SITES_CALLS,
+  TOO_LARGE_BUNDLE,
+  TOO_LARGE_PLUGIN,
+  TooLarge,
+} from '../http'
 import { Held, takeLock } from '../lock'
 import { writeAtomic } from '../project'
 import { CALLS, PROTOCOL } from '../shared/api'
@@ -67,7 +80,7 @@ import { Pairing } from './pairing'
 import { People } from './people'
 import { ProjectIndex, roleIn, scopesIn, type ProjectEntry } from './projects'
 import { forward, type Person } from './proxy'
-import { gatewayCall, GatewayStreams, type Caller } from './rpc'
+import { gatewayCall, GatewayStreams, holder, type Caller } from './rpc'
 import { Settings } from './settings'
 import { ShareLinks } from './shares'
 import { sharingHandlers } from './sharing'
@@ -165,12 +178,19 @@ const MEMBER_SITES_CALLS = new Set(
 const JOIN = /^([0-9a-f]{16})_([A-Za-z0-9_-]{43})$/
 /** How often idle project kernels are looked for. */
 const IDLE_SWEEP_MS = 60_000
-/** Where a part's upload goes when whole: a project's pictures or its project files. */
-const UPLOAD_TO = /^\/p\/([0-9a-f]{16})(\/assets|\/projects\/import)$/
-/** The most parts an upload has: as many as the largest project file takes. */
-const MOST_PARTS = Math.ceil(BUNDLE_LIMIT / UPLOAD_PART)
+/** Where a part's upload goes when whole: a project's pictures, its project files, or a plugin for the server's worker. */
+const UPLOAD_TO = /^\/p\/([0-9a-f]{16})(\/assets|\/projects\/import|\/plugin-archive)$/
 const TOO_LARGE_PICTURE = '图片超过 4 GB'
-const BAD_PART = 'a part is PUT /uploads/<id>/<n>?of=<count>&to=/p/<project>/(assets|projects/import), at most 64 MiB'
+/**
+ * The most parts an upload to each place has, as many as the largest the kernel takes there sent whole, and what the
+ * kernel answers one larger.
+ */
+const MOST_PARTS: Record<string, { parts: number; error: string }> = {
+  '/assets': { parts: Math.ceil(BUNDLE_LIMIT / UPLOAD_PART), error: TOO_LARGE_PICTURE },
+  '/projects/import': { parts: Math.ceil(BUNDLE_LIMIT / UPLOAD_PART), error: TOO_LARGE_BUNDLE },
+  '/plugin-archive': { parts: Math.ceil(PLUGIN_ARCHIVE_LIMIT / UPLOAD_PART), error: TOO_LARGE_PLUGIN },
+}
+const BAD_PART = 'a part is PUT /uploads/<id>/<n>?of=<count>&to=/p/<project>/(assets|projects/import|plugin-archive), at most 64 MiB'
 
 /**
  * What a redemption posts: a page's form, a digit to a box, or a program's JSON `{ code, name?, kind? }`; null when
@@ -630,9 +650,9 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         lifecycle
           .opened(who.account.id, project)
           .catch((error: unknown) => log(`could not remember the project opened last: ${String(error)}`))
-      // Below the floor the server takes no more pictures and projects in: they would fill what everyone saves to.
-      // An upload in parts is checked whole too: the kernel writes all of it again.
-      if ((body || req.method === 'POST') && (rest === '/assets' || rest === '/projects/import')) {
+      // Below the floor the server takes no more pictures, projects and plugins in: they would fill what everyone saves
+      // to. An upload in parts is checked whole too: the kernel writes all of it again.
+      if ((body || req.method === 'POST') && Object.hasOwn(MOST_PARTS, rest)) {
         const length = body ? body.length : Number(req.headers['content-length']) || 0
         if (!(await disk.takes(length))) return turnAway(req, res, 'refused', DISK_FULL)
       }
@@ -666,9 +686,12 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       const length = Number(req.headers['content-length'])
       if (!project || !rest || !Number.isInteger(count) || Number(n) >= count || !(length <= UPLOAD_PART))
         return turnAway(req, res, 'invalid', BAD_PART)
-      // What the kernel answers a file over its limit sent whole.
-      if (count > MOST_PARTS) return json(res, 413, { error: rest === '/assets' ? TOO_LARGE_PICTURE : TOO_LARGE_BUNDLE, code: 'invalid' })
+      const most = MOST_PARTS[rest]!
+      if (count > most.parts) return json(res, 413, { error: most.error, code: 'invalid' })
       if (!reachable(project, who)) return turnAway(req, res, 'not-found', NO_PROJECT)
+      // The kernel would refuse the whole of someone who may not install plugins, so no part of theirs takes the disk.
+      const why = rest === '/plugin-archive' && refusal(holder(who), 'admin')
+      if (why) return turnAway(req, res, 'forbidden', why)
       if (!(await disk.takes(length))) return turnAway(req, res, 'refused', DISK_FULL)
       // Sending the parts is using the project, as long as it takes, as its one request would be.
       if (kernels.has(project)) kernels.called(project)
