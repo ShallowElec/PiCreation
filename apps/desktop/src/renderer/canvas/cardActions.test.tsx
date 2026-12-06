@@ -5,6 +5,7 @@ import { mount } from '../fakeDom'
 import { Store } from '../store'
 import type { MenuEntry } from './AddPanel'
 import { useAdding } from './hooks/useAdding'
+import { incoming } from './incoming'
 import { PictureTools } from './SelectionToolbar'
 
 // The page in a browser: the page's modules read the window and location at import. React checks the window for a
@@ -12,7 +13,7 @@ import { PictureTools } from './SelectionToolbar'
 vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
-  vi.stubGlobal('navigator', { platform: 'Linux' })
+  vi.stubGlobal('navigator', { platform: 'Linux', clipboard: { writeText: vi.fn(() => Promise.resolve()) } })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   // Where a menu opens is measured against the window.
   vi.stubGlobal('innerWidth', 1920)
@@ -73,8 +74,12 @@ it.each([
   })
 })
 
-it('the toolbar’s ⋯ copies the picture and its recipe', async () => {
+it('复制配方 in the toolbar’s ⋯ copies the picture’s recipe as a file a paste takes back in', async () => {
   const toolbar = mount(<PictureTools store={page(['view', 'edit', 'run'], true)} id="p" verbs={{ variant: none, draw: none }} />)
   await toolbar.click('更多')
-  expect(['复制', '复制配方'].map((label) => toolbar.said().some((name) => name.startsWith(label)))).toEqual([true, true])
+  await toolbar.click(toolbar.said().find((name) => name.startsWith('复制配方')) ?? '')
+  const text = String(vi.mocked(navigator.clipboard.writeText).mock.calls[0]?.[0])
+  const pasted = incoming([], (type) => (type === 'text/plain' ? text : ''))
+  const names = pasted?.kind === 'recipes' && (JSON.parse(pasted.text) as { pictures: { name: string }[] }).pictures.map((p) => p.name)
+  expect(names).toEqual(['灯塔'])
 })
