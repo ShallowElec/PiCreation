@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { rolesFor } from '@picreation/kernel/shared/image'
 import { toScreen, toWorld } from './camera'
-import { aligned, besides, clearOf, distributed, intersects, placeAround, snap, socketAt, writable } from './geometry'
+import { aligned, besides, cardRoom, clearOf, distributed, intersects, placeAround, snap, socketAt, writable } from './geometry'
 
 describe('clearOf', () => {
   // A 2000 × 1080 window less its edges, with the inspector over its right side, from 1664 to 1984 and 60 to 660.
@@ -25,6 +25,19 @@ describe('clearOf', () => {
   })
 })
 
+describe('cardRoom', () => {
+  const edge = { left: 72, top: 60, right: 24 }
+
+  it.each([
+    ['a portrait phone: above its sheet', { w: 390, h: 844 }, 500, { x: 72, y: 60, w: 294, h: 440 }],
+    ['a landscape phone: no less than the least, even inside the sheet', { w: 844, h: 390 }, 100, { x: 72, y: 60, w: 748, h: 96 }],
+    ['a window shorter than the least: not past its bottom', { w: 844, h: 120 }, 100, { x: 72, y: 60, w: 748, h: 60 }],
+    ['no sheet: above the floor the minimap leaves', { w: 1000, h: 800 }, null, { x: 72, y: 60, w: 904, h: 676 }],
+  ])('ends %s', (_, view, sheetTop, room) => {
+    expect(cardRoom(view, edge, 64, sheetTop)).toEqual(room)
+  })
+})
+
 describe('writable', () => {
   // The room clearOf is given in a 2000 × 1080 window.
   const room = { x: 72, y: 60, w: 1904, h: 956 }
@@ -42,9 +55,16 @@ describe('writable', () => {
     expect(writable(card, cam, room, null, 16)).toEqual(to)
   })
 
-  it('keeps the zoom it has, only out as far as the card needs, with no least zoom', () => {
-    expect(writable({ x: 900, y: 400, w: 80, h: 110 }, { x: 0, y: 0, z: 0.25 }, room, null, 16, 0)).toEqual({ x: 0, y: 0, z: 0.25 })
-    expect(writable({ x: 100, y: 100, w: 1280, h: 1912 }, { x: 0, y: 0, z: 4 }, room, null, 16, 0)).toEqual({ x: 370, y: 10, z: 2 })
+  it('keeps a zoom under the least when the card is whole in sight, and only the least raises it', () => {
+    const card = { x: 400, y: 300, w: 400, h: 400 }
+    const cam = { x: 5, y: 7, z: 0.5 }
+    expect(writable(card, cam, room, null, 16, 0)).toEqual(cam)
+    expect(writable(card, cam, room, null, 16).z).toBe(1)
+  })
+
+  it('shrinks a card too big for the room below the least, only as far as it needs', () => {
+    const to = writable({ x: 100, y: 100, w: 2000, h: 400 }, { x: 0, y: 0, z: 0.5 }, room, null, 16, 0)
+    expect(to.z).toBeCloseTo((0.5 * 1904) / 2000)
   })
 
   it('brings a new picture’s card wider than a phone’s room whole into it, its run button with it', () => {

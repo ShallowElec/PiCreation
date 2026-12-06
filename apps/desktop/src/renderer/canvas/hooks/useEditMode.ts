@@ -17,7 +17,7 @@ import { isNarrow } from '../../narrow'
 import { useStore, type Store } from '../../store'
 import { fitInto, type Camera, type Rect, type Viewport } from '../camera'
 import { editable, moveStep, newStep, padOf, railTool, stepForTool, taskBlocker, type StepKinds } from '../EditLayer'
-import { besides, clearOf, writable } from '../geometry'
+import { besides, cardRoom, clearOf, writable } from '../geometry'
 import type { NodeActions } from '../ImageNode'
 import { chooseMaskMode } from '../MaskTool'
 import type { Picture } from '../layers/NodesLayer'
@@ -36,8 +36,6 @@ const FLATTEN_MS = 420
  */
 const CARD_ROOM = { left: 72, top: 60, right: 24, bottom: 64 }
 const INSPECTOR_GAP = 16
-/** The least height, in px, worth bringing a card to above a phone's sheet: less would shrink it to a speck. */
-const NARROW_ROOM = 96
 
 /**
  * Where the edited picture fits on screen: centred, with the room the step's settings take on the right kept on the left
@@ -277,15 +275,14 @@ export function useEditMode(m: EditMode) {
       // Where the inspector rests, not where its slide in has it now: offsets leave its animation out.
       const panel = root.querySelector<HTMLElement>(':scope > :is(.inspector, .inspector-tab)')
       const cover = panel && { x: panel.offsetLeft, y: panel.offsetTop, w: panel.offsetWidth, h: panel.offsetHeight }
-      const { w, h } = view.viewport
-      // The minimap holds the bottom-right corner: the room ends above it.
+      // The minimap holds the bottom-right corner: the room ends above it. A phone shows none, so its sheet, which
+      // takes the whole width along the bottom, is all the room has to clear.
       const floor = Math.max(CARD_ROOM.bottom, view.insets.bottomRight.h + 12)
-      // A phone's inspector is a sheet along the bottom: the room ends above it, and a card too big for that shrinks.
       const sheet = isNarrow() && cover
-      const bottom = sheet ? Math.max(cover.y - INSPECTOR_GAP, CARD_ROOM.top + NARROW_ROOM) : h - floor
-      const room = { x: CARD_ROOM.left, y: CARD_ROOM.top, w: w - CARD_ROOM.left - CARD_ROOM.right, h: bottom - CARD_ROOM.top }
+      const room = cardRoom(view.viewport, CARD_ROOM, floor, sheet ? cover.y - INSPECTOR_GAP : null)
       const cam = view.camera
-      // A new picture's card is written in, so it also comes near enough to read; a selected one keeps the zoom chosen.
+      // A new picture's card is written in, so it also comes near enough to read; a selected one keeps the zoom it has,
+      // except on a phone, where one too big for the room above the sheet shrinks to fit it.
       const move = clearOf(shown, room, cover, INSPECTOR_GAP)
       const next =
         ghost || sheet ? writable(shown, cam, room, cover, INSPECTOR_GAP, ghost ? 1 : 0) : { ...cam, x: cam.x + move.x, y: cam.y + move.y }

@@ -43,6 +43,25 @@ export function clearOf(card: Rect, room: Rect, cover: Rect | null, gap: number)
   return least ? { x: x + least.x, y: y + least.y } : { x, y }
 }
 
+/** The least height, in px, worth bringing a card to above a phone's sheet: less would shrink it to a speck. */
+const NARROW_ROOM = 96
+
+/**
+ * The room a selected card is brought within in a `view` window: `edge` px off the left, top and right, and above
+ * `floor` px off the bottom (the minimap's). With a sheet along the bottom, whose top is `sheetTop`, it ends above that
+ * instead, but never less than NARROW_ROOM high and never past the window: when even that does not fit above the sheet
+ * (a rotated phone), the card may overlap it, which beats shrinking it to a speck.
+ */
+export function cardRoom(
+  view: { w: number; h: number },
+  edge: { left: number; top: number; right: number },
+  floor: number,
+  sheetTop: number | null,
+): Rect {
+  const bottom = sheetTop === null ? view.h - floor : Math.min(Math.max(sheetTop, edge.top + NARROW_ROOM), view.h)
+  return { x: edge.left, y: edge.top, w: view.w - edge.left - edge.right, h: Math.max(bottom - edge.top, 1) }
+}
+
 /**
  * The camera that brings `card`, on screen under `cam`, to where it can be used: at zoom `least` or nearer, staying
  * as near as it is, but never nearer than lets all of it fit `room`, zoomed about the card's middle and then moved by
