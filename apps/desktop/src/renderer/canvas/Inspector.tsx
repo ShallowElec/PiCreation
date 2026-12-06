@@ -34,18 +34,7 @@ import { modelTitle, tierName } from '../labels'
 import { useEditSteps, useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { CountBadge, Stat } from '../ui/labels'
-import {
-  ModelChoice,
-  pictureEdit,
-  PlaceChoice,
-  PromptField,
-  ResultsStrip,
-  RunAll,
-  RunGo,
-  runOrFix,
-  RunSummary,
-  type CardActions,
-} from './CardControls'
+import { ModelChoice, PlaceChoice, PromptField, ResultsStrip, RunAll, RunGo, runOrFix, RunSummary, type CardActions } from './CardControls'
 import { Chip, Field, Text } from './controls'
 import { differences, diffLine } from './differences'
 import { StepInspector } from './EditLayer'
@@ -371,7 +360,7 @@ function RecipeSections({
         {field(
           '模型',
           <Chip label={modelTitle(backend, library, recipe)} title="模型" wide>
-            {(close) => <ModelChoice store={store} edit={pictureEdit(store, id)} recipe={recipe} close={close} />}
+            {(close) => <ModelChoice store={store} edit={act.pictureEdit(store, id)} recipe={recipe} close={close} />}
           </Chip>,
         )}
         {field(

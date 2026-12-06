@@ -8,10 +8,7 @@ import type { GestureState } from '../hooks/usePointerGestures'
 import { DraftCard } from '../NodeCard'
 import type { Picture } from './NodesLayer'
 
-/**
- * Over the pictures: the card of the new picture being written, the editing tools on the edited picture, and the snap
- * guides.
- */
+/** The card of the new picture being written, the editing tools on the edited picture, and the snap guides. */
 export function BarsLayer({
   store,
   draft,

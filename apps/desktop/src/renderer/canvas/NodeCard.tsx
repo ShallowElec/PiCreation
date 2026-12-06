@@ -36,13 +36,11 @@ import {
   draftBlocker,
   Failed,
   LikeButton,
-  pictureEdit,
   PromptField,
   ResultsStrip,
   runOrFix,
   SoloControls,
   type CardActions,
-  type RecipeEdit,
 } from './CardControls'
 import { Chip, Text } from './controls'
 import { Clip, PulseRing, seeThrough, useDecodedSrc, type DropZones } from './ImageNode'
@@ -293,7 +291,7 @@ function PictureCardView(props: CardProps) {
                       choosing={choosing}
                     />
                   ) : (
-                    <ControlRow store={store} edit={pictureEdit(store, id)} recipe={recipe} w={rect.w} choosing={choosing} />
+                    <ControlRow store={store} edit={act.pictureEdit(store, id)} recipe={recipe} w={rect.w} choosing={choosing} />
                   )}
                 </fieldset>
               )}
@@ -397,14 +395,13 @@ export function DraftCard({
     change((d) => ({ ...d, recipe: fitChange(d.recipe, { model, tier }, store.state.backend) }))
   }, [refill, store, change])
   const roles = draft.inputs.map((i) => i.role)
-  const edit: RecipeEdit = { set: (patch) => change((d) => ({ ...d, recipe: { ...d.recipe, ...patch } })), roles: () => roles }
-  const fit = (patch: Partial<typeof recipe>) => edit.set(fitChange(recipe, patch, backend))
+  const edit: act.RecipeEdit = { set: (patch) => change((d) => ({ ...d, recipe: { ...d.recipe, ...patch } })), roles: () => roles }
   const others = othersOf(draft.also, recipe, backend, roles)
   const outputs = outputsOf(backend, recipe)
   const blocked = draftBlocker(backend, recipe)
   const go = () => {
     if (!blocked) create(true, others)
-    else if (blocked.fix === 'place') choosing[1](true)
+    else if (blocked.fix === 'choose') choosing[1](true)
     else store.set({ place: placeAt('engine', blocked.plugin) })
   }
   const video = recipe.output === 'video'
@@ -424,7 +421,7 @@ export function DraftCard({
         <>
           {outputs.length > 1 && (
             <MenuGroup name="生成">
-              <OutputItems outputs={outputs} recipe={recipe} set={fit} close={close} />
+              <OutputItems outputs={outputs} recipe={recipe} set={(patch) => edit.set(fitChange(recipe, patch, backend))} close={close} />
             </MenuGroup>
           )}
           {/* On the card a video's length takes its shape's place, so its shape is set here. */}
@@ -535,7 +532,7 @@ export function DraftCard({
                 w={rect.w}
                 run={<DraftGo store={store} recipe={recipe} blocked={blocked} go={go} />}
                 choosing={choosing}
-                more={settings}
+                settings={settings}
               />
             </div>
           </div>

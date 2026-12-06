@@ -4,7 +4,6 @@
  * button, only for the one selected; and a failed run's reason with what fixes it, always. Each part reads the backend
  * and the project itself, and only while it is mounted, so the cards nobody is working on read neither.
  */
-import type { ProjectDocument } from '@picreation/core'
 import { thumbUrl, type BackendInfo, type RunState } from '@picreation/kernel/shared/api'
 import {
   fitChange,
@@ -19,12 +18,11 @@ import {
   type ImageParams,
   type Provenance,
   type Recipe,
-  type Role,
 } from '@picreation/kernel/shared/image'
 import { readiness } from '@picreation/kernel/shared/readiness'
 import type { ReactNode } from 'react'
 import * as act from '../actions'
-import type { ModelPick } from '../actions'
+import type { ModelPick, RecipeEdit } from '../actions'
 import { api } from '../bridge'
 import { Again, Alert, ChevronDown, Close, Generate, Globe, Heart, Machine, Minus, Models, Monitor, Plus, Settings } from '../icons'
 import { modelTitle, tierName } from '../labels'
@@ -83,19 +81,6 @@ function estimateText(e: Estimated | null): string | null {
 
 /** What a blocked run's button says in place of its estimate, by what fixes it. */
 const BLOCKED: Record<PlaceBlocker['fix'], string> = { choose: '选择运行位置', key: '填密钥', engine: '引擎未启动' }
-
-/** What the control row changes: the recipe of a picture in the project, or of a new picture not made yet. */
-export interface RecipeEdit {
-  set(patch: Partial<Recipe>): void
-  /** The roles its inputs feed it in, which a model picked must take. */
-  roles(doc: ProjectDocument): Role[]
-}
-
-/** The control row's edit of picture `id`'s recipe in the project. */
-export const pictureEdit = (store: Store, id: string): RecipeEdit => ({
-  set: (patch) => void act.setRecipe(store, id, patch),
-  roles: (doc) => inputEdges(doc, id).map((e) => e.role),
-})
 
 /**
  * What every way a card runs its picture does, its run button, Enter in its prompt and 重试 alike: it runs, or, while
@@ -198,7 +183,7 @@ export function ControlRow({
   w,
   run,
   choosing,
-  more,
+  settings,
 }: {
   store: Store
   edit: RecipeEdit
@@ -207,7 +192,7 @@ export function ControlRow({
   run?: ReactNode
   choosing?: readonly [boolean, (open: boolean) => void]
   /** ⚙, which opens the inspector unless given: a new picture not made yet has none, and holds its settings in a menu. */
-  more?: ReactNode
+  settings?: ReactNode
 }) {
   const backend = useStore(store, (s) => s.backend)
   const model = backend.models.find((m) => m.id === recipe.model)
@@ -266,7 +251,7 @@ export function ControlRow({
       {(close) => <SizeItems model={model} recipe={recipe} set={set} close={close} />}
     </Chip>
   )
-  const settings = more ?? (
+  const more = settings ?? (
     <button className="card2d-icon" aria-label="更多设置：种子、不要出现、对比和细节" onClick={() => store.set({ inspectorFolded: false })}>
       <Settings />
     </button>
@@ -280,7 +265,7 @@ export function ControlRow({
       {shared}
       {tier}
       {shape}
-      {settings}
+      {more}
       {run}
     </div>
   ) : (
@@ -290,7 +275,7 @@ export function ControlRow({
         {count}
         {tier}
         {shape}
-        {settings}
+        {more}
         {run}
       </div>
     </>
@@ -330,7 +315,7 @@ export function SoloControls({
     inputEdges(doc, id).map((e) => e.role),
   )
   const button = <RunGo store={store} id={id} recipe={recipe} made={made} run={run} freshness={freshness} others={others} go={go} />
-  return <ControlRow store={store} edit={pictureEdit(store, id)} recipe={recipe} w={w} run={button} choosing={choosing} />
+  return <ControlRow store={store} edit={act.pictureEdit(store, id)} recipe={recipe} w={w} run={button} choosing={choosing} />
 }
 
 /**
@@ -460,11 +445,8 @@ export function RunGo({
 }
 
 /** Why a new picture cannot be made, what its run button says instead of its estimate, and where its fix is. */
-interface DraftBlocker {
-  reason: string
+interface DraftBlocker extends PlaceBlocker {
   label: string
-  fix: 'place' | 'engine'
-  plugin?: string | undefined
 }
 
 /**
@@ -476,8 +458,7 @@ export function draftBlocker(info: BackendInfo, recipe: Recipe): DraftBlocker | 
   if (!runnableModels(info).length)
     return { reason: '还没有可用的模型：请在「引擎与平台」中安装引擎，或接入云端平台', label: '没有可用的模型', fix: 'engine' }
   const blocked = runBlocker(info, recipe.model)
-  if (!blocked) return null
-  return { reason: blocked.reason, label: BLOCKED[blocked.fix], fix: blocked.fix === 'choose' ? 'place' : 'engine', plugin: blocked.plugin }
+  return blocked && { ...blocked, label: BLOCKED[blocked.fix] }
 }
 
 /**

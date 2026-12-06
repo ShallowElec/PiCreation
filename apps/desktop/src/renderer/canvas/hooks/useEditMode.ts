@@ -244,10 +244,9 @@ export function useEditMode(m: EditMode) {
     [byId, items, store, startDraft],
   )
 
-  // A card selected or drafted partly off screen, or under the inspector, brings the camera along the least way until
-  // all of it, its run button too, is in sight and clear of the inspector (`clearOf`); one already is stays. A drafted
-  // card also comes to a zoom it can be written at (`writable`). Only once
-  // per selection: later pans are the user's. With motion reduced the camera cuts there (`glide`).
+  // A card selected or drafted partly off screen, or under the inspector, brings the camera along the least way until all of it, its run
+  // button too, is in sight and clear of the inspector (`clearOf`). A drafted card also comes to a zoom it can be written at (`writable`).
+  // Only once per selection: later pans are the user's. With motion reduced the camera cuts there (`glide`).
   const cardChecked = useRef<string | null>(null)
   useLayoutEffect(() => {
     const key = ghost ? 'draft' : solo
