@@ -44,12 +44,12 @@ export function clearOf(card: Rect, room: Rect, cover: Rect | null, gap: number)
 }
 
 /**
- * The camera that brings a new picture's `card`, on screen under `cam`, to where it can be written in: at 100 % or
- * nearer, staying as near as it is, but never nearer than lets all of it fit `room`, zoomed about the card's middle and
- * then moved by `clearOf`. Its description and controls are drawn at the world's scale, so far out they cannot be read.
+ * The camera that brings `card`, on screen under `cam`, to where it can be used: at zoom `least` or nearer, staying
+ * as near as it is, but never nearer than lets all of it fit `room`, zoomed about the card's middle and then moved by
+ * `clearOf`. A new picture's description and controls are drawn at the world's scale, so far out they cannot be read.
  */
-export function writable(card: Rect, cam: Camera, room: Rect, cover: Rect | null, gap: number): Camera {
-  const z = Math.min(Math.max(cam.z, 1), (cam.z * room.w) / card.w, (cam.z * room.h) / card.h)
+export function writable(card: Rect, cam: Camera, room: Rect, cover: Rect | null, gap: number, least = 1): Camera {
+  const z = Math.min(Math.max(cam.z, least), (cam.z * room.w) / card.w, (cam.z * room.h) / card.h)
   const k = z / cam.z
   const mid = { x: card.x + card.w / 2, y: card.y + card.h / 2 }
   const scaled = { x: mid.x - (card.w * k) / 2, y: mid.y - (card.h * k) / 2, w: card.w * k, h: card.h * k }

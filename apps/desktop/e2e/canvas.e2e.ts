@@ -814,8 +814,14 @@ test('N and the view panel step from one group to the next, and Alt+← and Alt+
     const window = await app.firstWindow()
     // Far enough apart that going from one to the other is a stop of its own in the camera's history.
     await makePicture(window, [0.15, 0.3], '甲')
+    // The first picture's inspector rests over the right of the window; closed, a double-click there is on empty canvas.
+    await window.keyboard.press('Escape')
+    await expect(window.locator('.inspector')).toHaveCount(0)
     await makePicture(window, [0.85, 0.3], '乙')
     await expect(node(window, '乙')).toBeVisible(TWO_RUNS)
+    // Bringing the second into the room beside its inspector moved the first out of the window: fit both back in.
+    await window.keyboard.press('Escape')
+    await window.keyboard.press('Shift+Digit1')
     for (const name of ['甲', '乙']) {
       await node(window, name).click()
       await window.keyboard.press('Control+g')
@@ -912,6 +918,9 @@ test('Ctrl+F finds a picture by a word of its description, Enter glides there an
     const window = await app.firstWindow()
     // Far apart, so the camera has to move to have either in the middle.
     await makePicture(window, [0.15, 0.3], '海边的灯塔')
+    // The first picture's inspector rests over the right of the window; closed, a double-click there is on empty canvas.
+    await window.keyboard.press('Escape')
+    await expect(window.locator('.inspector')).toHaveCount(0)
     await makePicture(window, [0.85, 0.3], '雪山下的木屋')
     await expect(node(window, '雪山下的木屋')).toBeVisible(TWO_RUNS)
     await window.mouse.click(120, 600)
@@ -1011,8 +1020,8 @@ test('a box dragged from empty canvas selects the pictures it reaches into and n
     await expect(window.locator('.canvas.moving')).toHaveCount(0)
     const box = await media(window, '甲').boundingBox()
     if (!box) throw new Error('甲 is not on screen')
-    // From below and left of its card, clear of the tool rail and the project's name at the top.
-    await window.mouse.move(box.x - 50, box.y + box.height + 70)
+    // From below its card, clear of the tool rail and the project's name at the top: the card sits near the window's edge.
+    await window.mouse.move(box.x + 80, box.y + box.height + 70)
     await window.mouse.down()
     await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 5 })
     await window.mouse.up()

@@ -36,6 +36,8 @@ const FLATTEN_MS = 420
  */
 const CARD_ROOM = { left: 72, top: 60, right: 24, bottom: 64 }
 const INSPECTOR_GAP = 16
+/** The least height, in px, worth bringing a card to above a phone's sheet: less would shrink it to a speck. */
+const NARROW_ROOM = 96
 
 /**
  * Where the edited picture fits on screen: centred, with the room the step's settings take on the right kept on the left
@@ -278,11 +280,15 @@ export function useEditMode(m: EditMode) {
       const { w, h } = view.viewport
       // The minimap holds the bottom-right corner: the room ends above it.
       const floor = Math.max(CARD_ROOM.bottom, view.insets.bottomRight.h + 12)
-      const room = { x: CARD_ROOM.left, y: CARD_ROOM.top, w: w - CARD_ROOM.left - CARD_ROOM.right, h: h - CARD_ROOM.top - floor }
+      // A phone's inspector is a sheet along the bottom: the room ends above it, and a card too big for that shrinks.
+      const sheet = isNarrow() && cover
+      const bottom = sheet ? Math.max(cover.y - INSPECTOR_GAP, CARD_ROOM.top + NARROW_ROOM) : h - floor
+      const room = { x: CARD_ROOM.left, y: CARD_ROOM.top, w: w - CARD_ROOM.left - CARD_ROOM.right, h: bottom - CARD_ROOM.top }
       const cam = view.camera
       // A new picture's card is written in, so it also comes near enough to read; a selected one keeps the zoom chosen.
       const move = clearOf(shown, room, cover, INSPECTOR_GAP)
-      const next = ghost ? writable(shown, cam, room, cover, INSPECTOR_GAP) : { ...cam, x: cam.x + move.x, y: cam.y + move.y }
+      const next =
+        ghost || sheet ? writable(shown, cam, room, cover, INSPECTOR_GAP, ghost ? 1 : 0) : { ...cam, x: cam.x + move.x, y: cam.y + move.y }
       if (next.x !== cam.x || next.y !== cam.y || next.z !== cam.z) view.glide(next, 240)
     })
     return () => cancelAnimationFrame(frame)

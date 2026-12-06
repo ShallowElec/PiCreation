@@ -42,6 +42,11 @@ describe('writable', () => {
     expect(writable(card, cam, room, null, 16)).toEqual(to)
   })
 
+  it('keeps the zoom it has, only out as far as the card needs, with no least zoom', () => {
+    expect(writable({ x: 900, y: 400, w: 80, h: 110 }, { x: 0, y: 0, z: 0.25 }, room, null, 16, 0)).toEqual({ x: 0, y: 0, z: 0.25 })
+    expect(writable({ x: 100, y: 100, w: 1280, h: 1912 }, { x: 0, y: 0, z: 4 }, room, null, 16, 0)).toEqual({ x: 370, y: 10, z: 2 })
+  })
+
   it('brings a new picture’s card wider than a phone’s room whole into it, its run button with it', () => {
     // 390 × 844 less the rail on the left and the edges; the card is 320 wide at 100 %, wider than the room's 294.
     const narrow = { x: 72, y: 60, w: 294, h: 720 }
