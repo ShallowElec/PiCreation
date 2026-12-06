@@ -77,8 +77,6 @@ button:disabled {
 :root.gpu-busy .ghost,
 :root.gpu-busy .star.busy,
 :root.gpu-busy .first-run-star .halo,
-:root.gpu-busy .node.block.busy .card,
-:root.gpu-busy .node.dot.busy,
 :root.gpu-busy .minimap-map .running {
   animation: none;
 }
@@ -114,7 +112,7 @@ button:disabled {
 /* The tag in the middle of a line: its role in the role's colour, and its strength. */
 .edge-chip {
   position: absolute;
-  transform: translate(-50%, -50%) scale(var(--inv));
+  transform: translate(-50%, -50%);
   z-index: 3;
 }
 
@@ -297,65 +295,6 @@ button:disabled {
   pointer-events: none;
 }
 
-.node.selected .card {
-  box-shadow:
-    0 0 calc(36px * var(--inv)) oklch(0.975 0.014 85 / 0.42),
-    0 18px 50px oklch(0.06 0.008 60 / 0.6);
-}
-
-/* ---- far away: a picture as a block, then as a dot (lod.ts) ---- */
-
-/* Thousands of them can be in view, so a block casts no shadow and a dot is one box. */
-.node.block .card {
-  box-shadow: none;
-}
-
-.node.dot {
-  border-radius: calc(3px * var(--inv));
-  background: oklch(0.975 0.014 85 / 0.32);
-}
-
-.node.dot.is-liked {
-  background: var(--liked);
-}
-
-/* A liked block is tinted around, like a dot: the heart would cover most of it and spill onto its neighbours. */
-.node.block.is-liked .card {
-  outline: calc(1.5px * var(--inv)) solid var(--liked);
-}
-
-/* A failed picture says so at any distance. */
-.node.dot.failed {
-  background: var(--sr-err);
-}
-
-.node.block.failed .card {
-  outline: calc(2px * var(--inv)) solid var(--sr-err);
-}
-
-/* A picture being made breathes slowly; with motion off it is outlined instead. */
-.node.block.busy .card {
-  outline: calc(1.5px * var(--inv)) solid var(--sr-star);
-  animation: far-busy 2.4s ease-in-out infinite;
-}
-
-.node.dot.busy {
-  background: var(--sr-star);
-  animation: far-busy 2.4s ease-in-out infinite;
-}
-
-@keyframes far-busy {
-  50% {
-    opacity: 0.4;
-  }
-}
-
-:root[data-motion='off'] .node.block.busy .card,
-:root[data-motion='off'] .node.dot.busy,
-:root[data-motion='off'] .minimap-map .running {
-  animation: none;
-}
-
 /* A picture or frame the camera was sent to (navigation.ts) glows round its edge once, as thick at any zoom; with
    motion off it holds the glow as long instead. */
 .node > .pulse,
@@ -388,158 +327,6 @@ button:disabled {
   }
 }
 
-/* The end a line leaves from: a bright dot on the right edge, with a wider ring that is easy to catch. */
-.port {
-  position: absolute;
-  right: 0;
-  top: 50%;
-  width: 34px;
-  height: 34px;
-  transform: translate(50%, -50%) scale(var(--inv));
-  border-radius: 50%;
-  opacity: 0;
-  transition: opacity var(--sr-quick);
-  cursor: crosshair;
-}
-
-.port::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 12px;
-  height: 12px;
-  margin: -6px;
-  border-radius: 50%;
-  background: var(--sr-star);
-  box-shadow:
-    0 0 0 3px oklch(0.13 0.007 62 / 0.8),
-    0 0 16px oklch(0.975 0.014 85 / 0.8);
-  transition: transform var(--sr-quick) var(--sr-drift);
-}
-
-.node:hover .port,
-.node.selected .port {
-  opacity: 1;
-}
-
-.port:hover::after {
-  transform: scale(1.35);
-}
-
-/*
- * Where a dragged line lands: a socket per role on the picture's left edge, level with its third. They slide out of
- * the edge as the line comes near; the one the line snaps to lights up in its role's colour.
- */
-.sockets {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  pointer-events: none;
-}
-
-.socket {
-  position: absolute;
-  right: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  transform: translate(calc(7px * var(--inv)), -50%) scale(var(--inv));
-  transform-origin: 100% 50%;
-  animation: socket-out var(--sr-medium) var(--sr-drift) both;
-}
-
-.socket:nth-child(2) {
-  animation-delay: 40ms;
-}
-
-.socket:nth-child(3) {
-  animation-delay: 80ms;
-}
-
-@keyframes socket-out {
-  from {
-    opacity: 0;
-    translate: 24px 0;
-  }
-}
-
-.socket-label {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  padding: 4px 11px;
-  border-radius: 999px;
-  background: oklch(0.2 0.025 var(--hue) / 0.9);
-  box-shadow: var(--sr-float);
-  color: oklch(0.82 0.07 var(--hue));
-  font-size: 12.5px;
-  font-weight: 500;
-  white-space: nowrap;
-  transition:
-    background var(--sr-quick),
-    color var(--sr-quick);
-}
-
-.socket-label small {
-  font-size: 11px;
-  font-weight: 400;
-  color: var(--sr-err);
-}
-
-.socket-dot {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: oklch(0.13 0.007 62);
-  box-shadow: inset 0 0 0 2.5px oklch(0.8 0.11 var(--hue));
-  transition:
-    background var(--sr-quick),
-    box-shadow var(--sr-quick);
-}
-
-.socket.on .socket-label {
-  background: oklch(0.34 0.08 var(--hue) / 0.95);
-  color: oklch(0.96 0.04 var(--hue));
-}
-
-.socket.on .socket-dot {
-  background: oklch(0.8 0.11 var(--hue));
-  box-shadow:
-    inset 0 0 0 2.5px oklch(0.8 0.11 var(--hue)),
-    0 0 14px oklch(0.8 0.11 var(--hue) / 0.8);
-}
-
-.socket.blocked {
-  opacity: 0.45;
-}
-
-.socket.on.blocked {
-  opacity: 1;
-}
-
-.socket.on.blocked .socket-label {
-  background: oklch(0.24 0.04 25 / 0.95);
-  color: var(--sr-t2);
-}
-
-:root[data-motion='off'] .socket {
-  animation: none;
-}
-
-.below {
-  position: absolute;
-  left: 0;
-  transform: scale(var(--inv));
-  transform-origin: 0 0;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  white-space: nowrap;
-}
-
-.below .status,
 .bar-status,
 .run-vram {
   font-size: 12px;
@@ -566,7 +353,6 @@ button:disabled {
   gap: 6px 10px;
 }
 
-.below .status.bad,
 .bar-status.bad,
 .bad {
   color: var(--sr-err);
@@ -3746,7 +3532,6 @@ input.number {
   padding: 7px 12px;
 }
 
-/* `port-field`, not `port`: `.port` is a picture's link handle, invisible until its node is hovered, and would hide the field. */
 .place .pref-input.budget,
 .place .pref-input.port-field {
   width: 7em;
@@ -5146,9 +4931,19 @@ input.frame-name {
   top: 0;
 }
 
-/* Pictures being made breathe slowly, as their blocks on the canvas do. */
+/* Pictures being made breathe slowly. */
 .minimap-map .running {
   animation: far-busy 2.4s ease-in-out infinite;
+}
+
+@keyframes far-busy {
+  50% {
+    opacity: 0.4;
+  }
+}
+
+:root[data-motion='off'] .minimap-map .running {
+  animation: none;
 }
 
 /* The window's part of the canvas: what dragging moves. */
@@ -5167,7 +4962,6 @@ input.frame-name {
 }
 
 /* A page that may not edit has nothing to wire, relabel or resize. */
-.canvas.read-only .node .port,
 .canvas.read-only .edge-chip,
 .canvas.read-only .frame-resize {
   display: none;
@@ -5181,9 +4975,7 @@ input.frame-name {
 .canvas.editing .frame,
 .canvas.editing .bar-anchor,
 .canvas.editing .minimap,
-.canvas.editing .zoom-cluster,
-.canvas.editing .node .port,
-.canvas.editing .node .below {
+.canvas.editing .zoom-cluster {
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--sr-slow) var(--sr-drift);

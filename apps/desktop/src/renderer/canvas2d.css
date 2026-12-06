@@ -955,10 +955,6 @@ body,
   z-index: 3;
 }
 
-.wire-label .edge-chip {
-  transform: translate(-50%, -50%);
-}
-
 .wire-label .edge-chip > .chip-wrap > .chip {
   height: 24px;
   align-items: center;

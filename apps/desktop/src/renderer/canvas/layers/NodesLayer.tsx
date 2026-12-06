@@ -37,8 +37,8 @@ export interface Dropping {
  * changes. The picture's own memo spares the picture but not its boundary, a class rendered with every render of the
  * layer.
  */
-const BoundedImage = memo(function BoundedImage(props: ComponentProps<typeof ImageNode>) {
-  const { store, node, p, rect, selected } = props
+const BoundedImage = memo(function BoundedImage({ store, ...props }: ComponentProps<typeof ImageNode> & { store: Store }) {
+  const { node, p, rect, selected } = props
   return (
     <NodeBoundary
       node={node}
@@ -237,14 +237,10 @@ export function NodesLayer({
             node={node}
             p={p}
             rect={rect}
-            freshness={freshness(doc, id)}
             run={runs.get(id)}
             selected={selected.has(id)}
-            solo={solo === id}
-            drop={zonesOn === id ? zones : null}
-            actions={actions}
             zoom={settledZoom}
-            lod={lodOf(rect.w * zoom, busyHere || zonesOn === id)}
+            lod={lodOf(rect.w * zoom, true)}
             show={editing === id ? frame : undefined}
             quiet={quiet}
             pulse={pulsed?.id === id ? pulsed : null}

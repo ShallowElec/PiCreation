@@ -16,22 +16,6 @@ export {
   type Alignment,
 } from '@picreation/kernel/shared/layout'
 
-/** The gap, in world units, between a picture and the status line under it. */
-export const STATUS_GAP = 10
-
-/** The status line's height on screen, in px, at any zoom: its small run button (`.icon-button.small`). */
-const STATUS_HEIGHT = 26
-
-/**
- * The world y the bar under several selected pictures hangs from: the bottom of the `box` around them, or lower, past
- * the status lines that reach out of it, so each picture's run button stays in reach. A status line keeps its size on
- * screen, so how far it reaches into the world depends on the `zoom`.
- */
-export function selectionBarAnchor(box: Rect, members: { rect: Rect; showsStatus: boolean }[], zoom: number): number {
-  const reach = STATUS_GAP + STATUS_HEIGHT / zoom
-  return Math.max(box.y + box.h, ...members.filter((m) => m.showsStatus).map((m) => m.rect.y + m.rect.h + reach))
-}
-
 /** How much of `a` and `b` overlap, as an area. */
 const overlap = (a: Rect, b: Rect): number =>
   Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y))
