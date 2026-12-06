@@ -60,6 +60,15 @@ function fakeWorker() {
       }
       const name = /^\/rpc\/(.+)$/.exec(req.url)?.[1]
       appendFileSync(join(values.data, 'calls'), `${JSON.stringify({ name, args: body })}\n`)
+      // A client listed in `fail-accounts` cannot be told its people, as when the worker is restarting.
+      if (
+        name === 'clientAccounts' &&
+        existsSync(join(values.data, 'fail-accounts')) &&
+        readFileSync(join(values.data, 'fail-accounts'), 'utf8').split('\n').includes(body[0])
+      )
+        return res
+          .writeHead(503, { 'content-type': 'application/json' })
+          .end(JSON.stringify({ error: { code: 'unavailable', message: 'restarting' } }))
       const id = randomBytes(8).toString('hex')
       const answer =
         name === 'clientAdd'

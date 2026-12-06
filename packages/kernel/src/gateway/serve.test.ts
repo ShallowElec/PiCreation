@@ -1184,6 +1184,48 @@ describe('sharing a project', () => {
     expect((await workerCalls()).filter((c) => c.name === 'clientAccounts').at(-1)?.args[1]).toEqual([ownerId])
   })
 
+  /** Another member `name` the owner invited, with their home project's id. */
+  async function another(url: string, owner: string, name: string) {
+    const cookie = await member(url, owner, name)
+    const id = ((await accounts()) as { id: string; name: string }[]).find((a) => a.name === name)!.id
+    return { cookie, id, project: /^\/p\/([0-9a-f]{16})\/$/.exec((await get(url, '/', cookie)).headers.get('location')!)![1]! }
+  }
+  const entries = async () =>
+    (
+      JSON.parse(await readFile(join(root, 'projects.json'), 'utf8')) as {
+        projects: { id: string; workerClient?: string; members: { account: string }[] }[]
+      }
+    ).projects
+
+  it('deletes a member and tells the others even when the worker cannot be told for one project they were on', async () => {
+    const { url, owner, project, memberId } = await ownerAndMember()
+    const c = await another(url, owner, '小蓝')
+    for (const [id, cookie] of [
+      [project, owner],
+      [c.project, c.cookie],
+    ] as const) {
+      await callGateway(url, id === project ? owner : c.cookie, 'projects.share', id, memberId, 'view')
+      await opened(url, id, cookie)
+    }
+    const clients = new Map((await entries()).map((p) => [p.id, p.workerClient!]))
+    await writeFile(join(root, 'worker', 'fail-accounts'), clients.get(project)!)
+    const events = await gatewayEvents(url, owner)
+    expect((await callGateway(url, owner, 'members.delete', memberId)).status).toBe(200)
+    await events.next('members')
+    const named = (await workerCalls()).filter((call) => call.name === 'clientAccounts' && call.args[0] === clients.get(c.project))
+    expect(named.at(-1)?.args[1]).toEqual([c.id])
+  })
+
+  it('does not bring a deleted member back onto a project when the member whose archive held it is restored', async () => {
+    const { url, owner, memberId } = await ownerAndMember()
+    const c = await another(url, owner, '小蓝')
+    await callGateway(url, c.cookie, 'projects.share', c.project, memberId, 'view')
+    await callGateway(url, owner, 'members.delete', c.id)
+    await callGateway(url, owner, 'members.delete', memberId)
+    expect((await callGateway(url, owner, 'members.restore', c.id)).status).toBe(200)
+    expect((await entries()).find((p) => p.id === c.project)?.members).toEqual([])
+  })
+
   it('lets only the owner share a project, rename or trash it', async () => {
     const { url, owner, cookie, project, ownerId, memberId } = await ownerAndMember()
     await callGateway(url, owner, 'projects.share', project, memberId, 'edit')

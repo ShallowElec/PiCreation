@@ -240,7 +240,14 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
       o.people.forget(id)
       await accounts.set(account, { disabled: true, archived: { folder, at, projects } })
       // Sharing others' projects is their owners' to do again: restoring the member does not bring it back.
-      for (const project of await o.projects.unshareAll(id)) await o.worker.nameAccounts(project)
+      // The delete is done by now, so a worker that cannot be told for one project only leaves that kernel's client naming them until it is started again.
+      for (const project of await o.projects.unshareAll(id)) {
+        try {
+          await o.worker.nameAccounts(project)
+        } catch (error) {
+          o.log(`could not tell the worker who may open the project ${project.id} after deleting the member ${id}: ${String(error)}`)
+        }
+      }
       o.log(`deleted the member ${id}, their folder archived as ${folder}`)
       streams.emit('members', everyone)
     },
@@ -248,7 +255,16 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
       const { account, archived } = archivedOf(id)
       const { folder, projects } = archived
       await o.archive.restore(folder, id)
-      await o.projects.put(projects)
+      // Members deleted since the snapshot was taken, whose unsharing the snapshot missed, do not come back with it.
+      await o.projects.put(
+        projects.map((project) => ({
+          ...project,
+          members: project.members.filter((member) => {
+            const other = accounts.get(member.account)
+            return other !== undefined && !other.archived
+          }),
+        })),
+      )
       await accounts.set(account, { disabled: false, archived: null })
       o.log(`restored the member ${id} from ${folder}`)
       streams.emit('members', everyone)
