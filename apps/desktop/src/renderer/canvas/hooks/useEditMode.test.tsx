@@ -144,7 +144,7 @@ it('the tool rail’s 裁剪, on a picture with no step that crops, adds the fir
     plugin: 'test.steps',
     id: 'adjust',
     enabled: true,
-    data: { version: 1, media: ['image'], defaults: {}, settings: { crop: { type: 'crop' } } },
+    data: { version: 1, media: ['image'], needs: [], defaults: {}, settings: { crop: { type: 'crop' } } },
   }
   const { store, modes, editing } = canvas(new Map([['test.steps:adjust', crop as unknown as Contribution<'editSteps'>]]))
   act(() => void modes().enterEdit('p'))

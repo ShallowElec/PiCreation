@@ -201,7 +201,7 @@ export function useEditMode(m: EditMode) {
     store.set({ pickTool: null })
     const e = editingRef.current
     const p = e && readImage(store.state.doc.nodes[e.node])
-    const to = e && p && stepForTool(p, e.step, railTool[asked], steps)
+    const to = e && p && stepForTool(p, e.step, railTool[asked], steps, store.state.backend)
     if (!e || !p || !to) return
     if ('add' in to) {
       const created = newStep(to.add)

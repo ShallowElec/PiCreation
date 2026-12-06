@@ -126,18 +126,23 @@ const offers = (c: Contribution<'editSteps'>, tool: Tool) => Object.values(c.dat
 
 /**
  * The step of picture `p` that the rail's `tool` works on: the chosen step (`chosen`) when its tool is that one, else
- * the last step whose tool it is, else a new step of the first kind turned on whose tool it is, to add; null when none.
+ * the last step whose tool it is, else a new step of the first kind turned on whose tool it is that a backend of
+ * `backend` can run, to add; null when none. When none can run it adds the first such kind, which only happens where
+ * `railBlocker` already shows the tool unavailable.
  */
 export function stepForTool(
   p: ImageParams,
   chosen: string | null,
   tool: Tool,
   kinds: StepKinds,
+  backend: Backends,
 ): { choose: string } | { add: Contribution<'editSteps'> } | null {
   if (stepTool(p, chosen, kinds) === tool && chosen) return { choose: chosen }
   const own = p.steps.findLast((s) => toolOf(kinds, s.kind)?.type === tool)
   if (own) return { choose: own.id }
-  const kind = offeredFor(kinds, mediaOf(p)).find((c) => offers(c, tool))
+  const offering = offeredFor(kinds, mediaOf(p)).filter((c) => offers(c, tool))
+  const unable = availability(offering, backend)
+  const kind = offering.find((c) => !unable.has(stepKind(c.plugin, c.id))) ?? offering[0]
   return kind ? { add: kind } : null
 }
 

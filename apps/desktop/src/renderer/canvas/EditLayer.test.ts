@@ -242,22 +242,37 @@ const kinds = toolKinds([
   { id: 'adjust', tool: 'crop' },
 ])
 
+/** Masking kinds whose first needs a task no backend of `offering('text-to-image')` offers, and whose second can run. */
+const firstCannotRun = toolKinds([
+  { id: 'instruct', tool: 'mask', needs: ['instruct-edit'] },
+  { id: 'inpaint', tool: 'mask', needs: ['inpaint'] },
+])
+
 it.each([
-  ['the chosen step, when its tool is the one', withSteps('inpaint', 'instruct'), 's0', { choose: 's0' }],
+  ['the chosen step, when its tool is the one', withSteps('inpaint', 'instruct'), 's0', kinds, { choose: 's0' }],
   [
     'the picture’s last step with that tool, when the chosen one has another',
     withSteps('inpaint', 'instruct', 'adjust'),
     's2',
+    kinds,
     { choose: 's1' },
   ],
   [
     'a new step of the first kind with that tool, when the picture has none',
     withSteps('adjust'),
     's0',
+    kinds,
     { add: kinds.get('test.steps:inpaint') },
   ],
-])('a rail tool works on %s', (_, p, chosen, to) => {
-  expect(stepForTool(p, chosen, 'mask', kinds)).toEqual(to)
+  [
+    'a new step of the first kind with that tool that a backend can run, when an earlier one cannot run',
+    withSteps(),
+    null,
+    firstCannotRun,
+    { add: firstCannotRun.get('test.steps:inpaint') },
+  ],
+])('a rail tool works on %s', (_, p, chosen, offered, to) => {
+  expect(stepForTool(p, chosen, 'mask', offered, offering('text-to-image'))).toEqual(to)
 })
 
 it.each([
