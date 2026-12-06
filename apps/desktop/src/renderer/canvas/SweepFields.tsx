@@ -57,7 +57,9 @@ function options(kind: 'model' | 'sampler', recipe: Recipe, backend: BackendInfo
     return { all, picked: [recipe.sampler] }
   }
   const models = backend.models.filter((m) => canMake(backend, m.id, recipe.output))
-  const all = models.flatMap((m) => m.tiers.map((tier) => ({ key: pickKey(m.id, tier), label: modelName(backend, m.id, tier) })))
+  const all = models.flatMap((m) =>
+    m.tiers.map((tier) => ({ key: pickKey(m.id, tier), label: modelName(backend, [], { model: m.id, tier, refs: [] }) })),
+  )
   return { all, picked: [pickKey(recipe.model, recipe.tier)] }
 }
 
@@ -84,7 +86,7 @@ function toAxis(draft: Draft & { kind: AxisKind }, recipe: Recipe, backend: Back
       const picks = draft.picks ?? options(kind, recipe, backend).picked
       const values = picks.map((key) => {
         const [model = '', tier = ''] = key.split('\n')
-        return { model, tier, name: modelName(backend, model, tier) }
+        return { model, tier, name: modelName(backend, [], { model, tier, refs: recipe.refs }) }
       })
       return { kind, values }
     }

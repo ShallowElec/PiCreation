@@ -54,6 +54,7 @@ const picture = (id: string, recipe = made()) => ({
 const storeWith = (nodes: ReturnType<typeof picture>[], entries: Contribution[] = [], info = backend) =>
   new Store(
     {
+      project: { name: '海', dir: '/projects/sea' },
       document: { nodes: Object.fromEntries(nodes.map((n) => [n.id, n])), edges: {} },
       rev: 0,
       runs: [],
@@ -77,12 +78,12 @@ const inspector = (store: Store, inspected: Inspected, tiers = new CardTiers()) 
 )
 
 /** Picture `n1` selected on the 2D canvas: its card, and the inspector beside it. */
-function selectedCard() {
+function selectedCard(info = backend) {
   const node = picture('n1')
   const p = readImage(node)
   if (!p) throw new Error('not a picture')
   const item: Picture = { node, p, rect: nodeRect(node, p), frame: undefined }
-  const store = storeWith([node])
+  const store = storeWith([node], [], info)
   const view = new View()
   const tiers = new CardTiers()
   const selected = new Set(['n1'])
@@ -94,7 +95,7 @@ function selectedCard() {
         tiers={tiers}
         doc={store.state.doc}
         runs={new Map()}
-        backend={backend}
+        backend={info}
         items={[item]}
         cards={[]}
         rectOf={() => item.rect}
@@ -126,16 +127,31 @@ function selectedCard() {
 }
 
 it.each([
-  ['on its card, drawn in full', 1, { runs: 1, onCard: 1 }],
-  ['in the inspector, once its card steps down to compact', 0.5, { runs: 1, onCard: 0 }],
+  ['on its card, drawn in full, the foot only saying what a run takes', 1, { runs: 1, onCard: true }],
+  ['in the inspector, once its card steps down to compact', 0.5, { runs: 1, onCard: false }],
 ])('the one picture selected has one run button: %s', async (_, z, where) => {
   const { page, view } = selectedCard()
   await page.settle(() => view.setCamera({ x: 0, y: 0, z }))
   await page.settle(() => vi.advanceTimersByTime(120))
   expect({
     runs: page.said().filter((b) => b.includes('再生成一张')).length,
-    onCard: page.tagged('button').filter((a) => a.class === 'card2d-run').length - page.tagged('footer').length,
+    onCard: page.tagged('span').some((a) => a.class === 'inspector-summary'),
   }).toEqual(where)
+})
+
+/** Model `m`, which this machine's one backend offers. */
+const offered = {
+  models: [{ id: 'm', name: 'SDXL', tiers: [''], capabilities: ['text-to-image'], backend: 'a' }],
+  backends: [{ id: 'a', name: '本机', ready: true }],
+  runsOn: {},
+} as unknown as BackendInfo
+
+it('the foot says what a run takes while the run button is on the card', async () => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 8 })
+  const { page } = selectedCard(offered)
+  await page.settle()
+  await page.settle(() => vi.advanceTimersByTime(400))
+  expect(page.tagged('span').some((a) => a.class === 'inspector-summary') && page.text().includes('约 8 秒')).toBe(true)
 })
 
 /** Picture `n1` in the inspector, its card too small for its run button, with model `m` offered in two places, neither chosen yet. */
@@ -207,6 +223,80 @@ it('⋯ on the one picture selected lists what plugins put in node.bar, and runs
   await page.click('更多')
   await page.click('水平翻转')
   expect(run.mock.calls).toEqual([['test.flip.flip']])
+})
+
+it('several pictures that differ in 张数 say 混合 there, and a count picked is set on all of them in one step', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const page = mount(inspector(storeWith([picture('a'), picture('b', made({ count: 3 }))]), { kind: 'pictures', ids: ['a', 'b'] }))
+  await page.settle()
+  const mixed = page.said().filter((b) => b === '混合').length
+  await page.click('混合')
+  await page.click('2 张')
+  expect([mixed, execute.mock.calls]).toEqual([
+    1,
+    [
+      [
+        {
+          command: 'image.setRecipes',
+          args: {
+            items: [
+              { id: 'a', recipe: { count: 2 } },
+              { id: 'b', recipe: { count: 2 } },
+            ],
+          },
+        },
+      ],
+    ],
+  ])
+})
+
+/** Pictures `a`, making one, and `b`, making three, of a model no backend here offers; their recipes name it SDXL, as model `m` is called. */
+const lacking = () => {
+  const recipe = (count: number) => made({ model: 'old', count, refs: [{ kind: 'model', name: 'SDXL' }] })
+  return storeWith([picture('a', recipe(1)), picture('b', recipe(3))], [], offered)
+}
+
+it.each<[string, Inspected, Record<string, { seconds: number; cost?: { amount: number; currency: string } }>, string]>([
+  [
+    '全部生成 of several pictures says each one’s price times its count, added up',
+    { kind: 'pictures', ids: ['a', 'b'] },
+    { a: { seconds: 8, cost: { amount: 0.1, currency: 'USD' } }, b: { seconds: 5, cost: { amount: 0.2, currency: 'USD' } } },
+    '全部生成US$0.70',
+  ],
+  [
+    '全部生成 of a frame whose pictures have no price says their times added up',
+    { kind: 'frame', id: 'f', name: '海', members: ['a', 'b'] },
+    { a: { seconds: 8 }, b: { seconds: 5 } },
+    '全部生成≈13秒',
+  ],
+])('%s', async (_, inspected, checks, button) => {
+  vi.spyOn(api, 'check').mockImplementation((id: string) => Promise.resolve({ ok: true, ...checks[id] }))
+  const page = mount(inspector(lacking(), inspected))
+  await page.settle()
+  await page.settle(() => vi.advanceTimersByTime(400))
+  expect(page.said().find((b) => b.startsWith('全部生成'))).toBe(button)
+})
+
+it('what several pictures lack is listed once, and 使用本机文件 puts it into all of them in one step', async () => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const page = mount(inspector(lacking(), { kind: 'pictures', ids: ['a', 'b'] }))
+  await page.settle()
+  await page.click('缺 1 项')
+  await page.click('使用本机文件')
+  expect(execute.mock.calls).toEqual([
+    [
+      {
+        command: 'image.setRecipes',
+        args: {
+          items: [
+            { id: 'a', recipe: { model: 'm', refs: [] } },
+            { id: 'b', recipe: { model: 'm', refs: [] } },
+          ],
+        },
+      },
+    ],
+  ])
 })
 
 it('an older result chosen in a picture’s focus view is made the current one again by 用这一张', async () => {

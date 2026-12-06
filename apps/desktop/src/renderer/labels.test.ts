@@ -2,7 +2,7 @@ import type { Capability, Choice } from '@picreation/plugin-api'
 import type { BackendModel } from '@picreation/kernel/shared/api'
 import { defaultRecipe, type Result } from '@picreation/kernel/shared/image'
 import { describe, expect, it } from 'vitest'
-import { byFamily, capabilityTags, needsText, pasteText, priceText, runSeconds } from './labels'
+import { byFamily, capabilityTags, modelName, modelTitle, needsText, pasteText, priceText, runSeconds } from './labels'
 
 describe('priceText', () => {
   it.each([
@@ -11,6 +11,29 @@ describe('priceText', () => {
     [{ tier: 'standard', amount: 0.025, currency: 'USD', per: 'megapixel' as const }, 'US$0.025/百万像素'],
   ])('shows %j as %s', (price, text) => {
     expect(priceText(price)).toBe(text)
+  })
+})
+
+describe('modelTitle', () => {
+  const hash = '3'.repeat(64)
+  const id = `sha256:${hash}`
+  const offered = { models: [{ id, name: 'SDXL Base' }] } as never
+  const library = [{ id, card: { name: 'sd_xl_base_1.0' } }] as never
+  const ref = { kind: 'model' as const, name: 'stabilityai/stable-diffusion-xl-base-1.0', sha256: hash }
+  it.each([
+    ['as a backend offers it', offered, library, [ref], 'SDXL Base'],
+    ['by its file in the library when no backend offers it', { models: [] }, library, [ref], 'sd_xl_base_1.0'],
+    ['by the name its recipe brought along when the library has no file of it', { models: [] }, [], [ref], ref.name],
+    ['by its id when nothing names it', { models: [] }, [], [], id],
+  ])('names a model %s', (_, backend, models, refs, title) => {
+    expect(modelTitle(backend as never, models, { model: id, refs })).toBe(title)
+  })
+
+  it.each([
+    ['at its tier as a backend offers it in two', { models: [{ id, name: 'SDXL Base', tiers: ['high', 'low'] }] }, 'SDXL Base · 高'],
+    ['by its file in the library, as comparing names it, when no backend offers it', { models: [] }, 'sd_xl_base_1.0'],
+  ])('modelName names a model %s', (_, backend, name) => {
+    expect(modelName(backend as never, library, { model: id, tier: 'high', refs: [ref] })).toBe(name)
   })
 })
 

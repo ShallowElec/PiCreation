@@ -212,6 +212,20 @@ export async function setRecipe(store: Store, id: string, patch: Partial<Recipe>
 }
 
 /**
+ * Sets each picture of `changes` to its recipe there, as one undo step: an edit of several selected at once. Only the
+ * fields that differ go to main, and a picture none differ in is left out.
+ */
+export async function setRecipes(store: Store, changes: { id: string; recipe: Recipe }[]): Promise<void> {
+  const items = changes.flatMap(({ id, recipe }) => {
+    const current = readImage(store.state.doc.nodes[id])?.recipe
+    if (!current) return []
+    const changed = Object.entries(recipe).filter(([k, v]) => JSON.stringify(current[k as keyof Recipe]) !== JSON.stringify(v))
+    return changed.length ? [{ id, recipe: Object.fromEntries(changed) }] : []
+  })
+  if (items.length) await send('image.setRecipes', { items })
+}
+
+/**
  * Pastes copied pictures centred on `at`, as one undoable step; pictures copied from another project bring their files
  * over first. Returns the new pictures' ids.
  */

@@ -292,7 +292,7 @@ export function Chip({
 
 /**
  * An icon that opens a menu of actions, for a bar with more than it can show at once; without `icon`, `label` as a
- * text link, which says what it does itself. The menu opens upward, above the bar, and closes on a pick, a click
+ * text link, which says what it does itself. The menu opens upward, above the bar (below it with no room there), and closes on a pick, a click
  * elsewhere or Escape. `children` gets how to close it and the icon's element, for a card that should unfold from there.
  */
 export function IconMenu({
@@ -325,6 +325,13 @@ export function IconMenu({
       window.removeEventListener('keydown', key, true)
     }
   }, [open])
+  // A bar near the window's top edge, as a picture's toolbar is over a picture zoomed in, has its menu open below it.
+  const [below, setBelow] = useState(false)
+  const fit = useCallback((menu: HTMLDivElement | null) => {
+    const at = button.current?.getBoundingClientRect()
+    if (!menu || !at) return
+    setBelow(menu.offsetHeight + 24 > at.top && innerHeight - at.bottom > at.top)
+  }, [])
   return (
     <span className="chip-wrap icon-menu" ref={root}>
       <button
@@ -338,7 +345,7 @@ export function IconMenu({
         {icon ?? label}
       </button>
       {open && (
-        <div className="menu up" role="menu">
+        <div className={below ? 'menu up opens-down' : 'menu up'} role="menu" ref={fit}>
           {children(() => setOpen(false), button.current)}
         </div>
       )}
@@ -347,9 +354,22 @@ export function IconMenu({
 }
 
 /** An action in an icon menu: its icon and its name, with a key hint on the right when it has one. */
-export function MenuAction({ icon, label, hint, onPick }: { icon: ReactNode; label: string; hint?: string; onPick(): void }) {
+export function MenuAction({
+  icon,
+  label,
+  hint,
+  disabled,
+  onPick,
+}: {
+  icon: ReactNode
+  label: string
+  hint?: string
+  /** Why it cannot be picked now; it still shows. */
+  disabled?: string
+  onPick(): void
+}) {
   return (
-    <button className="menu-item menu-action" role="menuitem" onClick={onPick}>
+    <button className="menu-item menu-action" role="menuitem" disabled={!!disabled} title={disabled} onClick={onPick}>
       <span className="menu-action-name">
         {icon}
         {label}

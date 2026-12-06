@@ -7,7 +7,7 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { Contribution } from '@picreation/kernel/shared/api'
 import { inputEdges, readImage, shownResult, type Role } from '@picreation/kernel/shared/image'
-import { fitInto, type Camera, type Rect, type Viewport } from './camera'
+import { fitInto, MAX_ZOOM, MIN_ZOOM, tiltedPoint, toScreen, type Camera, type Point, type Rect, type Viewport } from './camera'
 
 /** One card of a group: what it stands for and its shape, height over width. */
 export type FocusCard = { aspect: number } & (
@@ -134,6 +134,8 @@ export interface FocusLayout {
   base: Placed | null
   /** Everything drawn, with the tabs above the cards and the names under the steps: what the camera fits. */
   bounds: Rect
+  /** The picture and each card drawn, each with room for a tab above it and a name under it, as they stand tilted. */
+  boxes: Placed[]
 }
 
 /** World px, at a picture 420 wide, that the layout is drawn in; it scales with the picture. */
@@ -196,12 +198,13 @@ export function focusLayout(rect: Rect, groups: readonly FocusGroup[], tilted: b
   const pluginCards = groups.slice(STEPS + 1).map((g) => g.cards.map((c) => slot(next++, c.aspect)))
 
   const cards = [inputCards, historyCards, stepCards, ...pluginCards]
-  const drawn = [rect, ...cards.flat(), ...(more ? [more] : []), ...(base ? [base] : [])]
+  const drawn: Placed[] = [{ ...rect, z: 0 }, ...cards.flat(), ...(more ? [more] : []), ...(base ? [base] : [])]
   const x = Math.min(...drawn.map((r) => r.x))
   const y = Math.min(...drawn.map((r) => r.y)) - TAB * u
   const right = Math.max(...drawn.map((r) => r.x + r.w))
   const bottom = Math.max(...drawn.map((r) => r.y + r.h)) + (base || pluginCards.length ? NAME * u : 0)
-  return { cards, more, base, bounds: { x, y, w: right - x, h: bottom - y } }
+  const boxes = drawn.map((r) => ({ ...r, y: r.y - TAB * u, h: r.h + (TAB + NAME) * u }))
+  return { cards, more, base, bounds: { x, y, w: right - x, h: bottom - y }, boxes }
 }
 
 /**
@@ -213,5 +216,30 @@ function focusArea({ w, h }: Viewport, inspector: boolean): Rect {
   return { x: side.left, y: side.top, w: Math.max(1, w - side.left - side.right), h: Math.max(1, h - side.top - side.bottom) }
 }
 
-/** The flat camera that shows the whole focus view of `bounds` in the free part of the window. */
-export const focusCamera = (bounds: Rect, viewport: Viewport, inspector: boolean): Camera => fitInto(bounds, focusArea(viewport, inspector))
+/**
+ * The flat camera that shows the whole focus view `layout` of the picture whose middle is `centre` in the free part of
+ * the window, in its middle. Tilted, the scene shows turned and leaning back about the picture, so it is not where its
+ * flat bounds are: the camera is fitted to its outline on screen instead, twice, as the perspective is not quite linear.
+ */
+export function focusCamera(layout: FocusLayout, centre: Point, viewport: Viewport, inspector: boolean, tilted: boolean): Camera {
+  const area = focusArea(viewport, inspector)
+  let camera = fitInto(layout.bounds, area)
+  for (let round = 0; tilted && round < 2; round++) {
+    const cam = camera
+    const shown = layout.boxes.flatMap((b) =>
+      [b.x, b.x + b.w].flatMap((x) => [b.y, b.y + b.h].map((y) => tiltedPoint(cam, centre, { x, y, z: b.z }, viewport))),
+    )
+    const [left, right] = [Math.min(...shown.map((p) => p.x)), Math.max(...shown.map((p) => p.x))]
+    const [top, bottom] = [Math.min(...shown.map((p) => p.y)), Math.max(...shown.map((p) => p.y))]
+    const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, cam.z * Math.min(area.w / (right - left), area.h / (bottom - top))))
+    // Zooming by k keeps the picture's middle where it shows and moves every other point k times as far from it.
+    const k = z / cam.z
+    const at = toScreen(cam, centre)
+    const to = {
+      x: area.x + area.w / 2 - ((left + right) / 2 - at.x) * k,
+      y: area.y + area.h / 2 - ((top + bottom) / 2 - at.y) * k,
+    }
+    camera = { x: to.x - centre.x * z, y: to.y - centre.y * z, z }
+  }
+  return camera
+}

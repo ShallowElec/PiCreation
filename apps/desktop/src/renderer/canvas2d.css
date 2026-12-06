@@ -1647,6 +1647,15 @@
   height: 36px;
 }
 
+/* While the card holds the run button: what a run takes and lacks, in the button's place. */
+.inspector-summary {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+}
+
 /* Folded: a tab on the right edge with what is selected, written down the edge. */
 .inspector-tab {
   position: absolute;
@@ -1934,9 +1943,13 @@
     animation-name: inspector-up;
   }
 
-  /* The rail, which is outside the canvas and over it, centres in the room above the sheet. */
+  /* The rail, which is outside the canvas and over it, centres in the room above the sheet, and ✦ stands above it. */
   #root:has(.canvas > .inspector) .rail {
     bottom: 45%;
+  }
+
+  :root[data-canvas2d] #root:has(.canvas > .inspector) .corner {
+    bottom: calc(45% + 16px);
   }
 
   :root[data-canvas2d] .canvas:has(> .inspector) :is(.minimap, .zoom-cluster) {

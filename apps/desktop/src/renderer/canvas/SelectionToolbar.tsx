@@ -1,20 +1,19 @@
 /**
  * The 2D canvas's selection toolbar: a pill above what is selected, in screen space, with what can be done to it. What
  * is set on it is the inspector's (Inspector.tsx), and so is the run button where its card has none. One picture gets
- * 变体, 喜欢, 聚焦 and 编辑, and ⋯ with the rest; several get the selection bar's actions, a frame the frame bar's. Each
- * ⋯ ends with what plugins place in its menu: `node.bar`, `selection.bar` or `frame.bar`.
+ * 变体, 喜欢, 聚焦 and 编辑, and ⋯ with the rest, as its right-click menu lists them too (cardActions.tsx); several get
+ * the selection bar's actions, a frame the frame bar's. Each ⋯ ends with what plugins place in its menu: `node.bar`,
+ * `selection.bar` or `frame.bar`.
  */
-import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
-import { assetUrl } from '@picreation/kernel/shared/api'
+import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
-import { readImage, shownResult } from '@picreation/kernel/shared/image'
+import { readImage } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
-import { openDelivery } from '../chrome/ExportCard'
 import * as icon from '../icons'
 import { useKeyOf, useMenu } from '../registry'
-import { shell } from '../shell'
 import { holds, useStore, type Store } from '../store'
 import { toScreen, type Rect } from './camera'
+import { cardActions, type PictureVerbs } from './cardActions'
 import { IconMenu, MenuAction } from './controls'
 import type { View } from './view'
 
@@ -74,96 +73,46 @@ export function MoreMenu({
   )
 }
 
-/** What the toolbar of the one picture selected does, as the canvas knows how. */
-export interface PictureVerbs {
-  variant(): void
-  /** Opens the picture in depth; absent where the depth view is off. */
-  focus?: () => void
-  /** Opens it to edit; absent when no step can. */
-  edit?: () => void
-  /** Starts a new picture from it. */
-  draw(): void
-}
-
-/** The one picture selected: 变体, 喜欢, 聚焦, 编辑, and ⋯ with 导出, 下载 in a browser, 用它画一张新图 and 删除. */
+/** The one picture selected: its actions (cardActions.tsx) on the toolbar, and in ⋯ the rest, then plugins' `node.bar`. */
 export function PictureTools({ store, id, verbs }: { store: Store; id: string; verbs: PictureVerbs }) {
+  // The actions read the picture and the page's token when listed; these draw them again as either changes.
   const node = useStore(store, (s) => s.doc.nodes[id])
-  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
-  const mayRun = useStore(store, (s) => holds(s, 'run'))
+  useStore(store, (s) => holds(s, 'edit'))
+  useStore(store, (s) => holds(s, 'run'))
   const key = useKeyOf(store)
-  const p = useMemo(() => readImage(node), [node])
-  if (!p) return null
-  const result = p.results[p.current]
-  const shown = shownResult(p)
-  const liked = !!result?.liked
+  if (!readImage(node)) return null
+  const actions = cardActions(store, [id], verbs, key)
   return (
     <div className="bar">
-      {mayEdit && mayRun && p.recipe && (
-        <icon.IconButton label={`变体：同样的配方换个种子 ${key('variant')}`} onClick={verbs.variant}>
-          <icon.Variant />
-        </icon.IconButton>
-      )}
-      {mayEdit && result && (
-        <icon.IconButton label={`${liked ? '取消喜欢' : '喜欢'} ${key('like')}`} onClick={() => void act.like(store, [id], !liked)}>
-          <icon.Heart filled={liked} />
-        </icon.IconButton>
-      )}
-      {verbs.focus && (
-        <icon.IconButton label={`聚焦：输入、历史和细节 ${key('openDepth')}`} onClick={verbs.focus}>
-          <icon.Layers />
-        </icon.IconButton>
-      )}
-      {mayEdit && verbs.edit && (
-        <icon.IconButton label={`编辑：加步骤修改这张图 ${key('editPicture')}`} onClick={verbs.edit}>
-          <icon.Pencil />
-        </icon.IconButton>
-      )}
+      {actions
+        .filter((a) => a.bar)
+        .map((a) => (
+          <icon.IconButton
+            key={a.id}
+            label={[a.about ? `${a.label}：${a.about}` : a.label, a.hint].filter(Boolean).join(' ')}
+            onClick={() => a.run(null)}
+          >
+            {a.icon}
+          </icon.IconButton>
+        ))}
       <MoreMenu store={store} menu="node.bar">
-        {(close, anchor) => (
-          <>
-            <MenuAction
-              icon={<icon.Export />}
-              label="导出"
-              hint={key('export')}
-              onPick={() => {
-                close()
-                openDelivery(store, 'export', [id], anchor)
-              }}
-            />
-            {/* The desktop app drags a picture out with Alt; a browser saves it instead. */}
-            {!shell && shown && (
+        {(close, anchor) =>
+          actions
+            .filter((a) => !a.bar)
+            .map((a) => (
               <MenuAction
-                icon={<icon.Download />}
-                label="下载"
+                key={a.id}
+                icon={a.icon}
+                label={a.label}
+                {...(a.hint ? { hint: a.hint } : {})}
+                {...(a.disabled ? { disabled: a.disabled } : {})}
                 onPick={() => {
                   close()
-                  act.download(assetUrl(shown.asset), `${p.name}${shown.asset.slice(shown.asset.lastIndexOf('.'))}`)
+                  a.run(anchor)
                 }}
               />
-            )}
-            {mayEdit && (
-              <MenuAction
-                icon={<icon.Variant />}
-                label="用它画一张新图"
-                onPick={() => {
-                  close()
-                  verbs.draw()
-                }}
-              />
-            )}
-            {mayEdit && (
-              <MenuAction
-                icon={<icon.Trash />}
-                label="删除"
-                hint="Delete"
-                onPick={() => {
-                  close()
-                  void act.remove([id])
-                }}
-              />
-            )}
-          </>
-        )}
+            ))
+        }
       </MoreMenu>
     </div>
   )
