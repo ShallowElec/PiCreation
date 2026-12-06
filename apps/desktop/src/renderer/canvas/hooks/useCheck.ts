@@ -36,6 +36,7 @@ const CHECK_AFTER_MS = 400
 export function useCheck(store: Store, id: string, others: act.ModelPick[]): ModelCheck[] | null {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
+  const library = useStore(store, (s) => s.models.models)
   const recipe = readImage(doc.nodes[id])?.recipe
   const key = recipe
     ? JSON.stringify([
@@ -56,7 +57,7 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
         // alone says nothing, and the run itself reports what goes wrong.
         const checks = settled.flatMap((s, i) => {
           const pick = picks[i] ?? { model: '', tier: '' }
-          const model = modelName(backend, pick.model, pick.tier)
+          const model = modelName(backend, library, { ...pick, refs: recipe.refs })
           if (s.status === 'fulfilled') return [{ pick, model, result: s.value }]
           const reason = s.reason instanceof Error ? s.reason.message : String(s.reason)
           return picks.length > 1 ? [{ pick, model, result: { ok: false, reason } }] : []

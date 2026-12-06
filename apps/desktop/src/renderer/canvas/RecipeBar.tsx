@@ -247,7 +247,7 @@ export function CompareMenu({
     const blocker = modelBlocker(backend, m.id, roles) ?? runBlocker(backend, m.id)?.reason ?? null
     return m.tiers.flatMap((tier) => {
       if (m.id === recipe.model && tier === recipe.tier) return []
-      const name = modelName(backend, m.id, tier)
+      const name = modelName(backend, [], { model: m.id, tier, refs: [] })
       const added = also.some((a) => a.model === m.id && a.tier === tier)
       return [
         <button

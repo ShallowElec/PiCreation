@@ -2,7 +2,7 @@ import type { Capability, Choice } from '@picreation/plugin-api'
 import type { BackendModel } from '@picreation/kernel/shared/api'
 import { defaultRecipe, type Result } from '@picreation/kernel/shared/image'
 import { describe, expect, it } from 'vitest'
-import { byFamily, capabilityTags, modelTitle, needsText, pasteText, priceText, runSeconds } from './labels'
+import { byFamily, capabilityTags, modelName, modelTitle, needsText, pasteText, priceText, runSeconds } from './labels'
 
 describe('priceText', () => {
   it.each([
@@ -27,6 +27,13 @@ describe('modelTitle', () => {
     ['by its id when nothing names it', { models: [] }, [], [], id],
   ])('names a model %s', (_, backend, models, refs, title) => {
     expect(modelTitle(backend as never, models, { model: id, refs })).toBe(title)
+  })
+
+  it.each([
+    ['at its tier as a backend offers it in two', { models: [{ id, name: 'SDXL Base', tiers: ['high', 'low'] }] }, 'SDXL Base · 高'],
+    ['by its file in the library, as comparing names it, when no backend offers it', { models: [] }, 'sd_xl_base_1.0'],
+  ])('modelName names a model %s', (_, backend, name) => {
+    expect(modelName(backend as never, library, { model: id, tier: 'high', refs: [ref] })).toBe(name)
   })
 })
 
