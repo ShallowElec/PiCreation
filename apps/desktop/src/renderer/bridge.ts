@@ -244,7 +244,7 @@ async function inParts(path: string, body: Blob): Promise<Response> {
 }
 
 /** Posts `body` to `path` under the page's base; on a server, one larger than a part goes in parts. */
-async function upload(path: 'assets' | 'projects/import', body: Blob): Promise<unknown> {
+async function upload(path: 'assets' | 'projects/import' | 'plugin-archive', body: Blob): Promise<unknown> {
   const res = body.size > UPLOAD_PART && (await onServer()) ? await inParts(path, body) : await fetch(path, { method: 'POST', body })
   return answer(res)
 }
@@ -267,8 +267,7 @@ export async function uploadProject(file: Blob): Promise<string> {
 
 /** Sends a plugin archive to the server's worker, for its owner; returns the source `installPlugin` takes for it. */
 export async function uploadPluginArchive(file: Blob): Promise<string> {
-  const res = await fetch('plugin-archive', { method: 'POST', body: file })
-  return ((await answer(res)) as { source: string }).source
+  return ((await upload('plugin-archive', file)) as { source: string }).source
 }
 
 /** Listens for the event stream dropping, coming back, or its project pausing. */

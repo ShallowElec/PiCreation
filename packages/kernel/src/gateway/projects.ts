@@ -118,6 +118,14 @@ export class ProjectIndex {
     await this.#save()
   }
 
+  /** Shares no project with `account`, in the trash or not; gives those that were. */
+  async unshareAll(account: string): Promise<ProjectEntry[]> {
+    const shared = [...this.#projects.values()].filter((project) => project.members.some((member) => member.account === account))
+    for (const project of shared) project.members = project.members.filter((member) => member.account !== account)
+    await this.#save()
+    return shared
+  }
+
   /** The projects `account` owns in the trash. */
   trashedOf(account: string): ProjectEntry[] {
     return [...this.#projects.values()].filter((project) => project.owner === account && project.trashed !== undefined)
