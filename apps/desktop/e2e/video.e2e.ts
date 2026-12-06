@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, type Page } from '@playwright/test'
-import { hoverWire, launch, makePicture, newHome, node, test } from './app'
+import { draftAt, hoverWire, launch, makePicture, newHome, node, test } from './app'
 
 /** The ⚙ of a new picture's card, which holds whether it makes a picture or a video, and the models it is made with too, among its settings. */
 const MORE = '更多设置：不要出现、种子、输入和对比'
@@ -21,11 +21,9 @@ test('makes a short video from a picture connected as its first frame, plays and
     await makePicture(window, [0.18, 0.45], '海边的灯塔')
     const picture = node(window, '海边的灯塔')
     await expect(picture).toBeVisible()
-    await window.keyboard.press('Escape')
 
     // A new picture that makes a video, from its description alone.
-    const size = await window.evaluate(() => [innerWidth, innerHeight])
-    await window.mouse.dblclick((size[0] ?? 0) * 0.6, (size[1] ?? 0) * 0.45)
+    await draftAt(window, [0.6, 0.45])
     const draft = window.locator('.draft-card')
     await draft.getByTitle(MORE).click()
     await window.getByRole('menuitemradio', { name: '视频' }).click()
@@ -156,10 +154,9 @@ test('asks before a new video that would take the project past its budget with a
     const window = await app.firstWindow()
     await setBudget(window, '1.5')
 
-    const size = await window.evaluate(() => [innerWidth, innerHeight])
     const draft = window.locator('.draft-card')
     const video = async (x: number, prompt: string) => {
-      await window.mouse.dblclick((size[0] ?? 0) * x, (size[1] ?? 0) * 0.45)
+      await draftAt(window, [x, 0.45])
       await draft.getByTitle(MORE).click()
       await window.getByRole('menuitemradio', { name: '视频' }).click()
       await draft.locator('.card2d-field').click()

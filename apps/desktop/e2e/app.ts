@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   _electron as electron,
+  expect,
   test as playwrightTest,
   type ElectronApplication,
   type Locator,
@@ -189,18 +190,30 @@ export function personToken(home: string, role: 'editor' | 'viewer'): string {
   return execFileSync(process.execPath, [cli, ...args], { encoding: 'utf8' }).trim()
 }
 
-/** Double-clicks empty canvas at a share of the window, which opens a new picture's card there. */
+/**
+ * Double-clicks empty canvas at a share of the window, which opens a new picture's card there. A picture still selected
+ * has its inspector resting over the right of a small window, so it is let go of first: the click lands on canvas.
+ */
 export async function draftAt(window: Page, at: [number, number]) {
   await window.locator('.canvas').waitFor()
+  if (await window.locator('.inspector').count()) {
+    await window.keyboard.press('Escape')
+    await expect(window.locator('.inspector')).toHaveCount(0)
+  }
   const size = await window.evaluate(() => [innerWidth, innerHeight])
   await window.mouse.dblclick((size[0] ?? 0) * at[0], (size[1] ?? 0) * at[1])
 }
 
-/** Double-clicks empty canvas at a share of the window and writes a description in the new picture's card. */
+/**
+ * Double-clicks empty canvas at a share of the window and writes a description in the new picture's card, and returns once
+ * the card has become a picture, selected with its inspector open: the next call's guard then sees that inspector.
+ */
 export async function makePicture(window: Page, at: [number, number], prompt: string) {
   await draftAt(window, at)
   await window.keyboard.type(prompt)
   await window.keyboard.press('Enter')
+  await expect(window.locator('.draft-card')).toHaveCount(0)
+  await expect(window.locator('.inspector')).toBeVisible()
 }
 
 export const node = (window: Page, name: string) => window.locator('.node', { has: window.locator(`img[alt="${name}"]`) })
