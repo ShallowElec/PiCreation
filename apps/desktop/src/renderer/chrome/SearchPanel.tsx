@@ -85,8 +85,8 @@ export function SearchPanel({
         ref={field}
         className="search-field"
         value={query}
-        placeholder="搜索图片"
-        aria-label="搜索图片"
+        placeholder="搜索图片和文本"
+        aria-label="搜索图片和文本"
         onChange={(e) => {
           setChosen(0)
           store.set({ search: e.target.value })
@@ -95,12 +95,12 @@ export function SearchPanel({
       />
       <Flyout close={close} size="wide">
         {hits === null ? (
-          <p className="quiet">按描述或名称找图，也可以用 模型: 种子: 日期:今天 喜欢 筛选</p>
+          <p className="quiet">按描述或名称找图片和文本，也可以用 模型: 种子: 日期:今天 喜欢 筛选图片</p>
         ) : hits.length === 0 ? (
           <p className="quiet">没有找到</p>
         ) : (
           <>
-            <h3>{hits.length > SHOWN ? `找到 ${hits.length} 张，列出前 ${SHOWN} 张` : `找到 ${hits.length} 张`}</h3>
+            <h3>{hits.length > SHOWN ? `找到 ${hits.length} 项，列出前 ${SHOWN} 项` : `找到 ${hits.length} 项`}</h3>
             {shown.map((hit, i) => {
               const p = readImage(doc.nodes[hit.node])
               const result = p?.results[hit.result ?? p.current]

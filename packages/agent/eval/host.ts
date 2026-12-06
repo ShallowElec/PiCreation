@@ -32,14 +32,14 @@ export const TOOLS = [
   tool('canvas_view', '看画布', 'read', 'The viewport, selection, pictures in view, frames, budget and turn spend.'),
   tool(
     'find_items',
-    '找图',
+    '找图和文本',
     'read',
     'Find pictures by text in prompt or name, model, liked or frame.',
     object({ text: string, model: string, liked: { type: 'boolean' }, frame: string }),
   ),
   tool(
     'inspect_item',
-    '查看图',
+    '查看图或文本',
     'read',
     'One picture in full: recipe, inputs, results, edit steps, file metadata.',
     object({ item: string }, ['item']),

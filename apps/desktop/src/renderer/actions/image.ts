@@ -27,7 +27,8 @@ import type { Cell } from '@picreation/kernel/shared/sweep'
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import type { DraggedModel } from '../canvas/incoming'
-import { besides, nodeRect } from '../canvas/geometry'
+import { besides, cardRect, nodeRect } from '../canvas/geometry'
+import { onCanvas } from '../canvas/nodeTypes'
 import type { Store } from '../store'
 import { connect, createdId, failed, send, setRecipe } from './commands'
 
@@ -99,12 +100,16 @@ export async function createPicture(store: Store, draft: Draft, start: boolean):
   return id
 }
 
-/** Where the pictures on the canvas are, so new ones can be placed clear of them. */
+/**
+ * Where the cards on the canvas are, pictures, texts and other nodes' cards, so new ones can be placed clear of them.
+ * Frames are left out, as pictures are put into them, and saved views, which are not drawn.
+ */
 export function allRects(store: Store) {
   const { doc } = store.state
   return Object.values(doc.nodes).flatMap((n) => {
     const p = readImage(n)
-    return p ? [nodeRect(n, p)] : []
+    if (p) return [nodeRect(n, p)]
+    return readFrame(n) || !onCanvas(n.type) ? [] : [cardRect(n)]
   })
 }
 

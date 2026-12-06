@@ -32,6 +32,7 @@ export {
 } from './commands'
 export { components, downloads, envs, gpu, library, models } from './library'
 export {
+  allRects,
   applyFix,
   createPicture,
   createSweep,

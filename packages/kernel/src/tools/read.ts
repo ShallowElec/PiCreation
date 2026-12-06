@@ -334,7 +334,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
 
   registry.register({
     name: 'find_items',
-    title: '找图',
+    title: '找图和文本',
     description:
       'Finds pictures anywhere on the canvas, newest first, each in one line as canvas_view gives them. Every filter given ' +
       'must hold. With text alone, it finds texts by their words or name too. Pages of 20.',
@@ -402,7 +402,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
 
   registry.register({
     name: 'inspect_item',
-    title: '查看图',
+    title: '查看图或文本',
     description:
       'One picture in full: its recipe, the pictures feeding it and those it feeds with their roles, its results, and its ' +
       'edit steps. With images: true, also the picture it shows now, at most 1024 pixels on its longest side. Or one text ' +

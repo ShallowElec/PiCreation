@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { rolesFor } from '@picreation/kernel/shared/image'
 import { toScreen, toWorld } from './camera'
-import { aligned, besides, cardRoom, clearOf, distributed, intersects, placeAround, snap, socketAt, writable } from './geometry'
+import type { Rect } from './camera'
+import { aligned, besides, cardRoom, clearOf, clearSpot, distributed, intersects, placeAround, snap, socketAt, writable } from './geometry'
 
 describe('clearOf', () => {
   // A 2000 × 1080 window less its edges, with the inspector over its right side, from 1664 to 1984 and 60 to 660.
@@ -134,6 +135,19 @@ describe('placeAround', () => {
     const view = { x: -400, y: -1000, w: 800, h: 1200 }
     const placed = placeAround(sizes, { x: 0, y: 0 }, [taken], view)
     expect(Math.max(...placed.map((p, i) => p.y + sizes[i]!.h))).toBeLessThan(-150)
+  })
+})
+
+describe('clearSpot', () => {
+  // A new card 320 by 240 asked for with its middle at the origin.
+  const size = { w: 320, h: 240 }
+  it.each<[string, Rect[], { x: number; y: number }]>([
+    ['where it was asked for on an empty canvas', [], { x: 0, y: 0 }],
+    ['where it was asked for a gap from another card', [{ x: 200, y: -120, w: 320, h: 240 }], { x: 0, y: 0 }],
+    ['clear of the card it would cover, the shortest way out: up', [{ x: -160, y: -120, w: 320, h: 240 }], { x: 0, y: -280 }],
+    ['right of the picture its wire came from, which it would overlap', [{ x: -400, y: -120, w: 320, h: 240 }], { x: 120, y: 0 }],
+  ])('goes %s', (_, others, middle) => {
+    expect(clearSpot({ x: 0, y: 0 }, size, others)).toEqual(middle)
   })
 })
 

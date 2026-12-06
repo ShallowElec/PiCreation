@@ -525,6 +525,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       onPointerMove={(e) => {
         pointerHandlers.onPointerMove(e)
         const over = e.target as Element
+        if (gestureRef.current) wires.hold()
         // On a wire's label the pointer is still on its wire, which keeps the label while it is used.
         if (!wiresShown || gestureRef.current || over.closest('.wire-label')) return
         wires.hover(over.closest('[data-node], button, .menu') ? null : local(e))

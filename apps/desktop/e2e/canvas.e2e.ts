@@ -944,7 +944,7 @@ test('Ctrl+F finds a picture by a word of its description, Enter glides there an
     await expect(node(window, '雪山下的木屋')).toBeVisible(TWO_RUNS)
     await window.mouse.click(120, 600)
     await window.keyboard.press('Control+f')
-    await window.getByRole('textbox', { name: '搜索图片' }).fill('灯塔')
+    await window.getByRole('textbox', { name: '搜索图片和文本' }).fill('灯塔')
     await expect(window.locator('.flyout .hit')).toHaveCount(1)
     await expect(node(window, '雪山下的木屋')).toHaveClass(/\bdimmed\b/)
     await window.keyboard.press('Enter')
@@ -960,7 +960,7 @@ test('Ctrl+F finds a picture by a word of its description, Enter glides there an
       )
       .toBe(true)
     await window.keyboard.press('Escape')
-    await expect(window.getByRole('textbox', { name: '搜索图片' })).toHaveCount(0)
+    await expect(window.getByRole('textbox', { name: '搜索图片和文本' })).toHaveCount(0)
     await expect(window.locator('.node.dimmed')).toHaveCount(0)
   } finally {
     await app.close()
@@ -1039,8 +1039,9 @@ test('a box dragged from empty canvas selects the pictures it reaches into and n
     await expect(window.locator('.canvas.moving')).toHaveCount(0)
     const box = await media(window, '甲').boundingBox()
     if (!box) throw new Error('甲 is not on screen')
-    // From below its card, clear of the tool rail and the project's name at the top: the card sits near the window's edge.
-    await window.mouse.move(box.x + 80, box.y + box.height + 70)
+    // From below its card, right of its middle: the second picture is placed clear of the first, so the first can sit
+    // partly off the window's left edge, where its own left side is the tool rail.
+    await window.mouse.move(box.x + box.width / 2 + 60, box.y + box.height + 70)
     await window.mouse.down()
     await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 5 })
     await window.mouse.up()

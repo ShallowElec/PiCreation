@@ -1,5 +1,6 @@
 import type { BackendInfo, Contribution, Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, nodeRect, readImage, type Recipe } from '@picreation/kernel/shared/image'
+import { TEXT } from '@picreation/kernel/shared/text'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
@@ -309,6 +310,28 @@ it('an older result chosen in a picture’s focus view is made the current one a
   )
   await page.click('用这一张')
   expect(execute.mock.calls).toEqual([[{ command: 'node.setParams', args: { id: 'n1', params: { current: 0 } } }]])
+})
+
+/** Picture `n1` with text `note` giving it its description over line `e`, the text chosen in the picture's focus view. */
+const textChosen = () => {
+  const note = { id: 'note', type: TEXT, position: { x: 0, y: 0 }, params: { name: '雪景', text: '雪夜里的灯塔' } }
+  return inspector(storeWith([picture('n1'), note as unknown as ReturnType<typeof picture>]), {
+    kind: 'focus',
+    id: 'n1',
+    card: { kind: 'text', edge: 'e', from: 'note', aspect: 1 },
+  })
+}
+
+it('a text chosen in a picture’s focus view has its own name in the inspector, which a double-click renames', () => {
+  const page = mount(textChosen())
+  expect(page.tagged('span').filter((a) => a.title === '双击改名')).toHaveLength(1)
+})
+
+it('a text chosen in a picture’s focus view is cut from the picture by 断开 in the inspector', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const page = mount(textChosen())
+  await page.click('断开')
+  expect(execute.mock.calls).toEqual([[{ command: 'edge.disconnect', args: { id: 'e' }, baseRev: 0 }]])
 })
 
 it('an edit step chosen in a focus view shows its settings in the inspector, which change the step', async () => {

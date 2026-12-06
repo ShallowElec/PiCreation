@@ -64,6 +64,8 @@ export class Navigation {
    * way, so Back pressed again before it lands goes on from that stop.
    */
   #flying = false
+  /** Where the glide this sent the camera on is going, while it is on its way. */
+  #heading: Camera | null = null
   #flights = 0
   readonly #listeners = new Set<() => void>()
 
@@ -134,12 +136,15 @@ export class Navigation {
 
   /**
    * Goes to the next frame in reading order (`dir` 1) or the previous one (-1) from the one the middle of the window is
-   * in, round from the last to the first; from outside every frame, to the nearest.
+   * in, round from the last to the first; from outside every frame, to the nearest. During a glide this sent the camera
+   * on, the window counts as where the glide is going: pressed again on the way, it goes on from the frame flown to,
+   * not from wherever the camera is passing.
    */
   group(dir: 1 | -1): void {
     const frames = orderGroups(this.places.groups())
     if (frames.length === 0) return
-    const { camera, viewport } = this.#view
+    const { viewport } = this.#view
+    const camera = this.#heading ?? this.#view.camera
     const middle = toWorld(camera, { x: viewport.w / 2, y: viewport.h / 2 })
     // Of frames inside one another, the innermost is the one the user is looking at.
     const inside = frames.filter((f) => contains(f, middle)).sort((a, b) => a.w * a.h - b.w * b.h)[0]
@@ -180,9 +185,13 @@ export class Navigation {
   #fly(target: Camera, then?: () => void): void {
     const flight = ++this.#flights
     this.#flying = true
+    this.#heading = target
     void this.#view.fly(target, JUMP_MS).then((arrived) => {
       // A later flight, which ended this one, is still on its way.
-      if (flight === this.#flights) this.#flying = false
+      if (flight === this.#flights) {
+        this.#flying = false
+        this.#heading = null
+      }
       if (arrived) then?.()
     })
   }
