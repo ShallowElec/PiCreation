@@ -438,7 +438,7 @@ it('a text’s card shows its words, and sends what is written in it once the ca
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
   const store = fed()
   const text = (selected: boolean) => (
-    <TextCard store={store} id="t1" rect={{ x: -400, y: 0, w: 320, h: 160 }} tier="full" selected={selected} feeds />
+    <TextCard store={store} id="t1" rect={{ x: -400, y: 0, w: 320, h: 160 }} tier="full" selected={selected} feeds dimmed={false} />
   )
   const page = mount(text(false))
   await page.settle()

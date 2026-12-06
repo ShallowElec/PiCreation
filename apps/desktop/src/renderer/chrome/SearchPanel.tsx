@@ -1,11 +1,13 @@
 /**
  * The search in the ✦ row (canvas/search.ts). Its icon unfolds a field in the row, and what it finds lists above it,
- * each hit with its picture, name and what it was found by. ↑ ↓ choose a hit; Enter or a click glides the camera there
- * and flashes the picture, and the search stays open for the next. Pointing at a hit never moves the camera. While it
- * has a query, the pictures it does not find step back on the canvas (NodesLayer).
+ * each hit with its picture, or a text's mark, its name and what it was found by. ↑ ↓ choose a hit; Enter or a click
+ * glides the camera there and flashes the picture, and the search stays open for the next. Pointing at a hit never
+ * moves the camera. While it has a query, the pictures and texts it does not find step back on the canvas (NodesLayer).
  */
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import { nodeRect, readImage, stillOf } from '@picreation/kernel/shared/image'
+import { cardRect } from '@picreation/kernel/shared/layout'
+import { readText } from '@picreation/kernel/shared/text'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react'
 import type { Navigation } from '../canvas/navigation'
 import { search, type Hit } from '../canvas/search'
@@ -58,6 +60,7 @@ export function SearchPanel({
     const node = doc.nodes[hit.node]
     const p = readImage(node)
     if (node && p) navigation.goTo(nodeRect(node, p), { pulse: hit.node })
+    else if (node) navigation.goTo(cardRect(node), { pulse: hit.node })
   }
   const keys = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Escape') {
@@ -102,6 +105,7 @@ export function SearchPanel({
               const p = readImage(doc.nodes[hit.node])
               const result = p?.results[hit.result ?? p.current]
               const still = result && stillOf(result)
+              const text = p ? null : readText(doc.nodes[hit.node])
               return (
                 <button
                   key={hit.node}
@@ -112,9 +116,13 @@ export function SearchPanel({
                     go(hit)
                   }}
                 >
-                  {still ? <img src={thumbUrl(still, 64)} alt="" draggable={false} /> : <span className="none" />}
+                  {still ? (
+                    <img src={thumbUrl(still, 64)} alt="" draggable={false} />
+                  ) : (
+                    <span className="none">{text && <icon.Text />}</span>
+                  )}
                   <span>
-                    <b>{p?.name}</b>
+                    <b>{p?.name ?? text?.name}</b>
                     <small>{hit.why}</small>
                   </span>
                 </button>

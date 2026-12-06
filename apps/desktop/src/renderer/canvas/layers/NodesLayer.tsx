@@ -268,6 +268,7 @@ export function NodesLayer({
               tier={tiers.draw(node.id, rect.w * settled, selected.has(node.id))}
               selected={selected.has(node.id)}
               feeds={feeding.has(node.id)}
+              dimmed={found !== null && !found.has(node.id)}
             />
           )
         return (

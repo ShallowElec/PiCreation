@@ -291,6 +291,13 @@ export function promptSource(doc: ProjectDocument, node: string): { edge: EdgeRe
   return null
 }
 
+/** The pictures text `text` gives their description, by its lines into their 文本 ports. */
+export function feedsOf(doc: ProjectDocument, text: string): string[] {
+  return Object.values(doc.edges).flatMap((edge) =>
+    edge.from.node === text && edge.to.port === PROMPT && readImage(doc.nodes[edge.to.node]) ? [edge.to.node] : [],
+  )
+}
+
 /**
  * The recipe picture `node` runs with: `recipe`, its own, with the description of the text that feeds it, if one does.
  * The picture keeps its own description under the text's, so taking the line away gives it back.

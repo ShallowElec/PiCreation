@@ -32,3 +32,32 @@ test('a picture’s description made into a text gives a second picture its desc
     await app.close()
   }
 })
+
+test('a text’s line let go on empty canvas drops a new picture described by the text, which Esc takes away with its line', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.3], '雾中灯塔')
+    await node(window, '雾中灯塔').locator('[data-port-in="prompt"]').click()
+    await window.getByRole('button', { name: '新建文本' }).click()
+    const text = window.locator('.card2d.text')
+    await expect(text).toContainText('雾中灯塔')
+    await window.keyboard.press('Shift+Digit1')
+    await text.locator('.card2d-out').hover()
+    const box = await text.boundingBox()
+    if (!box) throw new Error('the text is not on the canvas')
+    await window.mouse.down()
+    // Below the text, where nothing is.
+    await window.mouse.move(box.x + box.width / 2, box.y + box.height + 120, { steps: 8 })
+    await window.mouse.up()
+    const draft = window.locator('.draft-card')
+    await expect(draft.locator('.prompt-from')).toContainText('描述来自「文本 1」')
+    await expect(draft.locator('.port2d.connected')).toHaveCount(1)
+    await window.keyboard.press('Escape')
+    await expect(draft).toHaveCount(0)
+    await expect(window.locator('.node.card2d:not(.text)')).toHaveCount(1)
+    await expect(text.locator('.card2d-out.fed')).toHaveCount(1)
+  } finally {
+    await app.close()
+  }
+})

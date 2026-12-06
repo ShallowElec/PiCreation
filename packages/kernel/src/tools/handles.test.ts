@@ -90,7 +90,7 @@ describe('Handles', () => {
 
   it.each([
     ['a raw id', 'id-a', /"id-a" is not a handle/],
-    ['a handle of no kind', 'x9', /x9 names no kind of record/],
+    ['a handle of no kind', 'q9', /q9 names no kind of record/],
   ])('refuses %s that no branch of a union of handles takes', (_, value, error) => {
     const handles = new Handles()
     handles.of('p', 'id-a')

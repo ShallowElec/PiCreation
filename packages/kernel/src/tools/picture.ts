@@ -7,8 +7,10 @@ import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import type { OverlayOptions, Sharp } from 'sharp'
 import { loadSharp } from '../loadSharp'
 import { frameBox, membersOf, readFrame, type Box, type FrameParams } from '../shared/frame'
-import { nodeRect, readImage, roles, shownResult, stillOf, type ImageParams, type Role } from '../shared/image'
+import { nodeRect, readImage, shownResult, sockets, stillOf, type ImageParams, type Socket } from '../shared/image'
+import { cardRect } from '../shared/layout'
 import { roleHue } from '../shared/roles'
+import { readText, type TextParams } from '../shared/text'
 import { steppedWidth, type ThumbWidth } from '../shared/thumbs'
 import type { ClientView } from '../shared/view'
 
@@ -40,6 +42,14 @@ export interface ScenePicture {
   hidden?: string
 }
 
+export interface SceneText {
+  id: string
+  t: TextParams
+  rect: Box
+  /** The collapsed frame it is folded into, which the page shows in its place. */
+  hidden?: string
+}
+
 export interface SceneFrame {
   id: string
   f: FrameParams
@@ -47,25 +57,28 @@ export interface SceneFrame {
   members: string[]
 }
 
-/** The pictures and frames of `doc` where the page draws them. Nodes that only a plugin draws have no box here. */
-export function sceneOf(doc: ProjectDocument): { pictures: ScenePicture[]; frames: SceneFrame[] } {
+/** The pictures, texts and frames of `doc` where the page draws them. Nodes that only a plugin draws have no box here. */
+export function sceneOf(doc: ProjectDocument): { pictures: ScenePicture[]; texts: SceneText[]; frames: SceneFrame[] } {
   const pictures = Object.values(doc.nodes).flatMap((node) => {
     const p = readImage(node)
     return p ? [{ id: node.id, node, p, rect: nodeRect(node, p) }] : []
   })
-  const rects = new Map(pictures.map((s) => [s.id, s.rect]))
+  const texts = Object.values(doc.nodes).flatMap((node) => {
+    const t = readText(node)
+    return t ? [{ id: node.id, t, rect: cardRect(node) }] : []
+  })
+  // A text folds into a collapsed frame as a picture does, as on the page.
+  const rects = new Map([...pictures, ...texts].map((s) => [s.id, s.rect]))
   const frames = Object.values(doc.nodes).flatMap((node) => {
     const f = readFrame(node)
     return f ? [{ id: node.id, f, box: frameBox(node, f), members: membersOf(doc, node.id, (n) => rects.get(n.id) ?? null) }] : []
   })
   const folded = new Map(frames.filter((s) => s.f.collapsed).flatMap((s) => s.members.map((m): [string, string] => [m, s.id])))
-  return {
-    pictures: pictures.map((s) => {
-      const hidden = folded.get(s.id)
-      return hidden === undefined ? s : { ...s, hidden }
-    }),
-    frames,
+  const fold = <T extends { id: string }>(s: T): T & { hidden?: string } => {
+    const hidden = folded.get(s.id)
+    return hidden === undefined ? s : { ...s, hidden }
   }
+  return { pictures: pictures.map(fold), texts: texts.map(fold), frames }
 }
 
 /** An oklch colour in sRGB hex, since the SVG renderer does not read oklch. */
@@ -90,12 +103,14 @@ function oklch(l: number, c: number, hue: number): string {
 }
 
 /** A line's colour: the lightness and chroma of the page's lines (`--stroke` in shell.css) at the role's hue. */
-const lineColour = (role: Role) => oklch(0.8, 0.11, roleHue[role])
+const lineColour = (role: Socket) => oklch(0.8, 0.11, roleHue[role])
 
 const BACKGROUND = '#0b0d14'
 const EMPTY = '#2a2f3d'
 const FRAME_LINE = '#8a90a6'
 const FRAME_CARD = '#1c2030'
+/** A text's card: the frame card's tone, tinted to the hue of text lines. */
+const TEXT_CARD = oklch(0.3, 0.05, roleHue.prompt)
 
 const escape = (text: string) =>
   text.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[ch] ?? ch)
@@ -109,8 +124,9 @@ const svg = (width: number, height: number, body: string[]): OverlayOptions => (
 /**
  * What the page `view` is looking at, drawn from `doc` as a WebP of at most 1024 pixels on its longest side and never
  * more than the page's own pixels: each picture's thumbnail (from `thumbnail`) at its place, frames as named outlines,
- * lines in their roles' colours, the selection with a light contour, and each picture's handle (`label`) in its corner,
- * so a model can tie what it sees to the records it reads.
+ * texts as cards with their names and the start of their words, lines in their roles' colours, the selection with a
+ * light contour, and each picture's and text's handle (`label`) in its corner, so a model can tie what it sees to the
+ * records it reads.
  */
 export async function composeView(
   doc: ProjectDocument,
@@ -127,11 +143,19 @@ export async function composeView(
   const at = (r: Box): Box => ({ x: (r.x - vx) * scale, y: (r.y - vy) * scale, w: r.w * scale, h: r.h * scale })
   const box = (r: Box) => `x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}"`
 
-  const { pictures, frames } = sceneOf(doc)
+  const { pictures, texts, frames } = sceneOf(doc)
   const shown = pictures.flatMap((s) => (s.hidden === undefined ? [{ ...s, r: at(s.rect) }] : []))
-  const rects = new Map(shown.map((s) => [s.id, s.r]))
+  const cards = texts.flatMap((s) => (s.hidden === undefined ? [{ ...s, r: at(s.rect) }] : []))
+  const rects = new Map([...shown, ...cards].map((s) => [s.id, s.r]))
   const below: string[] = []
   const above: string[] = []
+  const handleLabel = (id: string, r: Box) => {
+    const name = escape(label(id))
+    above.push(
+      `<rect x="${r.x}" y="${r.y}" width="${8 + 7.5 * name.length}" height="18" fill="#000000" fill-opacity="0.6"/>`,
+      `<text x="${r.x + 4}" y="${r.y + 13}" font-family="sans-serif" font-size="12" fill="#ffffff">${name}</text>`,
+    )
+  }
   for (const { f, box: b } of frames) {
     const r = at(b)
     below.push(
@@ -142,7 +166,7 @@ export async function composeView(
     above.push(`<text x="${r.x + 6}" y="${r.y + 16}" font-family="sans-serif" font-size="13" fill="#d8dbe6">${escape(f.name)}</text>`)
   }
   for (const edge of Object.values(doc.edges)) {
-    const role = roles.find((r) => r === edge.to.port)
+    const role = sockets.find((r) => r === edge.to.port)
     const from = rects.get(edge.from.node)
     const to = rects.get(edge.to.node)
     if (!role || !from || !to) continue
@@ -151,8 +175,25 @@ export async function composeView(
     )
   }
 
-  const layers: OverlayOptions[] = []
   const selected = new Set(view.selection)
+  const outline = (r: Box) =>
+    above.push(`<rect ${box({ x: r.x - 2, y: r.y - 2, w: r.w + 4, h: r.h + 4 })} fill="none" stroke="#ffffff" stroke-width="2"/>`)
+  for (const { id, t, r } of cards) {
+    below.push(`<rect ${box(r)} rx="6" fill="${TEXT_CARD}"/>`)
+    // Its name and the start of its words under the handle, only where the card has room for them: a character of
+    // 12 px type is at most 12 px wide.
+    const words = [...t.text.replace(/\s+/g, ' ').trim()]
+    const fits = Math.floor((r.w - 12) / 12)
+    if (r.h >= 60)
+      above.push(
+        `<text x="${r.x + 6}" y="${r.y + 34}" font-family="sans-serif" font-size="13" fill="#d8dbe6">${escape(t.name)}</text>`,
+        `<text x="${r.x + 6}" y="${r.y + 52}" font-family="sans-serif" font-size="12" fill="#a9adbd">${escape(words.length > fits ? `${words.slice(0, fits - 1).join('')}…` : words.join(''))}</text>`,
+      )
+    if (selected.has(id)) outline(r)
+    handleLabel(id, r)
+  }
+
+  const layers: OverlayOptions[] = []
   for (const { id, p, r } of shown) {
     const left = Math.max(0, Math.floor(r.x))
     const top = Math.max(0, Math.floor(r.y))
@@ -164,13 +205,8 @@ export async function composeView(
     const bytes = still === undefined ? null : await thumbnail(still, steppedWidth(r.w, 1) ?? MAX_SIDE)
     if (bytes) layers.push({ input: await visiblePart(bytes, r, { left, top, right, bottom }), left, top })
     else below.push(`<rect ${box(r)} fill="${EMPTY}"/>`)
-    if (selected.has(id))
-      above.push(`<rect ${box({ x: r.x - 2, y: r.y - 2, w: r.w + 4, h: r.h + 4 })} fill="none" stroke="#ffffff" stroke-width="2"/>`)
-    const name = escape(label(id))
-    above.push(
-      `<rect x="${r.x}" y="${r.y}" width="${8 + 7.5 * name.length}" height="18" fill="#000000" fill-opacity="0.6"/>`,
-      `<text x="${r.x + 4}" y="${r.y + 13}" font-family="sans-serif" font-size="12" fill="#ffffff">${name}</text>`,
-    )
+    if (selected.has(id)) outline(r)
+    handleLabel(id, r)
   }
 
   const image = sharp({ create: { width, height, channels: 3, background: BACKGROUND } }).composite([

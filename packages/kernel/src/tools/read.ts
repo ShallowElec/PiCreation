@@ -13,6 +13,7 @@ import type { BackendInfo, RunState } from '../shared/api'
 import { readFrame, type Box } from '../shared/frame'
 import {
   ASSET_ID,
+  feedsOf,
   freshness,
   inputEdges,
   isStale,
@@ -32,12 +33,13 @@ import {
 } from '../shared/image'
 import { OWNER } from '../auth'
 import { KernelError } from '../shared/rpc'
+import { readText } from '../shared/text'
 import type { ThumbWidth } from '../shared/thumbs'
 import type { SpendGate } from '../spend'
 import type { Views } from '../views'
 import { MAX_TEXT } from './dispatcher'
 import { handle, type Handles } from './handles'
-import { composeView, downscale, sceneOf, type ScenePicture } from './picture'
+import { composeView, downscale, sceneOf, type ScenePicture, type SceneText } from './picture'
 import type { ToolContext, ToolRegistry } from './registry'
 
 export interface ReadToolsOptions {
@@ -56,6 +58,8 @@ const MAX_IN_VIEW = 30
 const MAX_SELECTED = 30
 const MAX_CLUSTERS = 10
 const MAX_FRAMES = 20
+/** Texts listed one by one, those in view first: their words make their lines long, so fewer than frames. */
+const MAX_TEXTS = 10
 const MAX_RESULTS = 16
 const MAX_INPUTS = 3
 const MAX_MODELS = 40
@@ -101,10 +105,11 @@ function union(a: Box, b: Box): Box {
   return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y }
 }
 
-/** The handle of the record `id`, for pictures and frames; other nodes have none an agent could use. */
+/** The handle of the record `id`, for pictures, texts and frames; other nodes have none an agent could use. */
 function handleOf(doc: ProjectDocument, id: string, handles: Handles): string | undefined {
   const node = doc.nodes[id]
   if (readImage(node)) return handles.of('p', id)
+  if (readText(node)) return handles.of('x', id)
   if (readFrame(node)) return handles.of('f', id)
   return undefined
 }
@@ -127,11 +132,21 @@ const inputsOf = (doc: ProjectDocument, id: string, handles: Handles) =>
     readImage(doc.nodes[edge.from.node]) ? [`${role} from ${handles.of('p', edge.from.node)}`] : [],
   )
 
-/** Where the description of `id` comes from when a text feeds it, as ` from text 「Text 1」`; else nothing. */
-const promptFrom = (doc: ProjectDocument, id: string) => {
+/** Where the description of `id` comes from when a text feeds it, as ` from text x2 「文本 1」`; else nothing. */
+const promptFrom = (doc: ProjectDocument, id: string, handles: Handles) => {
   const source = promptSource(doc, id)
-  return source ? ` from text 「${excerpt(source.text.name, 30)}」` : ''
+  return source ? ` from text ${handles.of('x', source.edge.from.node)} 「${excerpt(source.text.name, 30)}」` : ''
 }
+
+/**
+ * The pictures `ids` and the texts that give them their description: a picture's line shows its prompt with the text's
+ * handle, so the text is read with it and the agent can change it straight away.
+ */
+const withSources = (doc: ProjectDocument, ids: string[]) =>
+  ids.flatMap((id) => {
+    const source = promptSource(doc, id)
+    return source ? [id, source.edge.from.node] : [id]
+  })
 
 /** A picture in one line: what it is, how it stands, where it is and what it shows. */
 function brief(doc: ProjectDocument, s: ScenePicture, handles: Handles, runs: Map<string, RunState>): string {
@@ -139,6 +154,7 @@ function brief(doc: ProjectDocument, s: ScenePicture, handles: Handles, runs: Ma
   const spent = spentOn(p)
   const inputs = inputsOf(doc, s.id, handles)
   const prompt = p.recipe && runRecipe(doc, s.id, p.recipe).prompt
+  const from = p.recipe ? promptFrom(doc, s.id, handles) : ''
   return excerpt(
     [
       `${handles.of('p', s.id)} 「${excerpt(p.name)}」`,
@@ -151,7 +167,26 @@ function brief(doc: ProjectDocument, s: ScenePicture, handles: Handles, runs: Ma
       ...(inputs.length > MAX_INPUTS ? [`${inputs.length - MAX_INPUTS} more inputs`] : []),
       ...(s.hidden === undefined ? [] : [`folded into ${handles.of('f', s.hidden)}`]),
       `at ${boxText(s.rect)}`,
-      ...(prompt ? [`prompt${promptFrom(doc, s.id)}: ${excerpt(prompt, 80)}`] : []),
+      // An empty text is still named: the line reads the text, so it must show what the text holds.
+      ...(prompt || from ? [`prompt${from}: ${prompt ? excerpt(prompt, 80) : 'empty'}`] : []),
+    ].join(' · '),
+    MAX_LINE,
+  )
+}
+
+/** A text in one line: where it is, the pictures it gives their description, and its words. */
+function textLine(doc: ProjectDocument, s: SceneText, handles: Handles, seen: boolean): string {
+  const feeds = feedsOf(doc, s.id).map((id) => handles.of('p', id))
+  return excerpt(
+    [
+      `${handles.of('x', s.id)} 「${excerpt(s.t.name)}」`,
+      `at ${boxText(s.rect)}`,
+      feeds.length
+        ? `prompt of ${feeds.slice(0, MAX_INPUTS).join(' ')}${feeds.length > MAX_INPUTS ? ` and ${feeds.length - MAX_INPUTS} more` : ''}`
+        : 'feeds nothing',
+      ...(s.hidden === undefined ? [] : [`folded into ${handles.of('f', s.hidden)}`]),
+      ...(seen ? ['in view'] : []),
+      s.t.text.trim() ? `text: ${excerpt(s.t.text, 80)}` : 'empty',
     ].join(' · '),
     MAX_LINE,
   )
@@ -188,9 +223,10 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
     title: '看画布',
     description:
       'What the person sees: the view, the selection, each picture in view in one line (handle, name, model, size, state, ' +
-      'liked, results, cost, inputs, place, prompt), where the pictures out of view are, the frames, the budget and what ' +
-      'this turn spent. With image: true, also a schematic picture of the view with each picture labelled by its handle. ' +
-      'With no page open there is no view, and it gives a summary of the whole canvas.',
+      'liked, results, cost, inputs, place, prompt), where the pictures out of view are, the frames, the texts (descriptions ' +
+      'written once that pictures take as their prompt), the budget and what this turn spent. With image: true, also a ' +
+      'schematic picture of the view with each picture and text labelled by its handle. With no page open there is no ' +
+      'view, and it gives a summary of the whole canvas.',
     effect: 'read',
     input: z.object({
       image: z.boolean().default(false).describe('Also return a schematic picture of the view; costs more context than text'),
@@ -200,7 +236,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       const doc = ctx.session.bus.document
       const { rev } = ctx.session.bus
       const { handles } = ctx
-      const { pictures, frames } = sceneOf(doc)
+      const { pictures, texts, frames } = sceneOf(doc)
       const shown = pictures.filter((s) => s.hidden === undefined)
       const runs = new Map(ctx.session.runs.states().map((r) => [r.node, r]))
       const page = (ctx.client === undefined ? undefined : views.of(ctx.client)) ?? views.active()
@@ -218,7 +254,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
         head.push(
           'No page is showing the canvas, so there is no view and no selection. The whole canvas in summary:',
           `${plural(pictures.length, 'picture')}, ${pictures.filter((s) => s.p.results.some((r) => r.liked)).length} liked, ` +
-            `${runs.size} with a run queued, running or failed, ${plural(frames.length, 'frame')}` +
+            `${runs.size} with a run queued, running or failed, ${plural(frames.length, 'frame')}, ${plural(texts.length, 'text')}` +
             `${all ? `, spread over ${boxText(all)}` : ''}.`,
           spend,
         )
@@ -255,6 +291,12 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
         )
       }
       if (frames.length > MAX_FRAMES) rest.push(`…and ${frames.length - MAX_FRAMES} more frames.`)
+      const port = page?.view.viewport
+      const shownNow = (t: SceneText) => !!port && intersects(t.rect, { x: port.x, y: port.y, w: port.width, h: port.height })
+      const textsShown = [...texts].sort((a, b) => Number(shownNow(b)) - Number(shownNow(a))).slice(0, MAX_TEXTS)
+      if (texts.length) rest.push(`Texts (${texts.length}):`)
+      for (const t of textsShown) rest.push(textLine(doc, t, handles, shownNow(t)))
+      if (texts.length > MAX_TEXTS) rest.push(`…and ${texts.length - MAX_TEXTS} more texts; find them by their words with find_items.`)
       const listed = fit(
         inView.slice(0, MAX_IN_VIEW).map((s) => brief(doc, s, handles, runs)),
         ROOM - size(head) - size(rest),
@@ -268,14 +310,24 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
           : []),
         ...rest,
       ]
-      handles.saw([...inView.slice(0, listed.length).map((s) => s.id), ...frames.slice(0, MAX_FRAMES).map((f) => f.id)], rev)
+      handles.saw(
+        [
+          ...withSources(
+            doc,
+            inView.slice(0, listed.length).map((s) => s.id),
+          ),
+          ...frames.slice(0, MAX_FRAMES).map((f) => f.id),
+          ...textsShown.map((t) => t.id),
+        ],
+        rev,
+      )
 
       if (!image) return { text: lines.join('\n') }
       if (!page || page.view.viewport.width <= 0 || page.view.viewport.height <= 0) {
         lines.push(page ? 'No image: the page shows no area of the canvas.' : 'No image: no page is showing the canvas.')
         return { text: lines.join('\n') }
       }
-      const picture = await composeView(doc, page.view, thumbnailIn(ctx, options), (id) => handles.of('p', id))
+      const picture = await composeView(doc, page.view, thumbnailIn(ctx, options), (id) => handleOf(doc, id, handles) ?? '')
       return { text: lines.join('\n'), images: [{ mime: picture.mime, data: picture.data }] }
     },
   })
@@ -285,7 +337,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
     title: '找图',
     description:
       'Finds pictures anywhere on the canvas, newest first, each in one line as canvas_view gives them. Every filter given ' +
-      'must hold. Pages of 20.',
+      'must hold. With text alone, it finds texts by their words or name too. Pages of 20.',
     effect: 'read',
     input: z.object({
       text: z.string().min(1).optional().describe('Words in the prompt or the name, in any case'),
@@ -304,37 +356,43 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
     async run({ text, model, seed, liked, frame, after, page }, ctx) {
       const doc = ctx.session.bus.document
       const { rev } = ctx.session.bus
-      const { pictures, frames } = sceneOf(doc)
+      const { pictures, texts, frames } = sceneOf(doc)
       const members = frame === undefined ? undefined : frames.find((f) => f.id === frame)?.members
       if (frame !== undefined && !members)
         throw new KernelError('not-found', `${ctx.handles.of('f', frame)} is no longer a frame. Call canvas_view for the frames.`)
       const since = after === undefined ? undefined : Date.parse(after)
       const words = text?.toLowerCase()
-      const found = pictures
-        .filter(({ id, p }) => {
-          const made = p.results.flatMap((r) => (r.made ? [r.made] : []))
-          return (
-            (words === undefined || `${p.name}\n${p.recipe ? runRecipe(doc, id, p.recipe).prompt : ''}`.toLowerCase().includes(words)) &&
-            (model === undefined || !!p.recipe?.model.toLowerCase().includes(model.toLowerCase())) &&
-            (seed === undefined || p.recipe?.seed === seed || made.some((m) => m.seed === seed)) &&
-            (liked === undefined || p.results.some((r) => r.liked) === liked) &&
-            (members === undefined || members.includes(id)) &&
-            (since === undefined || made.some((m) => m.at !== undefined && m.at >= since))
-          )
-        })
-        // Nodes keep the order they were added in, so the last is the newest.
-        .reverse()
-      if (!found.length) return { text: 'No picture matches.' }
+      const runs = new Map(ctx.session.runs.states().map((r) => [r.node, r]))
+      const pictureHits = pictures.filter(({ id, p }) => {
+        const made = p.results.flatMap((r) => (r.made ? [r.made] : []))
+        return (
+          (words === undefined || `${p.name}\n${p.recipe ? runRecipe(doc, id, p.recipe).prompt : ''}`.toLowerCase().includes(words)) &&
+          (model === undefined || !!p.recipe?.model.toLowerCase().includes(model.toLowerCase())) &&
+          (seed === undefined || p.recipe?.seed === seed || made.some((m) => m.seed === seed)) &&
+          (liked === undefined || p.results.some((r) => r.liked) === liked) &&
+          (members === undefined || members.includes(id)) &&
+          (since === undefined || made.some((m) => m.at !== undefined && m.at >= since))
+        )
+      })
+      // A text has no model, seed, likes or results, so as in the page's search any other filter leaves texts out.
+      const wordsAlone = words !== undefined && [model, seed, liked, frame, after].every((f) => f === undefined)
+      const textHits = wordsAlone ? texts.filter(({ t }) => `${t.name}\n${t.text}`.toLowerCase().includes(words)) : []
+      // Nodes keep the order they were added in, so the last is the newest.
+      const order = new Map(Object.keys(doc.nodes).map((id, i) => [id, i]))
+      const found = [
+        ...pictureHits.map((s) => ({ id: s.id, line: () => brief(doc, s, ctx.handles, runs) })),
+        ...textHits.map((s) => ({ id: s.id, line: () => textLine(doc, s, ctx.handles, false) })),
+      ].sort((a, b) => (order.get(b.id) ?? 0) - (order.get(a.id) ?? 0))
+      if (!found.length) return { text: wordsAlone ? 'No picture or text matches.' : 'No picture matches.' }
       const pages = Math.ceil(found.length / PAGE)
       if (page > pages) return { text: `Page ${page} is past the end: ${found.length} found, in ${plural(pages, 'page')}.` }
-      const runs = new Map(ctx.session.runs.states().map((r) => [r.node, r]))
       const shown = found.slice((page - 1) * PAGE, page * PAGE)
-      const lines = [
-        `${found.length} found${pages > 1 ? `, page ${page} of ${pages}` : ''}:`,
-        ...shown.map((s) => brief(doc, s, ctx.handles, runs)),
-      ]
+      const lines = [`${found.length} found${pages > 1 ? `, page ${page} of ${pages}` : ''}:`, ...shown.map((s) => s.line())]
       ctx.handles.saw(
-        shown.map((s) => s.id),
+        withSources(
+          doc,
+          shown.map((s) => s.id),
+        ),
         rev,
       )
       if (page < pages) lines.push(`Call find_items again with page: ${page + 1} for more.`)
@@ -347,10 +405,11 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
     title: '查看图',
     description:
       'One picture in full: its recipe, the pictures feeding it and those it feeds with their roles, its results, and its ' +
-      'edit steps. With images: true, also the picture it shows now, at most 1024 pixels on its longest side.',
+      'edit steps. With images: true, also the picture it shows now, at most 1024 pixels on its longest side. Or one text ' +
+      'in full: its name, the pictures it gives their description, and all its words.',
     effect: 'read',
     input: z.object({
-      item: handle('p'),
+      item: z.union([handle('p'), handle('x')]),
       images: z.boolean().default(false).describe('Also return the picture it shows now; costs more context than text'),
     }),
     source: 'builtin',
@@ -358,9 +417,27 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
       const doc = ctx.session.bus.document
       const { rev } = ctx.session.bus
       const { handles } = ctx
+      const scene = sceneOf(doc)
+      const text = scene.texts.find((x) => x.id === item)
+      if (text) {
+        const feeds = feedsOf(doc, item).map((id) => handles.of('p', id))
+        handles.saw([item], rev)
+        return {
+          text: [
+            [
+              `${handles.of('x', item)} 「${excerpt(text.t.name)}」`,
+              `at ${boxText(text.rect)}`,
+              ...(text.hidden === undefined ? [] : [`folded into ${handles.of('f', text.hidden)}`]),
+            ].join(' · '),
+            feeds.length ? `The description of ${feeds.join(', ')}.` : 'Feeds no picture.',
+            `Text: ${JSON.stringify(text.t.text)}`,
+          ].join('\n'),
+        }
+      }
+      const s = scene.pictures.find((x) => x.id === item)
+      // Which kind of handle named a record that is gone is not known here, so the answer names none.
+      if (!s) throw new KernelError('not-found', 'It is no longer on the canvas. Find it again with find_items or canvas_view.')
       const own = handles.of('p', item)
-      const s = sceneOf(doc).pictures.find((x) => x.id === item)
-      if (!s) throw new KernelError('not-found', `${own} is no longer on the canvas. Find the picture again with find_items.`)
       const { p } = s
       const runs = new Map(ctx.session.runs.states().map((r) => [r.node, r]))
       const lines = [
@@ -375,8 +452,8 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
         const run = runRecipe(doc, item, p.recipe)
         const { refs, ...recipe } = run
         lines.push(`Recipe: ${JSON.stringify(refs.length ? run : recipe)}`)
-        const from = promptFrom(doc, item)
-        if (from) lines.push(`Its prompt comes${from} on the canvas, so edit_recipes cannot change it.`)
+        const from = promptFrom(doc, item, handles)
+        if (from) lines.push(`Its prompt comes${from}, which edit_texts changes; edit_recipes cannot.`)
       } else lines.push('Imported: it has no recipe and is never run.')
       const inputs = inputsOf(doc, item, handles)
       lines.push(inputs.length ? `Inputs: ${inputs.join(', ')}.` : 'No inputs.')
@@ -418,7 +495,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
           )
         })
       }
-      handles.saw([item], rev)
+      handles.saw(withSources(doc, [item]), rev)
       if (!images) return { text: lines.join('\n') }
       const result = shownResult(p)
       const still = result && stillOf(result)

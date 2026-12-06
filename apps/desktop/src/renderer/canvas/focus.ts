@@ -1,17 +1,19 @@
 /**
  * The focus view: one picture looked into, with what made it around it, in
- * groups. Its inputs stand to the left (输入), its older results recede behind it (历史), and its edit steps and the
+ * groups. Its inputs, and the text that gives it its description, stand to the left (输入), its older results recede behind it (历史), and its edit steps and the
  * plugins' depth cards run along the bottom (加工, then one group each). This module says what each group holds, where
  * each card sits in the picture's plane, and where the camera looks from; FocusScene.tsx draws it.
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { Contribution } from '@picreation/kernel/shared/api'
-import { inputEdges, readImage, shownResult, type Role } from '@picreation/kernel/shared/image'
+import { inputEdges, promptSource, readImage, shownResult, type Role } from '@picreation/kernel/shared/image'
+import { TEXT_BOX } from '@picreation/kernel/shared/text'
 import { fitInto, MAX_ZOOM, MIN_ZOOM, tiltedPoint, toScreen, type Camera, type Point, type Rect, type Viewport } from './camera'
 
 /** One card of a group: what it stands for and its shape, height over width. */
 export type FocusCard = { aspect: number } & (
   | { kind: 'input'; edge: string; from: string; role: Role }
+  | { kind: 'text'; edge: string; from: string }
   | { kind: 'result'; index: number }
   | { kind: 'step'; step: string }
   | { kind: 'plugin'; entry: Contribution<'depthCards'> }
@@ -42,9 +44,9 @@ const PLUGIN_GROUPS = 6
 const aspectOf = (r: { width: number; height: number } | undefined, fallback: number) => (r ? r.height / r.width : fallback)
 
 /**
- * The groups of picture `id`: its inputs, its older results newest first, its edit steps, and each of `depthCards`
- * (those shown in the page's context, in order) as a group of its own. The app's three are always there, empty or not,
- * so their keys stay put.
+ * The groups of picture `id`: its inputs, with the text it takes its description from last as its port is, its older
+ * results newest first, its edit steps, and each of `depthCards` (those shown in the page's context, in order) as a
+ * group of its own. The app's three are always there, empty or not, so their keys stay put.
  */
 export function focusGroups(doc: ProjectDocument, id: string, depthCards: readonly Contribution<'depthCards'>[]): FocusGroup[] {
   const p = readImage(doc.nodes[id])
@@ -54,6 +56,8 @@ export function focusGroups(doc: ProjectDocument, id: string, depthCards: readon
     const source = readImage(doc.nodes[edge.from.node])
     return { kind: 'input', edge: edge.id, from: edge.from.node, role, aspect: aspectOf(source ? shownResult(source) : undefined, 0.75) }
   })
+  const text = promptSource(doc, id)
+  if (text) inputs.push({ kind: 'text', edge: text.edge.id, from: text.edge.from.node, aspect: TEXT_BOX.h / TEXT_BOX.w })
   const older = p.results.flatMap((r, index) => (index === p.current ? [] : [{ kind: 'result' as const, index, aspect: aspectOf(r, own) }]))
   older.reverse()
   const steps: FocusCard[] = p.steps.map((s) => ({ kind: 'step', step: s.id, aspect: aspectOf(p.outputs[s.id], own) }))
@@ -71,6 +75,7 @@ export function focusGroups(doc: ProjectDocument, id: string, depthCards: readon
 export function cardKey(card: FocusCard): string {
   switch (card.kind) {
     case 'input':
+    case 'text':
       return `input ${card.edge}`
     case 'result':
       return `result ${card.index}`

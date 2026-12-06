@@ -8,7 +8,8 @@ import { roleHue } from '@picreation/kernel/shared/roles'
 import { useCallback, useLayoutEffect, useRef, useSyncExternalStore, type CSSProperties } from 'react'
 import { Models, Pick, Plus, Unlink } from '../icons'
 import { useStore, type Store } from '../store'
-import { toScreen, type Rect } from './camera'
+import { inside } from './AddPanel'
+import { toScreen, type Point, type Rect } from './camera'
 import { EdgeChip } from './EdgeChip'
 import type { DropZones } from './ImageNode'
 import type { CardTiers } from './lod'
@@ -88,6 +89,19 @@ export function InputPorts({
   })
 }
 
+/** Screen px between a port's centre and the near edge of its popover. */
+const POP_GAP = 22
+
+/**
+ * Where the popover of the port at screen point `port` goes, as its top-left: left of the port, clear of the card, when
+ * there is room there right of `from` (the edge of the tool rail, or of the canvas); else right of it, over the card;
+ * moved in as far as it needs to stay inside `room`, the canvas on screen, as a context menu is.
+ */
+export function besidePort(port: Point, size: { w: number; h: number }, room: { w: number; h: number }, from: number): Point {
+  const left = port.x - POP_GAP - size.w
+  return inside({ x: left >= from ? left : port.x + POP_GAP, y: port.y - size.h / 2 }, size, room)
+}
+
 /**
  * What clicking empty port `role` of the card on media `rect` opens, beside it on screen: add a picture to feed it, or
  * pick one on the canvas. A port the card's model cannot take says why (`blocker`) and offers to change the model.
@@ -110,10 +124,20 @@ export function PortPopover({
   changeModel(): void
 }) {
   const ref = useRef<HTMLDivElement>(null)
+  const cardRef = useRef<HTMLDivElement>(null)
   // Out of the world, so it keeps its size at any zoom; it follows the port by one transform each move of the camera.
+  // Its size and the rail's edge are read once: neither changes while it is open, and reading them on every move of
+  // the camera would lay the page out each frame of a pan.
   useLayoutEffect(() => {
+    const card = cardRef.current
+    if (!card) return
+    const size = { w: card.offsetWidth, h: card.offsetHeight }
+    // The canvas the popover is placed on, and the rail drawn over its left side.
+    const canvas = ref.current?.offsetParent
+    const rail = canvas?.ownerDocument.querySelector('.rail')?.getBoundingClientRect()
+    const from = rail && canvas ? rail.right - canvas.getBoundingClientRect().left + 8 : 8
     const place = () => {
-      const at = toScreen(view.camera, inputPort(rect, role))
+      const at = besidePort(toScreen(view.camera, inputPort(rect, role)), size, view.viewport, from)
       if (ref.current) ref.current.style.transform = `translate(${at.x}px, ${at.y}px)`
     }
     place()
@@ -121,7 +145,13 @@ export function PortPopover({
   }, [view, rect, role])
   return (
     <div ref={ref} className="port-pop">
-      <div className="port-pop-card" role="dialog" aria-label={portName[role]} style={{ '--hue': roleHue[role] } as CSSProperties}>
+      <div
+        ref={cardRef}
+        className="port-pop-card"
+        role="dialog"
+        aria-label={portName[role]}
+        style={{ '--hue': roleHue[role] } as CSSProperties}
+      >
         <div className="port-pop-title">
           <span className="role-dot" />
           <PortTitle role={role} />
