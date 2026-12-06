@@ -5,6 +5,7 @@
 import { useSyncExternalStore } from 'react'
 import { duration } from '../motion'
 import { ease, zoomAt, zoomBy, type Camera, type Point, type Viewport } from './camera'
+import { flying, type Swing } from './flight'
 
 export interface Open {
   node: string
@@ -19,6 +20,11 @@ export interface Open {
    * it unseen, and closing before then takes the camera back to it.
    */
   back?: Camera
+  /**
+   * On the 2D canvas, the flight and tilt the focus view swings through. Its depth then runs evenly with time, both ways,
+   * and the canvas eases the flight and the tilt each in its part of it (flight.ts).
+   */
+  swing?: Swing
 }
 
 /** A picture or frame flashing once to say "here": `n` tells one flash of the same thing from the next. */
@@ -221,24 +227,36 @@ export class View {
    * `back` is the canvas's camera when the camera now is another, such as an edit's: see `Open.back`.
    */
   openDepth(node: string, layer: number, ms = 460, back?: Camera): void {
+    this.#openDepth(node, layer, ms, back)
+  }
+
+  /**
+   * Flies the 2D canvas's camera into picture `node`'s focus view and tilts it there, as `swing` times it; `back` as
+   * `openDepth`'s.
+   */
+  openFocus(node: string, swing: Swing, back?: Camera): void {
+    this.#openDepth(node, 0, swing.fly + swing.tilt, back, swing)
+  }
+
+  #openDepth(node: string, layer: number, ms: number, back?: Camera, swing?: Swing): void {
     cancelAnimationFrame(this.#slide)
     const again = this.open?.node === node ? this.open : null
     const start = again?.depth ?? 0
     const behind = back ?? again?.back
-    this.open = { node, depth: start, focus: layer, layer, ...(behind && { back: behind }) }
+    this.open = { node, depth: start, focus: layer, layer, ...(behind && { back: behind }), ...(swing && { swing }) }
     this.#emit()
     this.#tween(
       ms * (1 - start),
-      true,
+      swing ?? true,
       () => start,
       (from, k) => {
         if (this.open) this.open = { ...this.open, depth: from + (1 - from) * k }
       },
       () => {
         if (!this.open?.back) return
-        const { node, depth, focus, layer, back } = this.open
-        this.camera = back
-        this.open = { node, depth, focus, layer }
+        const { back: _, ...open } = this.open
+        this.camera = this.open.back
+        this.open = open
       },
     )
   }
@@ -262,18 +280,19 @@ export class View {
 
   /**
    * Swings the camera back out of the open picture's depth, onto the flat camera `onto` if given, else onto the canvas's
-   * camera behind it (`Open.back`), else staying where it is.
+   * camera behind it (`Open.back`), else staying where it is. A focus view swings back out in as long as it took to
+   * swing in, unless `ms` says otherwise.
    */
-  closeDepth(ms = 340, now = false, onto?: Camera): void {
+  closeDepth(ms?: number, now = false, onto?: Camera): void {
     if (!this.open) return
     if (!now && this.beforeClose?.()) return
     cancelAnimationFrame(this.#slide)
-    const start = this.open.depth
+    const { depth: start, swing } = this.open
     const from = this.camera
     const to = onto ?? this.open.back
     this.#tween(
-      ms * start,
-      true,
+      (ms ?? (swing ? swing.fly + swing.tilt : 340)) * start,
+      swing ?? true,
       () => start,
       (depth, k) => {
         if (this.open) this.open = { ...this.open, depth: depth * (1 - k) }
@@ -285,18 +304,24 @@ export class View {
     )
   }
 
-  /** A `flight` takes the camera somewhere else; a plain glide is a nudge where it already is, however long it takes. */
-  #tween<T>(ms: number, flight: boolean, init: () => T, step: (from: T, k: number) => void, done?: () => void): void {
+  /**
+   * A `flight` takes the camera somewhere else; a plain glide is a nudge where it already is, however long it takes. A
+   * focus view's `Swing` runs evenly, as its parts are eased each on its own, and is a flight only while it flies.
+   */
+  #tween<T>(ms: number, flight: boolean | Swing, init: () => T, step: (from: T, k: number) => void, done?: () => void): void {
     this.#land(false)
     cancelAnimationFrame(this.#animation)
     this.#zoomGoal = null
     const from = init()
     const t0 = performance.now()
     const length = duration('glide', Math.max(0, ms))
-    if (flight) this.flight = length
+    const swing = typeof flight === 'boolean' ? null : flight
+    const flown = swing ? (length * swing.fly) / (swing.fly + swing.tilt) : 0
+    if (flight === true) this.flight = length
     const frame = (now: number) => {
       const t = length === 0 ? 1 : Math.min(1, (now - t0) / length)
-      step(from, ease(t))
+      step(from, swing ? t : ease(t))
+      if (swing) this.flight = flying(swing, this.open?.depth ?? 0) ? flown : 0
       if (t >= 1) {
         done?.()
         this.flight = 0

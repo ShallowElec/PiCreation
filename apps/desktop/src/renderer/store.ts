@@ -129,7 +129,14 @@ export interface State {
    */
   inspectorFolded: boolean
   foldedSections: readonly string[]
+  /** On the 2D canvas, the picture being edited and the step chosen on its timeline, as the canvas last drew. */
+  edited: { node: string; step: string | null } | null
+  /** The edit tool the tool rail asked for, which the editor chooses a step for, adding one if none has it; null once done. */
+  pickTool: RailTool | null
 }
+
+/** The edit tools of the 2D canvas's tool rail: three ways to draw a mask, and the crop, the extended edges and the trim. */
+export type RailTool = 'brush' | 'lasso' | 'object' | 'crop' | 'pad' | 'trim'
 
 export interface SentPrompt {
   turn: string
@@ -247,6 +254,8 @@ export class Store {
       tool: 'select',
       inspectorFolded: false,
       foldedSections: [],
+      edited: null,
+      pickTool: null,
     }
   }
 

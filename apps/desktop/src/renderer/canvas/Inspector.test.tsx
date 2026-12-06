@@ -313,3 +313,70 @@ it('an older result chosen in a picture’s focus view is made the current one a
   await page.click('用这一张')
   expect(execute.mock.calls).toEqual([[{ command: 'node.setParams', args: { id: 'n1', params: { current: 0 } } }]])
 })
+
+it('an edit step chosen in a focus view shows its settings in the inspector, which change the step', async () => {
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([])
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const step = { id: 's', on: true, kind: 'test.steps:instruct', version: 1, settings: { instruction: '' } }
+  const node = picture('n1')
+  const kind = {
+    kind: 'editSteps',
+    plugin: 'test.steps',
+    id: 'instruct',
+    enabled: true,
+    data: {
+      name: '按描述修改',
+      hue: 0,
+      version: 1,
+      media: ['image'],
+      needs: [],
+      defaults: step.settings,
+      settings: { instruction: { type: 'text', title: '修改', placeholder: '要改成什么' } },
+    },
+  } as unknown as Contribution
+  const store = storeWith([{ ...node, params: { ...node.params, steps: [step] } } as typeof node], [kind])
+  const page = mount(
+    <Inspector
+      store={store}
+      inspected={{ kind: 'step', id: 'n1', step: 's' }}
+      tiers={new CardTiers()}
+      actions={actions}
+      picks={{}}
+      setPicks={none}
+      sweep={none}
+      deselect={none}
+      editStep={none}
+    />,
+  )
+  await page.type('要改成什么', '换成雪天')
+  const said = page.said()
+  // A description is sent once it is left: here, as the inspector closes.
+  page.show(null)
+  expect({ said, sent: execute.mock.calls.at(-1)?.[0] }).toEqual({
+    said: expect.arrayContaining(['关闭这一步', '编辑这一步']),
+    sent: expect.objectContaining({
+      command: 'image.setSteps',
+      args: { id: 'n1', steps: [{ ...step, settings: { instruction: '换成雪天' } }] },
+    }),
+  })
+})
+
+it('an older result’s recipe in the inspector marks what it was made with differently from the current one', () => {
+  const node = picture('n1')
+  const result = (seed: number, prompt: string) => ({
+    asset: `${String(seed).repeat(64)}.png`,
+    width: 4,
+    height: 3,
+    made: { recipe: made({ prompt }), inputs: [], seed },
+  })
+  const results = [result(8, '雪山'), result(7, '海边的灯塔')]
+  const page = mount(
+    inspector(storeWith([{ ...node, params: { ...node.params, results, current: 1 } }]), {
+      kind: 'focus',
+      id: 'n1',
+      card: { kind: 'result', index: 0, aspect: 0.75 },
+    }),
+  )
+  const marked = page.tagged('span').filter((a) => a.class?.split(' ').includes('differs'))
+  expect(marked.map((a) => a.title)).toEqual(['描述不同', '种子：8 → 7'])
+})

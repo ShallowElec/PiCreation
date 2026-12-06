@@ -334,6 +334,11 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   useLayoutEffect(() => {
     store.set({ focus: { depth: inDepth, library: inLibrary, selection: anySelected, edit: inEdit, mask: inMask, review: inReview } })
   }, [store, inDepth, inLibrary, anySelected, inEdit, inMask, inReview])
+  // The 2D canvas's tool rail holds the edit tools for the picture edited and its step chosen.
+  const [editedNode, editedStep] = [canvas2d ? (editing?.node ?? null) : null, editing?.step ?? null]
+  useLayoutEffect(() => {
+    store.set({ edited: editedNode === null ? null : { node: editedNode, step: editedStep } })
+  }, [store, editedNode, editedStep])
   const keymap = useKeymap(store)
   const context = useWhenContext(store)
   const keys = keyHandlers({
@@ -486,21 +491,28 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     return rect && cardBox(rect, tiers.of(id) ?? 'full')
   }
   const focusCard = inFocus && focus.choice ? focus.groups[focus.choice.group]?.cards[focus.choice.card] : undefined
+  // On the 2D canvas the step chosen in the editor has its settings in the inspector, as in the focus view; a phone's
+  // inspector is a sheet that would cover the timeline, so there they stay over it.
+  const stepInspected = canvas2d && !narrow && !!editing?.step
   const inspected: Inspected | null = inFocus
-    ? focusCard && focusCard.kind !== 'plugin'
-      ? { kind: 'focus', id: focus.id, card: focusCard }
-      : { kind: 'picture', id: focus.id }
-    : !selectionShown
-      ? null
-      : solo
-        ? { kind: 'picture', id: solo }
-        : frame
-          ? { kind: 'frame', id: frame.node.id, name: frame.f.name, members }
-          : pictures.length >= 2
-            ? { kind: 'pictures', ids: pictures }
-            : null
+    ? focusCard?.kind === 'step'
+      ? { kind: 'step', id: focus.id, step: focusCard.step }
+      : focusCard && focusCard.kind !== 'plugin'
+        ? { kind: 'focus', id: focus.id, card: focusCard }
+        : { kind: 'picture', id: focus.id }
+    : stepInspected && editing?.step
+      ? { kind: 'step', id: editing.node, step: editing.step }
+      : !selectionShown
+        ? null
+        : solo
+          ? { kind: 'picture', id: solo }
+          : frame
+            ? { kind: 'frame', id: frame.node.id, name: frame.f.name, members }
+            : pictures.length >= 2
+              ? { kind: 'pictures', ids: pictures }
+              : null
   const toolbar =
-    gesture || !inspected || inFocus ? null : inspected.kind === 'picture' ? (
+    gesture || !inspected || inFocus || inspected.kind === 'step' ? null : inspected.kind === 'picture' ? (
       <SelectionToolbar view={view} box={() => cardOf(inspected.id)}>
         <PictureTools store={store} id={inspected.id} verbs={verbsOf(inspected.id)} />
       </SelectionToolbar>
@@ -703,7 +715,12 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
           setPicks={(id, also) => setPicks((p) => ({ ...p, [id]: also }))}
           sweep={sweep}
           deselect={() => {
-            // In a focus view, from a card chosen back to the picture, and from the picture back to the canvas.
+            // In a focus view, from a card chosen back to the picture, and from the picture back to the canvas; in the
+            // editor, from the step back to the picture as made.
+            if (stepInspected) {
+              chooseStep(null)
+              return
+            }
             if (inFocus) {
               if (focus.choice) focus.choose(null)
               else view.closeDepth()
@@ -713,6 +730,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
             setEdgeSelected(null)
           }}
           {...(inFocus && { editStep: (step: string) => enterEdit(focus.id, step) })}
+          {...(stepInspected && { onHold: edit.holdCompare })}
         />
       )}
       {popped && popRect && (
@@ -774,6 +792,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         mapPictures={mapPictures}
         mapFrames={scene.map.frames}
         editing={editing}
+        stepSettings={!stepInspected}
         onStep={chooseStep}
         onHold={edit.holdCompare}
         exitEdit={exitEdit}

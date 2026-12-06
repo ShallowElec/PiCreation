@@ -383,6 +383,49 @@ export const Frame = () => (
   </Icon>
 )
 
+/** A letter T: a description, the words a picture is made from. */
+export const Text = () => (
+  <Icon>
+    <path d="M5.5 6.5V5h13v1.5M12 5v14M9.5 19h5" />
+  </Icon>
+)
+
+/** A die showing five: the seed a run draws. */
+export const Dice = () => (
+  <Icon>
+    <rect x="4" y="4" width="16" height="16" rx="3.5" />
+    <circle cx="8.5" cy="8.5" r="0.6" fill="currentColor" />
+    <circle cx="15.5" cy="8.5" r="0.6" fill="currentColor" />
+    <circle cx="12" cy="12" r="0.6" fill="currentColor" />
+    <circle cx="8.5" cy="15.5" r="0.6" fill="currentColor" />
+    <circle cx="15.5" cy="15.5" r="0.6" fill="currentColor" />
+  </Icon>
+)
+
+/** Two corner brackets crossing: keep a part of the picture. */
+export const Crop = () => (
+  <Icon>
+    <path d="M7 3.5V17h13.5M3.5 7H17v13.5" />
+  </Icon>
+)
+
+/** A frame with arrows out of it: extend the picture past its edges. */
+export const Expand = () => (
+  <Icon>
+    <rect x="8" y="8" width="8" height="8" rx="1.5" />
+    <path d="M12 2.5v3M10.5 4 12 2.5 13.5 4M12 21.5v-3M10.5 20l1.5 1.5 1.5-1.5M2.5 12h3M4 10.5 2.5 12 4 13.5M21.5 12h-3M20 10.5l1.5 1.5-1.5 1.5" />
+  </Icon>
+)
+
+/** Scissors: cut a video down to a part of it. */
+export const Scissors = () => (
+  <Icon>
+    <circle cx="6.5" cy="7" r="2.5" />
+    <circle cx="6.5" cy="17" r="2.5" />
+    <path d="M8.6 8.4 20 17M8.6 15.6 20 7" />
+  </Icon>
+)
+
 /** Four tiles in a grid: lay things out again in order. */
 export const Tidy = () => (
   <Icon>

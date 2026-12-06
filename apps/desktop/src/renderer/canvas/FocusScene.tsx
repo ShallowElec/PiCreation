@@ -7,7 +7,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { ProjectDocument } from '@picreation/core'
 import { assetUrl, thumbUrl, type Contribution } from '@picreation/kernel/shared/api'
-import { currentResult, readImage, roleName, shownResult, stepChain, stillOf } from '@picreation/kernel/shared/image'
+import { currentResult, readImage, roleName, shownResult, stepChain, stillOf, type ImageParams } from '@picreation/kernel/shared/image'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { steppedWidth } from '@picreation/kernel/shared/thumbs'
 import * as act from '../actions'
@@ -15,8 +15,11 @@ import { motionOff } from '../motion'
 import { PluginMount } from '../plugins/PluginMount'
 import { useWhenContext, visible } from '../registry'
 import { useStore, type Store } from '../store'
+import * as icon from '../icons'
+import { modelTitle } from '../labels'
 import { CountBadge } from '../ui/labels'
 import type { Rect } from './camera'
+import { diffChips, diffLine, diffName, differences, type DiffKind } from './differences'
 import type { StepKinds } from './EditLayer'
 import {
   cardKey,
@@ -138,6 +141,47 @@ export function focusKeysOf(focus: FocusView, { mayEdit, edit }: { mayEdit: bool
       else if (card?.kind === 'step') edit(focus.id, card.step)
     },
   }
+}
+
+const DIFF_ICON: Record<DiffKind, () => ReactNode> = {
+  prompt: icon.Text,
+  model: icon.Models,
+  seed: icon.Dice,
+  size: icon.Viewfinder,
+  inputs: icon.Link,
+  settings: icon.Settings,
+}
+
+/**
+ * The chips on an older result's corner for what it was made with differently from the current result, at most three;
+ * every difference, with its value then and now, on hover.
+ */
+function DiffChips({ store, doc, p, index }: { store: Store; doc: ProjectDocument; p: ImageParams; index: number }) {
+  // The models' names only label the hover, so they are read as they are, not followed: the scene draws again for none.
+  const { backend, models } = store.state
+  const diffs = differences(p.results[index], p.results[p.current], {
+    model: (r) => modelTitle(backend, models.models, r),
+    node: (n) => readImage(doc.nodes[n])?.name ?? '未命名',
+  })
+  if (!diffs.length) return null
+  return (
+    <span className="focus-diffs" title={diffs.map(diffLine).join('\n')} aria-label={`不同：${diffs.map(diffLine).join('；')}`}>
+      {diffChips(diffs).map((chip) => {
+        if ('more' in chip)
+          return (
+            <span key="more" className="focus-diff">
+              +{chip.more}
+            </span>
+          )
+        const Icon = DIFF_ICON[chip.kind]
+        return (
+          <span key={chip.kind} className="focus-diff" aria-label={diffName[chip.kind]}>
+            <Icon />
+          </span>
+        )
+      })}
+    </span>
+  )
 }
 
 /** World px at a picture 420 wide that the chosen card stands forward of its place, tilted, so it reads as picked up. */
@@ -310,7 +354,8 @@ export const FocusScene = memo(function FocusScene({
           const picked = choice?.group === g && choice.card === i
           const { label, body, tab, hue, name } = face(card, at)
           const lift = picked && focus.frame.tilted ? LIFT * u : 0
-          // An older result's tab is its number, on the chosen one only, so the stacked tabs never overlap.
+          // An older result's tab is its number, on the chosen one only, so the stacked tabs never overlap; the chips for
+          // what differs stand beside it, on every one, at its corner the cards in front leave showing.
           const tabbed = tab ?? (picked && card.kind === 'result' ? label : null)
           return (
             <div
@@ -324,7 +369,14 @@ export const FocusScene = memo(function FocusScene({
               onClick={() => choose({ group: g, card: i })}
             >
               {body}
-              {tabbed && <span className="focus-tab">{tabbed}</span>}
+              {card.kind === 'result' ? (
+                <span className="focus-corner">
+                  <DiffChips store={store} doc={doc} p={p} index={card.index} />
+                  {tabbed && <span className="focus-tab">{tabbed}</span>}
+                </span>
+              ) : (
+                tabbed && <span className="focus-tab">{tabbed}</span>
+              )}
               {name && <span className="focus-name">{name}</span>}
               {picked && open && ring(`${g}:${i}`)}
             </div>
