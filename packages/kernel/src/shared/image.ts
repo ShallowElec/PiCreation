@@ -6,6 +6,7 @@
  */
 import { equal, type EdgeRecord, type NodeRecord, type ProjectDocument } from '@picreation/core'
 import type { BackendCatalog, Capability, Choice, Cost, MediaKind, ModelChoice, ModelRef } from '@picreation/plugin-api'
+import type { FieldTitles } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
 import type { BackendInfo, BackendSummary, Offers } from './api'
 import { chain, costSchema, outputSchema, shown, stepSchema, type Link, type Output } from './steps'
@@ -143,6 +144,31 @@ export const recipeSchema = z.object({
   refs: z.array(modelRefSchema).default([]),
 })
 export type Recipe = z.infer<typeof recipeSchema>
+
+/** The recipe's fields by the names the inspector shows, so that a recipe that does not fit says where in those words. */
+export const RECIPE_TITLES = {
+  output: '生成',
+  prompt: '描述',
+  negative: '不要出现',
+  model: '模型',
+  tier: '档位',
+  loras: { title: 'LoRA', fields: { id: '模型', strength: '强度' } },
+  sampler: '采样器',
+  scheduler: '调度器',
+  vae: 'VAE',
+  steps: '步数',
+  cfg: '引导',
+  shift: '偏移',
+  seed: '种子',
+  width: '宽度',
+  height: '高度',
+  count: '张数',
+  duration: '时长',
+  fps: '帧率',
+  strength: '重绘强度',
+  control: { title: '构图控制', fields: { adapter: '适配器', kind: '依据', strength: '强度', start: '开始', end: '结束' } },
+  refs: '缺少的模型',
+} satisfies FieldTitles & Record<keyof Recipe, FieldTitles[string]>
 
 /**
  * A picture in the project's assets/ folder: the SHA-256 of its bytes and its format. Checked here too, so an id from a

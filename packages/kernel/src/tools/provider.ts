@@ -4,6 +4,7 @@
  * They are offered to the built-in agent only, as is all of this path: a draft leads to a plugin that spends money.
  */
 import { KINDS, type Contributes } from '@picreation/plugin-api'
+import { IN_ENGLISH } from '@picreation/plugin-api/issues'
 import { TEMPLATE_FILTER, TEMPLATE_FILTERS, TEMPLATE_EXPRESSION } from '@picreation/plugin-api/template'
 import { PICTURE_PARTS, readProvider, TEMPLATE_VARIABLES, type ProviderDefinition } from '@picreation/provider-kit/definition'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -243,8 +244,8 @@ interface DraftArgs {
 
 /** The draft `args` make, or what is wrong with them, each issue naming where. */
 function draftOf(args: DraftArgs): { draft: ProviderDraft } | { issues: string[] } {
-  const read = readProvider(args.definition)
-  const declared = KINDS.credentials.schema.safeParse(args.credentials)
+  const read = readProvider(args.definition, IN_ENGLISH)
+  const declared = KINDS.credentials.schema.safeParse(args.credentials, IN_ENGLISH)
   if (!read.ok || !declared.success)
     return {
       issues: [

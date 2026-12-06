@@ -11,6 +11,7 @@
  * that has no value never holds.
  */
 import { z } from 'zod'
+import { explainIssues } from '../issues'
 import { TEMPLATE_EXPRESSION, TEMPLATE_FILTER, TEMPLATE_FILTERS } from '../template'
 import { httpsUrl, jsonFiles, pluginImage } from './kind'
 
@@ -311,7 +312,7 @@ export type SiteLookup = z.infer<typeof lookup>
 /** A site file read and checked, or why it cannot be used. */
 export function readSite(json: unknown): { ok: true; site: Site } | { ok: false; reason: string } {
   const parsed = siteSchema.safeParse(json)
-  return parsed.success ? { ok: true, site: parsed.data } : { ok: false, reason: z.prettifyError(parsed.error) }
+  return parsed.success ? { ok: true, site: parsed.data } : { ok: false, reason: explainIssues(parsed.error) }
 }
 
 /** Model site rules, one JSON file each (read with `readSite`). */

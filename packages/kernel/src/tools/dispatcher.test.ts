@@ -1,5 +1,6 @@
 import type { Actor, Effect } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
+import { chineseIssues } from '@picreation/plugin-api/issues'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -392,6 +393,19 @@ describe('Dispatcher', () => {
     expect({ ran, asked }).toEqual({ ran: [], asked: [] })
     await call('fetch_model', {}, { admin: true })
     expect(asked).toEqual([expect.objectContaining({ scope: 'admin' })])
+  })
+
+  it('words wrong arguments in English for the model, though the kernel words zod in Chinese for people', async () => {
+    chineseIssues()
+    try {
+      const { call } = await setup()
+      expect(await call('look', { page: 0 })).toMatchObject({
+        isError: true,
+        text: 'Wrong arguments for look:\n✖ Too small: expected number to be >=1\n  → at page',
+      })
+    } finally {
+      z.config(z.locales.en())
+    }
   })
 
   it('offers a tool only to its audience', async () => {

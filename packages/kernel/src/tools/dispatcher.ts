@@ -6,6 +6,7 @@
  */
 import type { Actor, Effect } from '@picreation/core'
 import type { Cost } from '@picreation/plugin-api'
+import { IN_ENGLISH } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
 import type { AskVia } from '../ask'
 import type { Grants } from '../permissions'
@@ -152,7 +153,7 @@ export class Dispatcher {
       throw new KernelError('forbidden', `${name} reaches this machine and the app, which this connection may not do.`)
     const session = this.#options.session()
     const handles = this.#handlesOf(session, caller.actor)
-    const parsed = def.input.safeParse(resolveHandles(registry.marked(def), rawArgs, handles))
+    const parsed = def.input.safeParse(resolveHandles(registry.marked(def), rawArgs, handles), IN_ENGLISH)
     if (!parsed.success) throw new KernelError('invalid', `Wrong arguments for ${name}:\n${z.prettifyError(parsed.error)}`)
     const args = parsed.data
     const plan = caller.turn === undefined ? undefined : this.#options.plans.of(session, caller.actor, caller.turn)

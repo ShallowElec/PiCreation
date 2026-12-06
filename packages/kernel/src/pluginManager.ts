@@ -6,19 +6,21 @@ import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import type { AgentSecrets } from '@picreation/agent'
 import type { Invocation, Outcome } from '@picreation/core'
-import type {
-  CheckResult,
-  Cost,
-  DownloadInfo,
-  JobState,
-  Json,
-  Kind,
-  Made,
-  Manifest,
-  ModelEntry,
-  Progress,
-  RequestDescription,
+import {
+  settingValueSchema,
+  type CheckResult,
+  type Cost,
+  type DownloadInfo,
+  type JobState,
+  type Json,
+  type Kind,
+  type Made,
+  type Manifest,
+  type ModelEntry,
+  type Progress,
+  type RequestDescription,
 } from '@picreation/plugin-api'
+import { explainIssues } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
 import { nothing, type BackendCalls, type Backends, type DeclaredBackend, type PluginCredentials } from './backend'
 import type { Components } from './components'
@@ -938,13 +940,9 @@ export class PluginManager {
     this.#ownersOnly()
     const setting = this.#o.contributions.get('settings', plugin, key)?.data
     if (!setting) throw new KernelError('not-found', `no setting ${key} in ${plugin}`)
-    const ok =
-      setting.type === 'file'
-        ? typeof value === 'string'
-        : setting.type === 'choice'
-          ? setting.options.some((o) => o.value === value)
-          : Array.isArray(value) && value.every((v) => typeof v === 'string')
-    if (!ok) throw new KernelError('invalid', `setting ${key} does not take ${JSON.stringify(value)}`)
+    // Checked under its key, so that the refusal names the setting by its title.
+    const read = z.strictObject({ [key]: settingValueSchema(setting) }).safeParse({ [key]: value })
+    if (!read.success) throw new KernelError('invalid', explainIssues(read.error, { [key]: setting.title }))
     const { prefs } = this.#o
     const values = { ...prefs.value.plugins?.[plugin], [key]: value }
     await prefs.update({ plugins: { ...prefs.value.plugins, [plugin]: values } })

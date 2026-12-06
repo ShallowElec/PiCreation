@@ -5,6 +5,7 @@
  * missing or off, and the page shows it as a card that says so.
  */
 import type { Change, EdgeRecord, NodeRecord, ProjectDocument } from '@picreation/core'
+import { explainIssues } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
 import type { Contribution } from './shared/api'
 import { APP, typeOf } from './shared/nodeTypes'
@@ -59,8 +60,7 @@ export class NodeTypes {
     if (at < def.version && def.migrate) return `这个${def.name}的参数还是旧版本的`
     const parsed = def.params.safeParse(node.params)
     if (parsed.success) return null
-    const issue = parsed.error.issues[0]
-    return `${def.name}的参数不对：${issue?.path.join('.') ?? ''} ${issue?.message ?? ''}`.trim()
+    return `${def.name}的参数不对：${explainIssues({ issues: parsed.error.issues.slice(0, 1) })}`
   }
 
   /**
