@@ -1,7 +1,15 @@
 /** Commands the app adds to the core's: edits to pictures, and edits of several records that undo as one step. */
-import { CommandError, defineCommand } from '@picreation/core'
+import { CommandError, defineCommand, type Transaction } from '@picreation/core'
 import { z } from 'zod'
 import { readImage } from './shared/image'
+
+/** Puts `recipe`'s fields over those of picture `id`'s recipe as the kernel's document has it, and names it `name` if given. */
+function mergeRecipe(tx: Transaction, id: string, recipe: Record<string, unknown>, name?: string): void {
+  const node = tx.node(id)
+  const p = readImage(node)
+  if (!p?.recipe) throw new CommandError('this picture has no recipe')
+  tx.put('nodes', { ...node, params: { ...node.params, recipe: { ...p.recipe, ...recipe }, ...(name === undefined ? {} : { name }) } })
+}
 
 /**
  * Changes some fields of a picture's recipe and keeps the rest as they are in the kernel's document, so two quick edits made
@@ -13,10 +21,18 @@ const setRecipe = defineCommand({
   effect: 'edit',
   args: z.strictObject({ id: z.string(), recipe: z.record(z.string(), z.json()), name: z.string().optional() }),
   run(tx, { id, recipe, name }) {
-    const node = tx.node(id)
-    const p = readImage(node)
-    if (!p?.recipe) throw new CommandError('this picture has no recipe')
-    tx.put('nodes', { ...node, params: { ...node.params, recipe: { ...p.recipe, ...recipe }, ...(name === undefined ? {} : { name }) } })
+    mergeRecipe(tx, id, recipe, name)
+  },
+})
+
+/** Changes fields of several pictures' recipes, each as `image.setRecipe` does, as one undo step: an edit of a selection. */
+const setRecipes = defineCommand({
+  id: 'image.setRecipes',
+  title: '修改配方',
+  effect: 'edit',
+  args: z.strictObject({ items: z.array(z.strictObject({ id: z.string(), recipe: z.record(z.string(), z.json()) })).min(1) }),
+  run(tx, { items }) {
+    for (const { id, recipe } of items) mergeRecipe(tx, id, recipe)
   },
 })
 
@@ -123,4 +139,4 @@ const rewire = defineCommand({
   },
 })
 
-export const appCommands = [setRecipe, setSteps, chooseVariant, paste, rewire, like]
+export const appCommands = [setRecipe, setRecipes, setSteps, chooseVariant, paste, rewire, like]

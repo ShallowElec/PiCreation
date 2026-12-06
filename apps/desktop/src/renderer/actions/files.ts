@@ -8,7 +8,7 @@ import { editStepsOf } from '../registry'
 import { pickPath, shell } from '../shell'
 import type { Store } from '../store'
 import { toast } from '../toast'
-import { send } from './commands'
+import { failed, send } from './commands'
 import { pngOf } from './incoming'
 import { projects } from './projects'
 
@@ -48,23 +48,34 @@ export function download(url: string, name = ''): void {
   link.click()
 }
 
-/** Saves the recipes of the pictures among `ids` as a recipe file; imported pictures have none and are left out. */
-export function exportRecipeFile(store: Store, ids: string[]): void {
-  const { doc, backend, project, contributions } = store.state
+/** The recipe file of the pictures among `ids`, or null, said in a toast, when all are imported and have no recipe. */
+function recipesOf(store: Store, ids: string[]) {
+  const { doc, backend, contributions } = store.state
   const steps = editStepsOf(contributions.entries)
   const file = recipeFile(doc, ids, backend.models, (kind) => {
     const step = steps.get(kind)
     return step ? assetFields(step.data) : []
   })
-  if (!file) {
-    toast('所选的图都是导入的图，没有配方可导出')
-    return
-  }
+  if (!file) toast('所选的图都是导入的图，没有配方')
+  return file
+}
+
+/** Saves the recipes of the pictures among `ids` as a recipe file; imported pictures have none and are left out. */
+export function exportRecipeFile(store: Store, ids: string[]): void {
+  const file = recipesOf(store, ids)
+  if (!file) return
+  const { project } = store.state
   const url = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' }))
   download(url, `${file.pictures.length === 1 ? (file.pictures[0]?.name ?? '') : project.name}${RECIPE_EXTENSION}`)
   // The download has its own copy once it starts; the address is only needed until then.
   setTimeout(() => URL.revokeObjectURL(url), 60_000)
   toast(`已导出 ${file.pictures.length} 张图的配方`)
+}
+
+/** Puts the recipe file of the pictures among `ids` on the clipboard as text, which a paste here brings back as new pictures. */
+export function copyRecipes(store: Store, ids: string[]): void {
+  const file = recipesOf(store, ids)
+  if (file) void navigator.clipboard.writeText(JSON.stringify(file)).then(() => toast(`已复制 ${file.pictures.length} 张图的配方`), failed)
 }
 
 /** Lets the user choose one file; null when they cancel. In the desktop app the chooser is the system's own. */

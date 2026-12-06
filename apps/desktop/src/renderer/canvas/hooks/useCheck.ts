@@ -1,6 +1,6 @@
-import type { CheckResult } from '@picreation/plugin-api'
+import type { CheckResult, Cost } from '@picreation/plugin-api'
 import type { BackendInfo } from '@picreation/kernel/shared/api'
-import { fitChange, inputEdges, placeOf, readImage } from '@picreation/kernel/shared/image'
+import { fitChange, inputEdges, placeOf, readImage, sumCosts } from '@picreation/kernel/shared/image'
 import { useEffect, useState } from 'react'
 import type * as act from '../../actions'
 import { api } from '../../bridge'
@@ -70,5 +70,48 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` holds what the checks depend on
   }, [key, id])
+  return result
+}
+
+/**
+ * What running each of pictures `ids` once, as it is, would take and cost all together, as their 全部生成 does: the
+ * backends' checks summed, a picture's cost times how many it makes. Null until they have answered; a picture without a
+ * recipe, or one its backend would not run, adds nothing, as its own run reports what keeps it from running.
+ */
+export function useEstimate(store: Store, ids: readonly string[]): { seconds?: number; costs: Cost[] } | null {
+  const doc = useStore(store, (s) => s.doc)
+  const backend = useStore(store, (s) => s.backend)
+  const recipes = ids.flatMap((id) => {
+    const recipe = readImage(doc.nodes[id])?.recipe
+    return recipe ? [{ id, recipe }] : []
+  })
+  const key = JSON.stringify(
+    recipes.map(({ id, recipe }) => [
+      id,
+      recipe,
+      inputEdges(doc, id).map((e) => [e.role, e.edge.from.node]),
+      placesKey(backend, [recipe.model]),
+    ]),
+  )
+  const [result, setResult] = useState<{ seconds?: number; costs: Cost[] } | null>(null)
+  useEffect(() => {
+    if (!recipes.length) return
+    let live = true
+    const timer = setTimeout(() => {
+      void Promise.allSettled(recipes.map(({ id }) => api.check(id))).then((settled) => {
+        const fine = settled.flatMap((s, i) =>
+          s.status === 'fulfilled' && s.value.ok ? [{ ...s.value, count: recipes[i]?.recipe.count ?? 1 }] : [],
+        )
+        const timed = fine.flatMap((c) => c.seconds ?? [])
+        const costs = sumCosts(fine.flatMap(({ cost, count }) => (cost ? [{ ...cost, amount: cost.amount * count }] : [])))
+        if (live) setResult({ ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}), costs })
+      })
+    }, CHECK_AFTER_MS)
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` holds what the checks depend on
+  }, [key])
   return result
 }

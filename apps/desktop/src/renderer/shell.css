@@ -7327,6 +7327,11 @@ button.first-run-row {
   animation: menu-up var(--sr-quick) var(--sr-drift) both;
 }
 
+.menu.up.opens-down {
+  top: calc(100% + 8px);
+  bottom: auto;
+}
+
 @keyframes menu-up {
   from {
     opacity: 0;

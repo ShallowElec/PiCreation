@@ -54,6 +54,7 @@ const picture = (id: string, recipe = made()) => ({
 const storeWith = (nodes: ReturnType<typeof picture>[], entries: Contribution[] = [], info = backend) =>
   new Store(
     {
+      project: { name: '海', dir: '/projects/sea' },
       document: { nodes: Object.fromEntries(nodes.map((n) => [n.id, n])), edges: {} },
       rev: 0,
       runs: [],
@@ -77,12 +78,12 @@ const inspector = (store: Store, inspected: Inspected, tiers = new CardTiers()) 
 )
 
 /** Picture `n1` selected on the 2D canvas: its card, and the inspector beside it. */
-function selectedCard() {
+function selectedCard(info = backend) {
   const node = picture('n1')
   const p = readImage(node)
   if (!p) throw new Error('not a picture')
   const item: Picture = { node, p, rect: nodeRect(node, p), frame: undefined }
-  const store = storeWith([node])
+  const store = storeWith([node], [], info)
   const view = new View()
   const tiers = new CardTiers()
   const selected = new Set(['n1'])
@@ -94,7 +95,7 @@ function selectedCard() {
         tiers={tiers}
         doc={store.state.doc}
         runs={new Map()}
-        backend={backend}
+        backend={info}
         items={[item]}
         cards={[]}
         rectOf={() => item.rect}
@@ -126,16 +127,31 @@ function selectedCard() {
 }
 
 it.each([
-  ['on its card, drawn in full', 1, { runs: 1, onCard: 1 }],
-  ['in the inspector, once its card steps down to compact', 0.5, { runs: 1, onCard: 0 }],
+  ['on its card, drawn in full, the foot only saying what a run takes', 1, { runs: 1, onCard: true }],
+  ['in the inspector, once its card steps down to compact', 0.5, { runs: 1, onCard: false }],
 ])('the one picture selected has one run button: %s', async (_, z, where) => {
   const { page, view } = selectedCard()
   await page.settle(() => view.setCamera({ x: 0, y: 0, z }))
   await page.settle(() => vi.advanceTimersByTime(120))
   expect({
     runs: page.said().filter((b) => b.includes('再生成一张')).length,
-    onCard: page.tagged('button').filter((a) => a.class === 'card2d-run').length - page.tagged('footer').length,
+    onCard: page.tagged('span').some((a) => a.class === 'inspector-summary'),
   }).toEqual(where)
+})
+
+/** Model `m`, which this machine's one backend offers. */
+const offered = {
+  models: [{ id: 'm', name: 'SDXL', tiers: [''], capabilities: ['text-to-image'], backend: 'a' }],
+  backends: [{ id: 'a', name: '本机', ready: true }],
+  runsOn: {},
+} as unknown as BackendInfo
+
+it('the foot says what a run takes while the run button is on the card', async () => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 8 })
+  const { page } = selectedCard(offered)
+  await page.settle()
+  await page.settle(() => vi.advanceTimersByTime(400))
+  expect(page.tagged('span').some((a) => a.class === 'inspector-summary') && page.text().includes('约 8 秒')).toBe(true)
 })
 
 /** Picture `n1` in the inspector, its card too small for its run button, with model `m` offered in two places, neither chosen yet. */
@@ -207,6 +223,31 @@ it('⋯ on the one picture selected lists what plugins put in node.bar, and runs
   await page.click('更多')
   await page.click('水平翻转')
   expect(run.mock.calls).toEqual([['test.flip.flip']])
+})
+
+it('several pictures that differ in 张数 say 混合 there, and a count picked is set on all of them in one step', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const page = mount(inspector(storeWith([picture('a'), picture('b', made({ count: 3 }))]), { kind: 'pictures', ids: ['a', 'b'] }))
+  await page.settle()
+  const mixed = page.said().filter((b) => b === '混合').length
+  await page.click('混合')
+  await page.click('2 张')
+  expect([mixed, execute.mock.calls]).toEqual([
+    1,
+    [
+      [
+        {
+          command: 'image.setRecipes',
+          args: {
+            items: [
+              { id: 'a', recipe: { count: 2 } },
+              { id: 'b', recipe: { count: 2 } },
+            ],
+          },
+        },
+      ],
+    ],
+  ])
 })
 
 it('an older result chosen in a picture’s focus view is made the current one again by 用这一张', async () => {

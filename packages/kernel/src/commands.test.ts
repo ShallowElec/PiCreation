@@ -1,7 +1,7 @@
 import { builtinCommands, CommandBus, type ProjectDocument } from '@picreation/core'
 import { describe, expect, it } from 'vitest'
 import { appCommands } from './commands'
-import { IMAGE, projectCost, readImage, shownResult, type ImageParams } from './shared/image'
+import { defaultRecipe, IMAGE, projectCost, readImage, shownResult, type ImageParams } from './shared/image'
 import type { Step } from './shared/steps'
 
 const asset = (n: number) => `${String(n).repeat(64)}.png`
@@ -68,5 +68,42 @@ describe('image.chooseVariant', () => {
     const before = bus.document
     expect(choose(bus, variant, step)).toMatchObject({ ok: false })
     expect(bus.document).toBe(before)
+  })
+})
+
+describe('image.setRecipes', () => {
+  const picture = (id: string, count: number) => ({
+    id,
+    type: IMAGE,
+    position: { x: 0, y: 0 },
+    params: {
+      name: id,
+      recipe: defaultRecipe({ model: 'm', tier: 'high', width: 512, height: 512, count }, none, '灯塔'),
+      results: [],
+      current: 0,
+      size: 256,
+    },
+  })
+  const none = { models: [], backends: [], runsOn: {} } as unknown as Parameters<typeof defaultRecipe>[1]
+  const counts = (bus: CommandBus) => ['a', 'b'].map((id) => readImage(bus.document.nodes[id])?.recipe?.count)
+
+  it('sets the fields of every picture listed, keeping their others, and one undo puts all of them back', () => {
+    const document = { nodes: { a: picture('a', 1), b: picture('b', 3) }, edges: {} } as unknown as ProjectDocument
+    const bus = new CommandBus([...builtinCommands, ...appCommands], {
+      newId: () => 'x',
+      document,
+      onListenerError: (error) => {
+        throw error
+      },
+    })
+    const items = [
+      { id: 'a', recipe: { count: 2, tier: 'low' } },
+      { id: 'b', recipe: { count: 2 } },
+    ]
+    expect(bus.execute({ command: 'image.setRecipes', args: { items }, actor: 'user' })).toMatchObject({ ok: true })
+    const a = readImage(bus.document.nodes['a'])?.recipe
+    const set = { counts: counts(bus), tier: a?.tier, prompt: a?.prompt }
+    bus.undo({ actor: 'user' })
+    expect([set, counts(bus)]).toEqual([{ counts: [2, 2], tier: 'low', prompt: '灯塔' }, [1, 3]])
   })
 })

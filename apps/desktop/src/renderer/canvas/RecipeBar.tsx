@@ -42,7 +42,7 @@ import { api } from '../bridge'
 import { useMachines } from '../chrome/settings/Machines'
 import { PLUGIN_STATE } from '../chrome/settings/Plugins'
 import { CancelButton, Heart, IconButton, Import, Layers, Pencil, RunButton, Stack, Variant } from '../icons'
-import { costText, modelName, priceText, runSeconds, tierName } from '../labels'
+import { costText, modelName, modelTitle, priceText, runSeconds, tierName } from '../labels'
 import { useNarrow } from '../narrow'
 import { placeAt } from '../places/places'
 import { useKeyOf } from '../registry'
@@ -87,18 +87,20 @@ export function sizeLabel(model: BackendModel | undefined, recipe: Recipe): stri
 interface ItemsProps {
   model: BackendModel | undefined
   recipe: Recipe
+  /** Several pictures that differ in what the menu sets: none of its items is theirs. */
+  mixed?: boolean
   set(patch: Partial<Recipe>): void
   close(): void
 }
 
 /** The 档位 chip's menu: each tier of the model, with its price where the backend gives one. */
-export function TierItems({ model, recipe, set, close }: ItemsProps) {
+export function TierItems({ model, recipe, mixed, set, close }: ItemsProps) {
   return model?.tiers.map((tier) => {
     const cost = model.prices?.find((p) => p.tier === tier)
     return (
       <MenuItem
         key={tier}
-        picked={tier === recipe.tier}
+        picked={!mixed && tier === recipe.tier}
         onPick={() => {
           set({ tier })
           close()
@@ -112,11 +114,11 @@ export function TierItems({ model, recipe, set, close }: ItemsProps) {
 }
 
 /** The size chip's menu: each size the model takes, by its shape and its px. */
-export function SizeItems({ model, recipe, set, close }: ItemsProps) {
+export function SizeItems({ model, recipe, mixed, set, close }: ItemsProps) {
   return sizesOf(model).map((s) => (
     <MenuItem
       key={s.label}
-      picked={s.width === recipe.width && s.height === recipe.height}
+      picked={!mixed && s.width === recipe.width && s.height === recipe.height}
       onPick={() => {
         set({ width: s.width, height: s.height })
         close()
@@ -331,12 +333,12 @@ export function SeedItems({ recipe, set, lastSeed }: Omit<ItemsProps, 'model' | 
 }
 
 /** The 张数 chip's menu: how many pictures, or clips, one run makes. */
-export function CountItems({ recipe, set, close }: Omit<ItemsProps, 'model'>) {
+export function CountItems({ recipe, mixed, set, close }: Omit<ItemsProps, 'model'>) {
   const unit = recipe.output === 'video' ? '段' : '张'
   return [1, 2, 3, 4].map((n) => (
     <MenuItem
       key={n}
-      picked={n === recipe.count}
+      picked={!mixed && n === recipe.count}
       onPick={() => {
         set({ count: n })
         close()
@@ -509,7 +511,7 @@ function Bar({
               {(close) => <OutputItems outputs={outputs} recipe={recipe} set={fit} close={close} />}
             </Chip>
           )}
-          <Chip label={<Named name="模型">{model?.name ?? (recipe.model || '未选')}</Named>} title="模型" wide>
+          <Chip label={<Named name="模型">{modelTitle(backend, library, recipe)}</Named>} title="模型" wide>
             {(close) => (
               <ModelMenu
                 store={store}
@@ -843,7 +845,7 @@ export function checked(checks: ModelCheck[] | null, count: number): Estimated |
 }
 
 /** The estimate beside the run button: a time chip and a chip per currency it costs in, each only when known. */
-function Estimate({ estimate }: { estimate: Estimated | null }) {
+export function Estimate({ estimate }: { estimate: Estimated | null }) {
   if (!estimate || (estimate.seconds === undefined && !estimate.costs.length)) return null
   return (
     <span className="run-estimate" title="预计时间和花费">
