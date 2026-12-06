@@ -162,7 +162,10 @@ describe('the gateway', () => {
     expect((await fetch(url, { headers: { authorization: `Bearer ${token}` }, redirect: 'manual' })).status).toBe(302)
     const kept = await readFile(join(root, 'devices.json'), 'utf8')
     expect(kept).toContain('"kind": "desktop"')
-    expect(kept).not.toContain(token.split('_')[2])
+    // The secret is base64url, so it can hold `_` itself: take everything after the id.
+    const secret = /^pd_[0-9a-f]{16}_(.+)$/.exec(token)?.[1]
+    expect(secret).toHaveLength(43)
+    expect(kept).not.toContain(secret)
   })
 
   it.each([
