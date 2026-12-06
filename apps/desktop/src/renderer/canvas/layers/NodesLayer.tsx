@@ -1,4 +1,4 @@
-import type { NodeRecord, ProjectDocument } from '@picreation/core'
+import { stacked, type NodeRecord, type ProjectDocument } from '@picreation/core'
 import { assetUrl, type BackendInfo, type Contribution, type RunState } from '@picreation/kernel/shared/api'
 import {
   connectBlocker,
@@ -184,107 +184,118 @@ export function NodesLayer({
     // Only a head start: the picture, once open, loads the file itself and shows when it cannot.
     image.decode().catch(() => undefined)
   }, [opensNext])
-  return (
-    <>
-      {items.map(({ node, p, frame, box }) => {
-        const id = node.id
-        if (hidden.has(id)) return null
-        // Far out of view and not being worked on: not drawn at all.
-        const busyHere = selected.has(id) || openNode === id || moving.includes(id)
-        if (!busyHere && !near.has(id)) return null
-        // Drawn over `box` without moving the picture's own box, which would glide it there as if the document moved it.
-        const rect = box ?? rectOf(id)
-        if (!rect) return null
-        if (editing !== id) {
-          const tier = tiers.draw(id, rect.w * settled, busyHere || zonesOn === id)
-          return (
-            <NodeBoundary
-              key={id}
-              node={node}
-              fallback={() => (
-                <OtherCard
-                  store={store}
-                  id={id}
-                  rect={rect}
-                  tier={tier}
-                  selected={selected.has(id)}
-                  view={{ kind: 'builtin', title: p.name }}
-                />
-              )}
-            >
-              <PictureCard
-                store={store}
-                id={id}
-                rect={rect}
-                tier={tier}
-                thumb={tier === 'full' || tier === 'compact' ? steppedWidth(rect.w * settled, window.devicePixelRatio) : THUMB_WIDTHS[0]}
-                selected={selected.has(id)}
-                solo={solo === id}
-                freshness={freshness(doc, id)}
-                drop={zonesOn === id ? zones : null}
-                wired={inputs.get(id) ?? ''}
-                feeds={feeding.has(id)}
-                takes={takes && id !== drawnFrom ? (takes.get(id) ?? '') : null}
-                away={(!!takes && id !== drawnFrom && !takes.get(id)) || (!!sources && id !== picking?.node && !sources.has(id))}
-                pulse={pulsed?.id === id ? pulsed : null}
-                dimmed={found !== null && !found.has(id)}
-                agent={touched.has(id)}
-                actions={actions}
-                also={solo === id ? picks[id] : undefined}
-              />
-            </NodeBoundary>
-          )
-        }
-        tiers.forget(id)
-        return (
-          <BoundedImage
-            key={id}
+  // One stack of pictures and other cards, as the document orders it, so a card lies over or under one it overlaps by
+  // that order alone; a selected or hovered card is lifted only while it is, by its class (canvas2d.css).
+  const stack = useMemo(() => {
+    const pictures = new Map(items.map((i) => [i.node.id, i]))
+    const others = new Set(cards.map((c) => c.node.id))
+    return stacked(doc.nodes).flatMap((node): (Picture | { node: NodeRecord })[] => {
+      const picture = pictures.get(node.id)
+      return picture ? [picture] : others.has(node.id) ? [{ node }] : []
+    })
+  }, [doc.nodes, items, cards])
+  const drawPicture = ({ node, p, frame, box }: Picture) => {
+    const id = node.id
+    if (hidden.has(id)) return null
+    // Far out of view and not being worked on: not drawn at all.
+    const busyHere = selected.has(id) || openNode === id || moving.includes(id)
+    if (!busyHere && !near.has(id)) return null
+    // Drawn over `box` without moving the picture's own box, which would glide it there as if the document moved it.
+    const rect = box ?? rectOf(id)
+    if (!rect) return null
+    if (editing !== id) {
+      const tier = tiers.draw(id, rect.w * settled, busyHere || zonesOn === id)
+      return (
+        <NodeBoundary
+          key={id}
+          node={node}
+          fallback={() => (
+            <OtherCard
+              store={store}
+              id={id}
+              rect={rect}
+              tier={tier}
+              selected={selected.has(id)}
+              view={{ kind: 'builtin', title: p.name }}
+            />
+          )}
+        >
+          <PictureCard
             store={store}
-            node={node}
-            p={p}
+            id={id}
             rect={rect}
-            run={runs.get(id)}
+            tier={tier}
+            thumb={tier === 'full' || tier === 'compact' ? steppedWidth(rect.w * settled, window.devicePixelRatio) : THUMB_WIDTHS[0]}
             selected={selected.has(id)}
-            zoom={settledZoom}
-            lod={lodOf(rect.w * zoom, true)}
-            show={editing === id ? frame : undefined}
-            quiet={quiet}
+            solo={solo === id}
+            freshness={freshness(doc, id)}
+            drop={zonesOn === id ? zones : null}
+            wired={inputs.get(id) ?? ''}
+            feeds={feeding.has(id)}
+            takes={takes && id !== drawnFrom ? (takes.get(id) ?? '') : null}
+            away={(!!takes && id !== drawnFrom && !takes.get(id)) || (!!sources && id !== picking?.node && !sources.has(id))}
             pulse={pulsed?.id === id ? pulsed : null}
             dimmed={found !== null && !found.has(id)}
             agent={touched.has(id)}
+            actions={actions}
+            also={solo === id ? picks[id] : undefined}
           />
-        )
-      })}
-      {cards.map(({ node }) => {
-        if (hidden.has(node.id)) return null
-        const rect = rectOf(node.id)
-        if (rect && node.type === TEXT)
-          return (
-            <TextCard
-              key={node.id}
-              store={store}
-              id={node.id}
-              rect={rect}
-              tier={tiers.draw(node.id, rect.w * settled, selected.has(node.id))}
-              selected={selected.has(node.id)}
-              feeds={feeding.has(node.id)}
-              dimmed={found !== null && !found.has(node.id)}
-            />
-          )
-        return (
-          rect && (
-            <OtherCard
-              key={node.id}
-              store={store}
-              id={node.id}
-              rect={rect}
-              tier={tiers.draw(node.id, rect.w * settled, selected.has(node.id))}
-              selected={selected.has(node.id)}
-              view={resolveNodeType(node.type, declared, plugins)}
-            />
-          )
-        )
-      })}
+        </NodeBoundary>
+      )
+    }
+    tiers.forget(id)
+    return (
+      <BoundedImage
+        key={id}
+        store={store}
+        node={node}
+        p={p}
+        rect={rect}
+        run={runs.get(id)}
+        selected={selected.has(id)}
+        zoom={settledZoom}
+        lod={lodOf(rect.w * zoom, true)}
+        show={editing === id ? frame : undefined}
+        quiet={quiet}
+        pulse={pulsed?.id === id ? pulsed : null}
+        dimmed={found !== null && !found.has(id)}
+        agent={touched.has(id)}
+      />
+    )
+  }
+  const drawCard = (node: NodeRecord) => {
+    if (hidden.has(node.id)) return null
+    const rect = rectOf(node.id)
+    if (rect && node.type === TEXT)
+      return (
+        <TextCard
+          key={node.id}
+          store={store}
+          id={node.id}
+          rect={rect}
+          tier={tiers.draw(node.id, rect.w * settled, selected.has(node.id))}
+          selected={selected.has(node.id)}
+          feeds={feeding.has(node.id)}
+          dimmed={found !== null && !found.has(node.id)}
+        />
+      )
+    return (
+      rect && (
+        <OtherCard
+          key={node.id}
+          store={store}
+          id={node.id}
+          rect={rect}
+          tier={tiers.draw(node.id, rect.w * settled, selected.has(node.id))}
+          selected={selected.has(node.id)}
+          view={resolveNodeType(node.type, declared, plugins)}
+        />
+      )
+    )
+  }
+  return (
+    <>
+      {stack.map((entry) => ('p' in entry ? drawPicture(entry) : drawCard(entry.node)))}
       {dropping?.rects.map((r, i) => (
         <div
           key={i}

@@ -1,6 +1,7 @@
 import type { Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import { expect, it, vi } from 'vitest'
+import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
 import type { MenuEntry } from './AddPanel'
@@ -82,4 +83,15 @@ it('复制配方 in the toolbar’s ⋯ copies the picture’s recipe as a file 
   const pasted = incoming([], (type) => (type === 'text/plain' ? text : ''))
   const names = pasted?.kind === 'recipes' && (JSON.parse(pasted.text) as { pictures: { name: string }[] }).pictures.map((p) => p.name)
   expect(names).toEqual(['灯塔'])
+})
+
+it.each([
+  ['置于顶层', 'front'],
+  ['置于底层', 'back'],
+])('%s in the toolbar’s ⋯ sends node.reorder to the %s for the picture', async (label, to) => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: undefined, rev: 1 })
+  const toolbar = mount(<PictureTools store={page(['view', 'edit', 'run'], true)} id="p" verbs={{ variant: none, draw: none }} />)
+  await toolbar.click('更多')
+  await toolbar.click(label)
+  expect(execute.mock.calls.map(([request]) => request)).toEqual([{ command: 'node.reorder', args: { ids: ['p'], to } }])
 })

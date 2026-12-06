@@ -13,6 +13,7 @@ export { defineCommand, type Actor, type CommandDef, type Effect } from './comma
 export {
   emptyDocument,
   equal,
+  stacked,
   type Change,
   type EdgeRecord,
   type NodeRecord,

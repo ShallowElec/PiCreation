@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { stacked } from '@picreation/core'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { FORMAT } from './formats'
 import { Project } from './project'
@@ -24,6 +25,14 @@ describe('Project', () => {
     const reopened = await Project.open(dir, 'ignored', '0.1.0')
     expect(reopened.name).toBe('海边')
     expect(reopened.document.nodes['n']).toEqual(node)
+  })
+
+  it('reopens each node with the stacking order it was saved with, and one saved without an order without one', async () => {
+    const under = { ...node, id: 'u', order: -1 }
+    await (await Project.open(dir, 'p', '0.1.0')).save({ nodes: { n: node, u: under }, edges: {} })
+    const { nodes } = (await Project.open(dir, 'p', '0.1.0')).document
+    expect(nodes).toEqual({ n: node, u: under })
+    expect(stacked(nodes).map((n) => n.id)).toEqual(['u', 'n'])
   })
 
   it('keeps saving after a save fails', async () => {
