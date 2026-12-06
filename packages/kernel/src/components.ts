@@ -9,6 +9,7 @@
 import { rm } from 'node:fs/promises'
 import { z } from 'zod'
 import type { ComponentId } from '@picreation/plugin-api'
+import { explainIssues } from '@picreation/plugin-api/issues'
 import type { ComponentInfo } from './shared/api'
 import { APP } from './shared/nodeTypes'
 import { absolutePath, KernelError } from './shared/rpc'
@@ -89,7 +90,7 @@ const progressSchema = z.object({ bytes: z.number().nonnegative(), total: z.numb
 export function pluginRuntime(call: ComponentCall): Provided {
   const ask = async <T>(method: string, schema: z.ZodType<T>): Promise<T> => {
     const answer = schema.safeParse(await call(method))
-    if (!answer.success) throw new Error(`插件对 ${method} 的回答不对：${z.prettifyError(answer.error)}`)
+    if (!answer.success) throw new Error(`插件对 ${method} 的回答不对：${explainIssues(answer.error)}`)
     return answer.data
   }
   return {

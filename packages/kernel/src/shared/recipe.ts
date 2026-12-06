@@ -23,8 +23,9 @@
  * An input from a picture outside the file keeps only its name and role and is not connected on import.
  */
 import type { ProjectDocument } from '@picreation/core'
+import { explainIssues, type FieldTitles } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
-import { IMAGE, inputEdges, OUT, readImage, recipeSchema, roles, runRecipe, type ImageParams, type Recipe } from './image'
+import { IMAGE, inputEdges, OUT, readImage, RECIPE_TITLES, recipeSchema, roles, runRecipe, type ImageParams, type Recipe } from './image'
 import { refHash } from './models'
 import { migrateStep } from './stepMigration'
 import { stepSchema, withoutFiles } from './steps'
@@ -74,6 +75,26 @@ const fileSchema = z
     )
   })
 export type RecipeFile = z.infer<typeof fileSchema>
+
+/** The fields of a recipe file as the canvas names them, so a file that does not fit says where in those words. */
+const FILE_TITLES: FieldTitles = {
+  app: '应用',
+  kind: '文件种类',
+  version: '版本',
+  exported: '导出时间',
+  pictures: {
+    title: '图片',
+    fields: {
+      name: '名称',
+      size: '大小',
+      position: '位置',
+      model: { title: '模型', fields: { id: '编号', name: '名称' } },
+      recipe: { title: '配方', fields: RECIPE_TITLES },
+      edits: '编辑步骤',
+      inputs: { title: '输入', fields: { role: '角色', name: '名称', from: '来自' } },
+    },
+  },
+}
 
 /**
  * The recipe file of the pictures among `ids` that have a recipe; imported pictures have none and are left out.
@@ -151,10 +172,8 @@ export function importRecipes(
     return '这不是配方文件：内容不是 JSON。'
   }
   const parsed = fileSchema.safeParse(upgrade(json))
-  if (!parsed.success) {
-    const issue = parsed.error.issues[0]
-    return `这不是可用的配方文件：${issue?.path.join('.') ?? ''} ${issue?.message ?? ''}`.trim()
-  }
+  // The first fault is enough to tell what is wrong with a file; another kind of file has one under every field.
+  if (!parsed.success) return `这不是可用的配方文件：${explainIssues({ issues: parsed.error.issues.slice(0, 1) }, FILE_TITLES)}`
   const { pictures } = parsed.data
   return {
     nodes: pictures.map((p, i) => ({

@@ -6,6 +6,7 @@
  */
 import { equal, type Outcome, type ProjectDocument } from '@picreation/core'
 import { assetFields, settingsSchema, stepKind } from '@picreation/plugin-api'
+import { IN_ENGLISH } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
 import { OWNER } from '../auth'
 import type { Contribution } from '../shared/api'
@@ -312,7 +313,7 @@ export function changedStep(
       'invalid',
       `Step ${at} (${step.kind}): the person paints ${painted.join(', ')} on the picture, so it cannot be set here. Leave it out.`,
     )
-  const parsed = settingsSchema(kind.data).safeParse({ ...step.settings, ...changes })
+  const parsed = settingsSchema(kind.data).safeParse({ ...step.settings, ...changes }, IN_ENGLISH)
   if (!parsed.success) throw new KernelError('invalid', `Step ${at} (${step.kind}): ${z.prettifyError(parsed.error)}`)
   return { ...step, settings: parsed.data as Step['settings'] }
 }

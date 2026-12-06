@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { contributesSchema } from './contributions'
 import { httpsUrl, insidePlugin } from './contributions/kind'
+import { explainIssues } from './issues'
 
 /**
  * The plugin-api version this package implements. A plugin declares a caret range of it in `engines`. Under 0.x a
@@ -71,7 +72,7 @@ function withoutCapabilities(json: unknown): unknown {
 /** Validates a parsed manifest.json and checks that this plugin-api version satisfies it. */
 export function readManifest(json: unknown): ManifestResult {
   const parsed = manifestSchema.safeParse(withoutCapabilities(json))
-  if (!parsed.success) return { ok: false, reason: z.prettifyError(parsed.error) }
+  if (!parsed.success) return { ok: false, reason: explainIssues(parsed.error) }
   const range = parsed.data.engines['@picreation/plugin-api']
   if (!satisfiesCaret(range, API_VERSION)) {
     return { ok: false, reason: `needs plugin-api ${range}, this app has ${API_VERSION}` }

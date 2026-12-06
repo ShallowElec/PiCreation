@@ -329,6 +329,27 @@ describe('recipe files', () => {
       }),
       /输入指向不存在的图/,
     ],
+    [
+      'a recipe whose field is out of range, naming it by its title',
+      JSON.stringify({
+        app: 'PiCreation',
+        kind: 'recipes',
+        version: 2,
+        exported: '',
+        pictures: [
+          {
+            name: 'a',
+            size: 1,
+            position: { x: 0, y: 0 },
+            model: { id: 'm' },
+            recipe: { ...recipe('a', 1), steps: 500 },
+            edits: [],
+            inputs: [],
+          },
+        ],
+      }),
+      /^这不是可用的配方文件：图片 › 第 1 项 › 配方 › 步数：/,
+    ],
   ])('refuse %s', (_, text, message) => {
     expect(importRecipes(text, { x: 0, y: 0 })).toMatch(message)
   })

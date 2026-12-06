@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import type { ProjectDocument } from '@picreation/core'
 import type { ModelEntry } from '@picreation/plugin-api'
+import { explainIssues } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
 import { referencedAssets } from './assetUsage'
 import { extract } from './extract'
@@ -256,7 +257,7 @@ async function readManifest(path: string): Promise<BundleManifest> {
     throw refused(`项目包的 ${MANIFEST} 不是 JSON`)
   }
   const parsed = manifestSchema.safeParse(json)
-  if (!parsed.success) throw refused(`项目包的 ${MANIFEST} 不对：${parsed.error.issues[0]?.message ?? ''}`)
+  if (!parsed.success) throw refused(`项目包的 ${MANIFEST} 不对：${explainIssues({ issues: parsed.error.issues.slice(0, 1) })}`)
   return parsed.data
 }
 
