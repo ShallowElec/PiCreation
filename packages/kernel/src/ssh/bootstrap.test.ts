@@ -1,13 +1,12 @@
 import { createHash } from 'node:crypto'
 import { spawn } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authorize, install, probe, removeBundles, start, status, stop } from './bootstrap'
 import { run } from './command'
-import { fakeMachine, type FAKES } from './testMachine'
+import { alive, fakeMachine, type FAKES } from './testMachine'
 
 let root: string
 beforeEach(async () => {
@@ -210,9 +209,6 @@ describe.skipIf(process.platform !== 'linux')('start, status and stop (Linux onl
     '--data',
     data,
   ]
-  /** Whether process `pid` runs; a zombie, killed but not yet reaped, does not. */
-  const alive = (pid: number) =>
-    existsSync(`/proc/${pid}/stat`) && readFileSync(`/proc/${pid}/stat`, 'utf8').replace(/.*\) /s, '')[0] !== 'Z'
   let remote: Awaited<ReturnType<typeof machine>>
   let data: string
   let bundle: string

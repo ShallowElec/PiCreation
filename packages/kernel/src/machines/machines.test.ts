@@ -119,6 +119,10 @@ afterEach(async () => {
   vi.restoreAllMocks()
   await Promise.all(open.splice(0).map((c) => c.close()))
   await relay.close()
+  // Every test shares the worker, which runs one job at a time: a job a failed test left behind would hold it for
+  // seconds, and the next tests' jobs would wait their whole time out behind it.
+  const { queue = [] } = (await worker.dispatch('jobsList', [], {})) as JobList
+  for (const { id } of queue) await worker.dispatch('jobsCancel', [id], {})
 })
 
 /** A kernel's backends and machines, as `createKernel` puts them together, with one backend of this machine's own. */
@@ -1206,23 +1210,28 @@ it('stops saying the connection is gone once it is back, for a job still queued 
   const stop = new AbortController()
   // A long run holds the worker's GPU, so the next job waits in its queue and sends no progress of its own.
   const ahead = generate(c, job(400), { signal: stop.signal })
-  await ahead.ran.handed
-  // A model with a typical time, whose share would otherwise be estimated from the time gone by.
-  const { ran, done } = generate(c, video(), { signal: stop.signal })
-  const state = await ran.handed
-  expect(await listed(state)).toBe('queued')
-  const share = ran.progress.at(-1)?.fraction
-  const cut = ran.progress.length
-  relay.cut()
-  await vi.waitFor(() => expect(ran.progress.at(-1)?.phase).toBe(AWAY), WAIT)
-  relay.restore()
-  await reaches(c, machine.id, 'connected')
-  await vi.waitFor(() => expect(ran.progress.at(-1)?.phase).toBeUndefined(), WAIT)
-  const since = ran.progress.slice(cut)
-  expect(since.map((p) => p.fraction)).toEqual(since.map(() => share))
-  expect(await listed(state)).toBe('queued')
-  stop.abort(new Error('取消'))
-  await Promise.allSettled([ahead.done, done])
+  const runs = [ahead.done]
+  try {
+    await ahead.ran.handed
+    // A model with a typical time, whose share would otherwise be estimated from the time gone by.
+    const { ran, done } = generate(c, video(), { signal: stop.signal })
+    runs.push(done)
+    const state = await ran.handed
+    expect(await listed(state)).toBe('queued')
+    const share = ran.progress.at(-1)?.fraction
+    const cut = ran.progress.length
+    relay.cut()
+    await vi.waitFor(() => expect(ran.progress.at(-1)?.phase).toBe(AWAY), WAIT)
+    relay.restore()
+    await reaches(c, machine.id, 'connected')
+    await vi.waitFor(() => expect(ran.progress.at(-1)?.phase).toBeUndefined(), WAIT)
+    const since = ran.progress.slice(cut)
+    expect(since.map((p) => p.fraction)).toEqual(since.map(() => share))
+    expect(await listed(state)).toBe('queued')
+  } finally {
+    stop.abort(new Error('取消'))
+    await Promise.allSettled(runs)
+  }
 })
 
 it('keeps the share a running job reached, estimated from its time, while the connection is gone', async () => {
@@ -1495,7 +1504,6 @@ it('cancels a task’s job as the kernel stops, and leaves a picture’s running
 
   expect((await cancelled).at(-1)?.type).toBe('cancelled')
   expect(await listed({ job: pictureJob })).toBe('running')
-  await worker.dispatch('jobsCancel', [pictureJob], {})
 })
 
 it('cancels the job of a run ended by turning machines off while disconnected, once they are on and connected again', async () => {
@@ -1557,13 +1565,12 @@ it('ends a run waiting for its machine to come back when the machine is removed'
   const c = await client()
   const machine = await added(c)
   const { ran, done } = generate(c, job(400))
-  const handed = await ran.handed
+  await ran.handed
   relay.cut()
   await reaches(c, machine.id, 'lost')
   const ending = expect(done).rejects.toThrow('远程机器已移除')
   await c.machines.remove(machine.id)
   await ending
-  await worker.dispatch('jobsCancel', [jobOf(handed)], {})
 })
 
 type Liar = Awaited<ReturnType<typeof lyingWorker>>

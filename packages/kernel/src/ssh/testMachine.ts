@@ -2,7 +2,7 @@
  * This machine as a remote for tests of the scripts run over SSH (`bootstrap.ts`), its programs and files under a
  * test's own folder `root`.
  */
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { chmod, copyFile, mkdir, symlink, writeFile } from 'node:fs/promises'
 import { delimiter, join } from 'node:path'
 import type { Remote } from './bootstrap'
@@ -109,3 +109,7 @@ export async function fakeMachine(
     },
   }
 }
+
+/** Whether process `pid` runs, as the scripts tell it from /proc: a zombie, killed but not yet reaped, does not. */
+export const alive = (pid: number): boolean =>
+  existsSync(`/proc/${pid}/stat`) && readFileSync(`/proc/${pid}/stat`, 'utf8').replace(/.*\) /s, '')[0] !== 'Z'

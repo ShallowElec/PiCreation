@@ -9,7 +9,7 @@ import { FORMAT } from './formats'
 import { createKernel, type Kernel } from './kernel'
 import { Ledger } from './ledger'
 import { Session } from './session'
-import type { BackendInfo } from './shared/api'
+import type { BackendInfo, EnvInfo } from './shared/api'
 import { defaultRecipe, fitRecipe, IMAGE, newPictureRecipe, readImage, type ImageParams } from './shared/image'
 import type { FoundFolder, LibraryEntry } from './shared/models'
 import { defaultSettings } from './shared/prefs'
@@ -374,22 +374,37 @@ async function withEnvs(test: (kernel: Kernel, data: string) => Promise<void>, p
   }
 }
 
+/**
+ * Resolves with `kernel`'s Python environments once `ok` holds of them, looking now and each time it tells they changed:
+ * it lists a plugin's once it has read the plugins, which takes a busy machine a while.
+ */
+function envsOnce(kernel: Kernel, ok: (envs: EnvInfo[]) => boolean): Promise<EnvInfo[]> {
+  return new Promise((resolve, reject) => {
+    const check = () =>
+      kernel.session().then(({ envs }) => {
+        if (!ok(envs)) return
+        off()
+        resolve(envs)
+      }, reject)
+    const off = kernel.on('envs', () => void check())
+    void check()
+  })
+}
+
 it('lists the Python environments a plugin declares, built from its lock', () =>
   withEnvs(async (kernel) => {
-    await vi.waitFor(async () =>
-      expect((await kernel.session()).envs).toEqual([
-        { plugin: 'test.envs', id: 'torch', name: 'Torch 运行环境', state: 'absent', previous: false },
-      ]),
-    )
+    expect(await envsOnce(kernel, (envs) => envs.length > 0)).toEqual([
+      { plugin: 'test.envs', id: 'torch', name: 'Torch 运行环境', state: 'absent', previous: false },
+    ])
   }))
 
 it('deletes the Python environments of a plugin it uninstalls', () =>
   withEnvs(
     async (kernel, data) => {
-      await vi.waitFor(async () => expect((await kernel.session()).envs).toMatchObject([{ state: 'outdated' }]))
+      await envsOnce(kernel, (envs) => envs.some((env) => env.state === 'outdated'))
       await kernel.removePlugin('test.envs')
       expect(await readdir(join(data, 'envs'))).toEqual([])
-      await vi.waitFor(async () => expect((await kernel.session()).envs).toEqual([]))
+      await envsOnce(kernel, (envs) => envs.length === 0)
     },
     async (data) => {
       // An environment built earlier, from a lock the plugin has moved on from.

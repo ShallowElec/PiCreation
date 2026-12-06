@@ -2,11 +2,11 @@ import { createHash } from 'node:crypto'
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { MachineServeStep, ServerTls, SshTransportConfig } from '../shared/calls/machines'
 import { start, status, type Remote } from '../ssh/bootstrap'
 import { run, type Connection } from '../ssh/command'
-import { fakeMachine } from '../ssh/testMachine'
+import { alive, fakeMachine } from '../ssh/testMachine'
 import { Unreachable } from './client'
 import type { MachineRecord } from './machine'
 import { MachineServing } from './serving'
@@ -237,7 +237,8 @@ describe.skipIf(process.platform !== 'linux')('opening a machine to several peop
     await expect(serving(machine, dropping).open('m-test000000', { port: 47610, tls: { mode: 'ssh' } })).rejects.toThrow(/closed/)
 
     expect(await status(remote, join(data, 'worker-data'))).toMatchObject({ gateway: false, worker: { token: 't' } })
-    await vi.waitFor(() => expect(() => process.kill(dropping.started!, 0)).toThrow())
+    // The stop waited until it ran no more; a zombie left for its parent to reap is not the kernel's to wait for.
+    expect(alive(dropping.started!)).toBe(false)
     await expect(stat(join(serverRoot(), 'worker'))).rejects.toThrow()
     expect(machine.record.transport).toEqual(config)
   })

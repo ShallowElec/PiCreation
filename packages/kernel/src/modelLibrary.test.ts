@@ -598,10 +598,27 @@ describe('the 模型库 query', () => {
     kernel = k
     if (imported.length) await k.importModels(imported)
     await k.rescanModels()
-    await vi.waitFor(async () =>
-      expect((await k.queryModels({})).models.every((m) => m.entry?.format === 'folder' || m.entry?.sha256)).toBe(true),
-    )
+    await identified(k)
     return k
+  }
+
+  /**
+   * Resolves once every file has its hash and no folder is still being identified, which the library tells on `models`
+   * with each change: a folder is listed before its hash is known, and reads as `identifying` until it is.
+   */
+  async function identified(k: Kernel): Promise<void> {
+    const settled = async () =>
+      (await k.queryModels({})).models.every((m) => m.state !== 'identifying' && (m.entry?.format === 'folder' || m.entry?.sha256))
+    await new Promise<void>((resolve, reject) => {
+      const check = () =>
+        settled().then((yes) => {
+          if (!yes) return
+          off()
+          resolve()
+        }, reject)
+      const off = k.on('models', () => void check())
+      void check()
+    })
   }
 
   it('lists the same bytes in two folders as one model, in both places, and counts the disk each copy takes', async () => {
