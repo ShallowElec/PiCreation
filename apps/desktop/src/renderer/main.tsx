@@ -2,6 +2,7 @@ import '@picreation/starry/tokens.css'
 import './shell.css'
 import './canvas2d.css'
 import './ui/ui.css'
+import { chineseIssues } from '@picreation/plugin-api/issues'
 import { StrictMode, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Canvas } from './canvas/Canvas'
@@ -36,6 +37,9 @@ function App({ store }: { store: Store }) {
     </OnServer>
   )
 }
+
+// The page shows faults its own checks find, such as a recipe file that does not fit, in Chinese like the kernel's.
+chineseIssues()
 
 const root = document.getElementById('root')
 if (!root) throw new Error('index.html has no #root element')

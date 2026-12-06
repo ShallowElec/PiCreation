@@ -13,6 +13,7 @@ import {
   assetFields,
   fieldBlocker,
   settingsSchema,
+  stepTitles,
   type CheckResult,
   type Cost,
   type Drawn,
@@ -25,6 +26,7 @@ import {
   type StepMedia,
   type TaskRequest,
 } from '@picreation/plugin-api'
+import { explainIssues } from '@picreation/plugin-api/issues'
 import type { Backends, RunProgress } from './backend'
 import type { Contributions } from './contributions'
 import type { Bitmap, Codec } from './edits'
@@ -177,7 +179,6 @@ const madeSchema = z.object({
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
 /** A failure of the plugin's, in words for the card. */
 const fault = (error: unknown) => (messageOf(error) === UNRESPONSIVE ? UNRESPONSIVE : `插件出错：${messageOf(error)}`)
-const issues = (error: z.ZodError) => error.issues.map((i) => (i.path.length ? `${i.path.join('.')} ${i.message}` : i.message)).join('；')
 const inside = (dir: string, file: string) => resolve(file).startsWith(resolve(dir) + sep)
 
 /** A step ready to plan or run: whose it is, and the call its runner gets. */
@@ -266,7 +267,7 @@ export class EditSteps implements StepRuns {
       if (typeof prepared === 'string') throw new Error(prepared)
       // What its card says stops a run too, so no step starts work it cannot finish, such as a picture past the size cap.
       const plan = planSchema.safeParse(await this.#ask(prepared, 'plan', [prepared.call]))
-      if (!plan.success) throw new Error(`插件出错：计划不对（${issues(plan.error)}）`)
+      if (!plan.success) throw new Error(`插件出错：计划不对（${explainIssues(plan.error)}）`)
       const blocker = plan.data.blocker ?? sizeBlocker(plan.data.output)
       if (blocker) throw new Error(blocker)
       const progress = stepProgress(`${prepared.contribution.name} · ${i + 1}/${steps.length}`, i, steps.length, hooks)
@@ -456,7 +457,7 @@ export class EditSteps implements StepRuns {
     let plan: z.infer<typeof planSchema>
     try {
       const answer = planSchema.safeParse(await this.#ask(prepared, 'plan', [prepared.call]))
-      if (!answer.success) return blocked(`插件出错：计划不对（${issues(answer.error)}）`)
+      if (!answer.success) return blocked(`插件出错：计划不对（${explainIssues(answer.error)}）`)
       plan = answer.data
     } catch (error) {
       return blocked(fault(error))
@@ -555,7 +556,7 @@ export class EditSteps implements StepRuns {
       }
     }
     const valid = settingsSchema(c).safeParse(settings)
-    if (!valid.success) return `步骤设置不对：${issues(valid.error)}`
+    if (!valid.success) return `步骤设置不对：${explainIssues(valid.error, stepTitles(c))}`
     const required = fieldBlocker(c, valid.data)
     if (required) return required
     if (typeof input === 'string') return input
@@ -631,7 +632,7 @@ function charged(spent: Cost[], made: StepMade): Cost[] {
 /** What a run made, refused when it is not what a runner answers or names a file outside the run's folder. */
 function validMade(value: unknown, dir: string): StepMade {
   const made = madeSchema.safeParse(value)
-  if (!made.success) throw new Error(`插件给出的结果不对：${issues(made.error)}`)
+  if (!made.success) throw new Error(`插件给出的结果不对：${explainIssues(made.error)}`)
   if (!made.data.outputs.every((o) => inside(dir, o.path) && (o.poster === undefined || inside(dir, o.poster)))) {
     throw new Error('插件把结果写到了这一步的文件夹之外')
   }

@@ -240,9 +240,9 @@ export type ProviderDefinition = z.output<typeof providerSchema>
 
 type ProviderResult = { ok: true; definition: ProviderDefinition } | { ok: false; reason: string }
 
-/** Validates a parsed provider definition. */
-export function readProvider(json: unknown): ProviderResult {
-  const parsed = providerSchema.safeParse(json)
+/** Validates a parsed provider definition; `params` words the reason for a model with `IN_ENGLISH`. */
+export function readProvider(json: unknown, params?: z.core.ParseContext<z.core.$ZodIssue>): ProviderResult {
+  const parsed = providerSchema.safeParse(json, params)
   return parsed.success ? { ok: true, definition: parsed.data } : { ok: false, reason: z.prettifyError(parsed.error) }
 }
 export type ProviderModel = ProviderDefinition['models'][number]

@@ -709,6 +709,11 @@ export function activate(context) {
     expect(picks?.settings).toMatchObject([{ key: 'workflows', value: [join(dir, 'flows')] }])
   })
 
+  it('refuses a value a plugin’s setting does not take, naming the setting by its title', async () => {
+    const { plugins } = await start({ picks: PICKS })
+    await expect(plugins.saveSetting('test.picks', 'workflows', join(dir, 'flows'))).rejects.toThrow(/^工作流文件夹：/)
+  })
+
   describe('installing', () => {
     /** Answers `ping`, and runs page code that does nothing. */
     const PINGS = `export function activate(context) { context.handle('ping', () => 'pong') }`

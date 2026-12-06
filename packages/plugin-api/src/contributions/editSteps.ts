@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { FieldTitles } from '../issues'
 import { fieldKey, fieldTypes } from './fields'
 import { defineKind } from './kind'
 
@@ -79,7 +80,7 @@ function valueSchema(field: StepField): z.ZodType {
       // Seconds into the video; null keeps all of it.
       return z
         .strictObject({ start: z.number().min(0), end: z.number().positive() })
-        .refine((t) => t.start < t.end, 'a trim must end after it starts')
+        .refine((t) => t.start < t.end, '结束要晚于开始')
         .nullable()
   }
 }
@@ -148,6 +149,26 @@ export const stepKind = (plugin: string, id: string): string => `${plugin}:${id}
 export function settingsSchema(c: Pick<EditStepContribution, 'settings'>): z.ZodType<Record<string, unknown>> {
   return z.strictObject(Object.fromEntries(Object.entries(c.settings).map(([key, f]) => [key, valueSchema(f)])))
 }
+
+/** The parts of the values that hold several numbers, by the words the step's panel uses for them. */
+const PART_TITLES: Partial<Record<StepField['type'], FieldTitles>> = {
+  pad: { left: '左', top: '上', right: '右', bottom: '下' },
+  crop: { x: '左', y: '上', w: '宽', h: '高' },
+  trim: { start: '开始', end: '结束' },
+}
+
+/**
+ * What people call each setting of `c` and the parts of its value, for `explainIssues`: its title, and the app's own
+ * name for the seed, which has none.
+ */
+export const stepTitles = (c: Pick<EditStepContribution, 'settings'>): FieldTitles =>
+  Object.fromEntries(
+    Object.entries(c.settings).map(([key, f]) => {
+      const title = 'title' in f ? f.title : '种子'
+      const parts = PART_TITLES[f.type]
+      return [key, parts ? { title, fields: parts } : title]
+    }),
+  )
 
 /** The `required` text of the first field, in declaration order, left empty in `settings`; null when none is. */
 export function fieldBlocker(c: Pick<EditStepContribution, 'settings'>, settings: Record<string, unknown>): string | null {

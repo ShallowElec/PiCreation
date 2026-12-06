@@ -33,6 +33,7 @@ import type {
   StepCall,
   StepRunContext,
 } from '@picreation/plugin-api'
+import { chineseIssues } from '@picreation/plugin-api/issues'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { createProvider } from '@picreation/provider-kit'
@@ -566,6 +567,9 @@ function init(plugin: HostedPlugin, shared: SharedState): void {
     (error: unknown) => send({ type: 'status', state: 'failed', reason: messageOf(error) }),
   )
 }
+
+// A plugin's faults, such as a provider file that does not fit, are shown to people on the plugin's page.
+chineseIssues()
 
 // Without the kernel nobody can use the plugin, and a process left behind would keep its engines running.
 process.on('disconnect', () => process.exit())

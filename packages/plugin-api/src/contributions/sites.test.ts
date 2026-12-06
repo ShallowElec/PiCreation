@@ -109,7 +109,7 @@ describe('readSite', () => {
     [
       'an updates lookup without a version',
       site({ updates: { requests: { m: { url: 'https://hub.example/x' } }, page: '{{m.page}}' } }),
-      'updates.version',
+      'updates › version',
     ],
     ['an icon outside the plugin', site({ icon: '../other/hub.svg' }), 'inside the plugin folder'],
     ['an icon that is no SVG or PNG', site({ icon: 'icons/hub.ico' }), 'a .svg or .png file'],
