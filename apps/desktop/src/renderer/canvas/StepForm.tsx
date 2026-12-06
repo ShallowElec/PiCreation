@@ -153,46 +153,10 @@ function StepField({
 }) {
   switch (f.type) {
     case 'text':
-      return (
-        <Field label={f.title}>
-          <Text value={typeof value === 'string' ? value : ''} placeholder={f.placeholder} onCommit={onChange} />
-        </Field>
-      )
-    case 'number': {
-      const n = typeof value === 'number' ? value : 0
-      return (
-        <Field label={f.title}>
-          {f.min !== undefined && f.max !== undefined ? (
-            <Slider value={n} min={f.min} max={f.max} step={f.step ?? (f.integer ? 1 : 0.01)} format={formatOf(f)} onCommit={onChange} />
-          ) : (
-            <NumberField value={n} min={f.min ?? -(2 ** 31)} max={f.max ?? 2 ** 31} onCommit={onChange} />
-          )}
-        </Field>
-      )
-    }
+    case 'number':
     case 'boolean':
-      return (
-        <Field label={f.title}>
-          <Choice
-            value={value === true ? 'on' : 'off'}
-            options={[
-              { value: 'off', label: '关' },
-              { value: 'on', label: '开' },
-            ]}
-            onChange={(v) => onChange(v === 'on')}
-          />
-        </Field>
-      )
     case 'choice':
-      return (
-        <Field label={f.title}>
-          <Choice
-            value={String(value)}
-            options={f.options.map((o) => ({ value: String(o.value), label: o.title }))}
-            onChange={(v) => onChange(f.options.find((o) => String(o.value) === v)?.value)}
-          />
-        </Field>
-      )
+      return <PlainField field={f} value={value} onChange={onChange} />
     case 'seed':
       return <SeedField value={typeof value === 'number' ? value : null} onChange={onChange} />
     case 'count':
@@ -276,6 +240,56 @@ function StepField({
         </>
       )
     }
+  }
+}
+
+/** The kinds of field every form has: words, a number, on or off, one of some options. */
+type Plain = Extract<StepField, { type: 'text' | 'number' | 'boolean' | 'choice' }>
+
+/** A field of a kind every form has, as a step's panel and the inspector's plugin fields draw it. */
+export function PlainField({ field: f, value, onChange }: { field: Plain; value: unknown; onChange(value: unknown): void }) {
+  switch (f.type) {
+    case 'text':
+      return (
+        <Field label={f.title}>
+          <Text value={typeof value === 'string' ? value : ''} placeholder={f.placeholder} onCommit={onChange} />
+        </Field>
+      )
+    case 'number': {
+      const n = typeof value === 'number' ? value : 0
+      return (
+        <Field label={f.title}>
+          {f.min !== undefined && f.max !== undefined ? (
+            <Slider value={n} min={f.min} max={f.max} step={f.step ?? (f.integer ? 1 : 0.01)} format={formatOf(f)} onCommit={onChange} />
+          ) : (
+            <NumberField value={n} min={f.min ?? -(2 ** 31)} max={f.max ?? 2 ** 31} onCommit={onChange} />
+          )}
+        </Field>
+      )
+    }
+    case 'boolean':
+      return (
+        <Field label={f.title}>
+          <Choice
+            value={value === true ? 'on' : 'off'}
+            options={[
+              { value: 'off', label: '关' },
+              { value: 'on', label: '开' },
+            ]}
+            onChange={(v) => onChange(v === 'on')}
+          />
+        </Field>
+      )
+    case 'choice':
+      return (
+        <Field label={f.title}>
+          <Choice
+            value={String(value)}
+            options={f.options.map((o) => ({ value: String(o.value), label: o.title }))}
+            onChange={(v) => onChange(f.options.find((o) => String(o.value) === v)?.value)}
+          />
+        </Field>
+      )
   }
 }
 

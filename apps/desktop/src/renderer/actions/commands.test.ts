@@ -1,12 +1,12 @@
 import type { Actor, NodeRecord, Outcome } from '@picreation/core'
-import type { Session } from '@picreation/kernel/shared/api'
+import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, type ImageParams } from '@picreation/kernel/shared/image'
 import type { Step } from '@picreation/kernel/shared/steps'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { Store } from '../store'
 import { toast } from '../toast'
-import { latestPrompt, setRecipe, setSteps } from './commands'
+import { connect, latestPrompt, setRecipe, setSteps } from './commands'
 
 vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
 
@@ -99,4 +99,30 @@ it('sends steps again, without a word, once the page has caught up with its own 
   await sent
   expect(execute.mock.calls.map(([request]) => request.baseRev)).toEqual([1, 2])
   expect(toast).not.toHaveBeenCalled()
+})
+
+it('connects a picture into a taken port that takes one line in place of the line there', async () => {
+  const at = (id: string) => ({ ...picture('a cat'), id })
+  const old = { id: 'e', from: { node: 'a', port: 'image' }, to: { node: 'c', port: 'init' } }
+  const session = { document: { nodes: { a: at('a'), b: at('b'), c: at('c') }, edges: { e: old } }, rev: 1, runs: [] }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const redraws = { id: 'm', name: 'm', tiers: [], backend: 'k', capabilities: ['text-to-image', 'image-to-image'] }
+  store.set({ backend: { models: [redraws], backends: [] } as unknown as BackendInfo })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { id: 'f' }, rev: 2 })
+  await connect(store, 'b', 'c', 'init')
+  expect(toast).not.toHaveBeenCalled()
+  expect(execute).toHaveBeenCalledWith(
+    expect.objectContaining({
+      command: 'edge.connect',
+      args: { from: { node: 'b', port: 'image' }, to: { node: 'c', port: 'init' }, replace: 'e' },
+    }),
+  )
+})
+
+it('says why the kernel refused steps whose settings do not fit, in its words', async () => {
+  const { store } = stepsPage()
+  const message = '步骤设置不对：强度：数值过大：期望 number <=1'
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: false, code: 'invalid_args', message, rev: 1 })
+  await setSteps(store, 'p', [step('bad')])
+  expect(toast).toHaveBeenCalledWith(message)
 })

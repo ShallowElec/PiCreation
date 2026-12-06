@@ -169,6 +169,7 @@ const requestSchema = (input: z.ZodString) =>
     task: z.string().optional(),
     media: z.array(input).optional(),
     params: z.record(z.string(), json).optional(),
+    plugins: z.record(z.string(), z.record(z.string(), json)).optional(),
     prompt: z.string(),
     negative: z.string(),
     model: z.string().min(1),

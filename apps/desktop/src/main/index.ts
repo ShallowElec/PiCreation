@@ -29,7 +29,7 @@ import type { Calls, Install } from '@picreation/kernel/shared/api'
 import type { MachinesState } from '@picreation/kernel/shared/calls/machines'
 import { cleanName } from '@picreation/kernel/shared/delivery'
 import { ASSET_ID } from '@picreation/kernel/shared/image'
-import { shellChannels, type LocalPort, type UpdatePreferences } from '../shared/shell'
+import { PASTED_TEXTS, shellChannels, type LocalPort, type UpdatePreferences } from '../shared/shell'
 import { siteBrowser } from './browser'
 import { LocalKernel } from './localKernel'
 import { readLocalPort, saveLocalPort } from './localPort'
@@ -415,6 +415,16 @@ function handleShellRequests(): void {
       // A project file opens the project it brings, so only one is taken; pictures come in any number.
       const many = text(target).endsWith('/assets')
       return servers.upload(entry, text(target), await pick(many ? ['openFile', 'multiSelections'] : ['openFile'], title, extensions))
+    },
+    readClipboard: async () => {
+      const read: { type: string; data: Uint8Array<ArrayBuffer> }[] = []
+      for (const item of await clipboard.read()) {
+        for (const type of item.types.filter((t) => t.startsWith('image/') || PASTED_TEXTS.includes(t))) {
+          const value = await item.getType(type)
+          if (value instanceof Blob) read.push({ type, data: new Uint8Array(await value.arrayBuffer()) })
+        }
+      }
+      return read
     },
     prefetch: (_event, path: unknown, name: unknown) => servers.prefetch(shownServer(), text(path), text(name)),
     dragOutFetched: (event, path: unknown) => {

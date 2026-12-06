@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import * as act from '../../actions'
 import { MOD } from '../../labels'
 import { useKeyOf, useMenu } from '../../registry'
+import { readClipboard, serverShell } from '../../shell'
 import { holds, type Store } from '../../store'
 import type { MenuEntry } from '../AddPanel'
 import { roleOn, type AddFrom, type AddRow } from '../addRows'
@@ -49,28 +50,20 @@ interface Adding {
 
 /** What the clipboard holds, read as a paste would bring it in: pictures, copied pictures, a recipe or words. */
 async function clipboardContents(): Promise<Incoming | null> {
-  const files: File[] = []
-  const texts = new Map<string, string>()
-  for (const item of await navigator.clipboard.read()) {
-    for (const type of item.types) {
-      const blob = await item.getType(type)
-      if (type.startsWith('image/')) files.push(new File([blob], 'pasted', { type }))
-      else texts.set(type, await blob.text())
-    }
-  }
+  const { files, texts } = await readClipboard()
   return incoming(files, (type) => texts.get(type) ?? '')
 }
 
 /**
  * Why 粘贴 cannot read the clipboard on this page, where ⌘V still pastes through the paste event; undefined when it can.
- * A page on plain http has no clipboard to read, and a page refused reading it, as a desktop window on a server is, says
- * so when asked.
+ * A page on plain http has no clipboard to read, and a page refused reading it says so when asked. A desktop window on
+ * a server, which is refused, reads it through the shell.
  */
 function usePasteBlocker(): string | undefined {
-  const readable = typeof navigator.clipboard?.read === 'function'
+  const readable = !!serverShell || typeof navigator.clipboard?.read === 'function'
   const [refused, setRefused] = useState(false)
   useEffect(() => {
-    if (!readable) return
+    if (!readable || serverShell) return
     void navigator.permissions.query({ name: 'clipboard-read' as PermissionName }).then(
       (status) => setRefused(status.state === 'denied'),
       // Firefox has no such permission to ask about: it asks the user at the read itself.

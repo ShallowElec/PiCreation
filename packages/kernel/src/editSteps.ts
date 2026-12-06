@@ -5,9 +5,11 @@
  * what they cost is what the run is charged. Files pass by path, and everything a run writes lies in a folder of its
  * own, which goes once its outputs are stored.
  */
+import type { Change, NodeRecord } from '@picreation/core'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { join, resolve, sep } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import {
   assetFields,
@@ -34,7 +36,7 @@ import type { StepRunScope } from './plugin-host/protocol'
 import type { InvokeOptions } from './pluginHost'
 import type { RequestFolders } from './requestFolders'
 import { originAccount, type RunOrigin } from './runs'
-import { sumCosts, type Recipe } from './shared/image'
+import { readImage, sumCosts, type Recipe } from './shared/image'
 import { costSchema, sizeBlocker, type StepCheck } from './shared/steps'
 import { unpaid, type SpendGate } from './spend'
 
@@ -225,6 +227,19 @@ export class EditSteps implements StepRuns {
     const [plugin, step] = splitKind(kind)
     const entry = this.#d.contributions.get('editSteps', plugin, step)
     return entry ? { id: entry.id, ...entry.data } : null
+  }
+
+  /**
+   * Why `step`'s settings cannot be saved, in words for the person; null when they can, and when they cannot be checked
+   * here: its plugin is missing or off, or it was saved at another version than the plugin's, which a run migrates or
+   * refuses. A required field left empty is not refused: a step is added before its fields are filled in.
+   */
+  settingsProblem(step: Pick<ContributedStep, 'kind' | 'version' | 'settings'>): string | null {
+    const [plugin, id] = splitKind(step.kind)
+    const entry = this.#d.contributions.get('editSteps', plugin, id)
+    if (!entry?.enabled || step.version !== entry.data.version) return null
+    const valid = settingsSchema(entry.data).safeParse(step.settings)
+    return valid.success ? null : settingsMessage(entry.data, valid.error)
   }
 
   /** The settings of a step of `kind` that name a project's file, such as a painted mask; none for a kind no plugin found declares. */
@@ -556,7 +571,7 @@ export class EditSteps implements StepRuns {
       }
     }
     const valid = settingsSchema(c).safeParse(settings)
-    if (!valid.success) return `步骤设置不对：${explainIssues(valid.error, stepTitles(c))}`
+    if (!valid.success) return settingsMessage(c, valid.error)
     const required = fieldBlocker(c, valid.data)
     if (required) return required
     if (typeof input === 'string') return input
@@ -599,6 +614,32 @@ export class EditSteps implements StepRuns {
 }
 
 /** A step kind's plugin and step ids; a kind with no plugin part names no plugin found. */
+const settingsMessage = (c: Pick<EditStepContribution, 'settings'>, error: z.ZodError): string =>
+  `步骤设置不对：${explainIssues(error, stepTitles(c))}`
+
+/**
+ * Why the steps a command leaves on its pictures cannot be kept: the first step it adds or changes the settings of that
+ * `problem` refuses. Steps it leaves as they were are not checked again, so a picture saved before a plugin tightened
+ * its settings can still be edited otherwise.
+ */
+export function stepsProblem(
+  changes: readonly Change[],
+  problem: (step: Pick<ContributedStep, 'kind' | 'version' | 'settings'>) => string | null,
+): string | null {
+  for (const { table, before, after } of changes) {
+    if (table !== 'nodes' || !after) continue
+    const steps = readImage(after as NodeRecord)?.steps ?? []
+    const was = new Map((readImage(before as NodeRecord | undefined)?.steps ?? []).map((s) => [s.id, s]))
+    for (const step of steps) {
+      const old = was.get(step.id)
+      if (old && old.kind === step.kind && old.version === step.version && isDeepStrictEqual(old.settings, step.settings)) continue
+      const found = problem(step)
+      if (found) return found
+    }
+  }
+  return null
+}
+
 function splitKind(kind: string): [string, string] {
   const at = kind.indexOf(':')
   return at < 0 ? [kind, ''] : [kind.slice(0, at), kind.slice(at + 1)]

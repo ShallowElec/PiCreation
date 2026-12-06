@@ -259,6 +259,18 @@ describe('recipe files', () => {
     expect(file?.pictures[0]?.model).toEqual({ id: 'moss-image', name: 'MOSS Image' })
   })
 
+  it('carry the values of plugins’ recipe fields, kept whether their plugin is here or not', async () => {
+    const plugins = { 'acme.style': { style: 'ink', strength: 0.4 } }
+    const a = await picture('甲', { ...recipe('甲', 2), plugins })
+    const file = recipeFile((await kernel.session()).document, [a], [], maskOnly)
+    const plan = importRecipes(JSON.stringify(file), { x: 0, y: 0 })
+    if (typeof plan === 'string') throw new Error(plan)
+    const pasted = await kernel.execute({ command: 'canvas.paste', args: plan })
+    if (!pasted.ok) throw new Error(pasted.message)
+    const [a2] = (pasted.result as { ids: string[] }).ids
+    expect(readImage((await kernel.session()).document.nodes[a2 ?? ''])?.recipe?.plugins).toEqual(plugins)
+  })
+
   it('carry the description a text gives a picture, not the one under it', async () => {
     const a = await picture('甲', recipe('甲自己的描述', 2))
     const made = await kernel.execute({

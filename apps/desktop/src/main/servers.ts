@@ -172,8 +172,8 @@ export class Servers {
     )
     // The server's page may write to the clipboard and go full screen; it is not given the camera, the microphone, the
     // location or notifications without the user's say. Nor may it read the clipboard: a read needs no gesture, so the
-    // owner's plugins could read what the user copied, passwords too. The check says so as well, so the page shows 粘贴
-    // as unavailable rather than failing when it is picked.
+    // owner's plugins could read what the user copied, passwords too. Its 粘贴 asks the shell instead, which reads only
+    // right after a click or a key (`ServerShell.readClipboard`).
     ses.setPermissionRequestHandler((_contents, permission, callback) =>
       callback(permission === 'clipboard-sanitized-write' || permission === 'fullscreen'),
     )

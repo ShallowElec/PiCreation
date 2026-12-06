@@ -408,3 +408,47 @@ it('the inspector of a picture whose recipe changed since its result says why it
   await page.settle()
   expect(page.text()).toContain('已过期：描述或参数已更改')
 })
+
+/** Field `id` of plugin acme.style's recipe fields, at `order`, of a plugin turned on or off. */
+const styleField = (id: string, field: object, order: number, enabled = true) =>
+  ({ kind: 'recipeFields', plugin: 'acme.style', id, enabled, data: { title: id, field, order } }) as unknown as Contribution
+const STYLE = {
+  type: 'choice',
+  title: '风格',
+  options: [
+    { value: 'ink', title: '水墨' },
+    { value: 'oil', title: '油画' },
+  ],
+}
+const GRAIN = { type: 'number', title: '颗粒', min: 0, max: 1, default: 0.2 }
+
+/** Picture `n1` in the inspector, whose recipe holds acme.style's 风格 as 水墨, with that plugin's fields `fields`. */
+function styled(fields: Contribution[]) {
+  const node = picture('n1', made({ plugins: { 'acme.style': { style: 'ink' } } }))
+  const store = storeWith([node], fields)
+  store.set({ plugins: { plugins: [{ id: 'acme.style', name: '风格插件' }], problems: [] } as never })
+  return mount(inspector(store, { kind: 'picture', id: 'n1' }))
+}
+
+it('a plugin’s recipe fields follow the app’s, under the plugin’s name, by their order, and set the recipe’s values', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const page = styled([styleField('grain', GRAIN, 2), styleField('style', STYLE, 1)])
+  await page.settle()
+  const said = page.said()
+  const section = page.text().slice(page.text().indexOf('风格插件') + '风格插件'.length)
+  await page.click('油画')
+  expect([said.indexOf('对比与扫描') < said.indexOf('风格插件'), section.indexOf('风格') < section.indexOf('颗粒')]).toEqual([true, true])
+  expect(execute.mock.calls.map(([request]) => request)).toEqual([
+    { command: 'image.setRecipe', args: { id: 'n1', recipe: { plugins: { 'acme.style': { style: 'oil' } } } } },
+  ])
+})
+
+it('a plugin turned off keeps its values in the recipe, shown as missing with its name and not to be changed', async () => {
+  const page = styled([styleField('style', STYLE, 1, false)])
+  await page.settle()
+  expect([page.text().includes('插件「风格插件」已关闭'), page.text().includes('ink'), page.said().includes('水墨')]).toEqual([
+    true,
+    true,
+    false,
+  ])
+})
