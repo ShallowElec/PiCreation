@@ -264,6 +264,17 @@ describe('find_items', () => {
     expect(listed(text)).toEqual(names)
   })
 
+  it.each<[string, Record<string, unknown>, string[]]>([
+    ['by its words, with the pictures, newest first', { text: '灯塔' }, ['雪夜', '灯塔']],
+    ['by its name', { text: '雪夜' }, ['雪夜']],
+    ['not when another filter is given, as a text has none of what they look at', { text: '灯塔', liked: true }, ['灯塔']],
+  ])('finds a text %s', async (_, args, names) => {
+    const { call } = await fixture()
+    add(TEXT, 0, 600, { name: '雪夜', text: '雪中灯塔' })
+    const { text } = await call('find_items', args)
+    expect(text.split('\n').flatMap((line) => /^[px]\d+ 「(.*?)」/.exec(line)?.[1] ?? [])).toEqual(names)
+  })
+
   it('pages its results, 20 to a page', async () => {
     for (let i = 0; i < 25; i++) add(IMAGE, i * 300, 0, picture(`图${i}`, null))
     const call = tools(VIEW)
@@ -331,6 +342,19 @@ describe('inspect_item', () => {
       'x1 「文本 1」 · at 0,0 320×160 · prompt of p1 · in view · text: 雪中 灯塔',
       'x2 「文本 2」 · at 9000,0 320×160 · feeds nothing · empty',
     ])
+  })
+
+  it('reads a text in full: its name, the pictures it gives their description and all its words', async () => {
+    const target = add(IMAGE, 400, 0, picture('灯塔', recipe('雾中灯塔', 'moss-image-sft', 7)))
+    const text = add(TEXT, 0, 0, { name: '文本 1', text: '雪中\n灯塔' })
+    session.execute(
+      { command: 'edge.connect', args: { from: { node: text, port: TEXT_OUT }, to: { node: target, port: PROMPT } } },
+      undefined,
+    )
+    const call = tools(VIEW)
+    await call('canvas_view')
+    const { text: full } = await call('inspect_item', { item: 'x1' })
+    expect(full.split('\n')).toEqual(['x1 「文本 1」 · at 0,0 320×160', 'The description of p1.', 'Text: "雪中\\n灯塔"'])
   })
 })
 

@@ -7,8 +7,8 @@ Which tool fits which need. Each tool's schema is in the tool list; this page sa
 | Tool           | Use it to                                                                                                                                                      |
 | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `canvas_view`  | See what the person sees: viewport, selection, the pictures in view in compact form, clusters out of view, frames, texts, the budget and what this turn spent. |
-| `find_items`   | Find pictures by text in their prompt or name, model, seed, date, liked or frame, also out of view.                                                            |
-| `inspect_item` | Read one picture in full: recipe, inputs and their roles, results (with small images when asked), edit steps.                                                  |
+| `find_items`   | Find pictures by text in their prompt or name, model, seed, date, liked or frame, also out of view; with text alone, texts by their words or name too.         |
+| `inspect_item` | Read one picture in full: recipe, inputs and their roles, results (with small images when asked), edit steps; or one text in full.                             |
 | `find_models`  | Pick a model: what each backend offers, its price, what it can do, its base model, and whether it is ready or missing a key.                                   |
 
 Start from `canvas_view` when the request points at the canvas ("these", "这组", "the left ones"). Use `find_items` when it names pictures by what they show or how they were made. Ask for images only when the answer depends on what a picture looks like: text is cheaper.

@@ -298,6 +298,9 @@ describe('edit tools', () => {
     const result = await call('edit_recipes', { items: ['p1'], prompt: { set: '夜里的灯塔' } })
     expect([result.isError, result.text.includes('文本 1'), picture(first!)?.recipe?.prompt]).toEqual([true, true, '灯塔'])
     expect(result.text).toContain('edit_texts {"texts":[{"item":"x1","text":"…"}]}')
+    // The call the refusal suggests goes through: reading the picture read the text its prompt comes from.
+    expect(await call('edit_texts', { texts: [{ item: 'x1', text: '夜里的灯塔' }] })).toEqual({ text: 'x1: set text.' })
+    expect(runRecipe(doc(), first!, picture(first!)!.recipe!).prompt).toBe('夜里的灯塔')
   })
 
   it('adds a text that gives pictures their description by lines into their prompt ports, undone with the turn', async () => {
@@ -361,6 +364,7 @@ describe('edit tools', () => {
     ['a picture canvas_view lists', 'canvas_view', {}, 'edit_recipes', recipeEdit],
     ['a frame canvas_view lists', 'canvas_view', {}, 'arrange', { items: ['f1'], rename: '海边夜景' }],
     ['a text canvas_view lists', 'canvas_view', {}, 'edit_texts', { texts: [{ item: 'x1', text: '夜里的灯塔' }] }],
+    ['a text find_items finds', 'find_items', { text: '文本' }, 'edit_texts', { texts: [{ item: 'x1', text: '夜里的灯塔' }] }],
   ])('changes %s after someone changed it, but not once it changes again unseen', async (_, read, args, edit, change) => {
     const { call, user, views } = await setup()
     views.report('tab', view(0, 0))
