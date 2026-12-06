@@ -1727,6 +1727,27 @@
   overflow: visible;
 }
 
+/*
+ * Flattening into the editor, the groups slide out past the window's edges as the camera untilts: the inputs and their
+ * wires to the left, the older results to the right and back, the bottom row down. Esc slides them back in.
+ */
+.focus-wires,
+.focus-card {
+  transition: translate var(--sr-slow) var(--sr-drift);
+}
+
+.focus-scene.leaving :is(.focus-wires, .focus-card.input) {
+  translate: calc(-1 * var(--away)) 0;
+}
+
+.focus-scene.leaving :is(.focus-card.result, .focus-card.more) {
+  translate: var(--away) 0 calc(-1 * var(--away));
+}
+
+.focus-scene.leaving :is(.focus-card.step, .focus-card.plugin) {
+  translate: 0 var(--away);
+}
+
 .focus-wires path {
   fill: none;
   stroke: oklch(var(--sr-line-lit) var(--hue));

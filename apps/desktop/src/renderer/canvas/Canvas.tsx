@@ -189,7 +189,10 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const inspectorShown = useStore(store, (s) => !s.inspectorFolded)
   const focusId = canvas2d && !narrow ? (openNode ?? (!editing && !draft && !comparing && !review ? solo : null)) : null
   const focus = useFocusView({ store, view, doc, id: focusId, rect: focusId ? restOf(focusId) : null, inspector: inspectorShown })
-  const inFocus = focus !== null && focus.id === openNode
+  // The focus view shows while its picture is open, flattening into the editor too; its keys, bar and inspector are
+  // there only until the editor takes over.
+  const looking = focus !== null && focus.id === openNode
+  const inFocus = looking && !editing
   const { local, center } = useCameraBinding({
     view,
     rootRef,
@@ -636,7 +639,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                   store={store}
                   doc={doc}
                   focus={focus}
-                  open={inFocus}
+                  open={looking}
+                  leaving={looking && !!editing}
                   kinds={steps}
                   more={() => reviewing.commands.open([focus.id])}
                 />

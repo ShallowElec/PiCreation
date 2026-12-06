@@ -159,6 +159,7 @@ export const FocusScene = memo(function FocusScene({
   doc,
   focus,
   open,
+  leaving,
   kinds,
   more,
 }: {
@@ -166,6 +167,8 @@ export const FocusScene = memo(function FocusScene({
   doc: ProjectDocument
   focus: FocusView
   open: boolean
+  /** It flattens into the editor: the groups around the picture slide out of the window as the camera untilts. */
+  leaving: boolean
   kinds: StepKinds
   /** Reviews every result of the picture, the ones not drawn behind it too. */
   more(): void
@@ -249,7 +252,12 @@ export const FocusScene = memo(function FocusScene({
   const result = currentResult(p)
   const baseStill = result && stillOf(result)
   return (
-    <div ref={scene} className={`focus-scene${open ? ' open' : ''}`} aria-hidden={!open}>
+    <div
+      ref={scene}
+      className={`focus-scene${open ? ' open' : ''}${leaving ? ' leaving' : ''}`}
+      style={{ '--away': `${3 * rect.w}px` } as CSSProperties}
+      aria-hidden={!open}
+    >
       <svg className="focus-wires" width="1" height="1" aria-hidden="true">
         {layout.cards[0]?.map((at, i) => {
           const card = groups[0]?.cards[i]
