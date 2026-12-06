@@ -218,9 +218,23 @@ export async function makePicture(window: Page, at: [number, number], prompt: st
 
 export const node = (window: Page, name: string) => window.locator('.node', { has: window.locator(`img[alt="${name}"]`) })
 
-/** Puts the pointer on the middle of the line from card `from` into card `to`, where its tag shows. */
+/**
+ * Puts the pointer on the middle of the line from card `from` into card `to`, where its tag shows. The canvas looks for
+ * a line only when the pointer moves, so this waits until the line's ends stand still: after an undo the camera pans
+ * to clear the selection, and a point taken mid-pan misses the line.
+ */
 export async function hoverWire(window: Page, from: Locator, to: Locator) {
-  const [a, b] = [await from.locator('.card2d-out').boundingBox(), await to.locator('[data-edge-end]').boundingBox()]
+  const ends = async () => [await from.locator('.card2d-out').boundingBox(), await to.locator('[data-edge-end]').boundingBox()] as const
+  let last = ''
+  await expect
+    .poll(async () => {
+      const now = JSON.stringify(await ends())
+      const still = now === last
+      last = now
+      return still
+    })
+    .toBe(true)
+  const [a, b] = await ends()
   if (!a || !b) throw new Error('no line between the two')
   await window.mouse.move((a.x + a.width / 2 + b.x + b.width / 2) / 2, (a.y + a.height / 2 + b.y + b.height / 2) / 2)
 }
