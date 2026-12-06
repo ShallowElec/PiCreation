@@ -1,9 +1,10 @@
 import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, nodeRect, readImage } from '@picreation/kernel/shared/image'
+import { act } from 'react'
 import { expect, it, vi } from 'vitest'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
-import { useGesture } from '../hooks/usePointerGestures'
+import { useGesture, type GestureState } from '../hooks/usePointerGestures'
 import { View } from '../view'
 import { BarsLayer } from './BarsLayer'
 import type { Picture } from './NodesLayer'
@@ -36,8 +37,8 @@ const p = readImage(node)
 if (!p) throw new Error('not a picture')
 const picture: Picture = { node, p, rect: nodeRect(node, p), frame: undefined }
 
-/** Picture `n1` on the canvas, with a new picture drafted beside it if `drafting`. */
-function scene(drafting: boolean) {
+/** Picture `n1` on the canvas, with a new picture drafted beside it if `drafting`; `gestures` is the press going on. */
+function scene(drafting: boolean, gestures: { state?: GestureState } = {}) {
   const store = new Store(
     {
       document: { nodes: { n1: node }, edges: {} },
@@ -70,7 +71,7 @@ function scene(drafting: boolean) {
       editing={null}
       byId={new Map([['n1', picture]])}
       hidden={new Map()}
-      gestures={useGesture()}
+      gestures={(gestures.state = useGesture())}
     />
   )
   return mount(<Scene />)
@@ -84,4 +85,14 @@ it.each([
   const page = scene(drafting)
   await page.settle()
   expect(page.styleOf('recipe-anchor') !== undefined).toBe(bar)
+})
+
+it('draws the guides a dragged picture lines up with as they change, and none once it is let go', () => {
+  const gestures: { state?: GestureState } = {}
+  const page = scene(false, gestures)
+  const drag = { kind: 'move', ids: ['n1'], start: { x: 0, y: 0 }, delta: { x: 0, y: 0 }, moved: true } as const
+  act(() => gestures.state?.follow({ ...drag, guides: [{ axis: 'x', at: 100, from: -20, to: 300 }] }))
+  expect(page.tagged('line')).toEqual([{ x1: '100', x2: '100', y1: '-20', y2: '300' }])
+  act(() => gestures.state?.track(null))
+  expect(page.tagged('line')).toEqual([])
 })

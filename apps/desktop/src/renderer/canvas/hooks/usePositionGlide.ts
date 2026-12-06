@@ -112,7 +112,11 @@ export function usePositionGlide(
     if (!root || !touched.size) return
     for (const el of root.querySelectorAll<HTMLElement>(PLACED)) {
       const id = el.dataset.node ?? el.dataset.frame
-      if (id !== undefined && touched.has(id)) el.style.translate = shift(by.get(id))
+      if (id === undefined || !touched.has(id)) continue
+      el.style.translate = shift(by.get(id))
+      // A layer of its own while it is away: moving it then repaints nothing, where moving it inside the world made the
+      // browser lay out every card's layers again each frame, longer than a frame on a full board.
+      el.style.willChange = by.has(id) ? 'translate' : ''
     }
   }, [world, moved])
 

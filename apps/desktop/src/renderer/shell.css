@@ -4821,7 +4821,8 @@ input.frame-name {
 
 .guides line {
   stroke: var(--sr-warn);
-  stroke-width: calc(1px * var(--inv));
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
 }
 
 /* The bar under several selected pictures, or under a selected frame. */

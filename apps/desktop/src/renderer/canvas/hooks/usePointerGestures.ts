@@ -1,6 +1,6 @@
 import type { ProjectDocument } from '@picreation/core'
 import { readImage, roles, type Role } from '@picreation/kernel/shared/image'
-import { useCallback, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
+import { useCallback, useRef, useState, type RefObject } from 'react'
 import * as act from '../../actions'
 import { holds, type Store } from '../../store'
 import { pinch, toWorld, type Point, type Rect } from '../camera'
@@ -25,7 +25,7 @@ type Gesture =
 
 /** Controls with clicks of their own: the canvas neither captures the pointer there nor treats a double-click as its own. */
 const UI =
-  'button, input, textarea, select, label, .below, .bar, .ghost, .flyout, .corner, .edge-chip, .menu, .frame-name, .minimap, .zoom-cluster, .edit-bar, .edit-tool, .compare, .review, .scrub, .inspector, .add-panel, .context-menu, .focus-card, .focus-groups'
+  'button, input, textarea, select, label, .bar, .ghost, .flyout, .corner, .edge-chip, .menu, .frame-name, .minimap, .zoom-cluster, .edit-bar, .edit-tool, .compare, .review, .scrub, .inspector, .add-panel, .context-menu, .focus-card, .focus-groups'
 /** How close, in screen pixels, an edge has to come to another's to snap to it. */
 const SNAP_EDGE = 8
 /** The last part of a pan drag, in ms, whose speed the canvas keeps when let go. */
@@ -92,11 +92,6 @@ export function useGesture(): GestureState {
     [listeners],
   )
   return { gesture, gestureRef, track, follow, subscribe, marquee, pointer }
-}
-
-/** What a dragged picture lines up with, while one is dragged: re-renders only its caller, and only when they change. */
-export function useGuides({ subscribe, gestureRef }: GestureState): Guide[] | null {
-  return useSyncExternalStore(subscribe, () => (gestureRef.current?.kind === 'move' ? gestureRef.current.guides : null))
 }
 
 interface Gestures {
@@ -345,7 +340,7 @@ export function usePointerGestures(input: Gestures) {
       ]
       const snapped = box && !(e.metaKey || e.ctrlKey) ? snap({ ...box, x: box.x + raw.x, y: box.y + raw.y }, others, SNAP_EDGE / z) : null
       const guides = snapped?.guides ?? []
-      // The same guides kept as they were, so what draws them (useGuides) is not rendered again for nothing.
+      // The same guides kept as they were, so what draws them (BarsLayer's Guides) does not draw them again for nothing.
       follow({
         ...g,
         moved,

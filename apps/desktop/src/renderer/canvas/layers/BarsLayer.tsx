@@ -4,8 +4,8 @@ import type { Draft, ModelPick } from '../../actions'
 import type { Store } from '../../store'
 import type { Rect } from '../camera'
 import { EditTool } from '../EditLayer'
-import { barSide } from '../geometry'
-import { useGuides, type GestureState } from '../hooks/usePointerGestures'
+import { barSide, type Guide } from '../geometry'
+import type { GestureState } from '../hooks/usePointerGestures'
 import { DraftBar } from '../RecipeBar'
 import { useView, type View } from '../view'
 import type { Picture } from './NodesLayer'
@@ -105,21 +105,40 @@ function RecipeAnchor({ view, rect, others, children }: { view: View; rect: Rect
 }
 
 /**
- * The lines that show what a dragged picture lined up with, a hairline at any zoom. Rendered on its own as they change,
- * since the canvas is not rendered while a picture is dragged.
+ * The lines that show what a dragged picture lined up with, a hairline at any zoom. Drawn into the page as they change,
+ * outside React: a drag renders nothing until it is let go.
  */
 function Guides({ gestures }: { gestures: GestureState }) {
-  const guides = useGuides(gestures)
-  if (!guides) return null
-  return (
-    <svg className="guides" width="1" height="1" aria-hidden="true">
-      {guides.map((g) =>
-        g.axis === 'x' ? (
-          <line key={`x${g.at}`} x1={g.at} x2={g.at} y1={g.from} y2={g.to} />
-        ) : (
-          <line key={`y${g.at}`} y1={g.at} y2={g.at} x1={g.from} x2={g.to} />
-        ),
-      )}
-    </svg>
-  )
+  const svg = useRef<SVGSVGElement>(null)
+  const { subscribe, gestureRef } = gestures
+  useLayoutEffect(() => {
+    let drawn: Guide[] = []
+    const draw = () => {
+      const g = gestureRef.current
+      const guides = g?.kind === 'move' ? g.guides : []
+      // A drag keeps the same guides while they do not change (usePointerGestures), so most moves draw nothing.
+      if (guides === drawn || (!guides.length && !drawn.length)) return
+      drawn = guides
+      const lines = svg.current
+      if (!lines) return
+      lines.textContent = ''
+      for (const guide of guides) lines.appendChild(guideLine(guide))
+    }
+    draw()
+    return subscribe(draw)
+  }, [subscribe, gestureRef])
+  return <svg ref={svg} className="guides" width="1" height="1" aria-hidden="true" />
+}
+
+function guideLine({ axis, at, from, to }: Guide): SVGLineElement {
+  const line = document.createElementNS('http://www.w3.org/2000/svg', 'line')
+  const [along, across] = axis === 'x' ? ['y', 'x'] : ['x', 'y']
+  for (const [name, value] of [
+    [`${across}1`, at],
+    [`${across}2`, at],
+    [`${along}1`, from],
+    [`${along}2`, to],
+  ] as const)
+    line.setAttribute(name, String(value))
+  return line
 }
