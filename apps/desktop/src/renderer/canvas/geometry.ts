@@ -1,7 +1,7 @@
 /** Where pictures sit on the canvas and how edges run between them. */
 import { rolesFor, type Role } from '@picreation/kernel/shared/image'
 import { intersects } from '@picreation/kernel/shared/layout'
-import type { Point, Rect } from './camera'
+import type { Camera, Point, Rect } from './camera'
 
 // The kernel lays out a project's miniature in the library by the same boxes, and agents' pictures by the same rules.
 export { nodeRect } from '@picreation/kernel/shared/image'
@@ -41,6 +41,20 @@ export function clearOf(card: Rect, room: Rect, cover: Rect | null, gap: number)
   ].filter((w) => into(at.x + w.x, at.w, room.x, room.x + room.w) === 0 && into(at.y + w.y, at.h, room.y, room.y + room.h) === 0)
   const [least] = ways.sort((a, b) => Math.abs(a.x) + Math.abs(a.y) - Math.abs(b.x) - Math.abs(b.y))
   return least ? { x: x + least.x, y: y + least.y } : { x, y }
+}
+
+/**
+ * The camera that brings a new picture's `card`, on screen under `cam`, to where it can be written in: at 100 % or
+ * nearer, staying as near as it is, but never nearer than lets all of it fit `room`, zoomed about the card's middle and
+ * then moved by `clearOf`. Its description and controls are drawn at the world's scale, so far out they cannot be read.
+ */
+export function writable(card: Rect, cam: Camera, room: Rect, cover: Rect | null, gap: number): Camera {
+  const z = Math.min(Math.max(cam.z, 1), (cam.z * room.w) / card.w, (cam.z * room.h) / card.h)
+  const k = z / cam.z
+  const mid = { x: card.x + card.w / 2, y: card.y + card.h / 2 }
+  const scaled = { x: mid.x - (card.w * k) / 2, y: mid.y - (card.h * k) / 2, w: card.w * k, h: card.h * k }
+  const move = clearOf(scaled, room, cover, gap)
+  return { x: mid.x - (mid.x - cam.x) * k + move.x, y: mid.y - (mid.y - cam.y) * k + move.y, z }
 }
 
 /** The rect spanned by two corners, in either order. */

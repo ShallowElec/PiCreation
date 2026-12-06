@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { rolesFor } from '@picreation/kernel/shared/image'
-import { aligned, besides, clearOf, distributed, intersects, placeAround, snap, socketAt } from './geometry'
+import { toScreen, toWorld } from './camera'
+import { aligned, besides, clearOf, distributed, intersects, placeAround, snap, socketAt, writable } from './geometry'
 
 describe('clearOf', () => {
   // A 2000 × 1080 window less its edges, with the inspector over its right side, from 1664 to 1984 and 60 to 660.
@@ -21,6 +22,38 @@ describe('clearOf', () => {
     ['its top-left corner into sight when it is larger than the room', { x: -50, y: -50, w: 2400, h: 1200 }, null, { x: 122, y: 110 }],
   ])('moves a card %s', (_, card, cover, moved) => {
     expect(clearOf(card, room, cover, 16)).toEqual(moved)
+  })
+})
+
+describe('writable', () => {
+  // The room clearOf is given in a 2000 × 1080 window.
+  const room = { x: 72, y: 60, w: 1904, h: 956 }
+
+  it.each([
+    ['to 100 % about its middle from 25 %', { x: 900, y: 400, w: 80, h: 110 }, { x: 0, y: 0, z: 0.25 }, { x: -2820, y: -1365, z: 1 }],
+    [
+      'nowhere when it is already nearer and whole in sight',
+      { x: 400, y: 100, w: 640, h: 880 },
+      { x: 10, y: 20, z: 2 },
+      { x: 10, y: 20, z: 2 },
+    ],
+    ['out until all of it fits, and into the room', { x: 100, y: 100, w: 1280, h: 1912 }, { x: 0, y: 0, z: 4 }, { x: 370, y: 10, z: 2 }],
+  ])('brings a new picture’s card %s', (_, card, cam, to) => {
+    expect(writable(card, cam, room, null, 16)).toEqual(to)
+  })
+
+  it('brings a new picture’s card wider than a phone’s room whole into it, its run button with it', () => {
+    // 390 × 844 less the rail on the left and the edges; the card is 320 wide at 100 %, wider than the room's 294.
+    const narrow = { x: 72, y: 60, w: 294, h: 720 }
+    const cam = { x: 0, y: 0, z: 0.25 }
+    const card = { x: 300, y: 300, w: 80, h: 110 }
+    const to = writable(card, cam, narrow, null, 16)
+    const [a, b] = [card, { x: card.x + card.w, y: card.y + card.h }].map((p) => toScreen(to, toWorld(cam, p)))
+    expect(to.z).toBeCloseTo(294 / 320)
+    expect(a?.x).toBeGreaterThanOrEqual(narrow.x - 1e-9)
+    expect(b?.x).toBeLessThanOrEqual(narrow.x + narrow.w + 1e-9)
+    expect(a?.y).toBeGreaterThanOrEqual(narrow.y)
+    expect(b?.y).toBeLessThanOrEqual(narrow.y + narrow.h)
   })
 })
 

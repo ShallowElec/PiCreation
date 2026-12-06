@@ -17,7 +17,7 @@ import { isNarrow } from '../../narrow'
 import { useStore, type Store } from '../../store'
 import { fitInto, type Camera, type Rect, type Viewport } from '../camera'
 import { editable, moveStep, newStep, padOf, railTool, stepForTool, taskBlocker, type StepKinds } from '../EditLayer'
-import { besides, clearOf } from '../geometry'
+import { besides, clearOf, writable } from '../geometry'
 import type { NodeActions } from '../ImageNode'
 import { chooseMaskMode } from '../MaskTool'
 import type { Picture } from '../layers/NodesLayer'
@@ -245,7 +245,8 @@ export function useEditMode(m: EditMode) {
   )
 
   // A card selected or drafted partly off screen, or under the inspector, brings the camera along the least way until
-  // all of it, its run button too, is in sight and clear of the inspector (`clearOf`); one already is stays. Only once
+  // all of it, its run button too, is in sight and clear of the inspector (`clearOf`); one already is stays. A drafted
+  // card also comes to a zoom it can be written at (`writable`). Only once
   // per selection: later pans are the user's. With motion reduced the camera cuts there (`glide`).
   const cardChecked = useRef<string | null>(null)
   useLayoutEffect(() => {
@@ -278,8 +279,11 @@ export function useEditMode(m: EditMode) {
       // The minimap holds the bottom-right corner: the room ends above it.
       const floor = Math.max(CARD_ROOM.bottom, view.insets.bottomRight.h + 12)
       const room = { x: CARD_ROOM.left, y: CARD_ROOM.top, w: w - CARD_ROOM.left - CARD_ROOM.right, h: h - CARD_ROOM.top - floor }
+      const cam = view.camera
+      // A new picture's card is written in, so it also comes near enough to read; a selected one keeps the zoom chosen.
       const move = clearOf(shown, room, cover, INSPECTOR_GAP)
-      if (move.x || move.y) view.glide({ ...view.camera, x: view.camera.x + move.x, y: view.camera.y + move.y }, 240)
+      const next = ghost ? writable(shown, cam, room, cover, INSPECTOR_GAP) : { ...cam, x: cam.x + move.x, y: cam.y + move.y }
+      if (next.x !== cam.x || next.y !== cam.y || next.z !== cam.z) view.glide(next, 240)
     })
     return () => cancelAnimationFrame(frame)
   }, [solo, ghost, byId, still, view, rootRef])
