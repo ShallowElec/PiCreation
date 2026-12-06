@@ -5,6 +5,8 @@ test('a picture’s description made into a text gives a second picture its desc
   const app = await launch()
   try {
     const window = await app.firstWindow()
+    // Two pictures side by side, with the inspector beside the second, need more room than the smallest window gives.
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 900))
     await makePicture(window, [0.45, 0.25], '雾中灯塔')
     await makePicture(window, [0.75, 0.25], '海边的小屋')
     const lighthouse = node(window, '雾中灯塔')

@@ -787,6 +787,8 @@ test('several selected pictures can be grouped, and moving the group moves the p
   const app = await launch()
   try {
     const window = await app.firstWindow()
+    // The second picture's pan brings its output port clear of the inspector too, which leaves the group's corner under the tool rail in the smallest window.
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 900))
     await makePicture(window, [0.3, 0.3], '甲')
     await makePicture(window, [0.6, 0.3], '乙')
     // Select-all belongs to the canvas only once the new picture is made and its description box has let go of the keys.
