@@ -69,8 +69,6 @@ it('keeps showing the thumbnail it has until the next size of the picture is dec
       run: undefined,
       selected: false,
       solo: false,
-      open: false,
-      focused: false,
       drop: null,
       actions: { run: () => undefined, cancel: () => undefined, fix: () => undefined },
       zoom,

@@ -9,7 +9,7 @@ import { cameraOf, launch, makePicture, node, test } from './app'
 const PLACES: [string, string[]][] = [
   ['模型库', ['模型', '下载', '网站']],
   ['引擎与平台', []],
-  ['设置', ['通用', '画布与输入', '外观与动画', '新建图片的默认值', '快捷键', '网络', 'Agent', '分享', '实验']],
+  ['设置', ['通用', '画布与输入', '外观与动画', '新建图片的默认值', '快捷键', '网络', 'Agent', '分享']],
 ]
 
 test('every place opens from its icon, and every section of it from its side list with its heading', async () => {
@@ -17,10 +17,14 @@ test('every place opens from its icon, and every section of it from its side lis
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await window.getByRole('button', { name: '菜单' }).click()
+    await window.getByRole('button', { name: '地方' }).click()
     for (const [place, sections] of PLACES) {
       await test.step(place, async () => {
-        await window.locator('.unfold').getByRole('button', { name: place, exact: true }).click()
+        // An icon's name goes on to say what is new there, such as the engines' new log lines.
+        await window
+          .locator('.unfold')
+          .getByRole('button', { name: new RegExp(`^${place}(：|$)`) })
+          .click()
         const page = window.getByRole('region', { name: place })
         await expect(page.getByRole('heading', { level: 1 })).toHaveText(place)
         const tabbed = place === '模型库'
@@ -54,7 +58,7 @@ test('settings slide the canvas off the window with nothing laid over it, and Es
     let camera = { x: 0, y: 0, z: 1 }
     await expect.poll(async () => (camera = await stillCamera(window)).z).not.toBe(1)
 
-    await window.getByRole('button', { name: '菜单' }).click()
+    await window.getByRole('button', { name: '地方' }).click()
     await window.getByRole('button', { name: '设置', exact: true }).click()
     const place = window.getByRole('region', { name: '设置' })
     // The place takes the window but for the band of the ✦ row, so nothing on its page scrolls under the row.
@@ -83,7 +87,7 @@ test('a setting found by search is changed in its row, and keeps its value and i
     const window = await app.firstWindow()
     const open = async () => {
       await window.locator('.canvas').waitFor()
-      await window.getByRole('button', { name: '菜单' }).click()
+      await window.getByRole('button', { name: '地方' }).click()
       await window.getByRole('button', { name: '设置', exact: true }).click()
     }
     await open()
@@ -113,7 +117,7 @@ async function shortSettings(app: Awaited<ReturnType<typeof launch>>) {
   const window = await app.firstWindow()
   await window.locator('.canvas').waitFor()
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1200, 480))
-  await window.getByRole('button', { name: '菜单' }).click()
+  await window.getByRole('button', { name: '地方' }).click()
   await window.getByRole('button', { name: '设置', exact: true }).click()
   return window.getByRole('region', { name: '设置' })
 }
@@ -170,8 +174,11 @@ test('an engine’s card opens its log, and a platform’s card takes a key once
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.5], '雾中灯塔')
     await expect(node(window, '雾中灯塔')).toBeVisible()
-    await window.getByRole('button', { name: '菜单' }).click()
-    await window.locator('.unfold').getByRole('button', { name: '引擎与平台', exact: true }).click()
+    await window.getByRole('button', { name: '地方' }).click()
+    await window
+      .locator('.unfold')
+      .getByRole('button', { name: /^引擎与平台/ })
+      .click()
     const place = window.getByRole('region', { name: '引擎与平台' })
 
     const engine = place.locator('.engine-card', { hasText: '演示后端' })

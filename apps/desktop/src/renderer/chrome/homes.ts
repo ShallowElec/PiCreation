@@ -1,23 +1,16 @@
 /**
- * Where each entry of the ✦ row (menu `star.row`) goes on the 2D canvas (the `canvas2d` preference), which splits the
- * one row into clusters around the canvas: the tool rail's finding group and its history group, the rail's ⋯ menu, the
- * ✦'s places, the project at the top left and the people at the top right. The camera's history and the view are the
- * zoom pill's menu, the model sites a tab of 模型库 and the log a part of 引擎与平台, so those leave the row (`none`). Anything not listed, every
- * plugin's entry with it, goes to ⋯, so no entry is ever left without a place.
+ * Where each entry of menu `star.row` goes in the clusters around the canvas: the tool rail's finding group and its
+ * history group, the rail's ⋯ menu, the ✦'s places, the project at the top left and the people at the top right.
+ * Anything not listed, every plugin's entry with it, goes to ⋯, so no entry is ever left without a place.
  */
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
 
-export type Home = 'find' | 'history' | 'more' | 'places' | 'project' | 'people' | 'none'
+export type Home = 'find' | 'history' | 'more' | 'places' | 'project' | 'people'
 
 const HOMES: Partial<Record<AppCommand | 'update', Home>> = {
   library: 'project',
   undo: 'history',
   redo: 'history',
-  back: 'none',
-  forward: 'none',
-  zoomMenu: 'none',
-  sites: 'none',
-  logs: 'none',
   search: 'find',
   agent: 'find',
   onlyLiked: 'find',

@@ -9,7 +9,6 @@ import type { Frame } from '../EditLayer'
 import type { ModelPick } from '../../actions'
 import type { CardActions } from '../CardControls'
 import { ImageNode, type DropZones } from '../ImageNode'
-import { LayerCards, type Flight } from '../Layers'
 import { lodOf, type CardTiers } from '../lod'
 import { MissingNode, NodeBoundary } from '../MissingNode'
 import { OtherCard, PictureCard } from '../NodeCard'
@@ -51,8 +50,8 @@ const BoundedImage = memo(function BoundedImage(props: ComponentProps<typeof Ima
 })
 
 /**
- * The pictures in reach of the view, the cards of nodes drawn as neither a picture nor a frame, the open picture's
- * detail cards, and where a drop or a new picture will land.
+ * The cards of the pictures in reach of the view and of nodes drawn as neither a picture nor a frame, the picture being
+ * edited, and where a drop or a new picture will land.
  */
 export function NodesLayer({
   store,
@@ -68,7 +67,6 @@ export function NodesLayer({
   selected,
   solo,
   open,
-  layer,
   moving,
   near,
   zoom,
@@ -78,7 +76,6 @@ export function NodesLayer({
   link,
   picking,
   dropping,
-  pulled,
   ghost,
   quiet,
   pulsed,
@@ -100,7 +97,6 @@ export function NodesLayer({
   solo: string | null
   /** The picture open in depth. */
   open: Picture | undefined
-  layer: number | null
   /** The pictures being dragged. */
   moving: readonly string[]
   /** The pictures near enough to the view to draw. */
@@ -116,7 +112,6 @@ export function NodesLayer({
   /** An empty port of `node` picking, on the canvas, the picture to feed it in `role`. */
   picking: { node: string; role: Role } | null
   dropping: Dropping | null
-  pulled: readonly Flight[]
   /** Where the picture being drafted will be. */
   ghost: Rect | null
   /** A picture is being made on this machine's GPU: the veils stand still. */
@@ -150,21 +145,20 @@ export function NodesLayer({
   const declared = useMemo(() => entries.filter((e): e is Contribution<'nodeTypes'> => e.kind === 'nodeTypes'), [entries])
   const plugins = useStore(store, (s) => s.plugins.plugins)
   const touched = useStore(store, (s) => s.agentTouched)
-  // The 2D canvas draws node cards, whose tiers follow the zoom once it settles. The picture edited on its own is drawn
-  // as before, as editing is still the old canvas's; the one in focus stays a card, which its focus view covers.
-  const canvas2d = useStore(store, (s) => s.preferences.canvas2d)
+  // Node cards, whose tiers follow the zoom once it settles. The picture edited on its own is drawn as the picture alone,
+  // filling the editor; the one in focus stays a card, which its focus view covers.
   const settled = useView(view, (v) => v.settledZoom)
   const inputs = useMemo(() => inputsByNode(doc.edges), [doc.edges])
   const feeding = useMemo(() => new Set(Object.values(doc.edges).map((e) => e.from.node)), [doc.edges])
-  // While a wire is drawn on the 2D canvas, each card lights the ports it may take it on, and one that may take it on none
+  // While a wire is drawn, each card lights the ports it may take it on, and one that may take it on none
   // steps back; while a port picks its picture, so does each card that cannot feed it.
   const [drawnFrom, rewired] = [link?.from, link?.rewire]
   const takes = useMemo(() => {
-    if (!canvas2d || drawnFrom === undefined) return null
+    if (drawnFrom === undefined) return null
     const on = (id: string, p: ImageParams) =>
       p.recipe ? rolesFor(p.recipe.output).filter((r) => !connectBlocker(doc, drawnFrom, id, r, backend, rewired)) : []
     return new Map(items.map(({ node, p }) => [node.id, on(node.id, p).join(' ')]))
-  }, [canvas2d, drawnFrom, rewired, items, doc, backend])
+  }, [drawnFrom, rewired, items, doc, backend])
   const sources = useMemo(
     () =>
       picking && new Set(items.flatMap(({ node }) => (connectBlocker(doc, node.id, picking.node, picking.role, backend) ? [] : [node.id]))),
@@ -172,12 +166,9 @@ export function NodesLayer({
   )
   // This layer draws again on its own as a zoom settles; what reads the tiers follows before the page is painted.
   useLayoutEffect(() => tiers.drew())
-  // Selected on its own, a picture is the one that opens in depth, where it shows its full file whether it is drawn as
-  // a card or a picture until then. Decoding that file now keeps the decode out of the first frames of the camera's turn.
-  // The 2D canvas opens its focus view flat with the 3D view off, so there it is decoded either way.
-  const depthView = useStore(store, (s) => s.preferences.depthView || s.preferences.canvas2d)
-  const soloPicture =
-    depthView && solo !== null && solo !== openNode && solo !== editing ? items.find((i) => i.node.id === solo) : undefined
+  // Selected on its own, a picture is the one that opens in focus, where it shows its full file. Decoding that file now
+  // keeps the decode out of the first frames of the camera's turn.
+  const soloPicture = solo !== null && solo !== openNode && solo !== editing ? items.find((i) => i.node.id === solo) : undefined
   const soloResult = soloPicture && shownResult(soloPicture.p)
   const opensNext = soloResult?.kind === 'video' ? undefined : soloResult?.asset
   useEffect(() => {
@@ -198,8 +189,7 @@ export function NodesLayer({
         // Drawn over `box` without moving the picture's own box, which would glide it there as if the document moved it.
         const rect = box ?? rectOf(id)
         if (!rect) return null
-        const isOpen = openNode === id
-        if (canvas2d && editing !== id) {
+        if (editing !== id) {
           const tier = tiers.draw(id, rect.w * settled, busyHere || zonesOn === id)
           return (
             <NodeBoundary
@@ -251,8 +241,6 @@ export function NodesLayer({
             run={runs.get(id)}
             selected={selected.has(id)}
             solo={solo === id}
-            open={isOpen}
-            focused={isOpen && layer === 0}
             drop={zonesOn === id ? zones : null}
             actions={actions}
             zoom={settledZoom}
@@ -268,8 +256,8 @@ export function NodesLayer({
       {cards.map(({ node }) => {
         if (hidden.has(node.id)) return null
         const rect = rectOf(node.id)
-        if (rect && canvas2d)
-          return (
+        return (
+          rect && (
             <OtherCard
               key={node.id}
               store={store}
@@ -280,22 +268,8 @@ export function NodesLayer({
               view={resolveNodeType(node.type, declared, plugins)}
             />
           )
-        return (
-          rect && (
-            <MissingNode
-              key={node.id}
-              id={node.id}
-              rect={rect}
-              selected={selected.has(node.id)}
-              view={resolveNodeType(node.type, declared, plugins)}
-              store={store}
-            />
-          )
         )
       })}
-      {open && layer !== null && !canvas2d && (
-        <LayerCards store={store} id={open.node.id} rect={open.rect} focused={layer} out={new Set(pulled.map((p) => p.layer))} />
-      )}
       {dropping?.rects.map((r, i) => (
         <div
           key={i}

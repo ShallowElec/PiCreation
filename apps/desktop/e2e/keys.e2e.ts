@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { launch, makePicture, node, TWO_RUNS } from './app'
+import { launch, makePicture, media, node, TWO_RUNS } from './app'
 
 // Delete, undo, copy and paste, compare and select-all are pinned in canvas.e2e.ts.
 
@@ -50,7 +50,7 @@ test('Ctrl+D makes a variant of the selected picture beside it', async () => {
     await node(window, '灯塔').click()
     await window.keyboard.press('Control+d')
     await expect(node(window, '灯塔')).toHaveCount(2)
-    const [a, b] = await Promise.all([boxOf(node(window, '灯塔').first()), boxOf(node(window, '灯塔').last())])
+    const [a, b] = await Promise.all([boxOf(media(window, '灯塔').first()), boxOf(media(window, '灯塔').last())])
     const apart = a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y
     expect(apart).toBe(true)
   } finally {
@@ -67,8 +67,8 @@ test('L likes the selected picture, and Shift+L fades every picture not liked', 
     // Making a picture selects it once its run has started, which can be after a click on another; so the one made last.
     await node(window, '乙').click()
     await window.keyboard.press('l')
-    await expect(node(window, '乙').locator('.liked')).toHaveCount(1)
-    await expect(node(window, '甲').locator('.liked')).toHaveCount(0)
+    await expect(node(window, '乙').getByRole('img', { name: '喜欢', exact: true })).toHaveCount(1)
+    await expect(node(window, '甲').getByRole('img', { name: '喜欢', exact: true })).toHaveCount(0)
     await window.keyboard.press('Shift+L')
     await expect(node(window, '甲')).toHaveCSS('opacity', '0.16')
     await expect(node(window, '乙')).toHaveCSS('opacity', '1')
@@ -85,7 +85,7 @@ test('Ctrl+G puts the selected pictures in a frame, and Ctrl+Shift+G takes the f
     await makePicture(window, [0.6, 0.3], '乙')
     // Select-all belongs to the canvas only once the new picture is made and its description box has let go of the keys.
     await expect(node(window, '乙')).toBeVisible(TWO_RUNS)
-    await window.mouse.click(40, 600)
+    await window.mouse.click(120, 600)
     await window.keyboard.press('Control+a')
     await window.keyboard.press('Control+g')
     await expect(window.locator('.frame')).toHaveCount(1)
@@ -106,15 +106,15 @@ test('Shift+1 brings every picture into view, and Shift+2 only the selected one'
     await makePicture(window, [0.25, 0.3], '甲')
     await makePicture(window, [0.6, 0.4], '乙')
     await expect(node(window, '乙')).toBeVisible(TWO_RUNS)
-    const both = [node(window, '甲'), node(window, '乙')]
-    await window.mouse.click(40, 600)
+    const both = [media(window, '甲'), media(window, '乙')]
+    await window.mouse.click(120, 600)
     await pan(window, { x: 300, y: 200 })
     expect(await offCentre(window, both)).toBeGreaterThan(100)
     await window.keyboard.press('Shift+Digit1')
     await expect.poll(() => offCentre(window, both)).toBeLessThan(2)
     await node(window, '甲').click()
     await window.keyboard.press('Shift+Digit2')
-    await expect.poll(() => offCentre(window, [node(window, '甲')])).toBeLessThan(2)
+    await expect.poll(() => offCentre(window, [media(window, '甲')])).toBeLessThan(2)
   } finally {
     await app.close()
   }
@@ -127,7 +127,7 @@ test('Ctrl+0 brings the zoom back to actual size', async () => {
     await makePicture(window, [0.5, 0.4], '海')
     const picture = node(window, '海')
     await expect(picture).toBeVisible()
-    await window.mouse.click(40, 600)
+    await window.mouse.click(120, 600)
     // Pictures are made on a canvas that opens at actual size.
     const actual = (await boxOf(picture)).width
     await window.mouse.move(400, 300)
@@ -140,40 +140,47 @@ test('Ctrl+0 brings the zoom back to actual size', async () => {
   }
 })
 
-test("in a picture's depth view, a digit faces that layer and the arrow keys face the next one up or down", async () => {
+test("in a picture's focus view, a digit chooses that group and the arrow keys step to the next card in it and back", async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.4], '海边')
+    await expect(node(window, '海边')).toBeVisible()
     await node(window, '海边').click()
     await window.keyboard.press('Enter')
-    const facing = window.locator('.pulled.shown h3')
-    await expect(facing).toHaveText('采样')
-    await window.keyboard.press('4')
-    await expect(facing).toHaveText('模型')
-    await window.keyboard.press('ArrowUp')
-    await expect(facing).toHaveText('LoRA')
-    await window.keyboard.press('ArrowDown')
-    await expect(facing).toHaveText('模型')
+    // Two more results, so the older ones stand behind it in 历史.
+    for (const results of [2, 3]) {
+      await window.keyboard.press('Control+Enter')
+      await expect(window.locator('.focus-card.result')).toHaveCount(results - 1, TWO_RUNS)
+    }
+    const chosen = window.locator('.focus-card.chosen')
+    await window.keyboard.press('2')
+    await expect(window.getByRole('navigation', { name: '聚焦分组' }).getByRole('button', { pressed: true })).toContainText('历史')
+    const first = await chosen.getAttribute('aria-label')
+    await window.keyboard.press('ArrowRight')
+    await expect(chosen).not.toHaveAttribute('aria-label', first ?? '')
+    await window.keyboard.press('ArrowLeft')
+    await expect(chosen).toHaveAttribute('aria-label', first ?? '')
   } finally {
     await app.close()
   }
 })
 
-test('Escape closes the depth view first, and only the next Escape lets go of the picture', async () => {
+test('Escape closes the focus view first, and only the next Escape lets go of the picture', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.4], '海边')
     await node(window, '海边').click()
     await window.keyboard.press('Enter')
-    await expect(window.locator('.layer[data-layer]')).toHaveCount(5)
+    await expect(window.locator('.focus-scene.open')).toHaveCount(1)
     await window.keyboard.press('Escape')
-    await expect(window.locator('.layer[data-layer]')).toHaveCount(0)
-    // Still selected: its recipe bar stays under it.
-    await expect(window.locator('.bar')).toBeVisible()
+    await expect(window.locator('.focus-scene.open')).toHaveCount(0)
+    // Still selected: its settings stay in the inspector.
+    const inspector = window.getByRole('complementary', { name: '参数面板' })
+    await expect(inspector).toBeVisible()
     await window.keyboard.press('Escape')
-    await expect(window.locator('.bar')).toHaveCount(0)
+    await expect(inspector).toHaveCount(0)
   } finally {
     await app.close()
   }

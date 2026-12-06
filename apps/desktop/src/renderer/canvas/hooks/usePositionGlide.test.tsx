@@ -2,8 +2,6 @@ import { act, useMemo, useRef } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { mount } from '../../fakeDom'
 import type { Rect } from '../camera'
-import { edgeEnd, edgePath } from '../geometry'
-import type { Line } from '../layers/EdgesLayer'
 import { View } from '../view'
 import { usePositionGlide, type PositionGlide } from './usePositionGlide'
 
@@ -37,41 +35,25 @@ beforeEach(() => {
 interface Drawn {
   dataset: Record<string, string>
   style: { translate: string }
-  children: Drawn[]
-  attrs: Record<string, string>
-  setAttribute(name: string, value: string): void
 }
-function element(dataset: Record<string, string>): Drawn {
-  const attrs: Record<string, string> = {}
-  return { dataset, style: { translate: '' }, children: [], attrs, setAttribute: (name, value) => void (attrs[name] = value) }
-}
+const element = (dataset: Record<string, string>): Drawn => ({ dataset, style: { translate: '' } })
 
 const A: Rect = { x: 0, y: 0, w: 100, h: 100 }
 const B: Rect = { x: 300, y: 0, w: 100, h: 100 }
 
 /**
- * Pictures `a` and `b` with a line from `a` to `b`, drawn where React has them, counting how often they render; `land(b)`
- * renders them again with the document having `b` at `b`.
+ * Pictures `a` and `b`, drawn where React has them, counting how often they render and how often the wires are told
+ * something moved; `land(b)` renders them again with the document having `b` at `b`.
  */
 function world() {
   const view = new View()
   const gesture: { current: Parameters<typeof usePositionGlide>[1]['current'] } = { current: null }
-  const drawn = {
-    a: element({ node: 'a' }),
-    b: element({ node: 'b' }),
-    path: element({}),
-    line: element({ edge: 'ab' }),
-    end: element({ edgeEnd: 'ab' }),
-    chip: element({ chip: 'ab' }),
-  }
-  drawn.line.children.push(drawn.path)
-  const root = { querySelectorAll: () => [drawn.a, drawn.b, drawn.line, drawn.end, drawn.chip] }
-  const said = { renders: 0 }
+  const drawn = { a: element({ node: 'a' }), b: element({ node: 'b' }) }
+  const root = { querySelectorAll: () => [drawn.a, drawn.b] }
+  const said = { renders: 0, moved: 0 }
   let placed: PositionGlide | undefined
   function Probe({ b }: { b: Rect }) {
     said.renders++
-    const lines = useRef<readonly Line[]>([])
-    lines.current = [{ id: 'ab', from: 'a', to: 'b', a: A, b, ends: ['a', 'b'], role: 'reference', real: true }]
     const boxes = useMemo(
       () => ({
         byId: new Map([
@@ -84,32 +66,27 @@ function world() {
       [b],
     )
     const world = useRef(root as unknown as HTMLElement)
-    placed = usePositionGlide(view, gesture, boxes, world, lines)
+    placed = usePositionGlide(view, gesture, boxes, world, () => said.moved++)
     return null
   }
   const { show } = mount(<Probe b={B} />)
   return { gesture, drawn, said, placed: () => placed!, land: (b: Rect) => show(<Probe b={b} />) }
 }
 
-it('a dragged picture, and the line, end and tag to it, follow the drag without rendering the canvas', () => {
+it('a dragged picture follows the drag without rendering the canvas, telling the wires of each frame', () => {
   const { gesture, drawn, said, placed } = world()
   gesture.current = { kind: 'move', ids: ['b'], delta: { x: 0, y: 0 } }
   act(() => placed().lift(['b']))
   const rendered = said.renders
   gesture.current.delta = { x: 40, y: 30 }
   frames(20)
-  const moved = { ...B, x: 340, y: 30 }
   expect(said.renders).toBe(rendered)
   expect(drawn.b.style.translate).toBe('40px 30px')
   expect(drawn.a.style.translate).toBe('')
-  expect(drawn.path.attrs.d).toBe(edgePath(A, moved, 'reference'))
-  const end = edgeEnd(moved, 'reference')
-  expect([drawn.end.attrs.cx, drawn.end.attrs.cy]).toEqual([String(end.x), String(end.y)])
-  // The tag sits halfway along the line: half as far as its end went.
-  expect(drawn.chip.style.translate).toBe('20px 15px')
+  expect(said.moved).toBeGreaterThan(0)
 })
 
-it('once the document has a dropped picture where it was let go, it and its line keep no shift of their own', () => {
+it('once the document has a dropped picture where it was let go, it keeps no shift of its own', () => {
   const { gesture, drawn, placed, land } = world()
   gesture.current = { kind: 'move', ids: ['b'], delta: { x: 0, y: 0 } }
   act(() => placed().lift(['b']))
@@ -122,8 +99,4 @@ it('once the document has a dropped picture where it was let go, it and its line
   land(moved)
   frames(2)
   expect(drawn.b.style.translate).toBe('')
-  expect(drawn.chip.style.translate).toBe('')
-  expect(drawn.path.attrs.d).toBe(edgePath(A, moved, 'reference'))
-  const end = edgeEnd(moved, 'reference')
-  expect([drawn.end.attrs.cx, drawn.end.attrs.cy]).toEqual([String(end.x), String(end.y)])
 })

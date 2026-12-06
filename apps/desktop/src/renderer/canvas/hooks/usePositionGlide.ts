@@ -2,8 +2,6 @@ import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, type RefOb
 import { duration } from '../../motion'
 import { sparkleTrail } from '../../sparkle'
 import { toScreen, type Point, type Rect } from '../camera'
-import { edgeEnd, edgeMiddle, edgePath } from '../geometry'
-import type { Line } from '../layers/EdgesLayer'
 import type { View } from '../view'
 
 /** What of a gesture moves things: a drag moves `ids` by `delta`, resizing a frame gives `id` its `size`. */
@@ -35,11 +33,8 @@ export interface PositionGlide {
   away(): string[]
 }
 
-/**
- * What the glide moves in the world: a picture, card or frame, something drawn at one (`data-follow`, as a recipe bar),
- * and a line's paths, end and tag.
- */
-const PLACED = '[data-node], [data-frame], [data-follow], [data-edge], [data-edge-end], [data-chip]'
+/** What the glide moves in the world: a picture, card or frame. */
+const PLACED = '[data-node], [data-frame]'
 
 const shift = (by: Point | undefined) => (by && (by.x || by.y) ? `${by.x}px ${by.y}px` : '')
 
@@ -48,16 +43,15 @@ const shift = (by: Point | undefined) => (by && (by.x || by.y) ? `${by.x}px ${by
  * document moves (lined up, spread out, undone) glides from where it was. As they move they shed a little starlight.
  *
  * React draws everything where the document has it (`restOf`). Each frame of a glide moves what is away from there by
- * setting its CSS `translate`, which React never sets, and the paths of the lines to it, and takes both back once it
- * arrives: rendering the canvas every frame of a drag cost more than the frame has. What draws lines elsewhere, as the
- * 2D canvas's wires are, hears of each such frame through `moved`.
+ * setting its CSS `translate`, which React never sets, and takes it back once it arrives: rendering the canvas every
+ * frame of a drag cost more than the frame has. What draws the wires to it, outside the world, hears of each such frame
+ * through `moved`.
  */
 export function usePositionGlide(
   view: View,
   gestureRef: RefObject<Moving | null>,
   boxes: Boxes,
   world: RefObject<HTMLElement | null>,
-  lines: RefObject<readonly Line[]>,
   moved?: () => void,
 ): PositionGlide {
   const { byId, frameById, cardById } = boxes
@@ -116,38 +110,11 @@ export function usePositionGlide(
     if (touched.size) moved?.()
     const root = world.current
     if (!root || !touched.size) return
-    // A line to something shifted, or just put back, is drawn between its ends as they are drawn now.
-    const drawn = new Map<string, { d: string; end: Point; tag: Point }>()
-    for (const line of lines.current) {
-      const [from, to] = line.ends
-      if (!line.real || (!touched.has(from) && !touched.has(to))) continue
-      const a = rectOf(from)
-      const b = rectOf(to)
-      if (!a || !b) continue
-      const middle = edgeMiddle(a, b, line.role)
-      const rested = edgeMiddle(line.a, line.b, line.role)
-      drawn.set(line.id, {
-        d: edgePath(a, b, line.role),
-        end: edgeEnd(b, line.role),
-        tag: { x: middle.x - rested.x, y: middle.y - rested.y },
-      })
+    for (const el of root.querySelectorAll<HTMLElement>(PLACED)) {
+      const id = el.dataset.node ?? el.dataset.frame
+      if (id !== undefined && touched.has(id)) el.style.translate = shift(by.get(id))
     }
-    for (const el of root.querySelectorAll<HTMLElement | SVGElement>(PLACED)) {
-      const { node, frame, follow, edge, edgeEnd: endOf, chip } = el.dataset
-      const id = node ?? frame ?? follow
-      if (id !== undefined) {
-        if (touched.has(id)) el.style.translate = shift(by.get(id))
-        continue
-      }
-      const line = drawn.get(edge ?? endOf ?? chip ?? '')
-      if (!line) continue
-      if (edge !== undefined) for (const path of el.children) path.setAttribute('d', line.d)
-      else if (endOf !== undefined) {
-        el.setAttribute('cx', String(line.end.x))
-        el.setAttribute('cy', String(line.end.y))
-      } else el.style.translate = shift(line.tag)
-    }
-  }, [world, lines, moved])
+  }, [world, moved])
 
   const gliding = useRef(0)
   const glide = useCallback(() => {

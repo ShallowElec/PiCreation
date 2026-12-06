@@ -45,7 +45,7 @@ const node = {
   params: { name: '灯塔', recipe: null, results: [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 3 }], current: 0, size: 320 },
 }
 
-/** Picture `p` on the 2D canvas, with the canvas's camera somewhere of its own; what its edit mode does. */
+/** Picture `p` on the canvas, with the canvas's camera somewhere of its own; what its edit mode does. */
 function canvas(steps: StepKinds = new Map()) {
   const p = readImage(node)
   if (!p) throw new Error('not a picture')
@@ -54,7 +54,7 @@ function canvas(steps: StepKinds = new Map()) {
   const store = new Store(
     {
       runs: [],
-      preferences: { canvas2d: true, depthView: true },
+      preferences: { depthView: true },
       document: { nodes: { p: node }, edges: {} },
       rev: 0,
     } as unknown as Session,

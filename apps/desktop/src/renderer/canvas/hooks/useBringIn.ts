@@ -125,7 +125,7 @@ export function useBringIn(b: Bring): BringIn {
     const ms = duration('develop', 560)
     arrived.forEach((id, i) => {
       awaited.current.delete(id)
-      // The old canvas's picture, or the 2D canvas's card (NodeCard).
+      // The picture being edited, or a card (NodeCard).
       const pile = rootRef.current?.querySelector(`[data-node="${CSS.escape(id)}"] :is(.pile, .card2d-stack)`)
       if (!ms || !pile) return
       const delay = Math.min(i, 8) * 70

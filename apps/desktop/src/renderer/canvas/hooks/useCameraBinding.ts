@@ -10,18 +10,15 @@ interface Binding {
   view: View
   rootRef: RefObject<HTMLDivElement | null>
   worldRef: RefObject<HTMLDivElement | null>
-  /** The pictures as the canvas last rendered them, for the open picture's place and the first framing. */
+  /** The pictures as the canvas last rendered them, for the first framing. */
   itemsRef: RefObject<ReadonlyMap<string, { rect: Rect }>>
-  byId: ReadonlyMap<string, { rect: Rect }>
   /** The camera of the project, which the star field follows even while the library shows. */
   projectsRef: RefObject<{ projectCamera(): Camera }>
-  /** How many cards the open picture's details have. */
-  layers: number
-  /** On the 2D canvas, how the camera looks into the picture open in depth; null on the old canvas, whose stack it opens. */
-  focus?: FocusFrame | null
+  /** How the camera looks into the picture open in focus, while one is built. */
+  focus: FocusFrame | null
 }
 
-/** Where the 2D canvas's camera goes to look into a picture: about its middle, to a flat camera, tilting or not. */
+/** Where the camera goes to look into a picture: about its middle, to a flat camera, tilting or not. */
 export interface FocusFrame {
   node: string
   centre: Point
@@ -47,7 +44,7 @@ const DRIFT = 1.4
  * camera until it has been still for SETTLE_MS; the styles draw the world differently in each (shell.css).
  */
 export function useCameraBinding(b: Binding): CameraBinding {
-  const { view, rootRef, worldRef, itemsRef, byId, projectsRef, layers, focus } = b
+  const { view, rootRef, worldRef, itemsRef, projectsRef, focus } = b
   const sky = useContext(SkyContext)
   // The camera last applied, once the first framing has placed it: that framing is where the canvas starts, not a move.
   const placed = useRef<Camera | null>(null)
@@ -56,8 +53,8 @@ export function useCameraBinding(b: Binding): CameraBinding {
   const inv = useRef(0)
   useEffect(() => () => clearTimeout(settle.current), [])
 
-  // The world layer follows the camera every frame without React re-rendering the pictures. The pictures are read
-  // through their ref; `byId` among the dependencies applies the camera again when the open one moves.
+  // The world layer follows the camera every frame without React re-rendering the pictures; a new focus frame, as when
+  // the open picture moves, applies the camera again.
   useLayoutEffect(() => {
     const setInv = (world: HTMLDivElement) => {
       inv.current = 1 / view.camera.z
@@ -67,15 +64,10 @@ export function useCameraBinding(b: Binding): CameraBinding {
       const world = worldRef.current
       if (!world) return
       const open = view.open
-      const rect = open ? itemsRef.current.get(open.node)?.rect : undefined
       world.style.transform =
-        open?.swing && focus?.node === open.node
+        open && focus?.node === open.node
           ? focusTransform(view.camera, focus.to(view.viewport), focus.centre, open.depth, view.viewport, open.swing, focus.tilted)
-          : worldTransform(
-              view.camera,
-              view.viewport,
-              open && rect ? { rect, depth: open.depth, focus: open.focus, count: layers } : undefined,
-            )
+          : worldTransform(view.camera)
       world.classList.toggle('far', view.camera.z < TITLES_GROW_BELOW)
       world.style.setProperty('--depth', String(open?.depth ?? 0))
       const root = rootRef.current
@@ -100,7 +92,7 @@ export function useCameraBinding(b: Binding): CameraBinding {
     }
     apply()
     return view.subscribe(apply)
-  }, [view, byId, worldRef, itemsRef, rootRef, projectsRef, layers, focus, sky])
+  }, [view, worldRef, rootRef, projectsRef, focus, sky])
 
   useEffect(() => {
     const root = rootRef.current

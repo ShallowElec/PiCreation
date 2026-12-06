@@ -1,7 +1,7 @@
 import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { expect, type Locator, type Page } from '@playwright/test'
-import { launch, makePicture, newHome, node, test } from './app'
+import { launch, makePicture, media, newHome, node, test } from './app'
 
 /** The island of the project named `name`, exactly. */
 const island = (window: Page, name: string) =>
@@ -127,7 +127,7 @@ test('zooming out to the library and opening another project shows that project�
     await expect(node(window, '雾中灯塔')).toBeVisible()
     await expect(node(window, '海边的小屋')).toHaveCount(0)
     // The page starts framed on all the project's pictures: its one picture in the middle.
-    const box = await still(node(window, '雾中灯塔'))
+    const box = await still(media(window, '雾中灯塔'))
     const [w, h] = await window.evaluate(() => [innerWidth, innerHeight])
     expect(Math.abs(box.x + box.width / 2 - (w ?? 0) / 2)).toBeLessThan(2)
     expect(Math.abs(box.y + box.height / 2 - (h ?? 0) / 2)).toBeLessThan(2)
@@ -141,7 +141,6 @@ test('double-clicking the sky makes a new project', async () => {
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await window.getByRole('button', { name: '菜单' }).click()
     await window.getByRole('button', { name: '所有项目 ⇧P' }).click()
     await doubleClickSky(window)
     await expect(window.locator('.island')).toHaveCount(0)

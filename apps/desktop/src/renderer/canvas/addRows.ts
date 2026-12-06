@@ -1,5 +1,5 @@
 /**
- * What the 2D canvas's add panel lists: one list for every way it opens (A, the rail's ＋, a right-click on empty
+ * What the canvas's add panel lists: one list for every way it opens (A, the rail's ＋, a right-click on empty
  * canvas, an empty port's 添加, a wire let go on empty canvas), filtered by where it opened. From a wire, what can take
  * the picture it carries; from an empty port, what can feed it; from anywhere else, everything the page may do, with the
  * edit steps that apply to the one picture selected.

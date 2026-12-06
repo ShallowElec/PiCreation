@@ -322,8 +322,8 @@ function useStepChecks(
 }
 
 /**
- * The timeline along the bottom of the window, and over it the chosen step's settings unless `settings` is false: on
- * the 2D canvas they are the inspector's (StepInspector).
+ * The timeline along the bottom of the window, and over it the chosen step's settings unless `settings` is false, when
+ * the inspector holds them (StepInspector).
  */
 export function EditBar({
   store,
@@ -352,8 +352,8 @@ export function EditBar({
 }
 
 /**
- * Step `step` of picture `id` in the 2D canvas's inspector: the panel the timeline shows over itself on the old canvas,
- * with the step's settings, what it makes and who runs it. `onHold`, while the picture is edited, holds the step's other
+ * Step `step` of picture `id` in the inspector: the step's settings, what it makes and who runs it, as the timeline
+ * shows them over itself on a narrow window. `onHold`, while the picture is edited, holds the step's other
  * side up to compare.
  */
 export function StepInspector({ store, id, step, onHold }: { store: Store; id: string; step: string; onHold?(held: boolean): void }) {

@@ -26,7 +26,7 @@ test('a piece of the canvas that fails while drawing goes away alone, leaving a 
     const mark = window.locator('.mount-failed')
     await expect(mark).toHaveAttribute('data-tip', /the minimap cannot draw/)
     await mark.click()
-    await expect(window.locator('.flyout.log')).toContainText('mount canvas.screen.corner: the minimap cannot draw')
+    await expect(window.getByRole('log')).toContainText('mount canvas.screen.corner: the minimap cannot draw')
   } finally {
     await app.close()
   }

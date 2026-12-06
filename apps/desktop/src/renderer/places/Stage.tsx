@@ -41,11 +41,8 @@ export const SkyContext = createContext<SkyCamera>({ follow: () => undefined })
  */
 function useSky(store: Store, stage: RefObject<HTMLDivElement | null>, away: boolean, flight: number) {
   const always = useStore(store, (s) => s.preferences.sky)
-  const canvas2d = useStore(store, (s) => s.preferences.canvas2d)
   const empty = useStore(store, (s) => Object.keys(s.doc.nodes).length === 0)
-  const shown = skyShown({ canvas2d, sky: always, empty, flight })
-  // The 2D canvas keeps the field built and paused while it is hidden, so a flight's stars show from its first frame.
-  const mounted = always || canvas2d
+  const shown = skyShown({ sky: always, empty, flight })
   const quiet = useStore(store, (s) => isLocalGpuBusy(s.runs.values(), s.doc.nodes, s.backend))
   // Renders again when the preference changes; `motionOff` also counts the system's setting under `system`.
   useStore(store, (s) => s.preferences.motion)
@@ -68,7 +65,7 @@ function useSky(store: Store, stage: RefObject<HTMLDivElement | null>, away: boo
   }, [])
   useEffect(() => {
     const element = canvas.current
-    if (!mounted || !element) return
+    if (!element) return
     const stars = new StarField(element, { band: true, parallax: 0.04 })
     field.current = stars
     sky.show()
@@ -76,14 +73,14 @@ function useSky(store: Store, stage: RefObject<HTMLDivElement | null>, away: boo
       stars.destroy()
       field.current = null
     }
-  }, [mounted, sky])
+  }, [sky])
   useEffect(() => {
     field.current?.set({ still })
-  }, [still, mounted])
+  }, [still])
   useEffect(() => {
     if (quiet || !shown) field.current?.pause()
     else field.current?.resume()
-  }, [quiet, shown, mounted])
+  }, [quiet, shown])
   // Read from the stage each frame while it moves, so the stars keep with the slide, a reversed one too.
   useEffect(() => {
     let frame = 0
@@ -98,7 +95,7 @@ function useSky(store: Store, stage: RefObject<HTMLDivElement | null>, away: boo
     step()
     return () => cancelAnimationFrame(frame)
   }, [away, stage, sky])
-  return { mounted, shown, canvas, sky }
+  return { shown, canvas, sky }
 }
 
 export function Stage({ store, view, children }: { store: Store; view: View; children: ReactNode }) {
@@ -113,7 +110,7 @@ export function Stage({ store, view, children }: { store: Store; view: View; chi
     useView(view, (v) => v.flight),
     slide.ms,
   )
-  const { mounted: starry, shown: starsShown, canvas, sky } = useSky(store, stage, away, flight)
+  const { shown: starsShown, canvas, sky } = useSky(store, stage, away, flight)
   // The place drawn beside the canvas: the one asked for, and while the stage slides home, the one it leaves.
   const [shown, setShown] = useState<Where | null>(null)
   if (away && shown !== where) setShown(where)
@@ -136,8 +133,8 @@ export function Stage({ store, view, children }: { store: Store; view: View; chi
 
   return (
     <SkyContext value={sky}>
-      {/* Hidden, not unmounted, so the field keeps its size and its stars for when it shows again. */}
-      {starry && <canvas ref={canvas} className="sky" aria-hidden="true" style={starsShown ? undefined : { visibility: 'hidden' }} />}
+      {/* Hidden, not unmounted, so the field keeps its size and its stars for when it shows again, from a flight's first frame. */}
+      <canvas ref={canvas} className="sky" aria-hidden="true" style={starsShown ? undefined : { visibility: 'hidden' }} />
       <div
         ref={stage}
         className={`stage${away ? ' away' : ''}`}

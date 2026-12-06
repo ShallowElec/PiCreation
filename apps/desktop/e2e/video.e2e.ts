@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, type Page } from '@playwright/test'
-import { launch, makePicture, newHome, node, test } from './app'
+import { hoverWire, launch, makePicture, newHome, node, test } from './app'
 
 test('makes a short video from a picture connected as its first frame, plays and scrubs it, and exports the file', async () => {
   const home = newHome()
@@ -14,14 +14,15 @@ test('makes a short video from a picture connected as its first frame, plays and
       dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [path] })
     }, folder)
     const window = await app.firstWindow()
-    await makePicture(window, [0.25, 0.45], '海边的灯塔')
+    // Left of the inspector, which the one selected opens along the right edge.
+    await makePicture(window, [0.18, 0.45], '海边的灯塔')
     const picture = node(window, '海边的灯塔')
     await expect(picture).toBeVisible()
     await window.keyboard.press('Escape')
 
     // A new picture that makes a video, from its description alone.
     const size = await window.evaluate(() => [innerWidth, innerHeight])
-    await window.mouse.dblclick((size[0] ?? 0) * 0.68, (size[1] ?? 0) * 0.45)
+    await window.mouse.dblclick((size[0] ?? 0) * 0.6, (size[1] ?? 0) * 0.45)
     const bar = window.locator('.bar')
     await bar.getByTitle('生成图片还是视频').click()
     await window.getByRole('menuitemradio', { name: '视频' }).click()
@@ -30,22 +31,26 @@ test('makes a short video from a picture connected as its first frame, plays and
     await window.keyboard.press('Enter')
     const clip = window.locator('.node', { has: window.locator('video[aria-label="海浪"]') })
     await expect(clip).toBeVisible()
-    await expect(bar.locator('.run-estimate')).toHaveText(/¥1\.00/)
+    // Made, the video is selected: its settings and what a run costs are in the inspector.
+    const inspector = window.getByRole('complementary', { name: '参数面板' })
+    await expect(inspector.locator('.run-estimate')).toHaveText(/¥1\.00/)
 
     // The picture as its first frame: a line dropped level with the middle of the video lands on that socket.
     await picture.hover()
-    await picture.locator('.port').hover()
+    await picture.locator('.card2d-out').hover()
     await window.mouse.down()
     await clip.hover()
-    await expect(clip.locator('.socket.on')).toHaveText('首帧')
+    await expect(clip.locator('.port2d.target .port2d-tag')).toHaveText('首帧')
     await window.mouse.up()
     // The line is made, as the first frame, before the status is read, so a failure tells a lost drop from a status that
     // did not follow.
+    await hoverWire(window, picture, clip)
     await expect(window.locator('.edge-chip')).toHaveText('首帧')
-    await expect(bar.locator('.bar-status')).toHaveText(/^已过期：输入图片已更改/)
-    await bar.getByRole('button', { name: '重新生成' }).click()
-    await expect(bar.locator('.bar-results button')).toHaveCount(2)
-    await expect(bar.locator('.cost')).toHaveText('¥1.00')
+    // Out of date: the card says it was changed, and the run key makes it again.
+    await expect(clip.locator('.card2d-tag.warn')).toHaveText('已改动')
+    await window.keyboard.press('Control+Enter')
+    await expect(inspector.getByRole('button', { name: /^第 \d 段/ })).toHaveCount(2)
+    await expect(clip.locator('.card2d-tag', { hasText: '¥' })).toHaveText('¥1.00')
 
     // Selected, it plays; held on the scrubber, it stops where the pointer is.
     const video = clip.locator('video')
@@ -108,7 +113,8 @@ test('interpolating a video doubles its frame rate', async () => {
 
     // Not selected, the video shows its poster; it is the only node.
     const clip = window.locator('.node')
-    await clip.dblclick()
+    await clip.click()
+    await window.keyboard.press('e')
     await expect(window.getByRole('list', { name: '编辑步骤' })).toBeVisible()
     await window.locator('.timeline .chip').click()
     await window.getByRole('menuitemradio', { name: '插帧' }).click()
@@ -129,8 +135,8 @@ test('interpolating a video doubles its frame rate', async () => {
 /** Sets each project's budget to `amount` yuan in 引擎与平台, and goes back to the canvas. */
 async function setBudget(window: Page, amount: string) {
   await window.locator('.canvas').waitFor()
-  await window.getByRole('button', { name: '菜单' }).click()
-  await window.getByRole('button', { name: '引擎与平台', exact: true }).click()
+  await window.getByRole('button', { name: '地方' }).click()
+  await window.getByRole('button', { name: /^引擎与平台/ }).click()
   // With no budget yet, the 费用 group under 云端平台 offers one as 设预算; it is named 项目预算 only once set.
   const budget = window.getByRole('region', { name: '引擎与平台' }).locator('.pref', { hasText: '设预算' })
   await budget.getByRole('radio', { name: 'CNY' }).click()
@@ -160,7 +166,8 @@ test('asks before a new video that would take the project past its budget with a
 
     // ¥1.00 of the ¥1.50 starts without asking; a question would hold the video back.
     await video(0.3, '海浪')
-    await expect(bar.locator('.bar-status')).toHaveText(/排队中|云端生成中/)
+    const status = window.getByRole('complementary', { name: '参数面板' }).locator('.bar-status')
+    await expect(status).toHaveText(/排队中|云端生成中/)
     await window.keyboard.press('Escape')
 
     await video(0.7, '晚霞')
@@ -168,7 +175,7 @@ test('asks before a new video that would take the project past its budget with a
     await expect(card).toContainText('生成后，本项目的花费预计达到 ¥2.00，超出预算 ¥1.50。')
     await card.getByRole('button', { name: '仍要生成' }).click()
     // Queued behind the first, which takes 30 steps' time, with what the backend's check says it will cost.
-    await expect(bar.locator('.bar-status')).toHaveText('排队中 · 约 ¥1.00')
+    await expect(status).toHaveText('排队中 · 约 ¥1.00')
   } finally {
     await app.close()
   }
@@ -198,9 +205,10 @@ test('weighs a video made with a second priced model against the budget as a who
     await expect(card).toHaveCount(0)
     // The new picture is kept, not made, and stays selected with its second model, to try again.
     await expect(window.locator('.node')).toHaveCount(1)
-    await expect(bar.locator('.bar-status')).toHaveText(/^尚未生成/)
-    await expect(bar.getByTitle('档位：质量和速度')).toHaveText('档位高')
-    await expect(bar.getByTitle('用别的模型同时生成，生成后并排对比')).toHaveText('对比1')
+    await expect(window.locator('.node .card2d-run')).toHaveText(/^生成/)
+    const inspector = window.getByRole('complementary', { name: '参数面板' })
+    await expect(inspector.getByTitle('档位：质量和速度')).toHaveText('高')
+    await expect(inspector.getByTitle('用别的模型同时生成，生成后并排对比')).toHaveText('另用 1 个模型')
   } finally {
     await app.close()
   }

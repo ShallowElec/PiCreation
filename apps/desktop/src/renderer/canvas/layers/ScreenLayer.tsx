@@ -1,15 +1,11 @@
-import type { ProjectDocument } from '@picreation/core'
-import type { RunState } from '@picreation/kernel/shared/api'
 import type { RefObject } from 'react'
-import { freshness } from '@picreation/kernel/shared/image'
 import { FirstRun } from '../../firstRun/FirstRun'
 import { ZoomCluster } from '../../chrome/ViewMenu'
 import { useStore, type Store } from '../../store'
-import { cardCentre, toScreen, worldTransform, type Point, type Rect } from '../camera'
+import { toScreen, type Point, type Rect } from '../camera'
 import { CompareView } from '../CompareView'
 import { EditBar } from '../EditLayer'
 import { spanned } from '../geometry'
-import { CardFlight, useDetailLayers, type Flight } from '../Layers'
 import { Minimap } from '../Minimap'
 import { mapShown, type MapFrame, type MapPicture } from '../minimapModel'
 import { Mount } from '../Mount'
@@ -17,19 +13,15 @@ import type { Navigation } from '../navigation'
 import { ReviewView } from '../ReviewView'
 import type { ReviewState } from '../hooks/useReview'
 import { useView, type View } from '../view'
-import type { Picture } from './NodesLayer'
 
 /**
- * What is drawn flat on the window over the world: the minimap in its corner, over the zoom pill on the 2D canvas
- * (the `canvas2d` preference), the editing timeline at the bottom, and
- * on the stage comparing or reviewing, the selection box, cards out of the open picture's stack, the first-run constellation and
- * the empty canvas's hint. Each of the three places is a mount of its own.
+ * What is drawn flat on the window over the world: the minimap in its corner, over the zoom pill, the editing timeline
+ * at the bottom, and on the stage comparing or reviewing, the selection box, the first-run constellation and the empty
+ * canvas's hint. Each of the three places is a mount of its own.
  */
 export function ScreenLayer({
   store,
   view,
-  doc,
-  runs,
   empty,
   depth,
   drafting,
@@ -48,18 +40,12 @@ export function ScreenLayer({
   rectOf,
   marquee,
   marqueeRef,
-  open,
-  pulled,
-  world,
-  back,
   onboarding,
   onboardingDone,
   onFirstPicture,
 }: {
   store: Store
   view: View
-  doc: ProjectDocument
-  runs: ReadonlyMap<string, RunState>
   /** The canvas has no pictures. */
   empty: boolean
   /** A picture is open in depth. */
@@ -85,25 +71,12 @@ export function ScreenLayer({
   marquee: { start: Point; now: Point } | null
   /** The box's element, which the pointer's moves size directly (usePointerGestures). */
   marqueeRef: RefObject<HTMLDivElement | null>
-  /** The picture open in depth. */
-  open: Picture | undefined
-  pulled: readonly Flight[]
-  /** The world layer, where the cards out of the stack fly. */
-  world: HTMLElement | null
-  back(layer: number): void
   onboarding: boolean | null
   onboardingDone(): void
   onFirstPicture(): void
 }) {
-  const layers = useDetailLayers(store).length
-  const canvas2d = useStore(store, (s) => s.preferences.canvas2d)
   const setting = useStore(store, (s) => s.preferences.minimap)
   const viewport = useView(view, (v) => v.viewport)
-  /** The world layer's transform as the camera is now, with `rect` the open picture's. */
-  const worldNow = (rect: Rect) => {
-    const o = view.open
-    return worldTransform(view.camera, view.viewport, o ? { rect, depth: o.depth, focus: o.focus, count: layers } : undefined)
-  }
   const box = marquee ? spanned(marquee.start, marquee.now) : null
   /** Where picture `id` is on screen now, for pictures to fly from and back to. */
   const onScreen = (id: string): Rect | null => {
@@ -118,7 +91,7 @@ export function ScreenLayer({
         {showMinimap && !empty && !depth && (
           <Minimap store={store} view={view} navigation={navigation} pictures={mapPictures} frames={mapFrames} />
         )}
-        {canvas2d && showMinimap && !depth && (
+        {showMinimap && !depth && (
           <ZoomCluster
             store={store}
             view={view}
@@ -154,24 +127,6 @@ export function ScreenLayer({
           />
         )}
         {box && <div ref={marqueeRef} className="marquee" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} />}
-        {open &&
-          world &&
-          pulled.map((flight) => (
-            <CardFlight
-              key={flight.layer}
-              store={store}
-              id={open.node.id}
-              flight={flight}
-              rect={open.rect}
-              run={runs.get(open.node.id)}
-              freshness={freshness(doc, open.node.id)}
-              world={world}
-              worldMatrix={() => new DOMMatrix(worldNow(open.rect))}
-              centre={() => cardCentre(view.camera, view.viewport, open.rect, flight.layer, view.open?.layer ?? flight.layer, layers)}
-              viewport={view.viewport}
-              onBack={() => back(flight.layer)}
-            />
-          ))}
         {onboarding && !drafting && <FirstRun store={store} onDone={onboardingDone} onFirstPicture={onFirstPicture} />}
         {empty && !drafting && !onboarding && (
           <div className="empty">

@@ -59,7 +59,7 @@ export const spanned = (a: { x: number; y: number }, b: { x: number; y: number }
 export const slot = (role: Role): number => Math.max(rolesFor('image').indexOf(role), rolesFor('video').indexOf(role))
 
 /** Where a line arriving in `role` ends: on the target's left edge, level with that role's socket (its third). */
-export const edgeEnd = (to: Rect, role: Role): Point => ({ x: to.x, y: to.y + (to.h * (slot(role) + 0.5)) / 3 })
+const edgeEnd = (to: Rect, role: Role): Point => ({ x: to.x, y: to.y + (to.h * (slot(role) + 0.5)) / 3 })
 
 /**
  * The socket a line dragged to height `y` over `target` snaps to: the nearest of the roles it may take, or the nearest
@@ -68,35 +68,6 @@ export const edgeEnd = (to: Rect, role: Role): Point => ({ x: to.x, y: to.y + (t
 export function socketAt(target: Rect, y: number, usable: readonly Role[], sockets: readonly Role[]): Role {
   const away = (r: Role) => Math.abs(edgeEnd(target, r).y - y)
   return [...(usable.length ? usable : sockets)].sort((a, b) => away(a) - away(b))[0] ?? 'reference'
-}
-
-/** Halfway along a line from `from` to `to` arriving in `role`, where its tag sits. */
-export function edgeMiddle(from: Rect, to: Rect, role: Role): Point {
-  const tip = edgeEnd(to, role)
-  return { x: (from.x + from.w + tip.x) / 2, y: (from.y + from.h / 2 + tip.y) / 2 }
-}
-
-/** The start, the two control points and the end of the curve an edge is drawn as. */
-function edgeCurve(from: Rect, to: Rect | Point, role?: Role): [Point, Point, Point, Point] {
-  const a = { x: from.x + from.w, y: from.y + from.h / 2 }
-  const b = 'h' in to && role ? edgeEnd(to, role) : 'h' in to ? { x: to.x, y: to.y + to.h / 2 } : to
-  const d = Math.max(40, Math.abs(b.x - a.x) * 0.5)
-  return [a, { x: a.x + d, y: a.y }, { x: b.x - d, y: b.y }, b]
-}
-
-/** An edge leaves the right side of its source and arrives at the left side of its target, at its role's socket. */
-export function edgePath(from: Rect, to: Rect | Point, role?: Role): string {
-  const [a, c1, c2, b] = edgeCurve(from, to, role)
-  return `M ${a.x} ${a.y} C ${c1.x} ${c1.y} ${c2.x} ${c2.y} ${b.x} ${b.y}`
-}
-
-/** A box the edge `edgePath` draws lies within: its curve never leaves the box round its ends and control points. */
-export function edgeBox(from: Rect, to: Rect, role: Role): Rect {
-  const points = edgeCurve(from, to, role)
-  const xs = points.map((p) => p.x)
-  const ys = points.map((p) => p.y)
-  const [x, y] = [Math.min(...xs), Math.min(...ys)]
-  return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y }
 }
 
 /** A guide drawn while something snaps: a line at `at` on `axis`, from `from` to `to` along the other axis. */

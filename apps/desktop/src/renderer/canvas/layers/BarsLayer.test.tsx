@@ -36,8 +36,8 @@ const p = readImage(node)
 if (!p) throw new Error('not a picture')
 const picture: Picture = { node, p, rect: nodeRect(node, p), frame: undefined }
 
-/** Picture `n1` selected, on a page with the `canvas2d` preference `canvas2d`. */
-function selected(canvas2d: boolean) {
+/** Picture `n1` on the canvas, with a new picture drafted beside it if `drafting`. */
+function scene(drafting: boolean) {
   const store = new Store(
     {
       document: { nodes: { n1: node }, edges: {} },
@@ -46,7 +46,7 @@ function selected(canvas2d: boolean) {
       backend,
       settings: { model: 'm', tier: '', width: 512, height: 384, count: 1 },
       models: { models: [] },
-      preferences: { canvas2d },
+      preferences: {},
       contributions: { entries: [] },
       plugins: { plugins: [], problems: [] },
       gpu: { devices: [], holders: [], others: [], pressure: 'ok' },
@@ -56,53 +56,32 @@ function selected(canvas2d: boolean) {
     { state: 'idle' },
   )
   const none = () => undefined
+  const ghost = { x: 400, y: 0, w: 320, h: 240 }
   const Scene = () => (
     <BarsLayer
       store={store}
       view={new View()}
-      draft={null}
-      ghost={null}
+      draft={drafting ? { at: { x: ghost.x, y: ghost.y }, recipe, inputs: [] } : null}
+      ghost={drafting ? ghost : null}
       changeDraft={none}
       finishDraft={none}
       cancelDraft={none}
-      solo="n1"
-      rectOf={() => picture.rect}
-      depth={false}
-      still={true}
-      details={{ id: 'n1', tab: null }}
-      setDetails={none}
-      variant={none}
-      openDepth={none}
-      drawFrom={none}
-      edit={() => undefined}
-      picks={{}}
-      setPicks={none}
-      runModels={none}
-      sweep={none}
+      dock={null}
       editing={null}
       byId={new Map([['n1', picture]])}
-      gestures={useGesture()}
-      selected={new Set(['n1'])}
       hidden={new Map()}
-      showsStatus={() => false}
-      soloFrame={undefined}
-      membersOf={() => []}
-      group={none}
-      compare={none}
-      tidy={none}
-      review={none}
-      dock={null}
+      gestures={useGesture()}
     />
   )
   return mount(<Scene />)
 }
 
-// The 2D canvas's selection toolbar and inspector stand for the selection there; a bar too would be a second run button.
+// A picture on the canvas is worked on in its card and the inspector; the only recipe bar is a new picture's.
 it.each([
-  ['the old canvas', true, false],
-  ['the 2D canvas', false, true],
-])('on %s, the one picture selected shows a recipe bar under it: %s', async (_, bar, canvas2d) => {
-  const page = selected(canvas2d)
+  ['a new picture being drafted shows its recipe bar at its place', true, true],
+  ['no recipe bar shows while none is drafted', false, false],
+])('%s', async (_, drafting, bar) => {
+  const page = scene(drafting)
   await page.settle()
   expect(page.styleOf('recipe-anchor') !== undefined).toBe(bar)
 })

@@ -102,10 +102,9 @@ it('counts what a platform made this month, not before it or by another backend'
 })
 
 /**
- * The page's state for the 引擎与平台 place with one backend `b` of a plugin that asks for `credentials`, opened for that plugin if `wanted`,
- * beside the 2D canvas if `canvas2d`.
+ * The page's state for the 引擎与平台 place with one backend `b` of a plugin that asks for `credentials`, opened for that plugin if `wanted`.
  */
-function placeStore(b: Partial<BackendSummary>, credentials: Omit<CredentialInfo, 'plugin'>[], wanted = false, canvas2d = false) {
+function placeStore(b: Partial<BackendSummary>, credentials: Omit<CredentialInfo, 'plugin'>[], wanted = false) {
   const plugin: Partial<PluginInfo> = {
     id: 'acme.engine',
     name: '引擎',
@@ -123,7 +122,7 @@ function placeStore(b: Partial<BackendSummary>, credentials: Omit<CredentialInfo
     components: [],
     envs: [],
     gpu: { devices: [] },
-    preferences: { canvas2d },
+    preferences: {},
     principal: { scopes: ['view', 'edit', 'run', 'own', 'admin'] },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
@@ -209,14 +208,11 @@ it('a member’s page shows the cloud platforms only, with a key field for those
   expect([fields.includes('甲的密钥'), fields.includes('乙的密钥'), unavailable.length]).toEqual([true, false, 1])
 })
 
-it.each([
-  ['holds the whole log at its foot beside the 2D canvas, which has no other way to it', true],
-  ['leaves the log to the ✦ row beside the old canvas', false],
-])('the place %s', async (_, canvas2d) => {
+it('the place holds the whole log at its foot, which has no other way to it', async () => {
   vi.spyOn(api, 'logs').mockResolvedValue({ entries: [], unseen: 0 })
   vi.spyOn(api, 'markLogsSeen').mockResolvedValue(undefined)
-  const shown = place({ ready: true }, [], false, canvas2d)
+  const shown = place({ ready: true }, [])
   await shown.settle()
-  expect(shown.tagged('div').some((a) => a['data-setting'] === ENGINE_LOGS.setting)).toBe(canvas2d)
-  expect(shown.text().includes('引擎日志')).toBe(canvas2d)
+  expect(shown.tagged('div').some((a) => a['data-setting'] === ENGINE_LOGS.setting)).toBe(true)
+  expect(shown.text()).toContain('引擎日志')
 })

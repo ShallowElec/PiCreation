@@ -1,6 +1,6 @@
 /**
  * Where the camera is and where it can go: the view menu (zoom, fitting, the groups in turn, back and forward, the saved
- * views, tidying), which the ✦ row's 视图 opens, and on the 2D canvas the zoom pill in the bottom-right corner.
+ * views, tidying), which the zoom pill in the bottom-right corner opens, and the pill itself.
  */
 import { useCallback, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
 import { readFrame } from '@picreation/kernel/shared/frame'
@@ -42,7 +42,7 @@ export function Item({
 }
 
 /** The camera's zoom in percent, read on its own so that a zoom renders only what shows it. */
-export function Zoomed({ view, children }: { view: View; children: (percent: number) => ReactNode }) {
+function Zoomed({ view, children }: { view: View; children: (percent: number) => ReactNode }) {
   return children(useView(view, (v) => Math.round(v.camera.z * 100)))
 }
 
@@ -50,7 +50,7 @@ export function Zoomed({ view, children }: { view: View; children: (percent: num
  * Where the camera is and where it can go: zoom, fitting, the groups in turn, back and forward, the saved views; and
  * tidying the canvas.
  */
-export function ViewMenu({ store, view, navigation, close }: { store: Store; view: View; navigation: Navigation; close: () => void }) {
+function ViewMenu({ store, view, navigation, close }: { store: Store; view: View; navigation: Navigation; close: () => void }) {
   const selection = useStore(store, (s) => s.focus.selection)
   const groups = useStore(store, (s) => Object.values(s.doc.nodes).some((n) => readFrame(n)))
   const canBack = useNavigation(navigation, (n) => n.canBack)
@@ -194,7 +194,7 @@ export function RenameField({ name, label, done }: { name: string; label: string
 }
 
 /**
- * The 2D canvas's zoom pill under the minimap (the `canvas2d` preference): the minimap's toggle while there is a map
+ * The zoom pill under the minimap: the minimap's toggle while there is a map
  * (`map` says whether it shows), zoom out, the zoom itself, which opens the view menu above the pill, zoom in, and fit
  * everything.
  */

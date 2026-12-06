@@ -26,15 +26,15 @@ interface Wheel {
   view: View
   store: Store
   rootRef: RefObject<HTMLDivElement | null>
-  /** Moves the camera to layer `i` of the open picture's stack. */
-  focusLayer(i: number): void
+  /** Steps through the open picture's focus view, one card back (1) or forward (-1). */
+  focusStep(by: -1 | 1): void
   /** Whether the library shows. */
   projectsRef: RefObject<{ shown: boolean }>
   local(e: { clientX: number; clientY: number }): Point
 }
 
 /** Wheel and trackpad. Registered by hand because React's wheel listener is passive and cannot stop the page zooming. */
-export function useWheel({ view, store, rootRef, focusLayer, projectsRef, local }: Wheel): void {
+export function useWheel({ view, store, rootRef, focusStep, projectsRef, local }: Wheel): void {
   useEffect(() => {
     const root = rootRef.current
     if (!root) return
@@ -59,24 +59,20 @@ export function useWheel({ view, store, rootRef, focusLayer, projectsRef, local 
         e.preventDefault()
         return
       }
-      // A pulled-out card, or a phone's docked bar with a tab open, scrolls the settings that do not fit; otherwise the
-      // wheel moves along the stack, or the camera.
-      const body = e.target instanceof Element ? e.target.closest('.pulled-body, .bar-dock .detail-body') : null
-      if (body && body.scrollHeight > body.clientHeight) return
       e.preventDefault()
       const unit = e.deltaMode === 1 ? 16 : 1
       const zoom = e.ctrlKey || e.metaKey
       if (view.open) {
-        // In depth the wheel travels along the stack, and pinching out leaves it.
+        // In focus the wheel travels through the cards, and pinching out leaves it.
         if (zoom) {
           if (e.deltaY > 0) view.closeDepth()
           return
         }
-        // One layer per flick: a card takes a moment to change places, and a trackpad keeps sending after the fingers lift.
+        // One card per flick: a card takes a moment to change places, and a trackpad keeps sending after the fingers lift.
         if (e.timeStamp < resting) return
         travel += e.deltaY * unit
         if (Math.abs(travel) >= LAYER_STEP) {
-          focusLayer(view.open.layer + Math.sign(travel))
+          focusStep(travel > 0 ? 1 : -1)
           travel = 0
           resting = e.timeStamp + LAYER_REST
         }
@@ -110,5 +106,5 @@ export function useWheel({ view, store, rootRef, focusLayer, projectsRef, local 
     }
     root.addEventListener('wheel', wheel, { passive: false })
     return () => root.removeEventListener('wheel', wheel)
-  }, [view, focusLayer, store, rootRef, projectsRef, local])
+  }, [view, focusStep, store, rootRef, projectsRef, local])
 }

@@ -215,7 +215,7 @@ export type AnimationId = 'glide' | 'coast' | 'flight' | 'develop' | 'unfold' | 
 export interface Preferences {
   /** What a mouse wheel does on the canvas; a trackpad always pans with two fingers and zooms with a pinch. */
   wheel: 'zoom' | 'pan'
-  /** The star field behind the canvas. */
+  /** The star field always behind the canvas; off, it shows only on an empty canvas and while the camera flies far. */
   sky: boolean
   /**
    * The small map of the whole canvas in the bottom-right corner, open or folded to a button; `auto` opens it once the
@@ -224,7 +224,7 @@ export interface Preferences {
   minimap: 'auto' | 'shown' | 'hidden'
   /** How fast everything moves; `off` puts things in place at once, `system` is off when the system asks for less motion. */
   motion: 'system' | 'off' | 'slow' | 'normal' | 'fast'
-  /** Opening a picture tilts the camera into its stack of detail cards; without it, the details unfold under the recipe bar. */
+  /** Focusing a picture tilts the camera into 3D round it; without it, the focus view stays flat. */
   depthView: boolean
   /** Animations the user turned off one by one; anything not listed moves as `motion` says. */
   still: AnimationId[]
@@ -242,8 +242,6 @@ export interface Preferences {
   pluginsNoticed: boolean
   /** Runs pictures on remote machines too (`machinesList` and the rest); off until they are billed as they run. */
   remoteMachines: boolean
-  /** The canvas of bordered node cards on a quiet dot grid, which replaces the recipe bar once it is whole; off until then. */
-  canvas2d: boolean
 }
 
 export interface AgentPreferences {

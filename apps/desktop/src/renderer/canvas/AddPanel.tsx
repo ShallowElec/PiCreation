@@ -1,5 +1,5 @@
 /**
- * The 2D canvas's one add panel (addRows.ts says what it lists), and the menus a right-click on a card or a wire opens.
+ * The canvas's one add panel (addRows.ts says what it lists), and the menus a right-click on a card or a wire opens.
  * Both sit over the canvas at the point they opened from, kept inside the window, and hold the keys while they show.
  */
 import type { Role } from '@picreation/kernel/shared/image'

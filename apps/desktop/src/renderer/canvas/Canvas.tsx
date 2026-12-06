@@ -7,7 +7,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
-import { connectBlocker, freshness, readImage, runnableModels } from '@picreation/kernel/shared/image'
+import { connectBlocker, readImage, runnableModels } from '@picreation/kernel/shared/image'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import * as act from '../actions'
 import { useSearchHits } from '../chrome/SearchPanel'
@@ -17,19 +17,16 @@ import { quietSparkles } from '../sparkle'
 import { useEditSteps, useKeymap, useWhenContext } from '../registry'
 import { useNarrow } from '../narrow'
 import { holds, useStore, type Store } from '../store'
-import { PERSPECTIVE, toScreen, toWorld, type Point } from './camera'
+import { PERSPECTIVE, toScreen, toWorld } from './camera'
 import { focusState, HISTORY } from './focus'
 import { FocusBar, FocusScene, focusKeysOf, useFocusView } from './FocusScene'
 import { bounds, intersects } from './geometry'
 import { AddPanel, ContextMenu, PANEL } from './AddPanel'
 import { masking } from './EditLayer'
 import { Ground } from './Ground'
-import { statusLine } from './ImageNode'
 import type { CardActions } from './CardControls'
 import type { PictureVerbs } from './cardActions'
-import { useDetailLayers } from './Layers'
 import { BarsLayer } from './layers/BarsLayer'
-import { EdgeEnds, EdgesLayer, lines, type Line } from './layers/EdgesLayer'
 import { FrameBar } from './FrameNode'
 import { Inspector, type Inspected } from './Inspector'
 import { FramesLayer } from './layers/FramesLayer'
@@ -46,7 +43,6 @@ import { MoreMenu, PictureTools, SelectionToolbar } from './SelectionToolbar'
 import { useAdding } from './hooks/useAdding'
 import { useBringIn } from './hooks/useBringIn'
 import { useCameraBinding } from './hooks/useCameraBinding'
-import { useDepthCards } from './hooks/useDepthCards'
 import { useDraft } from './hooks/useDraft'
 import { useEditing, useEditMode } from './hooks/useEditMode'
 import { useLinking } from './hooks/useLinking'
@@ -60,7 +56,7 @@ import type { Navigation } from './navigation'
 import { keyHandlers, useCanvasKeys } from './useCanvasKeys'
 import { useView, type View } from './view'
 import { useViewChannel } from './viewReport'
-import { inputPort, Wires } from './wires'
+import { inputPort, lines, Wires } from './wires'
 
 /** No wire flows. */
 const NO_FLOW: ReadonlySet<string> = new Set()
@@ -74,7 +70,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const runs = useStore(store, (s) => s.runs)
   const backend = useStore(store, (s) => s.backend)
   const openNode = useView(view, (v) => v.open?.node ?? null)
-  const layer = useView(view, (v) => v.open?.layer ?? null)
   // Set only through the `setSelection` that useDraft hands back, which counts each selection, so that a picture the
   // kernel makes late does not undo it.
   const [selection, setSelectionState] = useState<ReadonlySet<string>>(NOTHING)
@@ -88,7 +83,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const [dock, setDock] = useState<HTMLDivElement | null>(null)
   const narrow = useNarrow()
   const [tiers] = useState(() => new CardTiers())
-  const canvas2d = useStore(store, (s) => s.preferences.canvas2d)
   const [wires] = useState(() => new Wires())
 
   const editState = useEditing()
@@ -123,7 +117,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   useEffect(() => {
     if (openNode && !byId.has(openNode)) view.setOpen(null)
   }, [openNode, byId, view])
-  /** The zoom in half steps, for the level of detail of pictures and of the tags on lines. */
+  /** The zoom in half steps, for the level of detail of the picture being edited. */
   const zoom = useView(view, (v) => halfStep(v.camera.z))
   /**
    * The settled zoom in half steps, for choosing the width of a picture's thumbnail, or its full file: a zoom in
@@ -134,32 +128,20 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   // A page that may not edit shows no sockets, line labels or resize handles, as its gestures change nothing.
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
 
-  const {
-    draft,
-    draftRef,
-    setSelection,
-    ghost,
-    changeDraft,
-    cancelDraft,
-    startDraft,
-    finishDraft,
-    picks,
-    setPicks,
-    runModels,
-    runPicture,
-  } = useDraft({
-    store,
-    runs,
-    byId,
-    selection,
-    setSelection: setSelectionState,
-    elsewhere: !!(openNode || editing || comparing || review),
-    compare: setComparing,
-  })
+  const { draft, draftRef, setSelection, ghost, changeDraft, cancelDraft, startDraft, finishDraft, picks, setPicks, runPicture } = useDraft(
+    {
+      store,
+      runs,
+      byId,
+      selection,
+      setSelection: setSelectionState,
+      elsewhere: !!(openNode || editing || comparing || review),
+      compare: setComparing,
+    },
+  )
 
   /** The lines as last rendered, which the glide redraws to whatever it moves. */
-  const linesRef = useRef<readonly Line[]>([])
-  const placed = usePositionGlide(view, gestureRef, { byId, frameById, cardById }, worldRef, linesRef, wires.changed)
+  const placed = usePositionGlide(view, gestureRef, { byId, frameById, cardById }, worldRef, wires.changed)
   const { rectOf, restOf } = placed
 
   const projects = useLibrary(store, view, doc, () => {
@@ -184,12 +166,10 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     document.documentElement.classList.toggle('gpu-busy', quiet)
   }, [quiet])
 
-  const layers = useDetailLayers(store).length
-  // The 2D canvas's focus view of the picture open in depth, built ahead while a picture is selected on its own and kept
-  // while it is edited from there, so opening it has nothing left to render. A phone keeps the old details, as the bar's
-  // tabs.
+  // The focus view of the picture open in depth, built ahead while a picture is selected on its own and kept while it is
+  // edited from there, so opening it has nothing left to render. A phone's screen has no room for one.
   const inspectorShown = useStore(store, (s) => !s.inspectorFolded)
-  const held = canvas2d && !narrow ? focusState(openNode, editing, !draft && !comparing && !review ? solo : null) : null
+  const held = !narrow ? focusState(openNode, editing, !draft && !comparing && !review ? solo : null) : null
   const focusId = held?.id ?? null
   const focus = useFocusView({ store, view, doc, id: focusId, rect: focusId ? restOf(focusId) : null, inspector: inspectorShown })
   // The focus view shows while its picture is open, flattening into the editor too; its keys, bar and inspector are
@@ -201,9 +181,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     rootRef,
     worldRef,
     itemsRef,
-    byId,
     projectsRef,
-    layers,
     focus: focus?.frame ?? null,
   })
 
@@ -222,7 +200,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     startDraft,
     steps,
   })
-  const { actions, variant, details, setDetails, openDepth, enterEdit, canEdit, exitEdit, chooseStep, drawFrom } = edit
+  const { actions, variant, openDepth, enterEdit, canEdit, exitEdit, chooseStep, drawFrom } = edit
   // A card's run button runs as ⌘↵ does, with the models picked in its bar too, and its strip reviews; both change with
   // every render, the cards' actions must not, or every card would draw again.
   const cardTargets = useRef({ run: runPicture, review: reviewing.commands.open })
@@ -232,24 +210,20 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     [actions],
   )
 
-  const { pulled, back, focusLayer: stackLayer } = useDepthCards({ view, openNode, layer, layers })
-  // The keys, the wheel and the pointer of the focus view, which the old canvas's stack shares: they act on what is open.
+  // The keys and the wheel of the focus view.
   const focusKeys = inFocus ? focusKeysOf(focus, { mayEdit, edit: enterEdit }) : null
   const focusKeysRef = useRef(focusKeys)
   focusKeysRef.current = focusKeys
-  // The wheel steps a layer along the stack from the open one (layer 0 in a focus view): there, a card along the group.
-  const focusLayer = useCallback(
-    (i: number) => (focusKeysRef.current ? focusKeysRef.current.step(i > 0 ? 1 : -1, HISTORY) : stackLayer(i)),
-    [stackLayer],
-  )
-  // A window that turns into a phone's shows the details as the bar's tabs, so a stack open in depth folds back.
+  // The wheel steps along the history from the card chosen.
+  const focusStep = useCallback((by: -1 | 1) => focusKeysRef.current?.step(by, HISTORY), [])
+  // A window that turns into a phone's has no room for the focus view, so one open closes.
   useEffect(() => {
     if (narrow) view.closeDepth()
   }, [narrow, view])
 
-  useWheel({ view, store, rootRef, focusLayer, projectsRef, local })
+  useWheel({ view, store, rootRef, focusStep, projectsRef, local })
 
-  const { landing, socketUnder } = useLinking({ view, doc, backend, items, byId, hidden, ports: canvas2d })
+  const { landing, socketUnder } = useLinking({ view, doc, backend, items, hidden })
 
   const bring = useBringIn({
     store,
@@ -269,7 +243,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     local,
   })
 
-  const panTool = useStore(store, (s) => s.preferences.canvas2d && s.tool === 'pan')
+  const panTool = useStore(store, (s) => s.tool === 'pan')
 
   const projectDir = useStore(store, (s) => s.project.dir)
   useLayoutEffect(() => navigation.setScope(projects.shown ? null : projectDir), [navigation, projects.shown, projectDir])
@@ -334,8 +308,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   useLayoutEffect(() => {
     store.set({ focus: { depth: inDepth, library: inLibrary, selection: anySelected, edit: inEdit, mask: inMask, review: inReview } })
   }, [store, inDepth, inLibrary, anySelected, inEdit, inMask, inReview])
-  // The 2D canvas's tool rail holds the edit tools for the picture edited and its step chosen.
-  const [editedNode, editedStep] = [canvas2d ? (editing?.node ?? null) : null, editing?.step ?? null]
+  // The tool rail holds the edit tools for the picture edited and its step chosen.
+  const [editedNode, editedStep] = [editing?.node ?? null, editing?.step ?? null]
   useLayoutEffect(() => {
     store.set({ edited: editedNode === null ? null : { node: editedNode, step: editedStep } })
   }, [store, editedNode, editedStep])
@@ -350,7 +324,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     edgeSelected,
     setEdgeSelected,
     setSelection,
-    focusLayer,
     focus: focusKeys,
     runPicture,
     openDepth,
@@ -408,10 +381,9 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     wireAt: (at) => wires.at(at),
   })
   const opened = adding.opened
-  // What the 2D canvas adds and its right-click menus open on: the canvas itself, not a picture looked into, edited,
+  // What the canvas adds and its right-click menus open on: the canvas itself, not a picture looked into, edited,
   // compared or reviewed, the library, or a new picture being written.
-  const plain = () =>
-    canvas2d && !view.open && !projectsRef.current.shown && !editingRef.current && !comparingRef.current && !draftRef.current
+  const plain = () => !view.open && !projectsRef.current.shown && !editingRef.current && !comparingRef.current && !draftRef.current
   // A and the rail's ＋ open the add panel in the middle of the window, adding there. After every render, as what it
   // asks of the canvas is read as rendered; the flag keeps it to once per asking.
   const addAsked = useStore(store, (s) => s.openAdd)
@@ -438,36 +410,27 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     finishDraft,
     startDraft,
     enterEdit,
-    focusLayer,
     scene,
     setSelection,
     setEdgeSelected,
     landing,
-    wireAt: (at) => (canvas2d ? wires.at(at) : null),
+    wireAt: (at) => wires.at(at),
     dragOut: bring,
-    ...(canvas2d && {
-      contextMenu: (at: Point, target: Element) => plain() && adding.context(at, target),
-      wireDropped: (at: Point, from: string, world: Point) => adding.add(at, { from: 'output', node: from }, world),
-      focus: openDepth,
-    }),
+    contextMenu: (at, target) => plain() && adding.context(at, target),
+    wireDropped: (at, from, world) => adding.add(at, { from: 'output', node: from }, world),
+    focus: openDepth,
   })
 
   // A wire being drawn moves outside React; the ground draws it again with every move.
   useEffect(() => gestureState.subscribe(() => gestureRef.current?.kind === 'link' && wires.changed()), [gestureState, gestureRef, wires])
 
-  const showsStatus = (id: string) => {
-    const p = byId.get(id)?.p
-    return !!p && statusLine(p, runs.get(id), freshness(doc, id)) !== null
-  }
-
   // The world's layers draw things where the document has them; the glide shifts what moves (usePositionGlide).
   const edges = lines(doc, hidden, restOf, draft, ghost)
-  linesRef.current = edges
-  // What runs flows along the wires into it, as the old canvas's lines show it, and stands still as they do.
+  // What runs flows along the wires into it, standing still while the GPU here is busy or motion is off.
   const running = useMemo(() => new Set([...runs.values()].flatMap((r) => (r.state === 'running' ? [r.node] : []))), [runs])
   const flowing = quiet || motionOff() ? NO_FLOW : running
-  // The 2D canvas's wires are hidden as the old canvas's lines are: in depth, editing one picture, comparing, reviewing.
-  const wiresShown = canvas2d && !openNode && !editing && !comparing && !review && !projects.shown
+  // The wires are hidden in depth, editing one picture, comparing, reviewing and in the library.
+  const wiresShown = !openNode && !editing && !comparing && !review && !projects.shown
   useLayoutEffect(() =>
     wires.set({
       lines: wiresShown ? edges : [],
@@ -480,9 +443,9 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     }),
   )
   const link = gesture?.kind === 'link' ? gesture : null
-  // The 2D canvas's toolbar and inspector stand for the selection on the canvas; an edit, a comparison, a review, the
-  // library and a new picture's bar have their own. A focus view's inspector is its picture's, or its chosen card's.
-  const selectionShown = canvas2d && !openNode && !editing && !comparing && !review && !projects.shown && !draft
+  // The toolbar and inspector stand for the selection on the canvas; an edit, a comparison, a review, the library and a
+  // new picture's bar have their own. A focus view's inspector is its picture's, or its chosen card's.
+  const selectionShown = !openNode && !editing && !comparing && !review && !projects.shown && !draft
   const pictures = [...selected].filter((id) => byId.has(id) && !hidden.has(id))
   const frame = soloFrame ? frameById.get(soloFrame) : undefined
   const members = frame ? membersOfFrame(frame.node.id).filter((m) => byId.has(m)) : []
@@ -491,9 +454,9 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     return rect && cardBox(rect, tiers.of(id) ?? 'full')
   }
   const focusCard = inFocus && focus.choice ? focus.groups[focus.choice.group]?.cards[focus.choice.card] : undefined
-  // On the 2D canvas the step chosen in the editor has its settings in the inspector, as in the focus view; a phone's
-  // inspector is a sheet that would cover the timeline, so there they stay over it.
-  const stepInspected = canvas2d && !narrow && !!editing?.step
+  // The step chosen in the editor has its settings in the inspector, as in the focus view; a phone's inspector is a
+  // sheet that would cover the timeline, so there they stay over it.
+  const stepInspected = !narrow && !!editing?.step
   const inspected: Inspected | null = inFocus
     ? focusCard?.kind === 'step'
       ? { kind: 'step', id: focus.id, step: focusCard.step }
@@ -584,7 +547,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         else navigation.forward()
       }}
     >
-      <Ground store={store} view={view} wires={wires} />
+      <Ground view={view} wires={wires} />
       {/* The world layers' marks, which their own place would carry off with the camera. */}
       <div ref={setMarkTray} className="mount-marks" />
       <div ref={worldRef} className="world">
@@ -596,22 +559,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
           <>
             <Mount id="canvas.world.frames" store={store} tray={markTray}>
               <FramesLayer frames={frames} rectOf={restOf} membersOf={membersOfFrame} selected={selected} byId={byId} pulsed={pulsed} />
-            </Mount>
-            <Mount id="canvas.world.edges" store={store} tray={markTray}>
-              {/* The 2D canvas draws its wires on the ground. */}
-              {!canvas2d && (
-                <EdgesLayer
-                  store={store}
-                  edges={edges}
-                  link={link}
-                  rectOf={rectOf}
-                  edgeSelected={edgeSelected}
-                  selected={selected}
-                  zoom={zoom}
-                  depth={!!openNode}
-                  near={scene.near}
-                />
-              )}
             </Mount>
             <Mount id="canvas.world.nodes" store={store} tray={markTray}>
               <NodesLayer
@@ -628,7 +575,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 selected={selected}
                 solo={solo}
                 open={openItem}
-                layer={layer}
                 moving={gesture?.kind === 'move' ? gesture.ids : []}
                 near={inReach}
                 zoom={zoom}
@@ -638,7 +584,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 link={link}
                 picking={port.picking}
                 dropping={bring.dropping}
-                pulled={pulled}
                 ghost={ghost}
                 quiet={quiet}
                 pulsed={pulsed}
@@ -657,9 +602,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 />
               )}
             </Mount>
-            <Mount id="canvas.world.adornments" store={store} tray={markTray}>
-              {!canvas2d && <EdgeEnds edges={edges} link={link} depth={!!openNode} />}
-            </Mount>
             <Mount id="canvas.world.bars" store={store} tray={markTray}>
               <BarsLayer
                 store={store}
@@ -669,33 +611,11 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 changeDraft={changeDraft}
                 finishDraft={(start, others) => void finishDraft(start, others)}
                 cancelDraft={cancelDraft}
-                solo={solo}
-                rectOf={restOf}
-                depth={!!openNode}
-                still={!gesture}
-                details={details}
-                setDetails={setDetails}
-                variant={variant}
-                openDepth={openDepth}
-                drawFrom={drawFrom}
-                edit={(id) => (canEdit(id) ? () => enterEdit(id) : undefined)}
-                picks={picks}
-                setPicks={setPicks}
-                runModels={(id, others) => void runModels(id, others)}
-                sweep={sweep}
+                dock={narrow ? dock : null}
                 editing={editing}
                 byId={byId}
-                gestures={gestureState}
-                selected={selected}
                 hidden={hidden}
-                showsStatus={showsStatus}
-                soloFrame={soloFrame ? frameById.get(soloFrame) : undefined}
-                membersOf={membersOfFrame}
-                group={groupSelected}
-                compare={compareSelected}
-                tidy={tidySelected}
-                review={(id) => reviewing.commands.open([id])}
-                dock={narrow ? dock : null}
+                gestures={gestureState}
               />
             </Mount>
           </>
@@ -782,8 +702,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       <ScreenLayer
         store={store}
         view={view}
-        doc={doc}
-        runs={runs}
         empty={items.length === 0 && cards.length === 0 && !projects.shown}
         depth={!!openNode}
         drafting={draft !== null}
@@ -802,10 +720,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         rectOf={rectOf}
         marquee={gesture?.kind === 'marquee' ? gesture : null}
         marqueeRef={gestureState.marquee}
-        open={openItem}
-        pulled={pulled}
-        world={worldRef.current}
-        back={back}
         onboarding={!projects.shown && onboarding}
         onboardingDone={() => setOnboarding(false)}
         onFirstPicture={() =>

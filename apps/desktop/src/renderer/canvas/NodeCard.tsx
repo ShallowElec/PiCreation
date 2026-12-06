@@ -1,6 +1,5 @@
 /**
- * The node cards of the 2D canvas (the `canvas2d` preference). A card is a bordered box with its title row above it:
- * the media on top and the prompt under it, and the state of its run on the media whatever else it shows. A card reads
+ * The node cards of the canvas. A card is a bordered box with its title row above it: the media on top and the prompt under it, and the state of its run on the media whatever else it shows. A card reads
  * its own node and run from the store, so a change to one node draws that card again and no other; how much of it is
  * drawn, its `tier`, comes from NodesLayer, which changes it only once a zoom settles.
  */
@@ -333,7 +332,7 @@ export const PictureCard = memo(PictureCardView, sameProps)
 
 /**
  * The card of a node that is not a picture: a plugin's, whose page module draws it in the card by its type's id, or one
- * the canvas cannot draw, which says why and offers the way out, as MissingNode does on the old canvas.
+ * the canvas cannot draw, which says why and offers the way out.
  */
 export const OtherCard = memo(function OtherCard({
   store,
