@@ -70,7 +70,7 @@ export function useCameraBinding(b: Binding): CameraBinding {
       const rect = open ? itemsRef.current.get(open.node)?.rect : undefined
       world.style.transform =
         open?.swing && focus?.node === open.node
-          ? focusTransform(view.camera, focus.to(view.viewport), focus.centre, open.depth, view.viewport, open.swing)
+          ? focusTransform(view.camera, focus.to(view.viewport), focus.centre, open.depth, view.viewport, open.swing, focus.tilted)
           : worldTransform(
               view.camera,
               view.viewport,

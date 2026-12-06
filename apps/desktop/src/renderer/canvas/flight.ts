@@ -75,12 +75,23 @@ export const flying = (swing: Swing, depth: number): boolean => depth > 0 && dep
 
 /**
  * The world layer's transform while the 2D canvas looks into the picture whose middle is `centre`, `depth` (0–1) of
- * `swing`'s time from the flat camera `from` to `to`: along the flight, then tilting about the picture. At 0 it places
- * every point where `from` does, so opening and closing the focus view is one move of the camera.
+ * `swing`'s time from the flat camera `from` to `to`: along the flight, then tilting about the picture when `tilted`. At
+ * 0 it places every point where `from` does, so opening and closing the focus view is one move of the camera.
  */
-export function focusTransform(from: Camera, to: Camera, centre: Point, depth: number, viewport: Viewport, swing: Swing): string {
-  const { fly, tilt } = swingAt(swing, depth)
-  const cam = zoomPath(from, to, viewport)(fly)
+export function focusTransform(
+  from: Camera,
+  to: Camera,
+  centre: Point,
+  depth: number,
+  viewport: Viewport,
+  swing: Swing,
+  tilted: boolean,
+): string {
+  const along = swingAt(swing, depth)
+  // The 3D view turned off or on while the view is open lays it out flat or tilted at once (FocusScene.tsx), so the
+  // tilt follows that, not the swing the view opened with; one that opened flat has no time to tilt in and tilts as it flies.
+  const tilt = !tilted ? 0 : swing.tilt > 0 ? along.tilt : along.fly
+  const cam = zoomPath(from, to, viewport)(along.fly)
   const at = toScreen(cam, centre)
   const z = cam.z
   return `translate(${at.x}px, ${at.y}px) rotateX(${FOCUS_TURN.tilt * tilt}deg) rotateZ(${FOCUS_TURN.turn * tilt}deg) scale3d(${z}, ${z}, ${z}) translate(${-centre.x}px, ${-centre.y}px)`

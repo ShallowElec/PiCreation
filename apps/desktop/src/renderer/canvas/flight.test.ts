@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { toWorld, type Camera } from './camera'
-import { FOCUS_SWING, flying, swingAt, zoomPath } from './flight'
+import { FOCUS_SWING, flying, focusTransform, swingAt, zoomPath } from './flight'
 
 const viewport = { w: 1600, h: 1000 }
 const middle = (c: Camera) => toWorld(c, { x: viewport.w / 2, y: viewport.h / 2 })
@@ -70,5 +70,21 @@ describe('swingAt', () => {
       { fly: 0.5, tilt: 0 },
       { fly: 1, tilt: 0 },
     ])
+  })
+})
+
+describe('focusTransform', () => {
+  const from = { x: 0, y: 0, z: 1 }
+  const to = { x: -200, y: -100, z: 2 }
+  const turned = (swing: { fly: number; tilt: number }, depth: number, tilted: boolean) =>
+    /rotateX\((-?[\d.]+)deg\)/.exec(focusTransform(from, to, { x: 500, y: 400 }, depth, viewport, swing, tilted))?.[1]
+  // The 3D view turned off or on while a focus view is open changes its layout at once, so the world turns with it.
+  it.each([
+    ['opened tilted and still tilted, turns all the way', FOCUS_SWING, 1, true, '28'],
+    ['opened tilted and then turned flat, is flat', FOCUS_SWING, 1, false, '0'],
+    ['opened flat and then turned tilted, turns all the way', { fly: 600, tilt: 0 }, 1, true, '28'],
+    ['opened flat and then turned tilted, turns as it flies out', { fly: 600, tilt: 0 }, 0.5, true, '14'],
+  ] as const)('a focus view %s', (_, swing, depth, tilted, deg) => {
+    expect(turned(swing, depth, tilted)).toBe(deg)
   })
 })
