@@ -187,20 +187,7 @@ export function useDecodedSrc(asset: string | undefined, url: string | undefined
 
 /** Older results that peek out from under the current one. */
 const PEEK = 2
-function ImageNodeView({
-  node,
-  p,
-  rect,
-  run,
-  selected,
-  zoom,
-  lod,
-  show,
-  quiet,
-  pulse,
-  dimmed,
-  agent,
-}: Props) {
+function ImageNodeView({ node, p, rect, run, selected, zoom, lod, show, quiet, pulse, dimmed, agent }: Props) {
   // Edited on its own, a picture is looked at closely and shows its full file.
   const thumb = show ? null : steppedWidth(rect.w * zoom, window.devicePixelRatio)
   const src = (asset: string) => (thumb ? thumbUrl(asset, thumb) : assetUrl(asset))

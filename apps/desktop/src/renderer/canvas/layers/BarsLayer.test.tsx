@@ -90,7 +90,7 @@ it.each([
 it('draws the guides a dragged picture lines up with as they change, and none once it is let go', () => {
   const gestures: { state?: GestureState } = {}
   const page = scene(false, gestures)
-  const drag = { kind: 'move', ids: ['n1'], start: { x: 0, y: 0 }, delta: { x: 0, y: 0 }, moved: true } as const
+  const drag = { kind: 'move' as const, ids: ['n1'], start: { x: 0, y: 0 }, delta: { x: 0, y: 0 }, moved: true }
   act(() => gestures.state?.follow({ ...drag, guides: [{ axis: 'x', at: 100, from: -20, to: 300 }] }))
   expect(page.tagged('line')).toEqual([{ x1: '100', x2: '100', y1: '-20', y2: '300' }])
   act(() => gestures.state?.track(null))
