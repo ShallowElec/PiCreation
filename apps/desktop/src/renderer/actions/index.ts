@@ -17,6 +17,7 @@ export {
   redo,
   remove,
   rename,
+  reorder,
   rewire,
   runPluginCommand,
   savePreferences,

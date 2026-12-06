@@ -12,6 +12,11 @@ export interface NodeRecord {
   params: Record<string, unknown>
   /** The version of its type's params that `params` follow; absent is 1, so a type's first version stores nothing. */
   version?: number
+  /**
+   * Where it lies in the stack the canvas draws: a higher order over a lower one. Absent is 0, the order of every node
+   * saved before nodes had one; nodes of the same order lie in the order they were made, the table's (`stacked`).
+   */
+  order?: number
 }
 
 export interface PortRef {
@@ -85,8 +90,22 @@ export function compact(changes: Change[]): Change[] {
   return [...byRecord.values()].filter((c) => !equal(c.before, c.after))
 }
 
-/** Sets or removes one record, returning a new document that shares every untouched table and record. */
+/**
+ * Sets or removes one record, returning a new document that shares every untouched table and record. A changed record
+ * keeps its place in its table, which is where a node without an order lies in the stack (`stacked`).
+ */
 export function withRecord(doc: ProjectDocument, table: Table, id: string, record: AnyRecord | undefined): ProjectDocument {
   const { [id]: _old, ...rest } = doc[table]
-  return Object.freeze({ ...doc, [table]: Object.freeze(record ? { ...rest, [id]: record } : rest) })
+  return Object.freeze({ ...doc, [table]: Object.freeze(record ? { ...doc[table], [id]: record } : rest) })
+}
+
+/** `nodes` from the bottom of the stack to its top: by order, and in the table's order where orders are equal. */
+export const stacked = (nodes: Readonly<Record<string, NodeRecord>>): NodeRecord[] =>
+  Object.values(nodes).sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+
+/** The next whole order over every one of `nodes`, a node without an order counting as 0. */
+export const orderAbove = (nodes: Iterable<NodeRecord>): number => {
+  let top = 0
+  for (const node of nodes) top = Math.max(top, node.order ?? 0)
+  return top + 1
 }
