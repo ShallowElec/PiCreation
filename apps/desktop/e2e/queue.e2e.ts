@@ -4,11 +4,13 @@ import { launch, makePicture, test } from './app'
 /** A minute a sampling step: no run in these tests ends by itself, so whatever leaves the queue was cancelled. */
 const SLOW = { PICREATION_MOCK_STEP_MS: '60000' }
 
-/** Opens the queue from the row of icons in the corner. */
+/** Opens the queue from the tool rail. */
 async function openQueue(window: Page) {
-  await window.getByRole('button', { name: '菜单' }).click()
   await window.getByRole('button', { name: /^队列/ }).click()
 }
+
+/** The run button on the card of the picture made from `prompt`, which shows only while it is neither queued nor running. */
+const runButton = (window: Page, prompt: string) => window.locator('[data-node]', { hasText: prompt }).locator('.card2d-run')
 
 /** The queue's line for the picture made from `prompt`. */
 const line = (window: Page, prompt: string) => window.locator('.run', { has: window.getByRole('button', { name: prompt, exact: true }) })
@@ -26,8 +28,8 @@ test('cancelling a queued picture leaves the running one going', async () => {
     await line(window, '海边的小屋').getByRole('button', { name: '取消' }).click()
     await expect(line(window, '海边的小屋')).toHaveCount(0)
     await expect(line(window, '雾中灯塔').getByRole('progressbar')).toBeVisible()
-    // The cancelled picture is still the one selected, so its bar says it.
-    await expect(window.locator('.bar-status')).toHaveText(/^尚未生成/)
+    // The cancelled picture is not made yet: its card offers to make it again.
+    await expect(runButton(window, '海边的小屋')).toHaveText(/^生成/)
   } finally {
     await app.close()
   }
@@ -44,7 +46,7 @@ test('cancelling the running picture stops it', async () => {
     await line(window, '雾中灯塔').getByRole('button', { name: '取消' }).click()
     // A running picture leaves the queue only once the backend has stopped and answered.
     await expect(window.getByText('没有在跑的，也没有失败的。')).toBeVisible()
-    await expect(window.locator('.bar-status')).toHaveText(/^尚未生成/)
+    await expect(runButton(window, '雾中灯塔')).toHaveText(/^生成/)
   } finally {
     await app.close()
   }

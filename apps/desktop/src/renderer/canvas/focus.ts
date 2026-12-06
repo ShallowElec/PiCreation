@@ -1,5 +1,5 @@
 /**
- * The 2D canvas's focus view (the `canvas2d` preference): one picture looked into, with what made it around it, in
+ * The focus view: one picture looked into, with what made it around it, in
  * groups. Its inputs stand to the left (输入), its older results recede behind it (历史), and its edit steps and the
  * plugins' depth cards run along the bottom (加工, then one group each). This module says what each group holds, where
  * each card sits in the picture's plane, and where the camera looks from; FocusScene.tsx draws it.

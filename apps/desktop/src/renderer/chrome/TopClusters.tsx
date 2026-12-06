@@ -1,5 +1,5 @@
 /**
- * The 2D canvas's clusters along the top edge (the `canvas2d` preference). At the left, the project: the way out to
+ * The clusters along the canvas's top edge. At the left, the project: the way out to
  * every project, or out of a picture's depth back to the canvas, its name, which a click renames in place, and its
  * menu. At the right, the people and the money: who has the project open while someone else does, what the project has
  * spent against the budget, and the remote machines being paid for by the time, which are never hidden.

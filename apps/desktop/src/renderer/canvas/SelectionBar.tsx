@@ -34,7 +34,7 @@ export function SelectionBar({
   onGroup(): void
   onCompare(): void
   onTidy(): void
-  /** In the 2D canvas's selection toolbar: `more` ends it, and the inspector holds the run button. */
+  /** In the selection toolbar: `more` ends it, and the inspector holds the run button. */
   toolbar?: { more: ReactNode }
 }) {
   const ids = items.map((i) => i.id)

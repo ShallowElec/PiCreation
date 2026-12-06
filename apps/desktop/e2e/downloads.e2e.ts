@@ -51,9 +51,10 @@ test('a download pauses and resumes, says why it failed, and finishes when retri
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await window.getByRole('button', { name: '菜单' }).click()
+    await window.getByRole('button', { name: '更多' }).click()
     await window.getByRole('button', { name: '下载测试模型', exact: true }).click()
     // The library's icon counts the download, and opens at the downloads while there is one.
+    await window.getByRole('button', { name: '地方' }).click()
     await window.locator('.unfold').getByRole('button', { name: '模型库：1 项下载中' }).click()
     const row = window.locator('.download', { hasText: '测试模型' })
     await row.getByRole('button', { name: '暂停' }).click()

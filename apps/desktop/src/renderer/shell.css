@@ -10,7 +10,6 @@ body,
 #root {
   height: 100%;
   margin: 0;
-  background: var(--sr-void);
   overflow: hidden;
   color: var(--sr-t1);
   font:
@@ -75,12 +74,9 @@ button:disabled {
 }
 
 /* While a picture is made on this machine's GPU nothing loops: each frame of a loop is GPU time the run loses. */
-:root.gpu-busy .edges .flow,
 :root.gpu-busy .ghost,
 :root.gpu-busy .star.busy,
 :root.gpu-busy .first-run-star .halo,
-:root.gpu-busy .node.block.busy .card,
-:root.gpu-busy .node.dot.busy,
 :root.gpu-busy .minimap-map .running {
   animation: none;
 }
@@ -106,123 +102,17 @@ button:disabled {
 
 /*
  * While the camera moves, the world is one layer that the compositor moves whole, so a pan or a zoom draws nothing
- * anew. At rest it is not: such a layer keeps the zoom it was first drawn at, and the lines' flow then redrew it at
- * that zoom, many times what the window shows. A picture open in depth has its own layers.
+ * anew. At rest it is not: such a layer keeps the zoom it was first drawn at, and anything that moves in it then redraws
+ * it at that zoom, many times what the window shows. A picture open in focus has its own layers.
  */
 .canvas.moving:not(.in-depth) .world {
   will-change: transform;
 }
 
-.edges {
-  position: absolute;
-  overflow: visible;
-}
-
-/*
- * At rest the lines are a layer of their own, so their flow repaints only them. While the camera moves they ride in the
- * world's layer with their flow paused, and become their own layer again once it settles, drawn at the zoom it settled
- * at: kept through a move, the layer held on to an older zoom and its flow redrew several times what the window shows.
- * A 3D transform makes it a layer; will-change would hold one zoom too.
- */
-.canvas:not(.moving) .edges:not(.ends) {
-  transform: translateZ(0);
-}
-
-/* The layer of line ends above the pictures: only its dots take the pointer. */
-.edges.ends {
-  pointer-events: none;
-}
-
-.edges .hit {
-  fill: none;
-  stroke: transparent;
-  stroke-width: calc(14px * var(--inv));
-  pointer-events: stroke;
-  cursor: pointer;
-}
-
-.edges g,
-.edges .preview,
-.edges .end {
-  --stroke: oklch(0.8 0.11 var(--hue, 85));
-}
-
-.edges .line {
-  fill: none;
-  stroke: var(--stroke);
-  stroke-opacity: 0.5;
-  stroke-width: calc(1.5px * var(--inv));
-  stroke-linecap: round;
-  pointer-events: none;
-}
-
-.edges .flow {
-  fill: none;
-  stroke: var(--stroke);
-  stroke-opacity: 0.85;
-  stroke-width: calc(3px * var(--inv));
-  stroke-linecap: round;
-  stroke-dasharray: 0 calc(56px * var(--inv));
-  animation: flow 2.8s linear infinite;
-  pointer-events: none;
-}
-
-.edges .selected .line {
-  stroke-opacity: 0.95;
-  stroke-width: calc(2.5px * var(--inv));
-}
-
-.edges .preview {
-  stroke-opacity: 0.85;
-  stroke-dasharray: calc(6px * var(--inv)) calc(6px * var(--inv));
-}
-
-/* A line's arriving end: a dot on the target's edge that can be picked up and moved to another picture or socket. */
-.edges .end {
-  r: calc(4.5px * var(--inv));
-  fill: var(--stroke);
-  stroke: oklch(0.13 0.007 62 / 0.85);
-  stroke-width: calc(2.5px * var(--inv));
-  pointer-events: all;
-  cursor: grab;
-  transition: r var(--sr-quick) var(--sr-drift);
-}
-
-.edges .end:hover {
-  r: calc(7px * var(--inv));
-}
-
-.edges .moving {
-  opacity: 0.25;
-}
-
-@keyframes flow {
-  to {
-    stroke-dashoffset: calc(-56px * var(--inv));
-  }
-}
-
-:root[data-motion='off'] .edges .flow {
-  animation: none;
-}
-
-/* Each frame of the flow repaints the lines, which a pan or a zoom only moves. */
-.canvas.moving .edges .flow {
-  animation-play-state: paused;
-}
-
-.edges .pending .line {
-  stroke-opacity: 0.55;
-}
-
-.edges g:hover .line {
-  stroke-opacity: 0.8;
-}
-
 /* The tag in the middle of a line: its role in the role's colour, and its strength. */
 .edge-chip {
   position: absolute;
-  transform: translate(-50%, -50%) scale(var(--inv));
+  transform: translate(-50%, -50%);
   z-index: 3;
 }
 
@@ -277,23 +167,13 @@ button:disabled {
   cursor: default;
 }
 
-.canvas.in-depth .node:not(.open),
-.canvas.in-depth .edges {
-  opacity: 0.18;
-  transition: opacity var(--sr-medium);
-}
-
-.canvas.in-depth .edge-chip {
-  display: none;
-}
-
 .pile {
   position: absolute;
   inset: 0;
 }
 
 /*
- * The canvas is a 3D scene only while a picture is open in depth or the camera swings in or out of it. Flat, the scene
+ * The canvas is a 3D scene only while a picture is open in focus or the camera swings in or out of it. Flat, the scene
  * made every picture a layer of its own, and its perspective kept the compositor from drawing only what is on screen:
  * after a zoom in it drew whole layers many times the window's size at once.
  */
@@ -301,9 +181,7 @@ button:disabled {
   perspective: var(--perspective);
 }
 
-.canvas.in-depth .world,
-.canvas.in-depth .node,
-.canvas.in-depth .pile {
+.canvas.in-depth .world {
   transform-style: preserve-3d;
 }
 
@@ -345,11 +223,6 @@ button:disabled {
   --check: calc(8px * var(--inv));
   background: repeating-conic-gradient(oklch(0.27 0.008 64) 0 25%, oklch(0.21 0.008 64) 0 50%) 0 0 / calc(var(--check) * 2)
     calc(var(--check) * 2);
-}
-
-.node.stale .card img,
-.node.stale .card video {
-  filter: brightness(0.62) saturate(0.5);
 }
 
 /* A video's length, counting down while it plays; the same size at any zoom, in the corner the heart leaves free. */
@@ -422,74 +295,6 @@ button:disabled {
   pointer-events: none;
 }
 
-.node.selected .card,
-.node.open .pile.focused .card {
-  box-shadow:
-    0 0 calc(36px * var(--inv)) oklch(0.975 0.014 85 / 0.42),
-    0 18px 50px oklch(0.06 0.008 60 / 0.6);
-}
-
-.node.open .card {
-  box-shadow: none;
-}
-
-.node.open .pile {
-  cursor: pointer;
-}
-
-/* ---- far away: a picture as a block, then as a dot (lod.ts) ---- */
-
-/* Thousands of them can be in view, so a block casts no shadow and a dot is one box. */
-.node.block .card {
-  box-shadow: none;
-}
-
-.node.dot {
-  border-radius: calc(3px * var(--inv));
-  background: oklch(0.975 0.014 85 / 0.32);
-}
-
-.node.dot.is-liked {
-  background: var(--liked);
-}
-
-/* A liked block is tinted around, like a dot: the heart would cover most of it and spill onto its neighbours. */
-.node.block.is-liked .card {
-  outline: calc(1.5px * var(--inv)) solid var(--liked);
-}
-
-/* A failed picture says so at any distance. */
-.node.dot.failed {
-  background: var(--sr-err);
-}
-
-.node.block.failed .card {
-  outline: calc(2px * var(--inv)) solid var(--sr-err);
-}
-
-/* A picture being made breathes slowly; with motion off it is outlined instead. */
-.node.block.busy .card {
-  outline: calc(1.5px * var(--inv)) solid var(--sr-star);
-  animation: far-busy 2.4s ease-in-out infinite;
-}
-
-.node.dot.busy {
-  background: var(--sr-star);
-  animation: far-busy 2.4s ease-in-out infinite;
-}
-
-@keyframes far-busy {
-  50% {
-    opacity: 0.4;
-  }
-}
-
-:root[data-motion='off'] .node.block.busy .card,
-:root[data-motion='off'] .node.dot.busy,
-:root[data-motion='off'] .minimap-map .running {
-  animation: none;
-}
-
 /* A picture or frame the camera was sent to (navigation.ts) glows round its edge once, as thick at any zoom; with
    motion off it holds the glow as long instead. */
 .node > .pulse,
@@ -522,158 +327,6 @@ button:disabled {
   }
 }
 
-/* The end a line leaves from: a bright dot on the right edge, with a wider ring that is easy to catch. */
-.port {
-  position: absolute;
-  right: 0;
-  top: 50%;
-  width: 34px;
-  height: 34px;
-  transform: translate(50%, -50%) scale(var(--inv));
-  border-radius: 50%;
-  opacity: 0;
-  transition: opacity var(--sr-quick);
-  cursor: crosshair;
-}
-
-.port::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 12px;
-  height: 12px;
-  margin: -6px;
-  border-radius: 50%;
-  background: var(--sr-star);
-  box-shadow:
-    0 0 0 3px oklch(0.13 0.007 62 / 0.8),
-    0 0 16px oklch(0.975 0.014 85 / 0.8);
-  transition: transform var(--sr-quick) var(--sr-drift);
-}
-
-.node:hover .port,
-.node.selected .port {
-  opacity: 1;
-}
-
-.port:hover::after {
-  transform: scale(1.35);
-}
-
-/*
- * Where a dragged line lands: a socket per role on the picture's left edge, level with its third. They slide out of
- * the edge as the line comes near; the one the line snaps to lights up in its role's colour.
- */
-.sockets {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  pointer-events: none;
-}
-
-.socket {
-  position: absolute;
-  right: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  transform: translate(calc(7px * var(--inv)), -50%) scale(var(--inv));
-  transform-origin: 100% 50%;
-  animation: socket-out var(--sr-medium) var(--sr-drift) both;
-}
-
-.socket:nth-child(2) {
-  animation-delay: 40ms;
-}
-
-.socket:nth-child(3) {
-  animation-delay: 80ms;
-}
-
-@keyframes socket-out {
-  from {
-    opacity: 0;
-    translate: 24px 0;
-  }
-}
-
-.socket-label {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  padding: 4px 11px;
-  border-radius: 999px;
-  background: oklch(0.2 0.025 var(--hue) / 0.9);
-  box-shadow: var(--sr-float);
-  color: oklch(0.82 0.07 var(--hue));
-  font-size: 12.5px;
-  font-weight: 500;
-  white-space: nowrap;
-  transition:
-    background var(--sr-quick),
-    color var(--sr-quick);
-}
-
-.socket-label small {
-  font-size: 11px;
-  font-weight: 400;
-  color: var(--sr-err);
-}
-
-.socket-dot {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: oklch(0.13 0.007 62);
-  box-shadow: inset 0 0 0 2.5px oklch(0.8 0.11 var(--hue));
-  transition:
-    background var(--sr-quick),
-    box-shadow var(--sr-quick);
-}
-
-.socket.on .socket-label {
-  background: oklch(0.34 0.08 var(--hue) / 0.95);
-  color: oklch(0.96 0.04 var(--hue));
-}
-
-.socket.on .socket-dot {
-  background: oklch(0.8 0.11 var(--hue));
-  box-shadow:
-    inset 0 0 0 2.5px oklch(0.8 0.11 var(--hue)),
-    0 0 14px oklch(0.8 0.11 var(--hue) / 0.8);
-}
-
-.socket.blocked {
-  opacity: 0.45;
-}
-
-.socket.on.blocked {
-  opacity: 1;
-}
-
-.socket.on.blocked .socket-label {
-  background: oklch(0.24 0.04 25 / 0.95);
-  color: var(--sr-t2);
-}
-
-:root[data-motion='off'] .socket {
-  animation: none;
-}
-
-.below {
-  position: absolute;
-  left: 0;
-  transform: scale(var(--inv));
-  transform-origin: 0 0;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  white-space: nowrap;
-}
-
-.below .status,
 .bar-status,
 .run-vram {
   font-size: 12px;
@@ -688,8 +341,7 @@ button:disabled {
   min-width: 0;
 }
 
-.bar-foot .run-status,
-.pulled-foot .run-status {
+.bar-foot .run-status {
   flex-wrap: wrap;
 }
 
@@ -701,7 +353,6 @@ button:disabled {
   gap: 6px 10px;
 }
 
-.below .status.bad,
 .bar-status.bad,
 .bad {
   color: var(--sr-err);
@@ -806,7 +457,7 @@ button:disabled {
   transform-origin: 0 0;
 }
 
-/* A picture's recipe bar, on the picture's axis, over the lines and their tags (.edge-chip), which pass under it. */
+/* A new picture's recipe bar, on the picture's axis, over the cards around it. */
 .recipe-anchor {
   z-index: 4;
 }
@@ -1054,7 +705,7 @@ button:disabled {
   opacity: 0.45;
 }
 
-/* The fields of a recipe or a detail card, in one box that adds nothing to the layout. */
+/* The fields of a recipe, in one box that adds nothing to the layout. */
 fieldset.bar-fields {
   display: contents;
 }
@@ -1272,32 +923,6 @@ fieldset.bar-fields {
   margin: 4px 6px 2px;
 }
 
-.bar-stack,
-.bar-results {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.bar-results button {
-  width: 40px;
-  height: 30px;
-  border-radius: 5px;
-  overflow: hidden;
-  opacity: 0.6;
-  transition: opacity var(--sr-quick);
-}
-
-.bar-results button:hover,
-.bar-results button.current {
-  opacity: 1;
-}
-
-.bar-results button.current {
-  box-shadow: 0 0 12px oklch(0.975 0.014 85 / 0.55);
-}
-
-.bar-results img,
 .input-chip img,
 .input-row img {
   display: block;
@@ -1411,67 +1036,6 @@ fieldset.bar-fields {
   text-decoration: underline;
 }
 
-/* With the 3D view off, the details live in the bar: a tab per layer in its colour, its settings unfolded below. */
-.bar-details {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin-top: 4px;
-}
-
-/* As many tabs to a row as fit whole, the picture's own four and the detail sections after them, each line in full. */
-.detail-tabs {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
-  gap: 6px;
-}
-
-.detail-tab {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
-  min-width: 0;
-  padding: 8px 10px 9px;
-  border: 0;
-  border-radius: 12px;
-  background: oklch(0.26 0.035 var(--hue) / 0.55);
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: background var(--sr-quick);
-}
-
-.detail-tab:hover {
-  background: oklch(0.3 0.05 var(--hue) / 0.75);
-}
-
-.detail-tab[aria-selected='true'] {
-  background: linear-gradient(160deg, oklch(0.36 0.07 var(--hue)), oklch(0.24 0.04 var(--hue)));
-}
-
-.detail-name {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: oklch(0.95 0.03 var(--hue));
-}
-
-.detail-line {
-  width: 100%;
-  font-size: 11px;
-  color: oklch(0.8 0.04 var(--hue));
-  overflow-wrap: anywhere;
-}
-
-.detail-body {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  padding: 14px 14px 12px;
-  border-radius: 14px;
-  background: oklch(0.21 0.02 var(--hue) / 0.6);
-}
-
 input.rename {
   background: var(--sr-s2);
   border: 0;
@@ -1499,169 +1063,6 @@ input.rename {
   50% {
     background-color: oklch(0.22 0.008 64 / 0.6);
   }
-}
-
-/* ---- depth ---- */
-
-/*
- * A detail card: its own colour, its title and its settings in short. No outline: light and shade carry it. The card
- * keeps its text in the 3D scene (preserve-3d), so the text can turn to face the camera (FACING in camera.ts); a filter
- * on the card itself would flatten it into the card's tilted plane, so its surface and its text are dimmed apart.
- */
-.layer {
-  position: absolute;
-  left: 0;
-  top: 0;
-  box-sizing: border-box;
-  transform-origin: 0 0;
-  transform-style: preserve-3d;
-  border-radius: 22px;
-  opacity: min(1, calc(var(--depth) * 3));
-  cursor: pointer;
-}
-
-.layer::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background:
-    radial-gradient(120% 90% at 0% 0%, oklch(0.5 0.09 var(--hue) / 0.55), transparent 60%),
-    linear-gradient(160deg, oklch(0.3 0.06 var(--hue)), oklch(0.17 0.03 var(--hue)));
-  box-shadow: 0 40px 90px oklch(0.06 0.008 60 / 0.6);
-}
-
-.layer::before,
-.layer .face {
-  filter: brightness(0.55) saturate(0.8);
-  transition: filter var(--sr-medium);
-}
-
-.layer:hover::before,
-.layer:hover .face {
-  filter: brightness(0.8);
-}
-
-.layer.focused::before,
-.layer.focused .face {
-  filter: none;
-}
-
-.layer.flying {
-  pointer-events: none;
-}
-
-/* Title and settings sit at the bottom: the card above covers the top of this one. Facing the camera, they stand up
-   from the card's bottom edge. */
-.face {
-  position: absolute;
-  left: 32px;
-  right: 32px;
-  bottom: 28px;
-  transform-origin: 0 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.layer-name {
-  margin-bottom: 6px;
-  font-size: 40px;
-  font-weight: 500;
-  letter-spacing: 0.02em;
-  line-height: 1;
-  color: oklch(0.97 0.02 var(--hue));
-}
-
-.layer-line {
-  font-size: 20px;
-  color: oklch(0.86 0.04 var(--hue));
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* The plain panel colour a flying card turns to; its opacity is the share of the way out. */
-.plain {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: var(--panel);
-  opacity: 0;
-}
-
-/* A card out of the stack: flat on screen, where the flying card ended, holding its settings. */
-.pulled {
-  position: absolute;
-  left: 0;
-  top: 0;
-  z-index: 5;
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  transform-origin: 0 0;
-  border-radius: 22px;
-  background: var(--panel);
-  box-shadow: 0 40px 90px oklch(0.06 0.008 60 / 0.6);
-  user-select: text;
-}
-
-.pulled > * {
-  opacity: 0;
-  transition: opacity 120ms;
-}
-
-.pulled.shown > * {
-  opacity: 1;
-  transition-duration: var(--sr-medium);
-}
-
-.pulled h3 {
-  margin: 0;
-  padding: 24px 26px 6px;
-  font-size: 18px;
-  font-weight: 600;
-  color: var(--sr-t1);
-}
-
-.pulled-body {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding: 14px 26px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-}
-
-.pulled-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 14px 26px 24px;
-}
-
-.pulled .field .label {
-  font-size: 13px;
-}
-
-.pulled .choice button {
-  padding: 6px 13px;
-  font-size: 13.5px;
-}
-
-/* The picture is the top card; its label sits above it, sized like the detail cards' titles. */
-.pile .layer-label {
-  position: absolute;
-  left: 0;
-  transform-origin: 0 100%;
-  top: calc(var(--k) * -40px);
-  font-size: calc(var(--k) * 24px);
-  font-weight: 500;
-  color: var(--sr-t2);
-  opacity: min(1, calc(var(--depth) * 3));
-  pointer-events: none;
 }
 
 .field {
@@ -1924,8 +1325,8 @@ input.number {
 
 .corner {
   position: fixed;
-  left: 24px;
-  bottom: 20px;
+  left: 12px;
+  bottom: 16px;
   z-index: 10;
   display: flex;
   align-items: center;
@@ -4131,7 +3532,6 @@ input.number {
   padding: 7px 12px;
 }
 
-/* `port-field`, not `port`: `.port` is a picture's link handle, invisible until its node is hovered, and would hide the field. */
 .place .pref-input.budget,
 .place .pref-input.port-field {
   width: 7em;
@@ -5421,7 +4821,8 @@ input.frame-name {
 
 .guides line {
   stroke: var(--sr-warn);
-  stroke-width: calc(1px * var(--inv));
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
 }
 
 /* The bar under several selected pictures, or under a selected frame. */
@@ -5435,11 +4836,12 @@ input.frame-name {
 
 /* ---- minimap ---- */
 
-/* The marks of world layers that failed, on screen whatever the camera does. */
+/* The marks of world layers that failed, on screen whatever the camera does: under the project's cluster, which
+   would otherwise cover them. */
 .mount-marks {
   position: fixed;
   left: 24px;
-  top: 20px;
+  top: 62px;
   z-index: 10;
   display: flex;
   gap: 6px;
@@ -5492,41 +4894,17 @@ input.frame-name {
   text-decoration: underline;
 }
 
-/* The minimap in the bottom-right corner, with the button that folds it away on its own bottom-right corner, part of
-   the map; folded, only that button, where the corner was. EDGE, BUTTON and RADIUS in Minimap.tsx follow these sizes. */
+/* The minimap in the bottom-right corner, over the zoom pill. EDGE and RADIUS in Minimap.tsx follow these sizes. */
 .minimap {
   position: fixed;
-  right: 24px;
-  bottom: 20px;
+  right: 16px;
+  bottom: 60px;
   z-index: 10;
 }
 
-.minimap > .icon-button {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-}
-
-.minimap:not(.open) > .icon-button,
 .minimap-map {
-  /* Opaque, not a frosted glass: a backdrop blur would re-blur the animated sky under it on every frame. The colour is
-     what the glass showed over the dark sky. */
-  background: oklch(0.15 0.007 62);
+  /* Opaque, not a frosted glass: a backdrop blur would re-blur the animated sky under it on every frame. */
   box-shadow: var(--sr-float);
-}
-
-/* The button sits at the window's right edge: a tip centred on it would leave the window. */
-.minimap [data-tip]::after {
-  left: auto;
-  right: 0;
-  transform: translate(0, 4px);
-}
-
-.minimap [data-tip]:hover::after {
-  transform: none;
-}
-
-.minimap-map {
   position: relative;
   overflow: hidden;
   border-radius: 14px;
@@ -5536,7 +4914,6 @@ input.frame-name {
   transition: opacity var(--sr-medium);
 }
 
-/* Its button is part of it: pointing at the button lights the map too. */
 .minimap:hover .minimap-map,
 .minimap-map:focus-visible {
   opacity: 1;
@@ -5555,9 +4932,19 @@ input.frame-name {
   top: 0;
 }
 
-/* Pictures being made breathe slowly, as their blocks on the canvas do. */
+/* Pictures being made breathe slowly. */
 .minimap-map .running {
   animation: far-busy 2.4s ease-in-out infinite;
+}
+
+@keyframes far-busy {
+  50% {
+    opacity: 0.4;
+  }
+}
+
+:root[data-motion='off'] .minimap-map .running {
+  animation: none;
 }
 
 /* The window's part of the canvas: what dragging moves. */
@@ -5576,9 +4963,7 @@ input.frame-name {
 }
 
 /* A page that may not edit has nothing to wire, relabel or resize. */
-.canvas.read-only .node .port,
 .canvas.read-only .edge-chip,
-.canvas.read-only .edges .end,
 .canvas.read-only .frame-resize {
   display: none;
 }
@@ -5587,14 +4972,11 @@ input.frame-name {
 
 /* Everything but the picture fades as the camera pushes into it. */
 .canvas.editing .node:not(.selected),
-.canvas.editing .edges,
 .canvas.editing .edge-chip,
 .canvas.editing .frame,
 .canvas.editing .bar-anchor,
 .canvas.editing .minimap,
-.canvas.editing .zoom-cluster,
-.canvas.editing .node .port,
-.canvas.editing .node .below {
+.canvas.editing .zoom-cluster {
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--sr-slow) var(--sr-drift);
@@ -5615,9 +4997,9 @@ input.frame-name {
   pointer-events: auto;
 }
 
+/* The timeline is the focus view's 加工 row laid flat along the bottom: it rises into place, a move without a fade. */
 @keyframes edit-rise {
   from {
-    opacity: 0;
     translate: 0 40px;
   }
 }
@@ -6475,14 +5857,12 @@ input.frame-name {
 /* ---- comparing pictures side by side ---- */
 
 .canvas.comparing .node,
-.canvas.comparing .edges,
 .canvas.comparing .edge-chip,
 .canvas.comparing .frame,
 .canvas.comparing .bar-anchor,
 .canvas.comparing .minimap,
 .canvas.comparing .zoom-cluster,
 .canvas.reviewing .node,
-.canvas.reviewing .edges,
 .canvas.reviewing .edge-chip,
 .canvas.reviewing .frame,
 .canvas.reviewing .bar-anchor,
@@ -7429,27 +6809,7 @@ button.first-run-row {
     white-space: normal;
   }
 
-  /* The tabs keep to one row of their names, which are short and whole, so the docked bar leaves the screen above it
-     to the picture and to the bar's menus; a tab's settings in short are in its panel. */
-  .bar-dock .detail-tabs {
-    grid-template-columns: none;
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(0, 1fr);
-  }
-
-  .bar-dock .detail-line {
-    display: none;
-  }
-
-  /* A tab's settings scroll inside the bar, so the picture above it stays in sight. */
-  .bar-dock .detail-body {
-    max-height: 30dvh;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-  }
-
   /* A finger needs 44 px to hit what it aims at. */
-  .bar-dock :is(.chip, .detail-tab, .menu-item, .bar-results button),
   .selection-bar .menu-item,
   .place-nav button {
     min-height: 44px;
@@ -7463,14 +6823,8 @@ button.first-run-row {
     height: 44px;
   }
 
-  .bar-dock .bar-results button {
-    min-width: 44px;
-  }
-
   .corner {
-    left: calc(env(safe-area-inset-left) + 12px);
     right: calc(env(safe-area-inset-right) + 12px);
-    bottom: var(--strip-bottom);
     /* The agent's line takes the rest of the strip beside the star. */
     --agent-width: calc(100vw - 74px - env(safe-area-inset-left) - env(safe-area-inset-right));
   }

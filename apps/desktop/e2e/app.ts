@@ -3,7 +3,14 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { _electron as electron, test as playwrightTest, type ElectronApplication, type Page, type TestInfo } from '@playwright/test'
+import {
+  _electron as electron,
+  test as playwrightTest,
+  type ElectronApplication,
+  type Locator,
+  type Page,
+  type TestInfo,
+} from '@playwright/test'
 
 const appDir = fileURLToPath(new URL('..', import.meta.url))
 const workspace = fileURLToPath(new URL('../../..', import.meta.url))
@@ -197,6 +204,16 @@ export async function makePicture(window: Page, at: [number, number], prompt: st
 }
 
 export const node = (window: Page, name: string) => window.locator('.node', { has: window.locator(`img[alt="${name}"]`) })
+
+/** Puts the pointer on the middle of the line from card `from` into card `to`, where its tag shows. */
+export async function hoverWire(window: Page, from: Locator, to: Locator) {
+  const [a, b] = [await from.locator('.card2d-out').boundingBox(), await to.locator('[data-edge-end]').boundingBox()]
+  if (!a || !b) throw new Error('no line between the two')
+  await window.mouse.move((a.x + a.width / 2 + b.x + b.width / 2) / 2, (a.y + a.height / 2 + b.y + b.height / 2) / 2)
+}
+
+/** The picture of the card `node` finds, which takes the box the document gives the node; the card adds its title and prompt. */
+export const media = (window: Page, name: string) => node(window, name).locator('.card2d-media')
 
 /** The canvas's camera, from the world's transform: where the world's origin is on screen, and the zoom. */
 export const cameraOf = (window: Page) =>

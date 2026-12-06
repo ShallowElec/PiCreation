@@ -9,7 +9,8 @@ import * as act from '../actions'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
-import { DraftBar, NodeBar } from './RecipeBar'
+import { PictureCard } from './NodeCard'
+import { DraftBar } from './RecipeBar'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test. An open menu listens
@@ -297,7 +298,7 @@ const HELD = 'c'.repeat(64)
 
 /**
  * Picture `n`, whose recipe names a model by its hash that only remote machine 机房 holds, offered there by a backend
- * for each of `engines`, with its bar's list of what it lacks open, on a page whose token holds `scopes`.
+ * for each of `engines`, with its card's list of what it lacks open, on a page whose token holds `scopes`.
  */
 async function heldRemotely(engines: string[], scopes: Scope[] = ['view', 'edit', 'run']) {
   const store = firstRun()
@@ -343,20 +344,24 @@ async function heldRemotely(engines: string[], scopes: Scope[] = ['view', 'edit'
   })
   const none = () => undefined
   const page = mount(
-    <NodeBar
+    <PictureCard
       store={store}
       id="n"
-      tab={null}
-      onTab={none}
-      onVariant={none}
-      onOpen={none}
-      onDraw={none}
-      onEdit={undefined}
-      also={[]}
-      setAlso={none}
-      onModels={none}
-      onSweep={none}
-      onReview={none}
+      rect={{ x: 0, y: 0, w: 320, h: 320 }}
+      tier="full"
+      thumb={256}
+      selected
+      solo
+      freshness="fresh"
+      drop={null}
+      wired=""
+      feeds={false}
+      takes={null}
+      away={false}
+      pulse={null}
+      dimmed={false}
+      agent={false}
+      actions={{ run: none, cancel: none, fix: none, review: none }}
     />,
   )
   await page.settle()

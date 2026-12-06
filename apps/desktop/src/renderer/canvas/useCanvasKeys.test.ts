@@ -10,9 +10,9 @@ vi.hoisted(() => {
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
 })
 
-/** What the 2D canvas's keys do to a page with the `canvas2d` preference `canvas2d`. */
-function press(command: 'add' | 'selectTool' | 'panTool', canvas2d: boolean, from: 'select' | 'pan' = 'select') {
-  const store = new Store({ runs: [], preferences: { canvas2d } } as unknown as Session, { state: 'idle' })
+/** What the canvas's tool keys do, pressed with tool `from` picked. */
+function press(command: 'add' | 'selectTool' | 'panTool', from: 'select' | 'pan' = 'select') {
+  const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
   store.set({ tool: from })
   const { handlers } = keyHandlers({ store, scene: {} } as unknown as Parameters<typeof keyHandlers>[0])
   let kept = false
@@ -25,35 +25,27 @@ it.each([
   ['V picks the select tool', 'selectTool', 'pan', { tool: 'select', adding: false, kept: false }],
   // Its letter must not land in the new picture's description, which takes the keys as it opens.
   ['A asks for a new picture, keeping its letter', 'add', 'select', { tool: 'select', adding: true, kept: true }],
-] as const)('on the 2D canvas %s', (_, command, from, after) => {
-  expect(press(command, true, from)).toEqual(after)
+] as const)('%s', (_, command, from, after) => {
+  expect(press(command, from)).toEqual(after)
 })
 
-it.each(['add', 'selectTool', 'panTool'] as const)('on the old canvas %s does nothing', (command) => {
-  expect(press(command, false, 'select')).toEqual({ tool: 'select', adding: false, kept: false })
-})
-
-it.each([
-  ['on the 2D canvas folds the inspector, and opens it again', true, [true, false]],
-  ['on the old canvas does nothing', false, [false, false]],
-] as const)('I %s', (_, canvas2d, folds) => {
-  const store = new Store({ runs: [], preferences: { canvas2d } } as unknown as Session, { state: 'idle' })
+it('I folds the inspector, and opens it again', () => {
+  const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
   const { handlers } = keyHandlers({ store, scene: {} } as unknown as Parameters<typeof keyHandlers>[0])
   const folded = [1, 2].map(() => {
     handlers.inspector({} as KeyboardEvent)
     return store.state.inspectorFolded
   })
-  expect(folded).toEqual(folds)
+  expect(folded).toEqual([true, false])
 })
 
 it.each([
-  ['on the 2D canvas opens the one picture selected to edit, keeping its letter', true, false, true, { edited: ['n1'], kept: true }],
+  ['opens the one picture selected to edit, keeping its letter', false, true, { edited: ['n1'], kept: true }],
   // Opening it again would forget the chosen step and where Esc takes the camera back to.
-  ['while editing keeps the edit and its return camera', true, true, true, { edited: [], kept: false }],
-  ['on a picture no step can edit leaves the letter alone', true, false, false, { edited: [], kept: false }],
-  ['on the old canvas does nothing', false, false, true, { edited: [], kept: false }],
-] as const)('E %s', (_, canvas2d, editing, editable, after) => {
-  const store = new Store({ runs: [], preferences: { canvas2d } } as unknown as Session, { state: 'idle' })
+  ['while editing keeps the edit and its return camera', true, true, { edited: [], kept: false }],
+  ['on a picture no step can edit leaves the letter alone', false, false, { edited: [], kept: false }],
+] as const)('E %s', (_, editing, editable, after) => {
+  const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
   store.set({ focus: { ...store.state.focus, edit: editing } })
   const edited: string[] = []
   const edit = (id: string) => editable && edited.push(id) > 0
@@ -63,18 +55,17 @@ it.each([
   expect({ edited, kept }).toEqual(after)
 })
 
-it.each<[string, boolean, number, 'previousResult' | 'nextResult', number | null]>([
-  ['→ shows the next result', true, 0, 'nextResult', 1],
-  ['← shows the one before', true, 1, 'previousResult', 0],
-  ['→ stops at the newest', true, 2, 'nextResult', null],
-  ['← stops at the first', true, 0, 'previousResult', null],
-  ['the old canvas leaves the arrows alone', false, 0, 'nextResult', null],
-])('on the selected card %s', async (_, canvas2d, current, command, shown) => {
+it.each<[string, number, 'previousResult' | 'nextResult', number | null]>([
+  ['→ shows the next result', 0, 'nextResult', 1],
+  ['← shows the one before', 1, 'previousResult', 0],
+  ['→ stops at the newest', 2, 'nextResult', null],
+  ['← stops at the first', 0, 'previousResult', null],
+])('on the selected card %s', async (_, current, command, shown) => {
   const execute = vi
     .spyOn(api, 'execute')
     .mockClear()
     .mockResolvedValue({ ok: true, rev: 1 } as never)
-  const store = new Store({ runs: [], preferences: { canvas2d } } as unknown as Session, { state: 'idle' })
+  const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
   const p = { results: [{}, {}, {}], current }
   const scene = { solo: 'n1', byId: new Map([['n1', { p }]]) }
   const { handlers } = keyHandlers({ store, scene } as unknown as Parameters<typeof keyHandlers>[0])

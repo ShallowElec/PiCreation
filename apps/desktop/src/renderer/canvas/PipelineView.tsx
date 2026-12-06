@@ -6,7 +6,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { ProjectDocument } from '@picreation/core'
 import type { PipelineInfo } from '@picreation/kernel/shared/api'
-import { currentInputs, inputEdges, outputName, readImage, roleName } from '@picreation/kernel/shared/image'
+import { currentInputs, outputName, readImage, roleName } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { tierName } from '../labels'
@@ -15,14 +15,6 @@ import { useStore, type Store } from '../store'
 import { toast } from '../toast'
 import type { StepKinds } from './EditLayer'
 import { placesKey } from './hooks/useCheck'
-
-/** The 流程 card's face: how much goes into the picture, in short. */
-export function flowLines(doc: ProjectDocument, id: string): string[] {
-  const p = readImage(doc.nodes[id])
-  if (!p?.recipe) return []
-  const steps = p.steps.filter((s) => s.on).length
-  return [`${inputEdges(doc, id).length} 个输入 · ${p.recipe.loras.length} 个 LoRA · ${steps} 个编辑步骤`, '只读']
-}
 
 type Model = PipelineInfo['models'][number]
 

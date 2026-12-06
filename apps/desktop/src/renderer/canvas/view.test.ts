@@ -1,6 +1,7 @@
 import type { Preferences } from '@picreation/kernel/shared/api'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setMotion } from '../motion'
+import { FOCUS_SWING } from './flight'
 import { View, ZOOM_REST } from './view'
 
 beforeEach(() => {
@@ -67,7 +68,14 @@ describe('flight', () => {
 
   it.each<[string, (view: View) => void, number]>([
     ['a plain glide, however long, is a nudge', (view) => view.glide({ x: 100, y: 0, z: 1 }, 420), 0],
-    ['swinging into a picture is a flight', (view) => view.openDepth('a', 1, 460), 460],
+    [
+      'swinging into a picture is a flight while it flies',
+      (view) => {
+        view.openFocus('a', FOCUS_SWING)
+        vi.advanceTimersByTime(32)
+      },
+      FOCUS_SWING.fly,
+    ],
   ])('%s', (_, move, flight) => {
     setMotion({ motion: 'normal', still: [] })
     const view = new View()

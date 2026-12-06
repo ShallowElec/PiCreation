@@ -43,7 +43,7 @@ interface Adding {
   /** What picture `id` can be made to do, as its toolbar does it. */
   verbs(id: string): PictureVerbs
   keys: Pick<CanvasKeys, 'handlers' | 'runCommand'>
-  /** The 2D canvas's wire under screen point `at`; null when none is. */
+  /** The wire under screen point `at`; null when none is. */
   wireAt(at: Point): string | null
 }
 
@@ -89,7 +89,7 @@ function pickFiles(take: (files: File[]) => void) {
 }
 
 /**
- * The 2D canvas's add panel and right-click menus: where they open, and what each row and entry does. A right-click on
+ * The add panel and right-click menus: where they open, and what each row and entry does. A right-click on
  * a card opens the card's menu, on a wire the wire's, and on empty canvas the add panel with 粘贴 and 全选 at its top.
  */
 export function useAdding(a: Adding) {

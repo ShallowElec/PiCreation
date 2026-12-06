@@ -1,5 +1,5 @@
 /**
- * What a node card of the 2D canvas holds besides its picture: the prompt as a field and the control row of what most
+ * What a node card holds besides its picture: the prompt as a field and the control row of what most
  * runs need, shown while the pointer is on the card or it is the one picture selected; the results strip and the run
  * button, only for the one selected; and a failed run's reason with what fixes it, always. Each part reads the backend
  * and the project itself, and only while it is mounted, so the cards nobody is working on read neither.

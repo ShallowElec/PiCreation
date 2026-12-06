@@ -137,14 +137,14 @@ export const SETTINGS = {
   depthView: {
     section: 'canvas',
     label: '三维视图',
-    note: '开启时，打开图片后镜头倾斜，细节层展开为一叠卡片；关闭时，细节在配方栏下方按层展开。',
-    synonyms: ['3D', '细节层', '卡片'],
+    note: '开启时，聚焦一张图后镜头倾斜成三维，它的输入、较早的结果和加工步骤分组排在周围；关闭时，聚焦视图保持平面。',
+    synonyms: ['3D', '细节层', '聚焦', '卡片'],
     ...preference('depthView'),
   },
   sky: {
     section: 'motion',
-    label: '星空背景',
-    note: '在画布后方显示缓慢闪烁的星空。',
+    label: '星空背景：始终显示',
+    note: '始终在画布后方显示星空。关闭时，星空只在画布为空和镜头飞向别处时出现。',
     synonyms: ['背景', '星星'],
     ...preference('sky'),
   },
@@ -156,13 +156,6 @@ export const SETTINGS = {
     ...preference('motion'),
   },
   ...animations,
-  canvas2d: {
-    section: 'labs',
-    label: '二维画布',
-    note: '正在开发的新画布：深灰点阵背景，星空只在画布为空和镜头飞向别处时出现。尚不完整。',
-    synonyms: ['2D', '新画布', '点阵', '背景', '实验'],
-    ...preference('canvas2d'),
-  },
   model: { section: 'new', label: '模型', note: '新图片使用的生成模型。', synonyms: ['默认模型', '后端'] },
   tier: { section: 'new', label: '质量档位', note: '档位越高，画面越精细，耗时也越长。', synonyms: ['质量', '档位'] },
   size: {

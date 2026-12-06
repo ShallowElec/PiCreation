@@ -1,5 +1,5 @@
 /**
- * How the 2D canvas's camera flies into a picture's focus view and out again: along van Wijk and Nuij's path, which
+ * How the canvas's camera flies into a picture's focus view and out again: along van Wijk and Nuij's path, which
  * zooms out on the way and back in so that the screen moves at about one speed however far and deep the flight goes
  * ("Smooth and efficient zooming and panning", 2003, the path d3-zoom flies too), and then tilts.
  */
@@ -74,7 +74,7 @@ export function swingAt(swing: Swing, depth: number): { fly: number; tilt: numbe
 export const flying = (swing: Swing, depth: number): boolean => depth > 0 && depth * (swing.fly + swing.tilt) < swing.fly
 
 /**
- * The world layer's transform while the 2D canvas looks into the picture whose middle is `centre`, `depth` (0–1) of
+ * The world layer's transform while the canvas looks into the picture whose middle is `centre`, `depth` (0–1) of
  * `swing`'s time from the flat camera `from` to `to`: along the flight, then tilting about the picture when `tilted`. At
  * 0 it places every point where `from` does, so opening and closing the focus view is one move of the camera.
  */

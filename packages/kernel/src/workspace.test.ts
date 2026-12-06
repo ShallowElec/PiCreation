@@ -28,6 +28,11 @@ describe('Workspace.prefs', () => {
     expect((await new Workspace(dir, join(dir, 'prefs.json')).prefs()).preferences).toEqual({ sky: false, minimap: 'auto' })
   })
 
+  it('keeps the preferences saved beside the switch between the old canvas and the 2D one, which is gone', async () => {
+    await writeFile(join(dir, 'prefs.json'), JSON.stringify({ preferences: { sky: true, canvas2d: true } }))
+    expect((await new Workspace(dir, join(dir, 'prefs.json')).prefs()).preferences).toEqual({ sky: true })
+  })
+
   it('moves the machine’s preferences, which older apps kept with the owner’s, to the machine’s', async () => {
     await writeFile(join(dir, 'prefs.json'), JSON.stringify({ preferences: { sky: false, remoteMachines: false, pluginsNoticed: true } }))
     const prefs = await new Workspace(dir, join(dir, 'prefs.json')).prefs()

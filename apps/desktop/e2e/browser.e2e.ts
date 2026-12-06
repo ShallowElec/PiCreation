@@ -79,7 +79,7 @@ test('in a browser, the sky stays in the window behind a place, one sky for the 
   const { close } = await open(page)
   try {
     await page.locator('.canvas').waitFor()
-    await page.getByRole('button', { name: '菜单' }).click()
+    await page.getByRole('button', { name: '地方' }).click()
     await page.getByRole('button', { name: '设置', exact: true }).click()
     await expect.poll(() => page.getByRole('region', { name: '设置' }).boundingBox()).toMatchObject({ x: 0, y: 0 })
     await expect(page.locator('canvas.sky')).toBeInViewport({ ratio: 1 })
@@ -92,8 +92,8 @@ test('in a browser, opening a project picks its folder in the file browser, whic
   const { close } = await open(page)
   try {
     await page.locator('.canvas').waitFor()
-    await page.getByRole('button', { name: '菜单' }).click()
     await page.getByRole('button', { name: '所有项目 ⇧P' }).click()
+    await page.getByRole('button', { name: '更多' }).click()
     await page.getByRole('button', { name: '打开其他位置的项目…' }).click()
     const files = page.getByRole('dialog', { name: '打开项目' })
     await expect(files.getByRole('option', { name: /未命名项目/ })).toBeVisible()
@@ -176,12 +176,13 @@ test('a viewer link opens the canvas read-only', async ({ page, browser }) => {
     try {
       await viewer.goto(`${origin}/?token=${personToken(home, 'viewer')}`)
       await node(viewer, '雾中灯塔').click()
-      const bar = viewer.locator('.bar')
-      await expect(bar.getByRole('textbox')).toBeDisabled()
-      await expect(bar.getByRole('button', { name: /生成|喜欢|变体/ })).toHaveCount(0)
-      await expect(viewer.locator('.node .port')).toBeHidden()
+      // The inspector shows the picture's settings locked; nothing on it, its card or its toolbar makes or changes it.
+      const inspector = viewer.getByRole('complementary', { name: '参数面板' })
+      await expect(inspector.getByRole('textbox').first()).toBeDisabled()
+      await expect(viewer.locator('.inspector, .toolbar2d, .node').getByRole('button', { name: /生成|喜欢|变体/ })).toHaveCount(0)
+      await expect(viewer.locator('.node .card2d-out')).toBeHidden()
 
-      await viewer.getByRole('button', { name: '菜单' }).click()
+      await viewer.getByRole('button', { name: '地方' }).click()
       await expect(viewer.getByRole('button', { name: '设置', exact: true })).toBeVisible()
       await expect(viewer.getByRole('button', { name: /撤销|模型库|引擎与平台|引擎日志|所有项目/ })).toHaveCount(0)
 
@@ -208,7 +209,7 @@ test('in a browser, the remote access settings explain the command line and offe
   const { close } = await open(page)
   try {
     await page.locator('.canvas').waitFor()
-    await page.getByRole('button', { name: '菜单' }).click()
+    await page.getByRole('button', { name: '地方' }).click()
     await page.getByRole('button', { name: '设置', exact: true }).click()
     const card = page.getByRole('region', { name: '设置' })
     await card.locator('nav').getByRole('button', { name: '通用', exact: true }).click()
@@ -248,8 +249,8 @@ test('on a plain-HTTP network address, copying the log by hand copies every line
   try {
     await makePicture(page, [0.5, 0.4], '雾中灯塔')
     await expect(node(page, '雾中灯塔')).toBeVisible()
-    await page.getByRole('button', { name: '菜单' }).click()
-    await page.getByRole('button', { name: /^引擎日志/ }).click()
+    await page.getByRole('button', { name: '地方' }).click()
+    await page.getByRole('button', { name: /^引擎与平台/ }).click()
     await expect(page.getByRole('log').locator('.log-line', { hasText: '雾中灯塔' })).toBeVisible()
     await page.getByRole('radio', { name: '仅错误' }).click()
     await page.getByRole('button', { name: '复制全部' }).click()
@@ -422,16 +423,19 @@ test.describe('on a phone', () => {
   const { defaultBrowserType: _, ...phone } = devices['iPhone 14']
   test.use(phone)
 
-  test('on a phone the recipe bar sits at the bottom and the picture above it', async ({ page }) => {
+  test('on a phone the inspector sits along the bottom and the picture above it', async ({ page }) => {
     const { close } = await open(page)
     try {
-      // Low on the screen, where the bar docked at the bottom covers the new picture until the camera brings it up.
+      // Low on the screen, where the sheet along the bottom covers the new picture until the camera brings it up.
       await makePicture(page, [0.5, 0.85], '雾中灯塔')
       const picture = node(page, '雾中灯塔').locator('img[alt="雾中灯塔"]')
       await expect(picture).toBeVisible()
       await expect(node(page, '雾中灯塔')).toHaveClass(/\bselected\b/)
       const screen = page.viewportSize()!
-      const bar = (await page.locator('.bar').boundingBox())!
+      const sheet = page.getByRole('complementary', { name: '参数面板' })
+      // The sheet slides up from the bottom edge; its box is measured once it is in place.
+      await expect.poll(async () => (await sheet.boundingBox())?.y).toBeCloseTo(screen.height * 0.55, 0)
+      const bar = (await sheet.boundingBox())!
       expect(bar.x).toBeLessThanOrEqual(8)
       expect(bar.x + bar.width).toBeGreaterThanOrEqual(screen.width - 8)
       expect(bar.y + bar.height).toBeLessThanOrEqual(screen.height)
@@ -446,39 +450,39 @@ test.describe('on a phone', () => {
     }
   })
 
-  test('on a phone a picture’s details open as tabs', async ({ page }) => {
+  test('on a phone a picture’s settings open in the sheet, and Enter opens no focus view', async ({ page }) => {
     const { close } = await open(page)
     try {
       await makePicture(page, [0.5, 0.4], '雾中灯塔')
       await expect(node(page, '雾中灯塔')).toHaveClass(/\bselected\b/)
-      const bar = page.locator('.bar')
-      // The 3D view is on, as it is by default, and the phone shows the tabs all the same.
-      await expect(bar.getByRole('tab').first()).toBeVisible()
-      await expect(bar.getByRole('button', { name: /^细节/ })).toHaveCount(0)
+      const sheet = page.getByRole('complementary', { name: '参数面板' })
+      // The 3D view is on, as it is by default, and the phone shows the settings in the sheet all the same.
+      await expect(sheet.getByRole('button', { name: '采样', exact: true })).toBeVisible()
       await page.keyboard.press('Enter')
-      await expect(bar.getByRole('tabpanel')).toBeVisible()
+      await expect(page.locator('.focus-scene.open')).toHaveCount(0)
+      await expect(sheet).toBeVisible()
       await expect(page.getByRole('button', { name: '回到画布' })).toHaveCount(0)
     } finally {
       await close()
     }
   })
 
-  test('on a phone a chip’s menu opens above the docked bar, inside the screen', async ({ page }) => {
+  test('on a phone a chip’s menu in the sheet opens inside the screen', async ({ page }) => {
     const { close } = await open(page)
     try {
       await makePicture(page, [0.5, 0.4], '雾中灯塔')
       await expect(node(page, '雾中灯塔')).toHaveClass(/\bselected\b/)
-      const bar = page.locator('.bar-dock .bar')
+      const sheet = page.getByRole('complementary', { name: '参数面板' })
       // The model's chip, whose menu is the longest and widest.
-      await bar.locator('.chips .chip').nth(1).tap()
-      const menu = bar.locator('.menu')
+      await sheet.getByRole('button', { name: 'MOSS-Image SFT', exact: true }).tap()
+      const menu = page.locator('.menu')
       await expect(menu).toBeVisible()
       const screen = page.viewportSize()!
-      const [m, b] = [(await menu.boundingBox())!, (await bar.boundingBox())!]
+      const m = (await menu.boundingBox())!
       expect(m.x).toBeGreaterThanOrEqual(0)
       expect(m.x + m.width).toBeLessThanOrEqual(screen.width)
       expect(m.y).toBeGreaterThanOrEqual(0)
-      expect(m.y + m.height).toBeLessThanOrEqual(b.y)
+      expect(m.y + m.height).toBeLessThanOrEqual(screen.height)
     } finally {
       await close()
     }
@@ -488,7 +492,7 @@ test.describe('on a phone', () => {
     const { close } = await open(page)
     try {
       await page.locator('.canvas').waitFor()
-      await page.getByRole('button', { name: '菜单' }).tap()
+      await page.getByRole('button', { name: '地方' }).tap()
       const row = page.locator('.unfold')
       // More icons than fit across the screen: the row wraps, and none needs scrolling to.
       expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
@@ -513,7 +517,7 @@ test.describe('on a phone', () => {
     const { close } = await open(page)
     try {
       await page.locator('.canvas').waitFor()
-      await page.getByRole('button', { name: '菜单' }).tap()
+      await page.getByRole('button', { name: '地方' }).tap()
       await page.getByRole('button', { name: '设置', exact: true }).tap()
       const card = page.getByRole('region', { name: '设置' })
       const screen = page.viewportSize()!
@@ -545,16 +549,15 @@ test.describe('on a phone', () => {
 })
 
 test.describe('in a short window', () => {
-  // As short as a phone's screen turned sideways, so the recipe bar docks, while the pointer is a mouse.
+  // As short as a phone's screen turned sideways, so the inspector cannot show all it holds, while the pointer is a mouse.
   test.use({ viewport: { width: 1200, height: 480 } })
 
-  test('in a short window the wheel scrolls a docked bar’s tab that does not fit', async ({ page }) => {
+  test('in a short window the wheel scrolls the inspector that does not fit', async ({ page }) => {
     const { close } = await open(page)
     try {
-      await makePicture(page, [0.5, 0.4], '雾中灯塔')
+      await makePicture(page, [0.4, 0.4], '雾中灯塔')
       await expect(node(page, '雾中灯塔')).toHaveClass(/\bselected\b/)
-      await page.keyboard.press('Enter')
-      const body = page.locator('.bar-dock .detail-body')
+      const body = page.getByRole('complementary', { name: '参数面板' }).locator('.inspector-body')
       await expect(body).toBeVisible()
       expect(await body.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
       const box = (await body.boundingBox())!
@@ -566,17 +569,17 @@ test.describe('in a short window', () => {
     }
   })
 
-  test('in a short window the docked bar stays while the canvas is panned', async ({ page }) => {
+  test('in a short window the inspector stays while the canvas is panned', async ({ page }) => {
     const { close } = await open(page)
     try {
-      await makePicture(page, [0.5, 0.4], '雾中灯塔')
+      await makePicture(page, [0.4, 0.4], '雾中灯塔')
       await expect(node(page, '雾中灯塔')).toHaveClass(/\bselected\b/)
-      const bar = page.locator('.bar-dock .bar')
-      // Marked, the bar tells whether it is the same element afterwards or one mounted again.
+      const bar = page.getByRole('complementary', { name: '参数面板' })
+      // Marked, the panel tells whether it is the same element afterwards or one mounted again.
       await bar.evaluate((el: HTMLElement) => (el.dataset.seen = 'yes'))
-      await page.mouse.move(40, 40)
+      await page.mouse.move(400, 300)
       await page.mouse.down({ button: 'right' })
-      await page.mouse.move(140, 90, { steps: 5 })
+      await page.mouse.move(500, 350, { steps: 5 })
       await expect(bar).toHaveAttribute('data-seen', 'yes')
       await page.mouse.up({ button: 'right' })
     } finally {

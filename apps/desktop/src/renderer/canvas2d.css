@@ -1,9 +1,9 @@
 /*
- * The 2D canvas of node cards (the `canvas2d` preference, which main.tsx marks on the root). Its greys keep starry's warm
- * graphite and spend colour only on work, roles and state; the accent is starry's `--sr-star`, the text starry's
- * `--sr-t1`…`--sr-t4`. Scoped under the mark, so the old canvas looks as it did.
+ * The canvas of node cards and what stands around it. Its greys keep starry's warm graphite and spend colour only on
+ * work, roles and state; the accent is starry's `--sr-star`, the text starry's `--sr-t1`…`--sr-t4`. Loaded after
+ * shell.css, so a rule here wins over one there as specific.
  */
-:root[data-canvas2d] {
+:root {
   --sr-canvas: #110e0b;
   /* Grid dots; drawn by canvas/Ground.tsx, which reads the colour from here. */
   --sr-dot: #2e2b28;
@@ -36,9 +36,9 @@
   --sr-type-text-rest: oklch(var(--sr-line-rest) 125);
 }
 
-:root[data-canvas2d],
-:root[data-canvas2d] body,
-:root[data-canvas2d] #root {
+html,
+body,
+#root {
   background: var(--sr-canvas);
 }
 
@@ -955,10 +955,6 @@
   z-index: 3;
 }
 
-.wire-label .edge-chip {
-  transform: translate(-50%, -50%);
-}
-
 .wire-label .edge-chip > .chip-wrap > .chip {
   height: 24px;
   align-items: center;
@@ -1408,29 +1404,14 @@
   transform: none;
 }
 
-:root[data-canvas2d] .minimap {
-  right: 16px;
-  bottom: 60px;
-}
-
-/* The zoom pill's 地图 toggles the map. */
-:root[data-canvas2d] .minimap > .icon-button {
-  display: none;
-}
-
-:root[data-canvas2d] .minimap-map {
+.minimap-map {
   box-sizing: border-box;
   border: 1px solid var(--sr-field);
   background: var(--sr-chrome);
 }
 
 /* ✦ keeps only the places, in a pill of their own while unfolded. */
-:root[data-canvas2d] .corner {
-  left: 12px;
-  bottom: 16px;
-}
-
-:root[data-canvas2d] .corner .star {
+.corner .star {
   width: 40px;
   height: 40px;
   border: 1px solid var(--sr-field);
@@ -1438,7 +1419,7 @@
   box-shadow: 0 8px 24px #000a;
 }
 
-:root[data-canvas2d] .corner .unfold.shown {
+.corner .unfold.shown {
   padding: 3px;
   border: 1px solid var(--sr-field);
   border-radius: 999px;
@@ -1548,7 +1529,12 @@
   animation: none;
 }
 
-:root[data-canvas2d] .canvas:has(> .inspector) :is(.minimap, .zoom-cluster) {
+.canvas:has(> .inspector) :is(.minimap, .zoom-cluster) {
+  right: 352px;
+}
+
+/* The edit timeline centres in the room left of the inspector, which would otherwise cover its end and its add chip. */
+.canvas:has(> .inspector) .edit-bar {
   right: 352px;
 }
 
@@ -1726,9 +1712,8 @@
  * The picture's own card too: its focus card stands in for it, with its full file. The focus view draws its own wires,
  * and the ground's grid and wires are where the canvas's camera has them, which the focus view has left.
  */
-:root[data-canvas2d] .canvas.in-depth :is(.node, .frame, .edges, .ground) {
+.canvas.in-depth :is(.node, .frame, .ground) {
   visibility: hidden;
-  transform-style: flat;
 }
 
 .focus-wires {
@@ -1756,17 +1741,6 @@
 
 .focus-scene.leaving .focus-card.plugin {
   translate: 0 var(--away);
-}
-
-/* The timeline is the focus view's 加工 row laid flat along the bottom: it rises into place, a move without a fade. */
-:root[data-canvas2d] .edit-bar {
-  animation-name: edit-rise-flat;
-}
-
-@keyframes edit-rise-flat {
-  from {
-    translate: 0 40px;
-  }
 }
 
 .focus-wires path {
@@ -2046,12 +2020,16 @@
     bottom: 45%;
   }
 
-  :root[data-canvas2d] #root:has(.canvas > .inspector) .corner {
+  #root:has(.canvas > .inspector) .corner {
     bottom: calc(45% + 16px);
   }
 
-  :root[data-canvas2d] .canvas:has(> .inspector) :is(.minimap, .zoom-cluster) {
+  .canvas:has(> .inspector) :is(.minimap, .zoom-cluster) {
     right: 16px;
+  }
+
+  .canvas:has(> .inspector) .edit-bar {
+    right: 0;
   }
 }
 

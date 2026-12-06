@@ -1,7 +1,7 @@
 /**
  * The 引擎与平台 place: the machine's GPU, a card for each backend that runs on this machine, for each remote machine
  * while the preference `remoteMachines` is on, and for each cloud platform, what the project spent and may spend, the
- * runtimes the engines share, and on the 2D canvas the whole log, which has no other home there. Ready cards come
+ * runtimes the engines share, and the whole log, which has no other home. Ready cards come
  * first; each card that is not ready says what to do next. Adding a machine takes the place's page over until it is
  * done.
  */
@@ -99,7 +99,7 @@ export function monthSpent(doc: ProjectDocument, backend: string, now: Date): Co
   )
 }
 
-/** The whole log at the foot of the place on the 2D canvas, where the place's count of new lines and a page's error lead. */
+/** The whole log at the foot of the place, where the place's count of new lines and a page's error lead. */
 export const ENGINE_LOGS: Where = { ...placeAt('engine'), setting: 'logs' }
 
 /**
@@ -117,7 +117,6 @@ export function Engines({ store }: { store: Store }) {
   const inView = useCallback((el: HTMLElement | null) => el?.scrollIntoView({ block: 'nearest' }), [])
   // A kernel on a server shows its one machine, the server, whatever the preference.
   const remote = useStore(store, (s) => s.preferences.remoteMachines || s.serverState !== undefined)
-  const canvas2d = useStore(store, (s) => s.preferences.canvas2d)
   const [adding, setAdding] = useState(false)
   // A machine's backends show on its own card, not as this machine's engines.
   const local = readyFirst(
@@ -188,7 +187,7 @@ export function Engines({ store }: { store: Store }) {
         </section>
       )}
       {/* The kernel's lines and the page's errors belong to no engine's card, so the log in full has a part of its own. */}
-      {mayAdmin && canvas2d && (
+      {mayAdmin && (
         <section className="engines-part" aria-label="日志">
           <div className="engine-log" data-setting={ENGINE_LOGS.setting}>
             <LogPanel store={store} />

@@ -1,5 +1,6 @@
-import type { BackendInfo, Preferences, Session } from '@picreation/kernel/shared/api'
-import { IMAGE, nodeRect, readImage } from '@picreation/kernel/shared/image'
+import type { NodeRecord } from '@picreation/core'
+import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
+import { defaultRecipe, IMAGE, nodeRect, readImage } from '@picreation/kernel/shared/image'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
@@ -21,24 +22,39 @@ beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
 
 const MADE = `${'a'.repeat(64)}.png`
-const node = {
+const IMPORTED: NodeRecord = {
   id: 'n1',
   type: IMAGE,
   position: { x: 0, y: 0 },
   params: { name: '灯塔', recipe: null, results: [{ asset: MADE, width: 4, height: 3 }], current: 0, size: 320 },
 }
-const p = readImage(node)
-if (!p) throw new Error('not a picture')
-const picture: Picture = { node, p, rect: nodeRect(node, p), frame: undefined }
+/** A picture whose description changed since its result was made: out of date. */
+const made = defaultRecipe(
+  { model: '', tier: 'high', width: 1024, height: 768, count: 1 },
+  { models: [], capabilities: [], samplers: [], schedulers: [], controls: [] },
+  '灯塔',
+)
+const STALE: NodeRecord = {
+  ...IMPORTED,
+  params: {
+    ...IMPORTED.params,
+    recipe: { ...made, prompt: '雾中灯塔' },
+    results: [{ asset: MADE, width: 4, height: 3, made: { recipe: made, inputs: [], seed: 1 } }],
+  },
+}
 
-/** The nodes layer with picture `n1` in view, on a canvas whose 2D cards are `canvas2d`, with other `preferences`. */
-function layer(canvas2d: boolean, preferences: Partial<Preferences> = {}) {
+/** The nodes layer with picture `node` (`n1`) in view, edited on its own if `editing`. */
+function layer(node: NodeRecord = IMPORTED, editing = false) {
+  const p = readImage(node)
+  if (!p) throw new Error('not a picture')
+  const picture: Picture = { node, p, rect: nodeRect(node, p), frame: undefined }
   const store = new Store(
     {
       document: { nodes: { n1: node }, edges: {} },
       rev: 0,
       runs: [],
-      preferences: { canvas2d, ...preferences } as Preferences,
+      preferences: {},
+      principal: { scopes: ['view', 'edit', 'run'] },
       contributions: { entries: [] },
       plugins: { plugins: [], problems: [] },
     } as unknown as Session,
@@ -62,17 +78,15 @@ function layer(canvas2d: boolean, preferences: Partial<Preferences> = {}) {
       selected={new Set(solo ? [solo] : [])}
       solo={solo}
       open={undefined}
-      layer={null}
       moving={[]}
       near={new Set(['n1'])}
       zoom={zoom}
       settledZoom={settledZoom}
       actions={{ run: none, cancel: none, fix: none, review: none }}
-      editing={null}
+      editing={editing ? 'n1' : null}
       link={null}
       picking={null}
       dropping={null}
-      pulled={[]}
       ghost={null}
       quiet={false}
       pulsed={null}
@@ -84,36 +98,22 @@ function layer(canvas2d: boolean, preferences: Partial<Preferences> = {}) {
   return { page, view, scene, tier: () => page.tagged('div').find((a) => a['data-node'] === 'n1')?.['data-tier'] }
 }
 
-it('changes a picture’s level of detail as the zoom passes, and its thumbnail only once the zoom settles', async () => {
-  vi.stubGlobal(
-    'Image',
-    class {
-      src = ''
-      decode = () => Promise.resolve()
-    },
-  )
-  const { page, scene } = layer(false)
-  const shown = () => ({ level: page.tagged('div').find((d) => d['data-node'] === 'n1')?.class, src: page.tagged('img')[0]?.src })
-  page.show(scene(0.25, 0.25))
+it('draws a picture as a card at a tier', async () => {
+  const { page, tier } = layer()
   await page.settle()
-  expect(shown()).toEqual({ level: 'node thumb', src: `thumbs/128/${MADE}` })
-  // Zooming in, still under way.
-  page.show(scene(1, 0.25))
-  await page.settle()
-  expect(shown()).toEqual({ level: 'node full', src: `thumbs/128/${MADE}` })
+  expect(tier()).toBe('full')
 })
 
-it.each([
-  [false, undefined],
-  [true, 'full'],
-])('with the 2D canvas %s, a picture is drawn as a card at a tier: %s', async (canvas2d, tier) => {
-  const { page, tier: drawn } = layer(canvas2d)
+it('draws the picture being edited whole and at full strength, though it is out of date', async () => {
+  const { page } = layer(STALE, true)
   await page.settle()
-  expect(drawn()).toBe(tier)
+  const drawn = page.tagged('div').find((d) => d['data-node'] === 'n1')
+  expect(drawn?.class?.split(' ')).not.toContain('missing-node')
+  expect(drawn?.class?.split(' ')).not.toContain('stale')
 })
 
 it('a card changes its tier only once the zoom has stood still for 120 ms', async () => {
-  const { page, view, tier } = layer(true)
+  const { page, view, tier } = layer()
   await page.settle()
   // 320 world px at 50 % is 160 px on screen: compact.
   await page.settle(() => view.setCamera({ x: 0, y: 0, z: 0.5 }, { zooming: true }))
@@ -125,25 +125,22 @@ it('a card changes its tier only once the zoom has stood still for 120 ms', asyn
   expect(tier()).toBe('compact')
 })
 
-it.each([false, true])(
-  'with the 2D canvas %s, decodes the full file of a picture selected on its own, ahead of it opening in depth',
-  async (canvas2d) => {
-    const decoded: string[] = []
-    vi.stubGlobal(
-      'Image',
-      class {
-        src = ''
-        decode = () => {
-          decoded.push(this.src)
-          return Promise.resolve()
-        }
-      },
-    )
-    const { page, scene } = layer(canvas2d, { depthView: true })
-    await page.settle()
-    const before = decoded.length
-    page.show(scene(1, 1, 'n1'))
-    await page.settle()
-    expect(decoded.slice(before)).toEqual([`assets/${MADE}`])
-  },
-)
+it('decodes the full file of a picture selected on its own, ahead of it opening in focus', async () => {
+  const decoded: string[] = []
+  vi.stubGlobal(
+    'Image',
+    class {
+      src = ''
+      decode = () => {
+        decoded.push(this.src)
+        return Promise.resolve()
+      }
+    },
+  )
+  const { page, scene } = layer()
+  await page.settle()
+  const before = decoded.length
+  page.show(scene(1, 1, 'n1'))
+  await page.settle()
+  expect(decoded.slice(before)).toEqual([`assets/${MADE}`])
+})

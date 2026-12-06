@@ -7,18 +7,11 @@ import { ANIMATION_IDS, SETTINGS } from './settingsIndex'
 
 export function Motion({ store }: { store: Store }) {
   const [preferences, save] = usePreferences(store)
-  // The 2D canvas shows the stars on its own when the canvas is empty or the camera flies; the switch keeps them.
-  const sky = preferences.canvas2d ? '星空背景：始终显示' : SETTINGS.sky.label
   return (
     <>
       <Group title="外观">
-        <Setting
-          store={store}
-          id="sky"
-          label={sky}
-          note={preferences.canvas2d ? '始终在画布后方显示星空。关闭时，星空只在画布为空和镜头飞向别处时出现。' : undefined}
-        >
-          <Switch checked={preferences.sky} label={sky} onChange={(on) => save({ sky: on })} />
+        <Setting store={store} id="sky">
+          <Switch checked={preferences.sky} label={SETTINGS.sky.label} onChange={(on) => save({ sky: on })} />
         </Setting>
       </Group>
       <Group title="动画">

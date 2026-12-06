@@ -1,5 +1,5 @@
 /**
- * The ✦ row's 模型网站 panel. It shows the sites of the plugins turned on: the desktop app opens one in its own window,
+ * The 模型网站 panel the tool rail's ⋯ opens. It shows the sites of the plugins turned on: the desktop app opens one in its own window,
  * where a model page offers its files; a browser opens it in a new tab, where the browser extension sends a model to
  * the app. Below them, a model page's address pasted into the field lists the files the page offers, and the one
  * clicked is queued into the library. This is the way in where there is no site window, as in a browser. The icon by

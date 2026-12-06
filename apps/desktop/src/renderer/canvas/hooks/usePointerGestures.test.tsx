@@ -30,12 +30,12 @@ type Input = Parameters<typeof usePointerGestures>[0]
 type Handlers = ReturnType<typeof usePointerGestures>
 
 /** The canvas's pointer handling with pictures where `query` finds them, counting how often it renders. */
-function canvas(query: () => string[] = () => [], tool: 'select' | 'pan' = 'select', canvas2d = true, more: Partial<Input> = {}) {
+function canvas(query: () => string[] = () => [], tool: 'select' | 'pan' = 'select', more: Partial<Input> = {}) {
   const view = new View()
   const said = { renders: 0, selections: [] as ReadonlySet<string>[], edges: [] as (string | null)[] }
   let handlers: Handlers | undefined
   const input: Omit<Input, 'state'> = {
-    store: { state: { principal: { scopes: ['view', 'edit'] }, preferences: { canvas2d }, tool } } as unknown as Store,
+    store: { state: { principal: { scopes: ['view', 'edit'] }, preferences: {}, tool } } as unknown as Store,
     view,
     doc: { nodes: {}, edges: {} },
     rootRef: { current: null },
@@ -48,7 +48,10 @@ function canvas(query: () => string[] = () => [], tool: 'select' | 'pan' = 'sele
     finishDraft: async () => undefined,
     startDraft: () => undefined,
     enterEdit: () => undefined,
-    focusLayer: () => undefined,
+    focus: () => undefined,
+    wireAt: () => null,
+    contextMenu: () => undefined,
+    wireDropped: () => undefined,
     scene: { items: [], cards: [], frames: [], hidden: new Map(), index: { query }, selected: NOTHING } as unknown as Scene,
     setSelection: (ids) => said.selections.push(ids),
     setEdgeSelected: (id) => said.edges.push(id),
@@ -112,31 +115,28 @@ it('a box dragged over pictures selects at most once a frame, and not again whil
   expect(said.selections.slice(before).map((ids) => [...ids])).toEqual([['a'], ['a', 'b']])
 })
 
-it.each([
-  ['on the 2D canvas pans instead of boxing them in', true],
-  ['on the old canvas, which has no tools, still boxes them in', false],
-])('with the pan tool picked, a left drag over pictures %s', (_, canvas2d) => {
-  const { view, said, send } = canvas(() => ['a'], 'pan', canvas2d)
+it('with the pan tool picked, a left drag over pictures pans instead of boxing them in', () => {
+  const { view, said, send } = canvas(() => ['a'], 'pan')
   send('onPointerDown', 0, 0)
   for (let i = 1; i <= 20; i++) send('onPointerMove', 5 * i, 3 * i, 0, i * 4)
   frame()
   send('onPointerUp', 100, 60, 0, 1000)
-  expect(said.selections.some((ids) => ids.has('a'))).toBe(!canvas2d)
-  expect(view.camera).toMatchObject(canvas2d ? { x: 100, y: 60 } : { x: 0, y: 0 })
+  expect(said.selections.some((ids) => ids.has('a'))).toBe(false)
+  expect(view.camera).toMatchObject({ x: 100, y: 60 })
 })
 
-it('a wire drawn out of a port on the 2D canvas renders the canvas only when the port it would land on changes', () => {
+it('a wire drawn out of a port renders the canvas only when the port it would land on changes', () => {
   const landing = (_: string, at: { x: number }) =>
     at.x < 100 ? { target: null, zone: 'reference' as const } : { target: 'b', zone: 'init' as const }
-  const { said, send } = canvas(() => [], 'select', true, { landing })
+  const { said, send } = canvas(() => [], 'select', { landing })
   send('onPointerDown', 0, 0, 0, 0, ['[data-port]', 'a'])
   const started = said.renders
   for (let i = 1; i <= 150; i++) send('onPointerMove', i, i)
   expect(said.renders).toBe(started + 1)
 })
 
-it('a press on a wire of the 2D canvas, which no element stands for, selects that wire', () => {
-  const { said, send } = canvas(() => [], 'select', true, { wireAt: (at) => (at.x === 40 ? 'e1' : null) })
+it('a press on a wire, which no element stands for, selects that wire', () => {
+  const { said, send } = canvas(() => [], 'select', { wireAt: (at) => (at.x === 40 ? 'e1' : null) })
   send('onPointerDown', 40, 10)
   expect(said.edges.at(-1)).toBe('e1')
 })
@@ -147,7 +147,7 @@ it.each([
   ['of the left button opens none', 0, 2, []],
 ])('a press %s', (_, button, to, menus) => {
   const opened: { x: number; y: number }[] = []
-  const { send } = canvas(() => [], 'select', true, { contextMenu: (at) => opened.push(at) })
+  const { send } = canvas(() => [], 'select', { contextMenu: (at) => opened.push(at) })
   Object.assign(document, { elementFromPoint: () => null })
   send('onPointerDown', 40, 10, button)
   send('onPointerMove', 40 + to, 10, button, 10)
@@ -155,10 +155,10 @@ it.each([
   expect(opened).toEqual(menus)
 })
 
-it('a wire let go on empty canvas of the 2D canvas asks what to add there instead of starting a picture', () => {
+it('a wire let go on empty canvas asks what to add there instead of starting a picture', () => {
   const dropped: [number, string][] = []
   const drafts: unknown[] = []
-  const { send } = canvas(() => [], 'select', true, {
+  const { send } = canvas(() => [], 'select', {
     wireDropped: (at, from) => dropped.push([at.x, from]),
     startDraft: (at) => drafts.push(at),
   })
@@ -172,7 +172,7 @@ it('a wire let go on empty canvas of the 2D canvas asks what to add there instea
 it.each([
   ['on its media looks into it', { '[data-node]': 'a', '.card2d-media': '' }, { focused: ['a'], edited: [] }],
   ['elsewhere on its card edits it', { '[data-node]': 'a' }, { focused: [], edited: ['a'] }],
-])('a double-click on a picture of the 2D canvas %s', (_, on, after) => {
+])('a double-click on a picture %s', (_, on, after) => {
   const done = { focused: [] as string[], edited: [] as string[] }
   const picture = {
     id: 'a',
@@ -180,7 +180,7 @@ it.each([
     position: { x: 0, y: 0 },
     params: { name: '灯塔', recipe: null, results: [], current: 0, size: 320 },
   }
-  const { doubleClick } = canvas(() => [], 'select', true, {
+  const { doubleClick } = canvas(() => [], 'select', {
     doc: { nodes: { a: picture }, edges: {} } as unknown as Input['doc'],
     focus: (id) => done.focused.push(id),
     enterEdit: (id) => done.edited.push(id),

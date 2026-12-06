@@ -1,6 +1,6 @@
 /**
- * The whole canvas, small, in the bottom-right corner, with its fold button on its own corner; folded, the map shrinks
- * into that button, which stays where the corner was, and unfolds out of it again. The lighter area is the window's
+ * The whole canvas, small, in the bottom-right corner over the zoom pill, which holds its toggle (ViewMenu.tsx); folded,
+ * the map shrinks into a disc in its corner and unfolds out of it again. The lighter area is the window's
  * part of it, and the main control: dragging it pans, a click elsewhere glides there, a click on a picture goes to it
  * and makes it flash, an arrow on the rim goes to what lies far off that way, and the wheel zooms. Hovering does
  * nothing, so looking at the map never moves the canvas.
@@ -10,12 +10,7 @@
  * window's area is an element that only moves.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { APP } from '@picreation/kernel/shared/nodeTypes'
-import * as act from '../actions'
-import * as icon from '../icons'
-import { chordText } from '../keymap'
 import { duration } from '../motion'
-import { useKeymap } from '../registry'
 import { useStore, type Store } from '../store'
 import type { Point, Rect, Viewport } from './camera'
 import {
@@ -37,12 +32,11 @@ import type { Navigation } from './navigation'
 import { useView, type View } from './view'
 
 /**
- * The map's distance from the window's right and bottom edges, as `.minimap` in shell.css places it; on the 2D canvas
- * (canvas2d.css) it stands over the zoom pill, which holds its toggle instead of the map's own button.
+ * The map's distance from the window's right and bottom edges, as `.minimap` in shell.css places it: over the zoom
+ * pill (ViewMenu.tsx), which holds its toggle.
  */
-const EDGE = { right: 24, bottom: 20 }
-const EDGE_2D = { right: 16, bottom: 60 }
-/** The fold button's side and the map's corner radius, as shell.css sizes them. */
+const EDGE = { right: 16, bottom: 60 }
+/** The side of the disc the map unfolds from and folds back into, and the map's corner radius, as shell.css rounds it. */
 const BUTTON = 34
 const RADIUS = 14
 /** As the cards that unfold out of their buttons. */
@@ -64,12 +58,9 @@ interface Props {
 
 export function Minimap({ store, view, navigation, pictures, frames }: Props) {
   const setting = useStore(store, (s) => s.preferences.minimap)
-  const canvas2d = useStore(store, (s) => s.preferences.canvas2d)
   const viewport = useView(view, (v) => v.viewport)
   const shown = mapShown(setting, { pictures, frames }, viewport)
   const size = mapSize(viewport)
-  const chord = useKeymap(store).find((b) => b.plugin === APP && b.command === 'minimap')?.keys[0]
-  const label = `${shown ? '收起小地图' : '展开小地图'}${chord ? ` ${chordText(chord)}` : ''}`
   // A map there from the start just appears; one opened or closed later moves, and stays on screen until it has folded.
   const [was, setWas] = useState(shown)
   const [motion, setMotion] = useState<Motion>(null)
@@ -82,23 +73,18 @@ export function Minimap({ store, view, navigation, pictures, frames }: Props) {
 
   // The corner it takes, so a bar brought into sight stops above it.
   useLayoutEffect(() => {
-    // The zoom pill under the 2D canvas's map is about as wide as the map, and stays when the map folds.
-    view.insets.bottomRight = canvas2d
-      ? { w: EDGE_2D.right + size.w, h: EDGE_2D.bottom + (shown ? size.h : 0) }
-      : { w: EDGE.right + (shown ? size.w : BUTTON), h: EDGE.bottom + (shown ? size.h : BUTTON) }
+    // The zoom pill under the map is about as wide as the map, and stays when the map folds.
+    view.insets.bottomRight = { w: EDGE.right + size.w, h: EDGE.bottom + (shown ? size.h : 0) }
     return () => {
       view.insets.bottomRight = { w: 0, h: 0 }
     }
-  }, [view, shown, size.w, size.h, canvas2d])
+  }, [view, shown, size.w, size.h])
 
   return (
     <div className={`minimap${open ? ' open' : ''}`}>
       {open && (
         <MapView view={view} navigation={navigation} pictures={pictures} frames={frames} size={size} motion={motion} onFolded={folded} />
       )}
-      <icon.IconButton label={label} onClick={() => act.savePreferences(store, { minimap: shown ? 'hidden' : 'shown' })}>
-        <icon.Minimap />
-      </icon.IconButton>
     </div>
   )
 }
@@ -300,7 +286,7 @@ function paint(model: MapModel, size: Viewport, still: HTMLCanvasElement, runnin
     el.style.width = `${size.w}px`
     el.style.height = `${size.h}px`
     const c = el.getContext('2d')
-    if (!c) throw new Error('the minimap has no 2D canvas')
+    if (!c) throw new Error('the minimap has no 2D context')
     c.setTransform(ratio, 0, 0, ratio, 0, 0)
     return c
   })

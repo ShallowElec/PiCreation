@@ -9,22 +9,18 @@ import { flying, type Swing } from './flight'
 
 export interface Open {
   node: string
-  /** 0 is the flat canvas, 1 is fully tilted with the layers apart. */
+  /** 0 is the flat canvas, 1 is fully flown in and tilted. */
   depth: number
-  /** The layer in front of the camera, counted from the top of the stack; fractional while the camera slides. */
-  focus: number
-  /** The layer the camera is on or sliding to. */
-  layer: number
   /**
    * The canvas's camera, when the camera behind the open picture is another: once fully open the camera moves back to
    * it unseen, and closing before then takes the camera back to it.
    */
   back?: Camera
   /**
-   * On the 2D canvas, the flight and tilt the focus view swings through. Its depth then runs evenly with time, both ways,
-   * and the canvas eases the flight and the tilt each in its part of it (flight.ts).
+   * The flight and tilt the focus view swings through. Its depth runs evenly with time, both ways, and the canvas eases
+   * the flight and the tilt each in its part of it (flight.ts).
    */
-  swing?: Swing
+  swing: Swing
 }
 
 /** A picture or frame flashing once to say "here": `n` tells one flash of the same thing from the next. */
@@ -65,14 +61,8 @@ export class View {
   #pulseEnd: ReturnType<typeof setTimeout> | undefined
   readonly #listeners = new Set<() => void>()
   #animation = 0
-  #slide = 0
   /** The zoom a run of wheel notches is heading for, and the screen point it keeps still. */
   #zoomGoal: { z: number; at: Point } | null = null
-  /**
-   * Asked before the depth closes. Returning true means something has to finish first (a card going back into the
-   * stack) and whoever set it closes the depth with `closeDepth(ms, true)` when it has.
-   */
-  beforeClose: (() => boolean) | null = null
   /** Told whether the camera got where `fly` sent it, or another move took over first. */
   #landing: ((arrived: boolean) => void) | null = null
 
@@ -222,32 +212,19 @@ export class View {
   }
 
   /**
-   * Swings the camera into a picture's depth, facing `layer`, or back out of it. The canvas hears that the picture is
-   * open a frame before the camera starts to turn, so its 3D scene and cards are built while it still looks flat.
-   * `back` is the canvas's camera when the camera now is another, such as an edit's: see `Open.back`.
-   */
-  openDepth(node: string, layer: number, ms = 460, back?: Camera): void {
-    this.#openDepth(node, layer, ms, back)
-  }
-
-  /**
-   * Flies the 2D canvas's camera into picture `node`'s focus view and tilts it there, as `swing` times it; `back` as
-   * `openDepth`'s.
+   * Flies the camera into picture `node`'s focus view and tilts it there, as `swing` times it. The canvas hears that the
+   * picture is open a frame before the camera starts to move, so its 3D scene and cards are built while it still looks
+   * flat. `back` is the canvas's camera when the camera now is another, such as an edit's: see `Open.back`.
    */
   openFocus(node: string, swing: Swing, back?: Camera): void {
-    this.#openDepth(node, 0, swing.fly + swing.tilt, back, swing)
-  }
-
-  #openDepth(node: string, layer: number, ms: number, back?: Camera, swing?: Swing): void {
-    cancelAnimationFrame(this.#slide)
     const again = this.open?.node === node ? this.open : null
     const start = again?.depth ?? 0
     const behind = back ?? again?.back
-    this.open = { node, depth: start, focus: layer, layer, ...(behind && { back: behind }), ...(swing && { swing }) }
+    this.open = { node, depth: start, swing, ...(behind && { back: behind }) }
     this.#emit()
     this.#tween(
-      ms * (1 - start),
-      swing ?? true,
+      (swing.fly + swing.tilt) * (1 - start),
+      swing,
       () => start,
       (from, k) => {
         if (this.open) this.open = { ...this.open, depth: from + (1 - from) * k }
@@ -261,38 +238,19 @@ export class View {
     )
   }
 
-  /** Slides the camera along the open picture's stack to `layer`. */
-  focusLayer(layer: number, ms = 360): void {
-    if (!this.open || this.open.layer === layer) return
-    const from = this.open.focus
-    this.open = { ...this.open, layer }
-    cancelAnimationFrame(this.#slide)
-    const t0 = performance.now()
-    const length = duration('glide', ms)
-    const frame = (now: number) => {
-      const t = length === 0 ? 1 : Math.min(1, (now - t0) / length)
-      if (this.open) this.open = { ...this.open, focus: from + (layer - from) * ease(t) }
-      if (t < 1) this.#slide = requestAnimationFrame(frame)
-      this.#emit()
-    }
-    this.#slide = requestAnimationFrame(frame)
-  }
-
   /**
-   * Swings the camera back out of the open picture's depth, onto the flat camera `onto` if given, else onto the canvas's
-   * camera behind it (`Open.back`), else staying where it is. A focus view swings back out in as long as it took to
-   * swing in, unless `ms` says otherwise.
+   * Swings the camera back out of the open picture's focus view, onto the flat camera `onto` if given, else onto the
+   * canvas's camera behind it (`Open.back`), else staying where it is, in as long as it took to swing in unless `ms`
+   * says otherwise.
    */
-  closeDepth(ms?: number, now = false, onto?: Camera): void {
+  closeDepth(ms?: number, onto?: Camera): void {
     if (!this.open) return
-    if (!now && this.beforeClose?.()) return
-    cancelAnimationFrame(this.#slide)
     const { depth: start, swing } = this.open
     const from = this.camera
     const to = onto ?? this.open.back
     this.#tween(
-      (ms ?? (swing ? swing.fly + swing.tilt : 340)) * start,
-      swing ?? true,
+      (ms ?? swing.fly + swing.tilt) * start,
+      swing,
       () => start,
       (depth, k) => {
         if (this.open) this.open = { ...this.open, depth: depth * (1 - k) }

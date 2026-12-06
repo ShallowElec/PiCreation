@@ -28,7 +28,7 @@ import type { DraftState } from './useDraft'
 /** Room, in px, the editing layer keeps for its timeline below the picture and the step's settings beside it. */
 const EDIT_BOTTOM = 150
 const EDIT_SIDE = 380
-/** How long, in ms, the 2D canvas's camera takes to flatten a picture's focus view to edit it, and to go back. */
+/** How long, in ms, the camera takes to flatten a picture's focus view to edit it, and to go back. */
 const FLATTEN_MS = 420
 /** Room, in px, kept around a picture brought above the docked bar on a phone, and the least room worth bringing it to. */
 const NARROW_MARGIN = 16
@@ -41,8 +41,8 @@ const NARROW_ROOM = 96
 const editArea = ({ w, h }: Viewport): Rect => ({ x: EDIT_SIDE, y: 40, w: w - 2 * EDIT_SIDE, h: h - EDIT_BOTTOM - 72 })
 
 /**
- * How the 2D canvas's camera swings into a focus view: it flies and tilts, or, with the 3D view off or motion reduced
- * (which keep the view flat, FocusScene.tsx), only flies.
+ * How the camera swings into a focus view: it flies and tilts, or, with the 3D view off or motion reduced (which keep
+ * the view flat, FocusScene.tsx), only flies.
  */
 const focusSwing = (store: Store): Swing =>
   store.state.preferences.depthView && !motionOff() ? FOCUS_SWING : { fly: FOCUS_SWING.fly, tilt: 0 }
@@ -116,21 +116,14 @@ export function useEditMode(m: EditMode) {
     (id: string) => void act.createVariant(store, id).then((created) => created && setSelection(new Set([created]))),
     [store, setSelection],
   )
-  /** With the 3D view off, the detail tab open in a picture's bar; it closes when another picture is selected. */
-  const [details, setDetails] = useState<{ id: string; tab: number | null }>({ id: '', tab: null })
+  /**
+   * Looks into picture `id`, flat with the 3D view off; its settings are the inspector's. A phone's screen has no room
+   * for a focus view, so there it is only selected, its settings in the inspector's sheet.
+   */
   const openDepth = useCallback(
     (id: string) => {
-      const { preferences } = store.state
-      // The 2D canvas looks into any picture, flat with the 3D view off; its settings are the inspector's.
-      if (preferences.canvas2d && !isNarrow()) {
-        setSelection(new Set([id]))
-        view.openFocus(id, focusSwing(store))
-        return
-      }
-      if (!readImage(store.state.doc.nodes[id])?.recipe) return
-      // A phone's screen has no room for the stack beside its cards, so there the details are always the bar's tabs.
-      if (preferences.depthView && !isNarrow()) view.openDepth(id, 1)
-      else setDetails((d) => ({ id, tab: d.id === id ? (d.tab ?? 1) : 1 }))
+      setSelection(new Set([id]))
+      if (!isNarrow()) view.openFocus(id, focusSwing(store))
     },
     [store, view, setSelection],
   )
@@ -152,7 +145,7 @@ export function useEditMode(m: EditMode) {
         // Fully open, the focus view shows the same whatever the flat camera is, so the camera moves there unseen and the
         // focus view closes onto it.
         view.setCamera(target)
-        view.closeDepth(FLATTEN_MS, true, target)
+        view.closeDepth(FLATTEN_MS, target)
       } else view.glide(target, FLATTEN_MS)
       return true
     },
@@ -248,12 +241,12 @@ export function useEditMode(m: EditMode) {
     [byId, items, store, startDraft],
   )
 
-  // A bar that opens partly off screen, or under the corner buttons, brings the camera along until it is all in sight.
-  // Only once per opening, or per detail tab unfolded in it: the bar shows when the press that selected the picture
-  // ends, and later pans are the user's. A bar taller than the window keeps its top in sight.
+  // A bar that opens partly off screen, or under the corner buttons, the new picture's or the selected picture's
+  // toolbar, brings the camera along until it is all in sight. Only once per opening: the bar shows when the press that
+  // selected the picture ends, and later pans are the user's. A bar taller than the window keeps its top in sight.
   const barChecked = useRef<string | null>(null)
   useLayoutEffect(() => {
-    const key = ghost ? 'draft' : solo === null ? null : `${solo}:${details.id === solo ? details.tab : null}`
+    const key = ghost ? 'draft' : solo
     if (key === null) barChecked.current = null
     if (barChecked.current === key) return
     // A docked bar shows during a press too; the camera waits for it to end, so a picture being dragged is not moved.
@@ -267,8 +260,8 @@ export function useEditMode(m: EditMode) {
       const { w, h } = view.viewport
       if (isNarrow()) {
         // Docked at the bottom, the bar is always in sight and covers what is under it: what it belongs to comes to the
-        // middle of the room above it instead. A bar that leaves almost no room, with a detail tab open on a short
-        // screen, leaves the camera be: fitting the picture in a sliver would shrink it to a speck.
+        // middle of the room above it instead. A bar that leaves almost no room, on a short screen, leaves the camera
+        // be: fitting the picture in a sliver would shrink it to a speck.
         const rect = ghost ?? (solo ? byId.get(solo)?.rect : undefined)
         const room = { x: NARROW_MARGIN, y: NARROW_MARGIN, w: w - 2 * NARROW_MARGIN, h: bar.top - 2 * NARROW_MARGIN }
         if (rect && room.h >= NARROW_ROOM) view.glide(centreIn(view.camera, rect, room), 240)
@@ -285,7 +278,7 @@ export function useEditMode(m: EditMode) {
       if (dx || dy) view.glide({ ...view.camera, x: view.camera.x - dx, y: view.camera.y - dy }, 240)
     })
     return () => cancelAnimationFrame(frame)
-  }, [solo, ghost, byId, still, view, details, rootRef])
+  }, [solo, ghost, byId, still, view, rootRef])
 
-  return { actions, variant, details, setDetails, openDepth, enterEdit, canEdit, exitEdit, chooseStep, holdCompare, moveChosen, drawFrom }
+  return { actions, variant, openDepth, enterEdit, canEdit, exitEdit, chooseStep, holdCompare, moveChosen, drawFrom }
 }

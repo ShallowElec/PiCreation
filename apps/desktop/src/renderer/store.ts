@@ -121,21 +121,21 @@ export interface State {
   openAdd: boolean
   /** What the add panel added last, newest first, by its rows' keys; its 最近 lists them. Kept until the page reloads. */
   recentAdds: readonly string[]
-  /** What a left drag on the 2D canvas does: select, or pan as Space held does. A view setting, not saved. */
+  /** What a left drag on the canvas does: select, or pan as Space held does. A view setting, not saved. */
   tool: 'select' | 'pan'
   /**
-   * On the 2D canvas, the inspector is folded to a tab on the window's right edge, and stays so for every selection until
+   * The inspector is folded to a tab on the window's right edge, and stays so for every selection until
    * opened again. A view setting, not saved, as are the inspector's sections folded, by name.
    */
   inspectorFolded: boolean
   foldedSections: readonly string[]
-  /** On the 2D canvas, the picture being edited and the step chosen on its timeline, as the canvas last drew. */
+  /** The picture being edited and the step chosen on its timeline, as the canvas last drew. */
   edited: { node: string; step: string | null } | null
   /** The edit tool the tool rail asked for, which the editor chooses a step for, adding one if none has it; null once done. */
   pickTool: RailTool | null
 }
 
-/** The edit tools of the 2D canvas's tool rail: three ways to draw a mask, and the crop, the extended edges and the trim. */
+/** The edit tools of the tool rail: three ways to draw a mask, and the crop, the extended edges and the trim. */
 export type RailTool = 'brush' | 'lasso' | 'object' | 'crop' | 'pad' | 'trim'
 
 export interface SentPrompt {

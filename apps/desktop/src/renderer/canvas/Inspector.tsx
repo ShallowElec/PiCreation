@@ -1,5 +1,5 @@
 /**
- * The 2D canvas's inspector: a panel floating at the window's right edge, over the canvas, which never shrinks for it.
+ * The inspector: a panel floating at the window's right edge, over the canvas, which never shrinks for it.
  * It holds every setting of what is selected that its card does not show, in sections that fold, and the selection's
  * one run button wherever its card shows none: at a smaller tier, for several pictures, for a frame. The sections are
  * the recipe bar's and the detail cards' own parts (RecipeBar.tsx, Layers.tsx), so both canvases change them together.
@@ -38,7 +38,7 @@ import { Chip, Field, Text } from './controls'
 import { differences, diffLine } from './differences'
 import { StepInspector } from './EditLayer'
 import type { FocusCard } from './focus'
-import { SectionBody, useDetailBodies, useDetailSections } from './Layers'
+import { SectionBody, useDetailBodies, useDetailSections } from './RecipeDetails'
 import type { CardTiers } from './lod'
 import { placeName, runBlocker } from './ModelPicker'
 import {
