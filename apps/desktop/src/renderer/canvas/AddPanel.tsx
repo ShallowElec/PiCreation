@@ -37,7 +37,7 @@ const RUNS_ON: Record<NonNullable<AddRow['runsOn']>, { name: string; Icon: () =>
 }
 
 /** `at` (on the canvas's screen) moved in as far as a box of `size` needs to stay `GAP` inside `room`. */
-const inside = (at: Point, size: { w: number; h: number }, room: { w: number; h: number }): Point => ({
+export const inside = (at: Point, size: { w: number; h: number }, room: { w: number; h: number }): Point => ({
   x: Math.max(GAP, Math.min(at.x, room.w - size.w - GAP)),
   y: Math.max(GAP, Math.min(at.y, room.h - size.h - GAP)),
 })

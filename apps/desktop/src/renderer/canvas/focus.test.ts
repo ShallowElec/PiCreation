@@ -1,6 +1,7 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { Contribution } from '@picreation/kernel/shared/api'
-import { IMAGE } from '@picreation/kernel/shared/image'
+import { IMAGE, PROMPT } from '@picreation/kernel/shared/image'
+import { TEXT } from '@picreation/kernel/shared/text'
 import { describe, expect, it } from 'vitest'
 import { tiltedPoint, toScreen } from './camera'
 import { chooseGroup, focusCamera, focusGroups, focusLayout, HISTORY, INPUTS, STEPS, stepChoice, type FocusGroup } from './focus'
@@ -42,7 +43,15 @@ describe('focusGroups', () => {
       groups.map((g) => ({
         name: g.name,
         cards: g.cards.map((c) =>
-          c.kind === 'input' ? c.role : c.kind === 'result' ? c.index : c.kind === 'step' ? c.step : c.entry.data.title,
+          c.kind === 'input'
+            ? c.role
+            : c.kind === 'result'
+              ? c.index
+              : c.kind === 'step'
+                ? c.step
+                : c.kind === 'plugin'
+                  ? c.entry.data.title
+                  : c.kind,
         ),
       })),
     ).toEqual([
@@ -50,6 +59,21 @@ describe('focusGroups', () => {
       { name: '历史', cards: [3, 2, 0] },
       { name: '加工', cards: ['s1', 's2'] },
       { name: '便签', cards: ['便签'] },
+    ])
+  })
+
+  it('holds the text a picture takes its description from last among its inputs', () => {
+    const text = { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '文本 1', text: '雪中灯塔' } }
+    const doc = docOf(
+      [picture('p', 1), picture('ref', 1), text as unknown as ReturnType<typeof picture>],
+      [
+        { id: 'e1', from: 't', to: 'p', role: PROMPT },
+        { id: 'e2', from: 'ref', to: 'p', role: 'reference' },
+      ],
+    )
+    expect(focusGroups(doc, 'p', [])[INPUTS]?.cards.map((c) => [c.kind, 'from' in c ? c.from : null])).toEqual([
+      ['input', 'ref'],
+      ['text', 't'],
     ])
   })
 

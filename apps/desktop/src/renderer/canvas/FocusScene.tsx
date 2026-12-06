@@ -9,6 +9,7 @@ import type { ProjectDocument } from '@picreation/core'
 import { assetUrl, thumbUrl, type Contribution } from '@picreation/kernel/shared/api'
 import { currentResult, readImage, roleName, shownResult, stepChain, stillOf, type ImageParams } from '@picreation/kernel/shared/image'
 import { roleHue } from '@picreation/kernel/shared/roles'
+import { readText } from '@picreation/kernel/shared/text'
 import { steppedWidth } from '@picreation/kernel/shared/thumbs'
 import * as act from '../actions'
 import { motionOff } from '../motion'
@@ -257,6 +258,15 @@ export const FocusScene = memo(function FocusScene({
           hue: roleHue[card.role],
         }
       }
+      case 'text': {
+        const text = readText(doc.nodes[card.from])
+        return {
+          label: `文本：${text?.name ?? '未命名'}`,
+          body: <p className="focus-words">{text?.text}</p>,
+          tab: '文本',
+          hue: roleHue.prompt,
+        }
+      }
       case 'result': {
         const r = p.results[card.index]
         const s = r && stillOf(r)
@@ -312,11 +322,11 @@ export const FocusScene = memo(function FocusScene({
           const from = { x: at.x + at.w, y: at.y + at.h / 2 }
           const dx = (to.x - from.x) / 2
           return (
-            card?.kind === 'input' && (
+            (card?.kind === 'input' || card?.kind === 'text') && (
               <path
                 key={card.edge}
                 d={`M${from.x} ${from.y}C${from.x + dx} ${from.y} ${to.x - dx} ${to.y} ${to.x} ${to.y}`}
-                style={{ '--hue': roleHue[card.role], strokeWidth: 2.5 * u } as CSSProperties}
+                style={{ '--hue': roleHue[card.kind === 'text' ? 'prompt' : card.role], strokeWidth: 2.5 * u } as CSSProperties}
               />
             )
           )

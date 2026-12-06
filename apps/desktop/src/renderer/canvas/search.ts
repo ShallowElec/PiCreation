@@ -1,6 +1,6 @@
 /**
- * Finding pictures again by what they were made from. A query is words, all of which a picture's name, description or
- * negative must hold, and filters a run must meet: `模型:` (`model:`) part of the model's name or id, `种子:` (`seed:`)
+ * Finding pictures again by what they were made from, and texts by what they say. A query is words, all of which a
+ * picture's name, description or negative, or a text's name or words, must hold, and filters a run must meet: `模型:` (`model:`) part of the model's name or id, `种子:` (`seed:`)
  * the exact seed, `日期:` (`date:`) 今天, 昨天, 本周, a day `2026-11-26` or days `2026-11-01..2026-11-26`, and `喜欢`
  * (`liked`). Filters and words are met together by one result, or by the picture's own recipe. Full-width characters
  * count as their half-width forms, so `种子：４２` is `seed:42`, and a word in quotes is only a word.
@@ -8,6 +8,7 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { ModelChoice } from '@picreation/plugin-api'
 import { readImage, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
+import { readText } from '@picreation/kernel/shared/text'
 
 export interface Hit {
   node: string
@@ -98,10 +99,11 @@ function parse(query: string, now: number): { words: string[]; filters: Filter[]
   return { words, filters }
 }
 
-/** What a run of the picture, or its own recipe, gives to match against. */
+/** What a run of the picture, or its own recipe, or a text, gives to match against. */
 interface Facet {
   result?: number
-  recipe: Recipe | null
+  /** A text's words are its description, and it has no model, run or like, so no filter finds it. */
+  recipe: (Pick<Recipe, 'prompt' | 'negative'> & { model?: string }) | null
   seed?: number | undefined
   at?: number | undefined
   liked: boolean
@@ -196,7 +198,7 @@ function meet(
 }
 
 /**
- * The pictures of `doc` that `query` finds, best first: a word at the start of a field before one on its own before
+ * The pictures and texts of `doc` that `query` finds, best first: a word at the start of a field before one on its own before
  * one inside another, then the newest made. A query that asks nothing finds nothing. `models` give the names the model
  * filter also matches; `now` is when 今天 is.
  */
@@ -210,6 +212,9 @@ export function search(
   const modelName = (id: string) => names.get(id) ?? id
   const found: { hit: Hit; at: number }[] = []
   for (const node of Object.values(ctx.doc.nodes)) {
+    const t = readText(node)
+    const met = t && meet(t.name, { recipe: { prompt: t.text, negative: '' }, liked: false }, parsed, modelName)
+    if (met) found.push({ hit: { node: node.id, ...met }, at: -1 })
     const p = readImage(node)
     if (!p) continue
     // Of equally good matches, the result the picture shows, then the newest.

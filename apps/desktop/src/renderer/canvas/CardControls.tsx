@@ -127,23 +127,18 @@ export function PromptField({ store, id, recipe, run }: { store: Store; id: stri
 }
 
 /**
- * In place of the prompt of a picture whose description a text gives it along line `edge`: which text, with what it
- * says in the tooltip, and the way to take the line away, which gives the picture its own description back.
+ * In place of the prompt of a picture whose description text `from` gives it: which text, with what it says in the
+ * tooltip, and, with `unlink`, the way to take the line away, which gives the picture its own description back.
  */
-export function PromptFrom({ store, edge, mayEdit }: { store: Store; edge: string; mayEdit: boolean }) {
-  const node = useStore(store, (s) => s.doc.nodes[s.doc.edges[edge]?.from.node ?? ''])
+export function PromptFrom({ store, from, unlink }: { store: Store; from: string; unlink?: () => void }) {
+  const node = useStore(store, (s) => s.doc.nodes[from])
   const text = useMemo(() => readText(node), [node])
   return (
     <span className="prompt-from" title={text?.text}>
       <TextGlyph />
       <span className="prompt-from-name">描述来自「{text?.name}」</span>
-      {mayEdit && (
-        <button
-          className="prompt-unlink"
-          aria-label="断开文本"
-          title="断开文本，换回这张图自己的描述"
-          onClick={() => void act.disconnect(store, edge)}
-        >
+      {unlink && (
+        <button className="prompt-unlink" aria-label="断开文本" title="断开文本，换回这张图自己的描述" onClick={unlink}>
           <Unlink />
         </button>
       )}

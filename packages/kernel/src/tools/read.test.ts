@@ -312,10 +312,25 @@ describe('inspect_item', () => {
     const line = (await call('canvas_view')).text.split('\n').find((l) => l.includes('「灯塔」')) ?? ''
     const { text: full } = await call('inspect_item', { item: /^(p\d+)/.exec(line)?.[1] })
     expect([
-      line.includes('prompt from text 「文本 1」: 雪中灯塔'),
+      line.includes('prompt from text x1 「文本 1」: 雪中灯塔'),
       full.includes('"prompt":"雪中灯塔"'),
       full.includes('雾中灯塔'),
     ]).toEqual([true, true, false])
+  })
+
+  it('lists every text with its handle, the pictures it gives their description and its words', async () => {
+    const target = add(IMAGE, 400, 0, picture('灯塔', recipe('雾中灯塔', 'moss-image-sft', 7)))
+    const text = add(TEXT, 0, 0, { name: '文本 1', text: '雪中\n灯塔' })
+    add(TEXT, 9000, 0, { name: '文本 2', text: '' })
+    session.execute(
+      { command: 'edge.connect', args: { from: { node: text, port: TEXT_OUT }, to: { node: target, port: PROMPT } } },
+      undefined,
+    )
+    const { text: seen } = await tools(VIEW)('canvas_view')
+    expect(seen.split('\n').filter((line) => /^x\d/.test(line))).toEqual([
+      'x1 「文本 1」 · at 0,0 320×160 · prompt of p1 · in view · text: 雪中 灯塔',
+      'x2 「文本 2」 · at 9000,0 320×160 · feeds nothing · empty',
+    ])
   })
 })
 

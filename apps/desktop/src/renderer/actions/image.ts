@@ -18,6 +18,7 @@ import {
   type ImageParams,
   type Recipe,
   type Role,
+  type Socket,
 } from '@picreation/kernel/shared/image'
 import { FRAME, frameBox, readFrame, type FrameParams } from '@picreation/kernel/shared/frame'
 import { NODE_SIZE } from '@picreation/kernel/shared/layout'
@@ -69,7 +70,8 @@ export const pictureEdit = (store: Store, id: string): RecipeEdit => ({
 export interface Draft {
   at: { x: number; y: number }
   recipe: Recipe
-  inputs: { from: string; role: Role }[]
+  /** What feeds it once made: pictures in their roles, and a text giving it its description. */
+  inputs: { from: string; role: Socket }[]
   /** The picture it will feed, and in what role: one started from an empty input port. */
   feeds?: { node: string; role: Role }
   /** Other models to make it with too, each into a picture of its own. */

@@ -1,5 +1,6 @@
 import type { NodeRecord } from '@picreation/core'
 import { defaultRecipe, IMAGE, type Recipe, type Result } from '@picreation/kernel/shared/image'
+import { TEXT } from '@picreation/kernel/shared/text'
 import { expect, it } from 'vitest'
 import { search } from './search'
 
@@ -84,6 +85,22 @@ it.each<[string, string[]]>([
   ['  ', []],
 ])('the query %j finds %j', (query, ids) => {
   expect(found(query).sort()).toEqual(ids)
+})
+
+it.each<[string, string[]]>([
+  ['雪景', ['note']],
+  ['dusk', ['note']],
+  ['misty', ['forest', 'note']],
+  ['misty liked', []],
+  ['misty model:flux', ['forest']],
+])('a text is found by its name and words but by no filter: %j finds %j', (query, ids) => {
+  const note: NodeRecord = { id: 'note', type: TEXT, position: { x: 0, y: 0 }, params: { name: '雪景', text: 'misty snow at dusk' } }
+  const doc = { nodes: { ...DOC.nodes, note } }
+  expect(
+    search(query, { doc, models: MODELS, now: NOW })
+      .map((h) => h.node)
+      .sort(),
+  ).toEqual(ids)
 })
 
 it('ranks a word at the start of a field before one on its own before one inside another, then the newest', () => {

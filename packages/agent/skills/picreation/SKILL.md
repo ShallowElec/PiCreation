@@ -1,6 +1,6 @@
 ---
 name: picreation
-description: Work on the canvas of PiCreation, a local-first AI image workbench where pictures carry their recipes and feed each other through lines, through its MCP server. Use when asked to look at, find, arrange, compare, like or delete pictures in PiCreation, change their recipes (prompt, model, size, count, seed), connect them as references, redraws or layouts, add edit steps such as upscale or inpaint, or generate new results within the person's budget.
+description: Work on the canvas of PiCreation, a local-first AI image workbench where pictures carry their recipes and feed each other through lines, through its MCP server. Use when asked to look at, find, arrange, compare, like or delete pictures in PiCreation, change their recipes (prompt, model, size, count, seed), write texts that several pictures take as their prompt, connect them as references, redraws or layouts, add edit steps such as upscale or inpaint, or generate new results within the person's budget.
 ---
 
 # PiCreation
