@@ -258,6 +258,10 @@ export class Wires {
     flowing: new Set(),
   }
   private hovered: string | null = null
+  /** Where on screen the pointer hovers the wires from; null while it is over a card or off the canvas. */
+  private pointer: Point | null = null
+  /** A check of the wire under the pointer asked for the next frame. */
+  private recheck = 0
   private camera: Camera = { x: 0, y: 0, z: 1 }
   private readonly listeners = new Set<() => void>()
   private readonly labels = new Map<string, HTMLElement>()
@@ -297,6 +301,14 @@ export class Wires {
 
   /** Paints the wires with `ctx` for `camera`, at `ratio` device px to a CSS px, and moves the mid-labels with them. */
   paint(ctx: CanvasRenderingContext2D, camera: Camera, ratio: number, tokens: WireTokens): void {
+    // The camera moving under a still pointer moves the wires under it too, which a pointer move would not tell. Checked
+    // on the next frame: once a frame is enough, and a change heard now would paint again in the middle of this paint.
+    const moved = camera.x !== this.camera.x || camera.y !== this.camera.y || camera.z !== this.camera.z
+    if (moved && this.pointer && !this.recheck)
+      this.recheck = requestAnimationFrame(() => {
+        this.recheck = 0
+        this.hover(this.pointer)
+      })
     this.camera = camera
     const { z } = camera
     ctx.setTransform(ratio * z, 0, 0, ratio * z, ratio * camera.x, ratio * camera.y)
@@ -361,12 +373,24 @@ export class Wires {
     return best?.id ?? null
   }
 
-  /** The pointer is at screen point `p`, or off the wires (null): the wire under it is lit and labelled. */
+  /**
+   * The pointer is at screen point `p`, or off the wires (null): the wire under it is lit and labelled, and checked
+   * again as the camera moves until the pointer does.
+   */
   hover(p: Point | null): void {
+    this.pointer = p
     const hovered = p && this.at(p)
     if (hovered === this.hovered) return
     this.hovered = hovered
     this.changed()
+  }
+
+  /**
+   * The pointer moves for a drag or a pan, which hovers nothing new: the wire hovered stays as it was, and a camera move
+   * does not check again from where the pointer was, until it hovers again.
+   */
+  hold(): void {
+    this.pointer = null
   }
 
   /**

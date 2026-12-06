@@ -1,6 +1,6 @@
 /** Where pictures sit on the canvas and how edges run between them. */
 import { socketsFor, type Role, type Socket } from '@picreation/kernel/shared/image'
-import { intersects } from '@picreation/kernel/shared/layout'
+import { intersects, placeAround } from '@picreation/kernel/shared/layout'
 import type { Camera, Point, Rect } from './camera'
 
 // The kernel lays out a project's miniature in the library by the same boxes, and agents' pictures by the same rules.
@@ -16,6 +16,15 @@ export {
   placeAround,
   type Alignment,
 } from '@picreation/kernel/shared/layout'
+
+/**
+ * Where the middle of a new card of `size` asked for with its middle at `at` goes: there when it comes no nearer than a
+ * gap to any of `others`, else at the nearest place that does, searched outward, so a new card never lands on another.
+ */
+export function clearSpot(at: Point, size: { w: number; h: number }, others: Rect[]): Point {
+  const [corner] = placeAround([size], at, others)
+  return corner ? { x: corner.x + size.w / 2, y: corner.y + size.h / 2 } : at
+}
 
 /** How far a span from `at`, `size` long, moves to lie within `from`–`to`; one longer than that keeps its start in. */
 const into = (at: number, size: number, from: number, to: number): number =>

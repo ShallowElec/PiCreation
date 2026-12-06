@@ -7,7 +7,7 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { ModelChoice } from '@picreation/plugin-api'
-import { readImage, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
+import { readImage, runRecipe, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
 import { readText } from '@picreation/kernel/shared/text'
 
 export interface Hit {
@@ -109,8 +109,10 @@ interface Facet {
   liked: boolean
 }
 
-function facets(p: ImageParams): Facet[] {
-  const own: Facet = { recipe: p.recipe, seed: p.recipe?.seed ?? undefined, liked: false }
+/** A picture's own recipe is the one it runs with: a text that gives it its description gives it its words too. */
+function facets(doc: ProjectDocument, id: string, p: ImageParams): Facet[] {
+  const recipe = p.recipe && runRecipe(doc, id, p.recipe)
+  const own: Facet = { recipe, seed: recipe?.seed ?? undefined, liked: false }
   return [
     own,
     ...p.results.map((r, result) => ({ result, recipe: r.made?.recipe ?? null, seed: r.made?.seed, at: r.made?.at, liked: !!r.liked })),
@@ -204,7 +206,7 @@ function meet(
  */
 export function search(
   query: string,
-  ctx: { doc: Pick<ProjectDocument, 'nodes'>; models: readonly Pick<ModelChoice, 'id' | 'name'>[]; now: number },
+  ctx: { doc: ProjectDocument; models: readonly Pick<ModelChoice, 'id' | 'name'>[]; now: number },
 ): Hit[] {
   const parsed = parse(query, ctx.now)
   if (!parsed.words.length && !parsed.filters.length) return []
@@ -220,7 +222,7 @@ export function search(
     // Of equally good matches, the result the picture shows, then the newest.
     const rank = (f: Facet, score: number) => [score, f.result === p.current ? 1 : 0, f.at ?? -1] as const
     let best: { facet: Facet; score: number; why: string } | null = null
-    for (const facet of facets(p)) {
+    for (const facet of facets(ctx.doc, node.id, p)) {
       const met = meet(p.name, facet, parsed, modelName)
       if (met && (!best || ahead(rank(facet, met.score), rank(best.facet, best.score)))) best = { facet, ...met }
     }

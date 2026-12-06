@@ -1,5 +1,5 @@
 import type { Socket } from '@picreation/kernel/shared/image'
-import { expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import type { Camera, Rect } from './camera'
 import type { Line } from './wires'
 import {
@@ -143,8 +143,9 @@ function painted(lines: Line[], state: Partial<WireState> = {}, camera: Camera =
     moveTo: () => undefined,
     bezierCurveTo: () => undefined,
   } as unknown as CanvasRenderingContext2D
-  wires.paint(ctx, camera, 1, { lit: 'L', rest: 'R', free: 'F' })
-  return { wires, strokes }
+  const repaint = (at: Camera) => wires.paint(ctx, at, 1, { lit: 'L', rest: 'R', free: 'F' })
+  repaint(camera)
+  return { wires, strokes, repaint }
 }
 
 it('paints each wire in its role’s rest colour, a wire of a selected card lit and wider, a draft’s dashed', () => {
@@ -188,6 +189,28 @@ it('labels the wire hovered only while the card it feeds is drawn in full, and t
   const far = painted([line('e1', 'a', 'reference'), line('e2', 'c', 'control')], { wire: 'e2', tierOf: () => 'compact' })
   hoverE1(far.wires)
   expect([wires.labelled(), far.wires.labelled()]).toEqual(['e2 e1', 'e2'])
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+const e1Middle = wireMiddle(wireCurve(outputPort(rects.a as Rect), inputPort(b.rect, 'reference')))
+
+it.each<[string, { x: number; y: number }, boolean, string, number]>([
+  ['a wire the camera moves away from under a still pointer loses its label', e1Middle, false, '', 1],
+  ['a wire the camera moves under a still pointer gets its label', { x: e1Middle.x, y: e1Middle.y + 500 }, false, 'e1', 1],
+  ['a pointer taken by a pan keeps the wire it hovered', e1Middle, true, 'e1', 0],
+])('%s on the next frame, checked once however often the camera moved', (_, at, held, label, checks) => {
+  const frames: FrameRequestCallback[] = []
+  vi.stubGlobal('requestAnimationFrame', (f: FrameRequestCallback) => frames.push(f))
+  const { wires, repaint } = painted([line('e1', 'a', 'reference')])
+  wires.hover(at)
+  if (held) wires.hold()
+  repaint({ x: 0, y: 250, z: 1 })
+  repaint({ x: 0, y: 500, z: 1 })
+  frames.forEach((f) => f(0))
+  expect({ label: wires.labelled(), checks: frames.length }).toEqual({ label, checks })
 })
 
 it('a wire into a card a run is under way in carries dots along it, and keeps the ground painting until none does', () => {

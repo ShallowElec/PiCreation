@@ -32,7 +32,7 @@ import { readText } from '@picreation/kernel/shared/text'
 import { recipeTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
 import type { ModelPick } from '../actions'
-import { CancelButton, ChevronDown, Clock, Close, Copy, Film, Frame, Heart, Pencil, Picture, Text as TextGlyph } from '../icons'
+import { CancelButton, ChevronDown, Clock, Close, Copy, Film, Frame, Heart, Pencil, Picture, Text as TextGlyph, Unlink } from '../icons'
 import { modelTitle, tierName } from '../labels'
 import { useEditSteps, useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
@@ -484,9 +484,9 @@ function RecipeSections({
 
 /**
  * A card chosen in picture `id`'s focus view: an input, with the picture's inputs to set; the text it takes its
- * description from, with its words to write, which every picture it feeds is drawn from; or an older result, with the
- * whole recipe it was made with, what differs from the current result marked, and the way to make it the current one
- * again or to take its recipe.
+ * description from, with its name, its words to write, which every picture it feeds is drawn from, and the way to take
+ * its line away; or an older result, with the whole recipe it was made with, what differs from the current result
+ * marked, and the way to make it the current one again or to take its recipe.
  */
 function FocusInspector({ store, id, card, deselect }: Props & { id: string; card: Extract<Inspected, { kind: 'focus' }>['card'] }) {
   const node = useStore(store, (s) => s.doc.nodes[id])
@@ -499,7 +499,20 @@ function FocusInspector({ store, id, card, deselect }: Props & { id: string; car
     const text = readText(source)
     return (
       text && (
-        <Panel store={store} icon={<TextGlyph />} name={`文本：${text.name}`} deselect={deselect}>
+        <Panel
+          store={store}
+          icon={<TextGlyph />}
+          name={<Rename name={text.name} mayEdit={mayEdit} rename={(name) => void act.rename(card.from, name)} />}
+          deselect={deselect}
+          foot={
+            mayEdit && (
+              <button className="chip quiet" title="断开文本，换回这张图自己的描述" onClick={() => void act.disconnect(store, card.edge)}>
+                <Unlink />
+                断开
+              </button>
+            )
+          }
+        >
           <Section store={store} name="文本" locked={!mayEdit}>
             <Text value={text.text} placeholder="写一段描述" onCommit={(words) => void act.setText(card.from, words)} />
           </Section>

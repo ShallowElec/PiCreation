@@ -944,7 +944,7 @@ test('Ctrl+F finds a picture by a word of its description, Enter glides there an
     await expect(node(window, '雪山下的木屋')).toBeVisible(TWO_RUNS)
     await window.mouse.click(120, 600)
     await window.keyboard.press('Control+f')
-    await window.getByRole('textbox', { name: '搜索图片' }).fill('灯塔')
+    await window.getByRole('textbox', { name: '搜索图片和文本' }).fill('灯塔')
     await expect(window.locator('.flyout .hit')).toHaveCount(1)
     await expect(node(window, '雪山下的木屋')).toHaveClass(/\bdimmed\b/)
     await window.keyboard.press('Enter')
@@ -960,7 +960,7 @@ test('Ctrl+F finds a picture by a word of its description, Enter glides there an
       )
       .toBe(true)
     await window.keyboard.press('Escape')
-    await expect(window.getByRole('textbox', { name: '搜索图片' })).toHaveCount(0)
+    await expect(window.getByRole('textbox', { name: '搜索图片和文本' })).toHaveCount(0)
     await expect(window.locator('.node.dimmed')).toHaveCount(0)
   } finally {
     await app.close()
