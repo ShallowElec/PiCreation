@@ -34,11 +34,8 @@ export function lodOf(screenWidth: number, held = false): Lod {
   return screenWidth >= BLOCK_FROM ? 'block' : 'dot'
 }
 
-/** A level too small to show more than what the picture is: lines between two of them drop their tags and flow. */
-export const isFar = (lod: Lod): boolean => lod === 'block' || lod === 'dot'
-
 /**
- * The 2D canvas's levels of detail for a node card (the `canvas2d` preference):
+ * The levels of detail for a node card:
  * - `full`: the title row, the media and the prompt.
  * - `compact`: the title row drawn twice as large, the media and its state; no prompt.
  * - `block`: the media at its smallest thumbnail over a bar in the state's colour; no title or text.

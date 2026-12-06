@@ -1,10 +1,9 @@
 /**
- * The quiet ground of the 2D canvas: a dot grid fixed to the world and the wires over it, drawn on one canvas the size of
+ * The quiet ground of the canvas: a dot grid fixed to the world and the wires over it, drawn on one canvas the size of
  * the window. Each move of the camera repaints it with a single pattern fill and the wires in view, outside React, so a
  * pan or a zoom costs no render, however many dots show.
  */
 import { useLayoutEffect, useRef } from 'react'
-import { useStore, type Store } from '../store'
 import type { Camera, Viewport } from './camera'
 import type { View } from './view'
 import type { Wires, WireTokens } from './wires'
@@ -84,12 +83,8 @@ function painter(canvas: HTMLCanvasElement, wires: Wires): (camera: Camera, view
   }
 }
 
-/**
- * The ground behind the world while the 2D canvas is on, with `wires` on it; nothing otherwise, which leaves the old
- * canvas on its sky and its own lines.
- */
-export function Ground({ store, view, wires }: { store: Store; view: View; wires: Wires }) {
-  const on = useStore(store, (s) => s.preferences.canvas2d)
+/** The ground behind the world, with `wires` on it. */
+export function Ground({ view, wires }: { view: View; wires: Wires }) {
   const ref = useRef<HTMLCanvasElement>(null)
   useLayoutEffect(() => {
     const canvas = ref.current
@@ -112,6 +107,6 @@ export function Ground({ store, view, wires }: { store: Store; view: View; wires
       off.forEach((stop) => stop())
       if (frame) cancelAnimationFrame(frame)
     }
-  }, [on, view, wires])
-  return on ? <canvas ref={ref} className="ground" aria-hidden="true" /> : null
+  }, [view, wires])
+  return <canvas ref={ref} className="ground" aria-hidden="true" />
 }

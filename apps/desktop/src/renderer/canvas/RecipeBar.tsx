@@ -1,22 +1,17 @@
 /**
- * The recipe bar under the selected picture: what most runs need, without opening anything. The description is edited
- * in place; whether it makes a picture or a video, model, where it runs, tier, size, a video's length and frame rate,
- * count, seed and what must not appear are chips, each offering only what the model takes, and 对比 adds other models to
- * the run; the run button is always at the right, with about how long a run takes and what it costs when the backend
- * says. A picture not made yet (a draft) gets the same bar under an empty frame.
- * Details that are rarely touched live in the picture's depth layers instead. A page whose token may not edit sees the
- * recipe without being able to change it, and one that may not run gets no run button.
+ * The bar of a new picture being written, and the recipe's pieces the cards and the inspector share: the menus of
+ * size, tier, count, seed, a video's length and frame rate, what it makes and what must not appear, 对比 for other
+ * models, whether the recipe can run here and what a run takes and costs. Each menu offers only what the model takes.
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { Cost, ModelRef } from '@picreation/plugin-api'
-import { Fragment, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { assetUrl, thumbUrl, type BackendInfo, type BackendModel, type RunState } from '@picreation/kernel/shared/api'
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
+import { thumbUrl, type BackendInfo, type BackendModel, type RunState } from '@picreation/kernel/shared/api'
 import {
   canMake,
   currentResult,
   fitChange,
-  freshness,
-  inputEdges,
+  type freshness,
   isStale,
   modelBlocker,
   money,
@@ -26,36 +21,27 @@ import {
   readImage,
   roleName,
   runnableModels,
-  shownResult,
-  stillOf,
   sumCosts,
-  type Freshness,
   type Recipe,
   type Role,
 } from '@picreation/kernel/shared/image'
 import { autoV2, type LibraryEntry } from '@picreation/kernel/shared/models'
-import { readiness, type Need, type Readiness } from '@picreation/kernel/shared/readiness'
-import type { Cell } from '@picreation/kernel/shared/sweep'
+import { type Need, type Readiness } from '@picreation/kernel/shared/readiness'
 import { addTriggers, dropTriggers, hasTrigger, recipeTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { useMachines } from '../chrome/settings/Machines'
 import { PLUGIN_STATE } from '../chrome/settings/Plugins'
-import { CancelButton, Heart, IconButton, Import, Layers, Pencil, RunButton, Stack, Variant } from '../icons'
+import { CancelButton, RunButton } from '../icons'
 import { costText, modelName, modelTitle, priceText, runSeconds, tierName } from '../labels'
-import { useNarrow } from '../narrow'
 import { placeAt } from '../places/places'
-import { useKeyOf } from '../registry'
-import { shell } from '../shell'
 import { holds, useStore, type Store } from '../store'
 import { CountBadge, Chip as Tag, Unavailable } from '../ui/labels'
 import { Chip, MenuItem, NumberField, Text } from './controls'
-import { useCheck, type ModelCheck } from './hooks/useCheck'
-import { useCardContent, useDetailLayers, useSummaries } from './Layers'
+import { type ModelCheck } from './hooks/useCheck'
 import { CatalogInstall } from './MissingNode'
 import { ModelMenu, PlaceChooser, placeName, runBlocker, type PlaceBlocker } from './ModelPicker'
 import { RunStatus } from './RunStatus'
-import { SweepFields } from './SweepFields'
 
 const SIZES = [
   { label: '1:1', width: 1024, height: 1024 },
@@ -153,9 +139,6 @@ const OUTPUTS = [
   { output: 'image', name: '图片' },
   { output: 'video', name: '视频' },
 ] as const
-
-/** Results the bar shows as thumbnails; older ones are still in the picture's stack. */
-const SHOWN = 8
 
 interface InputChip {
   key: string
@@ -744,61 +727,6 @@ export function ReadinessChip({ store, state, onUse }: { store: Store; state: Re
   )
 }
 
-/**
- * The picture's details inside its bar, for when the 3D view is off: one tab per detail layer with its settings in
- * short, and the open tab's settings unfolded underneath.
- */
-function Details({
-  store,
-  id,
-  tab,
-  onTab,
-  run,
-  fresh,
-}: {
-  store: Store
-  id: string
-  tab: number | null
-  onTab(tab: number | null): void
-  run: RunState | undefined
-  fresh: Freshness
-}) {
-  const lines = useSummaries(store, id)
-  const content = useCardContent(store, id, tab ?? 0, run, fresh)
-  const layers = useDetailLayers(store)
-  return (
-    <div className="bar-details">
-      <div className="detail-tabs" role="tablist">
-        {layers.map(
-          (layer, i) =>
-            i > 0 && (
-              <button
-                key={layer.name}
-                role="tab"
-                aria-selected={tab === i}
-                className="detail-tab"
-                style={{ '--hue': layer.hue } as CSSProperties}
-                onClick={() => onTab(tab === i ? null : i)}
-              >
-                <span className="detail-name">{layer.name}</span>
-                {lines[i]?.map((line) => (
-                  <span key={line} className="detail-line">
-                    {line}
-                  </span>
-                ))}
-              </button>
-            ),
-        )}
-      </div>
-      {tab !== null && (
-        <div className="detail-body" role="tabpanel" style={{ '--hue': layers[tab]?.hue } as CSSProperties}>
-          {content?.body}
-        </div>
-      )}
-    </div>
-  )
-}
-
 /** What a run's state and the picture's freshness say, or null when there is nothing to say. */
 export function statusOf(run: RunState | undefined, fresh: ReturnType<typeof freshness>): { text: string; bad: boolean } | null {
   if (run?.state === 'running') {
@@ -811,18 +739,6 @@ export function statusOf(run: RunState | undefined, fresh: ReturnType<typeof fre
   if (fresh === 'stale-recipe') return { text: '已过期：描述或参数已更改', bad: false }
   if (fresh === 'stale-inputs') return { text: '已过期：输入图片已更改', bad: false }
   return null
-}
-
-/**
- * The status with the refusals of the backends' checks in its place, one per model the run makes the recipe with,
- * naming their models when there are several; only while nothing runs.
- */
-function withCheck(status: { text: string; bad: boolean } | null, checks: ModelCheck[] | null, busy: boolean) {
-  if (!checks || busy) return status
-  const refusals = checks
-    .filter((c) => !c.result.ok)
-    .map((c) => `${checks.length > 1 ? `${c.model}：` : ''}${c.result.reason ?? '后端说这样跑不了'}`)
-  return refusals.length ? { text: refusals.join('；'), bad: true } : status
 }
 
 /** About how long a run takes and what it costs. */
@@ -883,245 +799,6 @@ export function runLabel(run: RunState | undefined, fresh: ReturnType<typeof fre
   if (fresh === 'empty') return '生成'
   if (isStale(fresh)) return '重新生成'
   return '再生成一张'
-}
-
-/** The bar of a picture on the canvas. */
-export function NodeBar({
-  store,
-  id,
-  tab,
-  onTab,
-  onVariant,
-  onOpen,
-  onDraw,
-  onEdit,
-  also,
-  setAlso,
-  onModels,
-  onSweep,
-  onReview,
-}: {
-  store: Store
-  id: string
-  /** With the 3D view off: the detail tab open in the bar, if any. */
-  tab: number | null
-  onTab(tab: number | null): void
-  onVariant(): void
-  onOpen(): void
-  onDraw(): void
-  /** Opens the picture to edit, as a double-click on it does; absent when no step can edit it. */
-  onEdit: (() => void) | undefined
-  /** The other models picked to make the recipe with too. */
-  also: act.ModelPick[]
-  setAlso(also: act.ModelPick[]): void
-  /** Runs the picture and makes its recipe with each of `others` too. */
-  onModels(others: act.ModelPick[]): void
-  /** Makes the picture's sweep grid of `cells`, in a frame named `title`. */
-  onSweep(cells: Cell[], title: string): void
-  /** Reviews the picture's results. */
-  onReview(): void
-}) {
-  // A phone's screen has no room for the stack, so there the details are the bar's tabs whatever the preference says.
-  const narrow = useNarrow()
-  const depthView = useStore(store, (s) => s.preferences.depthView) && !narrow
-  const doc = useStore(store, (s) => s.doc)
-  const backend = useStore(store, (s) => s.backend)
-  const library = useStore(store, (s) => s.models.models)
-  const plugins = useStore(store, (s) => s.plugins.plugins)
-  const run = useStore(store, (s) => s.runs.get(id))
-  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
-  const mayRun = useStore(store, (s) => holds(s, 'run'))
-  const p = readImage(doc.nodes[id])
-  const others = p?.recipe
-    ? othersOf(
-        also,
-        p.recipe,
-        backend,
-        inputEdges(doc, id).map((e) => e.role),
-      )
-    : []
-  const check = useCheck(store, id, others)
-  const keys = (plugin: string) => store.set({ place: placeAt('engine', plugin) })
-  const [sweeping, setSweeping] = useState(false)
-  // The picture a run was asked of while its recipe lacked something, whose bar then says what. The run still goes:
-  // while the backends start, a model they are about to offer is missing too, and the kernel keeps such a run.
-  const [askedRun, setAskedRun] = useState<string | null>(null)
-  const key = useKeyOf(store)
-  if (!p) return null
-  const result = currentResult(p)
-  const fresh = freshness(doc, id)
-  const busy = run?.state === 'running' || run?.state === 'queued'
-  const blocked = p.recipe ? runBlocker(backend, p.recipe.model) : null
-  const ready = p.recipe && readiness(p.recipe, backend, library, plugins, result?.made?.provenance)
-  const needs = ready && 'needs' in ready ? ready.needs : []
-  // Taken when the user asks, as one step to undo; the kernel takes it on its own only when what the backends offer
-  // changes, as after a download (`Session.fillRefs`).
-  const fill = ready && 'needs' in ready ? ready.fill : undefined
-  const use = () => void (fill && act.setRecipe(store, id, fill))
-  const go = () => {
-    if (blocked) return
-    if (needs.length) setAskedRun(id)
-    if (others.length) onModels(others)
-    else void act.run(store, [id])
-  }
-  // The desktop app drags a picture out with Alt; a browser saves it instead.
-  const shown = shownResult(p)
-  const save =
-    !shell && shown ? (
-      <IconButton
-        label="下载"
-        onClick={() => act.download(assetUrl(shown.asset), `${p.name}${shown.asset.slice(shown.asset.lastIndexOf('.'))}`)}
-      >
-        <Import />
-      </IconButton>
-    ) : null
-
-  const edit =
-    mayEdit && onEdit ? (
-      <IconButton label="编辑：加步骤修改这张图 双击图片" onClick={onEdit}>
-        <Pencil />
-      </IconButton>
-    ) : null
-
-  const head = (
-    <>
-      <Rename name={p.name} mayEdit={mayEdit} rename={(name) => void act.rename(id, name)} />
-      {result?.made?.cost && (
-        <span className="quiet-inline cost" title="生成这一张的花费">
-          {money(result.made.cost)}
-        </span>
-      )}
-    </>
-  )
-
-  // The stack of the recipe's results, each to show on the canvas, and all of them to review.
-  const results =
-    p.results.length > 1 ? (
-      <div className="bar-stack">
-        <div className="bar-results">
-          {p.results
-            .map((r, i) => ({ r, i, still: stillOf(r) }))
-            .slice(-SHOWN)
-            .map(({ r, i, still }) => (
-              <button
-                key={r.asset + i}
-                className={i === p.current ? 'current' : ''}
-                disabled={!mayEdit}
-                onClick={() => void act.setCurrent(id, i)}
-                aria-label={`第 ${i + 1} 张`}
-                title={[`第 ${i + 1} 张`, r.made && `种子 ${r.made.seed}`, r.made?.cost && `花费 ${money(r.made.cost)}`]
-                  .filter(Boolean)
-                  .join(' · ')}
-              >
-                {still ? <img src={thumbUrl(still)} alt="" draggable={false} /> : <span className="thumb-empty" />}
-              </button>
-            ))}
-          {p.results.length > SHOWN && <span className="quiet-inline">共 {p.results.length} 张</span>}
-        </div>
-        <IconButton label={`检阅 ${key('review')}`} small onClick={onReview}>
-          <Stack />
-        </IconButton>
-      </div>
-    ) : null
-
-  if (!p.recipe) {
-    return (
-      <div className="bar">
-        <div className="bar-head">
-          {head}
-          <span className="quiet-inline">导入 · {result ? `${result.width}×${result.height}` : ''}</span>
-        </div>
-        <div className="bar-foot">
-          <span />
-          <div className="bar-actions">
-            {save}
-            {edit}
-            {mayEdit && (
-              <IconButton label="用它画一张新图" primary onClick={onDraw}>
-                <Variant />
-              </IconButton>
-            )}
-          </div>
-        </div>
-      </div>
-    )
-  }
-
-  const roles = inputEdges(doc, id).map((e) => e.role)
-  const inputs = inputEdges(doc, id).map(({ edge, role }) => {
-    const source = readImage(doc.nodes[edge.from.node])
-    const r = source && currentResult(source)
-    return { key: edge.id, role, name: source?.name ?? '?', asset: r ? r.asset : null, remove: () => void act.disconnect(store, edge.id) }
-  })
-
-  return (
-    <Bar
-      store={store}
-      recipe={p.recipe}
-      doc={doc}
-      backend={backend}
-      library={library}
-      onKeys={keys}
-      set={(patch) => void act.setRecipe(store, id, patch)}
-      latestPrompt={() => act.latestPrompt(store, id)}
-      others={others}
-      setOthers={setAlso}
-      submit={(prompt) => void act.setRecipe(store, id, { prompt }).then(go)}
-      head={head}
-      inputs={inputs}
-      results={results}
-      status={
-        blocked && !busy
-          ? { text: blocked.reason, bad: true }
-          : askedRun === id && needs.length && !busy
-            ? { text: `缺：${needs.map(needName).join('、')}`, bad: true }
-            : withCheck(statusOf(run, fresh), check, busy)
-      }
-      run={run}
-      {...(mayRun ? { onFix: (index: number) => void act.applyFix(id, index) } : {})}
-      lastSeed={result?.made?.seed}
-      readOnly={!mayEdit}
-      sweep={{
-        on: sweeping,
-        toggle: () => setSweeping(!sweeping),
-        fields: <SweepFields store={store} id={id} recipe={p.recipe} backend={backend} roles={roles} create={onSweep} />,
-      }}
-      details={depthView ? undefined : <Details store={store} id={id} tab={tab} onTab={onTab} run={run} fresh={fresh} />}
-      actions={
-        <>
-          {mayEdit && <ReadinessChip store={store} state={ready} onUse={use} />}
-          {save}
-          {result && mayEdit && (
-            <IconButton
-              label={`${result.liked ? '取消喜欢' : '喜欢'} ${key('like')}`}
-              onClick={() => void act.like(store, [id], !result.liked)}
-            >
-              <Heart filled={!!result.liked} />
-            </IconButton>
-          )}
-          {edit}
-          {mayEdit && mayRun && (
-            <IconButton label={`变体：同样的配方换个种子 ${key('variant')}`} onClick={onVariant}>
-              <Variant />
-            </IconButton>
-          )}
-          {depthView && (
-            <IconButton label={`细节：采样、LoRA、模型和输入 ${key('openDepth')}`} onClick={onOpen}>
-              <Layers />
-            </IconButton>
-          )}
-          {mayRun && !busy && blocked && <Fix store={store} blocker={blocked} onKeys={keys} />}
-          {mayRun && !busy && <Estimate estimate={checked(check, p.recipe.count)} />}
-          {mayRun &&
-            (busy ? (
-              <CancelButton onClick={() => void api.cancel(id)} />
-            ) : (
-              <RunButton label={runLabel(run, fresh)} {...(blocked ? { blocked: blocked.reason } : {})} onClick={go} />
-            ))}
-        </>
-      }
-    />
-  )
 }
 
 const NO_MODEL = '还没有可用的模型'

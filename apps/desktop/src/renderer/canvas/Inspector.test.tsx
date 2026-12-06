@@ -61,7 +61,7 @@ const storeWith = (nodes: ReturnType<typeof picture>[], entries: Contribution[] 
       backend: info,
       settings: { model: 'm', tier: '', width: 512, height: 384, count: 1 },
       models: { models: [] },
-      preferences: { canvas2d: true },
+      preferences: {},
       contributions: { entries },
       plugins: { plugins: [], problems: [] },
       gpu: { devices: [], holders: [], others: [], pressure: 'ok' },
@@ -77,7 +77,7 @@ const inspector = (store: Store, inspected: Inspected, tiers = new CardTiers()) 
   <Inspector store={store} inspected={inspected} tiers={tiers} actions={actions} picks={{}} setPicks={none} sweep={none} deselect={none} />
 )
 
-/** Picture `n1` selected on the 2D canvas: its card, and the inspector beside it. */
+/** Picture `n1` selected: its card, and the inspector beside it. */
 function selectedCard(info = backend) {
   const node = picture('n1')
   const p = readImage(node)
@@ -103,7 +103,6 @@ function selectedCard(info = backend) {
         selected={selected}
         solo="n1"
         open={undefined}
-        layer={null}
         moving={[]}
         near={selected}
         zoom={1}
@@ -113,7 +112,6 @@ function selectedCard(info = backend) {
         link={null}
         picking={null}
         dropping={null}
-        pulled={[]}
         ghost={null}
         quiet={false}
         pulsed={null}

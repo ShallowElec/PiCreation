@@ -1,5 +1,5 @@
 /**
- * The 2D canvas's focus view, drawn: the picture looked into and the cards of its groups (focus.ts) in the world, where
+ * The focus view, drawn: the picture looked into and the cards of its groups (focus.ts) in the world, where
  * the camera's one transform tilts them with it, and the bar along the bottom that says which group is chosen. The
  * scene is built, laid out and decoded while its picture is selected on its own and only shown once it opens, so opening
  * it renders nothing new and the camera starts to turn in the next frame.

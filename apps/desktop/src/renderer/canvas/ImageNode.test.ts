@@ -3,7 +3,6 @@ import { IMAGE, readImage, type ImageParams } from '@picreation/kernel/shared/im
 import { act, createElement } from 'react'
 import { expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
-import type { Store } from '../store'
 import { ImageNode, seeThrough } from './ImageNode'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
@@ -61,18 +60,11 @@ it('keeps showing the thumbnail it has until the next size of the picture is dec
   if (!p) throw new Error('not a picture')
   const picture = (zoom: number) =>
     createElement(ImageNode, {
-      store: {} as Store,
       node: { id: 'p' } as NodeRecord,
       p,
       rect: { x: 0, y: 0, w: 260, h: 260 },
-      freshness: 'fresh',
       run: undefined,
       selected: false,
-      solo: false,
-      open: false,
-      focused: false,
-      drop: null,
-      actions: { run: () => undefined, cancel: () => undefined, fix: () => undefined },
       zoom,
       lod: 'full',
       quiet: false,

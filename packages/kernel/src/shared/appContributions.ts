@@ -33,7 +33,7 @@ export const APP_COMMANDS = [
   { id: 'minimap', title: '展开或收起小地图', category: '画布', effect: 'read' },
   { id: 'search', title: '搜索', category: '画布', effect: 'read' },
   { id: 'agent', title: '让 Agent 做', category: '画布', effect: 'edit', when: 'scope.edit' },
-  // The 2D canvas's tools (the `canvas2d` preference); the old canvas has no tools, so there they do nothing.
+  // The tool rail's.
   { id: 'add', title: '添加', category: '画布', effect: 'edit', when: 'scope.edit' },
   { id: 'selectTool', title: '选择工具', category: '画布', effect: 'read' },
   { id: 'panTool', title: '平移工具', category: '画布', effect: 'read' },
@@ -42,7 +42,7 @@ export const APP_COMMANDS = [
   { id: 'run', title: '生成所选图片', category: '图片', effect: 'run', when: 'scope.run' },
   { id: 'variant', title: '生成变体', category: '图片', effect: 'run', when: 'scope.edit && scope.run' },
   { id: 'like', title: '喜欢所选图片', category: '图片', effect: 'edit', when: 'scope.edit' },
-  // The 2D canvas's step through the selected card's results; the old canvas's bar has no keys for it.
+  // A step through the selected card's results.
   { id: 'previousResult', title: '上一个结果', category: '图片', effect: 'edit', when: 'scope.edit' },
   { id: 'nextResult', title: '下一个结果', category: '图片', effect: 'edit', when: 'scope.edit' },
   { id: 'onlyLiked', title: '只看喜欢的图片', category: '图片', effect: 'read' },
@@ -57,8 +57,8 @@ export const APP_COMMANDS = [
   { id: 'redo', title: '重做', category: '图片', effect: 'edit', when: 'scope.edit' },
   { id: 'escape', title: '退出或取消选择', category: '图片', effect: 'read' },
   { id: 'openDepth', title: '打开细节层', category: '细节层', effect: 'read' },
-  // One digit per card in the depth view's stack (LAYERS in the page's canvas/Layers.tsx), or per group of the 2D
-  // canvas's focus view (canvas/focus.ts), where ↑/↓ and ←/→ go through the group's cards and Enter takes the one chosen.
+  // One digit per group of the focus view (the page's canvas/focus.ts), where ↑/↓ and ←/→ go through the group's cards
+  // and Enter takes the one chosen.
   { id: 'layer', title: '跳到第 1–9 层', category: '细节层', effect: 'read' },
   { id: 'layerDown', title: '下一层', category: '细节层', effect: 'read' },
   { id: 'layerUp', title: '上一层', category: '细节层', effect: 'read' },
@@ -83,7 +83,6 @@ export const APP_COMMANDS = [
   { id: 'openIsland', title: '打开所选项目', category: '项目', effect: 'read', when: 'scope.own' },
   { id: 'openElsewhere', title: '打开其他位置的项目…', effect: 'read', when: 'scope.own' },
   { id: 'importProject', title: '导入项目文件', effect: 'edit', when: 'scope.own' },
-  { id: 'zoomMenu', title: '视图', effect: 'read' },
   { id: 'queue', title: '队列', effect: 'read' },
   { id: 'importRecipes', title: '导入配方', effect: 'edit', when: 'scope.edit' },
   { id: 'exportLiked', title: '导出全部喜欢的图', effect: 'read' },
@@ -91,7 +90,6 @@ export const APP_COMMANDS = [
   { id: 'engines', title: '引擎与平台', effect: 'read', when: 'scope.admin' },
   { id: 'plugins', title: '插件', effect: 'read', when: 'scope.admin' },
   { id: 'sites', title: '模型网站', effect: 'read', when: 'scope.admin' },
-  { id: 'logs', title: '引擎日志', effect: 'read', when: 'scope.admin' },
   { id: 'settings', title: '设置', effect: 'read' },
   // Only a server's page offers it, as the people are its gateway's.
   { id: 'members', title: '成员', effect: 'read', when: 'scope.admin' },
@@ -179,8 +177,9 @@ export type KeyCommand = (typeof APP_KEYBINDINGS)[number]['command']
 type Entry = NonNullable<Contributes['menus']>[number] & { command: AppCommand }
 
 /**
- * The row the ✦ unfolds, at orders ten apart so a plugin's entry can go between two. What only makes sense inside a
- * project leaves it while the library shows (`library`). Downloads are a section of 模型库, whose icon counts them.
+ * The entries of menu `star.row`, which the page spreads over the tool rail, the top clusters and the ✦'s places (its
+ * chrome/homes.ts), at orders ten apart so a plugin's entry can go between two. What only makes sense inside a project
+ * leaves while the library shows (`library`). Downloads are a section of 模型库, whose icon counts them.
  */
 const STAR_ROW: [AppCommand, string?][] = [
   ['library'],
@@ -188,9 +187,6 @@ const STAR_ROW: [AppCommand, string?][] = [
   ['importProject', 'library'],
   ['undo', '!library'],
   ['redo', '!library'],
-  ['back', '!library'],
-  ['forward', '!library'],
-  ['zoomMenu', '!library'],
   ['search', '!library'],
   ['agent', '!library'],
   ['onlyLiked', '!library'],
@@ -204,7 +200,6 @@ const STAR_ROW: [AppCommand, string?][] = [
   ['members'],
   ['servers'],
   ['sites'],
-  ['logs'],
   ['presence'],
 ]
 

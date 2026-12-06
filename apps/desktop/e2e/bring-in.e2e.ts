@@ -1,16 +1,16 @@
 import { crc32 } from 'node:zlib'
 import { expect, type Page } from '@playwright/test'
-import { launch, makePicture, node, test } from './app'
+import { launch, makePicture, media, node, test } from './app'
 
 const overlap = (a: { x: number; y: number; width: number; height: number }, b: typeof a) =>
   a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
 
 /**
- * A picture's box once it has stopped moving. A picture that lands out of sight takes the camera along for a moment, so
+ * A picture's box, without its card's title and description, once it has stopped moving. A picture that lands out of sight takes the camera along for a moment, so
  * a box read as soon as the picture shows is somewhere along the way; the camera moves on every frame until it is there.
  */
 async function boxOf(window: Page, name: string) {
-  const picture = node(window, name)
+  const picture = media(window, name)
   await picture.evaluate(
     (el) =>
       new Promise<void>((resolve) => {
@@ -135,7 +135,7 @@ test('a picture brought in whose model no site was asked about says what it lack
     await window.locator('.canvas').dispatchEvent('dragover', { dataTransfer, ...at })
     await window.locator('.canvas').dispatchEvent('drop', { dataTransfer, ...at })
     await node(window, 'lighthouse').click()
-    const chip = window.locator('.bar .readiness .chip')
+    const chip = node(window, 'lighthouse').locator('.readiness .chip')
     await expect(chip).toHaveText('缺 1 项')
     await chip.click()
     await expect(window.locator('.need-row')).toContainText(['模型 dreamshaper_8AutoV2 0123456789下载'])
@@ -168,8 +168,8 @@ test('copying with text selected in the log copies that text, not the selected p
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.5], '雾中灯塔')
     await node(window, '雾中灯塔').click()
-    await window.getByRole('button', { name: '菜单' }).click()
-    await window.getByRole('button', { name: /^引擎日志/ }).click()
+    await window.getByRole('button', { name: '地方' }).click()
+    await window.getByRole('button', { name: /^引擎与平台/ }).click()
     const message = window.getByRole('log').locator('.log-message', { hasText: '雾中灯塔' }).first()
     await message.selectText()
     await expect(window.locator('.node.selected')).toHaveCount(1)

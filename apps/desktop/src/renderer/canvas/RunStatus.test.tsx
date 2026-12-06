@@ -6,8 +6,10 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
-import { useCardContent } from './Layers'
-import { NodeBar } from './RecipeBar'
+import * as act from '../actions'
+import { Inspector } from './Inspector'
+import { CardTiers } from './lod'
+import { PictureCard } from './NodeCard'
 import { RunStatus, vramLine } from './RunStatus'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
@@ -60,36 +62,55 @@ function storeWith(scopes: string[]) {
 }
 
 const none = () => undefined
-const DetailFoot = ({ store }: { store: Store }) => <>{useCardContent(store, 'n', 1, FAILED, 'fresh')?.foot}</>
+/** What a card and the inspector hand to the canvas, which makes a fix with the kernel. */
+const actions = { run: none, cancel: none, fix: (id: string, index: number) => void act.applyFix(id, index), review: none }
 
-/** Where an open picture shows its status. */
+/** What each place says of the failure: the card's state badge says 失败 above the reason. */
+const SAID: Record<string, string> = { card: '显存不足', inspector: '生成失败：显存不足' }
+
+/** Where a picture shows its status. */
 const PLACES: Record<string, (store: Store) => ReactNode> = {
-  'recipe bar': (store) => (
-    <NodeBar
+  card: (store) => (
+    <PictureCard
       store={store}
       id="n"
-      tab={null}
-      onTab={none}
-      onVariant={none}
-      onOpen={none}
-      onDraw={none}
-      onEdit={undefined}
-      also={[]}
-      setAlso={none}
-      onModels={none}
-      onSweep={none}
-      onReview={none}
+      rect={{ x: 0, y: 0, w: 320, h: 320 }}
+      tier="full"
+      thumb={256}
+      selected
+      solo
+      freshness="fresh"
+      drop={null}
+      wired=""
+      feeds={false}
+      takes={null}
+      away={false}
+      pulse={null}
+      dimmed={false}
+      agent={false}
+      actions={actions}
     />
   ),
-  'detail card': (store) => <DetailFoot store={store} />,
+  inspector: (store) => (
+    <Inspector
+      store={store}
+      inspected={{ kind: 'picture', id: 'n' }}
+      tiers={new CardTiers()}
+      actions={actions}
+      picks={{}}
+      setPicks={none}
+      sweep={none}
+      deselect={none}
+    />
+  ),
 }
 
 it.each(Object.keys(PLACES))(
-  'the %s of an open picture whose run failed offers its fixes beside the status, and a click makes one',
+  'the %s of a picture whose run failed offers its fixes beside the status, and a click makes one',
   async (place) => {
     const apply = vi.spyOn(api, 'applyFix').mockResolvedValue(undefined)
     const page = mount(PLACES[place]!(storeWith(['view', 'edit', 'run'])))
-    expect(page.text()).toContain('生成失败：显存不足')
+    expect(page.text()).toContain(SAID[place])
     expect(page.said()).toEqual(expect.arrayContaining(['释放 ComfyUI', '改用 768×768']))
     await page.click('改用 768×768')
     expect(apply).toHaveBeenCalledWith('n', 1)
@@ -98,7 +119,7 @@ it.each(Object.keys(PLACES))(
 
 it.each(Object.keys(PLACES))('the %s offers no fixes to a page that may not run', (place) => {
   const page = mount(PLACES[place]!(storeWith(['view'])))
-  expect(page.text()).toContain('生成失败：显存不足')
+  expect(page.text()).toContain(SAID[place])
   expect(page.said()).not.toContain('改用 768×768')
 })
 

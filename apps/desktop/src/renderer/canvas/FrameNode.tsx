@@ -88,7 +88,7 @@ export function FrameBar({
   id: string
   f: FrameParams
   members: string[]
-  /** In the 2D canvas's selection toolbar: `more` ends it, and the inspector holds the name, the count and the run button. */
+  /** In the selection toolbar: `more` ends it, and the inspector holds the name, the count and the run button. */
   toolbar?: { more: ReactNode }
 }) {
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))

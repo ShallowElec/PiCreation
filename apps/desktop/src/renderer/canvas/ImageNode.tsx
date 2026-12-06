@@ -1,37 +1,20 @@
 /**
- * One picture on the canvas: a stack of its results with the current one on top. A healthy picture shows nothing but
- * itself; one that is waiting, running, failed or out of date says so underneath, with the one action that fixes it.
- * Opened in depth, it is the top layer of the stack its details spread into (see Layers). While a line is dragged near
- * it, the sockets the line can land on slide out of its left edge. A video shows its poster until the picture is
- * hovered or selected, then plays muted, with a scrubber along its bottom and its length in the corner.
+ * The picture being edited on its own (EditLayer.tsx), drawn as the picture alone, filling the editor, where the cards
+ * (NodeCard.tsx) draw every other: the state its timeline shows, with its older results peeking out from under it. A
+ * video shows its poster until the picture is hovered or selected, then plays muted, with a scrubber along its bottom
+ * and its length in the corner. Its pieces (the video, the decoded source, the pulse) are the cards' too.
  */
 import type { NodeRecord } from '@picreation/core'
-import type { MediaKind } from '@picreation/plugin-api'
 import { NoiseVeil } from '@picreation/starry'
 import { memo, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { assetUrl, previewUrl, thumbUrl, type RunState } from '@picreation/kernel/shared/api'
-import {
-  isStale,
-  shownResult,
-  roleName,
-  rolesFor,
-  stillOf,
-  type Freshness,
-  type ImageParams,
-  type Role,
-} from '@picreation/kernel/shared/image'
-import { steppedWidth, THUMB_WIDTHS } from '@picreation/kernel/shared/thumbs'
-import { CancelButton, RunButton } from '../icons'
-import { roleHue } from '@picreation/kernel/shared/roles'
+import { shownResult, stillOf, type ImageParams, type Role } from '@picreation/kernel/shared/image'
+import { steppedWidth } from '@picreation/kernel/shared/thumbs'
 import { duration } from '../motion'
-import type { Store } from '../store'
-import { FACING, LAYER_WIDTH, type Rect } from './camera'
+import type { Rect } from './camera'
 import type { Frame } from './EditLayer'
-import { STATUS_GAP } from './geometry'
 import type { Lod } from './lod'
 import type { Pulse } from './view'
-import { runLabel, statusOf } from './RecipeBar'
-import { RunStatus } from './RunStatus'
 
 export interface NodeActions {
   run(id: string): void
@@ -39,9 +22,6 @@ export interface NodeActions {
   /** Makes fix `index` of those the picture's failed run lists, and runs it again. */
   fix(id: string, index: number): void
 }
-
-/** What the status line under a picture says, or null when it shows none: only a recipe has runs to report on. */
-export const statusLine = (p: ImageParams, run: RunState | undefined, fresh: Freshness) => (p.recipe ? statusOf(run, fresh) : null)
 
 /**
  * Whether picture `asset` of `p` is one a step left see-through, such as 去背景 onto transparency, so it shows over a
@@ -60,27 +40,20 @@ export interface DropZones {
 }
 
 interface Props {
-  /** For the links in its status to the settings the status names. */
-  store: Store
   node: NodeRecord
   p: ImageParams
   rect: Rect
-  freshness: Freshness
   run: RunState | undefined
   selected: boolean
-  /** The only selected picture: its recipe bar says everything, so nothing else is said underneath. */
-  solo: boolean
-  open: boolean
-  /** The open picture's layer in front of the camera is this one. */
-  focused: boolean
-  drop: DropZones | null
-  actions: NodeActions
   /**
    * The camera's zoom as of when it last settled, roughly: a picture loads the narrowest thumbnail as wide as it is on
    * screen then, or its full file.
    */
   zoom: number
-  /** How much of it is drawn for its size on screen. */
+  /**
+   * How much of it is drawn for its size on screen. It is being worked on, so never less than `thumb` (lodOf's `held`):
+   * below `full`, its older results do not peek out.
+   */
   lod: Lod
   /** Edited on its own: the state of the picture its timeline shows, instead of what its edit steps make of it. */
   show?: Frame | undefined
@@ -214,35 +187,14 @@ export function useDecodedSrc(asset: string | undefined, url: string | undefined
 
 /** Older results that peek out from under the current one. */
 const PEEK = 2
-function ImageNodeView({
-  node,
-  store,
-  p,
-  rect,
-  freshness,
-  run,
-  selected,
-  solo,
-  open,
-  focused,
-  drop,
-  actions,
-  zoom,
-  lod,
-  show,
-  quiet,
-  pulse,
-  dimmed,
-  agent,
-}: Props) {
-  // Opened or edited on its own, a picture is looked at closely and shows its full file. A block takes the smallest
-  // thumbnail whatever the screen's density: at that size it only has to say which picture it is.
-  const thumb = open || show ? null : lod === 'block' ? THUMB_WIDTHS[0] : steppedWidth(rect.w * zoom, window.devicePixelRatio)
+function ImageNodeView({ node, p, rect, run, selected, zoom, lod, show, quiet, pulse, dimmed, agent }: Props) {
+  // Edited on its own, a picture is looked at closely and shows its full file.
+  const thumb = show ? null : steppedWidth(rect.w * zoom, window.devicePixelRatio)
   const src = (asset: string) => (thumb ? thumbUrl(asset, thumb) : assetUrl(asset))
   const result = show ?? shownResult(p)
   const clip = result?.kind === 'video' ? result : undefined
-  // What the picture's <img> shows: a block's still, or a full picture's result (a video plays in Clip instead).
-  const still = lod === 'block' ? (clip ? clip.poster : result?.asset) : clip ? undefined : result?.asset
+  // What the picture's <img> shows: its result, unless a video plays it in Clip instead.
+  const still = clip ? undefined : result?.asset
   const stillSrc = useDecodedSrc(still, still && src(still))
   const busy = run?.state === 'running' || run?.state === 'queued'
   const preview = run?.state === 'running' ? run.preview : undefined
@@ -290,44 +242,28 @@ function ImageNodeView({
 
   const currentLiked = !!p.results[p.current]?.liked
   const older = lod === 'full' ? p.results.filter((_, i) => i !== p.current).slice(-PEEK) : []
-  const said = statusLine(p, run, freshness)
   const style = {
     transform: `translate(${rect.x}px, ${rect.y}px)`,
     width: rect.w,
     height: rect.h,
-    // CSS pixels of a detail card laid out at LAYER_WIDTH, in this picture's world units.
-    '--k': rect.w / LAYER_WIDTH,
   } as CSSProperties
 
   const peek = (i: number) => ({
     transform: `translate(${(older.length - i) * 7}px, ${-(older.length - i) * 7}px) rotate(${i % 2 ? 1.6 : -1.6}deg)`,
   })
 
+  // Out of date or not, the picture edited shows at full strength: its timeline says which steps are not made yet.
   const shell = {
-    className: `node ${lod}${selected ? ' selected' : ''}${currentLiked ? ' is-liked' : ''}${open ? ' open' : ''}${drop ? ' drop' : ''}${isStale(freshness) && !busy ? ' stale' : ''}${busy ? ' busy' : ''}${run?.state === 'failed' ? ' failed' : ''}${!clip && seeThrough(p, result?.asset) ? ' see-through' : ''}${dimmed ? ' dimmed' : ''}${agent ? ' agent' : ''}`,
+    className: `node ${lod}${selected ? ' selected' : ''}${currentLiked ? ' is-liked' : ''}${busy ? ' busy' : ''}${run?.state === 'failed' ? ' failed' : ''}${!clip && seeThrough(p, result?.asset) ? ' see-through' : ''}${dimmed ? ' dimmed' : ''}${agent ? ' agent' : ''}`,
     'data-node': node.id,
     style,
     onPointerEnter: () => setHovered(true),
     onPointerLeave: () => setHovered(false),
   }
   const ring = pulse && <PulseRing key={pulse.n} pulse={pulse} />
-  // A dot is only where the picture is and what state it is in; it still takes the pointer, so it can be picked and moved.
-  if (lod === 'dot') return <div {...shell}>{ring}</div>
-  // A block is the picture, small: no veil to develop through, no previews and nothing said underneath.
-  if (lod === 'block') {
-    return (
-      <div {...shell}>
-        <div className="pile">
-          <div className="card">{stillSrc && <img src={stillSrc} alt={p.name} draggable={false} />}</div>
-        </div>
-        {ring}
-      </div>
-    )
-  }
-
   return (
     <div {...shell}>
-      <div className={`pile${focused ? ' focused' : ''}`} data-layer={open ? '0' : undefined}>
+      <div className="pile">
         {older.map((r, i) => {
           const still = stillOf(r)
           return still ? (
@@ -344,7 +280,7 @@ function ImageNodeView({
               key={clip.asset}
               result={clip}
               name={p.name}
-              small={rect.w * zoom < CLIP_STILL_BELOW && !open}
+              small={rect.w * zoom < CLIP_STILL_BELOW}
               playing={(hovered || selected) && !busy}
               hidden={busy}
               src={src}
@@ -365,53 +301,14 @@ function ImageNodeView({
           )}
           {veiled && <canvas ref={veilRef} className="veil" aria-hidden="true" />}
         </div>
-        {open && (
-          <span className="layer-label" style={{ transform: FACING }}>
-            01 画面
-          </span>
-        )}
       </div>
       {ring}
-      {drop && <Sockets drop={drop} output={p.recipe?.output ?? 'image'} />}
-      {currentLiked && !open && <span className="liked" aria-label="喜欢" />}
-      {!open && <span className="port" data-port={node.id} title="拖到另一张图上作为它的输入，拖到空白处用它画新图" />}
-      {!open && !solo && said && (
-        <div className="below" style={{ top: rect.h + STATUS_GAP }}>
-          <RunStatus store={store} status={said} run={run} className="status" onFix={(i) => actions.fix(node.id, i)} />
-          {busy ? (
-            <CancelButton small onClick={() => actions.cancel(node.id)} />
-          ) : (
-            <RunButton small label={runLabel(run, freshness)} onClick={() => actions.run(node.id)} />
-          )}
-        </div>
-      )}
+      {currentLiked && <span className="liked" aria-label="喜欢" />}
     </div>
   )
 }
 
 export const ImageNode = memo(ImageNodeView)
-
-/** The sockets a line being dragged onto a picture that makes `output` can land on, along the picture's left edge. */
-function Sockets({ drop, output }: { drop: DropZones; output: MediaKind }) {
-  const sockets = rolesFor(output)
-  return (
-    <div className="sockets">
-      {sockets.map((role, i) => (
-        <div
-          key={role}
-          className={`socket${drop.zone === role ? ' on' : ''}${drop.blockers[role] ? ' blocked' : ''}`}
-          style={{ top: `${((i + 0.5) / sockets.length) * 100}%`, '--hue': roleHue[role] } as CSSProperties}
-        >
-          <span className="socket-label">
-            {roleName[role]}
-            {drop.blockers[role] && drop.zone === role && <small>{drop.blockers[role]}</small>}
-          </span>
-          <span className="socket-dot" />
-        </div>
-      ))}
-    </div>
-  )
-}
 
 /**
  * The glow round a picture or frame that flashes once to say "here". Its parent keys it by `pulse.n`, so a second flash

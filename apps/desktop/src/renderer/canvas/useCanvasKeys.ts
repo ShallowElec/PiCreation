@@ -144,10 +144,9 @@ interface KeyTargets {
   edgeSelected: string | null
   setEdgeSelected(id: string | null): void
   setSelection(ids: ReadonlySet<string>): void
-  focusLayer(i: number): void
   /**
-   * The 2D canvas's focus view, while one is open: choose group `i`, step `by` through the chosen group's cards (from
-   * group `start` with none chosen), and take the card chosen.
+   * The focus view, while one is open: choose group `i`, step `by` through the chosen group's cards (from group `start`
+   * with none chosen), and take the card chosen.
    */
   focus: { group(i: number): void; step(by: -1 | 1, start: number): void; use(): void } | null
   runPicture(id: string): void
@@ -175,12 +174,12 @@ type KeyHandler = 'handlers' | 'runCommand' | 'closeDepth' | 'leaveLibrary' | 'd
 
 /** What each key command does on the canvas, and what copy, cut and paste do there. */
 export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
-  const { store, view, doc, scene, projects, edgeSelected, setEdgeSelected, setSelection, focusLayer, focus, navigation, center } = t
+  const { store, view, doc, scene, projects, edgeSelected, setEdgeSelected, setSelection, focus, navigation, center } = t
   const { selected, solo, byId, frameById, items, cards } = scene
   /** Shows the selected card's result `by` places on from the one it shows, stopping at either end. */
   const stepResult = (by: number) => {
     const p = solo ? byId.get(solo)?.p : undefined
-    if (!store.state.preferences.canvas2d || !solo || !p || store.state.focus.edit) return
+    if (!solo || !p || store.state.focus.edit) return
     const next = p.current + by
     if (next >= 0 && next < p.results.length) void act.setCurrent(solo, next)
   }
@@ -189,9 +188,9 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       undo: () => void act.undo(),
       redo: () => void act.redo(),
       // The digit's place on the keyboard: that is what the binding matched.
-      layer: (e) => (focus ? focus.group(Number(e.code.at(-1)) - 1) : focusLayer(Number(e.code.at(-1)) - 1)),
-      layerDown: () => (focus ? focus.step(1, INPUTS) : view.open && focusLayer(view.open.layer + 1)),
-      layerUp: () => (focus ? focus.step(-1, INPUTS) : view.open && focusLayer(view.open.layer - 1)),
+      layer: (e) => focus?.group(Number(e.code.at(-1)) - 1),
+      layerDown: () => focus?.step(1, INPUTS),
+      layerUp: () => focus?.step(-1, INPUTS),
       focusPrevious: () => focus?.step(-1, HISTORY),
       focusNext: () => focus?.step(1, HISTORY),
       focusUse: () => focus?.use(),
@@ -276,22 +275,15 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       },
       // Kept from the new picture's description, which takes the keys as it opens and would otherwise get the letter.
       add: (e) => {
-        if (!store.state.preferences.canvas2d) return
         e.preventDefault()
         store.set({ openAdd: true })
       },
-      selectTool: () => {
-        if (store.state.preferences.canvas2d) store.set({ tool: 'select' })
-      },
-      panTool: () => {
-        if (store.state.preferences.canvas2d) store.set({ tool: 'pan' })
-      },
-      inspector: () => {
-        if (store.state.preferences.canvas2d) store.set({ inspectorFolded: !store.state.inspectorFolded })
-      },
+      selectTool: () => store.set({ tool: 'select' }),
+      panTool: () => store.set({ tool: 'pan' }),
+      inspector: () => store.set({ inspectorFolded: !store.state.inspectorFolded }),
       // Kept from the editor, which would otherwise get the letter; not again while editing, which would lose the step.
       editPicture: (e) => {
-        if (!store.state.preferences.canvas2d || !solo || store.state.focus.edit) return
+        if (!solo || store.state.focus.edit) return
         if (t.edit(solo)) e.preventDefault()
       },
       zoomReset: () => view.glide(zoomAt(view.camera, toScreen(view.camera, center()), 1 / view.camera.z)),

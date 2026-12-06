@@ -1,5 +1,5 @@
 /**
- * The 2D canvas's selection toolbar: a pill above what is selected, in screen space, with what can be done to it. What
+ * The selection toolbar: a pill above what is selected, in screen space, with what can be done to it. What
  * is set on it is the inspector's (Inspector.tsx), and so is the run button where its card has none. One picture gets
  * 变体, 喜欢, 聚焦 and 编辑, and ⋯ with the rest, as its right-click menu lists them too (cardActions.tsx); several get
  * the selection bar's actions, a frame the frame bar's. Each ⋯ ends with what plugins place in its menu: `node.bar`,

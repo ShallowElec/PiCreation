@@ -33,7 +33,6 @@ export const preferencesSchema = z.object({
   keys: z.record(z.string().min(1), z.array(z.string().min(1)).min(1)),
   pluginsNoticed: z.boolean(),
   remoteMachines: z.boolean(),
-  canvas2d: z.boolean(),
 })
 
 /**
@@ -61,7 +60,7 @@ export const DEFAULT_NET: z.infer<typeof netSchema> = { proxy: '', bandwidth: 0,
 export function defaultPreferences(version: string): z.infer<typeof preferencesSchema> {
   return {
     wheel: 'zoom',
-    sky: true,
+    sky: false,
     minimap: 'auto',
     motion: 'system',
     depthView: true,
@@ -73,7 +72,6 @@ export function defaultPreferences(version: string): z.infer<typeof preferencesS
     keys: {},
     pluginsNoticed: false,
     remoteMachines: true,
-    canvas2d: false,
   }
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { centreIn, fit, fitInto, MAX_ZOOM, pinch, tiltedPoint, toScreen, toWorld, worldTransform, zoomAt } from './camera'
+import { centreIn, fit, fitInto, MAX_ZOOM, pinch, tiltedPoint, toScreen, toWorld, zoomAt } from './camera'
 
 describe('zoomAt', () => {
   it('keeps the world point under the cursor where it is', () => {
@@ -72,16 +72,6 @@ describe('fit', () => {
   it('zooms out until the rect fits inside the padding', () => {
     const cam = fit({ x: 0, y: 0, w: 2000, h: 500 }, { w: 1000, h: 800 }, 100)
     expect(cam.z).toBeCloseTo(0.4)
-  })
-})
-
-describe('worldTransform', () => {
-  it('is the flat camera exactly when the depth is 0, so opening a picture starts without a jump', () => {
-    const cam = { x: 10, y: 20, z: 1.5 }
-    const rect = { x: 100, y: 100, w: 200, h: 150 }
-    expect(worldTransform(cam, { w: 1600, h: 1000 }, { rect, depth: 0, focus: 1, count: 5 })).toBe(
-      worldTransform(cam, { w: 1600, h: 1000 }),
-    )
   })
 })
 

@@ -1,13 +1,8 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { launch, makePicture, newHome, test } from './app'
+import { launch, makePicture, test } from './app'
 
-test('in a window narrower than 900 px the 2D canvas’s inspector is a sheet along the bottom, and ✦ stands above it', async () => {
-  const home = newHome()
-  mkdirSync(join(home, 'user-data'))
-  writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ preferences: { canvas2d: true } }))
-  const app = await launch(home)
+test('in a window narrower than 900 px the inspector is a sheet along the bottom, and ✦ stands above it', async () => {
+  const app = await launch()
   try {
     const window = await app.firstWindow()
     // The desktop window keeps to 1024 px or more; a page in a browser, or zoomed in, is this narrow.

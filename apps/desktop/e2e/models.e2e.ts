@@ -30,7 +30,7 @@ test('a folder of model files imported into the 模型库 is filtered, searched,
     }, folder)
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await window.getByRole('button', { name: '菜单' }).click()
+    await window.getByRole('button', { name: '地方' }).click()
     await window.getByRole('button', { name: '模型库', exact: true }).click()
     const place = window.getByRole('region', { name: '模型库' })
     await place.getByRole('button', { name: '导入文件夹', exact: true }).click()
@@ -83,8 +83,8 @@ test('a model site opens in its own window in three clicks from the folded ✦',
     await window.locator('.canvas').waitFor()
     const opened = app.waitForEvent('window')
     // These three clicks and nothing between them: a fourth step needed anywhere leaves the window unopened.
-    await window.getByRole('button', { name: '菜单' }).click()
-    await window.locator('.unfold').getByRole('button', { name: '模型网站' }).click()
+    await window.getByRole('button', { name: '更多' }).click()
+    await window.locator('.flyout').getByRole('button', { name: '模型网站' }).click()
     await window.locator('.flyout').getByRole('button', { name: 'Hugging Face' }).click()
     const site = await opened
     await expect.poll(() => new URL(site.url()).host).toBe('huggingface.co')

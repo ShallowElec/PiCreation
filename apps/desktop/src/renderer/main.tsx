@@ -48,11 +48,9 @@ let updating = ''
 // Motion preferences reach every animation through one module; CSS reads whether anything moves from the page. The
 // shell hears the update preferences only when they change, since telling it starts a check.
 const applyPreferences = () => {
-  const { motion, still, updateChannel, autoUpdate, canvas2d } = store.state.preferences
+  const { motion, still, updateChannel, autoUpdate } = store.state.preferences
   setMotion({ motion, still })
   document.documentElement.dataset['motion'] = motionOff() ? 'off' : 'on'
-  // The 2D canvas's tokens and ground (canvas2d.css) apply only under this mark, so the old canvas looks as it did.
-  document.documentElement.toggleAttribute('data-canvas2d', canvas2d)
   if (`${updateChannel}/${autoUpdate}` === updating) return
   updating = `${updateChannel}/${autoUpdate}`
   void shell?.configureUpdates({ updateChannel, autoUpdate })

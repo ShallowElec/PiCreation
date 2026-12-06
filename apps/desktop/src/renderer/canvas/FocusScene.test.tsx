@@ -45,7 +45,7 @@ async function focused(doc: ProjectDocument, choice?: FocusChoice) {
   const store = new Store(
     {
       runs: [],
-      preferences: { canvas2d: true },
+      preferences: {},
       contributions: { entries: [] },
       downloads: { downloads: [] },
       principal: { scopes: ['view', 'edit', 'run'] },

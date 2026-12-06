@@ -1,5 +1,5 @@
 /**
- * What the 2D canvas shows of its wires as elements: the input ports down a card's left side, the popover of an empty
+ * What the canvas shows of its wires as elements: the input ports down a card's left side, the popover of an empty
  * port, and the label in the middle of the wire hovered or selected. The wires themselves are drawn by `Wires`.
  */
 import { modelBlocker, rolesFor, type Role } from '@picreation/kernel/shared/image'
@@ -155,7 +155,7 @@ export function PortPopover({
 
 /**
  * The labels in the middle of the wire selected and the wire hovered, over the canvas: each changes its wire's role or
- * strength or takes it away, as on the old canvas. `Wires` keeps them at the middles; pressing one selects its wire, so
+ * strength or takes it away. `Wires` keeps them at the middles; pressing one selects its wire, so
  * it stays while its menu is open.
  */
 export function WireLabels({ store, wires, tiers, select }: { store: Store; wires: Wires; tiers: CardTiers; select(id: string): void }) {

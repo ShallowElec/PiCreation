@@ -1,26 +1,17 @@
 /**
- * Everything that is not the canvas folds into one star in the bottom-left corner. A click unfolds a row of icons out
- * of it, and only another click on the star folds them back: every project (the library), undo and redo, back and
- * forward through the camera's history while they can go somewhere, the view (zoom, fits, groups, saved views), the
- * search, the agent, the queue, the places beside the canvas (the model library, whose icon counts the downloads,
- * engines and platforms, plugins, settings, and 成员 for a server's owner; places/Stage.tsx), the model sites, the
- * log, who else has the project open while anyone does, and what plugins place in menu `star.row`; most open a small
- * panel above the row, and the agent's
- * line (agent/PromptLine.tsx) takes the row's place. In a place the star leads back to the canvas, and so does any item
- * that acts on the canvas, before it acts. The row is that menu's entries in the
- * contributions index, the app's first (APP_MENUS), less what the page's token may not do. What must never be missed
- * stays visible folded: the way back out of depth, a pill beside the star for each remote machine being paid for by
- * the time (BillingPill.tsx), and a mark on the star while pictures are being made or have
- * failed, while a question waits for an answer in its card (ask/AskCard.tsx), or while a provider plugin an agent wrote
- * needs repair. The first page of a project just
- * imported shows above the row what it lacks (ImportNotice.tsx).
- *
- * On the 2D canvas (the `canvas2d` preference) the row's entries spread into clusters around the canvas, each by its
- * home (homes.ts), and the star keeps only the places. A rail at the left holds the tools (添加, 选择, 平移), the search,
- * the agent, liked only and the queue, undo and redo, and ⋯ for the rest, plugins' entries with it, opening its panels
- * beside it; the project is at the top left and the people and the money at the top right (TopClusters.tsx); the view
- * is the zoom pill's under the minimap (ViewMenu.tsx); the log is a part of 引擎与平台, whose icon counts its new
- * lines; and the agent's line grows along the bottom's middle.
+ * What is not the canvas sits in clusters around it, each entry of menu `star.row` (the app's first, APP_MENUS, then
+ * plugins', less what the page's token may not do) by its home (homes.ts). A rail at the left holds the tools (添加,
+ * 选择, 平移; the edit tools while a picture is edited), the search, the agent, liked only and the queue, undo and redo,
+ * and ⋯ for the rest, plugins' entries with it, opening its panels beside it. The project is at the top left and the
+ * people and the money at the top right (TopClusters.tsx); the view is the zoom pill's under the minimap (ViewMenu.tsx).
+ * The star in the bottom-left corner unfolds into the places beside the canvas (the model library, whose icon counts the
+ * downloads, engines and platforms, whose icon counts the log's new lines, plugins, settings, and 成员 for a server's
+ * owner; places/Stage.tsx); in a place it leads back to the canvas, and so does any entry that acts on the canvas,
+ * before it acts. What must never be missed stays visible: a pill for each remote machine being paid for by the time
+ * (BillingPill.tsx), and a mark on the star while a question waits for an answer in its card (ask/AskCard.tsx), a
+ * provider plugin an agent wrote needs repair, or the server last chosen cannot be reached. The agent's line
+ * (agent/PromptLine.tsx) grows along the bottom's middle. The first page of a project just imported shows what it lacks
+ * (ImportNotice.tsx).
  */
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
@@ -35,7 +26,7 @@ import { AskCard } from '../ask/AskCard'
 import { fit, toWorld } from '../canvas/camera'
 import { nodeRect } from '../canvas/geometry'
 import { Mount } from '../canvas/Mount'
-import { useNavigation, type Navigation } from '../canvas/navigation'
+import { type Navigation } from '../canvas/navigation'
 import { useView, type View } from '../canvas/view'
 import { CANVAS, PLACE_NAMES, placeAt, reopen, type Away } from '../places/places'
 import { backToLocal, servers, shell } from '../shell'
@@ -53,19 +44,18 @@ import { DeliveryHost, openDelivery } from './ExportCard'
 import { Flyout } from './Flyout'
 import { homeOf, type Home } from './homes'
 import { ImportNotice } from './ImportNotice'
-import { LogPanel } from './LogPanel'
 import { SearchPanel } from './SearchPanel'
+import { SitesFlyout } from './SitesFlyout'
 import { useServerTrouble } from './servers/Servers'
 import { ENGINE_LOGS } from './settings/Engine'
 import { SettingsText } from './settings/sections'
-import { SitesFlyout } from './SitesFlyout'
 import { PeopleCluster, presenceLabel, ProjectCluster } from './TopClusters'
-import { Item, ViewMenu, Zoomed } from './ViewMenu'
+import { Item } from './ViewMenu'
 
-/** The panels, each by the command of the row item that opens it. */
-type Panel = 'queue' | 'zoomMenu' | 'search' | 'logs' | 'sites' | 'more'
+/** The rail's panels, each by the command of the entry that opens it. */
+type Panel = 'queue' | 'search' | 'sites' | 'more'
 
-/** The 2D canvas's tools, as the rail shows them. */
+/** The tools, as the rail shows them. */
 const TOOLS = [
   { tool: 'select', label: '选择', command: 'selectTool', Icon: icon.Pointer },
   { tool: 'pan', label: '平移', command: 'panTool', Icon: icon.Hand },
@@ -108,10 +98,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const history = useStore(store, (s) => s.history)
   const open = useView(view, (v) => v.open !== null)
   const doc = useStore(store, (s) => s.doc)
-  const canBack = useNavigation(navigation, (n) => n.canBack)
-  const canForward = useNavigation(navigation, (n) => n.canForward)
   const keyOf = useKeyOf(store)
-  const canvas2d = useStore(store, (s) => s.preferences.canvas2d)
   const tool = useStore(store, (s) => s.tool)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const edited = useStore(store, (s) => s.edited)
@@ -121,7 +108,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const failed = shown.filter((r) => r.state === 'failed').length
   const asking = useStore(store, (s) => visibleAsks(s.asks, client).length > 0)
   const repair = useStore(store, (s) => s.plugins.plugins.some((p) => p.repair))
-  const starName = canvas2d ? '地方' : '菜单'
+  const starName = '地方'
   const serverTrouble = useServerTrouble(store)
   const onServer = useStore(store, (s) => s.server !== undefined)
   const starTip = asking
@@ -148,16 +135,14 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const openLogs = useStore(store, (s) => s.openLogs)
   useEffect(() => {
     if (!openLogs) return
-    // On the 2D canvas the log is the engines place's.
-    if (store.state.preferences.canvas2d) store.set({ place: ENGINE_LOGS })
-    else setPanel('logs')
-    store.set({ openLogs: false })
+    // The log is the engines place's.
+    store.set({ place: ENGINE_LOGS, openLogs: false })
   }, [openLogs, store])
   const closeAgent = useCallback(() => setAgentOpen(false), [])
   const agentField = useRef<HTMLInputElement>(null)
   const openAgent = useStore(store, (s) => s.openAgent)
   const openLine = useCallback(() => {
-    // The line grows where the row unfolds, so the row folds back first.
+    // The line is what is open then: the places fold back and the rail's panel closes.
     setUnfolded(false)
     setPanel(null)
     setAgentOpen(true)
@@ -174,8 +159,6 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const openSearch = useStore(store, (s) => s.openSearch)
   useEffect(() => {
     if (!openSearch) return
-    // On the 2D canvas the search is the rail's, and the row holds only the places.
-    if (!store.state.preferences.canvas2d) setUnfolded(true)
     setPanel('search')
     // Already open, the field takes the keys again; opening, it takes them once it is there.
     searchField.current?.focus()
@@ -184,7 +167,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
 
   const updates = useStore(store, (s) => s.updates)
   const unseenLogs = useStore(store, (s) => s.unseenLogs)
-  const newLogs = canvas2d && unseenLogs > 0
+  const newLogs = unseenLogs > 0
   const logMark = unseenLogs > 99 ? '99+' : String(unseenLogs)
   const downloads = useStore(store, (s) => s.downloads.downloads)
   const downloading = downloads.filter((d) => d.state === 'queued' || d.state === 'running' || d.state === 'verifying').length
@@ -223,11 +206,6 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       onClick: () => void act.redo(),
       disabled: !history.redo,
     },
-    // Shown only while they can go somewhere, as a browser's arrows would be greyed out.
-    ...(canBack && { back: { label: `后退 ${keyOf('back')}`, icon: <icon.ArrowBack />, onClick: () => navigation.back() } }),
-    ...(canForward && { forward: { label: `前进 ${keyOf('forward')}`, icon: <icon.ArrowForward />, onClick: () => navigation.forward() } }),
-    // The zoom joins the label in the row (Zoomed), so a zoom renders that button alone.
-    zoomMenu: { label: '视图', icon: <icon.Viewfinder />, onClick: () => toggle('zoomMenu'), on: panel === 'zoomMenu' },
     search: { label: `搜索 ${keyOf('search')}`, icon: <icon.Search />, onClick: () => toggle('search'), on: panel === 'search' },
     agent: { label: `让 Agent 做（${keyOf('agent')}）`, icon: <icon.Spark />, onClick: openLine, on: agentOpen },
     onlyLiked: {
@@ -266,7 +244,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       ...(downloading ? { mark: String(downloading) } : stalled ? { mark: '!' } : {}),
       ...(stalled ? { bad: true } : {}),
     },
-    // On the 2D canvas the place holds the log too, so it counts the log's new lines and opens at them.
+    // The place holds the log too, so it counts the log's new lines and opens at them.
     engines: {
       label: noBackend
         ? `${PLACE_NAMES.engines}：没有可用的引擎或平台`
@@ -285,14 +263,8 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       on: place === 'plugins',
       ...(repair ? { mark: '!' } : {}),
     },
+    // Pasting a model page's address and pairing the browser extension, which no place holds; under ⋯.
     sites: { label: '模型网站', icon: <icon.Globe />, onClick: () => toggle('sites'), on: panel === 'sites' },
-    logs: {
-      label: unseenLogs ? `引擎日志：${unseenLogs} 条新的提示或错误` : '引擎日志',
-      icon: <icon.Log />,
-      onClick: () => toggle('logs'),
-      on: panel === 'logs',
-      ...(unseenLogs ? { mark: logMark } : {}),
-    },
     presence: {
       label: presenceLabel(present),
       icon: <icon.People />,
@@ -370,15 +342,9 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const panels = (
     <>
       {panel === 'queue' && <QueuePanel store={store} view={view} close={close} />}
-      {panel === 'zoomMenu' && <ViewMenu store={store} view={view} navigation={navigation} close={close} />}
       {panel === 'sites' && (
         <Flyout close={close} size="wide">
           <SitesFlyout store={store} />
-        </Flyout>
-      )}
-      {panel === 'logs' && (
-        <Flyout close={close} size="log">
-          <LogPanel store={store} />
         </Flyout>
       )}
       {panel === 'more' && (
@@ -480,42 +446,16 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
         >
           <icon.Star size={22} />
         </button>
-        {open && !away && !canvas2d && (
-          <button className="icon-button" aria-label="回到画布" data-tip="回到画布 Esc" onClick={() => view.closeDepth()}>
-            <icon.Back />
-          </button>
-        )}
-        {/* On the 2D canvas they are the top right's, and the star's while a place hides the canvas's clusters. */}
-        {(!canvas2d || away) && <BillingPills store={store} />}
-        {(!canvas2d || away) && <ServerStatus store={store} />}
-        {!canvas2d && prompt}
+        {/* They are the top right's, and the star's while a place hides the canvas's clusters. */}
+        {away && <BillingPills store={store} />}
+        {away && <ServerStatus store={store} />}
         <div className={`unfold${unfolded ? ' shown' : ''}`} aria-hidden={!unfolded}>
-          {(canvas2d ? homes('places') : row).map((item, i) =>
-            item.key === 'search' && panel === 'search' && !carded ? (
-              <SearchPanel
-                key={item.key}
-                store={store}
-                navigation={navigation}
-                close={close}
-                label={item.label}
-                field={searchField}
-                style={{ '--i': i } as CSSProperties}
-              />
-            ) : item.key === 'zoomMenu' ? (
-              <Zoomed key={item.key} view={view}>
-                {(percent) => rowButton({ ...item, label: `${item.label} ${percent}%` }, i)}
-              </Zoomed>
-            ) : (
-              rowButton(item, i)
-            ),
-          )}
+          {homes('places').map((item, i) => rowButton(item, i))}
         </div>
-        {/* A question's card takes the place above the row where the panels open. */}
-        {!canvas2d && !carded && panels}
         {/* It stays through clicks elsewhere, unlike a panel: what the project lacks is read while it is set right. */}
         {!carded && !panel && !away && imported && <ImportNotice report={imported} close={() => setImported(null)} />}
       </div>
-      {canvas2d && !away && (
+      {!away && (
         <>
           <nav className="rail cluster" aria-label="工具">
             {railGroups.map((group, i) => [...group, <hr key={`end${i}`} />])}
@@ -534,7 +474,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
           <PeopleCluster store={store} people={homes('people')[0]?.label ?? null} />
         </>
       )}
-      {canvas2d && <div className="agent-dock">{prompt}</div>}
+      <div className="agent-dock">{prompt}</div>
       <DeliveryHost store={store} />
       {/* Outside the corner, which would draw it under the cards; a failure leaves its mark beside the star instead. */}
       <Mount id="canvas.screen.corner" store={store} tray={corner}>

@@ -11,14 +11,10 @@ vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
-it.each([
-  ['the old canvas', false, '星空背景'],
-  ['the 2D canvas, where the stars show on their own when it is off', true, '星空背景：始终显示'],
-])('names the star field’s switch, on its row and when read out, for what it does on %s', (_, canvas2d, name) => {
-  const preferences: Preferences = { ...defaultPreferences('1.0.0'), canvas2d }
+it('names the star field’s switch, on its row and when read out, for what it does: keep the stars always', () => {
+  const preferences: Preferences = defaultPreferences('1.0.0')
   const store = new Store({ runs: [], app: { version: '1.0.0' }, preferences } as unknown as Session, { state: 'idle' })
   const page = mount(<Motion store={store} />)
-  expect(page.text()).toContain(name)
-  expect(page.text().includes('始终显示')).toBe(canvas2d)
-  expect(page.said()).toContain(name)
+  expect(page.text()).toContain('星空背景：始终显示')
+  expect(page.said()).toContain('星空背景：始终显示')
 })

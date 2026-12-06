@@ -1,6 +1,6 @@
 import type { ProjectDocument } from '@picreation/core'
 import { readImage, roles, type Role } from '@picreation/kernel/shared/image'
-import { useCallback, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
+import { useCallback, useRef, useState, type RefObject } from 'react'
 import * as act from '../../actions'
 import { holds, type Store } from '../../store'
 import { pinch, toWorld, type Point, type Rect } from '../camera'
@@ -25,7 +25,7 @@ type Gesture =
 
 /** Controls with clicks of their own: the canvas neither captures the pointer there nor treats a double-click as its own. */
 const UI =
-  'button, input, textarea, select, label, .below, .bar, .ghost, .flyout, .corner, .pulled, .edge-chip, .menu, .frame-name, .minimap, .zoom-cluster, .edit-bar, .edit-tool, .compare, .review, .scrub, .inspector, .add-panel, .context-menu, .focus-card, .focus-groups'
+  'button, input, textarea, select, label, .bar, .ghost, .flyout, .corner, .edge-chip, .menu, .frame-name, .minimap, .zoom-cluster, .edit-bar, .edit-tool, .compare, .review, .scrub, .inspector, .add-panel, .context-menu, .focus-card, .focus-groups'
 /** How close, in screen pixels, an edge has to come to another's to snap to it. */
 const SNAP_EDGE = 8
 /** The last part of a pan drag, in ms, whose speed the canvas keeps when let go. */
@@ -94,11 +94,6 @@ export function useGesture(): GestureState {
   return { gesture, gestureRef, track, follow, subscribe, marquee, pointer }
 }
 
-/** What a dragged picture lines up with, while one is dragged: re-renders only its caller, and only when they change. */
-export function useGuides({ subscribe, gestureRef }: GestureState): Guide[] | null {
-  return useSyncExternalStore(subscribe, () => (gestureRef.current?.kind === 'move' ? gestureRef.current.guides : null))
-}
-
 interface Gestures {
   state: GestureState
   store: Store
@@ -116,26 +111,22 @@ interface Gestures {
   finishDraft(start: boolean): Promise<void>
   startDraft(at: Point, inputs?: act.Draft['inputs']): void
   enterEdit(id: string): void
-  /** On the 2D canvas, opens picture `id`'s focus view, as a double-click on its media does. */
-  focus?(id: string): void
-  focusLayer(i: number): void
+  /** Opens picture `id`'s focus view, as a double-click on its media does. */
+  focus(id: string): void
   scene: Scene
   setSelection(ids: ReadonlySet<string>): void
   setEdgeSelected(id: string | null): void
   landing: Sockets['landing']
-  /** The 2D canvas's wire under screen point `at`, which no element stands for; null when none is. */
-  wireAt?(at: Point): string | null
+  /** The wire under screen point `at`, which no element stands for; null when none is. */
+  wireAt(at: Point): string | null
   dragOut: Pick<BringIn, 'armDragOut' | 'releaseDragSource'>
   /**
-   * The 2D canvas's right-click: the right button let go where it was pressed, or a finger held still and lifted, at
-   * screen point `at` on `target`. Without it the right button only pans.
+   * The right-click: the right button let go where it was pressed, or a finger held still and lifted, at screen point
+   * `at` on `target`.
    */
-  contextMenu?(at: Point, target: Element): void
-  /**
-   * The 2D canvas's wire from picture `from` let go on empty canvas at screen point `at`, a new picture's place being
-   * `world`; without it, a new picture starts there.
-   */
-  wireDropped?(at: Point, from: string, world: Point): void
+  contextMenu(at: Point, target: Element): void
+  /** A wire from picture `from` let go on empty canvas at screen point `at`, a new picture's place being `world`. */
+  wireDropped(at: Point, from: string, world: Point): void
 }
 
 /** How far, in screen pixels, the right button may move and still be a click rather than a pan. */
@@ -147,7 +138,7 @@ const CLICK_SLOP = 4
  */
 export function usePointerGestures(input: Gestures) {
   const { state, store, view, doc, rootRef, local, projects, placed, space, editingRef, draftRef } = input
-  const { finishDraft, startDraft, enterEdit, focus, focusLayer, scene, setSelection, setEdgeSelected, landing, wireAt, dragOut } = input
+  const { finishDraft, startDraft, enterEdit, focus, scene, setSelection, setEdgeSelected, landing, wireAt, dragOut } = input
   const { items, cards, frames, byId, cardById, frameById, membersOfFrame, hidden, index, selected } = scene
   const { gestureRef, track, follow, pointer } = state
   /** The fingers on the canvas, two at most, in the order they went down. */
@@ -169,8 +160,7 @@ export function usePointerGestures(input: Gestures) {
     const target = e.target as Element
     if (target.closest(UI)) return
     const touch = e.pointerType === 'touch'
-    contextPress.current =
-      input.contextMenu && !projects.shown && (e.button === 2 || (touch && e.isPrimary)) ? { at: local(e), t: e.timeStamp, touch } : null
+    contextPress.current = !projects.shown && (e.button === 2 || (touch && e.isPrimary)) ? { at: local(e), t: e.timeStamp, touch } : null
     if (e.pointerType === 'touch') {
       // The first finger down while no other is: any finger still listed lifted where the canvas did not hear it.
       if (e.isPrimary) fingers.clear()
@@ -209,14 +199,12 @@ export function usePointerGestures(input: Gestures) {
     }
     const at = local(e)
     if (view.open) {
-      const layerEl = target.closest('[data-layer]')
-      if (layerEl) focusLayer(Number(layerEl.getAttribute('data-layer')))
-      else view.closeDepth()
+      view.closeDepth()
       return
     }
     // Editing one picture, the canvas only moves: the picture's own tools take the pointer before it gets here. The pan
-    // tool pans from anywhere, as a design tool's hand does; the old canvas has no tools, whatever was picked on the 2D one.
-    const panTool = store.state.preferences.canvas2d && store.state.tool === 'pan'
+    // tool pans from anywhere, as a design tool's hand does.
+    const panTool = store.state.tool === 'pan'
     const panning = space.current || editingRef.current || panTool
     if (e.button === 1 || e.button === 2 || (e.button === 0 && panning)) {
       e.preventDefault()
@@ -257,8 +245,8 @@ export function usePointerGestures(input: Gestures) {
       return
     }
     const onNode = target.closest('[data-node]')?.getAttribute('data-node')
-    // A wire on the 2D canvas is drawn under the frames, but a press on it takes it rather than the frame round it.
-    const edge = onNode ? null : (target.closest('[data-edge]')?.getAttribute('data-edge') ?? wireAt?.(at))
+    // A wire is drawn under the frames, but a press on it takes it rather than the frame round it.
+    const edge = onNode ? null : (target.closest('[data-edge]')?.getAttribute('data-edge') ?? wireAt(at))
     if (edge) {
       setEdgeSelected(edge)
       setSelection(NOTHING)
@@ -352,7 +340,7 @@ export function usePointerGestures(input: Gestures) {
       ]
       const snapped = box && !(e.metaKey || e.ctrlKey) ? snap({ ...box, x: box.x + raw.x, y: box.y + raw.y }, others, SNAP_EDGE / z) : null
       const guides = snapped?.guides ?? []
-      // The same guides kept as they were, so what draws them (useGuides) is not rendered again for nothing.
+      // The same guides kept as they were, so what draws them (BarsLayer's Guides) does not draw them again for nothing.
       follow({
         ...g,
         moved,
@@ -376,9 +364,9 @@ export function usePointerGestures(input: Gestures) {
       })
     } else if (g.kind === 'link') {
       const next = { ...g, at: toWorld(view.camera, at), ...landing(g.from, at, e.clientX, e.clientY, g.rewire) }
-      // The 2D canvas draws the wire itself from the press as it is; the canvas renders only for what lights the ports,
-      // the card it lands on and the port.
-      if (store.state.preferences.canvas2d && next.target === g.target && next.zone === g.zone) follow(next)
+      // The ground draws the wire itself from the press as it is; the canvas renders only for what lights the ports, the
+      // card it lands on and the port.
+      if (next.target === g.target && next.zone === g.zone) follow(next)
       else track(next)
     }
   }
@@ -400,7 +388,7 @@ export function usePointerGestures(input: Gestures) {
     contextPress.current = null
     // A finger has to be held as long as a long press; the right button opens the menu as it is let go.
     if (held && (!held.touch || press(held, up) === 'held')) {
-      input.contextMenu?.(held.at, document.elementFromPoint(e.clientX, e.clientY) ?? (e.target as Element))
+      input.contextMenu(held.at, document.elementFromPoint(e.clientX, e.clientY) ?? (e.target as Element))
     }
     if (!finger?.down || press(finger.down, up) !== 'tap') return
     const before = lastTap.current
@@ -450,11 +438,9 @@ export function usePointerGestures(input: Gestures) {
       const at = local(e)
       if (g.target) void act.connect(store, g.from, g.target, g.zone)
       else if (Math.hypot(at.x - g.start.x, at.y - g.start.y) > 24) {
-        // Let go on empty canvas: a new picture starts there, fed by this one; on the 2D canvas, the add panel asks what.
+        // Let go on empty canvas: the add panel asks what to make there, fed by this one.
         const world = toWorld(view.camera, at)
-        const beside = { x: world.x + act.NODE_SIZE / 2 + 8 / view.camera.z, y: world.y }
-        if (input.wireDropped) return input.wireDropped(at, g.from, beside)
-        startDraft(beside, [{ from: g.from, role: 'reference' }])
+        input.wireDropped(at, g.from, { x: world.x + act.NODE_SIZE / 2 + 8 / view.camera.z, y: world.y })
       }
     }
   }
@@ -475,9 +461,9 @@ export function usePointerGestures(input: Gestures) {
     }
     const id = target.closest('[data-node]')?.getAttribute('data-node')
     const p = id ? readImage(doc.nodes[id]) : null
-    // A card has nothing to edit; a picture opens to edit when a step can edit it (enterEdit). On the 2D canvas a
-    // double-click on its media looks into it, and E edits it.
-    if (id && p && focus && target.closest('.card2d-media')) focus(id)
+    // A double-click on a picture's media looks into it; elsewhere on it, it opens to edit when a step can edit it
+    // (enterEdit). A card of another node has nothing to edit.
+    if (id && p && target.closest('.card2d-media')) focus(id)
     else if (id && p) enterEdit(id)
     else if (!id) startDraft(toWorld(view.camera, local(e)))
   }

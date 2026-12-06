@@ -1,15 +1,70 @@
 /**
- * The ports of the 2D canvas's node cards and the wires between them (the `canvas2d` preference): where a port is, how
- * a wire runs and where a dragged one lands, and the wires themselves, drawn on the ground's one screen canvas under the
- * cards and hit-tested here, so no element stands for a wire and a pan or a drag renders nothing.
+ * The ports of the node cards and the wires between them: where a port is, how a wire runs and where a dragged one
+ * lands, and the wires themselves, drawn on the ground's one screen canvas under the cards and hit-tested here, so no
+ * element stands for a wire and a pan or a drag renders nothing.
  */
 import type { ProjectDocument } from '@picreation/core'
 import { roles, type Role } from '@picreation/kernel/shared/image'
+import type { Draft } from '../actions'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { toScreen, toWorld, type Camera, type Point, type Rect } from './camera'
 import { intersects, slot } from './geometry'
-import type { Line } from './layers/EdgesLayer'
 import type { Tier } from './lod'
+
+/** A line as drawn: a real one between two pictures, or one that will feed the picture being drafted. */
+export interface Line {
+  id: string
+  from: string
+  to: string
+  a: Rect
+  b: Rect
+  /** What the line is drawn between: `from` and `to`, or the folded frames they are in. */
+  ends: readonly [string, string]
+  role: Role
+  real: boolean
+}
+
+/**
+ * The lines to draw: the document's, and the ones into the draft. A line to a picture in a folded frame ends at the
+ * frame; a line within one is not drawn.
+ */
+export function lines(
+  doc: ProjectDocument,
+  hidden: ReadonlyMap<string, string>,
+  rectOf: (id: string) => Rect | null,
+  draft: Draft | null,
+  ghost: Rect | null,
+): Line[] {
+  return [
+    ...Object.values(doc.edges).flatMap((edge) => {
+      if (hidden.has(edge.from.node) && hidden.get(edge.from.node) === hidden.get(edge.to.node)) return []
+      const ends = [hidden.get(edge.from.node) ?? edge.from.node, hidden.get(edge.to.node) ?? edge.to.node] as const
+      const a = rectOf(ends[0])
+      const b = rectOf(ends[1])
+      const role = roles.find((r) => r === edge.to.port)
+      return a && b && role ? [{ id: edge.id, from: edge.from.node, to: edge.to.node, a, b, ends, role, real: true }] : []
+    }),
+    ...(draft && ghost
+      ? draft.inputs.flatMap((input) => {
+          const a = rectOf(input.from)
+          return a
+            ? [
+                {
+                  id: `draft-${input.from}`,
+                  from: input.from,
+                  to: '',
+                  a,
+                  b: ghost,
+                  ends: [input.from, ''] as const,
+                  role: input.role,
+                  real: false,
+                },
+              ]
+            : []
+        })
+      : []),
+  ]
+}
 
 /** World px from a card's edge to its ports' centres. */
 const PORT_OUT = 14
@@ -179,7 +234,7 @@ export interface WireTokens {
 }
 
 /**
- * The wires of the 2D canvas. The canvas sets what they are drawn from on each render, the ground paints them under the
+ * The wires between nodes. The canvas sets what they are drawn from on each render, the ground paints them under the
  * cards on the same screen canvas as its dots, and hovering, a click and a mid-label ask here what wire is where.
  */
 export class Wires {

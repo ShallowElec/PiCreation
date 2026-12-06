@@ -1,7 +1,7 @@
 import type { Role } from '@picreation/kernel/shared/image'
 import { expect, it } from 'vitest'
 import type { Camera, Rect } from './camera'
-import type { Line } from './layers/EdgesLayer'
+import type { Line } from './wires'
 import {
   inputPort,
   inputsByNode,

@@ -18,7 +18,7 @@ const TOOLS: { tool: RailTool; label: string; command?: KeyCommand; Icon: () => 
 ]
 
 /**
- * The tool rail's middle while a picture is edited on the 2D canvas, as an image editor's tool bar: the ways to draw a
+ * The tool rail's middle while a picture is edited, as an image editor's tool bar: the ways to draw a
  * mask, the crop and the extended edges for a picture, the trim for a video. Each works on the step whose tool it is,
  * which it chooses, or adds where the picture has none; one that cannot be used shows why, in its place.
  */

@@ -2,6 +2,7 @@ import { act, useRef } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mount } from '../../fakeDom'
 import type { Rect } from '../camera'
+import { FOCUS_SWING } from '../flight'
 import { View } from '../view'
 import { useCameraBinding } from './useCameraBinding'
 
@@ -67,9 +68,8 @@ function canvas() {
       rootRef: useRef(root as unknown as HTMLDivElement),
       worldRef: useRef(world as unknown as HTMLDivElement),
       itemsRef: useRef(items),
-      byId: items,
       projectsRef,
-      layers: 3,
+      focus: null,
     })
     return null
   }
@@ -80,7 +80,7 @@ function canvas() {
 it('makes the canvas a 3D scene from the frame before the camera turns into a picture until it has turned back out', () => {
   const { view, root } = canvas()
   expect(root.has('in-depth')).toBe(false)
-  act(() => view.openDepth('p', 1))
+  act(() => view.openFocus('p', FOCUS_SWING))
   expect(root.has('in-depth')).toBe(true)
   frames(20)
   expect(view.open?.depth).toBe(1)

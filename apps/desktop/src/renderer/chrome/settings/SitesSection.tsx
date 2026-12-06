@@ -16,8 +16,8 @@ import { CredentialRow } from './pluginFields'
 import { Group, Row } from './primitives'
 
 /**
- * One site: 打开网站, its token when its rule signs in with one, and 清除登录. The site opens here as well as from the ✦
- * row's 模型网站, so the tab that lists the sites by name is not a dead end.
+ * One site: 打开网站, its token when its rule signs in with one, and 清除登录. The site opens here as well as from ⋯'s
+ * 模型网站, so the tab that lists the sites by name is not a dead end.
  */
 export function SiteLogin({ site, token }: { site: SiteShellRule; token: CredentialInfo | undefined }) {
   const help = site.token?.help
