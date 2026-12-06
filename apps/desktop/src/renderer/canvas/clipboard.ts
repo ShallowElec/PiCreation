@@ -1,9 +1,10 @@
 /**
  * Pictures on the clipboard: what ⌘C puts there and ⌘V reads back, as JSON text, so a copy survives switching
- * projects. The connections among the copied pictures go with them; connections to pictures left behind do not.
+ * projects. The connections among the copied pictures go with them; connections to pictures left behind do not, so a
+ * picture copied without the text that gives it its description carries that description in its own recipe instead.
  */
 import type { ProjectDocument } from '@picreation/core'
-import { ASSET_ID, readImage } from '@picreation/kernel/shared/image'
+import { ASSET_ID, promptSource, readImage, runRecipe } from '@picreation/kernel/shared/image'
 import type { Point } from './camera'
 import { bounds, nodeRect } from './geometry'
 
@@ -23,7 +24,12 @@ export function copy(doc: ProjectDocument, ids: Iterable<string>, project: strin
     project,
     nodes: [...chosen].flatMap((id) => {
       const node = doc.nodes[id]
-      return node ? [{ key: id, type: node.type, position: node.position, params: node.params }] : []
+      if (!node) return []
+      const recipe = readImage(node)?.recipe
+      const source = promptSource(doc, id)
+      const params =
+        recipe && source && !chosen.has(source.edge.from.node) ? { ...node.params, recipe: runRecipe(doc, id, recipe) } : node.params
+      return [{ key: id, type: node.type, position: node.position, params }]
     }),
     edges: Object.values(doc.edges)
       .filter((e) => chosen.has(e.from.node) && chosen.has(e.to.node))

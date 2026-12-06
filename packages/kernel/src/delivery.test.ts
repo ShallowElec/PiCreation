@@ -8,7 +8,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createKernel, type Kernel } from './kernel'
 import type { BackendInfo, RunState } from './shared/api'
 import { NAMING, type ExportOptions } from './shared/delivery'
-import { defaultRecipe, fitChange, fitRecipe, IMAGE, inputEdges, readImage, type ImageParams, type Recipe } from './shared/image'
+import { defaultRecipe, fitChange, fitRecipe, IMAGE, inputEdges, PROMPT, readImage, type ImageParams, type Recipe } from './shared/image'
+import { TEXT, TEXT_OUT } from './shared/text'
 import { importRecipes, recipeFile } from './shared/recipe'
 
 let dir = ''
@@ -256,6 +257,19 @@ describe('recipe files', () => {
     expect(inputEdges(after, a2 ?? '')).toEqual([])
     expect(file?.pictures[0]?.inputs).toEqual([{ role: 'control', name: '外面' }])
     expect(file?.pictures[0]?.model).toEqual({ id: 'moss-image', name: 'MOSS Image' })
+  })
+
+  it('carry the description a text gives a picture, not the one under it', async () => {
+    const a = await picture('甲', recipe('甲自己的描述', 2))
+    const made = await kernel.execute({
+      command: 'node.create',
+      args: { type: TEXT, position: { x: -400, y: 0 }, params: { name: '文本 1', text: '雪中灯塔' } },
+    })
+    if (!made.ok) throw new Error(made.message)
+    const text = (made.result as { id: string }).id
+    await kernel.execute({ command: 'edge.connect', args: { from: { node: text, port: TEXT_OUT }, to: { node: a, port: PROMPT } } })
+    const file = recipeFile((await kernel.session()).document, [a], [], maskOnly)
+    expect(file?.pictures[0]?.recipe.prompt).toBe('雪中灯塔')
   })
 
   it('carry a model named by its file’s hash, with its name, so a machine whose backends lack it finds the file by the hash', async () => {

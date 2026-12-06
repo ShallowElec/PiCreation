@@ -1,5 +1,9 @@
+import type { ProjectDocument } from '@picreation/core'
+import type { BackendInfo } from '@picreation/kernel/shared/api'
+import { defaultRecipe, IMAGE, type ImageParams } from '@picreation/kernel/shared/image'
+import { TEXT } from '@picreation/kernel/shared/text'
 import { describe, expect, it } from 'vitest'
-import { assetsOf, type Copied } from './clipboard'
+import { assetsOf, copy, type Copied } from './clipboard'
 
 const file = (c: string, ext = 'png') => `${c.repeat(64)}.${ext}`
 const copied = (params: Record<string, unknown>): Copied => ({
@@ -36,4 +40,22 @@ describe('the files a copied picture brings along', () => {
   ])('include %s', (_, params, files) => {
     expect(assetsOf(copied(params)).sort()).toEqual(files.sort())
   })
+})
+
+it.each([
+  ['without the text keeps the text’s description in its own recipe', ['p'], '雾中灯塔'],
+  ['with the text keeps its own description under the text', ['p', 't'], '旧的描述'],
+])('a picture a text describes copied %s', (_, ids, prompt) => {
+  const backend = { models: [], runsOn: {}, backends: [] } as unknown as BackendInfo
+  const recipe = defaultRecipe({ model: 'a', tier: 'high', width: 64, height: 64, count: 1 }, backend, '旧的描述')
+  const params: ImageParams = { name: '灯塔', recipe, results: [], current: 0, size: 256, steps: [], outputs: {} }
+  const doc = {
+    nodes: {
+      p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params },
+      t: { id: 't', type: TEXT, position: { x: -400, y: 0 }, params: { name: '文本 1', text: '雾中灯塔' } },
+    },
+    edges: { e: { id: 'e', from: { node: 't', port: 'text' }, to: { node: 'p', port: 'prompt' } } },
+  } as unknown as ProjectDocument
+  const copied = copy(doc, ids, '/here')
+  expect((copied?.nodes.find((n) => n.key === 'p')?.params as ImageParams).recipe?.prompt).toBe(prompt)
 })
