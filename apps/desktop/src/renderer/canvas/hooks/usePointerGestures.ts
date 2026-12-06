@@ -25,7 +25,7 @@ type Gesture =
 
 /** Controls with clicks of their own: the canvas neither captures the pointer there nor treats a double-click as its own. */
 const UI =
-  'button, input, textarea, select, label, .below, .bar, .ghost, .flyout, .corner, .pulled, .edge-chip, .menu, .frame-name, .minimap, .zoom-cluster, .edit-bar, .edit-tool, .compare, .review, .scrub, .inspector, .add-panel, .context-menu'
+  'button, input, textarea, select, label, .below, .bar, .ghost, .flyout, .corner, .pulled, .edge-chip, .menu, .frame-name, .minimap, .zoom-cluster, .edit-bar, .edit-tool, .compare, .review, .scrub, .inspector, .add-panel, .context-menu, .focus-card, .focus-groups'
 /** How close, in screen pixels, an edge has to come to another's to snap to it. */
 const SNAP_EDGE = 8
 /** The last part of a pan drag, in ms, whose speed the canvas keeps when let go. */
@@ -116,6 +116,8 @@ interface Gestures {
   finishDraft(start: boolean): Promise<void>
   startDraft(at: Point, inputs?: act.Draft['inputs']): void
   enterEdit(id: string): void
+  /** On the 2D canvas, opens picture `id`'s focus view, as a double-click on its media does. */
+  focus?(id: string): void
   focusLayer(i: number): void
   scene: Scene
   setSelection(ids: ReadonlySet<string>): void
@@ -145,7 +147,7 @@ const CLICK_SLOP = 4
  */
 export function usePointerGestures(input: Gestures) {
   const { state, store, view, doc, rootRef, local, projects, placed, space, editingRef, draftRef } = input
-  const { finishDraft, startDraft, enterEdit, focusLayer, scene, setSelection, setEdgeSelected, landing, wireAt, dragOut } = input
+  const { finishDraft, startDraft, enterEdit, focus, focusLayer, scene, setSelection, setEdgeSelected, landing, wireAt, dragOut } = input
   const { items, cards, frames, byId, cardById, frameById, membersOfFrame, hidden, index, selected } = scene
   const { gestureRef, track, follow, pointer } = state
   /** The fingers on the canvas, two at most, in the order they went down. */
@@ -473,8 +475,10 @@ export function usePointerGestures(input: Gestures) {
     }
     const id = target.closest('[data-node]')?.getAttribute('data-node')
     const p = id ? readImage(doc.nodes[id]) : null
-    // A card has nothing to edit; a picture opens to edit when a step can edit it (enterEdit).
-    if (id && p) enterEdit(id)
+    // A card has nothing to edit; a picture opens to edit when a step can edit it (enterEdit). On the 2D canvas a
+    // double-click on its media looks into it, and E edits it.
+    if (id && p && focus && target.closest('.card2d-media')) focus(id)
+    else if (id && p) enterEdit(id)
     else if (!id) startDraft(toWorld(view.camera, local(e)))
   }
 

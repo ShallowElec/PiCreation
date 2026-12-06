@@ -5,7 +5,7 @@
  * button. Every gesture has a key or a visible control too. A page whose token may not edit pans, zooms, selects, opens
  * and compares, and nothing it does changes the project.
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { connectBlocker, freshness, readImage, runnableModels } from '@picreation/kernel/shared/image'
 import type { Cell } from '@picreation/kernel/shared/sweep'
@@ -18,6 +18,8 @@ import { useEditSteps, useKeymap, useWhenContext } from '../registry'
 import { useNarrow } from '../narrow'
 import { holds, useStore, type Store } from '../store'
 import { PERSPECTIVE, toScreen, toWorld, type Point } from './camera'
+import { focusState, HISTORY } from './focus'
+import { FocusBar, FocusScene, focusKeysOf, useFocusView } from './FocusScene'
 import { bounds, intersects } from './geometry'
 import { AddPanel, ContextMenu, PANEL } from './AddPanel'
 import { masking } from './EditLayer'
@@ -182,6 +184,17 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   }, [quiet])
 
   const layers = useDetailLayers(store).length
+  // The 2D canvas's focus view of the picture open in depth, built ahead while a picture is selected on its own and kept
+  // while it is edited from there, so opening it has nothing left to render. A phone keeps the old details, as the bar's
+  // tabs.
+  const inspectorShown = useStore(store, (s) => !s.inspectorFolded)
+  const held = canvas2d && !narrow ? focusState(openNode, editing, !draft && !comparing && !review ? solo : null) : null
+  const focusId = held?.id ?? null
+  const focus = useFocusView({ store, view, doc, id: focusId, rect: focusId ? restOf(focusId) : null, inspector: inspectorShown })
+  // The focus view shows while its picture is open, flattening into the editor too; its keys, bar and inspector are
+  // there only until the editor takes over.
+  const looking = focus !== null && !!held?.open
+  const inFocus = looking && !editing
   const { local, center } = useCameraBinding({
     view,
     rootRef,
@@ -190,6 +203,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     byId,
     projectsRef,
     layers,
+    focus: focus?.frame ?? null,
   })
 
   const edit = useEditMode({
@@ -217,7 +231,16 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     [actions],
   )
 
-  const { pulled, back, focusLayer } = useDepthCards({ view, openNode, layer, layers })
+  const { pulled, back, focusLayer: stackLayer } = useDepthCards({ view, openNode, layer, layers })
+  // The keys, the wheel and the pointer of the focus view, which the old canvas's stack shares: they act on what is open.
+  const focusKeys = inFocus ? focusKeysOf(focus, { mayEdit, edit: enterEdit }) : null
+  const focusKeysRef = useRef(focusKeys)
+  focusKeysRef.current = focusKeys
+  // The wheel steps a layer along the stack from the open one (layer 0 in a focus view): there, a card along the group.
+  const focusLayer = useCallback(
+    (i: number) => (focusKeysRef.current ? focusKeysRef.current.step(i > 0 ? 1 : -1, HISTORY) : stackLayer(i)),
+    [stackLayer],
+  )
   // A window that turns into a phone's shows the details as the bar's tabs, so a stack open in depth folds back.
   useEffect(() => {
     if (narrow) view.closeDepth()
@@ -322,6 +345,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     setEdgeSelected,
     setSelection,
     focusLayer,
+    focus: focusKeys,
     runPicture,
     openDepth,
     edit: enterEdit,
@@ -413,6 +437,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     ...(canvas2d && {
       contextMenu: (at: Point, target: Element) => plain() && adding.context(at, target),
       wireDropped: (at: Point, from: string, world: Point) => adding.add(at, { from: 'output', node: from }, world),
+      focus: openDepth,
     }),
   })
 
@@ -444,9 +469,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     }),
   )
   const link = gesture?.kind === 'link' ? gesture : null
-  // The 2D canvas's toolbar and inspector stand for the selection on the canvas; the depth view, an edit, a comparison,
-  // a review, the library and a new picture's bar have their own.
-  const depthView = useStore(store, (s) => s.preferences.depthView)
+  // The 2D canvas's toolbar and inspector stand for the selection on the canvas; an edit, a comparison, a review, the
+  // library and a new picture's bar have their own. A focus view's inspector is its picture's, or its chosen card's.
   const selectionShown = canvas2d && !openNode && !editing && !comparing && !review && !projects.shown && !draft
   const pictures = [...selected].filter((id) => byId.has(id) && !hidden.has(id))
   const frame = soloFrame ? frameById.get(soloFrame) : undefined
@@ -455,17 +479,22 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     const rect = restOf(id)
     return rect && cardBox(rect, tiers.of(id) ?? 'full')
   }
-  const inspected: Inspected | null = !selectionShown
-    ? null
-    : solo
-      ? { kind: 'picture', id: solo }
-      : frame
-        ? { kind: 'frame', id: frame.node.id, name: frame.f.name, members }
-        : pictures.length >= 2
-          ? { kind: 'pictures', ids: pictures }
-          : null
+  const focusCard = inFocus && focus.choice ? focus.groups[focus.choice.group]?.cards[focus.choice.card] : undefined
+  const inspected: Inspected | null = inFocus
+    ? focusCard && focusCard.kind !== 'plugin'
+      ? { kind: 'focus', id: focus.id, card: focusCard }
+      : { kind: 'picture', id: focus.id }
+    : !selectionShown
+      ? null
+      : solo
+        ? { kind: 'picture', id: solo }
+        : frame
+          ? { kind: 'frame', id: frame.node.id, name: frame.f.name, members }
+          : pictures.length >= 2
+            ? { kind: 'pictures', ids: pictures }
+            : null
   const toolbar =
-    gesture || !inspected ? null : inspected.kind === 'picture' ? (
+    gesture || !inspected || inFocus ? null : inspected.kind === 'picture' ? (
       <SelectionToolbar view={view} box={() => cardOf(inspected.id)}>
         <PictureTools
           store={store}
@@ -473,7 +502,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
           verbs={{
             variant: () => variant(inspected.id),
             draw: () => drawFrom(inspected.id),
-            ...(depthView && { focus: () => openDepth(inspected.id) }),
+            focus: () => openDepth(inspected.id),
             ...(canEdit(inspected.id) && { edit: () => enterEdit(inspected.id) }),
           }}
         />
@@ -607,6 +636,17 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 found={found}
                 picks={picks}
               />
+              {focus && (
+                <FocusScene
+                  store={store}
+                  doc={doc}
+                  focus={focus}
+                  open={looking}
+                  leaving={!!held?.leaving}
+                  kinds={steps}
+                  more={() => reviewing.commands.open([focus.id])}
+                />
+              )}
             </Mount>
             <Mount id="canvas.world.adornments" store={store} tray={markTray}>
               {!canvas2d && <EdgeEnds edges={edges} link={link} depth={!!openNode} />}
@@ -655,6 +695,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       <div ref={setDock} className="bar-dock" />
       {wiresShown && <WireLabels store={store} wires={wires} tiers={tiers} select={setEdgeSelected} />}
       {toolbar}
+      {inFocus && <FocusBar focus={focus} />}
       {inspected && (
         <Inspector
           store={store}
@@ -665,9 +706,16 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
           setPicks={(id, also) => setPicks((p) => ({ ...p, [id]: also }))}
           sweep={sweep}
           deselect={() => {
+            // In a focus view, from a card chosen back to the picture, and from the picture back to the canvas.
+            if (inFocus) {
+              if (focus.choice) focus.choose(null)
+              else view.closeDepth()
+              return
+            }
             setSelection(NOTHING)
             setEdgeSelected(null)
           }}
+          {...(inFocus && { editStep: (step: string) => enterEdit(focus.id, step) })}
         />
       )}
       {popped && popRect && (

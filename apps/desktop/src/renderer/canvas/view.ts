@@ -14,6 +14,11 @@ export interface Open {
   focus: number
   /** The layer the camera is on or sliding to. */
   layer: number
+  /**
+   * The canvas's camera, when the camera behind the open picture is another: once fully open the camera moves back to
+   * it unseen, and closing before then takes the camera back to it.
+   */
+  back?: Camera
 }
 
 /** A picture or frame flashing once to say "here": `n` tells one flash of the same thing from the next. */
@@ -213,11 +218,14 @@ export class View {
   /**
    * Swings the camera into a picture's depth, facing `layer`, or back out of it. The canvas hears that the picture is
    * open a frame before the camera starts to turn, so its 3D scene and cards are built while it still looks flat.
+   * `back` is the canvas's camera when the camera now is another, such as an edit's: see `Open.back`.
    */
-  openDepth(node: string, layer: number, ms = 460): void {
+  openDepth(node: string, layer: number, ms = 460, back?: Camera): void {
     cancelAnimationFrame(this.#slide)
-    const start = this.open?.node === node ? this.open.depth : 0
-    this.open = { node, depth: start, focus: layer, layer }
+    const again = this.open?.node === node ? this.open : null
+    const start = again?.depth ?? 0
+    const behind = back ?? again?.back
+    this.open = { node, depth: start, focus: layer, layer, ...(behind && { back: behind }) }
     this.#emit()
     this.#tween(
       ms * (1 - start),
@@ -225,6 +233,12 @@ export class View {
       () => start,
       (from, k) => {
         if (this.open) this.open = { ...this.open, depth: from + (1 - from) * k }
+      },
+      () => {
+        if (!this.open?.back) return
+        const { node, depth, focus, layer, back } = this.open
+        this.camera = back
+        this.open = { node, depth, focus, layer }
       },
     )
   }
@@ -246,17 +260,24 @@ export class View {
     this.#slide = requestAnimationFrame(frame)
   }
 
-  closeDepth(ms = 340, now = false): void {
+  /**
+   * Swings the camera back out of the open picture's depth, onto the flat camera `onto` if given, else onto the canvas's
+   * camera behind it (`Open.back`), else staying where it is.
+   */
+  closeDepth(ms = 340, now = false, onto?: Camera): void {
     if (!this.open) return
     if (!now && this.beforeClose?.()) return
     cancelAnimationFrame(this.#slide)
     const start = this.open.depth
+    const from = this.camera
+    const to = onto ?? this.open.back
     this.#tween(
       ms * start,
       true,
       () => start,
-      (from, k) => {
-        if (this.open) this.open = { ...this.open, depth: from * (1 - k) }
+      (depth, k) => {
+        if (this.open) this.open = { ...this.open, depth: depth * (1 - k) }
+        if (to) this.camera = { x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k, z: from.z + (to.z - from.z) * k }
       },
       () => {
         this.open = null

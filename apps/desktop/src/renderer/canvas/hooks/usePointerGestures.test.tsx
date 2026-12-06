@@ -1,3 +1,4 @@
+import { IMAGE } from '@picreation/kernel/shared/image'
 import { act } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { mount } from '../../fakeDom'
@@ -76,7 +77,13 @@ function canvas(query: () => string[] = () => [], tool: 'select' | 'pan' = 'sele
         preventDefault: () => undefined,
       } as unknown as React.PointerEvent),
     )
-  return { view, said, send }
+  /** Double-clicks at `x`, `y` on an element that matches the selectors `on` says, with what each `getAttribute` gives. */
+  const doubleClick = (x: number, y: number, on: Record<string, string>) => {
+    const target = { closest: (selector: string) => (selector in on ? { getAttribute: () => on[selector] } : null) }
+    Object.assign(document, { elementFromPoint: () => target })
+    act(() => handlers?.onDoubleClick({ clientX: x, clientY: y, target } as unknown as React.MouseEvent))
+  }
+  return { view, said, send, doubleClick }
 }
 
 it('a pan of 300 moves renders the canvas only as it starts and ends, and moves the camera all the way', () => {
@@ -160,4 +167,24 @@ it('a wire let go on empty canvas of the 2D canvas asks what to add there instea
   send('onPointerUp', 200, 0)
   expect(dropped).toEqual([[200, 'a']])
   expect(drafts).toEqual([])
+})
+
+it.each([
+  ['on its media looks into it', { '[data-node]': 'a', '.card2d-media': '' }, { focused: ['a'], edited: [] }],
+  ['elsewhere on its card edits it', { '[data-node]': 'a' }, { focused: [], edited: ['a'] }],
+])('a double-click on a picture of the 2D canvas %s', (_, on, after) => {
+  const done = { focused: [] as string[], edited: [] as string[] }
+  const picture = {
+    id: 'a',
+    type: IMAGE,
+    position: { x: 0, y: 0 },
+    params: { name: '灯塔', recipe: null, results: [], current: 0, size: 320 },
+  }
+  const { doubleClick } = canvas(() => [], 'select', true, {
+    doc: { nodes: { a: picture }, edges: {} } as unknown as Input['doc'],
+    focus: (id) => done.focused.push(id),
+    enterEdit: (id) => done.edited.push(id),
+  })
+  doubleClick(40, 10, on)
+  expect(done).toEqual(after)
 })

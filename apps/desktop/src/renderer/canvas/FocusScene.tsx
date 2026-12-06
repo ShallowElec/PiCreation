@@ -1,0 +1,359 @@
+/**
+ * The 2D canvas's focus view, drawn: the picture looked into and the cards of its groups (focus.ts) in the world, where
+ * the camera's one transform tilts them with it, and the bar along the bottom that says which group is chosen. The
+ * scene is built, laid out and decoded while its picture is selected on its own and only shown once it opens, so opening
+ * it renders nothing new and the camera starts to turn in the next frame.
+ */
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import type { ProjectDocument } from '@picreation/core'
+import { assetUrl, thumbUrl, type Contribution } from '@picreation/kernel/shared/api'
+import { currentResult, readImage, roleName, shownResult, stepChain, stillOf } from '@picreation/kernel/shared/image'
+import { roleHue } from '@picreation/kernel/shared/roles'
+import { steppedWidth } from '@picreation/kernel/shared/thumbs'
+import * as act from '../actions'
+import { motionOff } from '../motion'
+import { PluginMount } from '../plugins/PluginMount'
+import { useWhenContext, visible } from '../registry'
+import { useStore, type Store } from '../store'
+import { CountBadge } from '../ui/labels'
+import type { Rect } from './camera'
+import type { StepKinds } from './EditLayer'
+import {
+  cardKey,
+  chooseGroup,
+  findCard,
+  focusCamera,
+  focusGroups,
+  focusLayout,
+  type FocusCard,
+  type FocusChoice,
+  type FocusGroup,
+  type FocusLayout,
+  type Placed,
+  stepChoice,
+} from './focus'
+import type { FocusFrame } from './hooks/useCameraBinding'
+import { useView, type View } from './view'
+
+/** A picture's focus view as the canvas holds it: its groups, where their cards sit, the camera's way in, and the card chosen. */
+export interface FocusView {
+  id: string
+  rect: Rect
+  groups: FocusGroup[]
+  layout: FocusLayout
+  frame: FocusFrame
+  choice: FocusChoice | null
+  choose(choice: FocusChoice | null): void
+  /** The camera's zoom once the view is open, which the cards' thumbnails are loaded for. */
+  zoom: number
+}
+
+/**
+ * The focus view of picture `id` at `rect`, or null without one. `inspector` says whether the inspector shows, whose
+ * part of the window the camera keeps the view out of. The card chosen goes back to none for another picture.
+ */
+export function useFocusView({
+  store,
+  view,
+  doc,
+  id,
+  rect,
+  inspector,
+}: {
+  store: Store
+  view: View
+  doc: ProjectDocument
+  id: string | null
+  rect: Rect | null
+  inspector: boolean
+}): FocusView | null {
+  const { entries } = useStore(store, (s) => s.contributions)
+  const context = useWhenContext(store)
+  const cards = useMemo(
+    () =>
+      visible(
+        entries.filter((e): e is Contribution<'depthCards'> => e.kind === 'depthCards'),
+        context,
+      ),
+    [entries, context],
+  )
+  // Reduced motion keeps the view flat, as the 3D view turned off does: a cut into a tilted scene is the harder to follow.
+  const tilted = useStore(store, (s) => s.preferences.depthView) && !motionOff()
+  const viewport = useView(view, (v) => v.viewport)
+  // The card chosen is kept as what it stands for, so a result made current or a step added moves no choice onto
+  // another card; one no longer in the view is no choice.
+  const [chosen, setChosen] = useState<{ id: string; key: string | null }>({ id: '', key: null })
+  const groups = useMemo(() => (id ? focusGroups(doc, id, cards) : []), [doc, id, cards])
+  // `rect` is a new object on every render of the canvas; its values are what count.
+  const placed = rect !== null
+  const [x, y, w, h] = rect ? [rect.x, rect.y, rect.w, rect.h] : [0, 0, 0, 0]
+  const layout = useMemo(() => focusLayout({ x, y, w, h }, groups, tilted), [x, y, w, h, groups, tilted])
+  const frame = useMemo<FocusFrame | null>(
+    () =>
+      id
+        ? {
+            node: id,
+            centre: { x: x + w / 2, y: y + h / 2 },
+            to: (vp) => focusCamera(layout.bounds, vp, inspector),
+            tilted,
+          }
+        : null,
+    [id, x, y, w, h, layout, inspector, tilted],
+  )
+  const choice = useMemo(() => (chosen.id === id ? findCard(groups, chosen.key) : null), [chosen, id, groups])
+  // One object while nothing it holds changes, so the scene, which is memoised, draws again only then.
+  return useMemo(
+    () =>
+      id && placed && frame && groups.length
+        ? {
+            id,
+            rect: { x, y, w, h },
+            groups,
+            layout,
+            frame,
+            choice,
+            choose: (next: FocusChoice | null) => {
+              const card = next && groups[next.group]?.cards[next.card]
+              setChosen({ id, key: card ? cardKey(card) : null })
+            },
+            zoom: frame.to(viewport).z,
+          }
+        : null,
+    [id, placed, x, y, w, h, groups, layout, frame, choice, viewport],
+  )
+}
+
+/**
+ * What the keys do in focus view `focus`: choose group `i`, step `by` through the chosen group's cards (from group
+ * `start` with none chosen), and take the card chosen: an older result becomes the current one where the page may
+ * edit, and a step opens in the editor (`edit`).
+ */
+export function focusKeysOf(focus: FocusView, { mayEdit, edit }: { mayEdit: boolean; edit(id: string, step: string): void }) {
+  return {
+    group: (i: number) => focus.choose(chooseGroup(focus.groups, focus.choice, i)),
+    step: (by: -1 | 1, start: number) => focus.choose(stepChoice(focus.groups, focus.choice, by, start)),
+    use: () => {
+      const card = focus.choice && focus.groups[focus.choice.group]?.cards[focus.choice.card]
+      if (card?.kind === 'result' && mayEdit) void act.setCurrent(focus.id, card.index)
+      else if (card?.kind === 'step') edit(focus.id, card.step)
+    },
+  }
+}
+
+/** World px at a picture 420 wide that the chosen card stands forward of its place, tilted, so it reads as picked up. */
+const LIFT = 40
+
+const placeStyle = (at: Placed, lift: number, extra?: CSSProperties): CSSProperties => ({
+  transform: `translate3d(${at.x}px, ${at.y}px, ${at.z + lift}px)`,
+  width: at.w,
+  height: at.h,
+  ...extra,
+})
+
+/**
+ * Picture `focus.id`'s focus view, in the world. Hidden until `open`, so it is ready when the focus view opens; with
+ * motion reduced, the card that arrives on screen is marked by a ring that closes in on it instead of a flight.
+ */
+export const FocusScene = memo(function FocusScene({
+  store,
+  doc,
+  focus,
+  open,
+  leaving,
+  kinds,
+  more,
+}: {
+  store: Store
+  doc: ProjectDocument
+  focus: FocusView
+  open: boolean
+  /**
+   * Its picture is in the editor: the groups around the picture slide out of the window as the camera untilts, and stay
+   * out, hidden, until Esc opens the view again and they slide back.
+   */
+  leaving: boolean
+  kinds: StepKinds
+  /** Reviews every result of the picture, the ones not drawn behind it too. */
+  more(): void
+}) {
+  const { id, rect, groups, layout, choice, choose, zoom } = focus
+  const scene = useRef<HTMLDivElement>(null)
+  // Hidden, the scene's pictures are fetched but decoded only as they first show, in the opening frames; decoding them
+  // now keeps that out. Only a head start: a picture that cannot be decoded shows, once open, as it would anyway.
+  useEffect(() => {
+    if (open) return
+    for (const image of scene.current?.querySelectorAll('img') ?? []) image.decode().catch(() => undefined)
+  }, [open, focus])
+  const p = readImage(doc.nodes[id])
+  if (!p) return null
+  const u = rect.w / 420
+  const still = motionOff()
+  const shown = shownResult(p)
+  const main = shown && stillOf(shown)
+  const thumb = (asset: string, w: number) => thumbUrl(asset, steppedWidth(w * zoom, window.devicePixelRatio) ?? 1024)
+  const links = stepChain(p)
+  const ring = (key: string) => still && <span key={key} className="focus-ring" aria-hidden="true" />
+
+  const face = (card: FocusCard, at: Placed): { label: string; body: ReactNode; tab?: ReactNode; hue?: number; name?: ReactNode } => {
+    switch (card.kind) {
+      case 'input': {
+        const source = readImage(doc.nodes[card.from])
+        const r = source && shownResult(source)
+        const s = r && stillOf(r)
+        const strength = card.role === 'init' ? p.recipe?.strength : card.role === 'control' ? p.recipe?.control.strength : undefined
+        return {
+          label: `${roleName[card.role]}：${source?.name ?? '未命名'}`,
+          body: s && <img src={thumb(s, at.w)} alt="" draggable={false} />,
+          tab: (
+            <>
+              {roleName[card.role]}
+              {strength !== undefined && <span className="focus-value">{strength.toFixed(2)}</span>}
+            </>
+          ),
+          hue: roleHue[card.role],
+        }
+      }
+      case 'result': {
+        const r = p.results[card.index]
+        const s = r && stillOf(r)
+        return { label: `第 ${card.index + 1} 张`, body: s && <img src={thumb(s, at.w)} alt="" draggable={false} /> }
+      }
+      case 'step': {
+        const link = links.find((l) => l.step.id === card.step)
+        const s = link?.output && stillOf(link.output)
+        const name = link ? (kinds.get(link.step.kind)?.data.name ?? link.step.kind) : ''
+        const state = !link?.step.on ? 'off' : link.fresh ? 'ok' : 'stale'
+        return {
+          label: name,
+          body: s ? <img src={thumb(s, at.w)} alt="" draggable={false} /> : <span className="focus-empty" />,
+          name: (
+            <>
+              <span className={`focus-state ${state}`} aria-hidden="true" />
+              {name}
+            </>
+          ),
+        }
+      }
+      case 'plugin':
+        return {
+          label: card.entry.data.title,
+          body: (
+            <PluginMount
+              store={store}
+              plugin={card.entry.plugin}
+              component={card.entry.id}
+              props={{ id }}
+              fallback={<span className="focus-plugin">{card.entry.data.title}</span>}
+            />
+          ),
+          tab: card.entry.data.title,
+        }
+    }
+  }
+
+  // The current result before its edit steps: the start of the bottom row, and what the seed on the picture's tab made.
+  const result = currentResult(p)
+  const baseStill = result && stillOf(result)
+  return (
+    <div
+      ref={scene}
+      className={`focus-scene${open ? ' open' : ''}${leaving ? ' leaving' : ''}`}
+      style={{ '--away': `${3 * rect.w}px` } as CSSProperties}
+      aria-hidden={!open}
+    >
+      <svg className="focus-wires" width="1" height="1" aria-hidden="true">
+        {layout.cards[0]?.map((at, i) => {
+          const card = groups[0]?.cards[i]
+          const to = { x: rect.x, y: rect.y + (rect.h * (i + 1)) / ((layout.cards[0]?.length ?? 0) + 1) }
+          const from = { x: at.x + at.w, y: at.y + at.h / 2 }
+          const dx = (to.x - from.x) / 2
+          return (
+            card?.kind === 'input' && (
+              <path
+                key={card.edge}
+                d={`M${from.x} ${from.y}C${from.x + dx} ${from.y} ${to.x - dx} ${to.y} ${to.x} ${to.y}`}
+                style={{ '--hue': roleHue[card.role], strokeWidth: 2.5 * u } as CSSProperties}
+              />
+            )
+          )
+        })}
+      </svg>
+      <button
+        type="button"
+        className={`focus-card main${choice ? '' : ' chosen'}`}
+        style={placeStyle({ ...rect, z: 0 }, 0)}
+        aria-label={`当前：${p.name}`}
+        onClick={() => choose(null)}
+      >
+        {main && <img src={assetUrl(main)} alt="" draggable={false} />}
+        <span className="focus-tab">
+          当前
+          {result?.made && <span className="focus-value">种子 {result.made.seed}</span>}
+        </span>
+        {!choice && open && ring('main')}
+      </button>
+      {layout.more && (
+        <button type="button" className="focus-card more" style={placeStyle(layout.more, 0)} onClick={more}>
+          还有 {(groups[1]?.count ?? 0) - (groups[1]?.cards.length ?? 0)} 张
+        </button>
+      )}
+      {layout.base && (
+        <div className="focus-card step base" style={placeStyle(layout.base, 0)}>
+          {baseStill && <img src={thumb(baseStill, layout.base.w)} alt="" draggable={false} />}
+          <span className="focus-name">原图</span>
+        </div>
+      )}
+      {layout.cards.map((placed, g) =>
+        placed.map((at, i) => {
+          const card = groups[g]?.cards[i]
+          if (!card) return null
+          const picked = choice?.group === g && choice.card === i
+          const { label, body, tab, hue, name } = face(card, at)
+          const lift = picked && focus.frame.tilted ? LIFT * u : 0
+          // An older result's tab is its number, on the chosen one only, so the stacked tabs never overlap.
+          const tabbed = tab ?? (picked && card.kind === 'result' ? label : null)
+          return (
+            <div
+              key={`${g}:${i}`}
+              role="button"
+              tabIndex={-1}
+              className={`focus-card ${card.kind}${picked ? ' chosen' : ''}`}
+              style={placeStyle(at, lift, hue === undefined ? undefined : ({ '--hue': hue } as CSSProperties))}
+              aria-label={label}
+              aria-pressed={picked}
+              onClick={() => choose({ group: g, card: i })}
+            >
+              {body}
+              {tabbed && <span className="focus-tab">{tabbed}</span>}
+              {name && <span className="focus-name">{name}</span>}
+              {picked && open && ring(`${g}:${i}`)}
+            </div>
+          )
+        }),
+      )}
+    </div>
+  )
+})
+
+/** The bar along the bottom of the focus view: a group per button, its key, its name and how many it holds. */
+export function FocusBar({ focus }: { focus: FocusView }) {
+  const { groups, choice, choose } = focus
+  return (
+    <nav className="focus-groups cluster" aria-label="聚焦分组">
+      {groups.map((g, i) => (
+        <button
+          key={i}
+          type="button"
+          className={choice?.group === i ? 'on' : undefined}
+          aria-pressed={choice?.group === i}
+          disabled={!g.cards.length}
+          onClick={() => choose(chooseGroup(groups, choice, i))}
+        >
+          <kbd>{i + 1}</kbd>
+          {g.name}
+          {g.count > 0 && <CountBadge count={g.count} />}
+        </button>
+      ))}
+    </nav>
+  )
+}
