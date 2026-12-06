@@ -1163,8 +1163,8 @@ test('the wheel over a review leaves the canvas behind it where it was', async (
 
 /** The title of the recipe bar's 对比 chip. */
 const COMPARE = '用别的模型同时生成，生成后并排对比'
-/** The ⚙ of a new picture's card, which holds what it makes and the models it is made with too. */
-const DRAFT_MORE = '更多设置：生成图片还是视频，用别的模型同时生成'
+/** The ⚙ of a new picture's card, which holds what it makes and the models it is made with too, among its settings. */
+const DRAFT_MORE = '更多设置：不要出现、种子、输入和对比'
 
 test('a model two backends offer asks once where it runs, runs there, and keeps the choice for it', async () => {
   const home = newHome()

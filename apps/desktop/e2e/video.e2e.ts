@@ -5,8 +5,8 @@ import { join } from 'node:path'
 import { expect, type Page } from '@playwright/test'
 import { hoverWire, launch, makePicture, newHome, node, test } from './app'
 
-/** The ⚙ of a new picture's card, which holds whether it makes a picture or a video, and the models it is made with too. */
-const MORE = '更多设置：生成图片还是视频，用别的模型同时生成'
+/** The ⚙ of a new picture's card, which holds whether it makes a picture or a video, and the models it is made with too, among its settings. */
+const MORE = '更多设置：不要出现、种子、输入和对比'
 
 test('makes a short video from a picture connected as its first frame, plays and scrubs it, and exports the file', async () => {
   const home = newHome()

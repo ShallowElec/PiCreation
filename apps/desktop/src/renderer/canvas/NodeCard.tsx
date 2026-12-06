@@ -5,12 +5,25 @@
  */
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { assetUrl, previewUrl, thumbUrl, type RunState } from '@picreation/kernel/shared/api'
-import { fitChange, money, readImage, runnableModels, shownResult, type Freshness, type ImageParams } from '@picreation/kernel/shared/image'
+import {
+  currentResult,
+  fitChange,
+  money,
+  offersFor,
+  readImage,
+  roleName,
+  runnableModels,
+  shownResult,
+  stillOf,
+  type Freshness,
+  type ImageParams,
+} from '@picreation/kernel/shared/image'
 import { pluginOf } from '@picreation/kernel/shared/nodeTypes'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
+import { recipeTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
-import { Close, Film, Heart, Pencil, Picture, Plugin, Settings } from '../icons'
+import { CancelButton, Close, Film, Heart, Pencil, Picture, Plugin, Settings } from '../icons'
 import { placeAt } from '../places/places'
 import { PluginMount } from '../plugins/PluginMount'
 import { holds, useStore, type Store } from '../store'
@@ -35,7 +48,7 @@ import { Chip, Text } from './controls'
 import { Clip, PulseRing, seeThrough, useDecodedSrc, type DropZones } from './ImageNode'
 import type { Tier } from './lod'
 import { MissingWhy } from './MissingNode'
-import { CompareMenu, othersOf, OutputItems, outputsOf, staleWhy } from './RecipeBar'
+import { CompareMenu, FpsItems, othersOf, OutputItems, outputsOf, SeedItems, SizeItems, staleWhy, Triggers } from './RecipeBar'
 import type { NodeTypeView } from './nodeTypes'
 import { InputPorts } from './Ports'
 import type { Pulse } from './view'
@@ -366,6 +379,8 @@ export function DraftCard({
   cancel(): void
 }) {
   const backend = useStore(store, (s) => s.backend)
+  const doc = useStore(store, (s) => s.doc)
+  const library = useStore(store, (s) => s.models.models)
   const choosing = useState(false)
   const { recipe } = draft
   const runnable = runnableModels(backend)
@@ -393,6 +408,8 @@ export function DraftCard({
     else store.set({ place: placeAt('engine', blocked.plugin) })
   }
   const video = recipe.output === 'video'
+  const model = backend.models.find((m) => m.id === recipe.model)
+  const setPrompt = (prompt: string) => edit.set({ prompt })
   const settings = (
     <Chip
       label={
@@ -401,25 +418,78 @@ export function DraftCard({
           {others.length > 0 && <span className="card2d-value">对比 {others.length}</span>}
         </>
       }
-      title="更多设置：生成图片还是视频，用别的模型同时生成"
+      title="更多设置：不要出现、种子、输入和对比"
     >
       {(close) => (
         <>
-          {outputs.length > 1 && <OutputItems outputs={outputs} recipe={recipe} set={fit} close={close} />}
-          <CompareMenu
-            backend={backend}
-            recipe={recipe}
-            roles={roles}
-            also={others}
-            toggle={(pick) =>
-              change((d) => ({
-                ...d,
-                also: others.some((o) => o.model === pick.model && o.tier === pick.tier)
-                  ? others.filter((o) => o.model !== pick.model || o.tier !== pick.tier)
-                  : [...others, pick],
-              }))
-            }
-          />
+          {outputs.length > 1 && (
+            <MenuGroup name="生成">
+              <OutputItems outputs={outputs} recipe={recipe} set={fit} close={close} />
+            </MenuGroup>
+          )}
+          {/* On the card a video's length takes its shape's place, so its shape is set here. */}
+          {video && (
+            <MenuGroup name="比例">
+              <SizeItems model={model} recipe={recipe} set={edit.set} close={close} />
+            </MenuGroup>
+          )}
+          {video && (
+            <MenuGroup name="帧率">
+              <FpsItems model={model} recipe={recipe} set={edit.set} close={close} />
+            </MenuGroup>
+          )}
+          <MenuGroup name="不要出现">
+            <div className="menu-field">
+              <Text
+                className="card2d-field"
+                value={recipe.negative}
+                placeholder="比如：文字、水印"
+                onCommit={(negative) => edit.set({ negative })}
+              />
+            </div>
+          </MenuGroup>
+          <MenuGroup name="种子">
+            <SeedItems recipe={recipe} set={edit.set} lastSeed={undefined} />
+          </MenuGroup>
+          {draft.inputs.length > 0 && (
+            <MenuGroup name="输入">
+              {draft.inputs.map((input) => {
+                const source = readImage(doc.nodes[input.from])
+                const r = source && currentResult(source)
+                const still = r && stillOf(r)
+                const name = source?.name ?? '?'
+                return (
+                  <div key={input.from} className="input-row menu-field">
+                    {still ? <img src={thumbUrl(still)} alt="" /> : <span className="thumb-empty" />}
+                    <span>
+                      {roleName[input.role]} · {name}
+                    </span>
+                    <CancelButton
+                      small
+                      label={`断开「${name}」`}
+                      onClick={() => change((d) => ({ ...d, inputs: d.inputs.filter((x) => x.from !== input.from) }))}
+                    />
+                  </div>
+                )
+              })}
+            </MenuGroup>
+          )}
+          <MenuGroup name="对比">
+            <CompareMenu
+              backend={backend}
+              recipe={recipe}
+              roles={roles}
+              also={others}
+              toggle={(pick) =>
+                change((d) => ({
+                  ...d,
+                  also: others.some((o) => o.model === pick.model && o.tier === pick.tier)
+                    ? others.filter((o) => o.model !== pick.model || o.tier !== pick.tier)
+                    : [...others, pick],
+                }))
+              }
+            />
+          </MenuGroup>
         </>
       )}
     </Chip>
@@ -446,11 +516,17 @@ export function DraftCard({
                 value={recipe.prompt}
                 placeholder="描述这张图，回车生成"
                 autoFocus
-                onCommit={(prompt) => edit.set({ prompt })}
+                onCommit={setPrompt}
                 onSubmit={go}
                 onEscape={cancel}
               />
             </div>
+            <Triggers
+              words={recipeTriggers(offersFor(backend, recipe.model).loras, library, recipe.loras)}
+              prompt={recipe.prompt}
+              latestPrompt={() => recipe.prompt}
+              setPrompt={setPrompt}
+            />
             <div className="card2d-controls">
               <ControlRow
                 store={store}
@@ -475,6 +551,16 @@ export function DraftCard({
           />
         </div>
       </div>
+    </div>
+  )
+}
+
+/** A titled group of a menu's items. */
+function MenuGroup({ name, children }: { name: string; children: ReactNode }) {
+  return (
+    <div className="menu-group">
+      <div className="menu-head">{name}</div>
+      {children}
     </div>
   )
 }

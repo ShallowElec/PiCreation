@@ -73,13 +73,14 @@ function drafting(
   store: Store,
   {
     recipe,
+    inputs = [],
     create = () => undefined,
     cancel = () => undefined,
-  }: { recipe?: act.Draft['recipe']; create?: () => void; cancel?: () => void } = {},
+  }: { recipe?: act.Draft['recipe']; inputs?: act.Draft['inputs']; create?: () => void; cancel?: () => void } = {},
 ) {
   const seen = { draft: null as act.Draft | null, change: (_: (d: act.Draft) => act.Draft) => undefined as void }
   const Drafting = () => {
-    const [draft, setDraft] = useState<act.Draft>(() => ({ at: { x: 0, y: 0 }, recipe: recipe ?? act.newRecipe(store), inputs: [] }))
+    const [draft, setDraft] = useState<act.Draft>(() => ({ at: { x: 0, y: 0 }, recipe: recipe ?? act.newRecipe(store), inputs }))
     seen.draft = draft
     seen.change = setDraft
     return <DraftCard store={store} draft={draft} rect={{ x: 0, y: 0, w: 320, h: 320 }} change={setDraft} create={create} cancel={cancel} />
@@ -110,6 +111,44 @@ it('Enter in a new picture’s description makes it with what was typed', async 
   await page.press('描述这张图，回车生成', 'Enter')
   expect(create).toHaveBeenCalledOnce()
   expect(seen.draft?.recipe.prompt).toBe('雾中灯塔')
+})
+
+const SETTINGS = '更多设置：不要出现、种子、输入和对比'
+
+it.each<[string, (page: ReturnType<typeof mount>) => Promise<void>, Partial<act.Draft['recipe']>]>([
+  [
+    'what must not appear',
+    async (page) => {
+      await page.type('比如：文字、水印', '文字')
+      // Closing the menu sends what was written, as leaving the field does.
+      await page.click(SETTINGS)
+    },
+    { negative: '文字' },
+  ],
+  ['a fixed seed', (page) => page.click('固定'), { seed: 0 }],
+])('a new picture is made with %s set in its ⚙ menu', async (_, set, made) => {
+  const store = firstRun()
+  store.set({ backend: reported(true) })
+  const create = vi.fn()
+  const { page, seen } = drafting(store, { create })
+  await page.click(SETTINGS)
+  await set(page)
+  await page.click('生成')
+  expect(create).toHaveBeenCalledOnce()
+  expect(seen.draft?.recipe).toMatchObject(made)
+})
+
+it('a new picture’s input is disconnected from its ⚙ menu', async () => {
+  const store = firstRun()
+  const source = { name: '灯塔', recipe: null, results: [], current: 0, size: 320 }
+  store.set({
+    backend: reported(true),
+    doc: { nodes: { src: { id: 'src', type: IMAGE, position: { x: 0, y: 0 }, params: source } }, edges: {} },
+  })
+  const { page, seen } = drafting(store, { inputs: [{ from: 'src', role: 'reference' }] })
+  await page.click(SETTINGS)
+  await page.click('断开「灯塔」')
+  expect(seen.draft?.inputs).toEqual([])
 })
 
 it('a new picture opened while the backend is starting gets a model that can run once the backend reports', async () => {
