@@ -8,7 +8,7 @@ import { holds, type Store } from '../../store'
 import type { MenuEntry } from '../AddPanel'
 import { roleOn, type AddFrom, type AddRow } from '../addRows'
 import { toWorld, type Point } from '../camera'
-import { copy } from '../clipboard'
+import { cardActions, type CardAction, type PictureVerbs } from '../cardActions'
 import { newStep } from '../EditLayer'
 import { incoming, type Incoming } from '../incoming'
 import type { Navigation } from '../navigation'
@@ -39,10 +39,9 @@ interface Adding {
   startDraft: DraftState['startDraft']
   bring: Pick<BringIn, 'bringIn'>
   enterEdit(id: string): void
-  canEdit(id: string): boolean
   chooseStep(step: string): void
-  openDepth(id: string): void
-  variant(id: string): void
+  /** What picture `id` can be made to do, as its toolbar does it. */
+  verbs(id: string): PictureVerbs
   keys: Pick<CanvasKeys, 'handlers' | 'runCommand'>
   /** The 2D canvas's wire under screen point `at`; null when none is. */
   wireAt(at: Point): string | null
@@ -181,43 +180,33 @@ export function useAdding(a: Adding) {
     return { x: r.x + r.w / 2, y: r.y + r.h + act.NODE_SIZE / 2 }
   }
 
-  /** The entries of the right-click menu of card `node`, which act on the selection it is in. */
+  /**
+   * The entries of the right-click menu of card `node`, which act on the selection it is in: the selection toolbar's
+   * actions, with 粘贴 after 复制, then the plugins' `context` menu.
+   */
   const cardEntries = (node: string): (MenuEntry | 'line')[] => {
-    const mayEdit = holds(store.state, 'edit')
-    const p = readImage(store.state.doc.nodes[node])
     const ids = [...scene.selected]
-    const one = !!p && ids.length === 1
-    const liked = !!p?.results[p.current]?.liked
-    const own: (MenuEntry | false)[] = [
-      one && mayEdit && holds(store.state, 'run') && { label: '变体', hint: keyOf('variant'), run: () => a.variant(node) },
-      one && mayEdit && { label: liked ? '取消喜欢' : '喜欢', hint: keyOf('like'), run: () => void act.like(store, [node], !liked) },
-      one && !!p.recipe && { label: '聚焦', hint: keyOf('openDepth'), run: () => a.openDepth(node) },
-      one && mayEdit && a.canEdit(node) && { label: '编辑', run: () => a.enterEdit(node) },
-    ]
-    const copied = copy(store.state.doc, ids, store.state.project.dir)
-    const shown = own.filter((e): e is MenuEntry => !!e)
+    const entry = ({ label, hint, disabled, run }: CardAction): MenuEntry => ({
+      label,
+      ...(hint ? { hint } : {}),
+      ...(disabled ? { disabled } : {}),
+      run: () => run(null),
+    })
+    const actions = cardActions(store, ids, ids.length === 1 ? a.verbs(node) : null, keyOf)
+    const bar = actions.filter((x) => x.bar).map(entry)
+    const paste: MenuEntry = {
+      label: '粘贴',
+      hint: `${MOD}V`,
+      ...(pasteBlocked ? { disabled: pasteBlocked } : {}),
+      run: () => pasteAt(below(node)),
+    }
+    const rest = actions
+      .filter((x) => !x.bar)
+      .flatMap((x) => (x.id === 'copy' && holds(store.state, 'edit') ? [entry(x), paste] : [entry(x)]))
     return [
-      ...shown,
-      ...(shown.length ? ['line' as const] : []),
-      {
-        label: '复制',
-        hint: `${MOD}C`,
-        ...(copied ? {} : { disabled: '选中的里面没有能复制的' }),
-        run: () => {
-          if (!copied) return
-          const text = JSON.stringify(copied)
-          const [only] = copied.nodes
-          // One picture also goes as an image, as ⌘C copies it.
-          const written = only && copied.nodes.length === 1 ? act.copyImage(store, only.key, text) : navigator.clipboard.writeText(text)
-          void written.catch(act.failed)
-        },
-      },
-      ...(mayEdit
-        ? [
-            { label: '粘贴', hint: `${MOD}V`, ...(pasteBlocked ? { disabled: pasteBlocked } : {}), run: () => pasteAt(below(node)) },
-            { label: '删除', hint: keyOf('remove'), run: () => void act.remove(ids) },
-          ]
-        : []),
+      ...bar,
+      ...(bar.length ? ['line' as const] : []),
+      ...rest,
       ...(plugins.length ? ['line' as const] : []),
       ...plugins.map((c) => ({ label: c.data.title, run: () => act.runPluginCommand(contributionId(c)) })),
     ]

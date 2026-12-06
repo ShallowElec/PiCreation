@@ -26,6 +26,7 @@ import { masking } from './EditLayer'
 import { Ground } from './Ground'
 import { statusLine } from './ImageNode'
 import type { CardActions } from './CardControls'
+import type { PictureVerbs } from './cardActions'
 import { useDetailLayers } from './Layers'
 import { BarsLayer } from './layers/BarsLayer'
 import { EdgeEnds, EdgesLayer, lines, type Line } from './layers/EdgesLayer'
@@ -379,6 +380,13 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     rootRef,
   )
   const port = usePortPick(store, space, mayEdit)
+  /** What picture `id` can be made to do, for its selection toolbar and its right-click menu alike. */
+  const verbsOf = (id: string): PictureVerbs => ({
+    variant: () => variant(id),
+    draw: () => drawFrom(id),
+    focus: () => openDepth(id),
+    ...(canEdit(id) && { edit: () => enterEdit(id) }),
+  })
   const adding = useAdding({
     store,
     view,
@@ -389,10 +397,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     startDraft,
     bring,
     enterEdit,
-    canEdit,
     chooseStep,
-    openDepth,
-    variant,
+    verbs: verbsOf,
     keys,
     wireAt: (at) => wires.at(at),
   })
@@ -496,16 +502,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const toolbar =
     gesture || !inspected || inFocus ? null : inspected.kind === 'picture' ? (
       <SelectionToolbar view={view} box={() => cardOf(inspected.id)}>
-        <PictureTools
-          store={store}
-          id={inspected.id}
-          verbs={{
-            variant: () => variant(inspected.id),
-            draw: () => drawFrom(inspected.id),
-            focus: () => openDepth(inspected.id),
-            ...(canEdit(inspected.id) && { edit: () => enterEdit(inspected.id) }),
-          }}
-        />
+        <PictureTools store={store} id={inspected.id} verbs={verbsOf(inspected.id)} />
       </SelectionToolbar>
     ) : inspected.kind === 'pictures' ? (
       <SelectionToolbar view={view} box={() => bounds(pictures.flatMap((id) => cardOf(id) ?? []))}>

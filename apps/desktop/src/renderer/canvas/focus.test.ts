@@ -2,7 +2,7 @@ import type { ProjectDocument } from '@picreation/core'
 import type { Contribution } from '@picreation/kernel/shared/api'
 import { IMAGE } from '@picreation/kernel/shared/image'
 import { describe, expect, it } from 'vitest'
-import { toScreen } from './camera'
+import { tiltedPoint, toScreen } from './camera'
 import { chooseGroup, focusCamera, focusGroups, focusLayout, HISTORY, INPUTS, STEPS, stepChoice, type FocusGroup } from './focus'
 
 const asset = (n: number) => `${String(n).padStart(64, '0')}.png`
@@ -129,14 +129,17 @@ describe('focusCamera', () => {
     'p',
     [],
   )
-  const { bounds } = focusLayout({ x: 2000, y: -300, w: 420, h: 315 }, groups, false)
+  const rect = { x: 2000, y: -300, w: 420, h: 315 }
+  const centre = { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 }
+  const flat = focusLayout(rect, groups, false)
+  const { bounds } = flat
   const viewport = { w: 1920, h: 1080 }
 
   it.each([
     ['clear of the inspector while it shows', true, 1920 - 352],
     ['using the room of the inspector when it is folded', false, 1920 - 72],
   ])('fits the whole view in the window, %s', (_, inspector, right) => {
-    const camera = focusCamera(bounds, viewport, inspector)
+    const camera = focusCamera(flat, centre, viewport, inspector, false)
     const corners = [toScreen(camera, bounds), toScreen(camera, { x: bounds.x + bounds.w, y: bounds.y + bounds.h })]
     const [a, b] = corners as [{ x: number; y: number }, { x: number; y: number }]
     expect({ left: a.x >= 72, top: a.y >= 60, right: b.x <= right, bottom: b.y <= 1080 - 64 }).toEqual({
@@ -145,5 +148,23 @@ describe('focusCamera', () => {
       right: true,
       bottom: true,
     })
+  })
+
+  it('centres the tilted view as it shows on screen in the room left of the inspector and above the group bar', () => {
+    const tilted = focusLayout(rect, groups, true)
+    const camera = focusCamera(tilted, centre, viewport, true, true)
+    const shown = tilted.boxes.flatMap((b) =>
+      [b.x, b.x + b.w].flatMap((x) => [b.y, b.y + b.h].map((y) => tiltedPoint(camera, centre, { x, y, z: b.z }, viewport))),
+    )
+    const [left, right] = [Math.min(...shown.map((p) => p.x)), Math.max(...shown.map((p) => p.x))]
+    const [top, bottom] = [Math.min(...shown.map((p) => p.y)), Math.max(...shown.map((p) => p.y))]
+    // The room: right of the rail (88), left of the inspector (1920 − 368), below the top clusters (72), above the bar (1080 − 80).
+    const room = { x: 88, y: 72, w: 1920 - 88 - 368, h: 1080 - 72 - 80 }
+    // Within a pixel: the perspective is not quite linear.
+    const near = (a: number, b: number) => Math.abs(a - b) <= 1
+    expect({
+      middle: near((left + right) / 2, room.x + room.w / 2) && near((top + bottom) / 2, room.y + room.h / 2),
+      inside: left >= room.x - 1 && right <= room.x + room.w + 1 && top >= room.y - 1 && bottom <= room.y + room.h + 1,
+    }).toEqual({ middle: true, inside: true })
   })
 })

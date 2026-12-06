@@ -1,16 +1,44 @@
 /** How the backend's words are shown. */
 import type { Capability, Choice, Cost, KnownCapability, Price } from '@picreation/plugin-api'
 import type { BackendInfo, BackendModel, Offers } from '@picreation/kernel/shared/api'
-import { money, sameFamily, type Result } from '@picreation/kernel/shared/image'
+import { money, sameFamily, type Recipe, type Result } from '@picreation/kernel/shared/image'
+import { refHash, type LibraryEntry } from '@picreation/kernel/shared/models'
 
 const tiers: Record<string, string> = { reference: '精确', high: '高', medium: '中', low: '低', turbo: '极速', standard: '标准' }
 export const tierName = (tier: string): string => tiers[tier] ?? tier
 
-/** A model at a tier as the user reads it, `MOSS-Image SFT · 高`; a model with one tier needs no tier. */
-export function modelName(backend: BackendInfo, model: string, tier: string): string {
-  const m = backend.models.find((x) => x.id === model)
-  if (!m) return model
-  return m.tiers.length > 1 ? `${m.name} · ${tierName(tier)}` : m.name
+/**
+ * A model at a tier as the user reads it, `MOSS-Image SFT · 高`, named as `modelTitle` names it; a model with one tier,
+ * or one no backend offers, needs no tier.
+ */
+export function modelName(
+  backend: Pick<BackendInfo, 'models'>,
+  library: readonly LibraryEntry[],
+  pick: Pick<Recipe, 'model' | 'tier' | 'refs'>,
+): string {
+  const name = modelTitle(backend, library, pick)
+  const m = backend.models.find((x) => x.id === pick.model)
+  return m && m.tiers.length > 1 ? `${name} · ${tierName(pick.tier)}` : name
+}
+
+/**
+ * What a recipe's model is called wherever the canvas names it: as a backend offers it; else as the model library has
+ * it, by its file's name unless given another; else by the name the recipe brought along for it; never by its hash.
+ */
+export function modelTitle(
+  backend: Pick<BackendInfo, 'models'>,
+  library: readonly LibraryEntry[],
+  recipe: Pick<Recipe, 'model' | 'refs'>,
+): string {
+  const { model, refs } = recipe
+  if (!model) return '未选'
+  const sha256 = refHash(model)
+  return (
+    backend.models.find((m) => m.id === model)?.name ??
+    library.find((m) => m.id === model)?.card.name ??
+    refs.find((r) => r.kind === 'model' && sha256 !== undefined && r.sha256 === sha256)?.name ??
+    model
+  )
 }
 
 /** A LoRA's name among the LoRAs a backend offers, as `offersFor` gives them. */

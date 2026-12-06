@@ -230,6 +230,22 @@ export function focusTransform(from: Camera, to: Camera, centre: Point, e: numbe
   return `translate(${at.x}px, ${at.y}px) rotateX(${FOCUS_TURN.tilt * t}deg) rotateZ(${FOCUS_TURN.turn * t}deg) scale3d(${z}, ${z}, ${z}) translate(${-centre.x}px, ${-centre.y}px)`
 }
 
+/**
+ * Where world point `p`, `z` world px out of the picture's plane, shows on the window of size `view` once the 2D canvas
+ * has tilted into the focus view about `centre` with the camera `cam`: focusTransform at its end, then the canvas's
+ * perspective about the window's middle.
+ */
+export function tiltedPoint(cam: Camera, centre: Point, p: Point & { z: number }, view: Viewport): Point {
+  const [tilt, turn] = [(FOCUS_TURN.tilt * Math.PI) / 180, (FOCUS_TURN.turn * Math.PI) / 180]
+  const [x, y, z] = [(p.x - centre.x) * cam.z, (p.y - centre.y) * cam.z, p.z * cam.z]
+  // CSS applies a transform's functions from the right: the turn about the screen's axis, then the tilt back.
+  const [tx, ty] = [x * Math.cos(turn) - y * Math.sin(turn), x * Math.sin(turn) + y * Math.cos(turn)]
+  const [sy, sz] = [ty * Math.cos(tilt) - z * Math.sin(tilt), ty * Math.sin(tilt) + z * Math.cos(tilt)]
+  const at = toScreen(cam, centre)
+  const k = PERSPECTIVE / (PERSPECTIVE - sz)
+  return { x: view.w / 2 + (at.x + tx - view.w / 2) * k, y: view.h / 2 + (at.y + sy - view.h / 2) * k }
+}
+
 /** Eases in and out, for the camera's swing. */
 export const ease = (t: number): number => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2)
 

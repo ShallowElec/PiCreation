@@ -26,12 +26,12 @@ import type { Cell } from '@picreation/kernel/shared/sweep'
 import { recipeTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
 import type { ModelPick } from '../actions'
-import { CancelButton, ChevronDown, Clock, Close, Copy, Film, Frame, Heart, Pencil, Picture, RunButton } from '../icons'
-import { tierName } from '../labels'
+import { CancelButton, ChevronDown, Clock, Close, Copy, Film, Frame, Heart, Pencil, Picture } from '../icons'
+import { modelTitle, tierName } from '../labels'
 import { useEditSteps, useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { CountBadge, Stat } from '../ui/labels'
-import { ModelChoice, PlaceChoice, PromptField, ResultsStrip, RunGo, runOrFix, type CardActions } from './CardControls'
+import { ModelChoice, PlaceChoice, PromptField, ResultsStrip, RunAll, RunGo, runOrFix, RunSummary, type CardActions } from './CardControls'
 import { Chip, Field, Text } from './controls'
 import type { FocusCard } from './focus'
 import { SectionBody, useDetailBodies, useDetailSections } from './Layers'
@@ -215,24 +215,18 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
   const roles = inputEdges(doc, id).map((e) => e.role)
   const others = recipe ? othersOf(picks[id], recipe, backend, roles) : []
   const video = (recipe?.output ?? p.results[p.current]?.kind) === 'video'
-  // The card holds the run button only in full; elsewhere the inspector does, so the selection keeps exactly one.
+  const made = p.results[p.current]?.made?.provenance
+  // The card holds the run button only in full; elsewhere the inspector does, so the selection keeps exactly one. The
+  // foot says what a run takes and lacks either way.
   const foot =
     recipe &&
     mayRun &&
-    tier !== 'full' &&
-    (busy ? (
+    (tier === 'full' ? (
+      <RunSummary store={store} id={id} recipe={recipe} made={made} others={others} />
+    ) : busy ? (
       <CancelButton onClick={() => actions.cancel(id)} />
     ) : (
-      <RunGo
-        store={store}
-        id={id}
-        recipe={recipe}
-        made={p.results[p.current]?.made?.provenance}
-        run={run}
-        freshness={fresh}
-        others={others}
-        go={go}
-      />
+      <RunGo store={store} id={id} recipe={recipe} made={made} run={run} freshness={fresh} others={others} go={go} />
     ))
   return (
     <Panel
@@ -352,7 +346,7 @@ function RecipeSections({
           )}
         {field(
           '模型',
-          <Chip label={model?.name ?? (recipe.model || '未选')} title="模型" wide>
+          <Chip label={modelTitle(backend, library, recipe)} title="模型" wide>
             {(close) => <ModelChoice store={store} id={id} recipe={recipe} close={close} />}
           </Chip>,
         )}
@@ -464,7 +458,8 @@ function FocusInspector({
 }: Props & { id: string; card: Extract<Inspected, { kind: 'focus' }>['card'] }) {
   const node = useStore(store, (s) => s.doc.nodes[id])
   const source = useStore(store, (s) => (card.kind === 'input' ? s.doc.nodes[card.from] : undefined))
-  const models = useStore(store, (s) => s.backend.models)
+  const backend = useStore(store, (s) => s.backend)
+  const library = useStore(store, (s) => s.models.models)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const own = useDetailBodies(store, id)
   const kinds = useEditSteps(store)
@@ -518,7 +513,7 @@ function FocusInspector({
                 </Stat>
                 {made.ms !== undefined && <Stat label="用时">{(made.ms / 1000).toFixed(1)} 秒</Stat>}
                 <Stat label="花费">{made.cost ? money(made.cost) : '免费'}</Stat>
-                <Stat label="模型">{models.find((m) => m.id === made.recipe.model)?.name ?? made.recipe.model}</Stat>
+                <Stat label="模型">{modelTitle(backend, library, made.recipe)}</Stat>
               </>
             ) : (
               <Stat label="来源">导入</Stat>
@@ -558,17 +553,85 @@ function FocusInspector({
   )
 }
 
-/** Several pictures: what they hold is set on each one's card; here they run, all at once. */
+/**
+ * Several pictures: the fields of their recipes set most often to all of them at once, and the run button of them all.
+ * The rest is set on each one's card.
+ */
 function PicturesInspector({ store, ids, deselect }: Props & { ids: string[] }) {
+  const doc = useStore(store, (s) => s.doc)
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const mayRun = useStore(store, (s) => holds(s, 'run'))
+  const recipes = ids.flatMap((id) => {
+    const recipe = readImage(doc.nodes[id])?.recipe
+    return recipe ? [{ id, recipe }] : []
+  })
+  const [first] = recipes
   return (
     <Panel
       store={store}
       icon={<Picture />}
       name={`已选 ${ids.length} 张`}
       deselect={deselect}
-      foot={mayRun && <RunButton label="全部生成" onClick={() => void act.run(store, ids)} />}
-    />
+      foot={mayRun && first && <RunAll store={store} ids={ids} />}
+    >
+      {first && <SharedFields store={store} first={first.recipe} recipes={recipes} locked={!mayEdit} />}
+    </Panel>
+  )
+}
+
+/** What a field of several pictures says when they differ in it. */
+const MIXED = '混合'
+
+/**
+ * 档位, 比例 and 张数 of the pictures with `recipes`, `first` the first of them: a field says 混合 where they differ, and
+ * setting it sets it on every one, fitted to each one's model, as one undo step. 档位 is there only while they share
+ * one model with tiers to choose from, as the tiers are a model's own.
+ */
+function SharedFields({
+  store,
+  first,
+  recipes,
+  locked,
+}: {
+  store: Store
+  first: Recipe
+  recipes: { id: string; recipe: Recipe }[]
+  locked: boolean
+}) {
+  const backend = useStore(store, (s) => s.backend)
+  const same = (of: (r: Recipe) => unknown) => recipes.every(({ recipe }) => JSON.stringify(of(recipe)) === JSON.stringify(of(first)))
+  const model = same((r) => r.model) ? backend.models.find((m) => m.id === first.model) : undefined
+  const set = (patch: Partial<Recipe>) =>
+    void act.setRecipes(
+      store,
+      recipes.map(({ id, recipe }) => ({ id, recipe: fitChange(recipe, patch, backend) })),
+    )
+  const [tiered, sized, counted] = [same((r) => r.tier), same((r) => [r.width, r.height]), same((r) => r.count)]
+  const unit = recipes.every(({ recipe }) => recipe.output === 'video') ? '段' : '张'
+  return (
+    <>
+      {model && model.tiers.length > 1 && (
+        <Section store={store} name="模型" locked={locked}>
+          <Field label="档位">
+            <Chip label={tiered ? tierName(first.tier) : MIXED} title="档位：质量和速度">
+              {(close) => <TierItems model={model} recipe={first} mixed={!tiered} set={set} close={close} />}
+            </Chip>
+          </Field>
+        </Section>
+      )}
+      <Section store={store} name="尺寸" locked={locked}>
+        <Field label="比例">
+          <Chip label={sized ? sizeLabel(model, first) : MIXED} title="尺寸">
+            {(close) => <SizeItems model={model} recipe={first} mixed={!sized} set={set} close={close} />}
+          </Chip>
+        </Field>
+        <Field label="张数">
+          <Chip label={counted ? `${first.count} ${unit}` : MIXED} title={`每次生成几${unit}`}>
+            {(close) => <CountItems recipe={first} mixed={!counted} set={set} close={close} />}
+          </Chip>
+        </Field>
+      </Section>
+    </>
   )
 }
 
@@ -583,7 +646,7 @@ function FrameInspector({ store, frame, deselect }: Props & { frame: Extract<Ins
       name={<Rename name={frame.name} mayEdit={mayEdit} rename={(name) => void act.setFrame(frame.id, { name })} />}
       mark={<CountBadge count={frame.members.length} />}
       deselect={deselect}
-      foot={mayRun && frame.members.length > 0 && <RunButton label="全部生成" onClick={() => void act.run(store, frame.members)} />}
+      foot={mayRun && frame.members.length > 0 && <RunAll store={store} ids={frame.members} />}
     />
   )
 }

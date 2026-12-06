@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { centreIn, fit, fitInto, focusSwing, MAX_ZOOM, pinch, toScreen, toWorld, worldTransform, zoomAt } from './camera'
+import { centreIn, fit, fitInto, focusSwing, MAX_ZOOM, pinch, tiltedPoint, toScreen, toWorld, worldTransform, zoomAt } from './camera'
 
 describe('zoomAt', () => {
   it('keeps the world point under the cursor where it is', () => {
@@ -135,5 +135,23 @@ describe('centreIn', () => {
     const middle = toScreen(cam, { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 })
     expect(middle.x).toBeCloseTo(area.x + area.w / 2)
     expect(middle.y).toBeCloseTo(area.y + area.h / 2)
+  })
+})
+
+describe('tiltedPoint', () => {
+  // A picture 400 × 300 about its middle at the window's, the camera at 1 ×.
+  const view = { w: 1600, h: 900 }
+  const cam = { x: 600, y: 300, z: 1 }
+  const centre = { x: 200, y: 150 }
+  const at = (x: number, y: number) => tiltedPoint(cam, centre, { x, y, z: 0 }, view)
+
+  it('leans the picture back and turns it as the focus view draws it: its middle stays, its top edge shorter and rising to the right', () => {
+    const [topLeft, topRight, bottomLeft, bottomRight] = [at(0, 0), at(400, 0), at(0, 300), at(400, 300)]
+    const length = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(b.x - a.x, b.y - a.y)
+    expect({
+      middle: at(200, 150),
+      topShorter: length(topLeft, topRight) < length(bottomLeft, bottomRight),
+      risesRight: topRight.y < topLeft.y,
+    }).toEqual({ middle: { x: 800, y: 450 }, topShorter: true, risesRight: true })
   })
 })

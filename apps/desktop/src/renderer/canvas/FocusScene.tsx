@@ -94,7 +94,7 @@ export function useFocusView({
         ? {
             node: id,
             centre: { x: x + w / 2, y: y + h / 2 },
-            to: (vp) => focusCamera(layout.bounds, vp, inspector),
+            to: (vp) => focusCamera(layout, { x: x + w / 2, y: y + h / 2 }, vp, inspector, tilted),
             tilted,
           }
         : null,

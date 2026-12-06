@@ -24,15 +24,26 @@ import * as act from '../actions'
 import type { ModelPick } from '../actions'
 import { api } from '../bridge'
 import { Again, Alert, ChevronDown, Close, Generate, Globe, Heart, Machine, Minus, Models, Monitor, Plus, Settings } from '../icons'
-import { tierName } from '../labels'
+import { modelTitle, tierName } from '../labels'
 import { placeAt } from '../places/places'
 import { useKeyOf } from '../registry'
 import { useStore, type Store } from '../store'
 import { Chip, Text } from './controls'
-import { useCheck } from './hooks/useCheck'
+import { useCheck, useEstimate } from './hooks/useCheck'
 import type { NodeActions } from './ImageNode'
 import { ModelMenu, PlaceChooser, placeName, runBlocker, type PlaceBlocker } from './ModelPicker'
-import { checked, DurationItems, othersOf, ReadinessChip, runLabel, shapeOf, SizeItems, TierItems, type Estimated } from './RecipeBar'
+import {
+  checked,
+  DurationItems,
+  Estimate,
+  othersOf,
+  ReadinessChip,
+  runLabel,
+  shapeOf,
+  SizeItems,
+  TierItems,
+  type Estimated,
+} from './RecipeBar'
 import { RunStatus } from './RunStatus'
 
 /** What a card does that the canvas knows how: run a picture as its run button does, and review its results. */
@@ -186,7 +197,7 @@ export function ControlRow({
   const set = (patch: Partial<Recipe>) => void act.setRecipe(store, id, patch)
   const video = recipe.output === 'video'
   const unit = video ? '段' : '张'
-  const modelName = model?.name ?? (recipe.model || '未选')
+  const modelName = useStore(store, (s) => modelTitle(s.backend, s.models.models, recipe))
   const place = at === undefined ? '选择运行位置' : placeName(backend, at).name
   const kind = where?.machine ? <Machine /> : where?.cloud ? <Globe /> : <Monitor />
   const placed = at !== undefined || placesOf(backend, recipe.model).length > 0
@@ -303,6 +314,86 @@ export function SoloControls({
 }
 
 /**
+ * What keeps picture `id`'s recipe from running, else what running it takes and costs with its own model and `others`:
+ * where it runs, the files and plugins it lacks, or a backend's refusal. Its readiness is worked out here and its run
+ * checked with the backends, so only what is mounted for the selection reads them.
+ */
+function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance | undefined, others: ModelPick[]) {
+  const backend = useStore(store, (s) => s.backend)
+  const library = useStore(store, (s) => s.models.models)
+  const plugins = useStore(store, (s) => s.plugins.plugins)
+  const check = useCheck(store, id, others)
+  const blocked = runBlocker(backend, recipe.model)
+  const ready = readiness(recipe, backend, library, plugins, made)
+  const needs = !blocked && ready && 'needs' in ready ? ready : null
+  const refusal = check?.find((c) => !c.result.ok)?.result.reason
+  return { blocked, needs, refusal, estimated: blocked || needs || refusal ? null : checked(check, recipe.count) }
+}
+
+/**
+ * The inspector's foot while the card of the one picture selected holds its run button: what a run would take and cost,
+ * or what keeps it from running, so the inspector says it wherever the button is.
+ */
+export function RunSummary({
+  store,
+  id,
+  recipe,
+  made,
+  others,
+}: {
+  store: Store
+  id: string
+  recipe: Recipe
+  made: Provenance | undefined
+  others: ModelPick[]
+}) {
+  const { blocked, needs, refusal, estimated } = useRunCheck(store, id, recipe, made, others)
+  return (
+    <span className="inspector-summary">
+      {(blocked || refusal) && (
+        <span className="card2d-warn" title={blocked?.reason ?? refusal}>
+          {blocked ? BLOCKED[blocked.fix] : '无法运行'}
+        </span>
+      )}
+      <Estimate estimate={estimated} />
+      {needs && <ReadinessChip store={store} state={needs} onUse={() => void (needs.fill && act.setRecipe(store, id, needs.fill))} />}
+    </span>
+  )
+}
+
+/**
+ * The run button of several pictures selected, or of a frame's, in the inspector's foot as the one picture's is: 全部生成
+ * with what running them all takes and costs, and what any of them lacks, each file or plugin once, which 用这个 puts
+ * into every picture that lacks it.
+ */
+export function RunAll({ store, ids }: { store: Store; ids: string[] }) {
+  const doc = useStore(store, (s) => s.doc)
+  const backend = useStore(store, (s) => s.backend)
+  const library = useStore(store, (s) => s.models.models)
+  const plugins = useStore(store, (s) => s.plugins.plugins)
+  const estimated = useEstimate(store, ids)
+  const key = useKeyOf(store)
+  const lacking = ids.flatMap((id) => {
+    const p = readImage(doc.nodes[id])
+    const ready = p?.recipe && readiness(p.recipe, backend, library, plugins, p.results[p.current]?.made?.provenance)
+    return p?.recipe && ready && 'needs' in ready ? [{ id, recipe: p.recipe, ...ready }] : []
+  })
+  const needs = [...new Map(lacking.flatMap((l) => l.needs).map((n) => [JSON.stringify(n), n])).values()]
+  const fills = lacking.flatMap(({ id, recipe, fill }) => (fill ? [{ id, recipe: { ...recipe, ...fill } }] : []))
+  const estimate = estimateText(estimated)
+  return (
+    <span className="card2d-go">
+      <button className="card2d-run" title={`全部生成 ${key('run')}`} onClick={() => void act.run(store, ids)}>
+        <Generate />
+        <span className="card2d-value">全部生成</span>
+        {estimate && <span className="card2d-estimate">{estimate}</span>}
+      </button>
+      {needs.length > 0 && <ReadinessChip store={store} state={{ needs }} onUse={() => void act.setRecipes(store, fills)} />}
+    </span>
+  )
+}
+
+/**
  * The one run button of the one picture selected, in its card's control row or, where the card has none, the
  * inspector's foot: the estimate of every model a run makes it with, the recipe's own and `others`; none while a run is
  * under way. A warn chip takes the estimate's place while something keeps the recipe from running: where it runs, which
@@ -328,16 +419,9 @@ export function RunGo({
   others: ModelPick[]
   go(): void
 }) {
-  const backend = useStore(store, (s) => s.backend)
-  const library = useStore(store, (s) => s.models.models)
-  const plugins = useStore(store, (s) => s.plugins.plugins)
-  const check = useCheck(store, id, others)
+  const { blocked, needs, refusal, estimated } = useRunCheck(store, id, recipe, made, others)
   const key = useKeyOf(store)
-  const blocked = runBlocker(backend, recipe.model)
-  const ready = readiness(recipe, backend, library, plugins, made)
-  const needs = !blocked && ready && 'needs' in ready ? ready : null
-  const refusal = check?.find((c) => !c.result.ok)?.result.reason
-  const estimate = blocked || needs || refusal ? null : estimateText(checked(check, recipe.count))
+  const estimate = estimateText(estimated)
   const label = runLabel(run, freshness)
   const busy = run?.state === 'running' || run?.state === 'queued'
   const compared = others.length ? `，另用 ${others.length} 个模型对比` : ''

@@ -44,6 +44,7 @@ const WHOLE: Look = { scale: 1, cx: 0.5, cy: 0.5 }
 export function CompareView({ store, ids, from, viewport, onClose }: Props) {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
+  const library = useStore(store, (s) => s.models.models)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const [page, setPage] = useState(0)
   const [look, setLook] = useState<Look>(WHOLE)
@@ -62,7 +63,7 @@ export function CompareView({ store, ids, from, viewport, onClose }: Props) {
           {
             id,
             name: p.name,
-            madeBy: made ? [modelName(backend, made.model, made.tier), by?.name].filter(Boolean).join(' · ') : '',
+            madeBy: made ? [modelName(backend, library, made), by?.name].filter(Boolean).join(' · ') : '',
             asset: r.asset,
             video: kindOf(r) === 'video',
             aspect: r.width / r.height,

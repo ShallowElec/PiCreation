@@ -23,6 +23,7 @@ export {
   saveSettings,
   setCurrent,
   setRecipe,
+  setRecipes,
   setSteps,
   tidy,
   undo,
@@ -44,7 +45,17 @@ export {
   type ModelPick,
 } from './image'
 export { importPictures, placeIncoming } from './incoming'
-export { copyImage, download, exportRecipeFile, importRecipeFile, installPlugin, moveProjects, openProject, pasteRecipes } from './files'
+export {
+  copyImage,
+  copyRecipes,
+  download,
+  exportRecipeFile,
+  importRecipeFile,
+  installPlugin,
+  moveProjects,
+  openProject,
+  pasteRecipes,
+} from './files'
 export { group, setFrame } from './frame'
 export { saveView } from './views'
 export { catalogOffer, installFromCatalog, repairPlugin, updateFromCatalog, type CatalogOffer } from './plugins'
