@@ -158,6 +158,18 @@ it('drags out each picture’s own bytes when two pictures share a name', async 
   expect(servers.fetched(first).endsWith('灯塔.png')).toBe(true)
 })
 
+it('names the people online at a server but this desktop’s account', async () => {
+  const { servers, id } = await oneServer()
+  const members = [
+    { id: 'a1', name: '小林', online: true },
+    { id: 'a2', name: '阿杰', online: true },
+    { id: 'a3', name: '小周', online: false },
+  ]
+  net.served = { '/gateway/rpc/members.list': JSON.stringify(members) }
+
+  expect(await servers.online(servers.list.get(id)!)).toEqual(['阿杰'])
+})
+
 it('keeps the tunnel of the server the window is on open, and closes it once the window leaves', async () => {
   const { servers, id, open } = await sshServer()
   await servers.choose(id)

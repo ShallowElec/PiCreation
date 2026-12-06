@@ -115,6 +115,11 @@ export interface Servers {
    * the invite's link on the server's own loopback.
    */
   addSsh(invite: string, login: SshLogin): Promise<string>
+  /**
+   * The id of the server on remote machine `machine`, which this desktop signed in to as its owner when it was opened to
+   * several people: by the SSH login its tunnel takes, or at `address`, where people reach it; null when it did not.
+   */
+  onMachine(machine: string, address?: string): Promise<string | null>
   /** Signs this desktop out of server `id` and forgets it; false when the server could not be told. */
   remove(id: string): Promise<boolean>
   /** Pins the certificate server `id` presents now, once `typed` is its first group. */
@@ -235,6 +240,7 @@ export const shellChannels = {
   chooseServer: 'servers:choose',
   addServer: 'servers:add',
   addSshServer: 'servers:add-ssh',
+  serverOnMachine: 'servers:on-machine',
   removeServer: 'servers:remove',
   trustServer: 'servers:trust',
   openExternal: 'server:open-external',

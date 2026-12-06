@@ -128,6 +128,14 @@ export class ServerList {
     return this.#kept.servers.find((s) => s.id === id)
   }
 
+  /**
+   * The server on remote machine `machine`, signed in to when it was opened to several people: by the SSH login its
+   * tunnel takes, pinned under the machine's id, or by `address`, where people reach it.
+   */
+  onMachine(machine: string, address: string | undefined): ServerEntry | undefined {
+    return this.#kept.servers.find((s) => s.ssh?.alias === machine || (address !== undefined && s.url === address))
+  }
+
   /** The list as this machine's page sees it, with why the window is not on a server, from `problems`. */
   view(problems: ReadonlyMap<string, ServerProblem>): ServersState {
     return {

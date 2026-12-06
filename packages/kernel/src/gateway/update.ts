@@ -50,7 +50,23 @@ const ANSWER_MS = JOBS_MS + 5 * 60_000
 const POLL_MS = 1000
 /** How long whatever runs the gateway has to start it again, a self-signed certificate's first making included. */
 const RESTART_MS = 60_000
-const LATEST = 'https://api.github.com/repos/ShallowElec/PiCreation/releases/latest'
+/** The releases on GitHub: `latest`, or `tags/v<version>` for one version. */
+export const RELEASES = 'https://api.github.com/repos/ShallowElec/PiCreation/releases'
+
+/** A release as GitHub's API describes it, as far as the server's tarballs go. */
+export interface Release {
+  tag_name: string
+  assets: { name: string; size: number; browser_download_url: string; digest?: string | null }[]
+}
+
+/** The server's tarball for Linux on `cpu` (`x64`, `arm64`) in `release`, with the SHA-256 GitHub published for it. */
+export function serverAsset(release: Release, cpu: string): { name: string; url: string; size: number; sha256: string } {
+  const asset = release.assets.find((a) => new RegExp(`^picreation-server-[^/]+-linux-${cpu}\\.tar\\.gz$`).test(a.name))
+  if (!asset) throw new Error(`版本 ${release.tag_name} 里没有 linux-${cpu} 的服务器`)
+  const sha256 = /^sha256:([0-9a-f]{64})$/.exec(asset.digest ?? '')?.[1]
+  if (!sha256) throw new Error(`${asset.name} 没有发布 SHA-256，无法核对`)
+  return { name: asset.name, url: asset.browser_download_url, size: asset.size, sha256 }
+}
 
 /** What `<root>/update.json` asks the gateway, and, once `done`, what it answers: `error` when the swap failed. */
 export interface UpdateRequest {
@@ -263,19 +279,13 @@ async function downloadLatest(install: string, root: string, print: (line: strin
   const machine = process.platform === 'linux' && { x64: 'x64', arm64: 'arm64' }[process.arch as string]
   if (!machine) throw new Error('PiCreation 服务器只有 Linux x64 和 arm64 的版本')
   const net = await serverNet(install, root, print)
-  const release = await net.json<{
-    tag_name: string
-    assets: { name: string; size: number; browser_download_url: string; digest?: string | null }[]
-  }>(LATEST, { headers: { accept: 'application/vnd.github+json' } })
-  const asset = release.assets.find((a) => new RegExp(`^picreation-server-[^/]+-linux-${machine}\\.tar\\.gz$`).test(a.name))
-  if (!asset) throw new Error(`最新的版本 ${release.tag_name} 里没有 linux-${machine} 的服务器`)
-  const sha256 = /^sha256:([0-9a-f]{64})$/.exec(asset.digest ?? '')?.[1]
-  if (!sha256) throw new Error(`${asset.name} 没有发布 SHA-256，无法核对`)
+  const release = await net.json<Release>(`${RELEASES}/latest`, { headers: { accept: 'application/vnd.github+json' } })
+  const asset = serverAsset(release, machine)
   const file = join(install, DOWNLOADS, asset.name)
   await mkdir(dirname(file), { recursive: true })
   print(`正在下载 ${asset.name}…`)
   const { mirror } = await net.download(
-    { urls: [asset.browser_download_url], target: file, size: asset.size, sha256 },
+    { urls: [asset.url], target: file, size: asset.size, sha256: asset.sha256 },
     new AbortController().signal,
     () => undefined,
   )

@@ -1,7 +1,7 @@
 /**
  * 远程机器 in 引擎与平台: a card for each machine whose GPU runs pictures through its worker, with where the connection
  * stands, what the machine has, what it costs and how it is billed (MachineBilling.tsx), and what can be done with it,
- * and the tile that starts adding one (AddMachine.tsx).
+ * and the tile that starts adding one (AddMachine.tsx); one added over SSH can be opened to several people (MachineServer.tsx).
  * The kernel tells the machines on the channel `machines`; a part that shows them asks once when the page has none yet
  * (`useMachines`), as 运行于, the model library and a run on a machine do too. A kernel on a server has one machine, the
  * server, which every page sees read-only from the channel `server` (`ServerCard`).
@@ -31,6 +31,7 @@ import { holds, useStore, type Store } from '../../store'
 import { Card, Chip, CountBadge, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
 import { BillingChips, BillingSettings, MachineSession } from './MachineBilling'
+import { MachineServer, ServerChips } from './MachineServer'
 import { bytes } from './primitives'
 
 /** How a machine's state shows: the tone of its dot and its words. A lost connection's next try is a badge (`NextTry`). */
@@ -291,6 +292,7 @@ function MachineCard({ m, keyProtection, now, store }: { m: MachineInfo; keyProt
           ) : (
             <Chip tone="warn">无显卡</Chip>
           ))}
+        <ServerChips m={m} />
         <RateChip m={m} />
         {m.cap && <Chip>上限 {'hours' in m.cap ? `${m.cap.hours} 小时` : money(m.cap)}</Chip>}
         <BillingChips m={m} />
@@ -334,6 +336,7 @@ function MachineCard({ m, keyProtection, now, store }: { m: MachineInfo; keyProt
           </span>
         </Stat>
       )}
+      <MachineServer m={m} />
       {removing ? (
         <div className="machine-remove">
           <p>移除后，在这台机器上运行的任务会被取消，这台电脑不再连接它。</p>

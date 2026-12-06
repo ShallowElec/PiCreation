@@ -38,6 +38,7 @@ const AUDIENCE: Record<Channel, Page | 'both'> = {
   chooseServer: 'local',
   addServer: 'local',
   addSshServer: 'local',
+  serverOnMachine: 'local',
   removeServer: 'local',
   trustServer: 'local',
   openExternal: 'server',

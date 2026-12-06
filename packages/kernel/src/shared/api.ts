@@ -36,7 +36,7 @@ import { modelsCalls } from './calls/models'
 import { pluginsCalls } from './calls/plugins'
 import { projectCalls } from './calls/project'
 import { runtimesCalls } from './calls/runtimes'
-import { machinesCalls, type MachineInstallStep, type MachinesState } from './calls/machines'
+import { machinesCalls, type MachineInstallStep, type MachineServeStep, type MachinesState } from './calls/machines'
 import type { IdleState, ServerView } from './calls/worker'
 import { sitesCalls } from './calls/sites'
 import { viewCalls } from './calls/view'
@@ -762,6 +762,8 @@ export const EVENTS = {
   machines: machine<MachinesState>('admin'),
   /** Each step of installing the worker on a machine being added, as it begins, ends or fails (`machineInstall`). */
   machineInstall: machine<MachineInstallStep>('admin'),
+  /** Each step of opening a machine to several people or updating its server, as it begins, ends or fails. */
+  machineServe: machine<MachineServeStep>('admin'),
   /** A worker's idle time, for its client, after each change; a kernel that is no worker never sends it. */
   idle: machine<IdleState>('admin'),
   /**

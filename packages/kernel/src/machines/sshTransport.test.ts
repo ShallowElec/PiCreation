@@ -27,6 +27,7 @@ it.skipIf(process.platform === 'win32')('tries a machine it cannot reach again f
         ask: async () => null,
       }),
       workerArgs: [],
+      gateway: { haltAllowed: false },
       now: () => now,
     },
   )
@@ -58,6 +59,7 @@ it.each<[string, number | null, string]>([
     {
       connection: async () => ({}) as Connection,
       workerArgs: [],
+      gateway: { haltAllowed: false },
       bundle: async () => ({ file: '/bundle.tar', sha256: 'b'.repeat(64), size: 1 }),
       remote: () => ({
         sh: async (script) => {
@@ -77,10 +79,50 @@ it.each<[string, number | null, string]>([
   expect(uploads).toEqual([])
 })
 
+it('starts the server again on the worker’s folder, never a worker, on a machine opened to several people where none runs', async () => {
+  const ran: string[][] = []
+  let started = false
+  const older = JSON.stringify({ port: 4242, token: 't', protocol: WORKER_PROTOCOL - 1, version: '0.9.0', pid: 7 })
+  const transport = new SshTransport(
+    {
+      kind: 'ssh',
+      host: 'gpu.example',
+      port: 22,
+      user: 'root',
+      dataDir: '/data',
+      node: '/data/node',
+      worker: '/data/worker',
+      server: { install: '/data/server', root: '/data/server-root', port: 47610, tls: { mode: 'ssh' }, name: 'gpu' },
+    },
+    {
+      connection: async () => ({}) as Connection,
+      workerArgs: [],
+      gateway: { haltAllowed: false },
+      remote: () => ({
+        sh: async (_script, args = []) => {
+          ran.push([...args])
+          if (args.includes('serve')) started = true
+          // The worker the server starts speaks another protocol, so the connect ends there, before any tunnel.
+          return started ? `gateway\n${older}\n/data/server/app/kernel` : 'gateway\n'
+        },
+        upload: () => Promise.reject(new Error('nothing is uploaded')),
+      }),
+    },
+  )
+
+  await expect(transport.connect()).rejects.toThrow('服务器由 PiCreation 服务器管理，请先更新服务器')
+  expect(ran.map((args) => args.slice(0, 2))).toEqual([
+    ['/data/server-root/worker'],
+    ['/data/server-root', '/data/worker-data'],
+    ['/data/server-root/worker'],
+  ])
+  expect(ran[1]).toEqual(expect.arrayContaining(['/data/server/run.sh', 'serve', '--root', '/data/server-root']))
+})
+
 it('fails for good, saying why, when the app’s key is locked in a keychain this start has not got', async () => {
   const transport = new SshTransport(
     { kind: 'ssh', host: '127.0.0.1', port: 22, user: 'root', dataDir: '/data', node: '/data/node', worker: '/data/worker' },
-    { connection: () => Promise.reject(new KeychainNeeded()), workerArgs: [] },
+    { connection: () => Promise.reject(new KeychainNeeded()), workerArgs: [], gateway: { haltAllowed: false } },
   )
 
   const failed = await transport.connect().catch((error: unknown) => error)

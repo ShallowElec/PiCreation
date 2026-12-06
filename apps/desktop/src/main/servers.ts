@@ -300,6 +300,21 @@ export class Servers {
     }
   }
 
+  /** The names of the people other than this desktop's account with a page or call open at server `entry` now. */
+  async online(entry: ServerEntry): Promise<string[]> {
+    const members = await this.#reach(entry, async (at) =>
+      answer<{ id: string; name: string; online: boolean }[]>(
+        await this.#fetch(at, '/gateway/rpc/members.list', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: '[]',
+          signal: AbortSignal.timeout(HELLO_MS),
+        }),
+      ),
+    )
+    return members.filter((m) => m.online && m.id !== entry.account.id).map((m) => m.name)
+  }
+
   /** Signs this desktop out at server `id`, then forgets the server and its session; false when the server was not told. */
   async remove(id: string): Promise<boolean> {
     const entry = this.list.get(id)
