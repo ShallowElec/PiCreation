@@ -20,11 +20,28 @@ import {
   type Recipe,
 } from '@picreation/kernel/shared/image'
 import { readiness } from '@picreation/kernel/shared/readiness'
-import type { ReactNode } from 'react'
+import { readText } from '@picreation/kernel/shared/text'
+import { useMemo, type ReactNode } from 'react'
 import * as act from '../actions'
 import type { ModelPick, RecipeEdit } from '../actions'
 import { api } from '../bridge'
-import { Again, Alert, ChevronDown, Close, Generate, Globe, Heart, Machine, Minus, Models, Monitor, Plus, Settings } from '../icons'
+import {
+  Again,
+  Alert,
+  ChevronDown,
+  Close,
+  Generate,
+  Globe,
+  Heart,
+  Machine,
+  Minus,
+  Models,
+  Monitor,
+  Plus,
+  Settings,
+  Text as TextGlyph,
+  Unlink,
+} from '../icons'
 import { modelTitle, tierName } from '../labels'
 import { placeAt } from '../places/places'
 import { useKeyOf } from '../registry'
@@ -106,6 +123,31 @@ export function PromptField({ store, id, recipe, run }: { store: Store; id: stri
       onSubmit={(prompt) => void act.setRecipe(store, id, { prompt }).then(run)}
       onEscape={() => (document.activeElement as HTMLElement | null)?.blur()}
     />
+  )
+}
+
+/**
+ * In place of the prompt of a picture whose description a text gives it along line `edge`: which text, with what it
+ * says in the tooltip, and the way to take the line away, which gives the picture its own description back.
+ */
+export function PromptFrom({ store, edge, mayEdit }: { store: Store; edge: string; mayEdit: boolean }) {
+  const node = useStore(store, (s) => s.doc.nodes[s.doc.edges[edge]?.from.node ?? ''])
+  const text = useMemo(() => readText(node), [node])
+  return (
+    <span className="prompt-from" title={text?.text}>
+      <TextGlyph />
+      <span className="prompt-from-name">描述来自「{text?.name}」</span>
+      {mayEdit && (
+        <button
+          className="prompt-unlink"
+          aria-label="断开文本"
+          title="断开文本，换回这张图自己的描述"
+          onClick={() => void act.disconnect(store, edge)}
+        >
+          <Unlink />
+        </button>
+      )}
+    </span>
   )
 }
 

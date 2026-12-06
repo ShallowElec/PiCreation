@@ -8,6 +8,7 @@ import { z } from 'zod'
 import type { Cost, EditStepContribution, JobState, ModelEntry, ModelRef, StepMade } from '@picreation/plugin-api'
 import type { RunState } from './shared/api'
 import { VIEW } from './shared/savedView'
+import { TEXT } from './shared/text'
 import { freshness, IMAGE, projectCost, readImage, shownResult, stepChain, type ImageParams, type Offering } from './shared/image'
 import type { Step } from './shared/steps'
 import type { StepHooks, StepInput, StepJob } from './editSteps'
@@ -277,6 +278,48 @@ describe('Session', () => {
     ])
     expect(p?.current).toBe(0)
     expect(freshness(session.bus.document, id)).toBe('fresh')
+  })
+
+  it('makes a picture a text feeds from the text’s description, keeping its own under it', async () => {
+    const { session, create, idle } = await open()
+    const id = create(params())
+    const outcome = session.execute(
+      {
+        command: 'canvas.paste',
+        args: {
+          nodes: [{ key: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '文本 1', text: '雪中灯塔' } }],
+          edges: [{ from: 't', to: id, port: 'prompt', fromPort: 'text' }],
+        },
+      },
+      undefined,
+    )
+    if (!outcome.ok) throw new Error(outcome.message)
+    session.runs.start([id])
+    await idle()
+    const p = readImage(session.bus.document.nodes[id])
+    expect(p?.results.map((r) => r.made?.recipe.prompt)).toEqual(['雪中灯塔', '雪中灯塔'])
+    expect(p?.recipe?.prompt).toBe('雾中灯塔')
+    expect(freshness(session.bus.document, id)).toBe('fresh')
+  })
+
+  it('pastes a text into the description of a picture already there, as one step undo takes back', async () => {
+    const { session, create } = await open()
+    const id = create(params())
+    const outcome = session.execute(
+      {
+        command: 'canvas.paste',
+        args: {
+          nodes: [{ key: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '文本 1', text: '雾中灯塔' } }],
+          edges: [{ from: 't', to: id, port: 'prompt', fromPort: 'text' }],
+        },
+      },
+      undefined,
+    )
+    if (!outcome.ok) throw new Error(outcome.message)
+    expect(Object.values(session.bus.document.edges).map((e) => e.to)).toEqual([{ node: id, port: 'prompt' }])
+    session.bus.undo({ actor: 'user' })
+    expect(Object.keys(session.bus.document.nodes)).toEqual([id])
+    expect(session.bus.document.edges).toEqual({})
   })
 
   it('has the finished run forgotten on disk once a flush returns', async () => {

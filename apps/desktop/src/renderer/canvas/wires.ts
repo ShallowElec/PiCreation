@@ -4,7 +4,7 @@
  * element stands for a wire and a pan or a drag renders nothing.
  */
 import type { ProjectDocument } from '@picreation/core'
-import { roles, type Role } from '@picreation/kernel/shared/image'
+import { sockets, type Socket } from '@picreation/kernel/shared/image'
 import type { Draft } from '../actions'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { toScreen, toWorld, type Camera, type Point, type Rect } from './camera'
@@ -20,7 +20,7 @@ export interface Line {
   b: Rect
   /** What the line is drawn between: `from` and `to`, or the folded frames they are in. */
   ends: readonly [string, string]
-  role: Role
+  role: Socket
   real: boolean
 }
 
@@ -41,7 +41,7 @@ export function lines(
       const ends = [hidden.get(edge.from.node) ?? edge.from.node, hidden.get(edge.to.node) ?? edge.to.node] as const
       const a = rectOf(ends[0])
       const b = rectOf(ends[1])
-      const role = roles.find((r) => r === edge.to.port)
+      const role = sockets.find((r) => r === edge.to.port)
       return a && b && role ? [{ id: edge.id, from: edge.from.node, to: edge.to.node, a, b, ends, role, real: true }] : []
     }),
     ...(draft && ghost
@@ -83,10 +83,20 @@ const FLOW = 56
 const FLOW_MS = 2800
 
 /** What each input port is called; it shows the first character. 底图 is the input's name on a port, 重绘 its use. */
-export const portName: Record<Role, string> = { reference: '参考', init: '底图', control: '构图', first: '首帧', last: '尾帧' }
+export const portName: Record<Socket, string> = {
+  reference: '参考',
+  init: '底图',
+  control: '构图',
+  first: '首帧',
+  last: '尾帧',
+  prompt: '文本',
+}
 
-/** The centre of a card's input port for `role`, on media `rect`: three stacked down its left side, the middle one level with the media's middle. */
-export const inputPort = (rect: Rect, role: Role): Point => ({
+/**
+ * The centre of a card's input port for `role`, on media `rect`, stacked down its left side: its three roles with the
+ * middle one level with the media's middle, then its description's.
+ */
+export const inputPort = (rect: Rect, role: Socket): Point => ({
   x: rect.x - PORT_OUT,
   y: rect.y + rect.h / 2 + (slot(role) - 1) * PORT_GAP,
 })
@@ -139,7 +149,7 @@ function distanceTo(c: Curve, p: Point): number {
 export interface PortTarget {
   id: string
   rect: Rect
-  ports: readonly Role[]
+  ports: readonly Socket[]
 }
 
 /**
@@ -152,14 +162,14 @@ export function landOn(
   z: number,
   cards: readonly PortTarget[],
   over: string | null,
-  takes: (id: string, role: Role) => boolean,
-): { target: string | null; zone: Role } {
+  takes: (id: string, role: Socket) => boolean,
+): { target: string | null; zone: Socket } {
   const reach = PORT_SNAP / z
-  let best: { target: string; zone: Role; d: number } | null = null
+  let best: { target: string; zone: Socket; d: number } | null = null
   for (const card of cards) {
     const { rect } = card
-    // Every port is within a port gap of the media's middle on its left edge; a card farther off has none in reach.
-    if (Math.abs(at.x - (rect.x - PORT_OUT)) > reach || Math.abs(at.y - (rect.y + rect.h / 2)) > reach + PORT_GAP) continue
+    // Every port is within two port gaps of the media's middle on its left edge; a card farther off has none in reach.
+    if (Math.abs(at.x - (rect.x - PORT_OUT)) > reach || Math.abs(at.y - (rect.y + rect.h / 2)) > reach + 2 * PORT_GAP) continue
     for (const role of card.ports) {
       const port = inputPort(rect, role)
       const d = Math.hypot(port.x - at.x, port.y - at.y)
@@ -180,7 +190,7 @@ export function landOn(
 export function inputsByNode(edges: ProjectDocument['edges']): Map<string, string> {
   const found = new Map<string, string>()
   for (const edge of Object.values(edges)) {
-    if (!roles.some((r) => r === edge.to.port)) continue
+    if (!sockets.some((r) => r === edge.to.port)) continue
     const was = found.get(edge.to.node)
     found.set(edge.to.node, `${was ? `${was} ` : ''}${edge.to.port}:${edge.id}`)
   }
@@ -188,11 +198,11 @@ export function inputsByNode(edges: ProjectDocument['edges']): Map<string, strin
 }
 
 /** The lines into each port of a card, from what `inputsByNode` gave it. */
-export function readInputs(wired: string): Map<Role, string[]> {
-  const found = new Map<Role, string[]>()
+export function readInputs(wired: string): Map<Socket, string[]> {
+  const found = new Map<Socket, string[]>()
   for (const pair of wired.split(' ')) {
     const [port, edge] = pair.split(':')
-    const role = roles.find((r) => r === port)
+    const role = sockets.find((r) => r === port)
     if (role && edge) found.set(role, [...(found.get(role) ?? []), edge])
   }
   return found
@@ -203,7 +213,7 @@ interface Drawing {
   from: string
   at: Point
   target: string | null
-  zone: Role
+  zone: Socket
   rewire?: string
 }
 

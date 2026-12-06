@@ -1,5 +1,6 @@
 import type { ProjectDocument } from '@picreation/core'
-import { readImage, roles, type Role } from '@picreation/kernel/shared/image'
+import { readImage, sockets, type Socket } from '@picreation/kernel/shared/image'
+import { readText } from '@picreation/kernel/shared/text'
 import { useCallback, useRef, useState, type RefObject } from 'react'
 import * as act from '../../actions'
 import { holds, type Store } from '../../store'
@@ -18,8 +19,8 @@ type Gesture =
   | { kind: 'move'; ids: string[]; start: Point; delta: Point; moved: boolean; guides: Guide[] }
   | { kind: 'resize'; id: string; start: Point; from: { w: number; h: number }; size: { w: number; h: number } }
   | { kind: 'marquee'; start: Point; now: Point; base: ReadonlySet<string> }
-  /** A line being drawn from picture `from`; with `rewire`, an existing line whose end was picked up. */
-  | { kind: 'link'; from: string; start: Point; at: Point; target: string | null; zone: Role; rewire?: string }
+  /** A line being drawn from picture or text `from`; with `rewire`, an existing line whose end was picked up. */
+  | { kind: 'link'; from: string; start: Point; at: Point; target: string | null; zone: Socket; rewire?: string }
   /** Two fingers zooming and moving the canvas; where they are is in the fingers being tracked. */
   | { kind: 'pinch' }
 
@@ -220,7 +221,7 @@ export function usePointerGestures(input: Gestures) {
     const picked = target.closest('[data-edge-end]')?.getAttribute('data-edge-end')
     const pickedEdge = picked ? doc.edges[picked] : undefined
     if (editable && picked && pickedEdge) {
-      const role = roles.find((r) => r === pickedEdge.to.port) ?? 'reference'
+      const role = sockets.find((r) => r === pickedEdge.to.port) ?? 'reference'
       track({
         kind: 'link',
         from: pickedEdge.from.node,
@@ -437,7 +438,8 @@ export function usePointerGestures(input: Gestures) {
     } else if (g.kind === 'link') {
       const at = local(e)
       if (g.target) void act.connect(store, g.from, g.target, g.zone)
-      else if (Math.hypot(at.x - g.start.x, at.y - g.start.y) > 24) {
+      // A text feeds only a picture already there, so its line let go on empty canvas makes nothing.
+      else if (Math.hypot(at.x - g.start.x, at.y - g.start.y) > 24 && !readText(doc.nodes[g.from])) {
         // Let go on empty canvas: the add panel asks what to make there, fed by this one.
         const world = toWorld(view.camera, at)
         input.wireDropped(at, g.from, { x: world.x + act.NODE_SIZE / 2 + 8 / view.camera.z, y: world.y })

@@ -98,7 +98,8 @@ const position = z.strictObject({ x: z.number(), y: z.number() })
 /**
  * Adds copied pictures and the connections among them, as one step: undo takes the whole paste back. Each pasted
  * picture has a `key` that the connections use to name it, since its id is only made here. A connection may also come
- * from a picture already there, by its id, so pictures made beside another can take its inputs in the same step.
+ * from or go to a node already there, by its id, so pictures made beside another can take its inputs in the same step,
+ * and a text made for a picture can give it its description.
  */
 const paste = defineCommand({
   id: 'canvas.paste',
@@ -117,8 +118,7 @@ const paste = defineCommand({
     }
     for (const edge of edges) {
       const from = ids.get(edge.from) ?? tx.node(edge.from).id
-      const to = ids.get(edge.to)
-      if (!to) throw new CommandError('a pasted connection goes to a picture that is not pasted')
+      const to = ids.get(edge.to) ?? tx.node(edge.to).id
       tx.add('edges', { id: tx.newId(), from: { node: from, port: edge.fromPort }, to: { node: to, port: edge.port } })
     }
     return { ids: [...ids.values()] }

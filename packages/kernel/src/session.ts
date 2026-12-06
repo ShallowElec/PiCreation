@@ -17,6 +17,7 @@ import {
   kindOf,
   readImage,
   runBlocker,
+  runRecipe,
   stepChain,
   sumCosts,
   type ImageParams,
@@ -388,7 +389,7 @@ export class Session {
     if (!p?.recipe) throw new Error(p ? '导入的图没有生成流程' : '这不是一张图')
     const inputs = currentInputs(doc, node).filter((i): i is Input => i.asset !== null)
     const blocker = runBlocker(doc, node)
-    const job = forAccount({ node, recipe: p.recipe, inputs }, account)
+    const job = forAccount({ node, recipe: runRecipe(doc, node, p.recipe), inputs }, account)
     const sent = await this.#backends.pipeline(job, (asset) => this.project.assetPath(asset))
     return { ...sent, ...(blocker ? { blocker } : {}), inputs, steps: p.steps.filter((s) => s.on) }
   }
@@ -401,7 +402,7 @@ export class Session {
     const p = readImage(this.bus.document.nodes[node])
     if (!p) return []
     const base = currentResult(p)
-    const job = this.#stepJob(p, base ? stepInput(base) : null, p.steps)
+    const job = this.#stepJob(node, p, base ? stepInput(base) : null, p.steps)
     return this.#backends.steps.check(account === undefined ? job : { ...job, account })
   }
 
@@ -523,7 +524,7 @@ export class Session {
     const p = readImage(doc.nodes[node])
     if (blocker || !p?.recipe) return blocker ?? '这不是一张图'
     const inputs = currentInputs(doc, node).filter((i): i is Input => i.asset !== null)
-    return { node, recipe: p.recipe, inputs }
+    return { node, recipe: runRecipe(doc, node, p.recipe), inputs }
   }
 
   #generateRun(node: string, origin: RunOrigin | undefined): Run | string {
@@ -641,9 +642,13 @@ export class Session {
     return results
   }
 
-  /** What edit `steps` of picture `p` read, first `input`, and draw with: an imported picture's, the recipe a new one would get. */
-  #stepJob(p: ImageParams, input: StepInput | null, steps: Step[]): StepJob {
-    return { input, steps, description: p.recipe?.prompt ?? '', recipe: p.recipe ?? this.#backends.newRecipe() }
+  /**
+   * What edit `steps` of picture `node`, `p`, read, first `input`, and draw with: its recipe as it runs, a text's
+   * description in place of its own; an imported picture's, the recipe a new one would get.
+   */
+  #stepJob(node: string, p: ImageParams, input: StepInput | null, steps: Step[]): StepJob {
+    const recipe = p.recipe && runRecipe(this.bus.document, node, p.recipe)
+    return { input, steps, description: recipe?.prompt ?? '', recipe: recipe ?? this.#backends.newRecipe() }
   }
 
   /**
@@ -664,7 +669,7 @@ export class Session {
     const weighed = this.#weighed.get(node) ?? []
     return async (signal, progress) => {
       await this.#backends.steps.run(
-        { ...this.#stepJob(p, input, steps), input },
+        { ...this.#stepJob(node, p, input, steps), input },
         {
           signal,
           progress,

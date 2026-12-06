@@ -1,6 +1,6 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { BackendInfo } from '@picreation/kernel/shared/api'
-import { connectBlocker, readImage, rolesFor, type Role } from '@picreation/kernel/shared/image'
+import { connectBlocker, PROMPT, readImage, rolesFor, socketsFor, type Role, type Socket } from '@picreation/kernel/shared/image'
 import { toWorld, type Point } from '../camera'
 import { socketAt } from '../geometry'
 import type { Picture } from '../layers/NodesLayer'
@@ -24,7 +24,7 @@ export interface Sockets {
    * The picture a line dragged to `at` (screen) lands on, and the port on its left side it snaps to: the nearest one it
    * may take, or, when it may take none, the nearest one, to say why.
    */
-  landing(from: string, at: Point, clientX: number, clientY: number, rewire?: string): { target: string | null; zone: Role }
+  landing(from: string, at: Point, clientX: number, clientY: number, rewire?: string): { target: string | null; zone: Socket }
   /**
    * The picture whose left edge `world` is at, where a picture dropped or pasted feeds it like a line, and the socket
    * it would take: from a little outside the edge to a fifth of the way in. Imported pictures take no inputs.
@@ -37,13 +37,13 @@ export function useLinking({ view, doc, backend, items, hidden }: Linking): Sock
   /** The input sockets a picture shows, by what it makes. */
   const socketsOf = (id: string) => rolesFor(readImage(doc.nodes[id])?.recipe?.output ?? 'image')
 
-  const landing = (from: string, at: Point, clientX: number, clientY: number, rewire?: string): { target: string | null; zone: Role } => {
+  const landing = (from: string, at: Point, clientX: number, clientY: number, rewire?: string): { target: string | null; zone: Socket } => {
     const world = toWorld(view.camera, at)
     let target = document.elementFromPoint(clientX, clientY)?.closest('[data-node]')?.getAttribute('data-node') ?? null
     if (target === from) target = null
     const cards = items
       .filter(({ node }) => node.id !== from && !hidden.has(node.id))
-      .map(({ node, p, rect }) => ({ id: node.id, rect, ports: p.recipe ? rolesFor(p.recipe.output) : [] }))
+      .map(({ node, p, rect }) => ({ id: node.id, rect, ports: p.recipe ? socketsFor(p.recipe.output) : [] }))
     return landOn(world, view.camera.z, cards, target, (id, role) => !connectBlocker(doc, from, id, role, backend, rewire))
   }
 
@@ -54,7 +54,8 @@ export function useLinking({ view, doc, backend, items, hidden }: Linking): Sock
       .filter(({ node, p }) => p.recipe && !hidden.has(node.id))
       .map(({ node, rect }) => ({ id: node.id, rect, ports: socketsOf(node.id) }))
     const { target, zone } = landOn(world, z, cards, null, (id, role) => !connectBlocker(doc, null, id, role, backend))
-    if (target) return { node: target, zone }
+    // A picture dropped feeds a role; only a text gives a description.
+    if (target && zone !== PROMPT) return { node: target, zone }
     const hit = items.find(({ node, p, rect }) => {
       if (!p.recipe || hidden.has(node.id)) return false
       const reach = Math.min(rect.w * 0.2, SOCKET_REACH / z)

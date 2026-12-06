@@ -1,5 +1,5 @@
 /**
- * The node cards of the canvas. A card is a bordered box with its title row above it: the media on top and the prompt under it, and the state of its run on the media whatever else it shows. A card reads
+ * The node cards of the canvas. A card is a bordered box with its title row above it: the media on top and the prompt under it, and the state of its run on the media whatever else it shows; a text's card holds only its words. A card reads
  * its own node and run from the store, so a change to one node draws that card again and no other; how much of it is
  * drawn, its `tier`, comes from NodesLayer, which changes it only once a zoom settles.
  */
@@ -10,6 +10,7 @@ import {
   fitChange,
   money,
   offersFor,
+  PROMPT,
   readImage,
   roleName,
   runnableModels,
@@ -20,10 +21,11 @@ import {
 } from '@picreation/kernel/shared/image'
 import { pluginOf } from '@picreation/kernel/shared/nodeTypes'
 import { roleHue } from '@picreation/kernel/shared/roles'
+import { readText } from '@picreation/kernel/shared/text'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
 import { recipeTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
-import { CancelButton, Close, Film, Heart, Pencil, Picture, Plugin, Settings } from '../icons'
+import { CancelButton, Close, Film, Heart, Pencil, Picture, Plugin, Settings, Text as TextGlyph } from '../icons'
 import { placeAt } from '../places/places'
 import { PluginMount } from '../plugins/PluginMount'
 import { holds, useStore, type Store } from '../store'
@@ -37,6 +39,7 @@ import {
   Failed,
   LikeButton,
   PromptField,
+  PromptFrom,
   ResultsStrip,
   runOrFix,
   SoloControls,
@@ -50,6 +53,7 @@ import { CompareMenu, FpsItems, othersOf, OutputItems, outputsOf, SeedItems, Siz
 import type { NodeTypeView } from './nodeTypes'
 import { InputPorts } from './Ports'
 import type { Pulse } from './view'
+import { readInputs } from './wires'
 
 /** World px above a card's media that its title row takes at `full`: the row, 20, and the gap under it, 8. */
 const TITLE_ROW = 28
@@ -215,6 +219,8 @@ function PictureCardView(props: CardProps) {
   // Several selected, no card grows; the one selected keeps its controls with the pointer gone, a hovered one only then.
   const controls = !!recipe && (solo || choosing[0] || (hovered && !selected))
   const prompt = <Prompt p={p} />
+  // A text that gives the picture its description shows in place of its own, which stays under it.
+  const from = readInputs(wired).get(PROMPT)?.[0]
   const go = () => runOrFix(store, id, actions, () => choosing[1](true))
   return (
     <div className={className} data-node={id} data-tier={tier} style={placed(rect, tier)}>
@@ -265,7 +271,9 @@ function PictureCardView(props: CardProps) {
           {tier === 'full' && (
             <div className="card2d-body">
               <div className="card2d-line">
-                {controls && solo && recipe ? (
+                {from && recipe ? (
+                  <PromptFrom store={store} edge={from} mayEdit={mayEdit} />
+                ) : controls && solo && recipe ? (
                   <fieldset disabled={!mayEdit}>
                     <PromptField store={store} id={id} recipe={recipe} {...(mayRun ? { run: go } : {})} />
                   </fieldset>
@@ -561,6 +569,64 @@ function MenuGroup({ name, children }: { name: string; children: ReactNode }) {
     </div>
   )
 }
+
+/**
+ * The card of a text: its words, to write in while it is selected, and the port its line leaves by for the 文本 port of
+ * each picture that takes them as its description. `feeds` says some picture does.
+ */
+export const TextCard = memo(function TextCard({
+  store,
+  id,
+  rect,
+  tier,
+  selected,
+  feeds,
+}: {
+  store: Store
+  id: string
+  rect: Rect
+  tier: Tier
+  selected: boolean
+  feeds: boolean
+}) {
+  const node = useStore(store, (s) => s.doc.nodes[id])
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const text = useMemo(() => readText(node), [node])
+  if (!text) return null
+  const near = tier === 'full' || tier === 'compact'
+  const hint = '写一段描述，连到图片的「文本」插口'
+  return (
+    <div className={`node card2d text${selected ? ' selected' : ''}`} data-node={id} data-tier={tier} style={placed(rect, tier)}>
+      {near && <TitleRow icon={<TextGlyph />} name={text.name} />}
+      <div className="card2d-box" style={{ height: rect.h }}>
+        {tier === 'full' && (
+          <div className="card2d-words">
+            {/* As a picture's prompt, a field only on the card selected; the others are plain text. */}
+            {selected && mayEdit ? (
+              <Text
+                className="card2d-field"
+                value={text.text}
+                placeholder={hint}
+                onCommit={(words) => void act.setText(id, words)}
+                onEscape={() => (document.activeElement as HTMLElement | null)?.blur()}
+              />
+            ) : (
+              <p className={text.text.trim() ? '' : 'none'}>{text.text.trim() || hint}</p>
+            )}
+          </div>
+        )}
+        <span
+          className={`card2d-out text${feeds ? ' fed' : ''}`}
+          style={{ top: rect.h / 2 }}
+          data-port={id}
+          title="拖到图片的「文本」插口，作为它的描述"
+        >
+          <TextGlyph />
+        </span>
+      </div>
+    </div>
+  )
+}, sameProps)
 
 /**
  * The card of a node that is not a picture: a plugin's, whose page module draws it in the card by its type's id, or one

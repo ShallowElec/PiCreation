@@ -1,12 +1,13 @@
 import type { PluginInfo, RunState, Session } from '@picreation/kernel/shared/api'
 import type { Scope } from '@picreation/kernel/shared/auth'
 import { defaultRecipe, IMAGE, type Freshness, type ImageParams } from '@picreation/kernel/shared/image'
+import { TEXT } from '@picreation/kernel/shared/text'
 import type { ComponentProps } from 'react'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
-import { OtherCard, PictureCard } from './NodeCard'
+import { OtherCard, PictureCard, TextCard } from './NodeCard'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
 // checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -183,11 +184,15 @@ const ports = (page: ReturnType<typeof mount>) =>
     .map((a) => ({ class: a.class, says: a['aria-label'] ?? a['data-edge-end'] }))
 
 it.each<[string, Partial<ImageParams>, string[]]>([
-  ['a picture takes a reference, a picture to redraw and a layout', {}, ['参考：还没有连接', '底图：还没有连接', '构图：还没有连接']],
   [
-    'a video takes a reference, a first and a last frame',
+    'a picture takes a reference, a picture to redraw, a layout and a text',
+    {},
+    ['参考：还没有连接', '底图：还没有连接', '构图：还没有连接', '文本：还没有连接'],
+  ],
+  [
+    'a video takes a reference, a first and a last frame, and a text',
     { recipe: { ...recipe, output: 'video' } },
-    ['参考：还没有连接', '首帧：还没有连接', '尾帧：还没有连接'],
+    ['参考：还没有连接', '首帧：还没有连接', '尾帧：还没有连接', '文本：还没有连接'],
   ],
   ['an imported picture takes nothing', { recipe: null }, []],
 ])('%s, each on a port of its own', async (_, params, says) => {
@@ -204,6 +209,7 @@ it('a connected port picks up its last line and counts its lines, and a port the
       { class: 'port2d connected', says: 'e2' },
       { class: 'port2d', says: '底图：还没有连接' },
       { class: 'port2d refused', says: '构图：还没有连接' },
+      { class: 'port2d', says: '文本：还没有连接' },
     ]),
   )
   expect(page.tagged('sup')).toHaveLength(1)
@@ -211,10 +217,10 @@ it('a connected port picks up its last line and counts its lines, and a port the
 })
 
 it('while a wire is drawn, a card lights the ports it may land on and shows why the one it snaps to refuses', async () => {
-  const blockers = { reference: null, init: '已经有一张重绘的图', control: null, first: null, last: null }
+  const blockers = { reference: null, init: '已经有一张重绘的图', control: null, first: null, last: null, prompt: '只有文本能接到这里' }
   const page = mount(card(storeWith(), { takes: 'reference control', drop: { zone: 'init', blockers } }))
   await page.settle()
-  expect(ports(page).map((p) => p.class)).toEqual(['port2d lit', 'port2d target', 'port2d refused lit'])
+  expect(ports(page).map((p) => p.class)).toEqual(['port2d lit', 'port2d target', 'port2d refused lit', 'port2d'])
   expect(page.text()).toContain('已经有一张重绘的图')
 })
 
@@ -394,5 +400,54 @@ it('the one picture selected lists its results under its picture, one to show on
     strip: ['第 1 张', '第 2 张，喜欢', '第 3 张'],
     shown: { command: 'node.setParams', args: { id: 'n1', params: { current: 2 } } },
     reviewed: [['n1']],
+  })
+})
+
+/** Text `t1`, which gives picture `n1` its description along line `e1`. */
+const words = { id: 't1', type: TEXT, position: { x: -400, y: 0 }, params: { name: '文本 1', text: '雪中灯塔' } }
+const fed = () => {
+  const store = storeWith()
+  store.set({
+    doc: {
+      nodes: { n1: picture(), t1: words },
+      edges: { e1: { id: 'e1', from: { node: 't1', port: 'text' }, to: { node: 'n1', port: 'prompt' } } },
+    },
+  })
+  return store
+}
+
+it('a picture a text gives its description says which text in place of its own, with no field to write one', async () => {
+  const page = mount(soloCard(fed(), { wired: 'prompt:e1' }))
+  await page.settle()
+  expect({
+    says: page.text().includes('描述来自「文本 1」'),
+    own: page.text().includes('海边的灯塔'),
+    fields: page.tagged('textarea').length,
+  }).toEqual({ says: true, own: false, fields: 0 })
+})
+
+it('taking a text away from a picture’s description takes its line away', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const page = mount(card(fed(), { wired: 'prompt:e1' }))
+  await page.settle()
+  await page.click('断开文本')
+  expect(execute.mock.calls.at(-1)?.[0]).toMatchObject({ command: 'edge.disconnect', args: { id: 'e1' } })
+})
+
+it('a text’s card shows its words, and sends what is written in it once the card is left', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const store = fed()
+  const text = (selected: boolean) => (
+    <TextCard store={store} id="t1" rect={{ x: -400, y: 0, w: 320, h: 160 }} tier="full" selected={selected} feeds />
+  )
+  const page = mount(text(false))
+  await page.settle()
+  const shown = page.text().includes('雪中灯塔')
+  await page.settle(() => page.show(text(true)))
+  await page.type('写一段描述，连到图片的「文本」插口', '雨中灯塔')
+  await page.settle(() => page.show(text(false)))
+  expect({ shown, sent: execute.mock.calls.at(-1)?.[0] }).toEqual({
+    shown: true,
+    sent: { command: 'node.setParams', args: { id: 't1', params: { text: '雨中灯塔' } } },
   })
 })
