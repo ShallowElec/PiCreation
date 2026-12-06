@@ -11,6 +11,8 @@ import {
   inputEdges,
   nameFromPrompt,
   newPictureRecipe,
+  PROMPT,
+  promptSource,
   readImage,
   runnableModels,
   type ImageParams,
@@ -240,7 +242,13 @@ export async function createSweep(store: Store, id: string, cells: Cell[], title
     return { key: `cell-${i}`, type: IMAGE, position, params }
   })
   const inputs = Object.values(doc.edges).filter((e) => e.to.node === id)
-  const edges = pictures.flatMap(({ key }) => inputs.map((e) => ({ from: e.from.node, to: key, port: e.to.port, fromPort: e.from.port })))
+  // A cell whose description the sweep changed holds it as its own, which the source's text would take the place of.
+  const text = promptSource(doc, id)?.text.text
+  const edges = pictures.flatMap(({ key, params }) =>
+    inputs
+      .filter((e) => e.to.port !== PROMPT || params.recipe?.prompt === text)
+      .map((e) => ({ from: e.from.node, to: key, port: e.to.port, fromPort: e.from.port })),
+  )
   const outcome = await send('canvas.paste', { nodes: [{ key: 'frame', type: FRAME, position: at, params: frame }, ...pictures], edges })
   if (!outcome.ok) return null
   const [made, ...ids] = (outcome.result as { ids: string[] }).ids

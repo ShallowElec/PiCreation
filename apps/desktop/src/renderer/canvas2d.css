@@ -798,6 +798,85 @@ body,
   color: var(--sr-t4);
 }
 
+/* In place of the prompt of a picture a text gives its description: which text, in text's colour, and its unlink. */
+.prompt-from {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--sr-type-text);
+}
+
+.prompt-from > svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.prompt-from-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.prompt-unlink {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--sr-t3);
+  cursor: pointer;
+}
+
+.prompt-unlink:hover {
+  background: var(--sr-chip);
+  color: var(--sr-t1);
+}
+
+.prompt-unlink svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* A text's card: its words fill it, up to as many lines as fit, and its field scrolls past them. */
+.card2d-words {
+  box-sizing: border-box;
+  height: 100%;
+  padding: 12px;
+  overflow: hidden;
+}
+
+.card2d-words p {
+  margin: 0;
+  padding: 6px 8px;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--sr-t2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.card2d-words p.none {
+  color: var(--sr-t4);
+}
+
+/* The field fills the card, its words where the plain ones were. */
+.card2d-words .card2d-field {
+  min-height: 136px;
+  max-height: 136px;
+  overflow-y: auto;
+}
+
 /* The output port, centred 14 px outside the right edge at the media's middle; a plain dot at `compact`. */
 .card2d-out {
   position: absolute;
@@ -831,6 +910,15 @@ body,
 
 .card2d-out.fed {
   box-shadow: 0 0 0 1.5px var(--sr-type-image);
+}
+
+.card2d-out.text {
+  background: var(--sr-type-text-rest);
+  color: var(--sr-type-text);
+}
+
+.card2d-out.text.fed {
+  box-shadow: 0 0 0 1.5px var(--sr-type-text);
 }
 
 .canvas.read-only .card2d-out {
@@ -2191,6 +2279,11 @@ body,
 .tile-video .add-tile {
   background: var(--sr-type-video-rest);
   color: var(--sr-type-video);
+}
+
+.tile-text .add-tile {
+  background: var(--sr-type-text-rest);
+  color: var(--sr-type-text);
 }
 
 .add-tile svg,

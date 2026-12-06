@@ -46,7 +46,7 @@ const node = {
 }
 
 /** Picture `p` on the canvas, with the canvas's camera somewhere of its own; what its edit mode does. */
-function canvas(steps: StepKinds = new Map()) {
+function canvas(steps: StepKinds = new Map(), selected: { root: HTMLDivElement } | null = null) {
   const p = readImage(node)
   if (!p) throw new Error('not a picture')
   const item: Picture = { node, p, rect: nodeRect(node, p), frame: undefined }
@@ -71,11 +71,11 @@ function canvas(steps: StepKinds = new Map()) {
       store,
       view,
       state: state.current,
-      rootRef: useRef(null),
+      rootRef: useRef(selected?.root ?? null),
       itemsRef: useRef(items),
       items: [item],
       byId: items,
-      solo: null,
+      solo: selected ? 'p' : null,
       ghost: null,
       still: true,
       setSelection: () => undefined,
@@ -159,4 +159,32 @@ it('the tool rail’s 裁剪, on a picture with no step that crops, adds the fir
     chosen: true,
     asked: null,
   })
+})
+
+/** A canvas root whose selected card has parts at `parts` (left, right) on screen, as the page lays them out. */
+const rootWith = (parts: Record<string, readonly [number, number]>) => {
+  const box = ([left, right]: readonly [number, number]) => ({ left, right, top: 200, bottom: 300 })
+  const cls = { title: '.card2d-title', port: '.port2d', out: '.card2d-out' }
+  const card = {
+    querySelectorAll: (selector: string) =>
+      Object.entries(parts)
+        .filter(([part]) => selector.includes(cls[part as keyof typeof cls]))
+        .map(([, p]) => ({ getBoundingClientRect: () => box(p) })),
+  }
+  return {
+    getBoundingClientRect: () => ({ left: 0, top: 0 }),
+    querySelector: (selector: string) => (selector.startsWith('[data-node') ? card : null),
+  } as unknown as HTMLDivElement
+}
+
+it.each([
+  ['sits clear of the rail and the window’s right edge', { title: [100, 420], port: [75, 99] }, 0],
+  ['has its input ports under the tool rail', { title: [80, 400], port: [55, 79] }, 17],
+  ['has its output port past the window’s right edge', { title: [1200, 1560], out: [1562, 1590] }, -14],
+] as const)('a selected card whose ports hang out of its body is brought wholly into view: it %s', (_, parts, dx) => {
+  vi.stubGlobal('CSS', { escape: (s: string) => s })
+  const { view } = canvas(new Map(), { root: rootWith(parts) })
+  const before = view.camera.x
+  frames(21)
+  expect(view.camera.x - before).toBe(dx)
 })

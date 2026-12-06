@@ -11,14 +11,16 @@ import type { NodeTypeDef } from './nodeTypes'
 import { MIN_FFMPEG, MIN_PYTHON } from './runtimes'
 import { APP_COMMANDS, APP_DETAIL_SECTIONS, APP_KEYBINDINGS, APP_MENUS } from './shared/appContributions'
 import { FRAME, frameParamsSchema } from './shared/frame'
-import { IMAGE, imageParamsSchema, OUT, roles } from './shared/image'
+import { IMAGE, imageParamsSchema, OUT, sockets } from './shared/image'
 import { APP } from './shared/nodeTypes'
 import { VIEW, viewParamsSchema } from './shared/savedView'
+import { TEXT, TEXT_OUT, textParamsSchema } from './shared/text'
 
 /** What the app's own node types hold and which lines they take; the kernel registers them before any plugin's. */
 export const APP_NODE_TYPES: NodeTypeDef[] = [
-  { type: IMAGE, name: '图', version: 1, params: imageParamsSchema, sockets: { in: roles, out: [OUT] } },
+  { type: IMAGE, name: '图', version: 1, params: imageParamsSchema, sockets: { in: sockets, out: [OUT] } },
   { type: FRAME, name: '分组', version: 1, params: frameParamsSchema, sockets: { in: [], out: [] } },
+  { type: TEXT, name: '文本', version: 1, params: textParamsSchema, sockets: { in: [], out: [TEXT_OUT] } },
   { type: VIEW, name: '视图', version: 1, params: viewParamsSchema, sockets: { in: [], out: [] } },
 ]
 

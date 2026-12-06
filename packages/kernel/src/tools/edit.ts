@@ -20,6 +20,7 @@ import {
   nameFromPrompt,
   nodeRect,
   OUT,
+  promptSource,
   readImage,
   roles,
   type ImageParams,
@@ -419,7 +420,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     name: 'edit_recipes',
     title: '修改配方',
     description:
-      'Changes fields of the recipes of pictures, keeping the rest. A new model, output or size is fitted to what the model can do, as the recipe bar does. Pictures are not made again until generate.',
+      'Changes fields of the recipes of pictures, keeping the rest. A new model, output or size is fitted to what the model can do, as the recipe bar does. The prompt of a picture a text on the canvas feeds comes from that text and cannot be changed here. Pictures are not made again until generate.',
     effect: 'edit',
     input: editInput,
     source: 'builtin',
@@ -465,6 +466,13 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
 
   function patched(ctx: ToolContext, id: string, prompt: string, patch: z.infer<typeof promptPatch> | undefined): string {
     if (!patch) return prompt
+    // The description under a text is not the one the picture is drawn from, so changing it would change nothing.
+    const source = promptSource(ctx.session.bus.document, id)
+    if (source)
+      throw new KernelError(
+        'invalid',
+        `The description of ${handleOf(ctx, id)} comes from the text 「${source.text.name}」 on the canvas, which edit_recipes cannot change. Leave prompt out, or ask the person to edit that text.`,
+      )
     if ('set' in patch) return patch.set
     if ('append' in patch) return prompt + patch.append
     if (!prompt.includes(patch.replace.find))

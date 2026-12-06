@@ -17,6 +17,7 @@ import {
   OUT,
   pastBudget,
   placeOf,
+  PROMPT,
   projectCost,
   recipeSchema,
   resultSchema,
@@ -25,7 +26,9 @@ import {
   type Recipe,
   type RecipeRef,
   type Role,
+  type Socket,
 } from './image'
+import { TEXT, TEXT_OUT } from './text'
 
 const nothingOffered = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
 
@@ -441,6 +444,55 @@ describe('runBlocker', () => {
     ],
   ])('keeps %s from running', (_, d, reason) => {
     expect(runBlocker(d, 'a')).toBe(reason)
+  })
+})
+
+describe('a text feeding a picture’s description', () => {
+  const text = (id: string, words: string) => ({ id, type: TEXT, position: { x: 0, y: 0 }, params: { name: id, text: words } })
+  /** `nodes` with a line from text `from` into each of `into`'s descriptions. */
+  const fed = (nodes: ProjectDocument['nodes'][string][], from: string, into: string[]): ProjectDocument => ({
+    nodes: Object.fromEntries(nodes.map((n) => [n.id, n])),
+    edges: Object.fromEntries(
+      into.map((to, i) => [`t${i}`, { id: `t${i}`, from: { node: from, port: TEXT_OUT }, to: { node: to, port: PROMPT } }]),
+    ),
+  })
+  const fromText = { ...recipe, prompt: '海边的灯塔' }
+
+  it.each([
+    ['made from the text as it is', fed([text('t', '海边的灯塔'), picture('a', { made: fromText })], 't', ['a']), 'fresh'],
+    ['made from the text before it changed', fed([text('t', '雪中的灯塔'), picture('a', { made: fromText })], 't', ['a']), 'stale-recipe'],
+    ['made from the text, now cut off from it', fed([text('t', '海边的灯塔'), picture('a', { made: fromText })], 't', []), 'stale-recipe'],
+  ])('a picture %s is %s', (_, d, expected) => {
+    expect(freshness(d, 'a')).toBe(expected)
+  })
+
+  it.each([
+    ['an empty text over a description of its own', fed([text('t', ' '), picture('a')], 't', ['a']), '文本「t」还是空的'],
+    [
+      'no description of its own under a text',
+      fed([text('t', '灯塔'), picture('a', { recipe: { ...recipe, prompt: '' } })], 't', ['a']),
+      null,
+    ],
+  ])('a picture with %s runs as the text says', (_, d, reason) => {
+    expect(runBlocker(d, 'a')).toBe(reason)
+  })
+
+  const board = fed([text('t', '灯塔'), text('u', '雪'), picture('a'), picture('b'), picture('photo', { recipe: null })], 't', ['a'])
+  it.each<[string, string | null, string, Socket, string | null]>([
+    ['a text into a picture’s description', 'u', 'b', PROMPT, null],
+    ['a text as a reference', 'u', 'b', 'reference', '文本只能接到「文本」插口，不能作为参考'],
+    ['a picture into a description', 'a', 'b', PROMPT, '只有文本能接到这里'],
+    ['a dropped picture into a description', null, 'b', PROMPT, '只有文本能接到这里'],
+    ['a text into another text', 't', 'u', PROMPT, '文本只能接到图片上'],
+    ['a text into an imported picture', 'u', 'photo', PROMPT, '导入的图不能有输入'],
+    ['a second text into one description', 'u', 'a', PROMPT, '已经接了一段文本'],
+    ['the same text twice', 't', 'a', PROMPT, '已经连过了'],
+  ])('connecting %s', (_, from, to, socket, reason) => {
+    expect(connectBlocker(board, from, to, socket)).toBe(reason)
+  })
+
+  it('lets the line being moved land back where it was', () => {
+    expect(connectBlocker(board, 't', 'a', PROMPT, undefined, 't0')).toBeNull()
   })
 })
 

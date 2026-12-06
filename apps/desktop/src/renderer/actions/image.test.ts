@@ -1,9 +1,10 @@
 import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
+import { TEXT } from '@picreation/kernel/shared/text'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { Store } from '../store'
-import { createPicture, runWithModels } from './image'
+import { createPicture, createSweep, runWithModels } from './image'
 
 // The store reads the page's window and location at import, which unit tests do not have.
 vi.hoisted(() => {
@@ -67,4 +68,30 @@ it('a picture drafted from an empty input port feeds that port once it is made',
     ['node.create', expect.anything()],
     ['edge.connect', { from: { node: 'q', port: 'image' }, to: { node: 'p', port: 'init' } }],
   ])
+})
+
+it('a sweep of a picture a text describes keeps the text on the cells whose description it did not change', async () => {
+  const recipe = defaultRecipe({ model: 'a', tier: 'high', width: 64, height: 64, count: 1 }, backend, '旧的描述')
+  const params: ImageParams = { name: '灯塔', recipe, results: [], current: 0, size: 256, steps: [], outputs: {} }
+  const session = {
+    document: {
+      nodes: {
+        p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params },
+        t: { id: 't', type: TEXT, position: { x: -400, y: 0 }, params: { name: '文本 1', text: '雾中灯塔' } },
+      },
+      edges: { e: { id: 'e', from: { node: 't', port: 'text' }, to: { node: 'p', port: 'prompt' } } },
+    },
+    // At the revision the tests before left the kernel at, so the sweep, which waits to be caught up, does not wait.
+    rev: 1,
+    runs: [],
+    backend,
+  }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  vi.spyOn(api, 'run').mockResolvedValue({})
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { ids: ['f', 'c0', 'c1'] }, rev: 1 })
+
+  const cell = (col: number, prompt: string) => ({ row: 0, col, name: prompt, recipe: { ...recipe, prompt } })
+  await createSweep(store, 'p', [cell(0, '雾中灯塔'), cell(1, '雪中灯塔')], '描述')
+  const { edges } = execute.mock.calls.at(-1)?.[0].args as { edges: { to: string; port: string }[] }
+  expect(edges).toEqual([{ from: 't', to: 'cell-0', port: 'prompt', fromPort: 'text' }])
 })

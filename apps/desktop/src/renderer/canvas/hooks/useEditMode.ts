@@ -245,7 +245,7 @@ export function useEditMode(m: EditMode) {
   )
 
   // A card selected or drafted partly off screen, or under the inspector, brings the camera along the least way until all of it, its run
-  // button too, is in sight and clear of the inspector (`clearOf`). A drafted card also comes to a zoom it can be written at (`writable`).
+  // button and the ports hanging outside its edges too, is in sight and clear of the inspector (`clearOf`). A drafted card also comes to a zoom it can be written at (`writable`).
   // Only once per selection: later pans are the user's. With motion reduced the camera cuts there (`glide`).
   const cardChecked = useRef<string | null>(null)
   useLayoutEffect(() => {
@@ -259,7 +259,9 @@ export function useEditMode(m: EditMode) {
     const frame = requestAnimationFrame(() => {
       const root = rootRef.current
       const card = root?.querySelector(ghost ? '.draft-card' : `[data-node="${CSS.escape(solo ?? '')}"]`)
-      const parts = [...(card?.querySelectorAll('.card2d-title, .card2d-stack') ?? [])].map((e) => e.getBoundingClientRect())
+      const parts = [...(card?.querySelectorAll('.card2d-title, .card2d-stack, .port2d, .card2d-out') ?? [])].map((e) =>
+        e.getBoundingClientRect(),
+      )
       if (!root || !parts.length) return
       cardChecked.current = key
       const at = root.getBoundingClientRect()

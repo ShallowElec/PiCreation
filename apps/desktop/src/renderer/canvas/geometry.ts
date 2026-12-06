@@ -1,5 +1,5 @@
 /** Where pictures sit on the canvas and how edges run between them. */
-import { rolesFor, type Role } from '@picreation/kernel/shared/image'
+import { socketsFor, type Role, type Socket } from '@picreation/kernel/shared/image'
 import { intersects } from '@picreation/kernel/shared/layout'
 import type { Camera, Point, Rect } from './camera'
 
@@ -84,8 +84,8 @@ export const spanned = (a: { x: number; y: number }, b: { x: number; y: number }
   h: Math.abs(a.y - b.y),
 })
 
-/** A role's socket, counted from the top: its place among the inputs of a picture, or of a video. */
-export const slot = (role: Role): number => Math.max(rolesFor('image').indexOf(role), rolesFor('video').indexOf(role))
+/** A port, counted from the top: its place among the inputs of a picture, or of a video. */
+export const slot = (port: Socket): number => Math.max(socketsFor('image').indexOf(port), socketsFor('video').indexOf(port))
 
 /** Where a line arriving in `role` ends: on the target's left edge, level with that role's socket (its third). */
 const edgeEnd = (to: Rect, role: Role): Point => ({ x: to.x, y: to.y + (to.h * (slot(role) + 0.5)) / 3 })

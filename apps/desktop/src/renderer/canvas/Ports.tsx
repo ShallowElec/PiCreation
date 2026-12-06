@@ -2,7 +2,7 @@
  * What the canvas shows of its wires as elements: the input ports down a card's left side, the popover of an empty
  * port, and the label in the middle of the wire hovered or selected. The wires themselves are drawn by `Wires`.
  */
-import { modelBlocker, rolesFor, type Role } from '@picreation/kernel/shared/image'
+import { modelBlocker, PROMPT, socketsFor, type Socket } from '@picreation/kernel/shared/image'
 import type { MediaKind } from '@picreation/plugin-api'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { useCallback, useLayoutEffect, useRef, useSyncExternalStore, type CSSProperties } from 'react'
@@ -15,12 +15,13 @@ import type { CardTiers } from './lod'
 import type { View } from './view'
 import { inputPort, portName, readInputs, type Wires } from './wires'
 
-/** What a port is called, and that a reference takes several. */
-function PortTitle({ role }: { role: Role }) {
+/** What a port is called, that a reference takes several, and that a text there gives the description. */
+function PortTitle({ role }: { role: Socket }) {
   return (
     <>
       {portName[role]}
       {role === 'reference' && <small>可接多张</small>}
+      {role === PROMPT && <small>接上后用它作描述</small>}
     </>
   )
 }
@@ -47,9 +48,12 @@ export function InputPorts({
   takes: string | null
   drop: DropZones | null
 }) {
-  const ports = rolesFor(output)
+  const ports = socketsFor(output)
   // One string, which a change to the backend that leaves the model's answers alone leaves equal, so the card is not drawn again.
-  const refused = useStore(store, (s) => ports.map((r) => modelBlocker(s.backend, model, [r]) ?? '').join('\n')).split('\n')
+  // Every model takes a description.
+  const refused = useStore(store, (s) =>
+    ports.map((r) => (r === PROMPT ? '' : (modelBlocker(s.backend, model, [r]) ?? ''))).join('\n'),
+  ).split('\n')
   const inputs = readInputs(wired)
   const lit = takes?.split(' ') ?? []
   return ports.map((role, i) => {
@@ -99,7 +103,7 @@ export function PortPopover({
 }: {
   view: View
   rect: Rect
-  role: Role
+  role: Socket
   blocker: string | null
   add(): void
   pick(): void
@@ -139,7 +143,7 @@ export function PortPopover({
             <div className="port-pop-actions">
               <button className="port-pop-action" onClick={add}>
                 <Plus />
-                添加
+                {role === PROMPT ? '新建文本' : '添加'}
               </button>
               <button className="port-pop-action" onClick={pick}>
                 <Pick />

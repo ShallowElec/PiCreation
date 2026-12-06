@@ -23,6 +23,7 @@ const GAP = 8
 const TILES: Record<AddRow['tile'], () => ReactNode> = {
   image: icon.Picture,
   video: icon.Film,
+  text: icon.Text,
   frame: icon.Frame,
   plugin: icon.Plugin,
   step: icon.Pencil,

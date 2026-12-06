@@ -24,7 +24,7 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import { z } from 'zod'
-import { IMAGE, inputEdges, OUT, readImage, recipeSchema, roles, type ImageParams, type Recipe } from './image'
+import { IMAGE, inputEdges, OUT, readImage, recipeSchema, roles, runRecipe, type ImageParams, type Recipe } from './image'
 import { refHash } from './models'
 import { migrateStep } from './stepMigration'
 import { stepSchema, withoutFiles } from './steps'
@@ -90,7 +90,8 @@ export function recipeFile(
   const chosen = ids.flatMap((id) => {
     const node = doc.nodes[id]
     const p = readImage(node)
-    return node && p?.recipe ? [{ id, node, p, recipe: p.recipe }] : []
+    // The recipe it is drawn from: a text's description in place of the one under it, so the file makes it again.
+    return node && p?.recipe ? [{ id, node, p, recipe: runRecipe(doc, id, p.recipe) }] : []
   })
   if (chosen.length === 0) return null
   const height = (p: ImageParams, recipe: { width: number; height: number }) => (p.size * recipe.height) / recipe.width

@@ -8,7 +8,7 @@ import type { NodeRecord } from '@picreation/core'
 import { NoiseVeil } from '@picreation/starry'
 import { memo, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { assetUrl, previewUrl, thumbUrl, type RunState } from '@picreation/kernel/shared/api'
-import { shownResult, stillOf, type ImageParams, type Role } from '@picreation/kernel/shared/image'
+import { shownResult, stillOf, type ImageParams, type Socket } from '@picreation/kernel/shared/image'
 import { steppedWidth } from '@picreation/kernel/shared/thumbs'
 import { duration } from '../motion'
 import type { Rect } from './camera'
@@ -33,10 +33,10 @@ export function seeThrough(p: ImageParams, asset: string | undefined): boolean {
   return Object.values(p.outputs).some((o) => o.asset === asset && o.made.step.settings['background'] === 'transparent')
 }
 
-/** A line being dragged onto this picture: the socket it would land on, and why each role cannot be taken. */
+/** A line being dragged onto this picture: the socket it would land on, and why each one cannot be taken. */
 export interface DropZones {
-  zone: Role
-  blockers: Record<Role, string | null>
+  zone: Socket
+  blockers: Record<Socket, string | null>
 }
 
 interface Props {

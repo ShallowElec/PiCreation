@@ -7,7 +7,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
-import { connectBlocker, readImage, runnableModels } from '@picreation/kernel/shared/image'
+import { connectBlocker, PROMPT, readImage, runnableModels } from '@picreation/kernel/shared/image'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import * as act from '../actions'
 import { useSearchHits } from '../chrome/SearchPanel'
@@ -651,13 +651,19 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
           view={view}
           rect={popRect}
           role={popped.role}
-          blocker={connectBlocker(doc, null, popped.node, popped.role, backend)}
+          // Only a role can be one the model cannot take; every model takes a description.
+          blocker={popped.role === PROMPT ? null : connectBlocker(doc, null, popped.node, popped.role, backend)}
           add={() => {
             port.close()
+            // A description becomes a text of its own beside the picture, which other pictures can then take too.
+            if (popped.role === PROMPT) {
+              void act.textFor(store, popped.node).then((id) => id && setSelection(new Set([id])))
+              return
+            }
             // The panel left of the port; what it adds, left of the picture it feeds, as a picture dropped on the port lands.
             const at = toScreen(view.camera, inputPort(popRect, popped.role))
             const world = { x: popRect.x - 160 - act.NODE_SIZE / 2, y: popRect.y + popRect.h / 2 }
-            adding.add({ x: at.x - PANEL.w - 24, y: at.y - 24 }, { from: 'input', ...popped }, world)
+            adding.add({ x: at.x - PANEL.w - 24, y: at.y - 24 }, { from: 'input', node: popped.node, role: popped.role }, world)
           }}
           pick={port.pick}
           changeModel={() => {

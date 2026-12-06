@@ -9,6 +9,7 @@ import type { BackendCatalog, Capability, Choice, Cost, MediaKind, ModelChoice, 
 import { z } from 'zod'
 import type { BackendInfo, BackendSummary, Offers } from './api'
 import { chain, costSchema, outputSchema, shown, stepSchema, type Link, type Output } from './steps'
+import { readText, type TextParams } from './text'
 
 export const IMAGE = 'image'
 /** The port a picture leaves by; the port it arrives at is its role. */
@@ -19,6 +20,11 @@ export const mediaKinds = ['image', 'video', 'audio'] as const satisfies readonl
 export const roles = ['reference', 'init', 'control', 'first', 'last'] as const
 export type Role = (typeof roles)[number]
 export const roleName: Record<Role, string> = { reference: '参考', init: '重绘', control: '构图', first: '首帧', last: '尾帧' }
+/** The port a picture takes its description at, from a text node, in place of its own. */
+export const PROMPT = 'prompt'
+/** What a line arriving at a picture does there: feed it a picture in a role, or its description. */
+export const sockets = [...roles, PROMPT] as const
+export type Socket = (typeof sockets)[number]
 /** A picture can be redrawn from one picture and follow one layout, a video start and end on one each; references are many. */
 const singleRoles: ReadonlySet<Role> = new Set(['init', 'control', 'first', 'last'])
 
@@ -28,6 +34,9 @@ const singleRoles: ReadonlySet<Role> = new Set(['init', 'control', 'first', 'las
  */
 export const rolesFor = (output: MediaKind): readonly Role[] =>
   output === 'image' ? ['reference', 'init', 'control'] : output === 'video' ? ['reference', 'first', 'last'] : []
+
+/** The ports a picture shows by what it makes, top to bottom: its roles, then its description, which every output takes. */
+export const socketsFor = (output: MediaKind): readonly Socket[] => [...rolesFor(output), PROMPT]
 
 /** What a model needs to be able to do for each input. */
 const roleNeeds: Record<Role, Capability> = {
@@ -272,6 +281,25 @@ export function currentInputs(doc: ProjectDocument, node: string): (Input | { ro
   })
 }
 
+/** The text node that gives picture `node` its description, with the line from it; null when none does. */
+export function promptSource(doc: ProjectDocument, node: string): { edge: EdgeRecord; text: TextParams } | null {
+  for (const edge of Object.values(doc.edges)) {
+    if (edge.to.node !== node || edge.to.port !== PROMPT) continue
+    const text = readText(doc.nodes[edge.from.node])
+    if (text) return { edge, text }
+  }
+  return null
+}
+
+/**
+ * The recipe picture `node` runs with: `recipe`, its own, with the description of the text that feeds it, if one does.
+ * The picture keeps its own description under the text's, so taking the line away gives it back.
+ */
+export function runRecipe(doc: ProjectDocument, node: string, recipe: Recipe): Recipe {
+  const source = promptSource(doc, node)
+  return source ? { ...recipe, prompt: source.text.text } : recipe
+}
+
 /**
  * `stale-recipe`: the description or parameters changed since; `stale-inputs`: an input picture did; `stale-both`: both
  * did, which is told apart so the page can say each.
@@ -290,7 +318,7 @@ export function freshness(doc: ProjectDocument, node: string): Freshness {
   const result = currentResult(p)
   if (!result) return 'empty'
   if (!result.made) return 'fresh'
-  const recipe = !equal(result.made.recipe, p.recipe)
+  const recipe = !equal(result.made.recipe, runRecipe(doc, node, p.recipe))
   const key = (i: { role: string; node: string; asset: string | null }) => `${i.role}|${i.node}|${i.asset ?? ''}`
   const inputs = !equal(currentInputs(doc, node).map(key).sort(), result.made.inputs.map(key).sort())
   return recipe && inputs ? 'stale-both' : recipe ? 'stale-recipe' : inputs ? 'stale-inputs' : 'fresh'
@@ -303,7 +331,10 @@ export function runBlocker(doc: ProjectDocument, node: string): string | null {
   const p = readImage(doc.nodes[node])
   if (!p) return '这不是一张图'
   if (!p.recipe) return '导入的图不需要生成'
-  if (!p.recipe.prompt.trim()) return '还没有描述'
+  if (!runRecipe(doc, node, p.recipe).prompt.trim()) {
+    const source = promptSource(doc, node)
+    return source ? `文本「${source.text.name}」还是空的` : '还没有描述'
+  }
   const { output } = p.recipe
   const inputs = currentInputs(doc, node)
   const nameOf = (input: { node: string }) => readImage(doc.nodes[input.node])?.name ?? '?'
@@ -345,20 +376,31 @@ export function modelBlocker(catalog: Offering, model: string, roles: readonly R
 }
 
 /**
- * Why `from` cannot feed `to` in `role`, or null when it can; a `from` of null is a picture not on the canvas yet, such
- * as one being dropped there. With `catalog`, a role the target's model cannot take is refused. `replacing` is a line
- * being moved there, which does not count as already taking its place.
+ * Why `from` cannot feed `to` at `role`, or null when it can; a `from` of null is a picture not on the canvas yet, such
+ * as one being dropped there. A text feeds only a picture's description, and only a text does. With `catalog`, a role
+ * the target's model cannot take is refused. `replacing` is a line being moved there, which does not count as already
+ * taking its place.
  */
 export function connectBlocker(
   doc: ProjectDocument,
   from: string | null,
   to: string,
-  role: Role,
+  role: Socket,
   catalog?: Offering,
   replacing?: string,
 ): string | null {
   if (from === to) return '不能连到自己'
   const target = readImage(doc.nodes[to])
+  const text = from !== null && !!readText(doc.nodes[from])
+  if (role === PROMPT || text) {
+    if (!target) return '文本只能接到图片上'
+    if (role !== PROMPT) return `文本只能接到「文本」插口，不能作为${roleName[role]}`
+    if (!text) return '只有文本能接到这里'
+    if (!target.recipe) return '导入的图不能有输入'
+    const taken = promptSource(doc, to)
+    if (!taken || taken.edge.id === replacing) return null
+    return taken.edge.from.node === from ? '已经连过了' : '已经接了一段文本'
+  }
   const source = from === null ? null : readImage(doc.nodes[from])
   if (!target || (from !== null && !source)) return '只能连接两张图'
   if (!target.recipe) return '导入的图不能有输入'

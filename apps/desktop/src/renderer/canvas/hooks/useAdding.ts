@@ -1,5 +1,5 @@
 import { contributionId } from '@picreation/kernel/shared/appContributions'
-import { fitRecipe, nodeRect, readImage, rolesFor, type Role } from '@picreation/kernel/shared/image'
+import { fitRecipe, nodeRect, PROMPT, readImage, rolesFor, type Role } from '@picreation/kernel/shared/image'
 import { useCallback, useEffect, useState } from 'react'
 import * as act from '../../actions'
 import { MOD } from '../../labels'
@@ -139,6 +139,8 @@ export function useAdding(a: Adding) {
       // As big as a picture, with room round it, for pictures to be put in.
       const square = { x: world.x - act.NODE_SIZE / 2, y: world.y - act.NODE_SIZE / 2, w: act.NODE_SIZE, h: act.NODE_SIZE }
       void act.group(store, [square]).then((frame) => frame && setSelection(new Set([frame])))
+    } else if (action.do === 'text') {
+      void act.createText(store, world).then((id) => id && setSelection(new Set([id])))
     } else if (action.do === 'import') {
       // From an empty port, what is imported feeds it, as a file dropped on the port does.
       const into = from.from === 'input' ? { node: from.node, zone: from.role } : undefined
@@ -212,11 +214,17 @@ export function useAdding(a: Adding) {
     ]
   }
 
-  /** The entries of wire `edge`'s right-click menu: the roles its picture takes, then 断开. */
+  /** The entries of wire `edge`'s right-click menu: the roles its picture takes, then 断开; a text's line has only 断开. */
   const wireEntries = (edge: string): (MenuEntry | 'line')[] => {
     const e = store.state.doc.edges[edge]
     const recipe = e && readImage(store.state.doc.nodes[e.to.node])?.recipe
     if (!e || !holds(store.state, 'edit')) return []
+    const cut: MenuEntry = {
+      label: '断开',
+      hint: keyOf('remove'),
+      run: () => void act.disconnect(store, edge).then(() => a.setEdgeSelected(null)),
+    }
+    if (e.to.port === PROMPT) return [cut]
     return [
       ...rolesFor(recipe?.output ?? 'image').map((r) => ({
         label: portName[r],
@@ -224,7 +232,7 @@ export function useAdding(a: Adding) {
         run: () => void act.rewire(store, edge, e.to.node, r),
       })),
       'line',
-      { label: '断开', hint: keyOf('remove'), run: () => void act.disconnect(store, edge).then(() => a.setEdgeSelected(null)) },
+      cut,
     ]
   }
 
