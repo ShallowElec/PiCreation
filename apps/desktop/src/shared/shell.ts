@@ -140,11 +140,11 @@ export interface ServerShell {
    */
   pickAndUpload(target: string, title: string, extensions?: string[]): Promise<unknown[]>
   /**
-   * What this computer's clipboard holds of what a paste takes (pictures, text, HTML, addresses), by type, for a paste
-   * the person picked from a menu, which a server's page may not read itself. Only right after the person clicks or
-   * presses a key, so the page's plugins cannot read the clipboard unseen.
+   * Pastes this computer's clipboard into the page as ⌘V does, in a paste event, for 粘贴 picked from a menu: the page
+   * may not read the clipboard itself. Only once for each click or key press of the person's and within seconds of it
+   * (`main/pasteGate.ts`); refused otherwise.
    */
-  readClipboard(): Promise<{ type: string; data: Uint8Array<ArrayBuffer> }[]>
+  paste(): Promise<void>
   /** Fetches picture `path` (a project's `<base>assets/<id>`) to a file named `name`, so its `dragOut` starts at once. */
   prefetch(path: string, name: string): Promise<void>
   /** Drags the picture `prefetch` fetched out of the window; called as `Shell.dragOut` is. */
@@ -219,9 +219,6 @@ export interface Shell {
   servers: Servers
 }
 
-/** The kinds of text a paste reads (renderer/canvas/incoming.ts), besides pictures. */
-export const PASTED_TEXTS: readonly string[] = ['text/plain', 'text/html', 'text/uri-list']
-
 export const shellChannels = {
   pickPath: 'shell:pick',
   pickPaths: 'shell:pick-many',
@@ -254,7 +251,7 @@ export const shellChannels = {
   trustServer: 'servers:trust',
   openExternal: 'server:open-external',
   pickAndUpload: 'server:pick-upload',
-  readClipboard: 'server:read-clipboard',
+  paste: 'server:paste',
   prefetch: 'server:prefetch',
   dragOutFetched: 'server:drag-out',
   backToLocal: 'server:back-to-local',

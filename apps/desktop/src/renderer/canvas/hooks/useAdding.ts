@@ -1,10 +1,10 @@
 import { contributionId } from '@picreation/kernel/shared/appContributions'
 import { fitRecipe, nodeRect, PROMPT, readImage, rolesFor, type Role } from '@picreation/kernel/shared/image'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type RefObject } from 'react'
 import * as act from '../../actions'
 import { MOD } from '../../labels'
 import { useKeyOf, useMenu } from '../../registry'
-import { readClipboard, serverShell } from '../../shell'
+import { serverShell } from '../../shell'
 import { holds, type Store } from '../../store'
 import type { MenuEntry } from '../AddPanel'
 import { roleOn, type AddFrom, type AddRow } from '../addRows'
@@ -46,18 +46,28 @@ interface Adding {
   keys: Pick<CanvasKeys, 'handlers' | 'runCommand'>
   /** The wire under screen point `at`; null when none is. */
   wireAt(at: Point): string | null
+  /** Where the next paste event brings things in, for a paste the shell makes (`CanvasKeys.paste`). */
+  menuPaste: RefObject<Point | null>
 }
 
 /** What the clipboard holds, read as a paste would bring it in: pictures, copied pictures, a recipe or words. */
 async function clipboardContents(): Promise<Incoming | null> {
-  const { files, texts } = await readClipboard()
+  const files: File[] = []
+  const texts = new Map<string, string>()
+  for (const item of await navigator.clipboard.read()) {
+    for (const type of item.types) {
+      const blob = await item.getType(type)
+      if (type.startsWith('image/')) files.push(new File([blob], 'pasted', { type }))
+      else texts.set(type, await blob.text())
+    }
+  }
   return incoming(files, (type) => texts.get(type) ?? '')
 }
 
 /**
  * Why 粘贴 cannot read the clipboard on this page, where ⌘V still pastes through the paste event; undefined when it can.
  * A page on plain http has no clipboard to read, and a page refused reading it says so when asked. A desktop window on
- * a server, which is refused, reads it through the shell.
+ * a server, which is refused, has its shell paste instead.
  */
 function usePasteBlocker(): string | undefined {
   const readable = !!serverShell || typeof navigator.clipboard?.read === 'function'
@@ -111,8 +121,18 @@ export function useAdding(a: Adding) {
     } else add(at, { from: 'canvas', menu: true })
   }
 
-  /** Brings in what the clipboard holds at `world`, as ⌘V does where the pointer is. */
-  const pasteAt = (world: Point) => void clipboardContents().then((what) => what && bring.bringIn(what, world), act.failed)
+  /**
+   * Brings in what the clipboard holds at `world`, as ⌘V does where the pointer is. A desktop window on a server may not
+   * read the clipboard, so its shell pastes, and the paste event that brings lands at `world`.
+   */
+  const pasteAt = (world: Point) => {
+    if (!serverShell) return void clipboardContents().then((what) => what && bring.bringIn(what, world), act.failed)
+    a.menuPaste.current = world
+    void serverShell.paste().catch((error: unknown) => {
+      a.menuPaste.current = null
+      act.failed(error)
+    })
+  }
 
   /** Does what row `row` of the panel open `o` does; a wire let go on empty canvas feeds what it adds in `role`. */
   const pick = (o: Extract<Opened, { kind: 'add' }>, row: AddRow, role: Role) => {

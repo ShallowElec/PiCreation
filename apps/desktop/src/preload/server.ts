@@ -12,7 +12,7 @@ const channels = {
   copyImage: 'shell:copy-image',
   openExternal: 'server:open-external',
   pickAndUpload: 'server:pick-upload',
-  readClipboard: 'server:read-clipboard',
+  paste: 'server:paste',
   prefetch: 'server:prefetch',
   dragOutFetched: 'server:drag-out',
   backToLocal: 'server:back-to-local',
@@ -26,11 +26,7 @@ const shell: ServerShell = {
   copyImage: (png, text) => ipcRenderer.invoke(channels.copyImage, png, text),
   openExternal: (url) => ipcRenderer.invoke(channels.openExternal, url),
   pickAndUpload: (target, title, extensions) => ipcRenderer.invoke(channels.pickAndUpload, target, title, extensions),
-  // The frame's activation is the page's: a call from a plugin while the person does nothing finds none.
-  readClipboard: () =>
-    navigator.userActivation.isActive
-      ? ipcRenderer.invoke(channels.readClipboard)
-      : Promise.reject(new Error('只在点按或按键之后读取剪贴板')),
+  paste: () => ipcRenderer.invoke(channels.paste),
   prefetch: (path, name) => ipcRenderer.invoke(channels.prefetch, path, name),
   dragOut: (path) => ipcRenderer.invoke(channels.dragOutFetched, path),
   backToLocal: () => ipcRenderer.invoke(channels.backToLocal),

@@ -17,7 +17,7 @@ import { quietSparkles } from '../sparkle'
 import { useEditSteps, useKeymap, useWhenContext } from '../registry'
 import { useNarrow } from '../narrow'
 import { holds, useStore, type Store } from '../store'
-import { PERSPECTIVE, toScreen, toWorld } from './camera'
+import { PERSPECTIVE, toScreen, toWorld, type Point } from './camera'
 import { focusState, HISTORY } from './focus'
 import { FocusBar, FocusScene, focusKeysOf, useFocusView } from './FocusScene'
 import { bounds, intersects } from './geometry'
@@ -78,6 +78,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const { gesture, gestureRef, pointer } = gestureState
   const rootRef = useRef<HTMLDivElement>(null)
   const worldRef = useRef<HTMLDivElement>(null)
+  const menuPaste = useRef<Point | null>(null)
   const [markTray, setMarkTray] = useState<HTMLDivElement | null>(null)
   const narrow = useNarrow()
   const [tiers] = useState(() => new CardTiers())
@@ -336,6 +337,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     navigation,
     center,
     pointer,
+    menuPaste,
     bring,
   })
   const space = useCanvasKeys(
@@ -377,6 +379,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     verbs: verbsOf,
     keys,
     wireAt: (at) => wires.at(at),
+    menuPaste,
   })
   const opened = adding.opened
   // What the canvas adds and its right-click menus open on: the canvas itself, not a picture looked into, edited,

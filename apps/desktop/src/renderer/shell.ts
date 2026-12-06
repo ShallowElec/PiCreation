@@ -2,8 +2,7 @@
  * What the page can do beyond the kernel, wherever it runs: in the desktop app the shell's native dialogs and file
  * manager; in a browser the file browser instead, and nothing where there is no equivalent. A desktop window on a
  * server has the narrower shell of a server's page (`ServerShell`), and there the page does as in a browser, but that
- * the files the person picks are on this computer, so they are uploaded, pictures still drag out to other apps, and 粘贴
- * reads this computer's clipboard.
+ * the files the person picks are on this computer, so they are uploaded, and pictures still drag out to other apps.
  */
 import { assetUrl } from '@picreation/kernel/shared/api'
 import type { Servers, ServerShell, Shell } from '../shared/shell'
@@ -50,25 +49,6 @@ export function pickPaths(kind: 'file' | 'folder', title: string, machine = fals
  * server window's shell takes it: under the project's base, `/p/<project>/`.
  */
 export const serverPath = (address: string): string => new URL(address, document.baseURI).pathname
-
-/**
- * What the clipboard holds, read for a paste picked from a menu as ⌘V would read it: its pictures as files, and its
- * texts by type. A desktop window on a server may not read the clipboard itself, so its shell reads it.
- */
-export async function readClipboard(): Promise<{ files: File[]; texts: Map<string, string> }> {
-  const files: File[] = []
-  const texts = new Map<string, string>()
-  const take = async (type: string, blob: Blob) => {
-    if (type.startsWith('image/')) files.push(new File([blob], 'pasted', { type }))
-    else texts.set(type, await blob.text())
-  }
-  if (serverShell) {
-    for (const { type, data } of await serverShell.readClipboard()) await take(type, new Blob([data], { type }))
-    return { files, texts }
-  }
-  for (const item of await navigator.clipboard.read()) for (const type of item.types) await take(type, await item.getType(type))
-  return { files, texts }
-}
 
 /** The pictures of a server fetched to this computer for dragging out, by path and name: true once there. */
 const fetched = new Map<string, boolean>()
