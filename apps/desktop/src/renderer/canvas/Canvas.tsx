@@ -18,7 +18,7 @@ import { useEditSteps, useKeymap, useWhenContext } from '../registry'
 import { useNarrow } from '../narrow'
 import { holds, useStore, type Store } from '../store'
 import { PERSPECTIVE, toScreen, toWorld, type Point } from './camera'
-import { HISTORY } from './focus'
+import { focusState, HISTORY } from './focus'
 import { FocusBar, FocusScene, focusKeysOf, useFocusView } from './FocusScene'
 import { bounds, intersects } from './geometry'
 import { AddPanel, ContextMenu, PANEL } from './AddPanel'
@@ -184,14 +184,16 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   }, [quiet])
 
   const layers = useDetailLayers(store).length
-  // The 2D canvas's focus view of the picture open in depth, built ahead while a picture is selected on its own, so
-  // opening it has nothing left to render. A phone keeps the old details, as the bar's tabs.
+  // The 2D canvas's focus view of the picture open in depth, built ahead while a picture is selected on its own and kept
+  // while it is edited from there, so opening it has nothing left to render. A phone keeps the old details, as the bar's
+  // tabs.
   const inspectorShown = useStore(store, (s) => !s.inspectorFolded)
-  const focusId = canvas2d && !narrow ? (openNode ?? (!editing && !draft && !comparing && !review ? solo : null)) : null
+  const held = canvas2d && !narrow ? focusState(openNode, editing, !draft && !comparing && !review ? solo : null) : null
+  const focusId = held?.id ?? null
   const focus = useFocusView({ store, view, doc, id: focusId, rect: focusId ? restOf(focusId) : null, inspector: inspectorShown })
   // The focus view shows while its picture is open, flattening into the editor too; its keys, bar and inspector are
   // there only until the editor takes over.
-  const looking = focus !== null && focus.id === openNode
+  const looking = focus !== null && !!held?.open
   const inFocus = looking && !editing
   const { local, center } = useCameraBinding({
     view,
@@ -640,7 +642,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                   doc={doc}
                   focus={focus}
                   open={looking}
-                  leaving={looking && !!editing}
+                  leaving={!!held?.leaving}
                   kinds={steps}
                   more={() => reviewing.commands.open([focus.id])}
                 />

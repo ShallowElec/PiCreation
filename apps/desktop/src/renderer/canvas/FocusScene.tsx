@@ -167,7 +167,10 @@ export const FocusScene = memo(function FocusScene({
   doc: ProjectDocument
   focus: FocusView
   open: boolean
-  /** It flattens into the editor: the groups around the picture slide out of the window as the camera untilts. */
+  /**
+   * Its picture is in the editor: the groups around the picture slide out of the window as the camera untilts, and stay
+   * out, hidden, until Esc opens the view again and they slide back.
+   */
   leaving: boolean
   kinds: StepKinds
   /** Reviews every result of the picture, the ones not drawn behind it too. */

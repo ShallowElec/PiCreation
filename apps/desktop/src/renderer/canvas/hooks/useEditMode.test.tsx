@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
 import type { Picture } from '../layers/NodesLayer'
+import { focusState } from '../focus'
 import { View } from '../view'
 import { useEditing, useEditMode } from './useEditMode'
 
@@ -53,11 +54,13 @@ function canvas() {
   view.setViewport({ w: 1600, h: 1000 })
   view.setCamera({ x: -100, y: 50, z: 0.7 })
   const edit: { current: ReturnType<typeof useEditMode> | null } = { current: null }
+  const state: { current: ReturnType<typeof useEditing> | null } = { current: null }
   function Probe() {
+    state.current = useEditing()
     edit.current = useEditMode({
       store,
       view,
-      state: useEditing(),
+      state: state.current,
       rootRef: useRef(null),
       itemsRef: useRef(items),
       items: [item],
@@ -76,7 +79,9 @@ function canvas() {
     if (!edit.current) throw new Error('not mounted')
     return edit.current
   }
-  return { view, modes }
+  /** The focus view the canvas holds now, with `p` selected on its own. */
+  const held = () => focusState(view.open?.node ?? null, state.current?.editing ?? null, 'p')
+  return { view, modes, held }
 }
 
 it.each([
@@ -105,3 +110,20 @@ it.each([
     })
   },
 )
+
+it('a focus view flattened into the editor stays built with its groups out, so Esc after the flatten slides them back', () => {
+  const { modes, held } = canvas()
+  act(() => modes().openDepth('p'))
+  frames(20)
+  act(() => void modes().enterEdit('p'))
+  frames(2)
+  const flattening = held()
+  frames(20)
+  const editing = held()
+  act(() => modes().exitEdit())
+  expect({ flattening, editing, back: held() }).toEqual({
+    flattening: { id: 'p', open: true, leaving: true },
+    editing: { id: 'p', open: false, leaving: true },
+    back: { id: 'p', open: true, leaving: false },
+  })
+})

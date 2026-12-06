@@ -105,6 +105,21 @@ export function stepChoice(groups: readonly FocusGroup[], choice: FocusChoice | 
   return { group: choice.group, card: Math.max(0, Math.min(last, choice.card + by)) }
 }
 
+/**
+ * Which picture's focus view the canvas holds, and how: the one `open` in depth, shown; the one being edited from its
+ * focus view, hidden once the flatten has closed it, with its groups still slid out; else `solo`, the one picture
+ * selected, built ahead and hidden. The scene stays the same through the editor, so Esc slides its groups back in
+ * rather than building it again in place.
+ */
+export function focusState(
+  open: string | null,
+  editing: { node: string; focused?: boolean } | null,
+  solo: string | null,
+): { id: string; open: boolean; leaving: boolean } | null {
+  const id = open ?? (editing ? (editing.focused ? editing.node : null) : solo)
+  return id === null ? null : { id, open: id === open, leaving: editing !== null }
+}
+
 /** A card's place in the world: its box in the picture's plane and how far it stands out of that plane. */
 export interface Placed extends Rect {
   z: number
