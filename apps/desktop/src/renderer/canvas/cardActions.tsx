@@ -52,7 +52,8 @@ function toClipboard(store: Store, copied: NonNullable<ReturnType<typeof copy>>)
 
 /**
  * The actions on the cards of `ids`, in order, as far as the page's token allows: those of the one picture, with
- * `verbs`, first and on the toolbar, then 复制, 复制配方, 导出, 下载 (in a browser), 用它画一张新图 and 删除.
+ * `verbs`, first and on the toolbar, then 复制, 复制配方, 导出, 下载 (in a browser), 用它画一张新图, 置于顶层, 置于底层
+ * and 删除.
  */
 export function cardActions(store: Store, ids: string[], verbs: PictureVerbs | null, key: (command: AppCommand) => string): CardAction[] {
   const { doc, project } = store.state
@@ -137,6 +138,8 @@ export function cardActions(store: Store, ids: string[], verbs: PictureVerbs | n
         run: () => act.download(assetUrl(shown.asset), `${one.p.name}${shown.asset.slice(shown.asset.lastIndexOf('.'))}`),
       },
     one && mayEdit && { id: 'draw', label: '用它画一张新图', icon: <icon.Variant />, run: one.verbs.draw },
+    mayEdit && { id: 'front', label: '置于顶层', icon: <icon.ToFront />, run: () => void act.reorder(ids, 'front') },
+    mayEdit && { id: 'back', label: '置于底层', icon: <icon.ToBack />, run: () => void act.reorder(ids, 'back') },
     mayEdit && { id: 'remove', label: '删除', icon: <icon.Trash />, hint: key('remove'), run: () => void act.remove(ids) },
   ]
   return all.filter((a): a is CardAction => !!a)

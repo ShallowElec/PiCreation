@@ -1,6 +1,7 @@
 import {
   compact,
   deepFreeze,
+  orderAbove,
   withRecord,
   type AnyRecord,
   type Change,
@@ -40,12 +41,17 @@ export class Transaction {
     return edge
   }
 
-  /** Adds a new record; an id that is already taken is a bug in whoever made it, not a reason to overwrite. */
+  /**
+   * Adds a new record; an id that is already taken is a bug in whoever made it, not a reason to overwrite. A node that
+   * does not say its order goes on top of the stack, so what was made last lies over what was there, whichever command
+   * made it.
+   */
   add(table: 'nodes', record: NodeRecord): void
   add(table: 'edges', record: EdgeRecord): void
   add(table: Table, record: AnyRecord): void {
     if (this.#doc[table][record.id]) throw new Error(`${table} already has a record ${record.id}`)
-    this.#set(table, record.id, record)
+    const onTop = table === 'nodes' && (record as NodeRecord).order === undefined
+    this.#set(table, record.id, onTop ? { ...record, order: orderAbove(Object.values(this.#doc.nodes)) } : record)
   }
 
   /** Replaces an existing record. */

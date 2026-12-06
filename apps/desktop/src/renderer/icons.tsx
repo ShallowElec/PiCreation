@@ -476,6 +476,22 @@ export const Stack = () => (
   </Icon>
 )
 
+/** Bring to the front: the card in front, whole and filled, over one behind it. */
+export const ToFront = () => (
+  <Icon>
+    <path d="M9.5 14.5h-4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v4" />
+    <rect x="9.5" y="9.5" width="11" height="11" rx="2" fill="currentColor" />
+  </Icon>
+)
+
+/** Send to the back: the card behind filled, where the outlined one in front leaves it showing. */
+export const ToBack = () => (
+  <Icon>
+    <path d="M14.5 9.5v-4a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h4v-5z" fill="currentColor" />
+    <rect x="9.5" y="9.5" width="11" height="11" rx="2" />
+  </Icon>
+)
+
 /** A tick: make this the one. */
 export const Pick = () => (
   <Icon>

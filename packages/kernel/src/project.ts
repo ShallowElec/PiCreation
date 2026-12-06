@@ -36,6 +36,7 @@ const fileSchema = z.object({
         position: point,
         params: z.record(z.string(), z.json()),
         version: z.int().min(1).optional(),
+        order: z.number().optional(),
       }),
     ),
     edges: z.record(z.string(), z.object({ id: z.string(), from: port, to: port })),

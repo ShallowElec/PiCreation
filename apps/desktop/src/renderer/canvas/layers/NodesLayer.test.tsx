@@ -4,6 +4,7 @@ import { defaultRecipe, IMAGE, nodeRect, readImage } from '@picreation/kernel/sh
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
+import { cardRect } from '../geometry'
 import { CardTiers } from '../lod'
 import { View } from '../view'
 import { NodesLayer, type Picture } from './NodesLayer'
@@ -43,14 +44,21 @@ const STALE: NodeRecord = {
   },
 }
 
-/** The nodes layer with picture `node` (`n1`) in view, edited on its own if `editing`. */
-function layer(node: NodeRecord = IMPORTED, editing = false) {
-  const p = readImage(node)
-  if (!p) throw new Error('not a picture')
-  const picture: Picture = { node, p, rect: nodeRect(node, p), frame: undefined }
+/**
+ * The nodes layer with picture `node` (`n1`) in view, edited on its own if `editing`, and after it in the document
+ * `others`, pictures or nodes drawn as other cards, in view too.
+ */
+function layer(node: NodeRecord = IMPORTED, editing = false, others: NodeRecord[] = []) {
+  const nodes = [node, ...others]
+  const pictures = nodes.flatMap((n): Picture[] => {
+    const p = readImage(n)
+    return p ? [{ node: n, p, rect: nodeRect(n, p), frame: undefined }] : []
+  })
+  const cards = nodes.filter((n) => !readImage(n)).map((n) => ({ node: n }))
+  const rects = new Map([...pictures.map((i) => [i.node.id, i.rect] as const), ...cards.map((c) => [c.node.id, cardRect(c.node)] as const)])
   const store = new Store(
     {
-      document: { nodes: { n1: node }, edges: {} },
+      document: { nodes: Object.fromEntries(nodes.map((n) => [n.id, n])), edges: {} },
       rev: 0,
       runs: [],
       preferences: {},
@@ -71,15 +79,15 @@ function layer(node: NodeRecord = IMPORTED, editing = false) {
       doc={store.state.doc}
       runs={new Map()}
       backend={{ models: [], backends: [], runsOn: {} } as unknown as BackendInfo}
-      items={[picture]}
-      cards={[]}
-      rectOf={() => picture.rect}
+      items={pictures}
+      cards={cards}
+      rectOf={(id) => rects.get(id) ?? null}
       hidden={new Map()}
       selected={new Set(solo ? [solo] : [])}
       solo={solo}
       open={undefined}
       moving={[]}
-      near={new Set(['n1'])}
+      near={new Set(nodes.map((n) => n.id))}
       zoom={zoom}
       settledZoom={settledZoom}
       actions={{ run: none, cancel: none, fix: none, review: none }}
@@ -109,6 +117,17 @@ it('draws the picture being edited whole and at full strength, though it is out 
   const drawn = page.tagged('div').find((d) => d['data-node'] === 'n1')
   expect(drawn?.class?.split(' ')).not.toContain('missing-node')
   expect(drawn?.class?.split(' ')).not.toContain('stale')
+})
+
+it.each([
+  ['in the order they were made, without orders', [undefined, undefined, undefined], ['n1', 'n2', 'x']],
+  ['by their orders, pictures and other cards in one stack', [2, -1, 1], ['n2', 'x', 'n1']],
+])('draws overlapping cards %s', async (_, [first, second, third], expected) => {
+  const ordered = (n: NodeRecord, order: number | undefined) => (order === undefined ? n : { ...n, order })
+  const other: NodeRecord = { id: 'x', type: 'gone/note', position: { x: 10, y: 10 }, params: {} }
+  const { page } = layer(ordered(IMPORTED, first), false, [ordered({ ...IMPORTED, id: 'n2' }, second), ordered(other, third)])
+  await page.settle()
+  expect(page.tagged('div').flatMap((d) => d['data-node'] ?? [])).toEqual(expected)
 })
 
 it('a card changes its tier only once the zoom has stood still for 120 ms', async () => {

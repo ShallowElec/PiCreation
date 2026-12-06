@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { defineCommand } from './commands'
+import { orderAbove, stacked } from './document'
 import { CommandError } from './transaction'
 
 const position = z.strictObject({ x: z.number(), y: z.number() })
@@ -52,6 +53,28 @@ const deleteNodes = defineCommand({
   },
 })
 
+/**
+ * Puts nodes on top of the stack or under it, keeping their order among themselves. When they already lie there it
+ * writes nothing, so it leaves no undo step that would change nothing on the canvas.
+ */
+const reorderNodes = defineCommand({
+  id: 'node.reorder',
+  title: '调整层级',
+  effect: 'edit',
+  args: z.strictObject({ ids: z.array(z.string()).min(1), to: z.enum(['front', 'back']) }),
+  run(tx, { ids, to }) {
+    for (const id of ids) tx.node(id)
+    const moving = new Set(ids)
+    const stack = stacked(tx.document.nodes)
+    const picked = stack.filter((n) => moving.has(n.id))
+    const there = to === 'front' ? stack.slice(-picked.length) : stack.slice(0, picked.length)
+    if (there.every((n) => moving.has(n.id))) return
+    const rest = stack.filter((n) => !moving.has(n.id))
+    const first = to === 'front' ? orderAbove(rest) : Math.min(0, ...rest.map((n) => n.order ?? 0)) - picked.length
+    picked.forEach((node, i) => tx.put('nodes', { ...node, order: first + i }))
+  },
+})
+
 const connect = defineCommand({
   id: 'edge.connect',
   title: '连线',
@@ -83,4 +106,4 @@ const disconnect = defineCommand({
 })
 
 /** The document commands the core provides; plugins add theirs beside these. */
-export const builtinCommands = [createNode, moveNodes, setParams, deleteNodes, connect, disconnect]
+export const builtinCommands = [createNode, moveNodes, setParams, deleteNodes, reorderNodes, connect, disconnect]
