@@ -1,47 +1,38 @@
 /**
- * The bar of a new picture being written, and the recipe's pieces the cards and the inspector share: the menus of
- * size, tier, count, seed, a video's length and frame rate, what it makes and what must not appear, 对比 for other
- * models, whether the recipe can run here and what a run takes and costs. Each menu offers only what the model takes.
+ * The recipe's pieces the cards and the inspector share: the menus of size, tier, count, seed, a video's length and
+ * frame rate, what it makes and what must not appear, 对比 for other models, whether the recipe can run here and what a
+ * run takes and costs. Each menu offers only what the model takes.
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { Cost, ModelRef } from '@picreation/plugin-api'
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
-import { thumbUrl, type BackendInfo, type BackendModel, type RunState } from '@picreation/kernel/shared/api'
+import { Fragment, useState } from 'react'
+import type { BackendInfo, BackendModel, RunState } from '@picreation/kernel/shared/api'
 import {
   canMake,
-  currentResult,
-  fitChange,
-  type freshness,
+  type Freshness,
   isStale,
   modelBlocker,
   money,
-  offersFor,
-  placeOf,
-  placesOf,
   readImage,
-  roleName,
-  runnableModels,
   sumCosts,
   type Recipe,
   type Role,
 } from '@picreation/kernel/shared/image'
-import { autoV2, type LibraryEntry } from '@picreation/kernel/shared/models'
+import { autoV2 } from '@picreation/kernel/shared/models'
 import { type Need, type Readiness } from '@picreation/kernel/shared/readiness'
-import { addTriggers, dropTriggers, hasTrigger, recipeTriggers } from '@picreation/kernel/shared/triggers'
+import { addTriggers, dropTriggers, hasTrigger } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { useMachines } from '../chrome/settings/Machines'
 import { PLUGIN_STATE } from '../chrome/settings/Plugins'
-import { CancelButton, RunButton } from '../icons'
-import { costText, modelName, modelTitle, priceText, runSeconds, tierName } from '../labels'
+import { costText, modelName, priceText, runSeconds, tierName } from '../labels'
 import { placeAt } from '../places/places'
 import { holds, useStore, type Store } from '../store'
-import { CountBadge, Chip as Tag, Unavailable } from '../ui/labels'
-import { Chip, MenuItem, NumberField, Text } from './controls'
+import { Chip as Tag, Unavailable } from '../ui/labels'
+import { Chip, MenuItem, NumberField } from './controls'
 import { type ModelCheck } from './hooks/useCheck'
 import { CatalogInstall } from './MissingNode'
-import { ModelMenu, PlaceChooser, placeName, runBlocker, type PlaceBlocker } from './ModelPicker'
-import { RunStatus } from './RunStatus'
+import { placeName, runBlocker } from './ModelPicker'
 
 const SIZES = [
   { label: '1:1', width: 1024, height: 1024 },
@@ -140,55 +131,6 @@ const OUTPUTS = [
   { output: 'video', name: '视频' },
 ] as const
 
-interface InputChip {
-  key: string
-  role: Role
-  name: string
-  asset: string | null
-  remove(): void
-}
-
-interface BarProps {
-  /** For the links in the status to the settings it names. */
-  store: Store
-  recipe: Recipe
-  /** The project, whose results tell how fast each model in the model menu has run. */
-  doc: ProjectDocument
-  /** Below everything else: the picture's details, when they are shown in the bar rather than in 3D. */
-  details?: ReactNode
-  backend: BackendInfo
-  /** The model library, whose cards hold the trigger words of the recipe's LoRAs. */
-  library: LibraryEntry[]
-  set(patch: Partial<Recipe>): void
-  /**
-   * The description as last written, which can be newer than `recipe.prompt` while a change is on its way, so a trigger
-   * chip clicked straight after typing builds on the typing.
-   */
-  latestPrompt(): string
-  /** The other models the recipe is made with too, as `othersOf` keeps them. */
-  others: act.ModelPick[]
-  setOthers(others: act.ModelPick[]): void
-  /** Enter in the description: `prompt` is what is written, already sent with `set`. */
-  submit(prompt: string): void
-  autoFocus?: boolean
-  onEscape?(): void
-  head: ReactNode
-  inputs: InputChip[]
-  results?: ReactNode
-  status: { text: string; bad: boolean } | null
-  /** The picture's run, whose memory and fixes show beside the status; `onFix` makes one, for a page that may run. */
-  run?: RunState
-  onFix?: (index: number) => void
-  actions: ReactNode
-  lastSeed?: number
-  /** Opens a plugin's settings, to fill in what its backend needs. */
-  onKeys(plugin: string): void
-  /** The 扫描 chip, for a picture on the canvas, and its fields, shown under the chips while it is on. */
-  sweep?: { on: boolean; toggle(): void; fields: ReactNode }
-  /** For a page that may not edit: the recipe shows, and nothing in it can be changed. */
-  readOnly?: boolean
-}
-
 /**
  * The other models picked to make the recipe with too: those that can make what it makes and take its inputs in
  * `roles`, other than its own.
@@ -250,14 +192,6 @@ export function CompareMenu({
     })
   })
 }
-
-/** A chip's value under the small name of what it sets, as 模型, 运行于 and 档位 show. */
-const Named = ({ name, children }: { name: string; children: ReactNode }) => (
-  <>
-    <span className="chip-name">{name}</span>
-    {children}
-  </>
-)
 
 /**
  * The trigger words of the recipe's LoRAs: one the description has can be taken out of it, one it lacks put back. A click
@@ -404,215 +338,6 @@ export function Rename({ name, mayEdit, rename }: { name: string; mayEdit: boole
   )
 }
 
-function Bar({
-  store,
-  recipe,
-  doc,
-  details,
-  backend,
-  library,
-  set,
-  latestPrompt,
-  others,
-  setOthers,
-  submit,
-  autoFocus,
-  onEscape,
-  head,
-  inputs,
-  results,
-  status,
-  run,
-  onFix,
-  actions,
-  lastSeed,
-  onKeys,
-  sweep,
-  readOnly = false,
-}: BarProps) {
-  const [negative, setNegative] = useState(false)
-  const gpu = useStore(store, (s) => s.gpu)
-  const roles = inputs.map((i) => i.role)
-  // The entry of the backend the model runs on, which `info` lists first.
-  const model = backend.models.find((m) => m.id === recipe.model)
-  const at = placeOf(backend, recipe.model)
-  const places = placesOf(backend, recipe.model)
-  const blocked = runBlocker(backend, recipe.model)
-  const keys = (close: () => void) => (plugin: string) => {
-    close()
-    onKeys(plugin)
-  }
-  const outputs = outputsOf(backend, recipe)
-  const video = recipe.output === 'video'
-  /** A change that may take the recipe outside what its model does, brought back within it. */
-  const fit = (patch: Partial<Recipe>) => set(fitChange(recipe, patch, backend))
-  const triggers = recipeTriggers(offersFor(backend, recipe.model).loras, library, recipe.loras)
-  const setPrompt = (value: string) => set({ prompt: value })
-  return (
-    <div className="bar">
-      <div className="bar-head">{head}</div>
-      {results}
-      {/* One switch for every field, so none is left that a page that may not edit could change. */}
-      <fieldset className="bar-fields" disabled={readOnly}>
-        {inputs.length > 0 && (
-          <div className="bar-inputs">
-            {inputs.map((i) => (
-              <span key={i.key} className="input-chip">
-                {i.asset ? <img src={thumbUrl(i.asset)} alt="" /> : <span className="thumb-empty" />}
-                {roleName[i.role]} · {i.name}
-                <button aria-label={`断开「${i.name}」`} title="断开" onClick={i.remove}>
-                  ×
-                </button>
-              </span>
-            ))}
-          </div>
-        )}
-        <Text
-          className="prompt"
-          value={recipe.prompt}
-          placeholder="描述这张图，回车生成"
-          autoFocus={autoFocus}
-          onCommit={setPrompt}
-          onSubmit={submit}
-          onEscape={onEscape}
-        />
-        <Triggers words={triggers} prompt={recipe.prompt} latestPrompt={latestPrompt} setPrompt={setPrompt} />
-        {(negative || recipe.negative) && (
-          <label className="negative">
-            <span>不要出现</span>
-            <Text
-              value={recipe.negative}
-              placeholder="比如：文字、水印"
-              autoFocus={negative && !recipe.negative}
-              onCommit={(v) => set({ negative: v })}
-            />
-          </label>
-        )}
-        <div className="chips">
-          {outputs.length > 1 && (
-            <Chip label={outputName(recipe)} title="生成图片还是视频">
-              {(close) => <OutputItems outputs={outputs} recipe={recipe} set={fit} close={close} />}
-            </Chip>
-          )}
-          <Chip label={<Named name="模型">{modelTitle(backend, library, recipe)}</Named>} title="模型" wide>
-            {(close) => (
-              <ModelMenu
-                store={store}
-                doc={doc}
-                info={backend}
-                library={library}
-                gpu={gpu}
-                recipe={recipe}
-                roles={roles}
-                fit={fit}
-                close={close}
-                onKeys={keys(close)}
-              />
-            )}
-          </Chip>
-          {(at !== undefined || places.length > 0) && (
-            <Chip
-              label={<Named name="运行于">{at === undefined ? '选一处' : placeName(backend, at).name}</Named>}
-              title={blocked?.reason ?? (at !== undefined && placeName(backend, at).cloud ? '在云端平台运行' : '在本机运行')}
-              warn={!!blocked}
-              wide
-            >
-              {(close) => (
-                <PlaceChooser
-                  store={store}
-                  info={backend}
-                  doc={doc}
-                  library={library}
-                  gpu={gpu}
-                  model={recipe.model}
-                  tier={recipe.tier}
-                  ask={at === undefined}
-                  choose={(b) => void api.runOn(recipe.model, b).then(close, act.failed)}
-                  onKeys={keys(close)}
-                />
-              )}
-            </Chip>
-          )}
-          {model && model.tiers.length > 1 && (
-            <Chip label={<Named name="档位">{tierName(recipe.tier)}</Named>} title="档位：质量和速度">
-              {(close) => <TierItems model={model} recipe={recipe} set={set} close={close} />}
-            </Chip>
-          )}
-          <Chip label={sizeLabel(model, recipe)} title={`尺寸 ${recipe.width}×${recipe.height}`}>
-            {(close) => <SizeItems model={model} recipe={recipe} set={set} close={close} />}
-          </Chip>
-          {video && (
-            <Chip label={`${recipe.duration} 秒`} title="视频时长">
-              {(close) => <DurationItems model={model} recipe={recipe} set={set} close={close} />}
-            </Chip>
-          )}
-          {video && (
-            <Chip label={`${recipe.fps} 帧/秒`} title="帧率">
-              {(close) => <FpsItems model={model} recipe={recipe} set={set} close={close} />}
-            </Chip>
-          )}
-          <Chip label={`${recipe.count} ${video ? '段' : '张'}`} title={video ? '每次生成几段' : '每次生成几张'}>
-            {(close) => <CountItems recipe={recipe} set={set} close={close} />}
-          </Chip>
-          <Chip label={recipe.seed === null ? '随机种子' : `种子 ${recipe.seed}`} title="种子：固定后同样的配方画出同样的图">
-            {() => <SeedItems recipe={recipe} set={set} lastSeed={lastSeed} />}
-          </Chip>
-          {!negative && !recipe.negative && (
-            <button className="chip quiet" onClick={() => setNegative(true)}>
-              + 不要出现
-            </button>
-          )}
-          <Chip
-            label={
-              others.length ? (
-                <>
-                  对比
-                  <CountBadge count={others.length} tone="accent" />
-                </>
-              ) : (
-                '对比…'
-              )
-            }
-            title="用别的模型同时生成，生成后并排对比"
-          >
-            {() => (
-              <CompareMenu
-                backend={backend}
-                recipe={recipe}
-                roles={roles}
-                also={others}
-                toggle={(pick) =>
-                  setOthers(
-                    others.some((o) => o.model === pick.model && o.tier === pick.tier)
-                      ? others.filter((o) => o.model !== pick.model || o.tier !== pick.tier)
-                      : [...others, pick],
-                  )
-                }
-              />
-            )}
-          </Chip>
-          {sweep && (
-            <button
-              className="chip quiet"
-              aria-pressed={sweep.on}
-              title="按一两个参数的几个值各生成一张，排成网格对比"
-              onClick={sweep.toggle}
-            >
-              扫描
-            </button>
-          )}
-        </div>
-        {sweep?.on && sweep.fields}
-      </fieldset>
-      <div className="bar-foot">
-        <RunStatus store={store} status={status} run={run} className="bar-status" {...(onFix ? { onFix } : {})} />
-        <div className="bar-actions">{actions}</div>
-      </div>
-      {details}
-    </div>
-  )
-}
-
 const NEED_KIND: Record<Need['kind'], string> = { model: '模型', lora: 'LoRA', vae: 'VAE', plugin: '插件' }
 const needName = (need: Need) => `${NEED_KIND[need.kind]} ${need.kind === 'plugin' ? need.name : need.ref.name}`
 /** The short hash A1111 and Civitai show, which tells the user which file is meant. */
@@ -620,8 +345,8 @@ const shortHash = (ref: ModelRef) => ref.autov2 ?? (ref.sha256 ? autoV2(ref.sha2
 
 /**
  * One thing a recipe lacks, with what gets it: a file a backend here offers taken into the recipe, one only a site may
- * have found by its hash and queued, the plugin installed from the catalog, turned back on or allowed to run, or the
- * model run on a remote machine that holds it. What came of a lookup shows in the row, as the menu stays open.
+ * have found by its hash and queued or, with no hash, looked for on the sites in the 模型库's 发现, the plugin installed
+ * from the catalog, turned back on or allowed to run, or the model run on a remote machine that holds it. What came of a lookup shows in the row, as the menu stays open.
  */
 function NeedRow({ store, need, onUse }: { store: Store; need: Need; onUse: () => void }) {
   const [note, setNote] = useState<string | null>(null)
@@ -686,7 +411,11 @@ function NeedRow({ store, need, onUse }: { store: Store; need: Need; onUse: () =
     ) : hash ? (
       downloadLink(need.ref)
     ) : (
-      quiet('没有记下哈希，无法查找')
+      // Without a hash no site can be asked for the file, so the person looks for it on the sites themselves.
+      <>
+        {quiet('没有记下哈希，无法查找')}
+        {machineLink('去模型网站', () => store.set({ place: placeAt('sites') }))}
+      </>
     )
   return (
     <div className="need-row">
@@ -728,7 +457,7 @@ export function ReadinessChip({ store, state, onUse }: { store: Store; state: Re
 }
 
 /** What a run's state and the picture's freshness say, or null when there is nothing to say. */
-export function statusOf(run: RunState | undefined, fresh: ReturnType<typeof freshness>): { text: string; bad: boolean } | null {
+export function statusOf(run: RunState | undefined, fresh: Freshness): { text: string; bad: boolean } | null {
   if (run?.state === 'running') {
     const eta = run.etaSeconds !== undefined && run.etaSeconds >= 1 ? ` · 剩余约 ${Math.ceil(run.etaSeconds)} 秒` : ''
     return { text: `${run.phase ?? '生成中'} ${Math.round(run.progress * 100)}%${eta}${costText(run)}`, bad: false }
@@ -736,8 +465,15 @@ export function statusOf(run: RunState | undefined, fresh: ReturnType<typeof fre
   if (run?.state === 'queued') return { text: `排队中${costText(run)}`, bad: false }
   if (run?.state === 'failed') return { text: `生成失败：${run.message}`, bad: true }
   if (fresh === 'empty') return { text: '尚未生成', bad: false }
-  if (fresh === 'stale-recipe') return { text: '已过期：描述或参数已更改', bad: false }
-  if (fresh === 'stale-inputs') return { text: '已过期：输入图片已更改', bad: false }
+  const why = staleWhy(fresh)
+  return why ? { text: `已过期：${why}`, bad: false } : null
+}
+
+/** Why a picture's result no longer matches it, as its 已改动 badge and the inspector say; null while it matches. */
+export function staleWhy(fresh: Freshness): string | null {
+  if (fresh === 'stale-both') return '描述或参数已更改，输入图片已更改'
+  if (fresh === 'stale-recipe') return '描述或参数已更改'
+  if (fresh === 'stale-inputs') return '输入图片已更改'
   return null
 }
 
@@ -775,39 +511,19 @@ export function Estimate({ estimate }: { estimate: Estimated | null }) {
   )
 }
 
-/** What fixes a blocked run: where a platform's key is filled in, or the engines. Another backend is the 运行于 chip. */
-function Fix({ store, blocker, onKeys }: { store: Store; blocker: PlaceBlocker; onKeys(plugin: string): void }) {
-  const { fix, plugin } = blocker
-  if (fix === 'key' && plugin)
-    return (
-      <button className="link" onClick={() => onKeys(plugin)}>
-        填密钥
-      </button>
-    )
-  if (fix === 'engine')
-    return (
-      <button className="link" onClick={() => store.set({ place: placeAt('engine', plugin) })}>
-        设置引擎
-      </button>
-    )
-  return null
-}
-
 /** The run button's word for the picture's state. */
-export function runLabel(run: RunState | undefined, fresh: ReturnType<typeof freshness>): string {
+export function runLabel(run: RunState | undefined, fresh: Freshness): string {
   if (run?.state === 'failed') return '重试'
   if (fresh === 'empty') return '生成'
   if (isStale(fresh)) return '重新生成'
   return '再生成一张'
 }
 
-const NO_MODEL = '还没有可用的模型'
-
 /**
  * What a run of `recipe` takes and costs on the backend its model runs on, as that backend declares it, or as the runs
  * of it in `doc` took; only a price per run is known before the size of what it makes. Nothing while it cannot run.
  */
-function declared(info: BackendInfo, doc: ProjectDocument, recipe: Recipe): Estimated | null {
+export function declared(info: BackendInfo, doc: ProjectDocument, recipe: Recipe): Estimated | null {
   const model = info.models.find((m) => m.id === recipe.model)
   if (!model || runBlocker(info, recipe.model)) return null
   const seconds = runSeconds(
@@ -819,95 +535,4 @@ function declared(info: BackendInfo, doc: ProjectDocument, recipe: Recipe): Esti
     ...(seconds === undefined ? {} : { seconds: seconds * recipe.count }),
     costs: price ? [{ amount: price.amount * recipe.count, currency: price.currency }] : [],
   }
-}
-
-/** The bar of a picture not made yet. */
-export function DraftBar({
-  store,
-  draft,
-  change,
-  create,
-  cancel,
-}: {
-  store: Store
-  draft: act.Draft
-  change(update: (draft: act.Draft) => act.Draft): void
-  /** With `start`, makes it with its own model and each of `others`. */
-  create(start: boolean, others: act.ModelPick[]): void
-  cancel(): void
-}) {
-  const backend = useStore(store, (s) => s.backend)
-  const doc = useStore(store, (s) => s.doc)
-  const library = useStore(store, (s) => s.models.models)
-  const others = othersOf(
-    draft.also,
-    draft.recipe,
-    backend,
-    draft.inputs.map((i) => i.role),
-  )
-  const inputs = draft.inputs.map((input) => {
-    const source = readImage(doc.nodes[input.from])
-    const r = source && currentResult(source)
-    return {
-      key: input.from,
-      role: input.role,
-      name: source?.name ?? '?',
-      asset: r ? r.asset : null,
-      remove: () => change((d) => ({ ...d, inputs: d.inputs.filter((x) => x.from !== input.from) })),
-    }
-  })
-  const runnable = runnableModels(backend)
-  const keys = (plugin: string) => store.set({ place: placeAt('engine', plugin) })
-  // With no model that can run, a new picture would only fail, or never start: the bar says where to get one instead.
-  // While the backends are starting that is not known yet, and a picture asked for meanwhile waits for its backend.
-  const none = !backend.starting && runnable.length === 0
-  const blocked = runBlocker(backend, draft.recipe.model)
-  const make = () => !none && !blocked && create(true, others)
-  // The model the draft was given, not picked. A draft opened before any model could run, as in the first seconds
-  // after launch, gets the one a new picture would start on once one can; a model the person picked stays, and so
-  // does one a ref names, as a model dragged from the 模型库 that nothing here runs: the bar says what it lacks.
-  const given = useRef(draft.recipe.model)
-  const model = draft.recipe.model
-  const named = draft.recipe.refs.some((r) => r.kind === 'model')
-  const refill = runnable.length > 0 && model === given.current && !named && !runnable.some((m) => m.id === model)
-  useEffect(() => {
-    if (!refill) return
-    const { model, tier } = act.newRecipe(store)
-    given.current = model
-    change((d) => ({ ...d, recipe: fitChange(d.recipe, { model, tier }, store.state.backend) }))
-  }, [refill, store, change])
-  return (
-    <Bar
-      store={store}
-      recipe={draft.recipe}
-      doc={doc}
-      backend={backend}
-      library={library}
-      onKeys={keys}
-      set={(patch) => change((d) => ({ ...d, recipe: { ...d.recipe, ...patch } }))}
-      latestPrompt={() => draft.recipe.prompt}
-      others={others}
-      setOthers={(also) => change((d) => ({ ...d, also }))}
-      submit={make}
-      autoFocus
-      onEscape={cancel}
-      head={<span className="name quiet-name">新图</span>}
-      inputs={inputs}
-      status={
-        none
-          ? { text: `${NO_MODEL}：请在「设置 › 引擎」中安装引擎，或接入云端平台`, bad: true }
-          : blocked
-            ? { text: blocked.reason, bad: true }
-            : null
-      }
-      actions={
-        <>
-          <CancelButton label="不要这张图 Esc" onClick={cancel} />
-          {blocked && <Fix store={store} blocker={blocked} onKeys={keys} />}
-          <Estimate estimate={declared(backend, doc, draft.recipe)} />
-          <RunButton label="生成" {...(none ? { blocked: NO_MODEL } : blocked ? { blocked: blocked.reason } : {})} onClick={make} />
-        </>
-      }
-    />
-  )
 }

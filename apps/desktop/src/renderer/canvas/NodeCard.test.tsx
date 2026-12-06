@@ -110,6 +110,16 @@ it.each<[string, Partial<ImageParams>, Freshness, string]>([
   expect(said(page)).toContain(says)
 })
 
+it.each<[Freshness, string]>([
+  ['stale-recipe', '描述或参数已更改'],
+  ['stale-inputs', '输入图片已更改'],
+  ['stale-both', '描述或参数已更改，输入图片已更改'],
+])('a card %s says why on its 已改动 badge', async (freshness, why) => {
+  const page = mount(card(storeWith(picture()), { freshness }))
+  await page.settle()
+  expect(page.tagged('span').find((a) => a.class === 'card2d-tag warn')?.title).toBe(why)
+})
+
 it('a fresh picture made for nothing has only its name in its title row', async () => {
   const page = mount(card(storeWith()))
   await page.settle()

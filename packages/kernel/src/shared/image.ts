@@ -272,10 +272,13 @@ export function currentInputs(doc: ProjectDocument, node: string): (Input | { ro
   })
 }
 
-/** `stale-recipe`: the description or parameters changed since; `stale-inputs`: an input picture did. */
-export type Freshness = 'empty' | 'fresh' | 'stale-recipe' | 'stale-inputs'
+/**
+ * `stale-recipe`: the description or parameters changed since; `stale-inputs`: an input picture did; `stale-both`: both
+ * did, which is told apart so the page can say each.
+ */
+export type Freshness = 'empty' | 'fresh' | 'stale-recipe' | 'stale-inputs' | 'stale-both'
 
-export const isStale = (f: Freshness): boolean => f === 'stale-recipe' || f === 'stale-inputs'
+export const isStale = (f: Freshness): boolean => f === 'stale-recipe' || f === 'stale-inputs' || f === 'stale-both'
 
 /**
  * Whether a node's current picture still matches its recipe and its inputs. It is worked out from the document, not
@@ -287,11 +290,10 @@ export function freshness(doc: ProjectDocument, node: string): Freshness {
   const result = currentResult(p)
   if (!result) return 'empty'
   if (!result.made) return 'fresh'
-  if (!equal(result.made.recipe, p.recipe)) return 'stale-recipe'
+  const recipe = !equal(result.made.recipe, p.recipe)
   const key = (i: { role: string; node: string; asset: string | null }) => `${i.role}|${i.node}|${i.asset ?? ''}`
-  const now = currentInputs(doc, node).map(key).sort()
-  const then = result.made.inputs.map(key).sort()
-  return equal(now, then) ? 'fresh' : 'stale-inputs'
+  const inputs = !equal(currentInputs(doc, node).map(key).sort(), result.made.inputs.map(key).sort())
+  return recipe && inputs ? 'stale-both' : recipe ? 'stale-recipe' : inputs ? 'stale-inputs' : 'fresh'
 }
 
 export const outputName: Record<MediaKind, string> = { image: '图片', video: '视频', audio: '声音' }

@@ -5,13 +5,11 @@ import { expect, it, vi } from 'vitest'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
 import { useGesture, type GestureState } from '../hooks/usePointerGestures'
-import { View } from '../view'
 import { BarsLayer } from './BarsLayer'
 import type { Picture } from './NodesLayer'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
-// checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test. Nothing is laid
-// out here, so a recipe bar has no size to measure and sits below what it belongs to.
+// checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
 vi.hoisted(() => {
   vi.stubGlobal('window', {
     HTMLIFrameElement: class {},
@@ -61,30 +59,26 @@ function scene(drafting: boolean, gestures: { state?: GestureState } = {}) {
   const Scene = () => (
     <BarsLayer
       store={store}
-      view={new View()}
       draft={drafting ? { at: { x: ghost.x, y: ghost.y }, recipe, inputs: [] } : null}
       ghost={drafting ? ghost : null}
       changeDraft={none}
       finishDraft={none}
       cancelDraft={none}
-      dock={null}
       editing={null}
       byId={new Map([['n1', picture]])}
-      hidden={new Map()}
       gestures={(gestures.state = useGesture())}
     />
   )
   return mount(<Scene />)
 }
 
-// A picture on the canvas is worked on in its card and the inspector; the only recipe bar is a new picture's.
 it.each([
-  ['a new picture being drafted shows its recipe bar at its place', true, true],
-  ['no recipe bar shows while none is drafted', false, false],
-])('%s', async (_, drafting, bar) => {
+  ['a new picture being drafted shows as a card at its place', true],
+  ['no new picture’s card shows while none is drafted', false],
+])('%s', async (_, drafting) => {
   const page = scene(drafting)
   await page.settle()
-  expect(page.styleOf('recipe-anchor') !== undefined).toBe(bar)
+  expect(page.styleOf('draft-card') !== undefined).toBe(drafting)
 })
 
 it('draws the guides a dragged picture lines up with as they change, and none once it is let go', () => {

@@ -2,11 +2,13 @@
  * Adding pictures to make, from a draft, as a variant or with several models at once, and starting them. The kernel
  * weighs every run against the budget and asks this page past it; a run not agreed to is refused, and said in a toast.
  */
+import type { ProjectDocument } from '@picreation/core'
 import {
   canMake,
   fitChange,
   fitRecipe,
   IMAGE,
+  inputEdges,
   nameFromPrompt,
   newPictureRecipe,
   readImage,
@@ -24,7 +26,7 @@ import type { Rect } from '../canvas/camera'
 import type { DraggedModel } from '../canvas/incoming'
 import { besides, nodeRect } from '../canvas/geometry'
 import type { Store } from '../store'
-import { connect, createdId, failed, send } from './commands'
+import { connect, createdId, failed, send, setRecipe } from './commands'
 
 export { NODE_SIZE }
 
@@ -47,6 +49,19 @@ export function modelRecipe(store: Store, { ref, model }: DraggedModel): Recipe 
   if (ref.kind === 'model') return { ...recipe, model: ref.name, refs: [ref] }
   return applyRefs({ ...recipe, refs: [ref] }, backend, models.models)
 }
+
+/** What the control row changes: the recipe of a picture in the project, or of a new picture not made yet. */
+export interface RecipeEdit {
+  set(patch: Partial<Recipe>): void
+  /** The roles its inputs feed it in, which a model picked must take. */
+  roles(doc: ProjectDocument): Role[]
+}
+
+/** The control row's edit of picture `id`'s recipe in the project. */
+export const pictureEdit = (store: Store, id: string): RecipeEdit => ({
+  set: (patch) => void setRecipe(store, id, patch),
+  roles: (doc) => inputEdges(doc, id).map((e) => e.role),
+})
 
 /** A picture not made yet: where its middle will be, its recipe, and the pictures that will feed it. */
 export interface Draft {

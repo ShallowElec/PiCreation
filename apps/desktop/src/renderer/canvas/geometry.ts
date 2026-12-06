@@ -1,6 +1,7 @@
 /** Where pictures sit on the canvas and how edges run between them. */
 import { rolesFor, type Role } from '@picreation/kernel/shared/image'
-import type { Point, Rect } from './camera'
+import { intersects } from '@picreation/kernel/shared/layout'
+import type { Camera, Point, Rect } from './camera'
 
 // The kernel lays out a project's miniature in the library by the same boxes, and agents' pictures by the same rules.
 export { nodeRect } from '@picreation/kernel/shared/image'
@@ -16,19 +17,63 @@ export {
   type Alignment,
 } from '@picreation/kernel/shared/layout'
 
-/** How much of `a` and `b` overlap, as an area. */
-const overlap = (a: Rect, b: Rect): number =>
-  Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y))
+/** How far a span from `at`, `size` long, moves to lie within `from`–`to`; one longer than that keeps its start in. */
+const into = (at: number, size: number, from: number, to: number): number =>
+  size > to - from || at < from ? from - at : Math.min(0, to - (at + size))
 
 /**
- * Which side of picture `own` its recipe bar hangs on, centred on it and `gap` away, all in world units: below, as a
- * caption does, unless that covers one of the `others`; then above, when that covers less of them.
+ * How far, in screen px, the camera moves a selected `card` so all of it is in `room` and at least `gap` clear of
+ * `cover`, a panel floating over the canvas: the least it takes, and nothing when it already is. Of the four ways out
+ * from under the panel it takes the shortest that keeps the card in the room; with none, the card only comes into the
+ * room. A card larger than the room keeps its top-left corner in sight.
  */
-export function barSide(own: Rect, bar: { w: number; h: number; gap: number }, others: readonly Rect[]): 'below' | 'above' {
-  const x = own.x + own.w / 2 - bar.w / 2
-  const covered = (y: number) => others.reduce((sum, o) => sum + overlap({ x, y, w: bar.w, h: bar.h }, o), 0)
-  const below = covered(own.y + own.h + bar.gap)
-  return below > 0 && covered(own.y - bar.gap - bar.h) < below ? 'above' : 'below'
+export function clearOf(card: Rect, room: Rect, cover: Rect | null, gap: number): Point {
+  const x = into(card.x, card.w, room.x, room.x + room.w)
+  const y = into(card.y, card.h, room.y, room.y + room.h)
+  const at = { ...card, x: card.x + x, y: card.y + y }
+  const under = cover && intersects(at, { x: cover.x - gap, y: cover.y - gap, w: cover.w + 2 * gap, h: cover.h + 2 * gap })
+  if (!under) return { x, y }
+  const ways = [
+    { x: cover.x - gap - (at.x + at.w), y: 0 },
+    { x: cover.x + cover.w + gap - at.x, y: 0 },
+    { x: 0, y: cover.y - gap - (at.y + at.h) },
+    { x: 0, y: cover.y + cover.h + gap - at.y },
+  ].filter((w) => into(at.x + w.x, at.w, room.x, room.x + room.w) === 0 && into(at.y + w.y, at.h, room.y, room.y + room.h) === 0)
+  const [least] = ways.sort((a, b) => Math.abs(a.x) + Math.abs(a.y) - Math.abs(b.x) - Math.abs(b.y))
+  return least ? { x: x + least.x, y: y + least.y } : { x, y }
+}
+
+/** The least height, in px, worth bringing a card to above a phone's sheet: less would shrink it to a speck. */
+const NARROW_ROOM = 96
+
+/**
+ * The room a selected card is brought within in a `view` window: `edge` px off the left, top and right, and above
+ * `floor` px off the bottom (the minimap's). With a sheet along the bottom, whose top is `sheetTop`, it ends above that
+ * instead, but never less than NARROW_ROOM high and never past the window: when even that does not fit above the sheet
+ * (a rotated phone), the card may overlap it, which beats shrinking it to a speck.
+ */
+export function cardRoom(
+  view: { w: number; h: number },
+  edge: { left: number; top: number; right: number },
+  floor: number,
+  sheetTop: number | null,
+): Rect {
+  const bottom = sheetTop === null ? view.h - floor : Math.min(Math.max(sheetTop, edge.top + NARROW_ROOM), view.h)
+  return { x: edge.left, y: edge.top, w: view.w - edge.left - edge.right, h: Math.max(bottom - edge.top, 1) }
+}
+
+/**
+ * The camera that brings `card`, on screen under `cam`, to where it can be used: at zoom `least` or nearer, staying
+ * as near as it is, but never nearer than lets all of it fit `room`, zoomed about the card's middle and then moved by
+ * `clearOf`. A new picture's description and controls are drawn at the world's scale, so far out they cannot be read.
+ */
+export function writable(card: Rect, cam: Camera, room: Rect, cover: Rect | null, gap: number, least = 1): Camera {
+  const z = Math.min(Math.max(cam.z, least), (cam.z * room.w) / card.w, (cam.z * room.h) / card.h)
+  const k = z / cam.z
+  const mid = { x: card.x + card.w / 2, y: card.y + card.h / 2 }
+  const scaled = { x: mid.x - (card.w * k) / 2, y: mid.y - (card.h * k) / 2, w: card.w * k, h: card.h * k }
+  const move = clearOf(scaled, room, cover, gap)
+  return { x: mid.x - (mid.x - cam.x) * k + move.x, y: mid.y - (mid.y - cam.y) * k + move.y, z }
 }
 
 /** The rect spanned by two corners, in either order. */

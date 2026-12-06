@@ -38,11 +38,13 @@ export {
   modelRecipe,
   newRecipe,
   NODE_SIZE,
+  pictureEdit,
   run,
   runSteps,
   runWithModels,
   type Draft,
   type ModelPick,
+  type RecipeEdit,
 } from './image'
 export { importPictures, placeIncoming } from './incoming'
 export {

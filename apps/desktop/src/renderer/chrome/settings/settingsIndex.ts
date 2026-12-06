@@ -253,7 +253,7 @@ export type SettingId = keyof typeof SETTINGS
 const SECTION_WORDS: Readonly<Record<string, readonly string[]>> = {
   models: ['LoRA', 'VAE', 'checkpoint', '模型文件夹', '导入', '共用'],
   downloads: ['下载队列', '暂停', '继续'],
-  sites: ['令牌', 'token', '登录'],
+  sites: ['令牌', 'token', '登录', '网站', '模型网站', '浏览器扩展', '模型页面'],
   engine: ['后端', '预算', '花费', '余额', '显卡', 'GPU', 'API 密钥', '密钥', 'key', '云端平台'],
   plugins: ['安装', '停用'],
   'external-agents': ['MCP', '令牌', 'SKILL.md'],

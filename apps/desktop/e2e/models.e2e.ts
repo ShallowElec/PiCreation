@@ -64,13 +64,13 @@ test('a folder of model files imported into the 模型库 is filtered, searched,
     await expect(window.locator('.drop-glow')).toHaveCount(1)
     await window.locator('.canvas').dispatchEvent('drop', { dataTransfer, ...at })
     // No backend here runs the file: the draft keeps it rather than taking a model that can run.
-    await expect(window.locator('.bar')).toContainText('sdxl-base')
+    await expect(window.locator('.draft-card')).toContainText('sdxl-base')
   } finally {
     await app.close()
   }
 })
 
-test('a model site opens in its own window in three clicks from the folded ✦', async () => {
+test('a model site opens in its own window from the 模型库’s 发现 tab, four clicks from the folded ✦', async () => {
   const app = await launch()
   try {
     // The site's window would load the real site: its session answers every https request itself instead.
@@ -82,10 +82,12 @@ test('a model site opens in its own window in three clicks from the folded ✦',
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
     const opened = app.waitForEvent('window')
-    // These three clicks and nothing between them: a fourth step needed anywhere leaves the window unopened.
-    await window.getByRole('button', { name: '更多' }).click()
-    await window.locator('.flyout').getByRole('button', { name: '模型网站' }).click()
-    await window.locator('.flyout').getByRole('button', { name: 'Hugging Face' }).click()
+    // These four clicks and nothing between them: a fifth step needed anywhere leaves the window unopened.
+    await window.getByRole('button', { name: '地方' }).click()
+    await window.getByRole('button', { name: '模型库', exact: true }).click()
+    const place = window.getByRole('region', { name: '模型库' })
+    await place.getByRole('tab', { name: '发现' }).click()
+    await place.locator('.site-finder').getByRole('button', { name: 'Hugging Face' }).click()
     const site = await opened
     await expect.poll(() => new URL(site.url()).host).toBe('huggingface.co')
   } finally {

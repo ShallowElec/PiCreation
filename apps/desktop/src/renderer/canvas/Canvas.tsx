@@ -79,8 +79,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const rootRef = useRef<HTMLDivElement>(null)
   const worldRef = useRef<HTMLDivElement>(null)
   const [markTray, setMarkTray] = useState<HTMLDivElement | null>(null)
-  /** Where a phone's recipe bar is docked, along the bottom of the screen, out of the camera's reach. */
-  const [dock, setDock] = useState<HTMLDivElement | null>(null)
   const narrow = useNarrow()
   const [tiers] = useState(() => new CardTiers())
   const [wires] = useState(() => new Wires())
@@ -444,7 +442,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   )
   const link = gesture?.kind === 'link' ? gesture : null
   // The toolbar and inspector stand for the selection on the canvas; an edit, a comparison, a review, the library and a
-  // new picture's bar have their own. A focus view's inspector is its picture's, or its chosen card's.
+  // new picture's card have their own. A focus view's inspector is its picture's, or its chosen card's.
   const selectionShown = !openNode && !editing && !comparing && !review && !projects.shown && !draft
   const pictures = [...selected].filter((id) => byId.has(id) && !hidden.has(id))
   const frame = soloFrame ? frameById.get(soloFrame) : undefined
@@ -584,7 +582,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 link={link}
                 picking={port.picking}
                 dropping={bring.dropping}
-                ghost={ghost}
                 quiet={quiet}
                 pulsed={pulsed}
                 found={found}
@@ -605,23 +602,19 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
             <Mount id="canvas.world.bars" store={store} tray={markTray}>
               <BarsLayer
                 store={store}
-                view={view}
                 draft={draft}
                 ghost={ghost}
                 changeDraft={changeDraft}
                 finishDraft={(start, others) => void finishDraft(start, others)}
                 cancelDraft={cancelDraft}
-                dock={narrow ? dock : null}
                 editing={editing}
                 byId={byId}
-                hidden={hidden}
                 gestures={gestureState}
               />
             </Mount>
           </>
         )}
       </div>
-      <div ref={setDock} className="bar-dock" />
       {wiresShown && <WireLabels store={store} wires={wires} tiers={tiers} select={setEdgeSelected} />}
       {toolbar}
       {inFocus && <FocusBar focus={focus} />}

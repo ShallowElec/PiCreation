@@ -58,7 +58,7 @@ test('text pasted onto the canvas starts a new picture with it as the descriptio
     await app.evaluate(({ clipboard }) => clipboard.writeText('雨后的竹林，薄雾'))
     await window.mouse.move(500, 300)
     await window.keyboard.press('Control+v')
-    await expect(window.locator('.bar .prompt')).toHaveValue('雨后的竹林，薄雾')
+    await expect(window.locator('.draft-card .card2d-field')).toHaveValue('雨后的竹林，薄雾')
     await window.keyboard.press('Enter')
     await expect(node(window, '雨后的竹林')).toBeVisible()
   } finally {

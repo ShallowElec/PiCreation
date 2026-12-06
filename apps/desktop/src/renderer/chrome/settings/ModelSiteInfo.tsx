@@ -7,7 +7,7 @@ import type { SiteOffer } from '@picreation/kernel/shared/sites'
 import { useState } from 'react'
 import * as act from '../../actions'
 import { Status } from '../../ui/labels'
-import { OfferFiles } from '../SitesFlyout'
+import { OfferFiles } from './SiteFinder'
 
 /** What the row shows below the links: a site being asked, the files to update from, what was found, or why not. */
 type Shown = 'asking' | { pick: SiteOffer } | { found: SiteOffer } | { problem: string } | null

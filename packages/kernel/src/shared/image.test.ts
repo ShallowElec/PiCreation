@@ -111,6 +111,12 @@ describe('freshness', () => {
       'stale-inputs',
     ],
     [
+      'a picture whose recipe and input both changed after its run',
+      doc([picture('src'), picture('a', { made: { ...recipe, steps: 10 } })], [['src', 'a', 'reference']]),
+      'a',
+      'stale-both',
+    ],
+    [
       'a picture made from the input it still has',
       doc([picture('src'), picture('a', { inputs: [{ role: 'init', node: 'src', asset: assetId('src', 0) }] })], [['src', 'a', 'init']]),
       'a',

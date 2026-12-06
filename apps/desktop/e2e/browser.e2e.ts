@@ -188,7 +188,7 @@ test('a viewer link opens the canvas read-only', async ({ page, browser }) => {
 
       // Nothing new starts where a viewer double-clicks, and a picture dropped in is refused, saying why.
       await viewer.mouse.dblclick(1300, 800)
-      await expect(viewer.locator('.quiet-name', { hasText: '新图' })).toHaveCount(0)
+      await expect(viewer.locator('.draft-card')).toHaveCount(0)
       const dataTransfer = await viewer.evaluateHandle((png) => {
         const data = new DataTransfer()
         data.items.add(new File([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))], 'dot.png', { type: 'image/png' }))
@@ -407,7 +407,7 @@ test.describe('on a touch screen', () => {
       await page.locator('.canvas').waitFor()
       await page.touchscreen.tap(1200, 300)
       await page.touchscreen.tap(1200, 300)
-      await expect(page.locator('.bar .prompt')).toBeFocused()
+      await expect(page.locator('.draft-card .card2d-field')).toBeFocused()
       await page.keyboard.type('雾中灯塔')
       await page.keyboard.press('Enter')
       await expect(node(page, '雾中灯塔')).toBeVisible()

@@ -15,9 +15,9 @@ import { api } from '../../bridge'
 import { motionOff } from '../../motion'
 import { isNarrow } from '../../narrow'
 import { useStore, type Store } from '../../store'
-import { centreIn, fitInto, type Camera, type Rect, type Viewport } from '../camera'
+import { fitInto, type Camera, type Rect, type Viewport } from '../camera'
 import { editable, moveStep, newStep, padOf, railTool, stepForTool, taskBlocker, type StepKinds } from '../EditLayer'
-import { besides } from '../geometry'
+import { besides, cardRoom, clearOf, writable } from '../geometry'
 import type { NodeActions } from '../ImageNode'
 import { chooseMaskMode } from '../MaskTool'
 import type { Picture } from '../layers/NodesLayer'
@@ -30,9 +30,12 @@ const EDIT_BOTTOM = 150
 const EDIT_SIDE = 380
 /** How long, in ms, the camera takes to flatten a picture's focus view to edit it, and to go back. */
 const FLATTEN_MS = 420
-/** Room, in px, kept around a picture brought above the docked bar on a phone, and the least room worth bringing it to. */
-const NARROW_MARGIN = 16
-const NARROW_ROOM = 96
+/**
+ * Room, in px, a selected card is brought within: right of the tool rail, below the room its selection toolbar takes
+ * above it, and off the window's other edges; and how far it stays from the inspector.
+ */
+const CARD_ROOM = { left: 72, top: 60, right: 24, bottom: 64 }
+const INSPECTOR_GAP = 16
 
 /**
  * Where the edited picture fits on screen: centred, with the room the step's settings take on the right kept on the left
@@ -241,41 +244,48 @@ export function useEditMode(m: EditMode) {
     [byId, items, store, startDraft],
   )
 
-  // A bar that opens partly off screen, or under the corner buttons, the new picture's or the selected picture's
-  // toolbar, brings the camera along until it is all in sight. Only once per opening: the bar shows when the press that
-  // selected the picture ends, and later pans are the user's. A bar taller than the window keeps its top in sight.
-  const barChecked = useRef<string | null>(null)
+  // A card selected or drafted partly off screen, or under the inspector, brings the camera along the least way until all of it, its run
+  // button too, is in sight and clear of the inspector (`clearOf`). A drafted card also comes to a zoom it can be written at (`writable`).
+  // Only once per selection: later pans are the user's. With motion reduced the camera cuts there (`glide`).
+  const cardChecked = useRef<string | null>(null)
   useLayoutEffect(() => {
     const key = ghost ? 'draft' : solo
-    if (key === null) barChecked.current = null
-    if (barChecked.current === key) return
-    // A docked bar shows during a press too; the camera waits for it to end, so a picture being dragged is not moved.
+    if (key === null) cardChecked.current = null
+    if (cardChecked.current === key) return
+    // The camera waits for the press that selected the card to end, so a card being dragged is not moved.
     if (!still) return
-    // Measured a frame later: a bar first lays out below its picture and may then move above it, clear of the picture
-    // under it (RecipeAnchor), which it has done by then.
+    // Measured a frame later, once the inspector the selection opens has laid out. A card not drawn yet, as a picture
+    // just made, is looked for again as the pictures change.
     const frame = requestAnimationFrame(() => {
-      const bar = rootRef.current?.querySelector('.bar')?.getBoundingClientRect()
-      if (!bar) return
-      barChecked.current = key
-      const { w, h } = view.viewport
-      if (isNarrow()) {
-        // Docked at the bottom, the bar is always in sight and covers what is under it: what it belongs to comes to the
-        // middle of the room above it instead. A bar that leaves almost no room, on a short screen, leaves the camera
-        // be: fitting the picture in a sliver would shrink it to a speck.
-        const rect = ghost ?? (solo ? byId.get(solo)?.rect : undefined)
-        const room = { x: NARROW_MARGIN, y: NARROW_MARGIN, w: w - 2 * NARROW_MARGIN, h: bar.top - 2 * NARROW_MARGIN }
-        if (rect && room.h >= NARROW_ROOM) view.glide(centreIn(view.camera, rect, room), 240)
-        return
+      const root = rootRef.current
+      const card = root?.querySelector(ghost ? '.draft-card' : `[data-node="${CSS.escape(solo ?? '')}"]`)
+      const parts = [...(card?.querySelectorAll('.card2d-title, .card2d-stack') ?? [])].map((e) => e.getBoundingClientRect())
+      if (!root || !parts.length) return
+      cardChecked.current = key
+      const at = root.getBoundingClientRect()
+      const left = Math.min(...parts.map((r) => r.left))
+      const top = Math.min(...parts.map((r) => r.top))
+      const shown = {
+        x: left - at.left,
+        y: top - at.top,
+        w: Math.max(...parts.map((r) => r.right)) - left,
+        h: Math.max(...parts.map((r) => r.bottom)) - top,
       }
-      const margin = { side: 24, bottom: 64 }
-      const dx = Math.max(0, bar.right - (w - margin.side)) || Math.min(0, bar.left - margin.side)
-      // The minimap holds the bottom-right corner: a bar that reaches over it stops above it.
-      const corner = view.insets.bottomRight
-      const floor = corner.w > 0 && bar.right - dx > w - corner.w ? h - corner.h - 12 : h - margin.bottom
-      // A bar above its picture can start above the window, and comes down; one below can end under the floor, and goes
-      // up, but no further than keeps its top in sight.
-      const dy = Math.min(0, bar.top - margin.side) || Math.min(Math.max(0, bar.bottom - floor), Math.max(0, bar.top - margin.side))
-      if (dx || dy) view.glide({ ...view.camera, x: view.camera.x - dx, y: view.camera.y - dy }, 240)
+      // Where the inspector rests, not where its slide in has it now: offsets leave its animation out.
+      const panel = root.querySelector<HTMLElement>(':scope > :is(.inspector, .inspector-tab)')
+      const cover = panel && { x: panel.offsetLeft, y: panel.offsetTop, w: panel.offsetWidth, h: panel.offsetHeight }
+      // The minimap holds the bottom-right corner: the room ends above it. A phone shows none, so its sheet, which
+      // takes the whole width along the bottom, is all the room has to clear.
+      const floor = Math.max(CARD_ROOM.bottom, view.insets.bottomRight.h + 12)
+      const sheet = isNarrow() && cover
+      const room = cardRoom(view.viewport, CARD_ROOM, floor, sheet ? cover.y - INSPECTOR_GAP : null)
+      const cam = view.camera
+      // A new picture's card is written in, so it also comes near enough to read; a selected one keeps the zoom it has,
+      // except on a phone, where one too big for the room above the sheet shrinks to fit it.
+      const move = clearOf(shown, room, cover, INSPECTOR_GAP)
+      const next =
+        ghost || sheet ? writable(shown, cam, room, cover, INSPECTOR_GAP, ghost ? 1 : 0) : { ...cam, x: cam.x + move.x, y: cam.y + move.y }
+      if (next.x !== cam.x || next.y !== cam.y || next.z !== cam.z) view.glide(next, 240)
     })
     return () => cancelAnimationFrame(frame)
   }, [solo, ghost, byId, still, view, rootRef])

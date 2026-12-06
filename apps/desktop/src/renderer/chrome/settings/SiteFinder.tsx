@@ -1,31 +1,28 @@
 /**
- * The 模型网站 panel the tool rail's ⋯ opens. It shows the sites of the plugins turned on: the desktop app opens one in its own window,
- * where a model page offers its files; a browser opens it in a new tab, where the browser extension sends a model to
- * the app. Below them, a model page's address pasted into the field lists the files the page offers, and the one
- * clicked is queued into the library. This is the way in where there is no site window, as in a browser. The icon by
- * the title pairs the browser extension with this kernel.
+ * How 发现, the 模型库's tab of the model sites, finds a model: the sites of the plugins turned on, which the desktop app
+ * opens in their own windows, where a model page offers its files, and a browser in new tabs, where the browser
+ * extension sends a model to the app; and a model page's address, pasted, listing the files the page offers, the one
+ * clicked queued into the library. The address is the way in where there is no site window, as in a browser. The
+ * browser extension pairs with this kernel in the same tab.
  */
 import type { Principal } from '@picreation/kernel/shared/auth'
 import type { SiteOffer, SiteShellRule } from '@picreation/kernel/shared/sites'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import type { LocalPort, Shell } from '../../shared/shell'
-import * as act from '../actions'
-import type { Choice, Found } from '../actions/sites'
-import { api } from '../bridge'
-import { IconButton, Plugin, PluginImage } from '../icons'
-import { useSiteRules } from '../registry'
-import { Chip } from '../ui/labels'
-import { shell } from '../shell'
-import type { Store } from '../store'
-import { PortTaken, useLocalPort } from './settings/LocalConnection'
-import { bytes } from './settings/primitives'
-import { PairCode, usePairingCode } from './settings/Remote'
+import type { LocalPort, Shell } from '../../../shared/shell'
+import * as act from '../../actions'
+import type { Choice, Found } from '../../actions/sites'
+import { api } from '../../bridge'
+import { PluginImage } from '../../icons'
+import { Chip } from '../../ui/labels'
+import { shell } from '../../shell'
+import { PortTaken, useLocalPort } from './LocalConnection'
+import { bytes, Group } from './primitives'
+import { PairCode, usePairingCode } from './Remote'
 
-export function SitesFlyout({ store }: { store: Store }) {
-  const { rules, problem } = useSiteRules(store)
+/** The sites to open, and the field a model page's address is pasted into with the files the page offers. */
+export function SiteFinder({ sites }: { sites: readonly SiteShellRule[] }) {
   const [found, setFound] = useState<Found | 'looking' | null>(null)
   const [refused, setRefused] = useState<string>()
-  const [pairing, setPairing] = useState(false)
   // An answer for an address pasted before the last one would show files of a page the field no longer names.
   const asked = useRef('')
   const look = (text: string) => {
@@ -37,33 +34,25 @@ export function SitesFlyout({ store }: { store: Store }) {
     void act.sites.look(url).then((answer) => asked.current === url && setFound(answer))
   }
   return (
-    <>
-      <div className="sites-head">
-        <h3>模型网站</h3>
-        <IconButton label="连接浏览器扩展" small onClick={() => setPairing(!pairing)}>
-          <Plugin />
-        </IconButton>
+    <Group title="模型网站">
+      <div className="site-finder">
+        <SiteIcons sites={sites} />
+        <input
+          className="site-address"
+          spellCheck={false}
+          placeholder="粘贴模型页面地址"
+          aria-label="粘贴模型页面地址"
+          onPaste={(e) => look(e.clipboardData.getData('text'))}
+          onKeyDown={(e) => e.key === 'Enter' && look(e.currentTarget.value)}
+        />
+        {found === 'looking' && <p className="quiet">正在读取模型信息…</p>}
+        {found && found !== 'looking' && 'problem' in found && <p className="bad">{found.problem}</p>}
+        {found && found !== 'looking' && 'offer' in found && (
+          <OfferFiles offer={found.offer} onPick={(choice) => void act.sites.download(found.offer, choice).then(setRefused)} />
+        )}
+        {refused && <p className="bad">{refused}</p>}
       </div>
-      {pairing && <ExtensionPairing security={shell?.security} />}
-      {problem && <p className="bad">{problem}</p>}
-      {rules && <SiteIcons sites={rules} />}
-      <input
-        className="site-address"
-        // Opening the panel is the step before pasting, so the paste goes straight in.
-        autoFocus
-        spellCheck={false}
-        placeholder="粘贴模型页面地址"
-        aria-label="粘贴模型页面地址"
-        onPaste={(e) => look(e.clipboardData.getData('text'))}
-        onKeyDown={(e) => e.key === 'Enter' && look(e.currentTarget.value)}
-      />
-      {found === 'looking' && <p className="quiet">正在读取模型信息…</p>}
-      {found && found !== 'looking' && 'problem' in found && <p className="bad">{found.problem}</p>}
-      {found && found !== 'looking' && 'offer' in found && (
-        <OfferFiles offer={found.offer} onPick={(choice) => void act.sites.download(found.offer, choice).then(setRefused)} />
-      )}
-      {refused && <p className="bad">{refused}</p>}
-    </>
+    </Group>
   )
 }
 

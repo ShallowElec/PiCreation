@@ -13,6 +13,7 @@ import {
   fitChange,
   freshness,
   inputEdges,
+  isStale,
   money,
   offersFor,
   placeOf,
@@ -215,7 +216,9 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
   const fresh = freshness(doc, id)
   const busy = run?.state === 'running' || run?.state === 'queued'
   const blocked = recipe ? runBlocker(backend, recipe.model) : null
-  const status = blocked && !busy ? { text: blocked.reason, bad: true } : busy || run?.state === 'failed' ? statusOf(run, fresh) : null
+  // A result that no longer matches says why here as well as on its card's badge.
+  const status =
+    blocked && !busy ? { text: blocked.reason, bad: true } : busy || run?.state === 'failed' || isStale(fresh) ? statusOf(run, fresh) : null
   // The chooser is in 模型, which unfolds to show it.
   const choose = () => {
     store.set({ foldedSections: store.state.foldedSections.filter((n) => n !== '模型') })
@@ -357,7 +360,7 @@ function RecipeSections({
         {field(
           '模型',
           <Chip label={modelTitle(backend, library, recipe)} title="模型" wide>
-            {(close) => <ModelChoice store={store} id={id} recipe={recipe} close={close} />}
+            {(close) => <ModelChoice store={store} edit={act.pictureEdit(store, id)} recipe={recipe} close={close} />}
           </Chip>,
         )}
         {field(

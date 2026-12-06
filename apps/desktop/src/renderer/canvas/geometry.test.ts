@@ -1,6 +1,86 @@
 import { describe, expect, it } from 'vitest'
 import { rolesFor } from '@picreation/kernel/shared/image'
-import { aligned, barSide, besides, distributed, intersects, placeAround, snap, socketAt } from './geometry'
+import { toScreen, toWorld } from './camera'
+import { aligned, besides, cardRoom, clearOf, distributed, intersects, placeAround, snap, socketAt, writable } from './geometry'
+
+describe('clearOf', () => {
+  // A 2000 × 1080 window less its edges, with the inspector over its right side, from 1664 to 1984 and 60 to 660.
+  const room = { x: 72, y: 60, w: 1904, h: 956 }
+  const inspector = { x: 1664, y: 60, w: 320, h: 600 }
+
+  it.each([
+    ['not at all when the card is in sight and clear', { x: 400, y: 200, w: 320, h: 400 }, inspector, { x: 0, y: 0 }],
+    ['left, just clear of the inspector, when that is the shortest way', { x: 1500, y: 200, w: 320, h: 400 }, inspector, { x: -172, y: 0 }],
+    ['down, below the inspector, when that is shorter', { x: 1700, y: 600, w: 200, h: 150 }, inspector, { x: 0, y: 76 }],
+    ['up, into the room, when only its bottom is out of sight', { x: 400, y: 900, w: 320, h: 400 }, inspector, { x: 0, y: -284 }],
+    [
+      'into the room only, when no way clear of the inspector keeps it in',
+      { x: 1300, y: 200, w: 700, h: 400 },
+      { x: 688, y: 60, w: 1300, h: 900 },
+      { x: -24, y: 0 },
+    ],
+    ['its top-left corner into sight when it is larger than the room', { x: -50, y: -50, w: 2400, h: 1200 }, null, { x: 122, y: 110 }],
+  ])('moves a card %s', (_, card, cover, moved) => {
+    expect(clearOf(card, room, cover, 16)).toEqual(moved)
+  })
+})
+
+describe('cardRoom', () => {
+  const edge = { left: 72, top: 60, right: 24 }
+
+  it.each([
+    ['a portrait phone: above its sheet', { w: 390, h: 844 }, 500, { x: 72, y: 60, w: 294, h: 440 }],
+    ['a landscape phone: no less than the least, even inside the sheet', { w: 844, h: 390 }, 100, { x: 72, y: 60, w: 748, h: 96 }],
+    ['a window shorter than the least: not past its bottom', { w: 844, h: 120 }, 100, { x: 72, y: 60, w: 748, h: 60 }],
+    ['no sheet: above the floor the minimap leaves', { w: 1000, h: 800 }, null, { x: 72, y: 60, w: 904, h: 676 }],
+  ])('ends %s', (_, view, sheetTop, room) => {
+    expect(cardRoom(view, edge, 64, sheetTop)).toEqual(room)
+  })
+})
+
+describe('writable', () => {
+  // The room clearOf is given in a 2000 × 1080 window.
+  const room = { x: 72, y: 60, w: 1904, h: 956 }
+
+  it.each([
+    ['to 100 % about its middle from 25 %', { x: 900, y: 400, w: 80, h: 110 }, { x: 0, y: 0, z: 0.25 }, { x: -2820, y: -1365, z: 1 }],
+    [
+      'nowhere when it is already nearer and whole in sight',
+      { x: 400, y: 100, w: 640, h: 880 },
+      { x: 10, y: 20, z: 2 },
+      { x: 10, y: 20, z: 2 },
+    ],
+    ['out until all of it fits, and into the room', { x: 100, y: 100, w: 1280, h: 1912 }, { x: 0, y: 0, z: 4 }, { x: 370, y: 10, z: 2 }],
+  ])('brings a new picture’s card %s', (_, card, cam, to) => {
+    expect(writable(card, cam, room, null, 16)).toEqual(to)
+  })
+
+  it('keeps a zoom under the least when the card is whole in sight, and only the least raises it', () => {
+    const card = { x: 400, y: 300, w: 400, h: 400 }
+    const cam = { x: 5, y: 7, z: 0.5 }
+    expect(writable(card, cam, room, null, 16, 0)).toEqual(cam)
+    expect(writable(card, cam, room, null, 16).z).toBe(1)
+  })
+
+  it('shrinks a card too big for the room below the least, only as far as it needs', () => {
+    const to = writable({ x: 100, y: 100, w: 2000, h: 400 }, { x: 0, y: 0, z: 0.5 }, room, null, 16, 0)
+    expect(to.z).toBeCloseTo((0.5 * 1904) / 2000)
+  })
+
+  it('brings a new picture’s card wider than a phone’s room whole into it, its run button with it', () => {
+    // 390 × 844 less the rail on the left and the edges; the card is 320 wide at 100 %, wider than the room's 294.
+    const narrow = { x: 72, y: 60, w: 294, h: 720 }
+    const cam = { x: 0, y: 0, z: 0.25 }
+    const card = { x: 300, y: 300, w: 80, h: 110 }
+    const to = writable(card, cam, narrow, null, 16)
+    const [a, b] = [card, { x: card.x + card.w, y: card.y + card.h }].map((p) => toScreen(to, toWorld(cam, p)))
+    expect(to.z).toBeCloseTo(294 / 320)
+    expect(a?.x).toBeGreaterThanOrEqual(narrow.x - 1e-9)
+    expect(b?.x).toBeLessThanOrEqual(narrow.x + narrow.w + 1e-9)
+    expect(a?.y).toBeGreaterThanOrEqual(narrow.y)
+    expect(b?.y).toBeLessThanOrEqual(narrow.y + narrow.h)
+  })
+})
 
 describe('besides', () => {
   const source = { x: 0, y: 0, w: 200, h: 150 }
@@ -124,35 +204,5 @@ describe('snap', () => {
 
   it('leaves a picture alone when nothing is within reach', () => {
     expect(snap({ x: 0, y: 150, w: 120, h: 30 }, [other], 8)).toEqual({ dx: 0, dy: 0, guides: [] })
-  })
-})
-
-describe('barSide', () => {
-  // A 260 × 195 picture with a 308 × 170 bar centred on it, 12 away: below it reaches y 207–377, above it -182 to -12.
-  const own = { x: 0, y: 0, w: 260, h: 195 }
-  const bar = { w: 308, h: 170, gap: 12 }
-
-  it.each([
-    ['below when nothing is there', [], 'below'],
-    ['below when the picture below is out of its reach', [{ x: 0, y: 400, w: 260, h: 195 }], 'below'],
-    ['above when below would cover a picture and above is clear', [{ x: 0, y: 290, w: 260, h: 195 }], 'above'],
-    [
-      'above when it covers less there than below',
-      [
-        { x: 0, y: 220, w: 260, h: 195 },
-        { x: 0, y: -400, w: 260, h: 300 },
-      ],
-      'above',
-    ],
-    [
-      'below when above would cover more',
-      [
-        { x: 0, y: 340, w: 260, h: 195 },
-        { x: 0, y: -400, w: 260, h: 380 },
-      ],
-      'below',
-    ],
-  ] as const)('hangs %s', (_, others, side) => {
-    expect(barSide(own, bar, others)).toBe(side)
   })
 })
