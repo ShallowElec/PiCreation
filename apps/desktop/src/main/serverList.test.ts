@@ -94,3 +94,20 @@ it('keeps a redeemed invite’s token sealed by the keychain, never in the clear
   await again.load()
   await expect(again.token(again.get(entry.id)!)).resolves.toBe(TOKEN)
 })
+
+it.each([
+  ['over SSH under the machine’s id', 'm-abcdefghij', undefined, true],
+  ['at the address people reach it', 'm-0000000000', 'https://gpu.example.com:47610', true],
+  ['not when it is another machine’s', 'm-0000000000', undefined, false],
+])('finds the server a machine was opened as %s', async (_, machine, address, found) => {
+  const folder = await mkdtemp(join(tmpdir(), 'servers-'))
+  folders.push(folder)
+  const keychain = { seal: (text: string) => Promise.resolve(text), open: (sealed: string) => Promise.resolve(sealed) }
+  const list = new ServerList(join(folder, 'servers.json'), keychain)
+  const account = { id: 'a1', name: '小林', role: 'owner' as const }
+  const ssh = { alias: 'm-abcdefghij', host: 'gpu.example.com', port: 22, user: 'root', remote: 47610 }
+  const tunnelled = await list.add({ url: 'http://127.0.0.1:5000', name: 'GPU', account, ssh }, TOKEN)
+  const direct = await list.add({ url: 'https://gpu.example.com:47610', name: 'GPU', spki: PIN, account }, TOKEN)
+
+  expect(list.onMachine(machine, address)?.id).toBe(found ? (address ? direct.id : tunnelled.id) : undefined)
+})

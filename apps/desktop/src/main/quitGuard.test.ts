@@ -1,6 +1,6 @@
 import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { expect, it } from 'vitest'
-import { mayQuit, quitDialog, QuitQuestion, type QuitAnswer } from './quitGuard'
+import { busyDialog, mayQuit, quitDialog, QuitQuestion, type QuitAnswer, type ServerLoad } from './quitGuard'
 
 const BILLING: MachineInfo = {
   id: 'm-aaaaaaaaaa',
@@ -14,9 +14,24 @@ const BILLING: MachineInfo = {
   models: 0,
 }
 
-/** Quitting with `machines`, the person answering `answer`; what was asked, shut down and said. */
-async function quit(machines: MachineInfo[] | Error, answer: QuitAnswer = 'cancel', shutdown?: Error) {
+/** The billing machine opened to several people over SSH. */
+const SERVER: MachineInfo = {
+  ...BILLING,
+  transport: { kind: 'ssh', host: 'gpu.example', port: 22, user: 'root', dataDir: '/data', server: { port: 47610, tls: { mode: 'ssh' } } },
+}
+
+/**
+ * Quitting with `machines`, the person answering `answer`, and `confirmed` when asked again about the servers in use
+ * (`load`); what was asked, shut down and said.
+ */
+async function quit(
+  machines: MachineInfo[] | Error,
+  answer: QuitAnswer = 'cancel',
+  shutdown?: Error,
+  { load = { online: [], running: 0, queued: 0 }, confirmed = false }: { load?: ServerLoad | Error; confirmed?: boolean } = {},
+) {
   const asked: string[] = []
+  const confirms: string[] = []
   const shut: string[] = []
   const failed: string[] = []
   const quits = await mayQuit({
@@ -28,6 +43,14 @@ async function quit(machines: MachineInfo[] | Error, answer: QuitAnswer = 'cance
       asked.push(message)
       return answer
     },
+    serverLoad: async () => {
+      if (load instanceof Error) throw load
+      return load
+    },
+    confirm: async (message) => {
+      confirms.push(message)
+      return confirmed
+    },
     shutdown: async (id) => {
       if (shutdown) throw shutdown
       shut.push(id)
@@ -35,7 +58,7 @@ async function quit(machines: MachineInfo[] | Error, answer: QuitAnswer = 'cance
     failed: (message) => failed.push(message),
     log: () => undefined,
   })
-  return { quits, asked, shut, failed }
+  return { quits, asked, confirms, shut, failed }
 }
 
 it.each<[string, MachineInfo[] | Error]>([
@@ -66,6 +89,32 @@ it('stays open, saying why, when a machine could not be told to shut down', asyn
   const { quits, failed } = await quit([BILLING], 'shutdown', new Error('连接中断'))
   expect(quits).toBe(false)
   expect(failed).toEqual(['没能让远程机器关机：连接中断'])
+})
+
+it.each<[string, ServerLoad | Error, string]>([
+  [
+    'the people online and the jobs',
+    { online: ['小林', '阿青'], running: 1, queued: 2 },
+    '「A6000 租用」上 小林、阿青 在线，1 个任务在运行，2 个任务在排队',
+  ],
+  ['that it cannot tell who', new Error('连接中断'), '「A6000 租用」：读不到谁在用（连接中断）'],
+])('names %s on a server before shutting it down, and leaves it on when the person cancels', async (_, load, said) => {
+  const { quits, confirms, shut } = await quit([SERVER], 'shutdown', undefined, { load })
+
+  expect(confirms).toEqual([`${said}\n关机后，他们没做完的工作会中断`])
+  expect({ quits, shut }).toEqual({ quits: false, shut: [] })
+})
+
+it('shuts a server down when the person confirms, and one nobody uses without asking again', async () => {
+  const busy = await quit([SERVER], 'shutdown', undefined, { load: { online: ['小林'], running: 0, queued: 0 }, confirmed: true })
+  const idle = await quit([SERVER], 'shutdown')
+
+  expect(busy).toMatchObject({ quits: true, shut: [SERVER.id] })
+  expect(idle).toMatchObject({ quits: true, confirms: [], shut: [SERVER.id] })
+})
+
+it('asks about a server in use with 取消 first, which Escape and Enter pick', () => {
+  expect(busyDialog('小林 在线')).toMatchObject({ buttons: ['取消', '关闭机器并退出'], defaultId: 0, cancelId: 0 })
 })
 
 it('asks in a dialog titled 仍有机器在计费, with the question under the title and its three answers', () => {

@@ -31,13 +31,14 @@ import { Gpu, probeProcesses } from './gpu/probe'
 import { ImageFormats } from './imageFormats'
 import { Logs } from './logs'
 import { MachineDrafts, nodeRelease, probeTargets } from './machines/adding'
-import { makeBundle, type Bundle } from './machines/bundle'
+import { makeBundle, serverRelease, type Bundle } from './machines/bundle'
 import { LEDGER, Ledger } from './ledger'
 import { projectCharge } from './machines/billing'
 import { backoff, Machines } from './machines/machines'
 import { MachineModels } from './machines/models'
 import { SshHome } from './machines/ssh'
 import { freePort } from './machines/sshTransport'
+import { MachineServing } from './machines/serving'
 import { ServerTunnels } from './machines/tunnels'
 import { mcpHandler } from './mcp/server'
 import { skillsIn } from './mcp/skills'
@@ -387,6 +388,10 @@ const SERVER_OWNED = {
   machineSettings: MACHINES_OWNED,
   machineKeep: MACHINES_OWNED,
   machineShutdown: MACHINES_OWNED,
+  machineJobs: MACHINES_OWNED,
+  machineServe: MACHINES_OWNED,
+  machineOwnerInvite: MACHINES_OWNED,
+  machineServerUpdate: MACHINES_OWNED,
 } satisfies Partial<Record<keyof typeof CALLS, string>>
 
 /**
@@ -903,6 +908,16 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     progress: (step) => emit('machineInstall', step),
     enabled: () => machinePreferences().remoteMachines,
   })
+  const serving = new MachineServing({
+    machines,
+    ssh,
+    release: (arch) =>
+      serverRelease(version, arch, {
+        json: (url) => network.json(url, { headers: { accept: 'application/vnd.github+json' } }),
+        sources: async (url, sha256) => expand([url], await mirrorRules.rules(), net(), { sha256 }).map((source) => source.url),
+      }),
+    progress: (step) => emit('machineServe', step),
+  })
   const shares = new Shares(join(dataDir, 'shares'), (project) => {
     if (session?.project.dir === project) emit('shares', shares.list(project))
   })
@@ -1132,6 +1147,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     machines,
     adding,
     machineModels,
+    serving,
     tunnels,
     downloads,
     library,

@@ -371,7 +371,7 @@ sleep 600 & wait
   it('opens no tunnel for a connect that a disconnect overtook while ssh was reading the worker’s state', async () => {
     const transport = new SshTransport(
       { kind: 'ssh', ...target(), dataDir: join(dir, 'persist', 'picreation'), node: 'node', worker: 'worker' },
-      { connection: () => home.connection(machineId, target()), workerArgs: [] },
+      { connection: () => home.connection(machineId, target()), workerArgs: [], gateway: { haltAllowed: false } },
     )
     // A stopped sshd holds ssh at its greeting, so the close comes while the connect still waits on status().
     sshdProcess?.kill('SIGSTOP')

@@ -58,6 +58,16 @@ it('closes the queue and tells the pages five minutes before the cost cap, then 
   expect(named('idleSettings').map((call) => call.args)).toEqual([[{ shutdown: true, minutes: 15 }]])
 })
 
+it('leaves a machine whose owner turned idle shutdown off on while idle, shutting it down at its cap alone', async () => {
+  const start = Date.now()
+  await started({ haltAllowed: true, cap: { hours: 2 }, idleMinutes: 20, idleShutdown: false })
+
+  await vi.advanceTimersByTimeAsync(3 * HOUR)
+
+  expect(named('idleSettings').map((call) => call.args)).toEqual([[{ shutdown: false, minutes: 20 }]])
+  expect(named('idleShutdown').map((call) => call.at)).toEqual([start + 2 * HOUR])
+})
+
 it('puts off the idle shutdown while pages make calls, telling the worker at most once a minute', async () => {
   const idle = await started({ haltAllowed: true, idleMinutes: 15 })
   idle.heard({ since: Date.now(), shutdownAt: Date.now() + 15 * MINUTE } satisfies IdleState)

@@ -4,8 +4,9 @@
  */
 import type { TransportConfig } from '../shared/calls/machines'
 import type { Bundle } from './bundle'
+import type { MachineRecord } from './machine'
 import type { SshHome } from './ssh'
-import { SshTransport } from './sshTransport'
+import { gatewayFile, SshTransport } from './sshTransport'
 
 /** The way's own state, as far as it knows it: a tunnel's process may end, or refuse for good (`failed`). */
 type TransportState = { state: 'connecting' | 'connected' | 'lost' } | { state: 'failed'; reason: string }
@@ -82,12 +83,14 @@ export interface SshDeps {
   bundle?: () => Promise<Bundle>
 }
 
-/** The transport `config` describes, for machine `machine`. */
-export function transportOf(config: TransportConfig, machine: string, ssh: SshDeps): Transport {
+/** The transport machine `record` is reached through, as its record says now. */
+export function transportOf(record: MachineRecord, ssh: SshDeps): Transport {
+  const config = record.transport
   if (config.kind === 'direct') return new DirectTransport(config.url, config.token)
   return new SshTransport(config, {
-    connection: () => ssh.home.connection(machine, config),
+    connection: () => ssh.home.connection(record.id, config),
     workerArgs: ssh.workerArgs,
+    gateway: gatewayFile(record),
     ...(ssh.bundle ? { bundle: ssh.bundle } : {}),
   })
 }

@@ -39,6 +39,56 @@ export interface SshTransportConfig extends SshTarget {
   dataDir: string
   node: string
   worker: string
+  /** The machine was opened to several people (`machineServe`): a server's gateway runs its worker from then on. */
+  server?: MachineServer
+}
+
+/**
+ * How people reach a machine opened to several people: at `https://<its host>:<port>` with a self-signed certificate
+ * whose fingerprint the invite carries, at `publicUrl` through the platform's own HTTPS proxy, or only through an SSH
+ * tunnel each, the gateway then listening on the machine's loopback alone.
+ */
+export const serverTlsSchema = z.discriminatedUnion('mode', [
+  z.strictObject({ mode: z.literal('self-signed') }),
+  z.strictObject({ mode: z.literal('platform'), publicUrl: z.url({ protocol: /^https$/ }) }),
+  z.strictObject({ mode: z.literal('ssh') }),
+])
+export type ServerTls = z.infer<typeof serverTlsSchema>
+
+/**
+ * The server on a machine opened to several people: installed from the server's release in `install`, its gateway's
+ * root in `root`, whose `worker` is the machine's worker folder as it was, listening on `port` and named `name`, as
+ * people see it.
+ */
+export interface MachineServer {
+  install: string
+  root: string
+  port: number
+  tls: ServerTls
+  name: string
+}
+
+/**
+ * What opening a machine to several people answers: the owner's invite, its link where this computer reaches the gateway,
+ * which the desktop app signs in with (`Servers.add`, or with `ssh` `Servers.addSsh`); where members reach it, none when
+ * only over SSH; and the certificate's fingerprint they compare, with a self-signed one.
+ */
+export interface ServerOpened {
+  invite: string
+  /** The login a tunnel to a server reached only over SSH takes: the machine's own, its host keys pinned under its id. */
+  ssh?: { alias: string; host: string; port: number; user: string }
+  address?: string
+  fingerprint?: string
+}
+
+/** A step of opening a machine to several people or of updating its server, as `machineServe` and `machineServerUpdate` go. */
+export interface MachineServeStep {
+  machine: string
+  /** The server's release fetched onto the machine, the gateway started in the worker's place, the server updated. */
+  step: 'bundle' | 'start' | 'update'
+  state: 'running' | 'done' | 'failed'
+  /** Why a step failed, in words for the user. */
+  error?: string
 }
 
 export type TransportConfig = z.infer<typeof transportSchema> | SshTransportConfig
@@ -126,7 +176,14 @@ export interface MachineEngine {
 /** A machine as pages see it: its transport without the token. */
 export interface MachineInfo extends Omit<NewMachine, 'transport'>, MachineHardware {
   id: string
-  transport: { kind: 'direct'; url: string } | ({ kind: 'ssh'; dataDir: string } & SshTarget)
+  transport:
+    | { kind: 'direct'; url: string }
+    | ({
+        kind: 'ssh'
+        dataDir: string
+        /** Opened to several people: how its gateway is reached, and where people reach it, none when only over SSH. */
+        server?: Pick<MachineServer, 'port' | 'tls'> & { address?: string }
+      } & SshTarget)
   cap?: MachineCap
   /** Minutes without a job after which the machine is shut down, with `idleShutdown` on. */
   idleMinutes?: number
@@ -327,6 +384,23 @@ export const machinesCalls = {
    * person chooses on quitting the app while the machine would go on billing (`staysBilling`).
    */
   machineShutdown: call('admin', machineId).returns(),
+  /** How many jobs run and wait on machine `machine`'s worker, everyone's: what shutting it down would cut short. */
+  machineJobs: call('admin', machineId).returns<{ running: number; queued: number }>(),
+  /**
+   * Opens machine `machine`, added over SSH, to several people (开放给多人使用): fetches the server's release of this
+   * app's version onto it, stops its worker and starts the server's gateway in its place on the same folder, which then
+   * runs the worker, telling each step on the channel `machineServe`. A billed machine's gateway shuts it down at its
+   * cost cap and when idle, as its billing says, while this computer is off too. Refused while jobs run or wait there.
+   * Answers the owner's invite, which only this computer reads.
+   */
+  machineServe: call('admin', machineId, z.strictObject({ port, tls: serverTlsSchema })).returns<ServerOpened>(),
+  /**
+   * The owner's invite of the server on machine `machine`, as `machineServe` answered it, again, until it was used: for
+   * signing this computer in as the owner after that failed (用所有者邀请登录).
+   */
+  machineOwnerInvite: call('admin', machineId).returns<ServerOpened>(),
+  /** Updates the server on machine `machine` to this app's version (更新服务器), telling each step on the channel `machineServe`. */
+  machineServerUpdate: call('admin', machineId).returns(),
   /**
    * Has machine `machine` download model `model` of the library from where it came from, as this machine would, through
    * its own queue and mirror rules; its site's login goes along only once the person agreed for that machine and site.

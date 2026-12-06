@@ -94,7 +94,7 @@ export function probeTargets(rules: Pick<MirrorRules, 'upstreams' | 'mirrors'>, 
 }
 
 /** Node's name for a CPU, as its archives are named, by `uname -m`'s. */
-const NODE_ARCH: Record<string, string> = { x86_64: 'x64', amd64: 'x64', aarch64: 'arm64', arm64: 'arm64' }
+export const NODE_ARCH: Record<string, string> = { x86_64: 'x64', amd64: 'x64', aarch64: 'arm64', arm64: 'arm64' }
 
 /**
  * Node `version` for Linux on `arch`: its archive's sha256 from nodejs.org's SHASUMS256.txt, which only the origin is
@@ -168,7 +168,7 @@ export interface MachineDraftsDeps {
 }
 
 /** A failure of ssh in words for the person adding the machine; any other error is the kernel's own and passes. */
-function sshFailure(error: unknown): unknown {
+export function sshFailure(error: unknown): unknown {
   if (!(error instanceof SshError)) return error
   if (error.kind === 'auth') return new KernelError('refused', `登录被拒绝：密码不对，或这台机器不允许这样登录（${error.message}）`)
   if (error.kind === 'hostKey') return new KernelError('conflict', `这台机器出示的主机密钥和刚才看到的不一样（${error.message}）`)

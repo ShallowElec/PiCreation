@@ -194,7 +194,7 @@ export class Machines {
       approve: this.#d.approve,
       budget: this.#d.budget,
       downloadsChanged: this.#d.downloadsChanged,
-      transport: (config) => transportOf(config, record.id, this.#d.ssh),
+      transport: (current) => transportOf(current, this.#d.ssh),
       changed: () => void this.#save(),
       shown: () => this.#tell(),
       log: this.#d.log,

@@ -837,6 +837,38 @@ it('tells the worker of the cap again after its settings change while the machin
   }
 })
 
+it('refuses to change the billing of a machine opened to several people, as its gateway keeps the billing it was opened with', async () => {
+  relay = await startRelay(server.port)
+  const folder = await mkdtemp(join(dir, 'client-'))
+  const served = {
+    id: 'm-aaaaaaaaaa',
+    name: '机房',
+    transport: {
+      kind: 'ssh',
+      host: '127.0.0.1',
+      port: 22,
+      user: 'root',
+      dataDir: '/srv/p',
+      node: '/srv/p/node',
+      worker: '/srv/p/w',
+      server: { install: '/srv/p/server', root: '/srv/p/server-root', port: 47610, tls: { mode: 'ssh' }, name: '机房' },
+    },
+    billed: true,
+    rate: { amount: 6, currency: 'CNY' },
+  }
+  await writeFile(join(folder, 'machines.json'), JSON.stringify({ machines: [served] }))
+  let on = false
+  const c = await client(folder, () => on)
+  // A billed machine connects once the spend gate lets it, which it never does here: nothing is reached over SSH.
+  c.refuse = true
+  on = true
+  await c.machines.sync()
+  await vi.waitFor(() => expect(c.weighed).toHaveLength(1), WAIT)
+
+  await expect(c.machines.settings(served.id, { idleShutdown: true })).rejects.toThrow('不能再改')
+  expect(c.machines.list()[0]?.idleShutdown).toBeUndefined()
+})
+
 it('sends the worker idle settings the person set while the first were still on their way', async () => {
   const c = await client()
   const liar = await lyingWorker([])
@@ -1725,6 +1757,43 @@ it('runs the pictures of a second computer on the machine beside the first one�
   const [first, second] = [generate(a, job(2)), generate(b, job(2))]
   await Promise.all([first.done, second.done])
   expect(a.machines.list()[0]?.state).toEqual({ state: 'connected' })
+})
+
+it('refuses to change how a machine is reached while a job of another computer’s runs there, staying connected', async () => {
+  relay = await startRelay(server.port)
+  const a = await client()
+  await added(a)
+  const b = await client()
+  const machine = await b.machines.add({ name: '机房', transport: { kind: 'direct', url: relay.url, token: TOKEN }, billed: false })
+  await reaches(b, machine.id, 'connected')
+  const cancel = new AbortController()
+  const { ran, done } = generate(a, job(400), { signal: cancel.signal })
+  await ran.handed
+  const change = vi.fn(async () => ({ kind: 'direct' as const, url: relay.url, token: TOKEN }))
+
+  await expect(b.machines.machine(machine.id).rework(change)).rejects.toMatchObject({ code: 'conflict' })
+  expect(change).not.toHaveBeenCalled()
+  expect(b.machines.list()[0]?.state).toEqual({ state: 'connected' })
+  cancel.abort()
+  await done.catch(() => undefined)
+})
+
+it('connects a machine again as it was reached when changing that fails, disconnected meanwhile', async () => {
+  relay = await startRelay(server.port)
+  const c = await client()
+  const machine = await added(c)
+  let meanwhile: unknown
+
+  await expect(
+    c.machines.machine(machine.id).rework(async () => {
+      meanwhile = c.machines.list()[0]?.state
+      throw new Error('the server did not start')
+    }),
+  ).rejects.toThrow('the server did not start')
+
+  expect(meanwhile).toEqual({ state: 'disconnected' })
+  await reaches(c, machine.id, 'connected')
+  expect(c.machines.list()[0]?.transport).toEqual({ kind: 'direct', url: relay.url })
 })
 
 /** A web server of model files by path; any other path answers slowly, a byte at a time, so its download stays under way. */
