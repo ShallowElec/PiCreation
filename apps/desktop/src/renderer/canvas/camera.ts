@@ -207,28 +207,7 @@ export function worldTransform(cam: Camera, view: Viewport, open?: { rect: Rect;
 }
 
 /** How far the 2D canvas's camera tilts back and turns when it looks into a picture: less than DEPTH, so the cards' text still reads. */
-const FOCUS_TURN = { tilt: 28, turn: -8 }
-
-/**
- * The flat part of the 2D canvas's camera `e` (0–1) of the way from `from` to `to`: where the point `centre` shows on
- * screen, moving in a straight line, and the zoom, changing by the same factor each step so it never seems to rush.
- */
-export function focusSwing(from: Camera, to: Camera, centre: Point, e: number): { at: Point; z: number } {
-  const a = toScreen(from, centre)
-  const b = toScreen(to, centre)
-  return { at: { x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e }, z: from.z * (to.z / from.z) ** e }
-}
-
-/**
- * The world layer's transform while the 2D canvas looks into the picture whose middle is `centre`, `e` (0–1) of the way
- * from the flat camera `from` to `to`, tilting about the picture as it goes when `tilted`. At 0 it places every point
- * where `from` does, so opening and closing the focus view is one move of the camera.
- */
-export function focusTransform(from: Camera, to: Camera, centre: Point, e: number, tilted: boolean): string {
-  const { at, z } = focusSwing(from, to, centre, e)
-  const t = tilted ? e : 0
-  return `translate(${at.x}px, ${at.y}px) rotateX(${FOCUS_TURN.tilt * t}deg) rotateZ(${FOCUS_TURN.turn * t}deg) scale3d(${z}, ${z}, ${z}) translate(${-centre.x}px, ${-centre.y}px)`
-}
+export const FOCUS_TURN = { tilt: 28, turn: -8 }
 
 /**
  * Where world point `p`, `z` world px out of the picture's plane, shows on the window of size `view` once the 2D canvas

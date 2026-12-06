@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
 import { SkyContext } from '../../places/Stage'
-import { focusTransform, framing, toWorld, worldTransform, type Camera, type Point, type Rect, type Viewport } from '../camera'
+import { framing, toWorld, worldTransform, type Camera, type Point, type Rect, type Viewport } from '../camera'
+import { focusTransform } from '../flight'
 import { bounds } from '../geometry'
 import { TITLES_GROW_BELOW } from '../lod'
 import type { View } from '../view'
@@ -68,8 +69,8 @@ export function useCameraBinding(b: Binding): CameraBinding {
       const open = view.open
       const rect = open ? itemsRef.current.get(open.node)?.rect : undefined
       world.style.transform =
-        open && focus?.node === open.node
-          ? focusTransform(view.camera, focus.to(view.viewport), focus.centre, open.depth, focus.tilted)
+        open?.swing && focus?.node === open.node
+          ? focusTransform(view.camera, focus.to(view.viewport), focus.centre, open.depth, view.viewport, open.swing)
           : worldTransform(
               view.camera,
               view.viewport,

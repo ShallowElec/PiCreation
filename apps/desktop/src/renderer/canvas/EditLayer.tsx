@@ -17,7 +17,7 @@ import { api } from '../bridge'
 import { BeforeAfter, CancelButton, IconButton, RunButton } from '../icons'
 import { motionOff } from '../motion'
 import { useEditSteps } from '../registry'
-import { useStore, type Store } from '../store'
+import { useStore, type RailTool, type Store } from '../store'
 import type { Rect } from './camera'
 import { Chip, MenuItem } from './controls'
 import { MissingStep } from './MissingNode'
@@ -100,10 +100,64 @@ function toolOf(kinds: StepKinds, kind: string): { key: string; type: Tool } | n
   return null
 }
 
-/** Whether step `step` of picture `p` is one whose tool is the mask, while which the mask tool's keys work. */
-export function masking(p: ImageParams | null, step: string | null, kinds: StepKinds): boolean {
+/** The overlay tool of step `step` of picture `p`, if it has one. */
+export function stepTool(p: ImageParams | null, step: string | null, kinds: StepKinds): Tool | null {
   const s = p?.steps.find((x) => x.id === step)
-  return !!s && toolOf(kinds, s.kind)?.type === 'mask'
+  return (s && toolOf(kinds, s.kind)?.type) ?? null
+}
+
+/** Whether step `step` of picture `p` is one whose tool is the mask, while which the mask tool's keys work. */
+export const masking = (p: ImageParams | null, step: string | null, kinds: StepKinds): boolean => stepTool(p, step, kinds) === 'mask'
+
+/** The overlay tool each of the tool rail's edit tools works with. */
+export const railTool: Record<RailTool, Tool> = { brush: 'mask', lasso: 'mask', object: 'mask', crop: 'crop', pad: 'pad', trim: 'trim' }
+
+/** The step kinds turned on that edit `media`: what the timeline's ＋ offers. */
+const offeredFor = (kinds: StepKinds, media: 'image' | 'video') =>
+  [...kinds.values()].filter((c) => c.enabled && c.data.media.includes(media))
+
+/** Whether picture `p` is a video, and so edited by video steps, or a picture. */
+export const mediaOf = (p: ImageParams): 'image' | 'video' => {
+  const base = currentResult(p)
+  return base && 'kind' in base && base.kind === 'video' ? 'video' : 'image'
+}
+
+const offers = (c: Contribution<'editSteps'>, tool: Tool) => Object.values(c.data.settings).some((f) => f.type === tool)
+
+/**
+ * The step of picture `p` that the rail's `tool` works on: the chosen step (`chosen`) when its tool is that one, else
+ * the last step whose tool it is, else a new step of the first kind turned on whose tool it is, to add; null when none.
+ */
+export function stepForTool(
+  p: ImageParams,
+  chosen: string | null,
+  tool: Tool,
+  kinds: StepKinds,
+): { choose: string } | { add: Contribution<'editSteps'> } | null {
+  if (stepTool(p, chosen, kinds) === tool && chosen) return { choose: chosen }
+  const own = p.steps.findLast((s) => toolOf(kinds, s.kind)?.type === tool)
+  if (own) return { choose: own.id }
+  const kind = offeredFor(kinds, mediaOf(p)).find((c) => offers(c, tool))
+  return kind ? { add: kind } : null
+}
+
+/**
+ * Why the rail's `tool` cannot be used on picture `p`: no step it has or could add works with it, or no backend can run
+ * any that could be added. Undefined when it can.
+ */
+export function railBlocker(p: ImageParams, tool: RailTool, kinds: StepKinds, backend: Backends): string | undefined {
+  if (tool === 'object') {
+    const segment = taskBlocker('segment', backend)
+    if (segment) return segment
+  }
+  const type = railTool[tool]
+  if (p.steps.some((s) => toolOf(kinds, s.kind)?.type === type)) return undefined
+  const offering = offeredFor(kinds, mediaOf(p)).filter((c) => offers(c, type))
+  if (!offering.length) return '没有已启用的编辑步骤提供这个工具'
+  const unable = availability(offering, backend)
+  return offering.every((c) => unable.has(stepKind(c.plugin, c.id)))
+    ? unable.get(stepKind(offering[0]!.plugin, offering[0]!.id))
+    : undefined
 }
 
 /** The picture's steps with the frame each reads and the frame each made, in order. */
@@ -262,11 +316,15 @@ function useStepChecks(
   return state
 }
 
-/** The timeline and the chosen step's settings, along the bottom of the window. */
+/**
+ * The timeline along the bottom of the window, and over it the chosen step's settings unless `settings` is false: on
+ * the 2D canvas they are the inspector's (StepInspector).
+ */
 export function EditBar({
   store,
   id,
   step,
+  settings,
   onStep,
   onHold,
   onExit,
@@ -274,6 +332,7 @@ export function EditBar({
   store: Store
   id: string
   step: string | null
+  settings: boolean
   onStep(step: string | null): void
   /** Holding to compare starts (true) or ends (false). */
   onHold(held: boolean): void
@@ -282,7 +341,70 @@ export function EditBar({
   const doc = useStore(store, (s) => s.doc)
   const run = useStore(store, (s) => s.runs.get(id))
   const p = readImage(doc.nodes[id])
-  return p ? <Timeline store={store} id={id} p={p} step={step} run={run} onStep={onStep} onHold={onHold} onExit={onExit} /> : null
+  return p ? (
+    <Timeline store={store} id={id} p={p} step={step} settings={settings} run={run} onStep={onStep} onHold={onHold} onExit={onExit} />
+  ) : null
+}
+
+/**
+ * Step `step` of picture `id` in the 2D canvas's inspector: the panel the timeline shows over itself on the old canvas,
+ * with the step's settings, what it makes and who runs it. `onHold`, while the picture is edited, holds the step's other
+ * side up to compare.
+ */
+export function StepInspector({ store, id, step, onHold }: { store: Store; id: string; step: string; onHold?(held: boolean): void }) {
+  const node = useStore(store, (s) => s.doc.nodes[id])
+  const p = readImage(node)
+  return p ? <StepOf store={store} id={id} p={p} step={step} onHold={onHold} /> : null
+}
+
+function StepOf({
+  store,
+  id,
+  p,
+  step,
+  onHold,
+}: {
+  store: Store
+  id: string
+  p: ImageParams
+  step: string
+  onHold?: ((held: boolean) => void) | undefined
+}) {
+  const kinds = useEditSteps(store)
+  const backend = useStore(store, (s) => s.backend)
+  const run = useStore(store, (s) => s.runs.get(id))
+  const { checks, problem } = useStepChecks(store, id, p, kinds)
+  const link = frames(p).links.find((l) => l.step.id === step)
+  if (!link) return null
+  return (
+    <StepPanel
+      store={store}
+      id={id}
+      kind={kinds.get(link.step.kind)}
+      link={link}
+      media={mediaOf(p)}
+      check={checks.get(step)}
+      problem={problem}
+      models={backend}
+      cannotSelect={taskBlocker('segment', backend)}
+      run={run}
+      onChange={(patch) =>
+        setSteps(
+          store,
+          id,
+          p.steps.map((s) => (s.id === step ? { ...s, ...patch } : s)),
+        )
+      }
+      onHold={onHold && comparable(link) ? onHold : undefined}
+      onRemove={() =>
+        setSteps(
+          store,
+          id,
+          p.steps.filter((s) => s.id !== step),
+        )
+      }
+    />
+  )
 }
 
 /** The order of a picture's steps, as one string. */
@@ -329,6 +451,7 @@ function Timeline({
   id,
   p,
   step,
+  settings,
   run,
   onStep,
   onHold,
@@ -338,6 +461,7 @@ function Timeline({
   id: string
   p: ImageParams
   step: string | null
+  settings: boolean
   run: RunState | undefined
   onStep(step: string | null): void
   onHold(held: boolean): void
@@ -351,10 +475,10 @@ function Timeline({
   const busy = run?.state === 'running' || run?.state === 'queued'
   const chosen = links.find((l) => l.step.id === step)
   // A picture's edit steps are for its own kind of media: a picture's, as made.
-  const media = base && 'kind' in base && base.kind === 'video' ? 'video' : 'image'
+  const media = mediaOf(p)
   // A video's card shows its poster; a thumbnail is of a picture only.
   const still = base && stillOf(base)
-  const offered = [...kinds.values()].filter((c) => c.enabled && c.data.media.includes(media))
+  const offered = offeredFor(kinds, media)
   // Listed all the same, dimmed: added, a step that cannot run yet says why and what would let it.
   const unable = availability(offered, backend)
 
@@ -462,7 +586,7 @@ function Timeline({
 
   return (
     <div className="edit-bar">
-      {chosen && (
+      {chosen && settings && (
         <StepPanel
           key={chosen.step.id}
           store={store}

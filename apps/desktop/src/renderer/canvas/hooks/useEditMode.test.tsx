@@ -1,10 +1,12 @@
-import type { Session } from '@picreation/kernel/shared/api'
+import type { Contribution, Session } from '@picreation/kernel/shared/api'
 import { IMAGE, nodeRect, readImage } from '@picreation/kernel/shared/image'
 import { act, useRef } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
 import type { Picture } from '../layers/NodesLayer'
+import type { StepKinds } from '../EditLayer'
 import { focusState } from '../focus'
 import { View } from '../view'
 import { useEditing, useEditMode } from './useEditMode'
@@ -44,12 +46,20 @@ const node = {
 }
 
 /** Picture `p` on the 2D canvas, with the canvas's camera somewhere of its own; what its edit mode does. */
-function canvas() {
+function canvas(steps: StepKinds = new Map()) {
   const p = readImage(node)
   if (!p) throw new Error('not a picture')
   const item: Picture = { node, p, rect: nodeRect(node, p), frame: undefined }
   const items = new Map([['p', item]])
-  const store = new Store({ runs: [], preferences: { canvas2d: true, depthView: true } } as unknown as Session, { state: 'idle' })
+  const store = new Store(
+    {
+      runs: [],
+      preferences: { canvas2d: true, depthView: true },
+      document: { nodes: { p: node }, edges: {} },
+      rev: 0,
+    } as unknown as Session,
+    { state: 'idle' },
+  )
   const view = new View()
   view.setViewport({ w: 1600, h: 1000 })
   view.setCamera({ x: -100, y: 50, z: 0.7 })
@@ -70,7 +80,7 @@ function canvas() {
       still: true,
       setSelection: () => undefined,
       startDraft: () => undefined,
-      steps: new Map(),
+      steps,
     })
     return null
   }
@@ -81,7 +91,7 @@ function canvas() {
   }
   /** The focus view the canvas holds now, with `p` selected on its own. */
   const held = () => focusState(view.open?.node ?? null, state.current?.editing ?? null, 'p')
-  return { view, modes, held }
+  return { store, view, modes, held, editing: () => state.current?.editing ?? null }
 }
 
 it.each([
@@ -125,5 +135,28 @@ it('a focus view flattened into the editor stays built with its groups out, so E
     flattening: { id: 'p', open: true, leaving: true },
     editing: { id: 'p', open: false, leaving: true },
     back: { id: 'p', open: true, leaving: false },
+  })
+})
+
+it('the tool rail’s 裁剪, on a picture with no step that crops, adds the first kind of step that does and chooses it', () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const crop = {
+    plugin: 'test.steps',
+    id: 'adjust',
+    enabled: true,
+    data: { version: 1, media: ['image'], defaults: {}, settings: { crop: { type: 'crop' } } },
+  }
+  const { store, modes, editing } = canvas(new Map([['test.steps:adjust', crop as unknown as Contribution<'editSteps'>]]))
+  act(() => void modes().enterEdit('p'))
+  act(() => store.set({ pickTool: 'crop' }))
+  const sent = execute.mock.calls.at(-1)?.[0] as { args: { steps: { id: string; kind: string }[] } } | undefined
+  expect({
+    steps: sent?.args.steps.map((s) => s.kind),
+    chosen: editing()?.step === sent?.args.steps[0]?.id,
+    asked: store.state.pickTool,
+  }).toEqual({
+    steps: ['test.steps:adjust'],
+    chosen: true,
+    asked: null,
   })
 })

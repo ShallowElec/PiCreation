@@ -20,7 +20,9 @@ import {
   roleName,
   stepChain,
   stillOf,
+  type ImageParams,
   type Recipe,
+  type Result,
 } from '@picreation/kernel/shared/image'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import { recipeTriggers } from '@picreation/kernel/shared/triggers'
@@ -33,6 +35,8 @@ import { holds, useStore, type Store } from '../store'
 import { CountBadge, Stat } from '../ui/labels'
 import { ModelChoice, PlaceChoice, PromptField, ResultsStrip, RunAll, RunGo, runOrFix, RunSummary, type CardActions } from './CardControls'
 import { Chip, Field, Text } from './controls'
+import { differences, diffLine } from './differences'
+import { StepInspector } from './EditLayer'
 import type { FocusCard } from './focus'
 import { SectionBody, useDetailBodies, useDetailSections } from './Layers'
 import type { CardTiers } from './lod'
@@ -58,14 +62,16 @@ import { RunStatus } from './RunStatus'
 import { SweepFields } from './SweepFields'
 
 /**
- * What the inspector shows: the one picture selected, several pictures, the one frame selected with its pictures, or
- * the card chosen in a picture's focus view, other than a plugin's, which shows itself.
+ * What the inspector shows: the one picture selected, several pictures, the one frame selected with its pictures, an
+ * input or older result chosen in a picture's focus view, or an edit step of a picture, chosen in its focus view or
+ * while it is edited. A plugin's card in the focus view shows itself.
  */
 export type Inspected =
   | { kind: 'picture'; id: string }
   | { kind: 'pictures'; ids: string[] }
   | { kind: 'frame'; id: string; name: string; members: string[] }
-  | { kind: 'focus'; id: string; card: Exclude<FocusCard, { kind: 'plugin' }> }
+  | { kind: 'focus'; id: string; card: Extract<FocusCard, { kind: 'input' | 'result' }> }
+  | { kind: 'step'; id: string; step: string }
 
 interface Props {
   store: Store
@@ -81,6 +87,8 @@ interface Props {
   deselect(): void
   /** In a focus view, flattens it to edit the picture at its step `step`. */
   editStep?(step: string): void
+  /** While the picture is edited, holds its chosen step's other side up to compare (true) or lets it go. */
+  onHold?(held: boolean): void
 }
 
 export function Inspector(props: Props) {
@@ -114,6 +122,8 @@ export function Inspector(props: Props) {
         <PicturesInspector key={inspected.ids.join(' ')} {...props} ids={inspected.ids} />
       ) : inspected.kind === 'focus' ? (
         <FocusInspector {...props} id={inspected.id} card={inspected.card} />
+      ) : inspected.kind === 'step' ? (
+        <StepSection {...props} id={inspected.id} step={inspected.step} />
       ) : (
         <FrameInspector key={inspected.id} {...props} frame={inspected} />
       )}
@@ -445,24 +455,15 @@ function RecipeSections({
 }
 
 /**
- * A card chosen in picture `id`'s focus view: an input, with the picture's inputs to set; an older result, with what
- * made it and the way to make it the current one again or to take its recipe; or an edit step, to turn on or off or to
- * edit, which flattens the view into the editor.
+ * A card chosen in picture `id`'s focus view: an input, with the picture's inputs to set; or an older result, with the
+ * whole recipe it was made with, what differs from the current result marked, and the way to make it the current one
+ * again or to take its recipe.
  */
-function FocusInspector({
-  store,
-  id,
-  card,
-  deselect,
-  editStep,
-}: Props & { id: string; card: Extract<Inspected, { kind: 'focus' }>['card'] }) {
+function FocusInspector({ store, id, card, deselect }: Props & { id: string; card: Extract<Inspected, { kind: 'focus' }>['card'] }) {
   const node = useStore(store, (s) => s.doc.nodes[id])
   const source = useStore(store, (s) => (card.kind === 'input' ? s.doc.nodes[card.from] : undefined))
-  const backend = useStore(store, (s) => s.backend)
-  const library = useStore(store, (s) => s.models.models)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const own = useDetailBodies(store, id)
-  const kinds = useEditSteps(store)
   const p = useMemo(() => readImage(node), [node])
   if (!p) return null
   if (card.kind === 'input')
@@ -475,79 +476,132 @@ function FocusInspector({
         )}
       </Panel>
     )
-  if (card.kind === 'result') {
-    const r = p.results[card.index]
-    if (!r) return null
-    const { made } = r
-    const still = stillOf(r)
-    return (
-      <Panel
-        store={store}
-        icon={<Clock />}
-        name={`历史：第 ${card.index + 1} 张`}
-        deselect={deselect}
-        foot={
-          mayEdit && (
-            <>
-              <button className="inspector-use" onClick={() => void act.setCurrent(id, card.index)}>
-                <Heart />
-                用这一张
+  const r = p.results[card.index]
+  if (!r) return null
+  const { made } = r
+  const still = stillOf(r)
+  return (
+    <Panel
+      store={store}
+      icon={<Clock />}
+      name={`历史：第 ${card.index + 1} 张`}
+      deselect={deselect}
+      foot={
+        mayEdit && (
+          <>
+            <button className="inspector-use" onClick={() => void act.setCurrent(id, card.index)}>
+              <Heart />
+              用这一张
+            </button>
+            {made && (
+              <button className="chip quiet" onClick={() => void act.setRecipe(store, id, made.recipe)}>
+                <Copy />
+                复制配方到当前
               </button>
-              {made && (
-                <button className="chip quiet" onClick={() => void act.setRecipe(store, id, made.recipe)}>
-                  <Copy />
-                  复制配方到当前
-                </button>
-              )}
-            </>
-          )
-        }
-      >
-        <Section store={store} name="结果">
-          {still && <img className="inspector-still" src={thumbUrl(still, 512)} alt="" draggable={false} />}
-          <div className="inspector-stats">
-            {made ? (
-              <>
-                <Stat label="种子" mono>
-                  {made.seed}
-                </Stat>
-                {made.ms !== undefined && <Stat label="用时">{(made.ms / 1000).toFixed(1)} 秒</Stat>}
-                <Stat label="花费">{made.cost ? money(made.cost) : '免费'}</Stat>
-                <Stat label="模型">{modelTitle(backend, library, made.recipe)}</Stat>
-              </>
-            ) : (
-              <Stat label="来源">导入</Stat>
             )}
-          </div>
-        </Section>
-      </Panel>
+          </>
+        )
+      }
+    >
+      <Section store={store} name="结果">
+        {still && <img className="inspector-still" src={thumbUrl(still, 512)} alt="" draggable={false} />}
+        <div className="inspector-stats">
+          {made ? (
+            <>
+              {made.ms !== undefined && <Stat label="用时">{(made.ms / 1000).toFixed(1)} 秒</Stat>}
+              <Stat label="花费">{made.cost ? money(made.cost) : '免费'}</Stat>
+            </>
+          ) : (
+            <Stat label="来源">导入</Stat>
+          )}
+        </div>
+      </Section>
+      {made && <MadeWith store={store} p={p} result={r} />}
+    </Panel>
+  )
+}
+
+/**
+ * The recipe older result `result` of picture `p` was made with, to read, not to change: each field it was made with
+ * differently from the current result marked, with its value then and now on hover.
+ */
+function MadeWith({ store, p, result }: { store: Store; p: ImageParams; result: Result }) {
+  const doc = useStore(store, (s) => s.doc)
+  const backend = useStore(store, (s) => s.backend)
+  const library = useStore(store, (s) => s.models.models)
+  const made = result.made
+  if (!made) return null
+  const { recipe } = made
+  const nodeName = (n: string) => readImage(doc.nodes[n])?.name ?? '未命名'
+  const diffs = differences(result, p.results[p.current], { model: (r) => modelTitle(backend, library, r), node: nodeName })
+  const row = (key: string, label: string, fields: readonly string[], value: ReactNode, wide = false) => {
+    const marked = diffs.filter((d) => fields.includes(d.field))
+    return (
+      <span
+        key={key}
+        className={`inspector-made${wide ? ' wide' : ''}${marked.length ? ' differs' : ''}`}
+        title={marked.map(diffLine).join('\n') || undefined}
+      >
+        <Stat label={label}>{value}</Stat>
+      </span>
     )
   }
-  const link = stepChain(p).find((l) => l.step.id === card.step)
-  if (!link) return null
-  const { step } = link
+  const at = made.provenance?.backend.id
+  const sampling = ['sampler', 'scheduler', 'steps', 'cfg'] as const
+  // The settings without a row of their own say what differs in a row each, with their value then.
+  const others = diffs.filter((d) => d.kind === 'settings' && !(sampling as readonly string[]).includes(d.field))
   return (
-    <Panel store={store} icon={<Pencil />} name={kinds.get(step.kind)?.data.name ?? step.kind} deselect={deselect}>
+    <Section store={store} name="配方">
+      <div className="inspector-recipe">
+        {row('prompt', '描述', ['prompt'], recipe.prompt || '无', true)}
+        {row('model', '模型', ['model'], modelTitle(backend, library, recipe), true)}
+        {row('at', '运行于', [], at ? placeName(backend, at).name : '未记录')}
+        {row('size', '尺寸', ['size'], `${recipe.width}×${recipe.height}`)}
+        {row('seed', '种子', ['seed'], made.seed)}
+        {sampling.map((f) => row(f, { sampler: '采样器', scheduler: '调度器', steps: '步数', cfg: '引导' }[f], [f], recipe[f]))}
+        {made.inputs.map((i) => row(`input ${i.node} ${i.role}`, roleName[i.role], [`input ${i.node}`], nodeName(i.node)))}
+        {others.map((d) => row(d.field, d.label, [d.field], d.values?.then))}
+      </div>
+    </Section>
+  )
+}
+
+/**
+ * Edit step `step` of picture `id`: its settings, the way to turn it on or off, and, in a focus view, to edit it, which
+ * flattens the view into the editor.
+ */
+function StepSection({ store, id, step, deselect, editStep, onHold }: Props & { id: string; step: string }) {
+  const node = useStore(store, (s) => s.doc.nodes[id])
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const kinds = useEditSteps(store)
+  const p = useMemo(() => readImage(node), [node])
+  const link = p && stepChain(p).find((l) => l.step.id === step)
+  if (!p || !link) return null
+  const on = link.step.on
+  return (
+    <Panel store={store} icon={<Pencil />} name={kinds.get(link.step.kind)?.data.name ?? link.step.kind} deselect={deselect}>
       <Section store={store} name="步骤" locked={!mayEdit}>
-        <Stat label="状态">{!step.on ? '已关闭' : link.fresh ? '已完成' : '待运行'}</Stat>
-        <button
-          className="chip quiet"
-          aria-pressed={step.on}
-          onClick={() =>
-            void act.setSteps(
-              store,
-              id,
-              p.steps.map((s) => (s.id === step.id ? { ...s, on: !s.on } : s)),
-            )
-          }
-        >
-          {step.on ? '关闭这一步' : '开启这一步'}
-        </button>
-        {editStep && (
-          <button className="chip" onClick={() => editStep(step.id)}>
-            编辑这一步
+        <div className="inspector-step-actions">
+          <button
+            className="chip quiet"
+            aria-pressed={on}
+            onClick={() =>
+              void act.setSteps(
+                store,
+                id,
+                p.steps.map((s) => (s.id === step ? { ...s, on: !on } : s)),
+              )
+            }
+          >
+            {on ? '关闭这一步' : '开启这一步'}
           </button>
-        )}
+          {editStep && (
+            <button className="chip" onClick={() => editStep(step)}>
+              编辑这一步
+            </button>
+          )}
+        </div>
+        <StepInspector store={store} id={id} step={step} {...(onHold && { onHold })} />
       </Section>
     </Panel>
   )

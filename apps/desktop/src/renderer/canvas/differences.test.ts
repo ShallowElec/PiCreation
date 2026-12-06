@@ -1,0 +1,55 @@
+import { defaultRecipe, type Input, type Recipe, type Result } from '@picreation/kernel/shared/image'
+import { expect, it, vi } from 'vitest'
+import { diffChips, diffLine, differences } from './differences'
+
+// The page's modules read the window and location at import.
+vi.hoisted(() => {
+  vi.stubGlobal('window', {})
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+})
+
+const base = defaultRecipe(
+  { model: 'm', tier: '', width: 512, height: 512, count: 2 },
+  { models: [], capabilities: [], samplers: ['euler', 'dpmpp'], schedulers: [], controls: [] },
+  '海边的灯塔',
+)
+const asset = (n: number) => `${String(n).padStart(64, '0')}.png`
+const input = (role: Input['role'], node: string, n = 1): Input => ({ role, node, asset: asset(n) })
+/** A result made with `base` changed by `change`, seed `seed` and inputs `inputs`. */
+const result = (change: Partial<Recipe> = {}, seed = 7, inputs: Input[] = [input('reference', 'ref')]): Result => ({
+  asset: asset(9),
+  width: 512,
+  height: 512,
+  made: { recipe: { ...base, ...change }, inputs, seed },
+})
+const names = { model: (r: Recipe) => `模型 ${r.model}`, node: (id: string) => `图 ${id}` }
+
+it.each<[string, Result, string[]]>([
+  ['another result of the same run differs only in its seed', result({}, 8), ['种子：8 → 7']],
+  [
+    'a description and a model changed are told in the chips’ order, the description without its text',
+    result({ model: 'x', prompt: '雪山' }),
+    ['描述不同', '模型：模型 x → 模型 m'],
+  ],
+  ['a size changed', result({ width: 768 }), ['尺寸：768×512 → 512×512']],
+  ['an input given another role', result({}, 7, [input('init', 'ref')]), ['输入「图 ref」：重绘 → 参考']],
+  ['an input added since', result({}, 7, []), ['输入「图 ref」：无 → 参考']],
+  ['an input whose picture was made again upstream is the same input', result({}, 7, [input('reference', 'ref', 2)]), []],
+  ['any other field is a setting, by its name', result({ sampler: 'dpmpp', steps: 20 }), ['采样器：dpmpp → euler', '步数：20 → 30']],
+])('an older result: %s', (_, then, lines) => {
+  const now = result()
+  expect(differences(then, now, names).map(diffLine)).toEqual(lines)
+})
+
+it('a picture imported rather than made here has nothing to compare', () => {
+  const imported = { asset: asset(1), width: 4, height: 3 }
+  expect([differences(imported, result(), names), differences(result({}, 8), imported, names)]).toEqual([[], []])
+})
+
+it.each([
+  ['one chip a kind, in order, up to three', result({ width: 768, prompt: '雪山' }, 8), ['prompt', 'seed', 'size']],
+  ['the third says how many more past three', result({ width: 768, prompt: '雪山', cfg: 5 }, 8), ['prompt', 'seed', '+2']],
+  ['several settings are one chip', result({ cfg: 5, sampler: 'dpmpp' }), ['settings']],
+])('the chips of an older result: %s', (_, then, chips) => {
+  expect(diffChips(differences(then, result(), names)).map((c) => ('more' in c ? `+${c.more}` : c.kind))).toEqual(chips)
+})

@@ -10,7 +10,9 @@ import {
   editFrame,
   editShown,
   letGo,
+  railBlocker,
   stepChecksKey,
+  stepForTool,
   type Drag,
   type StepKinds,
 } from './EditLayer'
@@ -214,4 +216,64 @@ it.each([
     params: { name: 'p', recipe: null, results: [result], current: 0, size: 260, steps },
   })
   expect(p && editable(p, kinds)).toBe(can)
+})
+
+/** Step kinds of plugin `test.steps` for pictures, by id: what tool-bound field each has, and what engine tasks it needs. */
+const toolKinds = (kinds: { id: string; tool: string; needs?: string[] }[]): StepKinds =>
+  new Map(
+    kinds.map(({ id, tool, needs = [] }) => [
+      `test.steps:${id}`,
+      {
+        plugin: 'test.steps',
+        id,
+        enabled: true,
+        data: { name: id, media: ['image'], needs, settings: { area: { type: tool } } },
+      } as unknown as Contribution<'editSteps'>,
+    ]),
+  )
+const withSteps = (...kinds: string[]): ImageParams => ({
+  ...picture('m'),
+  results: [{ asset: `${'1'.repeat(64)}.png`, width: 4, height: 3 }],
+  steps: kinds.map((kind, i) => ({ id: `s${i}`, on: true, kind: `test.steps:${kind}`, version: 1, settings: {} })),
+})
+const kinds = toolKinds([
+  { id: 'inpaint', tool: 'mask' },
+  { id: 'instruct', tool: 'mask' },
+  { id: 'adjust', tool: 'crop' },
+])
+
+it.each([
+  ['the chosen step, when its tool is the one', withSteps('inpaint', 'instruct'), 's0', { choose: 's0' }],
+  [
+    'the picture’s last step with that tool, when the chosen one has another',
+    withSteps('inpaint', 'instruct', 'adjust'),
+    's2',
+    { choose: 's1' },
+  ],
+  [
+    'a new step of the first kind with that tool, when the picture has none',
+    withSteps('adjust'),
+    's0',
+    { add: kinds.get('test.steps:inpaint') },
+  ],
+])('a rail tool works on %s', (_, p, chosen, to) => {
+  expect(stepForTool(p, chosen, 'mask', kinds)).toEqual(to)
+})
+
+it.each([
+  ['no step kind turned on works with it', withSteps(), toolKinds([{ id: 'adjust', tool: 'crop' }]), '没有已启用的编辑步骤提供这个工具'],
+  [
+    'no backend can run the steps that would',
+    withSteps(),
+    toolKinds([{ id: 'instruct', tool: 'mask', needs: ['instruct-edit'] }]),
+    '没有可用的后端能「按描述修改图片」',
+  ],
+  [
+    'the picture has a step with it already',
+    withSteps('instruct'),
+    toolKinds([{ id: 'instruct', tool: 'mask', needs: ['instruct-edit'] }]),
+    undefined,
+  ],
+])('a rail tool is shown unavailable, with why, when %s', (_, p, offered, reason) => {
+  expect(railBlocker(p, 'brush', offered, offering('text-to-image'))).toBe(reason)
 })
