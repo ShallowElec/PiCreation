@@ -3,12 +3,12 @@ import { KernelError } from '@picreation/kernel/shared/rpc'
 import { isValidElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, expect, it, vi } from 'vitest'
-import * as act from '../actions'
-import { api } from '../bridge'
-import { toast } from '../toast'
-import type { Choice } from '../actions/sites'
-import type { LocalPort, Shell } from '../../shared/shell'
-import { ExtensionPairing, KernelAddress, OfferFiles, SiteIcons } from './SitesFlyout'
+import * as act from '../../actions'
+import { api } from '../../bridge'
+import { toast } from '../../toast'
+import type { Choice } from '../../actions/sites'
+import type { LocalPort, Shell } from '../../../shared/shell'
+import { ExtensionPairing, KernelAddress, OfferFiles, SiteIcons } from './SiteFinder'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import.
 vi.hoisted(() => {
@@ -16,7 +16,7 @@ vi.hoisted(() => {
   vi.stubGlobal('location', { hostname: '127.0.0.1', origin: 'http://127.0.0.1:7860' })
 })
 
-vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
+vi.mock(import('../../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
 
 beforeEach(() => vi.mocked(toast).mockClear())
 

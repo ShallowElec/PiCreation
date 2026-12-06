@@ -87,7 +87,6 @@ function layer(node: NodeRecord = IMPORTED, editing = false) {
       link={null}
       picking={null}
       dropping={null}
-      ghost={null}
       quiet={false}
       pulsed={null}
       found={null}

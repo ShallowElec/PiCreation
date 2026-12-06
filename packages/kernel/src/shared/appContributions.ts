@@ -56,16 +56,16 @@ export const APP_COMMANDS = [
   { id: 'undo', title: '撤销', category: '图片', effect: 'edit', when: 'scope.edit' },
   { id: 'redo', title: '重做', category: '图片', effect: 'edit', when: 'scope.edit' },
   { id: 'escape', title: '退出或取消选择', category: '图片', effect: 'read' },
-  { id: 'openDepth', title: '打开细节层', category: '细节层', effect: 'read' },
+  { id: 'openDepth', title: '聚焦这张图', category: '聚焦', effect: 'read' },
   // One digit per group of the focus view (the page's canvas/focus.ts), where ↑/↓ and ←/→ go through the group's cards
   // and Enter takes the one chosen.
-  { id: 'layer', title: '跳到第 1–9 层', category: '细节层', effect: 'read' },
-  { id: 'layerDown', title: '下一层', category: '细节层', effect: 'read' },
-  { id: 'layerUp', title: '上一层', category: '细节层', effect: 'read' },
-  { id: 'focusPrevious', title: '上一张卡片', category: '细节层', effect: 'read' },
-  { id: 'focusNext', title: '下一张卡片', category: '细节层', effect: 'read' },
-  { id: 'focusUse', title: '用这一张', category: '细节层', effect: 'edit', when: 'scope.edit' },
-  { id: 'runOpen', title: '生成这张图片', category: '细节层', effect: 'run', when: 'scope.run' },
+  { id: 'layer', title: '跳到第 1–9 组', category: '聚焦', effect: 'read' },
+  { id: 'layerDown', title: '组里的下一张', category: '聚焦', effect: 'read' },
+  { id: 'layerUp', title: '组里的上一张', category: '聚焦', effect: 'read' },
+  { id: 'focusPrevious', title: '上一张卡片', category: '聚焦', effect: 'read' },
+  { id: 'focusNext', title: '下一张卡片', category: '聚焦', effect: 'read' },
+  { id: 'focusUse', title: '用这一张', category: '聚焦', effect: 'edit', when: 'scope.edit' },
+  { id: 'runOpen', title: '生成这张图片', category: '聚焦', effect: 'run', when: 'scope.run' },
   { id: 'stepEarlier', title: '前移所选步骤', category: '编辑', effect: 'edit', when: 'scope.edit' },
   { id: 'stepLater', title: '后移所选步骤', category: '编辑', effect: 'edit', when: 'scope.edit' },
   { id: 'compareStep', title: '按住对比编辑前后', category: '编辑', effect: 'read' },
@@ -89,7 +89,6 @@ export const APP_COMMANDS = [
   { id: 'models', title: '模型库', effect: 'read', when: 'scope.admin' },
   { id: 'engines', title: '引擎与平台', effect: 'read', when: 'scope.admin' },
   { id: 'plugins', title: '插件', effect: 'read', when: 'scope.admin' },
-  { id: 'sites', title: '模型网站', effect: 'read', when: 'scope.admin' },
   { id: 'settings', title: '设置', effect: 'read' },
   // Only a server's page offers it, as the people are its gateway's.
   { id: 'members', title: '成员', effect: 'read', when: 'scope.admin' },
@@ -199,7 +198,6 @@ const STAR_ROW: [AppCommand, string?][] = [
   ['settings'],
   ['members'],
   ['servers'],
-  ['sites'],
   ['presence'],
 ]
 

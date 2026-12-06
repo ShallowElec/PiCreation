@@ -193,10 +193,9 @@ test('Escape throws away a new picture that has not been made yet', async () => 
     await window.locator('.canvas').waitFor()
     await window.mouse.dblclick(400, 300)
     await window.keyboard.type('还没生成')
-    await expect(window.locator('.ghost')).toHaveCount(1)
+    await expect(window.locator('.draft-card')).toHaveCount(1)
     await window.keyboard.press('Escape')
-    await expect(window.locator('.ghost')).toHaveCount(0)
-    await expect(window.locator('.bar')).toHaveCount(0)
+    await expect(window.locator('.draft-card')).toHaveCount(0)
     await expect(window.locator('.node')).toHaveCount(0)
   } finally {
     await app.close()

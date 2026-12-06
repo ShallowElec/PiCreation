@@ -37,11 +37,11 @@ test('a layer of the world that fails leaves its mark on screen, where moving th
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    // React focuses a new picture's description as its bar mounts; making that fail breaks the layer of bars.
+    // React focuses a new picture's description as its card mounts; making that fail breaks the layer it is drawn in.
     await window.evaluate(() => {
       const focus = HTMLElement.prototype.focus
       HTMLElement.prototype.focus = function (this: HTMLElement, ...args: Parameters<typeof focus>) {
-        if (this.closest('.bar')) throw new Error('the bar cannot take the keys')
+        if (this.closest('.draft-card')) throw new Error('the bar cannot take the keys')
         return focus.apply(this, args)
       }
     })

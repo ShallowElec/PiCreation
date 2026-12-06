@@ -313,7 +313,7 @@ describe('downloadModel', () => {
 
   it.each([
     ['a server error', 'busy', 'HTTP 503'],
-    ['a refusal and that a token may let it in', 'private', 'HTTP 401；这个模型可能需要登录，可以在设置「网站」中填写 API 令牌'],
+    ['a refusal and that a token may let it in', 'private', 'HTTP 401；这个模型可能需要登录，可以在模型库「发现」中填写 API 令牌'],
   ])('tells the user the site answered with %s, not that the page has no model', async (_, id, message) => {
     await expect(kernel.siteOffer(`${SITE}/m/${id}`)).rejects.toThrow(message)
   })

@@ -1,6 +1,28 @@
 import { describe, expect, it } from 'vitest'
 import { rolesFor } from '@picreation/kernel/shared/image'
-import { aligned, barSide, besides, distributed, intersects, placeAround, snap, socketAt } from './geometry'
+import { aligned, besides, clearOf, distributed, intersects, placeAround, snap, socketAt } from './geometry'
+
+describe('clearOf', () => {
+  // A 2000 × 1080 window less its edges, with the inspector over its right side, from 1664 to 1984 and 60 to 660.
+  const room = { x: 72, y: 60, w: 1904, h: 956 }
+  const inspector = { x: 1664, y: 60, w: 320, h: 600 }
+
+  it.each([
+    ['not at all when the card is in sight and clear', { x: 400, y: 200, w: 320, h: 400 }, inspector, { x: 0, y: 0 }],
+    ['left, just clear of the inspector, when that is the shortest way', { x: 1500, y: 200, w: 320, h: 400 }, inspector, { x: -172, y: 0 }],
+    ['down, below the inspector, when that is shorter', { x: 1700, y: 600, w: 200, h: 150 }, inspector, { x: 0, y: 76 }],
+    ['up, into the room, when only its bottom is out of sight', { x: 400, y: 900, w: 320, h: 400 }, inspector, { x: 0, y: -284 }],
+    [
+      'into the room only, when no way clear of the inspector keeps it in',
+      { x: 1300, y: 200, w: 700, h: 400 },
+      { x: 688, y: 60, w: 1300, h: 900 },
+      { x: -24, y: 0 },
+    ],
+    ['its top-left corner into sight when it is larger than the room', { x: -50, y: -50, w: 2400, h: 1200 }, null, { x: 122, y: 110 }],
+  ])('moves a card %s', (_, card, cover, moved) => {
+    expect(clearOf(card, room, cover, 16)).toEqual(moved)
+  })
+})
 
 describe('besides', () => {
   const source = { x: 0, y: 0, w: 200, h: 150 }
@@ -124,35 +146,5 @@ describe('snap', () => {
 
   it('leaves a picture alone when nothing is within reach', () => {
     expect(snap({ x: 0, y: 150, w: 120, h: 30 }, [other], 8)).toEqual({ dx: 0, dy: 0, guides: [] })
-  })
-})
-
-describe('barSide', () => {
-  // A 260 × 195 picture with a 308 × 170 bar centred on it, 12 away: below it reaches y 207–377, above it -182 to -12.
-  const own = { x: 0, y: 0, w: 260, h: 195 }
-  const bar = { w: 308, h: 170, gap: 12 }
-
-  it.each([
-    ['below when nothing is there', [], 'below'],
-    ['below when the picture below is out of its reach', [{ x: 0, y: 400, w: 260, h: 195 }], 'below'],
-    ['above when below would cover a picture and above is clear', [{ x: 0, y: 290, w: 260, h: 195 }], 'above'],
-    [
-      'above when it covers less there than below',
-      [
-        { x: 0, y: 220, w: 260, h: 195 },
-        { x: 0, y: -400, w: 260, h: 300 },
-      ],
-      'above',
-    ],
-    [
-      'below when above would cover more',
-      [
-        { x: 0, y: 340, w: 260, h: 195 },
-        { x: 0, y: -400, w: 260, h: 380 },
-      ],
-      'below',
-    ],
-  ] as const)('hangs %s', (_, others, side) => {
-    expect(barSide(own, bar, others)).toBe(side)
   })
 })

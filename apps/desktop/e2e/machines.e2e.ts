@@ -151,8 +151,10 @@ test('a machine’s place in 运行于 connects inline and runs there, and a run
     await window.locator('.canvas').waitFor()
     const machine = await addMachine(window, port)
     await draftAt(window, [0.5, 0.4])
-    const bar = window.locator('.bar')
-    await bar.locator('.chip', { hasText: '运行于' }).click()
+    const card = window.locator('.draft-card')
+    // The 运行于 chip, beside 模型.
+    const where = card.locator('.card2d-shared .chip').last()
+    await where.click()
     const remote = window.locator('.place-row', { hasText: '测试机' })
     const pick = remote.getByRole('menuitemradio', { name: '演示后端（测试机）' })
     await expect(pick).toBeEnabled({ timeout: 15_000 })
@@ -170,9 +172,9 @@ test('a machine’s place in 运行于 connects inline and runs there, and a run
     await remote.getByRole('button', { name: '连接', exact: true }).click()
     await expect(pick).toBeEnabled({ timeout: 15_000 })
     await pick.click()
-    await expect(bar.locator('.chip', { hasText: '运行于' })).toHaveText('运行于演示后端（测试机）')
+    await expect(where).toHaveText('演示后端（测试机）')
 
-    await bar.locator('.prompt').click()
+    await card.locator('.card2d-field').click()
     await window.keyboard.type('灯塔')
     await window.keyboard.press('Enter')
     // Progress only the worker gives: the job is on the machine, which is what this test is about.

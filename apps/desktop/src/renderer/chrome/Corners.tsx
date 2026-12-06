@@ -45,7 +45,6 @@ import { Flyout } from './Flyout'
 import { homeOf, type Home } from './homes'
 import { ImportNotice } from './ImportNotice'
 import { SearchPanel } from './SearchPanel'
-import { SitesFlyout } from './SitesFlyout'
 import { useServerTrouble } from './servers/Servers'
 import { ENGINE_LOGS } from './settings/Engine'
 import { SettingsText } from './settings/sections'
@@ -53,7 +52,7 @@ import { PeopleCluster, presenceLabel, ProjectCluster } from './TopClusters'
 import { Item } from './ViewMenu'
 
 /** The rail's panels, each by the command of the entry that opens it. */
-type Panel = 'queue' | 'search' | 'sites' | 'more'
+type Panel = 'queue' | 'search' | 'more'
 
 /** The tools, as the rail shows them. */
 const TOOLS = [
@@ -263,8 +262,6 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       on: place === 'plugins',
       ...(repair ? { mark: '!' } : {}),
     },
-    // Pasting a model page's address and pairing the browser extension, which no place holds; under ⋯.
-    sites: { label: '模型网站', icon: <icon.Globe />, onClick: () => toggle('sites'), on: panel === 'sites' },
     presence: {
       label: presenceLabel(present),
       icon: <icon.People />,
@@ -342,11 +339,6 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const panels = (
     <>
       {panel === 'queue' && <QueuePanel store={store} view={view} close={close} />}
-      {panel === 'sites' && (
-        <Flyout close={close} size="wide">
-          <SitesFlyout store={store} />
-        </Flyout>
-      )}
       {panel === 'more' && (
         <Flyout close={close}>
           {more.map((item) => (

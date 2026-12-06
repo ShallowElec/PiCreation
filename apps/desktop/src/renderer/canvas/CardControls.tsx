@@ -4,7 +4,8 @@
  * button, only for the one selected; and a failed run's reason with what fixes it, always. Each part reads the backend
  * and the project itself, and only while it is mounted, so the cards nobody is working on read neither.
  */
-import { thumbUrl, type RunState } from '@picreation/kernel/shared/api'
+import type { ProjectDocument } from '@picreation/core'
+import { thumbUrl, type BackendInfo, type RunState } from '@picreation/kernel/shared/api'
 import {
   fitChange,
   inputEdges,
@@ -12,11 +13,13 @@ import {
   placeOf,
   placesOf,
   readImage,
+  runnableModels,
   stillOf,
   type Freshness,
   type ImageParams,
   type Provenance,
   type Recipe,
+  type Role,
 } from '@picreation/kernel/shared/image'
 import { readiness } from '@picreation/kernel/shared/readiness'
 import type { ReactNode } from 'react'
@@ -34,6 +37,7 @@ import type { NodeActions } from './ImageNode'
 import { ModelMenu, PlaceChooser, placeName, runBlocker, type PlaceBlocker } from './ModelPicker'
 import {
   checked,
+  declared,
   DurationItems,
   Estimate,
   othersOf,
@@ -80,6 +84,19 @@ function estimateText(e: Estimated | null): string | null {
 /** What a blocked run's button says in place of its estimate, by what fixes it. */
 const BLOCKED: Record<PlaceBlocker['fix'], string> = { choose: '选择运行位置', key: '填密钥', engine: '引擎未启动' }
 
+/** What the control row changes: the recipe of a picture in the project, or of a new picture not made yet. */
+export interface RecipeEdit {
+  set(patch: Partial<Recipe>): void
+  /** The roles its inputs feed it in, which a model picked must take. */
+  roles(doc: ProjectDocument): Role[]
+}
+
+/** The control row's edit of picture `id`'s recipe in the project. */
+export const pictureEdit = (store: Store, id: string): RecipeEdit => ({
+  set: (patch) => void act.setRecipe(store, id, patch),
+  roles: (doc) => inputEdges(doc, id).map((e) => e.role),
+})
+
 /**
  * What every way a card runs its picture does, its run button, Enter in its prompt and 重试 alike: it runs, or, while
  * where the picture runs keeps it from running, goes to what fixes that: the 运行于 chooser, which `choose` opens, or the
@@ -108,7 +125,7 @@ export function PromptField({ store, id, recipe, run }: { store: Store; id: stri
 }
 
 /** The 模型 chip's menu, which reads the project and the library only while it is open. */
-export function ModelChoice({ store, id, recipe, close }: { store: Store; id: string; recipe: Recipe; close(): void }) {
+export function ModelChoice({ store, edit, recipe, close }: { store: Store; edit: RecipeEdit; recipe: Recipe; close(): void }) {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const library = useStore(store, (s) => s.models.models)
@@ -121,8 +138,8 @@ export function ModelChoice({ store, id, recipe, close }: { store: Store; id: st
       library={library}
       gpu={gpu}
       recipe={recipe}
-      roles={inputEdges(doc, id).map((e) => e.role)}
-      fit={(patch) => void act.setRecipe(store, id, fitChange(recipe, patch, backend))}
+      roles={edit.roles(doc)}
+      fit={(patch) => edit.set(fitChange(recipe, patch, backend))}
       close={close}
       onKeys={(plugin) => {
         close()
@@ -176,25 +193,28 @@ const Value = ({ icon, children, short }: { icon?: ReactNode; children: ReactNod
  */
 export function ControlRow({
   store,
-  id,
+  edit,
   recipe,
   w,
   run,
   choosing,
+  more,
 }: {
   store: Store
-  id: string
+  edit: RecipeEdit
   recipe: Recipe
   w: number
   run?: ReactNode
   choosing?: readonly [boolean, (open: boolean) => void]
+  /** ⚙, which opens the inspector unless given: a new picture not made yet has none, and holds its settings in a menu. */
+  more?: ReactNode
 }) {
   const backend = useStore(store, (s) => s.backend)
   const model = backend.models.find((m) => m.id === recipe.model)
   const at = placeOf(backend, recipe.model)
   const where = at === undefined ? undefined : backend.backends.find((b) => b.id === at)
   const blocked = runBlocker(backend, recipe.model)
-  const set = (patch: Partial<Recipe>) => void act.setRecipe(store, id, patch)
+  const { set } = edit
   const video = recipe.output === 'video'
   const unit = video ? '段' : '张'
   const modelName = useStore(store, (s) => modelTitle(s.backend, s.models.models, recipe))
@@ -205,7 +225,7 @@ export function ControlRow({
   const shared = (
     <span className="card2d-shared">
       <Chip label={<Value icon={<Models />}>{modelName}</Value>} title={`模型：${modelName}`} wide>
-        {(close) => <ModelChoice store={store} id={id} recipe={recipe} close={close} />}
+        {(close) => <ModelChoice store={store} edit={edit} recipe={recipe} close={close} />}
       </Chip>
       {placed && (
         <Chip
@@ -246,7 +266,7 @@ export function ControlRow({
       {(close) => <SizeItems model={model} recipe={recipe} set={set} close={close} />}
     </Chip>
   )
-  const more = (
+  const settings = more ?? (
     <button className="card2d-icon" aria-label="更多设置：种子、不要出现、对比和细节" onClick={() => store.set({ inspectorFolded: false })}>
       <Settings />
     </button>
@@ -260,7 +280,7 @@ export function ControlRow({
       {shared}
       {tier}
       {shape}
-      {more}
+      {settings}
       {run}
     </div>
   ) : (
@@ -270,7 +290,7 @@ export function ControlRow({
         {count}
         {tier}
         {shape}
-        {more}
+        {settings}
         {run}
       </div>
     </>
@@ -310,7 +330,7 @@ export function SoloControls({
     inputEdges(doc, id).map((e) => e.role),
   )
   const button = <RunGo store={store} id={id} recipe={recipe} made={made} run={run} freshness={freshness} others={others} go={go} />
-  return <ControlRow store={store} id={id} recipe={recipe} w={w} run={button} choosing={choosing} />
+  return <ControlRow store={store} edit={pictureEdit(store, id)} recipe={recipe} w={w} run={button} choosing={choosing} />
 }
 
 /**
@@ -435,6 +455,46 @@ export function RunGo({
         {(blocked || refusal) && <span className="card2d-warn">{blocked ? BLOCKED[blocked.fix] : '无法运行'}</span>}
       </button>
       {needs && <ReadinessChip store={store} state={needs} onUse={() => void (needs.fill && act.setRecipe(store, id, needs.fill))} />}
+    </span>
+  )
+}
+
+/** Why a new picture cannot be made, what its run button says instead of its estimate, and where its fix is. */
+interface DraftBlocker {
+  reason: string
+  label: string
+  fix: 'place' | 'engine'
+  plugin?: string | undefined
+}
+
+/**
+ * What keeps a new picture of `recipe` from being made: no model that can run anywhere, which the engines and platforms
+ * fix, or where its model runs. None while the backends are starting: a picture asked for then waits for its backend.
+ */
+export function draftBlocker(info: BackendInfo, recipe: Recipe): DraftBlocker | null {
+  if (info.starting) return null
+  if (!runnableModels(info).length)
+    return { reason: '还没有可用的模型：请在「引擎与平台」中安装引擎，或接入云端平台', label: '没有可用的模型', fix: 'engine' }
+  const blocked = runBlocker(info, recipe.model)
+  if (!blocked) return null
+  return { reason: blocked.reason, label: BLOCKED[blocked.fix], fix: blocked.fix === 'choose' ? 'place' : 'engine', plugin: blocked.plugin }
+}
+
+/**
+ * The run button of a new picture not made yet: 生成 with what a run of `recipe` is declared to take and cost, or, while
+ * `blocked`, what fixes it in the estimate's place. `go` makes it, or goes to the fix.
+ */
+export function DraftGo({ store, recipe, blocked, go }: { store: Store; recipe: Recipe; blocked: DraftBlocker | null; go(): void }) {
+  const backend = useStore(store, (s) => s.backend)
+  const doc = useStore(store, (s) => s.doc)
+  const estimate = blocked ? null : estimateText(declared(backend, doc, recipe))
+  return (
+    <span className={`card2d-go${blocked ? ' blocked' : ''}`}>
+      <button className="card2d-run" aria-label={blocked?.reason ?? '生成'} title={blocked?.reason ?? '生成'} onClick={go}>
+        <Generate />
+        {blocked ? <span className="card2d-warn">{blocked.label}</span> : <span className="card2d-value">生成</span>}
+        {estimate && <span className="card2d-estimate">{estimate}</span>}
+      </button>
     </span>
   )
 }

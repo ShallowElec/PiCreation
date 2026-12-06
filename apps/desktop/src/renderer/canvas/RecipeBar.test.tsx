@@ -9,8 +9,8 @@ import * as act from '../actions'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
-import { PictureCard } from './NodeCard'
-import { DraftBar } from './RecipeBar'
+import { placeAt } from '../places/places'
+import { DraftCard, PictureCard } from './NodeCard'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test. An open menu listens
@@ -66,20 +66,51 @@ function firstRun() {
 }
 
 /**
- * A new picture's bar, opened as the page opens one, from `recipe` if given; `seen` holds its draft as it is now.
- * `create` makes it.
+ * A new picture's card, opened as the page opens one, from `recipe` if given; `seen` holds its draft as it is now.
+ * `create` makes it and `cancel` drops it.
  */
-function drafting(store: Store, { recipe, create = () => undefined }: { recipe?: act.Draft['recipe']; create?: () => void } = {}) {
+function drafting(
+  store: Store,
+  {
+    recipe,
+    create = () => undefined,
+    cancel = () => undefined,
+  }: { recipe?: act.Draft['recipe']; create?: () => void; cancel?: () => void } = {},
+) {
   const seen = { draft: null as act.Draft | null, change: (_: (d: act.Draft) => act.Draft) => undefined as void }
-  const none = () => undefined
   const Drafting = () => {
     const [draft, setDraft] = useState<act.Draft>(() => ({ at: { x: 0, y: 0 }, recipe: recipe ?? act.newRecipe(store), inputs: [] }))
     seen.draft = draft
     seen.change = setDraft
-    return <DraftBar store={store} draft={draft} change={setDraft} create={create} cancel={none} />
+    return <DraftCard store={store} draft={draft} rect={{ x: 0, y: 0, w: 320, h: 320 }} change={setDraft} create={create} cancel={cancel} />
   }
   return { page: mount(<Drafting />), seen }
 }
+
+const NO_MODEL = '还没有可用的模型：请在「引擎与平台」中安装引擎，或接入云端平台'
+
+it.each([
+  ['不要这张图', (page: ReturnType<typeof mount>) => page.click('不要这张图 Esc')],
+  ['Esc in its description', (page: ReturnType<typeof mount>) => page.press('描述这张图，回车生成', 'Escape')],
+])('a new picture is dropped by %s', async (_, drop) => {
+  const store = firstRun()
+  store.set({ backend: reported(true) })
+  const cancel = vi.fn()
+  const { page } = drafting(store, { cancel })
+  await drop(page)
+  expect(cancel).toHaveBeenCalledOnce()
+})
+
+it('Enter in a new picture’s description makes it with what was typed', async () => {
+  const store = firstRun()
+  store.set({ backend: reported(true) })
+  const create = vi.fn()
+  const { page, seen } = drafting(store, { create })
+  await page.type('描述这张图，回车生成', '雾中灯塔')
+  await page.press('描述这张图，回车生成', 'Enter')
+  expect(create).toHaveBeenCalledOnce()
+  expect(seen.draft?.recipe.prompt).toBe('雾中灯塔')
+})
 
 it('a new picture opened while the backend is starting gets a model that can run once the backend reports', async () => {
   const store = firstRun()
@@ -128,8 +159,18 @@ it.each([
   const store = firstRun()
   const { page } = drafting(store)
   await page.settle(() => store.set({ backend }))
-  expect(page.text().includes('还没有可用的模型')).toBe(said)
-  expect(page.said().includes('还没有可用的模型')).toBe(said)
+  expect(page.text().includes('没有可用的模型')).toBe(said)
+  expect(page.said().includes(NO_MODEL)).toBe(said)
+})
+
+it('a new picture with no model that can run leads to the 引擎与平台 instead of being made', async () => {
+  const store = firstRun()
+  const create = vi.fn()
+  const { page } = drafting(store, { create })
+  await page.settle(() => store.set({ backend: reported(false) }))
+  await page.click(NO_MODEL)
+  expect(create).not.toHaveBeenCalled()
+  expect(store.state.place).toEqual(placeAt('engine'))
 })
 
 /** `reported(true)` with `sketch` offered by a second backend too, ready and keyed, and `runsOn` saved. */
@@ -147,10 +188,11 @@ const noFavourites = () =>
   vi.spyOn(api, 'queryModels').mockResolvedValue({ models: [], total: 0, facets: {} as never, disk: { kinds: {}, folders: {} } })
 
 it.each([
-  ['runs where the one backend that offers its model is, without asking', reported(true), '生成', '运行于本地'],
-  ['asks where its model runs when several backends offer it', twice(), '请先选择在哪里运行', '运行于选一处'],
-  ['runs where the person chose for its model', twice({ sketch: 'other' }), '生成', '运行于另一处'],
+  ['runs where the one backend that offers its model is, without asking', reported(true), '生成', '本地'],
+  ['asks where its model runs when several backends offer it', twice(), '请先选择在哪里运行', '选择运行位置'],
+  ['runs where the person chose for its model', twice({ sketch: 'other' }), '生成', '另一处'],
 ])('a new picture %s', async (_, backend, run, chip) => {
+  noFavourites()
   const store = firstRun()
   const create = vi.fn()
   const { page } = drafting(store, { create })
@@ -158,6 +200,8 @@ it.each([
   expect(page.said()).toContain(chip)
   await page.click(run)
   expect(create).toHaveBeenCalledTimes(run === '生成' ? 1 : 0)
+  // Not made, it opens what fixes it: the chooser of where its model runs.
+  expect(page.text().includes('「sketch」在哪里运行？')).toBe(run !== '生成')
 })
 
 it('a new picture whose model is kept on a backend that cannot run it is not made, says why and offers the fix', async () => {
@@ -168,10 +212,11 @@ it('a new picture whose model is kept on a backend that cannot run it is not mad
   const pinned = { ...info, runsOn: { sketch: 'cloud' }, models: [...info.models, model('sketch', 'cloud')] } as unknown as BackendInfo
   await page.settle(() => store.set({ backend: pinned }))
   const reason = '「云端」还没有填写API 密钥'
-  expect(page.text()).toContain(reason)
-  expect(page.said()).toContain('填密钥')
+  expect(page.said()).toContain(reason)
+  expect(page.text()).toContain('填密钥')
   await page.click(reason)
   expect(create).not.toHaveBeenCalled()
+  expect(store.state.place).toEqual(placeAt('engine', 'q'))
 })
 
 it('the model picker lists a model several backends offer once, saying how many places can run it', async () => {
@@ -179,19 +224,22 @@ it('the model picker lists a model several backends offer once, saying how many 
   const store = firstRun()
   const { page } = drafting(store)
   await page.settle(() => store.set({ backend: twice() }))
-  await page.click('模型sketch')
-  expect(page.said().filter((name) => name === 'sketch')).toHaveLength(1)
+  await page.click('sketch')
+  expect(page.tagged('button').filter((b) => b['aria-label'] === 'sketch')).toHaveLength(1)
   expect(page.text()).toContain('2 处可跑')
 })
 
-/** A new picture's bar on `backend`, with the model picker opened and `sketch` picked in it. */
+/**
+ * A new picture's card on `backend`, with the model picker opened from its 模型 chip and `sketch` picked in it: the
+ * chip is named by the model it shows, the picker's row by `aria-label`.
+ */
 async function picking(backend: BackendInfo) {
   noFavourites()
   const store = firstRun()
   const { page } = drafting(store)
   await page.settle(() => store.set({ backend }))
-  await page.click('模型sketch')
   await page.click('sketch')
+  await page.fire('click', 'sketch')
   return page
 }
 
@@ -249,8 +297,8 @@ async function remotely(state: MachineState) {
   } as unknown as BackendInfo
   const { page } = drafting(store)
   await page.settle(() => store.set({ backend }))
-  await page.click('模型sketch')
   await page.click('sketch')
+  await page.fire('click', 'sketch')
   return page
 }
 
@@ -289,8 +337,8 @@ it('picking another model drops the ref of a model dragged from the 模型库', 
   store.set({ backend: unready() })
   const { page, seen } = drafting(store, { recipe: act.modelRecipe(store, { ref, model: 'sdxl-base' }) })
   await page.settle()
-  await page.click('模型sdxl-base')
-  await page.click('sketch')
+  await page.click('sdxl-base')
+  await page.fire('click', 'sketch')
   expect(seen.draft?.recipe).toMatchObject({ model: 'sketch', refs: [] })
 })
 
@@ -390,4 +438,48 @@ it.each<[string, Scope[], string | undefined, number]>([
   expect(page.tagged('button').find((b) => b['data-tip'] === '需要所有者权限')?.['data-tip']).toBe(tip)
   await page.click('下载')
   expect(lookupModel).toHaveBeenCalledTimes(lookups)
+})
+
+it('a missing model with no hash to look it up by leads to the 模型库’s 发现 tab', async () => {
+  const store = firstRun()
+  const backend = reported(true)
+  const recipe = { ...defaultRecipe({ model: '', tier: 'high', width: 1024, height: 1024, count: 1 }, backend), model: 'gone' }
+  const params = {
+    name: '海',
+    recipe: { ...recipe, refs: [{ kind: 'model' as const, name: '旧模型' }] },
+    results: [],
+    current: 0,
+    size: 320,
+  }
+  store.set({
+    backend,
+    doc: { nodes: { n: { id: 'n', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} },
+    principal: { ...store.state.principal, scopes: ['view', 'edit', 'run', 'own', 'admin'] },
+  })
+  const none = () => undefined
+  const page = mount(
+    <PictureCard
+      store={store}
+      id="n"
+      rect={{ x: 0, y: 0, w: 320, h: 320 }}
+      tier="full"
+      thumb={256}
+      selected
+      solo
+      freshness="empty"
+      drop={null}
+      wired=""
+      feeds={false}
+      takes={null}
+      away={false}
+      pulse={null}
+      dimmed={false}
+      agent={false}
+      actions={{ run: none, cancel: none, fix: none, review: none }}
+    />,
+  )
+  await page.settle()
+  await page.click('缺 1 项')
+  await page.click('去模型网站')
+  expect(store.state.place).toEqual({ place: 'models', section: 'sites' })
 })

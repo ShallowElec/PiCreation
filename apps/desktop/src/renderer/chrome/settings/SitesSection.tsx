@@ -1,6 +1,7 @@
 /**
- * The model sites the plugins turned on, one group each: opening the site, the API token the kernel signs in to the
- * site with, and signing out of it, in the kernel and in the desktop app's window for the site.
+ * 发现, the 模型库's tab of the model sites the plugins turned on: the sites and the field a model page's address is
+ * pasted into (SiteFinder), pairing the browser extension, then one group per site: opening it, the API token the
+ * kernel signs in to it with, and signing out of it, in the kernel and in the desktop app's window for it.
  */
 import type { CredentialInfo } from '@picreation/kernel/shared/api'
 import type { SiteShellRule } from '@picreation/kernel/shared/sites'
@@ -11,14 +12,11 @@ import { useSiteRules } from '../../registry'
 import { shell } from '../../shell'
 import { useStore, type Store } from '../../store'
 import { Empty } from '../../ui/labels'
-import { OpenSite } from '../SitesFlyout'
 import { CredentialRow } from './pluginFields'
 import { Group, Row } from './primitives'
+import { ExtensionPairing, OpenSite, SiteFinder } from './SiteFinder'
 
-/**
- * One site: 打开网站, its token when its rule signs in with one, and 清除登录. The site opens here as well as from ⋯'s
- * 模型网站, so the tab that lists the sites by name is not a dead end.
- */
+/** One site: 打开网站, its token when its rule signs in with one, and 清除登录. */
 export function SiteLogin({ site, token }: { site: SiteShellRule; token: CredentialInfo | undefined }) {
   const help = site.token?.help
   return (
@@ -82,5 +80,15 @@ export function SitesSection({ store }: { store: Store }) {
         </button>
       </Empty>
     )
-  return sites.map((site) => <SiteLogin key={site.id} site={site} token={tokenOf(site)} />)
+  return (
+    <>
+      <SiteFinder sites={sites} />
+      <Group title="浏览器扩展">
+        <ExtensionPairing security={shell?.security} />
+      </Group>
+      {sites.map((site) => (
+        <SiteLogin key={site.id} site={site} token={tokenOf(site)} />
+      ))}
+    </>
+  )
 }

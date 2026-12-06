@@ -5,6 +5,9 @@ import { join } from 'node:path'
 import { expect, type Page } from '@playwright/test'
 import { hoverWire, launch, makePicture, newHome, node, test } from './app'
 
+/** The ⚙ of a new picture's card, which holds whether it makes a picture or a video, and the models it is made with too. */
+const MORE = '更多设置：生成图片还是视频，用别的模型同时生成'
+
 test('makes a short video from a picture connected as its first frame, plays and scrubs it, and exports the file', async () => {
   const home = newHome()
   const folder = mkdtempSync(join(home, 'export-'))
@@ -23,10 +26,10 @@ test('makes a short video from a picture connected as its first frame, plays and
     // A new picture that makes a video, from its description alone.
     const size = await window.evaluate(() => [innerWidth, innerHeight])
     await window.mouse.dblclick((size[0] ?? 0) * 0.6, (size[1] ?? 0) * 0.45)
-    const bar = window.locator('.bar')
-    await bar.getByTitle('生成图片还是视频').click()
+    const draft = window.locator('.draft-card')
+    await draft.getByTitle(MORE).click()
     await window.getByRole('menuitemradio', { name: '视频' }).click()
-    await bar.locator('.prompt').click()
+    await draft.locator('.card2d-field').click()
     await window.keyboard.type('海浪')
     await window.keyboard.press('Enter')
     const clip = window.locator('.node', { has: window.locator('video[aria-label="海浪"]') })
@@ -100,10 +103,10 @@ test('interpolating a video doubles its frame rate', async () => {
     await window.locator('.canvas').waitFor()
     const size = await window.evaluate(() => [innerWidth, innerHeight])
     await window.mouse.dblclick((size[0] ?? 0) * 0.5, (size[1] ?? 0) * 0.4)
-    const bar = window.locator('.bar')
-    await bar.getByTitle('生成图片还是视频').click()
+    const draft = window.locator('.draft-card')
+    await draft.getByTitle(MORE).click()
     await window.getByRole('menuitemradio', { name: '视频' }).click()
-    await bar.locator('.prompt').click()
+    await draft.locator('.card2d-field').click()
     await window.keyboard.type('海浪')
     await window.keyboard.press('Enter')
     const video = window.locator('video[aria-label="海浪"]')
@@ -154,12 +157,12 @@ test('asks before a new video that would take the project past its budget with a
     await setBudget(window, '1.5')
 
     const size = await window.evaluate(() => [innerWidth, innerHeight])
-    const bar = window.locator('.bar')
+    const draft = window.locator('.draft-card')
     const video = async (x: number, prompt: string) => {
       await window.mouse.dblclick((size[0] ?? 0) * x, (size[1] ?? 0) * 0.45)
-      await bar.getByTitle('生成图片还是视频').click()
+      await draft.getByTitle(MORE).click()
       await window.getByRole('menuitemradio', { name: '视频' }).click()
-      await bar.locator('.prompt').click()
+      await draft.locator('.card2d-field').click()
       await window.keyboard.type(prompt)
       await window.keyboard.press('Enter')
     }
@@ -188,13 +191,13 @@ test('weighs a video made with a second priced model against the budget as a who
     await setBudget(window, '1.5')
     const size = await window.evaluate(() => [innerWidth, innerHeight])
     await window.mouse.dblclick((size[0] ?? 0) * 0.3, (size[1] ?? 0) * 0.15)
-    const bar = window.locator('.bar')
-    await bar.getByTitle('生成图片还是视频').click()
+    const draft = window.locator('.draft-card')
+    await draft.getByTitle(MORE).click()
     await window.getByRole('menuitemradio', { name: '视频' }).click()
-    await bar.getByTitle('用别的模型同时生成，生成后并排对比').click()
+    await draft.getByTitle(MORE).click()
     await window.getByRole('menuitemcheckbox', { name: '同时用 演示视频 · 极速 生成' }).click()
     await window.keyboard.press('Escape')
-    await bar.locator('.prompt').click()
+    await draft.locator('.card2d-field').click()
     await window.keyboard.type('海浪')
 
     // Each video alone, ¥1.00, is within the ¥1.50; the two together are not.

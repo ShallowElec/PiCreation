@@ -76,7 +76,6 @@ export function NodesLayer({
   link,
   picking,
   dropping,
-  ghost,
   quiet,
   pulsed,
   found,
@@ -112,8 +111,6 @@ export function NodesLayer({
   /** An empty port of `node` picking, on the canvas, the picture to feed it in `role`. */
   picking: { node: string; role: Role } | null
   dropping: Dropping | null
-  /** Where the picture being drafted will be. */
-  ghost: Rect | null
   /** A picture is being made on this machine's GPU: the veils stand still. */
   quiet: boolean
   pulsed: Pulse | null
@@ -273,7 +270,6 @@ export function NodesLayer({
           style={{ transform: `translate(${r.x}px, ${r.y}px)`, width: r.w, height: r.h, animationDelay: `${-i * 0.3}s` }}
         />
       ))}
-      {ghost && <div className="ghost" style={{ transform: `translate(${ghost.x}px, ${ghost.y}px)`, width: ghost.w, height: ghost.h }} />}
     </>
   )
 }
