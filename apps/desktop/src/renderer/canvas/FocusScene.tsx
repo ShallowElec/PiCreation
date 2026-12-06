@@ -1,10 +1,10 @@
 /**
  * The 2D canvas's focus view, drawn: the picture looked into and the cards of its groups (focus.ts) in the world, where
  * the camera's one transform tilts them with it, and the bar along the bottom that says which group is chosen. The
- * scene is built while its picture is selected on its own and only shown once it opens, so opening it renders nothing
- * new and the camera starts to turn in the next frame.
+ * scene is built, laid out and decoded while its picture is selected on its own and only shown once it opens, so opening
+ * it renders nothing new and the camera starts to turn in the next frame.
  */
-import { memo, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { ProjectDocument } from '@picreation/core'
 import { assetUrl, thumbUrl, type Contribution } from '@picreation/kernel/shared/api'
 import { currentResult, readImage, roleName, shownResult, stepChain, stillOf } from '@picreation/kernel/shared/image'
@@ -171,6 +171,13 @@ export const FocusScene = memo(function FocusScene({
   more(): void
 }) {
   const { id, rect, groups, layout, choice, choose, zoom } = focus
+  const scene = useRef<HTMLDivElement>(null)
+  // Hidden, the scene's pictures are fetched but decoded only as they first show, in the opening frames; decoding them
+  // now keeps that out. Only a head start: a picture that cannot be decoded shows, once open, as it would anyway.
+  useEffect(() => {
+    if (open) return
+    for (const image of scene.current?.querySelectorAll('img') ?? []) image.decode().catch(() => undefined)
+  }, [open, focus])
   const p = readImage(doc.nodes[id])
   if (!p) return null
   const u = rect.w / 420
@@ -242,7 +249,7 @@ export const FocusScene = memo(function FocusScene({
   const result = currentResult(p)
   const baseStill = result && stillOf(result)
   return (
-    <div className={`focus-scene${open ? ' open' : ''}`} aria-hidden={!open}>
+    <div ref={scene} className={`focus-scene${open ? ' open' : ''}`} aria-hidden={!open}>
       <svg className="focus-wires" width="1" height="1" aria-hidden="true">
         {layout.cards[0]?.map((at, i) => {
           const card = groups[0]?.cards[i]

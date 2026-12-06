@@ -1708,8 +1708,9 @@
   transform-style: preserve-3d;
 }
 
+/* Laid out while hidden, so opening it only paints. */
 .focus-scene:not(.open) {
-  display: none;
+  visibility: hidden;
 }
 
 /*
