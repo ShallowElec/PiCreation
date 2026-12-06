@@ -250,6 +250,28 @@ export const cameraOf = (window: Page) =>
   })
 
 /**
+ * The camera once it stands still: the world's transform the same over two animation frames. Two looks some time apart
+ * are not enough, since a busy machine may draw no frame between them, and the zoom moves on only when a frame is drawn.
+ */
+export async function stillCamera(window: Page) {
+  await window.locator('.world').evaluate(
+    (world: HTMLElement) =>
+      new Promise<void>((resolve) => {
+        let at = world.style.transform
+        let same = 0
+        const frame = () => {
+          same = world.style.transform === at ? same + 1 : 0
+          at = world.style.transform
+          if (same >= 2) resolve()
+          else requestAnimationFrame(frame)
+        }
+        requestAnimationFrame(frame)
+      }),
+  )
+  return cameraOf(window)
+}
+
+/**
  * The options for a wait on a picture whose run was queued behind another's. Runs go one at a time, so it lands after
  * both; on a loaded machine one fake run takes 2–2.6 s, and two outlast the 5 s an expect waits by default.
  */

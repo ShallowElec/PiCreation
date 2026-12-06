@@ -226,11 +226,25 @@ async function prepared(setup: Setup = {}) {
   return { managed, services, data, work, asked, logs, library, env, releases, target, release, github, archives, settings }
 }
 
+/**
+ * Resolves once `holds()` is true, looking now and at each change `runner` reports: the changes come after a readiness
+ * check, a process exit or a fake request, which a busy machine can delay past a poll's 1 s.
+ */
+function until(runner: Managed, holds: () => boolean): Promise<void> {
+  return new Promise((resolve) => {
+    const look = () => {
+      if (!holds()) return
+      off()
+      resolve()
+    }
+    const off = runner.onChange(look)
+    look()
+  })
+}
+
 /** Installs the release of engine `id`, the pinned one unless said, and waits until it is the one in use. */
 async function install(runner: Managed, id = 'comfyui') {
-  const done = new Promise<void>((resolve) =>
-    runner.onChange(() => runner.state().items.some((i) => i.id === id && i.state === 'installed' && i.active) && resolve()),
-  )
+  const done = until(runner, () => runner.state().items.some((i) => i.id === id && i.state === 'installed' && i.active))
   runner.download(id)
   await done
 }
@@ -238,7 +252,7 @@ async function install(runner: Managed, id = 'comfyui') {
 /** Switches to the preview channel and waits until its release is offered. */
 async function preview(ready: Awaited<ReturnType<typeof prepared>>) {
   ready.settings.set(CHANNEL, 'preview')
-  await expect.poll(() => ready.managed.state().items.find((i) => i.id === PREVIEW)).toMatchObject({ recommended: true })
+  await until(ready.managed, () => ready.managed.state().items.find((i) => i.id === PREVIEW)?.recommended === true)
 }
 
 /** The same, installed. */
@@ -321,8 +335,9 @@ describe.skipIf(process.platform === 'win32')('a managed ComfyUI', () => {
     await managed.url(false)
     const before = await pid(work)
     for (const listener of env.listeners) listener()
-    await expect.poll(() => alive(before)).toBe(false)
+    // The next call waits for the stopped ComfyUI to exit before it starts another.
     expect(await managed.url(false)).toMatch(ADDRESS)
+    expect(alive(before)).toBe(false)
     expect(await starts(work)).toBe(2)
   })
 
@@ -381,7 +396,8 @@ describe.skipIf(process.platform === 'win32')('a managed ComfyUI', () => {
     await backend.refresh()
     expect(backend.catalog().ready).toBe(true)
     process.kill(await pid(work), 'SIGKILL')
-    await expect.poll(() => managed.state().items[0]).toMatchObject({ state: 'failed', problem: 'ComfyUI 已退出（信号 SIGKILL）' })
+    await until(managed, () => managed.state().items[0]?.state === 'failed')
+    expect(managed.state().items[0]).toMatchObject({ problem: 'ComfyUI 已退出（信号 SIGKILL）' })
     await backend.refresh()
     expect(backend.catalog()).toMatchObject({ ready: false, problem: expect.stringContaining('ComfyUI 已退出（信号 SIGKILL）') as unknown })
     later(30_000)
@@ -427,7 +443,7 @@ describe.skipIf(process.platform === 'win32')('a managed ComfyUI', () => {
     await managed.url(true)
     later(120_000)
     process.kill(await pid(work), 'SIGKILL')
-    await expect.poll(() => managed.state().items[0]?.state).toBe('failed')
+    await until(managed, () => managed.state().items[0]?.state === 'failed')
     later(30_000)
     expect(await managed.url(true)).toMatch(ADDRESS)
   })
@@ -467,7 +483,7 @@ describe.skipIf(process.platform === 'win32')('a managed ComfyUI', () => {
     const { managed, work } = await installed()
     const goesDown = async () => {
       process.kill(await pid(work), 'SIGKILL')
-      await expect.poll(() => managed.state().items[0]?.state).toBe('failed')
+      await until(managed, () => managed.state().items[0]?.state === 'failed')
     }
     await managed.url(true)
     await goesDown()
@@ -583,7 +599,8 @@ describe.skipIf(process.platform === 'win32')('a managed ComfyUI on the preview 
     const { managed, asked, env, releases, work } = ready
     await writeFile(join(ready.release, 'requirements.txt'), 'comfyui-frontend-package==1.60.0\ntorch\ntorchvision\nnumpy>=1.25.0\n')
     await managed.start()
-    await expect.poll(() => managed.state().items.find((i) => i.id === PREVIEW)).toMatchObject({ state: 'available', recommended: true })
+    await until(managed, () => managed.state().items.find((i) => i.id === PREVIEW)?.recommended === true)
+    expect(managed.state().items.find((i) => i.id === PREVIEW)).toMatchObject({ state: 'available' })
     await install(managed, PREVIEW)
     expect(asked).toEqual([expect.not.objectContaining({ sha256: expect.anything() as unknown })])
     expect(asked).toMatchObject([{ urls: [`https://github.com/Comfy-Org/ComfyUI/archive/refs/tags/${LATEST_TAG}.tar.gz`] }])
@@ -620,7 +637,7 @@ describe.skipIf(process.platform === 'win32')('a managed ComfyUI on the preview 
       'Because you require comfyui-frontend-package==1.60.0 and torch==2.14.1+cu130, we can conclude that your requirements are unsatisfiable.'
     await preview(ready)
     managed.download(PREVIEW)
-    await expect.poll(() => managed.state().items.find((i) => i.id === PREVIEW)?.state).toBe('failed')
+    await until(managed, () => managed.state().items.find((i) => i.id === PREVIEW)?.state === 'failed')
     expect(managed.state().items.find((i) => i.id === PREVIEW)?.problem).toContain(env.conflict)
     expect(inUse(managed)).toEqual(['comfyui'])
     expect(await managed.url(true)).toBe(url)
@@ -634,7 +651,8 @@ describe.skipIf(process.platform === 'win32')('a managed ComfyUI on the preview 
     await install(managed, PREVIEW)
     await managed.url(true)
     ready.settings.set(CHANNEL, 'stable')
-    await expect.poll(() => inUse(managed)).toEqual(['comfyui'])
+    await until(managed, () => inUse(managed).includes('comfyui'))
+    expect(inUse(managed)).toEqual(['comfyui'])
     await managed.url(true)
     expect(await readFile(join(work, 'cwd'), 'utf8')).toBe(target)
     expect(await readdir(releases)).toContain(LATEST_TAG)
@@ -674,6 +692,7 @@ describe.skipIf(process.platform === 'win32')('a managed ComfyUI on the preview 
     const ready = await prepared({ channel: 'preview' })
     ready.github.status = 503
     await ready.managed.start()
-    await expect.poll(() => ready.managed.state().problem).toBe('没能查到 ComfyUI 的最新版本，显示的是上次查到的')
+    await until(ready.managed, () => ready.managed.state().problem !== undefined)
+    expect(ready.managed.state().problem).toBe('没能查到 ComfyUI 的最新版本，显示的是上次查到的')
   })
 })

@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { launch, makePicture, media, node, TWO_RUNS } from './app'
+import { launch, makePicture, media, node, stillCamera, TWO_RUNS } from './app'
 
 // Delete, undo, copy and paste, compare and select-all are pinned in canvas.e2e.ts.
 
@@ -9,8 +9,13 @@ async function boxOf(picture: Locator) {
   return box
 }
 
-/** How far the middle of the given pictures, taken together, is from the middle of the window, in pixels. */
+/**
+ * How far the middle of the given pictures, taken together, is from the middle of the window, in pixels, once the camera
+ * is at rest: a fit glides there, and a look on the way may already be within a pixel or two while it still moves, so
+ * the next click would land on a card still moving.
+ */
 async function offCentre(window: Page, pictures: Locator[]): Promise<number> {
+  await stillCamera(window)
   const boxes = await Promise.all(pictures.map((p) => p.boundingBox()))
   if (boxes.some((b) => !b)) return Infinity
   const left = Math.min(...boxes.map((b) => b?.x ?? 0))
