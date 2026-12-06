@@ -204,11 +204,16 @@ export async function draftAt(window: Page, at: [number, number]) {
   await window.mouse.dblclick((size[0] ?? 0) * at[0], (size[1] ?? 0) * at[1])
 }
 
-/** Double-clicks empty canvas at a share of the window and writes a description in the new picture's card. */
+/**
+ * Double-clicks empty canvas at a share of the window and writes a description in the new picture's card, and returns once
+ * the card has become a picture, selected with its inspector open: the next call's guard then sees that inspector.
+ */
 export async function makePicture(window: Page, at: [number, number], prompt: string) {
   await draftAt(window, at)
   await window.keyboard.type(prompt)
   await window.keyboard.press('Enter')
+  await expect(window.locator('.draft-card')).toHaveCount(0)
+  await expect(window.locator('.inspector')).toBeVisible()
 }
 
 export const node = (window: Page, name: string) => window.locator('.node', { has: window.locator(`img[alt="${name}"]`) })

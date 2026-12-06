@@ -21,11 +21,9 @@ test('makes a short video from a picture connected as its first frame, plays and
     await makePicture(window, [0.18, 0.45], '海边的灯塔')
     const picture = node(window, '海边的灯塔')
     await expect(picture).toBeVisible()
-    await window.keyboard.press('Escape')
 
     // A new picture that makes a video, from its description alone.
-    const size = await window.evaluate(() => [innerWidth, innerHeight])
-    await window.mouse.dblclick((size[0] ?? 0) * 0.6, (size[1] ?? 0) * 0.45)
+    await draftAt(window, [0.6, 0.45])
     const draft = window.locator('.draft-card')
     await draft.getByTitle(MORE).click()
     await window.getByRole('menuitemradio', { name: '视频' }).click()
