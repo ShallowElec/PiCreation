@@ -20,8 +20,10 @@ import {
   money,
   placeOf,
   placesOf,
+  promptSource,
   readImage,
   roles,
+  runRecipe,
   shownResult,
   stepChain,
   stillOf,
@@ -125,11 +127,18 @@ const inputsOf = (doc: ProjectDocument, id: string, handles: Handles) =>
     readImage(doc.nodes[edge.from.node]) ? [`${role} from ${handles.of('p', edge.from.node)}`] : [],
   )
 
+/** Where the description of `id` comes from when a text feeds it, as ` from text 「Text 1」`; else nothing. */
+const promptFrom = (doc: ProjectDocument, id: string) => {
+  const source = promptSource(doc, id)
+  return source ? ` from text 「${excerpt(source.text.name, 30)}」` : ''
+}
+
 /** A picture in one line: what it is, how it stands, where it is and what it shows. */
 function brief(doc: ProjectDocument, s: ScenePicture, handles: Handles, runs: Map<string, RunState>): string {
   const { p } = s
   const spent = spentOn(p)
   const inputs = inputsOf(doc, s.id, handles)
+  const prompt = p.recipe && runRecipe(doc, s.id, p.recipe).prompt
   return excerpt(
     [
       `${handles.of('p', s.id)} 「${excerpt(p.name)}」`,
@@ -142,7 +151,7 @@ function brief(doc: ProjectDocument, s: ScenePicture, handles: Handles, runs: Ma
       ...(inputs.length > MAX_INPUTS ? [`${inputs.length - MAX_INPUTS} more inputs`] : []),
       ...(s.hidden === undefined ? [] : [`folded into ${handles.of('f', s.hidden)}`]),
       `at ${boxText(s.rect)}`,
-      ...(p.recipe?.prompt ? [`prompt: ${excerpt(p.recipe.prompt, 80)}`] : []),
+      ...(prompt ? [`prompt${promptFrom(doc, s.id)}: ${excerpt(prompt, 80)}`] : []),
     ].join(' · '),
     MAX_LINE,
   )
@@ -305,7 +314,7 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
         .filter(({ id, p }) => {
           const made = p.results.flatMap((r) => (r.made ? [r.made] : []))
           return (
-            (words === undefined || `${p.name}\n${p.recipe?.prompt ?? ''}`.toLowerCase().includes(words)) &&
+            (words === undefined || `${p.name}\n${p.recipe ? runRecipe(doc, id, p.recipe).prompt : ''}`.toLowerCase().includes(words)) &&
             (model === undefined || !!p.recipe?.model.toLowerCase().includes(model.toLowerCase())) &&
             (seed === undefined || p.recipe?.seed === seed || made.some((m) => m.seed === seed)) &&
             (liked === undefined || p.results.some((r) => r.liked) === liked) &&
@@ -363,8 +372,11 @@ export function registerReadTools(registry: ToolRegistry, options: ReadToolsOpti
         ].join(' · '),
       ]
       if (p.recipe) {
-        const { refs, ...recipe } = p.recipe
-        lines.push(`Recipe: ${JSON.stringify(refs.length ? p.recipe : recipe)}`)
+        const run = runRecipe(doc, item, p.recipe)
+        const { refs, ...recipe } = run
+        lines.push(`Recipe: ${JSON.stringify(refs.length ? run : recipe)}`)
+        const from = promptFrom(doc, item)
+        if (from) lines.push(`Its prompt comes${from} on the canvas, so edit_recipes cannot change it.`)
       } else lines.push('Imported: it has no recipe and is never run.')
       const inputs = inputsOf(doc, item, handles)
       lines.push(inputs.length ? `Inputs: ${inputs.join(', ')}.` : 'No inputs.')
