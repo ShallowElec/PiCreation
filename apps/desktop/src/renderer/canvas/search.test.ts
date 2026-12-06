@@ -1,6 +1,6 @@
 import type { NodeRecord } from '@picreation/core'
-import { defaultRecipe, IMAGE, type Recipe, type Result } from '@picreation/kernel/shared/image'
-import { TEXT } from '@picreation/kernel/shared/text'
+import { defaultRecipe, IMAGE, PROMPT, type Recipe, type Result } from '@picreation/kernel/shared/image'
+import { TEXT, TEXT_OUT } from '@picreation/kernel/shared/text'
 import { expect, it } from 'vitest'
 import { search } from './search'
 
@@ -50,6 +50,7 @@ const DOC = {
       picture('friday', recipe('mountain'), [run(recipe('mountain'), 5, on(20))]),
     ].map((n) => [n.id, n]),
   ),
+  edges: {},
 }
 const found = (query: string) => search(query, { doc: DOC, models: MODELS, now: NOW }).map((h) => h.node)
 
@@ -95,12 +96,24 @@ it.each<[string, string[]]>([
   ['misty model:flux', ['forest']],
 ])('a text is found by its name and words but by no filter: %j finds %j', (query, ids) => {
   const note: NodeRecord = { id: 'note', type: TEXT, position: { x: 0, y: 0 }, params: { name: '雪景', text: 'misty snow at dusk' } }
-  const doc = { nodes: { ...DOC.nodes, note } }
+  const doc = { nodes: { ...DOC.nodes, note }, edges: {} }
   expect(
     search(query, { doc, models: MODELS, now: NOW })
       .map((h) => h.node)
       .sort(),
   ).toEqual(ids)
+})
+
+it('finds a picture not made yet by the words of the text that gives it its description', () => {
+  const note: NodeRecord = { id: 'note', type: TEXT, position: { x: 0, y: 0 }, params: { name: '雪景', text: 'misty snow at dusk' } }
+  const fed = picture('fed', recipe(''), [])
+  const edge = { id: 'e', from: { node: 'note', port: TEXT_OUT }, to: { node: 'fed', port: PROMPT } }
+  const doc = { nodes: { ...DOC.nodes, note, fed }, edges: { e: edge } }
+  const hits = search('snow', { doc, models: MODELS, now: NOW })
+  expect(hits.map((h) => [h.node, h.why]).sort()).toEqual([
+    ['fed', '描述：misty snow at dusk'],
+    ['note', '描述：misty snow at dusk'],
+  ])
 })
 
 it('ranks a word at the start of a field before one on its own before one inside another, then the newest', () => {
@@ -114,6 +127,7 @@ it('ranks a word at the start of a field before one on its own before one inside
         picture('startNew', r('forest lake'), [run(r('forest lake'), 1, on(25))]),
       ].map((n) => [n.id, n]),
     ),
+    edges: {},
   }
   expect(search('forest', { doc, models: [], now: NOW }).map((h) => h.node)).toEqual(['startNew', 'startOld', 'own', 'inside'])
 })

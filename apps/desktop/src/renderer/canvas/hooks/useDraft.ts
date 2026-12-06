@@ -7,13 +7,16 @@ import type { Store } from '../../store'
 import { toast } from '../../toast'
 import { settle, type Awaiting } from '../awaiting'
 import type { Point, Rect } from '../camera'
+import { clearSpot } from '../geometry'
 import type { Picture } from '../layers/NodesLayer'
 import { othersOf } from '../RecipeBar'
 import { NOTHING } from './useScene'
 
+const draftSize = (recipe: act.Draft['recipe']) => ({ w: act.NODE_SIZE, h: (act.NODE_SIZE * recipe.height) / recipe.width })
+
 const draftRect = (d: act.Draft): Rect => {
-  const h = (act.NODE_SIZE * d.recipe.height) / d.recipe.width
-  return { x: d.at.x - act.NODE_SIZE / 2, y: d.at.y - h / 2, w: act.NODE_SIZE, h }
+  const { w, h } = draftSize(d.recipe)
+  return { x: d.at.x - w / 2, y: d.at.y - h / 2, w, h }
 }
 
 interface Drafting {
@@ -43,8 +46,8 @@ export interface DraftState {
   changeDraft(update: (d: act.Draft) => act.Draft): void
   cancelDraft(): void
   /**
-   * Starts a new picture at `at` with `inputs`, from a fresh recipe unless given one, feeding the picture `feeds` names
-   * once made, and selects nothing.
+   * Starts a new picture at `at`, or the nearest place there clear of the cards on the canvas, with `inputs`, from a
+   * fresh recipe unless given one, feeding the picture `feeds` names once made, and selects nothing.
    */
   startDraft(at: Point, inputs?: act.Draft['inputs'], recipe?: act.Draft['recipe'], feeds?: act.Draft['feeds']): void
   /** Makes the drafted picture. Leaving a draft with words in it keeps them as a picture not run yet; an empty one goes. */
@@ -156,7 +159,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
   const startDraft = useCallback(
     (at: Point, inputs: act.Draft['inputs'] = [], recipe: act.Draft['recipe'] = act.newRecipe(store), feeds?: act.Draft['feeds']) => {
       select(NOTHING)
-      setDraft({ at, recipe, inputs, ...(feeds && { feeds }) })
+      setDraft({ at: clearSpot(at, draftSize(recipe), act.allRects(store)), recipe, inputs, ...(feeds && { feeds }) })
     },
     [store, setDraft, select],
   )

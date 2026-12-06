@@ -228,6 +228,19 @@ describe('group', () => {
     expect(inside(to, middle(view))).toBe(true)
   })
 
+  it('pressed again during its glide, goes on from the frame being flown to', async () => {
+    const { view, nav } = setup({ later: true })
+    nav.places = { all: () => frames, selected: () => [], groups: () => frames }
+    nav.goTo(A)
+    view.land()
+    await Promise.resolve()
+    // Halfway from A to B the window's middle is in no frame, as near A as B.
+    nav.group(1)
+    nav.group(1)
+    view.land()
+    expect(inside(C, middle(view))).toBe(true)
+  })
+
   it('goes from outside every frame to the nearest', () => {
     const { view, nav } = setup()
     nav.places = { all: () => frames, selected: () => [], groups: () => frames }
