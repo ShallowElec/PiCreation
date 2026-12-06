@@ -57,7 +57,8 @@ body,
  * layout and paint to itself, and lets the pointer through around the card. It is a `.node`, so the canvas's states
  * (comparing, editing, searching, liked only, in depth) treat it as they treat a picture.
  */
-.node.card2d {
+.node.card2d,
+.card2d.draft-card {
   --t: 1;
   box-sizing: border-box;
   transform-style: flat;
@@ -73,6 +74,18 @@ body,
 
 .node.card2d.selected {
   z-index: 1;
+}
+
+/*
+ * A new picture's card (DraftCard) is not a `.node` yet: placed as one, it stays over the cards around it, and its
+ * chips' menus open past its edge, as a hovered card's do.
+ */
+.card2d.draft-card {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 3;
+  contain: layout style;
 }
 
 /*

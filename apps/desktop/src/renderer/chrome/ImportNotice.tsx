@@ -1,7 +1,7 @@
 /**
  * What an imported project brought and what this machine lacks for it, shown above the ✦ on the first page of that
  * project until it is closed: its pictures, the models missing, each with where it came from, and the plugins not
- * installed. A model page of a known site lists its files to download, as the ✦ 模型网站 panel does; a capture page,
+ * installed. A model page of a known site lists its files to download, as the 模型库's 发现 tab does; a capture page,
  * whose files only the site's own downloads hand over, says so and offers the site's window, or in a browser the page
  * in a new tab, where the extension sends the model; only an https address of no known site opens in the browser. A
  * model known by its hash is looked up on its first source at once, and the file or folder of that hash is marked.
@@ -13,7 +13,7 @@ import * as act from '../actions'
 import type { Choice, Found } from '../actions/sites'
 import * as icon from '../icons'
 import { shell } from '../shell'
-import { OfferFiles } from './SitesFlyout'
+import { OfferFiles } from './settings/SiteFinder'
 
 export function ImportNotice({ report, close }: { report: ImportReport; close(): void }) {
   const models = report.models.filter((m) => !m.present)

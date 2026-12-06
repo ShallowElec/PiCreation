@@ -254,8 +254,7 @@ export function Chip({
       if (!menu || !chip) return
       const box = menu.getBoundingClientRect()
       const scale = box.height / menu.offsetHeight || 1
-      // A phone's docked bar holds its menus itself, above the whole bar and as wide as it (shell.css).
-      if (wide && !root.current?.closest('.bar-dock')) {
+      if (wide) {
         const bar = root.current?.closest('.bar')?.getBoundingClientRect() ?? chip
         const at = besideBar(chip, bar, box, { width: innerWidth, height: innerHeight })
         menu.style.left = `${(at.x - chip.left) / scale}px`
@@ -268,8 +267,7 @@ export function Chip({
       const above = chip.top - 16
       const flip = box.height > below && above > below
       setUp(flip)
-      // A phone's docked bar opens its menus above the whole bar, not just the chip: there the room ends where the menu does.
-      const room = box.bottom <= chip.top ? box.bottom - 16 : flip ? above : below
+      const room = flip ? above : below
       menu.style.maxHeight = `${Math.max(160, room / scale)}px`
       const over = Math.min(box.right - (innerWidth - 16), box.left - 16)
       if (over > 0) menu.style.left = `${-over / scale}px`

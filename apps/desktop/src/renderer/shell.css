@@ -74,7 +74,6 @@ button:disabled {
 }
 
 /* While a picture is made on this machine's GPU nothing loops: each frame of a loop is GPU time the run loses. */
-:root.gpu-busy .ghost,
 :root.gpu-busy .star.busy,
 :root.gpu-busy .first-run-star .halo,
 :root.gpu-busy .minimap-map .running {
@@ -333,16 +332,12 @@ button:disabled {
   color: var(--sr-warn);
 }
 
-/* A status with the run's memory and fixes after it; in a bar, a long failure puts the fixes on a line of their own. */
+/* A status with the run's memory and fixes after it. */
 .run-status {
   display: flex;
   align-items: center;
   gap: 6px 10px;
   min-width: 0;
-}
-
-.bar-foot .run-status {
-  flex-wrap: wrap;
 }
 
 /* A run on a remote machine whose connection is lost: the state, the retries, the machine and what it still costs. */
@@ -457,23 +452,6 @@ button:disabled {
   transform-origin: 0 0;
 }
 
-/* A new picture's recipe bar, on the picture's axis, over the cards around it. */
-.recipe-anchor {
-  z-index: 4;
-}
-
-.recipe-anchor > .bar {
-  translate: -50% 0;
-}
-
-.recipe-anchor[data-side='below'] > .bar {
-  margin-top: 12px;
-}
-
-.recipe-anchor[data-side='above'] > .bar {
-  translate: -50% calc(-100% - 12px);
-}
-
 /* As wide as its picture on screen and a margin either side, within what its rows need and what still reads as a bar. */
 .bar {
   box-sizing: border-box;
@@ -489,68 +467,10 @@ button:disabled {
   user-select: text;
 }
 
-.bar-head {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  min-height: 18px;
-}
-
-.bar-head .name {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--sr-t3);
-  letter-spacing: 0.02em;
-}
-
-.quiet-name {
-  color: var(--sr-t4);
-}
-
 .quiet-inline {
   margin-left: 6px;
   font-size: 11.5px;
   color: var(--sr-t4);
-}
-
-.bar .prompt {
-  width: 100%;
-  box-sizing: border-box;
-  min-height: 26px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  outline: none;
-  resize: none;
-  font-size: 16px;
-  font-weight: 300;
-  line-height: 1.45;
-  color: var(--sr-t1);
-  caret-color: var(--sr-star);
-}
-
-.bar .prompt::placeholder,
-.negative textarea::placeholder {
-  color: var(--sr-t4);
-}
-
-.negative {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  font-size: 12px;
-  color: var(--sr-t4);
-}
-
-.negative textarea {
-  flex: 1;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  outline: none;
-  resize: none;
-  font-size: 13px;
-  color: var(--sr-t2);
 }
 
 /* The trigger words of the recipe's LoRAs: those in the description can be taken out, the others put back. */
@@ -703,16 +623,6 @@ button:disabled {
 
 .chip:disabled {
   opacity: 0.45;
-}
-
-/* The fields of a recipe, in one box that adds nothing to the layout. */
-fieldset.bar-fields {
-  display: contents;
-}
-
-/* A recipe the page may not edit stays readable: its fields are values there, not greyed-out controls. */
-.bar-fields:disabled :is(button, textarea, input) {
-  opacity: 1;
 }
 
 .menu {
@@ -923,67 +833,11 @@ fieldset.bar-fields {
   margin: 4px 6px 2px;
 }
 
-.input-chip img,
 .input-row img {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
-}
-
-.bar-inputs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.input-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 4px 2px 2px;
-  border-radius: 8px;
-  background: var(--sr-warn-soft);
-  color: var(--sr-warn);
-  font-size: 11.5px;
-}
-
-.input-chip img,
-.input-chip .thumb-empty {
-  width: 26px;
-  height: 20px;
-  border-radius: 6px;
-}
-
-.input-chip button {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  color: var(--sr-t3);
-}
-
-.input-chip button:hover {
-  background: oklch(0.975 0.014 85 / 0.12);
-  color: var(--sr-t1);
-}
-
-/* A status too long to share the row with the actions takes a row of its own above them, and wraps inside the bar. */
-.bar-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-top: 2px;
-}
-
-.bar-foot > .run-status {
-  flex: 1 1 120px;
-}
-
-.bar-foot .bar-status {
-  min-width: 0;
-  overflow-wrap: anywhere;
 }
 
 .bar-actions {
@@ -992,20 +846,7 @@ fieldset.bar-fields {
   margin-left: auto;
 }
 
-/* A fix such as 设置引擎 stays one line; the foot wraps the actions under the status instead. */
-.bar-actions > .link {
-  flex: none;
-  white-space: nowrap;
-}
-
-/* Whether the recipe can run here, left of the actions: 就绪 stays quiet, what it lacks is warm. */
-.bar-actions .readiness {
-  display: flex;
-  align-items: center;
-  font-size: 12px;
-  white-space: nowrap;
-}
-
+/* Whether the recipe can run here: 就绪 stays quiet, what it lacks is warm. */
 .readiness.ready {
   padding: 4px 6px;
   color: var(--sr-t4);
@@ -1043,26 +884,6 @@ input.rename {
   padding: 2px 6px;
   outline: none;
   font-size: 12px;
-}
-
-/* A picture not made yet: an empty frame where it will develop. */
-.ghost {
-  position: absolute;
-  left: 0;
-  top: 0;
-  border-radius: calc(10px * min(1, var(--inv) * 2));
-  background: radial-gradient(ellipse at 30% 30%, oklch(0.975 0.014 85 / 0.06), transparent 70%), oklch(0.16 0.008 64 / 0.5);
-  transition:
-    width var(--sr-medium) var(--sr-drift),
-    height var(--sr-medium) var(--sr-drift),
-    transform var(--sr-medium) var(--sr-drift);
-  animation: ghost-breathe 2.4s ease-in-out infinite;
-}
-
-@keyframes ghost-breathe {
-  50% {
-    background-color: oklch(0.22 0.008 64 / 0.6);
-  }
 }
 
 .field {
@@ -1692,7 +1513,7 @@ input.number {
   left: 0;
 }
 
-/* An offer's files list the same in the ✦ panel and under a model in the library (SitesFlyout's OfferFiles). */
+/* An offer's files list the same in 发现 and under a model in the library (SiteFinder's OfferFiles). */
 .flyout .item,
 .offer .item {
   display: flex;
@@ -1835,10 +1656,9 @@ input.number {
   font-size: inherit;
 }
 
-/* The model sites panel (chrome/SitesFlyout.tsx): the sites, the address field, and the files a pasted page offers.
-   The row, not each icon, holds the sites' tooltips: one below an icon on the right would run past the panel's edge
-   and, though unseen, widen what the panel scrolls. */
-.flyout .sites {
+/* The model sites in 发现 (chrome/settings/SiteFinder.tsx): the sites, the address field, and the files a pasted
+   page offers. The row, not each icon, holds the sites' tooltips, opening from its left edge below it. */
+.site-finder .sites {
   position: relative;
   display: flex;
   flex-wrap: wrap;
@@ -1846,12 +1666,11 @@ input.number {
   margin: 0 0 8px -7px;
 }
 
-.flyout .sites a {
+.site-finder .sites a {
   text-decoration: none;
 }
 
-/* Below the row from its left edge, wrapping inside it: above, the panel's own edge would cut the tooltip off. */
-.flyout .sites [data-tip]::after {
+.site-finder .sites [data-tip]::after {
   left: 0;
   top: calc(100% + 6px);
   bottom: auto;
@@ -1860,7 +1679,7 @@ input.number {
   transform: translateY(-4px);
 }
 
-.flyout .sites [data-tip]:hover::after {
+.site-finder .sites [data-tip]:hover::after {
   transform: none;
 }
 
@@ -1882,41 +1701,19 @@ input.number {
   gap: 8px;
 }
 
-/* The title with 连接浏览器扩展 at its end, whose tooltip opens below it to the left: above or centred, the panel's
-   edges would cut it off. */
-.flyout .sites-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.flyout .sites-head [data-tip]::after {
-  left: auto;
-  right: 0;
-  top: calc(100% + 6px);
-  bottom: auto;
-  transform: translateY(-4px);
-}
-
-.flyout .sites-head [data-tip]:hover::after {
-  transform: none;
-}
-
-.flyout .extension {
-  margin-bottom: 10px;
-}
-
-.flyout .extension .path {
+.extension .path {
   padding: 0;
 }
 
-.flyout .extension .paired {
+.extension .paired {
   display: flex;
   justify-content: space-between;
   gap: 12px;
 }
 
-.flyout .site-address {
+.site-finder .site-address {
+  box-sizing: border-box;
+  width: 100%;
   margin-bottom: 6px;
   padding: 7px 10px;
   border: 0;
@@ -1925,7 +1722,7 @@ input.number {
   outline: none;
 }
 
-.flyout .offer-name {
+.site-finder .offer-name {
   margin-top: 4px;
   color: var(--sr-t1);
 }
@@ -5422,7 +5219,7 @@ input.frame-name {
  * then cover the whole row, so these take theirs from their own box: 40×40 and drawn at 34, side by side with no gap.
  */
 .mask-modes .icon-button,
-.flyout .sites .icon-button {
+.site-finder .sites .icon-button {
   position: static;
   box-sizing: border-box;
   width: 40px;
@@ -5433,7 +5230,7 @@ input.frame-name {
 }
 
 .mask-modes .icon-button::before,
-.flyout .sites .icon-button::before {
+.site-finder .sites .icon-button::before {
   content: none;
 }
 
@@ -6767,46 +6564,12 @@ button.first-run-row {
 /* ---- a phone's screen, or a window as small; narrow.ts draws the same line for the script ---- */
 
 @media (width < 640px), (height < 500px) {
-  /* Along the bottom, inside what the phone's own bars leave: the star's strip, and the recipe bar docked above it. */
+  /* Along the bottom, inside what the phone's own bars leave: the star's strip, and the panels docked above it. */
   :root {
     --strip-bottom: calc(env(safe-area-inset-bottom) + 12px);
     --dock-bottom: calc(var(--strip-bottom) + 52px);
     --dock-left: calc(env(safe-area-inset-left) + 8px);
     --dock-right: calc(env(safe-area-inset-right) + 8px);
-  }
-
-  .bar-dock {
-    position: absolute;
-    left: var(--dock-left);
-    right: var(--dock-right);
-    bottom: var(--dock-bottom);
-  }
-
-  .bar-dock .bar {
-    box-sizing: border-box;
-    width: auto;
-    margin-top: 0;
-  }
-
-  /* Its menus open upwards, above the whole bar and as wide as it, so they cover none of it and end at the screen's
-     edges: a chip no longer holds its menu (static), the dock does. A long row wraps its tags under its name. */
-  .bar-dock .chip-wrap {
-    position: static;
-  }
-
-  .bar-dock .menu {
-    top: auto;
-    right: 0;
-    bottom: calc(100% + 6px);
-    min-width: 0;
-    max-height: 50dvh;
-    overflow-y: auto;
-  }
-
-  .bar-dock .menu-item,
-  .bar-dock .model-name {
-    flex-wrap: wrap;
-    white-space: normal;
   }
 
   /* A finger needs 44 px to hit what it aims at. */
@@ -6815,8 +6578,6 @@ button.first-run-row {
     min-height: 44px;
   }
 
-  .bar-dock .icon-button,
-  .bar-dock .icon-button.small,
   .selection-bar .icon-button,
   .unfold .icon-button {
     width: 44px;

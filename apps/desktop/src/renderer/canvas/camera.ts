@@ -92,15 +92,6 @@ export function fitInto(rect: Rect, area: Rect, border: Border = { left: 0, top:
 }
 
 /**
- * The camera that shows `rect` in the middle of `area` of the screen at the zoom it has, zoomed out only as far as `rect`
- * needs to fit: on a phone, the selected picture in the room above its bar.
- */
-export function centreIn(cam: Camera, rect: Rect, area: Rect): Camera {
-  const z = Math.min(cam.z, fitInto(rect, area).z)
-  return { x: area.x + area.w / 2 - (rect.x + rect.w / 2) * z, y: area.y + area.h / 2 - (rect.y + rect.h / 2) * z, z }
-}
-
-/**
  * How a project first shows when its page loads: all its pictures, or, with none, its middle at 100%. A flight into a
  * project's island in the library ends on this camera, so the page that loads next starts where the flight stopped.
  */

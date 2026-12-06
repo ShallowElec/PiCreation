@@ -110,7 +110,8 @@ export function mount(first: ReactNode) {
   const show = (node: ReactNode) => act(() => root.render(node))
   const elements = (node = page): FakeNode[] => [node, ...node.childNodes.flatMap((n) => elements(n))]
   const buttons = () => elements().filter((n) => n.nodeName === 'BUTTON')
-  const name = (button: FakeNode) => button.attrs['aria-label'] ?? button.textContent
+  // As a browser names it: by its label, else by what it shows, else, showing only an icon, by its tip.
+  const name = (button: FakeNode) => button.attrs['aria-label'] ?? (button.textContent || button.attrs.title) ?? ''
   const said = () => buttons().map(name)
   /** The attributes of each element of tag `tag` (`a`, `img`, `svg`…), to tell what is drawn and where it points. */
   const tagged = (tag: string) => elements().flatMap((n) => (n.nodeName.toLowerCase() === tag ? [n.attrs] : []))

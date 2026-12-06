@@ -112,7 +112,6 @@ function selectedCard(info = backend) {
         link={null}
         picking={null}
         dropping={null}
-        ghost={null}
         quiet={false}
         pulsed={null}
         found={null}
@@ -377,4 +376,12 @@ it('an older result’s recipe in the inspector marks what it was made with diff
   )
   const marked = page.tagged('span').filter((a) => a.class?.split(' ').includes('differs'))
   expect(marked.map((a) => a.title)).toEqual(['描述不同', '种子：8 → 7'])
+})
+
+it('the inspector of a picture whose recipe changed since its result says why it is stale', async () => {
+  const node = picture('n1', made({ steps: 10 }))
+  const results = [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 3, made: { recipe: made(), inputs: [], seed: 1 } }]
+  const page = mount(inspector(storeWith([{ ...node, params: { ...node.params, results } }]), { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  expect(page.text()).toContain('已过期：描述或参数已更改')
 })

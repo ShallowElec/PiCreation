@@ -3,20 +3,37 @@
  * its own node and run from the store, so a change to one node draws that card again and no other; how much of it is
  * drawn, its `tier`, comes from NodesLayer, which changes it only once a zoom settles.
  */
-import { memo, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { assetUrl, previewUrl, thumbUrl, type RunState } from '@picreation/kernel/shared/api'
-import { isStale, money, readImage, shownResult, type Freshness, type ImageParams } from '@picreation/kernel/shared/image'
+import {
+  currentResult,
+  fitChange,
+  money,
+  offersFor,
+  readImage,
+  roleName,
+  runnableModels,
+  shownResult,
+  stillOf,
+  type Freshness,
+  type ImageParams,
+} from '@picreation/kernel/shared/image'
 import { pluginOf } from '@picreation/kernel/shared/nodeTypes'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
-import { Film, Heart, Pencil, Picture, Plugin } from '../icons'
+import { recipeTriggers } from '@picreation/kernel/shared/triggers'
+import * as act from '../actions'
+import { CancelButton, Close, Film, Heart, Pencil, Picture, Plugin, Settings } from '../icons'
+import { placeAt } from '../places/places'
 import { PluginMount } from '../plugins/PluginMount'
 import { holds, useStore, type Store } from '../store'
 import type { Rect } from './camera'
-import type { ModelPick } from '../actions'
+import type { Draft, ModelPick } from '../actions'
 import {
   CancelRun,
   ControlRow,
+  DraftGo,
+  draftBlocker,
   Failed,
   LikeButton,
   PromptField,
@@ -25,9 +42,11 @@ import {
   SoloControls,
   type CardActions,
 } from './CardControls'
+import { Chip, Text } from './controls'
 import { Clip, PulseRing, seeThrough, useDecodedSrc, type DropZones } from './ImageNode'
 import type { Tier } from './lod'
 import { MissingWhy } from './MissingNode'
+import { CompareMenu, FpsItems, othersOf, OutputItems, outputsOf, SeedItems, SizeItems, staleWhy, Triggers } from './RecipeBar'
 import type { NodeTypeView } from './nodeTypes'
 import { InputPorts } from './Ports'
 import type { Pulse } from './view'
@@ -200,7 +219,7 @@ function PictureCardView(props: CardProps) {
   return (
     <div className={className} data-node={id} data-tier={tier} style={placed(rect, tier)}>
       <TitleRow icon={video ? <Film /> : <Picture />} name={p.name}>
-        <Badges p={p} stale={isStale(freshness) && !busy} liked={liked} />
+        <Badges p={p} stale={busy ? null : staleWhy(freshness)} liked={liked} />
       </TitleRow>
       <div
         className={`card2d-stack${dropHue ? ' drop' : ''}`}
@@ -272,7 +291,7 @@ function PictureCardView(props: CardProps) {
                       choosing={choosing}
                     />
                   ) : (
-                    <ControlRow store={store} id={id} recipe={recipe} w={rect.w} choosing={choosing} />
+                    <ControlRow store={store} edit={act.pictureEdit(store, id)} recipe={recipe} w={rect.w} choosing={choosing} />
                   )}
                 </fieldset>
               )}
@@ -296,8 +315,8 @@ function PictureCardView(props: CardProps) {
   )
 }
 
-/** What the title row says about a picture besides its name, each as its own badge. */
-function Badges({ p, stale, liked }: { p: ImageParams; stale: boolean; liked: boolean }) {
+/** What the title row says about a picture besides its name, each as its own badge; `stale` says why it is stale. */
+function Badges({ p, stale, liked }: { p: ImageParams; stale: string | null; liked: boolean }) {
   const cost = p.results[p.current]?.made?.cost
   const steps = p.steps.length
   return (
@@ -310,7 +329,11 @@ function Badges({ p, stale, liked }: { p: ImageParams; stale: boolean; liked: bo
           {steps}
         </span>
       )}
-      {stale && <span className="card2d-tag warn">已改动</span>}
+      {stale && (
+        <span className="card2d-tag warn" title={stale}>
+          已改动
+        </span>
+      )}
       {liked && (
         <span className="card2d-liked" role="img" aria-label="喜欢">
           <Heart filled />
@@ -329,6 +352,215 @@ function Prompt({ p }: { p: ImageParams }) {
 }
 
 export const PictureCard = memo(PictureCardView, sameProps)
+
+/**
+ * The card of a new picture not made yet, where it will be: its picture empty, its description to write, focused, and
+ * the control row and run button of the card it becomes, the settings the inspector would hold in ⚙'s menu. 生成 or
+ * Enter makes it, Esc or 不要这张图 drops it. It is the page's own until made, so a picture nobody went on to write
+ * never reaches the project, its undo or the others on it.
+ */
+export function DraftCard({
+  store,
+  draft,
+  rect,
+  change,
+  create,
+  cancel,
+}: {
+  store: Store
+  draft: Draft
+  /** Where its picture will be, in the world. */
+  rect: Rect
+  change(update: (draft: Draft) => Draft): void
+  /** Makes it, with `start` running it with its own model and each of `others`. */
+  create(start: boolean, others: ModelPick[]): void
+  cancel(): void
+}) {
+  const backend = useStore(store, (s) => s.backend)
+  const doc = useStore(store, (s) => s.doc)
+  const library = useStore(store, (s) => s.models.models)
+  const choosing = useState(false)
+  const { recipe } = draft
+  const runnable = runnableModels(backend)
+  // The model the draft was given, not picked. A draft opened before any model could run, as in the first seconds
+  // after launch, gets the one a new picture would start on once one can; a model the person picked stays, and so
+  // does one a ref names, as a model dragged from the 模型库 that nothing here runs: the card says what it lacks.
+  const given = useRef(recipe.model)
+  const named = recipe.refs.some((r) => r.kind === 'model')
+  const refill = runnable.length > 0 && recipe.model === given.current && !named && !runnable.some((m) => m.id === recipe.model)
+  useEffect(() => {
+    if (!refill) return
+    const { model, tier } = act.newRecipe(store)
+    given.current = model
+    change((d) => ({ ...d, recipe: fitChange(d.recipe, { model, tier }, store.state.backend) }))
+  }, [refill, store, change])
+  const roles = draft.inputs.map((i) => i.role)
+  const edit: act.RecipeEdit = { set: (patch) => change((d) => ({ ...d, recipe: { ...d.recipe, ...patch } })), roles: () => roles }
+  const others = othersOf(draft.also, recipe, backend, roles)
+  const outputs = outputsOf(backend, recipe)
+  const blocked = draftBlocker(backend, recipe)
+  const go = () => {
+    if (!blocked) create(true, others)
+    else if (blocked.fix === 'choose') choosing[1](true)
+    else store.set({ place: placeAt('engine', blocked.plugin) })
+  }
+  const video = recipe.output === 'video'
+  const model = backend.models.find((m) => m.id === recipe.model)
+  const setPrompt = (prompt: string) => edit.set({ prompt })
+  const settings = (
+    <Chip
+      label={
+        <>
+          <Settings />
+          {others.length > 0 && <span className="card2d-value">对比 {others.length}</span>}
+        </>
+      }
+      title="更多设置：不要出现、种子、输入和对比"
+    >
+      {(close) => (
+        <>
+          {outputs.length > 1 && (
+            <MenuGroup name="生成">
+              <OutputItems outputs={outputs} recipe={recipe} set={(patch) => edit.set(fitChange(recipe, patch, backend))} close={close} />
+            </MenuGroup>
+          )}
+          {/* On the card a video's length takes its shape's place, so its shape is set here. */}
+          {video && (
+            <MenuGroup name="比例">
+              <SizeItems model={model} recipe={recipe} set={edit.set} close={close} />
+            </MenuGroup>
+          )}
+          {video && (
+            <MenuGroup name="帧率">
+              <FpsItems model={model} recipe={recipe} set={edit.set} close={close} />
+            </MenuGroup>
+          )}
+          <MenuGroup name="不要出现">
+            <div className="menu-field">
+              <Text
+                className="card2d-field"
+                value={recipe.negative}
+                placeholder="比如：文字、水印"
+                onCommit={(negative) => edit.set({ negative })}
+              />
+            </div>
+          </MenuGroup>
+          <MenuGroup name="种子">
+            <SeedItems recipe={recipe} set={edit.set} lastSeed={undefined} />
+          </MenuGroup>
+          {draft.inputs.length > 0 && (
+            <MenuGroup name="输入">
+              {draft.inputs.map((input) => {
+                const source = readImage(doc.nodes[input.from])
+                const r = source && currentResult(source)
+                const still = r && stillOf(r)
+                const name = source?.name ?? '?'
+                return (
+                  <div key={input.from} className="input-row menu-field">
+                    {still ? <img src={thumbUrl(still)} alt="" /> : <span className="thumb-empty" />}
+                    <span>
+                      {roleName[input.role]} · {name}
+                    </span>
+                    <CancelButton
+                      small
+                      label={`断开「${name}」`}
+                      onClick={() => change((d) => ({ ...d, inputs: d.inputs.filter((x) => x.from !== input.from) }))}
+                    />
+                  </div>
+                )
+              })}
+            </MenuGroup>
+          )}
+          <MenuGroup name="对比">
+            <CompareMenu
+              backend={backend}
+              recipe={recipe}
+              roles={roles}
+              also={others}
+              toggle={(pick) =>
+                change((d) => ({
+                  ...d,
+                  also: others.some((o) => o.model === pick.model && o.tier === pick.tier)
+                    ? others.filter((o) => o.model !== pick.model || o.tier !== pick.tier)
+                    : [...others, pick],
+                }))
+              }
+            />
+          </MenuGroup>
+        </>
+      )}
+    </Chip>
+  )
+  return (
+    <div className="card2d selected draft-card" data-tier="full" style={placed(rect, 'full')}>
+      <TitleRow icon={video ? <Film /> : <Picture />} name={video ? '新视频' : '新图'}>
+        <button className="card2d-icon card2d-drop" aria-label="不要这张图 Esc" data-tip="不要这张图 Esc" onClick={cancel}>
+          <Close />
+        </button>
+      </TitleRow>
+      <div className="card2d-stack">
+        <div className="card2d-box">
+          <div className="card2d-media" style={{ height: rect.h }}>
+            <span className="card2d-empty">
+              {video ? <Film /> : <Picture />}
+              <span>描述你想要的画面</span>
+            </span>
+          </div>
+          <div className="card2d-body">
+            <div className="card2d-line">
+              <Text
+                className="card2d-field"
+                value={recipe.prompt}
+                placeholder="描述这张图，回车生成"
+                autoFocus
+                onCommit={setPrompt}
+                onSubmit={go}
+                onEscape={cancel}
+              />
+            </div>
+            <Triggers
+              words={recipeTriggers(offersFor(backend, recipe.model).loras, library, recipe.loras)}
+              prompt={recipe.prompt}
+              latestPrompt={() => recipe.prompt}
+              setPrompt={setPrompt}
+            />
+            <div className="card2d-controls">
+              <ControlRow
+                store={store}
+                edit={edit}
+                recipe={recipe}
+                w={rect.w}
+                run={<DraftGo store={store} recipe={recipe} blocked={blocked} go={go} />}
+                choosing={choosing}
+                settings={settings}
+              />
+            </div>
+          </div>
+          {/* Its ports end the lines drawn into the draft, which are named after the picture they come from. */}
+          <InputPorts
+            store={store}
+            model={recipe.model}
+            output={recipe.output}
+            h={rect.h}
+            wired={draft.inputs.map((i) => `${i.role}:draft-${i.from}`).join(' ')}
+            takes={null}
+            drop={null}
+          />
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** A titled group of a menu's items. */
+function MenuGroup({ name, children }: { name: string; children: ReactNode }) {
+  return (
+    <div className="menu-group">
+      <div className="menu-head">{name}</div>
+      {children}
+    </div>
+  )
+}
 
 /**
  * The card of a node that is not a picture: a plugin's, whose page module draws it in the card by its type's id, or one
