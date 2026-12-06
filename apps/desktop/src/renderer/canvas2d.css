@@ -1738,7 +1738,8 @@
 
 /*
  * Flattening into the editor, the groups slide out past the window's edges as the camera untilts: the inputs and their
- * wires to the left, the older results to the right and back, the bottom row down. Esc slides them back in.
+ * wires to the left, the older results to the right and back, the plugins' cards down. The steps stay: the editor's
+ * timeline takes their place along the bottom. Esc slides them back in.
  */
 .focus-wires,
 .focus-card {
@@ -1753,8 +1754,19 @@
   translate: var(--away) 0 calc(-1 * var(--away));
 }
 
-.focus-scene.leaving :is(.focus-card.step, .focus-card.plugin) {
+.focus-scene.leaving .focus-card.plugin {
   translate: 0 var(--away);
+}
+
+/* The timeline is the focus view's 加工 row laid flat along the bottom: it rises into place, a move without a fade. */
+:root[data-canvas2d] .edit-bar {
+  animation-name: edit-rise-flat;
+}
+
+@keyframes edit-rise-flat {
+  from {
+    translate: 0 40px;
+  }
 }
 
 .focus-wires path {
@@ -1815,9 +1827,47 @@
   background: oklch(var(--sr-line-lit) var(--hue));
 }
 
-.focus-card.result .focus-tab {
-  left: auto;
+/*
+ * An older result's exposed corner, the top right the cards in front leave showing: the chips for what it was made with
+ * differently, then on the chosen one its number.
+ */
+.focus-corner {
+  position: absolute;
   right: 12px;
+  bottom: 100%;
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.focus-corner .focus-tab {
+  position: static;
+}
+
+.focus-diffs {
+  display: flex;
+  gap: 3px;
+  margin-bottom: 4px;
+}
+
+.focus-diff {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border-radius: 6px;
+  background: var(--sr-chip);
+  color: var(--sr-t2);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.focus-diff svg {
+  width: 13px;
+  height: 13px;
 }
 
 .focus-card.plugin .focus-tab {
@@ -1891,6 +1941,54 @@
     inset: -24px;
     border-radius: 36px;
   }
+}
+
+/* An older result's recipe, to read: a field it was made with differently is marked, its values then and now on hover. */
+.inspector-recipe {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 16px;
+}
+
+.inspector-made {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.inspector-made.wide {
+  grid-column: 1 / -1;
+}
+
+.inspector-made.differs {
+  margin: -3px -6px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: color-mix(in oklch, var(--sr-star) 14%, transparent);
+  box-shadow: inset 2px 0 var(--sr-star);
+}
+
+.inspector-step-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* A step's panel from the editor, in the inspector: its section is its frame, and the inspector's header its name. */
+.inspector .step-panel {
+  position: static;
+  width: auto;
+  max-height: none;
+  background: none;
+  box-shadow: none;
+}
+
+.inspector .step-panel h3 {
+  display: none;
+}
+
+/* While a picture is edited, the inspector stops above the timeline along the bottom. */
+.canvas.editing ~ .inspector {
+  max-height: calc(100% - 60px - 156px);
 }
 
 /* The groups of the focus view along the bottom: a key, a name and a count each. */

@@ -12,21 +12,23 @@ import {
 } from 'react'
 import * as act from '../../actions'
 import { api } from '../../bridge'
+import { motionOff } from '../../motion'
 import { isNarrow } from '../../narrow'
-import type { Store } from '../../store'
+import { useStore, type Store } from '../../store'
 import { centreIn, fitInto, type Camera, type Rect, type Viewport } from '../camera'
-import { editable, moveStep, padOf, type StepKinds } from '../EditLayer'
+import { editable, moveStep, newStep, padOf, railTool, stepForTool, taskBlocker, type StepKinds } from '../EditLayer'
 import { besides } from '../geometry'
 import type { NodeActions } from '../ImageNode'
+import { chooseMaskMode } from '../MaskTool'
 import type { Picture } from '../layers/NodesLayer'
+import { FOCUS_SWING, swingOver, type Swing } from '../flight'
 import type { View } from '../view'
 import type { DraftState } from './useDraft'
 
 /** Room, in px, the editing layer keeps for its timeline below the picture and the step's settings beside it. */
 const EDIT_BOTTOM = 150
 const EDIT_SIDE = 380
-/** How long, in ms, the 2D canvas's camera takes to fly into a picture's focus view and tilt, and to flatten it to edit. */
-const FOCUS_MS = 600
+/** How long, in ms, the 2D canvas's camera takes to flatten a picture's focus view to edit it, and to go back. */
 const FLATTEN_MS = 420
 /** Room, in px, kept around a picture brought above the docked bar on a phone, and the least room worth bringing it to. */
 const NARROW_MARGIN = 16
@@ -37,6 +39,13 @@ const NARROW_ROOM = 96
  * too, so the picture never moves when a step is chosen and stays the middle of the window.
  */
 const editArea = ({ w, h }: Viewport): Rect => ({ x: EDIT_SIDE, y: 40, w: w - 2 * EDIT_SIDE, h: h - EDIT_BOTTOM - 72 })
+
+/**
+ * How the 2D canvas's camera swings into a focus view: it flies and tilts, or, with the 3D view off or motion reduced
+ * (which keep the view flat, FocusScene.tsx), only flies.
+ */
+const focusSwing = (store: Store): Swing =>
+  store.state.preferences.depthView && !motionOff() ? FOCUS_SWING : { fly: FOCUS_SWING.fly, tilt: 0 }
 
 /**
  * The picture being edited on its own (the third layer), the step chosen on its timeline, whether its other side is held
@@ -115,7 +124,7 @@ export function useEditMode(m: EditMode) {
       // The 2D canvas looks into any picture, flat with the 3D view off; its settings are the inspector's.
       if (preferences.canvas2d && !isNarrow()) {
         setSelection(new Set([id]))
-        view.openDepth(id, 0, FOCUS_MS)
+        view.openFocus(id, focusSwing(store))
         return
       }
       if (!readImage(store.state.doc.nodes[id])?.recipe) return
@@ -167,8 +176,8 @@ export function useEditMode(m: EditMode) {
     }
     // Back into the focus view it came from, from where the camera is; leaving the focus view, even before it is fully
     // open, lands where the canvas was.
-    view.openDepth(e.node, 0, FLATTEN_MS, e.back)
-  }, [view, editingRef, setEditing])
+    view.openFocus(e.node, swingOver(focusSwing(store), FLATTEN_MS), e.back)
+  }, [store, view, editingRef, setEditing])
   /** Shows the edited picture as it is after `step` of its timeline; null for the latest. */
   const chooseStep = useCallback((step: string | null) => setEditing((e) => (e ? { ...e, step, held: false } : e)), [setEditing])
   /** Holds the chosen step's other side up to compare (hold to compare), or lets it go. */
@@ -183,6 +192,26 @@ export function useEditMode(m: EditMode) {
     },
     [store, editingRef],
   )
+
+  // An edit tool of the tool rail chooses the step its tool works on, adding one where the picture has none, and a way
+  // to draw a mask is also the mask tool's mode.
+  const asked = useStore(store, (s) => s.pickTool)
+  useEffect(() => {
+    if (!asked) return
+    store.set({ pickTool: null })
+    const e = editingRef.current
+    const p = e && readImage(store.state.doc.nodes[e.node])
+    const to = e && p && stepForTool(p, e.step, railTool[asked], steps, store.state.backend)
+    if (!e || !p || !to) return
+    if ('add' in to) {
+      const created = newStep(to.add)
+      void act.setSteps(store, e.node, [...p.steps, created])
+      chooseStep(created.id)
+    } else chooseStep(to.choose)
+    if (asked === 'brush' || asked === 'lasso' || asked === 'object') {
+      chooseMaskMode(asked, asked === 'object' ? taskBlocker('segment', store.state.backend) : undefined)
+    }
+  }, [asked, store, editingRef, steps, chooseStep])
 
   // While a step that extends the picture's edges is chosen, the camera keeps the picture and its new border in sight:
   // it glides back as the border grows, and in again when the step is left. Entering edit mode frames the picture

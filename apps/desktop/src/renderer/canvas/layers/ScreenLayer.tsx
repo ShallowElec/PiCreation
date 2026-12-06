@@ -38,6 +38,7 @@ export function ScreenLayer({
   mapPictures,
   mapFrames,
   editing,
+  stepSettings,
   onStep,
   onHold,
   exitEdit,
@@ -71,6 +72,8 @@ export function ScreenLayer({
   mapPictures: MapPicture[]
   mapFrames: MapFrame[]
   editing: { node: string; step: string | null } | null
+  /** The chosen step's settings show over the timeline, where the inspector does not hold them. */
+  stepSettings: boolean
   onStep(step: string | null): void
   onHold(held: boolean): void
   exitEdit(): void
@@ -125,7 +128,17 @@ export function ScreenLayer({
         )}
       </Mount>
       <Mount id="canvas.screen.bottom" store={store}>
-        {editing && <EditBar store={store} id={editing.node} step={editing.step} onStep={onStep} onHold={onHold} onExit={exitEdit} />}
+        {editing && (
+          <EditBar
+            store={store}
+            id={editing.node}
+            step={editing.step}
+            settings={stepSettings}
+            onStep={onStep}
+            onHold={onHold}
+            onExit={exitEdit}
+          />
+        )}
       </Mount>
       <Mount id="canvas.screen.stage" store={store}>
         {comparing && <CompareView store={store} ids={comparing} viewport={view.viewport} from={onScreen} onClose={closeCompare} />}
