@@ -103,6 +103,7 @@ it('from anywhere on the canvas lists the nodes, the models that run, the steps,
   expect(names(rows({ from: 'canvas' }))).toEqual([
     '新图片',
     '新视频',
+    '文本',
     '画框',
     '导入图片…',
     '便签',

@@ -1,9 +1,10 @@
 /**
  * The tag in the middle of a line: what the line does, in the role's colour, and how strongly when that can be set.
- * Opened, it changes the role, sets the strength, or takes the line away.
+ * Opened, it changes the role, sets the strength, or takes the line away; a text's line, which has no role to change
+ * to, is only taken away.
  */
 import { memo, type CSSProperties } from 'react'
-import { readImage, roleName, rolesFor, type Role } from '@picreation/kernel/shared/image'
+import { PROMPT, readImage, roleName, rolesFor, type Role, type Socket } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { useStore, type Store } from '../store'
@@ -30,7 +31,7 @@ export const EdgeChip = memo(function EdgeChip({
 }: {
   store: Store
   id: string
-  role: Role
+  role: Socket
   to: string
   x: number
   y: number
@@ -45,15 +46,15 @@ export const EdgeChip = memo(function EdgeChip({
       <Chip
         label={
           <>
-            {roleName[role]}
+            {role === PROMPT ? '文本' : roleName[role]}
             {strength !== undefined && <span className="edge-strength">{fixed2(strength)}</span>}
           </>
         }
-        title="这条线：换作用、调强度、断开"
+        title={role === PROMPT ? '这条线：断开' : '这条线：换作用、调强度、断开'}
       >
         {(close) => (
           <>
-            {rolesFor(recipe?.output ?? 'image').map((r) => (
+            {(role === PROMPT ? [] : rolesFor(recipe?.output ?? 'image')).map((r) => (
               <MenuItem
                 key={r}
                 picked={r === role}

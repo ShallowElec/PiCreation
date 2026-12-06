@@ -1,6 +1,7 @@
 /** Sending commands to the kernel and saying what went wrong, plus the graph edits that are one command each. */
 import type { Actor, Outcome, ProjectDocument, Undone } from '@picreation/core'
-import { connectBlocker, nameFromPrompt, OUT, readImage, type Recipe, type Role } from '@picreation/kernel/shared/image'
+import { connectBlocker, nameFromPrompt, OUT, readImage, type Recipe, type Socket } from '@picreation/kernel/shared/image'
+import { readText, TEXT_OUT } from '@picreation/kernel/shared/text'
 import type { Preferences, Settings } from '@picreation/kernel/shared/api'
 import type { Presence } from '@picreation/kernel/shared/auth'
 import type { Declined, UndoOutcome } from '@picreation/kernel/shared/calls/document'
@@ -136,13 +137,15 @@ export const createdId = (outcome: Outcome | Declined): string | null => {
   return typeof result.id === 'string' ? result.id : null
 }
 
-export async function connect(store: Store, from: string, to: string, role: Role): Promise<void> {
+/** Connects picture or text `from` to picture `to` at `role`, or says why it cannot. */
+export async function connect(store: Store, from: string, to: string, role: Socket): Promise<void> {
   const blocker = connectBlocker(store.state.doc, from, to, role, store.state.backend)
   if (blocker) {
     toast(blocker)
     return
   }
-  await sendSeen(store, 'edge.connect', { from: { node: from, port: OUT }, to: { node: to, port: role } })
+  const out = readText(store.state.doc.nodes[from]) ? TEXT_OUT : OUT
+  await sendSeen(store, 'edge.connect', { from: { node: from, port: out }, to: { node: to, port: role } })
 }
 
 export const disconnect = (store: Store, edge: string) => sendSeen(store, 'edge.disconnect', { id: edge })
@@ -169,7 +172,7 @@ export async function setSteps(store: Store, id: string, steps: Step[]): Promise
 export const chooseVariant = (id: string, step: string, variant: number) => send('image.chooseVariant', { id, step, variant })
 
 /** Moves line `edge` to arrive at picture `to` in `role`; the picture it comes from stays. */
-export async function rewire(store: Store, edge: string, to: string, role: Role): Promise<void> {
+export async function rewire(store: Store, edge: string, to: string, role: Socket): Promise<void> {
   const from = store.state.doc.edges[edge]?.from.node
   if (!from) return
   const blocker = connectBlocker(store.state.doc, from, to, role, store.state.backend, edge)

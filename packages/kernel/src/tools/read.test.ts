@@ -12,7 +12,8 @@ import { Project } from '../project'
 import { Session, type SessionBackends } from '../session'
 import type { BackendInfo, BackendModel } from '../shared/api'
 import { FRAME } from '../shared/frame'
-import { IMAGE, type ImageParams, type Recipe, type Result } from '../shared/image'
+import { IMAGE, PROMPT, type ImageParams, type Recipe, type Result } from '../shared/image'
+import { TEXT, TEXT_OUT } from '../shared/text'
 import type { ClientView } from '../shared/view'
 import { SpendGate } from '../spend'
 import { Views } from '../views'
@@ -298,6 +299,23 @@ describe('inspect_item', () => {
     const shown = await call('inspect_item', { item: sourceHandle, images: true })
     const meta = await sharp(Buffer.from(shown.images?.[0]?.data ?? '', 'base64')).metadata()
     expect([shown.images?.[0]?.asset, meta.format, meta.width, meta.height]).toEqual([asset, 'webp', 1024, 512])
+  })
+
+  it("gives a picture a text feeds the text's description, saying where it comes from", async () => {
+    const target = add(IMAGE, 400, 0, picture('灯塔', recipe('雾中灯塔', 'moss-image-sft', 7)))
+    const text = add(TEXT, 0, 0, { name: '文本 1', text: '雪中灯塔' })
+    session.execute(
+      { command: 'edge.connect', args: { from: { node: text, port: TEXT_OUT }, to: { node: target, port: PROMPT } } },
+      undefined,
+    )
+    const call = tools(VIEW)
+    const line = (await call('canvas_view')).text.split('\n').find((l) => l.includes('「灯塔」')) ?? ''
+    const { text: full } = await call('inspect_item', { item: /^(p\d+)/.exec(line)?.[1] })
+    expect([
+      line.includes('prompt from text 「文本 1」: 雪中灯塔'),
+      full.includes('"prompt":"雪中灯塔"'),
+      full.includes('雾中灯塔'),
+    ]).toEqual([true, true, false])
   })
 })
 

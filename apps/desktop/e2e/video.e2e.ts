@@ -17,6 +17,9 @@ test('makes a short video from a picture connected as its first frame, plays and
       dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [path] })
     }, folder)
     const window = await app.firstWindow()
+    // Wide enough that the video's card, once the pan has brought its ports clear of the inspector, still leaves a line between it and the picture.
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 900))
+    await expect.poll(() => window.evaluate(() => innerWidth)).toBe(1440)
     // Left of the inspector, which the one selected opens along the right edge.
     await makePicture(window, [0.18, 0.45], '海边的灯塔')
     const picture = node(window, '海边的灯塔')

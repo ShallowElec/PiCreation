@@ -1,4 +1,4 @@
-import type { Role } from '@picreation/kernel/shared/image'
+import type { Socket } from '@picreation/kernel/shared/image'
 import { expect, it } from 'vitest'
 import type { Camera, Rect } from './camera'
 import type { Line } from './wires'
@@ -15,15 +15,23 @@ import {
   type WireState,
 } from './wires'
 
-/** Card `b` at 400,0, 320 by 240, taking a reference, a picture to redraw and a layout; its ports sit at x 386. */
-const b: PortTarget = { id: 'b', rect: { x: 400, y: 0, w: 320, h: 240 }, ports: ['reference', 'init', 'control'] }
-const portOf = (role: Role) => inputPort(b.rect, role)
+/** Card `b` at 400,0, 320 by 240, taking a reference, a picture to redraw, a layout and a description; its ports sit at x 386. */
+const b: PortTarget = { id: 'b', rect: { x: 400, y: 0, w: 320, h: 240 }, ports: ['reference', 'init', 'control', 'prompt'] }
+const portOf = (role: Socket) => inputPort(b.rect, role)
 const every = () => true
 
 it.each<
-  [string, { x: number; y: number }, number, (id: string, role: Role) => boolean, string | null, { target: string | null; zone: Role }]
+  [string, { x: number; y: number }, number, (id: string, role: Socket) => boolean, string | null, { target: string | null; zone: Socket }]
 >([
   ['on the nearest port it may take', { x: 380, y: portOf('init').y + 10 }, 1, every, null, { target: 'b', zone: 'init' }],
+  [
+    'below the lowest port, the description’s, within reach of it',
+    { x: 386, y: portOf('prompt').y + 30 },
+    1,
+    (_, r) => r === 'prompt',
+    null,
+    { target: 'b', zone: 'prompt' },
+  ],
   [
     'past the port it may not take, on the next one in reach',
     portOf('init'),
@@ -94,7 +102,7 @@ it.each([
 
 /** Picture `a` at the origin feeding card `b` as a reference, and picture `c` feeding it a layout. */
 const rects: Record<string, Rect> = { a: { x: 0, y: 0, w: 200, h: 240 }, b: b.rect, c: { x: 0, y: 1000, w: 200, h: 240 } }
-const line = (id: string, from: string, role: Role, real = true): Line => ({
+const line = (id: string, from: string, role: Socket, real = true): Line => ({
   id,
   from,
   to: 'b',

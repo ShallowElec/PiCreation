@@ -1,12 +1,12 @@
-import { roles, type Role } from '@picreation/kernel/shared/image'
+import { sockets, type Socket } from '@picreation/kernel/shared/image'
 import { useEffect, useState, type MouseEvent, type PointerEvent, type RefObject } from 'react'
 import * as act from '../../actions'
 import type { Store } from '../../store'
 
-/** An input port of a card: the picture's node and the role it takes there. */
+/** An input port of a card: the picture's node and the role it takes there, or its description. */
 export interface Port {
   node: string
-  role: Role
+  role: Socket
 }
 
 /**
@@ -38,7 +38,7 @@ export function usePortPick(store: Store, space: RefObject<boolean>, mayEdit: bo
     click(e: MouseEvent) {
       const port = (e.target as Element).closest('[data-port-in]')
       const node = port?.closest('[data-node]')?.getAttribute('data-node')
-      const role = roles.find((r) => r === port?.getAttribute('data-port-in'))
+      const role = sockets.find((r) => r === port?.getAttribute('data-port-in'))
       if (node && role && mayEdit) setOpen({ node, role })
     },
     /**

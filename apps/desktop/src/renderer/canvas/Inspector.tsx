@@ -17,6 +17,8 @@ import {
   money,
   offersFor,
   placeOf,
+  promptSource,
+  runRecipe,
   readImage,
   roleName,
   stepChain,
@@ -34,7 +36,18 @@ import { modelTitle, tierName } from '../labels'
 import { useEditSteps, useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { CountBadge, Stat } from '../ui/labels'
-import { ModelChoice, PlaceChoice, PromptField, ResultsStrip, RunAll, RunGo, runOrFix, RunSummary, type CardActions } from './CardControls'
+import {
+  ModelChoice,
+  PlaceChoice,
+  PromptField,
+  PromptFrom,
+  ResultsStrip,
+  RunAll,
+  RunGo,
+  runOrFix,
+  RunSummary,
+  type CardActions,
+} from './CardControls'
 import { Chip, Field, Text } from './controls'
 import { differences, diffLine } from './differences'
 import { StepInspector } from './EditLayer'
@@ -334,19 +347,27 @@ function RecipeSections({
   const blocked = runBlocker(backend, recipe.model)
   const outputs = outputsOf(backend, recipe)
   const roles = inputEdges(doc, id).map((e) => e.role)
+  // A text that gives the picture its description takes the place of its own, which stays under it.
+  const from = promptSource(doc, id)?.edge.id
   const video = recipe.output === 'video'
   const unit = video ? '段' : '张'
   const field = (label: string, chip: ReactNode) => <Field label={label}>{chip}</Field>
   return (
     <>
       <Section store={store} name="描述" locked={locked}>
-        <PromptField store={store} id={id} recipe={recipe} {...(go ? { run: go } : {})} />
-        <Triggers
-          words={recipeTriggers(offersFor(backend, recipe.model).loras, library, recipe.loras)}
-          prompt={recipe.prompt}
-          latestPrompt={() => act.latestPrompt(store, id)}
-          setPrompt={(prompt) => set({ prompt })}
-        />
+        {from ? (
+          <PromptFrom store={store} edge={from} mayEdit={!locked} />
+        ) : (
+          <>
+            <PromptField store={store} id={id} recipe={recipe} {...(go ? { run: go } : {})} />
+            <Triggers
+              words={recipeTriggers(offersFor(backend, recipe.model).loras, library, recipe.loras)}
+              prompt={recipe.prompt}
+              latestPrompt={() => act.latestPrompt(store, id)}
+              setPrompt={(prompt) => set({ prompt })}
+            />
+          </>
+        )}
         {field('不要出现', <Text value={recipe.negative} placeholder="比如：文字、水印" onCommit={(negative) => set({ negative })} />)}
       </Section>
       <Section store={store} name="模型" locked={locked}>
@@ -451,7 +472,10 @@ function RecipeSections({
         >
           扫描
         </button>
-        {sweeping[0] && <SweepFields store={store} id={id} recipe={recipe} backend={backend} roles={roles} create={sweep} />}
+        {/* A sweep of a picture a text gives its description varies the text's description, which each cell then holds as its own. */}
+        {sweeping[0] && (
+          <SweepFields store={store} id={id} recipe={runRecipe(doc, id, recipe)} backend={backend} roles={roles} create={sweep} />
+        )}
       </Section>
     </>
   )

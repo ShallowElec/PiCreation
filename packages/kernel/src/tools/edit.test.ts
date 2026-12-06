@@ -15,7 +15,8 @@ import { Session, type SessionBackends } from '../session'
 import type { Contribution } from '../shared/api'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import { FRAME } from '../shared/frame'
-import { defaultRecipe, IMAGE, OUT, readImage, type Offering } from '../shared/image'
+import { defaultRecipe, IMAGE, OUT, PROMPT, readImage, type Offering } from '../shared/image'
+import { TEXT, TEXT_OUT } from '../shared/text'
 import { tidyMoves, type TidyTarget } from '../shared/tidy'
 import type { ClientView, ViewCommand } from '../shared/view'
 import { undoAsking } from '../undo'
@@ -285,6 +286,17 @@ describe('edit tools', () => {
     await call('inspect_item', { item: 'p1' })
     await call('edit_recipes', { items: ['p1'], prompt: { set: '夜里的灯塔' } })
     expect(picture(first!)?.recipe).toMatchObject({ prompt: '夜里的灯塔', loras: [{ id: 'ink', strength: 1 }] })
+  })
+
+  it('refuses to change the description of a picture a text feeds, as the picture is drawn from the text', async () => {
+    const { call, user } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    const [first] = pictureIds()
+    const text = user('node.create', { type: TEXT, position: { x: -400, y: 0 }, params: { name: '文本 1', text: '雪中灯塔' } }).id
+    user('edge.connect', { from: { node: text, port: TEXT_OUT }, to: { node: first, port: PROMPT } })
+    await call('inspect_item', { item: 'p1' })
+    const result = await call('edit_recipes', { items: ['p1'], prompt: { set: '夜里的灯塔' } })
+    expect([result.isError, result.text.includes('文本 1'), picture(first!)?.recipe?.prompt]).toEqual([true, true, '灯塔'])
   })
 
   it('drops the ref to the model a recipe had when the agent picks another', async () => {

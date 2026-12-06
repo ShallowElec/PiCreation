@@ -1,6 +1,16 @@
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import { assetUrl, type BackendInfo, type Contribution, type RunState } from '@picreation/kernel/shared/api'
-import { connectBlocker, freshness, roles, rolesFor, shownResult, type ImageParams, type Role } from '@picreation/kernel/shared/image'
+import {
+  connectBlocker,
+  freshness,
+  shownResult,
+  sockets,
+  socketsFor,
+  type ImageParams,
+  type Role,
+  type Socket,
+} from '@picreation/kernel/shared/image'
+import { TEXT } from '@picreation/kernel/shared/text'
 import { steppedWidth, THUMB_WIDTHS } from '@picreation/kernel/shared/thumbs'
 import { memo, useEffect, useLayoutEffect, useMemo, type ComponentProps } from 'react'
 import { useStore, type Store } from '../../store'
@@ -11,7 +21,7 @@ import type { CardActions } from '../CardControls'
 import { ImageNode, type DropZones } from '../ImageNode'
 import { lodOf, type CardTiers } from '../lod'
 import { MissingNode, NodeBoundary } from '../MissingNode'
-import { OtherCard, PictureCard } from '../NodeCard'
+import { OtherCard, PictureCard, TextCard } from '../NodeCard'
 import { resolveNodeType } from '../nodeTypes'
 import { useView, type Pulse, type View } from '../view'
 import { inputsByNode } from '../wires'
@@ -107,9 +117,9 @@ export function NodesLayer({
   actions: CardActions
   /** The picture being edited on its own. */
   editing: string | null
-  link: { from: string; target: string | null; zone: Role; rewire?: string } | null
-  /** An empty port of `node` picking, on the canvas, the picture to feed it in `role`. */
-  picking: { node: string; role: Role } | null
+  link: { from: string; target: string | null; zone: Socket; rewire?: string } | null
+  /** An empty port of `node` picking, on the canvas, the picture or text to feed it in `role`. */
+  picking: { node: string; role: Socket } | null
   dropping: Dropping | null
   /** A picture is being made on this machine's GPU: the veils stand still. */
   quiet: boolean
@@ -125,16 +135,15 @@ export function NodesLayer({
       ? {
           zone: link.zone,
           blockers: Object.fromEntries(
-            roles.map((r) => [r, connectBlocker(doc, link.from, link.target ?? '', r, backend, link.rewire)]),
-          ) as Record<Role, string | null>,
+            sockets.map((r) => [r, connectBlocker(doc, link.from, link.target ?? '', r, backend, link.rewire)]),
+          ) as Record<Socket, string | null>,
         }
       : dropping?.into
         ? {
             zone: dropping.into.zone,
-            blockers: Object.fromEntries(roles.map((r) => [r, connectBlocker(doc, null, dropping.into?.node ?? '', r, backend)])) as Record<
-              Role,
-              string | null
-            >,
+            blockers: Object.fromEntries(
+              sockets.map((r) => [r, connectBlocker(doc, null, dropping.into?.node ?? '', r, backend)]),
+            ) as Record<Socket, string | null>,
           }
         : null
   const zonesOn = link?.target ?? dropping?.into?.node ?? null
@@ -153,7 +162,7 @@ export function NodesLayer({
   const takes = useMemo(() => {
     if (drawnFrom === undefined) return null
     const on = (id: string, p: ImageParams) =>
-      p.recipe ? rolesFor(p.recipe.output).filter((r) => !connectBlocker(doc, drawnFrom, id, r, backend, rewired)) : []
+      p.recipe ? socketsFor(p.recipe.output).filter((r) => !connectBlocker(doc, drawnFrom, id, r, backend, rewired)) : []
     return new Map(items.map(({ node, p }) => [node.id, on(node.id, p).join(' ')]))
   }, [drawnFrom, rewired, items, doc, backend])
   const sources = useMemo(
@@ -249,6 +258,18 @@ export function NodesLayer({
       {cards.map(({ node }) => {
         if (hidden.has(node.id)) return null
         const rect = rectOf(node.id)
+        if (rect && node.type === TEXT)
+          return (
+            <TextCard
+              key={node.id}
+              store={store}
+              id={node.id}
+              rect={rect}
+              tier={tiers.draw(node.id, rect.w * settled, selected.has(node.id))}
+              selected={selected.has(node.id)}
+              feeds={feeding.has(node.id)}
+            />
+          )
         return (
           rect && (
             <OtherCard

@@ -63,6 +63,7 @@ type AddAction =
   /** A new picture or video, with `model` when given, fed by the wire or feeding the port it opened from. */
   | { do: 'picture'; output: MediaKind; model?: string }
   | { do: 'frame' }
+  | { do: 'text' }
   | { do: 'import' }
   /** A node of a plugin's `type`. */
   | { do: 'node'; type: string }
@@ -81,7 +82,7 @@ export interface AddRow {
   section: Exclude<Section, 'recent'>
   name: string
   /** What its tile is tinted and drawn as. */
-  tile: 'image' | 'video' | 'frame' | 'plugin' | 'step' | 'command' | 'paste'
+  tile: 'image' | 'video' | 'text' | 'frame' | 'plugin' | 'step' | 'command' | 'paste'
   /** The chip besides 全部 that lists it, if any. */
   category?: Category
   /** Its key, at the right. */
@@ -221,10 +222,19 @@ function nodeRows(s: AddSources): AddRow[] {
       action: { do: 'picture', output: 'video', ...(video ? { model: video } : {}) },
       about: { text: '从描述或图片生成一段视频' },
     },
-    // A wire's picture feeds a picture; a frame, a file or a plugin's node takes no wire.
+    // A wire's picture feeds a picture; a text, a frame, a file or a plugin's node takes no wire.
     ...(s.from.from === 'output'
       ? []
       : [
+          {
+            key: 'node:text',
+            section: 'nodes',
+            name: '文本',
+            tile: 'text',
+            category: 'text',
+            action: { do: 'text' },
+            about: { text: '写一段描述，连到几张图的「文本」插口，它们都用它作描述' },
+          } satisfies AddRow,
           {
             key: 'node:frame',
             section: 'nodes',
