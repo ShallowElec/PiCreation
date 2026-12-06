@@ -25,6 +25,9 @@ import type { DraftState } from './useDraft'
 /** Room, in px, the editing layer keeps for its timeline below the picture and the step's settings beside it. */
 const EDIT_BOTTOM = 150
 const EDIT_SIDE = 380
+/** How long, in ms, the 2D canvas's camera takes to fly into a picture's focus view and tilt, and to flatten it to edit. */
+const FOCUS_MS = 600
+const FLATTEN_MS = 420
 /** Room, in px, kept around a picture brought above the docked bar on a phone, and the least room worth bringing it to. */
 const NARROW_MARGIN = 16
 const NARROW_ROOM = 96
@@ -44,6 +47,8 @@ interface Editing {
   step: string | null
   held: boolean
   back: Camera
+  /** It was opened from the picture's focus view, which leaving it goes back to. */
+  focused?: boolean
 }
 
 interface EditingState {
@@ -106,25 +111,40 @@ export function useEditMode(m: EditMode) {
   const [details, setDetails] = useState<{ id: string; tab: number | null }>({ id: '', tab: null })
   const openDepth = useCallback(
     (id: string) => {
+      const { preferences } = store.state
+      // The 2D canvas looks into any picture, flat with the 3D view off; its settings are the inspector's.
+      if (preferences.canvas2d && !isNarrow()) {
+        setSelection(new Set([id]))
+        view.openDepth(id, 0, FOCUS_MS)
+        return
+      }
       if (!readImage(store.state.doc.nodes[id])?.recipe) return
       // A phone's screen has no room for the stack beside its cards, so there the details are always the bar's tabs.
-      if (store.state.preferences.depthView && !isNarrow()) view.openDepth(id, 1)
+      if (preferences.depthView && !isNarrow()) view.openDepth(id, 1)
       else setDetails((d) => ({ id, tab: d.id === id ? (d.tab ?? 1) : 1 }))
     },
-    [store, view],
+    [store, view, setSelection],
   )
   /**
-   * Pushes the camera into picture `id` until it fills the window above the timeline, and opens its timeline; nothing
-   * for one no step can edit, which it returns false for.
+   * Pushes the camera into picture `id` until it fills the window above the timeline, and opens its timeline at `step`;
+   * nothing for one no step can edit, which it returns false for. From the picture's focus view the camera untilts on
+   * its way there, as the focus view flattens into the editor.
    */
   const enterEdit = useCallback(
-    (id: string) => {
+    (id: string, step: string | null = null) => {
       const item = itemsRef.current.get(id)
       if (!item || !editable(item.p, steps)) return false
-      const { rect } = item
+      const target = fitInto(item.rect, editArea(view.viewport))
+      const focused = view.open?.node === id
       setSelection(new Set([id]))
-      setEditing({ node: id, step: null, held: false, back: view.camera })
-      view.glide(fitInto(rect, editArea(view.viewport)), 420)
+      // The camera behind the focus view is the canvas's as it was before; that is where leaving both goes back to.
+      setEditing({ node: id, step, held: false, back: view.open?.back ?? view.camera, focused })
+      if (focused) {
+        // Fully open, the focus view shows the same whatever the flat camera is, so the camera moves there unseen and the
+        // focus view closes onto it.
+        view.setCamera(target)
+        view.closeDepth(FLATTEN_MS, true, target)
+      } else view.glide(target, FLATTEN_MS)
       return true
     },
     [view, itemsRef, setSelection, setEditing, steps],
@@ -141,7 +161,13 @@ export function useEditMode(m: EditMode) {
     const e = editingRef.current
     if (!e) return
     setEditing(null)
-    view.glide(e.back, 420)
+    if (!e.focused) {
+      view.glide(e.back, FLATTEN_MS)
+      return
+    }
+    // Back into the focus view it came from, from where the camera is; leaving the focus view, even before it is fully
+    // open, lands where the canvas was.
+    view.openDepth(e.node, 0, FLATTEN_MS, e.back)
   }, [view, editingRef, setEditing])
   /** Shows the edited picture as it is after `step` of its timeline; null for the latest. */
   const chooseStep = useCallback((step: string | null) => setEditing((e) => (e ? { ...e, step, held: false } : e)), [setEditing])

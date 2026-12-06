@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { centreIn, fit, fitInto, MAX_ZOOM, pinch, toScreen, toWorld, worldTransform, zoomAt } from './camera'
+import { centreIn, fit, fitInto, focusSwing, MAX_ZOOM, pinch, toScreen, toWorld, worldTransform, zoomAt } from './camera'
 
 describe('zoomAt', () => {
   it('keeps the world point under the cursor where it is', () => {
@@ -82,6 +82,21 @@ describe('worldTransform', () => {
     expect(worldTransform(cam, { w: 1600, h: 1000 }, { rect, depth: 0, focus: 1, count: 5 })).toBe(
       worldTransform(cam, { w: 1600, h: 1000 }),
     )
+  })
+})
+
+describe('focusSwing', () => {
+  // The focus view opens from where the canvas is and lands on its own camera, so neither end jumps.
+  it.each([
+    ['starts at the canvas’s camera', 0, { x: 160, y: 320, z: 0.5 }],
+    ['ends at the focus view’s camera', 1, { x: 1060, y: 520, z: 2 }],
+  ])('%s', (_, e, cam) => {
+    const centre = { x: 300, y: 400 }
+    const from = { x: 10, y: 120, z: 0.5 }
+    const to = { x: 460, y: -280, z: 2 }
+    const { at, z } = focusSwing(from, to, centre, e)
+    expect([at.x, at.y, z]).toEqual([cam.x, cam.y, cam.z])
+    expect(toScreen(e === 0 ? from : to, centre)).toEqual(at)
   })
 })
 

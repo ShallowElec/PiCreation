@@ -1,0 +1,217 @@
+/**
+ * The 2D canvas's focus view (the `canvas2d` preference): one picture looked into, with what made it around it, in
+ * groups. Its inputs stand to the left (输入), its older results recede behind it (历史), and its edit steps and the
+ * plugins' depth cards run along the bottom (加工, then one group each). This module says what each group holds, where
+ * each card sits in the picture's plane, and where the camera looks from; FocusScene.tsx draws it.
+ */
+import type { ProjectDocument } from '@picreation/core'
+import type { Contribution } from '@picreation/kernel/shared/api'
+import { inputEdges, readImage, shownResult, type Role } from '@picreation/kernel/shared/image'
+import { fitInto, type Camera, type Rect, type Viewport } from './camera'
+
+/** One card of a group: what it stands for and its shape, height over width. */
+export type FocusCard = { aspect: number } & (
+  | { kind: 'input'; edge: string; from: string; role: Role }
+  | { kind: 'result'; index: number }
+  | { kind: 'step'; step: string }
+  | { kind: 'plugin'; entry: Contribution<'depthCards'> }
+)
+
+export interface FocusGroup {
+  name: string
+  cards: FocusCard[]
+  /** What the group bar counts: its cards, or for 历史 every older result, shown or not. */
+  count: number
+}
+
+/** The card chosen: a group's place in the bar and the card's in the group. Nothing chosen is the picture itself. */
+export interface FocusChoice {
+  group: number
+  card: number
+}
+
+/** The app's groups, by their place in the bar, which their keys (1, 2, 3) are. */
+export const INPUTS = 0
+export const HISTORY = 1
+export const STEPS = 2
+/** Older results drawn behind the picture; a card after them says how many more there are. */
+const HISTORY_SHOWN = 8
+/** The digits 1–9 choose a group, so the plugins' depth cards fill what the app's three leave. */
+const PLUGIN_GROUPS = 6
+
+const aspectOf = (r: { width: number; height: number } | undefined, fallback: number) => (r ? r.height / r.width : fallback)
+
+/**
+ * The groups of picture `id`: its inputs, its older results newest first, its edit steps, and each of `depthCards`
+ * (those shown in the page's context, in order) as a group of its own. The app's three are always there, empty or not,
+ * so their keys stay put.
+ */
+export function focusGroups(doc: ProjectDocument, id: string, depthCards: readonly Contribution<'depthCards'>[]): FocusGroup[] {
+  const p = readImage(doc.nodes[id])
+  if (!p) return []
+  const own = aspectOf(shownResult(p), 0.75)
+  const inputs: FocusCard[] = inputEdges(doc, id).map(({ edge, role }) => {
+    const source = readImage(doc.nodes[edge.from.node])
+    return { kind: 'input', edge: edge.id, from: edge.from.node, role, aspect: aspectOf(source ? shownResult(source) : undefined, 0.75) }
+  })
+  const older = p.results.flatMap((r, index) => (index === p.current ? [] : [{ kind: 'result' as const, index, aspect: aspectOf(r, own) }]))
+  older.reverse()
+  const steps: FocusCard[] = p.steps.map((s) => ({ kind: 'step', step: s.id, aspect: aspectOf(p.outputs[s.id], own) }))
+  return [
+    { name: '输入', cards: inputs, count: inputs.length },
+    { name: '历史', cards: older.slice(0, HISTORY_SHOWN), count: older.length },
+    { name: '加工', cards: steps, count: steps.length },
+    ...depthCards
+      .slice(0, PLUGIN_GROUPS)
+      .map((entry) => ({ name: entry.data.title, cards: [{ kind: 'plugin' as const, entry, aspect: 0.75 }], count: 0 })),
+  ]
+}
+
+/** What `card` stands for: the same for the same input, result, step or plugin card however the groups change. */
+export function cardKey(card: FocusCard): string {
+  switch (card.kind) {
+    case 'input':
+      return `input ${card.edge}`
+    case 'result':
+      return `result ${card.index}`
+    case 'step':
+      return `step ${card.step}`
+    case 'plugin':
+      return `plugin ${card.entry.plugin} ${card.entry.id}`
+  }
+}
+
+/** Where the card that `key` stands for is in `groups`; null when it is in none of them any more. */
+export function findCard(groups: readonly FocusGroup[], key: string | null): FocusChoice | null {
+  for (const [group, g] of groups.entries()) {
+    const card = key === null ? -1 : g.cards.findIndex((c) => cardKey(c) === key)
+    if (card >= 0) return { group, card }
+  }
+  return null
+}
+
+/** Group `group`'s first card, or the choice as it was when that group has none. */
+export function chooseGroup(groups: readonly FocusGroup[], choice: FocusChoice | null, group: number): FocusChoice | null {
+  return groups[group]?.cards.length ? { group, card: 0 } : choice
+}
+
+/**
+ * The card `by` places on from `choice` in its group, stopping at either end. With nothing chosen, the first card of
+ * group `start`: ←/→ start in 历史, ↑/↓ in 输入.
+ */
+export function stepChoice(groups: readonly FocusGroup[], choice: FocusChoice | null, by: -1 | 1, start: number): FocusChoice | null {
+  if (!choice) return chooseGroup(groups, null, start)
+  const last = (groups[choice.group]?.cards.length ?? 1) - 1
+  return { group: choice.group, card: Math.max(0, Math.min(last, choice.card + by)) }
+}
+
+/**
+ * Which picture's focus view the canvas holds, and how: the one `open` in depth, shown; the one being edited from its
+ * focus view, hidden once the flatten has closed it, with its groups still slid out; else `solo`, the one picture
+ * selected, built ahead and hidden. The scene stays the same through the editor, so Esc slides its groups back in
+ * rather than building it again in place.
+ */
+export function focusState(
+  open: string | null,
+  editing: { node: string; focused?: boolean } | null,
+  solo: string | null,
+): { id: string; open: boolean; leaving: boolean } | null {
+  const id = open ?? (editing ? (editing.focused ? editing.node : null) : solo)
+  return id === null ? null : { id, open: id === open, leaving: editing !== null }
+}
+
+/** A card's place in the world: its box in the picture's plane and how far it stands out of that plane. */
+export interface Placed extends Rect {
+  z: number
+}
+
+export interface FocusLayout {
+  /** Each group's cards, in the groups' and cards' order. */
+  cards: Placed[][]
+  /** The card after the older results drawn that says how many more there are, if there are. */
+  more: Placed | null
+  /** The picture as it was before its steps, at the start of the bottom row while it has steps. */
+  base: Placed | null
+  /** Everything drawn, with the tabs above the cards and the names under the steps: what the camera fits. */
+  bounds: Rect
+}
+
+/** World px, at a picture 420 wide, that the layout is drawn in; it scales with the picture. */
+const UNIT = 420
+const INPUT = { w: 190, left: 270, gap: 44 }
+/** Each older result's offset from the one in front of it, tilted: up and to the right, and back. */
+const FAN = { x: 85, y: -55, z: -130 }
+const ROW = { w: 140, below: 70, pitch: 176, left: -10 }
+/** Flat, the older results are a row of small cards above the picture. */
+const FLAT_HISTORY = { share: 0.3, gap: 20, above: 56 }
+/** Room above a card for its tab, and under a step for its name. */
+const TAB = 30
+const NAME = 28
+
+/** Where each card of `groups` sits around the picture at `rect`: fanned back in 3D when `tilted`, in rows when flat. */
+export function focusLayout(rect: Rect, groups: readonly FocusGroup[], tilted: boolean): FocusLayout {
+  const u = rect.w / UNIT
+  const clampH = (w: number, aspect: number) => w * Math.min(1.3, Math.max(0.5, aspect))
+
+  const inputs = groups[INPUTS]?.cards ?? []
+  const heights = inputs.map((c) => clampH(INPUT.w * u, c.aspect))
+  const column = heights.reduce((a, h) => a + h, 0) + Math.max(0, inputs.length - 1) * INPUT.gap * u
+  let top = rect.y + rect.h / 2 - column / 2
+  const inputCards = heights.map((h) => {
+    const at = { x: rect.x - INPUT.left * u, y: top, w: INPUT.w * u, h, z: tilted ? 10 * u : 0 }
+    top += h + INPUT.gap * u
+    return at
+  })
+
+  const history = groups[HISTORY]
+  const older = history?.cards ?? []
+  const flatW = rect.w * FLAT_HISTORY.share
+  const flatH = Math.max(0, ...older.map((c) => flatW * c.aspect))
+  const olderAt = (i: number, aspect: number): Placed =>
+    tilted
+      ? { x: rect.x + FAN.x * u * (i + 1), y: rect.y + FAN.y * u * (i + 1), w: rect.w, h: rect.w * aspect, z: FAN.z * u * (i + 1) }
+      : {
+          x: rect.x + i * (flatW + FLAT_HISTORY.gap * u),
+          y: rect.y - flatH - FLAT_HISTORY.above * u,
+          w: flatW,
+          h: flatW * aspect,
+          z: 0,
+        }
+  const historyCards = older.map((c, i) => olderAt(i, c.aspect))
+  const more = history && history.count > older.length ? olderAt(older.length, older.at(-1)?.aspect ?? rect.h / rect.w) : null
+
+  const steps = groups[STEPS]?.cards ?? []
+  const rowY = rect.y + rect.h + ROW.below * u
+  const slot = (j: number, aspect: number): Placed => ({
+    x: rect.x + (ROW.left + j * ROW.pitch) * u,
+    y: rowY,
+    w: ROW.w * u,
+    h: clampH(ROW.w * u, aspect),
+    z: tilted ? 20 * u : 0,
+  })
+  const base = steps.length ? slot(0, rect.h / rect.w) : null
+  const first = base ? 1 : 0
+  const stepCards = steps.map((c, j) => slot(first + j, c.aspect))
+  let next = first + steps.length
+  const pluginCards = groups.slice(STEPS + 1).map((g) => g.cards.map((c) => slot(next++, c.aspect)))
+
+  const cards = [inputCards, historyCards, stepCards, ...pluginCards]
+  const drawn = [rect, ...cards.flat(), ...(more ? [more] : []), ...(base ? [base] : [])]
+  const x = Math.min(...drawn.map((r) => r.x))
+  const y = Math.min(...drawn.map((r) => r.y)) - TAB * u
+  const right = Math.max(...drawn.map((r) => r.x + r.w))
+  const bottom = Math.max(...drawn.map((r) => r.y + r.h)) + (base || pluginCards.length ? NAME * u : 0)
+  return { cards, more, base, bounds: { x, y, w: right - x, h: bottom - y } }
+}
+
+/**
+ * The part of the window the focus view fits into: clear of the tool rail at the left, the clusters along the top, the
+ * group bar along the bottom and, while it shows, the inspector at the right, so no card sits under any of them.
+ */
+function focusArea({ w, h }: Viewport, inspector: boolean): Rect {
+  const side = { left: 88, right: inspector ? 368 : 88, top: 72, bottom: 80 }
+  return { x: side.left, y: side.top, w: Math.max(1, w - side.left - side.right), h: Math.max(1, h - side.top - side.bottom) }
+}
+
+/** The flat camera that shows the whole focus view of `bounds` in the free part of the window. */
+export const focusCamera = (bounds: Rect, viewport: Viewport, inspector: boolean): Camera => fitInto(bounds, focusArea(viewport, inspector))

@@ -17,6 +17,7 @@ import { NOTHING, type Scene } from './hooks/useScene'
 import { incoming } from './incoming'
 import type { LibraryState } from './library/Library'
 import { taskBlocker } from './EditLayer'
+import { HISTORY, INPUTS } from './focus'
 import { chooseMaskMode } from './MaskTool'
 import { mapShown } from './minimapModel'
 import type { Navigation } from './navigation'
@@ -144,6 +145,11 @@ interface KeyTargets {
   setEdgeSelected(id: string | null): void
   setSelection(ids: ReadonlySet<string>): void
   focusLayer(i: number): void
+  /**
+   * The 2D canvas's focus view, while one is open: choose group `i`, step `by` through the chosen group's cards (from
+   * group `start` with none chosen), and take the card chosen.
+   */
+  focus: { group(i: number): void; step(by: -1 | 1, start: number): void; use(): void } | null
   runPicture(id: string): void
   openDepth(id: string): void
   /** Opens picture `id` to edit; false when no step can edit it. */
@@ -169,7 +175,7 @@ type KeyHandler = 'handlers' | 'runCommand' | 'closeDepth' | 'leaveLibrary' | 'd
 
 /** What each key command does on the canvas, and what copy, cut and paste do there. */
 export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
-  const { store, view, doc, scene, projects, edgeSelected, setEdgeSelected, setSelection, focusLayer, navigation, center } = t
+  const { store, view, doc, scene, projects, edgeSelected, setEdgeSelected, setSelection, focusLayer, focus, navigation, center } = t
   const { selected, solo, byId, frameById, items, cards } = scene
   /** Shows the selected card's result `by` places on from the one it shows, stopping at either end. */
   const stepResult = (by: number) => {
@@ -183,9 +189,12 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       undo: () => void act.undo(),
       redo: () => void act.redo(),
       // The digit's place on the keyboard: that is what the binding matched.
-      layer: (e) => focusLayer(Number(e.code.at(-1)) - 1),
-      layerDown: () => view.open && focusLayer(view.open.layer + 1),
-      layerUp: () => view.open && focusLayer(view.open.layer - 1),
+      layer: (e) => (focus ? focus.group(Number(e.code.at(-1)) - 1) : focusLayer(Number(e.code.at(-1)) - 1)),
+      layerDown: () => (focus ? focus.step(1, INPUTS) : view.open && focusLayer(view.open.layer + 1)),
+      layerUp: () => (focus ? focus.step(-1, INPUTS) : view.open && focusLayer(view.open.layer - 1)),
+      focusPrevious: () => focus?.step(-1, HISTORY),
+      focusNext: () => focus?.step(1, HISTORY),
+      focusUse: () => focus?.use(),
       runOpen: () => view.open && t.runPicture(view.open.node),
       stepEarlier: () => t.moveStep(-1),
       stepLater: () => t.moveStep(1),

@@ -8,18 +8,32 @@
  */
 import { useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
-import { fitChange, freshness, inputEdges, offersFor, placeOf, readImage, type Recipe } from '@picreation/kernel/shared/image'
+import { thumbUrl } from '@picreation/kernel/shared/api'
+import {
+  fitChange,
+  freshness,
+  inputEdges,
+  money,
+  offersFor,
+  placeOf,
+  readImage,
+  roleName,
+  stepChain,
+  stillOf,
+  type Recipe,
+} from '@picreation/kernel/shared/image'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import { recipeTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
 import type { ModelPick } from '../actions'
-import { CancelButton, ChevronDown, Close, Film, Frame, Picture, RunButton } from '../icons'
+import { CancelButton, ChevronDown, Clock, Close, Copy, Film, Frame, Heart, Pencil, Picture, RunButton } from '../icons'
 import { tierName } from '../labels'
-import { useKeyOf } from '../registry'
+import { useEditSteps, useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
-import { CountBadge } from '../ui/labels'
+import { CountBadge, Stat } from '../ui/labels'
 import { ModelChoice, PlaceChoice, PromptField, ResultsStrip, RunGo, runOrFix, type CardActions } from './CardControls'
 import { Chip, Field, Text } from './controls'
+import type { FocusCard } from './focus'
 import { SectionBody, useDetailBodies, useDetailSections } from './Layers'
 import type { CardTiers } from './lod'
 import { placeName, runBlocker } from './ModelPicker'
@@ -43,9 +57,15 @@ import {
 import { RunStatus } from './RunStatus'
 import { SweepFields } from './SweepFields'
 
-/** What the inspector shows: the one picture selected, several pictures, or the one frame selected with its pictures. */
+/**
+ * What the inspector shows: the one picture selected, several pictures, the one frame selected with its pictures, or
+ * the card chosen in a picture's focus view, other than a plugin's, which shows itself.
+ */
 export type Inspected =
-  { kind: 'picture'; id: string } | { kind: 'pictures'; ids: string[] } | { kind: 'frame'; id: string; name: string; members: string[] }
+  | { kind: 'picture'; id: string }
+  | { kind: 'pictures'; ids: string[] }
+  | { kind: 'frame'; id: string; name: string; members: string[] }
+  | { kind: 'focus'; id: string; card: Exclude<FocusCard, { kind: 'plugin' }> }
 
 interface Props {
   store: Store
@@ -59,6 +79,8 @@ interface Props {
   /** Makes picture `id`'s sweep grid of `cells`, in a frame named `title`. */
   sweep(id: string, cells: Cell[], title: string): void
   deselect(): void
+  /** In a focus view, flattens it to edit the picture at its step `step`. */
+  editStep?(step: string): void
 }
 
 export function Inspector(props: Props) {
@@ -90,6 +112,8 @@ export function Inspector(props: Props) {
         <PictureInspector key={inspected.id} {...props} id={inspected.id} />
       ) : inspected.kind === 'pictures' ? (
         <PicturesInspector key={inspected.ids.join(' ')} {...props} ids={inspected.ids} />
+      ) : inspected.kind === 'focus' ? (
+        <FocusInspector {...props} id={inspected.id} card={inspected.card} />
       ) : (
         <FrameInspector key={inspected.id} {...props} frame={inspected} />
       )}
@@ -423,6 +447,114 @@ function RecipeSections({
         {sweeping[0] && <SweepFields store={store} id={id} recipe={recipe} backend={backend} roles={roles} create={sweep} />}
       </Section>
     </>
+  )
+}
+
+/**
+ * A card chosen in picture `id`'s focus view: an input, with the picture's inputs to set; an older result, with what
+ * made it and the way to make it the current one again or to take its recipe; or an edit step, to turn on or off or to
+ * edit, which flattens the view into the editor.
+ */
+function FocusInspector({
+  store,
+  id,
+  card,
+  deselect,
+  editStep,
+}: Props & { id: string; card: Extract<Inspected, { kind: 'focus' }>['card'] }) {
+  const node = useStore(store, (s) => s.doc.nodes[id])
+  const source = useStore(store, (s) => (card.kind === 'input' ? s.doc.nodes[card.from] : undefined))
+  const models = useStore(store, (s) => s.backend.models)
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const own = useDetailBodies(store, id)
+  const kinds = useEditSteps(store)
+  const p = useMemo(() => readImage(node), [node])
+  if (!p) return null
+  if (card.kind === 'input')
+    return (
+      <Panel store={store} icon={<Picture />} name={`${roleName[card.role]}：${readImage(source)?.name ?? '未命名'}`} deselect={deselect}>
+        {own && (
+          <Section store={store} name="输入" locked={!mayEdit}>
+            {own.bodies[4]}
+          </Section>
+        )}
+      </Panel>
+    )
+  if (card.kind === 'result') {
+    const r = p.results[card.index]
+    if (!r) return null
+    const { made } = r
+    const still = stillOf(r)
+    return (
+      <Panel
+        store={store}
+        icon={<Clock />}
+        name={`历史：第 ${card.index + 1} 张`}
+        deselect={deselect}
+        foot={
+          mayEdit && (
+            <>
+              <button className="inspector-use" onClick={() => void act.setCurrent(id, card.index)}>
+                <Heart />
+                用这一张
+              </button>
+              {made && (
+                <button className="chip quiet" onClick={() => void act.setRecipe(store, id, made.recipe)}>
+                  <Copy />
+                  复制配方到当前
+                </button>
+              )}
+            </>
+          )
+        }
+      >
+        <Section store={store} name="结果">
+          {still && <img className="inspector-still" src={thumbUrl(still, 512)} alt="" draggable={false} />}
+          <div className="inspector-stats">
+            {made ? (
+              <>
+                <Stat label="种子" mono>
+                  {made.seed}
+                </Stat>
+                {made.ms !== undefined && <Stat label="用时">{(made.ms / 1000).toFixed(1)} 秒</Stat>}
+                <Stat label="花费">{made.cost ? money(made.cost) : '免费'}</Stat>
+                <Stat label="模型">{models.find((m) => m.id === made.recipe.model)?.name ?? made.recipe.model}</Stat>
+              </>
+            ) : (
+              <Stat label="来源">导入</Stat>
+            )}
+          </div>
+        </Section>
+      </Panel>
+    )
+  }
+  const link = stepChain(p).find((l) => l.step.id === card.step)
+  if (!link) return null
+  const { step } = link
+  return (
+    <Panel store={store} icon={<Pencil />} name={kinds.get(step.kind)?.data.name ?? step.kind} deselect={deselect}>
+      <Section store={store} name="步骤" locked={!mayEdit}>
+        <Stat label="状态">{!step.on ? '已关闭' : link.fresh ? '已完成' : '待运行'}</Stat>
+        <button
+          className="chip quiet"
+          aria-pressed={step.on}
+          onClick={() =>
+            void act.setSteps(
+              store,
+              id,
+              p.steps.map((s) => (s.id === step.id ? { ...s, on: !s.on } : s)),
+            )
+          }
+        >
+          {step.on ? '关闭这一步' : '开启这一步'}
+        </button>
+        {editStep && (
+          <button className="chip" onClick={() => editStep(step.id)}>
+            编辑这一步
+          </button>
+        )}
+      </Section>
+    </Panel>
   )
 }
 
