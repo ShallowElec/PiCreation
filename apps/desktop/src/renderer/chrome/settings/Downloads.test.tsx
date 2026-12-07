@@ -3,6 +3,7 @@ import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import type { DownloadGroup, DownloadPart, DownloadStage } from '@picreation/kernel/shared/models'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
+import * as act from '../../actions'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
 import { DownloadList, DownloadRow } from './Downloads'
@@ -54,6 +55,7 @@ it.each<[string, DownloadGroup, string | undefined, string[], string[]]>([
     ['暂停', '取消'],
     ['1.0 / 4.0 GB', '2 分 10 秒', '56 MB/s', 'hf-mirror'],
   ],
+  ['started, before a source delivers: connecting', download('running', { bytes: 0 }), '连接中', ['暂停', '取消'], []],
   ['first in line: no moving it up', download('queued', { position: 1 }), '排队第 1', ['暂停', '取消'], []],
   ['behind others: moving it up', download('queued', { position: 2 }), '排队第 2', ['暂停', '先下这个', '取消'], []],
   ['paused: resuming', download('paused'), '已暂停', ['继续', '取消'], []],
@@ -98,6 +100,14 @@ it.each([
   expect(html.replace(/<[^>]+>/g, '')).toContain(says)
 })
 
+it('asks before cancelling with two buttons that say what each does, and goes back to the row on 继续下载', async () => {
+  const page = mount(<DownloadRow g={download('running', { source: 'hf-mirror' })} />)
+  await page.click('取消')
+  expect(page.said()).toEqual(['取消下载', '继续下载'])
+  await page.click('继续下载')
+  expect(page.said()).toEqual(['暂停', '取消'])
+})
+
 /** The 下载 tab with nothing downloading. */
 function emptyQueue() {
   const session = { runs: [], downloads: { downloads: [] }, principal: { scopes: ['view', 'own', 'admin'] } }
@@ -134,4 +144,17 @@ it('on a server, shows a member the server’s downloads with how far each is an
   const page = mount(<DownloadList store={new Store(session as unknown as Session, { state: 'idle' })} />)
   for (const word of ['flux.safetensors', '1.0 / 4.0 GB', '甲']) expect(page.text()).toContain(word)
   expect(page.said()).toEqual([])
+})
+
+it.each<[string, DownloadGroup[], string]>([
+  ['coming in', [download('running', { bytesPerSecond: 5.6e7, source: 'hf-mirror' })], '56 MB/s'],
+  ['started, before a source delivers', [download('running', { bytes: 0 })], '连接中'],
+  ['all checking their bytes', [download('verifying')], '校验中'],
+  ['stalled between samples', [download('running', { source: 'hf-mirror' })], '0 KB/s'],
+  ['checking one, connecting another', [download('verifying', { id: 'v' }), download('running', { id: 'c' })], '连接中'],
+])('the speed of all downloads says what it is when %s', (_, downloads, says) => {
+  vi.spyOn(act.downloads, 'disk').mockResolvedValue(null)
+  const session = { runs: [], downloads: { downloads }, principal: { scopes: ['view', 'own', 'admin'] } }
+  const page = mount(<DownloadList store={new Store(session as unknown as Session, { state: 'idle' })} />)
+  expect(page.text()).toContain(`总速度${says}`)
 })

@@ -23,8 +23,14 @@ export function CredentialRow({ c, detail, mark }: { c: CredentialInfo; detail?:
   const save = (value: string) =>
     void api.saveCredential(c.plugin, c.key, value).then(() => c.type === 'secret' && setDraft(''), act.failed)
   const changed = c.type === 'secret' ? draft !== '' : draft !== (c.value ?? '')
+  // The page where the key is made, as a link: a description that spelled the address out would repeat it beside one.
+  const where = c.getKeyUrl && (
+    <a className="link" href={c.getKeyUrl} target="_blank" rel="noreferrer">
+      在哪里创建
+    </a>
+  )
   return (
-    <Row label={c.title} note={c.description} detail={detail} {...(mark && { mark })}>
+    <Row label={c.title} note={c.description} detail={detail ?? where} {...(mark && { mark })}>
       <span className="credential">
         <input
           type={c.type === 'secret' ? 'password' : 'text'}

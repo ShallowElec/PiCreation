@@ -214,6 +214,14 @@ it('a plugin’s setting that settings search finds opens the plugin’s page', 
   expect(text).toContain('印章令牌')
 })
 
+it('a plugin’s credential on its page links to where its key is made', async () => {
+  const getKeyUrl = 'https://stamp.example/keys'
+  const store = storeFor([
+    plugin({ credentials: [{ plugin: 'acme.stamp', key: 'token', type: 'secret', title: '印章令牌', getKeyUrl, saved: false }] }),
+  ])
+  expect((await place(store, PAGE)).links()).toContainEqual({ name: '在哪里创建', href: getKeyUrl })
+})
+
 const KEY = [{ plugin: 'acme.stamp', key: 'apiKey', type: 'secret' as const, title: 'API 密钥', saved: false }]
 
 it.each([

@@ -7,6 +7,7 @@
 import { z } from 'zod'
 import { KernelError } from '../shared/rpc'
 import type { ModelDownloadResult, SiteStep } from '../shared/sites'
+import { sizeText } from '../shared/size'
 import type { ToolDef } from '../tools/registry'
 import type { KitOffer } from './kit'
 
@@ -20,9 +21,6 @@ export interface SiteToolParts {
   /** `downloadModel` of files of the kept offer `offer`, by id, or of one of its groups. */
   download(request: { offer: string; files?: string[]; group?: string }): Promise<ModelDownloadResult>
 }
-
-/** Sizes as the site window's file menu shows them. */
-const bytes = (n: number) => (n >= 2 ** 30 ? `${(n / 2 ** 30).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 2 ** 20))} MB`)
 
 const findInput = z
   .object({
@@ -107,7 +105,7 @@ export function siteTools(parts: SiteToolParts): ToolDef[] {
         const sizes = chosen.map((f) => f.size)
         const total = sizes.every((s) => s !== undefined) ? sizes.reduce((a, b) => a + b, 0) : undefined
         return {
-          title: `下载 ${offer.card.name}${total === undefined ? '' : `（${bytes(total)}）`}到模型库？`,
+          title: `下载 ${offer.card.name}${total === undefined ? '' : `（${sizeText(total)}）`}到模型库？`,
           details: chosen.map((f) => ({ type: 'text' as const, text: f.name })),
           accept: '下载',
           decline: '不下载',

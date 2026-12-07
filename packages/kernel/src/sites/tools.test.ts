@@ -87,7 +87,7 @@ describe('download_model', () => {
     const { call, confirm, downloads } = setup()
     const args = { offer: 'o1', files: ['fp16', 'fp32'] }
     expect(confirm('download_model', args)).toMatchObject({
-      title: '下载 Pixel（6.0 GB）到模型库？',
+      title: '下载 Pixel（6.4 GB）到模型库？',
       details: [{ text: 'fp16.safetensors' }, { text: 'fp32.safetensors' }],
     })
     expect(downloads).toEqual([])

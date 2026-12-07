@@ -1,6 +1,7 @@
 /** The pieces every settings section is built from, so the sections look and save alike. */
 import type { ReactNode } from 'react'
 import type { Preferences } from '@picreation/kernel/shared/api'
+import { sizeText } from '@picreation/kernel/shared/size'
 import * as act from '../../actions'
 import { IconButton, Undo } from '../../icons'
 import { isEnter } from '../../keys'
@@ -160,12 +161,7 @@ export function timeLeft(seconds: number): string {
 }
 
 /** Bytes in words: 1.2 GB, 340 MB. */
-export function bytes(n: number | undefined): string {
-  if (n === undefined) return ''
-  if (n >= 1e9) return `${(n / 1e9).toFixed(1)} GB`
-  if (n >= 1e6) return `${Math.round(n / 1e6)} MB`
-  return `${Math.max(1, Math.round(n / 1e3))} KB`
-}
+export const bytes = (n: number | undefined): string => (n === undefined ? '' : sizeText(n))
 
 /** A port, taken on Enter or on leaving the field; one outside 1024 to 65535 goes back to `value`, with a toast. */
 export function PortInput({ value, label, onChange }: { value: number; label: string; onChange(port: number): void }) {

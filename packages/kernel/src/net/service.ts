@@ -406,7 +406,7 @@ export class Net {
     return [...new Set(urls.filter((url) => url !== undefined).map(back))]
   }
 
-  /** Each upstream as the settings show it: the source a process would get now, and how each source is doing. */
+  /** Each upstream as the settings show it: the source a download starts on now, and how each source is doing. */
   status(): UpstreamStatus[] {
     const rules = this.#rules
     if (!rules) return []
@@ -415,7 +415,7 @@ export class Net {
       return {
         id: upstream.id,
         name: upstream.name,
-        current: this.#decide(chain, rules, 'file')?.id ?? ORIGIN.id,
+        current: this.#leading(chain, rules),
         sources: [
           { ...ORIGIN, ...this.#reading(originOf(upstream)) },
           ...this.#eligible(chain, rules, 'file').map((m) => ({ id: m.id, name: m.name, ...this.#reading(m.id) })),
@@ -458,6 +458,23 @@ export class Net {
     const origin = this.#health.speed(originOf(chain[0]!))
     if (origin.down) return best
     return origin.bytesPerSecond !== undefined && fastest >= MARGIN * origin.bytesPerSecond ? best : undefined
+  }
+
+  /**
+   * The source, by status id, a download from `chain` starts on now. In auto that is the fastest measured one that is
+   * not down, as the download's route picks (`Health`), not the choice for a process (`#decide`): its margin over the
+   * origin would name a source other than the one the download list shows. With nothing measured, the first that is
+   * up, the origin first.
+   */
+  #leading(chain: RuleUpstream[], rules: MirrorRules): string {
+    const setting = this.#setting(chain, rules, 'file')
+    if (setting !== 'auto') return setting === 'origin' ? ORIGIN.id : setting.id
+    const sources = [
+      { id: ORIGIN.id, via: originOf(chain[0]!) },
+      ...this.#eligible(chain, rules, 'file').map((m) => ({ id: m.id, via: m.id })),
+    ]
+    const up = sources.filter((s) => !this.#health.speed(s.via).down)
+    return up.reduce((best, s) => (this.#speedOf(s.via) > this.#speedOf(best.via) ? s : best), up[0] ?? sources[0]!).id
   }
 
   /**

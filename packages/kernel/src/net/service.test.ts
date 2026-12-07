@@ -247,7 +247,18 @@ describe('Net for the processes the app starts', () => {
     await expect.poll(() => told.at(-1)?.[0]?.sources.every((s) => s.bytesPerSecond)).toBe(true)
   })
 
-  it('tells the status of each upstream: the source a process gets, and how each source is doing', async () => {
+  it.each<[string, Record<string, number | 'down'>, string]>([
+    ['the fastest source, even by less than a process needs to leave the origin', { [PYPI]: 679, tuna: 824 }, 'tuna'],
+    ['the origin while it is the fastest', { [PYPI]: 900, tuna: 824 }, 'origin'],
+    ['the origin while nothing is measured', {}, 'origin'],
+    ['the first mirror up while the origin is down and nothing else is measured', { [PYPI]: 'down' }, 'tuna'],
+  ])('names as current, in auto, %s, as a download starts on it', (_, speeds, current) => {
+    const service = children({}, speeds)
+    service.rulesChanged()
+    return expect.poll(() => service.status()[0]?.current).toBe(current)
+  })
+
+  it('tells the status of each upstream: the source a download starts on, and how each source is doing', async () => {
     const status = await new Promise<UpstreamStatus[]>((resolve) => {
       children({}, { [PYPI]: 'down', tuna: 2 }, pypi, { changed: resolve }).rulesChanged()
     })
