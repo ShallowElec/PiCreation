@@ -91,7 +91,7 @@ function drafting(
 const NO_MODEL = '未安装：没有能运行的模型'
 
 it.each([
-  ['不要这张图', (page: ReturnType<typeof mount>) => page.click('放弃 Esc')],
+  ['放弃', (page: ReturnType<typeof mount>) => page.click('放弃 Esc')],
   ['Esc in its description', (page: ReturnType<typeof mount>) => page.press('描述你想要的画面，回车生成', 'Escape')],
 ])('a new picture is dropped by %s', async (_, drop) => {
   const store = firstRun()

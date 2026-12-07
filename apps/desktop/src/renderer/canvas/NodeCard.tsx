@@ -404,7 +404,7 @@ export const PictureCard = memo(PictureCardView, sameProps)
 /**
  * The card of a new picture not made yet, where it will be: its picture empty, its description to write, focused, and
  * the control row and run button of the card it becomes, the settings the inspector would hold in ⚙'s menu. 生成 or
- * Enter makes it, Esc or 不要这张图 drops it. It is the page's own until made, so a picture nobody went on to write
+ * Enter makes it, Esc or 放弃 drops it. It is the page's own until made, so a picture nobody went on to write
  * never reaches the project, its undo or the others on it.
  */
 export function DraftCard({
