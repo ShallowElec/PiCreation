@@ -226,12 +226,14 @@ function shownIn(element: Element | null) {
 
 /**
  * A chip that shows a setting and opens a small menu to change it. The menu closes on a pick, a click elsewhere or
- * Escape. `warn` marks a setting that keeps the recipe from running; `wide` gives the menu room for rows of details,
- * and opens it where it covers none of the bar's rows (`besideBar`).
+ * Escape. `title` shows as the app's tip and is read out as its description; `name` names a chip whose label is an
+ * icon. `warn` marks a setting that keeps the recipe from running; `wide` gives the menu room for rows of details, and
+ * opens it where it covers none of the bar's rows (`besideBar`).
  */
 export function Chip({
   label,
   title,
+  name,
   warn,
   wide,
   shown,
@@ -239,6 +241,7 @@ export function Chip({
 }: {
   label: ReactNode
   title?: string
+  name?: string
   warn?: boolean
   wide?: boolean
   /** Whether the menu is open and how to open or close it, for a chip whose menu something else opens too. */
@@ -301,7 +304,14 @@ export function Chip({
   )
   return (
     <span className="chip-wrap" ref={root}>
-      <button className={warn ? 'chip warn' : 'chip'} aria-expanded={open} title={title} onClick={() => setOpen(!open)}>
+      <button
+        className={warn ? 'chip warn' : 'chip'}
+        aria-expanded={open}
+        aria-label={name}
+        aria-description={title}
+        data-tip={title}
+        onClick={() => setOpen(!open)}
+      >
         {label}
       </button>
       {open && (

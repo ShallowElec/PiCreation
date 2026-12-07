@@ -146,11 +146,13 @@ export function PromptFrom({ store, from, unlink }: { store: Store; from: string
   const node = useStore(store, (s) => s.doc.nodes[from])
   const text = useMemo(() => readText(node), [node])
   return (
-    <span className="prompt-from" title={text?.text}>
+    <span className="prompt-from">
       <TextGlyph />
-      <span className="prompt-from-name">描述来自「{text?.name}」</span>
+      <span className="prompt-from-name" title={text?.text}>
+        描述来自「{text?.name}」
+      </span>
       {unlink && (
-        <button className="prompt-unlink" aria-label="断开文本" title="断开文本，换回这张图自己的描述" onClick={unlink}>
+        <button className="prompt-unlink" aria-label="断开文本" data-tip="断开文本，换回这张图自己的描述" onClick={unlink}>
           <Unlink />
         </button>
       )}
@@ -287,7 +289,7 @@ export function ControlRow({
     </span>
   )
   const count = (
-    <span className="card2d-count-step" title={`每次生成几${unit}`}>
+    <span className="card2d-count-step" role="group" aria-label={`每次生成几${unit}`} data-tip={`每次生成几${unit}`}>
       <button aria-label={`少一${unit}`} disabled={recipe.count <= 1} onClick={() => set({ count: recipe.count - 1 })}>
         <Minus />
       </button>

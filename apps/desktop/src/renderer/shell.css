@@ -443,6 +443,11 @@ button:disabled {
   transition-delay: 0s;
 }
 
+/* A chip's tip would cover the menu it opened. */
+[data-tip][aria-expanded='true']::after {
+  display: none;
+}
+
 /* ---- the recipe bar ---- */
 
 .bar-anchor {

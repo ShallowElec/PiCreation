@@ -317,6 +317,14 @@ it.each([
   expect(page.tagged('div').flatMap((a) => (a.class?.startsWith('card2d-row') ? [a.class] : []))).toEqual(rows)
 })
 
+it('a card’s controls show their tips in the app’s style, none in the browser’s', async () => {
+  const page = mount(soloCard(storeWith()))
+  await page.settle()
+  const controls = [...page.tagged('button'), ...page.tagged('span').filter((a) => a.class === 'card2d-count-step')]
+  expect(controls.filter((a) => a.title !== undefined)).toEqual([])
+  expect(controls.map((a) => a['data-tip'])).toEqual(expect.arrayContaining([expect.stringMatching(/^模型：/), '每次生成几张']))
+})
+
 it('the count stepper asks for one more picture per run', async () => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
   const page = mount(soloCard(storeWith()))
@@ -346,7 +354,7 @@ it.each<[string, RunState[], () => (page: ReturnType<typeof mount>) => Promise<u
   await how()(page)
   await page.settle()
   const chooser = page.tagged('button').find((b) => String(b['aria-expanded']) === 'true')
-  expect({ chooser: chooser?.title, ran: actions.run.mock.calls }).toEqual({ chooser: '请先选择在哪里运行', ran: [] })
+  expect({ chooser: chooser?.['data-tip'], ran: actions.run.mock.calls }).toEqual({ chooser: '请先选择在哪里运行', ran: [] })
 })
 
 it('a card’s run button estimates its run with the other models its bar picked, as its run makes it with them too', async () => {

@@ -517,6 +517,7 @@ body,
 }
 
 .card2d-count-step {
+  position: relative;
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -832,6 +833,7 @@ body,
 }
 
 .prompt-unlink {
+  position: relative;
   display: grid;
   flex: none;
   place-items: center;
@@ -1965,6 +1967,16 @@ body,
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 10px 16px;
+}
+
+/* A field's chip sits at the panel's left edge: its tip starts there, so it shows whole inside the panel. */
+.inspector-fields [data-tip]::after {
+  left: 0;
+  transform: translateY(4px);
+}
+
+.inspector-fields [data-tip]:hover::after {
+  transform: none;
 }
 
 /* An input's tips end at its control's right edge, the panel's, so they show whole inside it. */

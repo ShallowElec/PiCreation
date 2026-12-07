@@ -113,7 +113,7 @@ it('Enter in a new picture’s description makes it with what was typed', async 
   expect(seen.draft?.recipe.prompt).toBe('雾中灯塔')
 })
 
-const SETTINGS = '更多设置：不要出现、种子、输入和对比'
+const SETTINGS = '更多设置'
 
 it.each<[string, (page: ReturnType<typeof mount>) => Promise<void>, Partial<act.Draft['recipe']>]>([
   [
