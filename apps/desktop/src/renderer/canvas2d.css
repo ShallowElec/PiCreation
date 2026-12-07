@@ -2200,16 +2200,29 @@ body,
   height: 40px;
 }
 
-/* With every group empty, what fills them, over the bar. */
+/* With every group empty, what fills them, over the bar: in two short lines, as one line ran under the inspector. */
 .focus-hint {
   position: absolute;
   left: 50%;
   bottom: calc(100% + 12px);
   translate: -50% 0;
+  width: max-content;
+  max-width: min(420px, calc(100vw - 176px));
   margin: 0;
   color: var(--sr-t3);
   font-size: 13px;
-  white-space: nowrap;
+  line-height: 1.5;
+  text-align: center;
+  text-wrap: balance;
+}
+
+/* Beside the inspector, centred in the room the focus view is fitted into: 88 px from the left, 368 from the right
+   (focus.ts), whose middle is 140 px left of the window's. */
+@media (min-width: 900px) {
+  .canvas:has(> .inspector) .focus-hint {
+    translate: calc(-50% - 140px) 0;
+    max-width: min(420px, calc(100vw - 456px));
+  }
 }
 
 /* The way back to the canvas, in words, where the project's name stands. */
