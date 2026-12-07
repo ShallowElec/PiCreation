@@ -171,11 +171,11 @@ const offering = (task: string, fal: { missing?: string } = {}, starting = false
   }) as unknown as Pick<BackendInfo, 'starting' | 'models' | 'backends'>
 
 it.each([
-  ['no backend offers it', offering('segment'), '没有可用的后端能「抠图」'],
+  ['no backend offers it', offering('segment'), '没有能抠图的模型：在「引擎与平台」中安装引擎或启用平台'],
   [
     'its backend lacks a credential',
     offering('remove-background', { missing: 'API 密钥' }),
-    '「fal」能抠图，但请先在「引擎与平台」中填写「fal」的API 密钥',
+    '「fal」能抠图：先在「引擎与平台」中填写「fal」的API 密钥',
   ],
 ])('a step whose task no ready backend offers is marked unavailable with the kernel’s reason: %s', (_, backends, reason) => {
   expect(availability([removal], backends).get('test.bg:remove')).toBe(reason)
@@ -294,7 +294,7 @@ it.each([
     'no backend can run the steps that would',
     withSteps(),
     toolKinds([{ id: 'instruct', tool: 'mask', needs: ['instruct-edit'] }]),
-    '没有可用的后端能「指令编辑」',
+    '没有能指令编辑的模型：在「引擎与平台」中安装引擎或启用平台',
   ],
   [
     'the picture has a step with it already',
