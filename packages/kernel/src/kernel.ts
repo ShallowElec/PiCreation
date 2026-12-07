@@ -110,6 +110,7 @@ import {
   type Settings,
 } from './shared/api'
 import { isPictureAsset, newPictureRecipe, runnableModels } from './shared/image'
+import { statusProblem } from './shared/http'
 import type { DownloadsState, NetSettings } from './shared/models'
 import { onHosts } from './shared/sites'
 import { DEFAULT_NET, defaultPreferences, defaultSettings, renamedSettings } from './shared/prefs'
@@ -897,7 +898,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       nodeRelease(process.versions.node, arch, {
         text: async (url) => {
           const response = await network.fetch(url)
-          if (!response.ok) throw new Error(`${new URL(url).host} 拒绝访问（状态码 ${response.status}）`)
+          if (!response.ok) throw new Error(statusProblem(new URL(url).host, response.status))
           return response.text()
         },
         sources: async (url, sha256) => expand([url], await mirrorRules.rules(), net(), { sha256 }).map((source) => source.url),

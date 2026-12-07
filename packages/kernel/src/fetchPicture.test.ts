@@ -65,7 +65,7 @@ describe('importing a picture from an address', () => {
     ['a page that is not a picture', '/page', '这个地址不是图片'],
     ['a picture larger than 50 MB by its length', '/huge', '图片超过 50 MB，没有导入'],
     ['an address that is not http or https', 'file:///etc/passwd', '只能从 http 或 https 地址导入图片'],
-    ['a missing picture', '/nothing.png', '图片下载失败：网站拒绝访问（状态码 404）'],
+    ['a missing picture', '/nothing.png', '上找不到这个页面或文件（状态码 404）'],
   ])('refuses %s', async (_, path, message) => {
     await expect(kernel.importUrl(path.startsWith('/') ? `${base}${path}` : path)).rejects.toThrow(message)
   })

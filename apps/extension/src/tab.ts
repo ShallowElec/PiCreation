@@ -5,6 +5,7 @@
  * kernel until it answers with the offer.
  */
 import { onHosts, SITE_ANSWER_LIMIT, siteAnswer, type SiteAnswer, type SiteShellRule, type SiteStep } from '@picreation/kernel/shared/sites'
+import { statusProblem } from '@picreation/kernel/shared/http'
 import type { Pairing } from './kernel'
 import { kernel } from './kernel'
 
@@ -55,10 +56,7 @@ async function answerInTab(tabId: number, rule: SiteShellRule, url: string): Pro
   const read = injection?.result
   if (!read) throw new Error(`无法读取 ${host}`)
   if ('error' in read) throw new Error(`无法读取 ${host}：${read.error}`)
-  return siteAnswer(new Response(read.text, { status: read.status }), (status) => {
-    const hint = status === 401 || status === 403 ? '，可能需要先登录' : ''
-    return new Error(`${host} 拒绝访问${hint}（状态码 ${status}）`)
-  })
+  return siteAnswer(new Response(read.text, { status: read.status }), (status) => new Error(statusProblem(host, status, '：可能需要先登录')))
 }
 
 /** The kernel's last step on `page`, the address of tab `tabId` on the site of `rule`, its requests run in the tab. */

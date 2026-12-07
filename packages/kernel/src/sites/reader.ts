@@ -6,6 +6,7 @@ import type { Site } from '@picreation/plugin-api'
 import { render } from '@picreation/provider-kit/template'
 import type { Net } from '../net/service'
 import type { PluginManager } from '../pluginManager'
+import { statusProblem } from '../shared/http'
 import { KernelError } from '../shared/rpc'
 import { siteAnswer, type SiteAnswer, type SiteRequest } from '../shared/sites'
 import type { SiteEntry } from './registry'
@@ -28,9 +29,8 @@ export interface SiteReader {
 
 /** A site's failed answer to a request the kernel made, naming the host, and the token when it may be the cause. */
 function failed({ auth }: Site, url: string, status: number, signedIn: boolean): KernelError {
-  const denied = auth && (status === 401 || status === 403)
-  const hint = !denied ? '' : signedIn ? '：检查模型库「发现」中的访问令牌' : '：可能需要登录，在模型库「发现」中填写访问令牌'
-  return new KernelError('unavailable', `${new URL(url).host} 拒绝访问${hint}（状态码 ${status}）`)
+  const hint = !auth ? '' : signedIn ? '：检查模型库「发现」中的访问令牌' : '：可能需要登录，在模型库「发现」中填写访问令牌'
+  return new KernelError('unavailable', statusProblem(new URL(url).host, status, hint))
 }
 
 export function siteReader(network: Pick<Net, 'fetch'>, plugins: Pick<PluginManager, 'credentialsOf'>): SiteReader {
