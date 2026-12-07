@@ -174,6 +174,9 @@ test('a crashing plugin component is contained', async () => {
     await expect(page.locator('.plugin-failed')).toContainText('this component always fails')
     // The rest of the page keeps working: the plugin's other component, and the canvas beside the place.
     await expect(page.getByRole('button', { name: '加一（0）' })).toBeVisible()
+    // Escape steps back from the plugin's page to the list first, then leaves the place.
+    await window.keyboard.press('Escape')
+    await expect(page.getByRole('button', { name: '加一（0）' })).toHaveCount(0)
     await window.keyboard.press('Escape')
     await expect(window.locator('.place')).toHaveCount(0)
     // Folded, the star's row no longer takes the first click on the canvas.
