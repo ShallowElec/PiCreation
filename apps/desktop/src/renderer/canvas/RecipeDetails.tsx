@@ -141,7 +141,7 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
       <Field label="CFG">
         <Slider value={recipe.cfg} min={0} max={12} step={0.5} format={fixed(1)} onCommit={(cfg) => set({ cfg })} />
       </Field>
-      <Field label="Shift">
+      <Field label="偏移">
         <Slider value={recipe.shift} min={1} max={12} step={0.5} format={fixed(1)} onCommit={(shift) => set({ shift })} />
       </Field>
     </>,

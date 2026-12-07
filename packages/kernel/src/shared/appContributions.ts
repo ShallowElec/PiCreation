@@ -23,8 +23,8 @@ export const APP_COMMANDS = [
   { id: 'zoomReset', title: '缩放至 100%', category: '画布', effect: 'read' },
   { id: 'zoomIn', title: '放大', category: '画布', effect: 'read' },
   { id: 'zoomOut', title: '缩小', category: '画布', effect: 'read' },
-  { id: 'nextGroup', title: '下一组', category: '画布', effect: 'read' },
-  { id: 'previousGroup', title: '上一组', category: '画布', effect: 'read' },
+  { id: 'nextGroup', title: '下一个画框', category: '画布', effect: 'read' },
+  { id: 'previousGroup', title: '上一个画框', category: '画布', effect: 'read' },
   { id: 'back', title: '后退', category: '画布', effect: 'read' },
   { id: 'forward', title: '前进', category: '画布', effect: 'read' },
   // One digit per saved view, in their order (shared/savedView.ts), up to nine.
