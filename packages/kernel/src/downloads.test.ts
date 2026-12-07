@@ -575,7 +575,7 @@ describe('Downloads as pages see them', () => {
     const download = (wanted: { target: string }, signal: AbortSignal, progress: (p: Progress) => void) => {
       if (wanted.target.endsWith('a')) {
         progress({ bytes: content.length, total: content.length, source: { id: 'm', name: '镜像' } })
-        return Promise.resolve(undefined)
+        return Promise.resolve({ url: `${base}/mirror/a`, mirror: { id: 'm', name: '镜像' } })
       }
       if (!failed) {
         failed = true
