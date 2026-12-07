@@ -394,6 +394,8 @@ interface Person {
   choices: Record<string, string>
   /** By backend, with a fingerprint of the credentials it checked. */
   keyChecks: Map<string, { of: string; check: KeyCheck }>
+  /** The keys the kernel asked about on its own, as `<backend> <fingerprint>`, so that each is asked once. */
+  asked: Set<string>
 }
 
 /** How a backend's models, or its LoRAs, are named: by the id recipes name each by, and the other way. */
@@ -551,10 +553,10 @@ export class Backends {
    */
   #person(account: string | undefined): Person {
     const who = account ?? this.#unnamed
-    if (who === undefined) return { choices: {}, keyChecks: new Map() }
+    if (who === undefined) return { choices: {}, keyChecks: new Map(), asked: new Set() }
     const known = this.#people.get(who)
     if (known) return known
-    const person: Person = { choices: this.#runsOn.get(who), keyChecks: new Map() }
+    const person: Person = { choices: this.#runsOn.get(who), keyChecks: new Map(), asked: new Set() }
     this.#people.set(who, person)
     this.#rekeyPerson(who, person)
     return person
@@ -871,6 +873,15 @@ export class Backends {
         const shown = this.#shownLibrary(d.id)
         const update = this.#updates(d.id)
         const checked = person.keyChecks.get(d.id)
+        if (
+          c?.cloud &&
+          c.ready &&
+          d.machine === undefined &&
+          !missing &&
+          Object.keys(values).length > 0 &&
+          checked?.of !== fingerprint(values)
+        )
+          this.#askOnce(d.id, account, person, values)
         return {
           id: d.id,
           name: d.name,
@@ -976,6 +987,21 @@ export class Backends {
     this.#person(account).keyChecks.set(backend, { of: fingerprint(values), check })
     this.#emit()
     return check
+  }
+
+  /**
+   * Asks `backend`'s platform about the key `account` saved, once for each key, when nobody has since the kernel started:
+   * a check lives only as long as the kernel, and a key the platform refuses must not count as one it takes after a
+   * restart until someone asks. One that names no account is no one's, and is not asked about.
+   */
+  #askOnce(backend: string, account: string | undefined, person: Person, values: Credentials): void {
+    const who = account ?? this.#unnamed
+    const key = `${backend} ${fingerprint(values)}`
+    if (who === undefined || person.asked.has(key)) return
+    person.asked.add(key)
+    this.checkKey(backend, who).catch((error: unknown) =>
+      console.warn(`[backends] could not ask ${backend} about its key: ${String(error)}`),
+    )
   }
 
   /** A runner that reads input pictures from a project's assets. */

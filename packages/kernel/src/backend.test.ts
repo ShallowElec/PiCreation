@@ -1,7 +1,16 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Capability, ControlChoice, Cost, GenerateRequest, LibraryState, ModelChoice, ModelEntry } from '@picreation/plugin-api'
+import type {
+  BackendCatalog,
+  Capability,
+  ControlChoice,
+  Cost,
+  GenerateRequest,
+  LibraryState,
+  ModelChoice,
+  ModelEntry,
+} from '@picreation/plugin-api'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { OWNER } from './auth'
 import type { KeyCheck, UpdatePolicy } from './shared/api'
@@ -565,11 +574,9 @@ describe('Backends', () => {
         () => undefined,
         requests,
       )
-      backends.attach([{ id: 'cloud', name: '云端', plugin: 'p', version: '1.0.0' }], {
-        balance: vi.fn(balance),
-        ...(checkKey ? { checkKey: vi.fn(checkKey) } : {}),
-      } as unknown as BackendCalls)
-      return { backends, replaceKey: (apiKey: string) => (values = { apiKey }) }
+      const calls = { balance: vi.fn(balance), ...(checkKey ? { checkKey: vi.fn(checkKey) } : {}) }
+      backends.attach([{ id: 'cloud', name: '云端', plugin: 'p', version: '1.0.0' }], calls as unknown as BackendCalls)
+      return { backends, calls, replaceKey: (apiKey: string) => (values = { apiKey }) }
     }
 
     it.each<[string, () => Promise<Cost | null>, KeyCheck]>([
@@ -620,6 +627,29 @@ describe('Backends', () => {
         expect(JSON.stringify(check)).not.toContain(form)
         expect(JSON.stringify(backends.info(OWNER))).not.toContain(form)
       }
+    })
+
+    it('asks about a saved key on its own once its platform is ready, as after a restart, and only once for each key', async () => {
+      const { backends, calls, replaceKey } = setup(() => Promise.reject(new Error(AUTH)))
+      const ready = {
+        ready: true,
+        cloud: true,
+        models: [],
+        capabilities: [],
+        vaes: [],
+        loras: [],
+        samplers: [],
+        schedulers: [],
+        controls: [],
+      }
+      backends.catalog('cloud', ready as BackendCatalog)
+      backends.info(OWNER)
+      await vi.waitFor(() => expect(backends.info(OWNER).backends[0]?.key).toEqual({ state: 'invalid', reason: AUTH }))
+      expect(calls.balance).toHaveBeenCalledTimes(1)
+      replaceKey('sk-second-0123456789')
+      backends.info(OWNER)
+      backends.info(OWNER)
+      await vi.waitFor(() => expect(calls.balance).toHaveBeenCalledTimes(2))
     })
 
     it('is forgotten once the key is replaced', async () => {
