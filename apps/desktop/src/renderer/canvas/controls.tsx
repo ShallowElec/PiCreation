@@ -56,12 +56,6 @@ export function Text({
   const ref = useRef<HTMLTextAreaElement>(null)
   useEffect(() => setDraft(value), [value])
   useCommitOnLeave(draft, value, onCommit)
-  // Focused as it mounts, as `autoFocus` would, but without scrolling the canvas to it: a card partly off screen would
-  // shift the whole canvas, its corners included, under a camera that no longer knows where anything is.
-  const focusFirst = useRef(autoFocus)
-  useEffect(() => {
-    if (focusFirst.current) ref.current?.focus({ preventScroll: true })
-  }, [])
   useEffect(() => {
     const el = ref.current
     if (!el) return
@@ -75,6 +69,7 @@ export function Text({
       rows={1}
       value={draft}
       placeholder={placeholder}
+      autoFocus={autoFocus}
       // Descriptions mix Chinese, English and names a spelling dictionary does not know, so it would mark most words.
       spellCheck={false}
       onChange={(e) => setDraft(e.target.value)}
