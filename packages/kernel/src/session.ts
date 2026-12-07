@@ -32,7 +32,7 @@ import { callOf, shown, staleSteps, type Output, type Step, type StepCallRecord,
 import type { CheckResult, Cost, ExportMeta, Made, ModelEntry, StepMade } from '@picreation/plugin-api'
 import type { Job, Runner, TaskCall } from './backend'
 import { grayMask, pictureSize } from './codec'
-import type { EditSteps, StepInput, StepJob } from './editSteps'
+import { stepsProblem, type EditSteps, type StepInput, type StepJob } from './editSteps'
 import { authorizer, type Grants } from './permissions'
 import { referencedAssets, unusedFiles, type AssetFile } from './assetUsage'
 import { appCommands } from './commands'
@@ -80,7 +80,7 @@ export interface SessionBackends {
   check(job: Job, assetPath: (asset: string) => string | null): Promise<CheckResult>
   priced(job: Job): boolean
   /** Checks and runs edit steps in their plugins' processes; see editSteps.ts. */
-  steps: Pick<EditSteps, 'check' | 'run' | 'contribution'>
+  steps: Pick<EditSteps, 'check' | 'run' | 'contribution' | 'settingsProblem'>
   /** Runs an engine task on the model `Backends.task` chooses, into `dir`, an empty folder the session removes after. */
   task(call: TaskCall, dir: string): Promise<Made>
   /** Whether `task` would run `call`, and what it would cost. */
@@ -136,7 +136,7 @@ export class Session {
 
   /**
    * `grants` are the kernel's; the bus checks them for actors other than the person and the app. Every write is checked
-   * against `nodeTypes`, and as the document opens, a node whose type can raise its params is raised to that type's
+   * against `nodeTypes` and the settings of the edit steps it writes, and as the document opens, a node whose type can raise its params is raised to that type's
    * version. `ledger` is the project's. `accountNeeded` makes it a server's session: every run names the account it is
    * for, which its spend is put down to and its picture records as who started it.
    */
@@ -168,7 +168,7 @@ export class Session {
       document: { nodes: Object.fromEntries(Object.entries(nodes).map(([id, node]) => [id, nodeTypes.migrate(node)])), edges },
       onListenerError: events.error,
       authorize: authorizer(grants),
-      check: (changes, doc) => nodeTypes.check(changes, doc),
+      check: (changes, doc) => nodeTypes.check(changes, doc) ?? stepsProblem(changes, (step) => backends.steps.settingsProblem(step)),
     })
     this.#runner = backends.runner((asset) => project.assetPath(asset))
     // Held-back progress is sent later, so whether the session is still open is asked when it goes, not when it came.

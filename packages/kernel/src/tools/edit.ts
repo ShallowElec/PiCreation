@@ -25,6 +25,7 @@ import {
   readImage,
   roles,
   sockets,
+  takenBlocker,
   type ImageParams,
   type Offering,
   type Recipe,
@@ -406,7 +407,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         const key = `new-${i}`
         ahead = { ...ahead, nodes: { ...ahead.nodes, [key]: { id: key, type: IMAGE, position: positions[i]!, params } } }
         return inputs.map(({ from, role }) => {
-          const blocker = connectBlocker(ahead, from, key, role, offering)
+          const blocker = connectBlocker(ahead, from, key, role, offering) ?? takenBlocker(ahead, key, role)
           if (blocker)
             throw new KernelError('invalid', `Nothing added: picture ${i + 1} cannot take ${handleOf(ctx, from)} as ${role}: ${blocker}`)
           const edge = { id: `${key}-${from}`, from: { node: from, port: OUT }, to: { node: key, port: role } }
@@ -547,7 +548,9 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         const fed = `${from} feeds ${to} as ${role}`
         const line = lines[0]
         if (line?.role !== role) {
-          const blocker = connectBlocker(doc, link.from, link.to, role, catalog(personOf(ctx)), line?.edge.id)
+          const blocker =
+            connectBlocker(doc, link.from, link.to, role, catalog(personOf(ctx)), line?.edge.id) ??
+            takenBlocker(doc, link.to, role, line?.edge.id)
           if (blocker) throw new KernelError('invalid', `${from} cannot feed ${to} as ${role}: ${blocker}`)
           if (line) write(ctx, 'edge.rewire', { id: line.edge.id, to: { node: link.to, port: role } }, [link.from, link.to])
           else {
@@ -613,7 +616,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
         // Each line is checked on the canvas as it will be, with the new text and the lines before it in place.
         let ahead: ProjectDocument = { ...doc, nodes: { ...doc.nodes, new: { id: 'new', type: TEXT, position, params } } }
         const edges = feeds.map((to) => {
-          const blocker = connectBlocker(ahead, 'new', to, PROMPT, catalog(personOf(ctx)))
+          const blocker = connectBlocker(ahead, 'new', to, PROMPT, catalog(personOf(ctx))) ?? takenBlocker(ahead, to, PROMPT)
           if (blocker) throw new KernelError('invalid', `No text added: it cannot feed ${handleOf(ctx, to)}: ${blocker}`)
           const edge = { id: `new-${to}`, from: { node: 'new', port: TEXT_OUT }, to: { node: to, port: PROMPT } }
           ahead = { ...ahead, edges: { ...ahead.edges, [edge.id]: edge } }

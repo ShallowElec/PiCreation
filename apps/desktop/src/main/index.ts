@@ -33,6 +33,7 @@ import { shellChannels, type LocalPort, type UpdatePreferences } from '../shared
 import { siteBrowser } from './browser'
 import { LocalKernel } from './localKernel'
 import { readLocalPort, saveLocalPort } from './localPort'
+import { pasteOnGesture, watchGestures } from './pasteGate'
 import { trackSessions } from './proxy'
 import { busyDialog, mayQuit, QUIT_CHOICES, quitDialog, QuitQuestion } from './quitGuard'
 import { ownAppImage, security, type AdminCalls } from './remote'
@@ -416,6 +417,9 @@ function handleShellRequests(): void {
       const many = text(target).endsWith('/assets')
       return servers.upload(entry, text(target), await pick(many ? ['openFile', 'multiSelections'] : ['openFile'], title, extensions))
     },
+    paste: (event) => {
+      if (!pasteOnGesture(event.sender)) throw new Error('只在点按或按键之后粘贴')
+    },
     prefetch: (_event, path: unknown, name: unknown) => servers.prefetch(shownServer(), text(path), text(name)),
     dragOutFetched: (event, path: unknown) => {
       const file = servers.fetched(text(path))
@@ -494,6 +498,7 @@ function makeWindow(to: ServerEntry | null, before: BrowserWindow | null): Brows
 /** Loads the page of `to`, or of this machine's kernel with null, in `opened`, the app's window now. */
 async function load(opened: BrowserWindow, to: ServerEntry | null): Promise<void> {
   opened.once('ready-to-show', () => opened.show())
+  if (to) watchGestures(opened.webContents)
   opened.on('closed', () => {
     if (theWindow.is(opened)) sites.close()
   })

@@ -20,8 +20,10 @@ import {
   PROMPT,
   projectCost,
   recipeSchema,
+  replacedLine,
   resultSchema,
   runBlocker,
+  takenBlocker,
   type ImageParams,
   type Recipe,
   type RecipeRef,
@@ -136,12 +138,20 @@ describe('connectBlocker', () => {
     ['a picture to itself', 'a', 'a', 'reference' as Role, '不能连到自己'],
     ['into an imported picture', 'a', 'photo', 'reference' as Role, '导入的图不能有输入'],
     ['the same pair twice', 'a', 'b', 'reference' as Role, '已经连过了'],
-    ['a second picture to redraw from', 'c', 'b', 'init' as Role, '已经有一张重绘的图'],
     ['back into its own source', 'b', 'a', 'reference' as Role, '会连成一个圈'],
-    ['a new picture as a second picture to redraw from', null, 'b', 'init' as Role, '已经有一张重绘的图'],
     ['a new picture into an imported one', null, 'photo', 'reference' as Role, '导入的图不能有输入'],
   ])('refuses %s', (_, from, to, role, reason) => {
     expect(connectBlocker(three, from, to, role)).toBe(reason)
+  })
+
+  it.each<[string, string | null, Socket, string | undefined, string | null]>([
+    ['a second picture to redraw from replaces the first', 'c', 'init', undefined, 'e0'],
+    ['a new picture to redraw from replaces the first', null, 'init', undefined, 'e0'],
+    ['a reference is added beside the others', 'c', 'reference', undefined, null],
+    ['the line moved there replaces nothing', 'c', 'init', 'e0', null],
+  ])('%s', (_, from, role, moving, replaced) => {
+    expect(connectBlocker(three, from, 'b', role, undefined, moving)).toBeNull()
+    expect(replacedLine(three, 'b', role, moving)?.id ?? null).toBe(replaced)
   })
 
   it('allows any number of references', () => {
@@ -485,10 +495,19 @@ describe('a text feeding a picture’s description', () => {
     ['a dropped picture into a description', null, 'b', PROMPT, '只有文本能接到这里'],
     ['a text into another text', 't', 'u', PROMPT, '文本只能接到图片上'],
     ['a text into an imported picture', 'u', 'photo', PROMPT, '导入的图不能有输入'],
-    ['a second text into one description', 'u', 'a', PROMPT, '已经接了一段文本'],
+    ['a second text into one description, which replaces the first', 'u', 'a', PROMPT, null],
     ['the same text twice', 't', 'a', PROMPT, '已经连过了'],
   ])('connecting %s', (_, from, to, socket, reason) => {
     expect(connectBlocker(board, from, to, socket)).toBe(reason)
+  })
+
+  it.each<[string, Socket, string | null]>([
+    ['a second text', PROMPT, '已经接了一段文本'],
+    ['a second picture to redraw from', 'init', '已经有一张重绘的图'],
+    ['another reference', 'reference', null],
+  ])('says why only adding %s cannot be done', (_, socket, reason) => {
+    const both = { ...board, edges: { ...board.edges, e1: { id: 'e1', from: { node: 'b', port: OUT }, to: { node: 'a', port: 'init' } } } }
+    expect(takenBlocker(both, 'a', socket)).toBe(reason)
   })
 
   it('lets the line being moved land back where it was', () => {

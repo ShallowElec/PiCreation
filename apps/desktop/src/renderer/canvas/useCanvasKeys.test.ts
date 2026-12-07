@@ -75,3 +75,23 @@ it.each<[string, number, 'previousResult' | 'nextResult', number | null]>([
     shown === null ? [] : [{ command: 'node.setParams', args: { id: 'n1', params: { current: shown } } }],
   )
 })
+
+it('a paste the shell makes for a menu’s 粘贴 lands where the menu was, and the next ⌘V where the pointer is', () => {
+  const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
+  const bringIn = vi.fn()
+  const { paste } = keyHandlers({
+    store,
+    scene: {},
+    pointer: { current: null },
+    center: () => ({ x: 0, y: 0 }),
+    menuPaste: { current: { x: 40, y: 50 } },
+    bring: { bringIn, busyElsewhere: () => false },
+  } as unknown as Parameters<typeof keyHandlers>[0])
+  const words = { clipboardData: { files: [], getData: (type: string) => (type === 'text/plain' ? '雾中灯塔' : '') }, preventDefault() {} }
+  paste(words as unknown as ClipboardEvent)
+  paste(words as unknown as ClipboardEvent)
+  expect(bringIn.mock.calls.map(([, at]) => at)).toEqual([
+    { x: 40, y: 50 },
+    { x: 0, y: 0 },
+  ])
+})

@@ -43,6 +43,7 @@ const AUDIENCE: Record<Channel, Page | 'both'> = {
   trustServer: 'local',
   openExternal: 'server',
   pickAndUpload: 'server',
+  paste: 'server',
   prefetch: 'server',
   dragOutFetched: 'server',
   backToLocal: 'server',

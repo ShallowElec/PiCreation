@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { defineCommand } from './commands'
 import { orderAbove, stacked } from './document'
-import { CommandError } from './transaction'
+import { CommandError, type Transaction } from './transaction'
 
 const position = z.strictObject({ x: z.number(), y: z.number() })
 const port = z.strictObject({ node: z.string().min(1), port: z.string().min(1) })
@@ -75,15 +75,20 @@ const reorderNodes = defineCommand({
   },
 })
 
+/**
+ * Adds a line. With `replace`, a line arriving at the same port goes in the same step, so one undo puts it back: a port
+ * that takes one line is given a new one that way.
+ */
 const connect = defineCommand({
   id: 'edge.connect',
   title: '连线',
   effect: 'edit',
-  args: z.strictObject({ from: port, to: port }),
-  run(tx, { from, to }) {
+  args: z.strictObject({ from: port, to: port, replace: z.string().optional() }),
+  run(tx, { from, to, replace }) {
     tx.node(from.node)
     tx.node(to.node)
     if (from.node === to.node) throw new CommandError('a node cannot connect to itself')
+    if (replace !== undefined) removeAt(tx, replace, to)
     const same = Object.values(tx.document.edges).find(
       (e) => e.from.node === from.node && e.from.port === from.port && e.to.node === to.node && e.to.port === to.port,
     )
@@ -93,6 +98,13 @@ const connect = defineCommand({
     return { id }
   },
 })
+
+/** Removes line `id`, which must arrive at `to`: what a new line there takes the place of. */
+export function removeAt(tx: Transaction, id: string, to: { node: string; port: string }): void {
+  const edge = tx.edge(id)
+  if (edge.to.node !== to.node || edge.to.port !== to.port) throw new CommandError(`edge ${id} does not arrive at ${to.node}:${to.port}`)
+  tx.remove('edges', id)
+}
 
 const disconnect = defineCommand({
   id: 'edge.disconnect',

@@ -521,7 +521,7 @@ it.each([
           current: (kind, id) => c.backends.current(kind, id),
           check: (j, assetPath) => c.backends.check(j, assetPath),
           priced: (j) => c.backends.priced(j),
-          steps: { contribution: () => null, check: async () => [], run: async () => undefined },
+          steps: { contribution: () => null, settingsProblem: () => null, check: async () => [], run: async () => undefined },
           task: () => Promise.reject(new Error('no task here')),
           checkTask: () => Promise.reject(new Error('no task here')),
           newRecipe: () => job(2).recipe,

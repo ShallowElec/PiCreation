@@ -139,6 +139,12 @@ export interface ServerShell {
    * on the server: any number of pictures, one project file. The server's answers, none when the user cancels.
    */
   pickAndUpload(target: string, title: string, extensions?: string[]): Promise<unknown[]>
+  /**
+   * Pastes this computer's clipboard into the page as ⌘V does, in a paste event, for 粘贴 picked from a menu: the page
+   * may not read the clipboard itself. Only once for each click or key press of the person's and within seconds of it
+   * (`main/pasteGate.ts`); refused otherwise.
+   */
+  paste(): Promise<void>
   /** Fetches picture `path` (a project's `<base>assets/<id>`) to a file named `name`, so its `dragOut` starts at once. */
   prefetch(path: string, name: string): Promise<void>
   /** Drags the picture `prefetch` fetched out of the window; called as `Shell.dragOut` is. */
@@ -245,6 +251,7 @@ export const shellChannels = {
   trustServer: 'servers:trust',
   openExternal: 'server:open-external',
   pickAndUpload: 'server:pick-upload',
+  paste: 'server:paste',
   prefetch: 'server:prefetch',
   dragOutFetched: 'server:drag-out',
   backToLocal: 'server:back-to-local',

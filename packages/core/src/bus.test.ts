@@ -153,6 +153,31 @@ describe('CommandBus', () => {
     expect(run('edge.connect', edge)).toMatchObject({ code: 'failed' })
   })
 
+  it('puts a new line in the place of the one at its port, and one undo brings the old line back', () => {
+    const { bus, run, create } = setup()
+    const [a, b, c] = [create(), create(), create()]
+    run('edge.connect', { from: { node: a, port: 'image' }, to: { node: c, port: 'init' } })
+    const before = bus.document
+    const old = Object.keys(before.edges)[0]
+    expect(run('edge.connect', { from: { node: b, port: 'image' }, to: { node: c, port: 'init' }, replace: old })).toMatchObject({
+      ok: true,
+    })
+    expect(Object.values(bus.document.edges).map((e) => e.from.node)).toEqual([b])
+    bus.undo({ actor: 'user' })
+    expect(bus.document).toEqual(before)
+  })
+
+  it('refuses to replace a line that arrives at another port', () => {
+    const { bus, run, create } = setup()
+    const [a, b, c] = [create(), create(), create()]
+    run('edge.connect', { from: { node: a, port: 'image' }, to: { node: c, port: 'reference' } })
+    const before = bus.document
+    const old = Object.keys(before.edges)[0]
+    const replacing = { from: { node: b, port: 'image' }, to: { node: c, port: 'init' }, replace: old }
+    expect(run('edge.connect', replacing)).toMatchObject({ ok: false, code: 'failed' })
+    expect(bus.document).toBe(before)
+  })
+
   it('undoes one agent turn as one step, and a person editing in between keeps their edit', () => {
     const { bus, run, create } = setup()
     const agent = { actor: 'agent:s1', turn: 't1' } as const

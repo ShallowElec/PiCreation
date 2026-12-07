@@ -77,6 +77,13 @@ describe('requestFor', () => {
     expect(requestFor(job([], { seed }), index, catalog, files, '/tmp/run').seed).toBe(expected)
   })
 
+  it.each([
+    ['hands the values of plugins’ recipe fields to the backend', { 'acme.style': { style: 'ink' } }, { 'acme.style': { style: 'ink' } }],
+    ['leaves them out when the recipe has none', undefined, undefined],
+  ])('%s', (_, plugins, sent) => {
+    expect(requestFor(job([], plugins ? { plugins } : {}), 0, catalog, files, '/tmp/run').plugins).toEqual(sent)
+  })
+
   it('refuses a layout input when the backend has no control adapter', () => {
     expect(() => requestFor(job([input('control', 'c.png')]), 0, { controls: [] }, files, '/tmp/run')).toThrow('控制适配器')
   })
