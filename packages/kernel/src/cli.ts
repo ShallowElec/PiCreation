@@ -13,7 +13,9 @@
  * accounts a kernel client may name (see `workerClients.ts`).
  *
  * `--host` and `--port` are where the kernel always listens, or with `--next-free-port` the next free port above a taken
- * one; turning on remote access through the admin channel adds a second listener for the network (see `remote.ts`). `--tls-cert` and `--tls-key` make the first one HTTPS.
+ * one; turning on remote access through the admin channel adds a second listener for the network, and share links on
+ * the local network another that serves them alone (see `remote.ts`). `--tls-cert` and `--tls-key` make the first one
+ * HTTPS.
  * `--base /p/<project>/` serves every route under that path instead of the root, as a server does for each project's
  * kernel (see `http.ts`). `--principal-header` serves requests with the launch token as the person a gateway in front of
  * it names in a header, for a kernel only that gateway reaches. That person's folder must be `<people>/<account>`
@@ -365,10 +367,11 @@ try {
     ...(worker || clientOf
       ? {}
       : {
-          listen: (served: Kernel, host: string, port: number, remoteTls: TlsFiles | null) =>
+          listen: (served: Kernel, host: string, port: number, remoteTls: TlsFiles | null, sharesOnly: boolean) =>
             serve(served, {
               host,
               port,
+              sharesOnly,
               ...(remoteTls ? { tls: remoteTls } : {}),
               ...(values.web ? { webRoot: resolve(values.web) } : {}),
             }),

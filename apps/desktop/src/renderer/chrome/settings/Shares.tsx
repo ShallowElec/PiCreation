@@ -6,7 +6,8 @@ import { api } from '../../bridge'
 import { useStore, type Store } from '../../store'
 import { Heart } from '../../icons'
 import { Chip, Stat } from '../../ui/labels'
-import { copyLink, loopback, LOOPBACK_NOTE } from '../ExportCard'
+import { copyLink } from '../ExportCard'
+import { LanShareOptions, useLanShare } from '../LanShare'
 import { Foot, Group, Row } from './primitives'
 
 /**
@@ -18,6 +19,7 @@ export function ShareList({ store }: { store: Store }) {
   const owner = useStore(store, (s) => s.project.owner)
   const [shares, setShares] = useState<ShareInfo[] | null>(null)
   const [revoking, setRevoking] = useState<string | null>(null)
+  const lan = useLanShare()
   useEffect(() => {
     if (owner !== undefined) return
     const stop = api.on('shares', setShares)
@@ -33,7 +35,8 @@ export function ShareList({ store }: { store: Store }) {
   if (!shares) return null
   return (
     <>
-      <Group title="分享链接" note={loopback ? LOOPBACK_NOTE : undefined}>
+      <Group title="分享链接">
+        <LanShareOptions lan={lan} Line={Row} />
         {shares.length === 0 ? (
           <Row label="尚未分享" note="在画布上选中图片，点击选择栏中的「分享」即可创建只读链接。" />
         ) : (
@@ -80,7 +83,7 @@ export function ShareList({ store }: { store: Store }) {
                     </span>
                   </div>
                   <span className="links">
-                    <button className="link" onClick={() => void copyLink(shareUrl(location.origin, s))}>
+                    <button className="link" onClick={() => void copyLink(shareUrl(lan.origin, s))}>
                       复制链接
                     </button>
                     {revoking === s.id ? (

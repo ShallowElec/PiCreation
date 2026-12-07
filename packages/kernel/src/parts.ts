@@ -101,6 +101,8 @@ export interface KernelParts {
   principals: Principals
   /** Whether the kernel also serves a network, and the listener that does. */
   remote: Remote
+  /** Whether share links open from the local network, and the listener that serves them alone. */
+  lanShare: Remote
   /** Questions to the person at a page. */
   asks: Ask
   /** What each page looks at, and the commands that make a page show something. */

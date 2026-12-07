@@ -1,5 +1,5 @@
 import type { KernelParts } from '../parts'
-import type { ADMIN_CALLS, McpLaunch, Work } from '../shared/admin'
+import type { ADMIN_CALLS, LanShareState, McpLaunch, RemoteState, Work } from '../shared/admin'
 import { ROLES } from '../shared/auth'
 import type { Handlers } from '../shared/rpc'
 
@@ -8,7 +8,7 @@ import type { Handlers } from '../shared/rpc'
  * `KernelOptions.mcpLaunch`.
  */
 export function adminRoutes(
-  { principals, projects, remote }: KernelParts,
+  { principals, projects, remote, lanShare }: KernelParts,
   saved: () => Promise<void>,
   work: () => Promise<Work>,
   mcpLaunch?: () => McpLaunch,
@@ -26,6 +26,8 @@ export function adminRoutes(
     }),
     'remote.get': () => remote.get(),
     'remote.set': (change) => remote.set(change),
+    'lanShare.get': () => lanShareState(lanShare.get()),
+    'lanShare.set': async (change) => lanShareState(await lanShare.set(change)),
     work,
     async 'projects.downgrade'({ to, force = false }) {
       // What the open project would lose is read from its file, so a save still on its way must land first.
@@ -34,3 +36,6 @@ export function adminRoutes(
     },
   }
 }
+
+/** What a page is told of the share links' listener: its address is fixed, so only whether it is on, and where. */
+const lanShareState = ({ enabled, port, urls }: RemoteState): LanShareState => ({ enabled, port, urls })

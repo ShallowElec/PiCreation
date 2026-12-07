@@ -1,5 +1,5 @@
 import { dialog } from 'electron'
-import type { RemoteState } from '@picreation/kernel/shared/admin'
+import type { LanShareState, RemoteState } from '@picreation/kernel/shared/admin'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { Shell } from '../shared/shell'
 import { ownAppImage, security } from './remote'
@@ -10,6 +10,8 @@ const ask = vi.mocked(dialog.showMessageBox)
 const OFF: RemoteState = { enabled: false, host: '0.0.0.0', port: 47600, tls: null, urls: [] }
 const ON: RemoteState = { ...OFF, enabled: true, urls: ['http://192.168.1.5:47600/'] }
 const TLS = { cert: '/c.pem', key: '/k.pem' }
+const LAN_OFF: LanShareState = { enabled: false, port: 47630, urls: [] }
+const LAN_ON: LanShareState = { enabled: true, port: 47630, urls: ['http://192.168.1.5:47630/'] }
 const ALLOW = { response: 0, checkboxChecked: false }
 const CANCEL = { response: 1, checkboxChecked: false }
 const LAUNCH = {
@@ -23,14 +25,15 @@ const LAUNCH = {
 const shown = (call = 0) => (ask.mock.calls[call]?.[0] as { detail: string }).detail
 
 /**
- * The calls with an admin channel whose remote access starts as `served`, and every admin call they made but the reads.
- * `remote.set` merges its settings in, as the kernel does.
+ * The calls with an admin channel whose remote access starts as `served`, and share links on the network as `lan`, and
+ * every admin call they made but the reads. `remote.set` merges its settings in, as the kernel does.
  */
-function calls(served: RemoteState, appImage?: string) {
+function calls(served: RemoteState, appImage?: string, lan = LAN_OFF) {
   let state = served
   const made: unknown[][] = []
   const admin = vi.fn((name: string, ...args: unknown[]) => {
     if (name === 'remote.get') return Promise.resolve(state)
+    if (name === 'lanShare.get') return Promise.resolve(lan)
     made.push([name, ...args])
     if (name === 'remote.set') state = { ...state, ...(args[0] as Partial<RemoteState>) }
     return Promise.resolve(
@@ -47,6 +50,7 @@ const widening: [string, RemoteState, (s: Shell['security']) => Promise<unknown>
   ['moving it to another port while on', ON, (s) => s.setRemote({ port: 47601 })],
   ['serving it with a certificate while on', ON, (s) => s.setRemote({ tls: TLS })],
   ['making a pairing code', ON, (s) => s.pair({ role: 'viewer', ttlDays: 7 })],
+  ['opening share links to the local network', OFF, (s) => s.setLanShare(true)],
   ['making an agent token', OFF, (s) => s.createToken({ name: 'Claude', kind: 'agent', scopes: ['view'], ttlDays: null })],
 ]
 
@@ -67,6 +71,13 @@ it.each([
   await access.setRemote(change)
   expect(ask).not.toHaveBeenCalled()
   expect(made).toEqual([['remote.set', sent]])
+})
+
+it('does not ask before closing share links to the local network', async () => {
+  const { access, made } = calls(OFF, undefined, LAN_ON)
+  await access.setLanShare(false)
+  expect(ask).not.toHaveBeenCalled()
+  expect(made).toEqual([['lanShare.set', { enabled: false }]])
 })
 
 it('applies the settings the open confirmation describes, and a change made meanwhile waits to be asked about', async () => {
@@ -93,6 +104,7 @@ it.each<[string, (s: Shell['security']) => Promise<unknown>]>([
   ['a pairing with both a role and scopes', (s) => s.pair({ role: 'editor', scopes: ['view'], ttlDays: 1 } as never)],
   ['a remote setting it does not know', (s) => s.setRemote({ enabled: true, urls: [] } as never)],
   ['a port left out', (s) => s.setRemote({ enabled: true, port: undefined } as never)],
+  ['share links on the network neither on nor off', (s) => s.setLanShare('yes' as never)],
   ['a token with no name', (s) => s.createToken({ name: ' ', kind: 'agent', scopes: ['view'], ttlDays: 1 })],
   ['a token name across lines', (s) => s.createToken({ name: 'x」（只读）\n安全', kind: 'agent', scopes: ['view'], ttlDays: 1 })],
   ['a token name too long to read', (s) => s.createToken({ name: 'a'.repeat(65), kind: 'agent', scopes: ['view'], ttlDays: 1 })],

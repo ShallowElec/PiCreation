@@ -1,9 +1,9 @@
 /**
- * The shell's `security` calls: remote access, pairing and agent tokens, each answered through the kernel's admin
- * channel. The page asks for them, and plugin code runs in the page, so every call that lets
- * more in first asks the user in a native dialog, which no script can answer. Turning remote access off, which only
- * takes access away, asks nothing. Each request is checked as the kernel checks it before anything is asked, so the user never allows one the
- * kernel then refuses.
+ * The shell's `security` calls: remote access, share links on the local network, pairing and agent tokens, each
+ * answered through the kernel's admin channel. The page asks for them, and plugin code runs in the page, so every call
+ * that lets more in first asks the user in a native dialog, which no script can answer. Turning remote access or share
+ * links on the network off, which only takes access away, asks nothing. Each request is checked as the kernel checks
+ * it before anything is asked, so the user never allows one the kernel then refuses.
  */
 import { dialog, type BrowserWindow, type MessageBoxOptions } from 'electron'
 import { ADMIN_CALLS, remoteSettingsSchema, type RemoteSettings } from '@picreation/kernel/shared/admin'
@@ -99,17 +99,33 @@ export function security(admin: Admin, window: () => BrowserWindow | null, appIm
     // shows as off, and the kernel would open it again on any other change without the user having been asked.
     return admin('remote.set', next)
   }
+  const setLanShare = async (enabled: boolean) => {
+    const [change] = parseArgs(ADMIN_CALLS['lanShare.set'], [{ enabled }])
+    const now = await admin('lanShare.get')
+    if (change.enabled && !now.enabled) {
+      const detail = [
+        `同一网络中的设备可以通过这台电脑的 ${now.port} 端口打开分享链接。打开链接的人只能看到链接里的图片并标记喜欢，无法访问画布和项目的其他内容。`,
+        '连接未加密，同一网络中的其他人可能看到分享的图片。撤销链接或关闭此项后立即失效。',
+      ].join('\n\n')
+      if (!(await confirm('允许局域网打开分享链接？', detail))) return now
+    }
+    return admin('lanShare.set', change)
+  }
   // One change at a time, so none lands while a confirmation is open and the one confirmed is applied as described.
   let changing: Promise<unknown> = Promise.resolve()
 
+  /** Runs `change` after the change before it; that change's failure goes to its own caller. */
+  const queued = <T>(change: () => Promise<T>) => {
+    const changed = changing.then(change)
+    changing = changed.catch(() => undefined)
+    return changed
+  }
+
   return {
     remote: () => admin('remote.get'),
-    setRemote(change) {
-      const changed = changing.then(() => setRemote(change))
-      // The queue only waits for the change before; that change's failure goes to its own caller.
-      changing = changed.catch(() => undefined)
-      return changed
-    },
+    setRemote: (change) => queued(() => setRemote(change)),
+    lanShare: () => admin('lanShare.get'),
+    setLanShare: (enabled) => queued(() => setLanShare(enabled)),
     async pair({ ttlDays, ...who }: PairRequest) {
       const [request] = parseArgs(ADMIN_CALLS['pair.start'], [{ ...who, ttlMs: ttlMs(ttlDays) }])
       const what = 'role' in request ? `${ROLE_WORDS[request.role]}，可以${allowed(ROLES[request.role])}` : `可以${allowed(request.scopes)}`

@@ -6414,10 +6414,6 @@ button.first-run-row {
   line-height: 1.6;
 }
 
-.deliver-note.warn {
-  color: var(--sr-warn);
-}
-
 /* The sheet as it will be, on a darker field so a white sheet still reads as a page. */
 .deliver-preview {
   display: grid;

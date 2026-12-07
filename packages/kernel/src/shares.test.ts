@@ -130,3 +130,42 @@ describe('share links', () => {
     expect((await kernel.listShares()).map((s) => s.id)).toEqual([share.id])
   })
 })
+
+describe('share links on the local network', () => {
+  let lan: Server
+  let at = (path: string) => path
+
+  beforeAll(async () => {
+    lan = await serve(kernel, { host: '127.0.0.1', port: 0, webRoot: join(dir, 'web'), sharesOnly: true })
+    at = (path) => `http://127.0.0.1:${lan.port}${path}`
+  })
+
+  afterAll(() => lan.close())
+
+  const link = (path: string, key = share.key) => at(`/s/${share.id}${path}?k=${encodeURIComponent(key)}`)
+  const owner = { authorization: `Bearer ${TOKEN}` }
+
+  it('open the share page, the files it loads, its data and its pictures with the share key', async () => {
+    expect(await (await fetch(link(''))).text()).toContain('<title>分享</title>')
+    expect((await fetch(at('/static/share-1.js'))).status).toBe(200)
+    expect(((await (await fetch(link('/data'))).json()) as ShareView).title).toBe('作品')
+    expect((await fetch(link('/p/0'))).status).toBe(200)
+  })
+
+  it.each([
+    ['the hello', () => fetch(at('/hello'))],
+    ['the app page', () => fetch(at('/'), { headers: owner })],
+    ['the app page with the launch token in the address', () => fetch(at(`/?token=${TOKEN}`))],
+    ['a call with the launch token', () => fetch(at('/rpc/session'), { method: 'POST', headers: owner })],
+    ['the event stream with the launch token', () => fetch(at('/events'), { headers: owner })],
+    ['a picture of the project with the launch token', () => fetch(at(`/assets/${shown}`), { headers: owner })],
+    ['a small picture of the project with the launch token', () => fetch(at(`/thumbs/64/${other}`), { headers: owner })],
+    ['a file of the app that the share page does not load', () => fetch(at('/static/main-1.js'))],
+    ['pairing', () => fetch(at('/pair'), { method: 'POST', body: JSON.stringify({ code: '123456' }) })],
+    ['the admin channel', () => fetch(at('/admin/tokens.list'), { method: 'POST' })],
+    ['MCP', () => fetch(at('/mcp'), { method: 'POST', headers: owner })],
+    ['the share with a wrong key', () => fetch(link('/data', 'x'.repeat(share.key.length)))],
+  ])('serve nothing else, %s', async (_, request) => {
+    expect((await request()).status).toBe(404)
+  })
+})

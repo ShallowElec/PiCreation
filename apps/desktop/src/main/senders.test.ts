@@ -23,6 +23,7 @@ function shellFor(shown: Shown) {
 
 const DESKTOP_ONLY = [
   'setRemote',
+  'setLanShare',
   'pair',
   'createToken',
   'updates',
