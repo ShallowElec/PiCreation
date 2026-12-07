@@ -106,7 +106,10 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   }, [starting, onboarding, store])
 
   const steps = useEditSteps(store)
-  const scene = useScene(doc, editing, selection, view, steps)
+  // The picture edited as it is looked at: with the chosen step's tool in hand it shows what the tool works on.
+  const inHand = useStore(store, (s) => s.tool === 'edit')
+  const look = useMemo(() => editing && { node: editing.node, step: editing.step, held: editing.held, inHand }, [editing, inHand])
+  const scene = useScene(doc, look, selection, view, steps)
   const { items, byId, cards, cardById, frames, frameById, membersOfFrame, hidden, index, selected, solo, soloFrame } = scene
   const itemsRef = useRef(byId)
   itemsRef.current = byId
@@ -637,7 +640,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 changeDraft={changeDraft}
                 finishDraft={(start, others) => void finishDraft(start, others)}
                 cancelDraft={cancelDraft}
-                editing={editing}
+                editing={look}
                 byId={byId}
                 gestures={gestureState}
               />
@@ -672,8 +675,9 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
             setSelection(NOTHING)
             setEdgeSelected(null)
           }}
-          {...(inFocus && { editStep: (step: string) => enterEdit(focus.id, step) })}
-          {...(stepInspected && { onHold: edit.holdCompare })}
+          {...(inFocus
+            ? { editStep: (step: string) => enterEdit(focus.id, step) }
+            : inspected.kind === 'picture' && { editStep: (step: string) => enterEdit(inspected.id, step) })}
         />
       )}
       {popped && popRect && (

@@ -9,10 +9,10 @@ export const deliveryCalls = {
   /** Saves a contact sheet into `folder`. */
   saveSheet: call('own', sheetSchema, absolutePath('保存位置')).returns<ExportResult>(),
   /**
-   * Readies a download: an export as one zip, or a contact sheet. Returns its address on this kernel, which serves it,
-   * made as it is sent, for 10 minutes.
+   * Readies a download: an export as one zip, an export of one picture as its own file, or a contact sheet. Returns its
+   * address on this kernel, which serves it, made as it is sent, for 10 minutes.
    */
-  prepareDownload: call('view', z.enum(['zip', 'sheet']), z.union([exportSchema, sheetSchema])).returns<string>(),
+  prepareDownload: call('view', z.enum(['zip', 'file', 'sheet']), z.union([exportSchema, sheetSchema])).returns<string>(),
   /** Makes a read-only share link of the pictures, as they show now. */
   createShare: call('own', shareSchema.shape.pictures, shareSchema.shape.title).returns<ShareInfo>(),
   /** The open project's shares, newest first. */

@@ -69,7 +69,7 @@ export function runBlocker(info: BackendInfo, model: string): PlaceBlocker | nul
 const asksWhere = (info: BackendInfo, model: string): boolean => placeOf(info, model) === undefined && placesOf(info, model).length > 0
 
 /** The name `backend` is shown by, and whether it is a platform over the network. */
-export function placeName(info: BackendInfo, backend: string): { name: string; cloud: boolean } {
+export function placeName(info: Pick<BackendInfo, 'backends'>, backend: string): { name: string; cloud: boolean } {
   const b = info.backends.find((x) => x.id === backend)
   return { name: b?.name ?? backend, cloud: !!b?.cloud }
 }
@@ -84,19 +84,34 @@ interface Row {
   drops: boolean
 }
 
+/** Why `model` cannot run where it runs or, not settled yet, on any backend that offers it; null when it can. */
+function placesBlocker(info: BackendInfo, model: string): string | null {
+  const places = placesOf(info, model)
+  const at = placeOf(info, model)
+  if ((at === undefined ? places : [at]).some((p) => !placeBlocker(info, model, p))) return null
+  return placeBlocker(info, model, at ?? places[0] ?? '')?.reason ?? null
+}
+
 /** The models that can make what `recipe` makes, each once, as `info` lists them: its entry where it runs first. */
-function rows(info: BackendInfo, recipe: Recipe, roles: readonly Role[]): Row[] {
+export function recipeRows(info: BackendInfo, recipe: Recipe, roles: readonly Role[]): Row[] {
   const seen = new Set<string>()
   return info.models.flatMap((model) => {
     if (seen.has(model.id) || !canMake(info, model.id, recipe.output)) return []
     seen.add(model.id)
-    const places = placesOf(info, model.id)
-    const at = placeOf(info, model.id)
-    const runs = (at === undefined ? places : [at]).some((p) => !placeBlocker(info, model.id, p))
-    const why = modelBlocker(info, model.id, roles) ?? (runs ? null : placeBlocker(info, model.id, at ?? places[0] ?? '')?.reason)
+    const why = modelBlocker(info, model.id, roles) ?? placesBlocker(info, model.id)
     // The same fitting a pick does, so the row says exactly when picking it drops a LoRA.
     const drops = fitRecipe({ ...recipe, model: model.id }, info).loras.length < recipe.loras.length
-    return [{ model, places, blocker: why ?? null, drops }]
+    return [{ model, places: placesOf(info, model.id), blocker: why, drops }]
+  })
+}
+
+/** The models that can do engine task `task`, as an edit step's model field asks, each once, as `info` lists them. */
+export function taskRows(info: BackendInfo, task: string): Row[] {
+  const seen = new Set<string>()
+  return info.models.flatMap((model) => {
+    if (seen.has(model.id) || !model.capabilities.includes(task)) return []
+    seen.add(model.id)
+    return [{ model, places: placesOf(info, model.id), blocker: placesBlocker(info, model.id), drops: false }]
   })
 }
 
@@ -126,29 +141,31 @@ function useFavourites(): Set<string> {
 const RECENT = 4
 
 /**
- * The model picker: a search field, where Enter takes the first match, then 最近 and 收藏, then every model by its
- * group. `pick` takes a model that can run.
+ * The model picker: a search field, where Enter takes the first match, then 最近 and 收藏, then every model of `listed`
+ * by its group; with `auto`, 自动 before them, which leaves the model to the backend that runs. `pick` takes a model
+ * that can run, or '' for 自动.
  */
 function ModelPicker({
   doc,
   info,
-  recipe,
-  roles,
+  listed,
+  picked,
+  auto,
   pick,
 }: {
   doc: ProjectDocument
   info: BackendInfo
-  recipe: Recipe
-  roles: readonly Role[]
+  listed: Row[]
+  picked: string
+  auto: boolean
   pick(model: string): void
 }) {
   const [query, setQuery] = useState('')
   const [all, setAll] = useState(false)
   const favourites = useFavourites()
   const results = Object.values(doc.nodes).flatMap((node) => readImage(node)?.results ?? [])
-  const listed = rows(info, recipe, roles)
-  // The recipe's own model stays in sight, so the picker always shows what is picked.
-  const shown = listed.filter((r) => all || !r.blocker || r.model.id === recipe.model)
+  // The model picked stays in sight, so the picker always shows what is picked.
+  const shown = listed.filter((r) => all || !r.blocker || r.model.id === picked)
   const hidden = listed.length - shown.length
   const words = query.trim().toLowerCase()
   const hits = shown.filter((r) => `${r.model.id}\n${r.model.name}`.toLowerCase().includes(words))
@@ -175,13 +192,21 @@ function ModelPicker({
       <div onKeyDown={enter}>
         <SearchField value={query} label="搜索模型" placeholder="搜索模型，回车选第一个" onChange={setQuery} />
       </div>
+      {auto && !words && (
+        <button className="menu-item picker-row" role="menuitemradio" aria-checked={picked === ''} onClick={() => pick('')}>
+          <span className="picker-thumb thumb-empty" />
+          <span className="picker-main">
+            <span className="picker-name">自动</span>
+          </span>
+        </button>
+      )}
       {groups.map(
         ([name, list]) =>
           list.length > 0 && (
             <div key={name} className="menu-group">
               {name && <div className="menu-head">{name}</div>}
               {list.map((r) => (
-                <ModelRow key={r.model.id} info={info} row={r} picked={r.model.id === recipe.model} thumb={thumb(r.model.id)} pick={pick} />
+                <ModelRow key={r.model.id} info={info} row={r} picked={r.model.id === picked} thumb={thumb(r.model.id)} pick={pick} />
               ))}
             </div>
           ),
@@ -359,8 +384,8 @@ export function PlaceChooser({
 }
 
 /**
- * The 模型 chip's menu: the picker, and once a model several backends offer is picked for the first time, the chooser
- * for where it runs, in its place. `fit` brings the recipe within the model picked.
+ * The 模型 chip's menu: the picker of `listed`, and once a model several backends offer is picked for the first time,
+ * the chooser for where it runs, in its place. `pick` makes a model the one used; `tier` is the one prices are told for.
  */
 export function ModelMenu({
   store,
@@ -368,9 +393,11 @@ export function ModelMenu({
   info,
   library,
   gpu,
-  recipe,
-  roles,
-  fit,
+  listed,
+  picked,
+  auto = false,
+  tier,
+  pick,
   close,
   onKeys,
 }: {
@@ -379,9 +406,12 @@ export function ModelMenu({
   info: BackendInfo
   library: LibraryEntry[]
   gpu: GpuState
-  recipe: Recipe
-  roles: readonly Role[]
-  fit(patch: Partial<Recipe>): void
+  listed: Row[]
+  picked: string
+  /** 自动 is one of the choices (ModelPicker). */
+  auto?: boolean
+  tier: string
+  pick(model: string): void
   close(): void
   onKeys(plugin: string): void
 }) {
@@ -395,7 +425,7 @@ export function ModelMenu({
         library={library}
         gpu={gpu}
         model={asking}
-        tier={recipe.tier}
+        tier={tier}
         ask
         choose={(backend) => void api.runOn(asking, backend).then(close, act.failed)}
         onKeys={onKeys}
@@ -406,11 +436,12 @@ export function ModelMenu({
     <ModelPicker
       doc={doc}
       info={info}
-      recipe={recipe}
-      roles={roles}
+      listed={listed}
+      picked={picked}
+      auto={auto}
       pick={(model) => {
-        fit({ model })
-        if (asksWhere(info, model)) setAsking(model)
+        pick(model)
+        if (model && asksWhere(info, model)) setAsking(model)
         else close()
       }}
     />

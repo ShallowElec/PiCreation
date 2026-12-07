@@ -111,14 +111,16 @@ const edited = (tool: 'mask' | 'pad' | 'crop' | 'trim', area: unknown = null, si
 }
 
 it.each([
-  ['shows its result', 'mask', false, file(2)],
-  ['shows its result', 'mask', true, file(1)],
-  ['works on its input', 'pad', false, file(1)],
-  ['works on its input', 'pad', true, file(2)],
-  ['works on its input', 'trim', false, file(1)],
-] as const)('holding to compare a step that %s swaps its input and its result (held: %s)', (_, tool, held, shown) => {
+  ['in hand shows the input it works on', 'mask', true, false, file(1)],
+  ['in hand shows the input it works on', 'pad', true, false, file(1)],
+  ['in hand shows the input it works on', 'trim', true, false, file(1)],
+  ['in hand, held up to compare, shows the result', 'pad', true, true, file(2)],
+  ['put down shows the result', 'mask', false, false, file(2)],
+  ['put down shows the result', 'crop', false, false, file(2)],
+  ['put down, held up to compare, shows the input', 'mask', false, true, file(1)],
+] as const)('a current step whose %s tool is %s', (_, tool, inHand, held, shown) => {
   const { p, kinds } = edited(tool)
-  expect(editFrame(p, 's', kinds, held)?.asset).toBe(shown)
+  expect(editFrame(p, { step: 's', held, inHand }, kinds)?.asset).toBe(shown)
 })
 
 it.each([
@@ -140,7 +142,7 @@ it.each([
 ] as const)('the held result of a step that works on its input lies where its pixels are: %s', (_, tool, area, size, box) => {
   const { p, kinds } = edited(tool, area, size)
   const rect = { x: 10, y: 20, w: 200, h: 999 }
-  expect(editShown(p, 's', kinds, true, rect)).toEqual({
+  expect(editShown(p, { step: 's', held: true, inHand: true }, kinds, rect)).toEqual({
     frame: expect.objectContaining({ asset: file(2) }),
     rect: { ...rect, h: 150 },
     box,
@@ -249,30 +251,41 @@ const firstCannotRun = toolKinds([
 ])
 
 it.each([
-  ['the chosen step, when its tool is the one', withSteps('inpaint', 'instruct'), 's0', kinds, { choose: 's0' }],
+  ['the chosen step, when its tool is the one', withSteps('inpaint', 'instruct'), 's0', kinds, undefined, { choose: 's0' }],
   [
     'the picture’s last step with that tool, when the chosen one has another',
     withSteps('inpaint', 'instruct', 'adjust'),
     's2',
     kinds,
+    undefined,
     { choose: 's1' },
   ],
   [
-    'a new step of the first kind with that tool, when the picture has none',
+    'no step yet: the kinds with that tool offered to choose from, when several can run',
     withSteps('adjust'),
     's0',
     kinds,
-    { add: kinds.get('test.steps:inpaint') },
+    undefined,
+    { offer: [kinds.get('test.steps:inpaint'), kinds.get('test.steps:instruct')] },
   ],
   [
-    'a new step of the first kind with that tool that a backend can run, when an earlier one cannot run',
+    'a new step of the kind chosen from those offered',
+    withSteps('adjust'),
+    's0',
+    kinds,
+    'test.steps:instruct',
+    { add: kinds.get('test.steps:instruct') },
+  ],
+  [
+    'a new step of the one kind with that tool that a backend can run, when the other cannot run',
     withSteps(),
     null,
     firstCannotRun,
+    undefined,
     { add: firstCannotRun.get('test.steps:inpaint') },
   ],
-])('a rail tool works on %s', (_, p, chosen, offered, to) => {
-  expect(stepForTool(p, chosen, 'mask', offered, offering('text-to-image'))).toEqual(to)
+])('a rail tool works on %s', (_, p, chosen, offered, kind, to) => {
+  expect(stepForTool(p, chosen, 'brush', offered, offering('text-to-image'), kind)).toEqual(to)
 })
 
 it.each([

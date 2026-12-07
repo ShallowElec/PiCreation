@@ -8,12 +8,12 @@ import type { EditStepContribution, StepField } from '@picreation/plugin-api'
 import type { BackendInfo, Contribution } from '@picreation/kernel/shared/api'
 import { placeOf, placesOf } from '@picreation/kernel/shared/image'
 import type { StepCheck } from '@picreation/kernel/shared/steps'
-import * as act from '../actions'
-import { api } from '../bridge'
 import { PluginMount } from '../plugins/PluginMount'
 import type { Store } from '../store'
-import { Choice, Field, NumberField, Slider, Text } from './controls'
+import { PlaceChoice, TaskModelChoice } from './CardControls'
+import { Chip, Choice, Field, NumberField, Slider, Text } from './controls'
 import { MaskPanel } from './MaskTool'
+import { placeName } from './ModelPicker'
 import { trimClock, type Trim } from './TrimBar'
 
 type Settings = Record<string, unknown>
@@ -81,7 +81,15 @@ export function StepSettings({
   onChange(patch: Settings): void
 }) {
   const form = (
-    <StepForm step={step.data} settings={settings} input={input} models={models} cannotSelect={cannotSelect} onChange={onChange} />
+    <StepForm
+      store={store}
+      step={step.data}
+      settings={settings}
+      input={input}
+      models={models}
+      cannotSelect={cannotSelect}
+      onChange={onChange}
+    />
   )
   if (!step.data.panel) return form
   return (
@@ -104,6 +112,7 @@ export function StepSettings({
 }
 
 function StepForm({
+  store,
   step,
   settings,
   input,
@@ -111,6 +120,7 @@ function StepForm({
   cannotSelect,
   onChange,
 }: {
+  store: Store
   step: Omit<EditStepContribution, 'id'>
   settings: Settings
   /** Null while the step before has not made its output yet. */
@@ -124,6 +134,7 @@ function StepForm({
       {Object.entries(step.settings).map(([key, field]) => (
         <StepField
           key={key}
+          store={store}
           field={field}
           value={settings[key]}
           input={input}
@@ -137,6 +148,7 @@ function StepForm({
 }
 
 function StepField({
+  store,
   field: f,
   value,
   input,
@@ -144,6 +156,7 @@ function StepField({
   cannotSelect,
   onChange,
 }: {
+  store: Store
   field: StepField
   value: unknown
   input: StepInputSize | null
@@ -171,26 +184,21 @@ function StepField({
       )
     case 'model': {
       const id = typeof value === 'string' ? value : ''
-      // A model several backends offer is listed once for each; it is one choice here, and 运行于 says which runs it.
-      const able = models.models.filter((m, i, all) => m.capabilities.includes(f.task) && all.findIndex((o) => o.id === m.id) === i)
-      const places = id ? placesOf(models, id) : []
+      const name = id ? (models.models.find((m) => m.id === id)?.name ?? id) : '自动'
+      const at = id ? placeOf(models, id) : undefined
       return (
         <>
           <Field label={f.title}>
-            <Choice
-              value={id}
-              options={[{ value: '', label: '自动' }, ...able.map((m) => ({ value: m.id, label: m.name }))]}
-              onChange={onChange}
-            />
+            <Chip label={name} title={`${f.title}：${name}`} wide>
+              {(close) => <TaskModelChoice store={store} task={f.task} model={id} pick={onChange} close={close} />}
+            </Chip>
           </Field>
-          {/* Also for one place the person must choose first: a machine billed by the time (`resolvePlace`). */}
-          {(places.length > 1 || (places.length === 1 && placeOf(models, id) === undefined)) && (
+          {/* As on a picture, where the model runs is a choice of its own, and always says where; 自动 has none. */}
+          {id && placesOf(models, id).length > 0 && (
             <Field label="运行于">
-              <Choice
-                value={placeOf(models, id) ?? ''}
-                options={places.map((b) => ({ value: b, label: models.backends.find((x) => x.id === b)?.name ?? b }))}
-                onChange={(b) => void api.runOn(id, b).catch(act.failed)}
-              />
+              <Chip label={at === undefined ? '选择运行位置' : placeName(models, at).name} warn={at === undefined} wide>
+                {(close) => <PlaceChoice store={store} model={id} tier="" close={close} />}
+              </Chip>
             </Field>
           )}
         </>
@@ -203,6 +211,8 @@ function StepField({
           mask={typeof value === 'string' ? value : null}
           input={input}
           cannotSelect={cannotSelect}
+          // A way to draw chosen here takes the mask tool up, as the rail's does, on the picture being edited.
+          onMode={() => store.state.edited && store.set({ tool: 'edit' })}
           onChange={onChange}
         />
       )

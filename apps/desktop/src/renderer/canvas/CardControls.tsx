@@ -49,7 +49,7 @@ import { useStore, type Store } from '../store'
 import { Chip, Text } from './controls'
 import { useCheck, useEstimate } from './hooks/useCheck'
 import type { NodeActions } from './ImageNode'
-import { ModelMenu, PlaceChooser, placeName, runBlocker, type PlaceBlocker } from './ModelPicker'
+import { ModelMenu, PlaceChooser, placeName, recipeRows, runBlocker, taskRows, type PlaceBlocker } from './ModelPicker'
 import {
   checked,
   declared,
@@ -146,52 +146,64 @@ export function PromptFrom({ store, from, unlink }: { store: Store; from: string
   )
 }
 
-/** The 模型 chip's menu, which reads the project and the library only while it is open. */
+/** What the 模型 and 运行于 menus read, only while one is open, and where their 填密钥 leads, closing it. */
+function useMenuReads(store: Store, close: () => void) {
+  return {
+    store,
+    doc: useStore(store, (s) => s.doc),
+    info: useStore(store, (s) => s.backend),
+    library: useStore(store, (s) => s.models.models),
+    gpu: useStore(store, (s) => s.gpu),
+    onKeys: (plugin: string) => {
+      close()
+      store.set({ place: placeAt('engine', plugin) })
+    },
+  }
+}
+
+/** A recipe's 模型 chip's menu. */
 export function ModelChoice({ store, edit, recipe, close }: { store: Store; edit: RecipeEdit; recipe: Recipe; close(): void }) {
-  const doc = useStore(store, (s) => s.doc)
-  const backend = useStore(store, (s) => s.backend)
-  const library = useStore(store, (s) => s.models.models)
-  const gpu = useStore(store, (s) => s.gpu)
+  const reads = useMenuReads(store, close)
   return (
     <ModelMenu
-      store={store}
-      doc={doc}
-      info={backend}
-      library={library}
-      gpu={gpu}
-      recipe={recipe}
-      roles={edit.roles(doc)}
-      fit={(patch) => edit.set(fitChange(recipe, patch, backend))}
+      {...reads}
+      listed={recipeRows(reads.info, recipe, edit.roles(reads.doc))}
+      picked={recipe.model}
+      tier={recipe.tier}
+      pick={(model) => edit.set(fitChange(recipe, { model }, reads.info))}
       close={close}
-      onKeys={(plugin) => {
-        close()
-        store.set({ place: placeAt('engine', plugin) })
-      }}
     />
   )
 }
 
-/** The 运行于 chip's menu, likewise. */
-export function PlaceChoice({ store, recipe, close }: { store: Store; recipe: Recipe; close(): void }) {
-  const doc = useStore(store, (s) => s.doc)
-  const backend = useStore(store, (s) => s.backend)
-  const library = useStore(store, (s) => s.models.models)
-  const gpu = useStore(store, (s) => s.gpu)
+/** The 模型 chip's menu of a field that picks a model for engine task `task`, as an edit step's does: 自动 or one that can. */
+export function TaskModelChoice({
+  store,
+  task,
+  model,
+  pick,
+  close,
+}: {
+  store: Store
+  task: string
+  model: string
+  pick(model: string): void
+  close(): void
+}) {
+  const reads = useMenuReads(store, close)
+  return <ModelMenu {...reads} listed={taskRows(reads.info, task)} picked={model} auto tier="" pick={pick} close={close} />
+}
+
+/** The 运行于 chip's menu of `model`, with what a run at `tier` costs at each place. */
+export function PlaceChoice({ store, model, tier, close }: { store: Store; model: string; tier: string; close(): void }) {
+  const reads = useMenuReads(store, close)
   return (
     <PlaceChooser
-      store={store}
-      info={backend}
-      doc={doc}
-      library={library}
-      gpu={gpu}
-      model={recipe.model}
-      tier={recipe.tier}
-      ask={placeOf(backend, recipe.model) === undefined}
-      choose={(b) => void api.runOn(recipe.model, b).then(close, act.failed)}
-      onKeys={(plugin) => {
-        close()
-        store.set({ place: placeAt('engine', plugin) })
-      }}
+      {...reads}
+      model={model}
+      tier={tier}
+      ask={placeOf(reads.info, model) === undefined}
+      choose={(b) => void api.runOn(model, b).then(close, act.failed)}
     />
   )
 }
@@ -257,7 +269,7 @@ export function ControlRow({
           wide
           {...(choosing ? { shown: choosing } : {})}
         >
-          {(close) => <PlaceChoice store={store} recipe={recipe} close={close} />}
+          {(close) => <PlaceChoice store={store} model={recipe.model} tier={recipe.tier} close={close} />}
         </Chip>
       )}
     </span>

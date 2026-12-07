@@ -50,6 +50,7 @@ import {
 import { modelTitle, tierName } from '../labels'
 import { useEditSteps, useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
+import { Switch } from '../ui/inputs'
 import { CountBadge, Stat } from '../ui/labels'
 import {
   ModelChoice,
@@ -65,7 +66,7 @@ import {
 } from './CardControls'
 import { Chip, Field, Text } from './controls'
 import { differences, diffLine } from './differences'
-import { StepInspector } from './EditLayer'
+import { StepInspector, StepList } from './EditLayer'
 import type { FocusCard } from './focus'
 import { pluginFields, PluginFieldRows } from './PluginRecipeFields'
 import { SectionBody, useDetailBodies, useDetailSections } from './RecipeDetails'
@@ -115,10 +116,8 @@ interface Props {
   /** Makes picture `id`'s sweep grid of `cells`, in a frame named `title`. */
   sweep(id: string, cells: Cell[], title: string): void
   deselect(): void
-  /** In a focus view, flattens it to edit the picture at its step `step`. */
+  /** Opens the picture in the editor at its step `step`; from a focus view, flattening it. */
   editStep?(step: string): void
-  /** While the picture is edited, holds its chosen step's other side up to compare (true) or lets it go. */
-  onHold?(held: boolean): void
 }
 
 export function Inspector(props: Props) {
@@ -248,7 +247,7 @@ function Section({
   )
 }
 
-function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, deselect }: Props & { id: string }) {
+function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, deselect, editStep }: Props & { id: string }) {
   const node = useStore(store, (s) => s.doc.nodes[id])
   const doc = useStore(store, (s) => s.doc)
   const run = useStore(store, (s) => s.runs.get(id))
@@ -332,6 +331,11 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
           sweep={(cells, title) => sweep(id, cells, title)}
           locked={!mayEdit}
         />
+      )}
+      {(p.results.length > 0 || p.steps.length > 0) && (
+        <Section store={store} name="编辑步骤" locked={!mayEdit}>
+          <StepList store={store} id={id} open={editStep} />
+        </Section>
       )}
       {sections.map((entry) => (
         <Section key={contributionId(entry)} store={store} name={entry.data.title}>
@@ -428,7 +432,7 @@ function RecipeSections({
         {field(
           '运行于',
           <Chip label={at === undefined ? '选择运行位置' : placeName(backend, at).name} warn={!!blocked} wide shown={choosing}>
-            {(close) => <PlaceChoice store={store} recipe={recipe} close={close} />}
+            {(close) => <PlaceChoice store={store} model={recipe.model} tier={recipe.tier} close={close} />}
           </Chip>,
         )}
         {model &&
@@ -672,7 +676,7 @@ function MadeWith({ store, p, result }: { store: Store; p: ImageParams; result: 
  * Edit step `step` of picture `id`: its settings, the way to turn it on or off, and, in a focus view, to edit it, which
  * flattens the view into the editor.
  */
-function StepSection({ store, id, step, deselect, editStep, onHold }: Props & { id: string; step: string }) {
+function StepSection({ store, id, step, deselect, editStep }: Props & { id: string; step: string }) {
   const node = useStore(store, (s) => s.doc.nodes[id])
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const kinds = useEditSteps(store)
@@ -683,27 +687,25 @@ function StepSection({ store, id, step, deselect, editStep, onHold }: Props & { 
   return (
     <Panel store={store} icon={<Pencil />} name={kinds.get(link.step.kind)?.data.name ?? link.step.kind} deselect={deselect}>
       <Section store={store} name="步骤" locked={!mayEdit}>
-        <div className="inspector-step-actions">
-          <button
-            className="chip quiet"
-            aria-pressed={on}
-            onClick={() =>
+        <Field label="启用">
+          <Switch
+            checked={on}
+            label="启用这一步"
+            onChange={(checked) =>
               void act.setSteps(
                 store,
                 id,
-                p.steps.map((s) => (s.id === step ? { ...s, on: !on } : s)),
+                p.steps.map((s) => (s.id === step ? { ...s, on: checked } : s)),
               )
             }
-          >
-            {on ? '关闭这一步' : '开启这一步'}
+          />
+        </Field>
+        {editStep && (
+          <button className="chip" onClick={() => editStep(step)}>
+            编辑这一步
           </button>
-          {editStep && (
-            <button className="chip" onClick={() => editStep(step)}>
-              编辑这一步
-            </button>
-          )}
-        </div>
-        <StepInspector store={store} id={id} step={step} {...(onHold && { onHold })} />
+        )}
+        <StepInspector store={store} id={id} step={step} />
       </Section>
     </Panel>
   )

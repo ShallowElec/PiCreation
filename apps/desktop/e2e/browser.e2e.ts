@@ -137,6 +137,21 @@ test('in a browser, a share link opens the shared pictures, and a viewer’s lik
   }
 })
 
+test('one picture exported in the browser downloads as its own image file, and the card says the download started', async ({ page }) => {
+  const { close } = await open(page)
+  try {
+    await makePicture(page, [0.5, 0.4], '雾中灯塔')
+    await expect(node(page, '雾中灯塔')).toBeVisible()
+    await page.keyboard.press('Control+e')
+    const card = page.getByRole('dialog', { name: '导出' })
+    const [download] = await Promise.all([page.waitForEvent('download'), card.getByRole('button', { name: '下载图片' }).click()])
+    expect(download.suggestedFilename()).toBe('雾中灯塔.png')
+    await expect(card.getByRole('status')).toContainText('已开始下载')
+  } finally {
+    await close()
+  }
+})
+
 test('a failure in the system’s words shows in Chinese over the card it came from, its own words behind 详情', async ({ page }) => {
   const { close } = await open(page)
   try {
@@ -148,7 +163,7 @@ test('a failure in the system’s words shows in Chinese over the card it came f
     const card = page.getByRole('dialog', { name: '导出' })
     const raw = "ENOENT: no such file or directory, open '/no/such/雾中灯塔.png'"
     await page.route('**/rpc/prepareDownload', (route) => route.fulfill({ status: 500, json: { error: raw, code: 'internal' } }))
-    await card.getByRole('button', { name: '下载 .zip' }).click()
+    await card.getByRole('button', { name: '下载图片' }).click()
     const toast = page.locator('.toasts p')
     await expect(toast).toContainText('找不到要用的文件或文件夹')
     await expect(toast).not.toContainText('ENOENT')

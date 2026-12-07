@@ -347,6 +347,7 @@ export function MaskPanel({
   mask,
   input,
   cannotSelect,
+  onMode,
   onChange,
 }: {
   description: string | undefined
@@ -354,6 +355,8 @@ export function MaskPanel({
   /** The size of the picture the step reads, which the mask has; null while the step before has not made it yet. */
   input: { width: number; height: number } | null
   cannotSelect: string | undefined
+  /** A way to draw the mask was chosen. */
+  onMode(): void
   onChange(mask: string | null): void
 }) {
   const { mode } = useMaskTool()
@@ -374,7 +377,10 @@ export function MaskPanel({
               aria-pressed={mode === m.mode && !off}
               data-tip={off ?? m.tip}
               disabled={!!off}
-              onClick={() => chooseMaskMode(m.mode, off)}
+              onClick={() => {
+                chooseMaskMode(m.mode, off)
+                onMode()
+              }}
             >
               {m.icon}
             </button>

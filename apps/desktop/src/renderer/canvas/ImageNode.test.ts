@@ -79,3 +79,31 @@ it('keeps showing the thumbnail it has until the next size of the picture is dec
   await act(async () => decoding[0]?.done())
   expect(page.tagged('img').map((i) => i.src)).toEqual([`thumbs/1024/${MADE}`])
 })
+
+it('the picture edited shows only the state its timeline shows, with no older result behind it', () => {
+  const results = ['c', 'd', 'e'].map((c) => ({ asset: `${c.repeat(64)}.png`, width: 4, height: 4 }))
+  const p = readImage({
+    id: 'p',
+    type: IMAGE,
+    position: { x: 0, y: 0 },
+    params: { name: 'p', recipe: null, results, current: 2, size: 260, steps: [], outputs: {} },
+  })
+  if (!p) throw new Error('not a picture')
+  const page = mount(
+    createElement(ImageNode, {
+      node: { id: 'p' } as NodeRecord,
+      p,
+      rect: { x: 0, y: 0, w: 260, h: 260 },
+      run: undefined,
+      selected: true,
+      zoom: 1,
+      lod: 'full',
+      show: results[2],
+      quiet: false,
+      pulse: null,
+      dimmed: false,
+      agent: false,
+    }),
+  )
+  expect(page.tagged('img').map((i) => i.src)).toEqual([`assets/${results[2]?.asset}`])
+})

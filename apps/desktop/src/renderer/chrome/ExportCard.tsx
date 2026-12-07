@@ -265,13 +265,19 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
       stop()
     }
   }
-  const zip = async () => {
+  // One picture downloads as its own file; several as one zip.
+  const alone = picks.length === 1
+  const [started, setStarted] = useState<string | null>(null)
+  const download = async () => {
     try {
-      act.download(await api.prepareDownload('zip', options))
+      const url = await api.prepareDownload(alone ? 'file' : 'zip', options)
+      act.download(url)
+      setStarted(decodeURIComponent(url.slice(url.lastIndexOf('/') + 1)))
     } catch (error) {
       act.failed(error)
     }
   }
+  const downloadLabel = alone ? '下载图片' : '下载 .zip'
 
   return (
     <>
@@ -349,6 +355,12 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
           />
         </Option>
       </div>
+      {started && !state && (
+        <div className="deliver-done" role="status">
+          <span>已开始下载</span>
+          <small className="path">{started}</small>
+        </div>
+      )}
       {state && 'files' in state ? (
         <Written result={state} />
       ) : (
@@ -364,13 +376,13 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
       <Actions>
         {/* A desktop window on a server has no folder of this computer the server could write to: it downloads. */}
         {serverShell ? (
-          <button className="deliver-primary" disabled={busy} onClick={() => void zip()}>
-            下载 .zip
+          <button className="deliver-primary" disabled={busy} onClick={() => void download()}>
+            {downloadLabel}
           </button>
         ) : (
           <>
-            <button className="link" disabled={busy} onClick={() => void zip()}>
-              下载 .zip
+            <button className="link" disabled={busy} onClick={() => void download()}>
+              {downloadLabel}
             </button>
             <button className="deliver-primary" disabled={busy} onClick={() => void toFolder()}>
               导出到文件夹…

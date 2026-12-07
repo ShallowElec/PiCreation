@@ -373,11 +373,44 @@ it('an edit step chosen in a focus view shows its settings in the inspector, whi
   // A description is sent once it is left: here, as the inspector closes.
   page.show(null)
   expect({ said, sent: execute.mock.calls.at(-1)?.[0] }).toEqual({
-    said: expect.arrayContaining(['关闭这一步', '编辑这一步']),
+    said: expect.arrayContaining(['启用这一步', '编辑这一步']),
     sent: expect.objectContaining({
       command: 'image.setSteps',
       args: { id: 'n1', steps: [{ ...step, settings: { instruction: '换成雪天' } }] },
     }),
+  })
+})
+
+it('a selected picture’s inspector lists its edit steps under 编辑步骤, each opening the editor at that step', async () => {
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([])
+  const step = { id: 's', on: true, kind: 'test.steps:instruct', version: 1, settings: {} }
+  const node = picture('n1')
+  const kind = {
+    kind: 'editSteps',
+    plugin: 'test.steps',
+    id: 'instruct',
+    enabled: true,
+    data: { name: '按描述修改', hue: 0, version: 1, media: ['image'], needs: [], defaults: {}, settings: {} },
+  } as unknown as Contribution
+  const store = storeWith([{ ...node, params: { ...node.params, steps: [step] } } as typeof node], [kind])
+  const editStep = vi.fn()
+  const page = mount(
+    <Inspector
+      store={store}
+      inspected={{ kind: 'picture', id: 'n1' }}
+      tiers={new CardTiers()}
+      actions={actions}
+      picks={{}}
+      setPicks={none}
+      sweep={none}
+      deselect={none}
+      editStep={editStep}
+    />,
+  )
+  await page.click('编辑「按描述修改」')
+  expect({ said: page.said(), opened: editStep.mock.calls }).toEqual({
+    said: expect.arrayContaining(['启用「按描述修改」', '删除「按描述修改」', '＋ 添加步骤']),
+    opened: [['s']],
   })
 })
 

@@ -14,10 +14,12 @@ import { chain, staleSteps, type Link, type Output, type Step, type StepCheck } 
 import * as act from '../actions'
 import { reason } from '../actions/commands'
 import { api } from '../bridge'
-import { BeforeAfter, CancelButton, IconButton, RunButton } from '../icons'
+import { BeforeAfter, CancelButton, ChevronDown, IconButton, RunButton, Trash } from '../icons'
 import { motionOff } from '../motion'
 import { useEditSteps } from '../registry'
 import { useStore, type RailTool, type Store } from '../store'
+import { Switch } from '../ui/inputs'
+import { Chip as Badge } from '../ui/labels'
 import type { Rect } from './camera'
 import { Chip, MenuItem } from './controls'
 import { MissingStep } from './MissingNode'
@@ -124,26 +126,39 @@ export const mediaOf = (p: ImageParams): 'image' | 'video' => {
 
 const offers = (c: Contribution<'editSteps'>, tool: Tool) => Object.values(c.data.settings).some((f) => f.type === tool)
 
+/** The step kinds turned on, for what picture `p` is, whose tool is the rail's `tool`: those it can add for it. */
+export const kindsFor = (p: ImageParams, tool: RailTool, kinds: StepKinds) =>
+  offeredFor(kinds, mediaOf(p)).filter((c) => offers(c, railTool[tool]))
+
 /**
  * The step of picture `p` that the rail's `tool` works on: the chosen step (`chosen`) when its tool is that one, else
- * the last step whose tool it is, else a new step of the first kind turned on whose tool it is that a backend of
- * `backend` can run, to add; null when none. When none can run it adds the first such kind, which only happens where
+ * the last step whose tool it is, else a new step to add: of kind `kind` when given, else of the one kind turned on
+ * whose tool it is that a backend of `backend` can run. Several such kinds are offered to choose from, as no one of
+ * them is what the tool means; null when none. When none can run it adds the first such kind, which only happens where
  * `railBlocker` already shows the tool unavailable.
  */
 export function stepForTool(
   p: ImageParams,
   chosen: string | null,
-  tool: Tool,
+  tool: RailTool,
   kinds: StepKinds,
   backend: Backends,
-): { choose: string } | { add: Contribution<'editSteps'> } | null {
-  if (stepTool(p, chosen, kinds) === tool && chosen) return { choose: chosen }
-  const own = p.steps.findLast((s) => toolOf(kinds, s.kind)?.type === tool)
+  kind?: string,
+): { choose: string } | { add: Contribution<'editSteps'> } | { offer: Contribution<'editSteps'>[] } | null {
+  const type = railTool[tool]
+  if (stepTool(p, chosen, kinds) === type && chosen) return { choose: chosen }
+  const own = p.steps.findLast((s) => toolOf(kinds, s.kind)?.type === type)
   if (own) return { choose: own.id }
-  const offering = offeredFor(kinds, mediaOf(p)).filter((c) => offers(c, tool))
+  const offering = kindsFor(p, tool, kinds)
+  if (kind !== undefined) {
+    const asked = offering.find((c) => stepKind(c.plugin, c.id) === kind)
+    return asked ? { add: asked } : null
+  }
   const unable = availability(offering, backend)
-  const kind = offering.find((c) => !unable.has(stepKind(c.plugin, c.id))) ?? offering[0]
-  return kind ? { add: kind } : null
+  const able = offering.filter((c) => !unable.has(stepKind(c.plugin, c.id)))
+  if (able.length > 1) return { offer: offering }
+  const first = able[0] ?? offering[0]
+  return first ? { add: first } : null
 }
 
 /**
@@ -155,9 +170,8 @@ export function railBlocker(p: ImageParams, tool: RailTool, kinds: StepKinds, ba
     const segment = taskBlocker('segment', backend)
     if (segment) return segment
   }
-  const type = railTool[tool]
-  if (p.steps.some((s) => toolOf(kinds, s.kind)?.type === type)) return undefined
-  const offering = offeredFor(kinds, mediaOf(p)).filter((c) => offers(c, type))
+  if (p.steps.some((s) => toolOf(kinds, s.kind)?.type === railTool[tool])) return undefined
+  const offering = kindsFor(p, tool, kinds)
   if (!offering.length) return '没有已启用的编辑步骤提供这个工具'
   const unable = availability(offering, backend)
   return offering.every((c) => unable.has(stepKind(c.plugin, c.id)))
@@ -176,40 +190,49 @@ function frames(p: ImageParams): { base: Frame | undefined; links: (Link & { in:
 }
 
 /**
- * What the big picture shows with step `step` chosen (null: the picture as made). A step whose tool works on its input
- * (extending its edges, cropping, trimming) shows the input; the others show their result once it is current, else their input.
- * `held` (hold to compare) shows the step's other side instead: the input of one that shows its result, the current
- * result of one that shows its input.
+ * How the edited picture is looked at: the step chosen on its timeline (null: the picture as made), whether its other
+ * side is held up to compare, and whether its tool is in hand (the rail's edit tool, `tool` 'edit' in the store).
  */
-export function editFrame(p: ImageParams, step: string | null, kinds: StepKinds, held = false): Frame | undefined {
+export interface EditLook {
+  step: string | null
+  held: boolean
+  inHand: boolean
+}
+
+/** Whether, looked at as `look`, the chosen step `link` shows the input its tool works on rather than its result. */
+const onInput = (link: Link, look: EditLook, kinds: StepKinds): boolean => look.inHand && !!toolOf(kinds, link.step.kind)
+
+/**
+ * What the big picture shows looked at as `look`. A step whose tool is in hand shows the input the tool works on (the
+ * area to redraw, the edges to extend, the part to keep); otherwise its result once it is current, else its input.
+ * Held up to compare, it shows its other side instead.
+ */
+export function editFrame(p: ImageParams, look: EditLook, kinds: StepKinds): Frame | undefined {
   const { base, links } = frames(p)
-  if (step === null) return base
-  const link = links.find((l) => l.step.id === step)
+  if (look.step === null) return base
+  const link = links.find((l) => l.step.id === look.step)
   if (!link) return shownResult(p)
-  const tool = toolOf(kinds, link.step.kind)?.type
-  const onInput = tool === 'pad' || tool === 'crop' || tool === 'trim'
   const result = link.fresh && link.output ? link.output : undefined
-  return onInput !== held ? link.in : (result ?? link.in)
+  return onInput(link, look, kinds) !== look.held ? link.in : (result ?? link.in)
 }
 
 /**
- * What the big picture shows with step `step` chosen (`editFrame`) and where, the picture's box on the canvas being
- * `rect`, whose width it keeps. `rect` is the box it takes. `box`, set only while the result of a step whose tool works
- * on its input is held up to compare, is where that result is drawn: where its pixels really are, so the input's stay
+ * What the big picture shows looked at as `look` (`editFrame`) and where, the picture's box on the canvas being
+ * `rect`, whose width it keeps. `rect` is the box it takes. `box`, set only while the result of a step whose tool is
+ * in hand is held up to compare, is where that result is drawn: where its pixels really are, so the input's stay
  * put and only what the step added or cut away changes. The border it added grows the input's box outward; the part it
  * kept turns about its own middle, as the step turns it.
  */
 export function editShown(
   p: ImageParams,
-  step: string | null,
+  look: EditLook,
   kinds: StepKinds,
-  held: boolean,
   rect: Rect,
 ): { frame: Frame; rect: Rect; box?: Rect } | undefined {
-  const frame = editFrame(p, step, kinds, held)
+  const frame = editFrame(p, look, kinds)
   if (!frame) return undefined
-  const link = held ? frames(p).links.find((l) => l.step.id === step) : undefined
-  const tool = link && toolOf(kinds, link.step.kind)
+  const link = look.held ? frames(p).links.find((l) => l.step.id === look.step) : undefined
+  const tool = link && onInput(link, look, kinds) ? toolOf(kinds, link.step.kind) : undefined
   const input = link?.in
   if (!link?.fresh || !link.output || !input || (tool?.type !== 'pad' && tool?.type !== 'crop')) {
     return { frame, rect: { ...rect, h: (rect.w * frame.height) / frame.width } }
@@ -353,28 +376,15 @@ export function EditBar({
 
 /**
  * Step `step` of picture `id` in the inspector: the step's settings, what it makes and who runs it, as the timeline
- * shows them over itself on a narrow window. `onHold`, while the picture is edited, holds the step's other
- * side up to compare.
+ * shows them over itself on a narrow window.
  */
-export function StepInspector({ store, id, step, onHold }: { store: Store; id: string; step: string; onHold?(held: boolean): void }) {
+export function StepInspector({ store, id, step }: { store: Store; id: string; step: string }) {
   const node = useStore(store, (s) => s.doc.nodes[id])
   const p = readImage(node)
-  return p ? <StepOf store={store} id={id} p={p} step={step} onHold={onHold} /> : null
+  return p ? <StepOf store={store} id={id} p={p} step={step} /> : null
 }
 
-function StepOf({
-  store,
-  id,
-  p,
-  step,
-  onHold,
-}: {
-  store: Store
-  id: string
-  p: ImageParams
-  step: string
-  onHold?: ((held: boolean) => void) | undefined
-}) {
+function StepOf({ store, id, p, step }: { store: Store; id: string; p: ImageParams; step: string }) {
   const kinds = useEditSteps(store)
   const backend = useStore(store, (s) => s.backend)
   const run = useStore(store, (s) => s.runs.get(id))
@@ -400,7 +410,6 @@ function StepOf({
           p.steps.map((s) => (s.id === step ? { ...s, ...patch } : s)),
         )
       }
-      onHold={onHold && comparable(link) ? onHold : undefined}
       onRemove={() =>
         setSteps(
           store,
@@ -409,6 +418,127 @@ function StepOf({
         )
       }
     />
+  )
+}
+
+/**
+ * The kinds of step picture `p` can add, for its own kind of media, a picture's as made; and why each that cannot run
+ * yet cannot. Those are listed all the same, dimmed: added, such a step says why and what would let it run.
+ */
+function addable(p: ImageParams, kinds: StepKinds, backend: Backends) {
+  const offered = offeredFor(kinds, mediaOf(p))
+  return { offered, unable: availability(offered, backend) }
+}
+
+/** The menu of ＋ 添加步骤: the kinds of step `offered`, each by its colour and name, dimmed with why when `unable` says. */
+function AddStepItems({
+  offered,
+  unable,
+  add,
+  close,
+}: {
+  offered: Contribution<'editSteps'>[]
+  unable: ReadonlyMap<string, string>
+  add(kind: Contribution<'editSteps'>): void
+  close(): void
+}) {
+  return offered.map((c) => {
+    const kind = stepKind(c.plugin, c.id)
+    const reason = unable.get(kind)
+    return (
+      <MenuItem
+        key={kind}
+        picked={false}
+        onPick={() => {
+          add(c)
+          close()
+        }}
+      >
+        <span className={reason ? 'unavailable' : undefined} title={reason ?? c.data.description}>
+          <span className="role-dot" style={{ '--hue': c.data.hue } as CSSProperties} />
+          {c.data.name}
+        </span>
+      </MenuItem>
+    )
+  })
+}
+
+/** What a step's state badge says of step `link` that is not running, and its tone; null for a current one. */
+function stepBadge(link: Link, blocker: string | undefined): { text: string; tone: 'neutral' | 'warn' } | null {
+  if (!link.step.on) return { text: '已停用', tone: 'neutral' }
+  if (link.fresh) return null
+  if (blocker) return { text: '待设置', tone: 'warn' }
+  return link.output ? { text: '已过期', tone: 'warn' } : { text: '待运行', tone: 'neutral' }
+}
+
+/**
+ * Picture `id`'s edit steps in the inspector, in order, each with what it made, its name and its state, to turn on or
+ * off, move, or delete, each one undo step; ＋ 添加步骤 adds one. Choosing a step, or adding one, opens it in the editor
+ * with `open`, where its tool works on the picture and its settings are; without `open` the steps are only listed.
+ */
+export function StepList({ store, id, open }: { store: Store; id: string; open: ((step: string) => void) | undefined }) {
+  const node = useStore(store, (s) => s.doc.nodes[id])
+  const backend = useStore(store, (s) => s.backend)
+  const kinds = useEditSteps(store)
+  const p = readImage(node)
+  if (!p) return null
+  const { links } = frames(p)
+  const { offered, unable } = addable(p, kinds, backend)
+  const change = (steps: Step[] | null) => steps && setSteps(store, id, steps)
+  return (
+    <>
+      {links.length > 0 && (
+        <ol className="inspector-steps">
+          {links.map((l, i) => {
+            const kind = kinds.get(l.step.kind)
+            const name = kind?.data.name ?? MISSING
+            const still = l.output && stillOf(l.output)
+            const badge = stepBadge(l, undefined)
+            return (
+              <li key={l.step.id} className={l.step.on ? undefined : 'off'} style={{ '--hue': kind?.data.hue ?? 0 } as CSSProperties}>
+                <button className="inspector-step-open" aria-label={`编辑「${name}」`} disabled={!open} onClick={() => open?.(l.step.id)}>
+                  {still ? <img src={thumbUrl(still)} alt="" draggable={false} /> : <span className="step-empty" />}
+                  <span className="inspector-step-text">
+                    <span className="inspector-step-name">{name}</span>
+                    {badge && <Badge tone={badge.tone}>{badge.text}</Badge>}
+                  </span>
+                </button>
+                <Switch
+                  checked={l.step.on}
+                  label={`启用「${name}」`}
+                  onChange={(on) => change(p.steps.map((s) => (s.id === l.step.id ? { ...s, on } : s)))}
+                />
+                <span className="inspector-step-up">
+                  <IconButton small label="前移" disabled={i === 0} onClick={() => change(moveStep(p.steps, l.step.id, -1))}>
+                    <ChevronDown />
+                  </IconButton>
+                </span>
+                <IconButton small label="后移" disabled={i === links.length - 1} onClick={() => change(moveStep(p.steps, l.step.id, 1))}>
+                  <ChevronDown />
+                </IconButton>
+                <IconButton small label={`删除「${name}」`} onClick={() => change(p.steps.filter((s) => s.id !== l.step.id))}>
+                  <Trash />
+                </IconButton>
+              </li>
+            )
+          })}
+        </ol>
+      )}
+      <Chip label="＋ 添加步骤" title="添加步骤">
+        {(close) => (
+          <AddStepItems
+            offered={offered}
+            unable={unable}
+            add={(c) => {
+              const created = newStep(c)
+              change([...p.steps, created])
+              open?.(created.id)
+            }}
+            close={close}
+          />
+        )}
+      </Chip>
+    </>
   )
 }
 
@@ -479,13 +609,10 @@ function Timeline({
   const stale = staleSteps(links)
   const busy = run?.state === 'running' || run?.state === 'queued'
   const chosen = links.find((l) => l.step.id === step)
-  // A picture's edit steps are for its own kind of media: a picture's, as made.
   const media = mediaOf(p)
   // A video's card shows its poster; a thumbnail is of a picture only.
   const still = base && stillOf(base)
-  const offered = offeredFor(kinds, media)
-  // Listed all the same, dimmed: added, a step that cannot run yet says why and what would let it.
-  const unable = availability(offered, backend)
+  const { offered, unable } = addable(p, kinds, backend)
 
   const add = (c: Contribution<'editSteps'>, at = p.steps.length) => {
     const created = newStep(c)
@@ -605,7 +732,6 @@ function Timeline({
           cannotSelect={taskBlocker('segment', backend)}
           run={run}
           onChange={(patch) => change(chosen.step.id, patch)}
-          onHold={comparable(chosen) ? onHold : undefined}
           onRemove={() => remove(chosen.step.id)}
         />
       )}
@@ -641,28 +767,10 @@ function Timeline({
             />
           ))}
         </div>
+        {/* Beside the steps it compares, always in sight, whatever the step's settings scroll to. */}
+        {chosen && comparable(chosen) && <HoldButton onHold={onHold} />}
         <Chip label="＋" title="添加步骤">
-          {(close) =>
-            offered.map((c) => {
-              const kind = stepKind(c.plugin, c.id)
-              const reason = unable.get(kind)
-              return (
-                <MenuItem
-                  key={kind}
-                  picked={false}
-                  onPick={() => {
-                    add(c)
-                    close()
-                  }}
-                >
-                  <span className={reason ? 'unavailable' : undefined} title={reason ?? c.data.description}>
-                    <span className="role-dot" style={{ '--hue': c.data.hue } as CSSProperties} />
-                    {c.data.name}
-                  </span>
-                </MenuItem>
-              )
-            })
-          }
+          {(close) => <AddStepItems offered={offered} unable={unable} add={add} close={close} />}
         </Chip>
         {stale.length > 0 &&
           (busy ? (
@@ -711,17 +819,8 @@ function StepCard({
   const { step, output, fresh } = link
   const still = output && stillOf(output)
   const name = kind?.data.name ?? MISSING
-  const state = !step.on
-    ? '已停用'
-    : running
-      ? `${Math.round(running.state === 'running' ? running.progress * 100 : 0)}%`
-      : fresh
-        ? ''
-        : blocker
-          ? '待设置'
-          : output
-            ? '已过期'
-            : '待运行'
+  const state =
+    step.on && running ? `${Math.round(running.state === 'running' ? running.progress * 100 : 0)}%` : (stepBadge(link, blocker)?.text ?? '')
   return (
     <div
       className={`step-card${chosen ? ' on' : ''}${step.on ? '' : ' off'}${lifted ? ' lifted' : ''}${kind ? '' : ' missing'}`}
@@ -769,7 +868,6 @@ function StepPanel({
   cannotSelect,
   run,
   onChange,
-  onHold,
   onRemove,
 }: {
   store: Store
@@ -785,8 +883,6 @@ function StepPanel({
   cannotSelect: string | undefined
   run: RunState | undefined
   onChange(patch: Partial<Step>): void
-  /** Holding to compare, when the step has a before and an after to compare. */
-  onHold: ((held: boolean) => void) | undefined
   onRemove(): void
 }) {
   const step = link.step
@@ -850,7 +946,6 @@ function StepPanel({
           {tool?.text ?? failed ?? blocker ?? (link.fresh ? '已是最新' : step.on ? '参数已更改，运行后更新' : '此步骤已停用')}
         </span>
         {/* The timeline's run button runs this step with the others that wait: one button, beside the steps it runs. */}
-        {onHold && <HoldButton onHold={onHold} />}
       </div>
     </div>
   )
