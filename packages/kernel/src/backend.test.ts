@@ -744,12 +744,30 @@ describe('Backends', () => {
       ['by the short hash other tools show, when nothing names it', [], 'AutoV2 ababababab'],
     ])('refuses a run of a hashed model no backend offers before it is queued, naming it %s', (_, refs, name) => {
       const { backends } = places({ a: [], b: [] })
-      expect(backends.unplaced({ model: `sha256:${sha256}`, refs }, OWNER)).toBe(`没有能运行「${name}」的引擎或平台：在「模型库」中查找`)
+      expect(backends.blocked(job([], { model: `sha256:${sha256}`, refs }).recipe, OWNER)).toBe(
+        `没有能运行「${name}」的引擎或平台：在「模型库」中查找`,
+      )
+    })
+
+    it.each<[string, Recipe['refs'], string]>([
+      ['one', [{ kind: 'lora', name: 'detail' }], '缺少 LoRA「detail」：补齐后才能生成'],
+      [
+        'several',
+        [
+          { kind: 'vae', name: 'sdxl-vae' },
+          { kind: 'lora', name: 'detail' },
+        ],
+        '缺少 VAE「sdxl-vae」等 2 项：补齐后才能生成',
+      ],
+    ])('refuses a run whose model has a place but which lacks %s of the files its recipe names, naming the first', (_, refs, said) => {
+      expect(places({ a: ['m'], b: [] }).backends.blocked(job([], { model: 'm', refs }).recipe, OWNER)).toBe(said)
     })
 
     it('lets a run be queued once its model has a place, and while the backends are still starting', () => {
-      expect(places({ a: ['m'], b: [] }).backends.unplaced({ model: 'm', refs: [] }, OWNER)).toBeNull()
-      expect(places({ a: [], b: null }).backends.unplaced({ model: 'm', refs: [] }, OWNER)).toBeNull()
+      expect(places({ a: ['m'], b: [] }).backends.blocked(job([], { model: 'm' }).recipe, OWNER)).toBeNull()
+      expect(
+        places({ a: [], b: null }).backends.blocked(job([], { model: 'm', refs: [{ kind: 'lora', name: 'detail' }] }).recipe, OWNER),
+      ).toBeNull()
     })
 
     it('refuses a run on a backend that is not ready as unavailable, a state the page shows rather than a bug', async () => {

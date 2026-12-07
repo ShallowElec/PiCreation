@@ -39,6 +39,9 @@ export type Readiness = { ready: true } | { checking: true } | { needs: Need[]; 
 
 type PluginState = Pick<PluginInfo, 'id' | 'name' | 'enabled' | 'state'>
 
+/** What a need is, as the page and the kernel's messages say before its name. */
+export const NEED_KIND: Record<Need['kind'], string> = { model: '模型', lora: 'LoRA', vae: 'VAE', plugin: '插件' }
+
 const offered = (info: Offering, model: string) => info.models.some((m) => m.id === model)
 
 /** The remote machines whose backends offer `model`, each with that backend; none when a backend of this machine does. */

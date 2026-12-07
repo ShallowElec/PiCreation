@@ -32,6 +32,7 @@ import type { BackendInfo, CredentialInfo, KeyCheck, LibraryMethod, PipelineInfo
 import type { Account } from './shared/calls/worker'
 import { capabilitiesOf, resolvePlace, sumCosts, type Input, type Provenance, type Recipe } from './shared/image'
 import { autoV2, entryOf, familyOf, formerRefs, modelRef, modelTitle, renamedRecipe, type LibraryEntry } from './shared/models'
+import { NEED_KIND, readiness } from './shared/readiness'
 import { KernelError } from './shared/rpc'
 import type { Box, ModelOnBackend, Size } from './shared/steps'
 import type { Bitmap, Codec } from './edits'
@@ -1423,12 +1424,22 @@ export class Backends {
   /**
    * Why a run of `recipe` for `account` would not start, so it is refused before it is queued: no backend offers its
    * model, or several do and none was chosen, or only a machine billed by the time does and the person has not sent it
-   * there. Null when it has a place, and while the backends are still starting, as a run asked for then waits for them
-   * (`#started`).
+   * there; or it names a file that is not in place (`readiness`), which the page shows as 缺 N 项, and a run that skips
+   * the page's run button, such as several at once or the agent's, must not start without it either. Null when it
+   * would start, and while the backends are still starting, as a run asked for then waits for them (`#started`).
    */
-  unplaced(recipe: Named, account: string | undefined): string | null {
-    if (this.#starting() || this.#placeOf(recipe.model, account) !== undefined) return null
-    return this.#unplaced(recipe)
+  blocked(recipe: Recipe, account: string | undefined): string | null {
+    if (this.#starting()) return null
+    if (this.#placeOf(recipe.model, account) === undefined) return this.#unplaced(recipe)
+    // How the picture was made is the page's to show; a run asks only for the files its recipe names, never a plugin.
+    const ready = readiness(this.currentRecipe(recipe), this.info(account), this.#files, [])
+    const needs = ready && 'needs' in ready ? ready.needs.filter((n) => n.kind !== 'plugin') : []
+    const first = needs[0]
+    if (!first) return null
+    const kind = NEED_KIND[first.kind]
+    const more = needs.length > 1 ? `等 ${needs.length} 项` : ''
+    // A Latin name such as LoRA stands a space apart from the Chinese before it, as the app writes it elsewhere.
+    return `缺少${/^[A-Z]/.test(kind) ? ' ' : ''}${kind}「${first.ref.name}」${more}：补齐后才能生成`
   }
 
   /**

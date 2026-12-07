@@ -521,7 +521,7 @@ it.each([
           current: (kind, id) => c.backends.current(kind, id),
           check: (j, assetPath) => c.backends.check(j, assetPath),
           priced: (j) => c.backends.priced(j),
-          unplaced: (recipe, account) => c.backends.unplaced(recipe, account),
+          blocked: (recipe, account) => c.backends.blocked(recipe, account),
           steps: { contribution: () => null, settingsProblem: () => null, check: async () => [], run: async () => undefined },
           task: () => Promise.reject(new Error('no task here')),
           checkTask: () => Promise.reject(new Error('no task here')),

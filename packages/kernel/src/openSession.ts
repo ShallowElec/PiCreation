@@ -56,7 +56,7 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
       current: (kind, id) => backends.current(kind, id),
       check: (job, assetPath) => backends.check(job, assetPath),
       priced: (job) => backends.priced(job),
-      unplaced: (recipe, account) => backends.unplaced(recipe, account),
+      blocked: (recipe, account) => backends.blocked(recipe, account),
       steps: parts.steps,
       // A selection answers the page's call; nothing cancels it, and it reports no progress.
       task: (call, dir) => backends.task(call, dir, new AbortController().signal, () => undefined),

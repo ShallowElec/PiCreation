@@ -21,7 +21,7 @@ import {
   type Role,
 } from '@picreation/kernel/shared/image'
 import { autoV2 } from '@picreation/kernel/shared/models'
-import { type Need, type Readiness } from '@picreation/kernel/shared/readiness'
+import { NEED_KIND, type Need, type Readiness } from '@picreation/kernel/shared/readiness'
 import { addTriggers, dropTriggers, hasTrigger } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
 import { api } from '../bridge'
@@ -341,7 +341,6 @@ export function Rename({ name, mayEdit, rename }: { name: string; mayEdit: boole
   )
 }
 
-const NEED_KIND: Record<Need['kind'], string> = { model: '模型', lora: 'LoRA', vae: 'VAE', plugin: '插件' }
 const needName = (need: Need) => `${NEED_KIND[need.kind]} ${need.kind === 'plugin' ? need.name : need.ref.name}`
 /** The short hash A1111 and Civitai show, which tells the user which file is meant. */
 const shortHash = (ref: ModelRef) => ref.autov2 ?? (ref.sha256 ? autoV2(ref.sha256) : undefined)
