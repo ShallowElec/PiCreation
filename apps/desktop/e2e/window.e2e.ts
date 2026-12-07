@@ -33,18 +33,18 @@ test('quitting stops the kernel cleanly, which removes the kernel.json it publis
 
 test('a launch after one that died before its window painted goes without hardware acceleration, once', async () => {
   const home = newHome()
+  const pending = join(home, 'user-data', 'start-pending')
   // What a launch that crashed before its window painted leaves behind.
   mkdirSync(join(home, 'user-data'), { recursive: true })
-  writeFileSync(join(home, 'user-data', 'start-pending'), '')
-  const accelerated = async () => {
-    const app = await launch(home)
-    try {
-      await expect(await app.firstWindow()).toHaveTitle('PiCreation')
-      return await app.evaluate(({ app }) => app.isHardwareAccelerationEnabled())
-    } finally {
-      await app.close()
-    }
+  writeFileSync(pending, '')
+  const app = await launch(home)
+  try {
+    await expect(await app.firstWindow()).toHaveTitle('PiCreation')
+    expect(await app.evaluate(({ app }) => app.isHardwareAccelerationEnabled())).toBe(false)
+    // Whether the next launch then gets the GPU is up to the machine: where GL does not start, as under CI's Xvfb,
+    // Chromium reports no acceleration either way. What this launch owes the next is to leave no mark once it painted.
+    await expect.poll(() => existsSync(pending)).toBe(false)
+  } finally {
+    await app.close()
   }
-  expect(await accelerated()).toBe(false)
-  expect(await accelerated()).toBe(true)
 })
