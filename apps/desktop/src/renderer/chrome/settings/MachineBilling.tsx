@@ -53,15 +53,15 @@ export function idleLook(m: MachineInfo, now: number): IdleLook | null {
 /** Minutes left as the countdown says them, the last one included: 12 分钟, then 1 分钟 down to the end. */
 const minutesLeft = (ms: number) => `${Math.ceil(ms / 60_000)} 分钟`
 
-/** The idle countdown as a ring and the minutes left, 任务中 while a job holds it, or 正在关机 once due. */
+/** The idle countdown as a ring and the minutes left, 生成中 while a job holds it, or 关机中 once due. */
 export function IdleCountdown({ idle, size }: { idle: IdleLook; size?: number }) {
   switch (idle.kind) {
     case 'off':
       return null
     case 'busy':
-      return <Chip tone="accent">任务中</Chip>
+      return <Chip tone="accent">生成中</Chip>
     case 'due':
-      return <Chip tone="warn">正在关机</Chip>
+      return <Chip tone="warn">关机中</Chip>
     case 'counting':
       return (
         <span className="machine-idle">
@@ -79,8 +79,8 @@ export function BillingChips({ m }: { m: MachineInfo }) {
     <>
       {billingNow(m) && <Chip icon={<StatusDot tone="warn" />}>计费中</Chip>}
       {m.budgetCounted === false && (
-        <span className="machine-tip" data-tip="价格的币种和项目预算不同，不做换算，这台机器的花费不计入项目预算">
-          <Chip tone="warn">不计入项目预算</Chip>
+        <span className="machine-tip" data-tip="币种与项目预算不同，不计入预算">
+          <Chip tone="warn">不计预算</Chip>
         </span>
       )}
       {failed && (
@@ -104,14 +104,14 @@ export function MachineSession({ m, now }: { m: MachineInfo; now: number }) {
       {cap && 'hours' in cap ? (
         <Meter
           max={cap.hours}
-          label={`本次时长，上限 ${cap.hours} 小时`}
+          label="本次时长"
           valueText={`${timeLeft(seconds)} / ${cap.hours} 小时`}
           segments={[{ value: seconds / 3600, tone: 'warn' }]}
         />
       ) : cap && cost ? (
         <Meter
           max={cap.amount}
-          label={`本次花费，上限 ${money(cap)}`}
+          label="本次花费"
           valueText={`${money(cost)} / ${money(cap)}`}
           segments={[{ value: cost.amount, tone: 'warn' }]}
         />
@@ -151,9 +151,9 @@ export function BillingSettings({ m, store }: { m: MachineInfo; store: Store }) 
 function OpenedBilling({ m }: { m: MachineInfo }) {
   return (
     <div className="machine-billing">
-      <span className="machine-label">计费和关机</span>
-      <Stat label="空闲时关机" mono>
-        {m.idleShutdown ? `${m.idleMinutes ?? 15} 分钟` : '关'}
+      <span className="machine-label">计费与关机</span>
+      <Stat label="空闲关机" mono>
+        {m.idleShutdown ? `${m.idleMinutes ?? 15} 分钟` : '不关机'}
       </Stat>
       <p className="quiet">开放给多人使用时已定下，服务器按这些设置关机，之后不能再改。</p>
     </div>
@@ -170,7 +170,7 @@ function EditBilling({ m, store }: { m: MachineInfo; store: Store }) {
   const minutes = m.idleMinutes ?? 15
   return (
     <div className="machine-billing">
-      <span className="machine-label">计费和关机</span>
+      <span className="machine-label">计费与关机</span>
       <div className="machine-billing-row">
         <AmountField
           label="每小时费用"
@@ -227,8 +227,8 @@ export function IdleShutdown({
 }) {
   return (
     <div className="machine-billing-row">
-      <span className="machine-label">空闲时关机</span>
-      <Switch label="空闲时关机" checked={on} disabled={disabled} onChange={onSwitch} />
+      <span className="machine-label">空闲关机</span>
+      <Switch label="空闲关机" checked={on} disabled={disabled} onChange={onSwitch} />
       <span className="add-stepper">
         <IconButton label="少 5 分钟" small disabled={disabled || minutes <= 5} onClick={() => onMinutes(minutes - 5)}>
           −

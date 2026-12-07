@@ -40,13 +40,13 @@ import { ModelSiteInfo } from './ModelSiteInfo'
 import { bytes, Group, Row } from './primitives'
 
 export const KINDS: Record<ModelKind, string> = {
-  model: '基础模型',
+  model: '大模型',
   video: '视频模型',
   lora: 'LoRA',
-  control: '构图适配器',
+  control: 'ControlNet',
   'text-encoder': '文本编码器',
   vae: 'VAE',
-  embedding: '文本嵌入',
+  embedding: 'Embedding',
   upscaler: '放大模型',
   other: '其他',
 }
@@ -80,8 +80,8 @@ const NON_COMMERCIAL = /non[-_ ]?commercial|(^|[^a-z])nc([^a-z]|$)|非商用/i
 /** The facets the column offers, in order, each with the name over its chips and the words of a value. */
 const FACET_GROUPS: { facet: Facet; title: string; label(value: string, names: Names): string }[] = [
   { facet: 'kind', title: '种类', label: (v) => KINDS[v as ModelKind] ?? v },
-  { facet: 'base', title: '系列', label: (v, { families }) => families.get(v) ?? v },
-  { facet: 'makes', title: '能做', label: (v) => capabilityName(v) ?? v },
+  { facet: 'base', title: '基础模型', label: (v, { families }) => families.get(v) ?? v },
+  { facet: 'makes', title: '能力', label: (v) => capabilityName(v) ?? v },
   { facet: 'runsOn', title: '运行于', label: (v, { backends }) => backends.get(v) ?? v },
   { facet: 'source', title: '来源', label: (v) => SOURCES[v] ?? v },
   { facet: 'licence', title: '许可', label: (v) => v },
@@ -572,7 +572,7 @@ export function Models({ store }: { store: Store }) {
         <Choice
           value={view}
           options={[
-            { value: 'grid', label: '卡片' },
+            { value: 'grid', label: '网格' },
             { value: 'list', label: '列表' },
           ]}
           onChange={(v) => store.set({ modelsView: v as 'grid' | 'list' })}
@@ -585,7 +585,7 @@ export function Models({ store }: { store: Store }) {
         </IconButton>
         {library.models.some((m) => m.source.siteId) && (
           <IconButton
-            label={checking ? '正在检查新版本' : '向模型的来源网站检查新版本'}
+            label={checking ? '检查更新中' : '检查更新'}
             disabled={checking}
             onClick={() => {
               setChecking(true)
@@ -595,7 +595,7 @@ export function Models({ store }: { store: Store }) {
             <Globe />
           </IconButton>
         )}
-        {library.busy && <Status tone="info">正在扫描</Status>}
+        {library.busy && <Status tone="info">扫描中</Status>}
         {page && <Disk page={page.page} />}
       </div>
       {/* An empty library has nothing to narrow: its ways in take the whole width. */}
@@ -706,10 +706,10 @@ function EmptyLibrary({ store, onOffered }: { store: Store; onOffered(): void })
   const found = useStore(store, (s) => s.models.found)
   const offers = useStore(store, (s) => s.backend.backends.some((b) => offeredItems(b).length > 0))
   return (
-    <Empty title="模型库还是空的" text="下载推荐的模型，或者把本机已有的模型文件夹加进来。导入和共用都只记录位置，不复制文件。">
+    <Empty title="模型库还是空的" text="下载推荐模型，或导入本机已有的模型文件夹。">
       {offers && (
         <button className="pill primary" onClick={onOffered}>
-          下载推荐的
+          下载推荐模型
         </button>
       )}
       <button className="pill" onClick={() => void act.models.importPaths('folder')}>
@@ -800,8 +800,8 @@ function SelectionBar({
               删除选中的 {local.length} 个模型？应用下载的文件会被删除，其他文件夹中的只从模型库移除。
             </span>
             <label className="models-switch">
-              <Switch checked={files} label="同时删除其他文件夹中的文件" onChange={setFiles} />
-              同时删除其他文件夹中的文件
+              <Switch checked={files} label="同时删除原文件" onChange={setFiles} />
+              同时删除原文件
             </label>
             <button
               className="link bad"
@@ -890,7 +890,7 @@ export function DownloadTo({ models, machines, close }: { models: LibraryModel[]
       name: m.name,
       chips: <MachineChips m={m} />,
       ...(m.disk ? { after: m.disk.free - RESERVE - need.reduce((sum, x) => sum + x.size, 0) } : {}),
-      ...(need.length ? {} : { held: '已在这里' }),
+      ...(need.length ? {} : { held: '已存在' }),
       pick: () => need.forEach((x) => void send(x)),
     }
   })
@@ -940,7 +940,7 @@ function OfferedTo({
     if (m.state.state !== 'connected' || !m.engines.some((e) => e.id === there)) return []
     const theirs = backends.find((b) => b.id === there)?.library?.items.find((i) => i.id === item.id)
     const state = theirs?.state
-    const held = state === 'downloading' ? '下载中' : state === 'installed' || state === 'update' ? '已在这里' : undefined
+    const held = state === 'downloading' ? '下载中' : state === 'installed' || state === 'update' ? '已存在' : undefined
     if (!held) sizes.push(theirs?.size ?? size)
     return [
       {
@@ -991,7 +991,7 @@ function PlaceMenu({ places, size, close }: { places: Place[]; size?: number; cl
         {size !== undefined && <Chip>{bytes(size)}</Chip>}
       </div>
       {places.map((p) => {
-        const why = p.held ?? (p.after !== undefined && p.after < 0 ? `还差 ${bytes(-p.after)}` : p.away)
+        const why = p.held ?? (p.after !== undefined && p.after < 0 ? `空间不足 ${bytes(-p.after)}` : p.away)
         return (
           <button
             key={p.id}
@@ -1009,7 +1009,7 @@ function PlaceMenu({ places, size, close }: { places: Place[]; size?: number; cl
               <span className="quiet-inline">{why}</span>
             ) : (
               p.after !== undefined && (
-                <Stat label="下完后剩" mono>
+                <Stat label="下载后剩余" mono>
                   {bytes(p.after)}
                 </Stat>
               )
@@ -1059,7 +1059,7 @@ function Unrecognised({
       </button>
       {open && (
         <div className="ui-card models-unrecognised-body">
-          <p>无法从文件判断这些是什么模型。选择种类和系列后，它们会和其他模型一样列出。</p>
+          <p>无法识别这些文件。选择种类和基础模型后即可列出。</p>
           {models === null && <p>正在读取…</p>}
           {models && 'error' in models && <p className="bad">{models.error}</p>}
           {Array.isArray(models) && models.map((m) => <TypeForm key={m.id} model={m} families={families} />)}
@@ -1087,8 +1087,8 @@ function TypeForm({ model, families }: { model: LibraryModel; families: Names['f
           </option>
         ))}
       </select>
-      <select className="pref-input" aria-label="系列" value={base} onChange={(e) => setBase(e.target.value)}>
-        <option value="">系列不详</option>
+      <select className="pref-input" aria-label="基础模型" value={base} onChange={(e) => setBase(e.target.value)}>
+        <option value="">未知</option>
         {[...families].map(([id, label]) => (
           <option key={id} value={id}>
             {label}
@@ -1115,7 +1115,7 @@ function Folders({ store, disk, withFound }: { store: Store; disk: Record<string
           <li key={f.path} className="library-item">
             <div className="library-text">
               <span className="library-name">
-                {f.own ? <Chip tone="accent">应用下载</Chip> : f.former ? <Chip>原下载位置</Chip> : f.tool && <Chip>{f.tool}</Chip>}
+                {f.own ? <Chip tone="accent">应用下载</Chip> : f.former ? <Chip>原位置</Chip> : f.tool && <Chip>{f.tool}</Chip>}
                 <span className="path">{f.path}</span>
               </span>
               {f.problem ? (
@@ -1155,7 +1155,7 @@ function Folders({ store, disk, withFound }: { store: Store; disk: Record<string
                   <Chip>{f.tool}</Chip>
                   <span className="path">{f.path}</span>
                 </span>
-                <small>在本机发现，尚未共用</small>
+                <Status tone="neutral">未共用</Status>
               </div>
               <span className="links">
                 <button className="link" onClick={() => void act.models.import([f.path])}>

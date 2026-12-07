@@ -35,9 +35,9 @@ const TOKEN: CredentialInfo = { plugin: 'picreation.site-huggingface', key: 'tok
 
 it('shows the site’s token as its API token, with a link to where the site makes one', () => {
   const html = renderToStaticMarkup(<SiteLogin site={SITE} token={TOKEN} />)
-  expect(html).toContain('API 令牌')
+  expect(html).toContain('访问令牌')
   expect(html).toContain('href="https://huggingface.co/settings/tokens"')
-  expect(html).toContain('在哪里创建')
+  expect(html).toContain('获取令牌')
 })
 
 it.each([

@@ -205,7 +205,12 @@ function render(): void {
     'header',
     { className: 'head' },
     element('h1', { innerHTML: STAR }, document.createTextNode(view.title)),
-    element('p', { textContent: `${view.pictures.length} 张 · ${date}` }),
+    element(
+      'p',
+      { className: 'facts' },
+      element('span', { className: 'fact', textContent: `${view.pictures.length} 张` }),
+      element('span', { className: 'fact', textContent: date }),
+    ),
     element('label', { className: 'name-field', title: '喜欢时附上的名字，分享者可以看到' }, name),
   )
   const grid = element('section', { className: 'grid' })
@@ -228,7 +233,7 @@ function render(): void {
     tile.style.setProperty('--ratio', String(p.width / p.height))
     grid.append(tile)
   })
-  const foot = element('footer', { className: 'foot', innerHTML: `${STAR}<span>由 PiCreation 分享 · 只读</span>` })
+  const foot = element('footer', { className: 'foot', innerHTML: `${STAR}<span>由 PiCreation 分享</span><span class="fact">仅查看</span>` })
   main.replaceChildren(head, grid, foot)
   main.removeAttribute('aria-busy')
   view.pictures.forEach((_, i) => showLikes(i))

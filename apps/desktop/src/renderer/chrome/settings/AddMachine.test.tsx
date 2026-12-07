@@ -178,9 +178,9 @@ it('shows each download source’s host once, with the addresses tested there in
   })
   await trust('hunter2')
   expect(shown.text().split('github.com')).toHaveLength(2)
-  expect(shown.text()).toContain('部分连不上')
+  expect(shown.text()).toContain('部分无法连接')
   expect(shown.tagged('span').find((s) => s['data-tip']?.includes('github.com'))?.['data-tip']).toBe(
-    'https://github.com/releases/a\nhttps://github.com/archive/b  连不上',
+    'https://github.com/releases/a\nhttps://github.com/archive/b  无法连接',
   )
 })
 
@@ -224,7 +224,7 @@ async function installing() {
 it('installs with idle shutdown on after the minutes shown, as 检查 shows it switched on unless turned off', async () => {
   const { shown, install } = await installing()
   expect(install).toHaveBeenCalledExactlyOnceWith(DRAFT, { dataDir: '/workspace/picreation', idleMinutes: 15, idleShutdown: true })
-  expect(String(shown.tagged('button').find((b) => b['aria-label'] === '空闲时关机')?.['aria-checked'])).toBe('true')
+  expect(String(shown.tagged('button').find((b) => b['aria-label'] === '空闲关机')?.['aria-checked'])).toBe('true')
 })
 
 it('fills the install’s parts as the kernel tells them, then shows the machine 完成', async () => {

@@ -12,14 +12,28 @@ import { Chip, Choice, MenuItem } from '../../canvas/controls'
 import { isEnter } from '../../keys'
 import type { Store } from '../../store'
 import { SearchField } from '../../ui/inputs'
+import { Chip as Tag } from '../../ui/labels'
 import { Group, Row, Setting, typedAmount, usePreferences } from './primitives'
 
-/** Where a provider's login stands, in words: what a login under way is doing, or how the person is logged in. */
-export function loginState(p: AgentProvider): string {
-  if (p.login !== undefined) return p.login
-  if (p.loggedIn === 'api_key') return '已用 API 密钥登录'
-  if (p.loggedIn === 'oauth') return '已登录账号'
-  return '未登录'
+/**
+ * Where a provider's login stands: what a login under way is doing, or whether the person is logged in and, beside it
+ * as a label of its own, with what.
+ */
+export function loginState(p: AgentProvider): { text: string; method?: string } {
+  if (p.login !== undefined) return { text: p.login }
+  if (p.loggedIn === 'api_key') return { text: '已登录', method: 'API 密钥' }
+  if (p.loggedIn === 'oauth') return { text: '已登录', method: '账号' }
+  return { text: '未登录' }
+}
+
+function LoginState({ p }: { p: AgentProvider }) {
+  const { text, method } = loginState(p)
+  return (
+    <>
+      <span className={method ? 'ok' : 'quiet'}>{text}</span>
+      {method && <Tag>{method}</Tag>}
+    </>
+  )
 }
 
 /** Who pays for a provider's requests. */
@@ -28,7 +42,7 @@ const billingNote = (p: AgentProvider): string =>
 
 /** The login buttons of a provider, one per method it offers, each naming its method, so the list shows how each logs in. */
 export function loginButtons(p: AgentProvider): { type: AgentProvider['auth'][number]; label: string }[] {
-  return p.auth.map((type) => ({ type, label: type === 'api_key' ? '用 API 密钥登录' : '用账号登录' }))
+  return p.auth.map((type) => ({ type, label: type === 'api_key' ? 'API 密钥登录' : '账号登录' }))
 }
 
 /**
@@ -57,7 +71,7 @@ export function providerInUse(providers: readonly AgentProvider[], prefs: AgentP
 export function modelNote(providers: readonly AgentProvider[], prefs: AgentPreferences): string {
   const inUse = providerInUse(providers, prefs)
   if (inUse === undefined)
-    return prefs.provider === null ? '登录一个提供方后即可选择模型。' : `所选的提供方 ${prefs.provider} 已不可用，请改选或选自动。`
+    return prefs.provider === null ? '登录一个提供方后即可选择模型。' : `提供方 ${prefs.provider} 不可用，改选其他提供方或「自动」。`
   if (inUse.loggedIn === null) return `${inUse.name} 尚未登录，登录后即可使用。`
   return '选最新时，提供方推出新版本后自动改用新版本。'
 }
@@ -66,7 +80,7 @@ export function modelNote(providers: readonly AgentProvider[], prefs: AgentPrefe
 export function modelLabel(provider: AgentProvider, prefs: AgentPreferences): string {
   // The kernel honours a model only together with the provider it belongs to.
   if (prefs.provider !== null && prefs.model !== null) return prefs.model
-  return provider.latest === null ? '最新（列表中没有匹配的模型）' : `最新（当前：${provider.latest}）`
+  return provider.latest === null ? '最新' : `最新（当前：${provider.latest}）`
 }
 
 const EFFORT = [
@@ -75,8 +89,7 @@ const EFFORT = [
   { value: 'high', label: '高' },
 ]
 
-const TIERS =
-  '查看和修改直接做；花钱在计划和预算内直接做，超出先问；删除和安装 Agent 编写的平台插件总是先问；导出密钥、安装其他插件、改权限不允许。'
+const TIERS = '查看与修改直接执行；超预算花费、删除、安装插件先询问；导出密钥与改权限禁止。'
 
 export function Agent({ store }: { store: Store }) {
   const [preferences, save] = usePreferences(store)
@@ -96,7 +109,7 @@ export function Agent({ store }: { store: Store }) {
     <>
       <Group title="模型提供方" note="登录信息加密保存在本机的数据文件夹中，不写入项目和偏好设置。">
         {providers.length === 0 ? (
-          <Row label="没有可用的提供方" note="提供登录方式的插件均已关闭。可在「插件」中开启。" />
+          <Row label="没有可用的提供方" note="提供登录的插件均已停用，可在「插件」中启用。" />
         ) : (
           <>
             <div className="provider-filter">
@@ -105,7 +118,7 @@ export function Agent({ store }: { store: Store }) {
             {listedProviders(providers, query).map((p) => (
               <Row key={p.id} label={p.name} note={billingNote(p)}>
                 <span className="links">
-                  <span className={p.loggedIn !== null && p.login === undefined ? 'ok' : 'quiet'}>{loginState(p)}</span>
+                  <LoginState p={p} />
                   {p.login === undefined &&
                     (p.loggedIn !== null ? (
                       <button className="link quiet-link" onClick={() => void api.agentLogout(p.id).catch(act.failed)}>
@@ -196,7 +209,7 @@ export function Agent({ store }: { store: Store }) {
         </Setting>
       </Group>
       <Group title="权限">
-        <Row label="Agent 能做什么" note={TIERS} />
+        <Row label="默认规则" note={TIERS} />
       </Group>
     </>
   )

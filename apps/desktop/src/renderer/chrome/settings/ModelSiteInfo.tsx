@@ -28,7 +28,7 @@ export function ModelSiteInfo({ model, update }: { model: LibraryEntry; update?:
       <span className="links">
         {update && (
           <>
-            <Status tone="info">有新版本</Status>
+            <Status tone="info">可更新</Status>
             <button
               className="link"
               onClick={() =>
@@ -81,10 +81,10 @@ export function Identified({ offer, onAdopt, onReject }: { offer: SiteOffer; onA
           采用
         </button>
         <button className="link quiet-link" onClick={onReject}>
-          不是这个
+          忽略
         </button>
         <a className="link quiet-link" href={offer.page} target="_blank" rel="noreferrer">
-          网站上的页面
+          查看页面
         </a>
         {card.cover && (
           <a className="link quiet-link" href={card.cover} target="_blank" rel="noreferrer">

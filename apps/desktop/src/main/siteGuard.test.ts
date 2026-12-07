@@ -83,10 +83,10 @@ it.each([
 })
 
 it.each([
-  [401, 'huggingface.co 回答 HTTP 401，可能需要先登录'],
-  [403, 'huggingface.co 回答 HTTP 403，可能需要先登录'],
-  [429, 'huggingface.co 回答 HTTP 429'],
-  [503, 'huggingface.co 回答 HTTP 503'],
+  [401, 'huggingface.co 拒绝访问，可能需要先登录'],
+  [403, 'huggingface.co 拒绝访问，可能需要先登录'],
+  [429, 'huggingface.co 出错（状态码 429）'],
+  [503, 'huggingface.co 出错（状态码 503）'],
 ])('fails the lookup when the site answers %s, saying why', async (status, message) => {
   await expect(windowAnswer(new Response('denied', { status }), ANSWERED)).rejects.toThrow(new Error(message))
 })

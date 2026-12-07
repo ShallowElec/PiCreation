@@ -9,7 +9,7 @@ import { cameraOf, launch, makePicture, node, stillCamera, test } from './app'
 const PLACES: [string, string[]][] = [
   ['模型库', ['模型', '下载', '发现']],
   ['引擎与平台', []],
-  ['设置', ['通用', '画布与输入', '外观与动画', '新建图片的默认值', '快捷键', '网络', 'Agent', '分享']],
+  ['设置', ['通用', '画布与输入', '外观与动画', '新图片默认值', '快捷键', '网络', 'Agent', '分享']],
 ]
 
 test('every place opens from its icon, and every section of it from its side list with its heading', async () => {
@@ -45,7 +45,7 @@ test('every place opens from its icon, and every section of it from its side lis
   }
 })
 
-test('every place has its heading and Esc 回画布 at the same spots, so they stay put going from one to another', async () => {
+test('every place has its heading and Esc 回到画布 at the same spots, so they stay put going from one to another', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -229,7 +229,7 @@ test('an engine’s card opens its log, and a platform’s card takes a key once
     await expect(engine.getByRole('log').locator('.log-line', { hasText: '雾中灯塔' })).toBeVisible()
 
     const platform = place.locator('.engine-card', { hasText: '测试平台' })
-    await expect(platform.getByText('没有密钥')).toBeVisible()
+    await expect(platform.getByText('需密钥')).toBeVisible()
     const key = platform.getByLabel('API 密钥')
     await key.fill('good-0123456789')
     await key.press('Enter')

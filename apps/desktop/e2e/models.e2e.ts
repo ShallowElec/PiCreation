@@ -70,7 +70,7 @@ test('a folder of model files imported into the 模型库 is filtered, searched,
   }
 })
 
-test('挑选推荐的模型 in an empty 下载 tab slides to the 模型 tab and brings the recommended models into view', async () => {
+test('浏览推荐模型 in an empty 下载 tab slides to the 模型 tab and brings the recommended models into view', async () => {
   // Enough models that the recommended ones, under them, start below the window.
   const folder = join(newHome(), 'many-loras')
   // Each with tensors of its own, as files with the same bytes are one model.
@@ -91,7 +91,7 @@ test('挑选推荐的模型 in an empty 下载 tab slides to the 模型 tab and 
     const offered = place.locator('[data-setting="offered"]')
     await expect(offered).not.toBeInViewport()
     await place.getByRole('tab', { name: '下载' }).click()
-    await place.getByRole('button', { name: '挑选推荐的模型' }).click()
+    await place.getByRole('button', { name: '浏览推荐模型' }).click()
     await expect(place.getByRole('tab', { name: '模型' })).toHaveAttribute('aria-selected', 'true')
     await expect(offered).toBeInViewport()
   } finally {

@@ -15,7 +15,7 @@ import { Foot, Group, Row } from './primitives'
 
 const ROLES: { value: ProjectRole; label: string }[] = [
   { value: 'edit', label: '可编辑' },
-  { value: 'view', label: '只看' },
+  { value: 'view', label: '仅查看' },
 ]
 
 /** A person by the first letter of their name, on the colour they have among who is there. */
@@ -42,7 +42,7 @@ export function Sharing() {
   if (typeof sharing === 'string')
     return (
       <Group title="共享给成员">
-        <Row label="这个项目是别人共享给你的" note={sharing} />
+        <Row label="他人共享的项目" note={sharing} />
       </Group>
     )
   const share = (account: string, role: ProjectRole) => void gateway['projects.share'](project, account, role).then(read, act.failed)
@@ -61,7 +61,7 @@ export function Sharing() {
                   <span className="library-name">{m.name}</span>
                 </div>
                 <Choice value={m.role} options={ROLES} onChange={(role) => share(m.id, role as ProjectRole)} />
-                <IconButton label={`不再共享给${m.name}`} small onClick={() => unshare(m.id)}>
+                <IconButton label={`不再共享给 ${m.name}`} small onClick={() => unshare(m.id)}>
                   <Close />
                 </IconButton>
               </li>
@@ -78,7 +78,7 @@ export function Sharing() {
                 <div className="library-text">
                   <span className="library-name">{p.name}</span>
                 </div>
-                <IconButton label={`共享给${p.name}，可编辑`} small onClick={() => share(p.id, 'edit')}>
+                <IconButton label={`共享给 ${p.name}（可编辑）`} small onClick={() => share(p.id, 'edit')}>
                   <Plus />
                 </IconButton>
               </li>

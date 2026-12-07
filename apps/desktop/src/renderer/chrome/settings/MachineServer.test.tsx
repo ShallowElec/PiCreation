@@ -80,5 +80,5 @@ it('signs this desktop in as the owner of a server it is not signed in to, with 
   await shown.click('用所有者邀请登录')
 
   expect(shell.addSsh).toHaveBeenCalledExactlyOnceWith(INVITE, LOGIN)
-  expect(shown.text()).toContain('这台电脑已作为所有者登录')
+  expect(shown.text()).toContain('已登录')
 })

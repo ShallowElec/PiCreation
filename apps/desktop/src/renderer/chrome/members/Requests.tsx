@@ -41,7 +41,7 @@ export function Requests() {
   if (list === null || (Array.isArray(list) && list.length === 0)) return null
   if (typeof list === 'string')
     return (
-      <Foot text={`没有下载请求：${list}`} bad>
+      <Foot text={`无法读取下载请求：${list}`} bad>
         {null}
       </Foot>
     )
@@ -77,7 +77,7 @@ export function Requests() {
                   <Close size={16} />
                 </IconButton>
                 <IconButton
-                  label={r.pickle ? '批准：这种格式可能含有可执行代码，会再确认一次' : '批准'}
+                  label={r.pickle ? '批准：此格式可能含可执行代码' : '批准'}
                   small
                   onClick={() => after(onWorker('downloadsApprove', r.id))}
                 >

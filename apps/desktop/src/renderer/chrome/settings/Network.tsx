@@ -21,7 +21,7 @@ const MIRROR_MODES: { value: NetSettings['mirrors']; label: string }[] = [
 ]
 
 const MIRROR_NOTES: Record<NetSettings['mirrors'], string> = {
-  auto: '自动：测速后选择最快的来源；第三方镜像只用于能校验的文件。',
+  auto: '自动：测速后选择最快的下载源；第三方镜像只用于可校验的文件。',
   off: '关闭：所有下载与联网请求都使用官方地址。',
 }
 

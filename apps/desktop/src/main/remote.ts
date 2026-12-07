@@ -33,7 +33,7 @@ const SCOPE_WORDS: Record<Scope, string> = {
   sites: '从模型网站发送下载',
 }
 
-const ROLE_WORDS = { editor: '可编辑', viewer: '只读' } as const
+const ROLE_WORDS = { editor: '可编辑', viewer: '仅查看' } as const
 
 /** Remote access settings in full, as the kernel checks them. */
 const SETTINGS = call('admin', remoteSettingsSchema).returns()
@@ -129,28 +129,28 @@ export function security(admin: Admin, window: () => BrowserWindow | null, appIm
     async pair({ ttlDays, ...who }: PairRequest) {
       const [request] = parseArgs(ADMIN_CALLS['pair.start'], [{ ...who, ttlMs: ttlMs(ttlDays) }])
       const what = 'role' in request ? `${ROLE_WORDS[request.role]}，可以${allowed(ROLES[request.role])}` : `可以${allowed(request.scopes)}`
-      const detail = `配对码五分钟内有效，只能使用一次。用它连接的设备${what}，${lasting(ttlDays)}。`
+      const detail = `配对码 5 分钟内有效，仅限一次。用它连接的设备${what}，${lasting(ttlDays)}。`
       if (!(await confirm('允许一台新设备连接？', detail))) return null
       return admin('pair.start', request)
     },
     async createToken({ ttlDays, ...rest }) {
       const [request] = parseArgs(ADMIN_CALLS['tokens.create'], [{ ...rest, kind: 'agent', ttlMs: ttlMs(ttlDays) }])
       if (request.name.length > NAME_MAX || UNPRINTABLE.test(request.name)) {
-        throw new Error(`令牌的名字最多 ${NAME_MAX} 个字符，且不能含换行或控制字符`)
+        throw new Error(`访问令牌的名称最多 ${NAME_MAX} 个字符，且不能含换行或控制字符`)
       }
       const allowance = request.limits?.allowance
       // With no allowance the kernel asks before every spend, so none is the narrowest grant, not an unlimited one.
       const spending = allowance ? `花费上限为 ${allowance.amount} ${allowance.currency}。` : '每次花钱都会先问你。'
       const detail = [
-        `名字：${request.name}`,
-        `持有令牌的程序可以${allowed(request.scopes)}，${lasting(ttlDays)}。${request.scopes.includes('run') ? spending : ''}`,
+        `名称：${request.name}`,
+        `持有访问令牌的程序可以${allowed(request.scopes)}，${lasting(ttlDays)}。${request.scopes.includes('run') ? spending : ''}`,
         // Every grant is in the dialog, or page code could add this one to a request that reads the same without it.
         ...(request.limits?.elicit
-          ? ['没有打开 PiCreation 的页面时，要你确认的事（比如删除和超出额度的花费）改由持有令牌的客户端在它自己的界面里确认。']
+          ? ['没有打开 PiCreation 的页面时，要你确认的事（比如删除和超出额度的花费）改由持有访问令牌的客户端在它自己的界面里确认。']
           : []),
-        '令牌只显示这一次。',
+        '访问令牌只显示这一次。',
       ].join('\n\n')
-      if (!(await confirm('创建 Agent 令牌？', detail))) return null
+      if (!(await confirm('创建 Agent 访问令牌？', detail))) return null
       // The principal stays here: the page lists tokens with `devices`, and needs only what it shows this once.
       const { token, mcp } = await admin('tokens.create', request)
       return { token, ...(mcp && { mcp: appImage ? { ...mcp, command: appImage, args: [] } : mcp }) }

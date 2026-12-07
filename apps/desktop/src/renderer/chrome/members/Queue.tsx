@@ -9,7 +9,7 @@ import type { JobList } from '@picreation/kernel/shared/calls/worker'
 import * as act from '../../actions'
 import { reason } from '../../actions/commands'
 import { Close, IconButton } from '../../icons'
-import { Chip, Status } from '../../ui/labels'
+import { Chip, CountBadge, Status } from '../../ui/labels'
 import { Foot, Group, Row } from '../settings/primitives'
 import { onWorker } from './worker'
 
@@ -63,7 +63,14 @@ export function Queue() {
                   <span className="library-name">
                     {job.account.name}
                     <Chip>{KINDS[job.kind]}</Chip>
-                    {job.state === 'running' ? <Status tone="accent">生成中</Status> : <Status tone="neutral">第 {job.position} 位</Status>}
+                    {job.state === 'running' ? (
+                      <Status tone="accent">生成中</Status>
+                    ) : (
+                      <>
+                        <Status tone="neutral">排队中</Status>
+                        {job.position !== undefined && <CountBadge count={job.position} />}
+                      </>
+                    )}
                   </span>
                   <small className="ui-mono">{job.model}</small>
                 </div>

@@ -58,7 +58,7 @@ export function parseInvite(text: string): Invite {
   const rest = text.replace(link[0], ' ')
   const pin = PIN.exec(rest)
   const code = CODE.exec(rest.replace(PIN, ' '))
-  if (!code) throw new Error('没有找到六位验证码')
+  if (!code) throw new Error('没有找到六位邀请码')
   return { origin: url.origin, id: link[2]!, code: code[0], ...(pin && { spki: pin[0].toUpperCase() }) }
 }
 

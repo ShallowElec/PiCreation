@@ -79,6 +79,19 @@ body.viewing {
   color: var(--sr-t3);
 }
 
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* One fact a label of its own, rather than several joined into a line of words. */
+.fact {
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: oklch(0.975 0.014 85 / 0.06);
+}
+
 .name-field {
   display: inline-block;
   margin-top: 22px;

@@ -55,7 +55,7 @@ export interface Tunnels {
 /** The server's answer, or its error as the gateway words it. */
 async function answer<T>(res: Response): Promise<T> {
   const body = (await res.json()) as T & { error?: string }
-  if (!res.ok) throw new Error(body.error ?? `服务器返回了 ${res.status}`)
+  if (!res.ok) throw new Error(body.error ?? `服务器出错（状态码 ${res.status}）`)
   return body
 }
 
@@ -263,7 +263,7 @@ export class Servers {
     } catch (error) {
       if (presented && expected && presented !== expected) return { state: 'mismatch', expected, presented }
       if (presented && !expected && !vouched) return { state: 'trust', presented }
-      throw new Error(`没能连接 ${invite.origin}：${message(error)}`, { cause: error })
+      throw new Error(`无法连接 ${invite.origin}：${message(error)}`, { cause: error })
     }
     if (hello.server !== true) throw new Error(`${invite.origin} 不是 PiCreation 服务器`)
     const issued = await redeem(probe, invite.origin, invite)
@@ -365,7 +365,7 @@ export class Servers {
     const asset = PICTURE.exec(path)?.[1]
     if (!asset || !ASSET_ID.test(asset)) throw new Error('expected a picture of a project')
     const res = await this.#fetch(entry, path)
-    if (!res.ok) throw new Error(`服务器返回了 ${res.status}`)
+    if (!res.ok) throw new Error(`服务器出错（状态码 ${res.status}）`)
     // A dropped file keeps the name it is dragged with, and an asset's own name is the hash of its bytes; pictures share
     // a name when they come from one description, so each is kept in a folder of its own hash.
     const ext = extname(asset)

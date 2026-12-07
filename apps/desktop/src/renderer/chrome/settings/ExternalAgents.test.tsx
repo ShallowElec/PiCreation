@@ -16,6 +16,6 @@ it.each<[string, LocalPort | null, boolean]>([
   ['on the next free port the user just set as the port, nothing', { port: 47621, asked: 47620, listening: 47621 }, false],
 ])('says of an HTTP config’s port, %s', (_, local, warned) => {
   const html = renderToStaticMarkup(<ConfigPort local={local} />)
-  expect(html.includes('端口 47620 被占用，这次使用 47621')).toBe(warned)
-  expect(html.includes('要把配置里的 47621 改成 47620')).toBe(warned)
+  expect(html.includes('端口 47620 被占用')).toBe(warned)
+  expect(html.includes('临时端口 47621，应用恢复 47620 后需改回')).toBe(warned)
 })

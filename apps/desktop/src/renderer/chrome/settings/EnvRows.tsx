@@ -12,11 +12,11 @@ function said(env: EnvInfo): string {
     case 'absent':
       return '未安装'
     case 'installing':
-      return '正在安装'
+      return '安装中'
     case 'ready':
       return '可用'
     case 'outdated':
-      return '需要更新'
+      return '可更新'
     case 'failed':
       return ['失败', env.problem].filter(Boolean).join('：')
   }

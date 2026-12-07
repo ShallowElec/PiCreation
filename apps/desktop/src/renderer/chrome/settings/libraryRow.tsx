@@ -12,7 +12,7 @@ const LIBRARY_STATE: Record<LibraryItem['state'], string> = {
   downloading: '下载中',
   installed: '已安装',
   update: '可更新',
-  failed: '下载失败',
+  failed: '失败',
 }
 /** A node pack is code the engine loads: it is installed, and its install is one step that cannot be called off. */
 const PACK_STATE: Record<LibraryItem['state'], string> = { ...LIBRARY_STATE, downloading: '安装中', failed: '安装失败' }

@@ -115,7 +115,7 @@ it('getting models onto a machine has it download one it can fetch itself, and s
   const shown = mount(
     <DownloadTo models={[held('flux', 'https://huggingface.co/flux.safetensors'), held('mine')]} machines={[ROOM]} close={close} />,
   )
-  expect(shown.text()).toContain('下完后剩')
+  expect(shown.text()).toContain('下载后剩余')
   await shown.click('机房')
   expect(close).toHaveBeenCalled()
   expect(download).toHaveBeenCalledExactlyOnceWith(ROOM.id, 'flux')
@@ -123,9 +123,9 @@ it('getting models onto a machine has it download one it can fetch itself, and s
 })
 
 it.each([
-  ['holds them already', ROOM, [{ machine: ROOM.id, present: true }], '已在这里'],
-  ['has no room for them', machine('m-bbbbbbbbbb', '小机器', 5e9), undefined, '还差 17.1 GB'],
-  ['would have less than the reserve left', machine('m-bbbbbbbbbb', '小机器', 21e9), undefined, '还差 1.1 GB'],
+  ['holds them already', ROOM, [{ machine: ROOM.id, present: true }], '已存在'],
+  ['has no room for them', machine('m-bbbbbbbbbb', '小机器', 5e9), undefined, '空间不足 17.1 GB'],
+  ['would have less than the reserve left', machine('m-bbbbbbbbbb', '小机器', 21e9), undefined, '空间不足 1.1 GB'],
 ] as [string, MachineInfo, LibraryModel['machines'] | undefined, string][])(
   'a machine that %s cannot be picked to get models onto, and says why',
   async (_, m, on, why) => {
@@ -177,10 +177,10 @@ const PAGE: ModelsPage = {
 }
 
 it.each([
-  ['asks for a value of a facet', {}, '基础模型2', { kind: ['model'] }],
+  ['asks for a value of a facet', {}, '大模型2', { kind: ['model'] }],
   ['asks for another value of the same facet besides', { kind: ['model'] }, 'LoRA1', { kind: ['model', 'lora'] }],
   ['asks a value of another facet too', { kind: ['model'] }, 'SDXL3', { kind: ['model'], base: ['sdxl'] }],
-  ['drops a value asked, and the facet with its last value', { kind: ['model'], base: ['sdxl'] }, '基础模型2', { base: ['sdxl'] }],
+  ['drops a value asked, and the facet with its last value', { kind: ['model'], base: ['sdxl'] }, '大模型2', { base: ['sdxl'] }],
   ['asks for a state from the list of states', {}, '缺配件1', { state: ['partial'] }],
 ])('clicking a facet’s chip %s', async (_, facets, chip, asked) => {
   const onChange = vi.fn()
@@ -333,7 +333,7 @@ it('an empty library offers each way in: the recommended models, a folder to imp
   const shown = mount(<Models store={new Store(session as unknown as Session, { state: 'idle' })} />)
   await shown.settle()
   expect(shown.text()).toContain('模型库还是空的')
-  expect(shown.said()).toEqual(expect.arrayContaining(['下载推荐的', '导入文件夹', '共用 /home/me/ComfyUI/models']))
+  expect(shown.said()).toEqual(expect.arrayContaining(['下载推荐模型', '导入文件夹', '共用 /home/me/ComfyUI/models']))
   await shown.click('共用 /home/me/ComfyUI/models')
   expect(share).toHaveBeenCalledWith(['/home/me/ComfyUI/models'])
 })

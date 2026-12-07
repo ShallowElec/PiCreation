@@ -68,10 +68,10 @@ const agentProviders = (s: State) => s.agent?.providers ?? []
 const ANIMATIONS: [AnimationId, string, string][] = [
   ['glide', '镜头移动', '缩放、定位以及打开或收起图片时，镜头平滑过渡。'],
   ['coast', '平移惯性', '拖动画布并松开后，画布沿原速度继续滑行一段距离。'],
-  ['flight', '卡片抽出', '在三维视图中，细节卡片从卡片堆中抽出与放回。'],
+  ['flight', '细节层抽出', '在 3D 视图中，细节层从堆叠中抽出与放回。'],
   ['develop', '画面显影', '新图片从星点噪声中逐渐显现。'],
-  ['unfold', '卡片展开', '导出与询问卡片、Agent 输入行和小地图从所在位置展开与收起。'],
-  ['place', '页面切换', '打开模型库、引擎与平台、插件或设置时，画布滑向一旁，页面从右侧滑入；切换分区时，页面上下滑动。'],
+  ['unfold', '面板展开', '导出与询问面板、Agent 输入框和小地图从原位展开与收起。'],
+  ['place', '页面切换', '打开页面时画布滑开、页面从右侧滑入；切换分区时上下滑动。'],
   ['sparkle', '星光粒子', '界面元素移动时留下的细微光点。'],
 ]
 
@@ -110,7 +110,7 @@ export const SETTINGS = {
   remoteMachines: {
     section: 'general',
     label: '远程机器',
-    note: '在你自己的或租用的 Linux 机器上用它的显卡生成，在「引擎与平台」中添加。关闭后不再连接，也不再显示远程机器。',
+    note: '用自有或租用的 Linux 机器的显卡生成，在「引擎与平台」中添加。',
     synonyms: ['远程', 'SSH', '服务器', '租用', 'GPU'],
     ...preference('remoteMachines'),
   },
@@ -130,20 +130,20 @@ export const SETTINGS = {
   minimap: {
     section: 'canvas',
     label: '小地图',
-    note: '右下角整个画布的缩略图：拖动视口框平移，点击即可定位，用角上的按钮或快捷键展开或收起。选自动时，画布内容缩到一半仍超出窗口才展开。',
+    note: '右下角的画布缩略图，可拖动平移、点击定位。选「自动」时，内容超出窗口才展开。',
     synonyms: ['缩略图', '导航'],
     ...preference('minimap'),
   },
   depthView: {
     section: 'canvas',
-    label: '三维视图',
-    note: '开启时，聚焦一张图后镜头倾斜成三维，它的输入、较早的结果和加工步骤分组排在周围；关闭时，聚焦视图保持平面。',
-    synonyms: ['3D', '细节层', '聚焦', '卡片'],
+    label: '3D 视图',
+    note: '开启时，聚焦图片后镜头转为 3D，输入、历史结果和编辑步骤排在周围。',
+    synonyms: ['三维', '细节层', '聚焦', '卡片'],
     ...preference('depthView'),
   },
   sky: {
     section: 'motion',
-    label: '星空背景：始终显示',
+    label: '始终显示星空',
     note: '始终在画布后方显示星空。关闭时，星空只在画布为空和镜头飞向别处时出现。',
     synonyms: ['背景', '星星'],
     ...preference('sky'),
@@ -151,7 +151,7 @@ export const SETTINGS = {
   motion: {
     section: 'motion',
     label: '动画速度',
-    note: '选择“跟随系统”时，若系统设置为减少动态效果，则关闭全部动画。',
+    note: '选「跟随系统」时，若系统要求减少动态效果，则关闭全部动画。',
     synonyms: ['动画', '减少动态效果', '速度'],
     ...preference('motion'),
   },
@@ -161,9 +161,9 @@ export const SETTINGS = {
     section: 'new',
     label: '运行于',
     note: '默认模型在哪里运行，和画布上「运行于」的选择相同。',
-    synonyms: ['后端', '平台', '引擎'],
+    synonyms: ['运行位置', '平台', '引擎'],
   },
-  tier: { section: 'new', label: '质量档位', note: '档位越高，画面越精细，耗时也越长。', synonyms: ['质量', '档位'] },
+  tier: { section: 'new', label: '质量', note: '质量越高，画面越精细，耗时也越长。', synonyms: ['画质', '档位'] },
   size: {
     section: 'new',
     label: '图片尺寸',
@@ -174,8 +174,8 @@ export const SETTINGS = {
   },
   count: {
     section: 'new',
-    label: '每次生成张数',
-    note: '每次运行生成的候选图片数量。',
+    label: '数量',
+    note: '每次生成的图片数量。',
     synonyms: ['张数', '数量', '批量'],
     modified: (s) => s.settings.count !== NEW.count,
     reset: (store) => act.saveSettings(store, { count: NEW.count }),
@@ -197,8 +197,8 @@ export const SETTINGS = {
   parallel: { section: 'network', label: '同时下载', note: '同时进行的下载任务数。', synonyms: ['并发', '下载'], ...net('parallel') },
   mirrors: {
     section: 'network',
-    label: '镜像',
-    synonyms: ['镜像站', '下载源', '来源'],
+    label: '下载源',
+    synonyms: ['镜像', '镜像站', '来源'],
     names: (s) => [...bringing(s, 'mirrors'), ...s.downloads.upstreams.flatMap((u) => [u.name, ...u.sources.map((x) => x.name)])],
     ...net('mirrors', 'picks'),
   },
@@ -228,7 +228,7 @@ export const SETTINGS = {
   turnCap: {
     section: 'agent',
     label: '每轮花费上限',
-    note: '一轮中模型对话的花费达到上限即停止。生成等其他花费以你批准的计划为上限。模型按美元计价。',
+    note: '一轮对话花费达上限即停止（按美元计）；生成以批准的计划为限。',
     synonyms: ['Agent', '花费', '预算', '美元'],
     ...agent('turnCap'),
   },
@@ -236,20 +236,20 @@ export const SETTINGS = {
   gpuRate: {
     section: 'server',
     label: '显卡费率',
-    note: '用这台服务器的人每用一小时显卡付的钱，计入各人自己的预算；留空则免费。',
+    note: '成员每使用 1 小时显卡的费用，计入其预算；留空则免费。',
     synonyms: ['费用', '价格', 'GPU', '计费', '收费'],
   },
   downloadsAnyone: {
     section: 'server',
-    label: '允许所有人直接下载',
+    label: '免批准下载',
     note: '关闭时，成员下载模型要等你批准。',
     synonyms: ['下载', '批准', '审批', '模型'],
   },
   idleProjects: {
     section: 'server',
-    label: '无人使用时停止项目',
-    note: '项目没有任务、也没有人操作这么久后，它的内核停止，下次打开时重新启动。',
-    synonyms: ['空闲', '内核', '分钟', '内存'],
+    label: '空闲停止项目',
+    note: '项目空闲超过此时长即停止，下次打开时重新启动。',
+    synonyms: ['空闲', '无人使用', '分钟', '内存'],
   },
 } satisfies Record<string, SettingDef>
 
@@ -259,7 +259,7 @@ export type SettingId = keyof typeof SETTINGS
 const SECTION_WORDS: Readonly<Record<string, readonly string[]>> = {
   models: ['LoRA', 'VAE', 'checkpoint', '模型文件夹', '导入', '共用'],
   downloads: ['下载队列', '暂停', '继续'],
-  sites: ['令牌', 'token', '登录', '网站', '模型网站', '浏览器扩展', '模型页面'],
+  sites: ['令牌', '访问令牌', 'token', '登录', '网站', '模型网站', '浏览器扩展', '模型页面'],
   engine: ['后端', '预算', '花费', '余额', '显卡', 'GPU', 'API 密钥', '密钥', 'key', '云端平台'],
   plugins: ['安装', '停用'],
   'external-agents': ['MCP', '令牌', 'SKILL.md'],
@@ -268,7 +268,7 @@ const SECTION_WORDS: Readonly<Record<string, readonly string[]>> = {
   members: ['邀请', '用户', '账号', '设备', '在线', '显卡时长'],
   queue: ['任务', '排队', '暂停', '取消', 'GPU'],
   server: ['磁盘', '空间'],
-  sharing: ['协作', '只看', '可编辑'],
+  sharing: ['协作', '仅查看', '只看', '可编辑'],
   shares: ['局域网'],
 }
 

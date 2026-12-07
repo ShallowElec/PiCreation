@@ -84,7 +84,7 @@ test('a first run makes no picture until a platform key is pasted on the star ma
     await cloud.getByRole('button', { name: /更多平台/ }).click()
     await cloud.getByLabel('速写云的API 密钥').fill('sk-test')
     await window.keyboard.press('Enter')
-    await expect(map.getByRole('heading', { name: '双击任意处，新建一张图' })).toBeVisible()
+    await expect(map.getByRole('heading', { name: '双击新建图片' })).toBeVisible()
 
     await makePicture(window, [0.12, 0.5], '雾中灯塔')
     await expect(node(window, '雾中灯塔')).toBeVisible()
@@ -103,7 +103,7 @@ test('the first run opens the sample board as a project of its own, its pictures
   const app = await launch(home, { PICREATION_FAKE_BACKEND: '' })
   try {
     const window = await app.firstWindow()
-    await window.getByRole('region', { name: '开始使用' }).getByRole('button', { name: '先看看示例画板' }).click()
+    await window.getByRole('region', { name: '开始使用' }).getByRole('button', { name: '打开示例项目' }).click()
     // The page loads anew with the board.
     await expect(window.getByText('已导入「示例画板」')).toBeVisible()
     for (const name of SAMPLE_PICTURES) await expect(node(window, name)).toBeVisible()
@@ -909,7 +909,7 @@ test('with the 3D view off, Enter opens the focus view flat, and the settings st
     await window.getByRole('button', { name: '地方' }).click()
     await window.getByRole('button', { name: '设置', exact: true }).click()
     await window.getByRole('button', { name: '画布与输入', exact: true }).click()
-    await window.getByRole('switch', { name: '三维视图' }).click()
+    await window.getByRole('switch', { name: '3D 视图' }).click()
     await window.keyboard.press('Escape')
     await expect(window.locator('.place')).toHaveCount(0)
     await makePicture(window, [0.4, 0.3], '海边')

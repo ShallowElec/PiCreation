@@ -94,7 +94,7 @@ it('shows the files of a pasted model page and queues the one clicked', async ()
   if (!('offer' in found)) throw new Error(found.problem)
   const onPick = (choice: Choice) => void act.sites.download(found.offer, choice)
   const html = renderToStaticMarkup(<OfferFiles offer={found.offer} onPick={onPick} />)
-  for (const part of ['Realistic Vision', 'realistic-vision', '整个文件夹', '2 个文件', '3.4 GB', '2.1 GB', '已在模型库中'])
+  for (const part of ['Realistic Vision', 'realistic-vision', '整个文件夹', '2 个文件', '3.4 GB', '2.1 GB', '已入库'])
     expect(html).toContain(part)
   // Each fact is a control of its own, not words strung together.
   expect(html).not.toContain('·')
@@ -107,7 +107,11 @@ it('shows the files of a pasted model page and queues the one clicked', async ()
 
 it.each<[string, () => Promise<SiteStep>, string]>([
   ['an address of no known site’s model page', () => Promise.resolve({ none: true }), '这个地址不是已知网站的模型页'],
-  ['a page of a site whose files only its own downloads hand over', () => Promise.resolve({ capture: { page: 'p' } }), '在模型页点下载'],
+  [
+    'a page of a site whose files only its own downloads hand over',
+    () => Promise.resolve({ capture: { page: 'p' } }),
+    '在该网站的模型页下载',
+  ],
   ['a site that refused', () => Promise.reject(new KernelError('unavailable', 'Civitai 回答 503')), 'Civitai 回答 503'],
 ])('says when a pasted address is not a model page it can list: %s', async (_, answer, said) => {
   vi.spyOn(api, 'siteOffer').mockImplementation(answer)
@@ -130,7 +134,7 @@ it.each<[string, string, () => Promise<SiteStep>, boolean, string]>([
     'https://civitai.com/models/9',
     () => Promise.resolve({ capture: { page: 'https://civitai.com/models/9' } }),
     false,
-    '在模型页点下载',
+    '在该网站的模型页下载',
   ],
   [
     'a site that failed',
@@ -185,5 +189,5 @@ it.each<[string, LocalPort | null, string, boolean]>([
 ])('gives the extension, in %s', (_, local, address, moved) => {
   const html = renderToStaticMarkup(<KernelAddress local={local} />)
   expect(html).toContain(address)
-  expect(html.includes('端口 47620 被占用，这次使用 47621')).toBe(moved)
+  expect(html.includes('端口 47620 被占用')).toBe(moved)
 })

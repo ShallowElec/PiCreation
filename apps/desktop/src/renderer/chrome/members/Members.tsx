@@ -75,7 +75,7 @@ export function Members({ store }: { store: Store }) {
                     <Chip tone={m.role === 'owner' ? 'accent' : 'neutral'}>{m.role === 'owner' ? '所有者' : '成员'}</Chip>
                     <StatusDot tone={m.online ? 'ok' : 'neutral'} label={m.online ? '在线' : '离线'} />
                     {m.disabled && <Chip tone="warn">已停用</Chip>}
-                    {m.invited && <Chip tone="info">邀请未接受</Chip>}
+                    {m.invited && <Chip tone="info">待接受</Chip>}
                   </span>
                   <span className="library-facts">
                     <Stat label="设备">
@@ -98,7 +98,7 @@ export function Members({ store }: { store: Store }) {
       {archived.length > 0 && <Archived members={archived} />}
       <Requests />
       {typeof use === 'string' && (
-        <Foot text={`没有显卡时长和排队任务：${use}`} bad>
+        <Foot text={`无法读取显卡时长和排队任务：${use}`} bad>
           {null}
         </Foot>
       )}
@@ -140,11 +140,7 @@ function MemberActions({ m, onReinvite }: { m: MemberInfo; onReinvite(): void })
           <Play playing={false} />
         </IconButton>
       ) : (
-        <IconButton
-          label="停用：退出全部设备，取消排队的任务和下载请求，文件保留"
-          small
-          onClick={() => void gateway['members.disable'](m.id).catch(act.failed)}
-        >
+        <IconButton label="停用：退出所有设备，保留文件" small onClick={() => void gateway['members.disable'](m.id).catch(act.failed)}>
           <Play playing />
         </IconButton>
       )}
@@ -185,11 +181,7 @@ function Archived({ members }: { members: MemberInfo[] }) {
               </span>
             ) : (
               <span className="links">
-                <IconButton
-                  label="恢复：文件夹和项目回到原处，之后用新的邀请登录"
-                  small
-                  onClick={() => void gateway['members.restore'](m.id).catch(act.failed)}
-                >
+                <IconButton label="恢复：之后用新邀请登录" small onClick={() => void gateway['members.restore'](m.id).catch(act.failed)}>
                   <Undo />
                 </IconButton>
                 <IconButton label="彻底删除：删除归档的文件夹，不能恢复" small onClick={() => setPurging(m.id)}>
@@ -215,7 +207,7 @@ function Usage({ m, use }: { m: MemberInfo; use: WorkerUse }) {
         {gpuTime(seconds)}
       </Stat>
       {use.rate && (
-        <Stat label="本月费用" mono>
+        <Stat label="本月花费" mono>
           {money({ amount: (seconds * use.rate.amount) / 3600, currency: use.rate.currency })}
         </Stat>
       )}
@@ -260,13 +252,13 @@ function Invite({
     [
       `PiCreation 服务器「${server}」给 ${shown.name} 的邀请，${timeLeft((shown.made.expiresAt - Date.now()) / 1000)}内有效，只能用一次：`,
       `链接  ${link}`,
-      `验证码  ${shown.made.code}`,
+      `邀请码  ${shown.made.code}`,
       ...(spki ? [`证书指纹  ${spki}`] : []),
     ].join('\n')
   const copy = () => text && void navigator.clipboard.writeText(text).then(() => toast('已复制邀请'), act.failed)
   return (
     <Group title="邀请成员">
-      <Row label="名字" note="成员用邀请里的链接和验证码登录，之后可以在自己的设备上添加其他设备。">
+      <Row label="名字" note="成员用邀请里的链接和邀请码登录，之后可以在自己的设备上添加其他设备。">
         <span className="links">
           <input
             className="pref-input"
@@ -290,8 +282,8 @@ function Invite({
               <Stat label="链接" mono>
                 {link}
               </Stat>
-              <Stat label="验证码">
-                <PairCode code={shown.made.code} label="验证码" />
+              <Stat label="邀请码">
+                <PairCode code={shown.made.code} label="邀请码" />
               </Stat>
               {spki && (
                 <Stat label="证书指纹" mono>

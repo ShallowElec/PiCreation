@@ -31,14 +31,14 @@ const GESTURES: Shortcut[] = [
   { label: '后退', group: '画布', keys: ['鼠标后退键'] },
   { label: '前进', group: '画布', keys: ['鼠标前进键'] },
   { label: '连接或派生图片', group: '图片', keys: ['从图片右侧的连接点拖出'] },
-  { label: '编辑图片', group: '图片', keys: ['双击卡片上画面以外的地方'] },
-  { label: '复制所选图片（同时作为图片放入剪贴板）', group: '图片', keys: [`${MOD}C`] },
+  { label: '编辑图片', group: '图片', keys: ['双击节点上画面以外的区域'] },
+  { label: '复制所选图片', group: '图片', keys: [`${MOD}C`] },
   { label: '剪切所选图片', group: '图片', keys: [`${MOD}X`] },
   { label: '粘贴图片、图片链接或文字', group: '图片', keys: [`${MOD}V`] },
   { label: '将图片拖出到其他应用', group: '图片', keys: [`${MAC ? '⌥' : 'Alt'} + 拖动图片`] },
   { label: '聚焦所选图片', group: '聚焦', keys: ['双击卡片上的画面'] },
   { label: '翻看较早的结果', group: '聚焦', keys: ['滚轮'] },
-  { label: '调整步骤顺序', group: '编辑', keys: ['拖动步骤卡片'] },
+  { label: '调整步骤顺序', group: '编辑', keys: ['拖动编辑步骤'] },
   { label: '按住对比编辑前后', group: '编辑', keys: ['按住「按住对比」按钮'] },
   { label: '从遮罩中去掉', group: '编辑', keys: [`按住 ${MAC ? '⌥' : 'Alt'} 涂抹、圈出或点选`] },
   { label: '从当前项目缩小到所有项目', group: '项目', keys: ['缩到最小后继续缩小'] },
@@ -54,9 +54,9 @@ const CLIPBOARD = ['Mod+C', 'Mod+X', 'Mod+V']
  * it names; nothing when it can.
  */
 function refusal(keymap: readonly KeyBinding[], command: string, chord: string): string | undefined {
-  if (CLIPBOARD.includes(chord)) return `${chordText(chord)} 用于剪贴板，请换一个`
+  if (CLIPBOARD.includes(chord)) return `${chordText(chord)} 已用于剪贴板，换一个按键`
   const holder = holderOf(keymap, command, chord, EVERY_CONTEXT)
-  return holder && `${chordText(chord)} 已用于「${holder.label}」，请换一个`
+  return holder && `${chordText(chord)} 已用于「${holder.label}」，换一个按键`
 }
 
 /** The key table, searchable, and with `own`, each command's chord changed by pressing a new one. */

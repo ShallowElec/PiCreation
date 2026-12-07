@@ -86,9 +86,9 @@ it('shows a billed machine in a session with its cost and idle countdown, and ta
   expect(store.state.place).toEqual({ place: 'engines', section: 'engine', setting: MACHINE.id })
 })
 
-it('says 任务中 while a job holds the idle countdown', () => {
+it('says 生成中 while a job holds the idle countdown', () => {
   const { shown } = pills([{ ...MACHINE, idle: { since: null, shutdownAt: null } }])
-  expect(shown.text()).toContain('任务中')
+  expect(shown.text()).toContain('生成中')
 })
 
 it('keeps the machine on 15 minutes longer', async () => {

@@ -18,7 +18,7 @@ vi.hoisted(() => {
 const NOW = 1_000_000
 
 it.each<[MachineState, string, string]>([
-  [{ state: 'connecting' }, 'info', '正在连接'],
+  [{ state: 'connecting' }, 'info', '连接中'],
   [{ state: 'connected' }, 'ok', '已连接'],
   [{ state: 'disconnected' }, 'neutral', '已断开'],
   [{ state: 'stopped' }, 'neutral', '已关机'],
@@ -31,7 +31,7 @@ it.each<[MachineState, string, string]>([
 it.each<[string, MachineState, string, string]>([
   ['counts down to the next try', { state: 'lost', retries: 0, retryAt: NOW + 1500 }, '2 秒', '下次重连'],
   ['says how many tries there were in its tip', { state: 'lost', retries: 3, retryAt: NOW + 8000 }, '8 秒', '下次重连，已重试 3 次'],
-  ['says it is reconnecting once the time is up', { state: 'lost', retries: 3, retryAt: NOW - 200 }, '正在重连', '下次重连，已重试 3 次'],
+  ['says it is reconnecting once the time is up', { state: 'lost', retries: 3, retryAt: NOW - 200 }, '重连中', '下次重连，已重试 3 次'],
 ])('a lost connection’s badge %s', (_, state, text, tip) => {
   const shown = mount(<NextTry state={state} now={NOW} />)
   expect(shown.text()).toBe(text)
@@ -82,7 +82,7 @@ it('asks for the machines once and shows each with its engines, and a machine’
   expect(shown.text()).toContain('已连接')
   expect(shown.text()).toContain('¥2.60/时')
   expect(shown.text()).not.toContain('演示后端（机房）')
-  expect(shown.text()).not.toContain('密钥未放进系统钥匙串')
+  expect(shown.text()).not.toContain('未入钥匙串')
 })
 
 it('shows no machine while remote machines are off', async () => {
@@ -98,12 +98,12 @@ it('warns on each card when the keys are not in the system keychain', async () =
   vi.spyOn(api, 'machinesList').mockResolvedValue(state)
   const { shown } = place()
   await shown.settle()
-  expect(shown.text()).toContain('密钥未放进系统钥匙串')
+  expect(shown.text()).toContain('未入钥匙串')
 })
 
 it.each([
   ['waiting', '待更新'],
-  ['switching', '正在更新'],
+  ['switching', '更新中'],
 ] as const)('marks a machine whose worker is being updated (%s) 「%s」', async (update, label) => {
   vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [{ ...MACHINE, update }] })
   const { shown } = place()
@@ -145,9 +145,9 @@ it('shows the list the kernel tells after its own ask was refused, not the refus
   vi.spyOn(api, 'machinesList').mockRejectedValue(new Error('远程机器没有打开'))
   const { store, shown } = place()
   await shown.settle()
-  expect(shown.text()).toContain('读不到远程机器：远程机器没有打开')
+  expect(shown.text()).toContain('无法读取远程机器：远程机器没有打开')
   await shown.settle(() => store.set({ machines: { keyProtection: 'keychain', machines: [MACHINE] } }))
-  expect(shown.text()).not.toContain('读不到远程机器')
+  expect(shown.text()).not.toContain('无法读取远程机器')
   expect(shown.text()).toContain('机房')
 })
 
@@ -176,7 +176,7 @@ it('shows a billed machine’s session cost against its cap, how long it ran, an
   expect(shown.text()).toContain('¥7.80 / ¥30.00')
   expect(shown.text()).toContain('3 小时')
   expect(shown.text()).toContain('计费中')
-  expect(shown.text()).toContain('不计入项目预算')
+  expect(shown.text()).toContain('不计预算')
   expect(shown.text()).toContain('关机失败：poweroff: Access denied')
 })
 
@@ -192,7 +192,7 @@ it.each<[string, (shown: Shown) => Promise<void>, object]>([
   ['a rate typed', typeIn('每小时费用', '3.2'), { rate: { amount: 3.2, currency: 'CNY' } }],
   ['the rate taken away, and with it the cap', typeIn('每小时费用', ''), { rate: null, cap: null }],
   ['a cap typed, in the rate’s currency', typeIn('花费上限', '50'), { cap: { amount: 50, currency: 'CNY' } }],
-  ['idle shutdown turned on', (shown) => shown.click('空闲时关机'), { idleShutdown: true }],
+  ['idle shutdown turned on', (shown) => shown.click('空闲关机'), { idleShutdown: true }],
   ['five idle minutes more', (shown) => shown.click('多 5 分钟'), { idleMinutes: 20 }],
 ])('saves %s on the card', async (_, change, saved) => {
   vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [MACHINE] })
@@ -222,7 +222,7 @@ it('keeps a server’s billing as it was opened with, changing nothing on its ca
   const { shown } = place()
   await shown.settle()
   await shown.click('多 5 分钟')
-  expect(shown.said()).not.toContain('空闲时关机')
-  expect(shown.text()).toContain('空闲时关机20 分钟')
+  expect(shown.said()).not.toContain('空闲关机')
+  expect(shown.text()).toContain('空闲关机20 分钟')
   expect(settings).not.toHaveBeenCalled()
 })

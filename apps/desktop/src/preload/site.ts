@@ -72,7 +72,7 @@ function openMenu({ title, sections }: SiteMenu): void {
         const name = document.createElement('span')
         name.className = 'label'
         name.textContent = label
-        const chips = [...facts, ...(have ? ['已在模型库中'] : [])].map((fact, i) => {
+        const chips = [...facts, ...(have ? ['已入库'] : [])].map((fact, i) => {
           const chip = document.createElement('span')
           chip.className = have && i === facts.length ? 'chip have' : 'chip'
           chip.textContent = fact

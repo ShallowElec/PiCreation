@@ -23,5 +23,5 @@ it('tells someone a project was shared with that its owner keeps its share links
   const list = vi.spyOn(api, 'listShares')
   const page = mount(<ShareList store={new Store(session as unknown as Session, { state: 'idle' })} />)
   await page.settle()
-  expect([page.text(), list.mock.calls]).toEqual([expect.stringContaining('只有项目的主人阿明能查看、创建和撤销分享链接'), []])
+  expect([page.text(), list.mock.calls]).toEqual([expect.stringContaining('只有所有者「阿明」能管理分享链接'), []])
 })

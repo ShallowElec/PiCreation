@@ -118,11 +118,12 @@ export function ExtensionPairing({ security }: { security: Shell['security'] | u
   const paired = devices.filter((d) => d.scopes.includes('sites'))
   return (
     <div className="extension">
-      <p className="quiet">在扩展中填入内核地址和配对码</p>
+      <p className="quiet">在扩展中填入 PiCreation 地址和配对码</p>
       <KernelAddress local={local} />
       {!security ? (
         <p className="quiet">
-          在运行内核的电脑上运行 <code>picreation-kernel pair --data &lt;数据文件夹&gt; --scopes sites --expires never</code> 生成配对码
+          在运行 PiCreation 的电脑上执行 <code>picreation-kernel pair --data &lt;数据文件夹&gt; --scopes sites --expires never</code>{' '}
+          生成配对码
         </p>
       ) : !code ? (
         // The extension's token works until it is disconnected here: it can only send a site's model to the library.
@@ -134,7 +135,7 @@ export function ExtensionPairing({ security }: { security: Shell['security'] | u
       ) : (
         <>
           {clock && <PairCode code={code} />}
-          <p className="quiet">{clock ? `五分钟内有效，只能使用一次，${clock} 后失效` : '已过期'}</p>
+          <p className="quiet">{clock ? `仅限一次，${clock} 后失效` : '已过期'}</p>
           <button className="link" onClick={clear}>
             重新生成
           </button>
@@ -218,7 +219,7 @@ export function OfferFiles({
             {same(file.id)}
             {file.have && (
               <Chip tone="ok" icon={<Check />}>
-                已在模型库中
+                已入库
               </Chip>
             )}
             {file.size !== undefined && <kbd>{bytes(file.size)}</kbd>}

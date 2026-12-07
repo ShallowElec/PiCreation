@@ -53,7 +53,7 @@ interface Words {
   failure: string
 }
 
-const QUEUEING: Words = { busy: '正在加入下载队列…', failure: '没能加入下载队列' }
+const QUEUEING: Words = { busy: '正在加入下载队列…', failure: '加入下载队列失败' }
 
 /**
  * Says how handing a file over goes, on the button: under way at once, since the kernel may take a while, then done;
@@ -102,7 +102,7 @@ export function siteBrowser(kernel: SiteKernel) {
 
   /** The rule of the site `id` names; undefined for one no plugin turned on describes, such as a stale or made-up id. */
   const ruleOf = async (id: unknown) => (await kernel.siteRules()).find((r) => r.id === id)
-  const unknown = (id: unknown) => new Error(`没有模型网站 ${String(id)}，它的插件可能已经关闭`)
+  const unknown = (id: unknown) => new Error(`找不到模型网站 ${String(id)}：启用它的插件后重试`)
   const open = () => [...windows.values()].filter((w) => !w.window.isDestroyed())
   const pageOf = (contents: WebContents) => open().find((w) => w.page === contents)
 
@@ -167,7 +167,7 @@ export function siteBrowser(kernel: SiteKernel) {
         answers = { ...answers, ...Object.fromEntries(fetched) }
       }
     } catch (error) {
-      if (current()) contents.send(siteChannels.problem, `没能读出这个模型：${error instanceof Error ? error.message : String(error)}`)
+      if (current()) contents.send(siteChannels.problem, `无法读取模型信息：${error instanceof Error ? error.message : String(error)}`)
     }
   }
 
@@ -321,7 +321,7 @@ export function siteBrowser(kernel: SiteKernel) {
       failing = true
       const { response } = await dialog.showMessageBox(window, {
         type: 'error',
-        message: '没能打开这个网页',
+        message: '网页打开失败',
         detail: `${url}\n${description}`,
         buttons: ['重试', '关闭'],
         defaultId: 0,
@@ -383,7 +383,7 @@ export function siteBrowser(kernel: SiteKernel) {
     if ('example' in pick)
       report(entry.window, event.sender, reproduce(entry.rule, ses, offer, pick.example), {
         busy: '正在新建…',
-        failure: '没能复现这张示例图',
+        failure: '示例图复现失败',
       })
     else report(entry.window, event.sender, hand(entry.rule, ses, offer, pick))
   })

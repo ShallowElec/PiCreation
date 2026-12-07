@@ -109,8 +109,8 @@ it('the tabs count the plugins installed and those the catalog offers, and 外�
 })
 
 it.each<[string, Partial<PluginInfo>, string[]]>([
-  ['crashed', { state: 'crashed', restartIn: 2_000 }, ['已崩溃，2 秒后重启']],
-  ['blocked', { state: 'blocked', reason: '会删除文件' }, ['已被插件目录封禁', '会删除文件']],
+  ['crashed', { state: 'crashed', restartIn: 2_000 }, ['2 秒后重启']],
+  ['blocked', { state: 'blocked', reason: '会删除文件' }, ['已封禁', '会删除文件']],
   ['failed', { state: 'failed', reason: 'this plugin always fails' }, ['启动失败', 'this plugin always fails']],
 ])('a plugin %s says so in its row, and why', async (_, patch, said) => {
   const shown = await place(storeFor([plugin(patch)]), INSTALLED)
@@ -199,8 +199,8 @@ it('the plugin page lists what the plugin brings: the models its engines run, an
     },
   })
   const text = (await place(store, PAGE)).text()
-  expect(text).toContain('能跑的模型1')
-  expect(text).toContain('引擎印章引擎1')
+  expect(text).toContain('可运行的模型1')
+  expect(text).toContain('运行位置印章引擎1')
   expect(text).toContain('编辑步骤去背景1')
 })
 
@@ -241,7 +241,7 @@ it.each([
 
 it('a plugin whose program went down says which and why on its page', async () => {
   const shown = await place(storeFor([plugin({ processes: [{ name: 'server', state: 'backoff', lastError: '端口被占用' }] })]), PAGE)
-  for (const part of ['server', '等待重启', '端口被占用']) expect(shown.text()).toContain(part)
+  for (const part of ['server', '待重启', '端口被占用']) expect(shown.text()).toContain(part)
 })
 
 it('an installed plugin the catalog has newer offers the update on its page', async () => {
@@ -339,8 +339,8 @@ it('a catalog row says what the plugin does under its name', async () => {
 
 it.each<[string, () => void, string]>([
   ['while it is read', () => vi.spyOn(api, 'pluginCatalog').mockReturnValue(new Promise(() => undefined)), '正在读取插件目录…'],
-  ['when it could not be read', () => vi.spyOn(api, 'pluginCatalog').mockRejectedValue(new Error('HTTP 404')), '没能读取插件目录HTTP 404'],
-  ['before the kernel has one', () => vi.spyOn(api, 'pluginCatalog').mockResolvedValue({ plugins: [] }), '还没有读到插件目录'],
+  ['when it could not be read', () => vi.spyOn(api, 'pluginCatalog').mockRejectedValue(new Error('HTTP 404')), '无法读取插件目录HTTP 404'],
+  ['before the kernel has one', () => vi.spyOn(api, 'pluginCatalog').mockResolvedValue({ plugins: [] }), '尚未获取插件目录'],
 ])('the catalog tab says so %s', async (_, answer, said) => {
   const store = storeFor([])
   answer()
@@ -372,7 +372,7 @@ it.each<[string, Partial<PluginInfo>, { scopes?: Scope[]; agent?: AgentState | n
   ['no page without the agent', REPAIR, {}, undefined],
 ])('a plugin that needs repair offers the agent’s repair to %s', async (_, patch, page, offered) => {
   const shown = await place(storeFor([plugin(patch)], page), INSTALLED)
-  expect(shown.text()).toContain('需要修复')
+  expect(shown.text()).toContain('待修复')
   expect(shown.text()).toContain('平台拒绝了请求（状态码 404）')
   expect(shown.said().find((s) => s.includes('修复'))).toBe(offered)
 })
