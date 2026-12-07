@@ -2,8 +2,9 @@
  * The small controls the recipe bar and the depth layers are made of. Each sends its value once the user is done with
  * it (leaves the field, lets go of the slider), so one edit is one undo step.
  */
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { isEnter } from '../keys'
+import { place, Popover, type Box, type Placement, type Size } from '../popover'
 
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -167,13 +168,6 @@ export function Choice({
   )
 }
 
-interface Box {
-  left: number
-  top: number
-  right: number
-  bottom: number
-}
-
 /** How far a menu keeps from the window's edges, and from the bar it opens beside. */
 const EDGE = 16
 const GAP = 8
@@ -186,12 +180,7 @@ const GAP = 8
  * placed by its `top` grows down. `height` is the room from that edge to the window's far edge, which it scrolls
  * within, so it never covers the bar or runs off the window however much it grows.
  */
-export function besideBar(
-  chip: Box,
-  bar: Box,
-  menu: { width: number; height: number },
-  screen: { width: number; height: number },
-): { x: number; height: number } & ({ top: number } | { bottom: number }) {
+export function besideBar(chip: Box, bar: Box, menu: Size, screen: Size): Placement {
   const right = screen.width - EDGE - (bar.right + GAP) >= menu.width
   if (right || bar.left - GAP - EDGE >= menu.width) {
     const top = Math.max(EDGE, Math.min(chip.top, screen.height - EDGE - menu.height))
@@ -205,30 +194,11 @@ export function besideBar(
 }
 
 /**
- * The part of the window an element is seen in: the window, cut to the nearest part around the element that scrolls,
- * such as a card or a panel, which hides what runs past its edges.
- */
-function shownIn(element: Element | null) {
-  const scrolls = (e: Element) => {
-    const { overflowX, overflowY } = getComputedStyle(e)
-    return /auto|scroll/.test(`${overflowX} ${overflowY}`)
-  }
-  let at = element?.parentElement
-  while (at && !scrolls(at)) at = at.parentElement
-  const box = at?.getBoundingClientRect()
-  return {
-    top: Math.max(0, box?.top ?? 0),
-    left: Math.max(0, box?.left ?? 0),
-    bottom: Math.min(innerHeight, box?.bottom ?? innerHeight),
-    right: Math.min(innerWidth, box?.right ?? innerWidth),
-  }
-}
-
-/**
- * A chip that shows a setting and opens a small menu to change it. The menu closes on a pick, a click elsewhere or
- * Escape. `title` shows as the app's tip and is read out as its description; `name` names a chip whose label is an
- * icon. `warn` marks a setting that keeps the recipe from running; `wide` gives the menu room for rows of details, and
- * opens it where it covers none of the bar's rows (`besideBar`).
+ * A chip that shows a setting and opens a small menu to change it, below it, or above when there is more room there.
+ * The menu closes on a pick, a click elsewhere or Escape. `title` shows as the app's tip and is read out as its
+ * description; `name` names a chip whose label is an icon. `warn` marks a setting that keeps the recipe from running;
+ * `wide` gives the menu room for rows of details, and opens it where it covers none of the bar's rows (`besideBar`).
+ * `menuClass` styles a menu that needs more than the others: it opens in the top layer, away from the chip's styles.
  */
 export function Chip({
   label,
@@ -236,6 +206,7 @@ export function Chip({
   name,
   warn,
   wide,
+  menuClass,
   shown,
   children,
 }: {
@@ -244,64 +215,19 @@ export function Chip({
   name?: string
   warn?: boolean
   wide?: boolean
+  menuClass?: string
   /** Whether the menu is open and how to open or close it, for a chip whose menu something else opens too. */
   shown?: readonly [boolean, (open: boolean) => void]
   children: (close: () => void) => ReactNode
 }) {
   const own = useState(false)
   const [open, setOpen] = shown ?? own
-  const [up, setUp] = useState(false)
   const root = useRef<HTMLSpanElement>(null)
-  useEffect(() => {
-    if (!open) return
-    const away = (e: PointerEvent) => {
-      if (!root.current?.contains(e.target as Node)) setOpen(false)
-    }
-    const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation()
-        setOpen(false)
-      }
-    }
-    document.addEventListener('pointerdown', away, true)
-    window.addEventListener('keydown', key, true)
-    return () => {
-      document.removeEventListener('pointerdown', away, true)
-      window.removeEventListener('keydown', key, true)
-    }
-  }, [open, setOpen])
-  // A menu opens below its chip, or above when it would not fit below and there is more room above, and scrolls within
-  // that room rather than running off the window, or off the card or panel it is in (`shownIn`); one wider than the
-  // room right of its chip moves left. On the canvas the camera scales it, so the room is measured on screen and divided
-  // by that scale.
-  const fit = useCallback(
-    (menu: HTMLDivElement | null) => {
-      const chip = root.current?.getBoundingClientRect()
-      if (!menu || !chip) return
-      const box = menu.getBoundingClientRect()
-      const scale = box.height / menu.offsetHeight || 1
-      if (wide) {
-        // On a card, its whole card is its bar: a menu over the card would hide the picture and the prompt it is for.
-        const bar = root.current?.closest('.bar, .card2d')?.getBoundingClientRect() ?? chip
-        const at = besideBar(chip, bar, box, { width: innerWidth, height: innerHeight })
-        menu.style.left = `${(at.x - chip.left) / scale}px`
-        menu.style.top = 'top' in at ? `${(at.top - chip.top) / scale}px` : 'auto'
-        menu.style.bottom = 'bottom' in at ? `${(chip.bottom - at.bottom) / scale}px` : 'auto'
-        menu.style.maxHeight = `${Math.max(160, at.height) / scale}px`
-        return
-      }
-      const shown = shownIn(root.current)
-      const below = shown.bottom - chip.bottom - 16
-      const above = chip.top - shown.top - 16
-      const flip = box.height > below && above > below
-      setUp(flip)
-      const room = flip ? above : below
-      menu.style.maxHeight = `${Math.max(160, room / scale)}px`
-      const over = Math.min(box.right - (shown.right - 16), box.left - shown.left - 16)
-      if (over > 0) menu.style.left = `${-over / scale}px`
-    },
-    [wide],
-  )
+  // On a card, its whole card is its bar: a menu over the card would hide the picture and the prompt it is for.
+  const where = (chip: Box, menu: Size, screen: Size) =>
+    wide
+      ? besideBar(chip, root.current?.closest('.bar, .card2d')?.getBoundingClientRect() ?? chip, menu, screen)
+      : place(chip, menu, screen, 'below', 'start', 6)
   return (
     <span className="chip-wrap" ref={root}>
       <button
@@ -315,9 +241,14 @@ export function Chip({
         {label}
       </button>
       {open && (
-        <div className={['menu', up && 'flip', wide && 'wide'].filter(Boolean).join(' ')} ref={fit}>
+        <Popover
+          anchor={root}
+          where={where}
+          className={['menu', wide && 'wide', menuClass].filter(Boolean).join(' ')}
+          close={() => setOpen(false)}
+        >
           {children(() => setOpen(false))}
-        </div>
+        </Popover>
       )}
     </span>
   )
@@ -325,46 +256,24 @@ export function Chip({
 
 /**
  * An icon that opens a menu of actions, for a bar with more than it can show at once; without `icon`, `label` as a
- * text link, which says what it does itself. The menu opens upward, above the bar (below it with no room there), and closes on a pick, a click
- * elsewhere or Escape. `children` gets how to close it and the icon's element, for a card that should unfold from there.
+ * text link, which says what it does itself. The menu opens upward, above the bar (below it with no room there), and
+ * closes on a pick, a click elsewhere or Escape. `children` gets how to close it and the icon's element, for a card
+ * that should unfold from there. `menuClass` styles the menu, as `Chip`'s does.
  */
 export function IconMenu({
   label,
   icon,
+  menuClass,
   children,
 }: {
   label: string
   icon?: ReactNode
+  menuClass?: string
   children: (close: () => void, anchor: HTMLElement | null) => ReactNode
 }) {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLSpanElement>(null)
   const button = useRef<HTMLButtonElement>(null)
-  useEffect(() => {
-    if (!open) return
-    const away = (e: PointerEvent) => {
-      if (!root.current?.contains(e.target as Node)) setOpen(false)
-    }
-    const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation()
-        setOpen(false)
-      }
-    }
-    document.addEventListener('pointerdown', away, true)
-    window.addEventListener('keydown', key, true)
-    return () => {
-      document.removeEventListener('pointerdown', away, true)
-      window.removeEventListener('keydown', key, true)
-    }
-  }, [open])
-  // A bar near the window's top edge, as a picture's toolbar is over a picture zoomed in, has its menu open below it.
-  const [below, setBelow] = useState(false)
-  const fit = useCallback((menu: HTMLDivElement | null) => {
-    const at = button.current?.getBoundingClientRect()
-    if (!menu || !at) return
-    setBelow(menu.offsetHeight + 24 > at.top && innerHeight - at.bottom > at.top)
-  }, [])
   return (
     <span className="chip-wrap icon-menu" ref={root}>
       <button
@@ -378,9 +287,15 @@ export function IconMenu({
         {icon ?? label}
       </button>
       {open && (
-        <div className={below ? 'menu up opens-down' : 'menu up'} role="menu" ref={fit}>
+        <Popover
+          anchor={root}
+          where={(at, menu, screen) => place(at, menu, screen, 'above', 'center', 8)}
+          className={menuClass ? `menu up ${menuClass}` : 'menu up'}
+          role="menu"
+          close={() => setOpen(false)}
+        >
           {children(() => setOpen(false), button.current)}
-        </div>
+        </Popover>
       )}
     </span>
   )

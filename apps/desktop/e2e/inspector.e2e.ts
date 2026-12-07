@@ -1,5 +1,5 @@
-import { expect } from '@playwright/test'
-import { launch, makePicture, test } from './app'
+import { expect, type Page } from '@playwright/test'
+import { launch, makePicture, node, test, TWO_RUNS } from './app'
 
 test('in a window narrower than 900 px the inspector is a sheet along the bottom, and ✦ stands above it', async () => {
   const app = await launch()
@@ -24,7 +24,24 @@ test('in a window narrower than 900 px the inspector is a sheet along the bottom
   }
 })
 
-test('a chip’s menu near the foot of the inspector opens upward, inside the panel, which hides what runs past it', async () => {
+/**
+ * Whether the menu open in the window lies wholly inside it and is what the pointer would hit at each of its corners
+ * (just inside its rounded ones), so that nothing, a panel or a card, draws over any part of it.
+ */
+const drawnWhole = (window: Page) =>
+  window.locator('.menu').evaluate((menu) => {
+    const box = menu.getBoundingClientRect()
+    const inside = box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight
+    const corners = [
+      [box.left + 14, box.top + 14],
+      [box.right - 14, box.top + 14],
+      [box.left + 14, box.bottom - 14],
+      [box.right - 14, box.bottom - 14],
+    ]
+    return inside && corners.every(([x = 0, y = 0]) => menu.contains(document.elementFromPoint(x, y)))
+  })
+
+test('a chip’s menu near the foot of a short inspector shows whole, over the panel, which would hide what runs past it', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -38,10 +55,81 @@ test('a chip’s menu near the foot of the inspector opens upward, inside the pa
     const panel = window.getByRole('complementary', { name: '参数面板' })
     await expect(panel.locator('.inspector-name')).toHaveText('已选 2 张')
     await panel.locator('[data-tip="数量"]').click()
-    const menu = panel.locator('.menu')
-    await expect(menu).toBeVisible()
-    const [inside, shown] = [await panel.locator('.inspector-body').boundingBox(), await menu.boundingBox()]
-    expect(inside && shown && shown.y >= inside.y && shown.y + shown.height <= inside.y + inside.height).toBe(true)
+    await expect(window.locator('.menu')).toBeVisible()
+    expect(await drawnWhole(window)).toBe(true)
+  } finally {
+    await app.close()
+  }
+})
+
+test('a card’s model menu beside the inspector shows whole, over the inspector, and keeps its size at any zoom', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
+    await expect.poll(() => window.evaluate(() => innerWidth)).toBe(1024)
+    // Its right edge near the inspector, which takes the right of the window: the menu, beside the card, is over it.
+    await makePicture(window, [0.55, 0.3], '雾中灯塔')
+    const model = node(window, '雾中灯塔').locator('[data-tip^="模型："]')
+    await model.click()
+    await expect(window.locator('.menu')).toBeVisible()
+    expect(await drawnWhole(window)).toBe(true)
+    const width = async () => (await window.locator('.menu').boundingBox())?.width
+    const before = await width()
+    await window.keyboard.press('Escape')
+    await window.keyboard.press('Control+Minus')
+    await model.click()
+    await expect.poll(width).toBe(before)
+  } finally {
+    await app.close()
+  }
+})
+
+test('an edit step’s model menu opens whole beside the step’s settings, and a model picked there is the step’s', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.4], '雾中灯塔')
+    const picture = node(window, '雾中灯塔')
+    await expect(picture.locator('.card2d-state')).toHaveCount(0)
+    await picture.click()
+    await window.keyboard.press('e')
+    await window.locator('.timeline .chip').click()
+    await window.getByRole('menuitemradio', { name: '指令编辑' }).click()
+    await window.locator('[data-tip="模型：自动"]').click()
+    await expect(window.locator('.menu')).toBeVisible()
+    expect(await drawnWhole(window)).toBe(true)
+    const row = window.locator('.menu .picker-row[aria-label]:enabled').first()
+    const name = await row.getAttribute('aria-label')
+    await row.click()
+    await expect(window.locator(`[data-tip="模型：${name}"]`)).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
+test('the inspector of a picture with an input and a text for its prompt does not scroll sideways', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 900))
+    await makePicture(window, [0.3, 0.3], '雾中灯塔')
+    await makePicture(window, [0.6, 0.3], '海边的小屋')
+    const lighthouse = node(window, '雾中灯塔')
+    const cabin = node(window, '海边的小屋')
+    await expect(cabin).toBeVisible(TWO_RUNS)
+    await cabin.locator('[data-port-in="prompt"]').click()
+    await window.getByRole('button', { name: '新建文本' }).click()
+    await expect(window.locator('.card2d.text')).toContainText('海边的小屋')
+    await lighthouse.locator('.card2d-out').hover()
+    await window.mouse.down()
+    await cabin.locator('[data-port-in="reference"]').hover()
+    await window.mouse.up()
+    await cabin.locator('.card2d-media').click()
+    const body = window.locator('.inspector .inspector-body')
+    // The text's row and the lighthouse's, with its role's chip.
+    await expect(body.locator('.input-row')).toHaveCount(2)
+    expect(await body.evaluate((b) => b.scrollWidth - b.clientWidth)).toBe(0)
   } finally {
     await app.close()
   }

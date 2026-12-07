@@ -99,7 +99,10 @@ class FakeNode {
 
 /** `first` mounted on the fake DOM: rendered again with `show`, its text, and its buttons by the names they are read out by. */
 export function mount(first: ReactNode) {
+  // The body holds what opens in the window's top layer, such as a chip's menu, beside the page.
+  const body = new FakeNode('BODY')
   vi.stubGlobal('document', {
+    body,
     createElement: (tag: string) => new FakeNode(tag.toUpperCase()),
     createElementNS: (_: string, tag: string) => new FakeNode(tag),
     createTextNode: (text: string) => new FakeNode('#text', text),
@@ -108,10 +111,23 @@ export function mount(first: ReactNode) {
   })
   // The page is a desktop's: wide and tall, motion not reduced, so no media query the page asks about matches.
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }))
+  if (!('innerWidth' in globalThis)) vi.stubGlobal('innerWidth', 1600)
+  if (!('innerHeight' in globalThis)) vi.stubGlobal('innerHeight', 900)
+  // Nor does a frame come, unless the test brings its own: what follows its anchor from frame to frame, as an open menu
+  // does, stays where it was first put.
+  if (!('requestAnimationFrame' in globalThis)) vi.stubGlobal('requestAnimationFrame', () => 0)
+  if (!('cancelAnimationFrame' in globalThis)) vi.stubGlobal('cancelAnimationFrame', () => undefined)
   const page = new FakeNode('DIV')
   const root = createRoot(page as unknown as HTMLElement)
   const show = (node: ReactNode) => act(() => root.render(node))
-  const elements = (node = page): FakeNode[] => [node, ...node.childNodes.flatMap((n) => elements(n))]
+  const under = (node: FakeNode): FakeNode[] => [node, ...node.childNodes.flatMap(under)]
+  const elements = () => [...under(page), ...under(body)]
+  // An event goes to the listeners of the page or the body, whichever the element is in, where React hears it.
+  const send = (event: { type: string; target: FakeNode | undefined; [more: string]: unknown }) => {
+    let at = event.target ?? page
+    while (at.parentNode) at = at.parentNode
+    for (const listener of at.listeners[event.type] ?? []) listener(event)
+  }
   const buttons = () => elements().filter((n) => n.nodeName === 'BUTTON')
   // As a browser names it: by its label, else by what it shows, else, showing only an icon, by its tip.
   const name = (button: FakeNode) => button.attrs['aria-label'] ?? (button.textContent || button.attrs.title) ?? ''
@@ -125,11 +141,10 @@ export function mount(first: ReactNode) {
     elements()
       .filter((n) => n.nodeName === 'A')
       .map((a) => ({ name: name(a), href: a.attrs.href }))
-  const text = () => page.textContent
+  const text = () => page.textContent + body.textContent
   const click = (label: string) =>
     act(async () => {
-      const target = buttons().find((b) => name(b) === label)
-      for (const listener of page.listeners.click ?? []) listener({ type: 'click', target, timeStamp: 0 })
+      send({ type: 'click', target: buttons().find((b) => name(b) === label), timeStamp: 0 })
     })
   /**
    * Sends input event `type`, a pointer's for instance, with `init` to the element of class `name`, or else the one read
@@ -139,7 +154,7 @@ export function mount(first: ReactNode) {
     act(async () => {
       const target =
         elements().find((n) => n.attrs.class?.split(' ').includes(name)) ?? elements().find((n) => n.attrs['aria-label'] === name)
-      for (const listener of page.listeners[type] ?? []) listener({ type, target, timeStamp: 0, ...init })
+      send({ type, target, timeStamp: 0, ...init })
     })
   /** The field read out by `name`, or else the one with `name` as its hint, and the handlers React gave it. */
   const field = (name: string) => {

@@ -209,7 +209,7 @@ export function PipelineView({ store, id }: { store: Store; id: string }) {
         <button className="show-all" role="switch" aria-checked={raw} onClick={() => setRaw(!raw)}>
           原始数据
         </button>
-        <button className="show-all" title={`复制${data.title}的 JSON`} onClick={copy}>
+        <button className="show-all" aria-description={`复制${data.title}的 JSON`} data-tip={`复制${data.title}的 JSON`} onClick={copy}>
           复制
         </button>
       </div>

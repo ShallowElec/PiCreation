@@ -64,16 +64,14 @@ test('a layer of the world that fails leaves its mark on screen, where moving th
     expect(await mark.boundingBox()).toEqual(before)
     // Its tip, which says why the layer failed, opens inside the window, though the tray is in its corner.
     await mark.hover()
-    const tip = () =>
-      mark.evaluate((element) => {
+    const tip = window.locator('.tip')
+    await expect(tip).toContainText('the bar cannot take the keys')
+    const inside = () =>
+      tip.evaluate((element) => {
         const box = element.getBoundingClientRect()
-        const after = getComputedStyle(element, '::after')
-        const shift = new DOMMatrixReadOnly(after.transform === 'none' ? undefined : after.transform)
-        const x = box.x + parseFloat(after.left) + shift.m41
-        const y = box.y + parseFloat(after.top) + shift.m42
-        return x >= 0 && y >= 0 && x + parseFloat(after.width) <= innerWidth && y + parseFloat(after.height) <= innerHeight
+        return box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight
       })
-    await expect.poll(tip).toBe(true)
+    await expect.poll(inside).toBe(true)
   } finally {
     await app.close()
   }

@@ -147,7 +147,7 @@ function RunBadge({ run, queue }: { run: RunState | undefined; queue: QueuePlace
     )
   if (run?.state === 'failed')
     return (
-      <span className="card2d-state failed" title={run.message}>
+      <span className="card2d-state failed" data-tip={run.message}>
         失败
       </span>
     )
@@ -372,13 +372,13 @@ function Badges({ p, stale, liked }: { p: ImageParams; stale: string | null; lik
       {cost && <span className="card2d-tag">{money(cost)}</span>}
       {!p.recipe && <span className="card2d-tag">导入</span>}
       {steps > 0 && (
-        <span className="card2d-tag" title={`${steps} 个编辑步骤`}>
+        <span className="card2d-tag" data-tip={`${steps} 个编辑步骤`}>
           <Pencil />
           {steps}
         </span>
       )}
       {stale && (
-        <span className="card2d-tag warn" title={stale}>
+        <span className="card2d-tag warn" data-tip={stale}>
           已改动
         </span>
       )}

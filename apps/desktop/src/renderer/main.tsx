@@ -14,6 +14,7 @@ import { FileBrowser } from './chrome/FileBrowser'
 import { motionOff, setMotion } from './motion'
 import { Stage } from './places/Stage'
 import { keepPluginModules } from './plugins/load'
+import { Tips } from './popover'
 import { shell } from './shell'
 import { connect, useStore, type Store } from './store'
 import { OnServer } from './ui/labels'
@@ -34,6 +35,7 @@ function App({ store }: { store: Store }) {
       <Corners store={store} view={view} navigation={navigation} />
       <FileBrowser />
       <ConnectionNotice online={online} paused={paused} />
+      <Tips />
     </OnServer>
   )
 }
