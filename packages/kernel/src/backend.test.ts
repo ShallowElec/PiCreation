@@ -1,7 +1,16 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Capability, ControlChoice, Cost, GenerateRequest, LibraryState, ModelChoice, ModelEntry } from '@picreation/plugin-api'
+import type {
+  BackendCatalog,
+  Capability,
+  ControlChoice,
+  Cost,
+  GenerateRequest,
+  LibraryState,
+  ModelChoice,
+  ModelEntry,
+} from '@picreation/plugin-api'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { OWNER } from './auth'
 import type { KeyCheck, UpdatePolicy } from './shared/api'
@@ -558,17 +567,16 @@ describe('Backends', () => {
   describe('a platform key check', () => {
     /** What provider-kit throws when a platform refuses the key. */
     const AUTH = 'API 密钥无效或没有权限，请在「引擎与平台」中检查后重试'
-    const setup = (balance: () => Promise<Cost | null>) => {
+    const setup = (balance: () => Promise<Cost | null>, checkKey?: () => Promise<boolean>) => {
       let values: Record<string, string> = { apiKey: 'sk-first-0123456789' }
       const backends = new Backends(
         () => ({ fields: [], values }),
         () => undefined,
         requests,
       )
-      backends.attach([{ id: 'cloud', name: '云端', plugin: 'p', version: '1.0.0' }], {
-        balance: vi.fn(balance),
-      } as unknown as BackendCalls)
-      return { backends, replaceKey: (apiKey: string) => (values = { apiKey }) }
+      const calls = { balance: vi.fn(balance), ...(checkKey ? { checkKey: vi.fn(checkKey) } : {}) }
+      backends.attach([{ id: 'cloud', name: '云端', plugin: 'p', version: '1.0.0' }], calls as unknown as BackendCalls)
+      return { backends, calls, replaceKey: (apiKey: string) => (values = { apiKey }) }
     }
 
     it.each<[string, () => Promise<Cost | null>, KeyCheck]>([
@@ -597,6 +605,14 @@ describe('Backends', () => {
       expect(JSON.stringify(info)).not.toContain('sk-first')
     })
 
+    it.each<[string, () => Promise<boolean>, KeyCheck]>([
+      ['takes the key its key check answers, with no balance', async () => true, { state: 'valid' }],
+      ['refuses the key its key check refuses', () => Promise.reject(new Error(AUTH)), { state: 'invalid', reason: AUTH }],
+    ])('where the platform tells no balance, %s', async (_, checkKey, check) => {
+      const { backends } = setup(async () => null, checkKey)
+      expect(await backends.checkKey('cloud', OWNER)).toEqual(check)
+    })
+
     // A key with characters an address encodes, so the masked forms differ from the key as typed.
     const KEY = 'sk-first/0123+456789'
     it.each([
@@ -611,6 +627,29 @@ describe('Backends', () => {
         expect(JSON.stringify(check)).not.toContain(form)
         expect(JSON.stringify(backends.info(OWNER))).not.toContain(form)
       }
+    })
+
+    it('asks about a saved key on its own once its platform is ready, as after a restart, and only once for each key', async () => {
+      const { backends, calls, replaceKey } = setup(() => Promise.reject(new Error(AUTH)))
+      const ready = {
+        ready: true,
+        cloud: true,
+        models: [],
+        capabilities: [],
+        vaes: [],
+        loras: [],
+        samplers: [],
+        schedulers: [],
+        controls: [],
+      }
+      backends.catalog('cloud', ready as BackendCatalog)
+      backends.info(OWNER)
+      await vi.waitFor(() => expect(backends.info(OWNER).backends[0]?.key).toEqual({ state: 'invalid', reason: AUTH }))
+      expect(calls.balance).toHaveBeenCalledTimes(1)
+      replaceKey('sk-second-0123456789')
+      backends.info(OWNER)
+      backends.info(OWNER)
+      await vi.waitFor(() => expect(calls.balance).toHaveBeenCalledTimes(2))
     })
 
     it('is forgotten once the key is replaced', async () => {

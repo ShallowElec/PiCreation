@@ -145,6 +145,8 @@ export interface BackendCalls {
   describe(backend: string, request: GenerateRequest): Promise<RequestDescription | null>
   generate(backend: string, request: GenerateRequest, call: Call): Promise<Made>
   balance(backend: string, credentials: Credentials): Promise<Cost | null>
+  /** Whether the backend could ask its provider about `credentials` and was told they are taken; see Backend.checkKey. */
+  checkKey?(backend: string, credentials: Credentials): Promise<boolean>
   libraryCall(backend: string, method: LibraryMethod, args: unknown[]): Promise<void>
   /**
    * The kernel has kept what the request it handed over as `state` made, so whoever ran it may let its files go: a
@@ -392,6 +394,8 @@ interface Person {
   choices: Record<string, string>
   /** By backend, with a fingerprint of the credentials it checked. */
   keyChecks: Map<string, { of: string; check: KeyCheck }>
+  /** The keys the kernel asked about on its own, as `<backend> <fingerprint>`, so that each is asked once. */
+  asked: Set<string>
 }
 
 /** How a backend's models, or its LoRAs, are named: by the id recipes name each by, and the other way. */
@@ -445,6 +449,7 @@ export class Backends {
     describe: (backend, request) => this.#to(backend).describe(backend, this.#inOwnIds(backend, request)),
     generate: (backend, request, call) => this.#to(backend).generate(backend, this.#inOwnIds(backend, request), call),
     balance: (backend, credentials) => this.#to(backend).balance(backend, credentials),
+    checkKey: async (backend, credentials) => (await this.#to(backend).checkKey?.(backend, credentials)) ?? false,
     libraryCall: (backend, method, args) => this.#to(backend).libraryCall(backend, method, args),
     taken: async (backend, state) => this.#to(backend).taken?.(backend, state),
   }
@@ -548,10 +553,10 @@ export class Backends {
    */
   #person(account: string | undefined): Person {
     const who = account ?? this.#unnamed
-    if (who === undefined) return { choices: {}, keyChecks: new Map() }
+    if (who === undefined) return { choices: {}, keyChecks: new Map(), asked: new Set() }
     const known = this.#people.get(who)
     if (known) return known
-    const person: Person = { choices: this.#runsOn.get(who), keyChecks: new Map() }
+    const person: Person = { choices: this.#runsOn.get(who), keyChecks: new Map(), asked: new Set() }
     this.#people.set(who, person)
     this.#rekeyPerson(who, person)
     return person
@@ -868,6 +873,15 @@ export class Backends {
         const shown = this.#shownLibrary(d.id)
         const update = this.#updates(d.id)
         const checked = person.keyChecks.get(d.id)
+        if (
+          c?.cloud &&
+          c.ready &&
+          d.machine === undefined &&
+          !missing &&
+          Object.keys(values).length > 0 &&
+          checked?.of !== fingerprint(values)
+        )
+          this.#askOnce(d.id, account, person, values)
         return {
           id: d.id,
           name: d.name,
@@ -950,8 +964,8 @@ export class Backends {
   }
 
   /**
-   * Asks `backend`'s platform whether it takes the key `account` saved for its plugin, through the balance call, which
-   * spends nothing; what it found shows with the backend on their pages until their credentials change. Only the
+   * Asks `backend`'s platform whether it takes the key `account` saved for its plugin, through the balance call or,
+   * where the platform does not tell the balance, its key check, both of which spend nothing; what it found shows with the backend on their pages until their credentials change. Only the
    * platform refusing the key makes it invalid: no connection, too many requests or an empty account say nothing of the
    * key. The key is masked out of the reason, as a platform's answer can echo it and the reason is shown.
    */
@@ -963,7 +977,8 @@ export class Backends {
     let check: KeyCheck
     try {
       const balance = await this.#calls.balance(backend, values)
-      check = balance ? { state: 'valid', balance } : { state: 'unknown' }
+      if (balance) check = { state: 'valid', balance }
+      else check = (await this.#calls.checkKey?.(backend, values)) ? { state: 'valid' } : { state: 'unknown' }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       const reason = masked(message, Object.values(values))
@@ -972,6 +987,21 @@ export class Backends {
     this.#person(account).keyChecks.set(backend, { of: fingerprint(values), check })
     this.#emit()
     return check
+  }
+
+  /**
+   * Asks `backend`'s platform about the key `account` saved, once for each key, when nobody has since the kernel started:
+   * a check lives only as long as the kernel, and a key the platform refuses must not count as one it takes after a
+   * restart until someone asks. One that names no account is no one's, and is not asked about.
+   */
+  #askOnce(backend: string, account: string | undefined, person: Person, values: Credentials): void {
+    const who = account ?? this.#unnamed
+    const key = `${backend} ${fingerprint(values)}`
+    if (who === undefined || person.asked.has(key)) return
+    person.asked.add(key)
+    this.checkKey(backend, who).catch((error: unknown) =>
+      console.warn(`[backends] could not ask ${backend} about its key: ${String(error)}`),
+    )
   }
 
   /** A runner that reads input pictures from a project's assets. */

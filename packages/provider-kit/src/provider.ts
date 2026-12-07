@@ -242,7 +242,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     variables: Record<string, unknown>,
     job: Pick<JobContext, 'signal' | 'progress'>,
   ) {
-    const answer = await send(def, net, await build(def, c, variables), job.signal, job.progress)
+    const answer = await send(def, net, await build(def, c, variables), job.signal, { progress: job.progress })
     return hooks.response ? hooks.response(operation, answer) : answer
   }
 
@@ -443,10 +443,16 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
     generate: (r, job) => run(r, job),
     resume: (r, state, job) => run(r, job, state),
   }
-  const balance = def.balance
+  const signedIn = async (c: ProviderCall, credentials: Credentials) =>
+    send(def, net, await build(def, c, { credentials }), new AbortController().signal, { aboutKey: true })
+  const { balance, keyCheck } = def
+  if (keyCheck)
+    backend.checkKey = async (credentials) => {
+      await signedIn(keyCheck, credentials)
+    }
   if (balance)
     backend.balance = async (credentials) => {
-      const answer = await send(def, net, await build(def, balance.call, { credentials }), new AbortController().signal)
+      const answer = await signedIn(balance.call, credentials)
       const amount = Number(first(answer, balance.amount))
       if (!Number.isFinite(amount)) throw new Error('平台没有给出余额')
       return { amount: Math.round(amount * balance.rate * 1e6) / 1e6, currency: def.currency }

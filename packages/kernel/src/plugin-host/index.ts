@@ -220,14 +220,20 @@ const componentsEnv = async (ids: ComponentId[]) => libraryEnv(await Promise.all
 
 /**
  * Target `backend:<id>`: `check(request, credentials)`, `describe(request)`, `balance(credentials)`,
- * `generate(request, credentials)` and `resume(request, credentials, state)`. `describe` answers null for a backend
- * without it.
+ * `checkKey(credentials)`, `generate(request, credentials)` and `resume(request, credentials, state)`. `describe` answers
+ * null for a backend without it, `checkKey` false.
  */
 function backendTarget(target: string, backend: Backend): TargetHandler {
   return async (method, args, { signal, progress }) => {
     if (method === 'balance') {
       const [given] = args as [Credentials]
       return backend.balance ? backend.balance(given) : null
+    }
+    if (method === 'checkKey') {
+      const [given] = args as [Credentials]
+      if (!backend.checkKey) return false
+      await backend.checkKey(given)
+      return true
     }
     const [request, given, state] = args as [GenerateRequest, Credentials, JobState]
     if (method === 'check') return backend.check ? backend.check(request, given) : { ok: true }

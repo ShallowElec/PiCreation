@@ -128,13 +128,17 @@ function retryAfter(response: Response): number | undefined {
   return Number.isNaN(date) ? undefined : Math.max(0, (date - Date.now()) / 1000)
 }
 
-/** Sends a request and answers its JSON, or throws what went wrong in words for the user. */
+/**
+ * Sends a request and answers its JSON, or throws what went wrong in words for the user. A call `aboutKey` holds
+ * nothing but the key, such as the balance: only the statuses the definition lists in `keyRefused` say the key was
+ * refused there, so that another refusal, such as a key without a scope or a wrong address, does not count as one.
+ */
 export async function send(
   definition: ProviderDefinition,
   transport: Transport,
   request: { url: URL; init: RequestInit },
   signal: CancelSignal,
-  progress?: (progress: Progress) => void,
+  { progress, aboutKey = false }: { progress?: (progress: Progress) => void; aboutKey?: boolean } = {},
 ): Promise<Json> {
   for (let attempt = 1; ; attempt++) {
     let response: Response
@@ -157,7 +161,7 @@ export async function send(
     if (kind) throw new Error(kind)
     const { status } = response
     if (status === 402) throw new Error(MESSAGES.quota)
-    if (status === 401 || status === 403) throw new Error(MESSAGES.auth)
+    if ((aboutKey ? definition.keyRefused : [401, 403]).includes(status)) throw new Error(MESSAGES.auth)
     const asked = retryAfter(response)
     if (status === 429 || (status === 503 && asked !== undefined)) {
       // Without a Retry-After, back off exponentially, as the providers' guides ask.

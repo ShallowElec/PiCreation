@@ -62,7 +62,7 @@ export async function installPlugin(
     const { root, manifest } = (await stat(source)).isFile()
       ? await unpackPlugin(source, staging)
       : { root: source, manifest: await manifestOf(source) }
-    if (taken.has(manifest.id)) throw new Error(`已经有一个内置插件叫 ${manifest.id}`)
+    if (taken.has(manifest.id)) throw new Error(`「${manifest.name}」和应用自带的插件同名（${manifest.id}），不能另外安装`)
     const target = join(into, manifest.id)
     await rm(target, { recursive: true, force: true })
     await cp(root, target, { recursive: true })

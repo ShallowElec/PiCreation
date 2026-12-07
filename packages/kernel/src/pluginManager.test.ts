@@ -811,6 +811,15 @@ export function activate(context) {
         await expect.poll(stateOf, { timeout: 10_000 }).toBe('active')
       })
 
+      it('neither offers nor installs a plugin the app withholds, as the demo backend outside tests', async () => {
+        const { plugins, catalog } = await start({}, { withheld: new Set(['acme.tool']) })
+        await publish([await source('1.0.0')])
+        await catalog.refresh()
+        expect(plugins.catalog().plugins.map((p) => p.id)).toEqual([])
+        await expect(plugins.installFromCatalog('acme.tool')).rejects.toThrow('「工具」和应用自带的插件同名，不能另外安装')
+        expect(await readdir(join(dir, 'data', 'installed-plugins')).catch(() => [])).toEqual([])
+      })
+
       it.each([
         ['an archive whose SHA-256 is not the catalog’s', (e: CatalogEntry) => ({ ...e, sha256: '0'.repeat(64) }), 'SHA-256'],
         ['another version than the catalog lists', (e: CatalogEntry) => ({ ...e, version: '1.0.1' }), '插件目录里列的是'],

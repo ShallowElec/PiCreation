@@ -344,5 +344,7 @@
     },
     "url": "file_url",
     "put": "upload_url"
-  }
+  },
+  "keyCheck": { "url": "https://api.fal.ai/v1/models", "query": { "limit": 1 } },
+  "keyRefused": [401]
 }

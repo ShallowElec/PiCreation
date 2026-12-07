@@ -1,5 +1,6 @@
 import { totalmem } from 'node:os'
 import type { Contribution } from '../shared/api'
+import { accountOf } from '../auth'
 import { countModels, cudaDevice, diskOf, fits } from '../firstRun'
 import type { KernelParts } from '../parts'
 import type { bundleCalls } from '../shared/calls/bundle'
@@ -23,8 +24,12 @@ export function firstRunRoutes(
     envs,
     network,
     logs,
+    persons,
+    workspace,
     sampleBoard,
   }: Pick<KernelParts, 'library' | 'contributions' | 'logs'> & {
+    persons: Pick<KernelParts['persons'], 'get'>
+    workspace: Pick<KernelParts['workspace'], 'projects'>
     gpuMonitor: Pick<KernelParts['gpuMonitor'], 'devices'>
     envs: Pick<KernelParts['envs'], 'info' | 'install'>
     network: Pick<KernelParts['network'], 'upstreamOf'>
@@ -79,21 +84,24 @@ export function firstRunRoutes(
   }
 
   return {
-    async firstRun() {
+    async firstRun(ctx) {
       const gpu = cudaDevice(gpuMonitor.devices())
       const fitting = gpu
         ? contributions.list('starterPlans', { enabled: true }).filter((p) => fits(p.data, gpu.totalBytes, ramBytes()))
         : []
-      const [plans, found, disk] = await Promise.all([
+      const account = accountOf(ctx.principal)
+      const [plans, found, disk, projectsDisk] = await Promise.all([
         Promise.all(fitting.map(shown)),
         Promise.all(library.state().found.map(async (f) => ({ ...f, count: await countModels(f.path) }))),
         diskOf(library.dir),
+        diskOf(persons.get(account).projects ?? workspace.projects),
       ])
       return {
         ...(gpu ? { gpu: { name: gpu.name, vramBytes: gpu.totalBytes } } : {}),
         plans,
         found,
         disk: { path: library.dir, ...disk },
+        projectsDisk,
         sampleBoard: sampleBoard !== undefined,
       }
     },

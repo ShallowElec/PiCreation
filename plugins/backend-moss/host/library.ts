@@ -395,7 +395,10 @@ export class MossLibrary implements Library {
     this.#changed()
   }
 
-  /** Fetches the model list; says why not when it cannot. */
+  /**
+   * Fetches the model list; says why not when it cannot, which the card shows. A failed look of its own is no fault the
+   * person has to see in the log before they use the engine, so it is logged as information.
+   */
   async #checkCatalog(): Promise<string | undefined> {
     try {
       const response = await this.#hooks.net.fetch(CATALOG_URL)
@@ -410,7 +413,7 @@ export class MossLibrary implements Library {
     } catch (error) {
       this.#hooks.log(
         `could not refresh the model list from ${CATALOG_URL}: ${error instanceof Error ? error.message : String(error)}`,
-        'warn',
+        'info',
       )
       return '模型列表没能更新'
     }
@@ -425,7 +428,8 @@ export class MossLibrary implements Library {
       this.#changed()
       return undefined
     } catch (error) {
-      this.#hooks.log(`could not check for engine releases: ${error instanceof Error ? error.message : String(error)}`, 'warn')
+      // As #checkCatalog's: GitHub's rate limit refusing the look is nothing the person has to see in the log.
+      this.#hooks.log(`could not check for engine releases: ${error instanceof Error ? error.message : String(error)}`, 'info')
       return '引擎版本没能更新'
     }
   }

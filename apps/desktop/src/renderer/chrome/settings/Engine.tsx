@@ -34,12 +34,13 @@ import { SettingsText } from './sections'
 type Look = { tone: Tone; label: string }
 
 /** Where a backend that runs on this machine stands, as its card's pill says it. */
-export type EngineState = 'ready' | 'installing' | 'absent' | 'failed' | 'starting'
+export type EngineState = 'ready' | 'installing' | 'absent' | 'unset' | 'failed' | 'starting'
 
 const ENGINE_LOOK: Record<EngineState, Look> = {
   ready: { tone: 'ok', label: '可用' },
   installing: { tone: 'info', label: '安装中' },
   absent: { tone: 'neutral', label: '未安装' },
+  unset: { tone: 'neutral', label: '未设置' },
   failed: { tone: 'danger', label: '不可用' },
   starting: { tone: 'neutral', label: '启动中' },
 }
@@ -49,7 +50,8 @@ const engineBuilds = (b: Pick<BackendSummary, 'library'>): LibraryItem[] => b.li
 /**
  * An engine build downloading or a Python environment of its plugin being built is an install whatever else holds,
  * since its card then shows the progress. A backend that offers builds and has none on disk, or lacks an environment,
- * is not installed, which is no failure.
+ * is not installed, which is no failure. One that has neither, such as a WebUI of the user's own that is not running,
+ * is not set up: only what the app installed and does not run has failed.
  */
 export function engineState(b: Pick<BackendSummary, 'ready' | 'starting' | 'library'>, envs: Pick<EnvInfo, 'state'>[] = []): EngineState {
   const builds = engineBuilds(b)
@@ -57,7 +59,7 @@ export function engineState(b: Pick<BackendSummary, 'ready' | 'starting' | 'libr
   if (b.ready) return 'ready'
   if (b.starting) return 'starting'
   if ((builds.length > 0 && builds.every((i) => i.state === 'available')) || envs.some((e) => e.state === 'absent')) return 'absent'
-  return 'failed'
+  return builds.length > 0 || envs.length > 0 ? 'failed' : 'unset'
 }
 
 /** Where a cloud platform's key stands, as its card's pill says it. */
@@ -304,10 +306,10 @@ function EngineCard({
             </Stat>
           )}
           {b.modelCount !== undefined && <Stat label="能跑">{b.modelCount} 个模型</Stat>}
-          <Stat label="来源">{builds.some((i) => i.active) ? 'PiCreation 安装' : '本机已有'}</Stat>
+          {builds.some((i) => i.active) ? <Stat label="来源">PiCreation 安装</Stat> : b.ready && <Stat label="来源">本机已有</Stat>}
         </span>
       )}
-      {(state === 'failed' || state === 'starting') && b.problem && (
+      {(state === 'failed' || state === 'starting' || state === 'unset') && b.problem && (
         <p className={state === 'failed' ? 'engine-problem bad' : 'engine-problem'}>
           <SettingsText store={store} text={failed?.problem ?? b.problem} />
         </p>
@@ -533,7 +535,7 @@ function PlatformCard({ store, b, plugin, keyed }: { store: Store; b: BackendSum
         <Status tone={look.tone}>{look.label}</Status>
       </header>
       <span className="engine-stats">
-        {b.key?.state === 'valid' && (
+        {b.key?.state === 'valid' && b.key.balance && (
           <Stat label="余额" mono>
             {money(b.key.balance)}
           </Stat>

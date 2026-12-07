@@ -41,9 +41,13 @@ const holdings: Holdings = {
   entries: [lora],
   about: () => ({}),
   info: {
-    models: [offered('keyed', 'clip-maker'), offered('keyless', 'other-maker')],
+    models: [offered('keyed', 'clip-maker'), offered('keyless', 'other-maker'), offered('refused', 'third-maker')],
     runsOn: {},
-    backends: [backend('keyed'), backend('keyless', 'API Key')],
+    backends: [
+      backend('keyed'),
+      backend('keyless', 'API Key'),
+      { ...backend('refused'), key: { state: 'invalid', reason: 'API 密钥无效' } },
+    ],
   },
   libraries: [],
   incoming: [{ path: '/data/models/new.safetensors', name: 'New', kind: 'lora', bytes: 4, size: 8 }],
@@ -51,7 +55,7 @@ const holdings: Holdings = {
 }
 
 describe('libraryModels', () => {
-  it('lists a newer version, a download under way and the models of platforms with a key, each in its state', () => {
+  it('lists a newer version, a download under way and the models of platforms with a key they took, each in its state', () => {
     expect(libraryModels(holdings).map(({ id, state, kind, source }) => ({ id, state, kind, source }))).toEqual([
       { id: 'sha256:aa', state: 'update', kind: 'lora', source: 'downloaded' },
       { id: 'download:/data/models/new.safetensors', state: 'downloading', kind: 'lora', source: 'downloaded' },

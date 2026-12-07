@@ -108,7 +108,7 @@
     }
   },
   "errors": {
-    "message": ["error.message"],
+    "message": ["error.message", "error"],
     "code": ["error.code", "error.type"],
     "refused": ["moderation_blocked"],
     "quota": [
@@ -120,5 +120,7 @@
       "billing_hard_limit_reached"
     ],
     "auth": ["invalid_api_key"]
-  }
+  },
+  "keyCheck": { "url": "/models" },
+  "keyRefused": []
 }

@@ -3,6 +3,7 @@ import type { BackendSummary, Session } from '@picreation/kernel/shared/api'
 import type { FirstRunInfo } from '@picreation/kernel/shared/firstRun'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
+import { bytes } from '../chrome/settings/primitives'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { FirstRun } from './FirstRun'
@@ -38,6 +39,7 @@ const INFO: FirstRunInfo = {
   ],
   found: FOUND.map((f) => ({ ...f, count: 3 })),
   disk: { path: '/data/models', freeBytes: 100e9, totalBytes: 500e9 },
+  projectsDisk: { freeBytes: 40e9, totalBytes: 250e9 },
   sampleBoard: true,
 }
 
@@ -61,6 +63,12 @@ interface Machine {
   getKeyUrl?: string
   /** The page is a server's, and the person on it is its owner or a member. */
   role?: 'owner' | 'member'
+  /** The machine has no NVIDIA GPU, so no plan fits it. */
+  noGpu?: boolean
+  /** Engines of this machine's that offer builds, such as one that runs on the CPU, in the order their plugins declare them. */
+  engines?: Partial<BackendSummary>[]
+  /** The plugins that build a Python environment. */
+  envPlugins?: string[]
 }
 
 /**
@@ -79,12 +87,16 @@ function firstRun({
   sampleBoard = true,
   getKeyUrl,
   role,
+  noGpu = false,
+  engines = [],
+  envPlugins = [],
 }: Machine = {}) {
   const [recommended] = INFO.plans
   const others = alternatives.map(({ name, vramGb }) => ({ ...recommended!, id: `diffusers/${name}`, vramGb, model: { name, page: '' } }))
+  const { gpu: _gpu, ...noNvidia } = INFO
   vi.spyOn(api, 'firstRun').mockResolvedValue({
-    ...INFO,
-    plans: [...INFO.plans, ...others],
+    ...(noGpu ? noNvidia : INFO),
+    plans: noGpu ? [] : [...INFO.plans, ...others],
     disk: { ...INFO.disk, ...(free === undefined ? {} : { freeBytes: free }) },
     sampleBoard,
   })
@@ -105,11 +117,12 @@ function firstRun({
         { id: 'local', ready: local.length > 0 },
         { id: 'cloud', ready: true, cloud: true, missing: 'API 密钥', name: '云', plugin: 'cloud', ...platform },
         { id: 'starting', ready: false },
+        ...engines.map((e, i) => ({ id: `engine-${i}`, name: '小引擎', plugin: `engine-${i}`, ready: false, ...e })),
       ],
     },
     app: { projects: '/data/projects' },
     gpu: { devices: [] },
-    envs: [],
+    envs: envPlugins.map((plugin) => ({ plugin, id: 'torch', name: '运行环境', state: 'absent', previous: false })),
     downloads: { downloads, upstreams: [] },
     plugins: {
       plugins: [
@@ -260,6 +273,66 @@ it('a key the platform refused says why and asks for another, and the map waits 
   expect(page.text()).not.toContain('双击任意处')
 })
 
+it('a key saved before the map showed is asked about, and the map waits for the answer before it calls the cloud ready', async () => {
+  const check = vi.spyOn(api, 'checkKey').mockReturnValue(new Promise(() => {}))
+  const page = mount(<FirstRun store={firstRun({ platform: { missing: undefined } })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect(check).toHaveBeenCalledWith('cloud')
+  expect(page.text()).toContain('正在检查')
+  expect(page.text()).not.toContain('双击任意处')
+})
+
+it('a saved key can be replaced or cleared on the map, and the platform’s key page stays linked', async () => {
+  const save = vi.spyOn(api, 'saveCredential').mockResolvedValue(undefined)
+  vi.spyOn(api, 'checkKey').mockResolvedValue({ state: 'unknown' })
+  const platform = { missing: undefined, key: { state: 'unknown' as const } }
+  const page = mount(
+    <FirstRun store={firstRun({ platform, getKeyUrl: 'https://cloud.example/keys' })} onFirstPicture={none} onDone={none} />,
+  )
+  await page.settle()
+  expect(page.links()).toContainEqual({ name: '获取密钥', href: 'https://cloud.example/keys' })
+  await page.click('更换密钥')
+  await page.type('云的API 密钥', 'sk-2')
+  await page.press('云的API 密钥', 'Enter')
+  expect(save).toHaveBeenCalledWith('cloud', 'apiKey', 'sk-2')
+  await page.click('清除密钥')
+  expect(save).toHaveBeenLastCalledWith('cloud', 'apiKey', '')
+})
+
+it.each([
+  ['this machine where a plan fits it', {}, '在本机运行推荐'],
+  ['the cloud on a machine without an NVIDIA GPU', { noGpu: true }, '用云端推荐'],
+])('recommends %s', async (_, machine, said) => {
+  const page = mount(<FirstRun store={firstRun(machine)} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect(page.text()).toContain(said)
+  expect(page.text().match(/推荐/g)).toHaveLength(1)
+})
+
+/** An engine whose library has one build, which its backend recommends. */
+const engineOf = (id: string, note: string) => ({
+  library: { items: [{ id, kind: 'engine' as const, name: id, note, size: 31e6, state: 'available' as const, recommended: true }] },
+})
+
+it('without an NVIDIA GPU offers to install an engine that runs here all the same', async () => {
+  const call = vi.spyOn(api, 'libraryCall').mockResolvedValue(undefined)
+  const engines = [engineOf('cpu', '只用 CPU，很慢')]
+  const page = mount(<FirstRun store={firstRun({ noGpu: true, engines })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect(page.text()).toContain('没有找到 NVIDIA 显卡。可以用云端，或者装下面的引擎')
+  expect(page.text()).toContain('只用 CPU，很慢')
+  await page.click('安装引擎')
+  expect(call).toHaveBeenCalledWith('download', ['cpu'], 'engine-0')
+})
+
+it('without an NVIDIA GPU does not offer an engine that needs a PyTorch environment, even one declared first', async () => {
+  const engines = [engineOf('comfy', '由应用安装并运行'), engineOf('cpu', '只用 CPU，很慢')]
+  const page = mount(<FirstRun store={firstRun({ noGpu: true, engines, envPlugins: ['engine-0'] })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect(page.text()).toContain('只用 CPU，很慢')
+  expect(page.text()).not.toContain('由应用安装并运行')
+})
+
 it('使用选中的 shares only the finds left checked', async () => {
   const share = vi.spyOn(api, 'importModels').mockResolvedValue(undefined)
   const page = mount(<FirstRun store={firstRun()} onFirstPicture={none} onDone={none} />)
@@ -289,6 +362,21 @@ it('先看看示例画板 opens one copy of the board however often it is presse
   await page.click('先看看示例画板')
   await page.click('先看看示例画板')
   expect(open).toHaveBeenCalledTimes(1)
+})
+
+it('shows the space left on the disks of both folders, and reads the projects’ again once they move', async () => {
+  const page = mount(<FirstRun store={firstRun()} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect(page.text()).toContain(bytes(100e9))
+  expect(page.text()).toContain(bytes(40e9))
+  picked.path = '/other/projects'
+  vi.spyOn(api, 'moveProjects').mockResolvedValue('/other/projects')
+  vi.spyOn(api, 'firstRun').mockResolvedValue({ ...INFO, projectsDisk: { freeBytes: 3e9, totalBytes: 250e9 } })
+  await page.click('改图片和项目的位置')
+  await page.settle()
+  expect(page.text()).toContain('/other/projects')
+  expect(page.text()).toContain(bytes(3e9))
+  picked.path = null
 })
 
 it.each([

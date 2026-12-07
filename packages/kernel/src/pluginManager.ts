@@ -348,6 +348,8 @@ export class PluginManager {
         (await onHost(backend, (host) => host.invoke(`backend:${backend}`, 'describe', [request]))) as RequestDescription | null,
       balance: async (backend, credentials) =>
         (await onHost(backend, (host) => host.invoke(`backend:${backend}`, 'balance', [credentials]))) as Cost | null,
+      checkKey: async (backend, credentials) =>
+        (await onHost(backend, (host) => host.invoke(`backend:${backend}`, 'checkKey', [credentials]))) as boolean,
       libraryCall: async (backend, method, args) => {
         await onHost(backend, (host) =>
           host.invoke(`library:${backend}`, method, args, RESTARTS_ENGINE.has(method) ? { timeoutMs: null } : {}),
@@ -1089,8 +1091,7 @@ export class PluginManager {
   async install(source: string, { written = false }: { written?: boolean } = {}): Promise<string> {
     this.#ownersOnly()
     if (!this.#o.allowUnlisted && !written) throw new KernelError('refused', '只能从插件目录安装；开发者可用 --allow-unlisted-plugins 启动')
-    const taken = new Set([...this.#found.filter((p) => this.#isBuiltIn(p.dir)).map((p) => p.manifest.id), ...this.#bundled.keys()])
-    const manifest = await installPlugin(source, this.#installed, taken, { models: this.#o.library.dir })
+    const manifest = await installPlugin(source, this.#installed, this.#builtInIds(), { models: this.#o.library.dir })
     // A new version of an installed plugin replaced the files its process runs.
     await this.load(manifest.id)
     return manifest.name
@@ -1121,18 +1122,31 @@ export class PluginManager {
     }
   }
 
-  /** What the catalog offers, each plugin against the copy found here. */
+  /**
+   * The ids of the plugins the app comes with, those it withholds, as the demo backend outside tests, too: another
+   * plugin by one of them would be taken for the app's own, or deleted as a copy of it the app has superseded.
+   */
+  #builtInIds(): Set<string> {
+    return new Set([
+      ...this.#found.filter((p) => this.#isBuiltIn(p.dir)).map((p) => p.manifest.id),
+      ...this.#bundled.keys(),
+      ...(this.#o.withheld ?? []),
+    ])
+  }
+
+  /** What the catalog offers, each plugin against the copy found here; never a plugin the app withholds. */
   catalog(): PluginCatalogInfo {
-    const { catalog } = this.#o
+    const { catalog, withheld } = this.#o
     const generated = catalog.generated()
     return {
-      plugins: catalog.entries().map((entry): CatalogPlugin => {
+      plugins: catalog.entries().flatMap((entry): CatalogPlugin[] => {
+        if (withheld?.has(entry.id)) return []
         const found = this.#found.find((p) => p.manifest.id === entry.id)
         const blocked = catalog.blocked(entry.id, entry.version)
         const installed = found?.manifest.version
         // A `--plugins` copy is the developer's own, which `updatePlugin` leaves alone.
         const updatable = found !== undefined && (this.#isBuiltIn(found.dir) || dirname(found.dir) === this.#installed)
-        return {
+        const plugin: CatalogPlugin = {
           id: entry.id,
           name: plain(entry.name, 64),
           version: entry.version,
@@ -1143,6 +1157,7 @@ export class PluginManager {
           update: updatable && !blocked && newer(entry.version, found.manifest.version),
           ...(blocked ? { blocked: plain(blocked, 200) } : {}),
         }
+        return [plugin]
       }),
       ...(generated ? { generated } : {}),
     }
@@ -1152,6 +1167,10 @@ export class PluginManager {
   installFromCatalog(id: string): Promise<string> {
     const found = this.#found.find((p) => p.manifest.id === id)
     if (found) return Promise.reject(new KernelError('conflict', `已经装有「${found.manifest.name}」`))
+    if (this.#builtInIds().has(id)) {
+      const name = plain(this.#o.catalog.entry(id)?.name ?? id, 64)
+      return Promise.reject(new KernelError('refused', `「${name}」和应用自带的插件同名，不能另外安装`))
+    }
     return this.#fromCatalog(id)
   }
 

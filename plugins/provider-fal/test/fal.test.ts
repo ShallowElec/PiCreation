@@ -196,4 +196,21 @@ describe('fal.ai', () => {
     const backend = await fal({ 'POST queue.fal.run/fal-ai/flux/schnell': { status: 401, json: rejectedKey } })
     await expect(runOn(backend, { model: 'fal-ai/flux/schnell' })).rejects.toThrow('API 密钥无效或没有权限')
   })
+
+  it('asks the model list of fal, which spends nothing, whether it takes a key, and hears a refusal', async () => {
+    const backend = await fal({
+      'GET api.fal.ai/v1/models': [
+        { json: {} },
+        { status: 401, json: { error: { type: 'authorization_error', message: 'Authentication required' } } },
+      ],
+    })
+    await expect(backend.checkKey!({ apiKey: 'good' })).resolves.toBeUndefined()
+    await expect(backend.checkKey!({ apiKey: 'bad' })).rejects.toThrow('API 密钥无效或没有权限')
+  })
+
+  it('does not take the 403 of a locked account as the key refused', async () => {
+    const locked = 'User is locked. Reason: Exhausted balance. Top up your balance at fal.ai/dashboard/billing.'
+    const backend = await fal({ 'GET api.fal.ai/v1/models': { status: 403, json: { detail: locked } } })
+    await expect(backend.checkKey!({ apiKey: 'good' })).rejects.toThrow(locked)
+  })
 })

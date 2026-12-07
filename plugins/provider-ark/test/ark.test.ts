@@ -103,4 +103,18 @@ describe('Volcengine Ark', () => {
     await expect(runOn(backend, seedance, { signal: abort.signal })).rejects.toThrow('cancelled')
     expect(fake.received.at(-1)?.method).toBe('DELETE')
   })
+
+  it('asks the model list of Ark, which spends nothing, whether it takes a key, and hears a refusal', async () => {
+    const backend = await ark({
+      'GET ark.cn-beijing.volces.com/api/v3/models': [
+        { json: {} },
+        {
+          status: 401,
+          json: { error: { code: 'AuthenticationError', message: 'The API key or AK/SK in the request is missing or invalid.' } },
+        },
+      ],
+    })
+    await expect(backend.checkKey!({ apiKey: 'good' })).resolves.toBeUndefined()
+    await expect(backend.checkKey!({ apiKey: 'bad' })).rejects.toThrow('API 密钥无效或没有权限')
+  })
 })

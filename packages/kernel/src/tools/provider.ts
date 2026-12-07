@@ -145,7 +145,7 @@ const RUN: ReadonlySet<string> = new Set([
   ...TEMPLATE_VARIABLES.pictures,
   ...TEMPLATE_VARIABLES.lists,
 ])
-/** The sign-in and the balance are rendered with the credentials alone. */
+/** The sign-in, the balance and the key check are rendered with the credentials alone. */
 const SIGN_IN: Scope = { roots: new Set() }
 
 const EXPRESSION = new RegExp(TEMPLATE_EXPRESSION, 'g')
@@ -232,6 +232,7 @@ function callsOf(d: ProviderDefinition): [string, Call, Scope][] {
   }
   if (d.upload) calls.push(['upload.call', d.upload.call, { roots: new Set([...RUN, 'file']) }])
   if (d.balance) calls.push(['balance.call', d.balance.call, SIGN_IN])
+  if (d.keyCheck) calls.push(['keyCheck', d.keyCheck, SIGN_IN])
   return calls
 }
 

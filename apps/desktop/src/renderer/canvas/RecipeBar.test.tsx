@@ -194,11 +194,11 @@ it.each<[string, BackendInfo, (store: Store) => act.Draft['recipe']]>([
 it.each([
   ['not while the backend is starting', starting, false],
   ['once the backend has reported that none can run', reported(false), true],
-])('a new picture says there is no model that can run %s', async (_, backend, said) => {
+])('a new picture offers to add a model, as none can run, %s', async (_, backend, said) => {
   const store = firstRun()
   const { page } = drafting(store)
   await page.settle(() => store.set({ backend }))
-  expect(page.text().includes('没有可用的模型')).toBe(said)
+  expect(page.text().includes('添加模型')).toBe(said)
   expect(page.said().includes(NO_MODEL)).toBe(said)
 })
 

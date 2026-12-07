@@ -51,7 +51,7 @@ test('a first run with nothing installed makes no picture, and a new picture say
     // Waits out the plugins starting, while which a picture asked for waits for its backend. The run button says what
     // it lacks, and at length where to get it.
     const blocked = card.getByRole('button', { name: '还没有可用的模型：请在「引擎与平台」中安装引擎，或接入云端平台' })
-    await expect(blocked).toHaveText('没有可用的模型')
+    await expect(blocked).toHaveText('添加模型')
     // Enter, as the run button, goes where a model comes from rather than make a picture nothing can run.
     await window.keyboard.type('雾中灯塔')
     await window.keyboard.press('Enter')
@@ -76,7 +76,7 @@ test('a first run makes no picture until a platform key is pasted on the star ma
     await expect(map.getByRole('heading', { name: '怎样开始画第一张图？' })).toBeVisible()
     // Beside the map, which lets a double-click through to the canvas there.
     await draftAt(window, [0.12, 0.5])
-    await expect(window.locator('.draft-card .card2d-warn')).toHaveText('没有可用的模型')
+    await expect(window.locator('.draft-card .card2d-warn')).toHaveText('添加模型')
     await window.keyboard.press('Escape')
     await expect(window.locator('.node')).toHaveCount(0)
 

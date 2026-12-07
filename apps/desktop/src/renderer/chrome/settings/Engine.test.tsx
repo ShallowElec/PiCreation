@@ -43,7 +43,9 @@ it.each<[string, Pick<BackendSummary, 'ready' | 'starting' | 'library'>, EngineS
   ['downloading a build, though an older one runs', { ready: true, library: build('downloading') }, 'installing'],
   ['offering builds with none on disk', { ready: false, library: build('available') }, 'absent'],
   ['with its build failed', { ready: false, library: build('failed') }, 'failed'],
-  ['not ready with nothing to install, such as a server it cannot reach', { ready: false }, 'failed'],
+  ['with its installed build not running', { ready: false, library: build('installed') }, 'failed'],
+  ['with its Python environment built and not running', { ready: false }, 'failed', ['ready']],
+  ['not ready with nothing to install, such as a WebUI the user runs that is not running', { ready: false }, 'unset'],
   ['not reported yet', { ready: false, starting: true }, 'starting'],
 ])('a local engine %s shows as %s', (_, backend, state, envs = []) => {
   expect(

@@ -35,6 +35,8 @@ export interface FirstRunInfo {
   found: FoundInstall[]
   /** The disk the app's models folder is on, where downloads go. */
   disk: { path: string; freeBytes: number; totalBytes: number }
+  /** The disk the person's projects folder is on, where pictures go. */
+  projectsDisk: { freeBytes: number; totalBytes: number }
   /** The app came with a sample board, which `openSampleBoard` opens. */
   sampleBoard: boolean
 }

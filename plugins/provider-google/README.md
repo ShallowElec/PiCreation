@@ -5,7 +5,7 @@ A backend for Google's Gemini API with an API key from Google AI Studio: Nano Ba
 - Pictures: `POST https://generativelanguage.googleapis.com/v1beta/models/<model>:generateContent`, with the description and any input pictures as parts, answered at once with the picture as `inlineData`. A blocked description (`promptFeedback.blockReason`) or a safety `finishReason` is reported as a refusal.
 - Videos: `POST /v1beta/interactions` with `background: true`, then `GET /v1beta/interactions/<id>` until `completed`; the video is the base64 `data` of the `model_output` step. Cancelling calls `POST /v1beta/interactions/<id>/cancel`. Omni has no last-frame field: the two pictures go in order, with a sentence saying which frame each is, as Google's guide says to.
 
-Signed with the `x-goog-api-key` header. Google gives no cost in its answers and no balance endpoint, so the cost recorded is the estimate from the listed prices.
+Signed with the `x-goog-api-key` header. Google gives no cost in its answers and no balance endpoint, so the cost recorded is the estimate from the listed prices. A key is checked with `GET /models`, which spends nothing; Google answers a wrong one with 400 `API_KEY_INVALID`.
 
 Imagen (`:predict`) and Veo (`:predictLongRunning`) are not offered: Google shut down every Imagen 4 model on 2026-08-17 and every Veo model in the Gemini API by 2026-10-22.
 

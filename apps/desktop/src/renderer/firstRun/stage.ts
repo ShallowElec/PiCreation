@@ -30,11 +30,14 @@ export function advance(stage: Stage, { cloud, local, made }: Facts): Stage {
   return CHOOSE
 }
 
-/** The models that can run now, on a platform or on this machine; a platform that refused its key runs none. */
+/**
+ * The models that can run now, on a platform or on this machine. A platform counts once its key was asked about, so
+ * that the map does not call it ready on a key the platform is about to refuse; one that could not be asked counts.
+ */
 export function runnableBy(info: BackendInfo, way: Way): BackendInfo['models'] {
   const cloud = new Set(info.backends.filter((b) => b.cloud).map((b) => b.id))
-  const refused = new Set(info.backends.filter((b) => b.key?.state === 'invalid').map((b) => b.id))
-  return runnableModels(info).filter((m) => cloud.has(m.backend) === (way === 'cloud') && !refused.has(m.backend))
+  const unasked = new Set(info.backends.filter((b) => b.cloud && !b.key).map((b) => b.id))
+  return runnableModels(info).filter((m) => cloud.has(m.backend) === (way === 'cloud') && !unasked.has(m.backend))
 }
 
 /** Whether a backend made a picture in `doc`: one brought in was made elsewhere, and is no first picture. */

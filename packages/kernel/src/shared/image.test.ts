@@ -1,7 +1,7 @@
 import { emptyDocument, type ProjectDocument } from '@picreation/core'
 import { describe, expect, it } from 'vitest'
 import type { BackendCatalog } from '@picreation/plugin-api'
-import type { BackendInfo } from './api'
+import type { BackendInfo, KeyCheck } from './api'
 import {
   anyCanRun,
   connectBlocker,
@@ -340,7 +340,14 @@ describe('anyCanRun', () => {
 
 describe('newPictureRecipe', () => {
   const model = (id: string, backend: string) => ({ id, name: id, backend, tiers: [], capabilities: ['text-to-image' as const] })
-  const backend = (id: string, ready: boolean, missing?: string) => ({ id, name: id, plugin: id, ready, ...(missing ? { missing } : {}) })
+  const backend = (id: string, ready: boolean, missing?: string, key?: KeyCheck) => ({
+    id,
+    name: id,
+    plugin: id,
+    ready,
+    ...(missing ? { missing } : {}),
+    ...(key ? { key } : {}),
+  })
   /** `local` runs, `cloud` lacks its key and `starting` is not ready, each with two models but `local`. */
   const info = (...backends: ReturnType<typeof backend>[]) =>
     ({
@@ -359,6 +366,12 @@ describe('newPictureRecipe', () => {
     ['the user’s default when it can run', all, 'paint', 'paint'],
     ['the first that can run when the default’s platform has no key', all, 'cloud-a', 'sketch'],
     ['the first that can run when the default’s backend is not ready', all, 'slow-a', 'sketch'],
+    [
+      'the first that can run when the default’s platform refused its key',
+      info(backend('local', true), backend('cloud', true, undefined, { state: 'invalid', reason: 'API 密钥无效' })),
+      'cloud-a',
+      'sketch',
+    ],
     ['the first that can run when the default is offered by none', all, 'gone', 'sketch'],
     [
       'none when no model can run, rather than the default',
