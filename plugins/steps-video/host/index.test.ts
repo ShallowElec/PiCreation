@@ -83,7 +83,7 @@ function context(videos: Map<string, Video>, answer: { kind: 'video' | 'audio'; 
   return { ctx, asked }
 }
 
-describe('剪切', () => {
+describe('修剪', () => {
   it.each([
     ['the chosen range', { start: 2, end: 3.5 }, 1.5],
     ['all of the video when nothing is chosen', null, 4],
@@ -96,7 +96,7 @@ describe('剪切', () => {
     ['a range shorter than 0.1 s', { start: 2, end: 2.05 }],
     ['a range that starts past the video’s end', { start: 11, end: 12 }],
   ])('plan blocks %s', async (_, range) => {
-    expect((await plugin().runner('trim').plan(call({ range }))).blocker).toBe('剪切范围太短')
+    expect((await plugin().runner('trim').plan(call({ range }))).blocker).toBe('修剪范围太短')
   })
 })
 
@@ -113,10 +113,10 @@ async function needs(): Promise<Map<string, string[]>> {
 
 describe('the steps on an engine', () => {
   it.each([
-    ['插帧', 'interpolate', { multiplier: 2 }, 'video-interpolate', { width: 1280, height: 720, duration: 4 }],
+    ['补帧', 'interpolate', { multiplier: 2 }, 'video-interpolate', { width: 1280, height: 720, duration: 4 }],
     ['视频放大', 'upscale', { factor: 4 }, 'video-upscale', { width: 5120, height: 2880, duration: 4 }],
-    ['续写', 'extend', { prompt: '', seconds: 5 }, 'video-extend', { width: 1280, height: 720, duration: 5 }],
-    ['配乐', 'soundtrack', sound, 'video-to-audio', { width: 1280, height: 720, duration: 4 }],
+    ['延长', 'extend', { prompt: '', seconds: 5 }, 'video-extend', { width: 1280, height: 720, duration: 5 }],
+    ['音效', 'soundtrack', sound, 'video-to-audio', { width: 1280, height: 720, duration: 4 }],
     ['配音', 'voiceover', voice, 'text-to-speech', { width: 1280, height: 720, duration: 4 }],
   ])('%s plans its one engine call at the size and length the backends price', async (_, step, settings, task, size) => {
     const plan = await plugin().runner(step).plan(call(settings))
@@ -126,10 +126,10 @@ describe('the steps on an engine', () => {
 
   // The add menu dims a step whose `needs` no ready backend offers; one that needs less is offered where it cannot run.
   it.each([
-    ['插帧', 'interpolate', { multiplier: 2 }],
+    ['补帧', 'interpolate', { multiplier: 2 }],
     ['视频放大', 'upscale', { factor: 2 }],
-    ['续写', 'extend', { prompt: '', seconds: 5 }],
-    ['配乐', 'soundtrack', sound],
+    ['延长', 'extend', { prompt: '', seconds: 5 }],
+    ['音效', 'soundtrack', sound],
     ['配音', 'voiceover', voice],
   ])('%s needs the task it plans', async (_, step, settings) => {
     const plan = await plugin().runner(step).plan(call(settings))
@@ -168,7 +168,7 @@ describe('the steps on an engine', () => {
       { kind: 'video', video: { ...SOURCE, duration: 9 } },
       { duration: 9 },
     ],
-    ['配乐', 'soundtrack', sound, 'video-to-audio', { kind: 'audio' }, { width: 1280, height: 720, duration: 4 }],
+    ['音效', 'soundtrack', sound, 'video-to-audio', { kind: 'audio' }, { width: 1280, height: 720, duration: 4 }],
     ['配音', 'voiceover', voice, 'text-to-speech', { kind: 'audio' }, { duration: 4 }],
   ] as const)('%s asks its task once and returns a video of the expected length', async (_, step, settings, task, answer, expected) => {
     const { runner, videos } = plugin()

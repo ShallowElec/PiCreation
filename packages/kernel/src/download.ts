@@ -319,7 +319,7 @@ export async function download(
   if (file.sha256 && (await sha256Of(part)) !== file.sha256) {
     await rm(part, { force: true })
     await rm(map, { force: true })
-    throw new Error('下载的文件校验不对（SHA-256 不符），已删掉，请重新下载')
+    throw new Error('文件校验失败，已删除：重新下载')
   }
   await rename(part, file.target)
   await rm(map, { force: true })
@@ -365,7 +365,7 @@ async function chunked(
         let at = start
         try {
           for await (const piece of response.body) {
-            if (at + piece.byteLength > end + 1) throw new Error('服务器发来的数据比要的多')
+            if (at + piece.byteLength > end + 1) throw new Error('下载源返回的数据有误：换源重试')
             await handle.write(piece, 0, piece.byteLength, at)
             at += piece.byteLength
             bytes += piece.byteLength
@@ -373,7 +373,7 @@ async function chunked(
             received(bytes)
             await options.throttle?.(piece.byteLength)
           }
-          if (at !== end + 1) throw new Error('连接断了，这一段没下完')
+          if (at !== end + 1) throw new Error('连接中断：重试即可继续下载')
         } catch (error) {
           // The chunk is fetched again whole, so what it got so far no longer counts.
           bytes -= at - start

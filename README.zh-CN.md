@@ -22,7 +22,7 @@ mv picreation-server-<版本>-linux-x64 ~/picreation-server
 ~/picreation-server/bin/picreation-server serve --root ~/picreation-data --host 0.0.0.0
 ```
 
-第一次启动会在控制台打印所有者的邀请：一个链接和一个六位验证码，在用掉之前也保存在 `<根目录>/owner-invite.txt`。打开链接、输入验证码就成为服务器的所有者，之后在「成员」里邀请其他人。`serve --new-owner-invite` 会重新生成一个。服务器保存的一切都在 `--root` 下。
+第一次启动会在控制台打印所有者的邀请：一个链接和一个六位邀请码，在用掉之前也保存在 `<根目录>/owner-invite.txt`。打开链接、输入邀请码就成为服务器的所有者，之后在「成员」里邀请其他人。`serve --new-owner-invite` 会重新生成一个。服务器保存的一切都在 `--root` 下。
 
 要让它一直运行，可以把 `picreation-server.service` 装成 systemd 用户服务（步骤写在文件里，包括 `loginctl enable-linger`）；没有 systemd 的地方（比如大多数租用的容器）用 `~/picreation-server/run.sh serve …` 启动。`picreation-server update <tarball> --root <目录>`（或 `--latest`，取最新的发布，下载时和服务器自己的下载一样走镜像和代理）最多等 10 分钟让运行中的任务结束（`--now` 不等），停下服务器，换上新版本，再由 systemd、`run.sh` 或 Docker 重新启动它；`update --rollback --root <目录>` 退回上一个版本。
 

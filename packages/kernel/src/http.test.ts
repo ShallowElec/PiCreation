@@ -273,7 +273,7 @@ describe('the HTTP layer', () => {
     const res = await fetch(`${base}/index.html`, { headers: { accept: 'text/html' } })
     expect(res.status).toBe(401)
     expect(res.headers.get('content-type')).toContain('text/html')
-    expect(await res.text()).toContain('需要令牌')
+    expect(await res.text()).toContain('缺少访问令牌')
   })
 
   it('answers calls with the token', async () => {
@@ -1418,10 +1418,10 @@ describe('a gateway naming the person a request is for', () => {
     const sharedWith = () => person('b', [...ROLES.member], 'laptop', { projectOwner: '阿明' })
 
     it.each([
-      ['rename it', 'renameProject', [['新名字'], '只有项目的主人阿明能重命名这个项目']],
-      ['make a share link of it', 'createShare', [[[{ node: 'n' }], ''], '只有项目的主人阿明能创建分享链接']],
-      ['see its share links, whose ids open them', 'listShares', [[], '只有项目的主人阿明能查看分享链接']],
-      ['revoke its share link', 'revokeShare', [['k3J9xQ2bLm0p'], '只有项目的主人阿明能撤销分享链接']],
+      ['rename it', 'renameProject', [['新名字'], '只有项目所有者阿明能重命名这个项目']],
+      ['make a share link of it', 'createShare', [[[{ node: 'n' }], ''], '只有项目所有者阿明能创建分享链接']],
+      ['see its share links, whose ids open them', 'listShares', [[], '只有项目所有者阿明能查看分享链接']],
+      ['revoke its share link', 'revokeShare', [['k3J9xQ2bLm0p'], '只有项目所有者阿明能撤销分享链接']],
     ] as const)('refuses someone the open project is only shared with to %s, naming its owner', async (_, name, [args, error]) => {
       const { status, body } = await at(served.url, TOKEN, sharedWith(), name, ...args)
       expect([status, (body as { error: string }).error]).toEqual([422, error])

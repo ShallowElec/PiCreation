@@ -55,7 +55,7 @@
     {
       "id": "flux-kontext-pro",
       "name": "FLUX.1 Kontext [pro]",
-      "note": "按描述修改一张输入图片",
+      "note": "指令编辑图片",
       "seconds": 15,
       "price": [{ "amount": 0.04 }],
       "params": { "kontext": true, "edit": true },

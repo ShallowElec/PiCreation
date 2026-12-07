@@ -386,7 +386,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
 
   const createPictures: ToolDef<z.infer<typeof createInput>> = {
     name: 'create_pictures',
-    title: '添加图',
+    title: '添加图片',
     description:
       'Adds pictures to make, each with its recipe and the pictures that feed it, without making them yet (generate does). They are placed clear of the others, in the view of the page you act for or beside the given pictures.',
     effect: 'edit',
@@ -481,7 +481,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
 
   const editRecipes: ToolDef<z.infer<typeof editInput>> = {
     name: 'edit_recipes',
-    title: '修改配方',
+    title: '修改参数',
     description:
       'Changes fields of the recipes of pictures, keeping the rest. A new model, output or size is fitted to what the model can do, as the recipe bar does. The prompt of a picture a text on the canvas feeds comes from that text and cannot be changed here. Pictures are not made again until generate.',
     effect: 'edit',

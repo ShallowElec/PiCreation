@@ -751,7 +751,7 @@ export class PluginManager {
     const found = this.#found.find((p) => p.manifest.id === plugin)
     if (!found) throw new KernelError('not-found', `没有插件 ${plugin}`)
     const { name } = found.manifest
-    if (!this.#uiFolder(found)) throw new KernelError('refused', `插件「${name}」的界面现在不能使用`)
+    if (!this.#uiFolder(found)) throw new KernelError('refused', `插件「${name}」的界面不可用：重新启用插件`)
     return this.#caller(plugin).actor
   }
 

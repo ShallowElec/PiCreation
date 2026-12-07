@@ -41,9 +41,9 @@ export async function fetchPicture(url: string, limits: FetchLimits = FETCH_LIMI
     throw error
   }
   const response = await fetch(address, { redirect: 'follow', signal }).catch((error: unknown) =>
-    timedOut(new Error(`没能下载图片：${String((error as Error).cause ?? error)}`)),
+    timedOut(new Error(`图片下载失败：${String((error as Error).cause ?? error)}`)),
   )
-  if (!response.ok || !response.body) throw new Error(`没能下载图片（HTTP ${response.status}）`)
+  if (!response.ok || !response.body) throw new Error(`图片下载失败：网站拒绝访问（状态码 ${response.status}）`)
   const type = response.headers.get('content-type') ?? ''
   if (type && !type.startsWith('image/') && !type.startsWith('application/octet-stream')) {
     await response.body.cancel()

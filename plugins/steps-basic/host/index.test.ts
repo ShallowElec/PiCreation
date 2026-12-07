@@ -40,7 +40,7 @@ describe('the basic steps', () => {
       'a redraw of a picture without a description',
       'inpaint',
       call(inpaint, 512, 512, ''),
-      { blocker: '原图没有描述，请填写「重绘内容」', output: { width: 512, height: 512 } },
+      { blocker: '原图没有提示词：填写「重绘内容」', output: { width: 512, height: 512 } },
     ],
     [
       'an extension, widened to the grid of 16',
@@ -52,7 +52,7 @@ describe('the basic steps', () => {
       'an extension of a picture without a description',
       'outpaint',
       call({ ...outpaint, pad: { left: 64, top: 0, right: 0, bottom: 0 } }, 512, 512, ''),
-      { blocker: '原图没有描述，请填写「扩展内容」', output: { width: 576, height: 512 } },
+      { blocker: '原图没有提示词：填写「扩展内容」', output: { width: 576, height: 512 } },
     ],
     [
       'an upscale that adds detail',

@@ -167,11 +167,11 @@ const TLS_SETTLE_MS = 1000
 /** The longest a browser keeps a cookie, 400 days: what a device's token that never expires is kept for. */
 const COOKIE_MAX_S = 400 * 24 * 60 * 60
 
-const NO_TOKEN = '需要令牌。请使用内核启动时给出的完整地址。'
+const NO_TOKEN = '缺少访问令牌：用 PiCreation 启动时给出的完整地址打开'
 const BAD_TOKEN = '访问链接已过期或无效，请向项目所有者重新获取。'
 const WRONG_CODE = '配对码不对，或已经失效。请在运行 PiCreation 的电脑上重新生成。'
 const TOO_MANY = '尝试次数太多，请一分钟后再试。'
-export const TOO_LARGE_BUNDLE = '项目包超过 4 GB'
+export const TOO_LARGE_BUNDLE = '项目文件超过 4 GB'
 /** The most a plugin archive sent from a page may be: plugins bring code, not models. */
 export const PLUGIN_ARCHIVE_LIMIT = 256 * 1024 * 1024
 export const TOO_LARGE_PLUGIN = '插件包超过 256 MB'

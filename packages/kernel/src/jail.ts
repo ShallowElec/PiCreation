@@ -62,5 +62,5 @@ export const jailedTo = (folder: string, path: string): Promise<string> => jaile
  */
 export function ownersOnly(principal: Pick<Principal, 'projectOwner'> | undefined, doing: string): void {
   const owner = principal?.projectOwner
-  if (owner !== undefined) throw new KernelError('refused', `只有项目的主人${owner}能${doing}`)
+  if (owner !== undefined) throw new KernelError('refused', `只有项目所有者${owner}能${doing}`)
 }

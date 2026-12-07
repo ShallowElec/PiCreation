@@ -89,7 +89,7 @@ describe('a request in sd-server terms', () => {
       { stage: 'vae_decode', completed: null, total: null },
       { phase: '解码', fraction: 0.9 },
     ],
-    [{ stage: 'conditioning', completed: null, total: null }, { phase: '处理描述' }],
+    [{ stage: 'conditioning', completed: null, total: null }, { phase: '处理提示词' }],
   ])('reports a job at %o as %o', (p, progress) => {
     expect(progressOf(p)).toEqual(progress)
   })

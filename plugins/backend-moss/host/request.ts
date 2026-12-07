@@ -12,7 +12,7 @@ export interface EngineParams {
  * already use it, since the engine takes references only alongside such an adapter.
  */
 export function engineParams(r: GenerateRequest, source: ModelSource, edit: string | undefined, output: string): EngineParams {
-  if (r.references?.length && !edit) throw new Error('使用参考图需要编辑 LoRA，请在「设置 › 模型」中下载「MOSS-Image 编辑 LoRA」')
+  if (r.references?.length && !edit) throw new Error('参考图需要编辑 LoRA：在「模型库」中下载「MOSS-Image 编辑 LoRA」')
   const loras = r.loras.map((l) => ({ path: l.id, strength: l.strength }))
   if (r.references?.length && edit && !loras.some((l) => l.path === edit)) loras.push({ path: edit, strength: 1 })
   return {
@@ -59,7 +59,7 @@ export function engineParams(r: GenerateRequest, source: ModelSource, edit: stri
  */
 const previewEvery = (r: GenerateRequest) => Math.max(1, Math.ceil(r.steps / (r.width * r.height > 1024 * 1024 ? 6 : 12)))
 
-const phases: Record<string, string> = { text_encoder: '编码描述', dit_load: '加载模型', denoise: '采样', decode: '解码' }
+const phases: Record<string, string> = { text_encoder: '编码提示词', dit_load: '加载模型', denoise: '采样', decode: '解码' }
 export const phaseName = (phase: unknown): string | undefined => (typeof phase === 'string' ? (phases[phase] ?? phase) : undefined)
 
 /** An engine error in words for the user; the engine's message stays for the details. */

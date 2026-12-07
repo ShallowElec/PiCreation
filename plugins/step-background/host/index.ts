@@ -1,5 +1,5 @@
 /**
- * 去背景: cuts the picture's subject out through the engine task `remove-background`, onto transparency or onto plain
+ * 抠图: cuts the picture's subject out through the engine task `remove-background`, onto transparency or onto plain
  * white or black. Backends answer that task in one of two ways, and both are taken: a cut-out (the subject with an alpha
  * of its own) or a matte (a gray picture, white where the subject is), which is then laid onto the picture as its alpha.
  */
@@ -59,7 +59,7 @@ const removeBackground: EditStepRunner = {
     const { width, height } = call.input
     const made = await ctx.engine('remove-background', { media: [call.input.path], ...modelOf(s) })
     const file = made.outputs.find((o) => o.kind === 'image')?.file
-    if (!file) throw new Error('后端没有返回抠好的图片')
+    if (!file) throw new Error('引擎没有返回抠图结果')
     // Some models answer at their own working size.
     let answer = await ctx.image.read(file)
     if (answer.width !== width || answer.height !== height) answer = await ctx.image.resize(answer, width, height)

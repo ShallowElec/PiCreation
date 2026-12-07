@@ -363,10 +363,10 @@ export async function updateCommand(argv: string[], print: (line: string) => voi
   try {
     if (rollback) {
       await access(join(install, PREVIOUS)).catch(() => {
-        throw new Error('没有上一个版本可以退回')
+        throw new Error('没有可回退的版本')
       })
     } else await stage(latest ? await downloadLatest(install, root, print) : resolve(positionals[0]!), install)
-    const done = rollback ? '已退回上一个版本' : '已更新'
+    const done = rollback ? '已回退到上一个版本' : '已更新'
     const held = await rootLock(root)
     if ('unlock' in held) {
       try {

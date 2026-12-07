@@ -36,7 +36,7 @@ const DETAIL = 'high quality, sharp focus, fine detail'
 
 /** Why a redraw has nothing to draw from: neither the step nor the picture (an imported one) says what. */
 function undescribed(call: StepCall, prompt: string, field: string): Pick<StepPlan, 'blocker'> {
-  return !call.description.trim() && !prompt.trim() ? { blocker: `原图没有描述，请填写「${field}」` } : {}
+  return !call.description.trim() && !prompt.trim() ? { blocker: `原图没有提示词：填写「${field}」` } : {}
 }
 
 /** The pictures a redraw drew, as the step's outputs. */

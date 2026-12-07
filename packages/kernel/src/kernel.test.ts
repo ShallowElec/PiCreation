@@ -77,7 +77,7 @@ it('leaves the notice of a project that would not open for the page, after the s
   const kernel = await createKernel({ dataDir: join(dir, 'data'), projectsDir: join(dir, 'projects'), version: '1.2.3' })
   try {
     expect(await kernel.admin('work', [])).toEqual({ runs: [], turns: 0, downloads: [] })
-    expect((await kernel.session()).notice).toContain('上次的项目「gone」打不开')
+    expect((await kernel.session()).notice).toContain('无法打开上次的项目「gone」')
   } finally {
     await kernel.close()
     await rm(dir, { recursive: true, force: true })
@@ -201,7 +201,7 @@ it('keeps the agent preferences saved, and refuses a prompt while no provider is
   const kernel = await createKernel(options)
   try {
     await kernel.savePreferences({ ...(await kernel.session()).preferences, agent })
-    await expect(kernel.agentPrompt('把这组图都换成夜景')).rejects.toThrow('先在设置里登录一个模型提供方')
+    await expect(kernel.agentPrompt('把这组图都换成夜景')).rejects.toThrow('先在「设置 › Agent」中登录模型提供方')
   } finally {
     await kernel.close()
   }

@@ -126,8 +126,7 @@ class DiffusersBackend implements Backend {
     const platform = unsupported()
     if (platform) return platform
     if (this.#unready) return this.#unready
-    if (!this.#found.models.length)
-      return '未找到可用的模型：请在「设置 › 模型」中导入 SD 1.5 或 SDXL 的模型文件，或 SD 1.5、SDXL、SD 3、Flux、Wan、LTX-Video、HunyuanVideo、CogVideoX 的 diffusers 文件夹'
+    if (!this.#found.models.length) return '未找到可用的模型：在「模型库」中导入 SD 1.5、SDXL 模型文件或 diffusers 文件夹'
     return undefined
   }
 
@@ -136,7 +135,7 @@ class DiffusersBackend implements Backend {
     return {
       ready: !problem,
       ...(problem ? { problem } : {}),
-      note: '使用本机显卡通过 Hugging Face diffusers 生成图片和视频，也能去背景、选择物体和按描述修改图片。',
+      note: '使用本机显卡通过 Hugging Face diffusers 生成图片和视频，也能抠图、选择物体和指令编辑。',
       models: this.#found.models,
       capabilities: CAPABILITIES,
       vaes: [],

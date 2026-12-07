@@ -80,7 +80,7 @@ export function bundleRoutes(parts: KernelParts, prepared: PreparedDownloads): H
           throw error
         },
       )
-      if (!there) throw new KernelError('not-found', '上传的项目包已经不在了，请重新上传')
+      if (!there) throw new KernelError('not-found', '上传的项目文件已经不在了，请重新上传')
       try {
         return await unpack(path, ctx)
       } finally {

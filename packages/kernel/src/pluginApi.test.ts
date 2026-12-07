@@ -345,7 +345,7 @@ describe('context.spend at the facade', () => {
     const api = pluginApi(services({ spend: gate }))
     await expect(api.call(caller, 'spend.begin', [DUB])).rejects.toMatchObject({
       code: 'refused',
-      message: expect.stringContaining('没有说是谁的'),
+      message: expect.stringContaining('没有指明花费记在谁名下'),
     })
   })
 
@@ -359,12 +359,12 @@ describe('context.spend at the facade', () => {
 
   it('refuses to begin a spend its payer refuses, with why', async () => {
     const payer: Payer = async () => {
-      throw new Error('没有生成配音：没有同意这笔花费')
+      throw new Error('未生成配音：没有同意这笔花费')
     }
     const api = pluginApi(services())
     await expect(api.call({ ...caller, payer }, 'spend.begin', [DUB])).rejects.toMatchObject({
       code: 'refused',
-      message: '没有生成配音：没有同意这笔花费',
+      message: '未生成配音：没有同意这笔花费',
     })
   })
 })
@@ -498,7 +498,7 @@ describe('context.python at the facade', () => {
     const api = pluginApi(services({ envs: envs() }))
     await expect(api.call(runner, 'python.ready', ['torch'])).rejects.toMatchObject({
       code: 'refused',
-      message: '未安装运行环境：请在「设置 › 运行环境」中安装「Torch 运行环境」',
+      message: '未安装运行环境：在「引擎与平台」中安装「Torch 运行环境」',
     })
     await api.call(runner, 'python.install', ['torch'])
     expect(await api.call(runner, 'python.ready', ['torch'])).toBe(PYTHON)

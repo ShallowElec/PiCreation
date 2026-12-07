@@ -1,4 +1,4 @@
-// What 续写 and 配音 do with FFmpeg to what an engine gave, against the FFmpeg on PATH, with a stand-in engine that
+// What 延长 and 配音 do with FFmpeg to what an engine gave, against the FFmpeg on PATH, with a stand-in engine that
 // answers with files made by ffmpeg. Run with `pnpm --filter @picreation/plugin-steps-video test:integration`; without
 // ffmpeg on PATH every test here is reported as skipped, with why.
 import assert from 'node:assert/strict'

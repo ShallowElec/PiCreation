@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "picreation.bfl",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "license": "Apache-2.0",
   "name": "Black Forest Labs",
   "description": "用 Black Forest Labs 的 FLUX API 生成、编辑和局部重绘图片。按次付费，需要 API 密钥。",

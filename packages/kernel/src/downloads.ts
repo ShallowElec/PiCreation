@@ -170,17 +170,17 @@ const NO_CONNECTION = new Set([
 function problemOf(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error)
   const status = Number(/^HTTP (\d{3})$/.exec(message)?.[1] ?? 0)
-  if (status === 401 || status === 403) return `来源拒绝了下载（HTTP ${status}），可能需要先在网站上登录`
-  if (status === 404 || status === 410) return `来源上没有这个文件（HTTP ${status}）`
-  if (status === 429) return '来源限制了下载次数（HTTP 429），请稍后重试'
-  if (status >= 500) return `来源暂时出错（HTTP ${status}），请稍后重试或换源`
-  if (status) return `来源没有给出文件（HTTP ${status}）`
+  if (status === 401 || status === 403) return '下载源拒绝访问：先在网站上登录或填写访问令牌'
+  if (status === 404 || status === 410) return '下载源上没有这个文件：换源重试'
+  if (status === 429) return '下载源限制了次数：稍后重试或换源'
+  if (status >= 500) return '下载源暂时出错：稍后重试或换源'
+  if (status) return `下载源没有返回文件：换源重试（状态码 ${status}）`
   const errno = (e: unknown) => (e instanceof Error ? (e as NodeJS.ErrnoException).code : undefined)
   const code = errno(error) ?? errno(error instanceof Error ? error.cause : undefined)
   if (code === 'ENOSPC') return '磁盘空间不足，腾出空间后重试'
   if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') return '没有写入下载文件夹的权限'
-  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return '找不到来源的地址，请检查网络或代理'
-  if ((code && NO_CONNECTION.has(code)) || message === 'fetch failed') return '连接不上来源，请检查网络或代理后重试'
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return '找不到下载源：检查网络或代理'
+  if ((code && NO_CONNECTION.has(code)) || message === 'fetch failed') return '无法连接下载源：检查网络或代理后重试'
   return /\p{Script=Han}/u.test(message) ? message : `下载失败（${message}）`
 }
 

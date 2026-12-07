@@ -361,7 +361,7 @@ describe('ModelLibrary', () => {
     await rm(moved, { recursive: true })
     await library.rescan()
     expect(library.state().folders[0]).toMatchObject({ path: moved, own: true, problem: expect.stringContaining('路径不存在') })
-    expect(await library.unreachable(join(moved, 'film.safetensors'))).toContain('磁盘没有连接')
+    expect(await library.unreachable(join(moved, 'film.safetensors'))).toContain('接上磁盘后重试')
     expect(await library.unreachable(join(dir, 'data/models/film.safetensors'))).toBeUndefined()
   })
 
@@ -800,8 +800,8 @@ describe('the download folder', () => {
   it.each([
     ['the root', () => '/', '它是根目录'],
     ['a system folder', () => '/usr/share/models', '系统文件夹'],
-    ['the data folder', () => join(dir, 'data'), '内核的数据文件夹'],
-    ['a folder in the data folder other than the default', () => join(dir, 'data/plugins'), '内核的数据文件夹'],
+    ['the data folder', () => join(dir, 'data'), '应用的数据文件夹'],
+    ['a folder in the data folder other than the default', () => join(dir, 'data/plugins'), '应用的数据文件夹'],
     ['a plugin’s folder', () => join(dir, 'plugins/notes/models'), '插件「笔记」的文件夹'],
     ['a folder inside one imported in place', () => join(dir, 'shared/loras'), '导入的文件夹'],
     ['a link to one imported in place', () => join(dir, 'linked/loras'), '导入的文件夹'],
@@ -809,7 +809,7 @@ describe('the download folder', () => {
     ['a folder of desktop entries', () => join(homedir(), '.local/share/applications'), '隐藏文件夹'],
     ['a folder of keys', () => join(homedir(), '.ssh'), '隐藏文件夹'],
     ['the startup folder', () => join(dir, 'home/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup'), '启动项'],
-    ['a folder that holds files', () => join(dir, 'documents'), '里面已经有文件'],
+    ['a folder that holds files', () => join(dir, 'documents'), '不是空文件夹'],
     ['a file', () => join(dir, 'notes.txt'), '它不是文件夹'],
   ])('refuses %s, saying why, and downloads go where they went', async (_, path, why) => {
     await mkdir(join(dir, 'shared'))

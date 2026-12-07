@@ -259,7 +259,7 @@ const sheetLine = (p: Picture) =>
       ]
         .filter(Boolean)
         .join(' · ')
-    : '导入的图'
+    : '导入的图片'
 
 /** The largest side a sheet may have: WebP stops at 16383 pixels. */
 const SHEET_MAX = 16000
@@ -271,7 +271,7 @@ const SHEET_MAX = 16000
  */
 export async function contactSheet(pictures: Picture[], o: SheetOptions, date = new Date()): Promise<Buffer> {
   const sharp = await loadSharp()
-  if (pictures.length === 0) throw new Error('没有可以拼的图')
+  if (pictures.length === 0) throw new Error('所选项中没有图片')
   const theme = THEMES[o.background]
   const t = o.tile
   const columns = Math.min(o.columns, pictures.length)

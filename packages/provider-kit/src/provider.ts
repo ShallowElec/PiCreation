@@ -261,7 +261,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
         body: new Uint8Array(await picture.bytes()),
         signal: signal as AbortSignal,
       })
-      if (!put.ok) throw new Error(`上传输入图片失败（HTTP ${put.status}）`)
+      if (!put.ok) throw new Error(`上传输入图片失败，稍后重试（状态码 ${put.status}）`)
     }
     return url
   }
@@ -323,7 +323,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
         if (among(poll.refused, status)) throw new Error(MESSAGES.refused)
         if (error !== undefined || among(poll.failed, status)) {
           const { codes, message } = said(def, answer)
-          throw new Error(known(def, codes) ?? `平台上的任务失败了：${String(typeof error === 'string' ? error : message || status)}`)
+          throw new Error(known(def, codes) ?? `平台任务失败：${String(typeof error === 'string' ? error : message || status)}`)
         }
         if (among(poll.done, status)) return op.result ? await call(name, op.result, vars, job) : answer
         job.progress({ phase: among(poll.queued, status) ? '排队中' : '生成中' })
@@ -335,7 +335,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
         () => true,
         () => false,
       )
-      if (!cancelled) throw new Error('已取消运行，但没能取消平台上的任务，它可能仍会计费', { cause: error })
+      if (!cancelled) throw new Error('已取消，但平台上的任务可能仍在计费', { cause: error })
       throw error
     }
   }
@@ -361,7 +361,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
           ? await build(def, { url, method: 'GET' }, { credentials })
           : { url: new URL(url), init: { method: 'GET' } }
         const response = await net.fetch(request.url, { ...request.init, signal: signal as AbortSignal })
-        if (!response.ok) throw new Error(`下载结果失败（HTTP ${response.status}）`)
+        if (!response.ok) throw new Error(`下载结果失败，稍后重试（状态码 ${response.status}）`)
         bytes = new Uint8Array(await response.arrayBuffer())
       } else continue
       const said = spec.mime ? first(item, spec.mime) : undefined

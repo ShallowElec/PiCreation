@@ -6,24 +6,24 @@ import type { Capability, KnownCapability } from '@picreation/plugin-api'
 
 /** What each known task does, as words for the user that finish 「模型」不能… */
 const VERBS: Record<KnownCapability, string> = {
-  'text-to-image': '根据描述生成图片',
-  'image-to-image': '重绘图片',
+  'text-to-image': '根据提示词生成图片',
+  'image-to-image': '从底图生成',
   inpaint: '局部重绘',
   outpaint: '向外扩展画面',
   upscale: '放大图片',
-  references: '参考图片生成',
-  control: '按控制图构图',
-  'text-to-video': '根据描述生成视频',
+  references: '使用参考图',
+  control: '用 ControlNet 构图',
+  'text-to-video': '根据提示词生成视频',
   'image-to-video': '从首帧生成视频',
   'last-frame': '按首尾帧生成视频',
   'video-extend': '延长视频',
   'text-to-audio': '生成声音',
-  'remove-background': '去除背景',
+  'remove-background': '抠图',
   segment: '选出物体',
-  'instruct-edit': '按描述修改图片',
-  'video-interpolate': '给视频插帧',
+  'instruct-edit': '指令编辑',
+  'video-interpolate': '给视频补帧',
   'video-upscale': '放大视频',
-  'video-to-audio': '给视频配上声音',
+  'video-to-audio': '给视频配音效',
   'text-to-speech': '朗读文字',
 }
 

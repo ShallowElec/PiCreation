@@ -306,9 +306,9 @@ export type Derived = { added: { name: string; version: string }[] } | { conflic
 /** Why `info`'s environment gives a plugin no Python, in words for the user that say where to fix it. */
 export function unready({ name, state, problem }: EnvInfo): string {
   if (state === 'installing') return `运行环境「${name}」正在安装，装好后才能使用`
-  if (state === 'outdated') return `运行环境「${name}」已过期：请在「设置 › 运行环境」中更新「${name}」`
-  if (state === 'failed') return `运行环境「${name}」没有装好（${problem}）：请在「设置 › 运行环境」中修复「${name}」`
-  return `未安装运行环境：请在「设置 › 运行环境」中安装「${name}」`
+  if (state === 'outdated') return `运行环境「${name}」已过期：在「引擎与平台」中更新「${name}」`
+  if (state === 'failed') return `运行环境「${name}」没有装好（${problem}）：在「引擎与平台」中修复「${name}」`
+  return `未安装运行环境：在「引擎与平台」中安装「${name}」`
 }
 
 export class PythonEnvs {

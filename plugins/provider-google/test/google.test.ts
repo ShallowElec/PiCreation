@@ -45,7 +45,7 @@ describe('Google Gemini', () => {
 
   it('reports a description the safety filter blocked', async () => {
     const backend = await google({ [generate]: { json: imageBlocked } })
-    await expect(runOn(backend, { model: 'gemini-nano-banana-2.1' })).rejects.toThrow('内容未通过平台的安全审核')
+    await expect(runOn(backend, { model: 'gemini-nano-banana-2.1' })).rejects.toThrow('未通过平台安全审核')
   })
 
   it('makes a video between a first and last frame as a background interaction, and collects it after a restart', async () => {
@@ -77,7 +77,7 @@ describe('Google Gemini', () => {
 
   it('says the key is wrong when Google answers API_KEY_INVALID, which comes as a 400', async () => {
     const backend = await google({ [generate]: { status: 400, json: invalidKey } })
-    await expect(runOn(backend, { model: 'gemini-nano-banana-2.1' })).rejects.toThrow('API 密钥无效或没有权限')
+    await expect(runOn(backend, { model: 'gemini-nano-banana-2.1' })).rejects.toThrow('API 密钥无效或无权限')
   })
 
   it('backs off and tries again when the quota per minute is used up', async () => {
@@ -104,7 +104,7 @@ describe('Google Gemini', () => {
       ],
     })
     await expect(backend.checkKey!({ apiKey: 'good' })).resolves.toBeUndefined()
-    await expect(backend.checkKey!({ apiKey: 'bad' })).rejects.toThrow('API 密钥无效或没有权限')
+    await expect(backend.checkKey!({ apiKey: 'bad' })).rejects.toThrow('API 密钥无效或无权限')
   })
 
   it('does not take the 400 Gemini answers from a country it does not serve as the key refused', async () => {

@@ -112,12 +112,12 @@ function to2(file: Json): { file: Json; lost: string[] } {
   const pictureRecipe = (recipe: Json): Json => {
     const { output, duration: _duration, fps: _fps, ...rest } = recipe
     const media = mediaOf(output)
-    if (media) lose(`个${media}配方`)
+    if (media) lose(`组${media}参数`)
     return rest
   }
   const withoutCost = (made: Json): Json => {
     const { cost, ...rest } = made
-    if (cost !== undefined) lose('个费用记录')
+    if (cost !== undefined) lose('条花费记录')
     return rest
   }
   const pictures = mapParams(file, (params) => {
@@ -167,8 +167,8 @@ function to1(file: Json): { file: Json; lost: string[] } {
   const recipeTo1 = (recipe: Json): Json => {
     const { shift, control, ...rest } = recipe
     // Format 1 reads every recipe with these, so any other value would come back changed.
-    if (shift !== undefined && shift !== SHIFT_BEFORE_2) lose('个配方的 shift')
-    if (control !== undefined && !equal(control, CONTROL_BEFORE_2)) lose('个配方的构图设置')
+    if (shift !== undefined && shift !== SHIFT_BEFORE_2) lose('组参数的偏移')
+    if (control !== undefined && !equal(control, CONTROL_BEFORE_2)) lose('组参数的构图设置')
     return { ...rest, vae: rest['vae'] === '' ? 'auto' : rest['vae'] }
   }
   return { file: { ...mapParams(file, (params) => mapRecipes(params, recipeTo1)), version: 1 }, lost: lost() }
@@ -180,9 +180,7 @@ const down: Record<number, (file: Json) => { file: Json; lost: string[] }> = { 3
 /** Brings a project file up to the current format, or refuses one written by a later app. */
 export function migrate(file: RawProject): RawProject {
   if (file.version > FORMAT) {
-    throw new Error(
-      `这个项目是${file.app ? ` PiCreation ${file.app} ` : '更新的 PiCreation '}保存的（格式 ${file.version}），这个版本只认得到格式 ${FORMAT}。请先更新 PiCreation。`,
-    )
+    throw new Error(`这个项目来自${file.app ? ` PiCreation ${file.app}` : '更新的 PiCreation'}：更新应用后再打开`)
   }
   let current: Json = file
   for (let version = file.version; version < FORMAT; version++) {

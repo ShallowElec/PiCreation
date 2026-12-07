@@ -66,7 +66,7 @@ export class ServerAdmin {
   }
 
   stop(): void {
-    this.#stopped.abort(new Unreachable('内核已停止'))
+    this.#stopped.abort(new Unreachable('PiCreation 已停止'))
   }
 
   /**
@@ -102,7 +102,7 @@ export class ServerAdmin {
     try {
       return await this.#client().call(name, args)
     } catch (error) {
-      if (error instanceof Unreachable) throw new KernelError('unavailable', `连不上服务器的 worker：${error.message}`)
+      if (error instanceof Unreachable) throw new KernelError('unavailable', `无法连接服务器的后台服务：${error.message}`)
       throw error
     }
   }

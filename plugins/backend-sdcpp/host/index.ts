@@ -27,9 +27,8 @@ import { readHeader, type Header } from './header.ts'
 import { choicesFrom, wantsHeader, type Found, type Model } from './models.ts'
 import { progressOf, SAMPLER_NAMES, SCHEDULER_NAMES, submission, type Submission } from './request.ts'
 
-const NO_ENGINE = '未安装引擎：请在「设置 › 引擎」中下载推荐版本'
-const NO_MODELS =
-  '未找到可用的模型：请在「设置 › 模型」中导入 SD 1.5、SDXL、SD 3 的模型文件，或 Flux、Wan 2.1 的扩散模型及其文本编码器和 VAE'
+const NO_ENGINE = '未安装引擎：在「引擎与平台」中安装推荐版本'
+const NO_MODELS = '未找到可用的模型：在「模型库」中导入 SD 1.5、SDXL、SD 3、Flux 或 Wan 2.1 模型'
 
 /**
  * What a run needs on the GPU besides the weights: sd.cpp's compute buffers for sampling and the VAE's decode, at about
@@ -240,8 +239,8 @@ class SdcppBackend implements Backend {
   /** Why `r` cannot run on `model`, in words for the user. */
   #unrunnable(r: GenerateRequest, model: Model | undefined): string | undefined {
     if (!model) return '未找到该模型的文件'
-    if (model.unsupported) return `stable-diffusion.cpp 后端暂不支持 ${model.unsupported}`
-    if (model.missing.length) return `缺少 ${model.missing.join('、')}：请在「设置 › 模型」中下载或导入`
+    if (model.unsupported) return `stable-diffusion.cpp 暂不支持 ${model.unsupported}`
+    if (model.missing.length) return `缺少 ${model.missing.join('、')}：在「模型库」中下载或导入`
     if (r.kind !== model.kind) return `${model.name} 只能生成${model.kind === 'video' ? '视频' : '图片'}`
     return undefined
   }

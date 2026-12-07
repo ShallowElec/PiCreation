@@ -233,7 +233,7 @@ export class Project {
       await handle.close()
     }
     const ext = mediaExtension(head)
-    if (!ext) throw new Error('后端给出的文件不是可以播放的图片、视频或声音格式')
+    if (!ext) throw new Error('引擎返回的文件格式无法打开')
     const hash = createHash('sha256')
     for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer)
     const id = `${hash.digest('hex')}.${ext}`

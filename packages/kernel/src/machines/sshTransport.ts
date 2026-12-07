@@ -24,7 +24,7 @@ import type { Connected, Transport, WorkerUpdates } from './transport'
 /** Refuses changing a worker a server's gateway runs; the person updates the server instead. */
 class Managed extends Error {
   constructor() {
-    super('服务器由 PiCreation 服务器管理，请先更新服务器')
+    super('这台机器由服务器统一管理：更新服务器即可')
     this.name = 'Managed'
   }
 }
@@ -226,7 +226,7 @@ export class SshTransport implements Transport {
       this.#managed = gateway
       if (gateway && found?.protocol !== WORKER_PROTOCOL) {
         // The gateway starts its worker again after a crash, with a back-off.
-        if (!found) throw new Unreachable('服务器的 worker 没有在运行')
+        if (!found) throw new Unreachable('服务器的后台服务没有运行')
         throw new Managed()
       }
       const worker = found ?? (await this.#start(remote))

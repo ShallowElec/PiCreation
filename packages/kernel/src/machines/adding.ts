@@ -51,7 +51,7 @@ export function parseSshCommand(command: string): SshTarget & { note?: string } 
   let note: string | undefined
   if (words.length === 1 && words[0]?.startsWith('ssh://')) {
     const found = /^ssh:\/\/([^@/]+)@(\[[^\]]+\]|[^:/]+)(?::(\d+))?\/?$/.exec(words[0])
-    if (!found) throw refused('看不懂这个地址，应该像 ssh://root@主机:端口')
+    if (!found) throw refused('地址格式不对，应为 ssh://root@主机:端口')
     const [, user = '', host = '', given] = found
     destination = `${user}@${host}`
     if (given !== undefined) port = portOf(given) ?? -1
@@ -74,8 +74,8 @@ export function parseSshCommand(command: string): SshTarget & { note?: string } 
   if (!destination || at < 1) throw refused('缺少用户名，应该像 root@主机')
   const user = destination.slice(0, at)
   const host = hostOf(destination.slice(at + 1))
-  if (!USER.test(user)) throw refused(`用户名「${user}」不对`)
-  if (!host) throw refused('主机地址不对')
+  if (!USER.test(user)) throw refused(`用户名「${user}」无效`)
+  if (!host) throw refused('主机地址无效')
   return { host, port, user, ...(note ? { note } : {}) }
 }
 

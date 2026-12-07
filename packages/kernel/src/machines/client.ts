@@ -43,7 +43,7 @@ async function refusal(res: Response): Promise<KernelError> {
     typeof answered.code === 'string'
       ? (answered.code as ErrorCode)
       : (CODES.get(res.status) ?? (res.status === 401 ? 'forbidden' : 'internal'))
-  return new KernelError(code, typeof answered.error === 'string' ? answered.error : `远程机器答复 ${res.status}`)
+  return new KernelError(code, typeof answered.error === 'string' ? answered.error : `远程机器出错（状态码 ${res.status}）`)
 }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))

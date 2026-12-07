@@ -1,10 +1,10 @@
 {
   "schemaVersion": 2,
   "id": "picreation.step-instruct",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "Apache-2.0",
-  "name": "按描述修改",
-  "description": "编辑步骤「按描述修改」：用一句话说明要怎么改图片。",
+  "name": "指令编辑",
+  "description": "编辑步骤「指令编辑」：用一句话说明要怎么改图片。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/step-instruct",
   "engines": { "@picreation/plugin-api": "^0.6.0" },
@@ -13,7 +13,7 @@
     "editSteps": [
       {
         "id": "instruct",
-        "name": "按描述修改",
+        "name": "指令编辑",
         "description": "用一句话说明要怎么改，可以只改涂抹的区域",
         "hue": 280,
         "version": 1,
@@ -22,9 +22,9 @@
         "settings": {
           "instruction": {
             "type": "text",
-            "title": "修改要求",
+            "title": "指令",
             "placeholder": "例如：把天空换成黄昏",
-            "required": "请写下要怎么改"
+            "required": "还没有填写指令"
           },
           "mask": {
             "type": "mask",
@@ -33,7 +33,7 @@
           },
           "model": { "type": "model", "title": "模型", "task": "instruct-edit" },
           "seed": { "type": "seed" },
-          "count": { "type": "count", "title": "张数", "max": 4 }
+          "count": { "type": "count", "title": "数量", "max": 4 }
         },
         "defaults": { "instruction": "", "mask": null, "model": "", "seed": null, "count": 1 },
         "agent": {

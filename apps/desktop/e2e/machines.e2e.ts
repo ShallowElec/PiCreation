@@ -181,7 +181,7 @@ test('a machine’s place in 运行于 connects inline and runs there, and a run
     await expect(window.locator('.run-status', { hasText: /\b[1-9]\d?%/ }).first()).toBeVisible({ timeout: 15_000 })
     await stopWorker(worker)
     const away = window.locator('.run-away').first()
-    await expect(away).toContainText('连接中断，任务在远程继续')
+    await expect(away).toContainText('远程生成中（已断开）')
     await expect(away).toContainText('测试机')
     await expect(away).toContainText('已重试')
   } finally {

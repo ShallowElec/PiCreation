@@ -116,7 +116,7 @@ const PHASES: Record<string, [phase: string, fraction?: number]> = {
   queued: ['排队中'],
   waiting: ['排队中'],
   preparing: ['加载模型'],
-  conditioning: ['处理描述'],
+  conditioning: ['处理提示词'],
   vae_decode: ['解码', SAMPLING],
   encoding: ['编码', 0.95],
 }

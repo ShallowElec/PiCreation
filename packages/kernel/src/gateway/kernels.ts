@@ -310,10 +310,9 @@ export class Kernels {
     // The server holds no more kernels than it may at any moment. The project's kernel before, stopped by this gateway
     // or left by one before it, saves to the folder until it exits.
     const before = Promise.all([freed, this.#stopping.get(id)]).then(() => true)
-    while (!(await Promise.race([before, delay(LOCK_POLL_MS, false)])))
-      if (this.#now() >= until) return this.#fail(kernel, `上一个内核没有在 ${START_MS / 1000} 秒内退出`)
+    while (!(await Promise.race([before, delay(LOCK_POLL_MS, false)]))) if (this.#now() >= until) return this.#fail(kernel, '项目关闭超时')
     while (await dataFolderHeld(data)) {
-      if (this.#now() >= until) return this.#fail(kernel, `${data} 仍被另一个内核占用`)
+      if (this.#now() >= until) return this.#fail(kernel, `${data} 被另一个进程占用`)
       await delay(LOCK_POLL_MS)
     }
     if (this.#closed || this.#kernels.get(id) !== kernel) return kernel.started.resolve()
@@ -359,7 +358,7 @@ export class Kernels {
         })
     const late = setTimeout(() => {
       if (kernel.state.phase !== 'starting') return
-      this.#fail(kernel, `内核没有在 ${START_MS / 1000} 秒内准备好${kernel.lastLine && `：${kernel.lastLine}`}`)
+      this.#fail(kernel, `项目启动超时${kernel.lastLine && `：${kernel.lastLine}`}`)
       child.kill('SIGTERM')
     }, START_MS)
     child.on('message', (report: KernelReport) => {
@@ -401,9 +400,9 @@ export class Kernels {
     child.on('error', (error) => this.#o.log(`the kernel of project ${id}: ${error.message}`))
     child.once('exit', (code, signal) => {
       clearTimeout(late)
-      for (const waiting of kernel.waiting.values()) waiting.reject(new KernelError('unavailable', '这个项目的内核已经退出'))
+      for (const waiting of kernel.waiting.values()) waiting.reject(new KernelError('unavailable', '项目已停止运行：重新打开'))
       kernel.waiting.clear()
-      if (kernel.state.phase === 'starting') this.#fail(kernel, kernel.lastLine || `内核退出了（${code ?? signal}）`)
+      if (kernel.state.phase === 'starting') this.#fail(kernel, kernel.lastLine || `项目已停止运行（${code ?? signal}）`)
       else if (kernel.state.phase === 'ready' && this.#kernels.get(id) === kernel) {
         // It went on its own: the next request starts it again.
         this.#kernels.delete(id)

@@ -32,7 +32,7 @@ export function sharingHandlers(o: SharingOptions): Pick<GatewayHandlers, Sharin
     const project = o.projects.get(id)
     const role = project && roleIn(project, account.id)
     if (!project || role === undefined) throw new KernelError('not-found', NO_PROJECT)
-    if (role !== 'owner') throw new KernelError('forbidden', `只有项目的主人${nameOf(project.owner)}能管理共享`)
+    if (role !== 'owner') throw new KernelError('forbidden', `只有项目所有者${nameOf(project.owner)}能管理共享`)
     return project
   }
   /** Tells what serves `project` that `account`'s rights in it changed; with `closed`, that they have none left. */

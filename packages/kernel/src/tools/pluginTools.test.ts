@@ -227,7 +227,7 @@ describe('PluginTools', () => {
 
   it.each<[string, Effect, AskAnswer['action'], string, Cost[]]>([
     ['as the calling agent’s, once the person agrees', 'run', 'accept', 'spent', [yuan(0.6)]],
-    ['as nothing when the person declines', 'run', 'decline', '没有生成配音：没有同意这笔花费', []],
+    ['as nothing when the person declines', 'run', 'decline', '未生成配音：没有同意这笔花费', []],
     ['as nothing for a tool that may not spend', 'edit', 'accept', 'paint_dub is not a run tool', []],
   ])('puts what a plugin tool spends through the budget gate %s', async (_, effect, answer, said, ledger) => {
     let spent = false

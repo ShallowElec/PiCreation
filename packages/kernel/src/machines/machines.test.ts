@@ -1199,7 +1199,7 @@ it('waits while the connection is gone, then picks the run up from the events it
   await ended(jobOf(await ran.handed))
   relay.restore()
   await done
-  expect(ran.phases).toContain('连接中断，任务在远程继续')
+  expect(ran.phases).toContain(AWAY)
   expect(ran.made).toHaveLength(1)
 })
 

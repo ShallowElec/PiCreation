@@ -1,10 +1,10 @@
 {
   "schemaVersion": 2,
   "id": "picreation.steps-video",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "Apache-2.0",
   "name": "视频编辑",
-  "description": "视频编辑步骤：剪切、插帧、放大、续写、配乐和配音。",
+  "description": "视频编辑步骤：修剪、补帧、放大、延长、音效和配音。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/steps-video",
   "engines": { "@picreation/plugin-api": "^0.6.0" },
@@ -13,7 +13,7 @@
     "editSteps": [
       {
         "id": "trim",
-        "name": "剪切",
+        "name": "修剪",
         "description": "只保留视频里两个时间点之间的部分",
         "hue": 30,
         "version": 1,
@@ -27,7 +27,7 @@
       },
       {
         "id": "interpolate",
-        "name": "插帧",
+        "name": "补帧",
         "description": "在帧之间补出新的帧，让动作更流畅",
         "hue": 190,
         "version": 1,
@@ -69,14 +69,14 @@
       },
       {
         "id": "extend",
-        "name": "续写",
-        "description": "让视频按描述继续播几秒",
+        "name": "延长",
+        "description": "按提示词把视频延长几秒",
         "hue": 130,
         "version": 1,
         "media": ["video"],
         "needs": ["video-extend"],
         "settings": {
-          "prompt": { "type": "text", "title": "接下来", "placeholder": "留空则顺着画面继续" },
+          "prompt": { "type": "text", "title": "延长内容", "placeholder": "留空则顺着画面继续" },
           "seconds": {
             "type": "choice",
             "title": "时长",
@@ -93,14 +93,14 @@
       },
       {
         "id": "soundtrack",
-        "name": "配乐",
+        "name": "音效",
         "description": "按画面配上音效或音乐",
         "hue": 320,
         "version": 1,
         "media": ["video"],
         "needs": ["video-to-audio"],
         "settings": {
-          "prompt": { "type": "text", "title": "声音描述", "placeholder": "例如：海浪和远处的汽笛" },
+          "prompt": { "type": "text", "title": "音效提示词", "placeholder": "例如：海浪和远处的汽笛" },
           "keep": { "type": "boolean", "title": "保留原声", "description": "原声降低 6 dB 后与新的声音混合；关闭则只留新的声音" }
         },
         "defaults": { "prompt": "", "keep": true },

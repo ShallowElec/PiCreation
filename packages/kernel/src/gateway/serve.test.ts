@@ -84,7 +84,7 @@ async function stop(gateway: Gateway): Promise<void> {
 /** The owner's invite as `owner-invite.txt` gives it: the link and the code. */
 async function ownerInvite(): Promise<{ link: string; code: string }> {
   const text = await readFile(join(root, OWNER_INVITE), 'utf8')
-  return { link: /链接\s+(\S+)/.exec(text)![1]!, code: /验证码\s+(\d{6})/.exec(text)![1]! }
+  return { link: /链接\s+(\S+)/.exec(text)![1]!, code: /邀请码\s+(\d{6})/.exec(text)![1]! }
 }
 
 /** Posts the invite page's form, as a browser on the gateway's page does. */
@@ -111,7 +111,7 @@ describe('the gateway', () => {
     printed = []
     await start()
     expect(await readFile(join(root, OWNER_INVITE), 'utf8')).toBe(first)
-    expect(printed.join('\n')).not.toContain('验证码')
+    expect(printed.join('\n')).not.toContain('邀请码')
     expect(await accounts()).toHaveLength(1)
   })
 
@@ -393,12 +393,12 @@ describe("the gateway's projects", () => {
     const failed = await vi.waitFor(
       async () => {
         const text = await (await get(url, `/p/${b}/`, cookie, PAGE)).text()
-        if (!text.includes('项目没能打开')) throw new Error('still starting')
+        if (!text.includes('无法打开项目')) throw new Error('still starting')
         return text
       },
       { timeout: 4_000, interval: 50 },
     )
-    expect(failed).toContain('上一个内核没有在 30 秒内退出')
+    expect(failed).toContain('项目关闭超时')
     // The hung kernel is killed a minute after it was told to stop, and only then can the gateway close.
     vi.advanceTimersByTime(MINUTE)
   })
@@ -436,7 +436,7 @@ describe("the gateway's projects", () => {
     const failed = await vi.waitFor(
       async () => {
         const text = await (await get(url, `/p/${ids[0]}/`, cookie, PAGE)).text()
-        if (!text.includes('项目没能打开')) throw new Error('still starting')
+        if (!text.includes('无法打开项目')) throw new Error('still starting')
         return text
       },
       { timeout: 4_000, interval: 50 },
@@ -899,7 +899,7 @@ describe('uploads in parts', () => {
   })
 
   it.each([
-    ['project file', 'projects/import', 65, '项目包超过 4 GB'],
+    ['project file', 'projects/import', 65, '项目文件超过 4 GB'],
     ['picture', 'assets', 65, '图片超过 4 GB'],
     ['plugin archive', 'plugin-archive', 5, '插件包超过 256 MB'],
   ])('refuses a %s of more parts than the kernel takes as it refuses one sent whole', async (_, to, count, error) => {

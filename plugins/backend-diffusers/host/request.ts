@@ -47,9 +47,9 @@ export function videoCall(r: GenerateRequest, sources: Map<string, Source>, file
   const row = source?.video
   if (!source || !row) throw new Error('未找到该视频模型的文件')
   const can = (c: Capability) => row.capabilities.includes(c)
-  if (r.firstFrame && !can('image-to-video')) throw new Error('这个视频模型不能从图片开始')
-  if (!r.firstFrame && !can('text-to-video')) throw new Error('这个视频模型需要一张起始图')
-  if (r.lastFrame && !can('last-frame')) throw new Error('这个视频模型不能指定结束画面')
+  if (r.firstFrame && !can('image-to-video')) throw new Error('这个视频模型不支持首帧')
+  if (!r.firstFrame && !can('text-to-video')) throw new Error('这个视频模型需要首帧')
+  if (r.lastFrame && !can('last-frame')) throw new Error('这个视频模型不支持尾帧')
   if (r.loras.length) throw new Error('Diffusers 本地引擎的视频模型不能使用 LoRA')
   const { cls, frames, fps, width, height, flowShift } = videoShape(r, row)
   return {
@@ -80,7 +80,7 @@ function drawing(r: GenerateRequest, model: Source, sources: Map<string, Source>
     const lora = sources.get(l.id)
     if (!lora) throw new Error('未找到 LoRA 的文件')
     if (lora.architecture !== loraFamily(model.architecture))
-      throw new Error(`LoRA ${basename(lora.path)} 与模型不是同一系列，不能一起使用`)
+      throw new Error(`LoRA ${basename(lora.path)} 与模型的基础模型不同，不能一起使用`)
     return { path: lora.path, strength: l.strength }
   })
   return {
@@ -189,6 +189,6 @@ function explain(code: string, message: string): string {
   if (code === 'model') return `无法加载模型：${message}`
   if (code === 'lora') return `无法加载 LoRA：${message}`
   if (code === 'encode') return `无法编码视频：${message}`
-  if (code === 'no_gpu') return 'PyTorch 无法使用显卡：请检查 NVIDIA 驱动，或在「设置 › 运行环境」中修复「Diffusers 运行环境」'
+  if (code === 'no_gpu') return 'PyTorch 无法使用显卡：检查 NVIDIA 驱动，或在「引擎与平台」中修复「Diffusers 运行环境」'
   return message
 }

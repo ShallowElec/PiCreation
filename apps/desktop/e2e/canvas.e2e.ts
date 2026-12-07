@@ -354,7 +354,7 @@ test('double-clicking a picture outside its media edits it on its own: a step on
     await picture.locator('.card2d-title').dblclick()
     await expect(window.getByRole('list', { name: '编辑步骤' })).toBeVisible()
     await window.locator('.timeline .chip').click()
-    await window.getByRole('menuitemradio', { name: '裁剪和调色' }).click()
+    await window.getByRole('menuitemradio', { name: '裁剪与调整' }).click()
     await window.getByRole('radio', { name: '顺时针 90°' }).click()
     await window.getByRole('button', { name: '运行 1 个步骤' }).click()
     await expect(window.locator('.step-panel .bar-status')).toHaveText('已是最新')
@@ -380,7 +380,7 @@ test("a picture's bar opens it to edit as a double-click does, and its edit view
     await window.locator('.bar').getByRole('button', { name: /^编辑/ }).click()
     await expect(window.getByRole('list', { name: '编辑步骤' })).toBeVisible()
     await window.locator('.timeline .chip').click()
-    await window.getByRole('menuitemradio', { name: '裁剪和调色' }).click()
+    await window.getByRole('menuitemradio', { name: '裁剪与调整' }).click()
     await expect(window.locator('.step-panel')).toBeVisible()
     // The bar's 运行于 chip says where the model runs; it runs nothing.
     await expect(window.getByRole('button', { name: /^运行(?!于)/ })).toHaveCount(1)
@@ -397,7 +397,7 @@ test("the edit timeline keeps left of the step's settings, which would otherwise
     const picture = node(window, '灯塔')
     await expect(picture.locator('.card2d-state')).toHaveCount(0)
     await picture.locator('.card2d-title').dblclick()
-    for (const name of ['放大', '裁剪和调色']) {
+    for (const name of ['放大', '裁剪与调整']) {
       await window.locator('.timeline .chip').click()
       await window.getByRole('menuitemradio', { name }).click()
     }
@@ -422,12 +422,12 @@ test('dragging a step card before another reorders the steps and undo puts them 
     const picture = node(window, '灯塔')
     await expect(picture.locator('.card2d-state')).toHaveCount(0)
     await picture.locator('.card2d-title').dblclick()
-    for (const name of ['放大', '裁剪和调色', '扩图']) {
+    for (const name of ['放大', '裁剪与调整', '扩图']) {
       await window.locator('.timeline .chip').click()
       await window.getByRole('menuitemradio', { name }).click()
     }
     const names = window.locator('.timeline-steps .step-card:not(.base) .step-name')
-    await expect(names).toHaveText(['放大', '裁剪和调色', '扩图'])
+    await expect(names).toHaveText(['放大', '裁剪与调整', '扩图'])
     const faces = window.locator('.timeline-steps .step-face')
     const third = await faces.nth(2).boundingBox()
     const first = await faces.nth(0).boundingBox()
@@ -436,9 +436,9 @@ test('dragging a step card before another reorders the steps and undo puts them 
     await window.mouse.down()
     await window.mouse.move(first.x + first.width / 4, first.y + first.height / 2, { steps: 8 })
     await window.mouse.up()
-    await expect(names).toHaveText(['扩图', '放大', '裁剪和调色'])
+    await expect(names).toHaveText(['扩图', '放大', '裁剪与调整'])
     await window.keyboard.press('Control+z')
-    await expect(names).toHaveText(['放大', '裁剪和调色', '扩图'])
+    await expect(names).toHaveText(['放大', '裁剪与调整', '扩图'])
   } finally {
     await app.close()
   }
@@ -617,7 +617,7 @@ test('a redraw that makes three variants shows the first, a click shows another 
     await click(0.5, 0.5)
     await expect(status).toHaveText('参数已更改，运行后更新')
     const panel = window.locator('.step-panel')
-    await panel.locator('.field', { hasText: '张数' }).getByRole('radio', { name: '3' }).click()
+    await panel.locator('.field', { hasText: '数量' }).getByRole('radio', { name: '3' }).click()
     await window.getByRole('button', { name: '运行 1 个步骤' }).click()
     await expect(status).toHaveText('已是最新', { timeout: 15_000 })
     const variants = panel.getByRole('radiogroup', { name: '变体' }).getByRole('radio')
@@ -634,7 +634,7 @@ test('a redraw that makes three variants shows the first, a click shows another 
     await expect.poll(checked).toEqual([false, true, false])
     // → in another control of the panel is that control's own: the undo that follows takes back the → above, not a
     // choice made by this one.
-    await panel.locator('.field', { hasText: '张数' }).getByRole('radio', { name: '3' }).focus()
+    await panel.locator('.field', { hasText: '数量' }).getByRole('radio', { name: '3' }).focus()
     await window.keyboard.press('ArrowRight')
     await window.keyboard.press('Control+z')
     await expect.poll(checked).toEqual([true, false, false])

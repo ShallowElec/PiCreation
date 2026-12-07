@@ -53,11 +53,11 @@ async function answerInTab(tabId: number, rule: SiteShellRule, url: string): Pro
   if (!onHosts(url, rule.hosts)) throw new Error(`${host} 不是 ${rule.name} 的地址`)
   const [injection] = await chrome.scripting.executeScript({ target: { tabId }, func: fetchInTab, args: [url, SITE_ANSWER_LIMIT] })
   const read = injection?.result
-  if (!read) throw new Error(`没能在这个页面里读取 ${host}`)
-  if ('error' in read) throw new Error(`没能读取 ${host}：${read.error}`)
+  if (!read) throw new Error(`无法读取 ${host}`)
+  if ('error' in read) throw new Error(`无法读取 ${host}：${read.error}`)
   return siteAnswer(new Response(read.text, { status: read.status }), (status) => {
     const hint = status === 401 || status === 403 ? '，可能需要先登录' : ''
-    return new Error(`${host} 回答 HTTP ${status}${hint}`)
+    return new Error(`${host} 拒绝访问${hint}（状态码 ${status}）`)
   })
 }
 

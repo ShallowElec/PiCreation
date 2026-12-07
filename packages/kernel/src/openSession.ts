@@ -94,7 +94,7 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
       llmSpent: (total) => emit('llmSpent', total),
       error: (error) => {
         logs.add('kernel', 'error', `could not save the project: ${error instanceof Error ? error.message : String(error)}`)
-        emit('error', `没能保存项目：${error instanceof Error ? error.message : String(error)}`)
+        emit('error', `项目保存失败：${error instanceof Error ? error.message : String(error)}`)
       },
     },
     randomUUID,

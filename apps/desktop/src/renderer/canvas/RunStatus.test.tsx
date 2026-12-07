@@ -167,28 +167,28 @@ function shown(state: MachineState, billed: boolean, phase = AWAY) {
 }
 
 it.each<[string, MachineState, boolean, string[], string[], string?]>([
-  ['connected shows how far it is', { state: 'connected' }, true, ['生成中 40%'], ['连接中断', '仍在计费']],
+  ['connected shows how far it is', { state: 'connected' }, true, ['生成中 40%'], ['已断开', '仍在计费']],
   [
     'lost says the job goes on there, how often and when it is tried again',
     { state: 'lost', retries: 2, retryAt: NOW + 8000 },
     false,
-    ['连接中断，任务在远程继续', '已重试2 次', '下次8 秒后', '机房'],
+    [AWAY, '已重试2 次', '下次8 秒后', '机房'],
     ['生成中 40%', '结果留在远程', '仍在计费'],
   ],
   [
     'lost and billed by the time says too that its results wait there and the time is still paid for',
     { state: 'lost', retries: 0, retryAt: NOW + 1000 },
     true,
-    ['连接中断，任务在远程继续', '下次1 秒后', '结果留在远程', '仍在计费'],
+    [AWAY, '下次1 秒后', '结果留在远程', '仍在计费'],
     ['已重试'],
   ],
-  ['disconnected by the person says the job goes on there', { state: 'disconnected' }, false, ['连接中断，任务在远程继续'], ['已重试']],
+  ['disconnected by the person says the job goes on there', { state: 'disconnected' }, false, [AWAY], ['已重试']],
   [
     'lost before its submit was answered says it is submitted once the machine is back, and that the time is still paid for',
     { state: 'lost', retries: 0, retryAt: NOW + 1000 },
     true,
-    ['连接中断，连上后继续提交', '仍在计费'],
-    ['任务在远程继续', '结果留在远程'],
+    [AWAY_SUBMITTING, '仍在计费'],
+    [AWAY, '结果留在远程'],
     AWAY_SUBMITTING,
   ],
 ])('a run on a remote machine that is %s', (_, state, billed, says, not, phase) => {

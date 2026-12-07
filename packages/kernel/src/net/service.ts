@@ -311,7 +311,7 @@ export class Net {
     const response = await this.fetch(url, init)
     if (!response.ok) {
       await response.body?.cancel()
-      throw new Error(`${new URL(url).host} 回答 HTTP ${response.status}`)
+      throw new Error(`${new URL(url).host} 拒绝访问（状态码 ${response.status}）`)
     }
     return (await response.json()) as T
   }

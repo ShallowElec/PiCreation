@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "picreation.backend-diffusers",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "Apache-2.0",
   "name": "Diffusers 本地引擎",
   "description": "在本机用 Diffusers 运行模型生成图片，首次使用时按显卡推荐要下载的引擎和模型。",

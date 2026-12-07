@@ -1,10 +1,10 @@
 {
   "schemaVersion": 2,
   "id": "picreation.step-background",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "Apache-2.0",
-  "name": "去背景",
-  "description": "编辑步骤「去背景」：把图片的主体抠出来，放在透明、白色或黑色背景上。",
+  "name": "抠图",
+  "description": "编辑步骤「抠图」：把主体抠出来，放在透明、白色或黑色背景上。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/step-background",
   "engines": { "@picreation/plugin-api": "^0.6.0" },
@@ -13,7 +13,7 @@
     "editSteps": [
       {
         "id": "remove-background",
-        "name": "去背景",
+        "name": "抠图",
         "description": "把主体抠出来，背景换成透明或纯色",
         "hue": 170,
         "version": 1,

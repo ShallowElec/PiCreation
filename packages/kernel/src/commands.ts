@@ -17,7 +17,7 @@ function mergeRecipe(tx: Transaction, id: string, recipe: Record<string, unknown
  */
 const setRecipe = defineCommand({
   id: 'image.setRecipe',
-  title: '修改配方',
+  title: '修改参数',
   effect: 'edit',
   args: z.strictObject({ id: z.string(), recipe: z.record(z.string(), z.json()), name: z.string().optional() }),
   run(tx, { id, recipe, name }) {
@@ -28,7 +28,7 @@ const setRecipe = defineCommand({
 /** Changes fields of several pictures' recipes, each as `image.setRecipe` does, as one undo step: an edit of a selection. */
 const setRecipes = defineCommand({
   id: 'image.setRecipes',
-  title: '修改配方',
+  title: '修改参数',
   effect: 'edit',
   args: z.strictObject({ items: z.array(z.strictObject({ id: z.string(), recipe: z.record(z.string(), z.json()) })).min(1) }),
   run(tx, { items }) {

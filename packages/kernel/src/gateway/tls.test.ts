@@ -141,7 +141,7 @@ describe("the gateway's TLS", () => {
     const { url } = await start({ tls })
     const invite = await readFile(join(root, OWNER_INVITE), 'utf8')
     const link = new URL(/链接\s+(\S+)/.exec(invite)![1]!)
-    const code = /验证码\s+(\d{6})/.exec(invite)![1]!
+    const code = /邀请码\s+(\d{6})/.exec(invite)![1]!
     const answer = await send(new URL(link.pathname, url).href, {
       method: 'POST',
       // The origin the browser sends: the address the person opened the invite at.

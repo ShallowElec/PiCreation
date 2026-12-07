@@ -1,6 +1,6 @@
 /**
- * The video steps. 剪切 keeps the part of a video between two times, cut to the frame with the app's FFmpeg. 插帧,
- * 视频放大, 续写, 配乐 and 配音 each ask the backends for one engine task, then use FFmpeg to read what came back, to join
+ * The video steps. 修剪 keeps the part of a video between two times, cut to the frame with the app's FFmpeg. 补帧,
+ * 视频放大, 延长, 音效 and 配音 each ask the backends for one engine task, then use FFmpeg to read what came back, to join
  * a continuation to the video it continues and to put a new sound on the video.
  */
 import { join } from 'node:path'
@@ -52,7 +52,7 @@ async function made(f: Ffmpeg, file: string, ctx: StepRunContext): Promise<StepM
  */
 function fileOf(m: Made, kind: 'video' | 'sound'): string {
   const file = m.outputs.find((o) => (kind === 'video' ? o.kind === 'video' : o.kind !== 'image'))?.file
-  if (!file) throw new Error(kind === 'video' ? '后端没有给出视频' : '后端没有给出声音')
+  if (!file) throw new Error(kind === 'video' ? '引擎没有返回视频' : '引擎没有返回声音')
   return file
 }
 
@@ -62,7 +62,7 @@ function trim(context: Context): EditStepRunner {
       const { width, height, duration } = call.input
       const { start, end } = kept(rangeOf(call), duration ?? Number.POSITIVE_INFINITY)
       const length = end - start
-      if (length < SHORTEST) return { blocker: '剪切范围太短', output: { width, height }, calls: [] }
+      if (length < SHORTEST) return { blocker: '修剪范围太短', output: { width, height }, calls: [] }
       return { output: { width, height, ...(Number.isFinite(length) ? { duration: length } : {}) }, calls: [] }
     },
     async run(call, ctx) {
@@ -70,7 +70,7 @@ function trim(context: Context): EditStepRunner {
       const input = call.input.path
       const source = await probe(f, input, ctx.signal)
       const { start, end } = kept(rangeOf(call), source.duration)
-      if (end - start < SHORTEST) throw new Error('剪切范围太短')
+      if (end - start < SHORTEST) throw new Error('修剪范围太短')
       const file = join(ctx.dir, 'trimmed.mp4')
       const args = cutArgs({
         input,
@@ -192,7 +192,7 @@ function sounding(
   }
 }
 
-/** 配乐: sound made for the picture, as a description says. */
+/** 音效: sound made for the picture, as a prompt says. */
 const soundtrack = (context: Context) =>
   sounding(context, 'video-to-audio', 'scored.mp4', (call) => ({
     media: [call.input.path],

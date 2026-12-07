@@ -132,9 +132,9 @@ const verbOf = (request: SpendRequest | OutsideSpend) => (request.kind === 'spen
 /** Why a run did not start, by how its question ended. */
 const REFUSED: Record<Exclude<AskAnswer['action'], 'accept'>, string> = {
   decline: '没有同意这笔花费',
-  cancel: '询问花费时取消了',
-  timeout: '询问花费时没有人回答',
-  unavailable: '这笔花费要先经过同意，但没有打开的页面可以询问',
+  cancel: '已取消花费确认',
+  timeout: '花费确认超时',
+  unavailable: '需要确认花费，打开 PiCreation 后重试',
 }
 
 const list = (costs: Cost[]) => sumCosts(costs).map(money).join(' + ')
@@ -227,7 +227,7 @@ export class SpendGate {
   async run(request: SpendRequest | OutsideSpend, allowance?: Allowance): Promise<{ grant?: string }> {
     const verb = verbOf(request)
     if (this.#options.accountNeeded && request.account === undefined)
-      throw new KernelError('unavailable', `没有${verb}：服务器上的花费要记在一个人名下，这次没有说是谁的`)
+      throw new KernelError('unavailable', `未${verb}：没有指明花费记在谁名下`)
     const session = this.#options.session()
     const { actor, turn, account, accountName } = request
     const origin: RunOrigin = {
@@ -239,7 +239,7 @@ export class SpendGate {
     let outside: Promise<void> | undefined
     const verdict = await this.#approve(session, request, allowance, (adds, each) => {
       // The person agreed to spend on the project they were shown, not on one opened while they were asked.
-      if (this.#options.session() !== session) throw new KernelError('refused', `没有${verb}：询问期间打开了另一个项目`)
+      if (this.#options.session() !== session) throw new KernelError('refused', `未${verb}：询问期间打开了另一个项目`)
       if (request.kind === 'spend') outside = this.#spend(session, request, adds)
       else if (request.kind === 'steps') for (const node of request.nodes) session.runSteps(node, origin, each.get(node) ?? [])
       else session.runs.start(request.nodes, 'generate', origin)
@@ -320,7 +320,7 @@ export class SpendGate {
       const answer = await this.#options.ask(weighed.ask, request.signal, request.via)
       return answer.action === 'accept'
         ? approved(weighed.hold.cost, weighed)
-        : { ok: false, reason: `没有${verbOf(request)}：${REFUSED[answer.action]}` }
+        : { ok: false, reason: `未${verbOf(request)}：${REFUSED[answer.action]}` }
     } finally {
       this.#asking.delete(weighed.hold)
     }

@@ -77,14 +77,14 @@ describe('Volcengine Ark', () => {
   })
 
   it.each([
-    ['a task whose video failed moderation', { [task]: { json: refused } }, '内容未通过平台的安全审核'],
+    ['a task whose video failed moderation', { [task]: { json: refused } }, '未通过平台安全审核'],
     [
       'a description that failed moderation',
       { [`POST ${api}/contents/generations/tasks`]: { status: 400, json: sensitiveInput } },
-      '内容未通过平台的安全审核',
+      '未通过平台安全审核',
     ],
     ['an overdue account', { [`POST ${api}/contents/generations/tasks`]: { status: 403, json: overdue } }, '账户余额不足'],
-    ['a rate limit that does not lift', { [`POST ${api}/contents/generations/tasks`]: { status: 429, json: rateLimit } }, '平台的请求过多'],
+    ['a rate limit that does not lift', { [`POST ${api}/contents/generations/tasks`]: { status: 429, json: rateLimit } }, '平台请求过多'],
   ])('reports %s', async (_, routes, message) => {
     const backend = await ark({ ...tasks, ...routes })
     await expect(runOn(backend, seedance)).rejects.toThrow(message)
@@ -115,6 +115,6 @@ describe('Volcengine Ark', () => {
       ],
     })
     await expect(backend.checkKey!({ apiKey: 'good' })).resolves.toBeUndefined()
-    await expect(backend.checkKey!({ apiKey: 'bad' })).rejects.toThrow('API 密钥无效或没有权限')
+    await expect(backend.checkKey!({ apiKey: 'bad' })).rejects.toThrow('API 密钥无效或无权限')
   })
 })

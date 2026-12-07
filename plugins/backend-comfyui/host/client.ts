@@ -53,7 +53,7 @@ export class Comfy {
   async json<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
     const response = await this.#fetch(path, body, signal)
     const text = await response.text()
-    if (!response.ok) throw new Error(`ComfyUI 返回 HTTP ${response.status}：${explain(text)}`)
+    if (!response.ok) throw failure(response.status, text)
     return (text ? JSON.parse(text) : null) as T
   }
 
@@ -93,7 +93,7 @@ export class Comfy {
     const response = await this.#fetch(`/templates/${file}`, undefined, signal)
     if (response.status === 404) return null
     const text = await response.text()
-    if (!response.ok) throw new Error(`ComfyUI 返回 HTTP ${response.status}：${explain(text)}`)
+    if (!response.ok) throw failure(response.status, text)
     return JSON.parse(text) as unknown
   }
 
@@ -261,6 +261,12 @@ function imagesOf(entry: History): Image[] {
   // A workflow that saves its pictures may preview steps on the way; what it saved is what it made.
   const saved = images.filter((i) => i.type === 'output')
   return saved.length ? saved : images
+}
+
+/** A failed answer in words for the user: what ComfyUI said, then its status. */
+function failure(status: number, text: string): Error {
+  const why = explain(text)
+  return new Error(`ComfyUI 出错${why ? `：${why}` : ''}（状态码 ${status}）`)
 }
 
 /** ComfyUI's error answer in words: the message and the first node error's details. */

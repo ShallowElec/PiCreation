@@ -41,11 +41,11 @@ function kernelOrigin(address: string): string {
   const typed = address.trim()
   const url = URL.parse(/^[a-z][a-z\d+.-]*:\/\//i.test(typed) ? typed : `http://${typed}`)
   if (!url || (url.protocol !== 'http:' && url.protocol !== 'https:') || !url.hostname)
-    throw new Error('内核地址应当像 http://192.168.1.5:47600 这样')
+    throw new Error('地址格式应为 http://192.168.1.5:47600')
   return url.origin
 }
 
-export const UNREACHABLE = '请确认 PiCreation 已打开；它的端口被占用时会改用别的端口，这时按应用「连接浏览器扩展」里的新地址重新配对'
+export const UNREACHABLE = '确认 PiCreation 已打开；地址有变时按「连接浏览器扩展」里的新地址重新配对'
 
 /** The name the app lists the extension under among the paired devices. */
 const deviceName = () =>
@@ -73,11 +73,11 @@ async function post(origin: string, path: string, body: unknown, token?: string)
   try {
     answer = await response.json()
   } catch (error) {
-    if (error instanceof SyntaxError) throw new Error(`${origin} 回答的不是 PiCreation 内核的消息`, { cause: error })
+    if (error instanceof SyntaxError) throw new Error(`${origin} 不是 PiCreation`, { cause: error })
     throw error
   }
   const why = (answer as { error?: unknown } | null)?.error
-  if (!response.ok) throw new Error(typeof why === 'string' ? why : `内核回答 HTTP ${response.status}`)
+  if (!response.ok) throw new Error(typeof why === 'string' ? why : `PiCreation 出错（状态码 ${response.status}）`)
   return answer
 }
 

@@ -1,4 +1,4 @@
-// 剪切 against the FFmpeg on PATH: `pnpm --filter @picreation/plugin-steps-video test:integration`. It is not in the
+// 修剪 against the FFmpeg on PATH: `pnpm --filter @picreation/plugin-steps-video test:integration`. It is not in the
 // unit tests, which run without programs of the machine; without ffmpeg on PATH every test here is reported as skipped,
 // with why.
 import assert from 'node:assert/strict'

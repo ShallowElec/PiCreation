@@ -110,19 +110,19 @@ describe('downgrade', () => {
         ],
       },
       edge: 'first',
-      lost: ['1 个视频结果', '1 个声音结果', '1 个视频配方', '1 条首帧或尾帧连线'],
+      lost: ['1 个视频结果', '1 个声音结果', '1 组视频参数', '1 条首帧或尾帧连线'],
     },
     {
       to: 1,
       params: { recipe: { ...recipe, shift: 7, control: { ...recipe.control, adapter: 'canny' } } },
       edge: 'reference',
-      lost: ['1 个配方的 shift', '1 个配方的构图设置'],
+      lost: ['1 组参数的偏移', '1 组参数的构图设置'],
     },
     {
       to: 2,
       params: { results: [picture(1, { recipe, inputs: [], seed: 1, cost: { amount: 0.04, currency: 'USD' } })] },
       edge: 'reference',
-      lost: ['1 个费用记录'],
+      lost: ['1 条花费记录'],
     },
   ])('says what going down to format $to drops: $lost', ({ to, params, edge, lost }) => {
     const nodes = plain['document'] as { nodes: Record<string, NodeRecord> }

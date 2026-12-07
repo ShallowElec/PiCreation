@@ -116,7 +116,7 @@ describe('the AUTOMATIC1111 / Forge backend', () => {
   })
 
   it.each([
-    ['refuses the login', { 'GET /sdapi/v1/sd-models': () => 401 }, '拒绝了登录'],
+    ['refuses the login', { 'GET /sdapi/v1/sd-models': () => 401 }, '拒绝登录'],
     ['was started without --api', {}, '没有 WebUI 的 API'],
     ['has no models', { ...LISTS, 'GET /sdapi/v1/sd-models': () => [] }, 'WebUI 里没有模型'],
   ])('is not ready, and says why, when the WebUI %s', async (_, routes: Record<string, Handler>, problem) => {

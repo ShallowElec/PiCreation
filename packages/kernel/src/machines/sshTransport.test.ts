@@ -48,8 +48,8 @@ it.skipIf(process.platform === 'win32')('tries a machine it cannot reach again f
 })
 
 it.each<[string, number | null, string]>([
-  ['speaks another protocol', WORKER_PROTOCOL - 1, '服务器由 PiCreation 服务器管理，请先更新服务器'],
-  ['is not running', null, '服务器的 worker 没有在运行'],
+  ['speaks another protocol', WORKER_PROTOCOL - 1, '这台机器由服务器统一管理：更新服务器即可'],
+  ['is not running', null, '服务器的后台服务没有运行'],
 ])('never starts, uploads to or replaces a worker a server’s gateway runs that %s', async (_, protocol, said) => {
   const scripts: string[] = []
   const uploads: string[] = []
@@ -73,8 +73,8 @@ it.each<[string, number | null, string]>([
 
   await expect(transport.connect()).rejects.toThrow(said)
   expect(await transport.updates?.stale()).toBe(false)
-  await expect(transport.updates?.upload()).rejects.toThrow('服务器由 PiCreation 服务器管理，请先更新服务器')
-  await expect(transport.updates?.replace()).rejects.toThrow('服务器由 PiCreation 服务器管理，请先更新服务器')
+  await expect(transport.updates?.upload()).rejects.toThrow('这台机器由服务器统一管理：更新服务器即可')
+  await expect(transport.updates?.replace()).rejects.toThrow('这台机器由服务器统一管理：更新服务器即可')
   expect(scripts).toHaveLength(1)
   expect(uploads).toEqual([])
 })
@@ -110,7 +110,7 @@ it('starts the server again on the worker’s folder, never a worker, on a machi
     },
   )
 
-  await expect(transport.connect()).rejects.toThrow('服务器由 PiCreation 服务器管理，请先更新服务器')
+  await expect(transport.connect()).rejects.toThrow('这台机器由服务器统一管理：更新服务器即可')
   expect(ran.map((args) => args.slice(0, 2))).toEqual([
     ['/data/server-root/worker'],
     ['/data/server-root', '/data/worker-data'],

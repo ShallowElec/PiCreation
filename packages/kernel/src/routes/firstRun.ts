@@ -46,7 +46,7 @@ export function firstRunRoutes(
   async function queued(plan: Plan, ctx: CallContext): Promise<{ offer: string; group: SiteFileGroup }> {
     const { name, page } = plan.data
     const step = await calls.siteOffer(page, ctx)
-    if (!('offer' in step)) throw new KernelError('unavailable', `没有读到「${name}」的文件，请检查网络后重试`)
+    if (!('offer' in step)) throw new KernelError('unavailable', `无法读取「${name}」的文件：检查网络后重试`)
     const { offer } = step
     const group = offer.groups.find((g) => g.name === offer.card.name)
     if (!group) throw new KernelError('unavailable', `「${name}」的页面上没有完整的 diffusers 模型文件夹`)
@@ -128,7 +128,7 @@ export function firstRunRoutes(
     },
 
     async openSampleBoard(ctx) {
-      if (sampleBoard === undefined) throw new KernelError('unavailable', '这个版本没有附带示例画板')
+      if (sampleBoard === undefined) throw new KernelError('unavailable', '这个版本没有附带示例项目')
       // Unpacked as any project file is, into a folder of its own that never lands on one already there.
       return calls.importProject({ path: sampleBoard }, ctx)
     },

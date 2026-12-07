@@ -77,7 +77,7 @@ export async function undoAsking(
 function named(doc: ProjectDocument, { table, id }: Conflict): string {
   const name = (node: string) => {
     const value = doc.nodes[node]?.params.name
-    return typeof value === 'string' && value !== '' ? `「${value}」` : '未命名的图'
+    return typeof value === 'string' && value !== '' ? `「${value}」` : '未命名图片'
   }
   const edge = table === 'edges' ? doc.edges[id] : undefined
   return edge ? `${name(edge.from.node)}到${name(edge.to.node)}的连线` : name(id)

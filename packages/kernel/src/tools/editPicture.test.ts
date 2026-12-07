@@ -244,7 +244,7 @@ describe('edit_picture', () => {
   })
 
   it.each([
-    ['declines', 'decline', 'Not run: 没有运行：没有同意这笔花费', 0],
+    ['declines', 'decline', 'Not run: 未运行：没有同意这笔花费', 0],
     ['agrees', 'accept', 'r1 for p1: running', 1],
   ] as const)('running asks for permission through the run effect, and when the person %s', async (_, answer, said, ran) => {
     const { call, asked, queued } = await setup([answer])

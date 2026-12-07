@@ -97,7 +97,7 @@ export function machineOf(os: Os, devices: GpuDevice[]): Machine {
  */
 export async function latestRelease(net: PluginServices['net']): Promise<Release> {
   const response = await net.fetch(RELEASES, { headers: { accept: 'application/vnd.github+json' } })
-  if (response.status < 200 || response.status > 299) throw new Error(`GitHub 返回 HTTP ${response.status}`)
+  if (response.status < 200 || response.status > 299) throw new Error(`无法从 GitHub 获取版本：稍后重试（状态码 ${response.status}）`)
   const body = response.json<{
     tag_name: string
     assets: { name: string; browser_download_url: string; size: number; digest?: string | null }[]

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "picreation.site-huggingface",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "license": "Apache-2.0",
   "name": "Hugging Face",
   "description": "在 Hugging Face 浏览模型并直接下载到模型库，包括 Diffusers 文件夹和分片权重。",
@@ -13,7 +13,7 @@
     "credentials": {
       "token": {
         "type": "secret",
-        "title": "API 令牌",
+        "title": "访问令牌",
         "description": "下载受限或私有的模型时才需要，只读权限即可。",
         "getKeyUrl": "https://huggingface.co/settings/tokens",
         "optional": true

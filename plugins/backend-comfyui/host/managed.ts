@@ -480,7 +480,7 @@ export class Managed implements Library {
     let tag: unknown
     try {
       const answer = await this.#services.net.fetch(LATEST, { headers: { accept: 'application/vnd.github+json' } })
-      if (answer.status !== 200) throw new Error(`GitHub 返回 HTTP ${answer.status}`)
+      if (answer.status !== 200) throw new Error(`无法从 GitHub 获取版本：稍后重试（状态码 ${answer.status}）`)
       tag = answer.json<{ tag_name?: unknown }>().tag_name
       if (typeof tag !== 'string' || !TAG.test(tag)) throw new Error(`「${String(tag)}」不是 ComfyUI 的版本号`)
     } catch (error) {
@@ -519,7 +519,7 @@ export class Managed implements Library {
     // A release unpacked before, whose environment failed to install, is not downloaded again.
     const fresh = !(await exists(join(target, INSTALLED)))
     if (fresh) await this.#unpack(tag, target, signal)
-    this.#stepTo('正在安装 ComfyUI 运行环境，进度见「设置 › 运行环境」', 0.2)
+    this.#stepTo('正在安装 ComfyUI 运行环境，进度见「引擎与平台」', 0.2)
     await this.#services.python.install(ENV)
     if (tag !== RELEASE.tag) {
       this.#stepTo('正在为预览版派生运行环境', 0.6)

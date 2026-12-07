@@ -185,8 +185,8 @@ describe('Downloads', () => {
   it('fails a download whose checksum is wrong, saying why', async () => {
     const { queue } = await open()
     const id = queue.add('test', request('bad.safetensors', { sha256: 'f'.repeat(64) }))
-    await expect(queue.finished(id)).rejects.toThrow('SHA-256')
-    expect(queue.list()[0]).toMatchObject({ state: 'failed', problem: expect.stringContaining('SHA-256') })
+    await expect(queue.finished(id)).rejects.toThrow('校验失败')
+    expect(queue.list()[0]).toMatchObject({ state: 'failed', problem: expect.stringContaining('校验失败') })
   })
 
   it('starts the download of the highest priority next, and equal ones in the order asked', async () => {
@@ -561,8 +561,8 @@ describe('Downloads as pages see them', () => {
     corrupt = true
     const { queue } = await open(viaMirror)
     const id = queue.add('test', request('model.safetensors', { sha256 }))
-    await expect(queue.finished(id)).rejects.toThrow('SHA-256')
-    expect(queue.groups(dir)[0]).toMatchObject({ state: 'failed', source: '镜像', problem: expect.stringContaining('SHA-256') })
+    await expect(queue.finished(id)).rejects.toThrow('校验失败')
+    expect(queue.groups(dir)[0]).toMatchObject({ state: 'failed', source: '镜像', problem: expect.stringContaining('校验失败') })
     seen = []
     queue.resume(id)
     await queue.finished(id)
@@ -606,12 +606,12 @@ describe('Downloads as pages see them', () => {
   const errno = (message: string, code: string) => Object.assign(new Error(message), { code })
 
   it.each<[string, Error, string]>([
-    ['an HTTP status a source answered', new Error('HTTP 404'), '来源上没有这个文件（HTTP 404）'],
+    ['an HTTP status a source answered', new Error('HTTP 404'), '下载源上没有这个文件：换源重试'],
     ['a full disk', errno('ENOSPC: no space left on device, write', 'ENOSPC'), '磁盘空间不足，腾出空间后重试'],
     [
       'a connection that broke off',
       new TypeError('fetch failed', { cause: errno('read ECONNRESET', 'ECONNRESET') }),
-      '连接不上来源，请检查网络或代理后重试',
+      '无法连接下载源：检查网络或代理后重试',
     ],
     ['the downloader’s own sentence', new Error('下载地址跳转次数太多'), '下载地址跳转次数太多'],
     ['anything else, after what it is', new Error('boom'), '下载失败（boom）'],

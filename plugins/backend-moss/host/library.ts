@@ -242,7 +242,7 @@ export class MossLibrary implements Library {
     const variant = id.slice('engine:'.length)
     const release = this.#saved.release
     const asset = release?.assets.find((a) => variantOf(a.name, this.#os) === variant)
-    if (!release || !asset) throw new Error('尚未获取引擎版本列表，请先刷新')
+    if (!release || !asset) throw new Error('还没有版本列表：先刷新')
     if (!asset.sha256) throw new Error('该引擎包缺少校验值，无法安装')
     const download = await this.#hooks.downloads.enqueue({
       urls: [asset.url],
@@ -365,7 +365,7 @@ export class MossLibrary implements Library {
 
   /** Deletes an installed engine. Models are removed from the app's model library, which holds them. */
   async remove(id: string): Promise<void> {
-    if (!id.startsWith('engine:')) throw new Error('模型请在「设置 › 模型」的列表中删除')
+    if (!id.startsWith('engine:')) throw new Error('在「模型库」中删除模型')
     this.#failed.delete(id)
     const dirs = this.#engines.filter((e) => `engine:${e.variant}` === id).map((e) => e.dir)
     if (this.#saved.engine && dirs.includes(this.#saved.engine)) {
@@ -415,7 +415,7 @@ export class MossLibrary implements Library {
         `could not refresh the model list from ${CATALOG_URL}: ${error instanceof Error ? error.message : String(error)}`,
         'info',
       )
-      return '模型列表没能更新'
+      return '模型列表更新失败'
     }
   }
 
@@ -430,7 +430,7 @@ export class MossLibrary implements Library {
     } catch (error) {
       // As #checkCatalog's: GitHub's rate limit refusing the look is nothing the person has to see in the log.
       this.#hooks.log(`could not check for engine releases: ${error instanceof Error ? error.message : String(error)}`, 'info')
-      return '引擎版本没能更新'
+      return '引擎版本列表更新失败'
     }
   }
 }

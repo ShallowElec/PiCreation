@@ -18,8 +18,8 @@ import { TEXT, TEXT_OUT, textParamsSchema } from './shared/text'
 
 /** What the app's own node types hold and which lines they take; the kernel registers them before any plugin's. */
 export const APP_NODE_TYPES: NodeTypeDef[] = [
-  { type: IMAGE, name: '图', version: 1, params: imageParamsSchema, sockets: { in: sockets, out: [OUT] } },
-  { type: FRAME, name: '分组', version: 1, params: frameParamsSchema, sockets: { in: [], out: [] } },
+  { type: IMAGE, name: '图片', version: 1, params: imageParamsSchema, sockets: { in: sockets, out: [OUT] } },
+  { type: FRAME, name: '画框', version: 1, params: frameParamsSchema, sockets: { in: [], out: [] } },
   { type: TEXT, name: '文本', version: 1, params: textParamsSchema, sockets: { in: [], out: [TEXT_OUT] } },
   { type: VIEW, name: '视图', version: 1, params: viewParamsSchema, sockets: { in: [], out: [] } },
 ]
@@ -34,19 +34,19 @@ export const APP_MANIFEST: Manifest = {
     commands: [...APP_COMMANDS],
     // The runtimes runtimes.ts implements, each looked for on the machine before it is downloaded.
     components: [
-      { id: 'uv', name: 'uv', purpose: 'Python 及其软件包的安装工具，基于 Python 的插件需要此组件。' },
+      { id: 'uv', name: 'uv', purpose: 'Python 及其软件包的安装工具，基于 Python 的插件需要它。' },
       { id: 'python', name: 'Python', purpose: `运行基于 Python 的插件与工具，需要 ${MIN_PYTHON.join('.')} 或更高版本。` },
       {
         id: 'ffmpeg',
         name: 'FFmpeg',
-        purpose: `编码视频和生成视频封面，视频模型需要此组件。本机的 FFmpeg 需要 ${MIN_FFMPEG} 或更高版本。`,
+        purpose: `编码视频和生成视频封面，视频模型需要它。本机的 FFmpeg 需要 ${MIN_FFMPEG} 或更高版本。`,
         licence: '应用下载的是 FFmpeg 的 LGPL 3.0 构建（BtbN/FFmpeg-Builds），不含 GPL 组件，源代码见 ffmpeg.org。',
       },
-      { id: 'cuda-12', name: 'CUDA 12 · cuBLAS', purpose: 'GPU 矩阵运算库，使用本机 CUDA 的引擎（system-cuda 版）需要此组件。' },
-      { id: 'cuda-13', name: 'CUDA 13 · cuBLAS', purpose: 'GPU 矩阵运算库，使用本机 CUDA 的引擎（system-cuda 版）需要此组件。' },
-      { id: 'cudart-12', name: 'CUDA 12 · cudart', purpose: 'CUDA 运行库，不自带 CUDA 运行库的引擎需要此组件。' },
-      { id: 'cudnn-12', name: 'CUDA 12 · cuDNN', purpose: '神经网络的常用 GPU 运算库，PyTorch 等插件需要此组件。' },
-      { id: 'cudnn-13', name: 'CUDA 13 · cuDNN', purpose: '神经网络的常用 GPU 运算库，PyTorch 等插件需要此组件。' },
+      { id: 'cuda-12', name: 'CUDA 12 · cuBLAS', purpose: 'GPU 矩阵运算库，使用本机 CUDA 的引擎（system-cuda 版）需要它。' },
+      { id: 'cuda-13', name: 'CUDA 13 · cuBLAS', purpose: 'GPU 矩阵运算库，使用本机 CUDA 的引擎（system-cuda 版）需要它。' },
+      { id: 'cudart-12', name: 'CUDA 12 · cudart', purpose: 'CUDA 运行库，不自带 CUDA 运行库的引擎需要它。' },
+      { id: 'cudnn-12', name: 'CUDA 12 · cuDNN', purpose: '神经网络的常用 GPU 运算库，PyTorch 等插件需要它。' },
+      { id: 'cudnn-13', name: 'CUDA 13 · cuDNN', purpose: '神经网络的常用 GPU 运算库，PyTorch 等插件需要它。' },
     ],
     detailSections: [...APP_DETAIL_SECTIONS],
     keybindings: APP_KEYBINDINGS,

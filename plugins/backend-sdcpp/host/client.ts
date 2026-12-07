@@ -45,7 +45,7 @@ function reason(text: string): string {
 /** A failed job's error in words for the user; sd.cpp's message stays for the details. */
 function explain(error: Job['error']): string {
   const message = error?.message ?? '未知错误'
-  if (error?.code === 'out_of_memory') return `显存不足：请减小尺寸或缩短时长，或关闭其他占用显卡的程序后重试（${message}）`
+  if (error?.code === 'out_of_memory') return `显存不足：减小尺寸或时长后重试（${message}）`
   return `stable-diffusion.cpp 生成失败：${message}`
 }
 
@@ -111,7 +111,7 @@ export class SdClient {
       throw new Error(`无法连接 stable-diffusion.cpp 引擎：${error.message}`)
     })
     const text = await response.text()
-    if (!response.ok) throw new Error(`stable-diffusion.cpp 引擎返回 HTTP ${response.status}：${reason(text)}`)
+    if (!response.ok) throw new Error(`stable-diffusion.cpp 出错：${reason(text)}（状态码 ${response.status}）`)
     return JSON.parse(text) as T
   }
 }

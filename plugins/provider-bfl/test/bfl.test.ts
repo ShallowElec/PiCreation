@@ -85,12 +85,12 @@ describe('Black Forest Labs', () => {
   })
 
   it.each([
-    ['a moderated result', { [poll]: { json: moderated } }, '内容未通过平台的安全审核'],
+    ['a moderated result', { [poll]: { json: moderated } }, '未通过平台安全审核'],
     ['no credits left', { 'POST api.bfl.ai/v1/flux-pro-1.1': { status: 402, json: { detail: 'Insufficient credits' } } }, '账户余额不足'],
     [
       'a request it does not take',
       { 'POST api.bfl.ai/v1/flux-pro-1.1': { status: 422, json: validation } },
-      '平台拒绝了这个请求（HTTP 422）：Input should be less than or equal to 1440',
+      '平台拒绝了请求（状态码 422）：Input should be less than or equal to 1440',
     ],
   ])('reports %s', async (_, routes, message) => {
     const backend = await bfl({ ...job('flux-pro-1.1'), ...routes })
@@ -104,6 +104,6 @@ describe('Black Forest Labs', () => {
 
   it('takes the 422 it answers a malformed key with as the key refused', async () => {
     const backend = await bfl({ 'GET api.bfl.ai/v1/credits': { status: 422, json: { detail: 'Invalid API key format' } } })
-    await expect(backend.balance!({ apiKey: 'sk-invalid-test-key' })).rejects.toThrow('API 密钥无效或没有权限')
+    await expect(backend.balance!({ apiKey: 'sk-invalid-test-key' })).rejects.toThrow('API 密钥无效或无权限')
   })
 })

@@ -60,7 +60,7 @@ export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads):
       backends.info(OWNER).models,
       (kind) => steps.files(kind),
     )
-    if (found.length === 0) throw new KernelError('refused', '所选的图都还没有画面')
+    if (found.length === 0) throw new KernelError('refused', '所选图片都还没有结果')
     return found
   }
 
@@ -112,7 +112,7 @@ export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads):
       ownersOnly(ctx.principal, '创建分享链接')
       await jailed(ctx.principal, s.project.dir)
       const pictures = await picturesOf(picks)
-      if (pictures.some((p) => p.kind !== 'image')) throw new KernelError('refused', '分享链接只能分享图片，请不要选择视频')
+      if (pictures.some((p) => p.kind !== 'image')) throw new KernelError('refused', '分享链接只支持图片：取消选择视频')
       return shares.create(
         s.project.dir,
         title || s.project.name,
