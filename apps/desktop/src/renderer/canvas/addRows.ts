@@ -207,34 +207,44 @@ function topRows(s: AddSources): AddRow[] {
 /** A model that makes videos, which a new video starts with; undefined when none can run now. */
 const videoModel = (backend: BackendInfo): string | undefined => runnableModels(backend).find((m) => canMake(backend, m.id, 'video'))?.id
 
+/** A new video, with a model that makes videos; it says why it cannot be added while none can run. */
+function videoRow(backend: BackendInfo): AddRow {
+  const video = videoModel(backend)
+  return {
+    key: 'node:video',
+    section: 'nodes',
+    name: '新视频',
+    tile: 'video',
+    category: 'video',
+    ...(video ? {} : { disabled: '还没有能生成视频的模型' }),
+    action: { do: 'picture', output: 'video', ...(video ? { model: video } : {}) },
+    about: { text: '从描述或图片生成一段视频' },
+  }
+}
+
+const textRow: AddRow = {
+  key: 'node:text',
+  section: 'nodes',
+  name: '文本',
+  tile: 'text',
+  category: 'text',
+  action: { do: 'text' },
+  about: { text: '写一段描述，连到几张图的「文本」插口，它们都用它作描述' },
+}
+
+/** What the empty canvas's starters add (Starters.tsx), as the panel's rows of the same names do. */
+export const starterRows = (backend: BackendInfo): AddRow[] => [imageRow('从描述生成一张图片'), videoRow(backend), textRow, importRow]
+
 function nodeRows(s: AddSources): AddRow[] {
-  const video = videoModel(s.backend)
   const plugins = s.entries.filter((e): e is Contribution<'nodeTypes'> => e.kind === 'nodeTypes' && e.enabled && e.plugin !== APP)
   return [
     imageRow('从描述生成一张图片'),
-    {
-      key: 'node:video',
-      section: 'nodes',
-      name: '新视频',
-      tile: 'video',
-      category: 'video',
-      ...(video ? {} : { disabled: '还没有能生成视频的模型' }),
-      action: { do: 'picture', output: 'video', ...(video ? { model: video } : {}) },
-      about: { text: '从描述或图片生成一段视频' },
-    },
+    videoRow(s.backend),
     // A wire's picture feeds a picture; a text, a frame, a file or a plugin's node takes no wire.
     ...(s.from.from === 'output'
       ? []
       : [
-          {
-            key: 'node:text',
-            section: 'nodes',
-            name: '文本',
-            tile: 'text',
-            category: 'text',
-            action: { do: 'text' },
-            about: { text: '写一段描述，连到几张图的「文本」插口，它们都用它作描述' },
-          } satisfies AddRow,
+          textRow,
           {
             key: 'node:frame',
             section: 'nodes',

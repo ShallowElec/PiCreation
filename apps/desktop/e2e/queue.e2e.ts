@@ -19,8 +19,8 @@ test('cancelling a queued picture leaves the running one going', async () => {
   const app = await launch(undefined, SLOW)
   try {
     const window = await app.firstWindow()
-    await makePicture(window, [0.3, 0.4], '雾中灯塔')
-    await makePicture(window, [0.7, 0.4], '海边的小屋')
+    await makePicture(window, [0.3, 0.3], '雾中灯塔')
+    await makePicture(window, [0.7, 0.3], '海边的小屋')
     await expect(window.locator('.bar-status')).toHaveText('排队中')
 
     await openQueue(window)

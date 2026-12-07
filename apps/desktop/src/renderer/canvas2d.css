@@ -1534,6 +1534,166 @@ body,
   box-shadow: 0 8px 24px #000a;
 }
 
+/*
+ * The empty canvas's starters (canvas/Starters.tsx), in the middle of the window. They rise into place as they come; the
+ * gaps between them let presses through to the canvas, so a double-click there still makes a picture.
+ */
+.starters {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  width: min(768px, calc(100% - 144px));
+  pointer-events: none;
+  animation: starters-in var(--sr-gentle) var(--sr-drift) backwards;
+}
+
+@keyframes starters-in {
+  from {
+    translate: -50% calc(-50% + 48px);
+  }
+}
+
+:root[data-motion='off'] .starters {
+  animation: none;
+}
+
+.starters button {
+  pointer-events: auto;
+}
+
+.starters h2 {
+  margin: 0 0 4px;
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 600;
+  color: var(--sr-t1);
+}
+
+.starter-cards {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 16px;
+}
+
+.starter {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-start;
+  width: 180px;
+  height: 120px;
+  padding: 12px;
+  border: 1px solid var(--sr-field);
+  border-radius: 14px;
+  background: var(--sr-card);
+  color: var(--sr-t1);
+  font-size: 14px;
+  text-align: left;
+}
+
+.starter:hover:not([aria-disabled='true']) {
+  border-color: var(--sr-line-hi);
+}
+
+.starter[aria-disabled='true'] {
+  cursor: default;
+}
+
+.starter[aria-disabled='true'] :is(.add-tile, .starter-name) {
+  opacity: 0.45;
+}
+
+.starter .add-tile {
+  width: 32px;
+  height: 32px;
+}
+
+.starter .add-tile svg {
+  width: 18px;
+  height: 18px;
+}
+
+.starter small {
+  font-size: 12px;
+  color: var(--sr-t4);
+}
+
+.starter-add,
+.starter-sample {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 8px;
+  color: var(--sr-t2);
+  font-size: 13px;
+}
+
+.starter-add {
+  margin-top: 8px;
+  background: var(--sr-chip);
+}
+
+.starter-add:hover,
+.starter-sample:hover:not(:disabled) {
+  background: var(--sr-field);
+  color: var(--sr-t1);
+}
+
+.starter-add kbd {
+  font: inherit;
+  font-size: 11px;
+  color: var(--sr-t4);
+}
+
+.starter-hint {
+  margin: 0;
+  font-size: 13px;
+  color: var(--sr-t4);
+}
+
+/* On a phone or in a short window: smaller cards, two to a row on a phone, so the starters keep to the middle. */
+@media (width < 640px), (height < 500px) {
+  .starters,
+  .starter-cards {
+    gap: 12px;
+  }
+
+  .starters {
+    width: calc(100% - 112px);
+  }
+
+  .starter {
+    width: 120px;
+    height: 72px;
+    padding: 10px;
+  }
+
+  .starter .add-tile {
+    width: 24px;
+    height: 24px;
+  }
+
+  .starter .add-tile svg {
+    width: 14px;
+    height: 14px;
+  }
+}
+
+/* What an imported project lacks opens right of the tool rail, which is drawn over the corner's panels. */
+.corner > .import-notice {
+  left: 54px;
+  max-width: calc(100vw - 90px);
+}
+
 .corner .unfold.shown {
   padding: 3px;
   border: 1px solid var(--sr-field);

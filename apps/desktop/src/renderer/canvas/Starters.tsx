@@ -1,0 +1,87 @@
+/**
+ * The empty canvas of a page that can make pictures: 从这里开始 over the four things a board most often starts with,
+ * which add as the add panel's rows of the same names do; the add panel itself, opened under its button; the gestures
+ * that add without a button; and the sample board, when the app came with one. Presses between them reach the canvas,
+ * so a double-click anywhere still makes a picture there.
+ */
+import { useEffect, useState } from 'react'
+import * as act from '../actions'
+import { api } from '../bridge'
+import { useOpenSample } from '../firstRun/sample'
+import * as icon from '../icons'
+import { useKeyOf } from '../registry'
+import { holds, useStore, type Store } from '../store'
+import { PANEL, TILES } from './AddPanel'
+import { starterRows, type AddRow } from './addRows'
+import type { Point } from './camera'
+
+/** Whether the app came with a sample board, which does not change while it runs: asked once, again after a failure. */
+let shipped: Promise<boolean> | undefined
+const sampleShipped = () =>
+  (shipped ??= api.firstRun().then(
+    (info) => info.sampleBoard,
+    (error: unknown) => {
+      shipped = undefined
+      throw error
+    },
+  ))
+
+export function Starters({ store, pick, add }: { store: Store; pick(row: AddRow): void; add(at: Point): void }) {
+  const backend = useStore(store, (s) => s.backend)
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const keyOf = useKeyOf(store)
+  const [sample, setSample] = useState(false)
+  const opener = useOpenSample()
+  useEffect(() => {
+    let live = true
+    sampleShipped().then((has) => live && setSample(has), act.failed)
+    return () => {
+      live = false
+    }
+  }, [])
+  // A page that may only look has nothing to start.
+  if (!mayEdit) return null
+  return (
+    <div className="starters" role="region" aria-label="从这里开始">
+      <h2>从这里开始</h2>
+      <div className="starter-cards">
+        {starterRows(backend).map((row) => {
+          const Tile = TILES[row.tile]
+          return (
+            <button
+              key={row.key}
+              className={`starter tile-${row.tile}`}
+              aria-disabled={!!row.disabled}
+              aria-label={row.disabled ? `${row.name}：${row.disabled}` : row.name}
+              onClick={() => !row.disabled && pick(row)}
+            >
+              <span className="add-tile">
+                <Tile />
+              </span>
+              <span className="starter-name">{row.name}</span>
+              {row.disabled && <small>{row.disabled}</small>}
+            </button>
+          )
+        })}
+      </div>
+      <button
+        className="starter-add"
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect()
+          add({ x: r.left + r.width / 2 - PANEL.w / 2, y: r.bottom + 8 })
+        }}
+      >
+        <icon.Plus />
+        添加节点
+        <kbd>{keyOf('add')}</kbd>
+      </button>
+      <p className="starter-hint">或者双击任意处、把图片拖进来、粘贴进来</p>
+      {sample && (
+        <button className="starter-sample" disabled={opener.opening} onClick={opener.open}>
+          <icon.Sheet />
+          打开示例画板
+        </button>
+      )}
+    </div>
+  )
+}

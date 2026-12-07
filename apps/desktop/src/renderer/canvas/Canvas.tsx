@@ -772,6 +772,14 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
             prompt: FIRST_PROMPT,
           })
         }
+        starters={{
+          // In the middle of the window, as the add panel A opens does.
+          pick: (row) => {
+            const { w, h } = view.viewport
+            adding.pick({ kind: 'add', at: { x: w / 2, y: h / 2 }, world: center(), from: { from: 'canvas' } }, row, 'reference')
+          },
+          add: (at) => adding.add(at, { from: 'canvas' }, center()),
+        }}
       />
     </div>
   )

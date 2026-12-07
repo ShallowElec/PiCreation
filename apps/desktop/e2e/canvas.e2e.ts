@@ -130,8 +130,8 @@ test('a line dropped on the 底图 port of a picture feeds it in to redraw, and 
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await makePicture(window, [0.15, 0.4], '参考')
-    await makePicture(window, [0.55, 0.4], '成图')
+    await makePicture(window, [0.15, 0.3], '参考')
+    await makePicture(window, [0.55, 0.3], '成图')
     const source = node(window, '参考')
     const target = node(window, '成图')
     await expect(target).toBeVisible(TWO_RUNS)
@@ -154,7 +154,7 @@ test('double-clicking empty canvas drops an empty picture card to write and make
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await draftAt(window, [0.4, 0.4])
+    await draftAt(window, [0.4, 0.3])
     const card = window.locator('.draft-card')
     await expect(card.locator('.card2d-field')).toBeFocused()
     await expect(card.locator('.card2d-empty')).toBeVisible()
@@ -168,11 +168,61 @@ test('double-clicking empty canvas drops an empty picture card to write and make
   }
 })
 
+test('an empty canvas that can make pictures offers 从这里开始, whose 新图片 starts a picture to write', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    const starters = window.getByRole('region', { name: '从这里开始' })
+    for (const name of [/^新图片$/, /^新视频/, /^文本$/, /^导入图片…$/, /^添加节点/, /^打开示例画板$/])
+      await expect(starters.getByRole('button', { name })).toBeVisible()
+    await starters.getByRole('button', { name: '新图片', exact: true }).click()
+    await expect(window.locator('.draft-card .card2d-field')).toBeFocused()
+    await expect(starters).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('打开示例画板 on the empty canvas opens the sample board, and what it lacks shows clear of the tool rail', async () => {
+  const home = newHome()
+  mkdirSync(join(home, 'user-data'))
+  // As the first run's sample board test: no model page to read.
+  writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: ['picreation.site-huggingface'] }))
+  const app = await launch(home)
+  try {
+    const window = await app.firstWindow()
+    await window.getByRole('region', { name: '从这里开始' }).getByRole('button', { name: '打开示例画板' }).click()
+    await expect(window.locator('.node')).toHaveCount(SAMPLE_PICTURES.length)
+    await expect(window.getByText('已导入「示例画板」')).toBeVisible()
+    const notice = await window.locator('.import-notice').boundingBox()
+    const rail = await window.getByRole('navigation', { name: '工具' }).boundingBox()
+    expect(notice && rail && notice.x >= rail.x + rail.width).toBe(true)
+  } finally {
+    await app.close()
+  }
+})
+
+test('A then Enter starts a new picture with nothing written in its description', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await window.keyboard.press('a')
+    await expect(window.getByRole('dialog', { name: '添加' })).toBeVisible()
+    await window.keyboard.press('Enter')
+    const field = window.locator('.draft-card .card2d-field')
+    await expect(field).toBeFocused()
+    await expect(field).toHaveValue('')
+  } finally {
+    await app.close()
+  }
+})
+
 test('a line dropped on empty canvas starts a new picture fed by it', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await makePicture(window, [0.3, 0.4], '海')
+    await makePicture(window, [0.3, 0.3], '海')
     const source = node(window, '海')
     await source.hover()
     await source.locator('.card2d-out').hover()
@@ -211,7 +261,7 @@ test("Enter in the inspector's description sends the new description and makes t
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await makePicture(window, [0.4, 0.4], '灯塔')
+    await makePicture(window, [0.4, 0.3], '灯塔')
     await node(window, '灯塔').click()
     const inspector = inspectorOf(window)
     await inspector.getByPlaceholder('描述这张图，回车生成').fill('夜里的灯塔')
@@ -229,8 +279,8 @@ test("dragging a line's end to another socket changes what it does, and one undo
   try {
     const window = await app.firstWindow()
     // Apart, so the line runs between them, where the pointer finds it.
-    await makePicture(window, [0.15, 0.4], '参考')
-    await makePicture(window, [0.6, 0.4], '成图')
+    await makePicture(window, [0.15, 0.3], '参考')
+    await makePicture(window, [0.6, 0.3], '成图')
     const source = node(window, '参考')
     const target = node(window, '成图')
     await expect(target).toBeVisible(TWO_RUNS)
@@ -311,7 +361,7 @@ test("the edit timeline keeps left of the step's settings, which would otherwise
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await makePicture(window, [0.4, 0.4], '灯塔')
+    await makePicture(window, [0.4, 0.3], '灯塔')
     const picture = node(window, '灯塔')
     await expect(picture.locator('.card2d-state')).toHaveCount(0)
     await picture.locator('.card2d-title').dblclick()
@@ -580,7 +630,7 @@ test('opening a picture in focus chooses a card, the wheel chooses the next, and
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await makePicture(window, [0.4, 0.4], '海边')
+    await makePicture(window, [0.4, 0.3], '海边')
     await node(window, '海边').click()
     await window.keyboard.press('Enter')
     await expect(window.locator('.focus-scene.open')).toHaveCount(1)
@@ -608,7 +658,7 @@ test("an open picture's focus view fits in the window", async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await makePicture(window, [0.4, 0.4], '海边')
+    await makePicture(window, [0.4, 0.3], '海边')
     await node(window, '海边').click()
     await window.keyboard.press('Enter')
     await window.keyboard.press('Control+Enter')
@@ -633,7 +683,7 @@ test("a picture's 流程 section lists what it would run as, and shows the reque
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await makePicture(window, [0.4, 0.4], '海边')
+    await makePicture(window, [0.4, 0.3], '海边')
     await node(window, '海边').click()
     const inspector = inspectorOf(window)
     await expect(inspector.locator('.flow-name')).toHaveText(['输入', '模型', 'LoRA', '采样', '尺寸', '编辑步骤', '输出'])
@@ -762,8 +812,8 @@ test('zoomed out to half, a picture still offers its port, and a line dragged on
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await makePicture(window, [0.3, 0.4], '参考')
-    await makePicture(window, [0.6, 0.4], '成图')
+    await makePicture(window, [0.3, 0.3], '参考')
+    await makePicture(window, [0.6, 0.3], '成图')
     const source = node(window, '参考')
     const target = node(window, '成图')
     await expect(target).toBeVisible(TWO_RUNS)
@@ -793,7 +843,7 @@ test('settings open from the star, keep a change after a restart, and leave with
   try {
     const window = await first.firstWindow()
     // On a board with pictures the stars stay away until the setting asks for them always.
-    await makePicture(window, [0.4, 0.5], '灯塔')
+    await makePicture(window, [0.4, 0.3], '灯塔')
     await expect(node(window, '灯塔')).toBeVisible()
     await expect(window.locator('canvas.sky')).toBeHidden()
     await window.getByRole('button', { name: '地方' }).click()
@@ -846,7 +896,7 @@ test('copy and paste brings a picture back next to the pointer, and one undo tak
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await makePicture(window, [0.3, 0.4], '复制我')
+    await makePicture(window, [0.3, 0.3], '复制我')
     await node(window, '复制我').click()
     await window.keyboard.press('Control+c')
     await window.mouse.move(700, 300)

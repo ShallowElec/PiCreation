@@ -157,7 +157,7 @@ test('the library moves with the camera, and Escape flies back to where the proj
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await makePicture(window, [0.4, 0.4], '雾中灯塔')
+    await makePicture(window, [0.4, 0.3], '雾中灯塔')
     await window.keyboard.press('Escape')
     const before = await still(node(window, '雾中灯塔'))
 
@@ -264,7 +264,7 @@ test('asking for the library again on the way back keeps it, and Escape still re
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await makePicture(window, [0.4, 0.4], '雾中灯塔')
+    await makePicture(window, [0.4, 0.3], '雾中灯塔')
     await window.keyboard.press('Escape')
     const before = await still(node(window, '雾中灯塔'))
 

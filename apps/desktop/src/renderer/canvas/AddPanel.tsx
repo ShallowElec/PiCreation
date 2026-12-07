@@ -20,7 +20,8 @@ export const PANEL = { w: 340, h: 460 }
 const CARD_W = 260
 const GAP = 8
 
-const TILES: Record<AddRow['tile'], () => ReactNode> = {
+/** What each kind of row is drawn as in its tinted tile, here and on the empty canvas's starters. */
+export const TILES: Record<AddRow['tile'], () => ReactNode> = {
   image: icon.Picture,
   video: icon.Film,
   text: icon.Text,
