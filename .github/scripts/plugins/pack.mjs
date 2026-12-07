@@ -27,6 +27,9 @@ const STAMP = new Date(1980, 0, 1)
  * leaves out as well (apps/desktop/electron-builder.yml). */
 const LEFT_OUT = new Set(['node_modules', 'tsconfig.json', 'package.json'])
 const ID = /^[a-z0-9-]+\.[a-z0-9-]+$/
+/** The demo backend tests make pictures with, which the kernel withholds outside tests (FAKE_PLUGIN in kernel.ts): a
+ * user who installed it would take its canned pictures for the app's. */
+const UNPUBLISHED = new Set(['picreation.fake-backend'])
 /** Every version, one version, or a caret range: what the app can match without a semver library. */
 const VERSIONS = /^(\*|\^?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*))$/
 
@@ -91,6 +94,7 @@ export async function pack({ plugins, out, published, key, publicKey, baseUrl, g
   const packed = []
   for (const dir of dirs.sort()) {
     const plugin = await packPlugin(dir)
+    if (UNPUBLISHED.has(plugin.manifest.id)) continue
     if (packed.some((p) => p.manifest.id === plugin.manifest.id)) throw new Error(`${dir}: another folder has the id ${plugin.manifest.id}`)
     packed.push({ ...plugin, sha256: createHash('sha256').update(plugin.bytes).digest('hex') })
   }

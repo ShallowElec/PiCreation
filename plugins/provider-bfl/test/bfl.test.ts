@@ -101,4 +101,9 @@ describe('Black Forest Labs', () => {
     const backend = await bfl({ 'GET api.bfl.ai/v1/credits': { json: credits } })
     expect(await backend.balance!({ apiKey: 'k' })).toEqual({ amount: 12.5, currency: 'USD' })
   })
+
+  it('takes the 422 it answers a malformed key with as the key refused', async () => {
+    const backend = await bfl({ 'GET api.bfl.ai/v1/credits': { status: 422, json: { detail: 'Invalid API key format' } } })
+    await expect(backend.balance!({ apiKey: 'sk-invalid-test-key' })).rejects.toThrow('API 密钥无效或没有权限')
+  })
 })

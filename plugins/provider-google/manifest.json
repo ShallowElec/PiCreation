@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "picreation.google",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "Apache-2.0",
   "name": "Google Gemini",
   "description": "用 Google Gemini 的 Nano Banana 生成和编辑图片，用 Gemini Omni 生成带声音的视频。需要 Google AI Studio 的 API 密钥。",

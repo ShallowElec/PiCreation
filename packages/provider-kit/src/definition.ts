@@ -226,8 +226,13 @@ const providerSchema = z
      * address to use. With `put`, the answer instead has, at that path, an address the bytes are PUT to.
      */
     upload: z.strictObject({ call, url: path, put: path.optional() }).optional(),
-    /** What is left on the account: `amount` times `rate`. */
+    /** What is left on the account: `amount` times `rate`. An answer also says the platform takes the key. */
     balance: z.strictObject({ call, amount: path, rate: z.number().default(1) }).optional(),
+    /**
+     * For a platform that does not tell the balance: a call that spends nothing and is answered only for a key the
+     * platform takes, such as its list of models.
+     */
+    keyCheck: call.optional(),
   })
   .superRefine((d, ctx) => {
     for (const m of d.models)

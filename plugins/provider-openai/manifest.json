@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "picreation.openai",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "Apache-2.0",
   "name": "OpenAI",
   "description": "用 OpenAI 的 GPT Image 模型生成和编辑图片。按次付费，需要 API 密钥。",

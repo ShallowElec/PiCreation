@@ -19,4 +19,4 @@ Not settled by the docs:
 
 - Whether the 2.6 models take any size; only 1024×1024, 1536×1024 and 1024×1536, which every GPT Image model takes, are offered.
 - The code of a wrong key: the error table gives only the status, 401; `invalid_api_key` is what third-party docs show.
-- There is no balance endpoint for an ordinary API key.
+- There is no balance endpoint for an ordinary API key; a key is checked with `GET /models`, which spends nothing. A restricted key without read access to models is taken as refused there.

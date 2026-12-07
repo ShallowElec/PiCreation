@@ -88,6 +88,13 @@ it('refuses a signing key that is not the trusted one', async () => {
   await expect(packInto('out', null, other)).rejects.toThrow('PLUGIN_CATALOG_KEY')
 })
 
+it('leaves the demo backend out of the catalog', async () => {
+  const fake = JSON.stringify({ ...JSON.parse(manifest()), id: 'picreation.fake-backend', name: '演示后端' })
+  await write({ 'fake-backend/manifest.json': fake })
+  expect(await packInto('out')).toEqual([join(dir, 'out/acme.tool-1.0.0.zip')])
+  expect((await catalogOf('out')).plugins.map((p) => p.id)).toEqual(['acme.tool'])
+})
+
 it('lists each plugin with the hash and size of its archive', async () => {
   await packInto('out')
   const zip = await readFile(join(dir, 'out/acme.tool-1.0.0.zip'))

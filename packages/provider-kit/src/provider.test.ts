@@ -160,6 +160,25 @@ describe('a provider definition', () => {
     await expect(runOn(backend, { model: 'pic' })).rejects.toThrow(message)
   })
 
+  it('a key check resolves once the platform answers', async () => {
+    fake = await fakeProvider({ 'GET api.demo.test/v1/me': { json: { data: [] } } })
+    const backend = createProvider({ ...definition, keyCheck: { url: '/me' } }, {}, fake)
+    await expect(backend.checkKey!({ apiKey: 'k', region: 'world' })).resolves.toBeUndefined()
+  })
+
+  it.each([
+    [{ status: 401, json: {} }, 'API 密钥无效或没有权限，请在「引擎与平台」中检查后重试'],
+    [{ status: 400, json: { error: { message: 'API key not valid' } } }, 'API 密钥无效或没有权限，请在「引擎与平台」中检查后重试'],
+    [{ status: 422, json: { error: { message: 'Invalid API key format' } } }, 'API 密钥无效或没有权限，请在「引擎与平台」中检查后重试'],
+    [{ status: 402, json: {} }, '账户余额不足，请充值后重试'],
+    [{ status: 429, json: {} }, '平台的请求过多，暂时不接受新的请求，请稍后重试'],
+    [{ status: 503, json: {} }, '平台暂时无法处理请求（HTTP 503）'],
+  ])('a key check takes any 4xx but money and too many requests as the key refused: %j', async (reply, refusal) => {
+    fake = await fakeProvider({ 'GET api.demo.test/v1/me': reply })
+    const backend = createProvider({ ...definition, keyCheck: { url: '/me' } }, {}, fake)
+    await expect(backend.checkKey!({ apiKey: 'k', region: 'world' })).rejects.toThrow(refusal)
+  })
+
   it('refuses a request its model cannot run before calling the provider', async () => {
     const backend = await provider({})
     expect(await backend.check!({ ...base, model: 'clip', kind: 'video', duration: 7 }, {})).toEqual({

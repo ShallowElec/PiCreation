@@ -173,5 +173,6 @@
     ],
     "quota": ["AccountOverdueError", "OperationDenied.ServiceOverdue"],
     "auth": ["AuthenticationError", "InvalidAccountStatus"]
-  }
+  },
+  "keyCheck": { "url": "/models" }
 }

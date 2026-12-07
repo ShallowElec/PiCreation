@@ -103,11 +103,11 @@ export type Offers = Pick<BackendCatalog, 'vaes' | 'loras' | 'samplers' | 'sched
 export type UpdatePolicy = 'notify' | 'auto' | 'pinned'
 
 /**
- * What the last look at a platform's saved key found: the platform took it (with the balance it answered), refused it
- * (`reason` in its words), or it did not tell: it has no call that tells without spending, or the call failed for
- * another reason, such as no connection or an empty account (`reason` says which).
+ * What the last look at a platform's saved key found: the platform took it (with the balance, where it tells one),
+ * refused it (`reason` in words for the user), or it did not tell: it has no call that tells without spending, or the
+ * call failed for another reason, such as no connection or an empty account (`reason` says which).
  */
-export type KeyCheck = { state: 'valid'; balance: Cost } | { state: 'invalid'; reason: string } | { state: 'unknown'; reason?: string }
+export type KeyCheck = { state: 'valid'; balance?: Cost } | { state: 'invalid'; reason: string } | { state: 'unknown'; reason?: string }
 
 /** A backend the plugins declare, as the 引擎与平台 place shows it. */
 export interface BackendSummary {

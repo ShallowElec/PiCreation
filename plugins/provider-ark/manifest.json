@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "picreation.ark",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "Apache-2.0",
   "name": "火山方舟",
   "description": "用火山方舟的 Seedream 生成和编辑图片，用 Seedance 生成视频。按次付费，需要 API 密钥。",

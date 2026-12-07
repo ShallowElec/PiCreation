@@ -169,5 +169,6 @@
     ],
     "quota": ["payment_required"],
     "auth": ["API_KEY_INVALID", "PERMISSION_DENIED", "authentication", "permission_denied"]
-  }
+  },
+  "keyCheck": { "url": "/models", "query": { "pageSize": 1 } }
 }

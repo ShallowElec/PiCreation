@@ -128,13 +128,17 @@ function retryAfter(response: Response): number | undefined {
   return Number.isNaN(date) ? undefined : Math.max(0, (date - Date.now()) / 1000)
 }
 
-/** Sends a request and answers its JSON, or throws what went wrong in words for the user. */
+/**
+ * Sends a request and answers its JSON, or throws what went wrong in words for the user. A call `aboutKey` holds
+ * nothing but the key, such as the balance: whatever 4xx the platform refuses it with but for money or too many
+ * requests is about the key (BFL answers a malformed key with 422, Gemini a wrong one with 400).
+ */
 export async function send(
   definition: ProviderDefinition,
   transport: Transport,
   request: { url: URL; init: RequestInit },
   signal: CancelSignal,
-  progress?: (progress: Progress) => void,
+  { progress, aboutKey = false }: { progress?: (progress: Progress) => void; aboutKey?: boolean } = {},
 ): Promise<Json> {
   for (let attempt = 1; ; attempt++) {
     let response: Response
@@ -167,6 +171,7 @@ export async function send(
       await transport.wait(seconds * 1000, signal)
       continue
     }
+    if (aboutKey && status < 500) throw new Error(MESSAGES.auth)
     const detail = message ? `：${message}` : ''
     throw new Error(status >= 500 ? `平台暂时无法处理请求（HTTP ${status}）${detail}` : `平台拒绝了这个请求（HTTP ${status}）${detail}`)
   }

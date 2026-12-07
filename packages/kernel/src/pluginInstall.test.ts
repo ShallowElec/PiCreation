@@ -41,7 +41,7 @@ describe('installPlugin', () => {
 
   it.each([
     ['a manifest that does not validate', 'Not An Id', new Set<string>(), '不是能用的插件'],
-    ['the id of a built-in plugin', 'picreation.fake-backend', new Set(['picreation.fake-backend']), '内置插件'],
+    ['the id of a built-in plugin', 'picreation.fake-backend', new Set(['picreation.fake-backend']), '和应用自带的插件同名'],
   ])('refuses %s and installs nothing', async (_, id, taken, message) => {
     await plugin(join(dir, 'src'), id)
     await expect(installPlugin(join(dir, 'src'), join(dir, 'installed'), taken)).rejects.toThrow(message)

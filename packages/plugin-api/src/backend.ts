@@ -340,8 +340,13 @@ export interface Backend {
    * such a request run again from the start.
    */
   resume?(request: GenerateRequest, state: JobState, job: JobContext): Promise<Made>
-  /** What is left on the account, when the provider tells. */
+  /** What is left on the account, when the provider tells; an answer also says the provider takes `credentials`. */
   balance?(credentials: Credentials): Promise<Cost>
+  /**
+   * Asks a provider that does not tell the balance whether it takes `credentials`, spending nothing. Resolves when it
+   * does; rejects with the provider's refusal, in words for the user, or with why it could not be asked.
+   */
+  checkKey?(credentials: Credentials): Promise<void>
   /**
    * What `generate` would send for `request`, without sending anything or uploading its files; it is shown read-only.
    * A backend whose requests are no more than the request itself leaves it out.

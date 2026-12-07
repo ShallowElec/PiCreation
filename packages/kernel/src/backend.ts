@@ -145,6 +145,8 @@ export interface BackendCalls {
   describe(backend: string, request: GenerateRequest): Promise<RequestDescription | null>
   generate(backend: string, request: GenerateRequest, call: Call): Promise<Made>
   balance(backend: string, credentials: Credentials): Promise<Cost | null>
+  /** Whether the backend could ask its provider about `credentials` and was told they are taken; see Backend.checkKey. */
+  checkKey?(backend: string, credentials: Credentials): Promise<boolean>
   libraryCall(backend: string, method: LibraryMethod, args: unknown[]): Promise<void>
   /**
    * The kernel has kept what the request it handed over as `state` made, so whoever ran it may let its files go: a
@@ -445,6 +447,7 @@ export class Backends {
     describe: (backend, request) => this.#to(backend).describe(backend, this.#inOwnIds(backend, request)),
     generate: (backend, request, call) => this.#to(backend).generate(backend, this.#inOwnIds(backend, request), call),
     balance: (backend, credentials) => this.#to(backend).balance(backend, credentials),
+    checkKey: async (backend, credentials) => (await this.#to(backend).checkKey?.(backend, credentials)) ?? false,
     libraryCall: (backend, method, args) => this.#to(backend).libraryCall(backend, method, args),
     taken: async (backend, state) => this.#to(backend).taken?.(backend, state),
   }
@@ -950,8 +953,8 @@ export class Backends {
   }
 
   /**
-   * Asks `backend`'s platform whether it takes the key `account` saved for its plugin, through the balance call, which
-   * spends nothing; what it found shows with the backend on their pages until their credentials change. Only the
+   * Asks `backend`'s platform whether it takes the key `account` saved for its plugin, through the balance call or,
+   * where the platform does not tell the balance, its key check, both of which spend nothing; what it found shows with the backend on their pages until their credentials change. Only the
    * platform refusing the key makes it invalid: no connection, too many requests or an empty account say nothing of the
    * key. The key is masked out of the reason, as a platform's answer can echo it and the reason is shown.
    */
@@ -963,7 +966,8 @@ export class Backends {
     let check: KeyCheck
     try {
       const balance = await this.#calls.balance(backend, values)
-      check = balance ? { state: 'valid', balance } : { state: 'unknown' }
+      if (balance) check = { state: 'valid', balance }
+      else check = (await this.#calls.checkKey?.(backend, values)) ? { state: 'valid' } : { state: 'unknown' }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       const reason = masked(message, Object.values(values))

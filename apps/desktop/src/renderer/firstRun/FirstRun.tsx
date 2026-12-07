@@ -30,7 +30,10 @@ export function FirstRun({ store, onFirstPicture, onDone }: { store: Store; onFi
   const [stage, setStage] = useState<Stage>(CHOOSE)
   const [opening, setOpening] = useState(false)
   const { cloud, local, made } = factsOf(backend, doc)
-
+  // 推荐 goes to this machine only where a plan fits it or a model runs here already; elsewhere it can do little, and
+  // the cloud is the way to take. Neither is named until the machine has been looked at, so the tag does not move.
+  const known = lookup !== undefined && !(lookup instanceof Error)
+  const localFits = local || (known && lookup.plans.length > 0)
   useEffect(() => {
     let live = true
     api.firstRun().then(
@@ -100,8 +103,8 @@ export function FirstRun({ store, onFirstPicture, onDone }: { store: Store; onFi
         </header>
       )}
       <div className="first-run-paths">
-        <CloudPath store={store} />
-        {!member && <LocalPath store={store} lookup={lookup} recheck={recheck} />}
+        <CloudPath store={store} recommended={!member && known && !localFits} />
+        {!member && <LocalPath store={store} lookup={lookup} recheck={recheck} recommended={localFits} />}
         {!member && <FoundPath store={store} lookup={lookup} />}
       </div>
       <div className="first-run-foot">

@@ -481,7 +481,10 @@ export function RunGo({
   )
 }
 
-/** Why a new picture cannot be made, what its run button says instead of its estimate, and where its fix is. */
+/**
+ * Why a new picture cannot be made, what its run button says instead of its estimate, which names the way forward
+ * rather than what is missing, and where that is.
+ */
 interface DraftBlocker extends PlaceBlocker {
   label: string
 }
@@ -493,7 +496,7 @@ interface DraftBlocker extends PlaceBlocker {
 export function draftBlocker(info: BackendInfo, recipe: Recipe): DraftBlocker | null {
   if (info.starting) return null
   if (!runnableModels(info).length)
-    return { reason: '还没有可用的模型：请在「引擎与平台」中安装引擎，或接入云端平台', label: '没有可用的模型', fix: 'engine' }
+    return { reason: '还没有可用的模型：请在「引擎与平台」中安装引擎，或接入云端平台', label: '添加模型', fix: 'engine' }
   const blocked = runBlocker(info, recipe.model)
   return blocked && { ...blocked, label: BLOCKED[blocked.fix] }
 }

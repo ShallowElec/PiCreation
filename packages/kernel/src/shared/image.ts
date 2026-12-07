@@ -508,8 +508,8 @@ export function defaultRecipe(
   }
 }
 
-/** Whether a backend can run now: it is ready and has every credential it needs. */
-const canRun = (b: Pick<BackendSummary, 'ready' | 'missing'>): boolean => b.ready && !b.missing
+/** Whether a backend can run now: it is ready and has every credential it needs, and its platform did not refuse the key. */
+const canRun = (b: Pick<BackendSummary, 'ready' | 'missing' | 'key'>): boolean => b.ready && !b.missing && b.key?.state !== 'invalid'
 
 /** The models of `info` that can run now: the backend that runs each can. */
 export const runnableModels = <M extends { backend: string }>(info: { models: M[] } & Pick<BackendInfo, 'backends'>): M[] =>

@@ -61,6 +61,10 @@ interface Machine {
   getKeyUrl?: string
   /** The page is a server's, and the person on it is its owner or a member. */
   role?: 'owner' | 'member'
+  /** The machine has no NVIDIA GPU, so no plan fits it. */
+  noGpu?: boolean
+  /** An engine of this machine's that offers builds, such as one that runs on the CPU. */
+  engine?: Partial<BackendSummary>
 }
 
 /**
@@ -79,12 +83,15 @@ function firstRun({
   sampleBoard = true,
   getKeyUrl,
   role,
+  noGpu = false,
+  engine,
 }: Machine = {}) {
   const [recommended] = INFO.plans
   const others = alternatives.map(({ name, vramGb }) => ({ ...recommended!, id: `diffusers/${name}`, vramGb, model: { name, page: '' } }))
+  const { gpu: _gpu, ...noNvidia } = INFO
   vi.spyOn(api, 'firstRun').mockResolvedValue({
-    ...INFO,
-    plans: [...INFO.plans, ...others],
+    ...(noGpu ? noNvidia : INFO),
+    plans: noGpu ? [] : [...INFO.plans, ...others],
     disk: { ...INFO.disk, ...(free === undefined ? {} : { freeBytes: free }) },
     sampleBoard,
   })
@@ -105,6 +112,7 @@ function firstRun({
         { id: 'local', ready: local.length > 0 },
         { id: 'cloud', ready: true, cloud: true, missing: 'API 密钥', name: '云', plugin: 'cloud', ...platform },
         { id: 'starting', ready: false },
+        ...(engine ? [{ id: 'engine', name: '小引擎', plugin: 'engine', ready: false, ...engine }] : []),
       ],
     },
     app: { projects: '/data/projects' },
@@ -258,6 +266,65 @@ it('a key the platform refused says why and asks for another, and the map waits 
   expect(page.text()).toContain('密钥无效')
   expect(page.text()).toContain('平台说：密钥不存在')
   expect(page.text()).not.toContain('双击任意处')
+})
+
+it('a key saved before the map showed is asked about, and the map waits for the answer before it calls the cloud ready', async () => {
+  const check = vi.spyOn(api, 'checkKey').mockReturnValue(new Promise(() => {}))
+  const page = mount(<FirstRun store={firstRun({ platform: { missing: undefined } })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect(check).toHaveBeenCalledWith('cloud')
+  expect(page.text()).toContain('正在检查')
+  expect(page.text()).not.toContain('双击任意处')
+})
+
+it('a saved key can be replaced or cleared on the map, and the platform’s key page stays linked', async () => {
+  const save = vi.spyOn(api, 'saveCredential').mockResolvedValue(undefined)
+  vi.spyOn(api, 'checkKey').mockResolvedValue({ state: 'unknown' })
+  const platform = { missing: undefined, key: { state: 'unknown' as const } }
+  const page = mount(
+    <FirstRun store={firstRun({ platform, getKeyUrl: 'https://cloud.example/keys' })} onFirstPicture={none} onDone={none} />,
+  )
+  await page.settle()
+  expect(page.links()).toContainEqual({ name: '获取密钥', href: 'https://cloud.example/keys' })
+  await page.click('更换密钥')
+  await page.type('云的API 密钥', 'sk-2')
+  await page.press('云的API 密钥', 'Enter')
+  expect(save).toHaveBeenCalledWith('cloud', 'apiKey', 'sk-2')
+  await page.click('清除密钥')
+  expect(save).toHaveBeenLastCalledWith('cloud', 'apiKey', '')
+})
+
+it.each([
+  ['this machine where a plan fits it', {}, '在本机运行推荐'],
+  ['the cloud on a machine without an NVIDIA GPU', { noGpu: true }, '用云端推荐'],
+])('recommends %s', async (_, machine, said) => {
+  const page = mount(<FirstRun store={firstRun(machine)} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect(page.text()).toContain(said)
+  expect(page.text().match(/推荐/g)).toHaveLength(1)
+})
+
+it('without an NVIDIA GPU offers to install an engine that runs here all the same', async () => {
+  const call = vi.spyOn(api, 'libraryCall').mockResolvedValue(undefined)
+  const library = {
+    items: [
+      {
+        id: 'cpu',
+        kind: 'engine' as const,
+        name: 'CPU',
+        note: '只用 CPU，很慢',
+        size: 31e6,
+        state: 'available' as const,
+        recommended: true,
+      },
+    ],
+  }
+  const page = mount(<FirstRun store={firstRun({ noGpu: true, engine: { library } })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect(page.text()).toContain('没有找到 NVIDIA 显卡。可以用云端，或者装下面的引擎')
+  expect(page.text()).toContain('只用 CPU，很慢')
+  await page.click('安装引擎')
+  expect(call).toHaveBeenCalledWith('download', ['cpu'], 'engine')
 })
 
 it('使用选中的 shares only the finds left checked', async () => {

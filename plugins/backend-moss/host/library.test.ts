@@ -159,6 +159,22 @@ describe('the moss library', () => {
     await vi.waitFor(() => expect(queued.map((r) => r.file)).toEqual(files))
   })
 
+  it('says on its card, not as a warning in the log, that it could not look for a newer list or engine', async () => {
+    const levels: string[] = []
+    const hooks = {
+      downloads: { list: () => [], onProgress: () => () => {} },
+      models: { dir: join(dir, 'models'), onChange: () => () => {} },
+      gpu: { devices: () => Promise.resolve([]) },
+      net: { fetch: () => Promise.reject(new Error('HTTP 403')) },
+      log: (_: string, level: string) => levels.push(level),
+    } as unknown as LibraryHooks
+    const library = new MossLibrary(dir, hooks)
+    await library.start()
+    await library.refresh()
+    expect(library.state().problem).toBe('模型列表没能更新，引擎版本没能更新，显示的是上次保存的')
+    expect(levels.filter((l) => l !== 'info')).toEqual([])
+  })
+
   it('puts each download of an item in a group of its own, as cancelling one deletes what its group finished', async () => {
     const { library, queued } = await started()
     library.download('lora')

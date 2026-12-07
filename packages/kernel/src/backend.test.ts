@@ -558,7 +558,7 @@ describe('Backends', () => {
   describe('a platform key check', () => {
     /** What provider-kit throws when a platform refuses the key. */
     const AUTH = 'API 密钥无效或没有权限，请在「引擎与平台」中检查后重试'
-    const setup = (balance: () => Promise<Cost | null>) => {
+    const setup = (balance: () => Promise<Cost | null>, checkKey?: () => Promise<boolean>) => {
       let values: Record<string, string> = { apiKey: 'sk-first-0123456789' }
       const backends = new Backends(
         () => ({ fields: [], values }),
@@ -567,6 +567,7 @@ describe('Backends', () => {
       )
       backends.attach([{ id: 'cloud', name: '云端', plugin: 'p', version: '1.0.0' }], {
         balance: vi.fn(balance),
+        ...(checkKey ? { checkKey: vi.fn(checkKey) } : {}),
       } as unknown as BackendCalls)
       return { backends, replaceKey: (apiKey: string) => (values = { apiKey }) }
     }
@@ -595,6 +596,14 @@ describe('Backends', () => {
       const info = backends.info(OWNER)
       expect(info.backends[0]?.key).toEqual(check)
       expect(JSON.stringify(info)).not.toContain('sk-first')
+    })
+
+    it.each<[string, () => Promise<boolean>, KeyCheck]>([
+      ['takes the key its key check answers, with no balance', async () => true, { state: 'valid' }],
+      ['refuses the key its key check refuses', () => Promise.reject(new Error(AUTH)), { state: 'invalid', reason: AUTH }],
+    ])('where the platform tells no balance, %s', async (_, checkKey, check) => {
+      const { backends } = setup(async () => null, checkKey)
+      expect(await backends.checkKey('cloud', OWNER)).toEqual(check)
     })
 
     // A key with characters an address encodes, so the masked forms differ from the key as typed.

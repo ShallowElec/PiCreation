@@ -6121,19 +6121,34 @@ button.first-run-row {
   gap: 6px;
 }
 
+/* One row per folder, in columns, so that the labels, paths and meters line up. */
 .first-run-folders {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: center;
-  gap: 12px 24px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 260px) 200px auto;
+  align-items: center;
+  gap: 10px 20px;
   padding: 14px 22px;
   border-radius: 16px;
   background: oklch(0.975 0.014 85 / 0.04);
 }
 
-.first-run-space {
-  width: 200px;
+.first-run-folder-path {
+  overflow: hidden;
+  color: var(--sr-t2);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* In the app's palette, as everywhere else, not the browser's blue; a row's link keeps to one line. */
+.first-run .link {
+  color: var(--sr-star);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.first-run .link:hover {
+  text-decoration: underline;
 }
 
 .first-run-foot {

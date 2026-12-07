@@ -2,14 +2,16 @@
  * The first run's three ways to start, each a card under its star: a platform with a key pasted, a plan that
  * downloads an engine and a model fitted to this GPU, and what other tools left on this machine, shared in place.
  */
-import { useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import type { BackendInfo, BackendSummary, CredentialInfo, PluginInfo } from '@picreation/kernel/shared/api'
+import type { LibraryItem } from '@picreation/plugin-api'
 import type { FirstRunInfo, StarterPlan } from '@picreation/kernel/shared/firstRun'
 import { money } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { GetKey, PLATFORM_LOOK, platformState } from '../chrome/settings/Engine'
 import { bytes, timeLeft } from '../chrome/settings/primitives'
+import { Close, IconButton, Settings, Trash } from '../icons'
 import { pasteText } from '../labels'
 import { placeAt } from '../places/places'
 import { useStore, type Store } from '../store'
@@ -24,8 +26,23 @@ export type Lookup = FirstRunInfo | Error | undefined
 /** How many platforms show before 「更多平台」. */
 const FIRST_PLATFORMS = 3
 
-/** A way's card: its star, lit once the way can make a picture, its name and its one line, then what it offers. */
-function Path({ name, tag, lit, line, children }: { name: string; tag?: string; lit: boolean; line: string; children: ReactNode }) {
+/**
+ * A way's card: its star, lit once the way can make a picture, its name, 推荐 when it is the way to take on this
+ * machine, and its one line, then what it offers.
+ */
+function Path({
+  name,
+  recommended,
+  lit,
+  line,
+  children,
+}: {
+  name: string
+  recommended: boolean
+  lit: boolean
+  line: string
+  children: ReactNode
+}) {
   return (
     <section className={`first-run-path${lit ? ' lit' : ''}`} aria-label={name}>
       <svg className="first-run-star" width={44} height={44} viewBox="-22 -22 44 44" aria-hidden="true">
@@ -34,7 +51,7 @@ function Path({ name, tag, lit, line, children }: { name: string; tag?: string; 
       </svg>
       <h3>
         {name}
-        {tag && <span className="first-run-tag">{tag}</span>}
+        {recommended && <span className="first-run-tag">推荐</span>}
       </h3>
       <p className="first-run-line">{line}</p>
       {children}
@@ -98,48 +115,84 @@ function KeyField({ platform, credential, saved }: { platform: string; credentia
 }
 
 /**
- * A platform: its key field while it has none or the platform refused it, and what the platform said of the key, as
- * the 引擎与平台 place says it. A key the platform could not be asked about counts, as nothing says it is wrong.
+ * A platform: its key field while it has none, the platform refused it or the person replaces it, what the platform
+ * said of the key, as the 引擎与平台 place says it, and the ways to replace or clear a saved key. A key the platform
+ * could not be asked about counts, as nothing says it is wrong.
  */
 function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) {
   const [checking, setChecking] = useState(false)
+  const [replacing, setReplacing] = useState(false)
   const state = platformState(b)
   const look = checking ? { tone: 'info' as const, label: '正在检查' } : PLATFORM_LOOK[state]
   // The key asked for is the one the kernel names as missing; a platform may also take optional fields.
   const credential = plugin?.credentials.find((c) => c.title === b.missing) ?? plugin?.credentials.find((c) => c.type === 'secret')
-  const check = () => {
+  const id = b.id
+  const check = useCallback(() => {
     setChecking(true)
-    return api.checkKey(b.id).finally(() => setChecking(false))
+    return api.checkKey(id).finally(() => setChecking(false))
+  }, [id])
+  // A key saved before the map showed, as one saved in an earlier run, is asked about here: the map counts a platform
+  // only once it was.
+  const unasked = state === 'unchecked' && !b.key
+  useEffect(() => {
+    if (unasked) check().catch(act.failed)
+  }, [unasked, check])
+  const saved = () => {
+    setReplacing(false)
+    return check()
   }
-  const asking = state === 'none' || state === 'invalid'
+  const asking = state === 'none' || state === 'invalid' || replacing
   const reason = b.key && 'reason' in b.key ? b.key.reason : undefined
   return (
     <li className="first-run-platform">
       <span className="first-run-row">
         <span className="first-run-name">{b.name}</span>
-        {asking && credential && <KeyField platform={b.name} credential={credential} saved={check} />}
-        {asking && credential?.getKeyUrl && <GetKey href={credential.getKeyUrl} />}
-        {(state !== 'none' || checking) && <Status tone={look.tone}>{look.label}</Status>}
+        {asking && credential && <KeyField platform={b.name} credential={credential} saved={saved} />}
+        {!replacing && (state !== 'none' || checking) && <Status tone={look.tone}>{look.label}</Status>}
         {!asking && !checking && !b.ready && <Status tone="warn">暂时不可用</Status>}
-        {b.key?.state === 'valid' && (
+        {b.key?.state === 'valid' && b.key.balance && (
           <Stat label="余额" mono>
             {money(b.key.balance)}
           </Stat>
         )}
+        {credential && state !== 'none' && (
+          <>
+            <IconButton label={replacing ? '不换了' : '更换密钥'} onClick={() => setReplacing(!replacing)}>
+              {replacing ? <Close size={16} /> : <Settings />}
+            </IconButton>
+            <IconButton
+              label="清除密钥"
+              onClick={() => {
+                setReplacing(false)
+                void api.saveCredential(credential.plugin, credential.key, '').catch(act.failed)
+              }}
+            >
+              <Trash />
+            </IconButton>
+          </>
+        )}
+        {credential?.getKeyUrl && <GetKey href={credential.getKeyUrl} />}
       </span>
-      {reason && <p className={b.key?.state === 'invalid' ? 'first-run-note error' : 'first-run-note'}>{reason}</p>}
+      {reason && !replacing && <p className={b.key?.state === 'invalid' ? 'first-run-note error' : 'first-run-note'}>{reason}</p>}
     </li>
   )
 }
 
-export function CloudPath({ store }: { store: Store }) {
+export function CloudPath({ store, recommended }: { store: Store; recommended: boolean }) {
   const info = useStore(store, (s) => s.backend)
   const plugins = useStore(store, (s) => s.plugins.plugins)
   const [more, setMore] = useState(false)
-  const platforms = imagePlatforms(info)
+  // Those with a key saved first, so that one is never behind 更多平台, where its row would not ask about it.
+  const all = imagePlatforms(info)
+  const platforms = [...all.filter((b) => !b.missing), ...all.filter((b) => b.missing)]
   const shown = more ? platforms : platforms.slice(0, FIRST_PLATFORMS)
   return (
-    <Path name="用云端" lit={runnableBy(info, 'cloud').length > 0} line="贴一个 API 密钥，马上就能出图。按次付费，不占本机显卡。">
+    <Path
+      name="用云端"
+      recommended={recommended}
+      lit={runnableBy(info, 'cloud').length > 0}
+      line="贴一个 API 密钥，马上就能出图。按次付费，不占本机显卡。"
+    >
       {platforms.length === 0 ? (
         <p className="first-run-note">
           还没有可以出图的云端平台。
@@ -226,8 +279,69 @@ const noRoom = (size: number | null | undefined, free: number | undefined): stri
 
 const GiB = 2 ** 30
 
-/** `recheck` reads the free space again, so a plan that did not fit can start once space is made. */
-export function LocalPath({ store, lookup, recheck }: { store: Store; lookup: Lookup; recheck(): void }) {
+/**
+ * An engine of this machine's that runs without the GPU the plans need, such as one on the CPU or on another GPU: its
+ * backend's build recommended for this machine, to install, then a model for it from the 模型库.
+ */
+function OtherEngine({ store, b, item }: { store: Store; b: BackendSummary; item: LibraryItem }) {
+  if (b.ready || item.active || item.state === 'installed' || item.state === 'update')
+    return (
+      <span className="first-run-actions">
+        <Status tone="ok">{b.name} 已装好，还需要一个模型</Status>
+        <button className="pill primary first-run-go" onClick={() => store.set({ place: placeAt('models') })}>
+          去模型库挑选
+        </button>
+      </span>
+    )
+  if (item.state === 'downloading' || item.state === 'failed')
+    return (
+      <span className="first-run-actions">
+        {item.state === 'failed' ? <Status tone="danger">引擎没有装好</Status> : <Status tone="info">安装中</Status>}
+        <button className="link" onClick={() => store.set({ place: placeAt('engine', b.plugin) })}>
+          {item.state === 'failed' ? '查看原因' : '查看进度'}
+        </button>
+      </span>
+    )
+  return (
+    <>
+      <ul className="first-run-parts">
+        <li>
+          <span className="first-run-name">{b.name}</span>
+          {item.note && <Chip>{item.note}</Chip>}
+          {item.size !== undefined && <span className="ui-mono">{bytes(item.size)}</span>}
+        </li>
+      </ul>
+      <button className="pill primary first-run-go" onClick={() => void act.library.download(item.id, b.id)}>
+        安装引擎
+      </button>
+    </>
+  )
+}
+
+/** The build of a local engine recommended for this machine, with its backend; the first such, if any. */
+function otherEngine(info: BackendInfo): { b: BackendSummary; item: LibraryItem } | undefined {
+  for (const b of info.backends) {
+    const item = !b.cloud && b.machine === undefined ? b.library?.items.find((i) => i.kind === 'engine' && i.recommended) : undefined
+    if (item) return { b, item }
+  }
+  return undefined
+}
+
+/**
+ * `recheck` reads the free space again, so a plan that did not fit can start once space is made. Without a plan that
+ * fits, an engine that runs here without one is offered.
+ */
+export function LocalPath({
+  store,
+  lookup,
+  recheck,
+  recommended,
+}: {
+  store: Store
+  lookup: Lookup
+  recheck(): void
+  recommended: boolean
+}) {
   const info = useStore(store, (s) => s.backend)
   const envs = useStore(store, (s) => s.envs)
   const net = useStore(store, (s) => s.downloads)
@@ -266,13 +380,16 @@ export function LocalPath({ store, lookup, recheck }: { store: Store; lookup: Lo
   if (ready > 0) body = <Status tone="ok">{ready} 个模型可用</Status>
   else if (lookup === undefined) body = <p className="first-run-note">正在查看这台电脑…</p>
   else if (lookup instanceof Error) body = <p className="first-run-note error">{lookup.message}</p>
-  else if (!plan)
+  else if (!plan) {
+    const other = otherEngine(info)
+    const why = gpu ? '这台电脑的显存或内存不够运行推荐的方案' : '没有找到 NVIDIA 显卡'
     body = (
-      <p className="first-run-note">
-        {gpu ? '这台电脑的显存或内存不够运行推荐的方案，可以用云端。' : '没有找到 NVIDIA 显卡，可以用云端。'}
-      </p>
+      <>
+        <p className="first-run-note">{other ? `${why}。可以用云端，或者装下面的引擎，速度会慢一些。` : `${why}，可以用云端。`}</p>
+        {other && <OtherEngine store={store} {...other} />}
+      </>
     )
-  else
+  } else
     body = (
       <>
         <ul className="first-run-parts">
@@ -374,7 +491,12 @@ export function LocalPath({ store, lookup, recheck }: { store: Store; lookup: Lo
     )
 
   return (
-    <Path name="在本机运行" tag="推荐" lit={ready > 0} line="下载引擎和一个适合这块显卡的模型，之后不用联网。">
+    <Path
+      name="在本机运行"
+      recommended={recommended}
+      lit={ready > 0}
+      line={known && !gpu ? '下载引擎和模型，在这台电脑上运行，之后不用联网。' : '下载引擎和一个适合这块显卡的模型，之后不用联网。'}
+    >
       {gpu && (
         <span className="first-run-chips">
           <Chip>{gpu.name}</Chip>
@@ -410,7 +532,12 @@ export function FoundPath({ store, lookup }: { store: Store; lookup: Lookup }) {
   }
   const local = runnableBy(info, 'local').length > 0
   return (
-    <Path name="用已有的" lit={local && lookup.found.some((f) => shared(f.path))} line="在这台电脑上找到了这些，原地使用，不复制文件。">
+    <Path
+      name="用已有的"
+      recommended={false}
+      lit={local && lookup.found.some((f) => shared(f.path))}
+      line="在这台电脑上找到了这些，原地使用，不复制文件。"
+    >
       <ul className="first-run-rows">
         {lookup.found.map((f) => (
           <li key={f.path}>
@@ -445,40 +572,68 @@ export function FoundPath({ store, lookup }: { store: Store; lookup: Lookup }) {
   )
 }
 
+/** A long path as its last two folders, as the map has room for a line; the whole path is its tooltip. */
+function shortPath(path: string): string {
+  const sep = path.includes('\\') ? '\\' : '/'
+  const parts = path.split(/[\\/]/).filter(Boolean)
+  return parts.length > 3 ? `…${sep}${parts.slice(-2).join(sep)}` : path
+}
+
+/** A folder's row: what goes there, where it is, the space left on its disk where it is known, and the way to move it. */
+function FolderRow({
+  label,
+  path,
+  disk,
+  move,
+  moveLabel,
+}: {
+  label: string
+  path: string
+  disk?: FirstRunInfo['disk']
+  move(): void
+  moveLabel: string
+}) {
+  return (
+    <>
+      <span className="ui-stat-label">{label}</span>
+      <span className="ui-mono first-run-folder-path" title={path}>
+        {shortPath(path)}
+      </span>
+      <span>
+        {disk && (
+          <Meter value={disk.totalBytes - disk.freeBytes} max={disk.totalBytes} label="剩余空间" valueText={bytes(disk.freeBytes)} />
+        )}
+      </span>
+      <button className="link" aria-label={moveLabel} onClick={move}>
+        改位置
+      </button>
+    </>
+  )
+}
+
 /**
- * Where pictures and models go, with the space left there, asked once before anything is downloaded; `movedModels`
- * hears where new models go once the user moved them.
+ * Where pictures and models go, with the space left where models go, asked once before anything is downloaded;
+ * `movedModels` hears where new models go once the user moved them.
  */
 export function Folders({ store, lookup, movedModels }: { store: Store; lookup: Lookup; movedModels(dir: string): void }) {
   const app = useStore(store, (s) => s.app)
   const disk = lookup && !(lookup instanceof Error) ? lookup.disk : undefined
   return (
     <div className="first-run-folders">
-      <Stat label="图片和项目放在" mono>
-        {app.projects}
-      </Stat>
-      <button
-        className="link"
-        onClick={() => void act.moveProjects().then((dir) => dir && store.set({ app: { ...app, projects: dir } }), act.failed)}
-      >
-        改位置
-      </button>
+      <FolderRow
+        label="图片和项目放在"
+        path={app.projects}
+        moveLabel="改图片和项目的位置"
+        move={() => void act.moveProjects().then((dir) => dir && store.set({ app: { ...app, projects: dir } }), act.failed)}
+      />
       {disk && (
-        <>
-          <Stat label="模型放在" mono>
-            {disk.path}
-          </Stat>
-          <button
-            className="link"
-            aria-label="改模型的位置"
-            onClick={() => void act.models.downloadInto().then((dir) => dir && movedModels(dir))}
-          >
-            改位置
-          </button>
-          <span className="first-run-space">
-            <Meter value={disk.totalBytes - disk.freeBytes} max={disk.totalBytes} label="剩余空间" valueText={bytes(disk.freeBytes)} />
-          </span>
-        </>
+        <FolderRow
+          label="模型放在"
+          path={disk.path}
+          disk={disk}
+          moveLabel="改模型的位置"
+          move={() => void act.models.downloadInto().then((dir) => dir && movedModels(dir))}
+        />
       )}
     </div>
   )

@@ -85,4 +85,18 @@ describe('Google Gemini', () => {
     await runOn(backend, { model: 'gemini-nano-banana-2.1' })
     expect(fake.waits).toEqual([1000, 2000])
   })
+
+  it('asks the model list of Gemini, which spends nothing, whether it takes a key, and hears a refusal', async () => {
+    const backend = await google({
+      'GET generativelanguage.googleapis.com/v1beta/models': [
+        { json: {} },
+        {
+          status: 400,
+          json: { error: { code: 400, status: 'INVALID_ARGUMENT', message: 'API key not valid. Please pass a valid API key.' } },
+        },
+      ],
+    })
+    await expect(backend.checkKey!({ apiKey: 'good' })).resolves.toBeUndefined()
+    await expect(backend.checkKey!({ apiKey: 'bad' })).rejects.toThrow('API 密钥无效或没有权限')
+  })
 })
