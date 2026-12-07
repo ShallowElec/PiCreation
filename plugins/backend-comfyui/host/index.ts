@@ -461,9 +461,9 @@ export class ComfyBackend implements Backend {
     const unfound = types.filter((type) => !needs.packs.has(type))
     const installed = new Set(this.#runner?.nodes.state().packs.map((p) => p.id))
     const hint = !needs.managed
-      ? `请在 ${needs.base} 上的 ComfyUI 中安装`
+      ? `在 ${needs.base} 上的 ComfyUI 中安装`
       : unfound.length && needs.unreached
-        ? '没能连上 Comfy Registry 查找节点包，可在「引擎与平台」中点「检查更新」重试'
+        ? '无法连接 Comfy Registry 查找节点包，在「引擎与平台」中点「检查更新」重试'
         : unfound.length
           ? `Comfy Registry 上找不到提供 ${unfound.join('、')} 的节点包`
           : types.every((type) => installed.has(needs.packs.get(type)!.id))

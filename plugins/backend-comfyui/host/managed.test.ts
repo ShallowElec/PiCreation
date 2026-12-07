@@ -693,6 +693,6 @@ describe.skipIf(process.platform === 'win32')('a managed ComfyUI on the preview 
     ready.github.status = 503
     await ready.managed.start()
     await until(ready.managed, () => ready.managed.state().problem !== undefined)
-    expect(ready.managed.state().problem).toBe('没能查到 ComfyUI 的最新版本，显示的是上次查到的')
+    expect(ready.managed.state().problem).toBe('无法获取 ComfyUI 最新版本，显示上次的结果')
   })
 })

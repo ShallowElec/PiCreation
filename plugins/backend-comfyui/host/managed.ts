@@ -484,7 +484,7 @@ export class Managed implements Library {
       tag = answer.json<{ tag_name?: unknown }>().tag_name
       if (typeof tag !== 'string' || !TAG.test(tag)) throw new Error(`「${String(tag)}」不是 ComfyUI 的版本号`)
     } catch (error) {
-      this.#lookup = '没能查到 ComfyUI 的最新版本，显示的是上次查到的'
+      this.#lookup = '无法获取 ComfyUI 最新版本，显示上次的结果'
       this.#services.log(`could not look up the newest ComfyUI release: ${message(error)}`, 'warn')
       this.#changed()
       return

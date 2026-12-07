@@ -583,7 +583,7 @@ describe('the node packs a workflow lacks', () => {
     const backend = await backendOn(fake.url, [folder])
     const model = `workflow:${path}`
     expect(backend.catalog().models.find((m) => m.id === model)?.note).toBe(
-      `缺少节点：VHS_VideoCombine — 请在 ${fake.url} 上的 ComfyUI 中安装`,
+      `缺少节点：VHS_VideoCombine — 在 ${fake.url} 上的 ComfyUI 中安装`,
     )
     fake.nodes = { ...fake.nodes, VHS_VideoCombine: {} }
     fake.play = playsOut(fake, OUTPUT)

@@ -274,8 +274,8 @@ it('fails a machine whose worker of another protocol cannot list every job, refu
   const second = generate(backends, '第二张', 2)
   await vi.waitFor(() => expect(second.phases).toContain('正在更新远程机器'), WAIT)
 
-  await expect(second.done).rejects.toThrow('没能确认远程机器上没有任务')
+  await expect(second.done).rejects.toThrow('无法确认远程机器上没有任务')
   await first.done
-  expect(machine.info().state).toMatchObject({ state: 'failed', reason: expect.stringContaining('没能确认远程机器上没有任务') })
+  expect(machine.info().state).toMatchObject({ state: 'failed', reason: expect.stringContaining('无法确认远程机器上没有任务') })
   expect(t.worker.submitted).toEqual(['第一张'])
 })

@@ -679,7 +679,7 @@ export function activate(context) {
   it('on a server’s kernel, runs nothing of a plugin the worker does not list, such as a local engine', async () => {
     const { plugins, calls } = await start({ cloud: HOLDS_CLOUD_KEY, b: WAITS_FOR_MODELS }, { served: true })
     await plugins.served([{ id: 'test.cloud', version: '1.0.0', settings: {}, catalogs: [] }])
-    await expect(calls.check('b', REQUEST, {})).rejects.toThrow('没有在运行')
+    await expect(calls.check('b', REQUEST, {})).rejects.toThrow('引擎「b」的插件没有运行')
     expect(states()['test.b']).toBe('off')
   })
 
