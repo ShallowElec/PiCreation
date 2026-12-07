@@ -24,7 +24,7 @@ describe('modelTitle', () => {
     ['as a backend offers it', offered, library, [ref], 'SDXL Base'],
     ['by its file in the library when no backend offers it', { models: [] }, library, [ref], 'sd_xl_base_1.0'],
     ['by the name its recipe brought along when the library has no file of it', { models: [] }, [], [ref], ref.name],
-    ['by its id when nothing names it', { models: [] }, [], [], id],
+    ['by the short hash other tools show, never the full one, when nothing names it', { models: [] }, [], [], 'AutoV2 3333333333'],
   ])('names a model %s', (_, backend, models, refs, title) => {
     expect(modelTitle(backend as never, models, { model: id, refs })).toBe(title)
   })

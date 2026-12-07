@@ -21,7 +21,7 @@ import {
 } from '@picreation/kernel/shared/image'
 import { readiness } from '@picreation/kernel/shared/readiness'
 import { readText } from '@picreation/kernel/shared/text'
-import { useMemo, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import * as act from '../actions'
 import type { ModelPick, RecipeEdit } from '../actions'
 import { api } from '../bridge'
@@ -45,7 +45,7 @@ import {
 import { modelTitle, tierName } from '../labels'
 import { placeAt } from '../places/places'
 import { useKeyOf } from '../registry'
-import { useProjectSpent, useStore, type Store } from '../store'
+import { useProjectSpent, useStore, type State, type Store } from '../store'
 import { BLOCKED, blockedTip, Stat } from '../ui/labels'
 import { Chip, Text } from './controls'
 import { useCheck, useEstimate } from './hooks/useCheck'
@@ -120,16 +120,29 @@ export function choosePlace(store: Store, id: string): void {
 }
 
 /**
- * What every way a card runs its picture does, its run button, Enter in its prompt and 重试 alike: it runs, or, while
- * where the picture runs keeps it from running, goes to what fixes that: the 运行于 chooser, which `choose` opens, or the
- * settings of the platform or engine.
+ * How many files and plugins picture `id`'s recipe lacks to run here (`readiness`), each in its 缺 N 项 menu; 0 when
+ * it lacks none, and while a plugin starts, as a run then waits for it.
  */
-export function runOrFix(store: Store, id: string, actions: CardActions, choose: () => void): void {
+export function lacksOf(state: State, id: string): number {
+  const p = readImage(state.doc.nodes[id])
+  if (!p?.recipe) return 0
+  const ready = readiness(p.recipe, state.backend, state.models.models, state.plugins.plugins, p.results[p.current]?.made?.provenance)
+  return ready && 'needs' in ready ? ready.needs.length : 0
+}
+
+/**
+ * What every way a card runs its picture does, its run button, Enter in its prompt and 重试 alike: it runs, or, while
+ * something keeps the picture from running, goes to what fixes that and never starts a run: where it runs to the
+ * 运行于 chooser, which `choose` opens, or the settings of the platform or engine; what it lacks to its 缺 N 项 menu,
+ * which `lacking` opens.
+ */
+export function runOrFix(store: Store, id: string, actions: Pick<CardActions, 'run'>, fix: { choose(): void; lacking(): void }): void {
   const recipe = readImage(store.state.doc.nodes[id])?.recipe
   const blocked = recipe && runBlocker(store.state.backend, recipe.model)
-  if (!blocked) actions.run(id)
-  else if (blocked.fix === 'choose') choose()
-  else store.set({ place: placeAt('engine', blocked.plugin) })
+  if (blocked?.fix === 'choose') fix.choose()
+  else if (blocked) store.set({ place: placeAt('engine', blocked.plugin) })
+  else if (lacksOf(store.state, id)) fix.lacking()
+  else actions.run(id)
 }
 
 /** The prompt of the one picture selected, to edit: Enter makes it, Shift+Enter breaks the line, Esc leaves the field. */
@@ -365,6 +378,7 @@ export function SoloControls({
   also,
   go,
   choosing,
+  needing,
 }: {
   store: Store
   id: string
@@ -376,6 +390,7 @@ export function SoloControls({
   also: ModelPick[] | undefined
   go(): void
   choosing: readonly [boolean, (open: boolean) => void]
+  needing: readonly [boolean, (open: boolean) => void]
 }) {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
@@ -385,7 +400,9 @@ export function SoloControls({
     backend,
     inputEdges(doc, id).map((e) => e.role),
   )
-  const button = <RunGo store={store} id={id} recipe={recipe} made={made} run={run} freshness={freshness} others={others} go={go} />
+  const button = (
+    <RunGo store={store} id={id} recipe={recipe} made={made} run={run} freshness={freshness} others={others} go={go} needing={needing} />
+  )
   return <ControlRow store={store} edit={act.pictureEdit(store, id)} recipe={recipe} w={w} run={button} choosing={choosing} />
 }
 
@@ -416,12 +433,15 @@ export function RunSummary({
   recipe,
   made,
   others,
+  needing,
 }: {
   store: Store
   id: string
   recipe: Recipe
   made: Provenance | undefined
   others: ModelPick[]
+  /** Whether its 缺 N 项 menu is open and how to open it, as a run of the description's Enter does. */
+  needing: readonly [boolean, (open: boolean) => void]
 }) {
   const { blocked, needs, refusal, estimated } = useRunCheck(store, id, recipe, made, others)
   const backend = useStore(store, (s) => s.backend)
@@ -434,7 +454,14 @@ export function RunSummary({
         </span>
       )}
       <Estimate estimate={estimated} free={free} />
-      {needs && <ReadinessChip store={store} state={needs} onUse={() => void (needs.fill && act.setRecipe(store, id, needs.fill))} />}
+      {needs && (
+        <ReadinessChip
+          store={store}
+          state={needs}
+          shown={needing}
+          onUse={() => void (needs.fill && act.setRecipe(store, id, needs.fill))}
+        />
+      )}
       <BudgetLeft store={store} />
     </span>
   )
@@ -501,8 +528,9 @@ export function RunAll({ store, ids }: { store: Store; ids: string[] }) {
 /**
  * The one run button of the one picture selected, in its card's control row or, where the card has none, the
  * inspector's foot: the estimate of every model a run makes it with, the recipe's own and `others`; none while a run is
- * under way. A warn chip takes the estimate's place while something keeps the recipe from running: where it runs, which
- * the button then goes to fix (`go`), what it lacks, in a menu that gets each, or the backend's refusal.
+ * under way. While something keeps the recipe from running the button is greyed and never starts a run: where it runs
+ * says so in the estimate's place, and the button goes to fix it (`go`); what it lacks is its 缺 N 项 badge, whose
+ * menu gets each and which the button opens, as `needing` does from elsewhere; a backend's refusal says 无法生成.
  */
 export function RunGo({
   store,
@@ -513,6 +541,7 @@ export function RunGo({
   freshness,
   others,
   go,
+  needing,
 }: {
   store: Store
   id: string
@@ -523,23 +552,30 @@ export function RunGo({
   freshness: Freshness
   others: ModelPick[]
   go(): void
+  /** Whether the 缺 N 项 menu is open and how to open it, for a card whose Enter and 重试 open it too. */
+  needing?: readonly [boolean, (open: boolean) => void] | undefined
 }) {
   const { blocked, needs, refusal, estimated } = useRunCheck(store, id, recipe, made, others)
+  const own = useState(false)
+  const shown = needing ?? own
   const key = useKeyOf(store)
   const estimate = estimateText(estimated)
   const label = runLabel(run, freshness, recipe.count)
   const busy = run?.state === 'running' || run?.state === 'queued'
-  const tip = blocked?.reason ?? refusal ?? `${label}${estimateTip(estimated)} ${key('run')}`
+  const lacking = needs && `缺 ${needs.needs.length} 项：补齐后才能生成`
+  const tip = blocked?.reason ?? lacking ?? refusal ?? `${label}${estimateTip(estimated)} ${key('run')}`
   return busy ? null : (
-    <span className={`card2d-go${blocked ? ' blocked' : ''}`}>
-      <button className="card2d-run" aria-description={tip} data-tip={tip} onClick={go}>
+    <span className={`card2d-go${blocked || needs ? ' blocked' : ''}`}>
+      <button className="card2d-run" aria-description={tip} data-tip={tip} onClick={needs ? () => shown[1](true) : go}>
         {label === '生成' ? <Generate /> : <Again />}
         {/* A blocked run does not run, so its button says only what it goes to fix. */}
         {!blocked && <span className="card2d-value">{label}</span>}
         {estimate && <span className="card2d-estimate">{estimate}</span>}
         {(blocked || refusal) && <span className="card2d-warn">{blocked ? BLOCKED_SAYS[blocked.fix] : '无法生成'}</span>}
       </button>
-      {needs && <ReadinessChip store={store} state={needs} onUse={() => void (needs.fill && act.setRecipe(store, id, needs.fill))} />}
+      {needs && (
+        <ReadinessChip store={store} state={needs} shown={shown} onUse={() => void (needs.fill && act.setRecipe(store, id, needs.fill))} />
+      )}
     </span>
   )
 }
@@ -640,6 +676,10 @@ export function Failed({
   /** Runs it again as the card's run button does. */
   retry(): void
 }) {
+  const model = useStore(store, (s) => {
+    const recipe = readImage(s.doc.nodes[id])?.recipe
+    return recipe ? modelTitle(s.backend, s.models.models, recipe) : undefined
+  })
   return (
     <div className="card2d-error">
       <Alert />
@@ -648,6 +688,7 @@ export function Failed({
         status={{ text: run.message, bad: true }}
         run={run}
         className="card2d-reason"
+        model={model}
         {...(mayRun ? { onFix: (i: number) => actions.fix(id, i) } : {})}
       />
       {mayRun && (
@@ -662,9 +703,30 @@ export function Failed({
 /** What cancelling `run` does, as its button says: one that waits leaves the queue, one under way stops. */
 export const cancelLabel = (run: RunState | undefined): string => (run?.state === 'queued' ? '取消排队' : '停止生成')
 
-/** Cancels `run`, which waits or is under way, with a stop sign that cannot be read as clearing the description. */
-export const CancelRun = ({ id, run, actions }: { id: string; run: RunState | undefined; actions: CardActions }) => (
-  <button className="card2d-icon" aria-label={cancelLabel(run)} data-tip={cancelLabel(run)} onClick={() => actions.cancel(id)}>
-    <Stop />
-  </button>
-)
+/**
+ * Cancels `run`, which waits or is under way, with a stop sign that cannot be read as clearing the description; `worded`
+ * where there is room for its word too, in the run button's place, as under a picture in its focus view.
+ */
+export const CancelRun = ({
+  id,
+  run,
+  actions,
+  worded,
+}: {
+  id: string
+  run: RunState | undefined
+  actions: CardActions
+  worded?: boolean
+}) =>
+  worded ? (
+    <span className="card2d-go">
+      <button className="card2d-run" onClick={() => actions.cancel(id)}>
+        <Stop />
+        <span className="card2d-value">{cancelLabel(run)}</span>
+      </button>
+    </span>
+  ) : (
+    <button className="card2d-icon" aria-label={cancelLabel(run)} data-tip={cancelLabel(run)} onClick={() => actions.cancel(id)}>
+      <Stop />
+    </button>
+  )

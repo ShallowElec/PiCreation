@@ -17,6 +17,8 @@ export interface Where {
   plugin?: string
   /** A setting the section scrolls to and marks, as a search's result names it (chrome/settings/settingsIndex.ts). */
   setting?: string
+  /** What the 模型库 searches for as it opens, as a message that names a model leads to it. */
+  search?: string
 }
 
 export const CANVAS: Where = { place: 'canvas' }

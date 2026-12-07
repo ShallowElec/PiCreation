@@ -110,6 +110,26 @@ export const refHash = (ref: string): string | undefined => /^sha256:([0-9a-f]{6
 export const autoV2 = (sha256: string): string => sha256.slice(0, 10).toLowerCase()
 
 /**
+ * What a recipe's model is called wherever the app names it, the kernel's messages too: as a backend in `offered`
+ * names it; else as the model library has it, by its file's name unless given another; else by the name the recipe
+ * brought along for it. Never by its full hash: a hashed file nothing else names goes by the short one other tools show.
+ */
+export function modelTitle(
+  offered: readonly Pick<BackendModel, 'id' | 'name'>[],
+  library: readonly LibraryEntry[],
+  recipe: Pick<Recipe, 'model' | 'refs'>,
+): string {
+  const { model, refs } = recipe
+  const sha256 = refHash(model)
+  return (
+    offered.find((m) => m.id === model)?.name ??
+    library.find((m) => m.id === model)?.card.name ??
+    refs.find((r) => r.kind === 'model' && sha256 !== undefined && r.sha256 === sha256)?.name ??
+    (sha256 === undefined ? model : `AutoV2 ${autoV2(sha256)}`)
+  )
+}
+
+/**
  * The family a backend's choice is or is made for: what the library worked out for its file, which every backend that
  * uses the file then agrees on, else what the backend says.
  */

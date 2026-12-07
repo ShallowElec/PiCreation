@@ -79,6 +79,8 @@ export interface SessionBackends {
   current: CurrentIds
   check(job: Job, assetPath: (asset: string) => string | null): Promise<CheckResult>
   priced(job: Job): boolean
+  /** Why a run of `recipe` for `account` would not start where it runs, so it is refused before it is queued; see Backends.unplaced. */
+  unplaced(recipe: Recipe, account: string | undefined): string | null
   /** Checks and runs edit steps in their plugins' processes; see editSteps.ts. */
   steps: Pick<EditSteps, 'check' | 'run' | 'contribution' | 'settingsProblem'>
   /** Runs an engine task on the model `Backends.task` chooses, into `dir`, an empty folder the session removes after. */
@@ -530,6 +532,8 @@ export class Session {
   #generateRun(node: string, origin: RunOrigin | undefined): Run | string {
     const job = this.#job(node)
     if (typeof job === 'string') return job
+    const unplaced = this.#backends.unplaced(job.recipe, origin?.account)
+    if (unplaced) return unplaced
     const kept: KeptRun = { job, results: [], index: 0, ...(origin ? { origin } : {}) }
     this.#keep(kept)
     const run = this.#generate(kept)

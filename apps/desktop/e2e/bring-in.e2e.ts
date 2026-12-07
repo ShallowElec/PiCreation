@@ -1,5 +1,5 @@
 import { crc32 } from 'node:zlib'
-import { expect, type Page } from '@playwright/test'
+import { expect, type ElectronApplication, type Page } from '@playwright/test'
 import { launch, makePicture, media, node, test } from './app'
 
 const overlap = (a: { x: number; y: number; width: number; height: number }, b: typeof a) =>
@@ -116,29 +116,51 @@ function withText(png: Buffer, keyword: string, text: string): Buffer {
   return Buffer.concat([png.subarray(0, 33), chunk, png.subarray(33)])
 }
 
+/** Drops onto the canvas a picture A1111 made of a lighthouse with dreamshaper_8, a model nothing here has. */
+async function dropLighthouse(app: ElectronApplication, window: Page) {
+  await window.locator('.canvas').waitFor()
+  const png = await app.evaluate(({ nativeImage }) =>
+    Array.from(nativeImage.createFromBitmap(Buffer.alloc(64 * 64 * 4, 0x80), { width: 64, height: 64 }).toPNG()),
+  )
+  const parameters = 'lighthouse\nSteps: 20, Seed: 42, Size: 512x512, Model hash: 0123456789, Model: dreamshaper_8'
+  const bytes = Array.from(withText(Buffer.from(png), 'parameters', parameters))
+  const dataTransfer = await window.evaluateHandle((bytes) => {
+    const data = new DataTransfer()
+    data.items.add(new File([new Uint8Array(bytes)], 'lighthouse.png', { type: 'image/png' }))
+    return data
+  }, bytes)
+  const at = { clientX: 320, clientY: 240 }
+  await window.locator('.canvas').dispatchEvent('dragover', { dataTransfer, ...at })
+  await window.locator('.canvas').dispatchEvent('drop', { dataTransfer, ...at })
+  await node(window, 'lighthouse').click()
+}
+
 test('a picture brought in whose model no site was asked about says what it lacks, with the hash', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await window.locator('.canvas').waitFor()
-    const png = await app.evaluate(({ nativeImage }) =>
-      Array.from(nativeImage.createFromBitmap(Buffer.alloc(64 * 64 * 4, 0x80), { width: 64, height: 64 }).toPNG()),
-    )
-    const parameters = 'lighthouse\nSteps: 20, Seed: 42, Size: 512x512, Model hash: 0123456789, Model: dreamshaper_8'
-    const bytes = Array.from(withText(Buffer.from(png), 'parameters', parameters))
-    const dataTransfer = await window.evaluateHandle((bytes) => {
-      const data = new DataTransfer()
-      data.items.add(new File([new Uint8Array(bytes)], 'lighthouse.png', { type: 'image/png' }))
-      return data
-    }, bytes)
-    const at = { clientX: 320, clientY: 240 }
-    await window.locator('.canvas').dispatchEvent('dragover', { dataTransfer, ...at })
-    await window.locator('.canvas').dispatchEvent('drop', { dataTransfer, ...at })
-    await node(window, 'lighthouse').click()
+    await dropLighthouse(app, window)
     const chip = node(window, 'lighthouse').locator('.readiness .chip')
     await expect(chip).toHaveText('缺 1 项')
     await chip.click()
-    await expect(window.locator('.need-row')).toContainText(['模型 dreamshaper_8AutoV2 0123456789下载'])
+    await expect(window.locator('.need-row')).toContainText(['模型 dreamshaper_8下载'])
+    await expect(window.locator('.need-row [data-tip]')).toHaveAttribute('data-tip', 'AutoV2 0123456789')
+  } finally {
+    await app.close()
+  }
+})
+
+test('the run button of a picture that lacks its model opens what it lacks, and no run is queued', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await dropLighthouse(app, window)
+    const card = node(window, 'lighthouse')
+    await expect(card.locator('.readiness .chip')).toHaveText('缺 1 项')
+    await card.locator('.card2d-run').click()
+    await expect(window.locator('.need-row')).toContainText(['模型 dreamshaper_8下载'])
+    await expect(card).not.toHaveClass(/\b(queued|running|failed)\b/)
+    await expect(card.locator('.card2d-state')).toHaveCount(0)
   } finally {
     await app.close()
   }

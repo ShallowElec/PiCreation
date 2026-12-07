@@ -19,6 +19,7 @@ it('the 流程 of an imported picture says it has none, rather than reading one 
     document: { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} },
     runs: [],
     backend: { models: [], backends: [], runsOn: {} },
+    models: { models: [] },
     contributions: { entries: [] },
     principal: { scopes: ['view', 'edit'] },
   }

@@ -728,7 +728,7 @@ describe('Backends', () => {
       ['the backend chosen for it, though that one is not ready', [{ a: ['m'], b: ['m'], bReady: false }, { m: 'b' }], '引擎没有安装'],
       ['the backend chosen for it, though that one has not reported yet', [{ a: ['m'], b: null }, { m: 'b' }], '引擎启动中'],
       ['nowhere while several offer it and none is chosen', [{ a: ['m'], b: ['m'] }], '「M」可以在A、B运行：先在「运行于」中选择'],
-      ['nowhere when none offers it', [{ a: [], b: [] }], '没有运行位置提供「m」：在「模型库」中检查'],
+      ['nowhere when none offers it', [{ a: [], b: [] }], '没有能运行「m」的引擎或平台：在「模型库」中查找'],
     ])('a run goes to %s', async (_, [offers, choices], where) => {
       const { backends, check } = places(offers, choices)
       const sent = backends.check(job([], { model: 'm' }), files).then(
@@ -736,6 +736,20 @@ describe('Backends', () => {
         (error: Error) => error.message,
       )
       expect(await sent).toBe(where)
+    })
+
+    const sha256 = 'ab'.repeat(32)
+    it.each<[string, Recipe['refs'], string]>([
+      ['by the name its recipe brought along for the file', [{ kind: 'model', name: 'SDXL base', sha256 }], 'SDXL base'],
+      ['by the short hash other tools show, when nothing names it', [], 'AutoV2 ababababab'],
+    ])('refuses a run of a hashed model no backend offers before it is queued, naming it %s', (_, refs, name) => {
+      const { backends } = places({ a: [], b: [] })
+      expect(backends.unplaced({ model: `sha256:${sha256}`, refs }, OWNER)).toBe(`没有能运行「${name}」的引擎或平台：在「模型库」中查找`)
+    })
+
+    it('lets a run be queued once its model has a place, and while the backends are still starting', () => {
+      expect(places({ a: ['m'], b: [] }).backends.unplaced({ model: 'm', refs: [] }, OWNER)).toBeNull()
+      expect(places({ a: [], b: null }).backends.unplaced({ model: 'm', refs: [] }, OWNER)).toBeNull()
     })
 
     it('refuses a run on a backend that is not ready as unavailable, a state the page shows rather than a bug', async () => {
@@ -1068,7 +1082,7 @@ describe('Backends', () => {
         made: async () => {},
       }
       // Waiting for the dropped backend would take START_WAIT_MS, past the test's own time limit.
-      await expect(backends.runner(files).generate(job([], { model: 'z' }), hooks)).rejects.toThrow('没有运行位置提供「z」')
+      await expect(backends.runner(files).generate(job([], { model: 'z' }), hooks)).rejects.toThrow('没有能运行「z」的引擎或平台')
     })
 
     it('a task gives the backend copies of its files in its plugin’s own folder, and moves what it makes into the folder it is given', async () => {

@@ -655,7 +655,7 @@ export function IconButton({
 }
 
 /**
- * The run button for a picture: its word (生成, 再生成一张, 重新生成, 重试) is its name, the icon says first or again.
+ * The run button for a picture: its word (生成, 重新生成, 重试) is its name, the icon says first or again.
  * `blocked` greys it out and names it why it cannot run.
  */
 export const RunButton = ({ label, small, blocked, onClick }: { label: string; small?: boolean; blocked?: string; onClick(): void }) => (

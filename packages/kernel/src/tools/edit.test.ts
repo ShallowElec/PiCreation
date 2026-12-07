@@ -33,6 +33,7 @@ const backends: SessionBackends = {
   runner: () => ({ generate: unused }),
   check: unused,
   priced: () => false,
+  unplaced: () => null,
   steps: { check: unused, run: unused, contribution: unused, settingsProblem: () => null },
   task: unused,
   checkTask: unused,

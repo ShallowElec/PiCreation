@@ -134,7 +134,7 @@ it.each([
   await page.settle(() => view.setCamera({ x: 0, y: 0, z }))
   await page.settle(() => vi.advanceTimersByTime(120))
   expect({
-    runs: page.said().filter((b) => b.includes('再生成')).length,
+    runs: page.said().filter((b) => b.includes('重新生成')).length,
     onCard: page.tagged('span').some((a) => a.class === 'inspector-summary'),
   }).toEqual(where)
 })

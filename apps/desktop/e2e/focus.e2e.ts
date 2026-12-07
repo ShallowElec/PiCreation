@@ -53,10 +53,12 @@ test('a picture open in its focus view runs from its own button and shows the ru
     const window = await app.firstWindow()
     await focused(window, 1)
     await mainOf(window)
-      .getByRole('button', { name: /^再生成/ })
+      .getByRole('button', { name: /^重新生成/ })
       .click()
     await expect(mainOf(window).locator('.card2d-state')).toBeVisible()
     await expect(mainOf(window).locator('.card2d-progress')).toBeVisible()
+    // The view has room for the stop's word, which a bare stop sign leaves to its tip.
+    await expect(mainOf(window).locator('.focus-run button')).toHaveText('停止生成')
     // One run button for the picture: the inspector's foot has none.
     await expect(inspectorOf(window).locator('.inspector-foot button.card2d-run')).toHaveCount(0)
   } finally {
