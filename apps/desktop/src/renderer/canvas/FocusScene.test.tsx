@@ -55,8 +55,8 @@ async function focused(doc: ProjectDocument, choice?: FocusChoice) {
   const view = new View()
   view.setViewport({ w: 1600, h: 1000 })
   let focus: FocusView | null = null
-  function Probe({ doc }: { doc: ProjectDocument }) {
-    focus = useFocusView({ store, view, doc, id: 'p', rect: { x: 0, y: 0, w: 420, h: 315 }, inspector: true })
+  function Probe({ doc, open = true }: { doc: ProjectDocument; open?: boolean }) {
+    focus = useFocusView({ store, view, doc, id: 'p', rect: { x: 0, y: 0, w: 420, h: 315 }, inspector: true, shown: open })
     return null
   }
   const shown = (): FocusView => {
@@ -65,7 +65,7 @@ async function focused(doc: ProjectDocument, choice?: FocusChoice) {
   }
   const page = mount(<Probe doc={doc} />)
   if (choice) await page.settle(() => shown().choose(choice))
-  return { store, shown, show: (next: ProjectDocument) => page.show(<Probe doc={next} />) }
+  return { store, shown, show: (next: ProjectDocument, open = true) => page.show(<Probe doc={next} open={open} />) }
 }
 
 it.each([
@@ -78,6 +78,14 @@ it.each([
   const { choice, groups } = shown()
   const card = choice && groups[choice.group]?.cards[choice.card]
   expect(card && card.kind === 'result' ? card.index : null).toBe(chosen)
+})
+
+it('a focus view left and opened again opens on the picture, with no card chosen', async () => {
+  const doc = docOf(4, 3)
+  const { shown, show } = await focused(doc, { group: 1, card: 0 })
+  show(doc, false)
+  show(doc, true)
+  expect(shown().choice).toBeNull()
 })
 
 it.each([

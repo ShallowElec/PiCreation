@@ -332,8 +332,8 @@ body,
   background: var(--sr-star);
 }
 
-/* A video on a card: its length bottom-right above a 4 px scrubber, at the card's scale. */
-.card2d .clip-length {
+/* A video on a card or open in its focus view: its length bottom-right above a 4 px scrubber, at the card's scale. */
+:is(.card2d, .focus-card.main) .clip-length {
   top: auto;
   bottom: 12px;
   right: 8px;
@@ -346,18 +346,18 @@ body,
   bottom: 40px;
 }
 
-.card2d .scrub {
+:is(.card2d, .focus-card.main) .scrub {
   height: 16px;
 }
 
-.card2d .scrub::before,
-.card2d .scrub-done {
+:is(.card2d, .focus-card.main) .scrub::before,
+:is(.card2d, .focus-card.main) .scrub-done {
   height: 4px;
   box-shadow: none;
 }
 
-.card2d .scrub:hover::before,
-.card2d .scrub:hover .scrub-done {
+:is(.card2d, .focus-card.main) .scrub:hover::before,
+:is(.card2d, .focus-card.main) .scrub:hover .scrub-done {
   height: 6px;
 }
 
@@ -1884,6 +1884,39 @@ body,
   object-fit: cover;
 }
 
+/* The picture's media, with its run's state over it as on its card, and a clip's scrubber showing. */
+.focus-card.main > .card2d-media {
+  height: 100%;
+  border-radius: 11px;
+}
+
+.focus-card.main .scrub {
+  opacity: 1;
+}
+
+/* The picture's run button, under it as on its card. */
+.focus-run {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 10px);
+  translate: -50% 0;
+  display: flex;
+  justify-content: center;
+  cursor: default;
+  zoom: var(--control, 1);
+}
+
+/* Tabs and names keep at least their size at 100 % on screen (FocusScene.tsx sets --ui). */
+.focus-tab,
+.focus-corner,
+.focus-name {
+  zoom: var(--ui, 1);
+}
+
+.focus-corner .focus-tab {
+  zoom: 1;
+}
+
 .focus-card:hover {
   border-color: var(--sr-line-hi);
 }
@@ -1930,8 +1963,8 @@ body,
 }
 
 /*
- * An older result's exposed corner, the top right the cards in front leave showing: the chips for what it was made with
- * differently, then on the chosen one its number.
+ * The chosen older result's top right corner: the chips for what it was made with differently, each with its icon and
+ * name, then its number.
  */
 .focus-corner {
   position: absolute;
@@ -1953,12 +1986,14 @@ body,
 }
 
 .focus-diff {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 4px;
   min-width: 20px;
   height: 20px;
-  padding: 0 4px;
+  padding: 0 7px;
   box-sizing: border-box;
   border-radius: 6px;
   background: var(--sr-chip);
@@ -2163,6 +2198,42 @@ body,
   bottom: 16px;
   translate: -50% 0;
   height: 40px;
+}
+
+/* With every group empty, what fills them, over the bar. */
+.focus-hint {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 12px);
+  translate: -50% 0;
+  margin: 0;
+  color: var(--sr-t3);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+/* The way back to the canvas, in words, where the project's name stands. */
+.focus-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px 0 6px;
+  border-radius: 999px;
+  color: var(--sr-t1);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.focus-back:hover {
+  background: var(--sr-chip);
+}
+
+.focus-back kbd {
+  color: var(--sr-t4);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 400;
 }
 
 .focus-groups button {

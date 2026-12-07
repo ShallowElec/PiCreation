@@ -1,0 +1,158 @@
+import { expect, type Page } from '@playwright/test'
+import { draftAt, launch, makePicture, node, stillCamera, test, TWO_RUNS } from './app'
+
+/** The panel of the selection's settings along the right edge. */
+const inspectorOf = (window: Page) => window.getByRole('complementary', { name: '参数面板' })
+/** The picture looked into, in the open focus view. */
+const mainOf = (window: Page) => window.locator('.focus-scene.open .focus-card.main')
+
+/**
+ * The focus view fully open and still: its depth, which the world carries, at 1, then the world's transform unchanged
+ * over two frames. The camera stands still for a frame or two before its flight starts, which a still camera alone takes
+ * for rest.
+ */
+async function atRest(window: Page) {
+  await expect.poll(() => window.locator('.world').evaluate((world: HTMLElement) => world.style.getPropertyValue('--depth'))).toBe('1')
+  await stillCamera(window)
+}
+
+/** Picture 海边 with `results` results, open in its focus view, the camera at rest. */
+async function focused(window: Page, results: number) {
+  await makePicture(window, [0.4, 0.4], '海边')
+  await node(window, '海边').click()
+  await window.keyboard.press('Enter')
+  await expect(window.locator('.focus-scene.open')).toHaveCount(1)
+  for (let n = 2; n <= results; n++) {
+    await window.keyboard.press('Control+Enter')
+    await expect(window.locator('.focus-card.result')).toHaveCount(n - 1, TWO_RUNS)
+  }
+  await atRest(window)
+}
+
+test('the focus view says how to leave it: 回到画布 in the top left takes the canvas back', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await focused(window, 1)
+    // In words, in the project's place, not an icon beside its name.
+    const back = window.getByRole('button', { name: /回到画布/ })
+    await expect(back).toHaveText(/回到画布/)
+    await expect(window.locator('.project-name')).toHaveCount(0)
+    await back.click()
+    await expect(window.locator('.focus-scene.open')).toHaveCount(0)
+    // Back on the canvas, the project's name is where the way back stood.
+    await expect(window.locator('.project-name')).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
+test('a picture open in its focus view runs from its own button and shows the run on itself', async () => {
+  const app = await launch(undefined, { PICREATION_MOCK_STEP_MS: '300' })
+  try {
+    const window = await app.firstWindow()
+    await focused(window, 1)
+    await mainOf(window)
+      .getByRole('button', { name: /再生成一张/ })
+      .click()
+    await expect(mainOf(window).locator('.card2d-state')).toBeVisible()
+    await expect(mainOf(window).locator('.card2d-progress')).toBeVisible()
+    // One run button for the picture: the inspector's foot has none.
+    await expect(inspectorOf(window).locator('.inspector-foot button.card2d-run')).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('an older result chosen in a focus view stands in front of the picture', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await focused(window, 3)
+    await window.keyboard.press('2')
+    const chosen = window.locator('.focus-card.result.chosen')
+    await stillCamera(window)
+    const box = (await chosen.boundingBox())!
+    // What is under the chosen card's middle is the chosen card, not the picture in front of it.
+    const under = await window.evaluate(
+      ([x, y]) =>
+        document
+          .elementFromPoint(x ?? 0, y ?? 0)
+          ?.closest('.focus-card')
+          ?.classList.contains('chosen') ?? false,
+      [box.x + box.width / 2, box.y + box.height / 2],
+    )
+    expect(under).toBe(true)
+  } finally {
+    await app.close()
+  }
+})
+
+test('with an input chosen in a focus view, a click on the picture makes the picture current', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.15, 0.4], '参考')
+    await makePicture(window, [0.55, 0.4], '成图')
+    const target = node(window, '成图')
+    await node(window, '参考').hover()
+    await node(window, '参考').locator('.card2d-out').hover()
+    await window.mouse.down()
+    await target.locator('[data-port-in="reference"]').hover()
+    await window.mouse.up()
+    await target.click()
+    await window.keyboard.press('Enter')
+    await atRest(window)
+    await window.keyboard.press('1')
+    await expect(window.locator('.focus-card.input.chosen')).toHaveCount(1)
+    await mainOf(window).click()
+    await expect(mainOf(window)).toHaveClass(/\bchosen\b/)
+    await expect(window.locator('.focus-card.input.chosen')).toHaveCount(0)
+    await expect(inspectorOf(window).getByRole('button', { name: '描述', exact: true })).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
+test('a focus view left with a card chosen opens again on the picture', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await focused(window, 2)
+    await window.keyboard.press('2')
+    await expect(window.locator('.focus-card.result.chosen')).toHaveCount(1)
+    await window.keyboard.press('Escape')
+    await expect(window.locator('.focus-scene.open')).toHaveCount(0)
+    await window.keyboard.press('Enter')
+    await expect(mainOf(window)).toHaveClass(/\bchosen\b/)
+  } finally {
+    await app.close()
+  }
+})
+
+test('a video open in its focus view plays, with its scrubber', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await draftAt(window, [0.4, 0.4])
+    const draft = window.locator('.draft-card')
+    await draft.getByTitle('更多设置：不要出现、种子、输入和对比').click()
+    await window.getByRole('menuitemradio', { name: '视频' }).click()
+    await draft.locator('.card2d-field').click()
+    await window.keyboard.type('海浪')
+    await window.keyboard.press('Enter')
+    await expect(window.locator('.node', { has: window.locator('video[aria-label="海浪"]') })).toBeVisible()
+    await window.keyboard.press('Enter')
+    await expect(mainOf(window).locator('video')).toHaveCount(1)
+    await expect(mainOf(window).getByRole('slider', { name: '播放位置' })).toBeVisible()
+    await expect
+      .poll(() =>
+        mainOf(window)
+          .locator('video')
+          .evaluate((v: HTMLVideoElement) => !v.paused),
+      )
+      .toBe(true)
+  } finally {
+    await app.close()
+  }
+})

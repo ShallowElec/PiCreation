@@ -1,5 +1,5 @@
 import type { BackendInfo, Contribution, Session } from '@picreation/kernel/shared/api'
-import { defaultRecipe, IMAGE, nodeRect, readImage, type Recipe } from '@picreation/kernel/shared/image'
+import { defaultRecipe, IMAGE, nodeRect, PROMPT, readImage, type Recipe } from '@picreation/kernel/shared/image'
 import { TEXT } from '@picreation/kernel/shared/text'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
@@ -52,11 +52,11 @@ const picture = (id: string, recipe = made()) => ({
   params: { name: '灯塔', recipe, results: [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 3 }], current: 0, size: 320 },
 })
 
-const storeWith = (nodes: ReturnType<typeof picture>[], entries: Contribution[] = [], info = backend) =>
+const storeWith = (nodes: ReturnType<typeof picture>[], entries: Contribution[] = [], info = backend, edges = {}) =>
   new Store(
     {
       project: { name: '海', dir: '/projects/sea' },
-      document: { nodes: Object.fromEntries(nodes.map((n) => [n.id, n])), edges: {} },
+      document: { nodes: Object.fromEntries(nodes.map((n) => [n.id, n])), edges },
       rev: 0,
       runs: [],
       backend: info,
@@ -455,6 +455,36 @@ it('an older result’s recipe in the inspector marks what it was made with diff
   )
   const marked = page.tagged('span').filter((a) => a.class?.split(' ').includes('differs'))
   expect(marked.map((a) => a.title)).toEqual(['描述不同', '种子：8 → 7'])
+})
+
+it('a picture open in its focus view has its run button on the picture, so the inspector’s foot holds none', async () => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 8 })
+  const store = storeWith([picture('n1')], [], offered)
+  // No card tier: the card on the canvas is not drawn in full, where the foot would hold the button.
+  const page = mount(
+    <Inspector
+      store={store}
+      inspected={{ kind: 'picture', id: 'n1' }}
+      tiers={new CardTiers()}
+      actions={actions}
+      picks={{}}
+      setPicks={none}
+      sweep={none}
+      deselect={none}
+      focused
+    />,
+  )
+  await page.settle()
+  expect(page.said().filter((b) => b.includes('生成'))).toEqual([])
+})
+
+it('a picture that takes its description from a text lists that text among its inputs', async () => {
+  const note = { id: 'note', type: TEXT, position: { x: 0, y: 0 }, params: { name: '雪景', text: '雪夜里的灯塔' } }
+  const edge = { id: 'e', from: { node: 'note', port: 'text' }, to: { node: 'n1', port: PROMPT } }
+  const store = storeWith([picture('n1'), note as unknown as ReturnType<typeof picture>], [], backend, { e: edge })
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  expect({ listed: page.text().includes('雪景'), none: page.text().includes('没有输入') }).toEqual({ listed: true, none: false })
 })
 
 it('the inspector of a picture whose recipe changed since its result says why it is stale', async () => {

@@ -76,6 +76,8 @@ const PORT_SNAP = 48
 const WIRE_HIT = 8
 /** World px a wire's control points stand off its ends, at least: a short wire still leaves and arrives level. */
 const BEND = 60
+/** World px under the lower media that a wire running back passes: below the prompt and controls under it. */
+const UNDER = 120
 /** Straight pieces a wire is cut into to find the pointer's distance from it. */
 const PIECES = 24
 /** Screen px between the dots that travel along a wire into a running card, and the ms each takes to move that far. */
@@ -111,6 +113,23 @@ export type Curve = readonly [Point, Point, Point, Point]
 export function wireCurve(a: Point, b: Point): Curve {
   const d = Math.max(BEND, Math.abs(b.x - a.x) * 0.5)
   return [a, { x: a.x + d, y: a.y }, { x: b.x - d, y: b.y }, b]
+}
+
+/**
+ * The wire from the output of the card whose media is `from` to its port for `role` on the card whose media is `to`.
+ * One that runs back, into a card left of the one it leaves with the two side by side, dips under both: as an S it ran
+ * behind them, and only its two ends showed, one seeming to go into another port.
+ */
+export function wireBetween(from: Rect, to: Rect, role: Socket): Curve {
+  const [a, b] = [outputPort(from), inputPort(to, role)]
+  const beside = from.y < to.y + to.h && to.y < from.y + from.h
+  if (b.x >= a.x || !beside) return wireCurve(a, b)
+  // Both control points drop by the same amount, and the curve's middle drops by three quarters of it. They stand off
+  // the ends by half as much as an S's, so the loop round the cards' outer sides stays near them.
+  const under = Math.max(from.y + from.h, to.y + to.h) + UNDER
+  const drop = ((under - (a.y + b.y) / 2) * 4) / 3
+  const d = Math.max(BEND, (a.x - b.x) * 0.25)
+  return [a, { x: a.x + d, y: a.y + drop }, { x: b.x - d, y: b.y + drop }, b]
 }
 
 /** The point at `t` (0–1) along curve `c`. */
@@ -303,7 +322,7 @@ export class Wires {
     return lines.map((line) => {
       const a = rectOf(line.ends[0]) ?? line.a
       const b = line.real ? (rectOf(line.ends[1]) ?? line.b) : line.b
-      return { line, curve: wireCurve(outputPort(a), inputPort(b, line.role)) }
+      return { line, curve: wireBetween(a, b, line.role) }
     })
   }
 
@@ -351,8 +370,7 @@ export class Wires {
     const from = drawing && this.state.rectOf(drawing.from)
     if (drawing && from) {
       const target = drawing.target && this.state.rectOf(drawing.target)
-      const end = target ? inputPort(target, drawing.zone) : drawing.at
-      const curve = wireCurve(outputPort(from), end)
+      const curve = target ? wireBetween(from, target, drawing.zone) : wireCurve(outputPort(from), drawing.at)
       if (target) stroke(curve, `oklch(${tokens.lit} ${roleHue[drawing.zone]})`, 2.5)
       else stroke(curve, tokens.free, 1.5, [6, 5])
     }

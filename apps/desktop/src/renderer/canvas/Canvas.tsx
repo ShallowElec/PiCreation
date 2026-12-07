@@ -175,7 +175,15 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const inspectorShown = useStore(store, (s) => !s.inspectorFolded)
   const held = !narrow ? focusState(openNode, editing, !draft && !comparing && !review ? solo : null) : null
   const focusId = held?.id ?? null
-  const focus = useFocusView({ store, view, doc, id: focusId, rect: focusId ? restOf(focusId) : null, inspector: inspectorShown })
+  const focus = useFocusView({
+    store,
+    view,
+    doc,
+    id: focusId,
+    rect: focusId ? restOf(focusId) : null,
+    inspector: inspectorShown,
+    shown: !!held && (held.open || held.leaving),
+  })
   // The focus view shows while its picture is open, flattening into the editor too; its keys, bar and inspector are
   // there only until the editor takes over.
   const looking = focus !== null && !!held?.open
@@ -629,6 +637,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                   leaving={!!held?.leaving}
                   kinds={steps}
                   more={() => reviewing.commands.open([focus.id])}
+                  actions={cardActions}
+                  also={picks[focus.id]}
                 />
               )}
             </Mount>
@@ -675,6 +685,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
             setSelection(NOTHING)
             setEdgeSelected(null)
           }}
+          focused={inFocus}
           {...(inFocus
             ? { editStep: (step: string) => enterEdit(focus.id, step) }
             : inspected.kind === 'picture' && { editStep: (step: string) => enterEdit(inspected.id, step) })}

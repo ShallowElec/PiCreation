@@ -145,6 +145,14 @@ describe('focusLayout', () => {
       stepsBelow: [...steps, ...plugin].every((c) => c.y > rect.y + rect.h),
     }).toEqual(expected)
   })
+
+  it.each([2, 7, 12])('flat, the row of older results stays centred over the picture with %i results', (results) => {
+    const { cards, more } = focusLayout(rect, focusGroups(docOf([picture('p', results)]), 'p', []), false)
+    const row = [...(cards[HISTORY] ?? []), ...(more ? [more] : [])]
+    const left = Math.min(...row.map((c) => c.x))
+    const right = Math.max(...row.map((c) => c.x + c.w))
+    expect((left + right) / 2).toBeCloseTo(rect.x + rect.w / 2)
+  })
 })
 
 describe('focusCamera', () => {
@@ -172,6 +180,13 @@ describe('focusCamera', () => {
       right: true,
       bottom: true,
     })
+  })
+
+  it.each([false, true])('shows a picture with nothing around it at under half the room’s width, tilted: %s', (tilted) => {
+    const alone = focusLayout(rect, focusGroups(docOf([picture('p', 1)]), 'p', []), tilted)
+    const camera = focusCamera(alone, centre, viewport, true, tilted)
+    // The room: right of the rail, left of the inspector.
+    expect(rect.w * camera.z).toBeLessThanOrEqual(0.5 * (1920 - 88 - 368))
   })
 
   it('centres the tilted view as it shows on screen in the room left of the inspector and above the group bar', () => {

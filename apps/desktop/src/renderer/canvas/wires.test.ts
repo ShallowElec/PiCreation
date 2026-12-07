@@ -10,6 +10,7 @@ import {
   landOn,
   outputPort,
   readInputs,
+  wireBetween,
   wireCurve,
   wireMiddle,
   Wires,
@@ -100,6 +101,15 @@ it.each([
   ['close together, by no less than 60 world px', { x: 0, y: 0 }, { x: 40, y: 100 }, 60],
 ])('a wire leaves and arrives level, bending %s', (_, a, end, bend) => {
   expect(wireCurve(a, end)).toEqual([a, { x: a.x + bend, y: a.y }, { x: end.x - bend, y: end.y }, end])
+})
+
+it.each([
+  ['a wire running back between cards side by side dips under both', { x: 900, y: 40, w: 320, h: 240 }, true],
+  ['a wire running back from a card far below runs as an S', { x: 900, y: 600, w: 320, h: 240 }, false],
+  ['a wire running forward runs as an S', { x: -500, y: 40, w: 320, h: 240 }, false],
+])('%s', (_, from, under) => {
+  const lowest = Math.max(from.y + from.h, b.rect.y + b.rect.h)
+  expect(wireMiddle(wireBetween(from, b.rect, 'reference')).y > lowest).toBe(under)
 })
 
 /** Picture `a` at the origin feeding card `b` as a reference, and picture `c` feeding it a layout. */

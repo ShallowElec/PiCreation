@@ -116,6 +116,8 @@ interface Props {
   /** Makes picture `id`'s sweep grid of `cells`, in a frame named `title`. */
   sweep(id: string, cells: Cell[], title: string): void
   deselect(): void
+  /** The picture is open in its focus view, whose picture holds its run button (FocusScene.tsx). */
+  focused?: boolean
   /** Opens the picture in the editor at its step `step`; from a focus view, flattening it. */
   editStep?(step: string): void
 }
@@ -247,7 +249,7 @@ function Section({
   )
 }
 
-function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, deselect, editStep }: Props & { id: string }) {
+function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, deselect, editStep, focused }: Props & { id: string }) {
   const node = useStore(store, (s) => s.doc.nodes[id])
   const doc = useStore(store, (s) => s.doc)
   const run = useStore(store, (s) => s.runs.get(id))
@@ -279,12 +281,12 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
   const others = recipe ? othersOf(picks[id], recipe, backend, roles) : []
   const video = (recipe?.output ?? p.results[p.current]?.kind) === 'video'
   const made = p.results[p.current]?.made?.provenance
-  // The card holds the run button only in full; elsewhere the inspector does, so the selection keeps exactly one. The
-  // foot says what a run takes and lacks either way.
+  // The card holds the run button only in full, and the picture in its focus view; elsewhere the inspector does, so the
+  // selection keeps exactly one. The foot says what a run takes and lacks either way.
   const foot =
     recipe &&
     mayRun &&
-    (tier === 'full' ? (
+    (tier === 'full' || focused ? (
       <RunSummary store={store} id={id} recipe={recipe} made={made} others={others} />
     ) : busy ? (
       <CancelButton onClick={() => actions.cancel(id)} />

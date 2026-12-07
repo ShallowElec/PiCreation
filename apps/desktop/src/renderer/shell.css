@@ -998,6 +998,18 @@ input.number {
   overflow: hidden;
 }
 
+/* A text input has no picture: its glyph in the thumbnail's place. */
+.input-row .thumb-empty {
+  display: grid;
+  place-items: center;
+  color: var(--sr-t3);
+}
+
+.input-row .thumb-empty svg {
+  width: 16px;
+  height: 16px;
+}
+
 /* 流程: the stages from the inputs down to the output, each named in a column of its own. */
 .flow {
   display: flex;
