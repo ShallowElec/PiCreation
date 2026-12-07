@@ -11,13 +11,15 @@ import { mapShown, type MapFrame, type MapPicture } from '../minimapModel'
 import { Mount } from '../Mount'
 import type { Navigation } from '../navigation'
 import { ReviewView } from '../ReviewView'
+import { Starters } from '../Starters'
+import type { AddRow } from '../addRows'
 import type { ReviewState } from '../hooks/useReview'
 import { useView, type View } from '../view'
 
 /**
  * What is drawn flat on the window over the world: the minimap in its corner, over the zoom pill, the editing timeline
  * at the bottom, and on the stage comparing or reviewing, the selection box, the first-run constellation and the empty
- * canvas's hint. Each of the three places is a mount of its own.
+ * canvas's starters. Each of the three places is a mount of its own.
  */
 export function ScreenLayer({
   store,
@@ -43,6 +45,7 @@ export function ScreenLayer({
   onboarding,
   onboardingDone,
   onFirstPicture,
+  starters,
 }: {
   store: Store
   view: View
@@ -74,6 +77,8 @@ export function ScreenLayer({
   onboarding: boolean | null
   onboardingDone(): void
   onFirstPicture(): void
+  /** What the empty canvas's starters add, as the add panel's rows; and the add panel, opened at `at` on screen. */
+  starters: { pick(row: AddRow): void; add(at: Point): void }
 }) {
   const setting = useStore(store, (s) => s.preferences.minimap)
   const viewport = useView(view, (v) => v.viewport)
@@ -128,12 +133,8 @@ export function ScreenLayer({
         )}
         {box && <div ref={marqueeRef} className="marquee" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} />}
         {onboarding && !drafting && <FirstRun store={store} onDone={onboardingDone} onFirstPicture={onFirstPicture} />}
-        {empty && !drafting && !onboarding && (
-          <div className="empty">
-            <p>双击任意处，新建一张图</p>
-            <p className="hint">或者把图片拖进来、粘贴进来</p>
-          </div>
-        )}
+        {/* Not while it is unknown whether the map shows instead, which would come up in their place a moment later. */}
+        {empty && !drafting && onboarding === false && <Starters store={store} pick={starters.pick} add={starters.add} />}
       </Mount>
     </>
   )

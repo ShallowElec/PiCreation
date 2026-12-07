@@ -12,7 +12,7 @@ test('in a window narrower than 900 px the inspector is a sheet along the bottom
       main?.setContentSize(860, 760)
     })
     await expect.poll(() => window.evaluate(() => innerWidth)).toBe(860)
-    await makePicture(window, [0.5, 0.4], '雾中灯塔')
+    await makePicture(window, [0.5, 0.2], '雾中灯塔')
     const sheet = window.getByRole('complementary', { name: '参数面板' })
     await expect(sheet).toBeVisible()
     // The sheet slides up from the bottom edge; its box is measured once it is in place.
@@ -31,8 +31,8 @@ test('a chip’s menu near the foot of the inspector opens upward, inside the pa
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
     await expect.poll(() => window.evaluate(() => innerHeight)).toBe(640)
     // Two pictures selected show their shared settings only: a short panel, its last chip well above the window's foot.
-    await makePicture(window, [0.35, 0.4], '雾中灯塔')
-    await makePicture(window, [0.65, 0.4], '海边的小屋')
+    await makePicture(window, [0.35, 0.3], '雾中灯塔')
+    await makePicture(window, [0.65, 0.3], '海边的小屋')
     await window.keyboard.press('Escape')
     await window.keyboard.press('Control+a')
     const panel = window.getByRole('complementary', { name: '参数面板' })

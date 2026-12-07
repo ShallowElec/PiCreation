@@ -159,7 +159,7 @@ test('asks before a new video that would take the project past its budget with a
 
     const draft = window.locator('.draft-card')
     const video = async (x: number, prompt: string) => {
-      await draftAt(window, [x, 0.45])
+      await draftAt(window, [x, 0.3])
       await draft.getByTitle(MORE).click()
       await window.getByRole('menuitemradio', { name: '视频' }).click()
       await draft.locator('.card2d-field').click()

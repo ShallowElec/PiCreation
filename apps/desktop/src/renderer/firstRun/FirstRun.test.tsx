@@ -69,6 +69,8 @@ interface Machine {
   engines?: Partial<BackendSummary>[]
   /** The plugins that build a Python environment. */
   envPlugins?: string[]
+  /** What the person on the page may do; by default view, own and admin. */
+  scopes?: string[]
 }
 
 /**
@@ -90,6 +92,7 @@ function firstRun({
   noGpu = false,
   engines = [],
   envPlugins = [],
+  scopes = ['view', 'own', 'admin'],
 }: Machine = {}) {
   const [recommended] = INFO.plans
   const others = alternatives.map(({ name, vramGb }) => ({ ...recommended!, id: `diffusers/${name}`, vramGb, model: { name, page: '' } }))
@@ -137,7 +140,7 @@ function firstRun({
     components: [],
     models: { models: [], found: left },
     contributions: { entries: [] },
-    principal: { scopes: ['view', 'own', 'admin'] },
+    principal: { scopes },
     ...(role && { server: { name: '机房', role } }),
   }
   return new Store(session as unknown as Session, { state: 'idle' })
@@ -349,10 +352,14 @@ it('a find already shared stays on the map as used', async () => {
   expect(page.said()).not.toContain('使用选中的')
 })
 
-it.each([true, false])('offers the sample board only when the app came with one: %s', async (sampleBoard) => {
-  const page = mount(<FirstRun store={firstRun({ sampleBoard })} onFirstPicture={none} onDone={none} />)
+it.each([
+  ['the app came with one and the person may own projects', true, ['view', 'own'], true],
+  ['the app came without one', false, ['view', 'own'], false],
+  ['the person is an editor, who may not own a project', true, ['view', 'edit', 'run'], false],
+])('offers the sample board only when it can open: %s', async (_, sampleBoard, scopes, offered) => {
+  const page = mount(<FirstRun store={firstRun({ sampleBoard, scopes })} onFirstPicture={none} onDone={none} />)
   await page.settle()
-  expect(page.said().includes('先看看示例画板')).toBe(sampleBoard)
+  expect(page.said().includes('先看看示例画板')).toBe(offered)
 })
 
 it('先看看示例画板 opens one copy of the board however often it is pressed while it opens', async () => {

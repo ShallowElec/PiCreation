@@ -1126,28 +1126,6 @@ input.number {
   pointer-events: none;
 }
 
-.empty {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  text-align: center;
-  pointer-events: none;
-}
-
-.empty p {
-  margin: 0;
-  font-size: 20px;
-  font-weight: 300;
-  color: var(--sr-t2);
-}
-
-.empty .hint {
-  margin-top: 6px;
-  font-size: 13px;
-  color: var(--sr-t4);
-}
-
 /* ---- the star in the corner, and what unfolds from it ---- */
 
 .corner {
@@ -1559,6 +1537,25 @@ input.number {
   align-items: center;
   background: var(--sr-s3);
   color: var(--sr-t1);
+}
+
+/* A folder spans the row, its facts under its name, as a folder's name is as long as a file's and has more to say. */
+.offer .item.group {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.offer-file {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.offer-facts {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .flyout kbd,

@@ -163,21 +163,28 @@ export function mount(first: ReactNode) {
       Object.assign(found, { value: text })
       props.onChange({ type: 'change', target: found, currentTarget: found })
     })
-  /** Presses `key` in the field read out by `name`, or else the one with `name` as its hint, as `type` types: to its handler. */
-  const press = (name: string, key: string) =>
-    act(async () => {
+  /**
+   * Presses `key` in the field read out by `name`, or else the one with `name` as its hint, as `type` types: to its
+   * handler. Resolves to whether the handler kept the key from its browser default, such as typing a new line.
+   */
+  const press = async (name: string, key: string) => {
+    let prevented = false
+    await act(async () => {
       const { found, props } = field(name)
-      const nothing = () => undefined
       props.onKeyDown?.({
         type: 'keydown',
         key,
         target: found,
         currentTarget: found,
         nativeEvent: {},
-        preventDefault: nothing,
-        stopPropagation: nothing,
+        preventDefault: () => {
+          prevented = true
+        },
+        stopPropagation: () => undefined,
       })
     })
+    return prevented
+  }
   /** Makes `change`, such as to the page's store, lets the promises the mounted parts wait on settle, and draws the result. */
   const settle = (change?: () => void) => act(async () => change?.())
   /** The attributes of each element brought into view so far, and how often it was. */

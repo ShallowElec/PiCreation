@@ -14,8 +14,9 @@ import { api } from '../bridge'
 import * as icon from '../icons'
 import { duration } from '../motion'
 import { sparkle } from '../sparkle'
-import { useStore, type Store } from '../store'
+import { holds, useStore, type Store } from '../store'
 import { CloudPath, Folders, FoundPath, LocalPath, type Lookup } from './paths'
+import { useOpenSample } from './sample'
 import { advance, CHOOSE, factsOf, type Stage } from './stage'
 
 /** How long the stars take to drift into the sky. */
@@ -26,9 +27,11 @@ export function FirstRun({ store, onFirstPicture, onDone }: { store: Store; onFi
   const doc = useStore(store, (s) => s.doc)
   const downloading = useStore(store, (s) => s.downloads.downloads.some((d) => d.state === 'running'))
   const member = useStore(store, (s) => s.server?.role === 'member')
+  // The sample board opens as a project of one's own, which an editor of someone else's projects may not make.
+  const mayOwn = useStore(store, (s) => holds(s, 'own'))
   const [lookup, setLookup] = useState<Lookup>()
   const [stage, setStage] = useState<Stage>(CHOOSE)
-  const [opening, setOpening] = useState(false)
+  const sample = useOpenSample()
   const { cloud, local, made } = factsOf(backend, doc)
   // 推荐 goes to this machine only where a plan fits it or a model runs here already; elsewhere it can do little, and
   // the cloud is the way to take. Neither is named until the machine has been looked at, so the tag does not move.
@@ -65,15 +68,6 @@ export function FirstRun({ store, onFirstPicture, onDone }: { store: Store; onFi
     void api.firstRun().then(({ projectsDisk }) => setLookup((l) => (l && !(l instanceof Error) ? { ...l, projectsDisk } : l)), act.failed)
 
   useEffect(() => setStage((s) => advance(s, { cloud, local, made })), [cloud, local, made])
-
-  /** The page loads anew once the board is open; until then a second press would open a second copy. */
-  const openSample = () => {
-    setOpening(true)
-    act.projects.openSampleBoard().catch((error: unknown) => {
-      setOpening(false)
-      act.failed(error)
-    })
-  }
 
   const leaving = stage.at === 'done'
   useEffect(() => {
@@ -113,8 +107,8 @@ export function FirstRun({ store, onFirstPicture, onDone }: { store: Store; onFi
       </div>
       <div className="first-run-foot">
         {!member && <Folders store={store} lookup={lookup} movedModels={movedModels} movedProjects={movedProjects} />}
-        {lookup && !(lookup instanceof Error) && lookup.sampleBoard && (
-          <button className="first-run-sample" disabled={opening} onClick={openSample}>
+        {mayOwn && lookup && !(lookup instanceof Error) && lookup.sampleBoard && (
+          <button className="first-run-sample" disabled={sample.opening} onClick={sample.open}>
             <icon.Sheet />
             先看看示例画板
           </button>

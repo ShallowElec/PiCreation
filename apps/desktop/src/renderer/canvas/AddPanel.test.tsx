@@ -63,6 +63,12 @@ it('Enter adds the row the arrows are on, and a row that cannot be used yet is n
   expect(shown.picked).toEqual(['新图片'])
 })
 
+it('the Enter that adds a row types nothing into the description of the picture it starts', async () => {
+  const shown = panel()
+  expect(await shown.press(FIELD, 'Enter')).toBe(true)
+  expect(shown.picked).toEqual(['新图片'])
+})
+
 it('Tab completes the query to the row the arrows are on', async () => {
   const shown = panel()
   await shown.type(FIELD, '图')

@@ -12,7 +12,7 @@ import type { LocalPort, Shell } from '../../../shared/shell'
 import * as act from '../../actions'
 import type { Choice, Found } from '../../actions/sites'
 import { api } from '../../bridge'
-import { PluginImage } from '../../icons'
+import { Check, Folder, PluginImage } from '../../icons'
 import { Chip } from '../../ui/labels'
 import { shell } from '../../shell'
 import { PortTaken, useLocalPort } from './LocalConnection'
@@ -201,17 +201,28 @@ export function OfferFiles({
     <div className="offer">
       <p className="offer-name">{offer.card.name}</p>
       {offer.groups.map((group) => (
-        <button key={group.id} className={item(group.id)} onClick={() => onPick({ group: group.id })}>
-          <span>{`整个文件夹 · ${group.name}`}</span>
-          {same(group.id)}
-          <kbd>{[`${group.files.length} 个文件`, bytes(group.size)].filter(Boolean).join(' · ')}</kbd>
+        <button key={group.id} className={`${item(group.id)} group`} onClick={() => onPick({ group: group.id })}>
+          <span className="offer-file">{group.name}</span>
+          <span className="offer-facts">
+            {same(group.id)}
+            <Chip icon={<Folder />}>整个文件夹</Chip>
+            <Chip>{group.files.length} 个文件</Chip>
+            {group.size !== undefined && <kbd>{bytes(group.size)}</kbd>}
+          </span>
         </button>
       ))}
       {offer.files.map((file) => (
         <button key={file.id} className={item(file.id)} onClick={() => onPick({ file: file.id })}>
-          <span>{file.name}</span>
-          {same(file.id)}
-          <kbd>{[bytes(file.size), file.have ? '已在模型库中' : ''].filter(Boolean).join(' · ')}</kbd>
+          <span className="offer-file">{file.name}</span>
+          <span className="offer-facts">
+            {same(file.id)}
+            {file.have && (
+              <Chip tone="ok" icon={<Check />}>
+                已在模型库中
+              </Chip>
+            )}
+            {file.size !== undefined && <kbd>{bytes(file.size)}</kbd>}
+          </span>
         </button>
       ))}
       {offer.groups.length === 0 && offer.files.length === 0 && <p className="quiet">这个模型页没有可下载的文件</p>}

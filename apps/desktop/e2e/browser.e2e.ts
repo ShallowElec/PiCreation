@@ -108,8 +108,8 @@ test('in a browser, opening a project picks its folder in the file browser, whic
 test('in a browser, a share link opens the shared pictures, and a viewer’s like stays with the share', async ({ page, browser }) => {
   const { close } = await open(page)
   try {
-    await makePicture(page, [0.3, 0.4], '雾中灯塔')
-    await makePicture(page, [0.7, 0.4], '海边的小屋')
+    await makePicture(page, [0.3, 0.3], '雾中灯塔')
+    await makePicture(page, [0.7, 0.3], '海边的小屋')
     await expect(node(page, '海边的小屋')).toBeVisible(TWO_RUNS)
     await page.keyboard.press('Escape')
     await page.keyboard.press('Control+a')
@@ -239,8 +239,8 @@ test('on a plain-HTTP network address, copying a share link selects it for copyi
   const { close } = await open(page, { overNetwork: true })
   try {
     expect(await page.evaluate(() => isSecureContext)).toBe(false)
-    await makePicture(page, [0.3, 0.4], '雾中灯塔')
-    await makePicture(page, [0.7, 0.4], '海边的小屋')
+    await makePicture(page, [0.3, 0.3], '雾中灯塔')
+    await makePicture(page, [0.7, 0.3], '海边的小屋')
     await expect(node(page, '海边的小屋')).toBeVisible(TWO_RUNS)
     await page.keyboard.press('Escape')
     await page.keyboard.press('Control+a')
@@ -319,7 +319,7 @@ test.describe('on a touch screen', () => {
   test('pinching zooms the canvas around the fingers', async ({ page }) => {
     const { close } = await open(page)
     try {
-      await makePicture(page, [0.3, 0.5], '雾中灯塔')
+      await makePicture(page, [0.3, 0.3], '雾中灯塔')
       const picture = node(page, '雾中灯塔').locator('img[alt="雾中灯塔"]')
       await expect(picture).toBeVisible()
       await page.keyboard.press('Escape')
@@ -348,7 +348,7 @@ test.describe('on a touch screen', () => {
   test('one finger on empty canvas moves the canvas with it', async ({ page }) => {
     const { close } = await open(page)
     try {
-      await makePicture(page, [0.3, 0.5], '雾中灯塔')
+      await makePicture(page, [0.3, 0.3], '雾中灯塔')
       const picture = node(page, '雾中灯塔').locator('img[alt="雾中灯塔"]')
       await expect(picture).toBeVisible()
       await page.keyboard.press('Escape')
@@ -367,7 +367,7 @@ test.describe('on a touch screen', () => {
   test('one finger on a picture selects it, and moves it once it has gone further than a finger wanders', async ({ page }) => {
     const { close } = await open(page)
     try {
-      await makePicture(page, [0.3, 0.5], '雾中灯塔')
+      await makePicture(page, [0.3, 0.3], '雾中灯塔')
       const picture = node(page, '雾中灯塔').locator('img[alt="雾中灯塔"]')
       await expect(picture).toBeVisible()
       await page.keyboard.press('Escape')
@@ -396,7 +396,7 @@ test.describe('on a touch screen', () => {
   test('lifting one finger out of a pinch leaves the other moving the canvas', async ({ page }) => {
     const { close } = await open(page)
     try {
-      await makePicture(page, [0.3, 0.5], '雾中灯塔')
+      await makePicture(page, [0.3, 0.3], '雾中灯塔')
       const picture = node(page, '雾中灯塔').locator('img[alt="雾中灯塔"]')
       await expect(picture).toBeVisible()
       await page.keyboard.press('Escape')
@@ -570,7 +570,7 @@ test.describe('in a short window', () => {
   test('in a short window the wheel scrolls the inspector that does not fit', async ({ page }) => {
     const { close } = await open(page)
     try {
-      await makePicture(page, [0.4, 0.4], '雾中灯塔')
+      await makePicture(page, [0.2, 0.4], '雾中灯塔')
       await expect(node(page, '雾中灯塔')).toHaveClass(/\bselected\b/)
       const body = page.getByRole('complementary', { name: '参数面板' }).locator('.inspector-body')
       await expect(body).toBeVisible()
@@ -587,7 +587,7 @@ test.describe('in a short window', () => {
   test('in a short window the inspector stays while the canvas is panned', async ({ page }) => {
     const { close } = await open(page)
     try {
-      await makePicture(page, [0.4, 0.4], '雾中灯塔')
+      await makePicture(page, [0.2, 0.4], '雾中灯塔')
       await expect(node(page, '雾中灯塔')).toHaveClass(/\bselected\b/)
       const bar = page.getByRole('complementary', { name: '参数面板' })
       // Marked, the panel tells whether it is the same element afterwards or one mounted again.

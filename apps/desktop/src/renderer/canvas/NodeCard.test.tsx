@@ -325,7 +325,7 @@ it('the count stepper asks for one more picture per run', async () => {
   expect(execute).toHaveBeenCalledWith({ command: 'image.setRecipe', args: { id: 'n1', recipe: { count: 2 } } })
 })
 
-it.each<[string, RunState[], () => (page: ReturnType<typeof mount>) => Promise<void>]>([
+it.each<[string, RunState[], () => (page: ReturnType<typeof mount>) => Promise<unknown>]>([
   ['its run button', [], () => (page) => page.fire('click', 'card2d-run')],
   ['Enter in its prompt', [], () => (page) => page.press('描述这张图，回车生成', 'Enter')],
   ['重试', [{ node: 'n1', state: 'failed', message: '显存不足' }], () => (page) => page.fire('click', 'card2d-retry')],
