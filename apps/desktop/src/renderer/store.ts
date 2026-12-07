@@ -122,6 +122,11 @@ export interface State {
   agentLine: boolean
   /** A node to select and glide to, as a row of the queue asks; null once done. */
   showNode: string | null
+  /**
+   * Nodes to bring into sight, as the agent's prompt line asks for what a turn made, clear of `clear`, a box on the page
+   * such as the receipt's; null once done.
+   */
+  bringIntoSight: { ids: readonly string[]; clear: { x: number; y: number; w: number; h: number } | null } | null
   /** The add panel to open in the middle of the window, as A and the tool rail's ＋ ask; false once open. */
   openAdd: boolean
   /** What the add panel added last, newest first, by its rows' keys; its 最近 lists them. Kept until the page reloads. */
@@ -278,6 +283,7 @@ export class Store {
       openAgent: false,
       agentLine: false,
       showNode: null,
+      bringIntoSight: null,
       openAdd: false,
       recentAdds: [],
       writeText: null,

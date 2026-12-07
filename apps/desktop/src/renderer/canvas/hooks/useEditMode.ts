@@ -15,9 +15,9 @@ import { api } from '../../bridge'
 import { motionOff } from '../../motion'
 import { isNarrow } from '../../narrow'
 import { useStore, type Store } from '../../store'
-import { fitInto, type Camera, type Rect, type Viewport } from '../camera'
+import { fitInto, toScreen, type Camera, type Rect, type Viewport } from '../camera'
 import { editable, moveStep, newStep, padOf, stepForTool, stepTool, taskBlocker, type StepKinds } from '../EditLayer'
-import { besides, CARD_ROOM, cardRoom, clearOf, writable } from '../geometry'
+import { besides, bounds, cardFootprint, cardRoom, clearOf, writable } from '../geometry'
 import type { NodeActions } from '../ImageNode'
 import { chooseMaskMode } from '../MaskTool'
 import type { Picture } from '../layers/NodesLayer'
@@ -30,8 +30,25 @@ const EDIT_BOTTOM = 150
 const EDIT_SIDE = 380
 /** How long, in ms, the camera takes to flatten a picture's focus view to edit it, and to go back. */
 const FLATTEN_MS = 420
-/** How far, in px, a selected card stays from the inspector. */
+/**
+ * Room, in px, a selected card is brought within: right of the tool rail, below the room its selection toolbar takes
+ * above it, and off the window's other edges; and how far it stays from the inspector.
+ */
+const CARD_ROOM = { left: 72, top: 60, right: 24, bottom: 64 }
 const INSPECTOR_GAP = 16
+
+/**
+ * The room a card is brought within on canvas `root`, and the inspector it stays clear of where it rests, not where its
+ * slide in has it now: offsets leave its animation out. The minimap holds the bottom-right corner: the room ends above
+ * it. A phone shows none, so its sheet, which takes the whole width along the bottom, is all the room has to clear.
+ */
+function restingRoom(root: HTMLElement, view: View): { room: Rect; cover: Rect | null; sheet: boolean } {
+  const panel = root.querySelector<HTMLElement>(':scope > :is(.inspector, .inspector-tab)')
+  const cover = panel && { x: panel.offsetLeft, y: panel.offsetTop, w: panel.offsetWidth, h: panel.offsetHeight }
+  const floor = Math.max(CARD_ROOM.bottom, view.insets.bottomRight.h + 12)
+  const sheet = isNarrow() && cover !== null
+  return { room: cardRoom(view.viewport, CARD_ROOM, floor, sheet && cover ? cover.y - INSPECTOR_GAP : null), cover, sheet }
+}
 
 /**
  * Where the edited picture fits on screen: centred, with the room the step's settings take on the right kept on the left
@@ -300,14 +317,7 @@ export function useEditMode(m: EditMode) {
         w: Math.max(...parts.map((r) => r.right)) - left,
         h: Math.max(...parts.map((r) => r.bottom)) - top,
       }
-      // Where the inspector rests, not where its slide in has it now: offsets leave its animation out.
-      const panel = root.querySelector<HTMLElement>(':scope > :is(.inspector, .inspector-tab)')
-      const cover = panel && { x: panel.offsetLeft, y: panel.offsetTop, w: panel.offsetWidth, h: panel.offsetHeight }
-      // The minimap holds the bottom-right corner: the room ends above it. A phone shows none, so its sheet, which
-      // takes the whole width along the bottom, is all the room has to clear.
-      const floor = Math.max(CARD_ROOM.bottom, view.insets.bottomRight.h + 12)
-      const sheet = isNarrow() && cover
-      const room = cardRoom(view.viewport, CARD_ROOM, floor, sheet ? cover.y - INSPECTOR_GAP : null)
+      const { room, cover, sheet } = restingRoom(root, view)
       const cam = view.camera
       // A new picture's card is written in, so it also comes near enough to read; a selected one keeps the zoom it has,
       // except on a phone, where one too big for the room above the sheet shrinks to fit it.
@@ -320,6 +330,31 @@ export function useEditMode(m: EditMode) {
     })
     return () => cancelAnimationFrame(frame)
   }, [solo, drafting, byId, still, view, rootRef])
+
+  // What a turn of the agent made, which its prompt line asks to see as the turn ends: all of it, titles, prompts and
+  // ports included, comes where a selected card is brought, clear of the inspector beside it and of the receipt and the
+  // line (`clear`, on the page), zoomed out as far as it needs to fit, and the camera does not move when it is in sight.
+  const sightAsked = useStore(store, (s) => s.bringIntoSight)
+  useEffect(() => {
+    if (!sightAsked) return
+    store.set({ bringIntoSight: null })
+    const root = rootRef.current
+    const box = bounds(
+      sightAsked.ids.flatMap((id) => {
+        const picture = byId.get(id)
+        return picture ? [cardFootprint(picture.rect)] : []
+      }),
+    )
+    if (!root || !box) return
+    const { room, cover, sheet } = restingRoom(root, view)
+    const beside = cover && !sheet ? { ...room, w: Math.min(room.w, cover.x - INSPECTOR_GAP - room.x) } : room
+    const at = root.getBoundingClientRect()
+    const { clear } = sightAsked
+    const cam = view.camera
+    const shown = { ...toScreen(cam, box), w: box.w * cam.z, h: box.h * cam.z }
+    const next = writable(shown, cam, beside, clear && { ...clear, x: clear.x - at.left, y: clear.y - at.top }, INSPECTOR_GAP, 0)
+    if (next.x !== cam.x || next.y !== cam.y || next.z !== cam.z) view.glide(next, 360)
+  }, [sightAsked, store, rootRef, byId, view])
 
   return { actions, variant, openDepth, enterEdit, canEdit, exitEdit, chooseStep, holdCompare, moveChosen, drawFrom }
 }

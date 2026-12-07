@@ -375,7 +375,6 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const prompt = (
     <PromptLine
       store={store}
-      view={view}
       open={agentOpen}
       close={closeAgent}
       field={agentField}

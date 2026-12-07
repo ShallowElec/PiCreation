@@ -70,12 +70,6 @@ export function toolbarSpot(box: Rect, size: { w: number; h: number }, room: Rec
   return { x: within(at.x, room.x, room.x + room.w - size.w), y: within(at.y, room.y, room.y + room.h - size.h) }
 }
 
-/**
- * Room, in px, a card is brought within: right of the tool rail, below the room its selection toolbar takes above it,
- * and off the window's other edges.
- */
-export const CARD_ROOM = { left: 72, top: 60, right: 24, bottom: 64 }
-
 /** The least height, in px, worth bringing a card to above a phone's sheet: less would shrink it to a speck. */
 const NARROW_ROOM = 96
 
