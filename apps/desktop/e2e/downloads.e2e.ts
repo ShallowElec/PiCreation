@@ -62,7 +62,7 @@ test('a download pauses and resumes, says why it failed, and finishes when retri
     fake.release()
     await row.getByRole('button', { name: '继续' }).click()
     await expect(row).toContainText('下载失败')
-    await expect(row).toContainText('SHA-256 不符')
+    await expect(row).toContainText('文件校验失败')
     fake.steer.corrupt = false
     await row.getByRole('button', { name: '换源重试' }).click()
     await expect(window.locator('.downloads-done-head')).toContainText('今天下完 1 个')
