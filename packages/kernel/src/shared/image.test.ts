@@ -531,6 +531,9 @@ describe('nameFromPrompt', () => {
     ['lighthouse at dusk', 'lighthouse at dusk'],
     ['一座立在悬崖边上被海浪拍打着的古老白色灯塔在暴风雨的夜里发出光', '一座立在悬崖边上被海浪拍打着的古老白色灯塔在暴风'],
     ['Supercalifragilisticexpialidocious and more', 'Supercalifragilisticexpi'],
+    ['AI 绘制的一座立在悬崖边上被海浪拍打着的古老白色灯塔在夜里', 'AI 绘制的一座立在悬崖边上被海浪拍打着的古老白'],
+    ['8k 超清海边灯塔在暴风雨的夜里发出光芒照亮整片海面和远处的渔船', '8k 超清海边灯塔在暴风雨的夜里发出光芒照亮整片'],
+    ['a Supercalifragilisticexpialidocious lighthouse', 'a Supercalifragilisticex'],
     ['   ', '未命名'],
   ])('names %j %j', (prompt, name) => {
     expect(nameFromPrompt(prompt)).toBe(name)

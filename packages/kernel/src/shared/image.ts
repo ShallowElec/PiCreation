@@ -679,14 +679,14 @@ const NAME_LENGTH = 24
 
 /**
  * The name a picture gets from its description: its first clause, cut at the last space that keeps it within
- * `NAME_LENGTH` characters, or at that many where it has no space, as Chinese has none. It ends as the words do, with
- * no ellipsis, as it also names exported files and their metadata: whatever shows it shortens it further itself.
+ * `NAME_LENGTH` characters, or at that many where it has no space, as Chinese has none. A space in the first half does
+ * not count, so `AI 绘制的…` is not named `AI`. It ends as the words do, with no ellipsis, as it also names exported
+ * files and their metadata: whatever shows it shortens it further itself.
  */
 export function nameFromPrompt(prompt: string): string {
   const text = prompt.trim().replace(/\s+/g, ' ')
   const clause = (text.split(/[，。,.;；!！?？]/)[0] ?? text).trim()
   if (clause.length <= NAME_LENGTH) return clause || '未命名'
-  const cut = clause.slice(0, NAME_LENGTH + 1)
-  const space = cut.lastIndexOf(' ')
-  return space > 0 ? cut.slice(0, space) : clause.slice(0, NAME_LENGTH)
+  const space = clause.slice(0, NAME_LENGTH + 1).lastIndexOf(' ')
+  return clause.slice(0, space >= NAME_LENGTH / 2 ? space : NAME_LENGTH)
 }
