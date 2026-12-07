@@ -84,7 +84,7 @@ async function callKernel<T>(path: string, authorization: string, args: unknown[
   const body = (await res.json()) as unknown
   if (!res.ok) {
     const { error, code } = body as { error?: string; code?: string }
-    throw Object.assign(new Error(error ?? `内核返回了 ${res.status}`), { code })
+    throw Object.assign(new Error(error ?? `PiCreation 出错（状态码 ${res.status}）`), { code })
   }
   return body as T
 }
@@ -157,11 +157,11 @@ async function checkNode(node: string): Promise<void> {
   const version = await promisify(execFile)(node, ['-p', 'process.versions.node']).then(
     ({ stdout }) => stdout.trim(),
     () => {
-      throw new Error(`找不到 Node（${node}）。PiCreation 的内核需要 Node ${minimum} 或更高版本，可以用 PICREATION_NODE 指定它的路径。`)
+      throw new Error(`找不到 Node（${node}）。PiCreation 需要 Node ${minimum} 或更高版本，可以用 PICREATION_NODE 指定它的路径。`)
     },
   )
   if (older(version, minimum)) {
-    throw new Error(`PiCreation 的内核需要 Node ${minimum} 或更高版本，${node} 是 ${version}。可以用 PICREATION_NODE 指定另一个。`)
+    throw new Error(`PiCreation 需要 Node ${minimum} 或更高版本，${node} 是 ${version}。可以用 PICREATION_NODE 指定另一个。`)
   }
 }
 
@@ -253,7 +253,7 @@ async function startKernel(token: string, asked: number): Promise<number> {
     })
     child.once('exit', (code, signal) => {
       if (kernel === child) kernel = null
-      const problem = `内核退出了（${code ?? signal}）`
+      const problem = `后台服务已退出（${code ?? signal}）`
       reject(new Error(problem))
       // Without the kernel the window can do nothing; say so rather than leave it looking alive.
       if (!quitting && child !== stopping && theWindow.window) {
@@ -669,7 +669,7 @@ if (proxying) {
         void dialog.showMessageBox({
           type: 'warning',
           title: 'PiCreation 上次没有打开',
-          message: '上次启动时窗口没能打开，这次已关闭硬件加速。',
+          message: '上次启动时窗口无法打开，这次已关闭硬件加速。',
           detail: `画面改用软件绘制，可能会慢一些；下次启动会再用硬件加速。\n日志在 ${logFolder()}`,
           buttons: ['知道了'],
         })

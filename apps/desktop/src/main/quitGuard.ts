@@ -89,7 +89,7 @@ export async function mayQuit(d: QuitDeps): Promise<boolean> {
     return true
   } catch (error) {
     // The person wanted the machine off; quitting now would leave it billing with nobody told.
-    d.failed(`没能让远程机器关机：${error instanceof Error ? error.message : String(error)}`)
+    d.failed(`远程机器关机失败：${error instanceof Error ? error.message : String(error)}`)
     return false
   }
 }
@@ -107,7 +107,7 @@ async function inUse(d: QuitDeps, m: MachineInfo): Promise<string | null> {
     return said.length ? `「${m.name}」上 ${said.join('，')}` : null
   } catch (error) {
     // Not knowing is no reason to shut it down unasked.
-    return `「${m.name}」：读不到谁在用（${error instanceof Error ? error.message : String(error)}）`
+    return `「${m.name}」：无法读取使用情况（${error instanceof Error ? error.message : String(error)}）`
   }
 }
 
