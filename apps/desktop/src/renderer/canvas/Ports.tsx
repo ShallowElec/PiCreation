@@ -77,16 +77,12 @@ export function InputPorts({
   const inputs = readInputs(wired)
   const lit = takes?.split(' ') ?? []
   // A tag shows on hover, which placeTag follows as the pointer comes on, and while a wire or file snaps to its port,
-  // which comes with no pointer over it, as the canvas holds the pointer through the drag. A new class list also drops
-  // the side a hover chose. So each port showing its tag is placed again whenever the ports are drawn.
-  const shown = useRef(new Map<Socket, HTMLElement>())
+  // which comes with no pointer over it, as the canvas holds the pointer through the drag; its new class list drops the
+  // side a hover chose, too. So the port snapped to is placed each time the ports are drawn.
+  const target = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
-    for (const port of shown.current.values()) if (port.matches(':hover, .target')) placeTag(port)
+    if (target.current) placeTag(target.current)
   })
-  const keep = (role: Socket) => (el: HTMLElement | null) => {
-    if (el) shown.current.set(role, el)
-    else shown.current.delete(role)
-  }
   return ports.map((role, i) => {
     const edges = inputs.get(role) ?? []
     const why = (drop?.zone === role && drop.blockers[role]) || refused[i]
@@ -106,7 +102,7 @@ export function InputPorts({
         // Pressed, the port picks up the end of its last line, to take it to another port or off into empty canvas.
         <span
           key={role}
-          ref={keep(role)}
+          ref={drop?.zone === role ? target : undefined}
           className={className}
           style={style}
           data-edge-end={edges.at(-1)}
@@ -123,7 +119,7 @@ export function InputPorts({
         className={className}
         style={style}
         data-port-in={role}
-        ref={keep(role)}
+        ref={drop?.zone === role ? target : undefined}
         aria-label={`${portName[role]}：未连接`}
         onPointerEnter={(e) => placeTag(e.currentTarget)}
       >
