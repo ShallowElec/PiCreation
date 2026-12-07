@@ -1105,7 +1105,10 @@ test('in the smallest window the minimap is folded, and the zoom pill keeps its 
     await stillCamera(window)
     const bar = window.locator('.toolbar2d-pill')
     await expect(bar).toBeVisible()
-    const [pill, size] = [await window.locator('.zoom-cluster').boundingBox(), await window.evaluate(() => ({ w: innerWidth, h: innerHeight }))]
+    const [pill, size] = [
+      await window.locator('.zoom-cluster').boundingBox(),
+      await window.evaluate(() => ({ w: innerWidth, h: innerHeight })),
+    ]
     if (!pill) throw new Error('no zoom pill')
     expect({
       folded: await window.locator('.minimap.open').count(),

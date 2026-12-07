@@ -79,7 +79,10 @@ export function InputPorts({
   // A tag shows on hover, which placeTag follows as the pointer comes on, and while a wire or file snaps to its port,
   // which comes with no pointer over it, as the canvas holds the pointer through the drag; its new class list drops the
   // side a hover chose, too. So the port snapped to is placed each time the ports are drawn.
-  const target = useRef<HTMLElement>(null)
+  const target = useRef<HTMLElement | null>(null)
+  const aim = useCallback((port: HTMLElement | null) => {
+    target.current = port
+  }, [])
   useLayoutEffect(() => {
     if (target.current) placeTag(target.current)
   })
@@ -102,7 +105,7 @@ export function InputPorts({
         // Pressed, the port picks up the end of its last line, to take it to another port or off into empty canvas.
         <span
           key={role}
-          ref={drop?.zone === role ? target : undefined}
+          ref={drop?.zone === role ? aim : undefined}
           className={className}
           style={style}
           data-edge-end={edges.at(-1)}
@@ -119,7 +122,7 @@ export function InputPorts({
         className={className}
         style={style}
         data-port-in={role}
-        ref={drop?.zone === role ? target : undefined}
+        ref={drop?.zone === role ? aim : undefined}
         aria-label={`${portName[role]}：未连接`}
         onPointerEnter={(e) => placeTag(e.currentTarget)}
       >

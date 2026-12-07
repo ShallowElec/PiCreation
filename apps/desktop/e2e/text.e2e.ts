@@ -94,7 +94,9 @@ test('the name of a port fed by a text just left of it slides out clear of the t
       const tag = await port.locator('.port2d-tag').boundingBox()
       if (!tag) throw new Error('the port shows no name')
       const boxes = [await text.locator('.card2d-box').boundingBox(), await text.locator('.card2d-out').boundingBox()]
-      return boxes.filter((b) => b && tag.x < b.x + b.width && b.x < tag.x + tag.width && tag.y < b.y + b.height && b.y < tag.y + tag.height)
+      return boxes.filter(
+        (b) => b && tag.x < b.x + b.width && b.x < tag.x + tag.width && tag.y < b.y + b.height && b.y < tag.y + tag.height,
+      )
     }
     await port.hover()
     expect(await tagOver()).toEqual([])
