@@ -1,5 +1,5 @@
 /** Commands the app adds to the core's: edits to pictures, and edits of several records that undo as one step. */
-import { CommandError, defineCommand, type Transaction } from '@picreation/core'
+import { CommandError, defineCommand, removeAt, type Transaction } from '@picreation/core'
 import { z } from 'zod'
 import { readImage } from './shared/image'
 
@@ -125,16 +125,25 @@ const paste = defineCommand({
   },
 })
 
-/** Moves the end of a line to another picture or role, as one step, so undo puts it back rather than taking it away. */
+/**
+ * Moves the end of a line to another picture or role, as one step, so undo puts it back rather than taking it away.
+ * With `replace`, the line already there goes in the same step, as `edge.connect` replaces one.
+ */
 const rewire = defineCommand({
   id: 'edge.rewire',
   title: '改接连线',
   effect: 'edit',
-  args: z.strictObject({ id: z.string(), to: z.strictObject({ node: z.string(), port: z.string().min(1) }) }),
-  run(tx, { id, to }) {
+  args: z.strictObject({
+    id: z.string(),
+    to: z.strictObject({ node: z.string(), port: z.string().min(1) }),
+    replace: z.string().optional(),
+  }),
+  run(tx, { id, to, replace }) {
     const edge = tx.edge(id)
     tx.node(to.node)
     if (edge.from.node === to.node) throw new CommandError('a node cannot connect to itself')
+    if (replace === id) throw new CommandError('a line cannot replace itself')
+    if (replace !== undefined) removeAt(tx, replace, to)
     tx.put('edges', { ...edge, to })
   },
 })

@@ -1694,7 +1694,7 @@ body,
   letter-spacing: 0.02em;
 }
 
-.inspector-section-name[aria-expanded='false'] svg {
+.inspector-section-name[aria-expanded='false'] > svg {
   rotate: -90deg;
 }
 

@@ -121,6 +121,7 @@ function editSteps(
   handlers: Record<string, Handler>,
   backends: Partial<EditStepsDeps['backends']> = {},
   spend: EditStepsDeps['spend'] = NO_BUDGET,
+  enabled = true,
 ): EditSteps {
   const contributions = new Contributions(APP_MANIFEST, () => {})
   const manifest = {
@@ -131,7 +132,7 @@ function editSteps(
     engines: { '@picreation/plugin-api': '^0.6.0' },
     contributes: { editSteps: [CUT, CLIP] },
   }
-  contributions.rebuild([{ manifest, builtIn: false, enabled: true }])
+  contributions.rebuild([{ manifest, builtIn: false, enabled }])
   const plan: Handler = ([call]) => ({
     output: { width: (call as StepCall).input.width, height: (call as StepCall).input.height },
     calls: [],
@@ -173,6 +174,19 @@ const storing = () =>
     width: made.outputs[0]?.width ?? 0,
     height: made.outputs[0]?.height ?? 0,
   }))
+
+describe('EditSteps.settingsProblem', () => {
+  it.each<[string, ContributedStep, boolean, string | null]>([
+    ['settings that fit', step('s'), true, null],
+    ['settings that do not fit', step('s', { strength: 2 }), true, '步骤设置不对：强度：Too big: expected number to be <=1'],
+    ['a required field left empty, which a run asks for', step('s', { mask: null }), true, null],
+    ['settings of an older version, which a run migrates', { ...step('s', { strength: 50 }), version: 1 }, true, null],
+    ['settings of a step whose plugin is off', step('s', { strength: 2 }), false, null],
+    ['settings of a step whose plugin is missing', step('s', { strength: 2 }, 'gone.plugin:cut'), true, null],
+  ])('saves %s, or says why not', (_, s, enabled, problem) => {
+    expect(editSteps({}, {}, NO_BUDGET, enabled).settingsProblem(s)).toBe(problem)
+  })
+})
 
 describe('EditSteps.check', () => {
   it.each<[string, ContributedStep, Record<string, Handler>, Partial<EditStepsDeps['backends']>, string]>([

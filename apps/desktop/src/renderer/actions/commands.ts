@@ -1,6 +1,6 @@
 /** Sending commands to the kernel and saying what went wrong, plus the graph edits that are one command each. */
 import type { Actor, Outcome, ProjectDocument, Undone } from '@picreation/core'
-import { connectBlocker, nameFromPrompt, OUT, readImage, type Recipe, type Socket } from '@picreation/kernel/shared/image'
+import { connectBlocker, nameFromPrompt, OUT, readImage, replacedLine, type Recipe, type Socket } from '@picreation/kernel/shared/image'
 import { readText, TEXT_OUT } from '@picreation/kernel/shared/text'
 import type { Preferences, Settings } from '@picreation/kernel/shared/api'
 import type { Presence } from '@picreation/kernel/shared/auth'
@@ -12,9 +12,12 @@ import { assetsOf, placed, type Copied } from '../canvas/clipboard'
 import { noteSent, type Store } from '../store'
 import { toast } from '../toast'
 
+/** The kernel's refusals of what a write leaves that are worded for the user: a picture's params, its steps' settings. */
+const WORDED = ['图的参数不对', '步骤设置不对']
+
 /** A failure in words for the user; the core's own messages are for developers and stay in the log. */
 function explain(outcome: Extract<Outcome, { ok: false }>): string {
-  if (outcome.code === 'invalid_args' && outcome.message.startsWith('图的参数不对')) return outcome.message
+  if (outcome.code === 'invalid_args' && WORDED.some((start) => outcome.message.startsWith(start))) return outcome.message
   if (outcome.code === 'stale') return '项目刚被改过，请再试一次'
   if (outcome.code === 'denied') return `没有权限：${outcome.message}`
   console.warn('[command]', outcome.code, outcome.message)
@@ -137,15 +140,20 @@ export const createdId = (outcome: Outcome | Declined): string | null => {
   return typeof result.id === 'string' ? result.id : null
 }
 
-/** Connects picture or text `from` to picture `to` at `role`, or says why it cannot. */
+/**
+ * Connects picture or text `from` to picture `to` at `role`, or says why it cannot. A socket that takes one line and has
+ * one gets the new line in its place, in the same undo step.
+ */
 export async function connect(store: Store, from: string, to: string, role: Socket): Promise<void> {
-  const blocker = connectBlocker(store.state.doc, from, to, role, store.state.backend)
+  const { doc, backend } = store.state
+  const blocker = connectBlocker(doc, from, to, role, backend)
   if (blocker) {
     toast(blocker)
     return
   }
-  const out = readText(store.state.doc.nodes[from]) ? TEXT_OUT : OUT
-  await sendSeen(store, 'edge.connect', { from: { node: from, port: out }, to: { node: to, port: role } })
+  const out = readText(doc.nodes[from]) ? TEXT_OUT : OUT
+  const replace = replacedLine(doc, to, role)?.id
+  await sendSeen(store, 'edge.connect', { from: { node: from, port: out }, to: { node: to, port: role }, ...(replace && { replace }) })
 }
 
 export const disconnect = (store: Store, edge: string) => sendSeen(store, 'edge.disconnect', { id: edge })
@@ -171,16 +179,21 @@ export async function setSteps(store: Store, id: string, steps: Step[]): Promise
 /** Shows variant `variant` of what step `step` of picture `id` made last, as one undo step. */
 export const chooseVariant = (id: string, step: string, variant: number) => send('image.chooseVariant', { id, step, variant })
 
-/** Moves line `edge` to arrive at picture `to` in `role`; the picture it comes from stays. */
+/**
+ * Moves line `edge` to arrive at picture `to` in `role`; the picture it comes from stays. A line already in a socket that
+ * takes one goes, as `connect` replaces it.
+ */
 export async function rewire(store: Store, edge: string, to: string, role: Socket): Promise<void> {
-  const from = store.state.doc.edges[edge]?.from.node
+  const { doc, backend } = store.state
+  const from = doc.edges[edge]?.from.node
   if (!from) return
-  const blocker = connectBlocker(store.state.doc, from, to, role, store.state.backend, edge)
+  const blocker = connectBlocker(doc, from, to, role, backend, edge)
   if (blocker) {
     toast(blocker)
     return
   }
-  await send('edge.rewire', { id: edge, to: { node: to, port: role } })
+  const replace = replacedLine(doc, to, role, edge)?.id
+  await send('edge.rewire', { id: edge, to: { node: to, port: role }, ...(replace && { replace }) })
 }
 
 /**

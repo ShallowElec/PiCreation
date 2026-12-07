@@ -167,6 +167,8 @@ interface KeyTargets {
   center(): Point
   /** Where the pointer is over the canvas, on screen; pasted things land there. */
   pointer: RefObject<Point | null>
+  /** Where the paste the shell makes for a menu's 粘贴 lands, on the canvas; the next paste event takes it. */
+  menuPaste: RefObject<Point | null>
   bring: Pick<BringIn, 'bringIn' | 'busyElsewhere'>
 }
 
@@ -316,12 +318,14 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       if (cut) void act.remove(copied.nodes.map((n) => n.key))
     },
     paste: (e) => {
+      const menu = t.menuPaste.current
+      t.menuPaste.current = null
       const data = e.clipboardData
       if (t.bring.busyElsewhere() || !data) return
       const what = incoming([...data.files], (type) => data.getData(type))
       if (!what) return
       e.preventDefault()
-      t.bring.bringIn(what, t.pointer.current ? toWorld(view.camera, t.pointer.current) : center())
+      t.bring.bringIn(what, menu ?? (t.pointer.current ? toWorld(view.camera, t.pointer.current) : center()))
     },
   }
 }

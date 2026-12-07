@@ -69,6 +69,7 @@ const makeOne: MakeStep = async (step, input) => {
 function stepsOf(make: MakeStep = makeOne): SessionBackends['steps'] {
   return {
     contribution: (kind) => (NAMES[kind] ? ({ name: NAMES[kind] } as EditStepContribution) : null),
+    settingsProblem: () => null,
     check: async (job: StepJob) => {
       return job.steps.map((s) => ({
         id: s.id,
@@ -416,6 +417,24 @@ describe('Session', () => {
     expect(session.bus.document.edges[edge]?.to).toEqual({ node: c, port: 'init' })
     session.bus.undo({ actor: 'user' })
     expect(session.bus.document.edges[edge]?.to).toEqual({ node: b, port: 'reference' })
+  })
+
+  it('moves a line onto a taken port in place of the line there, as one step that undo puts back', async () => {
+    const { session, create } = await open()
+    const [a, b, c] = [create(params()), create(params()), create(params())]
+    const line = (from: string, port: string) => {
+      const outcome = session.execute(
+        { command: 'edge.connect', args: { from: { node: from, port: 'image' }, to: { node: c, port } } },
+        undefined,
+      )
+      return (outcome.ok && (outcome.result as { id: string }).id) || ''
+    }
+    const [moved, there] = [line(a, 'reference'), line(b, 'init')]
+    const before = session.bus.document.edges
+    session.execute({ command: 'edge.rewire', args: { id: moved, to: { node: c, port: 'init' }, replace: there } }, undefined)
+    expect(Object.values(session.bus.document.edges).map((e) => [e.from.node, e.to.port])).toEqual([[a, 'init']])
+    session.bus.undo({ actor: 'user' })
+    expect(session.bus.document.edges).toEqual(before)
   })
 
   it.each([
@@ -848,6 +867,51 @@ describe('Session', () => {
       kind,
       version: 1,
       settings,
+    })
+
+    describe('saved', () => {
+      const TOO_BRIGHT = '步骤设置不对：亮度：太大'
+      /**
+       * A session whose steps refuse a brightness over 1, with picture `id` holding step `kept`, too bright, saved before
+       * its plugin refused that, which must not hold up later edits.
+       */
+      async function saving() {
+        let strict = false
+        const settingsProblem = (s: { settings: Record<string, unknown> }) =>
+          strict && (s.settings['brightness'] as number) > 1 ? TOO_BRIGHT : null
+        const opened = await open(APP_NODE_TYPES, { ...backends, steps: { ...stepsOf(), settingsProblem } })
+        const kept = step('kept', FREE, { brightness: 5 })
+        const id = opened.create({ ...params(), steps: [kept] })
+        strict = true
+        return { ...opened, id, kept }
+      }
+
+      it.each<[string, (id: string, steps: Step[]) => { command: string; args: unknown }]>([
+        ['image.setSteps', (id, steps) => ({ command: 'image.setSteps', args: { id, steps } })],
+        ['node.setParams', (id, steps) => ({ command: 'node.setParams', args: { id, params: { steps } } })],
+        [
+          'canvas.paste',
+          (_, steps) => ({
+            command: 'canvas.paste',
+            args: { nodes: [{ key: 'k', type: IMAGE, position: { x: 0, y: 0 }, params: { ...params(), steps } }], edges: [] },
+          }),
+        ],
+      ])('%s refuses a step whose settings do not fit, saying why', async (_, write) => {
+        const { session, id } = await saving()
+        const before = session.bus.document
+        const outcome = session.execute(write(id, [step('new', FREE, { brightness: 2 })]), undefined)
+        expect(outcome).toMatchObject({ ok: false, code: 'invalid_args', message: TOO_BRIGHT })
+        expect(session.bus.document).toBe(before)
+      })
+
+      it.each<[string, Step['settings'], boolean]>([
+        ['settings that fit', { brightness: 0.5 }, true],
+        ['settings that do not fit', { brightness: 2 }, false],
+      ])('saves a step with %s beside one kept from before as it was', async (_, settings, saved) => {
+        const { session, id, kept } = await saving()
+        const outcome = session.execute({ command: 'image.setSteps', args: { id, steps: [kept, step('new', FREE, settings)] } }, undefined)
+        expect(outcome.ok).toBe(saved)
+      })
     })
 
     /** A made picture with `steps`, of the size `recipe` says, and a function that runs them and waits. */

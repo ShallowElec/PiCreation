@@ -158,6 +158,11 @@ export interface GenerateRequest {
   media?: string[]
   /** What a task takes beyond the fields here, such as `segment`'s points or how many frames to add between two. */
   params?: Record<string, JobState>
+  /**
+   * The values of the fields plugins add to the recipe (`recipeFields`), by plugin id and then field id; a backend reads
+   * those of the plugins it knows. Left out when the recipe has none.
+   */
+  plugins?: Record<string, Record<string, JobState>>
   prompt: string
   negative: string
   /** Ids from the catalog. `vae` is '' for the model's own. */

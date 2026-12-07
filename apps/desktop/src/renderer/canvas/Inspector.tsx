@@ -32,7 +32,21 @@ import { readText } from '@picreation/kernel/shared/text'
 import { recipeTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
 import type { ModelPick } from '../actions'
-import { CancelButton, ChevronDown, Clock, Close, Copy, Film, Frame, Heart, Pencil, Picture, Text as TextGlyph, Unlink } from '../icons'
+import {
+  CancelButton,
+  ChevronDown,
+  Clock,
+  Close,
+  Copy,
+  Film,
+  Frame,
+  Heart,
+  Pencil,
+  Picture,
+  Plugin,
+  Text as TextGlyph,
+  Unlink,
+} from '../icons'
 import { modelTitle, tierName } from '../labels'
 import { useEditSteps, useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
@@ -53,6 +67,7 @@ import { Chip, Field, Text } from './controls'
 import { differences, diffLine } from './differences'
 import { StepInspector } from './EditLayer'
 import type { FocusCard } from './focus'
+import { pluginFields, PluginFieldRows } from './PluginRecipeFields'
 import { SectionBody, useDetailBodies, useDetailSections } from './RecipeDetails'
 import type { CardTiers } from './lod'
 import { placeName, runBlocker } from './ModelPicker'
@@ -189,8 +204,23 @@ function Panel({
   )
 }
 
-/** A section that folds under its name and stays folded for every selection; `locked` for a page that may not edit it. */
-function Section({ store, name, locked = false, children }: { store: Store; name: string; locked?: boolean; children: ReactNode }) {
+/**
+ * A section that folds under its name, after `icon` if given, and stays folded for every selection; `locked` for a page
+ * that may not edit it.
+ */
+function Section({
+  store,
+  name,
+  icon,
+  locked = false,
+  children,
+}: {
+  store: Store
+  name: string
+  icon?: ReactNode
+  locked?: boolean
+  children: ReactNode
+}) {
   const folded = useStore(store, (s) => s.foldedSections.includes(name))
   const toggle = () => {
     const all = store.state.foldedSections
@@ -199,7 +229,14 @@ function Section({ store, name, locked = false, children }: { store: Store; name
   return (
     <section className="inspector-section">
       <button className="inspector-section-name" aria-expanded={!folded} onClick={toggle}>
-        {name}
+        {icon ? (
+          <span className="icon-title">
+            {icon}
+            {name}
+          </span>
+        ) : (
+          name
+        )}
         <ChevronDown />
       </button>
       {!folded && (
@@ -306,8 +343,9 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
 }
 
 /**
- * The sections of a picture's recipe: 描述, 模型, 输入, 采样, LoRA, 尺寸, and 对比与扫描. `bodies` are its detail cards'
- * settings by layer (useDetailBodies); `go` runs it, as Enter in its description does, on a page that may run.
+ * The sections of a picture's recipe: 描述, 模型, 输入, 采样, LoRA, 尺寸, 对比与扫描, then the plugins' fields. `bodies`
+ * are its detail cards' settings by layer (useDetailBodies); `go` runs it, as Enter in its description does, on a page
+ * that may run.
  */
 function RecipeSections({
   store,
@@ -341,6 +379,8 @@ function RecipeSections({
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   const library = useStore(store, (s) => s.models.models)
+  const { entries } = useStore(store, (s) => s.contributions)
+  const plugins = useStore(store, (s) => s.plugins.plugins)
   const set = (patch: Partial<Recipe>) => void act.setRecipe(store, id, patch)
   const fit = (patch: Partial<Recipe>) => set(fitChange(recipe, patch, backend))
   const model = backend.models.find((m) => m.id === recipe.model)
@@ -478,6 +518,14 @@ function RecipeSections({
           <SweepFields store={store} id={id} recipe={runRecipe(doc, id, recipe)} backend={backend} roles={roles} create={sweep} />
         )}
       </Section>
+      {pluginFields(entries, recipe.plugins, plugins).map((group) => (
+        <Section key={group.plugin} store={store} name={group.name} icon={<Plugin />} locked={locked}>
+          <PluginFieldRows
+            group={group}
+            set={(key, value) => set({ plugins: { ...recipe.plugins, [group.plugin]: { ...group.values, [key]: value } } })}
+          />
+        </Section>
+      ))}
     </>
   )
 }

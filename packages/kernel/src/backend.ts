@@ -262,6 +262,7 @@ export function requestFor(
       : {}),
     ...(first ? { firstFrame: path(first) } : {}),
     ...(last ? { lastFrame: path(last) } : {}),
+    ...(r.plugins && Object.keys(r.plugins).length ? { plugins: r.plugins } : {}),
     dir,
   }
 }

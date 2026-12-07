@@ -42,20 +42,32 @@ describe('the files a copied picture brings along', () => {
   })
 })
 
-it.each([
-  ['without the text keeps the text’s description in its own recipe', ['p'], '雾中灯塔'],
-  ['with the text keeps its own description under the text', ['p', 't'], '旧的描述'],
-])('a picture a text describes copied %s', (_, ids, prompt) => {
+/** Picture `p`, described as 旧的描述 in its own recipe and 雾中灯塔 by text `t`, with values of a plugin's recipe field. */
+function described(): ProjectDocument {
   const backend = { models: [], runsOn: {}, backends: [] } as unknown as BackendInfo
-  const recipe = defaultRecipe({ model: 'a', tier: 'high', width: 64, height: 64, count: 1 }, backend, '旧的描述')
+  const recipe = { ...defaultRecipe({ model: 'a', tier: 'high', width: 64, height: 64, count: 1 }, backend, '旧的描述'), plugins: PLUGINS }
   const params: ImageParams = { name: '灯塔', recipe, results: [], current: 0, size: 256, steps: [], outputs: {} }
-  const doc = {
+  return {
     nodes: {
       p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params },
       t: { id: 't', type: TEXT, position: { x: -400, y: 0 }, params: { name: '文本 1', text: '雾中灯塔' } },
     },
     edges: { e: { id: 'e', from: { node: 't', port: 'text' }, to: { node: 'p', port: 'prompt' } } },
   } as unknown as ProjectDocument
-  const copied = copy(doc, ids, '/here')
-  expect((copied?.nodes.find((n) => n.key === 'p')?.params as ImageParams).recipe?.prompt).toBe(prompt)
+}
+const PLUGINS = { 'acme.style': { style: 'ink' } }
+const copiedRecipe = (ids: string[]) => (copy(described(), ids, '/here')?.nodes.find((n) => n.key === 'p')?.params as ImageParams).recipe
+
+it.each([
+  ['without the text keeps the text’s description in its own recipe', ['p'], '雾中灯塔'],
+  ['with the text keeps its own description under the text', ['p', 't'], '旧的描述'],
+])('a picture a text describes copied %s', (_, ids, prompt) => {
+  expect(copiedRecipe(ids)?.prompt).toBe(prompt)
+})
+
+it.each([
+  ['alone', ['p']],
+  ['with the text that describes it', ['p', 't']],
+])('a picture copied %s keeps the values of plugins’ recipe fields', (_, ids) => {
+  expect(copiedRecipe(ids)?.plugins).toEqual(PLUGINS)
 })

@@ -142,6 +142,11 @@ export const recipeSchema = z.object({
   }),
   /** The models an imported recipe names that no backend here offers yet, by hash where its file gave one. */
   refs: z.array(modelRefSchema).default([]),
+  /**
+   * The values of the fields plugins add to the recipe (their `recipeFields`), by plugin id and field id. Kept while a
+   * plugin is off or missing, so turning it on again finds them.
+   */
+  plugins: z.record(z.string(), z.record(z.string(), z.json())).optional(),
 })
 export type Recipe = z.infer<typeof recipeSchema>
 
@@ -168,6 +173,7 @@ export const RECIPE_TITLES = {
   strength: '重绘强度',
   control: { title: '构图控制', fields: { adapter: '适配器', kind: '依据', strength: '强度', start: '开始', end: '结束' } },
   refs: '缺少的模型',
+  plugins: '插件的配方字段',
 } satisfies FieldTitles & Record<keyof Recipe, FieldTitles[string]>
 
 /**
@@ -409,10 +415,32 @@ export function modelBlocker(catalog: Offering, model: string, roles: readonly R
 }
 
 /**
+ * The line a new one into `to` at `role` takes the place of: the one there when the socket takes one line only, else
+ * null. `moving` is a line being moved there, which never takes its own place.
+ */
+export function replacedLine(doc: ProjectDocument, to: string, role: Socket, moving?: string): EdgeRecord | null {
+  if (role === PROMPT) {
+    const taken = promptSource(doc, to)?.edge
+    return taken && taken.id !== moving ? taken : null
+  }
+  if (!singleRoles.has(role)) return null
+  return inputEdges(doc, to).find(({ edge, role: r }) => r === role && edge.id !== moving)?.edge ?? null
+}
+
+/**
+ * Why a line into `to` at `role` cannot be added beside the one already there, which a drop on the canvas replaces
+ * instead (`replacedLine`): for a caller that only adds, such as the Agent's tools. Null when the socket is free.
+ */
+export function takenBlocker(doc: ProjectDocument, to: string, role: Socket, moving?: string): string | null {
+  if (!replacedLine(doc, to, role, moving)) return null
+  return role === PROMPT ? '已经接了一段文本' : `已经有一张${roleName[role]}的图`
+}
+
+/**
  * Why `from` cannot feed `to` at `role`, or null when it can; a `from` of null is a picture not on the canvas yet, such
  * as one being dropped there. A text feeds only a picture's description, and only a text does. With `catalog`, a role
- * the target's model cannot take is refused. `replacing` is a line being moved there, which does not count as already
- * taking its place.
+ * the target's model cannot take is refused. A socket that takes one line and has one is not refused: the new line
+ * replaces that one (`replacedLine`). `replacing` is a line being moved there, which does not count as already there.
  */
 export function connectBlocker(
   doc: ProjectDocument,
@@ -431,8 +459,7 @@ export function connectBlocker(
     if (!text) return '只有文本能接到这里'
     if (!target.recipe) return '导入的图不能有输入'
     const taken = promptSource(doc, to)
-    if (!taken || taken.edge.id === replacing) return null
-    return taken.edge.from.node === from ? '已经连过了' : '已经接了一段文本'
+    return taken && taken.edge.id !== replacing && taken.edge.from.node === from ? '已经连过了' : null
   }
   const source = from === null ? null : readImage(doc.nodes[from])
   if (!target || (from !== null && !source)) return '只能连接两张图'
@@ -445,7 +472,6 @@ export function connectBlocker(
   if (feeds && kindOf(feeds) !== 'image') return `只有图片能作为${roleName[role]}`
   const existing = inputEdges(doc, to).filter(({ edge }) => edge.id !== replacing)
   if (existing.some(({ edge }) => edge.from.node === from)) return '已经连过了'
-  if (singleRoles.has(role) && existing.some((e) => e.role === role)) return `已经有一张${roleName[role]}的图`
   if (from !== null && reaches(doc, to, from)) return '会连成一个圈'
   return null
 }
