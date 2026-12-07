@@ -73,6 +73,7 @@ it.each<[string, KeyInput, boolean, ReturnType<typeof navKey>]>([
   ['← alone, which the page scrolls by', key('ArrowLeft'), false, undefined],
   ['Ctrl+Shift+R', key('R', { control: true, shift: true }), false, undefined],
   ['Ctrl+R on macOS, which is no command there', key('r', { control: true }), true, undefined],
+  ['⌘← on macOS, which moves to the start of a line in a field', key('ArrowLeft', { meta: true }), true, undefined],
   ['a key let go', { ...key('F5'), type: 'keyUp' }, false, undefined],
 ])('%s does what it does in a browser', (_, input, mac, action) => {
   expect(navKey(input, mac)).toBe(action)

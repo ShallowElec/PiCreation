@@ -73,8 +73,9 @@ export function navKey(input: KeyInput, mac: boolean): SiteNavigation | 'address
   }
   if (!command || alt || shift) return undefined
   const lower = key.toLowerCase()
-  if (mac && (key === '[' || key === 'ArrowLeft')) return 'back'
-  if (mac && (key === ']' || key === 'ArrowRight')) return 'forward'
+  // Not ⌘←/→, which the key reaches before a field does: in the address or a page's own field it moves to the line's end.
+  if (mac && key === '[') return 'back'
+  if (mac && key === ']') return 'forward'
   if (lower === 'r') return 'reload'
   if (lower === 'l') return 'address'
   if (lower === 'w') return 'close'
