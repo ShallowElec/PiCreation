@@ -138,9 +138,10 @@ export interface FocusLayout {
   /** The picture as it was before its steps, at the start of the bottom row while it has steps. */
   base: Placed | null
   /**
-   * Tilted, where an older result chosen stands, at the height of the tallest: in front of the picture, which hid all of
-   * the stack but a sliver, at the nearest older result's offset. In its own place far back, perspective had drawn it
-   * small and towards the middle, so the camera, fitted to that, left the deeper ones lifted from there off the window.
+   * Tilted, where an older result chosen stands, at the height of the tallest: in front, beside the picture, so the two
+   * are seen side by side. In its own place far back, perspective had drawn it small and towards the middle, so the
+   * camera, fitted to that, left the deeper ones lifted from there off the window; just in front of the picture, it
+   * covered the picture and its tab.
    */
   lifted: Placed | null
   /**
@@ -162,6 +163,8 @@ const INPUT = { w: 190, left: 270, gap: 44 }
 const FAN = { x: 85, y: -55, z: -130 }
 /** World px at a picture 420 wide that the chosen card stands forward of its place, tilted, so it reads as picked up. */
 export const LIFT = 40
+/** World px at a picture 420 wide between the picture and the older result chosen beside it. */
+const BESIDE = 60
 const ROW = { w: 140, below: 96, pitch: 176, left: -10 }
 /** Flat, the older results are a row of small cards above the picture, centred over it. */
 const FLAT_HISTORY = { share: 0.3, gap: 20, above: 56 }
@@ -206,7 +209,8 @@ export function focusLayout(rect: Rect, groups: readonly FocusGroup[], tilted: b
         }
   const historyCards = older.map((c, i) => olderAt(i, c.aspect))
   const more = history && history.count > older.length ? olderAt(older.length, older.at(-1)?.aspect ?? rect.h / rect.w) : null
-  const lifted = tilted && older.length ? { ...olderAt(0, Math.max(...older.map((c) => c.aspect))), z: LIFT * u } : null
+  const tallest = Math.max(...older.map((c) => c.aspect))
+  const lifted = tilted && older.length ? { x: rect.x + rect.w + BESIDE * u, y: rect.y, w: rect.w, h: rect.w * tallest, z: LIFT * u } : null
 
   const steps = groups[STEPS]?.cards ?? []
   const rowY = rect.y + rect.h + ROW.below * u

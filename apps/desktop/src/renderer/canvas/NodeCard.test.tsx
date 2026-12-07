@@ -489,7 +489,7 @@ it('the one picture selected lists its results under its picture, one to show on
     reviewed: actions.review.mock.calls,
   }).toEqual({
     strip: ['第 1 张', '第 2 张，喜欢', '第 3 张'],
-    shown: { command: 'node.setParams', args: { id: 'n1', params: { current: 2 } } },
+    shown: { command: 'image.setCurrent', args: { id: 'n1', index: 2 } },
     reviewed: [['n1']],
   })
 })

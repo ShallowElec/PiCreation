@@ -92,7 +92,7 @@ it.each([
   [
     'an older result chosen makes it the current one',
     { group: 1, card: 2 },
-    [{ command: 'node.setParams', args: { id: 'p', params: { current: 0 } } }],
+    [{ command: 'image.setCurrent', args: { id: 'p', index: 0 } }],
     [],
   ],
   ['a step chosen opens it in the editor', { group: 2, card: 1 }, [], [['p', 's2']]],

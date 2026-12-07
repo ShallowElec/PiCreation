@@ -102,3 +102,11 @@ it.each([
   const row = menuOf(APP_ENTRIES, 'star.row', whenContext(NOWHERE, page)).map((c) => c.id)
   expect(row.filter((id) => ['undo', 'models', 'settings', 'members', 'presence'].includes(id))).toEqual(shown)
 })
+
+it.each([
+  ['on the canvas', NOWHERE, ['importRecipes', 'exportLiked']],
+  ['while a picture is edited on its own', { ...NOWHERE, selection: true, edit: true }, []],
+])('offers the canvas’s imports and exports in the star row only off the edit view: %s', (_, focus, shown) => {
+  const row = menuOf(APP_ENTRIES, 'star.row', whenContext(focus, OWNER)).map((c) => c.id)
+  expect(row.filter((id) => id === 'importRecipes' || id === 'exportLiked')).toEqual(shown)
+})

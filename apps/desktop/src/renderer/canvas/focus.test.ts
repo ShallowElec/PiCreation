@@ -216,6 +216,20 @@ describe('focusCamera', () => {
     }).toEqual({ front: true, inside: true })
   })
 
+  it.each([
+    [1600, 1000],
+    [1024, 640],
+  ])('tilted, an older result chosen stands beside the picture and its tab, not over them, at %i×%i', (w, h) => {
+    const many = focusLayout(rect, focusGroups(docOf([picture('p', 3)]), 'p', []), true)
+    const camera = focusCamera(many, centre, { w, h }, true, true)
+    const xs = (b: { x: number; y: number; w: number; h: number; z: number }) =>
+      [b.x, b.x + b.w].flatMap((x) => [b.y, b.y + b.h].map((y) => tiltedPoint(camera, centre, { x, y, z: b.z }, { w, h }).x))
+    // The picture's box with its tab above it, as it shows, and the chosen card at its height as drawn.
+    const main = xs(many.boxes[0]!)
+    const card = xs({ ...many.lifted!, h: many.cards[HISTORY]!.at(-1)!.h })
+    expect(Math.min(...card)).toBeGreaterThan(Math.max(...main))
+  })
+
   it('centres the tilted view as it shows on screen in the room left of the inspector and above the group bar', () => {
     const tilted = focusLayout(rect, groups, true)
     const camera = focusCamera(tilted, centre, viewport, true, true)
