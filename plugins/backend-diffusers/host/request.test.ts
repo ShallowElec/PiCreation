@@ -140,7 +140,7 @@ describe('the app’s request, in the server’s terms', () => {
       { task: 'segment', model: '/sam2/model.safetensors', media: ['/in.png'], params: { points: [{ x: 1 }] } },
       '以像素计的 x 和 y',
     ],
-    ['a task it has no method for', { task: 'video-upscale', media: ['/in.mp4'] }, '不能执行「video-upscale」'],
+    ['a task it has no method for', { task: 'video-upscale', media: ['/in.mp4'] }, '不支持这项任务（video-upscale）'],
   ] as const)('refuses a task request with %s, saying why', (_, rest, why) => {
     expect(() => serverCall({ ...request, ...rest } as GenerateRequest, sources, '/out/p.png')).toThrow(why)
   })

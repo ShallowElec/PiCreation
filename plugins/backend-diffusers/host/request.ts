@@ -33,7 +33,8 @@ export function serverCall(r: GenerateRequest, sources: Map<string, Source>, out
   if (r.task === 'instruct-edit')
     return { method: 'generate', params: { ...drawing(r, model, sources, output), ...INSTRUCT, reference: input(r) } }
   if (DRAWINGS.has(r.task)) return { method: 'generate', params: drawing(r, model, sources, output) }
-  throw new Error(`Diffusers 本地引擎不能执行「${r.task}」`)
+  // The plugin ships without node_modules, so the kit's words for a task are not at hand: its id goes last, as a detail.
+  throw new Error(`Diffusers 本地引擎不支持这项任务（${r.task}）`)
 }
 
 /**
