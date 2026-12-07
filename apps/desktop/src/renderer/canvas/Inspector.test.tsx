@@ -382,7 +382,7 @@ it.each([
   expect(page.text().includes('运行于')).toBe(shown)
 })
 
-it.each<[string, { amount: number; currency: string } | undefined, { amount: number; currency: string }[], string | null]>([
+it.each<[string, { amount: number; currency: string } | null, { amount: number; currency: string }[], string | null]>([
   [
     'the budget less what was spent in its currency',
     { amount: 10, currency: 'CNY' },
@@ -393,11 +393,11 @@ it.each<[string, { amount: number; currency: string } | undefined, { amount: num
     '¥7.50',
   ],
   ['nothing left once spending passed the budget', { amount: 10, currency: 'CNY' }, [{ amount: 12, currency: 'CNY' }], '¥0.00'],
-  ['nothing at all without a budget', undefined, [{ amount: 2.5, currency: 'CNY' }], null],
+  ['nothing at all without a budget', null, [{ amount: 2.5, currency: 'CNY' }], null],
 ])('预算剩余 in the foot shows %s', async (_, budget, spent, left) => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
   const store = storeWith([picture('a'), picture('b')])
-  store.set({ preferences: budget ? { budget } : {}, llmSpent: spent })
+  store.set({ preferences: { ...store.state.preferences, budget }, llmSpent: spent })
   const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'] }))
   await page.settle()
   expect(/预算剩余(¥[\d.]+)/.exec(page.text())?.[1] ?? null).toBe(left)
