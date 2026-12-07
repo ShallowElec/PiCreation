@@ -91,13 +91,13 @@ it.each([
     'a member, with own and not admin, their own settings and cloud keys too, and no section of the machine’s or a plugin’s',
     ROLES.member,
     {},
-    ['general', 'canvas', 'motion', 'new', 'keys', 'agent', 'shares', 'engine'],
+    ['general', 'canvas', 'motion', 'new', 'keys', 'agent', 'engine'],
   ],
   [
     'a member on a server their own devices, who the project is shared with, and the downloads, too',
     ROLES.member,
     { server: true, worker: true },
-    ['general', 'canvas', 'motion', 'new', 'keys', 'agent', 'devices', 'shares', 'sharing', 'engine', 'downloads'],
+    ['general', 'canvas', 'motion', 'new', 'keys', 'agent', 'devices', 'sharing', 'engine', 'downloads'],
   ],
 ] as const)('a page shows %s', (_, scopes, server, ids) => {
   expect(sectionsOf([section('notes', '扩展')], [...scopes], server).map((s) => s.id)).toEqual(ids)
