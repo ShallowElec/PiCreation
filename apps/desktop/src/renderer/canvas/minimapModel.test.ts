@@ -141,13 +141,15 @@ describe('hit', () => {
 describe('mapShown', () => {
   const big = { pictures: [picture('a', 0, 0), picture('far', 4000, 0)], frames: [] }
   const small = { pictures: cluster, frames: [] }
-  const [large, smallest] = [
+  const [large, laptop, smallest] = [
     { w: 1600, h: 1000 },
+    { w: 1366, h: 700 },
     { w: 1024, h: 640 },
   ]
   it.each([
     ['auto', small, large, false],
     ['auto', big, large, true],
+    ['auto', big, laptop, true],
     ['auto', big, smallest, false],
     ['shown', small, large, true],
     ['shown', big, smallest, true],

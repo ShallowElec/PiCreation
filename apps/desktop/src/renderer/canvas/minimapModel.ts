@@ -245,8 +245,11 @@ export function outlierAt(model: MapModel, size: Viewport, p: Point): Outlier | 
   )
 }
 
-/** A window smaller than this either way, in px, leaves the cards too little room for the map to take a corner of it. */
-const SMALL_WINDOW = { w: 1280, h: 720 }
+/**
+ * A window smaller than this either way, in px, leaves the cards too little room for the map to take a corner of it: the
+ * smallest window, 1024×640, is; a laptop's maximized one, 1366×700 or so, is not.
+ */
+const SMALL_WINDOW = { w: 1100, h: 680 }
 
 /**
  * Whether the map is open. `auto` opens it only once the content no longer fits the window at half size: with a few
