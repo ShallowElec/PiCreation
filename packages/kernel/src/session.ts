@@ -133,6 +133,8 @@ export class Session {
   readonly #keepError: (error: unknown) => void
   /** A server's session, where several people spend in one project (`RunHooks.accountNeeded`). */
   readonly #accountNeeded: boolean
+  /** How the project's file stands, as last told the pages, for a page that opens after. */
+  #saved: SaveState = { state: 'saved' }
   readonly #pricing: Pricing = {
     priced: (job) => this.#backends.priced(job),
     check: (job) => this.#backends.check(job, (asset) => this.project.assetPath(asset)),
@@ -195,7 +197,11 @@ export class Session {
     this.#keepError = events.error
     ledger.listen(open((entry) => entry.kind !== 'run' && entry.cost.length > 0 && events.llmSpent(ledger.outsideRuns())))
     const update = open(events.update)
-    const saveState = open(events.save)
+    const tell = open(events.save)
+    const saveState = (state: SaveState) => {
+      this.#saved = state
+      tell(state)
+    }
     // Saves run one after another, each writing the whole document, so the last to finish says how the file stands.
     let saving = 0
     const settled = (state: SaveState) => --saving === 0 && saveState(state)
@@ -212,6 +218,11 @@ export class Session {
         },
       )
     })
+  }
+
+  /** Whether the project's file has the changes, as the pages were last told on `save`. */
+  get saved(): SaveState {
+    return this.#saved
   }
 
   /** The steps the undo and redo of `actor`, at a page of the person `account`, would take (`undoTarget`). */

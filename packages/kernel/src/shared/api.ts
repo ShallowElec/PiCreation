@@ -566,6 +566,8 @@ export interface Session {
   document: ProjectDocument
   rev: number
   history: History
+  /** Whether the project's file has the changes, as on `save`, so a page that opens after a failed save shows it. */
+  saved: SaveState
   backend: BackendInfo
   runs: RunState[]
   /** What the project spent outside runs, on calls to language models and tools' own requests, as on `llmSpent`: no picture records it. */

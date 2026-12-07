@@ -90,7 +90,7 @@ export interface State {
   serverDisk: DiskInfo | null
   /** Why the project went from under the page, such as its owner trashing it on a server; null while it is open. */
   closed: string | null
-  /** Whether the project's file has the changes; saved until the kernel says otherwise, as a page loads what is saved. */
+  /** Whether the project's file has the changes, as the session had it and `save` has said since. */
   saved: SaveState
   /** The canvas shows only liked pictures in full; the rest step back. A view setting, not saved. */
   onlyLiked: boolean
@@ -272,7 +272,6 @@ export class Store {
       joins: [],
       serverDisk: null,
       closed: null,
-      saved: { state: 'saved' },
       onlyLiked: false,
       search: '',
       openSearch: false,
