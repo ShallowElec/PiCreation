@@ -142,6 +142,26 @@ function RunBadge({ run }: { run: RunState | undefined }) {
   )
 }
 
+/**
+ * The state of picture `id`'s run over its media, on its card and in its focus view alike, as design §3 keeps it always
+ * visible: the live preview, the badge and the progress along the bottom.
+ */
+export function RunOverlay({ id, run }: { id: string; run: RunState | undefined }) {
+  return (
+    <>
+      {run?.state === 'running' && run.preview && (
+        <img className="card2d-preview" src={previewUrl(id, run.preview)} alt="" draggable={false} />
+      )}
+      <RunBadge run={run} />
+      {(run?.state === 'running' || run?.state === 'queued') && (
+        <span className="card2d-progress">
+          <i style={{ width: `${run.state === 'running' ? Math.round(run.progress * 100) : 0}%` }} />
+        </span>
+      )}
+    </>
+  )
+}
+
 interface CardProps {
   store: Store
   id: string
@@ -267,17 +287,9 @@ function PictureCardView(props: CardProps) {
                 {tier === 'full' && p.recipe && <span>描述你想要的画面</span>}
               </span>
             )}
-            {run?.state === 'running' && run.preview && (
-              <img className="card2d-preview" src={previewUrl(id, run.preview)} alt="" draggable={false} />
-            )}
-            <RunBadge run={run} />
+            <RunOverlay id={id} run={run} />
             {older > 0 && <span className="card2d-count">{p.results.length}</span>}
             {hovered && mayEdit && tier === 'full' && result && <LikeButton store={store} id={id} liked={liked} />}
-            {busy && (
-              <span className="card2d-progress">
-                <i style={{ width: `${run.state === 'running' ? Math.round(run.progress * 100) : 0}%` }} />
-              </span>
-            )}
           </div>
           {controls && solo && older > 0 && <ResultsStrip id={id} p={p} mayEdit={mayEdit} review={() => actions.review(id)} />}
           {tier === 'full' && (

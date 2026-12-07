@@ -13,6 +13,7 @@ import {
   fitChange,
   inputEdges,
   offersFor,
+  promptSource,
   readImage,
   roleName,
   stillOf,
@@ -20,7 +21,7 @@ import {
 } from '@picreation/kernel/shared/image'
 import { addTriggers, droppedTriggers, dropTriggers, loraTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
-import { CancelButton } from '../icons'
+import { CancelButton, Text as TextGlyph } from '../icons'
 import { byFamily, loraName, tierName } from '../labels'
 import { PluginMount } from '../plugins/PluginMount'
 import { useWhenContext, visible } from '../registry'
@@ -71,6 +72,7 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
   const recipe = p.recipe
   const set = (patch: Parameters<typeof act.setRecipe>[2]) => void act.setRecipe(store, id, patch)
   const inputs = inputEdges(doc, id)
+  const text = promptSource(doc, id)
   // The pickers list what the backend that runs the recipe's model offers, which need not be the active one.
   const offers = offersFor(backend, recipe.model)
   const family = backend.models.find((m) => m.id === recipe.model)?.family
@@ -200,7 +202,17 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
       {vae}
     </>,
     <>
-      {inputs.length === 0 && <p className="quiet">没有输入。把别的图右边的点拖到这张图上，它就成了参考、重绘或构图。</p>}
+      {inputs.length === 0 && !text && <p className="quiet">没有输入。把别的图右边的点拖到这张图上，它就成了参考、重绘或构图。</p>}
+      {/* The text it takes its description from is one of its inputs, as its focus view shows it. */}
+      {text && (
+        <div className="input-row">
+          <span className="thumb-empty" aria-label="文本">
+            <TextGlyph />
+          </span>
+          <span>{text.text.name}</span>
+          <CancelButton small label="断开" onClick={() => void act.disconnect(store, text.edge.id)} />
+        </div>
+      )}
       {inputs.map(({ edge, role }) => {
         const source = readImage(doc.nodes[edge.from.node])
         const r = source && currentResult(source)

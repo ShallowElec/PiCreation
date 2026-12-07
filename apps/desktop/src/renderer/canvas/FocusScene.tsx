@@ -7,21 +7,36 @@
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { ProjectDocument } from '@picreation/core'
 import { assetUrl, thumbUrl, type Contribution } from '@picreation/kernel/shared/api'
-import { currentResult, readImage, roleName, shownResult, stepChain, stillOf, type ImageParams } from '@picreation/kernel/shared/image'
+import {
+  currentResult,
+  freshness,
+  inputEdges,
+  readImage,
+  roleName,
+  shownResult,
+  stepChain,
+  stillOf,
+  type ImageParams,
+} from '@picreation/kernel/shared/image'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { readText } from '@picreation/kernel/shared/text'
 import { steppedWidth } from '@picreation/kernel/shared/thumbs'
 import * as act from '../actions'
+import type { ModelPick } from '../actions'
 import { motionOff } from '../motion'
 import { PluginMount } from '../plugins/PluginMount'
 import { useWhenContext, visible } from '../registry'
-import { useStore, type Store } from '../store'
+import { holds, useStore, type Store } from '../store'
 import * as icon from '../icons'
 import { modelTitle } from '../labels'
 import { CountBadge } from '../ui/labels'
 import type { Rect } from './camera'
+import { CancelRun, choosePlace, RunGo, runOrFix, type CardActions } from './CardControls'
 import { diffChips, diffLine, diffName, differences, type DiffKind } from './differences'
 import type { StepKinds } from './EditLayer'
+import { Clip } from './ImageNode'
+import { RunOverlay } from './NodeCard'
+import { othersOf } from './RecipeBar'
 import {
   cardKey,
   chooseGroup,
@@ -29,6 +44,7 @@ import {
   focusCamera,
   focusGroups,
   focusLayout,
+  LIFT,
   type FocusCard,
   type FocusChoice,
   type FocusGroup,
@@ -54,7 +70,9 @@ export interface FocusView {
 
 /**
  * The focus view of picture `id` at `rect`, or null without one. `inspector` says whether the inspector shows, whose
- * part of the window the camera keeps the view out of. The card chosen goes back to none for another picture.
+ * part of the window the camera keeps the view out of. `shown` says whether the view is open, or flattened into the
+ * editor it comes back from. The card chosen goes back to none for another picture, and once the view is left, so it
+ * opens again on the picture itself.
  */
 export function useFocusView({
   store,
@@ -63,6 +81,7 @@ export function useFocusView({
   id,
   rect,
   inspector,
+  shown,
 }: {
   store: Store
   view: View
@@ -70,6 +89,7 @@ export function useFocusView({
   id: string | null
   rect: Rect | null
   inspector: boolean
+  shown: boolean
 }): FocusView | null {
   const { entries } = useStore(store, (s) => s.contributions)
   const context = useWhenContext(store)
@@ -87,6 +107,9 @@ export function useFocusView({
   // The card chosen is kept as what it stands for, so a result made current or a step added moves no choice onto
   // another card; one no longer in the view is no choice.
   const [chosen, setChosen] = useState<{ id: string; key: string | null }>({ id: '', key: null })
+  useEffect(() => {
+    if (!shown) setChosen({ id: '', key: null })
+  }, [shown])
   const groups = useMemo(() => (id ? focusGroups(doc, id, cards) : []), [doc, id, cards])
   // `rect` is a new object on every render of the canvas; its values are what count.
   const placed = rect !== null
@@ -154,30 +177,39 @@ const DIFF_ICON: Record<DiffKind, () => ReactNode> = {
 }
 
 /**
- * The chips on an older result's corner for what it was made with differently from the current result, at most three;
- * every difference, with its value then and now, on hover.
+ * The chips on the chosen older result's corner for what it was made with differently from the current result, at most
+ * three, each with its icon and name; its values then and now in the app's tip over it. Only the chosen card carries
+ * them, as only it carries its number: on every card of the stack they stood over one another.
  */
 function DiffChips({ store, doc, p, index }: { store: Store; doc: ProjectDocument; p: ImageParams; index: number }) {
-  // The models' names only label the hover, so they are read as they are, not followed: the scene draws again for none.
+  // The models' names only label the tips, so they are read as they are, not followed: the scene draws again for none.
   const { backend, models } = store.state
   const diffs = differences(p.results[index], p.results[p.current], {
     model: (r) => modelTitle(backend, models.models, r),
     node: (n) => readImage(doc.nodes[n])?.name ?? '未命名',
   })
   if (!diffs.length) return null
+  const chips = diffChips(diffs)
+  const named = new Set(chips.flatMap((c) => ('kind' in c ? [c.kind] : [])))
+  const tip = (shown: (kind: DiffKind) => boolean) =>
+    diffs
+      .filter((d) => shown(d.kind))
+      .map(diffLine)
+      .join('；')
   return (
-    <span className="focus-diffs" title={diffs.map(diffLine).join('\n')} aria-label={`不同：${diffs.map(diffLine).join('；')}`}>
-      {diffChips(diffs).map((chip) => {
+    <span className="focus-diffs" aria-label="不同之处">
+      {chips.map((chip) => {
         if ('more' in chip)
           return (
-            <span key="more" className="focus-diff">
+            <span key="more" className="focus-diff" data-tip={tip((k) => !named.has(k))}>
               +{chip.more}
             </span>
           )
         const Icon = DIFF_ICON[chip.kind]
         return (
-          <span key={chip.kind} className="focus-diff" aria-label={diffName[chip.kind]}>
+          <span key={chip.kind} className="focus-diff" data-tip={tip((k) => k === chip.kind)}>
             <Icon />
+            {diffName[chip.kind]}
           </span>
         )
       })}
@@ -185,8 +217,44 @@ function DiffChips({ store, doc, p, index }: { store: Store; doc: ProjectDocumen
   )
 }
 
-/** World px at a picture 420 wide that the chosen card stands forward of its place, tilted, so it reads as picked up. */
-const LIFT = 40
+/**
+ * The run button of picture `id` in its focus view, under the picture as on its card, and the only one of the view: the
+ * inspector's foot says only what a run takes. ✕ cancels a run under way. A run that waits on where it runs opens the
+ * inspector's 运行于 chooser, as the inspector's own button did.
+ */
+function FocusRun({
+  store,
+  doc,
+  id,
+  actions,
+  also,
+}: {
+  store: Store
+  doc: ProjectDocument
+  id: string
+  actions: CardActions
+  also: ModelPick[] | undefined
+}) {
+  const run = useStore(store, (s) => s.runs.get(id))
+  const mayRun = useStore(store, (s) => holds(s, 'run'))
+  const backend = useStore(store, (s) => s.backend)
+  const p = readImage(doc.nodes[id])
+  if (!p?.recipe || !mayRun) return null
+  if (run?.state === 'running' || run?.state === 'queued') return <CancelRun id={id} actions={actions} />
+  const roles = inputEdges(doc, id).map((e) => e.role)
+  return (
+    <RunGo
+      store={store}
+      id={id}
+      recipe={p.recipe}
+      made={p.results[p.current]?.made?.provenance}
+      run={run}
+      freshness={freshness(doc, id)}
+      others={othersOf(also, p.recipe, backend, roles)}
+      go={() => runOrFix(store, id, actions, () => choosePlace(store, id))}
+    />
+  )
+}
 
 const placeStyle = (at: Placed, lift: number, extra?: CSSProperties): CSSProperties => ({
   transform: `translate3d(${at.x}px, ${at.y}px, ${at.z + lift}px)`,
@@ -207,6 +275,8 @@ export const FocusScene = memo(function FocusScene({
   leaving,
   kinds,
   more,
+  actions,
+  also,
 }: {
   store: Store
   doc: ProjectDocument
@@ -220,9 +290,13 @@ export const FocusScene = memo(function FocusScene({
   kinds: StepKinds
   /** Reviews every result of the picture, the ones not drawn behind it too. */
   more(): void
+  actions: CardActions
+  /** The other models the picture's 对比 picked, which its run makes it with too. */
+  also: ModelPick[] | undefined
 }) {
   const { id, rect, groups, layout, choice, choose, zoom } = focus
   const scene = useRef<HTMLDivElement>(null)
+  const run = useStore(store, (s) => s.runs.get(id))
   // Hidden, the scene's pictures are fetched but decoded only as they first show, in the opening frames; decoding them
   // now keeps that out. Only a head start: a picture that cannot be decoded shows, once open, as it would anyway.
   useEffect(() => {
@@ -234,7 +308,13 @@ export const FocusScene = memo(function FocusScene({
   const u = rect.w / 420
   const still = motionOff()
   const shown = shownResult(p)
-  const main = shown && stillOf(shown)
+  // A clip plays in the view, as on its card, with its scrubber; a picture shows its full file.
+  const main =
+    shown?.kind === 'video' ? (
+      <Clip key={shown.asset} result={shown} name={p.name} small={false} playing={open && !choice} hidden={false} src={assetUrl} />
+    ) : (
+      shown && <img src={assetUrl(shown.asset)} alt="" draggable={false} />
+    )
   const thumb = (asset: string, w: number) => thumbUrl(asset, steppedWidth(w * zoom, window.devicePixelRatio) ?? 1024)
   const links = stepChain(p)
   const ring = (key: string) => still && <span key={key} className="focus-ring" aria-hidden="true" />
@@ -312,7 +392,9 @@ export const FocusScene = memo(function FocusScene({
     <div
       ref={scene}
       className={`focus-scene${open ? ' open' : ''}${leaving ? ' leaving' : ''}`}
-      style={{ '--away': `${3 * rect.w}px` } as CSSProperties}
+      // Its tabs and names keep at least the size they have at 100 %: at the view's own zoom, a small window shrank their
+      // 12 px text to 6. The run button, a control, keeps the size it has on a card at 100 % (--control).
+      style={{ '--away': `${3 * rect.w}px`, '--ui': Math.max(1, 1 / zoom), '--control': 1 / zoom } as CSSProperties}
       aria-hidden={!open}
     >
       <svg className="focus-wires" width="1" height="1" aria-hidden="true">
@@ -332,20 +414,29 @@ export const FocusScene = memo(function FocusScene({
           )
         })}
       </svg>
-      <button
-        type="button"
+      {/* Not a <button>: it holds a clip's scrubber, and its run button stands under it. */}
+      <div
+        role="button"
+        tabIndex={-1}
         className={`focus-card main${choice ? '' : ' chosen'}`}
         style={placeStyle({ ...rect, z: 0 }, 0)}
         aria-label={`当前：${p.name}`}
+        aria-pressed={!choice}
         onClick={() => choose(null)}
       >
-        {main && <img src={assetUrl(main)} alt="" draggable={false} />}
+        <div className="card2d-media">
+          {main}
+          <RunOverlay id={id} run={run} />
+        </div>
         <span className="focus-tab">
           当前
           {result?.made && <span className="focus-value">种子 {result.made.seed}</span>}
         </span>
+        <div className="focus-run">
+          <FocusRun store={store} doc={doc} id={id} actions={actions} also={also} />
+        </div>
         {!choice && open && ring('main')}
-      </button>
+      </div>
       {layout.more && (
         <button type="button" className="focus-card more" style={placeStyle(layout.more, 0)} onClick={more}>
           还有 {(groups[1]?.count ?? 0) - (groups[1]?.cards.length ?? 0)} 张
@@ -363,9 +454,11 @@ export const FocusScene = memo(function FocusScene({
           if (!card) return null
           const picked = choice?.group === g && choice.card === i
           const { label, body, tab, hue, name } = face(card, at)
-          const lift = picked && focus.frame.tilted ? LIFT * u : 0
-          // An older result's tab is its number, on the chosen one only, so the stacked tabs never overlap; the chips for
-          // what differs stand beside it, on every one, at its corner the cards in front leave showing.
+          // Tilted, the chosen card stands forward; an older result comes out of the stack to its place in front of the picture.
+          const out = picked && card.kind === 'result' && layout.lifted
+          const lift = !picked || !focus.frame.tilted || out ? 0 : LIFT * u
+          // An older result's tab is its number, and the chips for what differs stand beside it, on the chosen one only,
+          // so the stacked tabs and chips never overlap.
           const tabbed = tab ?? (picked && card.kind === 'result' ? label : null)
           return (
             <div
@@ -373,20 +466,20 @@ export const FocusScene = memo(function FocusScene({
               role="button"
               tabIndex={-1}
               className={`focus-card ${card.kind}${picked ? ' chosen' : ''}`}
-              style={placeStyle(at, lift, hue === undefined ? undefined : ({ '--hue': hue } as CSSProperties))}
+              style={placeStyle(out ? { ...out, h: at.h } : at, lift, hue === undefined ? undefined : ({ '--hue': hue } as CSSProperties))}
               aria-label={label}
               aria-pressed={picked}
               onClick={() => choose({ group: g, card: i })}
             >
               {body}
-              {card.kind === 'result' ? (
-                <span className="focus-corner">
-                  <DiffChips store={store} doc={doc} p={p} index={card.index} />
-                  {tabbed && <span className="focus-tab">{tabbed}</span>}
-                </span>
-              ) : (
-                tabbed && <span className="focus-tab">{tabbed}</span>
-              )}
+              {card.kind === 'result'
+                ? picked && (
+                    <span className="focus-corner">
+                      <DiffChips store={store} doc={doc} p={p} index={card.index} />
+                      <span className="focus-tab">{tabbed}</span>
+                    </span>
+                  )
+                : tabbed && <span className="focus-tab">{tabbed}</span>}
               {name && <span className="focus-name">{name}</span>}
               {picked && open && ring(`${g}:${i}`)}
             </div>
@@ -397,11 +490,17 @@ export const FocusScene = memo(function FocusScene({
   )
 })
 
-/** The bar along the bottom of the focus view: a group per button, its key, its name and how many it holds. */
+/**
+ * The bar along the bottom of the focus view: a group per button, its key, its name and how many it holds; over it,
+ * while every group is empty, what fills them.
+ */
 export function FocusBar({ focus }: { focus: FocusView }) {
   const { groups, choice, choose } = focus
   return (
     <nav className="focus-groups cluster" aria-label="聚焦分组">
+      {groups.every((g) => !g.cards.length) && (
+        <p className="focus-hint">把别的图连到这张图上，它们会排在左边；再生成一次，旧的结果排在后面；按 E 加编辑步骤，它们排在下面。</p>
+      )}
       {groups.map((g, i) => (
         <button
           key={i}

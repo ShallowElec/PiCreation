@@ -48,7 +48,7 @@ import { SearchPanel } from './SearchPanel'
 import { useServerTrouble } from './servers/Servers'
 import { ENGINE_LOGS } from './settings/Engine'
 import { SettingsText } from './settings/sections'
-import { PeopleCluster, presenceLabel, ProjectCluster } from './TopClusters'
+import { FocusBack, PeopleCluster, presenceLabel, ProjectCluster } from './TopClusters'
 import { Item } from './ViewMenu'
 
 /** The rail's panels, each by the command of the entry that opens it. */
@@ -310,11 +310,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const homes = (home: Home) => row.filter((item) => homeOf(item.key) === home)
   const more = homes('more')
   const lib = homes('project')[0]
-  const back = open
-    ? { label: '回到画布 Esc', onClick: () => view.closeDepth() }
-    : lib?.onClick
-      ? { label: lib.label, onClick: lib.onClick }
-      : null
+  const back = lib?.onClick ? { label: lib.label, onClick: lib.onClick } : null
 
   const rowButton = (item: RowItem, i: number, shown = unfolded) => (
     <button
@@ -462,7 +458,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
             </button>
             {panels}
           </nav>
-          <ProjectCluster store={store} back={back} />
+          {open ? <FocusBack onClick={() => view.closeDepth()} /> : <ProjectCluster store={store} back={back} />}
           <PeopleCluster store={store} people={homes('people')[0]?.label ?? null} />
         </>
       )}

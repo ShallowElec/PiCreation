@@ -1,10 +1,11 @@
 import type { BackendInfo, Contribution, Session } from '@picreation/kernel/shared/api'
-import { defaultRecipe, IMAGE, nodeRect, readImage, type Recipe } from '@picreation/kernel/shared/image'
+import { defaultRecipe, IMAGE, nodeRect, PROMPT, readImage, type Recipe } from '@picreation/kernel/shared/image'
 import { TEXT } from '@picreation/kernel/shared/text'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
+import { FocusScene, useFocusView } from './FocusScene'
 import { Inspector, type Inspected } from './Inspector'
 import { NodesLayer, type Picture } from './layers/NodesLayer'
 import { CardTiers } from './lod'
@@ -52,11 +53,11 @@ const picture = (id: string, recipe = made()) => ({
   params: { name: '灯塔', recipe, results: [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 3 }], current: 0, size: 320 },
 })
 
-const storeWith = (nodes: ReturnType<typeof picture>[], entries: Contribution[] = [], info = backend) =>
+const storeWith = (nodes: ReturnType<typeof picture>[], entries: Contribution[] = [], info = backend, edges = {}) =>
   new Store(
     {
       project: { name: '海', dir: '/projects/sea' },
-      document: { nodes: Object.fromEntries(nodes.map((n) => [n.id, n])), edges: {} },
+      document: { nodes: Object.fromEntries(nodes.map((n) => [n.id, n])), edges },
       rev: 0,
       runs: [],
       backend: info,
@@ -152,10 +153,10 @@ it('the foot says what a run takes while the run button is on the card', async (
   expect(page.tagged('span').some((a) => a.class === 'inspector-summary') && page.text().includes('约 8 秒')).toBe(true)
 })
 
-/** Picture `n1` in the inspector, its card too small for its run button, with model `m` offered in two places, neither chosen yet. */
-function askingWhere() {
+/** Model `m` offered in two places, neither chosen yet. */
+function twoPlaces() {
   const model = { id: 'm', name: 'SDXL', tiers: [''], capabilities: ['text-to-image'] }
-  const twoPlaces = {
+  return {
     models: [
       { ...model, backend: 'a' },
       { ...model, backend: 'b' },
@@ -166,7 +167,11 @@ function askingWhere() {
     ],
     runsOn: {},
   } as unknown as BackendInfo
-  const store = storeWith([picture('n1')], [], twoPlaces)
+}
+
+/** Picture `n1` in the inspector, its card too small for its run button, its model not yet told where it runs. */
+function askingWhere() {
+  const store = storeWith([picture('n1')], [], twoPlaces())
   return { store, page: mount(inspector(store, { kind: 'picture', id: 'n1' })) }
 }
 
@@ -185,6 +190,44 @@ it('its run button opens 运行于 even with 模型 folded, unfolding it', async
   const folded = page.text().includes('运行于')
   await page.click('选择运行位置')
   expect([folded, page.text().includes('第一次用这个模型时问一次')]).toEqual([false, true])
+})
+
+it('the run button of a picture in its focus view opens 运行于 in the inspector, folded as it was', async () => {
+  const store = storeWith([picture('n1')], [], twoPlaces())
+  store.set({ inspectorFolded: true, foldedSections: ['模型'] })
+  const view = new View()
+  view.setViewport({ w: 1600, h: 1000 })
+  function Focused() {
+    const doc = store.state.doc
+    const focus = useFocusView({ store, view, doc, id: 'n1', rect: { x: 0, y: 0, w: 420, h: 315 }, inspector: true, shown: true })
+    return (
+      focus && (
+        <>
+          <FocusScene
+            store={store}
+            doc={doc}
+            focus={focus}
+            open
+            leaving={false}
+            kinds={new Map()}
+            more={none}
+            actions={actions}
+            also={undefined}
+          />
+          <Inspector
+            {...{ store, actions, picks: {}, setPicks: none, sweep: none, deselect: none }}
+            inspected={{ kind: 'picture', id: 'n1' }}
+            tiers={new CardTiers()}
+            focused
+          />
+        </>
+      )
+    )
+  }
+  const page = mount(<Focused />)
+  await page.settle()
+  await page.click('选择运行位置')
+  expect(page.text().includes('第一次用这个模型时问一次')).toBe(true)
 })
 
 it('folding the inspector leaves a tab on the edge, and the card’s ⚙ opens it again', async () => {
@@ -455,6 +498,36 @@ it('an older result’s recipe in the inspector marks what it was made with diff
   )
   const marked = page.tagged('span').filter((a) => a.class?.split(' ').includes('differs'))
   expect(marked.map((a) => a.title)).toEqual(['描述不同', '种子：8 → 7'])
+})
+
+it('a picture open in its focus view has its run button on the picture, so the inspector’s foot holds none', async () => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 8 })
+  const store = storeWith([picture('n1')], [], offered)
+  // No card tier: the card on the canvas is not drawn in full, where the foot would hold the button.
+  const page = mount(
+    <Inspector
+      store={store}
+      inspected={{ kind: 'picture', id: 'n1' }}
+      tiers={new CardTiers()}
+      actions={actions}
+      picks={{}}
+      setPicks={none}
+      sweep={none}
+      deselect={none}
+      focused
+    />,
+  )
+  await page.settle()
+  expect(page.said().filter((b) => b.includes('生成'))).toEqual([])
+})
+
+it('a picture that takes its description from a text lists that text among its inputs', async () => {
+  const note = { id: 'note', type: TEXT, position: { x: 0, y: 0 }, params: { name: '雪景', text: '雪夜里的灯塔' } }
+  const edge = { id: 'e', from: { node: 'note', port: 'text' }, to: { node: 'n1', port: PROMPT } }
+  const store = storeWith([picture('n1'), note as unknown as ReturnType<typeof picture>], [], backend, { e: edge })
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  expect({ listed: page.text().includes('雪景'), none: page.text().includes('没有输入') }).toEqual({ listed: true, none: false })
 })
 
 it('the inspector of a picture whose recipe changed since its result says why it is stale', async () => {

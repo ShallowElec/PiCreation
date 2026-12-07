@@ -134,6 +134,11 @@ export interface State {
    */
   inspectorFolded: boolean
   foldedSections: readonly string[]
+  /**
+   * The picture whose 运行于 chooser in the inspector is open: a run that waits on where its model runs opens it, from the
+   * inspector's run button or from the picture's own in its focus view; null once closed.
+   */
+  choosingPlace: string | null
   /** The picture being edited and the step chosen on its timeline, as the canvas last drew. */
   edited: { node: string; step: string | null } | null
   /**
@@ -265,6 +270,7 @@ export class Store {
       tool: 'select',
       inspectorFolded: false,
       foldedSections: [],
+      choosingPlace: null,
       edited: null,
       pickTool: null,
       offerTool: null,

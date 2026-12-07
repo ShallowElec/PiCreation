@@ -110,7 +110,7 @@ test('interpolating a video doubles its frame rate', async () => {
     await draft.locator('.card2d-field').click()
     await window.keyboard.type('海浪')
     await window.keyboard.press('Enter')
-    const video = window.locator('video[aria-label="海浪"]')
+    const video = window.locator('.node video[aria-label="海浪"]')
     await expect(video).toHaveAttribute('src', /^assets\//)
     const made = (await video.getAttribute('src')) ?? ''
     await window.keyboard.press('Escape')

@@ -3,7 +3,7 @@ import type { Contribution } from '@picreation/kernel/shared/api'
 import { IMAGE, PROMPT } from '@picreation/kernel/shared/image'
 import { TEXT } from '@picreation/kernel/shared/text'
 import { describe, expect, it } from 'vitest'
-import { tiltedPoint, toScreen } from './camera'
+import { tiltedPoint, toScreen, type Rect } from './camera'
 import { chooseGroup, focusCamera, focusGroups, focusLayout, HISTORY, INPUTS, STEPS, stepChoice, type FocusGroup } from './focus'
 
 const asset = (n: number) => `${String(n).padStart(64, '0')}.png`
@@ -145,6 +145,23 @@ describe('focusLayout', () => {
       stepsBelow: [...steps, ...plugin].every((c) => c.y > rect.y + rect.h),
     }).toEqual(expected)
   })
+
+  it.each([3, 4])('flat, the row of older results clears the column of %i inputs', (count) => {
+    const refs = Array.from({ length: count }, (_, i) => picture(`ref${i}`, 1))
+    const edges = refs.map((r, i) => ({ id: `e${i}`, from: r.id, to: 'p', role: 'reference' }))
+    const { cards, more } = focusLayout(rect, focusGroups(docOf([picture('p', 9), ...refs], edges), 'p', []), false)
+    const row = [...(cards[HISTORY] ?? []), ...(more ? [more] : [])]
+    const meet = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+    expect((cards[INPUTS] ?? []).filter((input) => row.some((card) => meet(input, card)))).toEqual([])
+  })
+
+  it.each([2, 7, 12])('flat, the row of older results stays centred over the picture with %i results', (results) => {
+    const { cards, more } = focusLayout(rect, focusGroups(docOf([picture('p', results)]), 'p', []), false)
+    const row = [...(cards[HISTORY] ?? []), ...(more ? [more] : [])]
+    const left = Math.min(...row.map((c) => c.x))
+    const right = Math.max(...row.map((c) => c.x + c.w))
+    expect((left + right) / 2).toBeCloseTo(rect.x + rect.w / 2)
+  })
 })
 
 describe('focusCamera', () => {
@@ -172,6 +189,31 @@ describe('focusCamera', () => {
       right: true,
       bottom: true,
     })
+  })
+
+  it.each([false, true])('shows a picture with nothing around it at under half the room’s width, tilted: %s', (tilted) => {
+    const alone = focusLayout(rect, focusGroups(docOf([picture('p', 1)]), 'p', []), tilted)
+    const camera = focusCamera(alone, centre, viewport, true, tilted)
+    // The room: right of the rail, left of the inspector.
+    expect(rect.w * camera.z).toBeLessThanOrEqual(0.5 * (1920 - 88 - 368))
+  })
+
+  it.each([
+    [1600, 1000],
+    [1024, 640],
+  ])('tilted, an older result chosen stands in front of the picture within the room at %i×%i', (w, h) => {
+    // Nine results: eight older ones drawn, the deepest of them chosen.
+    const many = focusLayout(rect, focusGroups(docOf([picture('p', 9)]), 'p', []), true)
+    const camera = focusCamera(many, centre, { w, h }, true, true)
+    const card = { ...many.lifted!, h: many.cards[HISTORY]!.at(-1)!.h }
+    const shown = [card.x, card.x + card.w].flatMap((x) =>
+      [card.y, card.y + card.h].map((y) => tiltedPoint(camera, centre, { x, y, z: card.z }, { w, h })),
+    )
+    const room = { x: 88, y: 72, w: w - 88 - 368, h: h - 72 - 80 }
+    expect({
+      front: card.z > 0,
+      inside: shown.every((p) => p.x >= room.x - 1 && p.x <= room.x + room.w + 1 && p.y >= room.y - 1 && p.y <= room.y + room.h + 1),
+    }).toEqual({ front: true, inside: true })
   })
 
   it('centres the tilted view as it shows on screen in the room left of the inspector and above the group bar', () => {

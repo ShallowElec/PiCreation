@@ -1,6 +1,7 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
 import { SkyContext } from '../../places/Stage'
-import { framing, toWorld, worldTransform, type Camera, type Point, type Rect, type Viewport } from '../camera'
+import { motionOff } from '../../motion'
+import { ease, framing, toWorld, worldTransform, type Camera, type Point, type Rect, type Viewport } from '../camera'
 import { focusTransform } from '../flight'
 import { bounds } from '../geometry'
 import { TITLES_GROW_BELOW } from '../lod'
@@ -37,6 +38,8 @@ export interface CameraBinding {
 const SETTLE_MS = 150
 /** How far, as a factor either way, what keeps one size on screen may drift from that size while the camera moves. */
 const DRIFT = 1.4
+/** How long, in ms, the camera takes to ease to a new layout of the focus view open. */
+const RELAYOUT_MS = 240
 
 /**
  * Keeps the world layer, the sky behind the stage and the viewport in step with the camera, and frames the pictures
@@ -51,22 +54,46 @@ export function useCameraBinding(b: Binding): CameraBinding {
   const settle = useRef<ReturnType<typeof setTimeout>>(undefined)
   // The --inv last written: 1 / the zoom it was written for.
   const inv = useRef(0)
+  // The flat camera the open picture's focus view was last drawn from.
+  const shownFocus = useRef<{ node: string; camera: Camera } | null>(null)
   useEffect(() => () => clearTimeout(settle.current), [])
 
   // The world layer follows the camera every frame without React re-rendering the pictures; a new focus frame, as when
-  // the open picture moves, applies the camera again.
+  // the open picture moves, applies the camera again. One for the picture open and at rest, as when a run adds a result
+  // to its view, eases from where the view was shown to the new layout instead of jumping there.
   useLayoutEffect(() => {
     const setInv = (world: HTMLDivElement) => {
       inv.current = 1 / view.camera.z
       world.style.setProperty('--inv', String(inv.current))
     }
+    const before = shownFocus.current
+    // Every change to the document lays the view out again, mostly to where it was: only a camera that moves eases.
+    const moves = (a: Camera, b: Camera) => a.x !== b.x || a.y !== b.y || a.z !== b.z
+    const from =
+      before &&
+      focus &&
+      before.node === focus.node &&
+      view.open?.node === focus.node &&
+      view.open.depth >= 1 &&
+      !motionOff() &&
+      moves(before.camera, focus.to(view.viewport))
+        ? before.camera
+        : null
+    const start = performance.now()
+    const targetOf = (frame: FocusFrame): Camera => {
+      const to = frame.to(view.viewport)
+      const k = from ? ease(Math.min(1, (performance.now() - start) / RELAYOUT_MS)) : 1
+      return k >= 1 || !from ? to : { x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k, z: from.z + (to.z - from.z) * k }
+    }
     const apply = () => {
       const world = worldRef.current
       if (!world) return
       const open = view.open
+      const target = open && focus?.node === open.node ? targetOf(focus) : null
+      shownFocus.current = target && focus ? { node: focus.node, camera: target } : null
       world.style.transform =
-        open && focus?.node === open.node
-          ? focusTransform(view.camera, focus.to(view.viewport), focus.centre, open.depth, view.viewport, open.swing, focus.tilted)
+        open && focus && target
+          ? focusTransform(view.camera, target, focus.centre, open.depth, view.viewport, open.swing, focus.tilted)
           : worldTransform(view.camera)
       world.classList.toggle('far', view.camera.z < TITLES_GROW_BELOW)
       world.style.setProperty('--depth', String(open?.depth ?? 0))
@@ -91,7 +118,17 @@ export function useCameraBinding(b: Binding): CameraBinding {
       sky.follow(projectsRef.current.projectCamera())
     }
     apply()
-    return view.subscribe(apply)
+    let frame = 0
+    const step = () => {
+      apply()
+      if (performance.now() - start < RELAYOUT_MS) frame = requestAnimationFrame(step)
+    }
+    if (from) frame = requestAnimationFrame(step)
+    const unsubscribe = view.subscribe(apply)
+    return () => {
+      cancelAnimationFrame(frame)
+      unsubscribe()
+    }
   }, [view, worldRef, rootRef, projectsRef, focus, sky])
 
   useEffect(() => {

@@ -53,6 +53,7 @@ import { holds, useStore, type Store } from '../store'
 import { Switch } from '../ui/inputs'
 import { CountBadge, Stat } from '../ui/labels'
 import {
+  choosePlace,
   ModelChoice,
   PlaceChoice,
   PromptField,
@@ -116,6 +117,8 @@ interface Props {
   /** Makes picture `id`'s sweep grid of `cells`, in a frame named `title`. */
   sweep(id: string, cells: Cell[], title: string): void
   deselect(): void
+  /** The picture is open in its focus view, whose picture holds its run button (FocusScene.tsx). */
+  focused?: boolean
   /** Opens the picture in the editor at its step `step`; from a focus view, flattening it. */
   editStep?(step: string): void
 }
@@ -247,7 +250,7 @@ function Section({
   )
 }
 
-function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, deselect, editStep }: Props & { id: string }) {
+function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, deselect, editStep, focused }: Props & { id: string }) {
   const node = useStore(store, (s) => s.doc.nodes[id])
   const doc = useStore(store, (s) => s.doc)
   const run = useStore(store, (s) => s.runs.get(id))
@@ -258,7 +261,8 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
   const sections = useDetailSections(store)
   const tier = useSyncExternalStore(tiers.subscribe, () => tiers.of(id))
   // The 运行于 chooser, open while a run of a model not yet told where it runs asks first.
-  const choosing = useState(false)
+  const chosen = useStore(store, (s) => s.choosingPlace === id)
+  const choosing = [chosen, (open: boolean) => store.set({ choosingPlace: open ? id : null })] as const
   const [sweeping, setSweeping] = useState(false)
   const p = useMemo(() => readImage(node), [node])
   if (!p) return null
@@ -269,22 +273,17 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
   // A result that no longer matches says why here as well as on its card's badge.
   const status =
     blocked && !busy ? { text: blocked.reason, bad: true } : busy || run?.state === 'failed' || isStale(fresh) ? statusOf(run, fresh) : null
-  // The chooser is in 模型, which unfolds to show it.
-  const choose = () => {
-    store.set({ foldedSections: store.state.foldedSections.filter((n) => n !== '模型') })
-    choosing[1](true)
-  }
-  const go = () => runOrFix(store, id, actions, choose)
+  const go = () => runOrFix(store, id, actions, () => choosePlace(store, id))
   const roles = inputEdges(doc, id).map((e) => e.role)
   const others = recipe ? othersOf(picks[id], recipe, backend, roles) : []
   const video = (recipe?.output ?? p.results[p.current]?.kind) === 'video'
   const made = p.results[p.current]?.made?.provenance
-  // The card holds the run button only in full; elsewhere the inspector does, so the selection keeps exactly one. The
-  // foot says what a run takes and lacks either way.
+  // The card holds the run button only in full, and the picture in its focus view; elsewhere the inspector does, so the
+  // selection keeps exactly one. The foot says what a run takes and lacks either way.
   const foot =
     recipe &&
     mayRun &&
-    (tier === 'full' ? (
+    (tier === 'full' || focused ? (
       <RunSummary store={store} id={id} recipe={recipe} made={made} others={others} />
     ) : busy ? (
       <CancelButton onClick={() => actions.cancel(id)} />

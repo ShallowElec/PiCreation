@@ -1,7 +1,7 @@
 /**
- * The clusters along the canvas's top edge. At the left, the project: the way out to
- * every project, or out of a picture's depth back to the canvas, its name, which a click renames in place, and its
- * menu. At the right, the people and the money: who has the project open while someone else does, what the project has
+ * The clusters along the canvas's top edge. At the left, the project: the way out to every project, its name, which a
+ * click renames in place, and its menu; while a picture is open in its focus view, the way back to the canvas in its
+ * place. At the right, the people and the money: who has the project open while someone else does, what the project has
  * spent against the budget, and the remote machines being paid for by the time, which are never hidden.
  */
 import type { Cost } from '@picreation/plugin-api'
@@ -19,6 +19,19 @@ import { ServerStatus } from './ServerStatus'
 import { Flyout } from './Flyout'
 import { Reveal } from './Reveal'
 import { Item, RenameField } from './ViewMenu'
+
+/** The way out of a picture's focus view, in words where the project's cluster stands (design §6.1): not Esc alone. */
+export function FocusBack({ onClick }: { onClick(): void }) {
+  return (
+    <div className="project-cluster cluster">
+      <button className="focus-back" onClick={onClick}>
+        <icon.Back />
+        回到画布
+        <kbd>Esc</kbd>
+      </button>
+    </div>
+  )
+}
 
 export function ProjectCluster({
   store,
