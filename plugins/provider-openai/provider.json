@@ -108,7 +108,7 @@
     }
   },
   "errors": {
-    "message": ["error.message"],
+    "message": ["error.message", "error"],
     "code": ["error.code", "error.type"],
     "refused": ["moderation_blocked"],
     "quota": [
@@ -121,5 +121,6 @@
     ],
     "auth": ["invalid_api_key"]
   },
-  "keyCheck": { "url": "/models" }
+  "keyCheck": { "url": "/models" },
+  "keyRefused": []
 }

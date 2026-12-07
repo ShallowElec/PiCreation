@@ -19,4 +19,4 @@ Not settled by the docs:
 - The size Kling 3.0 Pro makes; the sizes offered assume 1080p.
 - Typical run times are not published; the `seconds` are guesses for the progress bar.
 - What SAM 2 returns with `apply_mask: false` is only called the segmented image; the mask it is taken to be is not documented.
-- The balance API needs a key with billing permission, which a key made for calling models does not have, so the backend offers no balance. A key is checked with `GET https://api.fal.ai/v1/models`, which the `API` preset may call and which spends nothing.
+- The balance API needs a key with billing permission, which a key made for calling models does not have, so the backend offers no balance. A key is checked with `GET https://api.fal.ai/v1/models`, which the `API` preset may call and which spends nothing. Only its 401 counts as a refused key there: fal answers a locked account, such as one whose balance ran out, with 403.

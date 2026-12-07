@@ -96,4 +96,13 @@ describe('OpenAI', () => {
     await expect(backend.checkKey!({ apiKey: 'good' })).resolves.toBeUndefined()
     await expect(backend.checkKey!({ apiKey: 'bad' })).rejects.toThrow('API 密钥无效或没有权限')
   })
+
+  // A restricted key scoped to images may make pictures without reading the model list.
+  it.each([401, 403])('does not take a restricted key that may not read the model list as refused (%i)', async (status) => {
+    const missing = 'You have insufficient permissions for this operation. Missing scopes: api.model.read.'
+    const backend = await openai({ 'GET api.openai.com/v1/models': { status, json: { error: missing } } })
+    const refusal = backend.checkKey!({ apiKey: 'sk-proj-restricted' })
+    await expect(refusal).rejects.toThrow(missing)
+    await expect(refusal).rejects.not.toThrow('API 密钥无效或没有权限')
+  })
 })

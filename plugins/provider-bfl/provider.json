@@ -110,5 +110,6 @@
     "message": ["detail[].msg", "detail", "message"],
     "code": ["detail[].type"]
   },
-  "balance": { "call": { "url": "/credits" }, "amount": "credits", "rate": 0.01 }
+  "balance": { "call": { "url": "/credits" }, "amount": "credits", "rate": 0.01 },
+  "keyRefused": [401, 403, 422]
 }

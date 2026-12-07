@@ -233,6 +233,12 @@ const providerSchema = z
      * platform takes, such as its list of models.
      */
     keyCheck: call.optional(),
+    /**
+     * The statuses with which the balance call or the key check refuse the key itself, besides an answer with a code in
+     * `errors.auth`. Any other 4xx there says nothing of the key. A platform whose 401 or 403 can also mean a key that
+     * lacks a scope lists fewer; one that answers a malformed key with another status lists it.
+     */
+    keyRefused: z.array(z.number().int().min(400).max(499)).default([401, 403]),
   })
   .superRefine((d, ctx) => {
     for (const m of d.models)

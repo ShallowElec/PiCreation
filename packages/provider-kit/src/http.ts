@@ -130,8 +130,8 @@ function retryAfter(response: Response): number | undefined {
 
 /**
  * Sends a request and answers its JSON, or throws what went wrong in words for the user. A call `aboutKey` holds
- * nothing but the key, such as the balance: whatever 4xx the platform refuses it with but for money or too many
- * requests is about the key (BFL answers a malformed key with 422, Gemini a wrong one with 400).
+ * nothing but the key, such as the balance: only the statuses the definition lists in `keyRefused` say the key was
+ * refused there, so that another refusal, such as a key without a scope or a wrong address, does not count as one.
  */
 export async function send(
   definition: ProviderDefinition,
@@ -161,7 +161,7 @@ export async function send(
     if (kind) throw new Error(kind)
     const { status } = response
     if (status === 402) throw new Error(MESSAGES.quota)
-    if (status === 401 || status === 403) throw new Error(MESSAGES.auth)
+    if ((aboutKey ? definition.keyRefused : [401, 403]).includes(status)) throw new Error(MESSAGES.auth)
     const asked = retryAfter(response)
     if (status === 429 || (status === 503 && asked !== undefined)) {
       // Without a Retry-After, back off exponentially, as the providers' guides ask.
@@ -171,7 +171,6 @@ export async function send(
       await transport.wait(seconds * 1000, signal)
       continue
     }
-    if (aboutKey && status < 500) throw new Error(MESSAGES.auth)
     const detail = message ? `：${message}` : ''
     throw new Error(status >= 500 ? `平台暂时无法处理请求（HTTP ${status}）${detail}` : `平台拒绝了这个请求（HTTP ${status}）${detail}`)
   }

@@ -92,11 +92,29 @@ describe('Google Gemini', () => {
         { json: {} },
         {
           status: 400,
-          json: { error: { code: 400, status: 'INVALID_ARGUMENT', message: 'API key not valid. Please pass a valid API key.' } },
+          json: {
+            error: {
+              code: 400,
+              status: 'INVALID_ARGUMENT',
+              message: 'API key not valid. Please pass a valid API key.',
+              details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'API_KEY_INVALID' }],
+            },
+          },
         },
       ],
     })
     await expect(backend.checkKey!({ apiKey: 'good' })).resolves.toBeUndefined()
     await expect(backend.checkKey!({ apiKey: 'bad' })).rejects.toThrow('API 密钥无效或没有权限')
+  })
+
+  it('does not take the 400 Gemini answers from a country it does not serve as the key refused', async () => {
+    const where = 'User location is not supported for the API use.'
+    const backend = await google({
+      'GET generativelanguage.googleapis.com/v1beta/models': {
+        status: 400,
+        json: { error: { code: 400, status: 'FAILED_PRECONDITION', message: where } },
+      },
+    })
+    await expect(backend.checkKey!({ apiKey: 'good' })).rejects.toThrow(where)
   })
 })

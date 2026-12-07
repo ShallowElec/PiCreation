@@ -166,17 +166,37 @@ describe('a provider definition', () => {
     await expect(backend.checkKey!({ apiKey: 'k', region: 'world' })).resolves.toBeUndefined()
   })
 
-  it.each([
-    [{ status: 401, json: {} }, 'API 密钥无效或没有权限，请在「引擎与平台」中检查后重试'],
-    [{ status: 400, json: { error: { message: 'API key not valid' } } }, 'API 密钥无效或没有权限，请在「引擎与平台」中检查后重试'],
-    [{ status: 422, json: { error: { message: 'Invalid API key format' } } }, 'API 密钥无效或没有权限，请在「引擎与平台」中检查后重试'],
-    [{ status: 402, json: {} }, '账户余额不足，请充值后重试'],
-    [{ status: 429, json: {} }, '平台的请求过多，暂时不接受新的请求，请稍后重试'],
-    [{ status: 503, json: {} }, '平台暂时无法处理请求（HTTP 503）'],
-  ])('a key check takes any 4xx but money and too many requests as the key refused: %j', async (reply, refusal) => {
+  const AUTH = 'API 密钥无效或没有权限，请在「引擎与平台」中检查后重试'
+  it.each<[string, Record<string, unknown>, { status: number; json: unknown }, string]>([
+    ['a 401', {}, { status: 401, json: {} }, AUTH],
+    ['a 403', {}, { status: 403, json: {} }, AUTH],
+    [
+      'an answer with an auth code, whatever its status',
+      { errors: { code: ['error.code'], auth: ['BAD_KEY'] } },
+      { status: 400, json: { error: { code: 'BAD_KEY' } } },
+      AUTH,
+    ],
+    ['a status the definition lists as a refused key', { keyRefused: [401, 422] }, { status: 422, json: {} }, AUTH],
+    [
+      'a 403 the definition does not list',
+      { keyRefused: [401] },
+      { status: 403, json: { error: { message: 'User is locked' } } },
+      '平台拒绝了这个请求（HTTP 403）：User is locked',
+    ],
+    ['a 404, from a wrong address', {}, { status: 404, json: {} }, '平台拒绝了这个请求（HTTP 404）'],
+    [
+      'a 400 that is not about the key',
+      {},
+      { status: 400, json: { error: { message: 'User location is not supported' } } },
+      '平台拒绝了这个请求（HTTP 400）：User location is not supported',
+    ],
+    ['a 402', {}, { status: 402, json: {} }, '账户余额不足，请充值后重试'],
+    ['a 429', {}, { status: 429, json: {} }, '平台的请求过多，暂时不接受新的请求，请稍后重试'],
+    ['a 503', {}, { status: 503, json: {} }, '平台暂时无法处理请求（HTTP 503）'],
+  ])('a key check says the key was refused, or what the platform said, for %s', async (_, more, reply, said) => {
     fake = await fakeProvider({ 'GET api.demo.test/v1/me': reply })
-    const backend = createProvider({ ...definition, keyCheck: { url: '/me' } }, {}, fake)
-    await expect(backend.checkKey!({ apiKey: 'k', region: 'world' })).rejects.toThrow(refusal)
+    const backend = createProvider({ ...definition, ...more, keyCheck: { url: '/me' } }, {}, fake)
+    await expect(backend.checkKey!({ apiKey: 'k', region: 'world' })).rejects.toThrow(said)
   })
 
   it('refuses a request its model cannot run before calling the provider', async () => {

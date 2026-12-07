@@ -17,6 +17,6 @@ Read on 2026-11-24:
 
 Not settled by the docs:
 
-- Whether a wrong key is answered with 401 or 403; both are reported as a key problem.
+- Whether a wrong key is answered with 401 or 403; both are reported as a key problem. `/credits` answers a malformed key with 422, which counts as a refused key there too.
 - Whether a 429 carries `Retry-After`; without one the backend backs off 1, 2 and 4 seconds.
 - How FLUX.2 counts megapixels; the estimate counts 1024 × 1024 pixels as one and charges each one started after the first.
