@@ -150,6 +150,38 @@ test('a line dropped on the 底图 port of a picture feeds it in to redraw, and 
   }
 })
 
+test("the inspector never scrolls sideways, with an input's tip at its right edge and a full strip of results", async () => {
+  // Two pictures and a second run of four make it.
+  test.slow()
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.15, 0.4], '参考')
+    await draftAt(window, [0.55, 0.4])
+    await window.keyboard.type('成图')
+    const card = window.locator('.draft-card')
+    for (let more = 0; more < 3; more++) await card.getByRole('button', { name: '多一张' }).click()
+    await card.getByRole('button', { name: '生成', exact: true }).click()
+    const target = node(window, '成图')
+    await expect(target).toBeVisible(TWO_RUNS)
+    await node(window, '参考').locator('.card2d-out').hover()
+    await window.mouse.down()
+    await target.locator('[data-port-in="init"]').hover()
+    await window.mouse.up()
+    await window.keyboard.press('Control+Enter')
+    const inspector = inspectorOf(window)
+    await expect(inspector.getByRole('button', { name: /^第 \d 张/ })).toHaveCount(8, TWO_RUNS)
+    await inspector.getByRole('button', { name: '断开「参考」' }).hover()
+    // scrollWidth counts what sticks out even where it is clipped, so it tells what would scroll, not what shows.
+    const { scrollWidth, clientWidth } = await inspector
+      .locator('.inspector-body')
+      .evaluate((body) => ({ scrollWidth: body.scrollWidth, clientWidth: body.clientWidth }))
+    expect(scrollWidth).toBeLessThanOrEqual(clientWidth)
+  } finally {
+    await app.close()
+  }
+})
+
 test('double-clicking empty canvas drops an empty picture card to write and make there, which 不要这张图 takes away', async () => {
   const app = await launch()
   try {

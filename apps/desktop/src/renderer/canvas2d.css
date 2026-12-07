@@ -1858,8 +1858,7 @@ body,
 .inspector-body {
   flex: 1;
   min-height: 0;
-  /* Never sideways: a tip shown beside a control at the right edge would otherwise widen what scrolls. */
-  overflow: hidden auto;
+  overflow: auto;
   display: flex;
   flex-direction: column;
   gap: 20px;
