@@ -371,11 +371,60 @@ it('a card’s run button estimates its run with the other models its bar picked
   expect(page.text()).toContain('¥0.20')
 })
 
-it('a card whose run is under way offers to cancel it in place of its run button', async () => {
-  actions.cancel.mockClear()
-  const page = mount(soloCard(storeWith(picture(), [{ node: 'n1', state: 'running', progress: 0.2 }])))
+it('a card’s run button estimates the time of every picture its run makes, one after another, in its tip as well', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 20 })
+  const page = mount(soloCard(storeWith(picture({ recipe: { ...recipe, count: 3 } }))))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  const run = page.tagged('button').find((a) => a.class === 'card2d-run')
+  // A tight row hides the estimate on the button, which the tip still says.
+  expect({ shown: page.text().includes('≈60秒'), tip: String(run?.['data-tip']).startsWith('再生成 3 张，预计约 60 秒') }).toEqual({
+    shown: true,
+    tip: true,
+  })
+})
+
+it.each([
+  [1, '再生成一张'],
+  [3, '再生成 3 张'],
+])('a card whose result matches its recipe, which makes %i a run, says how many on its run button', async (count, label) => {
+  const page = mount(soloCard(storeWith(picture({ recipe: { ...recipe, count } }))))
   await page.settle()
-  await page.click('取消')
+  expect(page.said().some((b) => b.startsWith(label))).toBe(true)
+})
+
+it.each<[string, RunState[], string, string | null]>([
+  [
+    'behind a run that says its time left',
+    [{ node: 'n0', state: 'running', progress: 0.5, etaSeconds: 12.2 }],
+    '第 2 位',
+    '约 13 秒后开始',
+  ],
+  [
+    'behind a run that says no time left, of a model with no usual time',
+    [{ node: 'n0', state: 'running', progress: 0.5 }],
+    '第 2 位',
+    null,
+  ],
+  ['first in line', [], '第 1 位', '即将开始'],
+])('a card waiting %s says its place in the queue, and when it starts where that is known', async (_, ahead, place, starts) => {
+  const page = mount(card(storeWith(picture(), [...ahead, { node: 'n1', state: 'queued' }])))
+  await page.settle()
+  expect({ place: page.text().includes(`排队${place}`), starts: /约 \d+ 秒后开始|即将开始/.exec(page.text())?.[0] ?? null }).toEqual({
+    place: true,
+    starts,
+  })
+})
+
+it.each<[string, RunState, string]>([
+  ['under way offers to stop it', { node: 'n1', state: 'running', progress: 0.2 }, '停止生成'],
+  ['waiting offers to take it out of the queue', { node: 'n1', state: 'queued' }, '取消排队'],
+])('a card whose run is %s, by name, in place of its run button', async (_, run, label) => {
+  actions.cancel.mockClear()
+  const page = mount(soloCard(storeWith(picture(), [run])))
+  await page.settle()
+  await page.click(label)
   expect({ run: page.said().includes('再生成一张'), cancelled: actions.cancel.mock.calls }).toEqual({ run: false, cancelled: [['n1']] })
 })
 

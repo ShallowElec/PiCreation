@@ -154,6 +154,22 @@ it('the foot says what a run takes while the run button is on the card', async (
   expect(page.tagged('span').some((a) => a.class === 'inspector-summary') && page.text().includes('约 8 秒')).toBe(true)
 })
 
+it.each([
+  ['as free on this machine', {}, true],
+  ['with no price where a platform runs it and names none', { cloud: true }, false],
+])('the foot shows a run’s time over a bar, and its cost %s', async (_, place, free) => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 15 })
+  const info = { ...offered, backends: [{ ...offered.backends[0], ...place }] } as BackendInfo
+  const { page } = selectedCard(info)
+  await page.settle()
+  await page.settle(() => vi.advanceTimersByTime(400))
+  const bar = page.tagged('span').find((a) => a.role === 'meter')
+  expect({ bar: bar && [bar['aria-label'], bar['aria-valuenow']], free: page.text().includes('预计花费免费') }).toEqual({
+    bar: ['预计用时', 25],
+    free,
+  })
+})
+
 /** Model `m` offered in two places, neither chosen yet. */
 function twoPlaces() {
   const model = { id: 'm', name: 'SDXL', tiers: [''], capabilities: ['text-to-image'] }
@@ -306,10 +322,10 @@ it.each<[string, Inspected, Record<string, { seconds: number; cost?: { amount: n
     'US$0.70',
   ],
   [
-    'the foot of a frame whose pictures have no price says their times added up',
+    'the foot of a frame whose pictures have no price says each one’s time times its count, added up',
     { kind: 'frame', id: 'f', name: '海', members: ['a', 'b'] },
     { a: { seconds: 8 }, b: { seconds: 5 } },
-    '约 13 秒',
+    '约 23 秒',
   ],
 ])('%s', async (_, inspected, checks, estimate) => {
   vi.spyOn(api, 'check').mockImplementation((id: string) => Promise.resolve({ ok: true, ...checks[id] }))

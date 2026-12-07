@@ -215,3 +215,13 @@ it('a run under way shows its progress as a bar, with the time left and its cost
     text: '采样23%剩余约 14 秒约 ¥0.30',
   })
 })
+
+it('a run waiting in the queue shows its place and when it starts, each as a value of its own', () => {
+  const session = { runs: [], backend: { backends: [] }, contributions: { entries: [] }, principal: { scopes: ['view'] } }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const run: RunState = { node: 'n', state: 'queued' }
+  const page = mount(
+    <RunStatus store={store} status={statusOf(run, 'fresh', { position: 2, startsIn: 39.4 })} run={run} className="bar-status" />,
+  )
+  expect(page.text()).toBe('排队中位置第 2 位开始约 40 秒后')
+})

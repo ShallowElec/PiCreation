@@ -76,7 +76,7 @@ export function useCheck(store: Store, id: string, others: act.ModelPick[]): Mod
 
 /**
  * What running each of pictures `ids` once, as it is, would take and cost all together, as their 全部生成 does: the
- * backends' checks summed, a picture's cost times how many it makes. Null until they have answered; a picture without a
+ * backends' checks summed, a picture's time and cost times how many it makes. Null until they have answered; a picture without a
  * recipe, or one its backend would not run, adds nothing, as its own run reports what keeps it from running.
  */
 export function useEstimate(store: Store, ids: readonly string[]): { seconds?: number; costs: Cost[] } | null {
@@ -103,7 +103,7 @@ export function useEstimate(store: Store, ids: readonly string[]): { seconds?: n
         const fine = settled.flatMap((s, i) =>
           s.status === 'fulfilled' && s.value.ok ? [{ ...s.value, count: recipes[i]?.recipe.count ?? 1 }] : [],
         )
-        const timed = fine.flatMap((c) => c.seconds ?? [])
+        const timed = fine.flatMap(({ seconds, count }) => (seconds === undefined ? [] : [seconds * count]))
         const costs = sumCosts(fine.flatMap(({ cost, count }) => (cost ? [{ ...cost, amount: cost.amount * count }] : [])))
         if (live) setResult({ ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}), costs })
       })

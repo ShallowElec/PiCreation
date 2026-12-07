@@ -13,7 +13,7 @@ import { SettingsText } from '../chrome/settings/sections'
 import type { Store } from '../store'
 import { Chip, Stat, Status } from '../ui/labels'
 import { Meter } from '../ui/meters'
-import type { StatusLine } from './RecipeBar'
+import { startsInText, type StatusLine } from './RecipeBar'
 
 /** From this share of the GPU's memory in use, a run is near running out, so its picture says how near. */
 const VRAM_SHOWN = 0.8
@@ -63,6 +63,16 @@ export function RunStatus({
       {status?.eta !== undefined && (
         <Stat label="剩余" mono>
           约 {status.eta} 秒
+        </Stat>
+      )}
+      {status?.queue && (
+        <Stat label="位置" mono>
+          第 {status.queue.position} 位
+        </Stat>
+      )}
+      {status?.queue?.startsIn !== undefined && (
+        <Stat label="开始" mono>
+          {startsInText(status.queue.startsIn)}
         </Stat>
       )}
       {status?.cost && <Chip tone="warn">约 {money(status.cost)}</Chip>}

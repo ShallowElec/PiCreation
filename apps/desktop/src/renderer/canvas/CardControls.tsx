@@ -29,7 +29,6 @@ import {
   Again,
   Alert,
   ChevronDown,
-  Close,
   Generate,
   Globe,
   Heart,
@@ -39,6 +38,7 @@ import {
   Monitor,
   Plus,
   Settings,
+  Stop,
   Text as TextGlyph,
   Unlink,
 } from '../icons'
@@ -59,6 +59,7 @@ import {
   othersOf,
   ReadinessChip,
   runLabel,
+  runsFree,
   shapeOf,
   SizeItems,
   TierItems,
@@ -95,6 +96,15 @@ const MOST = 4
 function estimateText(e: Estimated | null): string | null {
   if (e?.costs.length) return e.costs.map(money).join(' + ')
   return e?.seconds === undefined ? null : `≈${Math.max(1, Math.round(e.seconds))}秒`
+}
+
+/**
+ * The estimate as the run button's tip says it after its word, time and cost both where known: a tight row hides the
+ * estimate on the button, and the tip is where the card still tells it.
+ */
+function estimateTip(e: Estimated | null): string {
+  const parts = [...(e?.seconds === undefined ? [] : [`约 ${Math.max(1, Math.round(e.seconds))} 秒`]), ...(e?.costs ?? []).map(money)]
+  return parts.length ? `，预计${parts.join('，')}` : ''
 }
 
 /** What a blocked run's button says in place of its estimate, by what fixes it. */
@@ -414,6 +424,8 @@ export function RunSummary({
   others: ModelPick[]
 }) {
   const { blocked, needs, refusal, estimated } = useRunCheck(store, id, recipe, made, others)
+  const backend = useStore(store, (s) => s.backend)
+  const free = runsFree(backend, [recipe.model, ...others.map((o) => o.model)])
   return (
     <span className="inspector-summary">
       {(blocked || refusal) && (
@@ -421,7 +433,7 @@ export function RunSummary({
           {blocked ? BLOCKED[blocked.fix] : '无法运行'}
         </span>
       )}
-      <Estimate estimate={estimated} />
+      <Estimate estimate={estimated} free={free} />
       {needs && <ReadinessChip store={store} state={needs} onUse={() => void (needs.fill && act.setRecipe(store, id, needs.fill))} />}
       <BudgetLeft store={store} />
     </span>
@@ -460,10 +472,14 @@ export function RunAll({ store, ids }: { store: Store; ids: string[] }) {
   })
   const needs = [...new Map(lacking.flatMap((l) => l.needs).map((n) => [JSON.stringify(n), n])).values()]
   const fills = lacking.flatMap(({ id, recipe, fill }) => (fill ? [{ id, recipe: { ...recipe, ...fill } }] : []))
+  const free = runsFree(
+    backend,
+    ids.flatMap((id) => readImage(doc.nodes[id])?.recipe?.model ?? []),
+  )
   return (
     <>
       <span className="inspector-summary">
-        <Estimate estimate={estimated} />
+        <Estimate estimate={estimated} free={free} />
         {needs.length > 0 && <ReadinessChip store={store} state={{ needs }} onUse={() => void act.setRecipes(store, fills)} />}
         <BudgetLeft store={store} />
       </span>
@@ -511,10 +527,10 @@ export function RunGo({
   const { blocked, needs, refusal, estimated } = useRunCheck(store, id, recipe, made, others)
   const key = useKeyOf(store)
   const estimate = estimateText(estimated)
-  const label = runLabel(run, freshness)
+  const label = runLabel(run, freshness, recipe.count)
   const busy = run?.state === 'running' || run?.state === 'queued'
   const compared = others.length ? `，另用 ${others.length} 个模型对比` : ''
-  const tip = blocked?.reason ?? refusal ?? `${label}${compared} ${key('run')}`
+  const tip = blocked?.reason ?? refusal ?? `${label}${compared}${estimateTip(estimated)} ${key('run')}`
   return busy ? null : (
     <span className={`card2d-go${blocked ? ' blocked' : ''}`}>
       <button className="card2d-run" aria-description={tip} data-tip={tip} onClick={go}>
@@ -556,10 +572,12 @@ export function draftBlocker(info: BackendInfo, recipe: Recipe): DraftBlocker | 
 export function DraftGo({ store, recipe, blocked, go }: { store: Store; recipe: Recipe; blocked: DraftBlocker | null; go(): void }) {
   const backend = useStore(store, (s) => s.backend)
   const doc = useStore(store, (s) => s.doc)
-  const estimate = blocked ? null : estimateText(declared(backend, doc, recipe))
+  const estimated = blocked ? null : declared(backend, doc, recipe)
+  const estimate = estimateText(estimated)
+  const tip = blocked?.reason ?? `生成${estimateTip(estimated)}`
   return (
     <span className={`card2d-go${blocked ? ' blocked' : ''}`}>
-      <button className="card2d-run" aria-label={blocked?.reason ?? '生成'} data-tip={blocked?.reason ?? '生成'} onClick={go}>
+      <button className="card2d-run" aria-label={blocked?.reason ?? '生成'} aria-description={tip} data-tip={tip} onClick={go}>
         <Generate />
         {blocked ? <span className="card2d-warn">{blocked.label}</span> : <span className="card2d-value">生成</span>}
         {estimate && <span className="card2d-estimate">{estimate}</span>}
@@ -642,9 +660,12 @@ export function Failed({
   )
 }
 
-/** Cancels a run that waits or is under way. */
-export const CancelRun = ({ id, actions }: { id: string; actions: CardActions }) => (
-  <button className="card2d-icon" aria-label="取消" onClick={() => actions.cancel(id)}>
-    <Close />
+/** What cancelling `run` does, as its button says: one that waits leaves the queue, one under way stops. */
+export const cancelLabel = (run: RunState | undefined): string => (run?.state === 'queued' ? '取消排队' : '停止生成')
+
+/** Cancels `run`, which waits or is under way, with a stop sign that cannot be read as clearing the description. */
+export const CancelRun = ({ id, run, actions }: { id: string; run: RunState | undefined; actions: CardActions }) => (
+  <button className="card2d-icon" aria-label={cancelLabel(run)} data-tip={cancelLabel(run)} onClick={() => actions.cancel(id)}>
+    <Stop />
   </button>
 )
