@@ -83,7 +83,9 @@ it.each([
     ],
   ],
 ])('spendTexts gives %s', (_, turn, figures) => {
-  expect(spendTexts({ model: { spent: usd(0.42), cap: usd(1) }, spent: [usd(0.42)], ...turn }).map((s) => [s.label, s.text])).toEqual(figures)
+  expect(spendTexts({ model: { spent: usd(0.42), cap: usd(1) }, spent: [usd(0.42)], ...turn }).map((s) => [s.label, s.text])).toEqual(
+    figures,
+  )
 })
 
 describe('shownReceipt', () => {
