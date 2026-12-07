@@ -428,15 +428,6 @@ export function replacedLine(doc: ProjectDocument, to: string, role: Socket, mov
 }
 
 /**
- * Why a line into `to` at `role` cannot be added beside the one already there, which a drop on the canvas replaces
- * instead (`replacedLine`): for a caller that only adds, such as the Agent's tools. Null when the socket is free.
- */
-export function takenBlocker(doc: ProjectDocument, to: string, role: Socket, moving?: string): string | null {
-  if (!replacedLine(doc, to, role, moving)) return null
-  return role === PROMPT ? '已经接了一段文本' : `已经有一张${roleName[role]}的图`
-}
-
-/**
  * Why `from` cannot feed `to` at `role`, or null when it can; a `from` of null is a picture not on the canvas yet, such
  * as one being dropped there. A text feeds only a picture's description, and only a text does. With `catalog`, a role
  * the target's model cannot take is refused. A socket that takes one line and has one is not refused: the new line

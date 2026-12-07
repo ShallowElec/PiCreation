@@ -23,7 +23,6 @@ import {
   replacedLine,
   resultSchema,
   runBlocker,
-  takenBlocker,
   type ImageParams,
   type Recipe,
   type RecipeRef,
@@ -499,15 +498,6 @@ describe('a text feeding a picture’s description', () => {
     ['the same text twice', 't', 'a', PROMPT, '已经连过了'],
   ])('connecting %s', (_, from, to, socket, reason) => {
     expect(connectBlocker(board, from, to, socket)).toBe(reason)
-  })
-
-  it.each<[string, Socket, string | null]>([
-    ['a second text', PROMPT, '已经接了一段文本'],
-    ['a second picture to redraw from', 'init', '已经有一张重绘的图'],
-    ['another reference', 'reference', null],
-  ])('says why only adding %s cannot be done', (_, socket, reason) => {
-    const both = { ...board, edges: { ...board.edges, e1: { id: 'e1', from: { node: 'b', port: OUT }, to: { node: 'a', port: 'init' } } } }
-    expect(takenBlocker(both, 'a', socket)).toBe(reason)
   })
 
   it('lets the line being moved land back where it was', () => {

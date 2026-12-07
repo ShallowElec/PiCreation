@@ -442,6 +442,73 @@ describe('edit tools', () => {
     expect(shown).toEqual([{ client, kind, nodes: pictureIds() }])
   })
 
+  it.each<[string, string, unknown, string, string[]]>([
+    [
+      'connect drawing a line',
+      'connect',
+      { links: [{ from: 'p3', to: 'p4', role: 'init' }] },
+      'p3 feeds p4 as init, replacing the init line from p1 into p4.',
+      ['p2>p4:reference', 'p3>p4:init', 'x1>p4:prompt'],
+    ],
+    [
+      'connect moving a line to another role',
+      'connect',
+      { links: [{ from: 'p2', to: 'p4', role: 'init' }] },
+      'p2 feeds p4 as init, replacing the init line from p1 into p4.',
+      ['p2>p4:init', 'x1>p4:prompt'],
+    ],
+    [
+      'connect feeding a text',
+      'connect',
+      { links: [{ from: 'x2', to: 'p4', role: 'prompt' }] },
+      'x2 feeds p4 as prompt, replacing the prompt line from x1 into p4.',
+      ['p1>p4:init', 'p2>p4:reference', 'x2>p4:prompt'],
+    ],
+    [
+      'edit_texts adding a text',
+      'edit_texts',
+      { texts: [{ create: '雾中灯塔', feeds: ['p4'] }] },
+      'Added x3 "文本 3", the description of p4, replacing the prompt line from x1 into p4.',
+      ['p1>p4:init', 'p2>p4:reference', 'x3>p4:prompt'],
+    ],
+  ])('%s replaces the line in a socket that takes one, says which, and undoes as one step', async (_, tool, args, answer, after) => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '海浪' }, { prompt: '雾' }] })
+    const inputs = [
+      { from: 'p1', role: 'init' },
+      { from: 'p2', role: 'reference' },
+    ]
+    await call('create_pictures', { pictures: [{ prompt: '雪', inputs }] })
+    await call('edit_texts', { texts: [{ create: '雪中灯塔', feeds: ['p4'] }, { create: '夜' }] })
+    // The handles the agent was given, which follow the order things were added in.
+    const counts = { p: 0, x: 0 }
+    const handles = new Map(Object.values(doc().nodes).map((n) => [n.id, n.type === TEXT ? `x${++counts.x}` : `p${++counts.p}`]))
+    const lines = () =>
+      Object.values(doc().edges)
+        .map((e) => `${handles.get(e.from.node) ?? 'x3'}>${handles.get(e.to.node)}:${e.to.port}`)
+        .sort()
+    const before = lines()
+    expect(await call(tool, args, { turn: 'turn2' })).toEqual({ text: answer })
+    expect(lines()).toEqual(after)
+    expect(session.bus.undoTurn('turn2', { actor: 'user' })).toMatchObject({ ok: true })
+    expect(lines()).toEqual(before)
+  })
+
+  it('gives a new picture the later of two inputs in a role that takes one, and says so', async () => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }, { prompt: '海浪' }] })
+    const inputs = [
+      { from: 'p1', role: 'init' },
+      { from: 'p2', role: 'init' },
+    ]
+    const made = await call('create_pictures', { pictures: [{ prompt: '雪', inputs }] })
+    expect(made.text).toContain('p3 takes one init line: p2 replaced p1 there.')
+    const [, second, third] = pictureIds()
+    expect(Object.values(doc().edges)).toEqual([
+      expect.objectContaining({ from: { node: second, port: OUT }, to: { node: third, port: 'init' } }),
+    ])
+  })
+
   it('rewires a line to a new role and takes a line away', async () => {
     const { call } = await setup()
     await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })

@@ -99,7 +99,8 @@ const position = z.strictObject({ x: z.number(), y: z.number() })
  * Adds copied pictures and the connections among them, as one step: undo takes the whole paste back. Each pasted
  * picture has a `key` that the connections use to name it, since its id is only made here. A connection may also come
  * from or go to a node already there, by its id, so pictures made beside another can take its inputs in the same step,
- * and a text made for a picture can give it its description.
+ * and a text made for a picture can give it its description. With `replace`, the line already arriving where a connection
+ * goes leaves in the same step, as `edge.connect` replaces one.
  */
 const paste = defineCommand({
   id: 'canvas.paste',
@@ -107,7 +108,15 @@ const paste = defineCommand({
   effect: 'edit',
   args: z.strictObject({
     nodes: z.array(z.strictObject({ key: z.string(), type: z.string().min(1), position, params: z.record(z.string(), z.json()) })).min(1),
-    edges: z.array(z.strictObject({ from: z.string(), to: z.string(), port: z.string().min(1), fromPort: z.string().min(1) })),
+    edges: z.array(
+      z.strictObject({
+        from: z.string(),
+        to: z.string(),
+        port: z.string().min(1),
+        fromPort: z.string().min(1),
+        replace: z.string().optional(),
+      }),
+    ),
   }),
   run(tx, { nodes, edges }) {
     const ids = new Map<string, string>()
@@ -119,6 +128,7 @@ const paste = defineCommand({
     for (const edge of edges) {
       const from = ids.get(edge.from) ?? tx.node(edge.from).id
       const to = ids.get(edge.to) ?? tx.node(edge.to).id
+      if (edge.replace !== undefined) removeAt(tx, edge.replace, { node: to, port: edge.port })
       tx.add('edges', { id: tx.newId(), from: { node: from, port: edge.fromPort }, to: { node: to, port: edge.port } })
     }
     return { ids: [...ids.values()] }
