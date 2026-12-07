@@ -6,7 +6,8 @@
  * provides it, and let the user install, update or remove it. A project kernel on a server has none: the runtimes are
  * its worker's, which the server's owner manages.
  */
-import { rm } from 'node:fs/promises'
+import { readdir, rm, stat } from 'node:fs/promises'
+import { join } from 'node:path'
 import { z } from 'zod'
 import type { ComponentId } from '@picreation/plugin-api'
 import { explainIssues } from '@picreation/plugin-api/issues'
@@ -57,6 +58,8 @@ interface Status {
   unlooked?: string
   /** Why it cannot be used on this machine at all, e.g. the NVIDIA driver is missing or too old. */
   unusable?: { reason: string; link?: string } | null
+  /** The bytes the app's own download takes, which removing it frees. */
+  disk?: number
 }
 
 interface Entry {
@@ -64,12 +67,25 @@ interface Entry {
   /** The app, or the plugin whose process runs it. */
   owner: string
   runtime: Provided
+  /** Where the app's own runtime keeps its downloads; a plugin's says nothing of where its are. */
+  dir?: string
   status: Status
   /** The last look on the machine; `need` waits for it so it never downloads what is there. */
   looked?: Promise<void>
 }
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+/**
+ * The bytes the app's own download of `e` takes, `ours` being what was found of it: the files under its folder, links
+ * not followed, as removing it deletes that folder. None for a plugin's runtime, whose folder the kernel does not know.
+ */
+async function diskOf({ dir }: Pick<Entry, 'dir'>, ours: Found | null): Promise<number | undefined> {
+  if (!dir || !ours) return undefined
+  const files = (await readdir(dir, { recursive: true, withFileTypes: true })).filter((f) => f.isFile())
+  const sizes = await Promise.all(files.map(async (f) => (await stat(join(f.parentPath, f.name))).size))
+  return sizes.reduce((sum, size) => sum + size, 0)
+}
 
 // A plugin's process is not trusted: what it answers is checked before the settings show it or a plugin runs it.
 const foundSchema = z.object({ path: absolutePath('组件的位置'), version: z.string().min(1).max(100).optional() }).nullable()
@@ -141,7 +157,7 @@ export class Components {
     this.#plugins = plugins
     for (const r of runtimes(machine, root, net, gpu)) {
       const runtime = { ...r, remove: () => rm(r.dir, { recursive: true, force: true }) }
-      this.#entries.set(r.id, { id: r.id, owner: APP, runtime, status: { system: null, ours: null } })
+      this.#entries.set(r.id, { id: r.id, owner: APP, runtime, dir: r.dir, status: { system: null, ours: null } })
     }
   }
 
@@ -170,6 +186,7 @@ export class Components {
           }
         : {}),
       ...(s.latest && !s.ours ? { size: s.latest.size } : {}),
+      ...(s.ours && s.disk !== undefined ? { disk: s.disk } : {}),
       ...(s.problem ? { problem: s.problem } : {}),
     }
     if (s.job) {
@@ -230,18 +247,20 @@ export class Components {
   /** Where it is on the machine and where its own download is; a look that fails says why in the state. */
   #look(e: Entry): Promise<void> {
     const { runtime, status: s } = e
-    e.looked = Promise.all([runtime.ours(), runtime.system(), runtime.unusable?.() ?? null]).then(
-      ([ours, system, unusable]) => {
-        ;[s.ours, s.system, s.unusable] = [ours, system, unusable]
-        delete s.unlooked
-      },
-      (error: unknown) => {
-        // What an earlier look found may be gone since, and `need` must not give it.
-        ;[s.ours, s.system, s.unusable] = [null, null, null]
-        s.unlooked = messageOf(error)
-        console.warn(`[components] could not look for ${e.id}: ${s.unlooked}`)
-      },
-    )
+    e.looked = Promise.all([runtime.ours(), runtime.system(), runtime.unusable?.() ?? null])
+      .then(async ([ours, system, unusable]) => ({ ours, system, unusable, disk: await diskOf(e, ours) }))
+      .then(
+        ({ ours, system, unusable, disk }) => {
+          ;[s.ours, s.system, s.unusable, s.disk] = [ours, system, unusable, disk]
+          delete s.unlooked
+        },
+        (error: unknown) => {
+          // What an earlier look found may be gone since, and `need` must not give it.
+          ;[s.ours, s.system, s.unusable, s.disk] = [null, null, null, undefined]
+          s.unlooked = messageOf(error)
+          console.warn(`[components] could not look for ${e.id}: ${s.unlooked}`)
+        },
+      )
     return e.looked
   }
 
@@ -285,7 +304,8 @@ export class Components {
   /** Downloads it (again, for an update); resolves when done, and says why it failed in the state as well. */
   install(id: ComponentId): Promise<void> {
     if (this.#elsewhere !== undefined) return Promise.reject(new KernelError('unavailable', this.#elsewhere))
-    const { runtime, status: s } = this.#entryOf(id)
+    const e = this.#entryOf(id)
+    const { runtime, status: s } = e
     if (s.job) return s.job.done
     const abort = new AbortController()
     let shown = 0
@@ -306,6 +326,7 @@ export class Components {
       .then(async () => {
         delete s.problem
         s.ours = await runtime.ours()
+        s.disk = await diskOf(e, s.ours)
       })
       .catch((error: unknown) => {
         s.problem = messageOf(error)
@@ -329,6 +350,7 @@ export class Components {
     await s.job?.done
     await runtime.remove()
     s.ours = null
+    delete s.disk
     this.#emit()
   }
 

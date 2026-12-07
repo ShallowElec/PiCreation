@@ -1,9 +1,9 @@
 /**
- * The 引擎与平台 place: the machine's GPU, a card for each backend that runs on this machine, for each remote machine
- * while the preference `remoteMachines` is on, and for each cloud platform, what the project spent and may spend, the
- * runtimes the engines share, and the whole log, which has no other home. Ready cards come
- * first; each card that is not ready says what to do next. Adding a machine takes the place's page over until it is
- * done.
+ * The 引擎与平台 place: the machine's GPU, a card for each backend that runs on this machine, with the runtimes it uses,
+ * and the runtimes none of them uses, a card for each remote machine while the preference `remoteMachines` is on, and
+ * for each cloud platform, what the project spent and may spend, and the whole log, which has no other home. Ready
+ * cards come first; each card that is not ready says what to do next. Adding a machine takes the place's page over
+ * until it is done.
  */
 import { useCallback, useState, type ClipboardEvent } from 'react'
 import type { ProjectDocument } from '@picreation/core'
@@ -14,7 +14,7 @@ import type { Cost, LibraryItem, LibraryState } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
-import { Again, Close, Engine as EngineIcon, Eye, IconButton, Log, Settings, Trash } from '../../icons'
+import { Again, Close, Engine as EngineIcon, Eye, IconButton, Layers, Log, Settings, Trash } from '../../icons'
 import { isEnter } from '../../keys'
 import { dateTime, pasteText } from '../../labels'
 import { placeAt, type Where } from '../../places/places'
@@ -23,7 +23,8 @@ import { holds, useProjectSpent, useStore, type Store } from '../../store'
 import { BLOCKED, Card, Chip, CountBadge, Empty, Stat, Status, Unavailable, type Tone } from '../../ui/labels'
 import { Meter, SegmentedProgress } from '../../ui/meters'
 import { AddMachine } from './AddMachine'
-import { ComponentList } from './Components'
+import { EngineRuntimes, onThisMachine, OtherRuntimes, uses } from './Components'
+import { GpuPanel } from './GpuPanel'
 import { LogPanel } from '../LogPanel'
 import { LibraryRow } from './libraryRow'
 import { RemoteMachines } from './Machines'
@@ -129,10 +130,7 @@ export function Engines({ store }: { store: Store }) {
   const remote = useStore(store, (s) => s.preferences.remoteMachines || s.serverState !== undefined)
   const [adding, setAdding] = useState(false)
   // A machine's backends show on its own card, not as this machine's engines.
-  const local = ranked(
-    backend.backends.filter((b) => !b.cloud && b.machine === undefined),
-    (b) => (b.ready ? 0 : 1),
-  )
+  const local = ranked(backend.backends.filter(onThisMachine), (b) => (b.ready ? 0 : 1))
   const cloud = ranked(
     backend.backends.filter((b) => b.cloud),
     (b) => PLATFORM_RANK[platformState(b)],
@@ -168,6 +166,8 @@ export function Engines({ store }: { store: Store }) {
                 </div>
               ))}
             </div>
+            <GpuPanel gpu={gpu} />
+            <OtherRuntimes store={store} />
           </section>
           {remote && <RemoteMachines store={store} onAdd={() => setAdding(true)} />}
         </>
@@ -187,13 +187,6 @@ export function Engines({ store }: { store: Store }) {
         </div>
         <Spend store={store} />
       </section>
-      {mayAdmin && (
-        <section className="engines-part" aria-label="运行环境">
-          <h3>运行环境</h3>
-          <p className="quiet">引擎共用的运行环境：优先用本机已装版本，缺失时才下载。</p>
-          <ComponentList store={store} />
-        </section>
-      )}
       {/* The kernel's lines and the page's errors belong to no engine's card, so the log in full has a part of its own. */}
       {mayAdmin && (
         <section className="engines-part" aria-label="日志">
@@ -224,7 +217,7 @@ function Missing({ store, title, text }: { store: Store; title: string; text: st
   )
 }
 
-/** The first GPU and how much of its memory is in use; the 运行环境 part below says who holds it. */
+/** The first GPU and how much of its memory is in use; the 显卡 group below the engines says who holds it. */
 function GpuHead({ gpu }: { gpu: GpuState }) {
   const device = gpu.devices[0]
   if (!device)
@@ -277,15 +270,17 @@ function EngineCard({
   wanted: boolean
 }) {
   const configurable = (plugin?.settings.length ?? 0) + (plugin?.credentials.length ?? 0) > 0
-  const [open, setOpen] = useState<'logs' | 'more' | null>(wanted && configurable ? 'more' : null)
-  const toggle = (part: 'logs' | 'more') => setOpen(open === part ? null : part)
+  const [open, setOpen] = useState<'logs' | 'runtimes' | 'more' | null>(wanted && configurable ? 'more' : null)
+  const toggle = (part: 'logs' | 'runtimes' | 'more') => setOpen(open === part ? null : part)
   const state = engineState(b, envs)
   const look = ENGINE_LOOK[state]
   const builds = engineBuilds(b)
   const installing = builds.find((i) => i.state === 'downloading')
   const failed = builds.find((i) => i.state === 'failed')
   const offered = builds.find((i) => i.recommended && i.state === 'available') ?? builds.find((i) => i.state === 'available')
-  const components = useStore(store, (s) => s.components).filter((c) => c.owner === b.plugin)
+  const entries = useStore(store, (s) => s.contributions.entries)
+  const runtimes = useStore(store, (s) => s.components).filter((c) => uses(entries, b, c))
+  const components = runtimes.filter((c) => c.owner === b.plugin)
   const sections = useSections(store)
   // It installs builds it could not list, as when the releases did not come: the card says why and offers to list them
   // again. A problem of the backend's that only sends the person to this very place, as 未安装引擎 does, gives way to it;
@@ -366,6 +361,11 @@ function EngineCard({
           <Log />
         </IconButton>
         {plugin && <Reveal path={plugin.dir} label="打开文件夹" />}
+        {(envs.length > 0 || runtimes.length > 0) && (
+          <IconButton label={open === 'runtimes' ? '收起运行环境' : '运行环境'} onClick={() => toggle('runtimes')}>
+            <Layers />
+          </IconButton>
+        )}
         {failed && (
           <IconButton label="重试" onClick={() => void act.library.download(failed.id, b.id)}>
             <Again />
@@ -395,6 +395,11 @@ function EngineCard({
       {open === 'logs' && (
         <div className="engine-log">
           <LogPanel store={store} source={b.plugin} />
+        </div>
+      )}
+      {open === 'runtimes' && (
+        <div className="engine-details">
+          <EngineRuntimes store={store} b={b} />
         </div>
       )}
       {open === 'more' && <EngineDetails store={store} b={b} plugin={plugin} />}

@@ -393,6 +393,8 @@ export interface ComponentInfo {
   latest?: string
   /** Bytes to download, when known. */
   size?: number
+  /** Bytes the app's own download takes on disk, which removing it frees; absent for one a plugin provides. */
+  disk?: number
   progress?: { fraction: number; bytesPerSecond?: number; etaSeconds?: number }
   /** Why the last download failed, why it is `unavailable`, or, while `missing`, why the last look for it failed. */
   problem?: string

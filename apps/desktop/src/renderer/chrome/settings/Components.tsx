@@ -1,15 +1,35 @@
-import type { ComponentInfo } from '@picreation/kernel/shared/api'
-import { APP } from '@picreation/kernel/shared/nodeTypes'
+/**
+ * The runtimes of 引擎与平台: under each local engine the shared runtimes it uses, which its manifest names
+ * (`backends[].components`) or its plugin provides, with its plugin's Python environments; and once, below the engines,
+ * those no engine there uses, so that every one can still be downloaded or removed.
+ */
+import { useState } from 'react'
+import type { BackendSummary, ComponentInfo, Contribution } from '@picreation/kernel/shared/api'
 import * as act from '../../actions'
 import { useStore, type Store } from '../../store'
 import { Stat } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
 import { EnvRows } from './EnvRows'
-import { GpuPanel } from './GpuPanel'
 import { bytes, Foot, Group } from './primitives'
 
-/** One runtime the app provides: whether this machine has it, the one the app downloaded, or neither, and what to do. */
-function ComponentRow({ c }: { c: ComponentInfo }) {
+type Engine = Pick<BackendSummary, 'id' | 'plugin' | 'name'>
+
+/** A backend that runs on this machine, not in the cloud or on a remote machine, which has a card of its own. */
+export const onThisMachine = (b: BackendSummary) => !b.cloud && b.machine === undefined
+
+/** Whether engine `b` uses runtime `c`: its plugin provides it, or its manifest names it among the backend's runtimes. */
+export function uses(entries: readonly Contribution[], b: Engine, c: ComponentInfo): boolean {
+  if (c.owner === b.plugin) return true
+  const declared = entries.find((e): e is Contribution<'backends'> => e.kind === 'backends' && e.plugin === b.plugin && e.id === b.id)
+  return declared?.data.components?.includes(c.id) ?? false
+}
+
+/**
+ * One shared runtime: whether this machine has it, the one the app downloaded, or neither, and what to do. Removing one
+ * that `others`, the names of other engines, use too asks first and names them, as they lose it as well.
+ */
+function ComponentRow({ c, others = [] }: { c: ComponentInfo; others?: string[] }) {
+  const [removing, setRemoving] = useState(false)
   const progress = c.progress
   const downloading = c.state === 'downloading'
   const fraction = progress?.fraction ?? 0
@@ -31,6 +51,8 @@ function ComponentRow({ c }: { c: ComponentInfo }) {
                 ? `检查失败：${c.problem}`
                 : '未安装'
   const size = c.state === 'missing' && !c.problem ? c.size : undefined
+  const disk = c.state === 'installed' || c.state === 'update' ? c.disk : undefined
+  const remove = () => void act.components.remove(c.id).finally(() => setRemoving(false))
   return (
     <li className={`library-item ${c.state}`}>
       <div className="library-text">
@@ -42,11 +64,16 @@ function ComponentRow({ c }: { c: ComponentInfo }) {
         ) : (
           <small className={c.state === 'failed' || (c.state === 'missing' && c.problem) ? 'bad' : ''}>{said}</small>
         )}
-        {((onDisk && (c.version || c.path)) || size !== undefined || speed !== undefined) && (
+        {((onDisk && (c.version || c.path)) || size !== undefined || disk !== undefined || speed !== undefined) && (
           <span className="library-facts">
             {onDisk && c.version && (
               <Stat label="版本" mono>
                 v{c.version}
+              </Stat>
+            )}
+            {disk !== undefined && (
+              <Stat label="占用" mono>
+                {bytes(disk)}
               </Stat>
             )}
             {onDisk && c.path && <Stat label="位置">{c.path}</Stat>}
@@ -62,6 +89,7 @@ function ComponentRow({ c }: { c: ComponentInfo }) {
             )}
           </span>
         )}
+        {removing && <small className="bad">{others.map((name) => `「${name}」`).join('')}也在用它，删除后用到时会重新下载。</small>}
       </div>
       <span className="links">
         {c.link && c.state === 'unavailable' && (
@@ -79,58 +107,72 @@ function ComponentRow({ c }: { c: ComponentInfo }) {
             更新
           </button>
         )}
-        {(c.state === 'installed' || c.state === 'update') && (
-          <button className="link quiet-link" onClick={() => void act.components.remove(c.id)}>
-            删除
-          </button>
-        )}
+        {(c.state === 'installed' || c.state === 'update') &&
+          (removing ? (
+            <button className="link bad" onClick={remove}>
+              确认删除
+            </button>
+          ) : (
+            <button className="link quiet-link" onClick={() => (others.length ? setRemoving(true) : remove())}>
+              删除
+            </button>
+          ))}
       </span>
     </li>
   )
 }
 
-/**
- * What the local runtimes run on: who holds the GPU, the Python environments plugins declare, the runtimes the app
- * provides in three groups, tools for Python, for video and NVIDIA's CUDA libraries, and then those of each plugin
- * under its name.
- */
-export function ComponentList({ store }: { store: Store }) {
+/** Asks every runtime's source for a newer version and looks on the machine again. */
+const Recheck = () => (
+  <Foot>
+    <button className="link" onClick={() => void act.components.check()}>
+      重新检查
+    </button>
+  </Foot>
+)
+
+/** What engine `b` runs on, as its card unfolds it: its plugin's Python environments, then the shared runtimes it uses. */
+export function EngineRuntimes({ store, b }: { store: Store; b: Engine }) {
+  const entries = useStore(store, (s) => s.contributions.entries)
   const components = useStore(store, (s) => s.components)
-  const gpu = useStore(store, (s) => s.gpu)
-  const envs = useStore(store, (s) => s.envs)
-  const plugins = useStore(store, (s) => s.plugins.plugins)
-  const app = components.filter((c) => c.owner === APP)
-  const owners = [...new Set(components.map((c) => c.owner))].filter((owner) => owner !== APP)
-  const groups = [
-    { label: 'Python', list: app.filter((c) => c.id === 'uv' || c.id === 'python') },
-    { label: 'FFmpeg', list: app.filter((c) => c.id === 'ffmpeg') },
-    { label: 'CUDA 运行库', list: app.filter((c) => c.id.startsWith('cuda') || c.id.startsWith('cudnn')) },
-    ...owners.map((owner) => ({
-      label: `插件「${plugins.find((p) => p.id === owner)?.name ?? owner}」`,
-      list: components.filter((c) => c.owner === owner),
-    })),
-  ]
+  const envs = useStore(store, (s) => s.envs).filter((e) => e.plugin === b.plugin)
+  const engines = useStore(store, (s) => s.backend.backends).filter(onThisMachine)
+  const others = (c: ComponentInfo) => engines.filter((o) => o.id !== b.id && uses(entries, o, c)).map((o) => o.name)
   return (
-    <>
-      <GpuPanel gpu={gpu} />
-      <EnvRows envs={envs} plugins={plugins} />
-      {groups.map(
-        (g) =>
-          g.list.length > 0 && (
-            <Group key={g.label} title={g.label}>
-              <ul className="library">
-                {g.list.map((c) => (
-                  <ComponentRow key={c.id} c={c} />
-                ))}
-              </ul>
-            </Group>
-          ),
-      )}
-      <Foot>
-        <button className="link" onClick={() => void act.components.check()}>
-          重新检查
-        </button>
-      </Foot>
-    </>
+    <Group title="运行环境" note="优先用本机已装的版本，缺少时才下载；几个引擎共用的只下载一份。">
+      <ul className="library">
+        <EnvRows envs={envs} />
+        {components
+          .filter((c) => uses(entries, b, c))
+          .map((c) => (
+            <ComponentRow key={c.id} c={c} others={others(c)} />
+          ))}
+      </ul>
+      <Recheck />
+    </Group>
+  )
+}
+
+/**
+ * The runtimes no engine on this machine uses, such as those of a plugin with edit steps only, or of a plugin turned
+ * off, whose environments can still be removed.
+ */
+export function OtherRuntimes({ store }: { store: Store }) {
+  const entries = useStore(store, (s) => s.contributions.entries)
+  const engines = useStore(store, (s) => s.backend.backends).filter(onThisMachine)
+  const components = useStore(store, (s) => s.components).filter((c) => !engines.some((b) => uses(entries, b, c)))
+  const envs = useStore(store, (s) => s.envs).filter((e) => !engines.some((b) => b.plugin === e.plugin))
+  const plugins = useStore(store, (s) => s.plugins.plugins)
+  if (!components.length && !envs.length) return null
+  return (
+    <Group title="其他运行环境" note="没有引擎使用的运行环境，由插件按需使用。">
+      <ul className="library">
+        <EnvRows envs={envs} plugins={plugins} />
+        {components.map((c) => (
+          <ComponentRow key={c.id} c={c} />
+        ))}
+      </ul>
+      <Recheck />
+    </Group>
   )
 }

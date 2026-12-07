@@ -234,6 +234,17 @@ describe('Components', () => {
     expect(components.list()[0]).toMatchObject({ state: 'system', path: '/usr/bin/uv' })
   })
 
+  it('tells the bytes its own download takes on disk, and none once it is removed', async () => {
+    await mkdir(join(root, 'uv', '0.13.9'), { recursive: true })
+    await writeFile(join(root, 'uv', '0.13.9', 'uv'), Buffer.alloc(1000))
+    await writeFile(join(root, 'uv', '0.13.9', 'uvx'), Buffer.alloc(234))
+    const components = new Components(root, fakeNet(), () => {}, appOnly, machine(['/usr/bin/uv'], { '/usr/bin/uv --version': 'uv 0.9.7' }))
+    await components.detect()
+    expect(components.list()[0]).toMatchObject({ state: 'installed', disk: 1234 })
+    await components.remove('uv')
+    expect(components.list()[0]).not.toHaveProperty('disk')
+  })
+
   const UV_RELEASES = 'https://api.github.com/repos/astral-sh/uv/releases/latest'
   const UV_ASSET = 'uv-x86_64-unknown-linux-gnu.tar.gz'
   const UV_URL = `https://github.com/astral-sh/uv/releases/download/0.13.9/${UV_ASSET}`
