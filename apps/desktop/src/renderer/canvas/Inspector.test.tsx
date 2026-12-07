@@ -69,6 +69,7 @@ const storeWith = (nodes: ReturnType<typeof picture>[], entries: Contribution[] 
       gpu: { devices: [], holders: [], others: [], pressure: 'ok' },
       downloads: { downloads: [] },
       principal: { scopes: ['view', 'edit', 'run'] },
+      llmSpent: [],
     } as unknown as Session,
     { state: 'idle' },
   )
@@ -318,9 +319,21 @@ it.each<[string, Inspected, Record<string, { seconds: number; cost?: { amount: n
   expect(page.tagged('span').some((a) => a.class === 'inspector-summary') && page.text().includes(estimate)).toBe(true)
 })
 
+const offers = { controls: [], loras: [], vaes: [], samplers: [], schedulers: [] }
+const textToImage = { tiers: [''], capabilities: ['text-to-image'], backend: 'a' }
+/** Models SDXL (`m`), Flux (`n`) and Qwen (`q`), each offered by backend 本机 alone. */
+const three = {
+  models: [
+    { ...textToImage, id: 'm', name: 'SDXL' },
+    { ...textToImage, id: 'n', name: 'Flux' },
+    { ...textToImage, id: 'q', name: 'Qwen' },
+  ],
+  backends: [{ id: 'a', name: '本机', ready: true, offers }],
+  runsOn: {},
+} as unknown as BackendInfo
+
 it('an input’s role is changed from its row in 输入', async () => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
-  const offers = { controls: [], loras: [], vaes: [], samplers: [], schedulers: [] }
   const info = {
     models: [{ id: 'm', name: 'SDXL', tiers: [''], capabilities: ['text-to-image', 'image-to-image', 'references'], backend: 'a' }],
     backends: [{ id: 'a', name: '本机', ready: true, offers }],
@@ -339,24 +352,55 @@ it('an input’s role is changed from its row in 输入', async () => {
 it('several pictures of different models say 混合 under 模型, and a model picked is set on all of them in one step', async () => {
   vi.spyOn(api, 'queryModels').mockResolvedValue({ models: [] } as never)
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
-  const offers = { controls: [], loras: [], vaes: [], samplers: [], schedulers: [] }
-  const model = { tiers: [''], capabilities: ['text-to-image'], backend: 'a' }
-  const two = {
-    models: [
-      { ...model, id: 'm', name: 'SDXL' },
-      { ...model, id: 'n', name: 'Flux' },
-    ],
-    backends: [{ id: 'a', name: '本机', ready: true, offers }],
-    runsOn: {},
-  } as unknown as BackendInfo
-  const store = storeWith([picture('a'), picture('b', made({ model: 'n' }))], [], two)
+  const store = storeWith([picture('a'), picture('b', made({ model: 'n' }))], [], three)
   const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'] }))
   await page.settle()
   await page.click('混合')
-  await page.click('Flux')
+  await page.click('Qwen')
+  const picked = expect.objectContaining({ model: 'q' }) as unknown
   expect(execute.mock.calls.map(([call]) => call)).toEqual([
-    { command: 'image.setRecipes', args: { items: [{ id: 'a', recipe: expect.objectContaining({ model: 'n' }) as unknown }] } },
+    {
+      command: 'image.setRecipes',
+      args: {
+        items: [
+          { id: 'a', recipe: picked },
+          { id: 'b', recipe: picked },
+        ],
+      },
+    },
   ])
+})
+
+it.each([
+  ['pictures of one model show where it runs', 'm', true],
+  ['pictures of different models do not', 'n', false],
+])('运行于 under 模型: %s', async (_, other, shown) => {
+  const page = mount(
+    inspector(storeWith([picture('a'), picture('b', made({ model: other }))], [], three), { kind: 'pictures', ids: ['a', 'b'] }),
+  )
+  await page.settle()
+  expect(page.text().includes('运行于')).toBe(shown)
+})
+
+it.each<[string, { amount: number; currency: string } | undefined, { amount: number; currency: string }[], string | null]>([
+  [
+    'the budget less what was spent in its currency',
+    { amount: 10, currency: 'CNY' },
+    [
+      { amount: 2.5, currency: 'CNY' },
+      { amount: 4, currency: 'USD' },
+    ],
+    '¥7.50',
+  ],
+  ['nothing left once spending passed the budget', { amount: 10, currency: 'CNY' }, [{ amount: 12, currency: 'CNY' }], '¥0.00'],
+  ['nothing at all without a budget', undefined, [{ amount: 2.5, currency: 'CNY' }], null],
+])('预算剩余 in the foot shows %s', async (_, budget, spent, left) => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const store = storeWith([picture('a'), picture('b')])
+  store.set({ preferences: budget ? { budget } : {}, llmSpent: spent })
+  const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'] }))
+  await page.settle()
+  expect(/预算剩余(¥[\d.]+)/.exec(page.text())?.[1] ?? null).toBe(left)
 })
 
 it('what several pictures lack is listed once, and 使用本机文件 puts it into all of them in one step', async () => {

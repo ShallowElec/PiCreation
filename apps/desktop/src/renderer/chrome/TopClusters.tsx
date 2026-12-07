@@ -5,13 +5,13 @@
  * spent against the budget, and the remote machines being paid for by the time, which are never hidden.
  */
 import type { Cost } from '@picreation/plugin-api'
-import { useCallback, useMemo, useState, type CSSProperties, type MouseEvent } from 'react'
-import { money, projectCost, sumCosts } from '@picreation/kernel/shared/image'
+import { useCallback, useState, type CSSProperties, type MouseEvent } from 'react'
+import { money } from '@picreation/kernel/shared/image'
 import type { Presence } from '@picreation/kernel/shared/auth'
 import * as act from '../actions'
 import { VIEW_ONLY } from '../canvas/library/ProjectBar'
 import * as icon from '../icons'
-import { holds, useStore, type Store } from '../store'
+import { holds, useProjectSpent, useStore, type Store } from '../store'
 import { Stat, Unavailable, type Tone } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { BillingPills } from './BillingPill'
@@ -109,10 +109,8 @@ export function ProjectCluster({
 
 export function PeopleCluster({ store, people }: { store: Store; people: string | null }) {
   const clients = useStore(store, (s) => s.clients)
-  const doc = useStore(store, (s) => s.doc)
-  const llm = useStore(store, (s) => s.llmSpent)
   const budget = useStore(store, (s) => s.preferences.budget)
-  const spent = useMemo(() => sumCosts([...projectCost(doc), ...llm]), [doc, llm])
+  const spent = useProjectSpent(store)
   const spend = spendLook(spent, budget)
   // Empty, the cluster draws nothing (`.cluster:empty`).
   return (

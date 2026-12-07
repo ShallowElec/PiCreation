@@ -16,7 +16,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
-import { anyCanRun, money, projectCost, readImage, sumCosts } from '@picreation/kernel/shared/image'
+import { anyCanRun, money, readImage, sumCosts } from '@picreation/kernel/shared/image'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { api, client } from '../bridge'
 import * as act from '../actions'
@@ -34,7 +34,7 @@ import * as icon from '../icons'
 import { EditTools } from './EditTools'
 import { MOD } from '../labels'
 import { useKeyOf, useMenu } from '../registry'
-import { holds, useStore, type Store } from '../store'
+import { holds, useProjectSpent, useStore, type Store } from '../store'
 import { dismiss, keep, useToasts } from '../toast'
 import { Chip, Stat } from '../ui/labels'
 import { Meter } from '../ui/meters'
@@ -479,10 +479,9 @@ const PLACE_ITEMS: ReadonlySet<string> = new Set<AppCommand>(['models', 'engines
 function QueuePanel({ store, view, close }: { store: Store; view: View; close: () => void }) {
   const runs = useStore(store, (s) => s.runs)
   const doc = useStore(store, (s) => s.doc)
-  const llm = useStore(store, (s) => s.llmSpent)
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   const list = [...runs.values()].filter((r) => doc.nodes[r.node])
-  const spent = sumCosts([...projectCost(doc), ...llm])
+  const spent = useProjectSpent(store)
   const coming = sumCosts(list.flatMap((r) => (r.state !== 'failed' && r.cost ? [r.cost] : [])))
   const show = (id: string) => {
     const node = doc.nodes[id]

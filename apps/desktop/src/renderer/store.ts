@@ -4,7 +4,7 @@
  */
 import type { Broadcast, ProjectDocument } from '@picreation/core'
 import type { Cost, Json } from '@picreation/plugin-api'
-import { useSyncExternalStore } from 'react'
+import { useMemo, useSyncExternalStore } from 'react'
 import type {
   AppInfo,
   BackendInfo,
@@ -28,6 +28,7 @@ import type { PendingAsk } from '@picreation/kernel/shared/ask'
 import type { MachinesState } from '@picreation/kernel/shared/calls/machines'
 import type { Presence, PrincipalInfo, Scope } from '@picreation/kernel/shared/auth'
 import type { DiskInfo, JoinInfo } from '@picreation/kernel/shared/gateway'
+import { projectCost, sumCosts } from '@picreation/kernel/shared/image'
 import type { DownloadsState, ModelsState } from '@picreation/kernel/shared/models'
 import type { UpdateState } from '../shared/shell'
 import { api, client, onConnection, start } from './bridge'
@@ -470,4 +471,11 @@ export function onPluginEvent(plugin: string, topic: string, listener: (payload:
 
 export function useStore<T>(store: Store, select: (state: State) => T): T {
   return useSyncExternalStore(store.subscribe, () => select(store.state))
+}
+
+/** What the open project has spent, per currency: its runs, as its document records them, and its calls to models. */
+export function useProjectSpent(store: Store): Cost[] {
+  const doc = useStore(store, (s) => s.doc)
+  const llm = useStore(store, (s) => s.llmSpent)
+  return useMemo(() => sumCosts([...projectCost(doc), ...llm]), [doc, llm])
 }
