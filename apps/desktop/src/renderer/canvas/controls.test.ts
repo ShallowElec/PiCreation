@@ -62,6 +62,22 @@ it.each([
     { width: 390, height: 844 },
     { x: 16, bottom: 492, height: 476 },
   ],
+  [
+    'below its chip, over its bar, when a card zoomed in to the window’s size leaves no room around it',
+    box(100, 300, 160, 324),
+    box(-200, -500, 1200, 600),
+    { width: 380, height: 400 },
+    { width: 1024, height: 640 },
+    { x: 100, top: 332, height: 300 },
+  ],
+  [
+    'above its chip, over its bar, when the bar runs past the window’s foot',
+    box(100, 560, 160, 584),
+    box(-200, -500, 1200, 900),
+    { width: 380, height: 400 },
+    { width: 1024, height: 640 },
+    { x: 100, bottom: 552, height: 544 },
+  ],
 ])('a menu that must leave its bar in sight opens %s', (_, chip, bar, menu, screen, at) => {
   expect(besideBar(chip, bar, menu, screen)).toEqual(at)
 })

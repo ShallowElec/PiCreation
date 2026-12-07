@@ -171,6 +171,8 @@ export function Choice({
 /** How far a menu keeps from the window's edges, and from the bar it opens beside. */
 const EDGE = 16
 const GAP = 8
+/** The least room a menu beside or past its bar is still used in: a few rows and its search field. */
+const USABLE = 160
 
 /**
  * Where on screen a menu goes that must leave every row of its bar in sight, as the model picker and the chooser of
@@ -178,7 +180,9 @@ const GAP = 8
  * right before left, level with its chip; otherwise below the bar, or above it when that has more room. A menu above
  * is placed by its `bottom` edge, so that rows it gains later, as a list unfolds, push it up, away from the bar; one
  * placed by its `top` grows down. `height` is the room from that edge to the window's far edge, which it scrolls
- * within, so it never covers the bar or runs off the window however much it grows.
+ * within, so it never covers the bar or runs off the window however much it grows. A bar that leaves too little room
+ * on every side, as a card zoomed in to fill the window does, gets its menu below or above the chip itself, over the
+ * bar: a menu a few rows tall, or one off the window, could not be used.
  */
 export function besideBar(chip: Box, bar: Box, menu: Size, screen: Size): Placement {
   const right = screen.width - EDGE - (bar.right + GAP) >= menu.width
@@ -189,6 +193,7 @@ export function besideBar(chip: Box, bar: Box, menu: Size, screen: Size): Placem
   const x = Math.max(EDGE, Math.min(chip.left, screen.width - EDGE - menu.width))
   const below = screen.height - EDGE - (bar.bottom + GAP)
   const above = bar.top - GAP - EDGE
+  if (Math.max(below, above) < USABLE) return place(chip, menu, screen, 'below', 'start', GAP)
   if (menu.height <= below || below >= above) return { x, top: bar.bottom + GAP, height: below }
   return { x, bottom: bar.top - GAP, height: above }
 }
