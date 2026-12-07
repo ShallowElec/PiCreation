@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import type { Manifest, ModelFamily } from '@picreation/plugin-api'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { classifyFile, classifyFolder, familyOrder } from './classify'
+import { runsOnWorker } from './pluginManager'
 import { discoverPlugins } from './plugins'
 import { folderKinds } from './toolFolders'
 
@@ -14,10 +15,10 @@ const builtIn = (folder: string) =>
 
 // The families and the folders of a kind the built-in plugins contribute, as the library has them with those turned on.
 const BASIC = familyOrder(builtIn('models-basic').modelFamilies ?? [])
+/** The built-in plugins, in the order the kernel finds them. */
+const FOUND = (await discoverPlugins([fileURLToPath(new URL('../../../plugins', import.meta.url))])).plugins
 /** The families of every built-in plugin, in the order the kernel finds the plugins. */
-const BUILT_IN: ModelFamily[] = (await discoverPlugins([fileURLToPath(new URL('../../../plugins', import.meta.url))])).plugins.flatMap(
-  (p) => p.manifest.contributes?.modelFamilies ?? [],
-)
+const BUILT_IN: ModelFamily[] = FOUND.flatMap((p) => p.manifest.contributes?.modelFamilies ?? [])
 const FOLDERS = folderKinds(builtIn('models-basic').toolFolders ?? [])
 const NONE = new Map()
 
@@ -138,6 +139,16 @@ describe('classifyFile', () => {
       ...(architecture ? { architecture } : {}),
       format: 'safetensors',
     })
+  })
+
+  it('tells an SD 1.5 checkpoint from its own VAE by the families of the built-in plugins a worker runs', async () => {
+    const families = FOUND.filter((p) => runsOnWorker(p.manifest)).flatMap((p) => p.manifest.contributes?.modelFamilies ?? [])
+    const file = await safetensors('v1-5-pruned-emaonly.safetensors', [
+      'model.diffusion_model.input_blocks.0.0.weight',
+      'first_stage_model.decoder.conv_in.weight',
+      'cond_stage_model.transformer.text_model.embeddings.token_embedding.weight',
+    ])
+    expect(await classifyFile(file, [], familyOrder(families), NONE)).toEqual({ kind: 'model', architecture: 'sd1', format: 'safetensors' })
   })
 
   it('takes the family a LoRA’s metadata names over what its tensors suggest', async () => {
