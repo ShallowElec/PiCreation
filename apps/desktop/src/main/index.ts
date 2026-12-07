@@ -39,6 +39,7 @@ import { busyDialog, mayQuit, QUIT_CHOICES, quitDialog, QuitQuestion } from './q
 import { ownAppImage, security, type AdminCalls } from './remote'
 import { AppWindow } from './appWindow'
 import { serve, type Shown } from './senders'
+import { startMark, type StartMark } from './startMark'
 import type { Keychain, ServerEntry } from './serverList'
 import { Servers } from './servers'
 import { Updates, type RollbackKernel } from './updates'
@@ -59,6 +60,13 @@ let port = 0
 let local: LocalPort
 const token = randomBytes(32).toString('base64url')
 let servers: Servers
+/** This launch's mark, until its window painted; none when the app only runs the MCP proxy. */
+let launch: StartMark | undefined
+
+/** The kernel's log, which a user can send along with a problem; every message that the app failed names it. */
+const logFolder = () => join(app.getPath('userData'), 'logs')
+/** Says why the app cannot go on, and where its log is. */
+const showFailure = (title: string, problem: string) => dialog.showErrorBox(title, `${problem}\n\n日志在 ${logFolder()}`)
 
 /**
  * Calls the kernel this shell started at `path` with `args`, as the HTTP API takes them; the answer or its error, with
@@ -249,7 +257,7 @@ async function startKernel(token: string, asked: number): Promise<number> {
       reject(new Error(problem))
       // Without the kernel the window can do nothing; say so rather than leave it looking alive.
       if (!quitting && child !== stopping && theWindow.window) {
-        dialog.showErrorBox('PiCreation 意外停止', `${problem}，请重新打开应用。`)
+        showFailure('PiCreation 意外停止', `${problem}，请重新打开应用。`)
         app.quit()
       }
     })
@@ -497,8 +505,28 @@ function makeWindow(to: ServerEntry | null, before: BrowserWindow | null): Brows
 
 /** Loads the page of `to`, or of this machine's kernel with null, in `opened`, the app's window now. */
 async function load(opened: BrowserWindow, to: ServerEntry | null): Promise<void> {
-  opened.once('ready-to-show', () => opened.show())
+  opened.once('ready-to-show', () => {
+    opened.show()
+    launch?.done()
+  })
   if (to) watchGestures(opened.webContents)
+  // A page that crashed leaves the window black, which must not pass for an app still starting.
+  opened.webContents.on('render-process-gone', (_event, { reason }) => {
+    if (reason === 'clean-exit' || !theWindow.is(opened)) return
+    const options = {
+      type: 'error' as const,
+      title: 'PiCreation 的页面意外停止',
+      message: '页面意外停止了，可以重新载入。',
+      detail: `原因：${reason}\n日志在 ${logFolder()}`,
+      buttons: ['重新载入', '退出'],
+      defaultId: 0,
+      cancelId: 1,
+    }
+    void dialog.showMessageBox(opened, options).then(({ response }) => {
+      if (response === 1) app.quit()
+      else if (!opened.isDestroyed()) opened.reload()
+    })
+  })
   opened.on('closed', () => {
     if (theWindow.is(opened)) sites.close()
   })
@@ -621,30 +649,45 @@ if (proxying) {
   })
   proxy.once('exit', (code) => app.exit(code ?? 1))
 } else {
+  const mark = startMark(join(app.getPath('userData'), 'start-pending'))
+  launch = mark
+  // A launch that died before its window painted died where no handler sees it, as in a graphics driver that cannot
+  // set up the GPU. Electron's fallback for a broken GPU stack is to go without it, which only works when set before
+  // ready; the launch after this one tries the GPU again.
+  if (mark.failed) app.disableHardwareAcceleration()
+  // Quitting before the window painted is no crash, as when the kernel could not start and the user was told why.
+  app.on('will-quit', () => mark.done())
   void app
     .whenReady()
     .then(async () => {
       // The window is all canvas; on macOS the menu stays, since the system bar holds it and Cmd+Q lives there.
       if (process.platform !== 'darwin') Menu.setApplicationMenu(null)
       handleShellRequests()
-      try {
-        const asked = devServer ? Number(process.env['PICREATION_DEV_KERNEL_PORT'] ?? 0) : await readLocalPort(localPortFile())
-        port = await startKernel(token, asked)
-        local = { port: asked, asked, listening: port }
-        servers = new Servers(join(app.getPath('userData'), 'servers.json'), keychain, app.getPath('temp'), proxies.leave, {
-          open: (server, local) => rpc('sshTunnel', server, local),
-          close: async (alias) => void (await rpc('sshTunnelClose', alias)),
-          check: async (alias) => void (await rpc('sshTunnelCheck', alias)),
+      if (mark.failed) {
+        void dialog.showMessageBox({
+          type: 'warning',
+          title: 'PiCreation 上次没有打开',
+          message: '上次启动时窗口没能打开，这次已关闭硬件加速。',
+          detail: `画面改用软件绘制，可能会慢一些；下次启动会再用硬件加速。\n日志在 ${logFolder()}`,
+          buttons: ['知道了'],
         })
-        await servers.list.load()
-      } catch (error) {
-        // Without a kernel and its project there is nothing to show; say why instead of running on with no window.
-        dialog.showErrorBox('PiCreation 无法启动', error instanceof Error ? error.message : String(error))
-        app.quit()
-        return
       }
+      const asked = devServer ? Number(process.env['PICREATION_DEV_KERNEL_PORT'] ?? 0) : await readLocalPort(localPortFile())
+      port = await startKernel(token, asked)
+      local = { port: asked, asked, listening: port }
+      servers = new Servers(join(app.getPath('userData'), 'servers.json'), keychain, app.getPath('temp'), proxies.leave, {
+        open: (server, local) => rpc('sshTunnel', server, local),
+        close: async (alias) => void (await rpc('sshTunnelClose', alias)),
+        check: async (alias) => void (await rpc('sshTunnelCheck', alias)),
+      })
+      await servers.list.load()
       started = true
       await openWindow(servers.list.current ?? null)
     })
-    .catch((error: unknown) => console.error('[window] the app did not start:', error))
+    .catch((error: unknown) => {
+      // Without a kernel there is nothing to show, and a window whose page did not load stays black: say why instead
+      // of running on like that.
+      showFailure('PiCreation 无法启动', error instanceof Error ? error.message : String(error))
+      app.quit()
+    })
 }
