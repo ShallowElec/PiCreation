@@ -413,14 +413,46 @@ export function SoloControls({
  */
 function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance | undefined, others: ModelPick[]) {
   const backend = useStore(store, (s) => s.backend)
-  const library = useStore(store, (s) => s.models.models)
-  const plugins = useStore(store, (s) => s.plugins.plugins)
   const check = useCheck(store, id, others)
   const blocked = runBlocker(backend, recipe.model)
-  const ready = readiness(recipe, backend, library, plugins, made)
-  const needs = !blocked && ready && 'needs' in ready ? ready : null
+  const lacks = useLacks(store, recipe, made)
+  const needs = blocked ? null : lacks
   const refusal = check?.find((c) => !c.result.ok)?.result.reason
   return { blocked, needs, refusal, estimated: blocked || needs || refusal ? null : checked(check, recipe.count) }
+}
+
+/** The files and plugins `recipe` lacks to run here (`readiness`), with the fill that takes those offered; null for none. */
+function useLacks(store: Store, recipe: Recipe, made: Provenance | undefined) {
+  const backend = useStore(store, (s) => s.backend)
+  const library = useStore(store, (s) => s.models.models)
+  const plugins = useStore(store, (s) => s.plugins.plugins)
+  const ready = readiness(recipe, backend, library, plugins, made)
+  return ready && 'needs' in ready ? ready : null
+}
+
+/**
+ * The 缺 N 项 menu of a card that shows no run button, one hovered or among several selected, where its 重试 opens it
+ * (`shown`) as the run button's does on the one card selected; nothing once the recipe lacks nothing.
+ */
+export function LacksMenu({
+  store,
+  id,
+  recipe,
+  made,
+  shown,
+}: {
+  store: Store
+  id: string
+  recipe: Recipe
+  made: Provenance | undefined
+  shown: readonly [boolean, (open: boolean) => void]
+}) {
+  const needs = useLacks(store, recipe, made)
+  return (
+    needs && (
+      <ReadinessChip store={store} state={needs} shown={shown} onUse={() => void (needs.fill && act.setRecipe(store, id, needs.fill))} />
+    )
+  )
 }
 
 /**

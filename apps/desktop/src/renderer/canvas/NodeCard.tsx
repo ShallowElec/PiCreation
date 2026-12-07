@@ -37,6 +37,8 @@ import {
   DraftGo,
   draftBlocker,
   Failed,
+  LacksMenu,
+  lacksOf,
   LikeButton,
   PromptField,
   PromptFrom,
@@ -238,6 +240,13 @@ function PictureCardView(props: CardProps) {
   const choosing = useState(false)
   // The 缺 N 项 menu, open while a run of a recipe that lacks a file or plugin shows what gets it instead.
   const needing = useState(false)
+  // Open, it keeps the card's controls shown, as 重试 opens it on a card that shows no run button too, until nothing lacks.
+  const lacking = useStore(store, (s) => needing[0] && lacksOf(s, id) > 0)
+  const [needs, setNeeding] = needing
+  // A menu left open as the last need was met would open again by itself once the recipe lacks something else.
+  useEffect(() => {
+    if (needs && !lacking) setNeeding(false)
+  }, [needs, lacking, setNeeding])
   // A text that gives the picture its description shows in place of its own, which stays under it.
   const from = readInputs(wired).get(PROMPT)?.[0]
   const fromText = useStore(store, (s) => (from ? s.doc.edges[from]?.from.node : undefined))
@@ -274,7 +283,7 @@ function PictureCardView(props: CardProps) {
   const older = p.results.length - 1
   const recipe = tier === 'full' ? p.recipe : null
   // Several selected, no card grows; the one selected keeps its controls with the pointer gone, a hovered one only then.
-  const controls = !!recipe && (solo || choosing[0] || (hovered && !selected))
+  const controls = !!recipe && (solo || choosing[0] || lacking || (hovered && !selected))
   const prompt = <Prompt p={p} />
   const go = () => runOrFix(store, id, actions, { choose: () => choosing[1](true), lacking: () => needing[1](true) })
   return (
@@ -345,7 +354,18 @@ function PictureCardView(props: CardProps) {
                       needing={needing}
                     />
                   ) : (
-                    <ControlRow store={store} edit={act.pictureEdit(store, id)} recipe={recipe} w={rect.w} choosing={choosing} />
+                    <ControlRow
+                      store={store}
+                      edit={act.pictureEdit(store, id)}
+                      recipe={recipe}
+                      w={rect.w}
+                      choosing={choosing}
+                      run={
+                        lacking && (
+                          <LacksMenu store={store} id={id} recipe={recipe} made={p.results[p.current]?.made?.provenance} shown={needing} />
+                        )
+                      }
+                    />
                   )}
                 </fieldset>
               )}

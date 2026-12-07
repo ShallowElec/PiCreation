@@ -357,17 +357,20 @@ it.each<[string, RunState[], () => (page: ReturnType<typeof mount>) => Promise<u
   expect({ chooser: chooser?.['data-tip'], ran: actions.run.mock.calls }).toEqual({ chooser: '未选择运行位置', ran: [] })
 })
 
-it.each<[string, RunState[], () => (page: ReturnType<typeof mount>) => Promise<unknown>]>([
-  ['its run button', [], () => (page) => page.fire('click', 'card2d-run')],
-  ['Enter in its prompt', [], () => (page) => page.press('描述你想要的画面，回车生成', 'Enter')],
-  ['重试', [{ node: 'n1', state: 'failed', message: '显存不足' }], () => (page) => page.fire('click', 'card2d-retry')],
-])('a picture whose model nothing here offers opens its 缺 1 项 menu from %s instead of running', async (_, runs, how) => {
+const failed: RunState[] = [{ node: 'n1', state: 'failed', message: '显存不足' }]
+it.each<[string, RunState[], Partial<ComponentProps<typeof PictureCard>>, () => (page: ReturnType<typeof mount>) => Promise<unknown>]>([
+  ['its run button', [], { selected: true, solo: true }, () => (page) => page.fire('click', 'card2d-run')],
+  ['Enter in its prompt', [], { selected: true, solo: true }, () => (page) => page.press('描述你想要的画面，回车生成', 'Enter')],
+  ['重试', failed, { selected: true, solo: true }, () => (page) => page.fire('click', 'card2d-retry')],
+  // Its run button and the menu with it show only on the one card selected, which 重试 does not make it.
+  ['重试 on a card selected with others', failed, { selected: true }, () => (page) => page.fire('click', 'card2d-retry')],
+])('a picture whose model nothing here offers opens its 缺 1 项 menu from %s instead of running', async (_, runs, props, how) => {
   actions.run.mockClear()
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
   Object.assign(window, { innerWidth: 1600, innerHeight: 900, addEventListener: () => undefined, removeEventListener: () => undefined })
   vi.stubGlobal('innerWidth', 1600)
   vi.stubGlobal('innerHeight', 900)
-  const page = mount(soloCard(storeWith(picture({ recipe: { ...recipe, model: 'gone' } }), runs)))
+  const page = mount(card(storeWith(picture({ recipe: { ...recipe, model: 'gone' } }), runs), props))
   await page.settle()
   await how()(page)
   await page.settle()
