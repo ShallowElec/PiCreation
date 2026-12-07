@@ -94,7 +94,7 @@ interface Item extends Wanted {
    * being deleted.
    */
   also?: Asker[]
-  /** The source that delivered most of its last attempt. */
+  /** The source that delivers its attempt under way, once one has; between attempts, the last attempt's. */
   source?: { id: string; name: string }
   /** The sources, by id, whose attempts failed, which a retry does not take again. */
   avoid?: string[]
@@ -291,9 +291,11 @@ export class Downloads {
     const speeds = Array.from({ length: HISTORY_S }, (_, k) =>
       sum(items.map((i) => this.#speeds.get(i.id)?.get(second - HISTORY_S + 1 + k) ?? 0)),
     )
-    // The fastest file under way names the source; with none, the one that failed, else the first that was fetched.
+    // Under way, the fastest file that has heard from a source names it, and none has while it still connects: a file
+    // done or failed before names where it came from, not where this attempt does. Else the one that failed, or the first
+    // that was fetched.
     const fetching = items.filter((i) => i.state === 'running').sort((a, b) => speedOf(b) - speedOf(a))
-    const source = [...fetching, ...items.filter((i) => i.state === 'failed'), ...items].find((i) => i.source)?.source
+    const source = (under ? fetching : [...items.filter((i) => i.state === 'failed'), ...items]).find((i) => i.source)?.source
     const problem = items.find((i) => i.state === 'failed')?.problem
     // The part the download is named after says what it is and where it went: a model or video, else the one asked for
     // last, as an asker queues what a model needs before the model.
@@ -612,6 +614,9 @@ export class Downloads {
     const abort = new AbortController()
     const running: Running = { abort }
     this.#running.set(item.id, running)
+    // Each attempt names the source that delivers it, once one does; the last attempt's is kept until here, for `#requeue`
+    // to avoid.
+    delete item.source
     this.#set(item, 'running')
     const progress = (p: Progress) => {
       item.bytes = p.bytes

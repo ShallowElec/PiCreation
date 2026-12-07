@@ -570,6 +570,39 @@ describe('Downloads as pages see them', () => {
     expect(seen.every((s) => !s.url.startsWith('/mirror/'))).toBe(true)
   })
 
+  it('names no source for a download started again until its new attempt hears from one, though a file of it was done', async () => {
+    let failed = false
+    const download = (wanted: { target: string }, signal: AbortSignal, progress: (p: Progress) => void) => {
+      if (wanted.target.endsWith('a')) {
+        progress({ bytes: content.length, total: content.length, source: { id: 'm', name: '镜像' } })
+        return Promise.resolve(undefined)
+      }
+      if (!failed) {
+        failed = true
+        progress({ bytes: CHUNK, total: content.length, source: { id: 'site', name: 'Site' } })
+        return Promise.reject(new Error('HTTP 404'))
+      }
+      // Until stopped, which the queue may do before it gets here.
+      return new Promise<never>((_, reject) => {
+        if (signal.aborted) reject(new Error('stopped'))
+        signal.addEventListener('abort', () => reject(new Error('stopped')))
+      })
+    }
+    const events = { changed() {}, finished: async () => {}, error() {} }
+    const queue = new Downloads(join(dir, 'downloads.json'), events, { download })
+    queues.push(queue)
+    await queue.load()
+    const group = { id: '1', name: 'M' }
+    const a = queue.add('test', { ...request('a'), group })
+    const b = queue.add('test', { ...request('b'), group })
+    await queue.finished(a)
+    await expect(queue.finished(b)).rejects.toThrow()
+    expect(queue.groups(dir)[0]).toMatchObject({ state: 'failed', source: 'Site' })
+    queue.resume(b)
+    expect(queue.groups(dir)[0]).toMatchObject({ state: 'running' })
+    expect(queue.groups(dir)[0]?.source).toBeUndefined()
+  })
+
   const errno = (message: string, code: string) => Object.assign(new Error(message), { code })
 
   it.each<[string, Error, string]>([
