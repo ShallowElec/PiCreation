@@ -2,6 +2,7 @@ import { readSite } from '@picreation/plugin-api'
 import { isDownloadStart, onHosts } from '@picreation/kernel/shared/sites'
 import { lookupStep, matchPage, step } from '@picreation/kernel/sites/kit'
 import { describe, expect, it } from 'vitest'
+import manifest from '../manifest.json' with { type: 'json' }
 import json from '../sites/civitai.json' with { type: 'json' }
 import blindboxImages from './fixtures/civitai-blindbox-images.json' with { type: 'json' }
 import blindbox from './fixtures/civitai-blindbox.json' with { type: 'json' }
@@ -28,6 +29,12 @@ async function offerOn(page: string, answer: unknown, images: unknown = { items:
 const blindboxWith = (version: object) => ({ ...blindbox, modelVersions: [{ ...blindbox.modelVersions[0]!, ...version }] })
 
 describe('Civitai', () => {
+  it('links the page its token is made on once, as the page its rule sends to, not in the description too', () => {
+    const { token } = manifest.contributes.credentials
+    expect(token.getKeyUrl).toBe(json.auth.help)
+    expect(token.description).not.toMatch(/https?:/)
+  })
+
   it.each([
     ['https://civitai.com/models/120096/pixel-art-xl?modelVersionId=135931', 'https://civitai.com/api/v1/models/120096'],
     ['https://civitai.com/models/120096', 'https://civitai.com/api/v1/models/120096'],

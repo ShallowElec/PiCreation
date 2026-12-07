@@ -55,6 +55,7 @@ const FILES: Record<string, string> = {
   'taken.safetensors': 'the site’s weights',
   'cookie.safetensors': 'weights a cookie unlocks',
   'token.safetensors': 'weights a token unlocks',
+  'single.safetensors': 'the one file of its model',
   'model_index.json': JSON.stringify({ _class_name: 'StableDiffusionXLPipeline' }),
   'unet/config.json': '{}',
   'unet/diffusion_pytorch_model.safetensors': 'unet weights',
@@ -82,6 +83,8 @@ const MODELS: Record<string, unknown> = {
   5: model('Token', 'token.safetensors'),
   6: pipeline,
   7: pipeline,
+  8: pipeline,
+  9: model('Single', 'single.safetensors'),
 }
 /** API answers that are not a model, by model id. */
 const ODD: Record<string, (res: ServerResponse) => void> = {
@@ -251,6 +254,25 @@ describe('downloadModel', () => {
     const whole = listed((m) => [m.path, ...m.copies].includes(folder))
     expect((await kernel.downloadModel({ offer: offer.id, group: offer.groups[0]!.id })).queued).toHaveLength(3)
     expect(await whole).toMatchObject({ format: 'folder', card: { name: 'Pipeline' } })
+  })
+
+  it.each([
+    ['a model of one file after the model', '9', 'Single'],
+    ['a file picked among a model’s several after the file', '8', 'unet/diffusion_pytorch_model.safetensors'],
+  ])('names the download of %s', async (_, id, name) => {
+    const offer = await offerOf(id)
+    const { promise: queuedAs, resolve: queuedAsIs } = Promise.withResolvers<string>()
+    const shown = new Promise<string>((resolve) =>
+      kernel.on('downloads', ({ downloads }) => {
+        void queuedAs.then((queued) => {
+          const download = downloads.find((d) => d.id === queued)
+          if (download) resolve(download.name)
+        })
+      }),
+    )
+    const { queued } = await kernel.downloadModel({ offer: offer.id, files: [offer.files[0]!.id] })
+    queuedAsIs(queued[0]!)
+    expect(await shown).toBe(name)
   })
 
   it.each<[string, (offer: SiteOffer) => unknown, string]>([

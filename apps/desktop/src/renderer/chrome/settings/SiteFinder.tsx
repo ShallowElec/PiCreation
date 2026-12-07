@@ -57,7 +57,7 @@ export function SiteFinder({ sites }: { sites: readonly SiteShellRule[] }) {
 }
 
 /**
- * One icon per site, named in its tooltip: a site's window in the desktop app, a new tab in a browser, where one line
+ * One chip per site, its icon and its name: a site's window in the desktop app, a new tab in a browser, where one line
  * below says the extension sends a model from there.
  */
 export function SiteIcons({ sites }: { sites: readonly SiteShellRule[] }) {
@@ -66,8 +66,9 @@ export function SiteIcons({ sites }: { sites: readonly SiteShellRule[] }) {
     <>
       <div className="sites">
         {sites.map((site) => (
-          <OpenSite key={site.id} site={site} className="icon-button" label={site.name}>
+          <OpenSite key={site.id} site={site} className="site-link">
             <SiteGlyph site={site} />
+            {site.name}
           </OpenSite>
         ))}
       </div>

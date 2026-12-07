@@ -159,7 +159,7 @@ export interface NetSettings {
   picks: Record<string, string>
 }
 
-/** How one upstream's sources are doing, and which of them a tool the app starts would be sent to now. */
+/** How one upstream's sources are doing, and which of them a download would start on now. */
 export interface UpstreamStatus {
   id: string
   name: string

@@ -1668,31 +1668,40 @@ input.number {
   font-size: inherit;
 }
 
-/* The model sites in 发现 (chrome/settings/SiteFinder.tsx): the sites, the address field, and the files a pasted
-   page offers. The row, not each icon, holds the sites' tooltips, opening from its left edge below it. */
+/* The model sites in 发现 (chrome/settings/SiteFinder.tsx): the sites, each a chip with its icon and name, the address
+   field, and the files a pasted page offers; inset in their cards as a setting's row is. */
+.site-finder,
+.extension {
+  padding: 16px 22px;
+}
+
 .site-finder .sites {
-  position: relative;
   display: flex;
   flex-wrap: wrap;
-  row-gap: 6px;
-  margin: 0 0 8px -7px;
+  gap: 8px;
+  margin-bottom: 12px;
 }
 
-.site-finder .sites a {
+.site-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px 6px 8px;
+  border-radius: 999px;
+  background: var(--sr-s2);
+  color: var(--sr-t1);
+  font-size: 13.5px;
   text-decoration: none;
+  transition: background var(--sr-quick);
 }
 
-.site-finder .sites [data-tip]::after {
-  left: 0;
-  top: calc(100% + 6px);
-  bottom: auto;
-  max-width: 100%;
-  white-space: normal;
-  transform: translateY(-4px);
+.site-link:hover {
+  background: var(--sr-s3);
 }
 
-.site-finder .sites [data-tip]:hover::after {
-  transform: none;
+.site-link .plugin-image {
+  width: 22px;
+  height: 22px;
 }
 
 .site-glyph {
@@ -3094,9 +3103,10 @@ input.number {
   list-style: none;
 }
 
+/* The actions' column grows only for the two buttons that confirm a cancel, which take the place of the icons. */
 .download {
   display: grid;
-  grid-template-columns: 64px minmax(0, 1fr) 260px 132px;
+  grid-template-columns: 64px minmax(0, 1fr) 260px minmax(132px, auto);
   align-items: center;
   gap: 22px;
   padding: 18px 20px;
@@ -3148,9 +3158,13 @@ input.number {
   line-height: 1.5;
 }
 
+/* Two rows of figures kept whether or not a state shows them all (a paused download has no speed or time left), so a
+   row keeps its height and its buttons stay under the pointer between pausing and resuming. 42px is one figure: its
+   label over its value or chip. */
 .download-facts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(42px, auto));
   gap: 10px 18px;
 }
 
@@ -5230,8 +5244,7 @@ input.frame-name {
  * none of them, nor scrolls sideways for one that would reach past its right edge. A static button's hit area would
  * then cover the whole row, so these take theirs from their own box: 40×40 and drawn at 34, side by side with no gap.
  */
-.mask-modes .icon-button,
-.site-finder .sites .icon-button {
+.mask-modes .icon-button {
   position: static;
   box-sizing: border-box;
   width: 40px;
@@ -5241,8 +5254,7 @@ input.frame-name {
   background-clip: content-box;
 }
 
-.mask-modes .icon-button::before,
-.site-finder .sites .icon-button::before {
+.mask-modes .icon-button::before {
   content: none;
 }
 

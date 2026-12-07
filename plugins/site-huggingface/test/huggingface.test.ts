@@ -2,6 +2,7 @@ import { readSite } from '@picreation/plugin-api'
 import { isDownloadStart, onHosts } from '@picreation/kernel/shared/sites'
 import { matchPage, step } from '@picreation/kernel/sites/kit'
 import { describe, expect, it } from 'vitest'
+import manifest from '../manifest.json' with { type: 'json' }
 import json from '../sites/huggingface.json' with { type: 'json' }
 import flux from './fixtures/huggingface-diffusers-repo.json' with { type: 'json' }
 import fluxKoda from './fixtures/huggingface-flux-koda.json' with { type: 'json' }
@@ -23,6 +24,12 @@ async function offerOn(page: string, answer: unknown) {
 }
 
 describe('Hugging Face', () => {
+  it('links the page its token is made on once, as the page its rule sends to, not in the description too', () => {
+    const { token } = manifest.contributes.credentials
+    expect(token.getKeyUrl).toBe(json.auth.help)
+    expect(token.description).not.toMatch(/https?:/)
+  })
+
   it.each([
     [PIXEL_ART, `${API}?blobs=true`],
     [`${PIXEL_ART}/discussions`, `${API}?blobs=true`],

@@ -12,6 +12,7 @@ import { RESERVE } from '../shared/calls/machines'
 import type { Account } from '../shared/calls/worker'
 import { sourceOf, type LibraryEntry } from '../shared/models'
 import { KernelError } from '../shared/rpc'
+import { sizeText } from '../shared/size'
 import type { Machine } from './machine'
 
 /**
@@ -19,13 +20,6 @@ import type { Machine } from './machine'
  * past this, the person hears why rather than waiting on a machine that does not answer.
  */
 const CONNECT_MS = 60_000
-
-/** Bytes in words, as the pages write them: 1.2 GB, 340 MB. */
-function sizeText(bytes: number): string {
-  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`
-  if (bytes >= 1e6) return `${Math.round(bytes / 1e6)} MB`
-  return `${Math.max(1, Math.round(bytes / 1e3))} KB`
-}
 
 /** A time in words, in its largest unit: 40 秒, 12 分钟, 2.5 小时. */
 const timeText = (seconds: number) =>

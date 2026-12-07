@@ -252,6 +252,8 @@ export function sitesRoutes({
         }),
       )
       const result: ModelDownloadResult = { queued: [], already: [] }
+      // A file picked among several of one model is named after itself: its downloads would all read as the model.
+      const single = offer.files.length + offer.groups.length > 1 ? undefined : offer.card.name
       for (const planned of plan) {
         const { file } = planned
         const source = sourceOf(rule, offer, folder ? offer.ref : file.ref)
@@ -264,7 +266,7 @@ export function sitesRoutes({
           urls: [file.url],
           file: planned.target,
           // Named as the model, but known by the group's id: two groups of one model, such as two sets of parts, are two downloads.
-          ...(group ? { name: file.name, group: { id: group.id, name: offer.card.name } } : { name: offer.card.name }),
+          ...(group ? { name: file.name, group: { id: group.id, name: offer.card.name } } : { name: single ?? file.name }),
           ...(file.size !== undefined ? { size: file.size } : {}),
           ...(file.sha256 ? { sha256: file.sha256 } : {}),
           ...(await signedIn(entry, file.url, cookie, accountOf(ctx.principal))),

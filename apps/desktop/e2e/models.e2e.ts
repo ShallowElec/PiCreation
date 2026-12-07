@@ -88,8 +88,64 @@ test('a model site opens in its own window from the 模型库’s 发现 tab, fo
     const place = window.getByRole('region', { name: '模型库' })
     await place.getByRole('tab', { name: '发现' }).click()
     await place.locator('.site-finder').getByRole('button', { name: 'Hugging Face' }).click()
-    const site = await opened
-    await expect.poll(() => new URL(site.url()).host).toBe('huggingface.co')
+    await opened
+    await expect.poll(() => app.windows().some((w) => URL.parse(w.url())?.host === 'huggingface.co')).toBe(true)
+  } finally {
+    await app.close()
+  }
+})
+
+test('a model site’s window goes back, forward, to a typed address and closes from its bar, and back and forward by Alt+←/→', async () => {
+  const app = await launch()
+  try {
+    // Two pages of the site, the first linking to the second, answered by the site's session in place of the real site.
+    await app.evaluate(({ session }) => {
+      session.fromPartition('persist:site-huggingface').protocol.handle('https', (request) => {
+        const page =
+          new URL(request.url).pathname === '/models' ? '<title>Models</title><a href="/spaces">spaces</a>' : '<title>Other</title>'
+        return new Response(page, { headers: { 'content-type': 'text/html' } })
+      })
+    })
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await window.getByRole('button', { name: '地方' }).click()
+    await window.getByRole('button', { name: '模型库', exact: true }).click()
+    const place = window.getByRole('region', { name: '模型库' })
+    await place.getByRole('tab', { name: '发现' }).click()
+    await place.locator('.site-finder').getByRole('button', { name: 'Hugging Face' }).click()
+    const pageOn = (test: (url: string) => boolean) => app.windows().find((p) => test(p.url()))
+    const onSite = (url: string) => URL.parse(url)?.host === 'huggingface.co'
+    await expect.poll(() => pageOn(onSite) && pageOn((url) => url.startsWith('data:'))).toBeTruthy()
+    const site = pageOn(onSite)!
+    const bar = pageOn((url) => url.startsWith('data:'))!
+    const address = bar.getByRole('textbox', { name: '地址' })
+    await expect(address).toHaveValue('https://huggingface.co/models?pipeline_tag=text-to-image')
+    await expect(bar.getByRole('button', { name: '后退' })).toBeDisabled()
+
+    await site.getByRole('link', { name: 'spaces' }).click()
+    await expect(address).toHaveValue('https://huggingface.co/spaces')
+    await bar.getByRole('button', { name: '后退' }).click()
+    await expect(address).toHaveValue('https://huggingface.co/models?pipeline_tag=text-to-image')
+    // Through the page's own input, as a key pressed: the keys Playwright sends through the DevTools protocol never
+    // reach the shell's before-input-event, where a browser's keys are taken before the site sees them.
+    const altPress = (keyCode: 'Left' | 'Right') =>
+      app.evaluate(({ webContents }, keyCode) => {
+        const page = webContents.getAllWebContents().find((w) => URL.parse(w.getURL())?.host === 'huggingface.co')
+        page?.sendInputEvent({ type: 'keyDown', keyCode, modifiers: ['alt'] })
+      }, keyCode)
+    await altPress('Right')
+    await expect(address).toHaveValue('https://huggingface.co/spaces')
+    await altPress('Left')
+    await expect(address).toHaveValue('https://huggingface.co/models?pipeline_tag=text-to-image')
+    await bar.getByRole('button', { name: '前进' }).click()
+    await expect(address).toHaveValue('https://huggingface.co/spaces')
+
+    await address.fill('huggingface.co/datasets')
+    await address.press('Enter')
+    await expect(address).toHaveValue('https://huggingface.co/datasets')
+
+    await bar.getByRole('button', { name: '关闭窗口' }).click()
+    await expect.poll(() => app.windows().some((p) => URL.parse(p.url())?.host === 'huggingface.co')).toBe(false)
   } finally {
     await app.close()
   }

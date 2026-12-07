@@ -68,6 +68,15 @@ it('lists the enabled sites, in a browser each a link to its home in a new tab',
   expect(html).not.toContain('<button')
 })
 
+it('names each site beside its icon, not only in a tooltip', () => {
+  const html = renderToStaticMarkup(<SiteIcons sites={SITES} />)
+  // The words of each link, its icon's aria-hidden letter left out.
+  const names = [...html.matchAll(/<a class="site-link"[^>]*>(.*?)<\/a>/g)].map((m) =>
+    m[1]!.replace(/<span[^>]*aria-hidden[^>]*>.*?<\/span>/g, '').replace(/<[^>]+>/g, ''),
+  )
+  expect(names).toEqual(SITES.map((s) => s.name))
+})
+
 it.each<[string, string | undefined, string, string]>([
   ['its icon', '/plugins/acme.hub/icons/hub.svg', '<img class="plugin-image" src="/plugins/acme.hub/icons/hub.svg"', 'site-glyph'],
   ['the first letter of its name', undefined, '<span class="site-glyph" aria-hidden="true">H</span>', '<img'],

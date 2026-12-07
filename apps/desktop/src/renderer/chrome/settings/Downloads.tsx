@@ -86,7 +86,10 @@ const partTone = (part: DownloadPart): Tone =>
  */
 export function DownloadRow({ g, machine }: { g: DownloadGroup; machine?: MachineInfo | undefined }) {
   const [cancelling, setCancelling] = useState(false)
-  const { tone, label } = STATES[g.state]
+  // Started or resumed, a download looks for its sources and measures them before a byte comes, which can take a while;
+  // until one delivers it says so rather than show a still bar.
+  const connecting = g.state === 'running' && !g.source && !g.bytesPerSecond
+  const { tone, label } = connecting ? { tone: 'info' as const, label: '连接中' } : STATES[g.state]
   const status = g.state === 'queued' && g.position ? `排队第 ${g.position}` : label
   const kind = kindName(g.kind)
   const ended = g.state === 'done' || g.state === 'cancelled'
@@ -107,16 +110,18 @@ export function DownloadRow({ g, machine }: { g: DownloadGroup; machine?: Machin
       </button>,
     )
   if (g.state === 'done' && g.path) actions.push(<Reveal key="reveal" path={g.path} />)
-  if (!ended)
-    actions.push(
-      cancelling ? (
-        <button key="cancel" className="link bad" onClick={() => void act.downloads.cancel(g.id).then(() => setCancelling(false))}>
-          确认取消
-        </button>
-      ) : (
-        button('取消', <Close size={16} />, () => setCancelling(true))
-      ),
-    )
+  if (!ended) actions.push(button('取消', <Close size={16} />, () => setCancelling(true)))
+  // Asked in place of the row's actions, as two buttons that each say what they do: a lone 确认取消 read as undoing the cancel.
+  const confirm = cancelling && !ended && (
+    <>
+      <button className="pill danger" onClick={() => void act.downloads.cancel(g.id).then(() => setCancelling(false))}>
+        取消下载
+      </button>
+      <button className="pill" onClick={() => setCancelling(false)}>
+        继续下载
+      </button>
+    </>
+  )
   return (
     <li>
       <Card className={`download ${g.state}`}>
@@ -170,7 +175,7 @@ export function DownloadRow({ g, machine }: { g: DownloadGroup; machine?: Machin
           )}
           {g.machine !== undefined && <Stat label="下载到">{machine ? <MachineChip m={machine} /> : <Chip>远程机器</Chip>}</Stat>}
         </div>
-        <div className="download-actions">{actions}</div>
+        <div className="download-actions">{confirm || actions}</div>
       </Card>
     </li>
   )
@@ -207,7 +212,7 @@ function Overview({ downloads }: { downloads: DownloadGroup[] }) {
       {under.length > 0 && (
         <Stat label="总速度" mono>
           <span className="downloads-speed">
-            {speed > 0 ? `${bytes(speed)}/s` : '0 KB/s'}
+            {speed > 0 ? `${bytes(speed)}/s` : '连接中'}
             <Sparkline values={speeds} />
           </span>
         </Stat>
