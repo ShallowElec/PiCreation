@@ -61,3 +61,18 @@ test('a text’s line let go on empty canvas drops a new picture described by th
     await app.close()
   }
 })
+
+test('a text added from the add panel takes what is typed next, not the canvas’s keys', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await window.keyboard.press('a')
+    await window.getByRole('dialog', { name: '添加' }).getByRole('option', { name: '文本', exact: true }).click()
+    await expect(window.locator('.card2d.text .card2d-field')).toBeFocused()
+    await window.keyboard.type('misty mountains')
+    await expect(window.locator('.card2d.text .card2d-field')).toHaveValue('misty mountains')
+  } finally {
+    await app.close()
+  }
+})

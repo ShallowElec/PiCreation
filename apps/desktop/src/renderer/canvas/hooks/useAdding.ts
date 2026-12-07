@@ -153,7 +153,11 @@ export function useAdding(a: Adding) {
       const square = { x: world.x - act.NODE_SIZE / 2, y: world.y - act.NODE_SIZE / 2, w: act.NODE_SIZE, h: act.NODE_SIZE }
       void act.group(store, [square]).then((frame) => frame && setSelection(new Set([frame])))
     } else if (action.do === 'text') {
-      void act.createText(store, world).then((id) => id && setSelection(new Set([id])))
+      void act.createText(store, world).then((id) => {
+        if (!id) return
+        setSelection(new Set([id]))
+        store.set({ writeText: id })
+      })
     } else if (action.do === 'import') {
       // From an empty port, what is imported feeds it, as a file dropped on the port does.
       const into = from.from === 'input' ? { node: from.node, zone: from.role } : undefined

@@ -209,7 +209,7 @@ export function WireLabels({ store, wires, tiers, select }: { store: Store; wire
       return (
         line && (
           <div key={id} className="wire-label" ref={(el) => wires.label(id, el)} onPointerDown={() => select(id)}>
-            <EdgeChip store={store} id={id} role={line.role} to={line.to} x={0} y={0} />
+            <EdgeChip store={store} id={id} x={0} y={0} />
           </div>
         )
       )

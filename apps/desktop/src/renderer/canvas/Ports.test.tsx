@@ -1,7 +1,12 @@
+import type { Session } from '@picreation/kernel/shared/api'
+import type { Socket } from '@picreation/kernel/shared/image'
 import { expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
-import { besidePort, PortPopover } from './Ports'
+import { Store } from '../store'
+import { CardTiers } from './lod'
+import { besidePort, PortPopover, WireLabels } from './Ports'
 import { View } from './view'
+import { Wires } from './wires'
 
 // The page's modules read the window and location at import. React checks the window for a focused iframe on each
 // commit, and `act` warns unless told it runs in a test.
@@ -45,3 +50,36 @@ it.each([
 ])('a port’s popover opens %s', (_, port, at) => {
   expect(besidePort(port, SIZE, ROOM, 64)).toEqual(at)
 })
+
+it('the label of the wire selected shows the role it was changed to', async () => {
+  const edge = (port: Socket) => ({ e: { id: 'e', from: { node: 'a', port: 'out' }, to: { node: 'b', port } } })
+  const line = (role: Socket) => ({ id: 'e', from: 'a', to: 'b', a: RECT, b: RECT, ends: ['a', 'b'] as const, role, real: true })
+  const session = {
+    document: { nodes: {}, edges: edge('init') },
+    runs: [],
+    backend: { models: [], backends: [] },
+    principal: { scopes: ['view', 'edit'] },
+  }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const wires = new Wires()
+  const lines = (role: Socket) =>
+    wires.set({
+      lines: [line(role)],
+      rectOf: () => RECT,
+      selected: new Set(),
+      wire: 'e',
+      drawing: () => null,
+      tierOf: () => 'full',
+      flowing: new Set(),
+    })
+  lines('init')
+  const page = mount(<WireLabels store={store} wires={wires} tiers={new CardTiers()} select={() => undefined} />)
+  // As the canvas hears of it: the document first, then the lines drawn from it.
+  await page.settle(() => {
+    store.set({ doc: { ...store.state.doc, edges: edge('control') } })
+    lines('control')
+  })
+  expect(page.text()).toBe('构图')
+})
+
+const RECT = { x: 0, y: 0, w: 320, h: 240 }

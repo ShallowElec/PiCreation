@@ -112,6 +112,25 @@ test('a setting found by search is changed in its row, and keeps its value and i
   }
 })
 
+test('a search result chosen keeps the search and its results, so the next is one click away', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await window.getByRole('button', { name: '地方' }).click()
+    await window.getByRole('button', { name: '设置', exact: true }).click()
+    const place = window.getByRole('region', { name: '设置' })
+    const field = place.getByRole('searchbox', { name: '搜索设置' })
+    await field.fill('星空')
+    await place.getByRole('list', { name: '搜索结果' }).getByRole('button').first().click()
+    await expect(place.locator('.pref[data-setting="sky"]')).toHaveAttribute('data-found', 'true')
+    await expect(field).toHaveValue('星空')
+    await expect(place.getByRole('list', { name: '搜索结果' })).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
 /** Settings opened in a window too short for a section of nine rows, so the last of them starts below the fold. */
 async function shortSettings(app: Awaited<ReturnType<typeof launch>>) {
   const window = await app.firstWindow()

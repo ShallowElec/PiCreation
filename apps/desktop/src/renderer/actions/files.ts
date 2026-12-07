@@ -60,7 +60,10 @@ function recipesOf(store: Store, ids: string[]) {
   return file
 }
 
-/** Saves the recipes of the pictures among `ids` as a recipe file; imported pictures have none and are left out. */
+/**
+ * Saves the recipes of the pictures among `ids` as a recipe file; imported pictures have none and are left out. It says
+ * nothing once the download starts: the page does not hear whether the file was saved or the save dialog cancelled.
+ */
 export function exportRecipeFile(store: Store, ids: string[]): void {
   const file = recipesOf(store, ids)
   if (!file) return
@@ -69,7 +72,6 @@ export function exportRecipeFile(store: Store, ids: string[]): void {
   download(url, `${file.pictures.length === 1 ? (file.pictures[0]?.name ?? '') : project.name}${RECIPE_EXTENSION}`)
   // The download has its own copy once it starts; the address is only needed until then.
   setTimeout(() => URL.revokeObjectURL(url), 60_000)
-  toast(`已导出 ${file.pictures.length} 张图的配方`)
 }
 
 /** Puts the recipe file of the pictures among `ids` on the clipboard as text, which a paste here brings back as new pictures. */

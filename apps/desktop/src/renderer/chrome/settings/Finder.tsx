@@ -32,8 +32,8 @@ export function Finder({
   const state = useStore(store, (s) => s)
   const hits = useMemo(() => search(query, state, sections), [query, state, sections])
   const count = useStore(store, (s) => modifiedCount(s, own))
+  // The search stays, so the next result is one click away; Escape empties it.
   const choose = (hit: Hit) => {
-    setQuery('')
     onModified(false)
     store.set({ place: hit.where })
   }

@@ -80,11 +80,14 @@ class FakeNode {
   // Nor do elements sit inside the classes a page's styles give them: nothing is found above one.
   closest = () => null
   // Nor is anything scrolled: a part brought into view, as a card opened for its plugin is, stays where it is, and only
-  // counts how often it was asked to.
+  // counts how often it was asked to. It answers a promise, as Chromium's does.
   scrolledIntoView = 0
   scrollIntoView = () => {
     this.scrolledIntoView++
+    return Promise.resolve()
   }
+  // Nor does anything move: an animation is over as it starts.
+  animate = () => ({ finished: Promise.resolve(), cancel: () => undefined })
   // Nothing has the keyboard's focus here. React focuses an element with `autoFocus` as it mounts, as a new picture's
   // description is, and a page moves focus itself, as tabs do; a test sees only what follows.
   focus = () => undefined

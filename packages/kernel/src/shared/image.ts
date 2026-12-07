@@ -674,10 +674,19 @@ export const money = ({ amount, currency }: Cost): string =>
     ? new Intl.NumberFormat('zh-CN', { style: 'currency', currency, maximumFractionDigits: amount < 1 ? 3 : 2 }).format(amount)
     : `${Number(amount.toFixed(3))} ${currency}`
 
-/** The name a picture gets from its description: the first few characters, at a natural break if there is one. */
+/** The most characters a name taken from a description keeps: a file named after it stays well within a file system's limit. */
+const NAME_LENGTH = 24
+
+/**
+ * The name a picture gets from its description: its first clause, cut at the last space that keeps it within
+ * `NAME_LENGTH` characters, or at that many where it has no space, as Chinese has none. A space in the first half does
+ * not count, so `AI 绘制的…` is not named `AI`. It ends as the words do, with no ellipsis, as it also names exported
+ * files and their metadata: whatever shows it shortens it further itself.
+ */
 export function nameFromPrompt(prompt: string): string {
   const text = prompt.trim().replace(/\s+/g, ' ')
-  const clause = text.split(/[，。,.;；!！?？]/)[0] ?? text
-  const short = clause.length > 12 ? `${clause.slice(0, 12)}…` : clause
-  return short || '未命名'
+  const clause = (text.split(/[，。,.;；!！?？]/)[0] ?? text).trim()
+  if (clause.length <= NAME_LENGTH) return clause || '未命名'
+  const space = clause.slice(0, NAME_LENGTH + 1).lastIndexOf(' ')
+  return clause.slice(0, space >= NAME_LENGTH / 2 ? space : NAME_LENGTH)
 }

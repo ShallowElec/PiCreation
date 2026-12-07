@@ -114,7 +114,11 @@ export function Engines({ store }: { store: Store }) {
   const gpu = useStore(store, (s) => s.gpu)
   // Opened for one plugin, such as a model whose platform needs its key: its card comes into view.
   const wanted = useStore(store, (s) => s.place.plugin)
-  const inView = useCallback((el: HTMLElement | null) => el?.scrollIntoView({ block: 'nearest' }), [])
+  // In braces: a ref's callback that returns a function has it called as its cleanup, and Chromium's scrollIntoView
+  // returns a promise.
+  const inView = useCallback((el: HTMLElement | null) => {
+    el?.scrollIntoView({ block: 'nearest' })
+  }, [])
   // A kernel on a server shows its one machine, the server, whatever the preference.
   const remote = useStore(store, (s) => s.preferences.remoteMachines || s.serverState !== undefined)
   const [adding, setAdding] = useState(false)

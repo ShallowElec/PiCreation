@@ -51,8 +51,11 @@ export function SearchPanel({
   const [chosen, setChosen] = useState(0)
   const chosenHit = useRef<HTMLButtonElement>(null)
   useEffect(() => field.current?.focus(), [field])
-  // The list scrolls, and only fits some of its hits: the one Enter glides to stays in view.
-  useEffect(() => chosenHit.current?.scrollIntoView({ block: 'nearest' }), [chosen])
+  // The list scrolls, and only fits some of its hits: the one Enter glides to stays in view. In braces: Chromium's
+  // scrollIntoView returns a promise, which React would take for the effect's cleanup and call as the search closes.
+  useEffect(() => {
+    chosenHit.current?.scrollIntoView({ block: 'nearest' })
+  }, [chosen])
   // Closed, it lets every picture back.
   useEffect(() => () => store.set({ search: '' }), [store])
   const shown = hits?.slice(0, SHOWN) ?? []

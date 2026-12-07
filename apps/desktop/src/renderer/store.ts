@@ -121,6 +121,8 @@ export interface State {
   openAdd: boolean
   /** What the add panel added last, newest first, by its rows' keys; its 最近 lists them. Kept until the page reloads. */
   recentAdds: readonly string[]
+  /** The text the add panel just added, whose field takes the keys as it shows, as a new picture's does; null once it has. */
+  writeText: string | null
   /** What a left drag on the canvas does: select, or pan as Space held does. A view setting, not saved. */
   tool: 'select' | 'pan'
   /**
@@ -251,6 +253,7 @@ export class Store {
       openAgent: false,
       openAdd: false,
       recentAdds: [],
+      writeText: null,
       tool: 'select',
       inspectorFolded: false,
       foldedSections: [],

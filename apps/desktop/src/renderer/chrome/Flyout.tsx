@@ -22,12 +22,18 @@ export function Flyout({ close, children, size }: { close: () => void; children:
       const corner = ref.current?.parentElement
       if (corner && !corner.contains(e.target as Node)) close()
     }
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && close()
+    // Escape closes only the panel, one step out at a time. Heard on the document, which it reaches before the window
+    // the canvas hears its keys on, and after a field inside that uses Escape itself and stops it.
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.stopPropagation()
+      close()
+    }
     window.addEventListener('pointerdown', outside, true)
-    window.addEventListener('keydown', key)
+    document.addEventListener('keydown', key)
     return () => {
       window.removeEventListener('pointerdown', outside, true)
-      window.removeEventListener('keydown', key)
+      document.removeEventListener('keydown', key)
     }
   }, [close])
   return (

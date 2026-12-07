@@ -61,46 +61,51 @@ function ViewMenu({ store, view, navigation, close }: { store: Store; view: View
   const doc = useStore(store, (s) => s.doc)
   const tidied = useMemo(() => tidyMoves(doc, 'canvas')?.length === 0, [doc])
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  // A choice is made once, as in any menu: what it does shows on the canvas, which the menu would stand over.
+  const pick = (go: () => void) => () => {
+    close()
+    go()
+  }
   return (
     <Flyout close={close}>
       <h3>
         <Zoomed view={view}>{(percent) => `缩放 ${percent}%`}</Zoomed>
       </h3>
-      <Item hint={keyOf('zoomIn')} onClick={() => view.glide(zoomAt(view.camera, middle(), 1.5), 200)}>
+      <Item hint={keyOf('zoomIn')} onClick={pick(() => view.glide(zoomAt(view.camera, middle(), 1.5), 200))}>
         放大
       </Item>
-      <Item hint={keyOf('zoomOut')} onClick={() => view.glide(zoomAt(view.camera, middle(), 1 / 1.5), 200)}>
+      <Item hint={keyOf('zoomOut')} onClick={pick(() => view.glide(zoomAt(view.camera, middle(), 1 / 1.5), 200))}>
         缩小
       </Item>
-      <Item hint={keyOf('zoomReset')} onClick={() => view.glide(zoomAt(view.camera, middle(), 1 / view.camera.z))}>
+      <Item hint={keyOf('zoomReset')} onClick={pick(() => view.glide(zoomAt(view.camera, middle(), 1 / view.camera.z)))}>
         100%
       </Item>
       <hr />
-      <Item hint={keyOf('fitAll')} onClick={() => navigation.fitAll()}>
+      <Item hint={keyOf('fitAll')} onClick={pick(() => navigation.fitAll())}>
         显示全部
       </Item>
       <Item
         hint={keyOf('fitSelection')}
-        onClick={() => navigation.fitSelection()}
+        onClick={pick(() => navigation.fitSelection())}
         disabled={!selection}
         tip={selection ? undefined : '没有选中的'}
       >
         显示所选
       </Item>
       <hr />
-      <Item hint={keyOf('previousGroup')} onClick={() => navigation.group(-1)} disabled={!groups} tip={noGroups}>
+      <Item hint={keyOf('previousGroup')} onClick={pick(() => navigation.group(-1))} disabled={!groups} tip={noGroups}>
         上一组
       </Item>
-      <Item hint={keyOf('nextGroup')} onClick={() => navigation.group(1)} disabled={!groups} tip={noGroups}>
+      <Item hint={keyOf('nextGroup')} onClick={pick(() => navigation.group(1))} disabled={!groups} tip={noGroups}>
         下一组
       </Item>
       <hr />
-      <Item hint={keyOf('back')} onClick={() => navigation.back()} disabled={!canBack} tip={canBack ? undefined : '没有可后退的'}>
+      <Item hint={keyOf('back')} onClick={pick(() => navigation.back())} disabled={!canBack} tip={canBack ? undefined : '没有可后退的'}>
         后退
       </Item>
       <Item
         hint={keyOf('forward')}
-        onClick={() => navigation.forward()}
+        onClick={pick(() => navigation.forward())}
         disabled={!canForward}
         tip={canForward ? undefined : '没有可前进的'}
       >
@@ -109,12 +114,17 @@ function ViewMenu({ store, view, navigation, close }: { store: Store; view: View
       {mayEdit && (
         <>
           <hr />
-          <Item hint={keyOf('tidy')} onClick={() => act.tidy(doc, 'canvas')} disabled={tidied} tip={tidied ? '已经整理好了' : undefined}>
+          <Item
+            hint={keyOf('tidy')}
+            onClick={pick(() => act.tidy(doc, 'canvas'))}
+            disabled={tidied}
+            tip={tidied ? '已经整理好了' : undefined}
+          >
             整理画布
           </Item>
         </>
       )}
-      <SavedViews store={store} navigation={navigation} />
+      <SavedViews store={store} navigation={navigation} pick={pick} />
       <p className="quiet">鼠标滚轮或双指捏合缩放，鼠标侧键后退和前进</p>
     </Flyout>
   )
@@ -124,7 +134,16 @@ function ViewMenu({ store, view, navigation, close }: { store: Store; view: View
  * The project's saved views: saving what the window shows, and each view to go back to (⌥1–⌥9 for the first nine),
  * rename in place or delete. Each change is a command, so undo takes it back.
  */
-function SavedViews({ store, navigation }: { store: Store; navigation: Navigation }) {
+function SavedViews({
+  store,
+  navigation,
+  pick,
+}: {
+  store: Store
+  navigation: Navigation
+  /** Does what a choice of the menu does and closes it. */
+  pick: (go: () => void) => () => void
+}) {
   const doc = useStore(store, (s) => s.doc)
   const views = useMemo(() => savedViews(doc), [doc])
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
@@ -149,7 +168,7 @@ function SavedViews({ store, navigation }: { store: Store; navigation: Navigatio
                 }}
               />
             ) : (
-              <Item hint={chord ? chordText(chord) : ''} onClick={() => navigation.show(v.rect)}>
+              <Item hint={chord ? chordText(chord) : ''} onClick={pick(() => navigation.show(v.rect))}>
                 {v.name}
               </Item>
             )}

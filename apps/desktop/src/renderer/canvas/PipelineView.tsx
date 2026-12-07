@@ -140,6 +140,8 @@ export function PipelineView({ store, id }: { store: Store; id: string }) {
     }
   }, [key, id])
 
+  // An imported picture was not made here: there is nothing for the kernel to work a pipeline out from.
+  if (!key) return <p className="quiet">导入的图没有配方，也就没有流程。</p>
   if (!shown) return <p className="quiet">正在读取流程…</p>
   if ('error' in shown) return <p className="flow-problem">没能读出流程：{shown.error}</p>
   const { info } = shown
