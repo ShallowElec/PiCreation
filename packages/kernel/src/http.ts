@@ -43,7 +43,10 @@
  *
  * A share link, `/s/<id>?k=<key>`, opens the share page with the share's own key, which opens nothing else:
  * `GET /s/<id>/data` (the share as viewer `v` sees it), `GET /s/<id>/p/<n>` and `/t/<n>` (its pictures, full and small)
- * and `POST /s/<id>/like`, each with `k`, and the files the share page itself loads.
+ * and `POST /s/<id>/like`, each with `k`, and the files the share page itself loads. A listener `sharesOnly` serves
+ * these alone, as the one a desktop opens on its network for share links (`lanShare` in `shared/admin.ts`): it reads no
+ * token or cookie, and answers every other route, `/hello`, the page, calls, events, pairing, the admin channel and MCP
+ * among them, 404.
  *
  * A kernel with a `base` other than `/` serves all of this under it, `/p/x/rpc/<name>` for `/rpc/<name>` at base
  * `/p/x/`: a request outside it is 404, and the base without its trailing slash is redirected to it, as the page's
@@ -108,6 +111,8 @@ export interface ServeOptions {
    * `people` is the folder each person's own is in, which the header must name as theirs.
    */
   principalHeader?: { people: string }
+  /** Serves share links and the files of the share page, and nothing else (see above). */
+  sharesOnly?: boolean
 }
 
 export interface Server {
@@ -342,6 +347,8 @@ async function sendFile(req: IncomingMessage, res: ServerResponse, path: string,
 }
 
 const NOT_SHARED = '此分享链接无效或已被撤销。'
+/** A share link's routes: the page at `/s/<id>`, and its data, likes, pictures (`p`) and small pictures (`t`). */
+const SHARE_ROUTE = /^\/s\/([A-Za-z0-9_-]+)(?:\/(data|like|p|t)(?:\/(\d+))?)?$/
 
 /** A path with its percent escapes decoded; null when they are malformed, as no file's name is. */
 function decoded(path: string): string | null {
@@ -432,7 +439,7 @@ export function renewTls(server: SecureServer, tls: TlsFiles, failed: (message: 
 
 export async function serve(
   kernel: Kernel,
-  { host, port, nextFree, adminSecret, webRoot, tls, principalHeader }: ServeOptions,
+  { host, port, nextFree, adminSecret, webRoot, tls, principalHeader, sharesOnly }: ServeOptions,
 ): Promise<Server> {
   // First, so a certificate that does not load stops the server before anything else is set up, with OpenSSL's reason.
   const secure = tls && createSecureServer(await readTls(tls))
@@ -827,6 +834,12 @@ export async function serve(
     }
     const { pathname } = url
     const get = req.method === 'GET'
+    const share = pathname.match(SHARE_ROUTE)
+    if (sharesOnly) {
+      if (share?.[1]) return shared(req, res, url, share[1], share[2], share[3])
+      if (get && (await sharePageFile(root, pathname))) return page(pathname, res)
+      return fail(res, 404, 'not found')
+    }
     if (get && pathname === '/hello')
       return json(res, 200, { app: 'PiCreation', version: kernel.version, protocol: PROTOCOL } satisfies Hello)
     const [, first, rest] = pathname.match(/^\/([^/]+)(?:\/(.*))?$/) ?? []
@@ -862,7 +875,6 @@ export async function serve(
       res.writeHead(302, { location: base, 'set-cookie': setCookie(given) }).end()
       return
     }
-    const share = pathname.match(/^\/s\/([A-Za-z0-9_-]+)(?:\/(data|like|p|t)(?:\/(\d+))?)?$/)
     if (share?.[1]) return shared(req, res, url, share[1], share[2], share[3])
     if (req.method === 'POST' && pathname === '/pair') return pair(req, res)
     const token = credential(req)

@@ -62,7 +62,7 @@ import { PROJECT_FILE } from './project'
 import { Projects } from './projects'
 import { ProviderHealth } from './providerHealth'
 import { PythonEnvs } from './pythonEnvs'
-import { Remote, type Listener } from './remote'
+import { LAN_SHARE, Remote, type Listener } from './remote'
 import { RequestFolders } from './requestFolders'
 import { bindCalls } from './routes'
 import { agentRoutes } from './routes/agent'
@@ -224,9 +224,10 @@ interface CommonOptions {
   proxyChanged?(proxy: string): void
   /**
    * Opens a listener that serves `kernel` to a network on `host` and `port`, over HTTPS with `tls`, when remote access
-   * is turned on; `serve` does it. Without it remote access cannot be turned on.
+   * is turned on, or its share links alone (`sharesOnly`) when share links on the local network are; `serve` does it.
+   * Without it neither can be turned on.
    */
-  listen?(kernel: Kernel, host: string, port: number, tls: TlsFiles | null): Promise<Listener>
+  listen?(kernel: Kernel, host: string, port: number, tls: TlsFiles | null, sharesOnly: boolean): Promise<Listener>
   /**
    * How an external agent's MCP client reaches this kernel once it is served, which an agent's token is made with so
    * the settings can show configs that work as copied; asked for only by a call of the admin channel.
@@ -1039,7 +1040,13 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   principals.onRevoke((id) => mcp.revoke(id))
   const { listen } = options
   // Called only once `kernel` below exists: at the end of this function, or by a call of the admin channel.
-  const remote = new Remote(join(dataDir, 'remote.json'), base, listen && ((host, port, tls) => listen(kernel, host, port, tls)))
+  const remote = new Remote(join(dataDir, 'remote.json'), base, listen && ((host, port, tls) => listen(kernel, host, port, tls, false)))
+  const lanShare = new Remote(
+    join(dataDir, 'lan-share.json'),
+    base,
+    listen && ((host, port, tls) => listen(kernel, host, port, tls, true)),
+    LAN_SHARE,
+  )
   const prepared = new PreparedDownloads(base)
   const thumbnailAt = thumbnails(join(dataDir, 'thumbs'))
   registerReadTools(tools, {
@@ -1164,6 +1171,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     views,
     principals,
     remote,
+    lanShare,
     grants,
     spend,
     tools,
@@ -1374,6 +1382,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       serverAdmin?.stop()
       clearInterval(sweeping)
       await remote.close()
+      await lanShare.close()
       clearInterval(checking)
       catalog.close()
       gpuMonitor.close()
@@ -1512,6 +1521,15 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     .start()
     .catch((error: unknown) =>
       logs.add('kernel', 'error', `could not serve the network: ${error instanceof Error ? error.message : String(error)}`),
+    )
+  await lanShare
+    .start()
+    .catch((error: unknown) =>
+      logs.add(
+        'kernel',
+        'error',
+        `could not serve share links on the local network: ${error instanceof Error ? error.message : String(error)}`,
+      ),
     )
 
   // The GPU and the runtimes a kernel on a server runs with are its worker's.

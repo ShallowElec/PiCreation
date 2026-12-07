@@ -391,6 +391,8 @@ function handleShellRequests(): void {
     setLocalPort: async (_event, wanted: unknown) => (local = { ...local, port: await saveLocalPort(localPortFile(), wanted) }),
     remote: () => access.remote(),
     setRemote: (_event, change: Parameters<typeof access.setRemote>[0]) => access.setRemote(change),
+    lanShare: () => access.lanShare(),
+    setLanShare: (_event, enabled: boolean) => access.setLanShare(enabled),
     pair: (_event, request: Parameters<typeof access.pair>[0]) => access.pair(request),
     createToken: (_event, request: Parameters<typeof access.createToken>[0]) => access.createToken(request),
     servers: () => servers.list.view(servers.problems),

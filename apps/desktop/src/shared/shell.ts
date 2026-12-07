@@ -6,7 +6,7 @@
  * narrower `ServerShell` instead: the server's page, and the plugins its owner installed, are not the user's own code.
  */
 import type { Preferences } from '@picreation/kernel/shared/api'
-import type { McpLaunch, RemoteSettings, RemoteState, TokenRequest } from '@picreation/kernel/shared/admin'
+import type { LanShareState, McpLaunch, RemoteSettings, RemoteState, TokenRequest } from '@picreation/kernel/shared/admin'
 import type { Scope } from '@picreation/kernel/shared/auth'
 
 /** Where updating stands. A build run from source (development) does not update. */
@@ -208,6 +208,9 @@ export interface Shell {
     remote(): Promise<RemoteState>
     /** Changes what is given and opens, moves or closes the network listener; cancelled, answers the state unchanged. */
     setRemote(change: Partial<RemoteSettings>): Promise<RemoteState>
+    lanShare(): Promise<LanShareState>
+    /** Opens or closes the listener that serves share links alone to the local network; cancelled, changes nothing. */
+    setLanShare(enabled: boolean): Promise<LanShareState>
     /** A one-time code a device types at one of `urls`; null when the user cancels. */
     pair(request: PairRequest): Promise<{ code: string; expiresAt: number; urls: string[] } | null>
     /**
@@ -239,6 +242,8 @@ export const shellChannels = {
   setLocalPort: 'kernel:set-local-port',
   remote: 'security:remote',
   setRemote: 'security:set-remote',
+  lanShare: 'security:lan-share',
+  setLanShare: 'security:set-lan-share',
   pair: 'security:pair',
   createToken: 'security:create-token',
   servers: 'servers:list',

@@ -203,6 +203,26 @@ export function besideBar(
 }
 
 /**
+ * The part of the window an element is seen in: the window, cut to the nearest part around the element that scrolls,
+ * such as a card or a panel, which hides what runs past its edges.
+ */
+function shownIn(element: Element | null) {
+  const scrolls = (e: Element) => {
+    const { overflowX, overflowY } = getComputedStyle(e)
+    return /auto|scroll/.test(`${overflowX} ${overflowY}`)
+  }
+  let at = element?.parentElement
+  while (at && !scrolls(at)) at = at.parentElement
+  const box = at?.getBoundingClientRect()
+  return {
+    top: Math.max(0, box?.top ?? 0),
+    left: Math.max(0, box?.left ?? 0),
+    bottom: Math.min(innerHeight, box?.bottom ?? innerHeight),
+    right: Math.min(innerWidth, box?.right ?? innerWidth),
+  }
+}
+
+/**
  * A chip that shows a setting and opens a small menu to change it. The menu closes on a pick, a click elsewhere or
  * Escape. `warn` marks a setting that keeps the recipe from running; `wide` gives the menu room for rows of details,
  * and opens it where it covers none of the bar's rows (`besideBar`).
@@ -246,8 +266,9 @@ export function Chip({
     }
   }, [open, setOpen])
   // A menu opens below its chip, or above when it would not fit below and there is more room above, and scrolls within
-  // that room rather than running off the window; one wider than the room right of its chip moves left. On the canvas
-  // the camera scales it, so the room is measured on screen and divided by that scale.
+  // that room rather than running off the window, or off the card or panel it is in (`shownIn`); one wider than the
+  // room right of its chip moves left. On the canvas the camera scales it, so the room is measured on screen and divided
+  // by that scale.
   const fit = useCallback(
     (menu: HTMLDivElement | null) => {
       const chip = root.current?.getBoundingClientRect()
@@ -263,13 +284,14 @@ export function Chip({
         menu.style.maxHeight = `${Math.max(160, at.height) / scale}px`
         return
       }
-      const below = innerHeight - chip.bottom - 16
-      const above = chip.top - 16
+      const shown = shownIn(root.current)
+      const below = shown.bottom - chip.bottom - 16
+      const above = chip.top - shown.top - 16
       const flip = box.height > below && above > below
       setUp(flip)
       const room = flip ? above : below
       menu.style.maxHeight = `${Math.max(160, room / scale)}px`
-      const over = Math.min(box.right - (innerWidth - 16), box.left - 16)
+      const over = Math.min(box.right - (shown.right - 16), box.left - shown.left - 16)
       if (over > 0) menu.style.left = `${-over / scale}px`
     },
     [wide],

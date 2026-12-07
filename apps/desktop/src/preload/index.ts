@@ -30,6 +30,8 @@ const shell: Shell = {
   security: {
     remote: () => ipcRenderer.invoke(shellChannels.remote),
     setRemote: (change) => ipcRenderer.invoke(shellChannels.setRemote, change),
+    lanShare: () => ipcRenderer.invoke(shellChannels.lanShare),
+    setLanShare: (enabled) => ipcRenderer.invoke(shellChannels.setLanShare, enabled),
     pair: (request) => ipcRenderer.invoke(shellChannels.pair, request),
     createToken: (request) => ipcRenderer.invoke(shellChannels.createToken, request),
   },

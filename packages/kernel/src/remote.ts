@@ -2,7 +2,8 @@
  * Serving the kernel to a network: `<data>/remote.json` says whether, and on which address. The listener the kernel
  * was started with, on loopback for a shell, never changes; turning remote access on adds a second listener with the
  * same handler, so turning it on, moving it or turning it off never restarts the kernel or drops the shell's page.
- * Only the admin channel changes the file.
+ * Only the admin channel changes the file. Share links on the local network are served the same way, from
+ * `<data>/lan-share.json`, by a listener that serves them alone (`LAN_SHARE`).
  */
 import { readFile } from 'node:fs/promises'
 import { networkInterfaces, type NetworkInterfaceInfo } from 'node:os'
@@ -21,6 +22,13 @@ export type Listen = (host: string, port: number, tls: TlsFiles | null) => Promi
 
 /** Off until the owner turns it on, then every address of this machine; not ComfyUI's 8188, which may run beside it. */
 const DEFAULT: RemoteSettings = { enabled: false, host: '0.0.0.0', port: 47600, tls: null }
+
+/**
+ * Share links on the local network: off until the owner turns them on, then every IPv4 address of this machine, on a
+ * port of their own that stays the same, so a link given out keeps working across restarts. No HTTPS: a certificate
+ * names a host, and a person shares from whatever network they are on.
+ */
+export const LAN_SHARE: RemoteSettings = { enabled: false, host: '0.0.0.0', port: 47630, tls: null }
 
 /**
  * Where another device opens the kernel served as `settings` say, under `base` as every listener serves it: for
@@ -44,19 +52,21 @@ export class Remote {
   readonly #file: string
   readonly #listen: Listen | undefined
   readonly #base: string
-  #settings = DEFAULT
+  #settings: RemoteSettings
   #listener: Listener | null = null
   /** Changes run one after another, so two at once never leave two listeners open. */
   #changing: Promise<unknown> = Promise.resolve()
 
   /**
    * `base` is the path every listener serves the kernel under, `KernelOptions.base`. `listen` opens the network
-   * listener; a kernel without one, as in tests, cannot turn remote access on.
+   * listener; a kernel without one, as in tests, cannot turn remote access on. `defaults` are the settings before the
+   * file has any.
    */
-  constructor(file: string, base: string, listen?: Listen) {
+  constructor(file: string, base: string, listen?: Listen, defaults = DEFAULT) {
     this.#file = file
     this.#listen = listen
     this.#base = base
+    this.#settings = defaults
   }
 
   /**

@@ -29,6 +29,7 @@ import { duration } from '../motion'
 import { isNarrow } from '../narrow'
 import { sparkleOutline } from '../sparkle'
 import { pickPath, serverShell } from '../shell'
+import { LanShareOptions, useLanShare } from './LanShare'
 import { Reveal } from './Reveal'
 import type { Store } from '../store'
 import { toast } from '../toast'
@@ -484,12 +485,6 @@ function SheetPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
   )
 }
 
-/** Whether the page reached the kernel on this machine only, so a link made from its address works nowhere else. */
-export const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
-
-/** What to say where share links are made or listed while the kernel is reached on this machine only. */
-export const LOOPBACK_NOTE = `当前通过本机地址（${location.host}）访问内核，链接仅在这台电脑上可用。如需分享给他人，请以远程模式启动内核（--host 指定网络地址），并从该地址打开 PiCreation 后再创建链接。`
-
 /** Copies a link; where the page may not write the clipboard, selects it in `field` for the user to copy by hand. */
 export async function copyLink(url: string, field?: HTMLInputElement | null): Promise<void> {
   try {
@@ -510,7 +505,8 @@ function SharePane({ store, picks }: { store: Store; picks: PicturePick[] }) {
   const [share, setShare] = useState<ShareInfo | null>(null)
   const [busy, setBusy] = useState(false)
   const link = useRef<HTMLInputElement>(null)
-  const url = share && shareUrl(location.origin, share)
+  const lan = useLanShare()
+  const url = share && shareUrl(lan.origin, share)
 
   const create = async () => {
     setBusy(true)
@@ -548,6 +544,7 @@ function SharePane({ store, picks }: { store: Store; picks: PicturePick[] }) {
             <input className="deliver-input" aria-label="标题" value={title} maxLength={80} onChange={(e) => setTitle(e.target.value)} />
           </Option>
         )}
+        <LanShareOptions lan={lan} Line={Option} />
         <p className="deliver-note">
           {share ? (
             <SettingsText
@@ -558,7 +555,6 @@ function SharePane({ store, picks }: { store: Store; picks: PicturePick[] }) {
             '链接只读：对方只能浏览这些图片的当前版本并标记喜欢，无法访问项目的其他内容。'
           )}
         </p>
-        {loopback && <p className="deliver-note warn">{LOOPBACK_NOTE}</p>}
       </div>
       <Actions>
         {share ? (

@@ -7,10 +7,10 @@ import { join } from 'node:path'
 import type { TLSSocket } from 'node:tls'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { serve } from './http'
+import { serve, type Server } from './http'
 import { createKernel } from './kernel'
 import { Remote } from './remote'
-import type { RemoteState } from './shared/admin'
+import type { LanShareState, RemoteState } from './shared/admin'
 import type { LogState } from './shared/api'
 
 let dir = ''
@@ -59,6 +59,36 @@ it('opens and closes the network listener on remote.set, closing its event strea
     for (;;) if ((await reader.read().catch(() => ({ done: true }))).done) break
     await expect(fetch(`${at}/hello`)).rejects.toThrow()
     expect(JSON.parse(await readFile(join(dir, 'data', 'remote.json'), 'utf8'))).toMatchObject({ enabled: false, port })
+  } finally {
+    await kernel.close()
+  }
+})
+
+it('opens a listener of share links alone on every address at its own port on lanShare.set, and closes it at once', async () => {
+  const opened: unknown[][] = []
+  let lan: Server | undefined
+  const kernel = await createKernel({
+    dataDir: join(dir, 'data'),
+    projectsDir: join(dir, 'projects'),
+    version: '1.0.0',
+    token,
+    // Where it was asked to listen is recorded; it listens on a free port of the loopback, so tests run side by side.
+    listen: async (served, host, port, tls, sharesOnly) => {
+      opened.push([host, port, tls, sharesOnly])
+      lan = await serve(served, { host: '127.0.0.1', port: 0, sharesOnly })
+      return lan
+    },
+  })
+  try {
+    const on = (await kernel.admin('lanShare.set', [{ enabled: true }])) as LanShareState
+    expect([opened, on.enabled, on.port]).toEqual([[['0.0.0.0', 47630, null, true]], true, 47630])
+    const at = `http://127.0.0.1:${lan!.port}`
+    expect((await fetch(`${at}/hello`)).status).toBe(404)
+
+    await kernel.admin('lanShare.set', [{ enabled: false }])
+    await expect(fetch(`${at}/s/any?k=key`)).rejects.toThrow()
+    expect(await kernel.admin('lanShare.get', [])).toEqual({ enabled: false, port: 47630, urls: [] })
+    expect(JSON.parse(await readFile(join(dir, 'data', 'lan-share.json'), 'utf8'))).toMatchObject({ enabled: false })
   } finally {
     await kernel.close()
   }

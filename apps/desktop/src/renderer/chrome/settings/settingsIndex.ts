@@ -263,6 +263,7 @@ const SECTION_WORDS: Readonly<Record<string, readonly string[]>> = {
   queue: ['任务', '排队', '暂停', '取消', 'GPU'],
   server: ['磁盘', '空间'],
   sharing: ['协作', '只看', '可编辑'],
+  shares: ['局域网'],
 }
 
 /**

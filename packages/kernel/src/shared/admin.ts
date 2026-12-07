@@ -66,6 +66,12 @@ export interface RemoteState extends RemoteSettings {
   urls: string[]
 }
 
+/**
+ * Whether share links open from the local network, and where: a listener on every IPv4 address of this machine, at
+ * `port`, that serves the share pages and nothing else of the kernel; `urls` are empty while it is off.
+ */
+export type LanShareState = Pick<RemoteState, 'enabled' | 'port' | 'urls'>
+
 /** What is under way or waiting on the kernel, each as `session` and `agentState` show it. */
 export interface Work {
   /** The open project's runs. */
@@ -90,6 +96,9 @@ export const ADMIN_CALLS = {
   'remote.get': call('admin').returns<RemoteState>(),
   /** Changes what is given and opens, moves or closes the network listener to match, without restarting the kernel. */
   'remote.set': call('admin', remoteSettingsSchema.partial()).returns<RemoteState>(),
+  'lanShare.get': call('admin').returns<LanShareState>(),
+  /** Opens or closes the share links' listener on the local network; closing it ends its connections at once. */
+  'lanShare.set': call('admin', z.strictObject({ enabled: z.boolean() })).returns<LanShareState>(),
   /**
    * What is under way, which the shell weighs before it stops the kernel. Unlike `session`, it takes nothing a page is
    * shown once, such as the notice of a project that would not open at start.
