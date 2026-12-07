@@ -247,21 +247,37 @@ export class Components {
   /** Where it is on the machine and where its own download is; a look that fails says why in the state. */
   #look(e: Entry): Promise<void> {
     const { runtime, status: s } = e
-    e.looked = Promise.all([runtime.ours(), runtime.system(), runtime.unusable?.() ?? null])
-      .then(async ([ours, system, unusable]) => ({ ours, system, unusable, disk: await diskOf(e, ours) }))
-      .then(
-        ({ ours, system, unusable, disk }) => {
-          ;[s.ours, s.system, s.unusable, s.disk] = [ours, system, unusable, disk]
-          delete s.unlooked
-        },
-        (error: unknown) => {
-          // What an earlier look found may be gone since, and `need` must not give it.
-          ;[s.ours, s.system, s.unusable, s.disk] = [null, null, null, undefined]
-          s.unlooked = messageOf(error)
-          console.warn(`[components] could not look for ${e.id}: ${s.unlooked}`)
-        },
-      )
+    e.looked = Promise.all([runtime.ours(), runtime.system(), runtime.unusable?.() ?? null]).then(
+      ([ours, system, unusable]) => {
+        ;[s.ours, s.system, s.unusable] = [ours, system, unusable]
+        delete s.unlooked
+        return this.#measure(e)
+      },
+      (error: unknown) => {
+        // What an earlier look found may be gone since, and `need` must not give it.
+        ;[s.ours, s.system, s.unusable, s.disk] = [null, null, null, undefined]
+        s.unlooked = messageOf(error)
+        console.warn(`[components] could not look for ${e.id}: ${s.unlooked}`)
+      },
+    )
     return e.looked
+  }
+
+  /**
+   * Measures the disk the app's own download takes. The size is only shown: one that cannot be read, e.g. while an
+   * install moves files or for an unreadable file, is left out and never makes the runtime look missing or failed.
+   */
+  #measure(e: Entry): Promise<void> {
+    const s = e.status
+    return diskOf(e, s.ours).then(
+      (disk) => {
+        s.disk = disk
+      },
+      (error: unknown) => {
+        delete s.disk
+        console.warn(`[components] could not measure ${e.id}: ${messageOf(error)}`)
+      },
+    )
   }
 
   /** Asks what the newest versions are, which marks older downloads as `update`; a source that cannot be reached is skipped. */
@@ -326,7 +342,7 @@ export class Components {
       .then(async () => {
         delete s.problem
         s.ours = await runtime.ours()
-        s.disk = await diskOf(e, s.ours)
+        await this.#measure(e)
       })
       .catch((error: unknown) => {
         s.problem = messageOf(error)
