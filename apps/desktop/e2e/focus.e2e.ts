@@ -64,15 +64,24 @@ test('a picture open in its focus view runs from its own button and shows the ru
   }
 })
 
-test('an older result chosen in a focus view stands in front of the picture', async () => {
+test('an older result chosen in a focus view, the deepest drawn, stands in front of the picture in the room', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await focused(window, 3)
+    // Nine results: eight older ones drawn behind the picture, the eighth of them chosen.
+    await focused(window, 9)
     await window.keyboard.press('2')
+    for (let i = 1; i < 8; i++) await window.keyboard.press('ArrowRight')
     const chosen = window.locator('.focus-card.result.chosen')
+    await expect(chosen).toHaveAttribute('aria-label', '第 1 张')
     await stillCamera(window)
     const box = (await chosen.boundingBox())!
+    const inspector = (await inspectorOf(window).boundingBox())!
+    expect({ top: box.y >= 0, left: box.x >= 0, clearOfInspector: box.x + box.width <= inspector.x }).toEqual({
+      top: true,
+      left: true,
+      clearOfInspector: true,
+    })
     // What is under the chosen card's middle is the chosen card, not the picture in front of it.
     const under = await window.evaluate(
       ([x, y]) =>
