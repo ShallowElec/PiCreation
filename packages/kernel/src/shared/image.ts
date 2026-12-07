@@ -156,27 +156,30 @@ export type Recipe = z.infer<typeof recipeSchema>
 /** The recipe's fields by the names the inspector shows, so that a recipe that does not fit says where in those words. */
 export const RECIPE_TITLES = {
   output: '生成',
-  prompt: '描述',
-  negative: '不要出现',
+  prompt: '提示词',
+  negative: '反向提示词',
   model: '模型',
-  tier: '档位',
-  loras: { title: 'LoRA', fields: { id: '模型', strength: '强度' } },
+  tier: '质量',
+  loras: { title: 'LoRA', fields: { id: '模型', strength: '权重' } },
   sampler: '采样器',
   scheduler: '调度器',
   vae: 'VAE',
   steps: '步数',
-  cfg: '引导',
+  cfg: 'CFG',
   shift: '偏移',
   seed: '种子',
   width: '宽度',
   height: '高度',
-  count: '张数',
+  count: '数量',
   duration: '时长',
   fps: '帧率',
-  strength: '重绘强度',
-  control: { title: '构图控制', fields: { adapter: '适配器', kind: '依据', strength: '强度', start: '开始', end: '结束' } },
+  strength: '重绘幅度',
+  control: {
+    title: 'ControlNet',
+    fields: { adapter: '模型', kind: '控制类型', strength: '构图权重', start: '介入时机', end: '终止时机' },
+  },
   refs: '缺少的模型',
-  plugins: '插件的配方字段',
+  plugins: '插件参数',
 } satisfies FieldTitles & Record<keyof Recipe, FieldTitles[string]>
 
 /**
@@ -384,19 +387,19 @@ export const outputName: Record<MediaKind, string> = { image: '图片', video: '
 /** Why `node` cannot run now, or null when it can. */
 export function runBlocker(doc: ProjectDocument, node: string): string | null {
   const p = readImage(doc.nodes[node])
-  if (!p) return '这不是一张图'
-  if (!p.recipe) return '导入的图不需要生成'
+  if (!p) return '这不是图片'
+  if (!p.recipe) return '导入的图片不需要生成'
   if (!runRecipe(doc, node, p.recipe).prompt.trim()) {
     const source = promptSource(doc, node)
-    return source ? `文本「${source.text.name}」还是空的` : '还没有描述'
+    return source ? `文本「${source.text.name}」还是空的` : '还没有提示词'
   }
   const { output } = p.recipe
   const inputs = currentInputs(doc, node)
   const nameOf = (input: { node: string }) => readImage(doc.nodes[input.node])?.name ?? '?'
   const misplaced = inputs.find((i) => !rolesFor(output).includes(i.role))
-  if (misplaced) return `输入「${nameOf(misplaced)}」作为${roleName[misplaced.role]}不适用于${outputName[output]}，请改接或断开`
+  if (misplaced) return `「${nameOf(misplaced)}」不能作${outputName[output]}的${roleName[misplaced.role]}：改接或断开`
   const missing = inputs.find((i) => i.asset === null)
-  if (missing) return `输入「${nameOf(missing)}」还没有图`
+  if (missing) return `输入「${nameOf(missing)}」还没有图片`
   const moving = inputs.find((i) => i.asset !== null && !isPictureAsset(i.asset))
   if (moving) return `输入「${nameOf(moving)}」不是图片`
   return null
@@ -416,9 +419,9 @@ function reaches(doc: ProjectDocument, start: string, goal: string): boolean {
 }
 
 const notAccepted: Record<Role, string> = {
-  reference: '当前模型用不了参考图（需要一个编辑用的 LoRA）',
-  init: '当前模型不能用底图',
-  control: '当前模型没有构图用的控制适配器',
+  reference: '当前模型不支持参考图：需要编辑 LoRA',
+  init: '当前模型不支持底图',
+  control: '当前模型没有可用的 ControlNet',
   first: '当前模型不能从图片生成视频',
   last: '当前模型不能指定尾帧',
 }
@@ -464,13 +467,13 @@ export function connectBlocker(
     if (!target) return '文本只能接到图片上'
     if (role !== PROMPT) return `文本只能接到「文本」插口，不能作为${roleName[role]}`
     if (!text) return '只有文本能接到这里'
-    if (!target.recipe) return '导入的图不能有输入'
+    if (!target.recipe) return '导入的图片不能有输入'
     const taken = promptSource(doc, to)
     return taken && taken.edge.id !== replacing && taken.edge.from.node === from ? '已经连过了' : null
   }
   const source = from === null ? null : readImage(doc.nodes[from])
-  if (!target || (from !== null && !source)) return '只能连接两张图'
-  if (!target.recipe) return '导入的图不能有输入'
+  if (!target || (from !== null && !source)) return '只能连接两张图片'
+  if (!target.recipe) return '导入的图片不能有输入'
   const { output, model } = target.recipe
   if (!rolesFor(output).includes(role)) return `${roleName[role]}不适用于${outputName[output]}`
   const refused = catalog && modelBlocker(catalog, model, [role])

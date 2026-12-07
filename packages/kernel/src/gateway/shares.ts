@@ -36,12 +36,12 @@ export class ShareLinks {
     const project = projects.withShare(id)
     if (!project) return turnAway(req, res, 'not-found', '这个分享不存在或已经撤销')
     if (!kernels.has(project.id) && !this.#mayStart(req.socket.remoteAddress ?? ''))
-      return turnAway(req, res, 'busy', '打开的分享太多，请一小时后再试')
+      return turnAway(req, res, 'busy', '打开的分享太多：一小时后再试')
     let state
     try {
       state = kernels.open(project)
     } catch (error) {
-      if (error instanceof Full) return turnAway(req, res, 'unavailable', '服务器正忙，请稍后再试')
+      if (error instanceof Full) return turnAway(req, res, 'unavailable', '服务器正忙：稍后再试')
       throw error
     }
     if (state.phase === 'failed') return turnAway(req, res, 'unavailable', state.message)

@@ -32,7 +32,7 @@ const OFFER: SiteOffer = {
 
 const report = (model: Partial<NeededModel>): ImportReport => ({
   dir: '/projects/sample',
-  name: '示例画板',
+  name: '示例项目',
   pictures: 7,
   models: [{ ref: `sha256:${CHECKPOINT}`, name: 'SDXL base', kind: 'model', sources: [PAGE], present: false, ...model }],
   plugins: [],

@@ -239,7 +239,7 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
               <CancelButton small label={`断开「${name}」`} onClick={() => void act.disconnect(store, edge.id)} />
             </div>
             {role === 'init' && (
-              <Field label="重绘强度">
+              <Field label="重绘幅度">
                 <Slider value={recipe.strength} min={0} max={1} step={0.05} format={fixed(2)} onCommit={(strength) => set({ strength })} />
               </Field>
             )}
@@ -299,7 +299,7 @@ function ControlFields({
   return (
     <>
       {controls.length > 1 && (
-        <Field label="构图适配器">
+        <Field label="ControlNet">
           <Choice
             value={adapter?.id ?? ''}
             options={listed.shown.map(({ choice: c, other }) => ({ value: c.id, label: other ? `${c.name} · ${OTHER_FAMILY}` : c.name }))}
@@ -308,14 +308,14 @@ function ControlFields({
           <ShowAll others={listed.others} all={all} onChange={onAll} />
         </Field>
       )}
-      <Field label="构图依据">
+      <Field label="控制类型">
         <Choice
           value={recipe.control.kind}
           options={(adapter?.kinds ?? []).map((k) => ({ value: k, label: controlKindName[k] ?? k }))}
           onChange={(kind) => change({ kind })}
         />
       </Field>
-      <Field label="构图强度">
+      <Field label="构图权重">
         <Slider
           value={recipe.control.strength}
           min={0}
@@ -325,7 +325,7 @@ function ControlFields({
           onCommit={(strength) => change({ strength })}
         />
       </Field>
-      <Field label="从第几成步数开始">
+      <Field label="介入时机">
         <Slider
           value={recipe.control.start}
           min={0}
@@ -335,7 +335,7 @@ function ControlFields({
           onCommit={(start) => change({ start: Math.min(start, recipe.control.end) })}
         />
       </Field>
-      <Field label="到第几成步数结束">
+      <Field label="终止时机">
         <Slider
           value={recipe.control.end}
           min={0}

@@ -181,9 +181,13 @@ button.unavailable[aria-disabled]:not(.pref-input):hover {
 }
 
 .unavailable-badge {
-  display: inline-grid;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   margin-left: 4px;
   color: var(--sr-t3);
+  font-size: 11px;
+  line-height: 1;
   vertical-align: -1px;
 }
 
@@ -193,6 +197,12 @@ button.unavailable[aria-disabled]:not(.pref-input):hover {
   right: -1px;
   bottom: -1px;
   margin: 0;
+}
+
+/* An icon button or a switch has no room for the state's word: its icon stands for it, and the tip says it. */
+.icon-button.unavailable .unavailable-word,
+.ui-switch.unavailable .unavailable-word {
+  display: none;
 }
 
 .unavailable .unavailable-badge svg {

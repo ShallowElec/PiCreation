@@ -10,7 +10,7 @@ import type { Scope } from '@picreation/kernel/shared/auth'
 import { listedCloudModels } from '@picreation/kernel/shared/models'
 import { isSectionIcon } from '@picreation/plugin-api'
 import { PluginImage, SECTION_ICON } from '../../icons'
-import { PLACE_NAMES, placeAt } from '../../places/places'
+import { PLACE_NAMES, placeAt, sectionsAt, type Away } from '../../places/places'
 import { useStore, type State, type Store } from '../../store'
 import type { Tab } from '../../ui/inputs'
 import { Agent } from './Agent'
@@ -121,7 +121,7 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     id: 'agent',
     group: '偏好设置',
     name: 'Agent',
-    intro: '内置 Agent 登录的模型提供方、使用的模型、思考强度，以及每轮的花费上限。',
+    intro: '内置 Agent 登录的模型提供商、使用的模型、思考强度，以及每轮的花费上限。',
     Component: Agent,
     needs: 'own',
   },
@@ -290,12 +290,15 @@ export function useSections(store: Store): Sections {
 /** The navigation's groups: the app's, then any other a section names, in the order they come. */
 export const groupsOf = (sections: readonly SectionDef[]): string[] => [...new Set([...GROUPS, ...sections.map((s) => s.group)])]
 
+/** The places a message can name, each by its name; 服务器 holds no sections, so it leads nowhere. */
+const NAMED = (Object.entries(PLACE_NAMES) as [Away, string][]).filter(([place]) => place !== 'servers')
+const SEP = ' › '
+
 /**
- * Where a message names a place or a section, as 「设置 › 下载」 or 「引擎与平台」, with what is between the brackets
- * captured. The 引擎与平台 place is one page, so it is named without a section.
+ * Where a message names a place or a section in it, as 「模型库」, 「模型库 › 下载」 or 「设置 › 网络」, with what is
+ * between the brackets captured.
  */
-const PATH = new RegExp(`「(设置 › [^」]+|${PLACE_NAMES.engines})」`)
-const PREFIX = '设置 › '
+const PATH = new RegExp(`「((?:${NAMED.map(([, name]) => name).join('|')})(?:${SEP}[^」]+)?)」`)
 
 /**
  * Sections whose settings moved into the 引擎与平台 place, which messages written before, a plugin's too, still name.
@@ -303,12 +306,27 @@ const PREFIX = '设置 › '
  */
 const MOVED: Record<string, string> = { 引擎: 'engine', 运行环境: 'engine' }
 
-/** The section a path between the brackets names, as `SettingsText` links it, and whether by its own name. */
-function sectionOf(part: string, sections: Sections): { section: SectionDef; named: boolean } | undefined {
-  const name = part.startsWith(PREFIX) ? part.slice(PREFIX.length) : part
-  const named = sections.find((s) => s.name === name)
-  const section = named ?? sections.find((s) => s.id === MOVED[name])
-  return section && { section, named: named !== undefined }
+/**
+ * The section a path between the brackets names: the one of the name after the place's, wherever it is now, or the
+ * place's first when the path names only the place.
+ */
+function sectionOf(part: string, sections: Sections): SectionDef | undefined {
+  const [head, ...rest] = part.split(SEP)
+  const place = NAMED.find(([, name]) => name === head)?.[0]
+  if (!place) return undefined
+  const name = rest.join(SEP)
+  if (!name) return sectionsAt({ place }, sections).current
+  return sections.find((s) => s.name === name) ?? sections.find((s) => s.id === MOVED[name])
+}
+
+/**
+ * Where `section` is, as a link says it: its place's name, followed by its own unless it is the one the place opens at.
+ * A path written before the section moved, as 「设置 › 模型」 for what is now the 模型库, so reads as where it leads.
+ */
+function pathOf(section: SectionDef, sections: Sections): string {
+  const { place } = placeAt(section.id)
+  const name = PLACE_NAMES[place as Away]
+  return place !== 'settings' && sectionsAt({ place }, sections).list[0]?.id === section.id ? name : `${name}${SEP}${section.name}`
 }
 
 /** The ids of the sections `text` leads to, as `SettingsText` links them. */
@@ -316,12 +334,12 @@ export const sectionsNamedIn = (text: string, sections: Sections): string[] =>
   text
     .split(PATH)
     .filter((_, i) => i % 2 === 1)
-    .flatMap((part) => sectionOf(part, sections)?.section.id ?? [])
+    .flatMap((part) => sectionOf(part, sections)?.id ?? [])
 
 /**
- * `text` with each settings path or place it names as a link that opens the section of that name, the app's or a
- * plugin's, in the place that holds it (`placeAt`), so the kernel's and the plugins' messages lead where they say
- * without carrying links of their own. A name no section has stays text.
+ * `text` with each place or section it names as a link that opens the section, the app's or a plugin's, in the place
+ * that holds it (`placeAt`), so the kernel's and the plugins' messages lead where they say without carrying links of
+ * their own. A name no section has stays text.
  */
 export function SettingsText({ store, text }: { store: Store; text: string }): ReactNode {
   const sections = useSections(store)
@@ -330,14 +348,8 @@ export function SettingsText({ store, text }: { store: Store; text: string }): R
     if (i % 2 === 0) return part
     const found = sectionOf(part, sections)
     if (!found) return `「${part}」`
-    const open = () => store.set({ place: placeAt(found.section.id) })
-    return createElement(
-      Fragment,
-      null,
-      '「',
-      createElement('button', { className: 'link', onClick: open }, found.named ? part : found.section.name),
-      '」',
-    )
+    const open = () => store.set({ place: placeAt(found.id) })
+    return createElement(Fragment, null, '「', createElement('button', { className: 'link', onClick: open }, pathOf(found, sections)), '」')
   })
   return createElement(Fragment, null, ...parts)
 }

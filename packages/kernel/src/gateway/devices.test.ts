@@ -35,7 +35,7 @@ describe('devices', () => {
 
   it('refuses a device beyond the limit of an account, and not of another', async () => {
     for (let i = 0; i < DEVICE_LIMIT; i++) await devices.add('a', `设备 ${i}`, 'browser', '10.0.0.2')
-    await expect(devices.add('a', '又一台', 'browser', '10.0.0.2')).rejects.toThrow('设备已达 20 台，请先移除一台')
+    await expect(devices.add('a', '又一台', 'browser', '10.0.0.2')).rejects.toThrow('设备已达 20 台：先移除一台')
     await expect(devices.add('b', '一台', 'browser', '10.0.0.2')).resolves.toBeDefined()
   })
 })

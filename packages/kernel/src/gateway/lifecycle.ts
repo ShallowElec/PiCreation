@@ -198,7 +198,7 @@ export class Lifecycle {
     ])
     // Nothing waits from here until the folder is marked as being registered, so no other opening slips in between.
     const known = this.#o.projects.at(folder)
-    if (known?.trashed !== undefined) throw new KernelError('refused', '这个项目在回收站里，请先恢复')
+    if (known?.trashed !== undefined) throw new KernelError('refused', '这个项目在回收站里：先恢复')
     if (known) {
       if (!mayOpen(known, account)) throw new KernelError('not-found', NO_PROJECT)
       return known

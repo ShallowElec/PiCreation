@@ -69,7 +69,7 @@ export class Pairing {
   start(account: string): { code: string; expiresAt: number } {
     this.sweep()
     if ([...this.#codes.values()].filter((c) => c.account === account).length >= CODES_PER_ACCOUNT)
-      throw new KernelError('refused', `已有 ${CODES_PER_ACCOUNT} 个配对码在等待使用，请先用掉或等它们失效`)
+      throw new KernelError('refused', `已有 ${CODES_PER_ACCOUNT} 个配对码待使用：先用掉或等它们失效`)
     let code: string
     do code = String(randomInt(1_000_000)).padStart(6, '0')
     while (this.#codes.has(code))

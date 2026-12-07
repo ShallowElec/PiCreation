@@ -29,7 +29,7 @@ it.each<[string, Result, string[]]>([
   [
     'a description and a model changed are told in the chips’ order, the description without its text',
     result({ model: 'x', prompt: '雪山' }),
-    ['描述不同', '模型：模型 x → 模型 m'],
+    ['提示词不同', '模型：模型 x → 模型 m'],
   ],
   ['a size changed', result({ width: 768 }), ['尺寸：768×512 → 512×512']],
   ['an input given another role', result({}, 7, [input('init', 'ref')]), ['输入「图 ref」：底图 → 参考']],

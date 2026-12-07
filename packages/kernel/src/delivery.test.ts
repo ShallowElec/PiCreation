@@ -370,7 +370,7 @@ describe('recipe files', () => {
           },
         ],
       }),
-      /^这不是可用的配方文件：图片 › 第 1 项 › 配方 › 步数：/,
+      /^这不是可用的配方文件：「图片 › 第 1 项 › 配方 › 步数」不能大于 200$/,
     ],
   ])('refuse %s', (_, text, message) => {
     expect(importRecipes(text, { x: 0, y: 0 })).toMatch(message)

@@ -47,7 +47,7 @@ describe('invites', () => {
 
   it('leaves the invite working when signing in fails', async () => {
     const { id, code } = await invites.create('a')
-    await expect(invites.redeem(id, code, () => Promise.reject(new Error('设备已达 20 台，请先移除一台')))).rejects.toThrow('20 台')
+    await expect(invites.redeem(id, code, () => Promise.reject(new Error('设备已达 20 台：先移除一台')))).rejects.toThrow('20 台')
     expect(await invites.redeem(id, code, issue)).toEqual({ issued: 'a' })
   })
 })

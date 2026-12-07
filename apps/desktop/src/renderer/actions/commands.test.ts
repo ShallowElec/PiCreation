@@ -124,7 +124,7 @@ it('connects a picture into a taken port that takes one line in place of the lin
 
 it('says why the kernel refused steps whose settings do not fit, in its words', async () => {
   const { store } = stepsPage()
-  const message = '步骤设置不对：强度：数值过大：期望 number <=1'
+  const message = '步骤设置不对：「强度」不能大于 1'
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: false, code: 'invalid_args', message, rev: 1 })
   await setSteps(store, 'p', [step('bad')])
   expect(toast).toHaveBeenCalledWith(message)

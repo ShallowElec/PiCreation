@@ -427,7 +427,7 @@ const BRINGS: [Kind, string, string?][] = [
   ['editSteps', '编辑步骤'],
   ['sites', '模型网站', 'sites'],
   ['agentTools', 'Agent 工具'],
-  ['agentProviders', 'Agent 提供方'],
+  ['agentProviders', 'Agent 提供商'],
   ['components', '运行环境', 'engine'],
   ['pythonEnvs', 'Python 运行环境', 'engine'],
   ['mirrors', '下载源', 'network'],

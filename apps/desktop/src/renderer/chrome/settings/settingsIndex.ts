@@ -205,8 +205,8 @@ export const SETTINGS = {
   // A model belongs to its provider, so the provider goes back with its model.
   agentProvider: {
     section: 'agent',
-    label: '提供方',
-    note: '选自动时，使用第一个已登录的提供方。',
+    label: '提供商',
+    note: '选自动时，使用第一个已登录的提供商。',
     synonyms: ['Agent', '登录'],
     names: (s) => agentProviders(s).map((p) => p.name),
     ...agent('provider', 'model'),

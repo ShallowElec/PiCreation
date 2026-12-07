@@ -50,8 +50,8 @@ test('a first run with nothing installed makes no picture, and a new picture say
     const card = window.locator('.draft-card')
     // Waits out the plugins starting, while which a picture asked for waits for its backend. The run button says what
     // it lacks, and at length where to get it.
-    const blocked = card.getByRole('button', { name: '还没有可用的模型：请在「引擎与平台」中安装引擎，或接入云端平台' })
-    await expect(blocked).toHaveText('添加模型')
+    const blocked = card.getByRole('button', { name: '未安装：没有能运行的模型' })
+    await expect(blocked).toHaveText('未安装')
     // Enter, as the run button, goes where a model comes from rather than make a picture nothing can run.
     await window.keyboard.type('雾中灯塔')
     await window.keyboard.press('Enter')
@@ -76,7 +76,7 @@ test('a first run makes no picture until a platform key is pasted on the star ma
     await expect(map.getByRole('heading', { name: '怎样开始画第一张图？' })).toBeVisible()
     // Beside the map, which lets a double-click through to the canvas there.
     await draftAt(window, [0.12, 0.5])
-    await expect(window.locator('.draft-card .card2d-warn')).toHaveText('添加模型')
+    await expect(window.locator('.draft-card .card2d-warn')).toHaveText('未安装')
     await window.keyboard.press('Escape')
     await expect(window.locator('.node')).toHaveCount(0)
 
@@ -105,7 +105,7 @@ test('the first run opens the sample board as a project of its own, its pictures
     const window = await app.firstWindow()
     await window.getByRole('region', { name: '开始使用' }).getByRole('button', { name: '打开示例项目' }).click()
     // The page loads anew with the board.
-    await expect(window.getByText('已导入「示例画板」')).toBeVisible()
+    await expect(window.getByText('已导入「示例项目」')).toBeVisible()
     for (const name of SAMPLE_PICTURES) await expect(node(window, name)).toBeVisible()
     await expect(window.locator('.node')).toHaveCount(SAMPLE_PICTURES.length)
   } finally {
@@ -208,7 +208,7 @@ test('an empty canvas that can make pictures offers 从这里开始, whose 新�
   try {
     const window = await app.firstWindow()
     const starters = window.getByRole('region', { name: '从这里开始' })
-    for (const name of [/^新图片$/, /^新视频/, /^文本$/, /^导入图片…$/, /^添加节点/, /^打开示例画板$/])
+    for (const name of [/^新图片$/, /^新视频/, /^文本$/, /^导入图片…$/, /^添加节点/, /^打开示例项目$/])
       await expect(starters.getByRole('button', { name })).toBeVisible()
     await starters.getByRole('button', { name: '新图片', exact: true }).click()
     await expect(window.locator('.draft-card .card2d-field')).toBeFocused()
@@ -218,7 +218,7 @@ test('an empty canvas that can make pictures offers 从这里开始, whose 新�
   }
 })
 
-test('打开示例画板 on the empty canvas opens the sample board, and what it lacks shows clear of the tool rail', async () => {
+test('打开示例项目 on the empty canvas opens the sample board, and what it lacks shows clear of the tool rail', async () => {
   const home = newHome()
   mkdirSync(join(home, 'user-data'))
   // As the first run's sample board test: no model page to read.
@@ -226,9 +226,9 @@ test('打开示例画板 on the empty canvas opens the sample board, and what it
   const app = await launch(home)
   try {
     const window = await app.firstWindow()
-    await window.getByRole('region', { name: '从这里开始' }).getByRole('button', { name: '打开示例画板' }).click()
+    await window.getByRole('region', { name: '从这里开始' }).getByRole('button', { name: '打开示例项目' }).click()
     await expect(window.locator('.node')).toHaveCount(SAMPLE_PICTURES.length)
-    await expect(window.getByText('已导入「示例画板」')).toBeVisible()
+    await expect(window.getByText('已导入「示例项目」')).toBeVisible()
     const notice = await window.locator('.import-notice').boundingBox()
     const rail = await window.getByRole('navigation', { name: '工具' }).boundingBox()
     expect(notice && rail && notice.x >= rail.x + rail.width).toBe(true)

@@ -136,10 +136,10 @@ describe('connectBlocker', () => {
   const three = doc([picture('a'), picture('b'), picture('c'), picture('photo', { recipe: null })], [['a', 'b', 'init']])
   it.each([
     ['a picture to itself', 'a', 'a', 'reference' as Role, '不能连到自己'],
-    ['into an imported picture', 'a', 'photo', 'reference' as Role, '导入的图不能有输入'],
+    ['into an imported picture', 'a', 'photo', 'reference' as Role, '导入的图片不能有输入'],
     ['the same pair twice', 'a', 'b', 'reference' as Role, '已经连过了'],
     ['back into its own source', 'b', 'a', 'reference' as Role, '会连成一个圈'],
-    ['a new picture into an imported one', null, 'photo', 'reference' as Role, '导入的图不能有输入'],
+    ['a new picture into an imported one', null, 'photo', 'reference' as Role, '导入的图片不能有输入'],
   ])('refuses %s', (_, from, to, role, reason) => {
     expect(connectBlocker(three, from, to, role)).toBe(reason)
   })
@@ -298,8 +298,8 @@ describe('modelBlocker', () => {
   it.each<[string, string, Role[], string | null]>([
     ['nothing for a model without inputs', 'flux', [], null],
     ['nothing for a model that takes every input', 'xl', ['init', 'control'], null],
-    ['the first input a model cannot take', 'flux', ['reference', 'init'], '当前模型用不了参考图（需要一个编辑用的 LoRA）'],
-    ['a layout for a model whose own backend has no control adapter', 'cloud', ['control'], '当前模型没有构图用的控制适配器'],
+    ['the first input a model cannot take', 'flux', ['reference', 'init'], '当前模型不支持参考图：需要编辑 LoRA'],
+    ['a layout for a model whose own backend has no control adapter', 'cloud', ['control'], '当前模型没有可用的 ControlNet'],
   ])('says %s', (_, model, roles, reason) => {
     expect(modelBlocker(two, model, roles)).toBe(reason)
   })
@@ -452,18 +452,18 @@ describe('money', () => {
 
 describe('runBlocker', () => {
   it.each([
-    ['an imported picture', doc([picture('a', { recipe: null })]), '导入的图不需要生成'],
-    ['a picture with no description', doc([picture('a', { recipe: { ...recipe, prompt: '  ' } })]), '还没有描述'],
+    ['an imported picture', doc([picture('a', { recipe: null })]), '导入的图片不需要生成'],
+    ['a picture with no description', doc([picture('a', { recipe: { ...recipe, prompt: '  ' } })]), '还没有提示词'],
     [
       'a picture whose input has no picture yet',
       doc([picture('src', { results: 0 }), picture('a')], [['src', 'a', 'reference']]),
-      '输入「src」还没有图',
+      '输入「src」还没有图片',
     ],
-    ['a node that is gone', emptyDocument(), '这不是一张图'],
+    ['a node that is gone', emptyDocument(), '这不是图片'],
     [
       'a video with a picture to redraw, connected while it made pictures',
       doc([picture('src'), picture('a', { recipe: { ...recipe, output: 'video' } })], [['src', 'a', 'init']]),
-      '输入「src」作为底图不适用于视频，请改接或断开',
+      '「src」不能作视频的底图：改接或断开',
     ],
   ])('keeps %s from running', (_, d, reason) => {
     expect(runBlocker(d, 'a')).toBe(reason)
@@ -507,7 +507,7 @@ describe('a text feeding a picture’s description', () => {
     ['a picture into a description', 'a', 'b', PROMPT, '只有文本能接到这里'],
     ['a dropped picture into a description', null, 'b', PROMPT, '只有文本能接到这里'],
     ['a text into another text', 't', 'u', PROMPT, '文本只能接到图片上'],
-    ['a text into an imported picture', 'u', 'photo', PROMPT, '导入的图不能有输入'],
+    ['a text into an imported picture', 'u', 'photo', PROMPT, '导入的图片不能有输入'],
     ['a second text into one description, which replaces the first', 'u', 'a', PROMPT, null],
     ['the same text twice', 't', 'a', PROMPT, '已经连过了'],
   ])('connecting %s', (_, from, to, socket, reason) => {

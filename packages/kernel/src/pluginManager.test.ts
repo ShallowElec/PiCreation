@@ -717,7 +717,7 @@ export function activate(context) {
 
   it('refuses a value a plugin’s setting does not take, naming the setting by its title', async () => {
     const { plugins } = await start({ picks: PICKS })
-    await expect(plugins.saveSetting('test.picks', 'workflows', join(dir, 'flows'))).rejects.toThrow(/^工作流文件夹：/)
+    await expect(plugins.saveSetting('test.picks', 'workflows', join(dir, 'flows'))).rejects.toThrow(/^「工作流文件夹」/)
   })
 
   describe('installing', () => {

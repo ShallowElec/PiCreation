@@ -16,11 +16,13 @@ it.each([
 })
 
 it.each([
-  ['the desktop app', 'desktop', false, undefined, '需要桌面应用'],
-  ['the owner, off a server', 'admin', false, undefined, '需要所有者权限'],
-  ['the server’s admin, and why', 'admin', true, '它装在服务器上', '由服务器管理员管理：它装在服务器上'],
+  ['the desktop app', 'desktop', false, undefined, '需桌面版'],
+  ['the owner, off a server', 'admin', false, undefined, '仅所有者'],
+  ['the server’s admin', 'admin', true, undefined, '无权限：由服务器管理员管理'],
+  ['the server’s admin, and why', 'admin', true, '它装在服务器上', '无权限：它装在服务器上'],
+  ['a project shared to be looked at only', 'viewer', false, '不能清理这个项目的文件', '仅查看：不能清理这个项目的文件'],
 ] as const)(
-  'a control that cannot be used here is marked as needing %s, in its tip and to a screen reader',
+  'a control that cannot be used here is marked with the word of its state, %s, and why in its tip and to a screen reader',
   (_, reason, server, why, tip) => {
     const html = renderToStaticMarkup(
       <OnServer value={server}>
@@ -30,8 +32,9 @@ it.each([
       </OnServer>,
     )
     expect(html).toContain('aria-disabled="true"')
+    expect(html).toContain('aria-label="下载"')
     expect(html).toContain(`data-tip="${tip}"`)
     expect(html).toContain(`aria-description="${tip}"`)
-    expect(html).toContain('下载')
+    expect(html).toContain(`<span class="unavailable-word">${tip.split('：')[0]}</span>`)
   },
 )

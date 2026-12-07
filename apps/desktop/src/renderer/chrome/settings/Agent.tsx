@@ -38,7 +38,7 @@ function LoginState({ p }: { p: AgentProvider }) {
 
 /** Who pays for a provider's requests. */
 const billingNote = (p: AgentProvider): string =>
-  p.billing === 'plan' ? `使用你的 ${p.name} 套餐，不另收费` : '按提供方的价格计费，花费计入项目'
+  p.billing === 'plan' ? `使用你的 ${p.name} 套餐，不另收费` : '按提供商的价格计费，花费计入项目'
 
 /** The login buttons of a provider, one per method it offers, each naming its method, so the list shows how each logs in. */
 export function loginButtons(p: AgentProvider): { type: AgentProvider['auth'][number]; label: string }[] {
@@ -71,10 +71,10 @@ export function providerInUse(providers: readonly AgentProvider[], prefs: AgentP
 export function modelNote(providers: readonly AgentProvider[], prefs: AgentPreferences): string {
   const inUse = providerInUse(providers, prefs)
   if (inUse === undefined)
-    return prefs.provider === null ? '登录一个提供方后即可选择模型。' : `提供方 ${prefs.provider} 不可用，改选其他提供方或「自动」。`
+    return prefs.provider === null ? '登录一个提供商后即可选择模型。' : `提供商 ${prefs.provider} 不可用，改选其他提供商或「自动」。`
   if (inUse.loggedIn === null) return `${inUse.name} 尚未登录，登录后即可使用。`
   if (noLatest(inUse, prefs)) return '列表中没有可作为最新的模型，对话会失败。请从列表中选一个模型。'
-  return '选最新时，提供方推出新版本后自动改用新版本。'
+  return '选最新时，提供商推出新版本后自动改用新版本。'
 }
 
 /** Whether a turn would ask for the newest model while the provider's list has none: the kernel then fails the turn. */
@@ -112,13 +112,13 @@ export function Agent({ store }: { store: Store }) {
   const inUse = providerInUse(providers, prefs)
   return (
     <>
-      <Group title="模型提供方" note="登录信息加密保存在本机的数据文件夹中，不写入项目和偏好设置。">
+      <Group title="模型提供商" note="登录信息加密保存在本机的数据文件夹中，不写入项目和偏好设置。">
         {providers.length === 0 ? (
-          <Row label="没有可用的提供方" note="提供登录的插件均已停用，可在「插件」中启用。" />
+          <Row label="没有可用的提供商" note="提供登录的插件均已停用，可在「插件」中启用。" />
         ) : (
           <>
             <div className="provider-filter">
-              <SearchField label="搜索提供方" placeholder="搜索提供方" value={query} onChange={setQuery} />
+              <SearchField label="搜索提供商" placeholder="搜索提供商" value={query} onChange={setQuery} />
             </div>
             {listedProviders(providers, query).map((p) => (
               <Row key={p.id} label={p.name} note={billingNote(p)}>

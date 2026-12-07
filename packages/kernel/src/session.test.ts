@@ -484,7 +484,7 @@ describe('Session', () => {
       },
       undefined,
     )
-    expect(outcome).toMatchObject({ ok: false, message: expect.stringContaining('视图的参数不对：w') })
+    expect(outcome).toMatchObject({ ok: false, message: expect.stringContaining('视图的参数不对：「w」') })
     expect(session.bus.document.nodes).toEqual({})
   })
 

@@ -210,7 +210,7 @@ export class Kernels {
   async rename(project: string, name: string): Promise<boolean> {
     const kernel = this.#kernels.get(project)
     if (!kernel || kernel.state.phase === 'failed') return false
-    if (kernel.state.phase === 'starting') throw new KernelError('refused', '这个项目正在打开，请稍后再试')
+    if (kernel.state.phase === 'starting') throw new KernelError('refused', '这个项目正在打开：稍后再试')
     const id = this.#next++
     await new Promise<void>((resolve, reject) => {
       kernel.waiting.set(id, { resolve, reject })

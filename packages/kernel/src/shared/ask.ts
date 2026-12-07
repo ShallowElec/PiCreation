@@ -4,6 +4,7 @@
  */
 import type { Effect } from '@picreation/core'
 import type { Cost, Field } from '@picreation/plugin-api'
+import { MUST } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
 import type { Scope } from './auth'
 
@@ -77,21 +78,21 @@ export const askReplySchema = z.discriminatedUnion('action', [
 
 export type AskReply = z.infer<typeof askReplySchema>
 
-/** The problem with one value, or null when the field takes it. */
+/** The problem with one value, in the words `explainIssues` says it in, or null when the field takes it. */
 function problem(field: AskField, value: unknown): string | null {
   switch (field.type) {
     case 'text':
     case 'secret':
-      return typeof value === 'string' ? null : '要填文字'
+      return typeof value === 'string' ? null : MUST.text
     case 'boolean':
-      return typeof value === 'boolean' ? null : '要选是或否'
+      return typeof value === 'boolean' ? null : MUST.boolean
     case 'choice':
-      return field.options.some((o) => o.value === value) ? null : '要从选项里选一个'
+      return field.options.some((o) => o.value === value) ? null : MUST.choice
     case 'number':
-      if (typeof value !== 'number' || !Number.isFinite(value)) return '要填数字'
-      if (field.integer && !Number.isInteger(value)) return '要填整数'
-      if (field.min !== undefined && value < field.min) return `不能小于 ${field.min}`
-      if (field.max !== undefined && value > field.max) return `不能大于 ${field.max}`
+      if (typeof value !== 'number' || !Number.isFinite(value)) return MUST.number
+      if (field.integer && !Number.isInteger(value)) return MUST.integer
+      if (field.min !== undefined && value < field.min) return MUST.atLeast(field.min)
+      if (field.max !== undefined && value > field.max) return MUST.atMost(field.max)
       return null
   }
 }
@@ -110,7 +111,7 @@ export function validateAnswer(
   const checked: AskValues = {}
   for (const [key, field] of Object.entries(fields)) {
     const value = Object.hasOwn(values, key) ? values[key] : 'default' in field ? field.default : undefined
-    if (value === undefined) return { ok: false, error: `「${field.title}」还没有填` }
+    if (value === undefined) return { ok: false, error: `「${field.title}」${MUST.fill}` }
     const wrong = problem(field, value)
     if (wrong) return { ok: false, error: `「${field.title}」${wrong}` }
     checked[key] = value as string | number | boolean

@@ -55,7 +55,7 @@ export class Devices {
    * has `DEVICE_LIMIT` devices already, checked before anything is written.
    */
   async add(account: string, name: string, kind: DeviceKind, address: string): Promise<{ device: Device; token: string }> {
-    if (this.of(account).length >= DEVICE_LIMIT) throw new KernelError('refused', `设备已达 ${DEVICE_LIMIT} 台，请先移除一台`)
+    if (this.of(account).length >= DEVICE_LIMIT) throw new KernelError('refused', `设备已达 ${DEVICE_LIMIT} 台：先移除一台`)
     const now = Date.now()
     const id = randomBytes(8).toString('hex')
     const secret = randomBytes(32).toString('base64url')

@@ -13,7 +13,7 @@ const REPORTS: { [T in KernelReport['type']]: Extract<KernelReport, { type: T }>
   busy: { type: 'busy', runs: 2, turns: 1 },
   shares: { type: 'shares', ids: ['k3J9xQ2bLm0p'] },
   ask: { type: 'ask', id: 5, ask: { op: 'patch', account: '0123456789abcdef', patch: { lastProject: '/srv/p' } } },
-  answer: { type: 'answer', id: 6, error: { code: 'refused', message: '这个项目正在打开，请稍后再试' } },
+  answer: { type: 'answer', id: 6, error: { code: 'refused', message: '这个项目正在打开：稍后再试' } },
 }
 const ANSWERS: { [T in ShellMessage['type']]: Extract<ShellMessage, { type: T }>[] } = {
   shutdown: [{ type: 'shutdown' }, { type: 'shutdown', closed: '阿明 删除了这个项目' }],

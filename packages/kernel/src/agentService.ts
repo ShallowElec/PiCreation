@@ -39,7 +39,7 @@ const RECEIPTS = 20
 /** How much of the prompt names the turn in the undo history. */
 const LABEL_LENGTH = 20
 const THINKING = '思考中'
-const NO_PROVIDER = '先在「设置 › Agent」中登录模型提供方'
+const NO_PROVIDER = '先在「设置 › Agent」中登录模型提供商'
 const TAKEN = '这个页面上正在运行另一个令牌的 Agent'
 const CAPPED = '这一轮的花费到了上限，已经停下。已经开始的生成会继续完成。'
 /** The questions a turn puts to its page, which go with the turn when it stops. */

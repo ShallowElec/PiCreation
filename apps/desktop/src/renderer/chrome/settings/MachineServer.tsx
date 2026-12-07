@@ -161,7 +161,7 @@ export function MachineServer({ m }: { m: MachineInfo }) {
             </IconButton>
           )
         ) : (
-          <Unavailable look="icon-button" label="邀请">
+          <Unavailable look="icon-button" label="邀请" why="浏览器无法登录这台服务器">
             <People />
           </Unavailable>
         )}

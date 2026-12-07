@@ -181,7 +181,7 @@ export function memberHandlers(o: MembersOptions): Omit<GatewayHandlers, Sharing
     'members.invite': async (given) => {
       // Control characters would break the lines a member's name is shown in.
       const name = given.replace(/\p{C}/gu, ' ').trim()
-      if (!name) throw new KernelError('invalid', '请写上成员的名字')
+      if (!name) throw new KernelError('invalid', '成员的名字还没有填')
       const account = await accounts.add(name, 'member')
       await mkdir(join(o.root, 'people', account.id), { recursive: true })
       const made = await invite(account)

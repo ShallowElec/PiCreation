@@ -75,7 +75,9 @@ export function About({ store }: { store: Store }) {
         // with its source. The row stays, so that updating is seen to be the desktop app's.
         <Group title="软件更新">
           <Row label="更新状态">
-            <Unavailable look="link">检查更新</Unavailable>
+            <Unavailable look="link" why="网页版随 PiCreation 一起更新">
+              检查更新
+            </Unavailable>
           </Row>
         </Group>
       )}

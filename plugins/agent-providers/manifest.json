@@ -1,10 +1,10 @@
 {
   "schemaVersion": 2,
   "id": "picreation.agent-providers",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "Apache-2.0",
   "name": "Agent 登录方式",
-  "description": "内置 Agent 可以使用的模型提供方，以及每家的登录方式。",
+  "description": "内置 Agent 可以使用的模型提供商，以及每家的登录方式。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/agent-providers",
   "engines": { "@picreation/plugin-api": "^0.6.0" },
