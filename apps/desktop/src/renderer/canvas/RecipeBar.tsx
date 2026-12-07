@@ -316,7 +316,7 @@ export function Rename({ name, mayEdit, rename }: { name: string; mayEdit: boole
   const [renaming, setRenaming] = useState(false)
   if (!renaming)
     return (
-      <span className="name" onDoubleClick={mayEdit ? () => setRenaming(true) : undefined} title={mayEdit ? '双击改名' : undefined}>
+      <span className="name" onDoubleClick={mayEdit ? () => setRenaming(true) : undefined} data-tip={mayEdit ? '双击改名' : undefined}>
         {name}
       </span>
     )
