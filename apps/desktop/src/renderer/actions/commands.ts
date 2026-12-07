@@ -21,12 +21,15 @@ import { assetsOf, placed, type Copied } from '../canvas/clipboard'
 import { noteSent, type Store } from '../store'
 import { toast } from '../toast'
 
-/** The kernel's refusals of what a write leaves that are worded for the user: a picture's params, its steps' settings. */
-const WORDED = ['图的参数不对', '步骤设置不对']
+/**
+ * The kernel's refusals of what a write leaves that are worded for the user, by their opening: a node's params, named
+ * by its type (`invalidParams`), and a picture's steps' settings (`invalidSettings`).
+ */
+const WORDED = /^[^：]*(参数|设置)无效：/
 
 /** A failure in words for the user; the core's own messages are for developers and stay in the log. */
 function explain(outcome: Extract<Outcome, { ok: false }>): string {
-  if (outcome.code === 'invalid_args' && WORDED.some((start) => outcome.message.startsWith(start))) return outcome.message
+  if (outcome.code === 'invalid_args' && WORDED.test(outcome.message)) return outcome.message
   if (outcome.code === 'stale') return '项目刚被改过，请再试一次'
   if (outcome.code === 'denied') return `没有权限：${outcome.message}`
   console.warn('[command]', outcome.code, outcome.message)

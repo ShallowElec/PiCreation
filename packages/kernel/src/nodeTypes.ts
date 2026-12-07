@@ -8,7 +8,7 @@ import type { Change, EdgeRecord, NodeRecord, ProjectDocument } from '@picreatio
 import { explainIssues } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
 import type { Contribution } from './shared/api'
-import { APP, typeOf } from './shared/nodeTypes'
+import { APP, invalidParams, typeOf } from './shared/nodeTypes'
 
 export interface NodeTypeDef {
   type: string
@@ -60,7 +60,7 @@ export class NodeTypes {
     if (at < def.version && def.migrate) return `这个${def.name}的参数还是旧版本的`
     const parsed = def.params.safeParse(node.params)
     if (parsed.success) return null
-    return `${def.name}的参数不对：${explainIssues({ issues: parsed.error.issues.slice(0, 1) })}`
+    return invalidParams(def.name, explainIssues({ issues: parsed.error.issues.slice(0, 1) }))
   }
 
   /**

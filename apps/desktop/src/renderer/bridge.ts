@@ -17,7 +17,10 @@ export async function answer(res: Response): Promise<unknown> {
   if (!res.ok) {
     const { error, code } = (body ?? {}) as { error?: string; code?: ErrorCode | typeof PAUSED_CODE }
     if (code === PAUSED_CODE) tell('paused')
-    throw new KernelError(code === PAUSED_CODE ? 'unavailable' : (code ?? 'internal'), error ?? `内核没有答应（${res.status}）`)
+    throw new KernelError(
+      code === PAUSED_CODE ? 'unavailable' : (code ?? 'internal'),
+      error ?? `PiCreation 出错，请重试（状态码 ${res.status}）`,
+    )
   }
   return body
 }
@@ -191,7 +194,7 @@ const CUT_OFF = new Set([502, 503, 504, 524])
 /** `fetch`, where a proxy's `CUT_OFF` answer fails the request as a lost connection does. */
 async function fromGateway(url: string, init?: RequestInit): Promise<Response> {
   const res = await fetch(url, init)
-  if (CUT_OFF.has(res.status)) throw new KernelError('unavailable', `上传被中断（${res.status}）`)
+  if (CUT_OFF.has(res.status)) throw new KernelError('unavailable', `上传失败，请重试（状态码 ${res.status}）`)
   return res
 }
 
@@ -281,8 +284,7 @@ export function onConnection(listener: (state: Connection) => void): void {
  */
 export async function start(): Promise<void> {
   const hello = (await answer(await fetch('hello'))) as Hello
-  if (hello.protocol !== PROTOCOL)
-    throw new Error(`这个页面和内核 ${hello.version} 不匹配（协议 ${PROTOCOL} 对 ${hello.protocol}），请刷新页面`)
+  if (hello.protocol !== PROTOCOL) throw new Error(`页面版本过旧，请刷新（PiCreation ${hello.version}）`)
   await new Promise<void>((resolve) => {
     opened = resolve
     listen()

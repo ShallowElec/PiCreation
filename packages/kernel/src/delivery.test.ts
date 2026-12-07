@@ -184,7 +184,7 @@ describe('made pictures', () => {
     await done
     const result = readImage((await kernel.session()).document.nodes[id])?.results[0]
     const info = await kernel.pictureInfo(result?.asset ?? '')
-    expect(info).toMatchObject({ importer: 'PiCreation 配方', recipe: { ...made, seed: 42 } })
+    expect(info).toMatchObject({ importer: 'PiCreation 生成参数', recipe: { ...made, seed: 42 } })
   })
 })
 
@@ -329,7 +329,7 @@ describe('recipe files', () => {
 
   it.each([
     ['text that is not JSON', 'not json', /不是 JSON/],
-    ['another kind of file', JSON.stringify({ app: 'PiCreation', kind: 'project' }), /不是可用的配方文件/],
+    ['another kind of file', JSON.stringify({ app: 'PiCreation', kind: 'project' }), /不是可用的参数文件/],
     [
       'an input from a picture the file does not have',
       JSON.stringify({
@@ -370,7 +370,7 @@ describe('recipe files', () => {
           },
         ],
       }),
-      /^这不是可用的配方文件：「图片 › 第 1 项 › 配方 › 步数」不能大于 200$/,
+      /^这不是可用的参数文件：「图片 › 第 1 项 › 生成参数 › 步数」不能大于 200$/,
     ],
   ])('refuse %s', (_, text, message) => {
     expect(importRecipes(text, { x: 0, y: 0 })).toMatch(message)

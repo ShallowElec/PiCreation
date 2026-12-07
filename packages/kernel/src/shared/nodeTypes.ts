@@ -13,3 +13,6 @@ export const typeOf = (entry: Pick<Contribution<'nodeTypes'>, 'plugin' | 'id'>):
 
 /** The plugin a type belongs to: what comes before its slash, or the whole type when it has none. */
 export const pluginOf = (type: string): string => type.split('/')[0] ?? type
+
+/** Why a node's params cannot be stored, in the words the page shows as they are: its type's name and the first issue. */
+export const invalidParams = (name: string, why: string): string => `${name}参数无效：${why}`

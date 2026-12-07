@@ -270,7 +270,7 @@ test('a picture keeps a step whose plugin was removed, shown as a missing-plugin
     await window.getByRole('button', { name: '未安装', exact: true }).click()
     const panel = window.locator('.step-panel')
     await expect(panel).toContainText('插件「test.steps」，安装后恢复')
-    await expect(panel.locator('.bar-status')).toHaveText('缺少插件 test.steps')
+    await expect(panel.locator('.bar-status')).toHaveText('插件「test.steps」未安装')
     // A test's kernel has no signed catalog to install from, so the card says so instead of offering to install.
     await expect(panel).toContainText('还没有读到插件目录')
     await expect(panel.getByRole('button', { name: '安装', exact: true })).toHaveCount(0)

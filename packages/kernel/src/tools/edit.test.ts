@@ -399,8 +399,8 @@ describe('edit tools', () => {
   })
 
   it.each([
-    ['too wide a picture', 'create_pictures', { pictures: [{ prompt: '灯塔', width: 9000 }] }, '图片的参数不对'],
-    ['too many per run', 'edit_recipes', { items: ['p1'], count: 9 }, '图片的参数不对'],
+    ['too wide a picture', 'create_pictures', { pictures: [{ prompt: '灯塔', width: 9000 }] }, '图片参数无效'],
+    ['too many per run', 'edit_recipes', { items: ['p1'], count: 9 }, '图片参数无效'],
     ['a model there is not', 'create_pictures', { pictures: [{ prompt: '灯塔', model: 'nope' }] }, 'There is no model nope'],
     ['a line the model cannot take', 'connect', { links: [{ from: 'p1', to: 'p2', role: 'control' }] }, 'cannot feed p2 as control'],
     ['a strength on a line that has none', 'connect', { links: [{ from: 'p2', to: 'p1', role: 'reference', strength: 0.5 }] }, 'has none'],

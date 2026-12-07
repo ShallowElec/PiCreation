@@ -453,7 +453,7 @@ export class Session {
         },
       })
       const mask = made?.outputs.find((o) => o.kind === 'image')
-      if (!mask) throw new Error('引擎没有返回物体遮罩')
+      if (!mask) throw new Error('引擎没有返回物体蒙版')
       return await this.project.putAsset(await grayMask(mask.file, width, height))
     } finally {
       await rm(dir, { recursive: true, force: true })

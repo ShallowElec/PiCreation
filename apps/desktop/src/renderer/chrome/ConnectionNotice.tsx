@@ -12,7 +12,7 @@ export function ConnectionNotice({ online, paused }: { online: boolean; paused: 
         </button>
       </p>
     )
-  if (!online) return <p className="offline">与内核的连接断开了，正在重连…</p>
+  if (!online) return <p className="offline">连接已断开，正在重连…</p>
   return null
 }
 

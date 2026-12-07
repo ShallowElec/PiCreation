@@ -66,7 +66,7 @@ export function LogPanel({ store, source: only = '' }: { store: Store; source?: 
     return stop
   }, [])
 
-  const nameOf = (id: string) => (id === 'kernel' ? '内核' : (plugins.find((p) => p.id === id)?.name ?? id))
+  const nameOf = (id: string) => (id === 'kernel' ? 'PiCreation' : (plugins.find((p) => p.id === id)?.name ?? id))
   // The one it was opened for is a choice before it has said anything, so the filter shows what it is set to.
   const sources = [...new Set([...(only ? [only] : []), ...entries.map((e) => e.source)])]
   const shown = entries.filter((e) => shows(levels, e) && (!source || e.source === source))
@@ -126,7 +126,7 @@ export function LogPanel({ store, source: only = '' }: { store: Store; source?: 
           atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < END_SLACK
         }}
       >
-        {shown.length === 0 && <p className="quiet">{entries.length ? '没有符合筛选条件的日志。' : '暂无日志。'}</p>}
+        {shown.length === 0 && <p className="quiet">{entries.length ? '没有符合条件的日志' : '暂无日志'}</p>}
         {shown.map((e) => (
           <div key={e.seq} className={`log-line ${e.level}`}>
             <time>{clock(e.time)}</time>

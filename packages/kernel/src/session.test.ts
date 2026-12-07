@@ -444,7 +444,7 @@ describe('Session', () => {
     const { session, create } = await open()
     const id = create(params())
     const outcome = session.execute({ command, args: args(id) }, undefined)
-    expect(outcome).toMatchObject({ ok: false, message: expect.stringContaining('图片的参数不对') })
+    expect(outcome).toMatchObject({ ok: false, message: expect.stringContaining('图片参数无效') })
     expect(readImage(session.bus.document.nodes[id])).not.toBeNull()
   })
 
@@ -452,7 +452,7 @@ describe('Session', () => {
     const { session, create } = await open()
     const id = create(params())
     const outcome = session.bus.execute({ command: 'node.setParams', args: { id, params: { size: 0 } }, actor: 'agent:a' })
-    expect(outcome).toMatchObject({ ok: false, code: 'invalid_args', message: expect.stringContaining('图片的参数不对') })
+    expect(outcome).toMatchObject({ ok: false, code: 'invalid_args', message: expect.stringContaining('图片参数无效') })
   })
 
   it('opens a project with its nodes raised once to the versions of their types', async () => {
@@ -484,7 +484,7 @@ describe('Session', () => {
       },
       undefined,
     )
-    expect(outcome).toMatchObject({ ok: false, message: expect.stringContaining('视图的参数不对：「w」') })
+    expect(outcome).toMatchObject({ ok: false, message: expect.stringContaining('视图参数无效：「w」') })
     expect(session.bus.document.nodes).toEqual({})
   })
 
@@ -870,7 +870,7 @@ describe('Session', () => {
     })
 
     describe('saved', () => {
-      const TOO_BRIGHT = '步骤设置不对：亮度：太大'
+      const TOO_BRIGHT = '步骤设置无效：亮度：太大'
       /**
        * A session whose steps refuse a brightness over 1, with picture `id` holding step `kept`, too bright, saved before
        * its plugin refused that, which must not hold up later edits.
@@ -959,7 +959,7 @@ describe('Session', () => {
     it('refuses steps that are not steps, as for any picture params', async () => {
       const { session, id } = await edited([])
       const outcome = session.execute({ command: 'image.setSteps', args: { id, steps: [{ id: 'x', on: true, kind: 'blur' }] } }, undefined)
-      expect(outcome).toMatchObject({ ok: false, message: expect.stringContaining('图片的参数不对') })
+      expect(outcome).toMatchObject({ ok: false, message: expect.stringContaining('图片参数无效') })
     })
 
     it('runs only the steps out of date, each reading the output of the one before', async () => {
