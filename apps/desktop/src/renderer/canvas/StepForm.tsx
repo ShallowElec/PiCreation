@@ -15,7 +15,7 @@ import { Chip as Badge } from '../ui/labels'
 import { PlaceChoice, TaskModelChoice } from './CardControls'
 import { Chip, Choice, Field, NumberField, Slider, Text } from './controls'
 import { MaskPanel } from './MaskTool'
-import { placeName } from './ModelPicker'
+import { placeName, taskRows } from './ModelPicker'
 import { trimClock, type Trim } from './TrimBar'
 
 type Settings = Record<string, unknown>
@@ -191,20 +191,21 @@ function StepField({
       )
     case 'model': {
       const id = typeof value === 'string' ? value : ''
-      // A model listed once for each backend that offers it is one model to choose.
-      const able = [...new Map(models.models.filter((m) => m.capabilities.includes(f.task)).map((m) => [m.id, m.name])).values()]
+      const able = taskRows(models, f.task)
       const name = id ? (models.models.find((m) => m.id === id)?.name ?? id) : '自动'
       const at = id ? placeOf(models, id) : undefined
+      // With one model able to run it, or none, and that one or 自动 kept, there is nothing to choose; a model kept that
+      // is no longer offered keeps the menu, to go to the one that can run it or back to 自动.
+      const fixed = able.length <= 1 && (id === '' || id === able[0]?.model.id)
       return (
         <>
           <Field label={f.title}>
-            {able.length > 1 ? (
+            {fixed ? (
+              <Badge icon={<Models />}>{id ? name : (able[0]?.model.name ?? name)}</Badge>
+            ) : (
               <Chip label={name} title={`${f.title}：${name}`} wide>
                 {(close) => <TaskModelChoice store={store} task={f.task} model={id} pick={onChange} close={close} />}
               </Chip>
-            ) : (
-              // With one model able to run it, or none, there is nothing to choose: the chip only says which runs it.
-              <Badge icon={<Models />}>{id ? name : (able[0] ?? name)}</Badge>
             )}
           </Field>
           {/* As on a picture, where the model runs is a choice of its own, and always says where; 自动 has none. */}
