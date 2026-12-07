@@ -99,6 +99,15 @@ function estimateText(e: Estimated | null): string | null {
 /** What a blocked run's button says in place of its estimate, by what fixes it. */
 const BLOCKED: Record<PlaceBlocker['fix'], string> = { choose: '选择运行位置', key: '填密钥', engine: '引擎未启动' }
 
+/** Opens picture `id`'s 运行于 chooser in the inspector: the panel unfolds if folded, and its 模型 section with it. */
+export function choosePlace(store: Store, id: string): void {
+  store.set({
+    inspectorFolded: false,
+    foldedSections: store.state.foldedSections.filter((n) => n !== '模型'),
+    choosingPlace: id,
+  })
+}
+
 /**
  * What every way a card runs its picture does, its run button, Enter in its prompt and 重试 alike: it runs, or, while
  * where the picture runs keeps it from running, goes to what fixes that: the 运行于 chooser, which `choose` opens, or the

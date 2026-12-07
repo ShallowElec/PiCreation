@@ -31,7 +31,7 @@ import * as icon from '../icons'
 import { modelTitle } from '../labels'
 import { CountBadge } from '../ui/labels'
 import type { Rect } from './camera'
-import { CancelRun, RunGo, runOrFix, type CardActions } from './CardControls'
+import { CancelRun, choosePlace, RunGo, runOrFix, type CardActions } from './CardControls'
 import { diffChips, diffLine, diffName, differences, type DiffKind } from './differences'
 import type { StepKinds } from './EditLayer'
 import { Clip } from './ImageNode'
@@ -218,8 +218,8 @@ function DiffChips({ store, doc, p, index }: { store: Store; doc: ProjectDocumen
 
 /**
  * The run button of picture `id` in its focus view, under the picture as on its card, and the only one of the view: the
- * inspector's foot says only what a run takes. ✕ cancels a run under way. 运行于 is chosen in the inspector's 模型
- * section, which a run that waits on that unfolds.
+ * inspector's foot says only what a run takes. ✕ cancels a run under way. A run that waits on where it runs opens the
+ * inspector's 运行于 chooser, as the inspector's own button did.
  */
 function FocusRun({
   store,
@@ -241,7 +241,6 @@ function FocusRun({
   if (!p?.recipe || !mayRun) return null
   if (run?.state === 'running' || run?.state === 'queued') return <CancelRun id={id} actions={actions} />
   const roles = inputEdges(doc, id).map((e) => e.role)
-  const unfold = () => store.set({ foldedSections: store.state.foldedSections.filter((n) => n !== '模型') })
   return (
     <RunGo
       store={store}
@@ -251,7 +250,7 @@ function FocusRun({
       run={run}
       freshness={freshness(doc, id)}
       others={othersOf(also, p.recipe, backend, roles)}
-      go={() => runOrFix(store, id, actions, unfold)}
+      go={() => runOrFix(store, id, actions, () => choosePlace(store, id))}
     />
   )
 }

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
+import { FocusScene, useFocusView } from './FocusScene'
 import { Inspector, type Inspected } from './Inspector'
 import { NodesLayer, type Picture } from './layers/NodesLayer'
 import { CardTiers } from './lod'
@@ -152,10 +153,10 @@ it('the foot says what a run takes while the run button is on the card', async (
   expect(page.tagged('span').some((a) => a.class === 'inspector-summary') && page.text().includes('约 8 秒')).toBe(true)
 })
 
-/** Picture `n1` in the inspector, its card too small for its run button, with model `m` offered in two places, neither chosen yet. */
-function askingWhere() {
+/** Model `m` offered in two places, neither chosen yet. */
+function twoPlaces() {
   const model = { id: 'm', name: 'SDXL', tiers: [''], capabilities: ['text-to-image'] }
-  const twoPlaces = {
+  return {
     models: [
       { ...model, backend: 'a' },
       { ...model, backend: 'b' },
@@ -166,7 +167,11 @@ function askingWhere() {
     ],
     runsOn: {},
   } as unknown as BackendInfo
-  const store = storeWith([picture('n1')], [], twoPlaces)
+}
+
+/** Picture `n1` in the inspector, its card too small for its run button, its model not yet told where it runs. */
+function askingWhere() {
+  const store = storeWith([picture('n1')], [], twoPlaces())
   return { store, page: mount(inspector(store, { kind: 'picture', id: 'n1' })) }
 }
 
@@ -185,6 +190,44 @@ it('its run button opens 运行于 even with 模型 folded, unfolding it', async
   const folded = page.text().includes('运行于')
   await page.click('选择运行位置')
   expect([folded, page.text().includes('第一次用这个模型时问一次')]).toEqual([false, true])
+})
+
+it('the run button of a picture in its focus view opens 运行于 in the inspector, folded as it was', async () => {
+  const store = storeWith([picture('n1')], [], twoPlaces())
+  store.set({ inspectorFolded: true, foldedSections: ['模型'] })
+  const view = new View()
+  view.setViewport({ w: 1600, h: 1000 })
+  function Focused() {
+    const doc = store.state.doc
+    const focus = useFocusView({ store, view, doc, id: 'n1', rect: { x: 0, y: 0, w: 420, h: 315 }, inspector: true, shown: true })
+    return (
+      focus && (
+        <>
+          <FocusScene
+            store={store}
+            doc={doc}
+            focus={focus}
+            open
+            leaving={false}
+            kinds={new Map()}
+            more={none}
+            actions={actions}
+            also={undefined}
+          />
+          <Inspector
+            {...{ store, actions, picks: {}, setPicks: none, sweep: none, deselect: none }}
+            inspected={{ kind: 'picture', id: 'n1' }}
+            tiers={new CardTiers()}
+            focused
+          />
+        </>
+      )
+    )
+  }
+  const page = mount(<Focused />)
+  await page.settle()
+  await page.click('选择运行位置')
+  expect(page.text().includes('第一次用这个模型时问一次')).toBe(true)
 })
 
 it('folding the inspector leaves a tab on the edge, and the card’s ⚙ opens it again', async () => {
