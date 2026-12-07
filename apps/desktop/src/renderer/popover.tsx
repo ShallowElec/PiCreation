@@ -4,7 +4,7 @@
  * with a focused picture, a card or the cluster beside them would draw over them, and a panel that scrolls, such as the
  * inspector, would cut off the part past its edges and scroll sideways to their hidden tips.
  */
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as KeyEvent, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 
 export interface Box {
@@ -64,9 +64,17 @@ function put(element: HTMLElement, at: Placement) {
   element.style.maxHeight = `${at.height}px`
 }
 
+/** What in a menu takes the keyboard's focus. */
+const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href]'
+
 /**
  * A menu opened from `anchor`, in the top layer at `where` the window has room for it. It follows its anchor as the
- * camera or a panel's scroll moves it, and as it grows. A press outside both, or Escape, calls `close`.
+ * camera or a panel's scroll moves it, and as it grows. A press outside both, Escape, or Tab past its first or last
+ * control calls `close`.
+ *
+ * Drawn at the end of the page, it is not next in the order Tab moves in, so it takes the keyboard's focus as it opens:
+ * its search field, else the choice picked, else its first control. As it closes with the focus inside, the focus goes
+ * back to the anchor's button, from where Tab carries on along the page.
  */
 export function Popover({
   anchor,
@@ -103,6 +111,28 @@ export function Popover({
       window.removeEventListener('keydown', key, true)
     }
   }, [anchor])
+  useLayoutEffect(() => {
+    const menu = ref.current
+    const first =
+      menu?.querySelector<HTMLElement>('input[type="search"]') ??
+      menu?.querySelector<HTMLElement>('[aria-checked="true"]:not(:disabled)') ??
+      menu?.querySelector<HTMLElement>(FOCUSABLE)
+    first?.focus({ preventScroll: true })
+    // Run before the menu leaves the page, while the focus is still in it.
+    return () => {
+      const focused = document.activeElement
+      if (focused && menu?.contains(focused)) anchor.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus({ preventScroll: true })
+    }
+  }, [anchor])
+  // The keys pressed in it are its own: going on to the window, they would also work the canvas's shortcuts, Enter on an
+  // item flying into the picture selected. From its last or first control, Tab, or Shift+Tab, moves on as from the
+  // anchor, whose button has the focus again before the key's own move.
+  const keys = (e: KeyEvent<HTMLDivElement>) => {
+    e.stopPropagation()
+    if (e.key !== 'Tab') return
+    const all = [...e.currentTarget.querySelectorAll<HTMLElement>(FOCUSABLE)]
+    if (document.activeElement === (e.shiftKey ? all[0] : all.at(-1))) latest.current.close()
+  }
   // Placed before it is first drawn, then again on each frame its anchor, its own size or the window has changed: the
   // canvas moves a card's chip by a transform, which no event reports.
   useLayoutEffect(() => {
@@ -125,7 +155,7 @@ export function Popover({
     return () => cancelAnimationFrame(frame)
   }, [anchor])
   return createPortal(
-    <div className={className} role={role} ref={ref}>
+    <div className={className} role={role} ref={ref} onKeyDown={keys}>
       {children}
     </div>,
     document.body,

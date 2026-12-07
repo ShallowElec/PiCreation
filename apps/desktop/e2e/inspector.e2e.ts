@@ -62,6 +62,32 @@ test('a chip’s menu near the foot of a short inspector shows whole, over the p
   }
 })
 
+test('a chip’s menu opened with Enter takes the keyboard: Tab reaches the next choice, Enter picks it, and the chip has the focus again', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    // Two pictures selected, so that Enter, which flies into the one picture selected, opens only the menu.
+    await makePicture(window, [0.35, 0.3], '雾中灯塔')
+    await makePicture(window, [0.65, 0.3], '海边的小屋')
+    await window.keyboard.press('Escape')
+    await window.keyboard.press('Control+a')
+    const panel = window.getByRole('complementary', { name: '参数面板' })
+    await expect(panel.locator('.inspector-name')).toHaveText('已选 2 张')
+    const chip = panel.locator('[data-tip="数量"]')
+    await chip.focus()
+    await window.keyboard.press('Enter')
+    await expect(window.locator('.menu [aria-checked="true"]')).toBeFocused()
+    await window.keyboard.press('Tab')
+    const next = (await window.locator('.menu .menu-item:focus').textContent()) ?? ''
+    await window.keyboard.press('Enter')
+    await expect(window.locator('.menu')).toHaveCount(0)
+    await expect(chip).toHaveText(next)
+    await expect(chip).toBeFocused()
+  } finally {
+    await app.close()
+  }
+})
+
 test('a card’s model menu beside the inspector shows whole, over the inspector, and keeps its size at any zoom', async () => {
   const app = await launch()
   try {
