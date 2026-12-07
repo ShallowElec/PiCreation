@@ -343,7 +343,10 @@ it('a step that cannot run yet greys the run button, which says what the step la
   expect(page.said().filter((name) => name.startsWith('运行') || name.startsWith('待设置'))).toEqual(['待设置：还没有填写指令'])
 })
 
-it('a run that failed on a step shows the failure on that step’s card', async () => {
-  const page = await timeline({ id: 's', costs: [] }, [{ node: 'p', state: 'failed', message: '显存不足' }])
-  expect(page.tagged('span').find((a) => a.class === 'step-state bad')?.['data-tip']).toBe('失败：显存不足')
+it.each([
+  ['a steps run that failed shows the failure on the step it stopped at', 'steps', '失败：显存不足'],
+  ['a generation that failed leaves the step cards without a failure', 'generate', undefined],
+] as const)('%s', async (_, kind, tip) => {
+  const page = await timeline({ id: 's', costs: [] }, [{ node: 'p', state: 'failed', kind, message: '显存不足' }])
+  expect(page.tagged('span').find((a) => a.class === 'step-state bad')?.['data-tip']).toBe(tip)
 })

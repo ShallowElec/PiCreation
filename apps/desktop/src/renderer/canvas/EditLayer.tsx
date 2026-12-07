@@ -587,10 +587,10 @@ const runningStep = (links: Link[], run: RunState | undefined): string | undefin
 
 /**
  * The step picture's failed run `run` stopped at, and why: the first not current, as those before it were stored as
- * they were made. Undefined while the picture's run has not failed.
+ * they were made. Undefined while the picture's last run did not fail on its steps, as when a generation failed.
  */
 const failedStep = (links: Link[], run: RunState | undefined): { step: string; message: string } | undefined => {
-  if (run?.state !== 'failed') return undefined
+  if (run?.state !== 'failed' || run.kind !== 'steps') return undefined
   const step = staleSteps(links)[0]?.step.id
   return step ? { step, message: run.message } : undefined
 }

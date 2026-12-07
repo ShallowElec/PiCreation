@@ -789,7 +789,7 @@ describe('Session', () => {
     const id = create(params({ width: 4096, height: 4096 }))
     session.runs.start([id])
     await idle()
-    expect(runs()).toEqual([{ node: id, state: 'failed', message: expect.stringContaining('显存不足') }])
+    expect(runs()).toEqual([{ node: id, state: 'failed', kind: 'generate', message: expect.stringContaining('显存不足') }])
     expect(readImage(session.bus.document.nodes[id])?.results).toEqual([])
   })
 

@@ -130,7 +130,7 @@ it('a fresh picture made for nothing has only its name in its title row', async 
 it.each<[string, RunState, string]>([
   ['waits in the queue', { node: 'n1', state: 'queued' }, '排队中'],
   ['runs', { node: 'n1', state: 'running', progress: 0.4, phase: '加载模型', etaSeconds: 5.2 }, '加载模型40%约 6 秒'],
-  ['failed', { node: 'n1', state: 'failed', message: '显存不足' }, '失败'],
+  ['failed', { node: 'n1', state: 'failed', kind: 'generate', message: '显存不足' }, '失败'],
 ])('a card whose run %s says so on its picture', async (_, run, says) => {
   const page = mount(card(storeWith(picture(), [run])))
   await page.settle()
@@ -336,7 +336,7 @@ it('the count stepper asks for one more picture per run', async () => {
 it.each<[string, RunState[], () => (page: ReturnType<typeof mount>) => Promise<unknown>]>([
   ['its run button', [], () => (page) => page.fire('click', 'card2d-run')],
   ['Enter in its prompt', [], () => (page) => page.press('描述你想要的画面，回车生成', 'Enter')],
-  ['重试', [{ node: 'n1', state: 'failed', message: '显存不足' }], () => (page) => page.fire('click', 'card2d-retry')],
+  ['重试', [{ node: 'n1', state: 'failed', kind: 'generate', message: '显存不足' }], () => (page) => page.fire('click', 'card2d-retry')],
 ])('a model offered in two places and not told where it runs opens the 运行于 chooser from %s instead of running', async (_, runs, how) => {
   actions.run.mockClear()
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
@@ -465,7 +465,9 @@ it.each<[string, RunState, string]>([
 it('a failed card, selected or not, says why with 重试 and the kernel’s fixes, each of which it hands to the canvas', async () => {
   actions.run.mockClear()
   actions.fix.mockClear()
-  const page = mount(card(storeWith(picture(), [{ node: 'n1', state: 'failed', message: '显存不足', fixes: [{ label: '降低尺寸' }] }])))
+  const page = mount(
+    card(storeWith(picture(), [{ node: 'n1', state: 'failed', kind: 'generate', message: '显存不足', fixes: [{ label: '降低尺寸' }] }])),
+  )
   await page.settle()
   await page.click('重试')
   await page.click('降低尺寸')
