@@ -145,7 +145,7 @@ test('a video open in its focus view plays, with its scrubber', async () => {
     const window = await app.firstWindow()
     await draftAt(window, [0.4, 0.3])
     const draft = window.locator('.draft-card')
-    await draft.getByTitle('更多设置：不要出现、种子、输入和对比').click()
+    await draft.locator('[data-tip="更多设置：不要出现、种子、输入和对比"]').click()
     await window.getByRole('menuitemradio', { name: '视频' }).click()
     await draft.locator('.card2d-field').click()
     await window.keyboard.type('海浪')
