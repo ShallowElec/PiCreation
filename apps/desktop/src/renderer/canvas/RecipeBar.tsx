@@ -17,6 +17,7 @@ import {
   readImage,
   sumCosts,
   type Recipe,
+  type Result,
   type Role,
 } from '@picreation/kernel/shared/image'
 import { autoV2 } from '@picreation/kernel/shared/models'
@@ -492,22 +493,44 @@ export interface QueuePlace {
 }
 
 /**
- * Where picture `node`'s run waits in `runs`, which list the run under way first and then those waiting in the order
- * they start; null unless it waits. It starts once those before it are done: the one under way in the time it says is
- * left, each waiting one in the time `seconds` says its run takes. Without a time for any of them, only its place is
- * known.
+ * Where each waiting run is in `runs`, which list the run under way first and then those waiting in the order they
+ * start. One starts once those before it are done: the one under way in the time it says is left, each waiting one in
+ * the time `seconds` says its run takes. Without a time for any of them, only its place is known.
  */
-function queuePlace(runs: ReadonlyMap<string, RunState>, node: string, seconds: (node: string) => number | undefined): QueuePlace | null {
-  if (runs.get(node)?.state !== 'queued') return null
-  const line = [...runs.values()].filter((r) => r.state === 'running' || r.state === 'queued')
-  const at = line.findIndex((r) => r.node === node)
-  const times = line.slice(0, at).map((r) => {
-    const whole = seconds(r.node)
-    if (r.state !== 'running') return whole
-    return r.etaSeconds ?? (whole === undefined ? undefined : whole * (1 - r.progress))
-  })
-  if (times.some((t) => t === undefined)) return { position: at + 1 }
-  return { position: at + 1, startsIn: times.reduce<number>((a, b) => a + (b ?? 0), 0) }
+function queuePlaces(runs: ReadonlyMap<string, RunState>, seconds: (node: string) => number | undefined): Map<string, QueuePlace> {
+  const places = new Map<string, QueuePlace>()
+  let position = 0
+  let waited: number | undefined = 0
+  for (const r of runs.values()) {
+    if (r.state !== 'running' && r.state !== 'queued') continue
+    position++
+    if (r.state === 'queued') places.set(r.node, waited === undefined ? { position } : { position, startsIn: waited })
+    if (waited === undefined) continue
+    const time = r.state === 'running' ? (r.etaSeconds ?? times(seconds(r.node), 1 - r.progress)) : seconds(r.node)
+    waited = time === undefined ? undefined : waited + time
+  }
+  return places
+}
+
+const times = (n: number | undefined, by: number) => (n === undefined ? undefined : n * by)
+
+/**
+ * The waiting runs' places in the store's last state. Every card and the inspector look on each change of the store,
+ * progress broadcasts several times a second among them, so the queue is worked out once per runs, document and
+ * backends rather than once per card.
+ */
+let placed: { runs: State['runs']; doc: State['doc']; backend: State['backend']; places: Map<string, QueuePlace> } | null = null
+
+function placesIn({ runs, doc, backend }: State): Map<string, QueuePlace> {
+  if (placed?.runs !== runs || placed.doc !== doc || placed.backend !== backend) {
+    const time = timer(backend, doc)
+    const seconds = (node: string) => {
+      const recipe = readImage(doc.nodes[node])?.recipe
+      return recipe ? time(recipe) : undefined
+    }
+    placed = { runs, doc, backend, places: queuePlaces(runs, seconds) }
+  }
+  return placed.places
 }
 
 /** When a waiting run starts, as its card and its status say it: in about so many seconds, or once the one before it ends. */
@@ -515,15 +538,10 @@ export const startsInText = (seconds: number): string => (seconds >= 1 ? `约 ${
 
 /** Where picture `id`'s run waits, each run's time as its picture's recipe is declared to take. */
 export function useQueuePlace(store: Store, id: string): QueuePlace | null {
-  const place = (s: State) =>
-    queuePlace(s.runs, id, (node) => {
-      const recipe = readImage(s.doc.nodes[node])?.recipe
-      return recipe ? declared(s.backend, s.doc, recipe)?.seconds : undefined
-    })
   // Two numbers rather than one object, which would be new on every look and draw the card again each time.
-  const position = useStore(store, (s) => place(s)?.position)
+  const position = useStore(store, (s) => placesIn(s).get(id)?.position)
   const startsIn = useStore(store, (s) => {
-    const wait = place(s)?.startsIn
+    const wait = placesIn(s).get(id)?.startsIn
     return wait === undefined ? undefined : Math.ceil(wait)
   })
   if (position === undefined) return null
@@ -611,13 +629,27 @@ export function runLabel(run: RunState | undefined, fresh: Freshness, count: num
 export function declared(info: BackendInfo, doc: ProjectDocument, recipe: Recipe): Estimated | null {
   const model = info.models.find((m) => m.id === recipe.model)
   if (!model || runBlocker(info, recipe.model)) return null
-  const seconds = runSeconds(
-    model,
-    Object.values(doc.nodes).flatMap((node) => readImage(node)?.results ?? []),
-  )
+  const seconds = timer(info, doc)(recipe)
   const price = model.prices?.find((p) => p.tier === recipe.tier && p.per === 'run')
   return {
-    ...(seconds === undefined ? {} : { seconds: seconds * recipe.count }),
+    ...(seconds === undefined ? {} : { seconds }),
     costs: price ? [{ amount: price.amount * recipe.count, currency: price.currency }] : [],
+  }
+}
+
+/**
+ * How long a run of a recipe takes, as `declared` says, for many recipes at once: the project's results are gathered
+ * once, and each model's usual time worked out once.
+ */
+function timer(info: BackendInfo, doc: ProjectDocument): (recipe: Recipe) => number | undefined {
+  let results: Result[] | undefined
+  const each = new Map<string, number | undefined>()
+  return (recipe) => {
+    if (!each.has(recipe.model)) {
+      const model = info.models.find((m) => m.id === recipe.model)
+      results ??= Object.values(doc.nodes).flatMap((node) => readImage(node)?.results ?? [])
+      each.set(recipe.model, model && !runBlocker(info, recipe.model) ? runSeconds(model, results) : undefined)
+    }
+    return times(each.get(recipe.model), recipe.count)
   }
 }
