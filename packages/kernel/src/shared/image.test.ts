@@ -520,12 +520,19 @@ describe('a text feeding a picture’s description', () => {
 })
 
 describe('placeOf', () => {
-  /** Model `m` offered by each of `places`, with `rented` billed by the time and `chosen` the person's choice. */
+  /**
+   * Model `m` offered by each of `places`, with `rented` billed by the time, the platforms named `keyless…` without the
+   * person's key and `chosen` the person's choice.
+   */
   const info = (places: string[], chosen?: string) =>
     ({
       models: places.map((backend) => ({ id: 'm', backend })),
       runsOn: chosen ? { m: chosen } : {},
-      backends: places.map((id) => ({ id, ...(id === 'rented' ? { billed: true as const } : {}) })),
+      backends: places.map((id) => ({
+        id,
+        ...(id === 'rented' ? { billed: true as const } : {}),
+        ...(id.startsWith('keyless') ? { missing: 'API Key' } : {}),
+      })),
     }) as unknown as Pick<BackendInfo, 'models' | 'runsOn' | 'backends'>
 
   it.each([
@@ -533,6 +540,9 @@ describe('placeOf', () => {
     ['nowhere yet when only a billed machine offers it', ['rented'], undefined, undefined],
     ['a billed machine the person chose', ['rented'], 'rented', 'rented'],
     ['nowhere yet when several offer it', ['local', 'rented'], undefined, undefined],
+    ['the one place of several that needs no key it lacks', ['keyless', 'cloud'], undefined, 'cloud'],
+    ['the only platform that offers it, though it lacks a key', ['keyless'], undefined, 'keyless'],
+    ['nowhere yet when every platform offering it lacks a key', ['keyless', 'keyless2'], undefined, undefined],
   ])('runs a model on %s', (_, places, chosen, at) => {
     expect(placeOf(info(places, chosen), 'm')).toBe(at)
   })

@@ -49,6 +49,13 @@ export const entryFor = <E extends LibraryEntry>(models: E[], file: string): E |
 /** The 模型库's id of model `model` of platform `backend`, which has no file to be known by. */
 const cloudModelId = (backend: string, model: string) => `cloud:${backend}:${model}`
 
+/** The 模型库's id of a platform's model that has an identity, the same whichever platform offers it. */
+const identityId = (identity: string) => `cloud:${identity}`
+
+/** The 模型库's id of a platform's choice: one of its identity, else one of its own. */
+const platformRef = (backend: string, choice: Choice) =>
+  choice.identity === undefined ? cloudModelId(backend, choice.id) : identityId(choice.identity)
+
 /** A path's last part, with either separator, as a server on another system may write it. */
 const baseName = (path: string) => path.replace(/^.*[\\/]/, '')
 
@@ -69,20 +76,21 @@ export function entryOf<E extends LibraryEntry>(choice: Choice, models: E[]): E 
 
 /**
  * What a recipe names a backend's choice by, the same whichever backend runs it: the library's entry of its file, a
- * platform's model by its 模型库 id, else the backend's own id, for a choice that is no file the library holds, such as
- * a workflow.
+ * platform's model by its 模型库 id, which platforms offering one model share through its identity, else the backend's
+ * own id, for a choice that is no file the library holds, such as a workflow.
  */
 export const modelRef = (backend: string, cloud: boolean, choice: Choice, models: LibraryEntry[]): string =>
-  entryOf(choice, models)?.id ?? (cloud ? cloudModelId(backend, choice.id) : choice.id)
+  entryOf(choice, models)?.id ?? (cloud ? platformRef(backend, choice) : choice.id)
 
 /**
- * The other ids a recipe made before may name a choice by: the backend's own, and the library's ids of its file before
- * it was hashed, which the entry's `sha256:` id replaces.
+ * The other ids a recipe made before may name a choice by: the backend's own, the library's ids of its file before it
+ * was hashed, which the entry's `sha256:` id replaces, and a platform's own 模型库 id of a model before it was given
+ * an identity.
  */
-export function formerRefs(choice: Choice, models: LibraryEntry[]): string[] {
+export function formerRefs(backend: string, cloud: boolean, choice: Choice, models: LibraryEntry[]): string[] {
   const entry = entryOf(choice, models)
   const paths = [...(choice.file === undefined ? [] : [choice.file]), ...(entry ? pathsOf(entry) : [])]
-  return [choice.id, ...paths.map((p) => `path:${p}`)]
+  return [choice.id, ...paths.map((p) => `path:${p}`), ...(cloud ? [cloudModelId(backend, choice.id)] : [])]
 }
 
 /** The id recipes name a model or LoRA by now, for an id one may have named it by before; undefined when none is known. */
@@ -318,7 +326,10 @@ export const LIBRARY_FAMILIES: Record<string, string> = {
 
 /** One set of weights in the 模型库, wherever its copies are, or a model of a platform the person has a key for. */
 export interface LibraryModel {
-  /** The library's id, `download:<path>` while it downloads, `cloud:<backend>:<model>` for a platform's model. */
+  /**
+   * The library's id, `download:<path>` while it downloads; for a platform's model `cloud:<identity>`, or
+   * `cloud:<backend>:<model>` for one without an identity.
+   */
   id: string
   name: string
   kind: ModelKind
@@ -335,7 +346,8 @@ export interface LibraryModel {
   runsOn: string[]
   /** What those backends can run it for. */
   capabilities: Capability[]
-  prices?: Price[]
+  /** A platform's model: each platform that offers it, with what a run costs and about how many seconds it takes there. */
+  platforms?: { backend: string; prices?: Price[]; seconds?: number }[]
   missing?: MissingPart[]
   /** Of a download under way. */
   progress?: { bytes: number; size?: number }

@@ -124,9 +124,9 @@ function cover(seed: string): string {
 
 const pricePer = (p: Price) => `${money(p)}/${PER[p.per]}`
 
-/** What a card's corner says: a platform's model its first price, or nothing where it has none; a file its size. */
+/** What a card's corner says: a platform's model its first platform's first price, or nothing where it has none; a file its size. */
 const sizeOrPrice = (m: LibraryModel) => {
-  const p = m.prices?.[0]
+  const p = m.platforms?.[0]?.prices?.[0]
   return p ? pricePer(p) : m.source === 'cloud' ? undefined : bytes(m.size)
 }
 
@@ -1205,33 +1205,38 @@ export function Offered({ store }: { store: Store }) {
   ))
 }
 
-/** A platform's model: where it runs, what a run costs at each tier, what it can do, and the way to its platform's card. */
+/**
+ * A platform's model: each platform it runs on with what a run costs there at each tier and about how long it takes,
+ * what it can do, and the way to its first platform's card.
+ */
 function CloudDetails({ store, model }: { store: Store; model: LibraryModel }) {
-  const backends = useStore(store, (s) => s.backend.backends).filter((b) => model.runsOn.includes(b.id))
+  const backends = useStore(store, (s) => s.backend.backends)
   const families = familyNames(useStore(store, (s) => s.contributions).entries)
-  const prices = model.prices ?? []
-  const platform = backends[0]
+  const platform = backends.find((b) => b.id === model.runsOn[0])
   return (
     <div className="models-cloud">
       <h3>{model.name}</h3>
-      <span className="library-facts">
-        <Stat label="运行于">
-          {backends.map((b) => (
-            <Chip key={b.id} tone="info">
-              {b.name}
-            </Chip>
-          ))}
-        </Stat>
-        {prices.length ? (
-          prices.map((p) => (
-            <Stat key={`${p.tier} ${p.per}`} label={prices.length > 1 ? `价格（${tierName(p.tier)}）` : '价格'} mono>
-              {pricePer(p)}
+      {model.platforms?.map(({ backend, prices = [], seconds }) => (
+        <span key={backend} className="library-facts">
+          <Stat label="运行于">
+            <Chip tone="info">{backends.find((b) => b.id === backend)?.name ?? backend}</Chip>
+          </Stat>
+          {prices.length ? (
+            prices.map((p) => (
+              <Stat key={`${p.tier} ${p.per}`} label={prices.length > 1 ? `价格（${tierName(p.tier)}）` : '价格'} mono>
+                {pricePer(p)}
+              </Stat>
+            ))
+          ) : (
+            <Stat label="价格">未标价</Stat>
+          )}
+          {seconds !== undefined && (
+            <Stat label="约" mono>
+              {`${Math.max(1, Math.round(seconds))} 秒`}
             </Stat>
-          ))
-        ) : (
-          <Stat label="价格">未标价</Stat>
-        )}
-      </span>
+          )}
+        </span>
+      ))}
       <Chips model={model} families={families} />
       <p className="quiet">拖到画布上即可用它新建一张图。</p>
       {platform && (

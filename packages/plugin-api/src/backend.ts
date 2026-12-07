@@ -74,6 +74,12 @@ export interface Choice {
    * model on another machine is the same entry.
    */
   sha256?: string
+  /**
+   * For a platform's model, which has no file: the model it is whichever platform offers it, written like a family's id
+   * (`flux-1-kontext-pro`). The app lists the models of one identity as one model that runs on each of their platforms,
+   * as `sha256` makes one file one model.
+   */
+  identity?: string
   /** The base-model family it is or is made for (sd1, sdxl, flux, moss-image…), when the plugin knows without a file. */
   family?: string
 }

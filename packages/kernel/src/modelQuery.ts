@@ -142,22 +142,29 @@ export function libraryModels(h: Holdings): LibraryModel[] {
       favourite: false,
     }))
 
-  const cloud = listedCloudModels(info).map((m): LibraryModel => {
-    // A platform's model goes by its 模型库 id in the backends' catalogs too.
-    const { id } = m
+  // A platform's model goes by its 模型库 id in the backends' catalogs too, one id for the platforms that offer one model.
+  const offered = Map.groupBy(listedCloudModels(info), (m) => m.id)
+  const cloud = [...offered].map(([id, offers]): LibraryModel => {
+    // A group has one model at least.
+    const m = offers[0]!
+    const capabilities = unique(offers.flatMap((o) => o.capabilities))
     return {
       id,
       name: m.name,
-      kind: m.capabilities.some((c) => VIDEO.includes(c)) ? 'video' : m.capabilities.some((c) => PICTURES.includes(c)) ? 'model' : 'other',
+      kind: capabilities.some((c) => VIDEO.includes(c)) ? 'video' : capabilities.some((c) => PICTURES.includes(c)) ? 'model' : 'other',
       ...(m.family ? { architecture: m.family } : {}),
       state: 'ready',
       source: 'cloud',
       locations: [],
       machines: [],
       size: 0,
-      runsOn: [m.backend],
-      capabilities: m.capabilities,
-      ...(m.prices ? { prices: m.prices } : {}),
+      runsOn: offers.map((o) => o.backend),
+      capabilities,
+      platforms: offers.map((o) => ({
+        backend: o.backend,
+        ...(o.prices ? { prices: o.prices } : {}),
+        ...(o.seconds ? { seconds: o.seconds } : {}),
+      })),
       ...marked(h.about(id)),
     }
   })

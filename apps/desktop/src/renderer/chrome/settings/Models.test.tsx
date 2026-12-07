@@ -70,7 +70,12 @@ it.each([
   ['a model no backend runs', { runsOn: [] }, ['暂无引擎']],
   [
     'a platform’s model',
-    { source: 'cloud', locations: [], size: 0, prices: [{ tier: 'high', per: 'run', amount: 0.3, currency: 'CNY' }] },
+    {
+      source: 'cloud',
+      locations: [],
+      size: 0,
+      platforms: [{ backend: 'ark', prices: [{ tier: 'high', per: 'run', amount: 0.3, currency: 'CNY' }] }],
+    },
     ['云端', '¥0.30/张'],
   ],
   [
@@ -445,21 +450,30 @@ it('an empty library keeps no column for facets beside its ways in', async () =>
   expect(shown.tagged('div').some((d) => d.class === 'models-main no-facets')).toBe(true)
 })
 
-it('selecting a platform’s model shows where it runs, its price and the way to its platform', async () => {
+it('selecting a platform’s model shows each platform it runs on with its price there, and the way to its platform', async () => {
   const flux = model({
-    id: 'cloud:bfl:flux',
+    id: 'cloud:flux-1-kontext-pro',
     source: 'cloud',
     locations: [],
     size: 0,
-    runsOn: ['bfl'],
-    prices: [{ tier: 'high', per: 'run', amount: 0.04, currency: 'USD' }],
+    runsOn: ['bfl', 'fal'],
+    platforms: [
+      { backend: 'bfl', prices: [{ tier: 'high', per: 'run', amount: 0.04, currency: 'USD' }] },
+      { backend: 'fal', prices: [{ tier: 'high', per: 'run', amount: 0.05, currency: 'USD' }] },
+    ],
   })
   vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [flux], total: 1 })
-  const store = holding([], [{ id: 'bfl', name: 'Black Forest Labs', plugin: 'picreation.bfl', ready: true, cloud: true, offers: {} }])
+  const store = holding(
+    [],
+    [
+      { id: 'bfl', name: 'Black Forest Labs', plugin: 'picreation.bfl', ready: true, cloud: true, offers: {} },
+      { id: 'fal', name: 'fal.ai', plugin: 'picreation.fal', ready: true, cloud: true, offers: {} },
+    ],
+  )
   const shown = mount(<Models store={store} />)
   await shown.settle()
   await shown.click('选择 FLUX.1 dev')
-  expect(shown.text()).toContain('US$0.04/张')
+  expect(shown.text()).toMatch(/Black Forest Labs.*US\$0\.04\/张.*fal\.ai.*US\$0\.05\/张/)
   await shown.click('查看「Black Forest Labs」的密钥和花费')
   expect(store.state.place).toEqual(placeAt('engine', 'picreation.bfl'))
 })
