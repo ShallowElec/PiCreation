@@ -1095,6 +1095,54 @@ test('the toolbar of a picture with another just above it goes below it, clear o
   }
 })
 
+test('in the smallest window the minimap is folded, and the zoom pill keeps its corner clear of the inspector and the toolbar', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
+    await makePicture(window, [0.75, 0.8], '角落')
+    await expect(node(window, '角落')).toBeVisible(TWO_RUNS)
+    await stillCamera(window)
+    const bar = window.locator('.toolbar2d-pill')
+    await expect(bar).toBeVisible()
+    const [pill, size] = [await window.locator('.zoom-cluster').boundingBox(), await window.evaluate(() => ({ w: innerWidth, h: innerHeight }))]
+    if (!pill) throw new Error('no zoom pill')
+    expect({
+      folded: await window.locator('.minimap.open').count(),
+      cornered: pill.x + pill.width > size.w - 40 && pill.y + pill.height > size.h - 40,
+      underInspector: overlap(pill, await window.locator('.inspector').boundingBox()),
+      underToolbar: overlap(pill, await bar.boundingBox()),
+    }).toEqual({ folded: 0, cornered: true, underInspector: false, underToolbar: false })
+  } finally {
+    await app.close()
+  }
+})
+
+test('a toast about a selected card at the bottom shows at the top, clear of the card', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
+    await makePicture(window, [0.45, 0.85], '海边的小屋')
+    await expect(node(window, '海边的小屋')).toBeVisible(TWO_RUNS)
+    await stillCamera(window)
+    await window.locator('.toolbar2d').getByRole('button', { name: '更多' }).click()
+    await window.getByText('拖出到其他应用', { exact: true }).click()
+    const toast = window.locator('.toasts p', { hasText: '拖到桌面或其他应用' })
+    await expect(toast).toBeVisible()
+    const [card, shown, h] = [
+      await window.locator('.node.selected').boundingBox(),
+      await toast.boundingBox(),
+      await window.evaluate(() => innerHeight),
+    ]
+    if (!card || !shown) throw new Error('no card or no toast')
+    // The card reaches down into the band above the window's bottom where toasts show.
+    expect({ low: card.y + card.height > h - 64 - shown.height, covered: overlap(card, shown) }).toEqual({ low: true, covered: false })
+  } finally {
+    await app.close()
+  }
+})
+
 test('N and the view panel step from one group to the next, and Alt+← and Alt+→ walk back and forward through them', async () => {
   const app = await launch()
   try {
