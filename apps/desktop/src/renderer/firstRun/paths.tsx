@@ -3,7 +3,7 @@
  * downloads an engine and a model fitted to this GPU, and what other tools left on this machine, shared in place.
  */
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import type { BackendInfo, BackendSummary, CredentialInfo, PluginInfo } from '@picreation/kernel/shared/api'
+import type { BackendInfo, BackendSummary, CredentialInfo, EnvInfo, PluginInfo } from '@picreation/kernel/shared/api'
 import type { LibraryItem } from '@picreation/plugin-api'
 import type { FirstRunInfo, StarterPlan } from '@picreation/kernel/shared/firstRun'
 import { money } from '@picreation/kernel/shared/image'
@@ -318,10 +318,15 @@ function OtherEngine({ store, b, item }: { store: Store; b: BackendSummary; item
   )
 }
 
-/** The build of a local engine recommended for this machine, with its backend; the first such, if any. */
-function otherEngine(info: BackendInfo): { b: BackendSummary; item: LibraryItem } | undefined {
+/**
+ * The build of a local engine recommended for this machine, with its backend. An engine whose plugin builds a Python
+ * environment is left out: that is PyTorch, gigabytes made for the GPU the plans need, and its plugin may recommend its
+ * release whatever the machine. The others recommend a build only where it runs on this machine.
+ */
+function otherEngine(info: BackendInfo, envs: readonly EnvInfo[]): { b: BackendSummary; item: LibraryItem } | undefined {
   for (const b of info.backends) {
-    const item = !b.cloud && b.machine === undefined ? b.library?.items.find((i) => i.kind === 'engine' && i.recommended) : undefined
+    if (b.cloud || b.machine !== undefined || envs.some((e) => e.plugin === b.plugin)) continue
+    const item = b.library?.items.find((i) => i.kind === 'engine' && i.recommended)
     if (item) return { b, item }
   }
   return undefined
@@ -381,7 +386,7 @@ export function LocalPath({
   else if (lookup === undefined) body = <p className="first-run-note">正在查看这台电脑…</p>
   else if (lookup instanceof Error) body = <p className="first-run-note error">{lookup.message}</p>
   else if (!plan) {
-    const other = otherEngine(info)
+    const other = otherEngine(info, envs)
     const why = gpu ? '这台电脑的显存或内存不够运行推荐的方案' : '没有找到 NVIDIA 显卡'
     body = (
       <>

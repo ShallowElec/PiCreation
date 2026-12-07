@@ -63,8 +63,10 @@ interface Machine {
   role?: 'owner' | 'member'
   /** The machine has no NVIDIA GPU, so no plan fits it. */
   noGpu?: boolean
-  /** An engine of this machine's that offers builds, such as one that runs on the CPU. */
-  engine?: Partial<BackendSummary>
+  /** Engines of this machine's that offer builds, such as one that runs on the CPU, in the order their plugins declare them. */
+  engines?: Partial<BackendSummary>[]
+  /** The plugins that build a Python environment. */
+  envPlugins?: string[]
 }
 
 /**
@@ -84,7 +86,8 @@ function firstRun({
   getKeyUrl,
   role,
   noGpu = false,
-  engine,
+  engines = [],
+  envPlugins = [],
 }: Machine = {}) {
   const [recommended] = INFO.plans
   const others = alternatives.map(({ name, vramGb }) => ({ ...recommended!, id: `diffusers/${name}`, vramGb, model: { name, page: '' } }))
@@ -112,12 +115,12 @@ function firstRun({
         { id: 'local', ready: local.length > 0 },
         { id: 'cloud', ready: true, cloud: true, missing: 'API 密钥', name: '云', plugin: 'cloud', ...platform },
         { id: 'starting', ready: false },
-        ...(engine ? [{ id: 'engine', name: '小引擎', plugin: 'engine', ready: false, ...engine }] : []),
+        ...engines.map((e, i) => ({ id: `engine-${i}`, name: '小引擎', plugin: `engine-${i}`, ready: false, ...e })),
       ],
     },
     app: { projects: '/data/projects' },
     gpu: { devices: [] },
-    envs: [],
+    envs: envPlugins.map((plugin) => ({ plugin, id: 'torch', name: '运行环境', state: 'absent', previous: false })),
     downloads: { downloads, upstreams: [] },
     plugins: {
       plugins: [
@@ -304,27 +307,28 @@ it.each([
   expect(page.text().match(/推荐/g)).toHaveLength(1)
 })
 
+/** An engine whose library has one build, which its backend recommends. */
+const engineOf = (id: string, note: string) => ({
+  library: { items: [{ id, kind: 'engine' as const, name: id, note, size: 31e6, state: 'available' as const, recommended: true }] },
+})
+
 it('without an NVIDIA GPU offers to install an engine that runs here all the same', async () => {
   const call = vi.spyOn(api, 'libraryCall').mockResolvedValue(undefined)
-  const library = {
-    items: [
-      {
-        id: 'cpu',
-        kind: 'engine' as const,
-        name: 'CPU',
-        note: '只用 CPU，很慢',
-        size: 31e6,
-        state: 'available' as const,
-        recommended: true,
-      },
-    ],
-  }
-  const page = mount(<FirstRun store={firstRun({ noGpu: true, engine: { library } })} onFirstPicture={none} onDone={none} />)
+  const engines = [engineOf('cpu', '只用 CPU，很慢')]
+  const page = mount(<FirstRun store={firstRun({ noGpu: true, engines })} onFirstPicture={none} onDone={none} />)
   await page.settle()
   expect(page.text()).toContain('没有找到 NVIDIA 显卡。可以用云端，或者装下面的引擎')
   expect(page.text()).toContain('只用 CPU，很慢')
   await page.click('安装引擎')
-  expect(call).toHaveBeenCalledWith('download', ['cpu'], 'engine')
+  expect(call).toHaveBeenCalledWith('download', ['cpu'], 'engine-0')
+})
+
+it('without an NVIDIA GPU does not offer an engine that needs a PyTorch environment, even one declared first', async () => {
+  const engines = [engineOf('comfy', '由应用安装并运行'), engineOf('cpu', '只用 CPU，很慢')]
+  const page = mount(<FirstRun store={firstRun({ noGpu: true, engines, envPlugins: ['engine-0'] })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect(page.text()).toContain('只用 CPU，很慢')
+  expect(page.text()).not.toContain('由应用安装并运行')
 })
 
 it('使用选中的 shares only the finds left checked', async () => {
