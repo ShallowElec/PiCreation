@@ -24,7 +24,7 @@ describe('explainIssues', () => {
     ['a value that is not one of the choices', { angle: 45 }, '「旋转」要从选项里选一个'],
     ['a number below its minimum', { strength: -0.5 }, '「强度」不能小于 0'],
     ['a number above its maximum', { strength: 2 }, '「强度」不能大于 1'],
-    ['a field left out', { prompt: undefined }, '「描述」要填文字'],
+    ['a field left out', { prompt: undefined }, '「描述」还没有填'],
     ['a value of the wrong type', { prompt: 3 }, '「描述」要填文字'],
     ['the seed, which has no title of its own', { seed: -1 }, '「种子」不能小于 0'],
     ['a field inside a field', { border: { left: -1, top: 0, right: 0, bottom: 0 } }, '「扩边 › 左」不能小于 0'],
@@ -41,6 +41,7 @@ describe('explainIssues', () => {
   })
 
   it.each<[string, z.ZodType, unknown, string]>([
+    ['a field left out', z.object({ name: z.string() }), {}, '「name」还没有填'],
     ['a whole number', z.object({ n: z.int() }), { n: 1.5 }, '「n」要填整数'],
     ['a bound left out of the range', z.object({ n: z.number().gt(0) }), { n: 0 }, '「n」要大于 0'],
     ['a text left empty', z.object({ name: z.string().min(1) }), { name: '' }, '「name」还没有填'],

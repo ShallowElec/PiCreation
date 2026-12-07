@@ -46,11 +46,14 @@ function bound(issue: z.core.$ZodIssueTooBig | z.core.$ZodIssueTooSmall): string
   return big ? `最多 ${n} ${unit}` : `至少 ${n} ${unit}`
 }
 
-/** What is wrong with a value, by what zod found, never in zod's own words, which name types and codes. */
+/**
+ * What is wrong with a value, by what zod found, never in zod's own words, which name types and codes. The issue no
+ * longer has the value, but zod named it in the message: one zod would word the same of a missing value is missing.
+ */
 function wrong(issue: z.core.$ZodIssue): string {
   switch (issue.code) {
     case 'invalid_type':
-      return TYPES[issue.expected] ?? '格式不对'
+      return zodWords({ ...issue, input: undefined }, issue.message) ? MUST.fill : (TYPES[issue.expected] ?? '格式不对')
     case 'invalid_value':
       return issue.values.length === 1 ? `只能是 ${String(issue.values[0])}` : MUST.choice
     case 'too_big':
@@ -73,17 +76,21 @@ function wrong(issue: z.core.$ZodIssue): string {
 /** What zod says of an issue by itself, in each language a process has it speak (`chineseIssues`). */
 const DEFAULTS = [z.locales.en().localeError, z.locales.zhCN().localeError]
 
+/** Whether `message` is what zod says by itself of `issue`, in any language a process has it speak. */
+function zodWords(issue: z.core.$ZodRawIssue, message: string): boolean {
+  return DEFAULTS.some((said) => {
+    const words = said(issue)
+    return (typeof words === 'string' ? words : words?.message) === message
+  })
+}
+
 /**
  * Whether the schema gave `issue` its message, as `regex(…, '…')` and `refine` do: a sentence for people, kept as it
  * is. zod words the rest itself; what it says of a wrong type depends on the value, which the issue no longer has, and
  * no schema here words one.
  */
 function ownMessage(issue: z.core.$ZodIssue): boolean {
-  if (issue.code === 'invalid_type') return false
-  return !DEFAULTS.some((said) => {
-    const message = said(issue as z.core.$ZodRawIssue)
-    return (typeof message === 'string' ? message : message?.message) === issue.message
-  })
+  return issue.code !== 'invalid_type' && !zodWords(issue as z.core.$ZodRawIssue, issue.message)
 }
 
 /**
