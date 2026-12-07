@@ -3,15 +3,23 @@ import type { MachineInfo, MachineInstallStep, MachineProbe } from '@picreation/
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
+import { holdModal, ownsKeys } from '../../modal'
 import { Store } from '../../store'
 import { AddMachine, installOptions } from './AddMachine'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import.
-// React checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
-vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+// React checks the window for a focused iframe on each commit, 添加机器 listens to it for Escape, and `act` warns
+// unless told it runs in a test.
+const keys = vi.hoisted(() => {
+  const listeners = new Set<(e: { key: string }) => void>()
+  vi.stubGlobal('window', {
+    HTMLIFrameElement: class {},
+    addEventListener: (type: string, listener: (e: { key: string }) => void) => type === 'keydown' && listeners.add(listener),
+    removeEventListener: (_: string, listener: (e: { key: string }) => void) => listeners.delete(listener),
+  })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  return listeners
 })
 
 const FORM = { dataDir: '/workspace/picreation', rate: '', cap: '', currency: 'CNY', idleMinutes: 15, idleShutdown: true }
@@ -79,7 +87,8 @@ function adding() {
     principal: { scopes: ['own', 'admin'] },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
-  const shown = mount(<AddMachine store={store} onDone={() => undefined} />)
+  const done = vi.fn()
+  const shown = mount(<AddMachine store={store} onDone={done} />)
   /** Types `text` as the ssh command and waits past the pause after which the machine's keys are read. */
   const command = async (text: string) => {
     await shown.type('ssh -p 10309 root@主机', text)
@@ -92,8 +101,21 @@ function adding() {
     await shown.click('指纹和服务商页面上的一致')
     await shown.click('信任并连接')
   }
-  return { shown, calls, command, trust }
+  return { shown, calls, command, trust, done }
 }
+
+it('Escape on 添加机器 goes back to 引擎与平台, as its ‹ does, and leaves the place to the next Escape', async () => {
+  // Held as the place holds it while it shows (places/Stage.tsx).
+  const place = holdModal('place')
+  try {
+    const { shown, done } = adding()
+    expect(ownsKeys('place')).toBe(false)
+    await shown.settle(() => [...keys].forEach((listener) => listener({ key: 'Escape' })))
+    expect(done).toHaveBeenCalledOnce()
+  } finally {
+    place()
+  }
+})
 
 it('keeps the host keys read when an edit of the command reaches the same machine', async () => {
   const { shown, calls, command } = adding()

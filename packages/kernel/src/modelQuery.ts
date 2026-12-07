@@ -37,6 +37,8 @@ export interface Holdings {
 }
 
 const VIDEO: Capability[] = ['text-to-video', 'image-to-video']
+/** What a platform's model must do to be a base model: make a picture. One that only serves an edit step is another kind. */
+const PICTURES: Capability[] = ['text-to-image', 'image-to-image', 'inpaint', 'outpaint', 'instruct-edit']
 const unique = <T>(values: T[]) => [...new Set(values)]
 const inside = (path: string, dir: string) => path === dir || path.startsWith(dir + sep)
 
@@ -146,7 +148,7 @@ export function libraryModels(h: Holdings): LibraryModel[] {
     return {
       id,
       name: m.name,
-      kind: m.capabilities.some((c) => VIDEO.includes(c)) ? 'video' : 'model',
+      kind: m.capabilities.some((c) => VIDEO.includes(c)) ? 'video' : m.capabilities.some((c) => PICTURES.includes(c)) ? 'model' : 'other',
       ...(m.family ? { architecture: m.family } : {}),
       state: 'ready',
       source: 'cloud',

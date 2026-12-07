@@ -647,13 +647,6 @@ export function IconButton({
   )
 }
 
-/** IconButton's look for a link to a page on the web, which the desktop app opens in the browser. */
-export const IconLink = ({ label, href, children }: { label: string; href: string; children: ReactNode }) => (
-  <a className="icon-button small" href={href} target="_blank" rel="noreferrer" aria-label={label} data-tip={label}>
-    {children}
-  </a>
-)
-
 /**
  * The run button for a picture: its word (生成, 再生成一张, 重新生成, 重试) is its name, the icon says first or again.
  * `blocked` greys it out and names it why it cannot run.

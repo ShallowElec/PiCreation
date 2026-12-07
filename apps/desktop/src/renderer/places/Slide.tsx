@@ -3,7 +3,7 @@
  * the one shown comes up from below and one before it from above, while a view deeper in, such as a plugin's own page
  * under 插件's list, comes in from the right and goes back out that way. Without motion the next view simply shows.
  */
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { duration } from '../motion'
 
 /** How long, in ms, the slide from one view to another takes: a camera move down, up or across the place. */
@@ -46,6 +46,14 @@ export function Slide({
   // (Stage.tsx, whose effects run after this one): once they have, the view is moved back as far as the scroll took it.
   // It keeps its room in the place meanwhile (shell.css), so no shorter view cuts the scroll back before it is measured.
   const out = useRef<HTMLDivElement>(null)
+  // Said once the view that left is gone and the place lays out as it stays: said while it still showed, a scroll to a
+  // setting was aimed at the layout of the slide, which the commit that removes it throws away (Stage.tsx's `reveal`).
+  const [landed, setLanded] = useState(false)
+  useEffect(() => {
+    if (!landed) return
+    setLanded(false)
+    onLanded?.()
+  }, [landed, onLanded])
   useLayoutEffect(() => {
     const page = out.current
     if (!page) return
@@ -69,7 +77,7 @@ export function Slide({
           onAnimationEnd={(e) => {
             if (e.target !== e.currentTarget) return
             setLeaving(null)
-            onLanded?.()
+            setLanded(true)
           }}
         >
           {children(leaving.view)}

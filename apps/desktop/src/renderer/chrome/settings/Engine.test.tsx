@@ -218,3 +218,49 @@ it('the place holds the whole log at its foot, which has no other way to it', as
   expect(shown.tagged('div').some((a) => a['data-setting'] === ENGINE_LOGS.setting)).toBe(true)
   expect(shown.text()).toContain('引擎日志')
 })
+
+it('an engine whose builds could not be listed offers to list them again, not a way to the place it is in', async () => {
+  const call = vi.spyOn(api, 'libraryCall').mockResolvedValue(undefined)
+  const shown = place({ problem: '未安装引擎：请在「设置 › 引擎」中下载推荐版本', library: { items: [], problem: '引擎版本没能更新' } }, [])
+  expect(shown.said()).not.toContain('引擎与平台')
+  await shown.click('重新获取引擎版本')
+  expect(call).toHaveBeenCalledWith('refresh', [], 'e')
+})
+
+it('a platform with a key comes before one without, whichever its plugin declares first', () => {
+  const store = placeStore({}, [])
+  const platform = (id: string, patch: Partial<BackendSummary>) => ({
+    id,
+    name: id,
+    plugin: id,
+    ready: true,
+    cloud: true,
+    offers: {},
+    ...patch,
+  })
+  store.set({
+    backend: {
+      models: [],
+      runsOn: {},
+      backends: [
+        platform('无密钥平台', { missing: 'API 密钥' }),
+        platform('未验证平台', {}),
+        platform('有效平台', { key: { state: 'valid' } }),
+      ],
+    } as unknown as Store['state']['backend'],
+  })
+  const text = mount(<Engines store={store} />).text()
+  const at = (name: string) => text.indexOf(name)
+  expect([at('有效平台') < at('未验证平台'), at('未验证平台') < at('无密钥平台')]).toEqual([true, true])
+})
+
+it('a log line that names where to fix it leads there', async () => {
+  const message = '未安装运行环境：请在「设置 › 运行环境」中安装「Diffusers 运行环境」'
+  vi.spyOn(api, 'logs').mockResolvedValue({ entries: [{ seq: 1, time: 0, level: 'warn', source: 'kernel', message }], unseen: 0 })
+  vi.spyOn(api, 'markLogsSeen').mockResolvedValue(undefined)
+  const store = placeStore({ ready: true }, [])
+  const shown = mount(<Engines store={store} />)
+  await shown.settle()
+  await shown.click('引擎与平台')
+  expect(store.state.place).toEqual(placeAt('engine'))
+})

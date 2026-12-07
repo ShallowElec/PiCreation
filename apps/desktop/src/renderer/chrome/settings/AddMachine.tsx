@@ -11,6 +11,7 @@ import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
 import { Back, Check, Engine as EngineIcon, Folder, Globe, IconButton, Terminal } from '../../icons'
+import { useEscapeBack } from '../../modal'
 import { useStore, type Store } from '../../store'
 import { Switch } from '../../ui/inputs'
 import { Card, Chip, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
@@ -41,6 +42,7 @@ type InstallOptions = Parameters<typeof api.machineInstall>[1]
 type InstallSteps = Partial<Record<MachineInstallStep['step'], MachineInstallStep>>
 
 export function AddMachine({ store, onDone }: { store: Store; onDone(): void }) {
+  useEscapeBack('add-machine', onDone)
   const keyProtection = useStore(store, (s) => s.machines?.keyProtection)
   const [step, setStep] = useState<Step>('connect')
   const [name, setName] = useState('')

@@ -26,7 +26,7 @@ import { Choice, IconMenu, MenuAction } from '../../canvas/controls'
 import { MODEL_TYPE, type DraggedModel } from '../../canvas/incoming'
 import { Again, Close, Download, FolderOpen, Globe, Heart, IconButton, Import, Pencil, Trash } from '../../icons'
 import { isEnter } from '../../keys'
-import { capabilityName } from '../../labels'
+import { capabilityName, tierName } from '../../labels'
 import { holdModal, ownsKeys } from '../../modal'
 import { CANVAS, placeAt, type Where } from '../../places/places'
 import { Reveal } from '../Reveal'
@@ -122,9 +122,12 @@ function cover(seed: string): string {
   return `linear-gradient(135deg, oklch(0.6 0.09 ${hue}), oklch(0.24 0.04 ${(hue + 70) % 360}))`
 }
 
-const priceOf = (m: LibraryModel) => {
+const pricePer = (p: Price) => `${money(p)}/${PER[p.per]}`
+
+/** What a card's corner says: a platform's model its first price, or nothing where it has none; a file its size. */
+const sizeOrPrice = (m: LibraryModel) => {
   const p = m.prices?.[0]
-  return p && `${money(p)}/${PER[p.per]}`
+  return p ? pricePer(p) : m.source === 'cloud' ? undefined : bytes(m.size)
 }
 
 /** What dragging `m` onto the canvas drafts with: none for a part such as a text encoder, or a file not ready. */
@@ -275,7 +278,7 @@ export function ModelTile({ model, names, selected, onSelect, onDragStart }: Pic
             <span className="model-name" title={model.name}>
               {model.name}
             </span>
-            <span className="ui-mono model-size">{priceOf(model) ?? bytes(model.size)}</span>
+            <span className="ui-mono model-size">{sizeOrPrice(model)}</span>
           </div>
           <Progress model={model} />
           <Chips model={model} families={names.families} />
@@ -315,7 +318,7 @@ function ModelLine({ model, names, selected, onSelect, onDragStart }: Pickable) 
         {model.state === 'partial' ? <Fill model={model} /> : <RunsOn model={model} backends={names.backends} />}
         <Places model={model} machines={names.machines} />
       </span>
-      <span className="ui-mono model-size">{priceOf(model) ?? bytes(model.size)}</span>
+      <span className="ui-mono model-size">{sizeOrPrice(model)}</span>
       <Location model={model} />
     </div>
   )
@@ -455,7 +458,7 @@ export function Models({ store }: { store: Store }) {
   const names = useNames(store)
   const [text, setText] = useState('')
   const [facets, setFacets] = useState<Facets>({})
-  const [view, setView] = useState<'grid' | 'list'>('grid')
+  const view = useStore(store, (s) => s.modelsView)
   // Each selected model as last seen, so the bar works on the selection itself and not on the page in view.
   const [selected, setSelected] = useState<ReadonlyMap<string, LibraryModel>>(new Map())
   const [checking, setChecking] = useState(false)
@@ -572,7 +575,7 @@ export function Models({ store }: { store: Store }) {
             { value: 'grid', label: '卡片' },
             { value: 'list', label: '列表' },
           ]}
-          onChange={(v) => setView(v as 'grid' | 'list')}
+          onChange={(v) => store.set({ modelsView: v as 'grid' | 'list' })}
         />
         <IconButton label="导入模型文件" onClick={() => void act.models.importPaths('file')}>
           <Import />
@@ -595,8 +598,9 @@ export function Models({ store }: { store: Store }) {
         {library.busy && <Status tone="info">正在扫描</Status>}
         {page && <Disk page={page.page} />}
       </div>
-      <div className="models-main">
-        {page && (
+      {/* An empty library has nothing to narrow: its ways in take the whole width. */}
+      <div className={empty ? 'models-main no-facets' : 'models-main'}>
+        {page && !empty && (
           <FacetColumn
             page={page.page}
             facets={facets}
@@ -781,6 +785,12 @@ function SelectionBar({
         <div className="ui-card models-details">
           <ModelSiteInfo model={one.entry} update={updates?.[one.id]} />
           <CardFields key={one.id} id={one.id} card={one.entry.card} />
+        </div>
+      )}
+      {/* A platform's model has no file to read more of: what the platform says of it is all there is, so it shows at once. */}
+      {one?.source === 'cloud' && (
+        <div className="ui-card models-details">
+          <CloudDetails store={store} model={one} />
         </div>
       )}
       <div className="ui-card models-selection-bar" role="toolbar" aria-label="选中的模型">
@@ -1193,6 +1203,44 @@ export function Offered({ store }: { store: Store }) {
       </ul>
     </Group>
   ))
+}
+
+/** A platform's model: where it runs, what a run costs at each tier, what it can do, and the way to its platform's card. */
+function CloudDetails({ store, model }: { store: Store; model: LibraryModel }) {
+  const backends = useStore(store, (s) => s.backend.backends).filter((b) => model.runsOn.includes(b.id))
+  const families = familyNames(useStore(store, (s) => s.contributions).entries)
+  const prices = model.prices ?? []
+  const platform = backends[0]
+  return (
+    <div className="models-cloud">
+      <h3>{model.name}</h3>
+      <span className="library-facts">
+        <Stat label="运行于">
+          {backends.map((b) => (
+            <Chip key={b.id} tone="info">
+              {b.name}
+            </Chip>
+          ))}
+        </Stat>
+        {prices.length ? (
+          prices.map((p) => (
+            <Stat key={`${p.tier} ${p.per}`} label={prices.length > 1 ? `价格（${tierName(p.tier)}）` : '价格'} mono>
+              {pricePer(p)}
+            </Stat>
+          ))
+        ) : (
+          <Stat label="价格">未标价</Stat>
+        )}
+      </span>
+      <Chips model={model} families={families} />
+      <p className="quiet">拖到画布上即可用它新建一张图。</p>
+      {platform && (
+        <button className="link" onClick={() => store.set({ place: placeAt('engine', platform.plugin) })}>
+          查看「{platform.name}」的密钥和花费
+        </button>
+      )}
+    </div>
+  )
 }
 
 /** A model's card, each field saved when left; an emptied field goes back to what the library knows. */

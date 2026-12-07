@@ -16,6 +16,7 @@ import { Chip, Stat } from '../../ui/labels'
 import { copyLink } from '../ExportCard'
 import { Switch } from '../../ui/inputs'
 import { Foot, Group, PortInput, Row } from './primitives'
+import { dateTime } from '../../labels'
 
 type Security = Shell['security']
 
@@ -47,8 +48,8 @@ function roleOf({ scopes }: Principal): string {
 export function When({ principal: { lastUsedAt, expiresAt }, now }: { principal: Principal; now: number }) {
   return (
     <span className="library-facts">
-      <Stat label="上次使用">{lastUsedAt === undefined ? '尚未使用' : new Date(lastUsedAt).toLocaleString()}</Stat>
-      <Stat label="有效期至">{expiresAt === null ? '永久有效' : expiresAt <= now ? '已过期' : new Date(expiresAt).toLocaleString()}</Stat>
+      <Stat label="上次使用">{lastUsedAt === undefined ? '尚未使用' : dateTime(lastUsedAt)}</Stat>
+      <Stat label="有效期至">{expiresAt === null ? '永久有效' : expiresAt <= now ? '已过期' : dateTime(expiresAt)}</Stat>
     </span>
   )
 }

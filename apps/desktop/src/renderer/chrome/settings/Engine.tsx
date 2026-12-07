@@ -16,7 +16,7 @@ import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
 import { Again, Close, Engine as EngineIcon, Eye, IconButton, Log, Settings, Trash } from '../../icons'
 import { isEnter } from '../../keys'
-import { pasteText } from '../../labels'
+import { dateTime, pasteText } from '../../labels'
 import { placeAt, type Where } from '../../places/places'
 import { Reveal } from '../Reveal'
 import { holds, useStore, type Store } from '../../store'
@@ -80,11 +80,15 @@ export function platformState(b: Pick<BackendSummary, 'missing' | 'key'>): Platf
   return 'unchecked'
 }
 
-/** The cards in the order the place shows them: ready ones first, each part in the order the plugins declare them. */
-const readyFirst = (list: BackendSummary[], ready: (b: BackendSummary) => boolean) => [
-  ...list.filter(ready),
-  ...list.filter((b) => !ready(b)),
-]
+/** The cards in the order the place shows them: by `rank`, lowest first, and as the plugins declare them at a rank. */
+const ranked = (list: BackendSummary[], rank: (b: BackendSummary) => number) =>
+  list
+    .map((b, i) => ({ b, i }))
+    .sort((x, y) => rank(x.b) - rank(y.b) || x.i - y.i)
+    .map(({ b }) => b)
+
+/** A platform the person gave a key comes before one without: first those the platform took, then those it did not tell of. */
+const PLATFORM_RANK: Record<PlatformState, number> = { valid: 0, unchecked: 1, invalid: 2, none: 3 }
 
 /**
  * What the project's pictures made by `backend` cost in the calendar month of `now`. Only the open project's: what
@@ -125,13 +129,13 @@ export function Engines({ store }: { store: Store }) {
   const remote = useStore(store, (s) => s.preferences.remoteMachines || s.serverState !== undefined)
   const [adding, setAdding] = useState(false)
   // A machine's backends show on its own card, not as this machine's engines.
-  const local = readyFirst(
+  const local = ranked(
     backend.backends.filter((b) => !b.cloud && b.machine === undefined),
-    (b) => b.ready,
+    (b) => (b.ready ? 0 : 1),
   )
-  const cloud = readyFirst(
+  const cloud = ranked(
     backend.backends.filter((b) => b.cloud),
-    (b) => platformState(b) === 'valid',
+    (b) => PLATFORM_RANK[platformState(b)],
   )
   const pluginOf = (b: BackendSummary) => plugins.find((p) => p.id === b.plugin)
   // A plugin turned off, or with a backend that is not in the cloud, is the machine's, whose keys need `admin`, as the
@@ -284,6 +288,9 @@ function EngineCard({
   const failed = builds.find((i) => i.state === 'failed')
   const offered = builds.find((i) => i.recommended && i.state === 'available') ?? builds.find((i) => i.state === 'available')
   const components = useStore(store, (s) => s.components).filter((c) => c.owner === b.plugin)
+  // It installs builds it could not list, as when the releases did not come: its problem would send the person to this
+  // very place, so the card offers to list them again instead.
+  const unlisted = state === 'unset' && b.library?.problem !== undefined && builds.length === 0
   return (
     <Card className={`engine-card ${state}`}>
       <header className="engine-card-head">
@@ -309,7 +316,7 @@ function EngineCard({
           {builds.some((i) => i.active) ? <Stat label="来源">PiCreation 安装</Stat> : b.ready && <Stat label="来源">本机已有</Stat>}
         </span>
       )}
-      {(state === 'failed' || state === 'starting' || state === 'unset') && b.problem && (
+      {(state === 'failed' || state === 'starting' || state === 'unset') && b.problem && !unlisted && (
         <p className={state === 'failed' ? 'engine-problem bad' : 'engine-problem'}>
           <SettingsText store={store} text={failed?.problem ?? b.problem} />
         </p>
@@ -340,6 +347,14 @@ function EngineCard({
           <span>安装</span>
           {offered?.size !== undefined && <span className="ui-mono">{bytes(offered.size)}</span>}
         </button>
+      )}
+      {unlisted && (
+        <>
+          <p className="engine-problem">没能取得可下载的引擎版本，请检查网络后重试。</p>
+          <button className="engine-install" onClick={() => void act.library.refresh(b.id)}>
+            <span>重新获取引擎版本</span>
+          </button>
+        </>
       )}
       {/* Kept when not installed too: a setting, such as the address of an engine of the user's own, may be what it needs. */}
       <div className="engine-actions">
@@ -472,10 +487,7 @@ function EngineDetails({ store, b, plugin }: { store: Store; b: BackendSummary; 
 /** When the list of downloads was refreshed, or why it could not be, with a way to check again. */
 function Refreshed({ library, backend }: { library: LibraryState; backend: string }) {
   return (
-    <Foot
-      text={library.problem ?? (library.refreshed ? `列表更新于 ${new Date(library.refreshed).toLocaleString()}` : undefined)}
-      bad={!!library.problem}
-    >
+    <Foot text={library.problem ?? (library.refreshed ? `列表更新于 ${dateTime(library.refreshed)}` : undefined)} bad={!!library.problem}>
       <button className="link" onClick={() => void act.library.refresh(backend)}>
         检查更新
       </button>
@@ -580,7 +592,7 @@ function PlatformCard({ store, b, plugin, keyed }: { store: Store; b: BackendSum
           <KeyField title={secret.title} hint={secret.description} getKeyUrl={secret.getKeyUrl} save={save} />
         ))}
       {keyed && others.length > 0 && (
-        <div className="engine-details">
+        <div className="engine-details platform-fields">
           {others.map((c) => (
             <CredentialRow key={c.key} c={c} />
           ))}

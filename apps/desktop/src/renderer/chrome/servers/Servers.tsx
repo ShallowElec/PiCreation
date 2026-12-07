@@ -271,15 +271,17 @@ function AddServer({ manage, choose }: { manage: Servers; choose: Choose }) {
   const [via, setVia] = useState('network')
   return (
     <Group title="连接服务器" note="粘贴服务器所有者发来的邀请。服务器只在它自己的 127.0.0.1 上监听时，用 SSH 登录它来连接。">
-      <Choice
-        value={via}
-        options={[
-          { value: 'network', label: '邀请链接' },
-          { value: 'ssh', label: '通过 SSH' },
-        ]}
-        onChange={setVia}
-      />
-      {via === 'ssh' ? <AddSshServer manage={manage} choose={choose} /> : <AddNetworkServer manage={manage} choose={choose} />}
+      <div className="servers-add">
+        <Choice
+          value={via}
+          options={[
+            { value: 'network', label: '邀请链接' },
+            { value: 'ssh', label: '通过 SSH' },
+          ]}
+          onChange={setVia}
+        />
+        {via === 'ssh' ? <AddSshServer manage={manage} choose={choose} /> : <AddNetworkServer manage={manage} choose={choose} />}
+      </div>
     </Group>
   )
 }

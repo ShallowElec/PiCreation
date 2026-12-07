@@ -156,7 +156,13 @@ export const SETTINGS = {
     ...preference('motion'),
   },
   ...animations,
-  model: { section: 'new', label: '模型', note: '新图片使用的生成模型。', synonyms: ['默认模型', '后端'] },
+  model: { section: 'new', label: '模型', note: '新图片使用的生成模型。', synonyms: ['默认模型'] },
+  runsOn: {
+    section: 'new',
+    label: '运行于',
+    note: '默认模型在哪里运行，和画布上「运行于」的选择相同。',
+    synonyms: ['后端', '平台', '引擎'],
+  },
   tier: { section: 'new', label: '质量档位', note: '档位越高，画面越精细，耗时也越长。', synonyms: ['质量', '档位'] },
   size: {
     section: 'new',

@@ -167,7 +167,7 @@ function Archived({ members }: { members: MemberInfo[] }) {
               <span className="library-name">{m.name}</span>
               {m.archived && (
                 <span className="library-facts">
-                  <Stat label="归档于">{new Date(m.archived.at).toLocaleDateString()}</Stat>
+                  <Stat label="归档于">{new Date(m.archived.at).toLocaleDateString('zh-CN')}</Stat>
                   <Stat label="文件夹" mono>
                     archive/{m.archived.folder}
                   </Stat>

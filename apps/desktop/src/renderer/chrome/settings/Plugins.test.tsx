@@ -4,16 +4,17 @@ import { ROLES, type Scope } from '@picreation/kernel/shared/auth'
 import { expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
-import { sectionsAt, type Where } from '../../places/places'
+import { placeAt, sectionsAt, type Where } from '../../places/places'
 import { Store } from '../../store'
 import { PluginsPlace } from './Plugins'
 import { sectionsOf } from './sections'
 import { search } from './settingsIndex'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
-// checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
+// checks the window for a focused iframe on each commit, a plugin's page listens to it for Escape, and `act` warns
+// unless told it runs in a test.
 vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
@@ -264,8 +265,22 @@ it.each<[string, Partial<PluginInfo>, string | undefined, { name: string; href: 
   ['neither when its manifest gives none', {}, undefined, []],
 ])('a plugin’s page shows %s', async (_, patch, description, links) => {
   const shown = await place(storeFor([plugin(patch)]), PAGE)
-  expect(shown.text()).toMatch(description ? /v1\.0\.0给图片盖上印章。/ : /v1\.0\.0启用/)
+  expect(shown.text().includes(ABOUT.description)).toBe(description !== undefined)
   expect(shown.links()).toEqual(links)
+})
+
+it('a plugin’s page names its version once, under 版本', async () => {
+  const shown = await place(storeFor([plugin()]), PAGE)
+  expect(shown.text().match(/v1\.0\.0/g)).toHaveLength(1)
+})
+
+it('a plugin’s page opens the list of the mirrors it brings, which its data file names', async () => {
+  const mirrors = { plugin: 'acme.stamp', version: '1.0.0', enabled: true, builtIn: false, kind: 'mirrors', id: 'm', data: {} }
+  const store = storeFor([plugin()])
+  store.set({ contributions: { ...store.state.contributions, entries: [mirrors as unknown as Contribution] } })
+  const shown = await place(store, PAGE)
+  await shown.click('查看1')
+  expect(store.state.place).toEqual(placeAt('network'))
 })
 
 it.each<[string, Partial<PluginInfo>, string]>([

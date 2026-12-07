@@ -44,23 +44,35 @@ export function modelTitle(
 /** A LoRA's name among the LoRAs a backend offers, as `offersFor` gives them. */
 export const loraName = (offers: Pick<Offers, 'loras'>, id: string): string => offers.loras.find((l) => l.id === id)?.name ?? id
 
-/** The words for what a model can do; a capability with none is not shown as a tag or a chip. */
+/** The words for what a model can do, every known task's, as the 模型库's chips and facets name it. */
 const CAPABILITY_NAMES = {
   'text-to-image': '图片',
   'image-to-image': '图生图',
   inpaint: '局部重绘',
   outpaint: '扩图',
+  upscale: '放大',
   references: '参考图',
   control: '构图',
   'instruct-edit': '按描述改图',
   'text-to-video': '视频',
   'image-to-video': '图生视频',
   'last-frame': '首尾帧',
-} satisfies Partial<Record<KnownCapability, string>>
+  'video-extend': '延长视频',
+  'text-to-audio': '声音',
+  'remove-background': '去背景',
+  segment: '选出物体',
+  'video-interpolate': '插帧',
+  'video-upscale': '视频放大',
+  'video-to-audio': '配音',
+  'text-to-speech': '朗读',
+} satisfies Record<KnownCapability, string>
 const named: Partial<Record<Capability, string>> = CAPABILITY_NAMES
 
-/** What capability `c` is called, or undefined for one that is not shown. */
+/** What capability `c` is called, or undefined for one a step plugin and a backend agree on that the app does not know. */
 export const capabilityName = (c: Capability): string | undefined => named[c]
+
+/** A moment as people in China write it: 2026/12/2 19:37:10. */
+export const dateTime = (time: number | string): string => new Date(time).toLocaleString('zh-CN', { hour12: false })
 
 /** The tags of what a model can do in the model menu, in the order they show, each with the capabilities that earn it. */
 const CAPABILITY_TAGS: [string, Capability[]][] = [

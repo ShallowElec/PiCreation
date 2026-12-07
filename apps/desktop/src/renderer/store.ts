@@ -139,6 +139,8 @@ export interface State {
    * inspector's run button or from the picture's own in its focus view; null once closed.
    */
   choosingPlace: string | null
+  /** The 模型库 shows its models as cards or as a list, as last chosen there. A view setting, not saved. */
+  modelsView: 'grid' | 'list'
   /** The picture being edited and the step chosen on its timeline, as the canvas last drew. */
   edited: { node: string; step: string | null } | null
   /**
@@ -269,6 +271,7 @@ export class Store {
       writeText: null,
       tool: 'select',
       inspectorFolded: false,
+      modelsView: 'grid',
       foldedSections: [],
       choosingPlace: null,
       edited: null,
