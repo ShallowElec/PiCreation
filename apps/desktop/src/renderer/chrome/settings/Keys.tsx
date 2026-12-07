@@ -36,7 +36,7 @@ const GESTURES: Shortcut[] = [
   { label: '剪切所选图片', group: '图片', keys: [`${MOD}X`] },
   { label: '粘贴图片、图片链接或文字', group: '图片', keys: [`${MOD}V`] },
   { label: '将图片拖出到其他应用', group: '图片', keys: [`${MAC ? '⌥' : 'Alt'} + 拖动图片`] },
-  { label: '聚焦这张图', group: '聚焦', keys: ['双击卡片上的画面'] },
+  { label: '聚焦所选图片', group: '聚焦', keys: ['双击卡片上的画面'] },
   { label: '翻看较早的结果', group: '聚焦', keys: ['滚轮'] },
   { label: '调整步骤顺序', group: '编辑', keys: ['拖动步骤卡片'] },
   { label: '按住对比编辑前后', group: '编辑', keys: ['按住「按住对比」按钮'] },
