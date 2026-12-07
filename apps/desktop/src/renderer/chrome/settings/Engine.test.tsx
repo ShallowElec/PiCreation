@@ -219,12 +219,19 @@ it('the place holds the whole log at its foot, which has no other way to it', as
   expect(shown.text()).toContain('引擎日志')
 })
 
-it('an engine whose builds could not be listed offers to list them again, not a way to the place it is in', async () => {
+it('an engine whose builds could not be listed says why and offers to list them again, not a way to the place it is in', async () => {
   const call = vi.spyOn(api, 'libraryCall').mockResolvedValue(undefined)
   const shown = place({ problem: '未安装引擎：请在「设置 › 引擎」中下载推荐版本', library: { items: [], problem: '引擎版本没能更新' } }, [])
   expect(shown.said()).not.toContain('引擎与平台')
+  expect(shown.text()).toContain('引擎版本没能更新')
   await shown.click('重新获取引擎版本')
   expect(call).toHaveBeenCalledWith('refresh', [], 'e')
+})
+
+it('an engine whose builds could not be listed still says why it does not start', () => {
+  const shown = place({ problem: '引擎无法启动：找不到 /opt/moss/moss', library: { items: [], problem: '引擎版本没能更新' } }, [])
+  expect(shown.text()).toContain('引擎无法启动：找不到 /opt/moss/moss')
+  expect(shown.text()).toContain('重新获取引擎版本')
 })
 
 it('a platform with a key comes before one without, whichever its plugin declares first', () => {

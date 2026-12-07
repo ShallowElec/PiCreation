@@ -29,7 +29,7 @@ import { LibraryRow } from './libraryRow'
 import { RemoteMachines } from './Machines'
 import { CredentialRow, PluginSettingRow } from './pluginFields'
 import { bytes, Foot, Group, Row, typedAmount, usePreferences } from './primitives'
-import { SettingsText } from './sections'
+import { SettingsText, sectionsNamedIn, useSections } from './sections'
 
 type Look = { tone: Tone; label: string }
 
@@ -288,9 +288,13 @@ function EngineCard({
   const failed = builds.find((i) => i.state === 'failed')
   const offered = builds.find((i) => i.recommended && i.state === 'available') ?? builds.find((i) => i.state === 'available')
   const components = useStore(store, (s) => s.components).filter((c) => c.owner === b.plugin)
-  // It installs builds it could not list, as when the releases did not come: its problem would send the person to this
-  // very place, so the card offers to list them again instead.
+  const sections = useSections(store)
+  // It installs builds it could not list, as when the releases did not come: the card says why and offers to list them
+  // again. A problem of the backend's that only sends the person to this very place, as 未安装引擎 does, gives way to it;
+  // any other, as an engine of the person's own that does not start, stays.
   const unlisted = state === 'unset' && b.library?.problem !== undefined && builds.length === 0
+  const here = b.problem ? sectionsNamedIn(b.problem, sections) : []
+  const sendsHere = unlisted && here.length > 0 && here.every((id) => id === 'engine')
   return (
     <Card className={`engine-card ${state}`}>
       <header className="engine-card-head">
@@ -316,7 +320,7 @@ function EngineCard({
           {builds.some((i) => i.active) ? <Stat label="来源">PiCreation 安装</Stat> : b.ready && <Stat label="来源">本机已有</Stat>}
         </span>
       )}
-      {(state === 'failed' || state === 'starting' || state === 'unset') && b.problem && !unlisted && (
+      {(state === 'failed' || state === 'starting' || state === 'unset') && b.problem && !sendsHere && (
         <p className={state === 'failed' ? 'engine-problem bad' : 'engine-problem'}>
           <SettingsText store={store} text={failed?.problem ?? b.problem} />
         </p>
@@ -348,9 +352,11 @@ function EngineCard({
           {offered?.size !== undefined && <span className="ui-mono">{bytes(offered.size)}</span>}
         </button>
       )}
-      {unlisted && (
+      {unlisted && b.library?.problem && (
         <>
-          <p className="engine-problem">没能取得可下载的引擎版本，请检查网络后重试。</p>
+          <p className="engine-problem">
+            <SettingsText store={store} text={b.library.problem} />
+          </p>
           <button className="engine-install" onClick={() => void act.library.refresh(b.id)}>
             <span>重新获取引擎版本</span>
           </button>
