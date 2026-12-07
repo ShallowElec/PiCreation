@@ -6,7 +6,7 @@ import { createdId, send } from './commands'
 /** Puts the given pictures in a new frame around them, named after how many frames there are. */
 export async function group(store: Store, rects: { x: number; y: number; w: number; h: number }[]): Promise<string | null> {
   const count = Object.values(store.state.doc.nodes).filter((n) => n.type === FRAME).length
-  const frame = frameAround(rects, `分组 ${count + 1}`)
+  const frame = frameAround(rects, `画框 ${count + 1}`)
   return frame && createdId(await send('node.create', { type: FRAME, ...frame }))
 }
 

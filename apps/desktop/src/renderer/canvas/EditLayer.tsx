@@ -19,7 +19,7 @@ import { motionOff } from '../motion'
 import { useEditSteps } from '../registry'
 import { useStore, type RailTool, type Store } from '../store'
 import { Switch } from '../ui/inputs'
-import { Chip as Badge, Stat } from '../ui/labels'
+import { BLOCKED, Chip as Badge, Stat } from '../ui/labels'
 import type { Rect } from './camera'
 import { Chip, MenuItem } from './controls'
 import { MissingStep } from './MissingNode'
@@ -31,7 +31,7 @@ import { TrimBar, type Trim } from './TrimBar'
 export type StepKinds = ReadonlyMap<string, Contribution<'editSteps'>>
 
 /** What a step's card shows for a kind no plugin found offers. */
-const MISSING = '缺插件'
+const MISSING = BLOCKED.uninstalled
 
 /** The plugin a stored step's kind (`<plugin>:<step>`) names. */
 const pluginOf = (kind: string): string => kind.slice(0, kind.indexOf(':'))
@@ -472,7 +472,7 @@ function stepBadge(link: Link, blocker: string | undefined, running?: RunState):
   if (!link.step.on) return { text: '已停用', tone: 'neutral' }
   if (link.fresh) return null
   if (blocker) return { text: '待设置', tone: 'warn' }
-  return link.output ? { text: '已过期', tone: 'warn' } : { text: '待运行', tone: 'neutral' }
+  return link.output ? { text: '待更新', tone: 'warn' } : { text: '未运行', tone: 'neutral' }
 }
 
 /**
@@ -973,7 +973,7 @@ function StepPanel({
       </div>
       <div className="step-foot">
         <span className={`bar-status${(tool ? tool.bad : failed || blocker) ? ' bad' : ''}`}>
-          {tool?.text ?? failed ?? blocker ?? (link.fresh ? '已是最新' : step.on ? '参数已更改，运行后更新' : '此步骤已停用')}
+          {tool?.text ?? failed ?? blocker ?? (link.fresh ? '已是最新' : step.on ? '待更新' : '已停用')}
         </span>
         {/* The timeline's run button runs this step with the others that wait: one button, beside the steps it runs. */}
       </div>
@@ -995,7 +995,7 @@ function VariantStrip({
     <div className="step-variants" role="radiogroup" aria-label="变体">
       {variants.map((v, i) => {
         const still = stillOf(v)
-        const label = v.seed === undefined ? `变体 ${i + 1}` : `变体 ${i + 1}，种子 ${v.seed}`
+        const label = v.seed === undefined ? `变体 ${i + 1}` : `变体 ${i + 1}（种子 ${v.seed}）`
         return (
           <button
             key={i}

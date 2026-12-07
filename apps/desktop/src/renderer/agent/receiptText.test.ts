@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Receipt, ReceiptEntry } from '@picreation/kernel/shared/agent'
-import { receiptCounts, receiptLine, shownReceipt, spendText, walk } from './receiptText'
+import { receiptCounts, receiptLine, shownReceipt, spendTexts, walk } from './receiptText'
 
 const usd = (amount: number) => ({ amount, currency: 'USD' })
 const cny = (amount: number) => ({ amount, currency: 'CNY' })
@@ -27,31 +27,31 @@ describe('receiptLine', () => {
       'gives the model’s share of the spend when runs spent too',
       'done',
       [llm(0.12), tool('改配方', 'a'), run('c', 1), run('c', 1)],
-      ['完成', '花费 约 US$0.12 + ¥2.00（模型 约 US$0.12）'],
+      ['已完成', '花费 约 US$0.12 + ¥2.00（模型 约 US$0.12）'],
     ],
     [
       'says the spend is the model’s alone when nothing else spent',
       'done',
       [llm(0.01), llm(0.01), tool('改配方')],
-      ['完成', '模型花费 约 US$0.02'],
+      ['已完成', '模型花费 约 US$0.02'],
     ],
     // The ledger names the pictures a tool was pointed at; a count taken from it would call these changes.
     [
       'counts no change for pictures a turn only ran',
       'done',
       [llm(0.01), tool('生成', 'a', 'b', 'c', 'd')],
-      ['完成', '模型花费 约 US$0.01'],
+      ['已完成', '模型花费 约 US$0.01'],
     ],
     [
       'counts no change for the picture a turn added beside',
       'done',
       [llm(0.01), tool('新建图片', 'anchor')],
-      ['完成', '模型花费 约 US$0.01'],
+      ['已完成', '模型花费 约 US$0.01'],
     ],
-    ['leaves out what a plan paid for', 'done', [llm(0, 'plan')], ['完成', '']],
+    ['leaves out what a plan paid for', 'done', [llm(0, 'plan')], ['已完成', '']],
     ['says a stopped turn stopped', 'aborted', [], ['已停止', '']],
-    ['says a capped turn reached its cap', 'capped', [llm(1)], ['到了花费上限', '模型花费 约 US$1.00']],
-    ['gives no estimate mark to costs that are known', 'error', [run('a', 0.5)], ['出错了', '花费 ¥0.50']],
+    ['says a capped turn reached its cap', 'capped', [llm(1)], ['已达上限', '模型花费 约 US$1.00']],
+    ['gives no estimate mark to costs that are known', 'error', [run('a', 0.5)], ['失败', '花费 ¥0.50']],
   ])('%s', (_, outcome, entries, [said, cost]) => {
     expect(receiptLine({ outcome, entries, total: total(entries) })).toEqual({ outcome: said, cost })
   })
@@ -73,14 +73,14 @@ it.each([
 })
 
 it.each([
-  ['the model calls against the turn cap', {}, 'US$0.42 / US$1.00'],
+  ['the model calls against the turn cap', {}, ['US$0.42 / US$1.00']],
   [
-    'and with a plan, what was spent in its currency against it',
+    'and with a plan, what was spent in its currency against it, as a figure of its own',
     { plan: cny(5), spent: [usd(0.42), cny(2.1)] },
-    'US$0.42 / US$1.00 · 计划 ¥2.10 / ¥5.00',
+    ['US$0.42 / US$1.00', '¥2.10 / ¥5.00'],
   ],
-])('spendText says %s', (_, turn, text) => {
-  expect(spendText({ model: { spent: usd(0.42), cap: usd(1) }, spent: [usd(0.42)], ...turn })).toBe(text)
+])('spendTexts gives %s', (_, turn, texts) => {
+  expect(spendTexts({ model: { spent: usd(0.42), cap: usd(1) }, spent: [usd(0.42)], ...turn }).map((s) => s.text)).toEqual(texts)
 })
 
 describe('shownReceipt', () => {

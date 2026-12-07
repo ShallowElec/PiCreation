@@ -79,7 +79,7 @@ test('in a browser, the sky stays in the window behind a place, one sky for the 
   const { close } = await open(page)
   try {
     await page.locator('.canvas').waitFor()
-    await page.getByRole('button', { name: '地方' }).click()
+    await page.getByRole('button', { name: '页面' }).click()
     await page.getByRole('button', { name: '设置', exact: true }).click()
     await expect.poll(() => page.getByRole('region', { name: '设置' }).boundingBox()).toMatchObject({ x: 0, y: 0 })
     await expect(page.locator('canvas.sky')).toBeInViewport({ ratio: 1 })
@@ -113,8 +113,8 @@ test('in a browser, a share link opens the shared pictures, and a viewer’s lik
     await expect(node(page, '海边的小屋')).toBeVisible(TWO_RUNS)
     await page.keyboard.press('Escape')
     await page.keyboard.press('Control+a')
-    await page.getByRole('button', { name: '交付', exact: true }).click()
-    await page.getByRole('menuitem', { name: '分享' }).click()
+    await page.getByRole('button', { name: '导出', exact: true }).click()
+    await page.getByRole('menuitem', { name: '分享链接' }).click()
     await page.getByRole('button', { name: '创建链接' }).click()
     const link = await page.getByRole('textbox', { name: '分享链接' }).inputValue()
 
@@ -143,7 +143,7 @@ test('one picture exported in the browser downloads as its own image file, and t
     await makePicture(page, [0.5, 0.4], '雾中灯塔')
     await expect(node(page, '雾中灯塔')).toBeVisible()
     await page.keyboard.press('Control+e')
-    const card = page.getByRole('dialog', { name: '导出' })
+    const card = page.getByRole('dialog', { name: '导出图片' })
     const [download] = await Promise.all([page.waitForEvent('download'), card.getByRole('button', { name: '下载图片' }).click()])
     expect(download.suggestedFilename()).toBe('雾中灯塔.png')
     await expect(card.getByRole('status')).toContainText('已开始下载')
@@ -160,7 +160,7 @@ test('a failure in the system’s words shows in Chinese over the card it came f
     await page.keyboard.press('Escape')
     await page.keyboard.press('Control+a')
     await page.keyboard.press('Control+e')
-    const card = page.getByRole('dialog', { name: '导出' })
+    const card = page.getByRole('dialog', { name: '导出图片' })
     const raw = "ENOENT: no such file or directory, open '/no/such/雾中灯塔.png'"
     await page.route('**/rpc/prepareDownload', (route) => route.fulfill({ status: 500, json: { error: raw, code: 'internal' } }))
     await card.getByRole('button', { name: '下载图片' }).click()
@@ -197,7 +197,7 @@ test('a viewer link opens the canvas read-only', async ({ page, browser }) => {
       await expect(viewer.locator('.inspector, .toolbar2d, .node').getByRole('button', { name: /生成|喜欢|变体/ })).toHaveCount(0)
       await expect(viewer.locator('.node .card2d-out')).toBeHidden()
 
-      await viewer.getByRole('button', { name: '地方' }).click()
+      await viewer.getByRole('button', { name: '页面' }).click()
       await expect(viewer.getByRole('button', { name: '设置', exact: true })).toBeVisible()
       await expect(viewer.getByRole('button', { name: /撤销|模型库|引擎与平台|引擎日志|所有项目/ })).toHaveCount(0)
 
@@ -224,7 +224,7 @@ test('in a browser, the remote access settings explain the command line and offe
   const { close } = await open(page)
   try {
     await page.locator('.canvas').waitFor()
-    await page.getByRole('button', { name: '地方' }).click()
+    await page.getByRole('button', { name: '页面' }).click()
     await page.getByRole('button', { name: '设置', exact: true }).click()
     const card = page.getByRole('region', { name: '设置' })
     await card.locator('nav').getByRole('button', { name: '通用', exact: true }).click()
@@ -244,8 +244,8 @@ test('on a plain-HTTP network address, copying a share link selects it for copyi
     await expect(node(page, '海边的小屋')).toBeVisible(TWO_RUNS)
     await page.keyboard.press('Escape')
     await page.keyboard.press('Control+a')
-    await page.getByRole('button', { name: '交付', exact: true }).click()
-    await page.getByRole('menuitem', { name: '分享' }).click()
+    await page.getByRole('button', { name: '导出', exact: true }).click()
+    await page.getByRole('menuitem', { name: '分享链接' }).click()
     await page.getByRole('button', { name: '创建链接' }).click()
     const link = page.getByRole('textbox', { name: '分享链接' })
     await page.locator('.deliver-primary', { hasText: '复制链接' }).click()
@@ -264,7 +264,7 @@ test('on a plain-HTTP network address, copying the log by hand copies every line
   try {
     await makePicture(page, [0.5, 0.4], '雾中灯塔')
     await expect(node(page, '雾中灯塔')).toBeVisible()
-    await page.getByRole('button', { name: '地方' }).click()
+    await page.getByRole('button', { name: '页面' }).click()
     await page.getByRole('button', { name: /^引擎与平台/ }).click()
     await expect(page.getByRole('log').locator('.log-line', { hasText: '雾中灯塔' })).toBeVisible()
     await page.getByRole('radio', { name: '仅错误' }).click()
@@ -507,7 +507,7 @@ test.describe('on a phone', () => {
     const { close } = await open(page)
     try {
       await page.locator('.canvas').waitFor()
-      await page.getByRole('button', { name: '地方' }).tap()
+      await page.getByRole('button', { name: '页面' }).tap()
       const row = page.locator('.unfold')
       // More icons than fit across the screen: the row wraps, and none needs scrolling to.
       expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
@@ -532,7 +532,7 @@ test.describe('on a phone', () => {
     const { close } = await open(page)
     try {
       await page.locator('.canvas').waitFor()
-      await page.getByRole('button', { name: '地方' }).tap()
+      await page.getByRole('button', { name: '页面' }).tap()
       await page.getByRole('button', { name: '设置', exact: true }).tap()
       const card = page.getByRole('region', { name: '设置' })
       const screen = page.viewportSize()!

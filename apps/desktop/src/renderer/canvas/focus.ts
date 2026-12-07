@@ -1,7 +1,7 @@
 /**
  * The focus view: one picture looked into, with what made it around it, in
  * groups. Its inputs, and the text that gives it its description, stand to the left (输入), its older results recede behind it (历史), and its edit steps and the
- * plugins' depth cards run along the bottom (加工, then one group each). This module says what each group holds, where
+ * plugins' depth cards run along the bottom (编辑, then one group each). This module says what each group holds, where
  * each card sits in the picture's plane, and where the camera looks from; FocusScene.tsx draws it.
  */
 import type { ProjectDocument } from '@picreation/core'
@@ -64,7 +64,7 @@ export function focusGroups(doc: ProjectDocument, id: string, depthCards: readon
   return [
     { name: '输入', cards: inputs, count: inputs.length },
     { name: '历史', cards: older.slice(0, HISTORY_SHOWN), count: older.length },
-    { name: '加工', cards: steps, count: steps.length },
+    { name: '编辑', cards: steps, count: steps.length },
     ...depthCards
       .slice(0, PLUGIN_GROUPS)
       .map((entry) => ({ name: entry.data.title, cards: [{ kind: 'plugin' as const, entry, aspect: 0.75 }], count: 0 })),

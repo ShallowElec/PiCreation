@@ -1,7 +1,7 @@
 /**
  * What can be done to the cards selected, listed once for the places that offer it, each its own way: the selection
  * toolbar, as icons with tooltips and its ⋯ (SelectionToolbar.tsx) or, for several pictures, the selection bar's icons
- * and 交付 (SelectionBar.tsx), and a card's right-click menu, as labelled rows (hooks/useAdding.ts). Each place adds only
+ * and 导出 (SelectionBar.tsx), and a card's right-click menu, as labelled rows (hooks/useAdding.ts). Each place adds only
  * what is its own: plugins' entries for its menu, the menu 粘贴, and the bar's 全部喜欢, 排列 and 整理.
  */
 import type { ReactNode } from 'react'
@@ -65,9 +65,9 @@ function toClipboard(store: Store, copied: NonNullable<ReturnType<typeof copy>>)
 
 /**
  * The actions on the cards of `ids`, in order, as far as the page's token allows: those of the one picture, with
- * `verbs`, first and on the toolbar; for several pictures, with `several`, 对比 and 编组; then 复制, 复制配方, 导出, for
- * several the rest of the selection bar's 交付 (预览拼图, 分享, 导出配方), 下载 (in a browser) or 拖出到其他应用 (in the
- * desktop app), 用它画一张新图, 置于顶层, 置于底层 and 删除.
+ * `verbs`, first and on the toolbar; for several pictures, with `several`, 对比 and 编组; then 复制, 复制参数, 导出图片, for
+ * several the rest of the selection bar's 导出 (拼图, 分享链接, 导出参数), 下载 (in a browser) or 拖出到其他应用 (in the
+ * desktop app), 以此新建图片, 置于顶层, 置于底层 and 删除.
  */
 export function cardActions(
   store: Store,
@@ -96,7 +96,7 @@ export function cardActions(
       !!one.p.recipe && {
         id: 'variant',
         label: '变体',
-        about: '同样的配方换个种子',
+        about: '换种子重新生成',
         icon: <icon.Variant />,
         hint: key('variant'),
         bar: true,
@@ -141,26 +141,26 @@ export function cardActions(
     },
     ids.some((id) => readImage(doc.nodes[id])?.recipe) && {
       id: 'copyRecipe',
-      label: '复制配方',
+      label: '复制参数',
       icon: <icon.Recipe />,
       run: () => act.copyRecipes(store, ids),
     },
     (one || many) && {
       id: 'export',
-      label: '导出',
+      label: '导出图片',
       icon: <icon.Export />,
       hint: key('export'),
       run: (from) => openDelivery(store, 'export', pictures, from),
     },
-    many && { id: 'sheet', label: '预览拼图', icon: <icon.Sheet />, run: (from) => openDelivery(store, 'sheet', pictures, from) },
+    many && { id: 'sheet', label: '拼图', icon: <icon.Sheet />, run: (from) => openDelivery(store, 'sheet', pictures, from) },
     many &&
       holds(store.state, 'own') && {
         id: 'share',
-        label: '分享',
+        label: '分享链接',
         icon: <icon.Share />,
         run: (from) => openDelivery(store, 'share', pictures, from),
       },
-    many && { id: 'exportRecipes', label: '导出配方', icon: <icon.Recipe />, run: () => act.exportRecipeFile(store, pictures) },
+    many && { id: 'exportRecipes', label: '导出参数', icon: <icon.Recipe />, run: () => act.exportRecipeFile(store, pictures) },
     // The desktop app drags a picture out with Alt; a browser saves it instead.
     one &&
       !shell &&
@@ -181,7 +181,7 @@ export function cardActions(
         drag: () => void dragOut(project.dir, shown.asset, one.p.name).catch(act.failed),
         run: () => toast(`把这一项拖到桌面或其他应用，或者按住 ${ALT} 拖动图片`),
       },
-    one && mayEdit && { id: 'draw', label: '用它画一张新图', icon: <icon.Variant />, run: one.verbs.draw },
+    one && mayEdit && { id: 'draw', label: '以此新建图片', icon: <icon.Variant />, run: one.verbs.draw },
     mayEdit && { id: 'front', label: '置于顶层', icon: <icon.ToFront />, hint: key('toFront'), run: () => void act.reorder(ids, 'front') },
     mayEdit && { id: 'back', label: '置于底层', icon: <icon.ToBack />, hint: key('toBack'), run: () => void act.reorder(ids, 'back') },
     mayEdit && { id: 'remove', label: '删除', icon: <icon.Trash />, hint: key('remove'), run: () => void act.remove(ids) },

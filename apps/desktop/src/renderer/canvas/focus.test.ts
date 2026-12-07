@@ -57,7 +57,7 @@ describe('focusGroups', () => {
     ).toEqual([
       { name: '输入', cards: ['reference', 'init'] },
       { name: '历史', cards: [3, 2, 0] },
-      { name: '加工', cards: ['s1', 's2'] },
+      { name: '编辑', cards: ['s1', 's2'] },
       { name: '便签', cards: ['便签'] },
     ])
   })
@@ -123,7 +123,7 @@ describe('focusLayout', () => {
   const rect = { x: 1000, y: 500, w: 420, h: 315 }
 
   it.each([
-    // 上游在左，历史在后，加工在下.
+    // 上游在左，历史在后，编辑在下.
     [
       'tilted, the older results stand behind the picture',
       true,

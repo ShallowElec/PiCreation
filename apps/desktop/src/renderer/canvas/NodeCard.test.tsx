@@ -112,9 +112,9 @@ it.each<[string, Partial<ImageParams>, Freshness, string]>([
 })
 
 it.each<[Freshness, string]>([
-  ['stale-recipe', '描述或参数已更改'],
+  ['stale-recipe', '提示词或参数已更改'],
   ['stale-inputs', '输入图片已更改'],
-  ['stale-both', '描述或参数已更改，输入图片已更改'],
+  ['stale-both', '提示词、参数和输入已更改'],
 ])('a card %s says why on its 已改动 badge', async (freshness, why) => {
   const page = mount(card(storeWith(picture()), { freshness }))
   await page.settle()
@@ -128,7 +128,7 @@ it('a fresh picture made for nothing has only its name in its title row', async 
 })
 
 it.each<[string, RunState, string]>([
-  ['waits in the queue', { node: 'n1', state: 'queued' }, '排队'],
+  ['waits in the queue', { node: 'n1', state: 'queued' }, '排队中'],
   ['runs', { node: 'n1', state: 'running', progress: 0.4, phase: '加载模型', etaSeconds: 5.2 }, '加载模型40%约 6 秒'],
   ['failed', { node: 'n1', state: 'failed', message: '显存不足' }, '失败'],
 ])('a card whose run %s says so on its picture', async (_, run, says) => {
@@ -187,12 +187,12 @@ it.each<[string, Partial<ImageParams>, string[]]>([
   [
     'a picture takes a reference, a picture to redraw, a layout and a text',
     {},
-    ['参考：还没有连接', '底图：还没有连接', '构图：还没有连接', '文本：还没有连接'],
+    ['参考：未连接', '底图：未连接', '构图：未连接', '文本：未连接'],
   ],
   [
     'a video takes a reference, a first and a last frame, and a text',
     { recipe: { ...recipe, output: 'video' } },
-    ['参考：还没有连接', '首帧：还没有连接', '尾帧：还没有连接', '文本：还没有连接'],
+    ['参考：未连接', '首帧：未连接', '尾帧：未连接', '文本：未连接'],
   ],
   ['an imported picture takes nothing', { recipe: null }, []],
 ])('%s, each on a port of its own', async (_, params, says) => {
@@ -207,9 +207,9 @@ it('a connected port picks up its last line and counts its lines, and a port the
   expect(new Set(ports(page))).toEqual(
     new Set([
       { class: 'port2d connected', says: 'e2' },
-      { class: 'port2d', says: '底图：还没有连接' },
-      { class: 'port2d refused', says: '构图：还没有连接' },
-      { class: 'port2d', says: '文本：还没有连接' },
+      { class: 'port2d', says: '底图：未连接' },
+      { class: 'port2d refused', says: '构图：未连接' },
+      { class: 'port2d', says: '文本：未连接' },
     ]),
   )
   expect(page.tagged('sup')).toHaveLength(1)
@@ -296,8 +296,8 @@ it.each<[string, Partial<ComponentProps<typeof PictureCard>>, Scope[], { field: 
   await page.settle()
   expect({
     field: page.tagged('textarea').length === 1,
-    row: page.said().includes('更多设置：种子、不要出现、对比和细节'),
-    run: page.said().includes('再生成一张'),
+    row: page.said().includes('更多设置'),
+    run: page.said().some((b) => b.startsWith('再生成')),
   }).toEqual(shows)
 })
 
@@ -322,7 +322,7 @@ it('a card’s controls show their tips in the app’s style, none in the browse
   await page.settle()
   const controls = [...page.tagged('button'), ...page.tagged('span').filter((a) => a.class === 'card2d-count-step')]
   expect(controls.filter((a) => a.title !== undefined)).toEqual([])
-  expect(controls.map((a) => a['data-tip'])).toEqual(expect.arrayContaining([expect.stringMatching(/^模型：/), '每次生成几张']))
+  expect(controls.map((a) => a['data-tip'])).toEqual(expect.arrayContaining([expect.stringMatching(/^模型：/), '数量']))
 })
 
 it('the count stepper asks for one more picture per run', async () => {
@@ -335,7 +335,7 @@ it('the count stepper asks for one more picture per run', async () => {
 
 it.each<[string, RunState[], () => (page: ReturnType<typeof mount>) => Promise<unknown>]>([
   ['its run button', [], () => (page) => page.fire('click', 'card2d-run')],
-  ['Enter in its prompt', [], () => (page) => page.press('描述这张图，回车生成', 'Enter')],
+  ['Enter in its prompt', [], () => (page) => page.press('描述你想要的画面，回车生成', 'Enter')],
   ['重试', [{ node: 'n1', state: 'failed', message: '显存不足' }], () => (page) => page.fire('click', 'card2d-retry')],
 ])('a model offered in two places and not told where it runs opens the 运行于 chooser from %s instead of running', async (_, runs, how) => {
   actions.run.mockClear()
@@ -354,7 +354,7 @@ it.each<[string, RunState[], () => (page: ReturnType<typeof mount>) => Promise<u
   await how()(page)
   await page.settle()
   const chooser = page.tagged('button').find((b) => String(b['aria-expanded']) === 'true')
-  expect({ chooser: chooser?.['data-tip'], ran: actions.run.mock.calls }).toEqual({ chooser: '还没有选择运行位置', ran: [] })
+  expect({ chooser: chooser?.['data-tip'], ran: actions.run.mock.calls }).toEqual({ chooser: '未选择运行位置', ran: [] })
 })
 
 it('a card’s run button estimates its run with the other models its bar picked, as its run makes it with them too', async () => {
@@ -379,14 +379,14 @@ it('a card’s run button estimates the time of every picture its run makes, one
   vi.useRealTimers()
   const run = page.tagged('button').find((a) => a.class === 'card2d-run')
   // A tight row hides the estimate on the button, which the tip still says.
-  expect({ shown: page.text().includes('≈60秒'), tip: String(run?.['data-tip']).startsWith('再生成 3 张，预计约 60 秒') }).toEqual({
+  expect({ shown: page.text().includes('约 60 秒'), tip: String(run?.['data-tip']).startsWith('再生成 3 张，预计约 60 秒') }).toEqual({
     shown: true,
     tip: true,
   })
 })
 
 it.each([
-  [1, '再生成一张'],
+  [1, '再生成'],
   [3, '再生成 3 张'],
 ])('a card whose result matches its recipe, which makes %i a run, says how many on its run button', async (count, label) => {
   const page = mount(soloCard(storeWith(picture({ recipe: { ...recipe, count } }))))
@@ -411,7 +411,7 @@ it.each<[string, RunState[], string, string | null]>([
 ])('a card waiting %s says its place in the queue, and when it starts where that is known', async (_, ahead, place, starts) => {
   const page = mount(card(storeWith(picture(), [...ahead, { node: 'n1', state: 'queued' }])))
   await page.settle()
-  expect({ place: page.text().includes(`排队${place}`), starts: /约 \d+ 秒后开始|即将开始/.exec(page.text())?.[0] ?? null }).toEqual({
+  expect({ place: page.text().includes(`排队中${place}`), starts: /约 \d+ 秒后开始|即将开始/.exec(page.text())?.[0] ?? null }).toEqual({
     place: true,
     starts,
   })
@@ -425,7 +425,10 @@ it.each<[string, RunState, string]>([
   const page = mount(soloCard(storeWith(picture(), [run])))
   await page.settle()
   await page.click(label)
-  expect({ run: page.said().includes('再生成一张'), cancelled: actions.cancel.mock.calls }).toEqual({ run: false, cancelled: [['n1']] })
+  expect({ run: page.said().some((b) => b.startsWith('再生成')), cancelled: actions.cancel.mock.calls }).toEqual({
+    run: false,
+    cancelled: [['n1']],
+  })
 })
 
 it('a failed card, selected or not, says why with 重试 and the kernel’s fixes, each of which it hands to the canvas', async () => {
@@ -448,7 +451,7 @@ it('the one picture selected lists its results under its picture, one to show on
   const page = mount(soloCard(storeWith(picture({ results: [result, { ...result, liked: true }, result], current: 0 }))))
   await page.settle()
   await page.click('第 3 张')
-  await page.click('检阅全部 3 个结果')
+  await page.click('浏览全部 3 个结果')
   expect({
     strip: page.said().filter((b) => b.startsWith('第 ')),
     shown: execute.mock.calls.at(-1)?.[0],
@@ -477,7 +480,7 @@ it('a picture a text gives its description says which text in place of its own, 
   const page = mount(soloCard(fed(), { wired: 'prompt:e1' }))
   await page.settle()
   expect({
-    says: page.text().includes('描述来自「文本 1」'),
+    says: page.text().includes('提示词来自「文本 1」'),
     own: page.text().includes('海边的灯塔'),
     fields: page.tagged('textarea').length,
   }).toEqual({ says: true, own: false, fields: 0 })
@@ -501,7 +504,7 @@ it('a text’s card shows its words, and sends what is written in it once the ca
   await page.settle()
   const shown = page.text().includes('雪中灯塔')
   await page.settle(() => page.show(text(true)))
-  await page.type('写一段描述，连到图片的「文本」插口', '雨中灯塔')
+  await page.type('写一段提示词，连到图片的文本插口', '雨中灯塔')
   await page.settle(() => page.show(text(false)))
   expect({ shown, sent: execute.mock.calls.at(-1)?.[0] }).toEqual({
     shown: true,

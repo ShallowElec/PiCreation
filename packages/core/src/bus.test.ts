@@ -185,7 +185,7 @@ describe('CommandBus', () => {
     const mine = create()
     run('node.setParams', { id: mine, params: { prompt: 'mine' } })
     create(agent)
-    expect(bus.undo({ actor: 'user' })).toMatchObject({ ok: true, result: { label: '添加图', kept: 0 } })
+    expect(bus.undo({ actor: 'user' })).toMatchObject({ ok: true, result: { label: '添加节点', kept: 0 } })
     expect(Object.values(bus.document.nodes)).toMatchObject([{ id: mine, params: { prompt: 'mine' } }])
   })
 
@@ -318,10 +318,10 @@ describe('CommandBus', () => {
     bus.undoByActor('user:p1', { actor: 'user:p1' })
     bus.undoByActor('user:p2', { actor: 'user:p2' })
     const [p1, p2] = [{ actor: 'user:p1' }, { actor: 'user:p2' }] as const
-    expect([bus.redoLabelOf(p1), bus.undoLabelOf(p1)]).toEqual(['添加图', undefined])
+    expect([bus.redoLabelOf(p1), bus.undoLabelOf(p1)]).toEqual(['添加节点', undefined])
     expect(bus.redoByActor('user:p1', { actor: 'user:p1' })).toMatchObject({ ok: true })
     expect([bus.document.nodes[a], bus.document.nodes[b]]).toEqual([expect.anything(), undefined])
-    expect([bus.redoLabelOf(p1), bus.undoLabelOf(p1), bus.redoLabelOf(p2)]).toEqual([undefined, '添加图', '添加图'])
+    expect([bus.redoLabelOf(p1), bus.undoLabelOf(p1), bus.redoLabelOf(p2)]).toEqual([undefined, '添加节点', '添加节点'])
   })
 
   /** A's step, A's agent's turn and B's step after them, each kept under its person's account. */
@@ -338,7 +338,7 @@ describe('CommandBus', () => {
     const undo = () => bus.undoByAccount('a', { actor: 'user:a' })
     expect([undo(), undo(), undo()]).toMatchObject([
       { ok: true, result: { label: 'Agent：加一张' } },
-      { ok: true, result: { label: '添加图' } },
+      { ok: true, result: { label: '添加节点' } },
       { ok: false, code: 'nothing_to_undo' },
     ])
     expect([mine, agents, theirs].map((id) => bus.document.nodes[id] !== undefined)).toEqual([false, false, true])
@@ -350,7 +350,7 @@ describe('CommandBus', () => {
     bus.undoByAccount('b', { actor: 'user:b' })
     expect(bus.redoByAccount('a', { actor: 'user:a' })).toMatchObject({ ok: true, result: { label: 'Agent：加一张' } })
     expect([bus.document.nodes[agents] !== undefined, bus.document.nodes[theirs]]).toEqual([true, undefined])
-    expect([bus.redoLabelOf({ account: 'a' }), bus.redoLabelOf({ account: 'b' })]).toEqual([undefined, '添加图'])
+    expect([bus.redoLabelOf({ account: 'a' }), bus.redoLabelOf({ account: 'b' })]).toEqual([undefined, '添加节点'])
   })
 
   it('ends the redo of the person a new step is kept under, whichever of their actors made the undone step', () => {
@@ -446,7 +446,7 @@ describe('CommandBus', () => {
 
   it.each([
     ['its label when the turn has one', { turnLabel: 'Agent：换成夜景' }, 'Agent：换成夜景'],
-    ['its first command otherwise', {}, '添加图'],
+    ['its first command otherwise', {}, '添加节点'],
   ])('names a turn in the undo history after %s', (_, extra, label) => {
     const { bus, run, create } = setup()
     const agent = { actor: 'agent:s1', turn: 't1', ...extra } as const
@@ -534,7 +534,7 @@ describe('CommandBus', () => {
     const a = create()
     run('node.setParams', { id: a, params: { prompt: 'fox' } })
     run('node.setParams', { id: a, params: { prompt: 'cat' } }, { actor: 'system' })
-    expect(bus.undo({ actor: 'user' })).toMatchObject({ ok: true, result: { label: '添加图' } })
+    expect(bus.undo({ actor: 'user' })).toMatchObject({ ok: true, result: { label: '添加节点' } })
     expect(bus.document).toEqual(emptyDocument())
   })
 

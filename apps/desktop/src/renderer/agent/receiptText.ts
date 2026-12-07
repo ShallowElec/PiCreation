@@ -7,7 +7,7 @@ import { money, sumCosts } from '@picreation/kernel/shared/image'
 import type { Cost } from '@picreation/plugin-api'
 import type { SentPrompt } from '../store'
 
-const OUTCOME: Record<TurnOutcome, string> = { done: '完成', aborted: '已停止', capped: '到了花费上限', error: '出错了' }
+const OUTCOME: Record<TurnOutcome, string> = { done: '已完成', aborted: '已停止', capped: '已达上限', error: '失败' }
 
 /** Costs in words, one per currency; a model call priced by its list is marked as an estimate. */
 export const costsText = (costs: readonly Cost[], estimated: boolean): string => `${estimated ? '约 ' : ''}${costs.map(money).join(' + ')}`
@@ -49,14 +49,14 @@ export const receiptCounts = ({ created, changed, generated }: ReceiptCounts): [
   ).filter(([, count]) => count > 0)
 
 /**
- * A running turn's spend against its caps: its model calls against the turn cap, and with a plan approved, everything
- * it spent in the plan's currency against the plan's cap.
+ * A running turn's spend against its caps, each a figure of its own with the tip that says what it measures: its model
+ * calls against the turn cap, and with a plan approved, everything it spent in the plan's currency against the plan's cap.
  */
-export function spendText({ model, plan, spent }: Pick<AgentTurn, 'model' | 'plan' | 'spent'>): string {
-  const models = `${money(model.spent)} / ${money(model.cap)}`
-  if (!plan) return models
+export function spendTexts({ model, plan, spent }: Pick<AgentTurn, 'model' | 'plan' | 'spent'>): { tip: string; text: string }[] {
+  const models = { tip: '这一轮模型的花费 / 每轮上限', text: `${money(model.spent)} / ${money(model.cap)}` }
+  if (!plan) return [models]
   const inPlan = spent.filter((c) => c.currency === plan.currency).reduce((sum, c) => sum + c.amount, 0)
-  return `${models} · 计划 ${money({ amount: inPlan, currency: plan.currency })} / ${money(plan)}`
+  return [models, { tip: '计划内的花费 / 计划上限', text: `${money({ amount: inPlan, currency: plan.currency })} / ${money(plan)}` }]
 }
 
 /**

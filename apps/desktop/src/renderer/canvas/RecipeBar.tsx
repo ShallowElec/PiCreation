@@ -220,15 +220,15 @@ export function Triggers({
           <span key={word} className="trigger">
             {word}
             <button
-              aria-label={`从描述里去掉「${word}」`}
-              title="从描述里去掉"
+              aria-label={`从提示词移除「${word}」`}
+              title="从提示词移除"
               onClick={() => setPrompt(dropTriggers(latestPrompt(), [word]))}
             >
               ×
             </button>
           </span>
         ) : (
-          <button key={word} className="trigger missing" title="加回描述" onClick={() => setPrompt(addTriggers(latestPrompt(), [word]))}>
+          <button key={word} className="trigger missing" title="加回提示词" onClick={() => setPrompt(addTriggers(latestPrompt(), [word]))}>
             + {word}
           </button>
         ),
@@ -242,7 +242,7 @@ export function SeedItems({ recipe, set, lastSeed }: Omit<ItemsProps, 'model' | 
   return (
     <>
       <MenuItem picked={recipe.seed === null} onPick={() => set({ seed: null })}>
-        每次随机
+        随机
       </MenuItem>
       <MenuItem picked={recipe.seed !== null} onPick={() => recipe.seed === null && set({ seed: lastSeed ?? 0 })}>
         固定
@@ -367,7 +367,7 @@ function NeedRow({ store, need, onUse }: { store: Store; need: Need; onUse: () =
   const hash = need.kind === 'plugin' ? undefined : shortHash(need.ref)
   const get = async (ref: ModelRef) => {
     setNote('查找中…')
-    setNote((await act.sites.fetchRef(ref)) ?? '正在下载')
+    setNote((await act.sites.fetchRef(ref)) ?? '下载中')
   }
   const link = (label: string, onClick: () => void) => (
     <button className="link" onClick={onClick}>
@@ -410,13 +410,13 @@ function NeedRow({ store, need, onUse }: { store: Store; need: Need; onUse: () =
         {hash && downloadLink(need.ref)}
       </>
     ) : need.here === 'library' ? (
-      quiet('本机已有，后端尚未提供')
+      quiet('本机已有，引擎未加载')
     ) : hash ? (
       downloadLink(need.ref)
     ) : (
       // Without a hash no site can be asked for the file, so the person looks for it on the sites themselves.
       <>
-        {quiet('没有记下哈希，无法查找')}
+        {quiet('未记录哈希，无法查找')}
         {machineLink('在模型库查找', () => store.set({ place: placeAt('sites') }))}
       </>
     )
@@ -444,7 +444,7 @@ export function ReadinessChip({ store, state, onUse }: { store: Store; state: Re
     return (
       <span
         className={`readiness${'ready' in state ? ' ready' : ''}`}
-        title={'ready' in state ? '配方用到的模型和插件本机都有' : '插件还在启动，稍后再看配方缺什么'}
+        title={'ready' in state ? '所需模型和插件均已就绪' : '插件启动中，稍后检查'}
       >
         {'ready' in state ? '就绪' : '检查中'}
       </span>
@@ -452,7 +452,7 @@ export function ReadinessChip({ store, state, onUse }: { store: Store; state: Re
   }
   return (
     <span className="readiness">
-      <Chip label={`缺 ${state.needs.length} 项`} title="配方用到、本机还没有的模型和插件">
+      <Chip label={`缺 ${state.needs.length} 项`} title="缺少的模型和插件">
         {() => state.needs.map((need, i) => <NeedRow key={needKey(need, i)} store={store} need={need} onUse={onUse} />)}
       </Chip>
     </span>
@@ -480,10 +480,10 @@ export function statusOf(run: RunState | undefined, fresh: Freshness, queue?: Qu
     return { text: run.phase ?? '生成中', bad: false, progress: run.progress, ...eta, ...(run.cost && { cost: run.cost }) }
   }
   if (run?.state === 'queued') return { text: '排队中', bad: false, ...(queue && { queue }), ...(run.cost && { cost: run.cost }) }
-  if (run?.state === 'failed') return { text: `生成失败：${run.message}`, bad: true }
-  if (fresh === 'empty') return { text: '尚未生成', bad: false }
+  if (run?.state === 'failed') return { text: `失败：${run.message}`, bad: true }
+  if (fresh === 'empty') return { text: '未生成', bad: false }
   const why = staleWhy(fresh)
-  return why ? { text: `已过期：${why}`, bad: false } : null
+  return why ? { text: `已改动：${why}`, bad: false } : null
 }
 
 /** Where a waiting run is in the queue: its place, the run under way counted first, and about how long until it starts. */
@@ -550,8 +550,8 @@ export function useQueuePlace(store: Store, id: string): QueuePlace | null {
 
 /** Why a picture's result no longer matches it, as its 已改动 badge and the inspector say; null while it matches. */
 export function staleWhy(fresh: Freshness): string | null {
-  if (fresh === 'stale-both') return '描述或参数已更改，输入图片已更改'
-  if (fresh === 'stale-recipe') return '描述或参数已更改'
+  if (fresh === 'stale-both') return '提示词、参数和输入已更改'
+  if (fresh === 'stale-recipe') return '提示词或参数已更改'
   if (fresh === 'stale-inputs') return '输入图片已更改'
   return null
 }
@@ -619,7 +619,7 @@ export function runLabel(run: RunState | undefined, fresh: Freshness, count: num
   if (run?.state === 'failed') return '重试'
   if (fresh === 'empty') return '生成'
   if (isStale(fresh)) return '重新生成'
-  return count > 1 ? `再生成 ${count} 张` : '再生成一张'
+  return count > 1 ? `再生成 ${count} 张` : '再生成'
 }
 
 /**

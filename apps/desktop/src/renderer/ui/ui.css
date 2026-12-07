@@ -145,6 +145,21 @@ button.ui-chip[aria-pressed='true'] {
   overflow-wrap: anywhere;
 }
 
+.ui-keys {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.ui-keys kbd {
+  margin-right: 4px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--sr-chip);
+  color: var(--sr-t2);
+  font: inherit;
+}
+
 .ui-card {
   border-radius: 16px;
   background: oklch(0.975 0.014 85 / 0.028);

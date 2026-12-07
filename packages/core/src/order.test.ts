@@ -70,7 +70,7 @@ describe('stacking order', () => {
     const rev = bus.rev
     run('node.reorder', { ids, to })
     expect(bus.rev).toBe(rev)
-    expect(bus.undoLabel).toBe('添加图')
+    expect(bus.undoLabel).toBe('添加节点')
   })
 
   it('puts a new node over every node there, one brought to the front too', () => {

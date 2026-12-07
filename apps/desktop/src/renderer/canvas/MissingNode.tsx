@@ -9,13 +9,14 @@ import * as act from '../actions'
 import { api } from '../bridge'
 import { PLUGIN_STATE } from '../chrome/settings/Plugins'
 import { useStore, type Store } from '../store'
+import { blockedTip } from '../ui/labels'
 import type { Rect } from './camera'
 import type { NodeTypeView } from './nodeTypes'
 
 const say = (view: NodeTypeView): string => {
   switch (view.kind) {
     case 'missing':
-      return `缺少插件「${view.plugin}」`
+      return `插件「${view.plugin}」未安装`
     case 'off':
       return `插件「${view.name}」已停用`
     case 'undrawn':
@@ -79,8 +80,8 @@ export function MissingStep({ store, plugin, onRemove }: { store: Store; plugin:
     <>
       <p className="quiet">
         {found
-          ? `这一步来自插件「${found.name}」（${state}）。它的设置和结果都还在。`
-          : `这一步来自插件「${plugin}」，本机没有安装。安装后，它的设置和结果都还在。`}
+          ? `这一步来自插件「${found.name}」（${state}），设置和结果仍保留`
+          : blockedTip('uninstalled', `插件「${plugin}」，安装后恢复`)}
       </p>
       <span className="links">
         <PluginOffer store={store} plugin={plugin} />
@@ -109,7 +110,7 @@ function PluginOffer({ store, plugin }: { store: Store; plugin: string }) {
 
 /**
  * How a card, or a recipe bar's list of what a recipe lacks, gets plugin `plugin`, which this machine does not have:
- * 去安装 from the plugin catalog, what installing it has reached, or why the catalog cannot provide it. Nothing shows
+ * 安装 from the plugin catalog, what installing it has reached, or why the catalog cannot provide it. Nothing shows
  * until the catalog answers, so no button shows that would do nothing. It asks again whenever the page's plugins change,
  * as they do once the kernel reads a new catalog.
  */
@@ -129,7 +130,7 @@ export function CatalogInstall({ store, plugin }: { store: Store; plugin: string
   if (!offer.installable) return <span className="quiet">{offer.why}</span>
   return (
     <button className="link" onClick={() => void act.installFromCatalog(store, plugin)}>
-      去安装
+      安装
     </button>
   )
 }

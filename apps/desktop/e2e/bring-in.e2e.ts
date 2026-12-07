@@ -168,7 +168,7 @@ test('copying with text selected in the log copies that text, not the selected p
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.5], '雾中灯塔')
     await node(window, '雾中灯塔').click()
-    await window.getByRole('button', { name: '地方' }).click()
+    await window.getByRole('button', { name: '页面' }).click()
     await window.getByRole('button', { name: /^引擎与平台/ }).click()
     const message = window.getByRole('log').locator('.log-message', { hasText: '雾中灯塔' }).first()
     await message.selectText()

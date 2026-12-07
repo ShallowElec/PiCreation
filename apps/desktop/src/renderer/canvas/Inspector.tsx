@@ -355,7 +355,7 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
 }
 
 /**
- * The sections of a picture's recipe: 描述, 模型, 输入, 采样, LoRA, 尺寸, 对比与扫描, then the plugins' fields. `bodies`
+ * The sections of a picture's recipe: 提示词, 模型, 输入, 采样, LoRA, 尺寸, 对比与网格, then the plugins' fields. `bodies`
  * are its detail cards' settings by layer (useDetailBodies); `go` runs it, as Enter in its description does, on a page
  * that may run.
  */
@@ -407,7 +407,7 @@ function RecipeSections({
   const field = (label: string, chip: ReactNode) => <Field label={label}>{chip}</Field>
   return (
     <>
-      <Section store={store} name="描述" locked={locked}>
+      <Section store={store} name="提示词" locked={locked}>
         {from ? (
           <PromptFrom store={store} from={from.from.node} {...(locked ? {} : { unlink: () => void act.disconnect(store, from.id) })} />
         ) : (
@@ -421,13 +421,13 @@ function RecipeSections({
             />
           </>
         )}
-        {field('不要出现', <Text value={recipe.negative} placeholder="比如：文字、水印" onCommit={(negative) => set({ negative })} />)}
+        {field('反向提示词', <Text value={recipe.negative} placeholder="例如：文字、水印" onCommit={(negative) => set({ negative })} />)}
       </Section>
       <Section store={store} name="模型" locked={locked}>
         {outputs.length > 1 &&
           field(
-            '生成',
-            <Chip label={outputName(recipe)} title="生成图片还是视频">
+            '类型',
+            <Chip label={outputName(recipe)} title="输出类型">
               {(close) => <OutputItems outputs={outputs} recipe={recipe} set={fit} close={close} />}
             </Chip>,
           )}
@@ -439,15 +439,15 @@ function RecipeSections({
         )}
         {field(
           '运行于',
-          <Chip label={at === undefined ? '选择运行位置' : placeName(backend, at).name} warn={!!blocked} wide shown={choosing}>
+          <Chip label={at === undefined ? '选择位置' : placeName(backend, at).name} warn={!!blocked} wide shown={choosing}>
             {(close) => <PlaceChoice store={store} model={recipe.model} tier={recipe.tier} close={close} />}
           </Chip>,
         )}
         {model &&
           model.tiers.length > 1 &&
           field(
-            '档位',
-            <Chip label={tierName(recipe.tier)} title="档位：质量和速度">
+            '质量',
+            <Chip label={tierName(recipe.tier)} title="质量">
               {(close) => <TierItems model={model} recipe={recipe} set={set} close={close} />}
             </Chip>,
           )}
@@ -460,7 +460,7 @@ function RecipeSections({
         {bodies[1]}
         {field(
           '种子',
-          <Chip label={recipe.seed === null ? '每次随机' : String(recipe.seed)} title="种子：固定后同样的配方画出同样的图">
+          <Chip label={recipe.seed === null ? '随机' : String(recipe.seed)} title="固定种子可复现结果">
             {() => <SeedItems recipe={recipe} set={set} lastSeed={lastSeed} />}
           </Chip>,
         )}
@@ -471,13 +471,13 @@ function RecipeSections({
       <Section store={store} name="尺寸" locked={locked}>
         {field(
           '比例',
-          <Chip label={sizeLabel(model, recipe)} title={`尺寸 ${recipe.width}×${recipe.height}`}>
+          <Chip label={sizeLabel(model, recipe)} title={`尺寸 ${recipe.width} × ${recipe.height}`}>
             {(close) => <SizeItems model={model} recipe={recipe} set={set} close={close} />}
           </Chip>,
         )}
         {field(
-          '张数',
-          <Chip label={`${recipe.count} ${unit}`} title={`每次生成几${unit}`}>
+          '数量',
+          <Chip label={`${recipe.count} ${unit}`} title="数量">
             {(close) => <CountItems recipe={recipe} set={set} close={close} />}
           </Chip>,
         )}
@@ -496,10 +496,10 @@ function RecipeSections({
             </Chip>,
           )}
       </Section>
-      <Section store={store} name="对比与扫描" locked={locked}>
+      <Section store={store} name="对比与网格" locked={locked}>
         {field(
           '对比',
-          <Chip label={others.length ? `另用 ${others.length} 个模型` : '只用这个模型'} title="用别的模型同时生成，生成后并排对比">
+          <Chip label={others.length ? `另用 ${others.length} 个模型` : '不对比'} title="同时用其他模型生成">
             {() => (
               <CompareMenu
                 backend={backend}
@@ -517,13 +517,8 @@ function RecipeSections({
             )}
           </Chip>,
         )}
-        <button
-          className="chip quiet"
-          aria-pressed={sweeping[0]}
-          title="按一两个参数的几个值各生成一张，排成网格对比"
-          onClick={() => sweeping[1](!sweeping[0])}
-        >
-          扫描
+        <button className="chip quiet" aria-pressed={sweeping[0]} title="按参数取值生成网格" onClick={() => sweeping[1](!sweeping[0])}>
+          参数网格
         </button>
         {/* A sweep of a picture a text gives its description varies the text's description, which each cell then holds as its own. */}
         {sweeping[0] && (
@@ -566,7 +561,7 @@ function FocusInspector({ store, id, card, deselect }: Props & { id: string; car
           deselect={deselect}
           foot={
             mayEdit && (
-              <button className="chip quiet" title="断开文本，换回这张图自己的描述" onClick={() => void act.disconnect(store, card.edge)}>
+              <button className="chip quiet" title="断开文本" onClick={() => void act.disconnect(store, card.edge)}>
                 <Unlink />
                 断开
               </button>
@@ -574,7 +569,7 @@ function FocusInspector({ store, id, card, deselect }: Props & { id: string; car
           }
         >
           <Section store={store} name="文本" locked={!mayEdit}>
-            <Text value={text.text} placeholder="写一段描述" onCommit={(words) => void act.setText(card.from, words)} />
+            <Text value={text.text} placeholder="写一段提示词" onCommit={(words) => void act.setText(card.from, words)} />
           </Section>
         </Panel>
       )
@@ -605,12 +600,12 @@ function FocusInspector({ store, id, card, deselect }: Props & { id: string; car
           <>
             <button className="inspector-use" onClick={() => void act.setCurrent(id, card.index)}>
               <Pick />
-              用这一张
+              设为当前
             </button>
             {made && (
               <button className="chip quiet" onClick={() => void act.setRecipe(store, id, made.recipe)}>
                 <Copy />
-                复制配方到当前
+                套用参数
               </button>
             )}
           </>
@@ -665,14 +660,14 @@ function MadeWith({ store, p, result }: { store: Store; p: ImageParams; result: 
   // The settings without a row of their own say what differs in a row each, with their value then.
   const others = diffs.filter((d) => d.kind === 'settings' && !(sampling as readonly string[]).includes(d.field))
   return (
-    <Section store={store} name="配方">
+    <Section store={store} name="生成参数">
       <div className="inspector-recipe">
-        {row('prompt', '描述', ['prompt'], recipe.prompt || '无', true)}
+        {row('prompt', '提示词', ['prompt'], recipe.prompt || '无', true)}
         {row('model', '模型', ['model'], modelTitle(backend, library, recipe), true)}
         {row('at', '运行于', [], at ? placeName(backend, at).name : '未记录')}
-        {row('size', '尺寸', ['size'], `${recipe.width}×${recipe.height}`)}
+        {row('size', '尺寸', ['size'], `${recipe.width} × ${recipe.height}`)}
         {row('seed', '种子', ['seed'], made.seed)}
-        {sampling.map((f) => row(f, { sampler: '采样器', scheduler: '调度器', steps: '步数', cfg: '引导' }[f], [f], recipe[f]))}
+        {sampling.map((f) => row(f, { sampler: '采样器', scheduler: '调度器', steps: '步数', cfg: 'CFG' }[f], [f], recipe[f]))}
         {made.inputs.map((i) => row(`input ${i.node} ${i.role}`, roleName[i.role], [`input ${i.node}`], nodeName(i.node)))}
         {others.map((d) => row(d.field, d.label, [d.field], d.values?.then))}
       </div>
@@ -694,7 +689,7 @@ function StepSection({ store, id, step, deselect, editStep }: Props & { id: stri
   const on = link.step.on
   return (
     <Panel store={store} icon={<Pencil />} name={kinds.get(link.step.kind)?.data.name ?? link.step.kind} deselect={deselect}>
-      <Section store={store} name="步骤" locked={!mayEdit}>
+      <Section store={store} name="编辑步骤" locked={!mayEdit}>
         <Field label="启用">
           <Switch
             checked={on}
@@ -812,14 +807,14 @@ function SharedFields({
           </Field>
           {shared && placesOf(backend, first.model).length > 0 && (
             <Field label="运行于">
-              <Chip label={at === undefined ? '选择运行位置' : placeName(backend, at).name} warn={!!runBlocker(backend, first.model)} wide>
+              <Chip label={at === undefined ? '选择位置' : placeName(backend, at).name} warn={!!runBlocker(backend, first.model)} wide>
                 {(close) => <PlaceChoice store={store} model={first.model} tier={first.tier} close={close} />}
               </Chip>
             </Field>
           )}
           {model && model.tiers.length > 1 && (
-            <Field label="档位">
-              <Chip label={tiered ? tierName(first.tier) : MIXED} title="档位：质量和速度">
+            <Field label="质量">
+              <Chip label={tiered ? tierName(first.tier) : MIXED} title="质量">
                 {(close) => <TierItems model={model} recipe={first} mixed={!tiered} set={set} close={close} />}
               </Chip>
             </Field>
@@ -832,8 +827,8 @@ function SharedFields({
             {(close) => <SizeItems model={model} recipe={first} mixed={!sized} set={set} close={close} />}
           </Chip>
         </Field>
-        <Field label="张数">
-          <Chip label={counted ? `${first.count} ${unit}` : MIXED} title={`每次生成几${unit}`}>
+        <Field label="数量">
+          <Chip label={counted ? `${first.count} ${unit}` : MIXED} title="数量">
             {(close) => <CountItems recipe={first} mixed={!counted} set={set} close={close} />}
           </Chip>
         </Field>

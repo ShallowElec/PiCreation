@@ -73,7 +73,7 @@ class Boundary extends Component<Props & { rev: number }, State> {
   override render() {
     const { error } = this.state
     if (error === null) return this.props.children
-    const tip = `这部分界面出错：${error}。点按查看日志`
+    const tip = `界面出错：${error}，点按查看日志`
     const mark = (
       <button
         className="mount-failed"

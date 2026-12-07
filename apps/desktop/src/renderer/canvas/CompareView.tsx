@@ -13,7 +13,7 @@ import { modelTitle, tierName } from '../labels'
 import { duration } from '../motion'
 import { sparkleOutline } from '../sparkle'
 import { holds, useStore, type Store } from '../store'
-import { Chip } from '../ui/labels'
+import { Chip, KeyHints } from '../ui/labels'
 import type { Rect } from './camera'
 
 /** How many pictures are compared at once. */
@@ -242,7 +242,14 @@ export function CompareView({ store, ids, from, viewport, onClose }: Props) {
             </button>
           </span>
         )}
-        <span className="compare-hint">滚轮同步缩放，拖动同步平移，双击复原，Esc 返回画布</span>
+        <KeyHints
+          keys={[
+            ['滚轮', '同步缩放'],
+            ['拖动', '同步平移'],
+            ['双击', '复原'],
+            ['Esc', '返回画布'],
+          ]}
+        />
       </div>
     </div>
   )

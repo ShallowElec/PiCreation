@@ -146,7 +146,7 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
       </Field>
     </>,
     <>
-      {recipe.loras.length === 0 && <p className="quiet">没有用 LoRA。</p>}
+      {recipe.loras.length === 0 && <p className="quiet">未使用 LoRA</p>}
       {recipe.loras.map((lora, i) => (
         <div key={lora.id} className="lora-row">
           <span>{loraName(offers, lora.id)}</span>
@@ -194,7 +194,7 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
           onChange={(model) => set(fitChange(recipe, { model }, backend))}
         />
       </Field>
-      <Field label="档位">
+      <Field label="质量">
         <Choice
           value={recipe.tier}
           options={(backend.models.find((m) => m.id === recipe.model)?.tiers ?? []).map((t) => ({ value: t, label: tierName(t) }))}
@@ -204,7 +204,7 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
       {vae}
     </>,
     <>
-      {inputs.length === 0 && !text && <p className="quiet">没有输入。把别的图右边的点拖到这张图上，它就成了参考、底图或构图。</p>}
+      {inputs.length === 0 && !text && <p className="quiet">无输入。把其他图片的输出点拖到这里，作为参考、底图或构图。</p>}
       {/* The text it takes its description from is one of its inputs, as its focus view shows it. */}
       {text && (
         <div className="input-row">

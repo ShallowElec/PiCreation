@@ -17,7 +17,7 @@ vi.hoisted(() => {
 })
 
 it.each([
-  ['a port the model can take offers to add a picture or pick one on the canvas', null, ['添加', '从画布选'], '还没有连接', 'pick'],
+  ['a port the model can take offers to add a picture or pick one on the canvas', null, ['添加', '从画布选'], '未连接', 'pick'],
   ['a port the model cannot take says why and offers another model', '这个模型不接受底图', ['换模型'], '这个模型不接受底图', 'changeModel'],
 ] as const)('%s', async (_, blocker, buttons, says, last) => {
   const done: string[] = []

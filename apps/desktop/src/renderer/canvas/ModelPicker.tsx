@@ -48,8 +48,8 @@ export interface PlaceBlocker {
 function placeBlocker(info: BackendInfo, model: string, backend: string): PlaceBlocker | null {
   const b = info.backends.find((x) => x.id === backend)
   if (!b) return { reason: `找不到「${backend}」：在「运行于」中换一个`, fix: 'choose' }
-  if (b.missing) return { reason: blockedTip('key', `「${b.name}」还没有填写${b.missing}`), fix: 'key', plugin: b.plugin }
-  if (!b.ready) return { reason: blockedTip('stopped', `「${b.name}」还没准备好`), fix: 'engine', plugin: b.plugin }
+  if (b.missing) return { reason: blockedTip('key', `「${b.name}」未填写${b.missing}`), fix: 'key', plugin: b.plugin }
+  if (!b.ready) return { reason: blockedTip('stopped', `「${b.name}」未就绪`), fix: 'engine', plugin: b.plugin }
   if (!info.models.some((m) => m.id === model && m.backend === backend)) {
     return { reason: `「${b.name}」没有这个模型：在「运行于」中换一个`, fix: 'choose' }
   }
@@ -65,7 +65,7 @@ export function runBlocker(info: BackendInfo, model: string): PlaceBlocker | nul
   if (!model || info.starting) return null
   const at = placeOf(info, model)
   if (at !== undefined) return placeBlocker(info, model, at)
-  return placesOf(info, model).length ? { reason: '还没有选择运行位置', fix: 'choose' } : null
+  return placesOf(info, model).length ? { reason: '未选择运行位置', fix: 'choose' } : null
 }
 
 /** Whether `model` asks where it runs before it is used: it is offered, but where it runs is not settled (`placeOf`). */
@@ -220,7 +220,7 @@ function ModelPicker({
       {words && !hits.length && <p className="picker-empty">没有找到「{query.trim()}」</p>}
       {hidden > 0 && (
         <button className="link picker-more" onClick={() => setAll(true)}>
-          显示不能运行的 {hidden} 个
+          显示不可用的 {hidden} 个
         </button>
       )}
     </div>
@@ -241,7 +241,7 @@ function ModelRow({
   pick(model: string): void
 }) {
   const { model, places, blocker, drops } = row
-  const where = places.length > 1 ? `${places.length} 处可跑` : placeName(info, model.backend).cloud ? '云端' : '本机'
+  const where = places.length > 1 ? `${places.length} 个位置` : placeName(info, model.backend).cloud ? '云端' : '本机'
   return (
     <button
       className="menu-item picker-row"
@@ -314,7 +314,7 @@ export function PlaceChooser({
   const { machines } = useMachines(store, remote)
   return (
     <div className="places">
-      <div className="menu-head">「{name}」在哪里运行？</div>
+      <div className="menu-head">选择「{name}」的运行位置</div>
       {ask && <p className="places-note">第一次用这个模型时问一次，之后记住。随时可以在「运行于」中改。</p>}
       {entries.map((m) => {
         const { name: where, cloud } = placeName(info, m.backend)
@@ -346,7 +346,7 @@ export function PlaceChooser({
                 {machine ? (
                   <MachineChip m={machine} />
                 ) : (
-                  <Chip tone={cloud ? 'info' : 'neutral'}>{cloud ? '云端' : id === undefined ? '本机' : '远程机器'}</Chip>
+                  <Chip tone={cloud ? 'info' : 'neutral'}>{cloud ? '云端' : id === undefined ? '本机' : '远程'}</Chip>
                 )}
                 {machine && <RateChip m={machine} />}
                 {m === fastest && <Chip tone="accent">最快</Chip>}
@@ -379,7 +379,7 @@ export function PlaceChooser({
             )}
             {blocker?.fix === 'key' && blocker.plugin && (
               <button className="link" onClick={() => onKeys(blocker.plugin ?? '')}>
-                填密钥
+                填写密钥
               </button>
             )}
           </div>

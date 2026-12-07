@@ -140,7 +140,7 @@ function RunBadge({ run, queue }: { run: RunState | undefined; queue: QueuePlace
   if (run?.state === 'queued')
     return (
       <span className="card2d-state">
-        排队
+        排队中
         {queue && <b>第 {queue.position} 位</b>}
         {queue?.startsIn !== undefined && <span className="card2d-eta">{startsInText(queue.startsIn)}开始</span>}
       </span>
@@ -353,12 +353,7 @@ function PictureCardView(props: CardProps) {
           {p.recipe && (
             <InputPorts store={store} model={p.recipe.model} output={p.recipe.output} h={rect.h} wired={wired} takes={takes} drop={drop} />
           )}
-          <span
-            className={`card2d-out${feeds ? ' fed' : ''}`}
-            style={{ top: rect.h / 2 }}
-            data-port={id}
-            data-tip="拖到另一张图上作为它的输入，拖到空白处用它画新图"
-          >
+          <span className={`card2d-out${feeds ? ' fed' : ''}`} style={{ top: rect.h / 2 }} data-port={id} data-tip="拖出连线或新建图片">
             {video ? <Film /> : <Picture />}
           </span>
           {ring}
@@ -400,7 +395,7 @@ function Badges({ p, stale, liked }: { p: ImageParams; stale: string | null; lik
 function Prompt({ p }: { p: ImageParams }) {
   const result = p.results[p.current]
   if (p.recipe)
-    return <span className={`card2d-prompt${p.recipe.prompt.trim() ? '' : ' none'}`}>{p.recipe.prompt.trim() || '还没有描述'}</span>
+    return <span className={`card2d-prompt${p.recipe.prompt.trim() ? '' : ' none'}`}>{p.recipe.prompt.trim() || '无提示词'}</span>
   return result && <span className="card2d-tag">{`${result.width} × ${result.height}`}</span>
 }
 
@@ -472,12 +467,12 @@ export function DraftCard({
         </>
       }
       name={others.length ? undefined : '更多设置'}
-      title="更多设置：不要出现、种子、输入和对比"
+      title="更多设置"
     >
       {(close) => (
         <>
           {outputs.length > 1 && (
-            <MenuGroup name="生成">
+            <MenuGroup name="类型">
               <OutputItems outputs={outputs} recipe={recipe} set={(patch) => edit.set(fitChange(recipe, patch, backend))} close={close} />
             </MenuGroup>
           )}
@@ -492,12 +487,12 @@ export function DraftCard({
               <FpsItems model={model} recipe={recipe} set={edit.set} close={close} />
             </MenuGroup>
           )}
-          <MenuGroup name="不要出现">
+          <MenuGroup name="反向提示词">
             <div className="menu-field">
               <Text
                 className="card2d-field"
                 value={recipe.negative}
-                placeholder="比如：文字、水印"
+                placeholder="例如：文字、水印"
                 onCommit={(negative) => edit.set({ negative })}
               />
             </div>
@@ -551,8 +546,8 @@ export function DraftCard({
   )
   return (
     <div className="card2d selected draft-card" data-tier="full" style={placed(rect, 'full')}>
-      <TitleRow icon={video ? <Film /> : <Picture />} name={video ? '新视频' : '新图'}>
-        <button className="card2d-icon card2d-drop" aria-label="不要这张图 Esc" data-tip="不要这张图 Esc" onClick={cancel}>
+      <TitleRow icon={video ? <Film /> : <Picture />} name={video ? '新建视频' : '新建图片'}>
+        <button className="card2d-icon card2d-drop" aria-label="放弃 Esc" data-tip="放弃 Esc" onClick={cancel}>
           <Close />
         </button>
       </TitleRow>
@@ -576,7 +571,7 @@ export function DraftCard({
                 <Text
                   className="card2d-field"
                   value={recipe.prompt}
-                  placeholder="描述这张图，回车生成"
+                  placeholder="描述你想要的画面，回车生成"
                   autoFocus
                   onCommit={setPrompt}
                   onSubmit={go}
@@ -661,7 +656,7 @@ export const TextCard = memo(function TextCard({
   }, [writing, writable, store])
   if (!text) return null
   const near = tier === 'full' || tier === 'compact'
-  const hint = '写一段描述，连到图片的「文本」插口'
+  const hint = '写一段提示词，连到图片的文本插口'
   return (
     <div
       className={`node card2d text${selected ? ' selected' : ''}${dimmed ? ' dimmed' : ''}`}
@@ -694,12 +689,7 @@ export const TextCard = memo(function TextCard({
             )}
           </div>
         )}
-        <span
-          className={`card2d-out text${feeds ? ' fed' : ''}`}
-          style={{ top: rect.h / 2 }}
-          data-port={id}
-          data-tip="拖到图片的「文本」插口，作为它的描述"
-        >
+        <span className={`card2d-out text${feeds ? ' fed' : ''}`} style={{ top: rect.h / 2 }} data-port={id} data-tip="连到图片的文本插口">
           <TextGlyph />
         </span>
       </div>

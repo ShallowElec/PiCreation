@@ -33,8 +33,8 @@ export const TILES: Record<AddRow['tile'], () => ReactNode> = {
 }
 const RUNS_ON: Record<NonNullable<AddRow['runsOn']>, { name: string; Icon: () => ReactNode }> = {
   local: { name: '本机', Icon: () => <icon.Monitor /> },
-  cloud: { name: '平台', Icon: icon.Globe },
-  machine: { name: '远程机器', Icon: () => <icon.Machine /> },
+  cloud: { name: '云端', Icon: icon.Globe },
+  machine: { name: '远程', Icon: () => <icon.Machine /> },
 }
 
 /** `at` (on the canvas's screen) moved in as far as a box of `size` needs to stay `GAP` inside `room`. */

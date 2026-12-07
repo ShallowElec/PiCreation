@@ -8,7 +8,7 @@ const port = z.strictObject({ node: z.string().min(1), port: z.string().min(1) }
 
 const createNode = defineCommand({
   id: 'node.create',
-  title: '添加图',
+  title: '添加节点',
   effect: 'edit',
   args: z.strictObject({ type: z.string().min(1), position, params: z.record(z.string(), z.json()).optional() }),
   run(tx, { type, position, params }) {

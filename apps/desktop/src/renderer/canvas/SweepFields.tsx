@@ -18,6 +18,7 @@ import {
 import type * as act from '../actions'
 import { loraName, modelName } from '../labels'
 import type { Store } from '../store'
+import { Chip as Tag } from '../ui/labels'
 import { Chip, MenuItem } from './controls'
 import { useCheck, type ModelCheck } from './hooks/useCheck'
 
@@ -28,7 +29,7 @@ const PLACEHOLDER: Record<AxisKind, string> = {
   cfg: '3, 5, 7',
   steps: '20, 30, 40',
   model: '',
-  lora: '强度：0.4, 0.7, 1',
+  lora: '权重：0.4, 0.7, 1',
   prompt: '换成：蓝, 绿',
   sampler: '',
 }
@@ -121,7 +122,7 @@ function AxisFields({
   return (
     <div className="sweep-axis">
       <span className="sweep-label">{label}</span>
-      <Chip label={kind ? axisName[kind] : '无'} title={`${label}扫描什么`}>
+      <Chip label={kind ? axisName[kind] : '无'} title={`${label}参数`}>
         {(close) =>
           [...(optional ? [null] : []), ...KINDS].map((k) => (
             <MenuItem
@@ -138,7 +139,7 @@ function AxisFields({
         }
       </Chip>
       {kind === 'lora' && (
-        <Chip label={loraName({ loras }, lora) || '选 LoRA'} title="扫描哪个 LoRA 的强度">
+        <Chip label={loraName({ loras }, lora) || '选 LoRA'} title="LoRA 权重">
           {(close) =>
             loras.map((l) => (
               <MenuItem
@@ -159,7 +160,7 @@ function AxisFields({
         <input
           className="sweep-values"
           aria-label={`${label}要替换的词`}
-          placeholder="描述里要替换的词"
+          placeholder="提示词中要替换的词"
           value={draft.search}
           onChange={(e) => set({ search: e.target.value })}
         />
@@ -219,13 +220,18 @@ export function SweepFields({
   const plan = planOf(drafts, recipe, backend, roles, random)
   const change = (i: 0 | 1) => (draft: Draft) => setDrafts((d) => (i === 0 ? [draft, d[1]] : [d[0], draft]))
   const checks = useCheck(store, id, 'cells' in plan ? othersIn(plan.cells, recipe) : [])
-  const status = 'refused' in plan ? { text: plan.refused, bad: true } : summary(plan, recipe.count, checks)
+  const status = 'refused' in plan ? { facts: [], notes: plan.refused, bad: true } : summary(plan, recipe.count, checks)
   return (
     <div className="sweep">
       <AxisFields label="横轴" draft={drafts[0]} optional={false} recipe={recipe} backend={backend} change={change(0)} />
       <AxisFields label="纵轴" draft={drafts[1]} optional recipe={recipe} backend={backend} change={change(1)} />
       <div className="sweep-foot">
-        <span className={`bar-status${status.bad ? ' bad' : ''}`}>{status.text}</span>
+        <span className={`bar-status${status.bad ? ' bad' : ''}`}>
+          {status.facts.map((fact) => (
+            <Tag key={fact}>{fact}</Tag>
+          ))}
+          {status.notes}
+        </span>
         <button className="chip" disabled={'refused' in plan} onClick={() => 'cells' in plan && create(plan.cells, plan.title)}>
           生成网格
         </button>
@@ -246,7 +252,7 @@ function planOf(drafts: Draft[], recipe: Recipe, backend: BackendInfo, roles: re
     axes.push(axis)
   }
   const made = sweep(recipe, axes, backend, roles, random)
-  return 'refused' in made ? made : { ...made, title: `扫描：${axes.map((a) => axisName[a.kind]).join(' × ')}` }
+  return 'refused' in made ? made : { ...made, title: `参数网格：${axes.map((a) => axisName[a.kind]).join(' × ')}` }
 }
 
 const samePick = (a: act.ModelPick, b: act.ModelPick) => a.model === b.model && a.tier === b.tier
@@ -259,21 +265,24 @@ const othersIn = (cells: Cell[], recipe: Recipe): act.ModelPick[] =>
 
 /**
  * How many pictures a grid makes, in what shape, about how long and what they take (花费未知 until each cell's model
- * has its check, rather than a figure that leaves some out), why a model's check refuses, and which models it leaves out.
+ * has its check, rather than a figure that leaves some out), each a fact of its own; and in words, why a model's check
+ * refuses and which models it leaves out.
  */
 function summary({ cells, skipped }: { cells: Cell[]; skipped: string[] }, count: number, checks: ModelCheck[] | null) {
   const n = cells.length
   const cols = Math.max(...cells.map((c) => c.col)) + 1
   const rows = Math.max(...cells.map((c) => c.row)) + 1
   const { seconds, costs, refused } = estimateSweep(cells, checks, count)
-  const text = [
+  const facts = [
     rows > 1 ? `${cols} × ${rows} = ${n} 张` : `${n} 张`,
     seconds !== null ? `约 ${Math.max(1, Math.round(seconds))} 秒` : '',
     !costs ? '花费未知' : costs.length ? `预计花费 ${costs.map(money).join(' + ')}` : '',
-    ...refused.map((c) => `${c.model}：${c.result.reason ?? '后端说这样跑不了'}`),
+  ].filter(Boolean)
+  const notes = [
+    ...refused.map((c) => `${c.model}：${c.result.reason ?? '不支持这些参数'}`),
     skipped.length ? `跳过 ${skipped.join('；')}` : '',
   ]
     .filter(Boolean)
-    .join(' · ')
-  return { text, bad: refused.length > 0 }
+    .join('；')
+  return { facts, notes, bad: refused.length > 0 }
 }

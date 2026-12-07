@@ -333,9 +333,9 @@ export function MaskTool({
 }
 
 const MODES: { mode: MaskMode; label: string; tip: string; icon: ReactNode }[] = [
-  { mode: 'brush', label: '画笔', tip: '画笔 B，按住 Alt 擦除', icon: <Pencil /> },
-  { mode: 'lasso', label: '套索', tip: '套索 ⇧L，按住 Alt 去掉圈出的部分', icon: <Lasso /> },
-  { mode: 'object', label: '点选物体', tip: '点选物体 O：再点细化，按住 Alt 点击排除', icon: <ObjectSelect /> },
+  { mode: 'brush', label: '画笔', tip: '画笔 B（Alt 擦除）', icon: <Pencil /> },
+  { mode: 'lasso', label: '套索', tip: '套索 ⇧L（Alt 减选）', icon: <Lasso /> },
+  { mode: 'object', label: '选择对象', tip: '选择对象 O（Alt 排除）', icon: <ObjectSelect /> },
 ]
 
 /**

@@ -91,7 +91,7 @@ it('where a step’s model runs is a chip of its own, whose menu tells the kerne
   const runOn = vi.spyOn(api, 'runOn').mockResolvedValue(undefined)
   const page = mount(settings())
   await page.settle()
-  await page.click('选择运行位置')
+  await page.click('选择位置')
   await page.click('云端')
   expect(runOn).toHaveBeenCalledWith('rmbg', 'cloud')
 })

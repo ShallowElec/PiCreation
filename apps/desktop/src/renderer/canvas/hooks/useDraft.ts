@@ -143,7 +143,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       const d = draftRef.current
       if (!d) return
       if (!d.recipe.prompt.trim()) {
-        if (start) toast('先写一句描述')
+        if (start) toast('先输入提示词')
         else setDraft(null)
         return
       }

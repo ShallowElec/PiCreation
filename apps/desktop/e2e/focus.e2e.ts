@@ -53,7 +53,7 @@ test('a picture open in its focus view runs from its own button and shows the ru
     const window = await app.firstWindow()
     await focused(window, 1)
     await mainOf(window)
-      .getByRole('button', { name: /再生成一张/ })
+      .getByRole('button', { name: /^再生成/ })
       .click()
     await expect(mainOf(window).locator('.card2d-state')).toBeVisible()
     await expect(mainOf(window).locator('.card2d-progress')).toBeVisible()
@@ -117,7 +117,7 @@ test('with an input chosen in a focus view, a click on the picture makes the pic
     await mainOf(window).click()
     await expect(mainOf(window)).toHaveClass(/\bchosen\b/)
     await expect(window.locator('.focus-card.input.chosen')).toHaveCount(0)
-    await expect(inspectorOf(window).getByRole('button', { name: '描述', exact: true })).toBeVisible()
+    await expect(inspectorOf(window).getByRole('button', { name: '提示词', exact: true })).toBeVisible()
   } finally {
     await app.close()
   }
@@ -145,7 +145,7 @@ test('a video open in its focus view plays, with its scrubber', async () => {
     const window = await app.firstWindow()
     await draftAt(window, [0.4, 0.3])
     const draft = window.locator('.draft-card')
-    await draft.locator('[data-tip="更多设置：不要出现、种子、输入和对比"]').click()
+    await draft.locator('[data-tip="更多设置"]').click()
     await window.getByRole('menuitemradio', { name: '视频' }).click()
     await draft.locator('.card2d-field').click()
     await window.keyboard.type('海浪')

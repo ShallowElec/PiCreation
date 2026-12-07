@@ -64,11 +64,11 @@ it.each([
 })
 
 it.each([
-  ['to edit, leaves renaming it to its owner', ['view', 'edit', 'run', 'own'], ['仅所有者：这是阿明共享给你的项目']],
+  ['to edit, leaves renaming it to its owner', ['view', 'edit', 'run', 'own'], ['仅所有者：由 阿明 共享']],
   [
     'only to look, leaves cleaning it up to those who may change it too',
     ['view', 'own'],
-    ['仅所有者：这是阿明共享给你的项目', `仅查看：${VIEW_ONLY}`],
+    ['仅所有者：由 阿明 共享', `仅查看：${VIEW_ONLY}`],
   ],
 ])('the menu of a project another person shared %s', async (_, scopes, unavailable) => {
   const shown = mount(<ProjectCluster store={page({ scopes, owner: '阿明' })} back={null} />)

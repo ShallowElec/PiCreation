@@ -12,6 +12,7 @@ import * as icon from '../icons'
 import { isEnter } from '../keys'
 import { MOD } from '../labels'
 import { holds, useStore, type Store } from '../store'
+import { Chip } from '../ui/labels'
 import { PulseRing } from './ImageNode'
 import type { Pulse } from './view'
 
@@ -97,7 +98,8 @@ export function FrameBar({
     <div className="bar selection-bar">
       {!toolbar && (
         <span className="bar-status">
-          {f.name} · {members.length} 张图
+          {f.name}
+          <Chip>{members.length} 张</Chip>
         </span>
       )}
       <div className="bar-actions">
@@ -107,7 +109,7 @@ export function FrameBar({
           </icon.IconButton>
         )}
         {mayEdit && members.length > 1 && (
-          <icon.IconButton label="整理分组 ⇧T" onClick={() => act.tidy(store.state.doc, { frame: id })}>
+          <icon.IconButton label="整理画框 ⇧T" onClick={() => act.tidy(store.state.doc, { frame: id })}>
             <icon.Tidy />
           </icon.IconButton>
         )}

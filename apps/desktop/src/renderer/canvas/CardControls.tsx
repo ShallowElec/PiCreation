@@ -95,7 +95,7 @@ const MOST = 4
 /** The estimate on the run button: what a run costs where it is priced, else about how long it takes. */
 function estimateText(e: Estimated | null): string | null {
   if (e?.costs.length) return e.costs.map(money).join(' + ')
-  return e?.seconds === undefined ? null : `≈${Math.max(1, Math.round(e.seconds))}秒`
+  return e?.seconds === undefined ? null : `约 ${Math.max(1, Math.round(e.seconds))} 秒`
 }
 
 /**
@@ -108,7 +108,7 @@ function estimateTip(e: Estimated | null): string {
 }
 
 /** What a blocked run's button says in place of its estimate, by what fixes it: the state, or where it runs to choose. */
-const BLOCKED_SAYS: Record<PlaceBlocker['fix'], string> = { choose: '选择运行位置', key: BLOCKED.key, engine: BLOCKED.stopped }
+const BLOCKED_SAYS: Record<PlaceBlocker['fix'], string> = { choose: '选择位置', key: BLOCKED.key, engine: BLOCKED.stopped }
 
 /** Opens picture `id`'s 运行于 chooser in the inspector: the panel unfolds if folded, and its 模型 section with it. */
 export function choosePlace(store: Store, id: string): void {
@@ -138,7 +138,7 @@ export function PromptField({ store, id, recipe, run }: { store: Store; id: stri
     <Text
       className="card2d-field"
       value={recipe.prompt}
-      placeholder="描述这张图，回车生成"
+      placeholder="描述你想要的画面，回车生成"
       onCommit={(prompt) => void act.setRecipe(store, id, { prompt })}
       onSubmit={(prompt) => void act.setRecipe(store, id, { prompt }).then(run)}
       onEscape={() => (document.activeElement as HTMLElement | null)?.blur()}
@@ -157,10 +157,10 @@ export function PromptFrom({ store, from, unlink }: { store: Store; from: string
     <span className="prompt-from">
       <TextGlyph />
       <span className="prompt-from-name" title={text?.text}>
-        描述来自「{text?.name}」
+        提示词来自「{text?.name}」
       </span>
       {unlink && (
-        <button className="prompt-unlink" aria-label="断开文本" data-tip="断开文本，换回这张图自己的描述" onClick={unlink}>
+        <button className="prompt-unlink" aria-label="断开文本" data-tip="断开文本" onClick={unlink}>
           <Unlink />
         </button>
       )}
@@ -168,7 +168,7 @@ export function PromptFrom({ store, from, unlink }: { store: Store; from: string
   )
 }
 
-/** What the 模型 and 运行于 menus read, only while one is open, and where their 填密钥 leads, closing it. */
+/** What the 模型 and 运行于 menus read, only while one is open, and where their 填写密钥 leads, closing it. */
 function useMenuReads(store: Store, close: () => void) {
   return {
     store,
@@ -274,7 +274,7 @@ export function ControlRow({
   const video = recipe.output === 'video'
   const unit = video ? '段' : '张'
   const modelName = useStore(store, (s) => modelTitle(s.backend, s.models.models, recipe))
-  const place = at === undefined ? '选择运行位置' : placeName(backend, at).name
+  const place = at === undefined ? '选择位置' : placeName(backend, at).name
   const kind = where?.machine ? <Machine /> : where?.cloud ? <Globe /> : <Monitor />
   const placed = at !== undefined || placesOf(backend, recipe.model).length > 0
   const tiered = !!model && model.tiers.length > 1
@@ -297,7 +297,7 @@ export function ControlRow({
     </span>
   )
   const count = (
-    <span className="card2d-count-step" role="group" aria-label={`每次生成几${unit}`} data-tip={`每次生成几${unit}`}>
+    <span className="card2d-count-step" role="group" aria-label="数量" data-tip="数量">
       <button aria-label={`少一${unit}`} disabled={recipe.count <= 1} onClick={() => set({ count: recipe.count - 1 })}>
         <Minus />
       </button>
@@ -308,7 +308,7 @@ export function ControlRow({
     </span>
   )
   const tier = tiered && (
-    <Chip label={<Value short>{tierName(recipe.tier)}</Value>} title={`档位：${tierName(recipe.tier)}，质量和速度`}>
+    <Chip label={<Value short>{tierName(recipe.tier)}</Value>} title={`质量：${tierName(recipe.tier)}`}>
       {(close) => <TierItems model={model} recipe={recipe} set={set} close={close} />}
     </Chip>
   )
@@ -318,12 +318,12 @@ export function ControlRow({
       {(close) => <DurationItems model={model} recipe={recipe} set={set} close={close} />}
     </Chip>
   ) : (
-    <Chip label={<Value short>{shapeOf(recipe.width, recipe.height)}</Value>} title={`尺寸 ${recipe.width}×${recipe.height}`}>
+    <Chip label={<Value short>{shapeOf(recipe.width, recipe.height)}</Value>} title={`尺寸 ${recipe.width} × ${recipe.height}`}>
       {(close) => <SizeItems model={model} recipe={recipe} set={set} close={close} />}
     </Chip>
   )
   const more = settings ?? (
-    <button className="card2d-icon" aria-label="更多设置：种子、不要出现、对比和细节" onClick={() => store.set({ inspectorFolded: false })}>
+    <button className="card2d-icon" aria-label="更多设置" onClick={() => store.set({ inspectorFolded: false })}>
       <Settings />
     </button>
   )
@@ -430,7 +430,7 @@ export function RunSummary({
     <span className="inspector-summary">
       {(blocked || refusal) && (
         <span className="card2d-warn" title={blocked?.reason ?? refusal}>
-          {blocked ? BLOCKED_SAYS[blocked.fix] : '无法运行'}
+          {blocked ? BLOCKED_SAYS[blocked.fix] : '无法生成'}
         </span>
       )}
       <Estimate estimate={estimated} free={free} />
@@ -529,8 +529,7 @@ export function RunGo({
   const estimate = estimateText(estimated)
   const label = runLabel(run, freshness, recipe.count)
   const busy = run?.state === 'running' || run?.state === 'queued'
-  const compared = others.length ? `，另用 ${others.length} 个模型对比` : ''
-  const tip = blocked?.reason ?? refusal ?? `${label}${compared}${estimateTip(estimated)} ${key('run')}`
+  const tip = blocked?.reason ?? refusal ?? `${label}${estimateTip(estimated)} ${key('run')}`
   return busy ? null : (
     <span className={`card2d-go${blocked ? ' blocked' : ''}`}>
       <button className="card2d-run" aria-description={tip} data-tip={tip} onClick={go}>
@@ -538,7 +537,7 @@ export function RunGo({
         {/* A blocked run does not run, so its button says only what it goes to fix. */}
         {!blocked && <span className="card2d-value">{label}</span>}
         {estimate && <span className="card2d-estimate">{estimate}</span>}
-        {(blocked || refusal) && <span className="card2d-warn">{blocked ? BLOCKED_SAYS[blocked.fix] : '无法运行'}</span>}
+        {(blocked || refusal) && <span className="card2d-warn">{blocked ? BLOCKED_SAYS[blocked.fix] : '无法生成'}</span>}
       </button>
       {needs && <ReadinessChip store={store} state={needs} onUse={() => void (needs.fill && act.setRecipe(store, id, needs.fill))} />}
     </span>
@@ -603,7 +602,7 @@ export function ResultsStrip({ id, p, mayEdit, review }: { id: string; p: ImageP
           {r.liked && <Heart filled />}
         </button>
       ))}
-      <button className="card2d-all" aria-label={`检阅全部 ${p.results.length} 个结果`} onClick={review}>
+      <button className="card2d-all" aria-label={`浏览全部 ${p.results.length} 个结果`} onClick={review}>
         全部 {p.results.length}
       </button>
     </div>

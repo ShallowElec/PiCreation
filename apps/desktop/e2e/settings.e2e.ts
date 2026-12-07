@@ -17,7 +17,7 @@ test('every place opens from its icon, and every section of it from its side lis
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await window.getByRole('button', { name: '地方' }).click()
+    await window.getByRole('button', { name: '页面' }).click()
     for (const [place, sections] of PLACES) {
       await test.step(place, async () => {
         // An icon's name goes on to say what is new there, such as the engines' new log lines.
@@ -50,7 +50,7 @@ test('every place has its heading and Esc 回到画布 at the same spots, so the
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await window.getByRole('button', { name: '地方' }).click()
+    await window.getByRole('button', { name: '页面' }).click()
     const spots = new Set<string>()
     for (const place of [...PLACES.map(([name]) => name), '插件']) {
       await window
@@ -82,7 +82,7 @@ test('settings slide the canvas off the window with nothing laid over it, and Es
     let camera = { x: 0, y: 0, z: 1 }
     await expect.poll(async () => (camera = await stillCamera(window)).z).not.toBe(1)
 
-    await window.getByRole('button', { name: '地方' }).click()
+    await window.getByRole('button', { name: '页面' }).click()
     await window.getByRole('button', { name: '设置', exact: true }).click()
     const place = window.getByRole('region', { name: '设置' })
     // The place takes the window but for the band of the ✦ row, so nothing on its page scrolls under the row.
@@ -111,7 +111,7 @@ test('a setting found by search is changed in its row, and keeps its value and i
     const window = await app.firstWindow()
     const open = async () => {
       await window.locator('.canvas').waitFor()
-      await window.getByRole('button', { name: '地方' }).click()
+      await window.getByRole('button', { name: '页面' }).click()
       await window.getByRole('button', { name: '设置', exact: true }).click()
     }
     await open()
@@ -141,7 +141,7 @@ test('a search result chosen keeps the search and its results, so the next is on
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await window.getByRole('button', { name: '地方' }).click()
+    await window.getByRole('button', { name: '页面' }).click()
     await window.getByRole('button', { name: '设置', exact: true }).click()
     const place = window.getByRole('region', { name: '设置' })
     const field = place.getByRole('searchbox', { name: '搜索设置' })
@@ -160,7 +160,7 @@ async function shortSettings(app: Awaited<ReturnType<typeof launch>>) {
   const window = await app.firstWindow()
   await window.locator('.canvas').waitFor()
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1200, 480))
-  await window.getByRole('button', { name: '地方' }).click()
+  await window.getByRole('button', { name: '页面' }).click()
   await window.getByRole('button', { name: '设置', exact: true }).click()
   return window.getByRole('region', { name: '设置' })
 }
@@ -217,7 +217,7 @@ test('an engine’s card opens its log, and a platform’s card takes a key once
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.5], '雾中灯塔')
     await expect(node(window, '雾中灯塔')).toBeVisible()
-    await window.getByRole('button', { name: '地方' }).click()
+    await window.getByRole('button', { name: '页面' }).click()
     await window
       .locator('.unfold')
       .getByRole('button', { name: /^引擎与平台/ })

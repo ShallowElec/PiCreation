@@ -13,11 +13,11 @@ import { Chip, Field, MenuItem, Slider } from './controls'
 import { portName } from './wires'
 
 const roleNote: Record<Role, string> = {
-  reference: '照着它的内容和风格',
-  init: '在它上面改画',
-  control: '跟着它的布局',
-  first: '视频从它开始',
-  last: '视频停在它上面',
+  reference: '沿用内容和风格',
+  init: '在原图上重绘',
+  control: '沿用构图',
+  first: '作为第一帧',
+  last: '作为最后一帧',
 }
 
 const fixed2 = (v: number) => v.toFixed(2)
@@ -88,7 +88,7 @@ export const EdgeChip = memo(function EdgeChip({ store, id, x, y }: { store: Sto
             {strength !== undefined && <span className="edge-strength">{fixed2(strength)}</span>}
           </>
         }
-        title={role === PROMPT ? '这条线：断开' : '这条线：换作用、调强度、断开'}
+        title={role === PROMPT ? '断开连线' : '编辑连线'}
       >
         {(close) => (
           <>

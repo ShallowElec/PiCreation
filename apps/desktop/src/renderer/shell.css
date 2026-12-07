@@ -624,6 +624,10 @@ button:disabled {
 }
 
 .sweep-foot .bar-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
   color: var(--sr-t3);
 }
 
@@ -4928,6 +4932,9 @@ input.frame-name {
 }
 
 .selection-bar .bar-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   flex-shrink: 0;
   white-space: nowrap;
 }
@@ -4967,7 +4974,7 @@ input.frame-name {
   pointer-events: auto;
 }
 
-/* The timeline is the focus view's 加工 row laid flat along the bottom: it rises into place, a move without a fade. */
+/* The timeline is the focus view's 编辑 row laid flat along the bottom: it rises into place, a move without a fade. */
 @keyframes edit-rise {
   from {
     translate: 0 40px;

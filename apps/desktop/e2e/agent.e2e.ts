@@ -18,7 +18,7 @@ test('a prompt to the agent shows a receipt, and undoing its turn takes back the
     await line.press('Enter')
 
     const receipt = window.getByRole('status', { name: 'Agent 这一轮的结果' })
-    await expect(receipt).toContainText('完成')
+    await expect(receipt).toContainText('已完成')
     await expect(receipt).toContainText('模型花费')
     await expect(window.locator('.node')).toHaveCount(1)
 

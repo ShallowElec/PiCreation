@@ -45,7 +45,7 @@ export function ProjectCluster({
   // person shared is theirs alone, and cleaning it up is for whoever may change it.
   const mayOwn = useStore(store, (s) => holds(s, 'own'))
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
-  const theirs = project.owner && `这是${project.owner}共享给你的项目`
+  const theirs = project.owner && `由 ${project.owner} 共享`
   const [renaming, setRenaming] = useState(false)
   const [menu, setMenu] = useState(false)
   const close = useCallback(() => setMenu(false), [])
@@ -91,7 +91,7 @@ export function ProjectCluster({
               重命名
             </Item>
           )}
-          <Item onClick={() => void act.projects.export(listed).catch(act.failed)}>导出为文件</Item>
+          <Item onClick={() => void act.projects.export(listed).catch(act.failed)}>导出项目</Item>
           {/* The count of what it moves away is the library's; its toast says what went and offers 撤销. */}
           {mayEdit ? (
             <Item onClick={() => void act.projects.clean(() => undefined).catch(act.failed)}>清理未使用的文件</Item>

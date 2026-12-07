@@ -71,7 +71,7 @@ test('the plugins section shows which plugins run and why one failed or was stop
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await window.getByRole('button', { name: '地方' }).click()
+    await window.getByRole('button', { name: '页面' }).click()
     await window.getByRole('button', { name: '插件', exact: true }).click()
     const good = window.locator('.plugin', { hasText: 'test.good' })
     await expect(good).toContainText('运行中')
@@ -98,7 +98,7 @@ test("a plugin's command runs from its item under the tool rail's ⋯ and from i
     await expect(window.locator('[data-node]')).toHaveCount(1)
     await window.keyboard.press('Shift+J')
     await expect(window.locator('[data-node]')).toHaveCount(2)
-    await window.getByRole('button', { name: '地方' }).click()
+    await window.getByRole('button', { name: '页面' }).click()
     await window.getByRole('button', { name: '设置', exact: true }).click()
     await window.getByRole('button', { name: '快捷键', exact: true }).click()
     const shortcut = window.locator('.settings-group', { hasText: '便签插件' }).locator('.pref', { hasText: '添加便签' })
@@ -117,7 +117,7 @@ test("a plugin's command runs from its item under the tool rail's ⋯ and from i
 /** Opens 插件 from the ✦ row, at its tab `tab`, and answers the tab's panel. */
 async function openPlugins(window: Page, tab: '已安装' | '插件目录' = '已安装') {
   await window.locator('.canvas').waitFor()
-  await window.getByRole('button', { name: '地方' }).click()
+  await window.getByRole('button', { name: '页面' }).click()
   await window.locator('.unfold').getByRole('button', { name: '插件', exact: true }).click()
   await window.getByRole('tab', { name: tab }).click()
   return window.getByRole('tabpanel', { name: tab })
@@ -180,7 +180,7 @@ test('a crashing plugin component is contained', async () => {
     await window.keyboard.press('Escape')
     await expect(window.locator('.place')).toHaveCount(0)
     // Folded, the star's row no longer takes the first click on the canvas.
-    await window.getByRole('button', { name: '地方', expanded: true }).click()
+    await window.getByRole('button', { name: '页面', expanded: true }).click()
     await makePicture(window, [0.5, 0.5], '雪山')
     await expect(node(window, '雪山')).toBeVisible()
   } finally {
@@ -267,13 +267,13 @@ test('a picture keeps a step whose plugin was removed, shown as a missing-plugin
     const window = await second.app.firstWindow()
     await node(window, '灯塔').click()
     await window.keyboard.press('e')
-    await window.getByRole('button', { name: '缺插件', exact: true }).click()
+    await window.getByRole('button', { name: '未安装', exact: true }).click()
     const panel = window.locator('.step-panel')
-    await expect(panel).toContainText('这一步来自插件「test.steps」')
+    await expect(panel).toContainText('插件「test.steps」，安装后恢复')
     await expect(panel.locator('.bar-status')).toHaveText('缺少插件 test.steps')
     // A test's kernel has no signed catalog to install from, so the card says so instead of offering to install.
     await expect(panel).toContainText('还没有读到插件目录')
-    await expect(panel.getByRole('button', { name: '去安装', exact: true })).toHaveCount(0)
+    await expect(panel.getByRole('button', { name: '安装', exact: true })).toHaveCount(0)
     await panel.getByRole('button', { name: '删除', exact: true }).click()
     await expect(window.locator('.timeline-steps .step-card:not(.base)')).toHaveCount(0)
   } finally {

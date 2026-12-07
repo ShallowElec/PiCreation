@@ -1,6 +1,6 @@
 /**
  * The kit's small labels: what a thing is (Chip), how many (CountBadge), how it stands (StatusDot, Status), a value
- * under its name (Stat), the surface they sit on (Card), what a page with nothing on it yet says (Empty), and a control
+ * under its name (Stat), the keys a view takes (KeyHints), the surface they sit on (Card), what a page with nothing on it yet says (Empty), and a control
  * that cannot be used here and why (Unavailable). Pages show information with these instead of joining words with
  * 「·」, and never restyle them locally.
  */
@@ -72,6 +72,18 @@ export const Stat = ({ label, mono, children }: { label: string; mono?: boolean;
   <span className="ui-stat">
     <span className="ui-stat-label">{label}</span>
     <span className={mono ? 'ui-stat-value ui-mono' : 'ui-stat-value'}>{children}</span>
+  </span>
+)
+
+/** Shortcuts as a row of each key's cap and what it does, rather than a sentence that lists them. */
+export const KeyHints = ({ keys, className }: { keys: readonly (readonly [string, string])[]; className?: string }) => (
+  <span className={className ? `ui-keys ${className}` : 'ui-keys'}>
+    {keys.map(([key, what]) => (
+      <span key={key}>
+        <kbd>{key}</kbd>
+        {what}
+      </span>
+    ))}
   </span>
 )
 

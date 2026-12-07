@@ -83,7 +83,7 @@ function addMachine(window: Page, port: number, rate?: { amount: number; currenc
 
 /** Opens 引擎与平台 from the ✦ row, which stays unfolded after coming back from a place, and returns the place. */
 async function engines(window: Page) {
-  const menu = window.getByRole('button', { name: '地方' })
+  const menu = window.getByRole('button', { name: '页面' })
   if ((await menu.getAttribute('aria-expanded')) !== 'true') await menu.click()
   await window
     .locator('.unfold')

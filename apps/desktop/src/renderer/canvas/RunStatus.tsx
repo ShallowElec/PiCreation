@@ -114,13 +114,13 @@ function Away({ m, submitting }: { m: MachineInfo; submitting: boolean }) {
       )}
       {lost && (
         <Stat label="下次" mono>
-          {seconds > 0 ? `${seconds} 秒后` : '正在重连'}
+          {seconds > 0 ? `${seconds} 秒后` : '重连中'}
         </Stat>
       )}
       <MachineChip m={m} />
       {m.billed && !submitting && <Chip>结果留在远程</Chip>}
       {/* A machine that shut itself down is not paid for while it is off. */}
-      {m.billed && m.state.state !== 'stopped' && <Chip tone="warn">仍在计费</Chip>}
+      {m.billed && m.state.state !== 'stopped' && <Chip tone="warn">计费中</Chip>}
     </span>
   )
 }

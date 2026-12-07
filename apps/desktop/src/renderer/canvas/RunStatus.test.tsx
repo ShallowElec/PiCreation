@@ -67,7 +67,7 @@ const none = () => undefined
 const actions = { run: none, cancel: none, fix: (id: string, index: number) => void act.applyFix(id, index), review: none }
 
 /** What each place says of the failure: the card's state badge says 失败 above the reason. */
-const SAID: Record<string, string> = { card: '显存不足', inspector: '生成失败：显存不足' }
+const SAID: Record<string, string> = { card: '显存不足', inspector: '失败：显存不足' }
 
 /** Where a picture shows its status. */
 const PLACES: Record<string, (store: Store) => ReactNode> = {
@@ -167,19 +167,19 @@ function shown(state: MachineState, billed: boolean, phase = AWAY) {
 }
 
 it.each<[string, MachineState, boolean, string[], string[], string?]>([
-  ['connected shows how far it is', { state: 'connected' }, true, ['生成中 40%'], ['已断开', '仍在计费']],
+  ['connected shows how far it is', { state: 'connected' }, true, ['生成中 40%'], ['已断开', '计费中']],
   [
     'lost says the job goes on there, how often and when it is tried again',
     { state: 'lost', retries: 2, retryAt: NOW + 8000 },
     false,
     [AWAY, '已重试2 次', '下次8 秒后', '机房'],
-    ['生成中 40%', '结果留在远程', '仍在计费'],
+    ['生成中 40%', '结果留在远程', '计费中'],
   ],
   [
     'lost and billed by the time says too that its results wait there and the time is still paid for',
     { state: 'lost', retries: 0, retryAt: NOW + 1000 },
     true,
-    [AWAY, '下次1 秒后', '结果留在远程', '仍在计费'],
+    [AWAY, '下次1 秒后', '结果留在远程', '计费中'],
     ['已重试'],
   ],
   ['disconnected by the person says the job goes on there', { state: 'disconnected' }, false, [AWAY], ['已重试']],
@@ -187,7 +187,7 @@ it.each<[string, MachineState, boolean, string[], string[], string?]>([
     'lost before its submit was answered says it is submitted once the machine is back, and that the time is still paid for',
     { state: 'lost', retries: 0, retryAt: NOW + 1000 },
     true,
-    [AWAY_SUBMITTING, '仍在计费'],
+    [AWAY_SUBMITTING, '计费中'],
     [AWAY, '结果留在远程'],
     AWAY_SUBMITTING,
   ],

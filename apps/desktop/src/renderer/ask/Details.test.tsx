@@ -9,7 +9,7 @@ it.each<[string, AskDetail, string[]]>([
   [
     'a plan, each step with what it does and costs',
     { type: 'steps', steps: [{ text: '换成夜景', effect: 'run', cost: [{ amount: 0.5, currency: 'CNY' }] }] },
-    ['换成夜景', 'aria-label="生成或运行"', '¥0.50'],
+    ['换成夜景', 'aria-label="生成"', '¥0.50'],
   ],
   [
     'a cost table with its total',
@@ -19,7 +19,7 @@ it.each<[string, AskDetail, string[]]>([
   [
     'a step whose effect this page does not know as the strongest one',
     { type: 'steps', steps: [{ text: '发布', effect: 'publish' as never }] },
-    ['发布', 'aria-label="删除，或覆盖已有的"'],
+    ['发布', 'aria-label="删除或覆盖"'],
   ],
   ['a picture as its thumbnail', { type: 'image', asset: 'abc.png' }, ['src="thumbs/256/abc.png"']],
   ['a change side by side', { type: 'diff', before: '白天', after: '夜晚' }, ['之前', '白天', '之后', '夜晚']],

@@ -35,7 +35,7 @@ const asked = (app: ElectronApplication) => app.evaluate(() => (globalThis as { 
 
 /** Opens settings › 通用, which holds 远程访问, in the app's window. */
 async function openRemote(window: Page) {
-  await window.getByRole('button', { name: '地方' }).click()
+  await window.getByRole('button', { name: '页面' }).click()
   await window.getByRole('button', { name: '设置', exact: true }).click()
   const card = window.getByRole('region', { name: '设置' })
   await card.locator('nav').getByRole('button', { name: '通用', exact: true }).click()
@@ -109,7 +109,7 @@ test('revoking a device ends its session', async ({ browser }) => {
 
 /** Opens 插件 › 外部 Agent in the app's window. */
 async function openExternalAgents(window: Page) {
-  await window.getByRole('button', { name: '地方' }).click()
+  await window.getByRole('button', { name: '页面' }).click()
   await window.locator('.unfold').getByRole('button', { name: '插件', exact: true }).click()
   const card = window.getByRole('region', { name: '插件' })
   await card.getByRole('button', { name: '外部 Agent', exact: true }).click()

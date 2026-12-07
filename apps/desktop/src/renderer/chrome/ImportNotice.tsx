@@ -81,7 +81,7 @@ function MissingModel({ model }: { model: NeededModel }) {
   return (
     <div className="needed-model">
       <span>{model.name}</span>
-      {model.sources.length === 0 && <span className="quiet">没有记下来源</span>}
+      {model.sources.length === 0 && <span className="quiet">未记录来源</span>}
       {model.sources.map((url) => (
         <button key={url} className="link" onClick={() => acquire(url)}>
           {hostOf(url)}

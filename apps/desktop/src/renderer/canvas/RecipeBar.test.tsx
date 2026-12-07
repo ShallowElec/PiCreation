@@ -91,8 +91,8 @@ function drafting(
 const NO_MODEL = '未安装：没有能运行的模型'
 
 it.each([
-  ['不要这张图', (page: ReturnType<typeof mount>) => page.click('不要这张图 Esc')],
-  ['Esc in its description', (page: ReturnType<typeof mount>) => page.press('描述这张图，回车生成', 'Escape')],
+  ['不要这张图', (page: ReturnType<typeof mount>) => page.click('放弃 Esc')],
+  ['Esc in its description', (page: ReturnType<typeof mount>) => page.press('描述你想要的画面，回车生成', 'Escape')],
 ])('a new picture is dropped by %s', async (_, drop) => {
   const store = firstRun()
   store.set({ backend: reported(true) })
@@ -107,8 +107,8 @@ it('Enter in a new picture’s description makes it with what was typed', async 
   store.set({ backend: reported(true) })
   const create = vi.fn()
   const { page, seen } = drafting(store, { create })
-  await page.type('描述这张图，回车生成', '雾中灯塔')
-  await page.press('描述这张图，回车生成', 'Enter')
+  await page.type('描述你想要的画面，回车生成', '雾中灯塔')
+  await page.press('描述你想要的画面，回车生成', 'Enter')
   expect(create).toHaveBeenCalledOnce()
   expect(seen.draft?.recipe.prompt).toBe('雾中灯塔')
 })
@@ -119,7 +119,7 @@ it.each<[string, (page: ReturnType<typeof mount>) => Promise<void>, Partial<act.
   [
     'what must not appear',
     async (page) => {
-      await page.type('比如：文字、水印', '文字')
+      await page.type('例如：文字、水印', '文字')
       // Closing the menu sends what was written, as leaving the field does.
       await page.click(SETTINGS)
     },
@@ -228,7 +228,7 @@ const noFavourites = () =>
 
 it.each([
   ['runs where the one backend that offers its model is, without asking', reported(true), '生成', '本地'],
-  ['asks where its model runs when several backends offer it', twice(), '还没有选择运行位置', '选择运行位置'],
+  ['asks where its model runs when several backends offer it', twice(), '未选择运行位置', '选择位置'],
   ['runs where the person chose for its model', twice({ sketch: 'other' }), '生成', '另一处'],
 ])('a new picture %s', async (_, backend, run, chip) => {
   noFavourites()
@@ -240,7 +240,7 @@ it.each([
   await page.click(run)
   expect(create).toHaveBeenCalledTimes(run === '生成' ? 1 : 0)
   // Not made, it opens what fixes it: the chooser of where its model runs.
-  expect(page.text().includes('「sketch」在哪里运行？')).toBe(run !== '生成')
+  expect(page.text().includes('选择「sketch」的运行位置')).toBe(run !== '生成')
 })
 
 it('a new picture whose model is kept on a backend that cannot run it is not made, says why and offers the fix', async () => {
@@ -250,7 +250,7 @@ it('a new picture whose model is kept on a backend that cannot run it is not mad
   const info = reported(true)
   const pinned = { ...info, runsOn: { sketch: 'cloud' }, models: [...info.models, model('sketch', 'cloud')] } as unknown as BackendInfo
   await page.settle(() => store.set({ backend: pinned }))
-  const reason = '需密钥：「云端」还没有填写API 密钥'
+  const reason = '需密钥：「云端」未填写API 密钥'
   expect(page.said()).toContain(reason)
   expect(page.text()).toContain('需密钥')
   await page.click(reason)
@@ -265,7 +265,7 @@ it('the model picker lists a model several backends offer once, saying how many 
   await page.settle(() => store.set({ backend: twice() }))
   await page.click('sketch')
   expect(page.tagged('button').filter((b) => b['aria-label'] === 'sketch')).toHaveLength(1)
-  expect(page.text()).toContain('2 处可跑')
+  expect(page.text()).toContain('2 个位置')
 })
 
 /**
@@ -287,7 +287,7 @@ it.each([
   ['asks where a model several backends offer runs', twice(), true],
 ])('picking a model %s', async (_, backend, asks) => {
   const page = await picking(backend)
-  expect(page.text().includes('「sketch」在哪里运行？')).toBe(asks)
+  expect(page.text().includes('选择「sketch」的运行位置')).toBe(asks)
 })
 
 it('keeps where a model runs once it is chosen', async () => {
@@ -366,7 +366,7 @@ it.each<[string, MachineState, string, string]>([
 
 it('the chooser of where a model runs shows no time where it has none to go by', async () => {
   const page = await picking(twice())
-  expect(page.text()).toContain('「sketch」在哪里运行？')
+  expect(page.text()).toContain('选择「sketch」的运行位置')
   expect(page.text()).not.toContain('约')
 })
 

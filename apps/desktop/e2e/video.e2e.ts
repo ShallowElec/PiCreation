@@ -6,7 +6,7 @@ import { expect, type Page } from '@playwright/test'
 import { draftAt, hoverWire, launch, makePicture, newHome, node, test } from './app'
 
 /** The ⚙ of a new picture's card, which holds whether it makes a picture or a video, and the models it is made with too, among its settings. */
-const MORE = '更多设置：不要出现、种子、输入和对比'
+const MORE = '更多设置'
 
 test('makes a short video from a picture connected as its first frame, plays and scrubs it, and exports the file', async () => {
   const home = newHome()
@@ -67,7 +67,7 @@ test('makes a short video from a picture connected as its first frame, plays and
     await window.mouse.up()
 
     await window.keyboard.press('Control+e')
-    const card = window.getByRole('dialog', { name: '导出' })
+    const card = window.getByRole('dialog', { name: '导出图片' })
     await card.getByRole('button', { name: '导出到文件夹…' }).click()
     await expect(card.getByRole('status')).toContainText('已保存 1 个文件')
     expect(readdirSync(folder)).toEqual(['海浪.mp4'])
@@ -139,7 +139,7 @@ test('interpolating a video doubles its frame rate', async () => {
 /** Sets each project's budget to `amount` yuan in 引擎与平台, and goes back to the canvas. */
 async function setBudget(window: Page, amount: string) {
   await window.locator('.canvas').waitFor()
-  await window.getByRole('button', { name: '地方' }).click()
+  await window.getByRole('button', { name: '页面' }).click()
   await window.getByRole('button', { name: /^引擎与平台/ }).click()
   // The 花费 group under 云端平台 offers the project's budget as 项目预算, with nothing set yet.
   const budget = window.getByRole('region', { name: '引擎与平台' }).locator('.pref', { hasText: '项目预算' })
@@ -211,8 +211,8 @@ test('weighs a video made with a second priced model against the budget as a who
     await expect(window.locator('.node')).toHaveCount(1)
     await expect(window.locator('.node .card2d-run')).toHaveText(/^生成/)
     const inspector = window.getByRole('complementary', { name: '参数面板' })
-    await expect(inspector.locator('[data-tip="档位：质量和速度"]')).toHaveText('高')
-    await expect(inspector.locator('[data-tip="用别的模型同时生成，生成后并排对比"]')).toHaveText('另用 1 个模型')
+    await expect(inspector.locator('[data-tip="质量"]')).toHaveText('高')
+    await expect(inspector.locator('[data-tip="同时用其他模型生成"]')).toHaveText('另用 1 个模型')
   } finally {
     await app.close()
   }

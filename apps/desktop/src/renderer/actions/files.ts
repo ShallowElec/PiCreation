@@ -56,7 +56,7 @@ function recipesOf(store: Store, ids: string[]) {
     const step = steps.get(kind)
     return step ? assetFields(step.data) : []
   })
-  if (!file) toast('所选的图都是导入的图，没有配方')
+  if (!file) toast('所选图片均为导入，没有生成参数')
   return file
 }
 
@@ -77,7 +77,8 @@ export function exportRecipeFile(store: Store, ids: string[]): void {
 /** Puts the recipe file of the pictures among `ids` on the clipboard as text, which a paste here brings back as new pictures. */
 export function copyRecipes(store: Store, ids: string[]): void {
   const file = recipesOf(store, ids)
-  if (file) void navigator.clipboard.writeText(JSON.stringify(file)).then(() => toast(`已复制 ${file.pictures.length} 张图的配方`), failed)
+  if (file)
+    void navigator.clipboard.writeText(JSON.stringify(file)).then(() => toast(`已复制 ${file.pictures.length} 张图片的参数`), failed)
 }
 
 /** Lets the user choose one file; null when they cancel. In the desktop app the chooser is the system's own. */
@@ -107,7 +108,7 @@ export async function pasteRecipes(store: Store, text: string, at: { x: number; 
   const models = new Set(store.state.backend.models.map((m) => m.id))
   const missing = plan.nodes.filter((n) => n.params.recipe && !models.has(n.params.recipe.model)).length
   const count = plan.nodes.length
-  toast(missing ? `已导入 ${count} 张图的配方，其中 ${missing} 张所用的模型这里没有后端提供。` : `已导入 ${count} 张图的配方，尚未生成。`)
+  toast(missing ? `已导入 ${count} 张图片的参数，${missing} 张的模型不可用` : `已导入 ${count} 张图片的参数`)
   return (outcome.result as { ids: string[] }).ids
 }
 

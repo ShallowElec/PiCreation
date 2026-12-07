@@ -57,10 +57,10 @@ const CARDS: Record<string, (store: Store) => ReactNode> = {
 }
 
 it.each([
-  ['node card', 'the catalog lists', LISTED, false, '', ['去安装', '删除']],
+  ['node card', 'the catalog lists', LISTED, false, '', ['安装', '删除']],
   ['node card', 'the catalog does not list', NOT_LISTED, false, `目录里没有「${ID}」`, ['删除']],
   ['node card', 'is being installed', LISTED, true, '正在安装…', ['删除']],
-  ['step panel', 'the catalog lists', LISTED, false, '', ['去安装', '删除']],
+  ['step panel', 'the catalog lists', LISTED, false, '', ['安装', '删除']],
   ['step panel', 'the catalog does not list', NOT_LISTED, false, `目录里没有「${ID}」`, ['删除']],
   ['step panel', 'is being installed', LISTED, true, '正在安装…', ['删除']],
 ])('the %s of a plugin this machine lacks that %s shows what it can do then', async (card, _, catalog, installing, says, buttons) => {
@@ -73,12 +73,12 @@ it.each([
   expect(page.said()).toEqual(buttons)
 })
 
-it.each(Object.keys(CARDS))('去安装 on the %s installs its plugin from the catalog', async (card) => {
+it.each(Object.keys(CARDS))('安装 on the %s installs its plugin from the catalog', async (card) => {
   vi.spyOn(api, 'pluginCatalog').mockResolvedValue(LISTED)
   const install = vi.spyOn(api, 'installFromCatalog').mockReturnValue(new Promise(() => undefined))
   const page = mount(CARDS[card]!(storeWith()))
   await page.settle()
-  await page.click('去安装')
+  await page.click('安装')
   expect(install).toHaveBeenCalledWith(ID)
   expect(page.said()).toEqual(['删除'])
 })
@@ -90,7 +90,7 @@ it('a card shows nothing to press until the catalog answers', async () => {
   await page.settle()
   expect(page.said()).toEqual(['删除'])
   await page.settle(() => answer(LISTED))
-  expect(page.said()).toEqual(['去安装', '删除'])
+  expect(page.said()).toEqual(['安装', '删除'])
 })
 
 // The kernel reads its catalog after the page has drawn, offline on a first start for instance, then lists its plugins again.
@@ -102,7 +102,7 @@ it('a card that found no catalog yet offers the install once the page’s plugin
   expect(page.text()).toContain('还没有读到插件目录')
   catalog.mockResolvedValue(LISTED)
   await page.settle(() => store.set({ plugins: { plugins: [], problems: [], allowsUnlisted: false } }))
-  expect(page.said()).toEqual(['去安装', '删除'])
+  expect(page.said()).toEqual(['安装', '删除'])
 })
 
 // The kernel refuses to install a plugin it has: such a button would only fail.
