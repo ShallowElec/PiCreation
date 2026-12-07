@@ -84,10 +84,10 @@ it.each([
   })
 })
 
-it('复制配方 in the toolbar’s ⋯ copies the picture’s recipe as a file a paste takes back in', async () => {
+it('复制参数 in the toolbar’s ⋯ copies the picture’s recipe as a file a paste takes back in', async () => {
   const toolbar = mount(<PictureTools store={page(['view', 'edit', 'run'], true)} id="p" verbs={{ variant: none, draw: none }} />)
   await toolbar.click('更多')
-  await toolbar.click(toolbar.said().find((name) => name.startsWith('复制配方')) ?? '')
+  await toolbar.click(toolbar.said().find((name) => name.startsWith('复制参数')) ?? '')
   const text = String(vi.mocked(navigator.clipboard.writeText).mock.calls[0]?.[0])
   const pasted = incoming([], (type) => (type === 'text/plain' ? text : ''))
   const names = pasted?.kind === 'recipes' && (JSON.parse(pasted.text) as { pictures: { name: string }[] }).pictures.map((p) => p.name)
@@ -121,16 +121,16 @@ async function menuOf(store: Store, selected: string[], extra: object = {}): Pro
 }
 const entry = (menu: (MenuEntry | 'line')[], label: string) => menu.find((e): e is MenuEntry => e !== 'line' && e.label === label)
 
-it('the right-click menu of several pictures offers 对比, 编组 and what the selection bar’s 交付 does', async () => {
+it('the right-click menu of several pictures offers 对比, 编组 and what the selection bar’s 导出 does', async () => {
   const store = page(['view', 'edit', 'run', 'own'], true)
   const p = store.state.doc.nodes.p!
   store.set({ doc: { ...store.state.doc, nodes: { p, q: { ...p, id: 'q', position: { x: 400, y: 0 } } } } })
   const compare = vi.fn()
   const menu = await menuOf(store, ['p', 'q'], { several: { compare, group: none } })
   entry(menu, '对比')?.run()
-  const offered = ['对比', '编组', '导出', '预览拼图', '分享', '导出配方'].filter((label) => entry(menu, label))
+  const offered = ['对比', '编组', '导出图片', '拼图', '分享链接', '导出参数'].filter((label) => entry(menu, label))
   expect({ offered, compared: compare.mock.calls.length }).toEqual({
-    offered: ['对比', '编组', '导出', '预览拼图', '分享', '导出配方'],
+    offered: ['对比', '编组', '导出图片', '拼图', '分享链接', '导出参数'],
     compared: 1,
   })
 })
@@ -145,7 +145,7 @@ it('the right-click menu of a picture the desktop app can hand out offers 拖出
 it.each([
   ['a page that owns the project', ['view', 'edit', 'run', 'own']],
   ['a page that may not share', ['view', 'edit', 'run']],
-])('the selection bar’s 交付 offers what the right-click menu of the pictures does: %s', async (_, scopes) => {
+])('the selection bar’s 导出 offers what the right-click menu of the pictures does: %s', async (_, scopes) => {
   const store = page(scopes, true)
   const p = store.state.doc.nodes.p!
   store.set({ doc: { ...store.state.doc, nodes: { p, q: { ...p, id: 'q', position: { x: 400, y: 0 } } } } })
@@ -154,10 +154,10 @@ it.each([
   const items = ['p', 'q'].map((id) => ({ id, rect: { x: 0, y: 0, w: 1, h: 1 } }))
   const bar = mount(<SelectionBar store={store} items={items} several={several} onTidy={none} />)
   const before = bar.said()
-  await bar.click('交付')
+  await bar.click('导出')
   // A row reads out as its label, then its key.
   const rows = bar.said().filter((name) => !before.includes(name))
-  const delivered = ['导出', '预览拼图', '分享', '导出配方'].flatMap((label) => {
+  const delivered = ['导出图片', '拼图', '分享链接', '导出参数'].flatMap((label) => {
     const e = entry(menu, label)
     return e ? [`${e.label}${e.hint ?? ''}`] : []
   })

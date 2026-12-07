@@ -26,7 +26,7 @@ export const axisName: Record<AxisKind, string> = {
   steps: '步数',
   model: '模型',
   lora: 'LoRA',
-  prompt: '描述',
+  prompt: '提示词',
   sampler: '采样器',
 }
 
@@ -45,7 +45,7 @@ const MAX_AXES = 2
 /** More would take long and cost much for a grid too dense to read. */
 const MAX_CELLS = 36
 
-const tooMany = (count: number) => `最多 ${MAX_CELLS} 张，这样有 ${count} 张`
+const tooMany = (count: number) => `最多 ${MAX_CELLS} 张，当前 ${count} 张`
 
 /** The schema of each number an axis takes, so a value the recipe would refuse is refused before any picture is made. */
 const numberSchema = {
@@ -131,7 +131,7 @@ function axisBlocker(recipe: Recipe, axis: Axis): string | null {
   if (!axis.values.length) return `${axisName[axis.kind]}还没有值`
   if (axis.kind !== 'prompt') return null
   if (!axis.search) return '先写要替换的词'
-  return recipe.prompt.includes(axis.search) ? null : `描述里没有「${axis.search}」`
+  return recipe.prompt.includes(axis.search) ? null : `提示词里没有「${axis.search}」`
 }
 
 /**
@@ -170,9 +170,9 @@ function unfit(fitted: Recipe, axis: Axis, i: number, catalog: Offering): string
  */
 export function sweep(recipe: Recipe, axes: Axis[], catalog: Offering, roles: readonly Role[], random: () => number = Math.random): Sweep {
   if (!axes.length) return { refused: '先选一个轴' }
-  if (axes.length > MAX_AXES) return { refused: `最多扫描 ${MAX_AXES} 个轴` }
+  if (axes.length > MAX_AXES) return { refused: `最多 ${MAX_AXES} 个轴` }
   // The second would overwrite what the first sets, so its cells would differ only in name.
-  if (new Set(axes.map((a) => a.kind)).size < axes.length) return { refused: '两个轴不能扫描同一项' }
+  if (new Set(axes.map((a) => a.kind)).size < axes.length) return { refused: '两个轴不能是同一项' }
   const skipped: string[] = []
   const kept = axes.map((axis): Axis => {
     if (axis.kind !== 'model') return axis

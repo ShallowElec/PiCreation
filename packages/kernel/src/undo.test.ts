@@ -130,7 +130,7 @@ describe('undoAsking', () => {
     const { bus, parts, asked, run, create } = setup()
     const fog = create('雾')
     run('node.setParams', { id: fog, params: { results: ['a'] } }, { actor: 'system' })
-    expect(await undoAsking(parts, 'user', 'tab-1')).toMatchObject({ ok: true, result: { label: '添加图', kept: 0 } })
+    expect(await undoAsking(parts, 'user', 'tab-1')).toMatchObject({ ok: true, result: { label: '添加节点', kept: 0 } })
     expect(asked).toEqual([])
     expect(bus().document.nodes).toEqual({})
   })

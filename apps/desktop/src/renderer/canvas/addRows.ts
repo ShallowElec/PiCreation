@@ -27,6 +27,7 @@ import { capabilityTags, priceText, runSeconds } from '../labels'
 import { chordText, type KeyBinding } from '../keymap'
 import { availability } from './EditLayer'
 import { search } from './search'
+import { blockedTip } from '../ui/labels'
 
 /** Where the panel opened, which decides what it lists. */
 export type AddFrom =
@@ -55,7 +56,7 @@ export const SECTIONS = {
   models: '模型',
   steps: '编辑步骤',
   commands: '命令',
-  pictures: '画布上的图',
+  pictures: '画布上的图片',
 } as const
 type Section = keyof typeof SECTIONS
 
@@ -163,7 +164,7 @@ export function addRows(s: AddSources): AddRow[] {
 const imageRow = (text: string): AddRow => ({
   key: 'node:image',
   section: 'nodes',
-  name: '新图片',
+  name: '新建图片',
   tile: 'image',
   category: 'image',
   action: { do: 'picture', output: 'image' },
@@ -199,7 +200,7 @@ function topRows(s: AddSources): AddRow[] {
     tile: 'paste',
     ...(s.pasteBlocked ? { disabled: s.pasteBlocked } : {}),
     action: { do: 'paste' },
-    about: { text: '把剪贴板里的图片、配方或文字放到这里' },
+    about: { text: '粘贴剪贴板中的图片、参数或文字' },
   }
   return s.mayEdit ? [paste, all] : [all]
 }
@@ -213,32 +214,32 @@ function videoRow(backend: BackendInfo): AddRow {
   return {
     key: 'node:video',
     section: 'nodes',
-    name: '新视频',
+    name: '新建视频',
     tile: 'video',
     category: 'video',
-    ...(video ? {} : { disabled: '还没有能生成视频的模型' }),
+    ...(video ? {} : { disabled: blockedTip('uninstalled', '没有能生成视频的模型') }),
     action: { do: 'picture', output: 'video', ...(video ? { model: video } : {}) },
-    about: { text: '从描述或图片生成一段视频' },
+    about: { text: '从提示词或图片生成视频' },
   }
 }
 
 const textRow: AddRow = {
   key: 'node:text',
   section: 'nodes',
-  name: '文本',
+  name: '新建文本',
   tile: 'text',
   category: 'text',
   action: { do: 'text' },
-  about: { text: '写一段描述，连到几张图的「文本」插口，它们都用它作描述' },
+  about: { text: '一段提示词，可连到多张图片共用' },
 }
 
 /** What the empty canvas's starters add (Starters.tsx), as the panel's rows of the same names do. */
-export const starterRows = (backend: BackendInfo): AddRow[] => [imageRow('从描述生成一张图片'), videoRow(backend), textRow, importRow]
+export const starterRows = (backend: BackendInfo): AddRow[] => [imageRow('从提示词生成图片'), videoRow(backend), textRow, importRow]
 
 function nodeRows(s: AddSources): AddRow[] {
   const plugins = s.entries.filter((e): e is Contribution<'nodeTypes'> => e.kind === 'nodeTypes' && e.enabled && e.plugin !== APP)
   return [
-    imageRow('从描述生成一张图片'),
+    imageRow('从提示词生成图片'),
     videoRow(s.backend),
     // A wire's picture feeds a picture; a text, a frame, a file or a plugin's node takes no wire.
     ...(s.from.from === 'output'
@@ -251,7 +252,7 @@ function nodeRows(s: AddSources): AddRow[] {
             name: '画框',
             tile: 'frame',
             action: { do: 'frame' },
-            about: { text: '把几张图框在一起，一起移动和整理' },
+            about: { text: '把几张图片框在一起，一起移动和整理' },
           } satisfies AddRow,
           importRow,
           ...plugins.map((e): AddRow => ({
@@ -261,7 +262,7 @@ function nodeRows(s: AddSources): AddRow[] {
             tile: 'plugin',
             category: 'plugin',
             action: { do: 'node', type: typeOf(e) },
-            about: { text: `来自插件 ${e.plugin}` },
+            about: { text: `来自插件「${e.plugin}」` },
           })),
         ]),
   ]

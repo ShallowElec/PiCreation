@@ -124,9 +124,9 @@ function facets(doc: ProjectDocument, id: string, p: ImageParams): Facet[] {
  * the list of hits shows anyway and which is usually the description's start.
  */
 const FIELDS = [
-  ['描述', 'prompt'],
+  ['提示词', 'prompt'],
   ['名称', 'name'],
-  ['负面', 'negative'],
+  ['反向提示词', 'negative'],
 ] as const
 
 /** How well `word` is in `text`: 3 at its start, 2 as a word of its own, 1 inside one, 0 not at all. */

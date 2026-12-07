@@ -30,7 +30,7 @@ function explain(outcome: Extract<Outcome, { ok: false }>): string {
   if (outcome.code === 'stale') return '项目刚被改过，请再试一次'
   if (outcome.code === 'denied') return `没有权限：${outcome.message}`
   console.warn('[command]', outcome.code, outcome.message)
-  return '没做成，这一步没有生效'
+  return '操作未生效，请重试'
 }
 
 /** Why a call to the kernel or the shell failed, without Electron's "Error invoking remote method" wrapping. */
@@ -52,12 +52,12 @@ const SYSTEM_ERRORS: Record<string, string> = {
   EEXIST: '同名的文件或文件夹已经存在',
   ENOTEMPTY: '文件夹不是空的',
   EBUSY: '文件正被其他程序占用',
-  EISDIR: '这里要的是文件，给的却是文件夹',
-  ENOTDIR: '这里要的是文件夹，给的却是文件',
+  EISDIR: '需要文件，不是文件夹',
+  ENOTDIR: '需要文件夹，不是文件',
   EMFILE: '同时打开的文件太多，请稍后再试',
-  ECONNREFUSED: '连不上对方，它的服务可能没有在运行',
-  ECONNRESET: '连接中途断开了',
-  ETIMEDOUT: '连接超时了',
+  ECONNREFUSED: '无法连接，对方服务可能未运行',
+  ECONNRESET: '连接已断开',
+  ETIMEDOUT: '连接超时',
   ENOTFOUND: '找不到这个地址，请检查网络',
   EAI_AGAIN: '找不到这个地址，请检查网络',
 }
@@ -280,7 +280,7 @@ export const createNode = async (type: string, position: { x: number; y: number 
 /** Tidies `target` (canvas/tidy.ts) as one undoable step, or says why it cannot. */
 export function tidy(doc: ProjectDocument, target: TidyTarget): void {
   const moves = tidyMoves(doc, target)
-  if (!moves) toast('整理会让图片移进或移出分组，所以没有整理。分组放不下时，先把它拉大一些')
+  if (!moves) toast('未整理：会改变画框中的图片。先把画框拉大')
   else if (moves.length) void move(moves)
 }
 

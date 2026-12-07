@@ -12,6 +12,7 @@ import { ArrowBack, ArrowForward, Export, Eye, Heart, IconButton, Pick, Stack, T
 import { duration } from '../motion'
 import { useKeyOf } from '../registry'
 import { sparkleOutline } from '../sparkle'
+import { Chip, KeyHints } from '../ui/labels'
 import type { Store } from '../store'
 import type { Rect } from './camera'
 import { currentOf, keyOf, shownOf, stepStrip, type OnStrip, type Review, type ReviewItem, type Step, type Strip } from './review'
@@ -246,7 +247,7 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
   const at = current ? shown.findIndex((i) => keyOf(i) === keyOf(current)) + 1 : 0
 
   return (
-    <div className={`review${review.leaving ? ' leaving' : ''}${review.grid ? ' grid' : ''}`} role="dialog" aria-label="检阅">
+    <div className={`review${review.leaving ? ' leaving' : ''}${review.grid ? ' grid' : ''}`} role="dialog" aria-label="浏览结果">
       <div ref={stripEl} className="review-strip">
         {entries.map((e, i) => {
           const rect = rects[i]!
@@ -287,8 +288,8 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
           {one && <span>{one.name}</span>}
           <span className="quiet-inline">
             {at} / {shown.length}
-            {one?.seed !== undefined && ` · 种子 ${one.seed}`}
           </span>
+          {one?.seed !== undefined && <Chip>种子 {one.seed}</Chip>}
         </span>
         <span className="review-actions">
           <IconButton label={`上一张 ${key('reviewPrevious')}`} disabled={shown.length < 2} onClick={commands.previous}>
@@ -313,9 +314,14 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
             <Pick />
           </IconButton>
         </span>
-        <span className="review-hint">
-          {key('reviewPrevious')} {key('reviewNext')} 切换，{key('reviewPick')} 设为当前，{key('escape')} 返回画布
-        </span>
+        <KeyHints
+          className="review-hint"
+          keys={[
+            [`${key('reviewPrevious')} ${key('reviewNext')}`, '切换'],
+            [key('reviewPick'), '设为当前'],
+            [key('escape'), '返回画布'],
+          ]}
+        />
       </div>
     </div>
   )

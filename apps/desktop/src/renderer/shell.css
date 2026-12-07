@@ -624,6 +624,10 @@ button:disabled {
 }
 
 .sweep-foot .bar-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
   color: var(--sr-t3);
 }
 
@@ -1407,6 +1411,18 @@ input.number {
 
 .agent-spend {
   font-variant-numeric: tabular-nums;
+}
+
+/* The line is one row high, so each figure's label sits before it rather than above it. */
+.agent-spend .ui-stat {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.agent-spend .ui-stat-value {
+  color: var(--sr-t3);
+  font-size: 12.5px;
 }
 
 .agent-line .pill {
@@ -4928,6 +4944,9 @@ input.frame-name {
 }
 
 .selection-bar .bar-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   flex-shrink: 0;
   white-space: nowrap;
 }
@@ -4967,7 +4986,7 @@ input.frame-name {
   pointer-events: auto;
 }
 
-/* The timeline is the focus view's 加工 row laid flat along the bottom: it rises into place, a move without a fade. */
+/* The timeline is the focus view's 编辑 row laid flat along the bottom: it rises into place, a move without a fade. */
 @keyframes edit-rise {
   from {
     translate: 0 40px;

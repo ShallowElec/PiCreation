@@ -101,9 +101,9 @@ const names = (list: { name: string }[]) => list.map((r) => r.name)
 
 it('from anywhere on the canvas lists the nodes, the models that run, the steps, and the app’s commands that have keys', () => {
   expect(names(rows({ from: 'canvas' }))).toEqual([
-    '新图片',
-    '新视频',
-    '文本',
+    '新建图片',
+    '新建视频',
+    '新建文本',
     '画框',
     '导入图片…',
     '便签',
@@ -148,14 +148,14 @@ it.each([
   ['a picture to paint over', 'init', ['Painter']],
 ] as const)('a wire let go on empty canvas, as %s, lists new pictures and only the models that take it so', (_, role, models) => {
   const listed = rows({ from: 'output', node: 'lighthouse' }, { role })
-  expect(names(listed.filter((r) => r.section === 'nodes'))).toEqual(['新图片', '新视频'])
+  expect(names(listed.filter((r) => r.section === 'nodes'))).toEqual(['新建图片', '新建视频'])
   expect(names(listed.filter((r) => r.section === 'models'))).toEqual(models)
   expect(names(listed.filter((r) => r.section === 'steps'))).toEqual(['去背景'])
 })
 
 it('an empty port lists what can feed it: a new picture, an import, and the other pictures, which connect', () => {
   const listed = rows({ from: 'input', node: 'lighthouse', role: 'reference' })
-  expect(names(listed)).toEqual(['新图片', '导入图片…', '港口'])
+  expect(names(listed)).toEqual(['新建图片', '导入图片…', '港口'])
   expect(listed.at(-1)?.action).toEqual({ do: 'connect', node: 'harbour' })
 })
 
@@ -201,7 +201,7 @@ it('a query finds pictures by their description and keeps the other rows whose n
 })
 
 it.each([
-  ['the video chip keeps what makes videos', 'video', ['新视频', 'Clip']],
+  ['the video chip keeps what makes videos', 'video', ['新建视频', 'Clip']],
   ['the edit chip keeps the steps', 'edit', ['去背景', '插帧']],
   ['the plugin chip keeps the plugins’ nodes and commands', 'plugin', ['便签', '收拾抠图']],
 ] as const)('%s', (_, chip, kept) => {

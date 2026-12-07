@@ -23,7 +23,7 @@ vi.mock('../chrome/FileBrowser', () => ({ browse: vi.fn(() => Promise.resolve(['
 it('a project file picked in a window on a server is uploaded from this computer, never sent as a path', async () => {
   await projects.importPicked()
 
-  expect(server.pickAndUpload).toHaveBeenCalledWith('/p/0123456789abcdef/projects/import', '导入项目文件', ['picreation'])
+  expect(server.pickAndUpload).toHaveBeenCalledWith('/p/0123456789abcdef/projects/import', '导入项目', ['picreation'])
   expect(vi.mocked(api.importProject).mock.calls).toEqual([[{ upload: 'u-1' }]])
   expect(browse).not.toHaveBeenCalled()
 })

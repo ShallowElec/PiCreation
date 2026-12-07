@@ -39,7 +39,7 @@ export function pluginFields(entries: readonly Contribution[], values: Values = 
     .filter((plugin) => !on.has(plugin))
     .map((plugin) => {
       const off = declared.filter((e) => e.plugin === plugin)
-      const missing = off.length ? `插件「${nameOf(plugin)}」已关闭，这些值留在配方里` : `缺少插件 ${plugin}，这些值留在配方里`
+      const missing = off.length ? `插件「${nameOf(plugin)}」已停用，参数已保留` : `插件「${plugin}」未安装，参数已保留`
       return { plugin, name: nameOf(plugin), fields: off, values: values[plugin] ?? {}, missing }
     })
   return [...live, ...kept]

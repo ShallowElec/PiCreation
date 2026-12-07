@@ -13,8 +13,9 @@ import { isEnter } from '../keys'
 import { duration } from '../motion'
 import { placeAt } from '../places/places'
 import { useStore, type Store } from '../store'
+import { Stat } from '../ui/labels'
 import { ReceiptCard } from './Receipt'
-import { shownReceipt, spendText, walk } from './receiptText'
+import { shownReceipt, spendTexts, walk } from './receiptText'
 
 const GROW = { duration: 300, easing: 'cubic-bezier(.22,.8,.24,1)' }
 
@@ -115,9 +116,13 @@ export function PromptLine({
           {running && (
             <>
               <span className="agent-status">{running.status}</span>
-              <span className="agent-spend" data-tip="这一轮模型的花费 / 每轮上限">
-                {spendText(running)}
-              </span>
+              {spendTexts(running).map(({ label, tip, text }) => (
+                <span key={label} className="agent-spend" data-tip={tip}>
+                  <Stat label={label} mono>
+                    {text}
+                  </Stat>
+                </span>
+              ))}
               <button className="pill" onClick={() => void api.agentAbort().catch(act.failed)}>
                 ■ 停止
               </button>

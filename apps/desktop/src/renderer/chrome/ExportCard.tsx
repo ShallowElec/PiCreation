@@ -68,7 +68,7 @@ export function openDelivery(
   const liked = nodes === 'liked'
   const picks = liked ? likedPicks(doc) : Array.isArray(nodes) ? selectionPicks(doc, nodes) : nodes.picks
   if (picks.length === 0) {
-    toast(liked ? '还没有标记为喜欢的图' : '所选的图都还没有画面')
+    toast(liked ? '还没有喜欢的图片' : '所选图片尚未生成')
     return
   }
   request = { kind, picks, liked, from: from?.getBoundingClientRect() ?? null, key: ++opened }
@@ -97,7 +97,7 @@ const UNFOLD = { duration: 300, easing: 'cubic-bezier(.22,.8,.24,1)' }
 const GAP = 14
 const EDGE = 16
 
-const TITLES: Record<DeliveryKind, string> = { export: '导出', sheet: '拼图', share: '分享' }
+const TITLES: Record<DeliveryKind, string> = { export: '导出图片', sheet: '拼图', share: '分享链接' }
 
 function DeliveryCard({ store, request, onClose }: { store: Store; request: Request; onClose(): void }) {
   const card = useRef<HTMLDivElement>(null)
@@ -174,7 +174,7 @@ function DeliveryCard({ store, request, onClose }: { store: Store; request: Requ
         <header className="deliver-head">
           <h2>{TITLES[request.kind]}</h2>
           <p>
-            {request.liked ? '全部喜欢的图' : '所选的图'}
+            {request.liked ? '全部喜欢的图片' : '所选图片'}
             <Chip>{count} 张</Chip>
           </p>
           <span className="deliver-close">
@@ -338,11 +338,9 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
           </Option>
         )}
         <Option
-          label="配方信息"
+          label="生成参数"
           note={
-            o.metadata
-              ? 'PNG 写入文本块，JPEG 与 WebP 写入 XMP：描述、反向描述、模型、档位、采样器、步数、CFG、种子、尺寸、LoRA 与编辑步骤。'
-              : '不写入任何元数据，也不保留色彩配置文件。'
+            o.metadata ? 'PNG 写入文本块，JPEG 与 WebP 写入 XMP，包含全部生成参数和编辑步骤。' : '不写入任何元数据，也不保留色彩配置文件。'
           }
         >
           <Choice
@@ -467,7 +465,7 @@ function SheetPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
             value={o.background}
             options={[
               { value: 'dark', label: '星空深色' },
-              { value: 'white', label: '白色，适合打印' },
+              { value: 'white', label: '白色' },
             ]}
             onChange={(v) => set({ background: v as SheetSettings['background'] })}
           />
@@ -559,12 +557,9 @@ function SharePane({ store, picks }: { store: Store; picks: PicturePick[] }) {
         <LanShareOptions lan={lan} Line={Option} />
         <p className="deliver-note">
           {share ? (
-            <SettingsText
-              store={store}
-              text="打开链接的人只能浏览这些图片并标记喜欢，无法访问项目的其他内容。访问次数与喜欢可在「设置 › 分享」中查看，也可在那里撤销链接。"
-            />
+            <SettingsText store={store} text="对方只能浏览这些图片并标记喜欢。可在「设置 › 分享」查看访问次数或撤销链接。" />
           ) : (
-            '链接只读：对方只能浏览这些图片的当前版本并标记喜欢，无法访问项目的其他内容。'
+            '对方只能浏览这些图片的当前版本并标记喜欢，无法访问项目的其他内容。'
           )}
         </p>
       </div>

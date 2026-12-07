@@ -8,13 +8,13 @@ import * as icon from '../icons'
 import { safeLink } from './asks'
 
 const EFFECT: Record<'read' | 'edit' | 'run' | 'destructive', { label: string; icon: ComponentType }> = {
-  read: { label: '只看不改', icon: icon.Eye },
+  read: { label: '仅查看', icon: icon.Eye },
   edit: { label: '修改画布', icon: icon.Pencil },
-  run: { label: '生成或运行', icon: icon.Generate },
-  destructive: { label: '删除，或覆盖已有的', icon: icon.Trash },
+  run: { label: '生成', icon: icon.Generate },
+  destructive: { label: '删除或覆盖', icon: icon.Trash },
 }
 
-const costs = (cost: readonly Cost[]): string => (cost.length ? cost.map(money).join(' + ') : '不花钱')
+const costs = (cost: readonly Cost[]): string => (cost.length ? cost.map(money).join(' + ') : '免费')
 
 /** What a question shows besides its message, all as plain text: whoever asks writes it, and it is never markup. */
 export function Details({ details }: { details: readonly AskDetail[] }) {

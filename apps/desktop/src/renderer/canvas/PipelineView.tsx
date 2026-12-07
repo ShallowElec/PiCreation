@@ -55,8 +55,8 @@ function Stages({ info, doc, steps }: { info: PipelineInfo; doc: ProjectDocument
   return (
     <ol className="flow">
       <Stage name="输入">
-        <Stat label="描述">{r.prompt || '（空）'}</Stat>
-        {r.negative && <Stat label="不要出现">{r.negative}</Stat>}
+        <Stat label="提示词">{r.prompt || '无'}</Stat>
+        {r.negative && <Stat label="反向提示词">{r.negative}</Stat>}
         {info.inputs.map((input) => (
           <span key={`${input.role} ${input.node}`} className="flow-input">
             <span className="flow-row">
@@ -65,19 +65,22 @@ function Stages({ info, doc, steps }: { info: PipelineInfo; doc: ProjectDocument
             </span>
             {input.role === 'init' && r.init && (
               <span className="flow-stats">
-                <Stat label="强度" mono>
+                <Stat label="重绘幅度" mono>
                   {fixed(r.init.strength)}
                 </Stat>
               </span>
             )}
             {input.role === 'control' && r.control && (
               <span className="flow-stats">
-                <Stat label="适配器">{model('control', r.control.adapter)?.name ?? r.control.adapter}</Stat>
-                <Stat label="强度" mono>
+                <Stat label="ControlNet">{model('control', r.control.adapter)?.name ?? r.control.adapter}</Stat>
+                <Stat label="构图权重" mono>
                   {fixed(r.control.strength)}
                 </Stat>
-                <Stat label="步数区间" mono>
-                  {fixed(r.control.start)}–{fixed(r.control.end)}
+                <Stat label="介入时机" mono>
+                  {fixed(r.control.start)}
+                </Stat>
+                <Stat label="终止时机" mono>
+                  {fixed(r.control.end)}
                 </Stat>
               </span>
             )}
@@ -94,7 +97,7 @@ function Stages({ info, doc, steps }: { info: PipelineInfo; doc: ProjectDocument
         </span>
         {info.backend ? (
           <span className="flow-stats">
-            <Stat label="后端">{info.backend.name}</Stat>
+            <Stat label="运行于">{info.backend.name}</Stat>
             <Stat label="插件" mono>
               {info.backend.plugin} {info.backend.version}
             </Stat>
@@ -105,7 +108,7 @@ function Stages({ info, doc, steps }: { info: PipelineInfo; doc: ProjectDocument
             )}
           </span>
         ) : (
-          <span className="quiet">没有就绪的后端提供这个模型</span>
+          <span className="quiet">没有可运行此模型的引擎或平台</span>
         )}
       </Stage>
       <Stage name="LoRA">
@@ -113,7 +116,7 @@ function Stages({ info, doc, steps }: { info: PipelineInfo; doc: ProjectDocument
         {r.loras.map((l) => (
           <span key={l.id} className="flow-row">
             <Hashed name={model('lora', l.id)?.name ?? l.id} model={model('lora', l.id)} />
-            <Stat label="强度" mono>
+            <Stat label="权重" mono>
               {fixed(l.strength)}
             </Stat>
           </span>
@@ -129,11 +132,11 @@ function Stages({ info, doc, steps }: { info: PipelineInfo; doc: ProjectDocument
           <Stat label="CFG" mono>
             {r.cfg}
           </Stat>
-          <Stat label="Shift" mono>
+          <Stat label="偏移" mono>
             {r.shift}
           </Stat>
           <Stat label="种子" mono>
-            {r.seed ?? '每次随机'}
+            {r.seed ?? '随机'}
           </Stat>
         </span>
       </Stage>
@@ -190,9 +193,9 @@ export function PipelineView({ store, id }: { store: Store; id: string }) {
   }, [key, id])
 
   // An imported picture was not made here: there is nothing for the kernel to work a pipeline out from.
-  if (!key) return <p className="quiet">导入的图没有配方，也就没有流程。</p>
+  if (!key) return <p className="quiet">导入的图片没有生成参数，也就没有流程。</p>
   if (!shown) return <p className="quiet">正在读取流程…</p>
-  if ('error' in shown) return <p className="flow-problem">没能读出流程：{shown.error}</p>
+  if ('error' in shown) return <p className="flow-problem">无法读取流程：{shown.error}</p>
   const { info } = shown
   // A backend's own form of the request is what a user can take elsewhere, such as a workflow to load in ComfyUI.
   const data = info.description ? { title: info.description.title, body: info.description.body } : { title: '请求', body: info.request }
@@ -200,7 +203,7 @@ export function PipelineView({ store, id }: { store: Store; id: string }) {
   const copy = () => void navigator.clipboard.writeText(json).then(() => toast(`已复制${data.title}`), act.failed)
   return (
     <>
-      {info.blocker && <p className="flow-problem">现在还不能生成：{info.blocker}</p>}
+      {info.blocker && <p className="flow-problem">无法生成：{info.blocker}</p>}
       <Stages info={info} doc={doc} steps={steps} />
       <div className="flow-raw">
         <button className="show-all" role="switch" aria-checked={raw} onClick={() => setRaw(!raw)}>

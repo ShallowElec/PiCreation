@@ -7,7 +7,7 @@ test('what the backend logs while it makes a picture shows in the log, under the
     const window = await app.firstWindow()
     await makePicture(window, [0.5, 0.5], '雾中灯塔')
     await expect(node(window, '雾中灯塔')).toBeVisible()
-    await window.getByRole('button', { name: '地方' }).click()
+    await window.getByRole('button', { name: '页面' }).click()
     await window.getByRole('button', { name: /^引擎与平台/ }).click()
     await expect(window.getByRole('log').locator('.log-line', { hasText: '雾中灯塔' })).toContainText('演示后端')
   } finally {

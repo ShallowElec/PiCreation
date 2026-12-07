@@ -408,7 +408,7 @@ it('names an edit step’s task among what models can make in words, not by its 
   const shown = mount(
     <FacetColumn page={page} facets={{}} names={NAMES} unrecognised={false} onChange={() => undefined} onUnrecognised={() => undefined} />,
   )
-  expect(shown.said()).toEqual(expect.arrayContaining(['去背景1', '插帧1']))
+  expect(shown.said()).toEqual(expect.arrayContaining(['抠图1', '补帧1']))
 })
 
 /** The page's state with the library holding `models`, and the backends `backends`. */

@@ -57,7 +57,7 @@ function ViewMenu({ store, view, navigation, close }: { store: Store; view: View
   const canForward = useNavigation(navigation, (n) => n.canForward)
   const keyOf = useKeyOf(store)
   const middle = () => ({ x: view.viewport.w / 2, y: view.viewport.h / 2 })
-  const noGroups = groups ? undefined : '画布上还没有编组'
+  const noGroups = groups ? undefined : '没有画框'
   const doc = useStore(store, (s) => s.doc)
   const tidied = useMemo(() => tidyMoves(doc, 'canvas')?.length === 0, [doc])
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
@@ -94,10 +94,10 @@ function ViewMenu({ store, view, navigation, close }: { store: Store; view: View
       </Item>
       <hr />
       <Item hint={keyOf('previousGroup')} onClick={pick(() => navigation.group(-1))} disabled={!groups} tip={noGroups}>
-        上一组
+        上一个画框
       </Item>
       <Item hint={keyOf('nextGroup')} onClick={pick(() => navigation.group(1))} disabled={!groups} tip={noGroups}>
-        下一组
+        下一个画框
       </Item>
       <hr />
       <Item hint={keyOf('back')} onClick={pick(() => navigation.back())} disabled={!canBack} tip={canBack ? undefined : '没有可后退的'}>
@@ -241,7 +241,7 @@ export function ZoomCluster({ store, view, navigation, map }: { store: Store; vi
       </icon.IconButton>
       <Zoomed view={view}>
         {(percent) => (
-          <button className="zoom-percent" aria-label={`视图 ${percent}%`} aria-expanded={menu} onClick={() => setMenu(!menu)}>
+          <button className="zoom-percent" aria-label={`缩放 ${percent}%`} aria-expanded={menu} onClick={() => setMenu(!menu)}>
             {percent}%
             <icon.ChevronDown />
           </button>

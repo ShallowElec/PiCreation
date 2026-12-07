@@ -20,7 +20,7 @@ export const VIEW_ONLY = '不能清理这个项目的文件'
 export function ProjectBar({ island, library }: { island: Island; library: LibraryState }) {
   const p = island.project
   const server = useContext(OnServer)
-  const theirs = p.owner && `这是${p.owner}共享给你的项目`
+  const theirs = p.owner && `由 ${p.owner} 共享`
   const [unused, setUnused] = useState<{ count: number; bytes: number } | null>(null)
   const count = useCallback(() => void api.unusedFiles().then(setUnused, act.failed), [])
   const cleans = p.open && library.editable
@@ -30,13 +30,14 @@ export function ProjectBar({ island, library }: { island: Island; library: Libra
   const cleanLabel = !unused
     ? '清理未使用的文件'
     : unused.count
-      ? `清理未使用的文件 · ${unused.count} 个，${bytes(unused.bytes)}`
-      : '清理未使用的文件 · 没有未使用的文件'
+      ? `清理未使用的文件：${unused.count} 个（${bytes(unused.bytes)}）`
+      : '清理未使用的文件'
   return (
     <div className="bar selection-bar project-bar">
       <span className="bar-status">
         {p.owner && <Chip icon={<icon.People size={12} />}>{p.owner}</Chip>}
-        {p.pictures} 张图 · {bytes(p.bytes)}
+        <Chip>{p.pictures} 张</Chip>
+        <Chip>{bytes(p.bytes)}</Chip>
       </span>
       <div className="bar-actions">
         <icon.IconButton label="打开" onClick={() => library.open(island)}>
@@ -63,7 +64,7 @@ export function ProjectBar({ island, library }: { island: Island; library: Libra
             </icon.IconButton>
           )
         )}
-        <icon.IconButton label="导出为文件" onClick={() => void act.projects.export(p).catch(act.failed)}>
+        <icon.IconButton label="导出项目" onClick={() => void act.projects.export(p).catch(act.failed)}>
           <icon.Export />
         </icon.IconButton>
         {cleans ? (
@@ -89,7 +90,7 @@ export function ProjectBar({ island, library }: { island: Island; library: Libra
         ) : p.elsewhere ? (
           // The folder is the user's own, so the library only stops listing it.
           <icon.IconButton
-            label={p.open ? '从列表移除 · 先打开其他项目' : '从列表移除'}
+            label={p.open ? '从列表移除：先打开其他项目' : '从列表移除'}
             disabled={p.open}
             onClick={() => library.forget(p.dir)}
           >
@@ -97,7 +98,7 @@ export function ProjectBar({ island, library }: { island: Island; library: Libra
           </icon.IconButton>
         ) : (
           <icon.IconButton
-            label={p.open ? '删除 · 先打开其他项目' : '删除'}
+            label={p.open ? '删除：先打开其他项目' : '删除'}
             disabled={p.open}
             onClick={() => void act.projects.trash(p, library.refresh).catch(act.failed)}
           >

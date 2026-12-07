@@ -1,6 +1,6 @@
 /**
  * The bar under several selected pictures: what can be done to all of them at once, each as one undoable step, as far
- * as the page's token allows. 对比, 编组, 交付's rows and 删除 are the ones their right-click menu lists (cardActions.tsx).
+ * as the page's token allows. 对比, 编组, 导出's rows and 删除 are the ones their right-click menu lists (cardActions.tsx).
  */
 import type { ReactNode } from 'react'
 import * as act from '../actions'
@@ -22,7 +22,7 @@ const ALIGNMENTS: { how: Alignment; name: string }[] = [
   { how: 'bottom', name: '底部对齐' },
 ]
 
-/** The actions of several pictures that 交付 holds. */
+/** The actions of several pictures that 导出 holds. */
 const DELIVERY = new Set(['export', 'sheet', 'share', 'exportRecipes'])
 
 export function SelectionBar({
@@ -108,7 +108,7 @@ export function SelectionBar({
         )}
         {action('group')}
         {delivery.length > 0 && (
-          <IconMenu label="交付" icon={<icon.Export />}>
+          <IconMenu label="导出" icon={<icon.Export />}>
             {(close, anchor) => delivery.map((a) => <ActionRow key={a.id} action={a} close={close} anchor={anchor} />)}
           </IconMenu>
         )}

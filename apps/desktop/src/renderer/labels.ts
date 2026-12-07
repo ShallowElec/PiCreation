@@ -4,7 +4,7 @@ import type { BackendInfo, BackendModel, Offers } from '@picreation/kernel/share
 import { money, sameFamily, type Recipe, type Result } from '@picreation/kernel/shared/image'
 import { refHash, type LibraryEntry } from '@picreation/kernel/shared/models'
 
-const tiers: Record<string, string> = { reference: '精确', high: '高', medium: '中', low: '低', turbo: '极速', standard: '标准' }
+const tiers: Record<string, string> = { reference: '最高', high: '高', medium: '标准', low: '极速', turbo: '极速', standard: '标准' }
 export const tierName = (tier: string): string => tiers[tier] ?? tier
 
 /**
@@ -31,7 +31,7 @@ export function modelTitle(
   recipe: Pick<Recipe, 'model' | 'refs'>,
 ): string {
   const { model, refs } = recipe
-  if (!model) return '未选'
+  if (!model) return '选择模型'
   const sha256 = refHash(model)
   return (
     backend.models.find((m) => m.id === model)?.name ??
@@ -53,15 +53,15 @@ const CAPABILITY_NAMES = {
   upscale: '放大',
   references: '参考图',
   control: '构图',
-  'instruct-edit': '按描述改图',
+  'instruct-edit': '指令编辑',
   'text-to-video': '视频',
   'image-to-video': '图生视频',
   'last-frame': '首尾帧',
   'video-extend': '延长视频',
   'text-to-audio': '声音',
-  'remove-background': '去背景',
+  'remove-background': '抠图',
   segment: '选出物体',
-  'video-interpolate': '插帧',
+  'video-interpolate': '补帧',
   'video-upscale': '视频放大',
   'video-to-audio': '配音',
   'text-to-speech': '朗读',

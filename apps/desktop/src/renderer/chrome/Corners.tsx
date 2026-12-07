@@ -107,7 +107,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const failed = shown.filter((r) => r.state === 'failed').length
   const asking = useStore(store, (s) => visibleAsks(s.asks, client).length > 0)
   const repair = useStore(store, (s) => s.plugins.plugins.some((p) => p.repair))
-  const starName = '地方'
+  const starName = '页面'
   const serverTrouble = useServerTrouble(store)
   const onServer = useStore(store, (s) => s.server !== undefined)
   const starTip = asking
@@ -115,7 +115,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     : repair
       ? `${starName}：有插件需要处理`
       : serverTrouble
-        ? `${starName}：没能连接到上次选的服务器`
+        ? `${starName}：无法连接上次的服务器`
         : starName
   const toggle = (p: Panel) => setPanel((current) => (current === p ? null : p))
   // While the backends are starting none is known to be unable to run.
@@ -189,24 +189,24 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       onClick: () => void act.openProject().catch(act.failed),
     },
     importProject: {
-      label: '导入项目文件',
+      label: '导入项目…',
       icon: <icon.Import />,
       onClick: () => void act.projects.importPicked().catch(act.failed),
     },
     undo: {
-      label: history.undo ? `撤销「${history.undo}」 ${MOD}Z` : '没有可撤销的',
+      label: history.undo ? `撤销「${history.undo}」 ${MOD}Z` : '撤销',
       icon: <icon.Undo />,
       onClick: () => void act.undo(),
       disabled: !history.undo,
     },
     redo: {
-      label: history.redo ? `重做「${history.redo}」 ${MOD}⇧Z` : '没有可重做的',
+      label: history.redo ? `重做「${history.redo}」 ${MOD}⇧Z` : '重做',
       icon: <icon.Redo />,
       onClick: () => void act.redo(),
       disabled: !history.redo,
     },
     search: { label: `搜索 ${keyOf('search')}`, icon: <icon.Search />, onClick: () => toggle('search'), on: panel === 'search' },
-    agent: { label: `让 Agent 做（${keyOf('agent')}）`, icon: <icon.Spark />, onClick: openLine, on: agentOpen },
+    agent: { label: `交给 Agent ${keyOf('agent')}`, icon: <icon.Spark />, onClick: openLine, on: agentOpen },
     onlyLiked: {
       label: onlyLiked ? '显示全部图片 ⇧L' : '只看喜欢的图片 ⇧L',
       icon: <icon.Heart filled={onlyLiked} />,
@@ -214,14 +214,14 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       on: onlyLiked,
     },
     queue: {
-      label: active ? `队列：${active} 张在做` : failed ? `队列：${failed} 张失败` : '队列',
+      label: active ? `队列：${active} 张生成中` : failed ? `队列：${failed} 张失败` : '队列',
       icon: <icon.Queue />,
       onClick: () => toggle('queue'),
       on: panel === 'queue',
       ...(active ? { mark: String(active) } : failed ? { mark: '!' } : {}),
     },
     importRecipes: {
-      label: '导入配方',
+      label: '导入参数…',
       icon: <icon.Import />,
       onClick: () => {
         const middle = toWorld(view.camera, { x: view.viewport.w / 2, y: view.viewport.h / 2 })
@@ -229,14 +229,14 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       },
     },
     exportLiked: {
-      label: '导出全部喜欢的图',
+      label: '导出喜欢的图片',
       // The export arrow, not a second heart: the heart in this row is the liked-only view.
       icon: <icon.Export />,
       onClick: (e) => openDelivery(store, 'export', 'liked', e.currentTarget),
     },
     // While anything downloads or failed to, the library opens at its downloads, which its mark counts.
     models: {
-      label: `${PLACE_NAMES.models}${downloading ? `：${downloading} 项下载中${stalled ? '，有下载失败' : ''}` : stalled ? '：有下载失败' : ''}`,
+      label: `${PLACE_NAMES.models}${downloading ? `：${downloading} 项下载中` : stalled ? '：有下载失败' : ''}`,
       icon: <icon.Models />,
       onClick: () => (downloading || stalled ? go('downloads') : again('models')),
       on: place === 'models',
@@ -248,7 +248,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       label: noBackend
         ? `${PLACE_NAMES.engines}：没有可用的引擎或平台`
         : newLogs
-          ? `${PLACE_NAMES.engines}：${unseenLogs} 条新的提示或错误`
+          ? `${PLACE_NAMES.engines}：${unseenLogs} 条新日志`
           : PLACE_NAMES.engines,
       icon: <icon.Engine />,
       onClick: () => (newLogs ? store.set({ place: ENGINE_LOGS }) : again('engines')),
@@ -275,7 +275,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     // The desktop app's alone, where a window can move between this machine and servers.
     ...((servers || backToLocal) && {
       servers: {
-        label: serverTrouble ? `${PLACE_NAMES.servers}：没能连接到上次选的服务器` : PLACE_NAMES.servers,
+        label: serverTrouble ? `${PLACE_NAMES.servers}：无法连接上次的服务器` : PLACE_NAMES.servers,
         icon: <icon.Machine />,
         onClick: () => store.set({ place: { place: 'servers' } }),
         on: place === 'servers',
@@ -491,7 +491,7 @@ function QueuePanel({ store, view, close }: { store: Store; view: View; close: (
   return (
     <Flyout close={close} size="wide">
       <h3>队列</h3>
-      {list.length === 0 && <p className="quiet">没有在跑的，也没有失败的。</p>}
+      {list.length === 0 && <p className="quiet">队列为空</p>}
       {list.map((r) => {
         const p = readImage(doc.nodes[r.node])
         const text =

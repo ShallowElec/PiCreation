@@ -22,7 +22,7 @@ function PortTitle({ role }: { role: Socket }) {
     <>
       {portName[role]}
       {role === 'reference' && <small>可接多张</small>}
-      {role === PROMPT && <small>接上后用它作描述</small>}
+      {role === PROMPT && <small>作为提示词</small>}
     </>
   )
 }
@@ -81,7 +81,7 @@ export function InputPorts({
         </span>
       )
     return (
-      <button key={role} className={className} style={style} data-port-in={role} aria-label={`${portName[role]}：还没有连接`}>
+      <button key={role} className={className} style={style} data-port-in={role} aria-label={`${portName[role]}：未连接`}>
         {portName[role][0]}
         {tag}
       </button>
@@ -168,7 +168,7 @@ export function PortPopover({
           <>
             <p className="port-pop-empty">
               <Unlink />
-              还没有连接
+              未连接
             </p>
             <div className="port-pop-actions">
               <button className="port-pop-action" onClick={add}>

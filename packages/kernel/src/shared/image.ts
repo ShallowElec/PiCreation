@@ -155,7 +155,7 @@ export type Recipe = z.infer<typeof recipeSchema>
 
 /** The recipe's fields by the names the inspector shows, so that a recipe that does not fit says where in those words. */
 export const RECIPE_TITLES = {
-  output: '生成',
+  output: '类型',
   prompt: '提示词',
   negative: '反向提示词',
   model: '模型',

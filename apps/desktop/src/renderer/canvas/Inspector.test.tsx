@@ -134,7 +134,7 @@ it.each([
   await page.settle(() => view.setCamera({ x: 0, y: 0, z }))
   await page.settle(() => vi.advanceTimersByTime(120))
   expect({
-    runs: page.said().filter((b) => b.includes('再生成一张')).length,
+    runs: page.said().filter((b) => b.includes('再生成')).length,
     onCard: page.tagged('span').some((a) => a.class === 'inspector-summary'),
   }).toEqual(where)
 })
@@ -197,7 +197,7 @@ it('the inspector’s run button for a model not yet told where it runs says wha
   await page.settle()
   const count = (word: string) => page.said().filter((b) => b.includes(word)).length
   // 运行于 in 模型 says it too.
-  expect({ fixes: count('选择运行位置'), runs: count('生成') }).toEqual({ fixes: 2, runs: 0 })
+  expect({ fixes: count('选择位置'), runs: count('生成') }).toEqual({ fixes: 2, runs: 0 })
 })
 
 it('its run button opens 运行于 even with 模型 folded, unfolding it', async () => {
@@ -205,7 +205,7 @@ it('its run button opens 运行于 even with 模型 folded, unfolding it', async
   await page.settle()
   await page.click('模型')
   const folded = page.text().includes('运行于')
-  await page.click('选择运行位置')
+  await page.click('选择位置')
   expect([folded, page.text().includes('第一次用这个模型时问一次')]).toEqual([false, true])
 })
 
@@ -243,7 +243,7 @@ it('the run button of a picture in its focus view opens 运行于 in the inspect
   }
   const page = mount(<Focused />)
   await page.settle()
-  await page.click('选择运行位置')
+  await page.click('选择位置')
   expect(page.text().includes('第一次用这个模型时问一次')).toBe(true)
 })
 
@@ -252,7 +252,7 @@ it('folding the inspector leaves a tab on the edge, and the card’s ⚙ opens i
   await page.settle()
   await page.click(page.said().find((b) => b.startsWith('收起参数面板')) ?? '')
   const folded = { panel: page.tagged('aside').length, tab: page.said().some((b) => b.startsWith('展开参数面板')) }
-  await page.click('更多设置：种子、不要出现、对比和细节')
+  await page.click('更多设置')
   expect([folded, page.tagged('aside').length]).toEqual([{ panel: 0, tab: true }, 1])
 })
 
@@ -359,7 +359,7 @@ it('an input’s role is changed from its row in 输入', async () => {
   const page = mount(inspector(storeWith([picture('src'), picture('a')], [], info, edges), { kind: 'picture', id: 'a' }))
   await page.settle()
   await page.click('底图')
-  await page.click('参考照着它的内容和风格')
+  await page.click('参考沿用内容和风格')
   expect(execute.mock.calls.map(([call]) => call)).toEqual([
     { command: 'edge.rewire', args: { id: 'e1', to: { node: 'a', port: 'reference' } } },
   ])
@@ -441,7 +441,7 @@ it('what several pictures lack is listed once, and 使用本机文件 puts it in
   ])
 })
 
-it('an older result chosen in a picture’s focus view is made the current one again by 用这一张', async () => {
+it('an older result chosen in a picture’s focus view is made the current one again by 设为当前', async () => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
   const node = picture('n1')
   const results = [...node.params.results, { asset: `${'b'.repeat(64)}.png`, width: 4, height: 3 }]
@@ -452,7 +452,7 @@ it('an older result chosen in a picture’s focus view is made the current one a
       card: { kind: 'result', index: 0, aspect: 0.75 },
     }),
   )
-  await page.click('用这一张')
+  await page.click('设为当前')
   expect(execute.mock.calls).toEqual([[{ command: 'node.setParams', args: { id: 'n1', params: { current: 0 } } }]])
 })
 
@@ -636,7 +636,7 @@ it('the inspector of a picture whose recipe changed since its result says why it
   const results = [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 3, made: { recipe: made(), inputs: [], seed: 1 } }]
   const page = mount(inspector(storeWith([{ ...node, params: { ...node.params, results } }]), { kind: 'picture', id: 'n1' }))
   await page.settle()
-  expect(page.text()).toContain('已过期：描述或参数已更改')
+  expect(page.text()).toContain('已改动：提示词或参数已更改')
 })
 
 /** Field `id` of plugin acme.style's recipe fields, at `order`, of a plugin turned on or off. */
@@ -667,7 +667,7 @@ it('a plugin’s recipe fields follow the app’s, under the plugin’s name, by
   const said = page.said()
   const section = page.text().slice(page.text().indexOf('风格插件') + '风格插件'.length)
   await page.click('油画')
-  expect([said.indexOf('对比与扫描') < said.indexOf('风格插件'), section.indexOf('风格') < section.indexOf('颗粒')]).toEqual([true, true])
+  expect([said.indexOf('对比与网格') < said.indexOf('风格插件'), section.indexOf('风格') < section.indexOf('颗粒')]).toEqual([true, true])
   expect(execute.mock.calls.map(([request]) => request)).toEqual([
     { command: 'image.setRecipe', args: { id: 'n1', recipe: { plugins: { 'acme.style': { style: 'oil' } } } } },
   ])
@@ -676,7 +676,7 @@ it('a plugin’s recipe fields follow the app’s, under the plugin’s name, by
 it('a plugin turned off keeps its values in the recipe, shown as missing with its name and not to be changed', async () => {
   const page = styled([styleField('style', STYLE, 1, false)])
   await page.settle()
-  expect([page.text().includes('插件「风格插件」已关闭'), page.text().includes('ink'), page.said().includes('水墨')]).toEqual([
+  expect([page.text().includes('插件「风格插件」已停用'), page.text().includes('ink'), page.said().includes('水墨')]).toEqual([
     true,
     true,
     false,

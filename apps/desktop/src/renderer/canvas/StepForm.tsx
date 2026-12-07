@@ -196,7 +196,7 @@ function StepField({
           {/* As on a picture, where the model runs is a choice of its own, and always says where; 自动 has none. */}
           {id && placesOf(models, id).length > 0 && (
             <Field label="运行于">
-              <Chip label={at === undefined ? '选择运行位置' : placeName(models, at).name} warn={at === undefined} wide>
+              <Chip label={at === undefined ? '选择位置' : placeName(models, at).name} warn={at === undefined} wide>
                 {(close) => <PlaceChoice store={store} model={id} tier="" close={close} />}
               </Chip>
             </Field>
@@ -310,7 +310,7 @@ function SeedField({ value, onChange }: { value: number | null; onChange(value: 
       <Choice
         value={value === null ? 'random' : 'fixed'}
         options={[
-          { value: 'random', label: '每次随机' },
+          { value: 'random', label: '随机' },
           { value: 'fixed', label: '固定' },
         ]}
         onChange={(v) => onChange(v === 'random' ? null : 0)}

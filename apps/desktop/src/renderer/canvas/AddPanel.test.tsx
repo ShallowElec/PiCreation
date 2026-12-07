@@ -57,24 +57,24 @@ it('Enter adds the row the arrows are on, and a row that cannot be used yet is n
   await shown.press(FIELD, 'Enter')
   // 新视频 needs a model that makes videos, which nothing here runs.
   expect(shown.picked).toEqual([])
-  expect(shown.text()).toContain('还没有能生成视频的模型')
+  expect(shown.text()).toContain('未安装：没有能生成视频的模型')
   await shown.press(FIELD, 'ArrowUp')
   await shown.press(FIELD, 'Enter')
-  expect(shown.picked).toEqual(['新图片'])
+  expect(shown.picked).toEqual(['新建图片'])
 })
 
 it('the Enter that adds a row types nothing into the description of the picture it starts', async () => {
   const shown = panel()
   expect(await shown.press(FIELD, 'Enter')).toBe(true)
-  expect(shown.picked).toEqual(['新图片'])
+  expect(shown.picked).toEqual(['新建图片'])
 })
 
 it('Tab completes the query to the row the arrows are on', async () => {
   const shown = panel()
   await shown.type(FIELD, '图')
-  expect(shown.said()).toEqual(expect.arrayContaining(['新图片', '导入图片…']))
+  expect(shown.said()).toEqual(expect.arrayContaining(['新建图片', '导入图片…']))
   await shown.press(FIELD, 'Tab')
-  expect(shown.said()).toContain('新图片')
+  expect(shown.said()).toContain('新建图片')
   expect(shown.said()).not.toContain('导入图片…')
 })
 
@@ -85,9 +85,9 @@ it('Escape clears the query, then leaves the chip, then closes the panel', async
   expect(shown.said()).not.toContain('去背景：先选中一张图片')
   await shown.press(FIELD, 'Escape')
   expect(shown.said()).toContain('去背景：先选中一张图片')
-  expect(shown.said()).not.toContain('新图片')
+  expect(shown.said()).not.toContain('新建图片')
   await shown.press(FIELD, 'Escape')
-  expect(shown.said()).toContain('新图片')
+  expect(shown.said()).toContain('新建图片')
   expect(shown.closed()).toBe(0)
   await shown.press(FIELD, 'Escape')
   expect(shown.closed()).toBe(1)

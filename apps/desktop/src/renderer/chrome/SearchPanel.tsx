@@ -98,7 +98,7 @@ export function SearchPanel({
       />
       <Flyout close={close} size="wide">
         {hits === null ? (
-          <p className="quiet">按描述或名称找图片和文本，也可以用 模型: 种子: 日期:今天 喜欢 筛选图片</p>
+          <p className="quiet">按提示词或名称搜索，可用 模型: 种子: 日期: 喜欢 筛选</p>
         ) : hits.length === 0 ? (
           <p className="quiet">没有找到</p>
         ) : (

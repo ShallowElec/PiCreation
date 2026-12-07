@@ -12,11 +12,11 @@ import { Item } from './ViewMenu'
 
 /** The rail's edit tools, in order, each with its key where it has one. */
 const TOOLS: { tool: RailTool; label: string; command?: KeyCommand; Icon: () => ReactNode }[] = [
-  { tool: 'brush', label: '蒙版画笔', command: 'maskBrush', Icon: icon.Pencil },
+  { tool: 'brush', label: '画笔', command: 'maskBrush', Icon: icon.Pencil },
   { tool: 'lasso', label: '套索', command: 'maskLasso', Icon: icon.Lasso },
-  { tool: 'object', label: '选对象', command: 'maskObject', Icon: icon.ObjectSelect },
+  { tool: 'object', label: '选择对象', command: 'maskObject', Icon: icon.ObjectSelect },
   { tool: 'crop', label: '裁剪', Icon: icon.Crop },
-  { tool: 'pad', label: '扩展', Icon: icon.Expand },
+  { tool: 'pad', label: '扩图', Icon: icon.Expand },
   { tool: 'trim', label: '修剪', Icon: icon.Scissors },
 ]
 

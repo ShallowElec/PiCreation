@@ -705,7 +705,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       }
       for (const id of items) if (!frames.includes(id)) pictureOf(ctx, id)
       if (tidy) {
-        // As the page picks what to tidy: one frame's pictures, as its bar's 整理分组 does, else the items, as ⇧T does.
+        // As the page picks what to tidy: one frame's pictures, as its bar's 整理画框 does, else the items, as ⇧T does.
         const lone = frames.length === 1 && items.length === 1 ? frames[0] : undefined
         const moves = tidyMoves(doc, lone === undefined ? { ids: items } : { frame: lone })
         if (!moves)

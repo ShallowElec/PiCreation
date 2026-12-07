@@ -4,28 +4,28 @@ PiCreation is a local-first AI image workbench. A project is one infinite canvas
 
 ## The canvas
 
-- **Pictures** (图). A picture is a stack: every run it had is kept as a result, the current one on top. A video is a picture that moves. A picture dragged or pasted in from elsewhere is imported: it has no recipe of its own unless its file carried one, and it is never run until it gets one.
+- **Pictures** (图片). A picture is a stack: every run it had is kept as a result, the current one on top. A video is a picture that moves. A picture dragged or pasted in from elsewhere is imported: it has no recipe of its own unless its file carried one, and it is never run until it gets one.
 - **Liked** (喜欢). Picking is one mark, liked or not, on a result. Comparing, filtering and exporting keep to the liked ones.
 - **Variants**. A picture made as a variant of another remembers which one.
-- **Texts** (文本). A text is a description written once on the canvas. A line from it into a picture's prompt port (文本) gives that picture its words in place of the picture's own description, which stays underneath and comes back when the line goes; one text can feed many pictures, so changing it changes all of them. A text makes nothing itself.
-- **Frames** (分组). A frame is a named area. A picture belongs to the frame its middle is in, so moving it out takes it out of the group. A collapsed frame shows as a small card and hides its pictures. People use frames as landmarks and say "这组" for the pictures of one.
+- **Texts** (文本). A text is a prompt written once on the canvas. A line from it into a picture's prompt port (文本) gives that picture its words in place of the picture's own prompt, which stays underneath and comes back when the line goes; one text can feed many pictures, so changing it changes all of them. A text makes nothing itself.
+- **Frames** (画框). A frame is a named area. A picture belongs to the frame its middle is in, so moving it out takes it out of the group. A collapsed frame shows as a small card and hides its pictures. People use frames as landmarks and say "这组" for the pictures of one.
 - **The view**. Each page has its own viewport and selection. "This", "these" and "这几张" mean the selection; without one they mean the pictures in view. Pictures out of view are summed up in clusters.
 - **Handles**. Pictures, frames, texts, runs and tasks are named by short handles such as `p12`, `f3`, `x4`, `r7` and `t2`, stable for the session. Use them in every call; they are not shown to people, who know pictures by name and place.
 - **Comparing**. Two to four pictures side by side, on the page of the person who asked.
 
 ## The recipe
 
-Every made picture has a recipe. The recipe bar (配方条) under a selected picture holds what most runs need:
+Every made picture has a recipe, which people see as its parameters (参数). A picture's card holds what most runs need:
 
-- description (描述): the prompt;
+- prompt (提示词): what to make;
 - model (模型);
 - size (尺寸): width and height, 64 to 4096 pixels each;
-- count (张数): how many results one run makes, 1 to 4;
-- negative (负面): what must not appear;
+- count (数量): how many results one run makes, 1 to 4;
+- negative (反向提示词): what must not appear;
 - seed (种子): a fixed number repeats a result, none draws a new one each run;
 - what it makes: a picture, or a video with its length and frame rate, when the model can.
 
-Opening a picture shows the settings rarely touched, as cards: sampling (sampler, scheduler, steps, CFG, shift), LoRAs, the model's tier and VAE, and the inputs. Double-clicking empty canvas starts a new picture with the same bar.
+Opening a picture shows the settings rarely touched, as cards: sampling (sampler, scheduler, steps, CFG, shift), LoRAs, the model's quality (质量) and VAE, and the inputs. Double-clicking empty canvas starts a new picture with the same bar.
 
 A picture is out of date when its current result was made from a different recipe or from different input pictures than it has now. Running it again makes a new result on top of the stack; the older ones stay.
 
@@ -34,10 +34,10 @@ A picture is out of date when its current result was made from a different recip
 A line feeds the picture it leaves into the run of the picture it reaches, in one role (the socket it plugs into):
 
 - reference (参考): the run takes the picture as a reference for subject or style. A picture can have many.
-- init (底图): the run redraws this picture. One per picture. The recipe's strength, 0 to 1, is how far the redraw may move from it.
-- control (构图): the run follows this picture's layout. One per picture. Control has its own strength (0 to 10), the share of the steps it acts over, and the adapter and kind of control image.
+- init (底图): the run redraws this picture. One per picture. The recipe's strength (重绘幅度), 0 to 1, is how far the redraw may move from it.
+- control (构图): the run follows this picture's layout. One per picture. Control has its own strength (构图权重, 0 to 10), the share of the steps it acts over, and the adapter and kind of control image.
 - first (首帧) and last (尾帧): for a video, the frame it starts or ends on.
-- prompt (文本): from a text only, which gives the picture its description. One per picture.
+- prompt (文本): from a text only, which gives the picture its prompt. One per picture.
 
 A picture offers only the sockets its model can use. A new line into a socket that takes one replaces the line there, in the same step; the tool's answer names the line it replaced. A line carries what its source shows, after the source's edit steps, so a new result upstream puts the pictures downstream out of date.
 
@@ -48,14 +48,14 @@ After a picture is made it can go through edit steps, in order, left to right on
 - inpaint (局部重绘): redraws a painted area, with its own prompt and strength;
 - outpaint (扩图): adds pixels on each side and draws them to fit;
 - upscale (放大): enlarges by a factor of 1 to 4, adding detail by its strength (0 only resizes);
-- adjust (裁剪和调色): crop, turn, flip, brightness, contrast and saturation;
+- adjust (裁剪与调整): crop, turn, flip, brightness, contrast and saturation;
 - and the steps plugins add.
 
 Steps change nothing in place. Each reads the output of the step before it and writes its own, so a step can be changed, turned off, moved or removed, and only the steps after it run again. The canvas and every line leaving the picture see the last output. A video has no edit steps.
 
 ## Backends, models and costs
 
-Models come from backends that plugins add: local engines on this machine's GPU, and cloud platforms. A local run costs nothing but time; a cloud model has a price per result, known before the run when its backend says. A run costs its price times its count, and every result records what it cost. Edit steps that call an engine cost what those calls cost.
+Models come from backends that plugins add: local engines (引擎) on this machine's GPU, and cloud platforms (平台). A local run costs nothing but time; a cloud model has a price per result, known before the run when its backend says. A run costs its price times its count, and every result records what it cost. Edit steps that call an engine cost what those calls cost.
 
 The project's spend is what the results still in the project cost, so deleting a picture takes its cost out. The person sets one budget, an amount in one currency, that every project is held to; a run that would take the spend past it is asked about first. Costs in other currencies do not count against it, since there are no exchange rates.
 

@@ -24,5 +24,5 @@ it('the 流程 of an imported picture says it has none, rather than reading one 
   }
   const page = mount(<PipelineView store={new Store(session as unknown as Session, { state: 'idle' })} id="p" />)
   await page.settle()
-  expect(page.text()).toBe('导入的图没有配方，也就没有流程。')
+  expect(page.text()).toBe('导入的图片没有生成参数，也就没有流程。')
 })

@@ -127,13 +127,13 @@ export const projects = {
    */
   async importPicked(): Promise<void> {
     if (serverShell) {
-      const [sent] = (await serverShell.pickAndUpload(serverPath('projects/import'), '导入项目文件', [BUNDLE_EXTENSION])) as {
+      const [sent] = (await serverShell.pickAndUpload(serverPath('projects/import'), '导入项目', [BUNDLE_EXTENSION])) as {
         upload: string
       }[]
       if (sent) await opened(api.importProject({ upload: sent.upload }))
       return
     }
-    const path = await pickPath('file', '导入项目文件', [BUNDLE_EXTENSION])
+    const path = await pickPath('file', '导入项目', [BUNDLE_EXTENSION])
     if (path) await importFrom({ path })
   },
 }

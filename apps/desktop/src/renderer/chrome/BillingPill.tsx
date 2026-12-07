@@ -61,7 +61,7 @@ function Pill({ m, now, store }: { m: MachineInfo; now: number; store: Store }) 
   const look = m.state.state === 'connected' ? { tone: 'ok' as const, label: '运行中' } : machineLook(m.state)
   return (
     <div className="billing-pill" role="group" aria-label={`${m.name} 计费中`}>
-      <button className="billing-pill-main" data-tip="在引擎与平台中查看这台机器" onClick={() => store.set({ place: machineCard(m.id) })}>
+      <button className="billing-pill-main" data-tip="在「引擎与平台」查看" onClick={() => store.set({ place: machineCard(m.id) })}>
         <StatusDot tone={look.tone} />
         <Stat label={look.label}>{m.name}</Stat>
         <NextTry state={m.state} now={now} />

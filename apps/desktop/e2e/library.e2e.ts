@@ -196,7 +196,7 @@ test('exporting a project and dropping the file back makes a second project with
 
     await window.keyboard.press('Shift+P')
     await selectIsland(window, '未命名项目')
-    await onBar(window, '导出为文件').click()
+    await onBar(window, '导出项目').click()
     await expect(window.locator('.toasts')).toContainText('已导出「未命名项目」')
     const [bundle] = readdirSync(folder)
     expect(bundle).toMatch(/\.picreation$/)
@@ -246,13 +246,13 @@ test('cleaning unused files and undoing restores them', async () => {
     await window.keyboard.press('Shift+P')
     await selectIsland(window, '未命名项目')
     // The open project is the one whose files can be cleaned, and the one that cannot be deleted.
-    await expect(onBar(window, '删除 · 先打开其他项目')).toBeDisabled()
+    await expect(onBar(window, '删除：先打开其他项目')).toBeDisabled()
     const clean = onBar(window, /^清理未使用的文件/)
-    await expect(clean).toHaveAttribute('aria-label', /· \d+ 个，/)
+    await expect(clean).toHaveAttribute('aria-label', /：\d+ 个（/)
     const before = await clean.getAttribute('aria-label')
     await clean.click()
     await expect(window.locator('.toasts')).toContainText(/已移走 \d+ 个未使用的文件/)
-    await expect(clean).toHaveAttribute('aria-label', '清理未使用的文件 · 没有未使用的文件')
+    await expect(clean).toHaveAttribute('aria-label', '清理未使用的文件')
     await window.locator('.toasts').getByRole('button', { name: '撤销' }).click()
     await expect(clean).toHaveAttribute('aria-label', before ?? '')
   } finally {

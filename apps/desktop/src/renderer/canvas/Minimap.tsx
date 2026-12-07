@@ -203,7 +203,8 @@ function MapView({ view, navigation, pictures, frames, size, motion, onFolded }:
       style={{ width: size.w, height: size.h }}
       tabIndex={0}
       role="application"
-      aria-label="小地图：拖动视口框平移，点击跳到那里，方向键平移，回车回到中间"
+      aria-label="小地图"
+      aria-description="拖动视口框平移，点击跳转，方向键平移，回车回到中间"
       onPointerDown={(e) => {
         if (e.button !== 0) return
         e.currentTarget.setPointerCapture(e.pointerId)

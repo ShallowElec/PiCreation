@@ -103,7 +103,7 @@ export async function importPictures(store: Store, sources: Source[], landing: L
   const models = new Set(store.state.backend.models.map((m) => m.id))
   // The refs are what no backend here offers; a PiCreation recipe names its model by id instead.
   const missing = read.reduce((n, r) => n + r.refs.length + (r.refs.some((ref) => ref.kind === 'model') || models.has(r.model) ? 0 : 1), 0)
-  const unavailable = missing ? `，有 ${missing} 个所用的模型在本机找不到` : ''
-  if (read.length) toast(`${brought.length === 1 ? '已读取配方' : `已读取 ${read.length} 张图的配方`}（${from}）${unavailable}`)
+  const unavailable = missing ? `，缺 ${missing} 个模型` : ''
+  if (read.length) toast(`${brought.length === 1 ? '已读取参数' : `已读取 ${read.length} 张图片的参数`}（${from}）${unavailable}`)
   return ids
 }

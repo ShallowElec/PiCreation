@@ -172,10 +172,10 @@ describe('changing a chord', () => {
   })
 
   it.each<[string, string, string, string | undefined]>([
-    ['another command’s in the same mode', 'minimap', 'N', '下一组'],
+    ['another command’s in the same mode', 'minimap', 'N', '下一个画框'],
     ['another command’s however its modifiers are ordered and cased', 'tidy', 'Mod+Shift+g', '取消编组'],
     ['a selection command’s, as the selection comes with the canvas', 'minimap', 'L', '喜欢所选图片'],
-    ['a canvas command’s, which the selection would take', 'like', 'N', '下一组'],
+    ['a canvas command’s, which the selection would take', 'like', 'N', '下一个画框'],
     ['none for a chord only another mode uses', 'like', 'ArrowDown', undefined],
     ['none for the command’s own chord', 'minimap', 'M', undefined],
   ])('a chord a command would take is held by %s', (_, command, chord, holder) => {
