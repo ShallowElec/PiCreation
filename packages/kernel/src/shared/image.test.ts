@@ -173,7 +173,7 @@ describe('connectBlocker', () => {
   const media = doc([picture('a'), picture('v', { recipe: { ...recipe, output: 'video', model: 'v' } }), moving])
   it.each([
     ['a first frame into a picture', 'a', 'clip', 'first' as Role, '首帧不适用于图片'],
-    ['a picture to redraw into a video', 'a', 'v', 'init' as Role, '重绘不适用于视频'],
+    ['a picture to redraw into a video', 'a', 'v', 'init' as Role, '底图不适用于视频'],
     ['a last frame into a video whose model cannot end on one', 'a', 'v', 'last' as Role, '当前模型不能指定尾帧'],
     ['a video as a first frame', 'clip', 'v', 'first' as Role, '只有图片能作为首帧'],
   ])('refuses %s', (_, from, to, role, reason) => {
@@ -462,7 +462,7 @@ describe('runBlocker', () => {
     [
       'a video with a picture to redraw, connected while it made pictures',
       doc([picture('src'), picture('a', { recipe: { ...recipe, output: 'video' } })], [['src', 'a', 'init']]),
-      '输入「src」作为重绘不适用于视频，请改接或断开',
+      '输入「src」作为底图不适用于视频，请改接或断开',
     ],
   ])('keeps %s from running', (_, d, reason) => {
     expect(runBlocker(d, 'a')).toBe(reason)

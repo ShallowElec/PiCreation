@@ -178,7 +178,8 @@ test('asks before a new video that would take the project past its budget with a
     await expect(card).toContainText('生成后，本项目的花费预计达到 ¥2.00，超出预算 ¥1.50。')
     await card.getByRole('button', { name: '仍要生成' }).click()
     // Queued behind the first, which takes 30 steps' time, with what the backend's check says it will cost.
-    await expect(status).toHaveText('排队中 · 约 ¥1.00')
+    await expect(status).toHaveText('排队中')
+    await expect(window.getByRole('complementary', { name: '参数面板' }).locator('.run-status')).toContainText('约 ¥1.00')
   } finally {
     await app.close()
   }

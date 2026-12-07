@@ -11,9 +11,11 @@ import {
   money,
   placeOf,
   placesOf,
+  projectCost,
   readImage,
   runnableModels,
   stillOf,
+  sumCosts,
   type Freshness,
   type ImageParams,
   type Provenance,
@@ -46,6 +48,7 @@ import { modelTitle, tierName } from '../labels'
 import { placeAt } from '../places/places'
 import { useKeyOf } from '../registry'
 import { useStore, type Store } from '../store'
+import { Stat } from '../ui/labels'
 import { Chip, Text } from './controls'
 import { useCheck, useEstimate } from './hooks/useCheck'
 import type { NodeActions } from './ImageNode'
@@ -420,14 +423,29 @@ export function RunSummary({
       )}
       <Estimate estimate={estimated} />
       {needs && <ReadinessChip store={store} state={needs} onUse={() => void (needs.fill && act.setRecipe(store, id, needs.fill))} />}
+      <BudgetLeft store={store} />
     </span>
   )
 }
 
+/** What is left of the project's budget, in its currency, beside what a run is about to cost; nothing without a budget. */
+function BudgetLeft({ store }: { store: Store }) {
+  const budget = useStore(store, (s) => s.preferences.budget)
+  const doc = useStore(store, (s) => s.doc)
+  const llm = useStore(store, (s) => s.llmSpent)
+  if (!budget) return null
+  const spent = sumCosts([...projectCost(doc), ...llm]).find((c) => c.currency === budget.currency)?.amount ?? 0
+  return (
+    <Stat label="预算剩余" mono>
+      {money({ amount: Math.max(0, budget.amount - spent), currency: budget.currency })}
+    </Stat>
+  )
+}
+
 /**
- * The run button of several pictures selected, or of a frame's, in the inspector's foot as the one picture's is: 全部生成
- * with what running them all takes and costs, and what any of them lacks, each file or plugin once, which 用这个 puts
- * into every picture that lacks it.
+ * The run button of several pictures selected, or of a frame's, in the inspector's foot as the one picture's is: 全部生成,
+ * and above it what running them all takes and costs, what is left of the budget, and what any of them lacks, each file
+ * or plugin once, which 用这个 puts into every picture that lacks it.
  */
 export function RunAll({ store, ids }: { store: Store; ids: string[] }) {
   const doc = useStore(store, (s) => s.doc)
@@ -443,16 +461,20 @@ export function RunAll({ store, ids }: { store: Store; ids: string[] }) {
   })
   const needs = [...new Map(lacking.flatMap((l) => l.needs).map((n) => [JSON.stringify(n), n])).values()]
   const fills = lacking.flatMap(({ id, recipe, fill }) => (fill ? [{ id, recipe: { ...recipe, ...fill } }] : []))
-  const estimate = estimateText(estimated)
   return (
-    <span className="card2d-go">
-      <button className="card2d-run" title={`全部生成 ${key('run')}`} onClick={() => void act.run(store, ids)}>
-        <Generate />
-        <span className="card2d-value">全部生成</span>
-        {estimate && <span className="card2d-estimate">{estimate}</span>}
-      </button>
-      {needs.length > 0 && <ReadinessChip store={store} state={{ needs }} onUse={() => void act.setRecipes(store, fills)} />}
-    </span>
+    <>
+      <span className="inspector-summary">
+        <Estimate estimate={estimated} />
+        {needs.length > 0 && <ReadinessChip store={store} state={{ needs }} onUse={() => void act.setRecipes(store, fills)} />}
+        <BudgetLeft store={store} />
+      </span>
+      <span className="card2d-go">
+        <button className="card2d-run" data-tip={`全部生成 ${key('run')}`} onClick={() => void act.run(store, ids)}>
+          <Generate />
+          <span className="card2d-value">全部生成</span>
+        </button>
+      </span>
+    </>
   )
 }
 
@@ -490,7 +512,7 @@ export function RunGo({
   const compared = others.length ? `，另用 ${others.length} 个模型对比` : ''
   return busy ? null : (
     <span className={`card2d-go${blocked ? ' blocked' : ''}`}>
-      <button className="card2d-run" title={blocked?.reason ?? refusal ?? `${label}${compared} ${key('run')}`} onClick={go}>
+      <button className="card2d-run" data-tip={blocked?.reason ?? refusal ?? `${label}${compared} ${key('run')}`} onClick={go}>
         {label === '生成' ? <Generate /> : <Again />}
         {/* A blocked run does not run, so its button says only what it goes to fix. */}
         {!blocked && <span className="card2d-value">{label}</span>}
@@ -532,7 +554,7 @@ export function DraftGo({ store, recipe, blocked, go }: { store: Store; recipe: 
   const estimate = blocked ? null : estimateText(declared(backend, doc, recipe))
   return (
     <span className={`card2d-go${blocked ? ' blocked' : ''}`}>
-      <button className="card2d-run" aria-label={blocked?.reason ?? '生成'} title={blocked?.reason ?? '生成'} onClick={go}>
+      <button className="card2d-run" aria-label={blocked?.reason ?? '生成'} data-tip={blocked?.reason ?? '生成'} onClick={go}>
         <Generate />
         {blocked ? <span className="card2d-warn">{blocked.label}</span> : <span className="card2d-value">生成</span>}
         {estimate && <span className="card2d-estimate">{estimate}</span>}

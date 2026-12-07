@@ -19,7 +19,7 @@ import { motionOff } from '../motion'
 import { useEditSteps } from '../registry'
 import { useStore, type RailTool, type Store } from '../store'
 import { Switch } from '../ui/inputs'
-import { Chip as Badge } from '../ui/labels'
+import { Chip as Badge, Stat } from '../ui/labels'
 import type { Rect } from './camera'
 import { Chip, MenuItem } from './controls'
 import { MissingStep } from './MissingNode'
@@ -909,12 +909,6 @@ function StepPanel({
   const tool = kind && Object.values(kind.data.settings).some((f) => f.type === 'mask') ? selecting : null
   // Settings saved by an older version of the step show, and are changed, as its plugin brings them up to date.
   const settings = check?.settings ?? step.settings
-  const about = [
-    check?.output && `${check.output.width}×${check.output.height}`,
-    check?.runs,
-    check?.costs.length ? check.costs.map(money).join(' + ') : undefined,
-    check?.note,
-  ].filter(Boolean)
   const variants = link.output?.variants ?? []
   // Content-addressed: two variants alike share a file, and the first of them counts as the one shown.
   const shownVariant = variants.findIndex((v) => v.asset === link.output?.asset)
@@ -955,7 +949,22 @@ function StepPanel({
         ) : (
           <MissingStep store={store} plugin={pluginOf(step.kind)} onRemove={onRemove} />
         )}
-        {about.length > 0 && <p className="quiet">{about.join(' · ')}</p>}
+        {(check?.output || check?.runs || !!check?.costs.length) && (
+          <div className="step-facts">
+            {check.output && (
+              <Stat label="输出" mono>
+                {check.output.width}×{check.output.height}
+              </Stat>
+            )}
+            {check.runs && <Stat label="运行于">{check.runs}</Stat>}
+            {check.costs.length > 0 && (
+              <Stat label="花费" mono>
+                {check.costs.map(money).join(' + ')}
+              </Stat>
+            )}
+          </div>
+        )}
+        {check?.note && <p className="quiet">{check.note}</p>}
       </div>
       <div className="step-foot">
         <span className={`bar-status${(tool ? tool.bad : failed || blocker) ? ' bad' : ''}`}>
@@ -981,7 +990,7 @@ function VariantStrip({
     <div className="step-variants" role="radiogroup" aria-label="变体">
       {variants.map((v, i) => {
         const still = stillOf(v)
-        const label = [`变体 ${i + 1}`, v.seed !== undefined && `种子 ${v.seed}`].filter(Boolean).join(' · ')
+        const label = v.seed === undefined ? `变体 ${i + 1}` : `变体 ${i + 1}，种子 ${v.seed}`
         return (
           <button
             key={i}

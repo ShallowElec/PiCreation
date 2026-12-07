@@ -74,7 +74,7 @@ export interface StepCheck {
   output?: { width: number; height: number; duration?: number }
   /** What its engine calls would cost, by currency. */
   costs: Cost[]
-  /** Who runs its engine calls, e.g. 「fal · BiRefNet」. */
+  /** Who runs its engine calls, e.g. 「BiRefNet（fal）」. */
   runs?: string
   /** What the user should know of how it will run, such as a region drawn smaller than it is. */
   note?: string

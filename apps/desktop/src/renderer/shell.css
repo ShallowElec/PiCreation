@@ -334,6 +334,12 @@ button:disabled {
   min-width: 0;
 }
 
+/* A run under way: its progress bar takes the room its time left and its cost leave. */
+.run-status > .bar-status:has(> .ui-meter) {
+  flex: 1;
+  min-width: 0;
+}
+
 /* A run on a remote machine whose connection is lost: the state, the retries, the machine and what it still costs. */
 .run-away {
   display: flex;
@@ -694,6 +700,7 @@ button:disabled {
 }
 
 .picker .ui-search {
+  max-width: none;
   margin-bottom: 6px;
 }
 
@@ -984,10 +991,48 @@ input.number {
 
 .input-row {
   display: grid;
-  grid-template-columns: 44px 1fr auto;
+  grid-template-columns: 44px minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 10px;
   font-size: 13px;
+}
+
+.input-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* An input in the inspector: its row, then how strongly its role steers the picture. */
+.input-item {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* A role as a tag, and a role's chip that changes it, in the role's colour as its line is. */
+.role-tag,
+.role-chip > .chip-wrap > .chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 9px;
+  border-radius: 999px;
+  background: oklch(0.2 0.03 var(--hue));
+  color: oklch(0.88 0.08 var(--hue));
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.role-tag .role-dot {
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+}
+
+.role-chip > .chip-wrap > .chip:hover,
+.role-chip > .chip-wrap > .chip[aria-expanded='true'] {
+  background: oklch(0.27 0.05 var(--hue));
 }
 
 .input-row img,
@@ -1038,6 +1083,27 @@ input.number {
   gap: 3px;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+/* A value with what it belongs to beside it, such as an input's role and name, wrapping where the column is narrow. */
+.flow-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+/* Values under their names, side by side. */
+.flow-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+
+.flow-input {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .flow-hash {
@@ -1267,9 +1333,22 @@ input.number {
   width: var(--agent-width);
   padding: 4px 6px 4px 14px;
   border-radius: 12px;
-  background: oklch(0.18 0.008 64 / 0.9);
-  backdrop-filter: blur(20px);
-  box-shadow: var(--sr-float);
+  background: var(--sr-pop);
+  /* A ring and a lighter fill than the canvas, so the line reads as a field wherever it lies. */
+  box-shadow:
+    inset 0 0 0 1px var(--sr-field),
+    var(--sr-float);
+  transition: box-shadow var(--sr-quick);
+}
+
+.agent-line:focus-within {
+  box-shadow:
+    inset 0 0 0 1px var(--sr-mute),
+    var(--sr-float);
+}
+
+.agent-field::placeholder {
+  color: var(--sr-t3);
 }
 
 .agent-field {
@@ -1631,6 +1710,12 @@ input.number {
   align-items: center;
   gap: 4px 10px;
   padding: 6px 0;
+}
+
+.flyout .run-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .flyout .run .ui-meter {
@@ -5170,6 +5255,13 @@ input.frame-name {
   gap: 16px;
 }
 
+/* What a run of the step makes, who runs it and what it costs, each under its name. */
+.step-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+}
+
 .step-body .quiet {
   margin: 0;
   font-size: 12.5px;
@@ -5768,9 +5860,10 @@ input.frame-name {
 .compare-label {
   position: absolute;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  gap: 6px 10px;
   font-size: 13.5px;
   color: var(--sr-t2);
   transition: opacity var(--sr-medium);

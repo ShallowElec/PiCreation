@@ -1,5 +1,5 @@
 /** How the backend's words are shown. */
-import type { Capability, Choice, Cost, KnownCapability, Price } from '@picreation/plugin-api'
+import type { Capability, Choice, KnownCapability, Price } from '@picreation/plugin-api'
 import type { BackendInfo, BackendModel, Offers } from '@picreation/kernel/shared/api'
 import { money, sameFamily, type Recipe, type Result } from '@picreation/kernel/shared/image'
 import { refHash, type LibraryEntry } from '@picreation/kernel/shared/models'
@@ -142,9 +142,6 @@ export function byFamily<T extends Choice>(
     others: rest.length,
   }
 }
-
-/** What a run under way costs, to follow its state: ` · 约 ¥0.30`; a run with no price says nothing. */
-export const costText = ({ cost }: { cost?: Cost }): string => (cost ? ` · 约 ${money(cost)}` : '')
 
 const PER: Record<Price['per'], string> = { run: '次', second: '秒', megapixel: '百万像素', hour: '小时' }
 

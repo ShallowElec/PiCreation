@@ -22,28 +22,38 @@ const run = (target: string, amount: number): ReceiptEntry => ({
 const total = (entries: ReceiptEntry[]) => entries.flatMap((e) => e.cost)
 
 describe('receiptLine', () => {
-  it.each<[string, Receipt['outcome'], ReceiptEntry[], string]>([
+  it.each<[string, Receipt['outcome'], ReceiptEntry[], [string, string]]>([
     [
       'gives the model’s share of the spend when runs spent too',
       'done',
       [llm(0.12), tool('改配方', 'a'), run('c', 1), run('c', 1)],
-      '完成 · 花费 约 US$0.12 + ¥2.00（模型 约 US$0.12）',
+      ['完成', '花费 约 US$0.12 + ¥2.00（模型 约 US$0.12）'],
     ],
     [
       'says the spend is the model’s alone when nothing else spent',
       'done',
       [llm(0.01), llm(0.01), tool('改配方')],
-      '完成 · 模型花费 约 US$0.02',
+      ['完成', '模型花费 约 US$0.02'],
     ],
     // The ledger names the pictures a tool was pointed at; a count taken from it would call these changes.
-    ['counts no change for pictures a turn only ran', 'done', [llm(0.01), tool('生成', 'a', 'b', 'c', 'd')], '完成 · 模型花费 约 US$0.01'],
-    ['counts no change for the picture a turn added beside', 'done', [llm(0.01), tool('新建图片', 'anchor')], '完成 · 模型花费 约 US$0.01'],
-    ['leaves out what a plan paid for', 'done', [llm(0, 'plan')], '完成'],
-    ['says a stopped turn stopped', 'aborted', [], '已停止'],
-    ['says a capped turn reached its cap', 'capped', [llm(1)], '到了花费上限 · 模型花费 约 US$1.00'],
-    ['gives no estimate mark to costs that are known', 'error', [run('a', 0.5)], '出错了 · 花费 ¥0.50'],
-  ])('%s', (_, outcome, entries, line) => {
-    expect(receiptLine({ outcome, entries, total: total(entries) })).toBe(line)
+    [
+      'counts no change for pictures a turn only ran',
+      'done',
+      [llm(0.01), tool('生成', 'a', 'b', 'c', 'd')],
+      ['完成', '模型花费 约 US$0.01'],
+    ],
+    [
+      'counts no change for the picture a turn added beside',
+      'done',
+      [llm(0.01), tool('新建图片', 'anchor')],
+      ['完成', '模型花费 约 US$0.01'],
+    ],
+    ['leaves out what a plan paid for', 'done', [llm(0, 'plan')], ['完成', '']],
+    ['says a stopped turn stopped', 'aborted', [], ['已停止', '']],
+    ['says a capped turn reached its cap', 'capped', [llm(1)], ['到了花费上限', '模型花费 约 US$1.00']],
+    ['gives no estimate mark to costs that are known', 'error', [run('a', 0.5)], ['出错了', '花费 ¥0.50']],
+  ])('%s', (_, outcome, entries, [said, cost]) => {
+    expect(receiptLine({ outcome, entries, total: total(entries) })).toEqual({ outcome: said, cost })
   })
 })
 

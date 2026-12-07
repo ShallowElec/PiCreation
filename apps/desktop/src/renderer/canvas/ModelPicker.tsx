@@ -174,12 +174,15 @@ function ModelPicker({
     .sort((a, b) => b.at - a.at)
   const thumb = (model: string) => newest.find((r) => r.model === model)?.still
   const recent = [...new Set(newest.map((r) => r.model))].flatMap((id) => shown.filter((r) => r.model.id === id)).slice(0, RECENT)
+  // Each model is listed once, in the first group it belongs to: a list that repeats the one picked reads as two models.
+  const favoured = shown.filter((r) => favourites.has(r.model.id) && !recent.includes(r))
+  const rest = shown.filter((r) => !recent.includes(r) && !favoured.includes(r))
   const groups: [string, Row[]][] = words
     ? [['', hits]]
     : [
         ['最近', recent],
-        ['收藏', shown.filter((r) => favourites.has(r.model.id))],
-        ...[...new Set(shown.map((r) => groupOf(r.model)))].map((g): [string, Row[]] => [g, shown.filter((r) => groupOf(r.model) === g)]),
+        ['收藏', favoured],
+        ...[...new Set(rest.map((r) => groupOf(r.model)))].map((g): [string, Row[]] => [g, rest.filter((r) => groupOf(r.model) === g)]),
       ]
   const enter = (e: KeyboardEvent) => {
     const top = hits.find((r) => !r.blocker)

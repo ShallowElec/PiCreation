@@ -10,6 +10,7 @@ import * as act from '../actions'
 import { Inspector } from './Inspector'
 import { CardTiers } from './lod'
 import { PictureCard } from './NodeCard'
+import { statusOf } from './RecipeBar'
 import { RunStatus, vramLine } from './RunStatus'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
@@ -194,4 +195,23 @@ it.each<[string, MachineState, boolean, string[], string[], string?]>([
   const text = shown(state, billed, phase)
   for (const words of says) expect(text).toContain(words)
   for (const words of not) expect(text).not.toContain(words)
+})
+
+it('a run under way shows its progress as a bar, with the time left and its cost beside it rather than in its words', () => {
+  const session = { runs: [], backend: { backends: [] }, contributions: { entries: [] }, principal: { scopes: ['view'] } }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const run: RunState = {
+    node: 'n',
+    state: 'running',
+    progress: 0.23,
+    phase: '采样',
+    etaSeconds: 13.2,
+    cost: { amount: 0.3, currency: 'CNY' },
+  }
+  const page = mount(<RunStatus store={store} status={statusOf(run, 'fresh')} run={run} className="bar-status" />)
+  const bar = page.tagged('span').find((a) => a.role === 'progressbar')
+  expect({ bar: bar && [bar['aria-label'], bar['aria-valuenow']], text: page.text() }).toEqual({
+    bar: ['采样', 23],
+    text: '采样23%剩余约 14 秒约 ¥0.30',
+  })
 })

@@ -299,23 +299,64 @@ const lacking = () => {
 
 it.each<[string, Inspected, Record<string, { seconds: number; cost?: { amount: number; currency: string } }>, string]>([
   [
-    '全部生成 of several pictures says each one’s price times its count, added up',
+    'the foot of several pictures says each one’s price times its count, added up',
     { kind: 'pictures', ids: ['a', 'b'] },
     { a: { seconds: 8, cost: { amount: 0.1, currency: 'USD' } }, b: { seconds: 5, cost: { amount: 0.2, currency: 'USD' } } },
-    '全部生成US$0.70',
+    'US$0.70',
   ],
   [
-    '全部生成 of a frame whose pictures have no price says their times added up',
+    'the foot of a frame whose pictures have no price says their times added up',
     { kind: 'frame', id: 'f', name: '海', members: ['a', 'b'] },
     { a: { seconds: 8 }, b: { seconds: 5 } },
-    '全部生成≈13秒',
+    '约 13 秒',
   ],
-])('%s', async (_, inspected, checks, button) => {
+])('%s', async (_, inspected, checks, estimate) => {
   vi.spyOn(api, 'check').mockImplementation((id: string) => Promise.resolve({ ok: true, ...checks[id] }))
   const page = mount(inspector(lacking(), inspected))
   await page.settle()
   await page.settle(() => vi.advanceTimersByTime(400))
-  expect(page.said().find((b) => b.startsWith('全部生成'))).toBe(button)
+  expect(page.tagged('span').some((a) => a.class === 'inspector-summary') && page.text().includes(estimate)).toBe(true)
+})
+
+it('an input’s role is changed from its row in 输入', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const offers = { controls: [], loras: [], vaes: [], samplers: [], schedulers: [] }
+  const info = {
+    models: [{ id: 'm', name: 'SDXL', tiers: [''], capabilities: ['text-to-image', 'image-to-image', 'references'], backend: 'a' }],
+    backends: [{ id: 'a', name: '本机', ready: true, offers }],
+    runsOn: {},
+  } as unknown as BackendInfo
+  const edges = { e1: { id: 'e1', from: { node: 'src', port: 'image' }, to: { node: 'a', port: 'init' } } }
+  const page = mount(inspector(storeWith([picture('src'), picture('a')], [], info, edges), { kind: 'picture', id: 'a' }))
+  await page.settle()
+  await page.click('底图')
+  await page.click('参考照着它的内容和风格')
+  expect(execute.mock.calls.map(([call]) => call)).toEqual([
+    { command: 'edge.rewire', args: { id: 'e1', to: { node: 'a', port: 'reference' } } },
+  ])
+})
+
+it('several pictures of different models say 混合 under 模型, and a model picked is set on all of them in one step', async () => {
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ models: [] } as never)
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const offers = { controls: [], loras: [], vaes: [], samplers: [], schedulers: [] }
+  const model = { tiers: [''], capabilities: ['text-to-image'], backend: 'a' }
+  const two = {
+    models: [
+      { ...model, id: 'm', name: 'SDXL' },
+      { ...model, id: 'n', name: 'Flux' },
+    ],
+    backends: [{ id: 'a', name: '本机', ready: true, offers }],
+    runsOn: {},
+  } as unknown as BackendInfo
+  const store = storeWith([picture('a'), picture('b', made({ model: 'n' }))], [], two)
+  const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'] }))
+  await page.settle()
+  await page.click('混合')
+  await page.click('Flux')
+  expect(execute.mock.calls.map(([call]) => call)).toEqual([
+    { command: 'image.setRecipes', args: { items: [{ id: 'a', recipe: expect.objectContaining({ model: 'n' }) as unknown }] } },
+  ])
 })
 
 it('what several pictures lack is listed once, and 使用本机文件 puts it into all of them in one step', async () => {

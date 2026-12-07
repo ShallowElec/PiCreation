@@ -32,11 +32,11 @@ import { CANVAS, PLACE_NAMES, placeAt, reopen, type Away } from '../places/place
 import { backToLocal, servers, shell } from '../shell'
 import * as icon from '../icons'
 import { EditTools } from './EditTools'
-import { costText, MOD } from '../labels'
+import { MOD } from '../labels'
 import { useKeyOf, useMenu } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { dismiss, keep, useToasts } from '../toast'
-import { Stat } from '../ui/labels'
+import { Chip, Stat } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { BillingPills } from './BillingPill'
 import { ServerStatus } from './ServerStatus'
@@ -497,16 +497,19 @@ function QueuePanel({ store, view, close }: { store: Store; view: View; close: (
         const p = readImage(doc.nodes[r.node])
         const text =
           r.state === 'running'
-            ? `${r.phase ?? '生成中'} ${Math.round(r.progress * 100)}%${costText(r)}`
+            ? `${r.phase ?? '生成中'} ${Math.round(r.progress * 100)}%`
             : r.state === 'queued'
-              ? `排队中${costText(r)}`
+              ? '排队中'
               : `失败：${r.message}`
         return (
           <div key={r.node} className="run">
             <button className="link" onClick={() => show(r.node)}>
               {p?.name ?? '?'}
             </button>
-            <span className={r.state === 'failed' ? 'bad' : 'quiet'}>{text}</span>
+            <span className={r.state === 'failed' ? 'run-state bad' : 'run-state quiet'}>
+              {text}
+              {r.state !== 'failed' && r.cost && <Chip tone="warn">约 {money(r.cost)}</Chip>}
+            </span>
             {r.state === 'running' && <Meter value={r.progress} progress />}
             {mayRun &&
               (r.state === 'failed' ? (

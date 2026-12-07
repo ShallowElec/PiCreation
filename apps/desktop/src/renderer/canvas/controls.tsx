@@ -69,6 +69,8 @@ export function Text({
       value={draft}
       placeholder={placeholder}
       autoFocus={autoFocus}
+      // Descriptions mix Chinese, English and names a spelling dictionary does not know, so it would mark most words.
+      spellCheck={false}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={() => draft !== value && onCommit(draft)}
       onKeyDown={(e) => {
@@ -276,7 +278,8 @@ export function Chip({
       const box = menu.getBoundingClientRect()
       const scale = box.height / menu.offsetHeight || 1
       if (wide) {
-        const bar = root.current?.closest('.bar')?.getBoundingClientRect() ?? chip
+        // On a card, its whole card is its bar: a menu over the card would hide the picture and the prompt it is for.
+        const bar = root.current?.closest('.bar, .card2d')?.getBoundingClientRect() ?? chip
         const at = besideBar(chip, bar, box, { width: innerWidth, height: innerHeight })
         menu.style.left = `${(at.x - chip.left) / scale}px`
         menu.style.top = 'top' in at ? `${(at.top - chip.top) / scale}px` : 'auto'

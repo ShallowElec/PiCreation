@@ -459,3 +459,23 @@ it.each(['compact', 'block'] as const)('a text’s card too far to read, at %s, 
   await page.settle()
   expect(page.tagged('span').some((a) => a.role === 'img' && a['aria-label'] === '文本 1')).toBe(true)
 })
+
+it('a picture’s description is not marked by the spelling checker', () => {
+  const page = mount(soloCard(storeWith()))
+  expect(page.tagged('textarea').map((a) => a.spellCheck)).toEqual([false])
+})
+
+it('the model picker lists the model a picture was made with once, under 最近', async () => {
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ models: [] } as never)
+  // An open menu fits itself into the window and closes on Escape.
+  Object.assign(window, { innerWidth: 1600, innerHeight: 900, addEventListener: () => undefined, removeEventListener: () => undefined })
+  vi.stubGlobal('innerWidth', 1600)
+  vi.stubGlobal('innerHeight', 900)
+  const offered = { controls: [], loras: [], vaes: [], samplers: [], schedulers: [] }
+  const info = { ...backend, backends: [{ id: 'b', name: '本机', ready: true, offers: offered }] }
+  const page = mount(soloCard(storeWith(picture(), [], undefined, info)))
+  await page.settle()
+  await page.click('SDXL')
+  await page.settle()
+  expect(page.tagged('button').filter((b) => b.role === 'menuitemradio' && b['aria-label'] === 'SDXL')).toHaveLength(1)
+})

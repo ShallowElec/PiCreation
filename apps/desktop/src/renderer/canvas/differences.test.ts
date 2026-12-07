@@ -32,7 +32,7 @@ it.each<[string, Result, string[]]>([
     ['描述不同', '模型：模型 x → 模型 m'],
   ],
   ['a size changed', result({ width: 768 }), ['尺寸：768×512 → 512×512']],
-  ['an input given another role', result({}, 7, [input('init', 'ref')]), ['输入「图 ref」：重绘 → 参考']],
+  ['an input given another role', result({}, 7, [input('init', 'ref')]), ['输入「图 ref」：底图 → 参考']],
   ['an input added since', result({}, 7, []), ['输入「图 ref」：无 → 参考']],
   ['an input whose picture was made again upstream is the same input', result({}, 7, [input('reference', 'ref', 2)]), []],
   ['any other field is a setting, by its name', result({ sampler: 'dpmpp', steps: 20 }), ['采样器：dpmpp → euler', '步数：20 → 30']],

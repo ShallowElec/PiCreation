@@ -1084,13 +1084,13 @@ export class Backends {
     return { ok: true, ...(cost ? { cost } : {}), runs }
   }
 
-  /** Who runs a call, as the user reads it: 「后端 · 模型」. */
+  /** Who runs a call, as the user reads it: 「模型（后端）」. */
   #runs(backend: string, model: string): string {
-    return `${this.#declared.find((d) => d.id === backend)?.name ?? backend} · ${model}`
+    return `${model}（${this.#declared.find((d) => d.id === backend)?.name ?? backend}）`
   }
 
   /**
-   * Whether a task would run, what it would cost, and who would run it (`runs`, as 「后端 · 模型」); a task no backend
+   * Whether a task would run, what it would cost, and who would run it (`runs`, as 「模型（后端）」); a task no backend
    * can do now is refused with the reason.
    */
   async checkTask(call: TaskCall): Promise<CheckResult & { runs?: string }> {

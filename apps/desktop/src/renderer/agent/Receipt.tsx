@@ -12,9 +12,12 @@ import { client } from '../bridge'
 import * as icon from '../icons'
 import { placeAt } from '../places/places'
 import { holds, useStore, type Store } from '../store'
-import { Chip, CountBadge } from '../ui/labels'
+import { Chip, CountBadge, Status, type Tone } from '../ui/labels'
 import { costsText, receiptCounts, receiptLine } from './receiptText'
 import { repairEstimate, type Failing } from './repair'
+
+/** The colour of the dot that says how a turn ended. */
+const TONE: Record<Receipt['outcome'], Tone> = { done: 'ok', aborted: 'neutral', capped: 'warn', error: 'danger' }
 
 /** What one action cost, in words; nothing for one that cost nothing. */
 function entryCost({ cost, estimated, billing }: ReceiptEntry): string {
@@ -71,6 +74,7 @@ export function ReceiptCard({
   const plugins = useStore(store, (s) => s.plugins.plugins)
   const failing = plugins.flatMap((p): Failing[] => (p.repair ? [{ ...p, repair: p.repair }] : []))
   const name = (id: string) => readImage(doc.nodes[id])?.name ?? '已删除的图'
+  const line = receiptLine(receipt)
   return (
     <div className="flyout receipt" role="status" aria-label="Agent 这一轮的结果">
       {details && (
@@ -87,7 +91,8 @@ export function ReceiptCard({
         </ul>
       )}
       <p className={`receipt-line receipt-summary${receipt.outcome === 'done' ? '' : ' bad'}`}>
-        <span>{receiptLine(receipt)}</span>
+        <Status tone={TONE[receipt.outcome]}>{line.outcome}</Status>
+        {line.cost && <Chip tone="warn">{line.cost}</Chip>}
         {receiptCounts(receipt.counts).map(([label, count]) => (
           <Chip key={label}>
             {label}

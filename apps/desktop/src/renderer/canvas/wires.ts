@@ -4,7 +4,7 @@
  * element stands for a wire and a pan or a drag renders nothing.
  */
 import type { ProjectDocument } from '@picreation/core'
-import { sockets, type Socket } from '@picreation/kernel/shared/image'
+import { PROMPT, roleName, sockets, type Socket } from '@picreation/kernel/shared/image'
 import type { Draft } from '../actions'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { toScreen, toWorld, type Camera, type Point, type Rect } from './camera'
@@ -84,15 +84,8 @@ const PIECES = 24
 const FLOW = 56
 const FLOW_MS = 2800
 
-/** What each input port is called; it shows the first character. 底图 is the input's name on a port, 重绘 its use. */
-export const portName: Record<Socket, string> = {
-  reference: '参考',
-  init: '底图',
-  control: '构图',
-  first: '首帧',
-  last: '尾帧',
-  prompt: '文本',
-}
+/** What each input port is called, its role's one name everywhere; it shows the first character. */
+export const portName: Record<Socket, string> = { ...roleName, [PROMPT]: '文本' }
 
 /**
  * The centre of a card's input port for `role`, on media `rect`, stacked down its left side: its three roles with the

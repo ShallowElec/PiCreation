@@ -12,7 +12,6 @@ import {
   offersFor,
   PROMPT,
   readImage,
-  roleName,
   runnableModels,
   shownResult,
   stillOf,
@@ -47,6 +46,7 @@ import {
   type CardActions,
 } from './CardControls'
 import { Chip, Text } from './controls'
+import { RoleTag } from './EdgeChip'
 import { Clip, PulseRing, seeThrough, useDecodedSrc, type DropZones } from './ImageNode'
 import type { Tier } from './lod'
 import { MissingWhy } from './MissingNode'
@@ -493,9 +493,10 @@ export function DraftCard({
                 return (
                   <div key={input.from} className="input-row menu-field">
                     {still ? <img src={thumbUrl(still)} alt="" /> : <span className="thumb-empty" />}
-                    <span>
-                      {roleName[input.role]} · {name}
+                    <span className="input-name" title={name}>
+                      {name}
                     </span>
+                    <RoleTag role={input.role} />
                     <CancelButton
                       small
                       label={`断开「${name}」`}
