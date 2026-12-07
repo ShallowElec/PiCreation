@@ -34,7 +34,7 @@ A picture is out of date when its current result was made from a different recip
 A line feeds the picture it leaves into the run of the picture it reaches, in one role (the socket it plugs into):
 
 - reference (参考): the run takes the picture as a reference for subject or style. A picture can have many.
-- init (重绘): the run redraws this picture. One per picture. The recipe's strength, 0 to 1, is how far the redraw may move from it.
+- init (底图): the run redraws this picture. One per picture. The recipe's strength, 0 to 1, is how far the redraw may move from it.
 - control (构图): the run follows this picture's layout. One per picture. Control has its own strength (0 to 10), the share of the steps it acts over, and the adapter and kind of control image.
 - first (首帧) and last (尾帧): for a video, the frame it starts or ends on.
 - prompt (文本): from a text only, which gives the picture its description. One per picture.

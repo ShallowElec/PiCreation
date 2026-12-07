@@ -416,7 +416,7 @@ function reaches(doc: ProjectDocument, start: string, goal: string): boolean {
 
 const notAccepted: Record<Role, string> = {
   reference: '当前模型用不了参考图（需要一个编辑用的 LoRA）',
-  init: '当前模型不能重绘',
+  init: '当前模型不能用底图',
   control: '当前模型没有构图用的控制适配器',
   first: '当前模型不能从图片生成视频',
   last: '当前模型不能指定尾帧',
