@@ -468,7 +468,12 @@ export function RunAll({ store, ids }: { store: Store; ids: string[] }) {
         <BudgetLeft store={store} />
       </span>
       <span className="card2d-go">
-        <button className="card2d-run" data-tip={`全部生成 ${key('run')}`} onClick={() => void act.run(store, ids)}>
+        <button
+          className="card2d-run"
+          aria-description={`全部生成 ${key('run')}`}
+          data-tip={`全部生成 ${key('run')}`}
+          onClick={() => void act.run(store, ids)}
+        >
           <Generate />
           <span className="card2d-value">全部生成</span>
         </button>
@@ -509,9 +514,10 @@ export function RunGo({
   const label = runLabel(run, freshness)
   const busy = run?.state === 'running' || run?.state === 'queued'
   const compared = others.length ? `，另用 ${others.length} 个模型对比` : ''
+  const tip = blocked?.reason ?? refusal ?? `${label}${compared} ${key('run')}`
   return busy ? null : (
     <span className={`card2d-go${blocked ? ' blocked' : ''}`}>
-      <button className="card2d-run" data-tip={blocked?.reason ?? refusal ?? `${label}${compared} ${key('run')}`} onClick={go}>
+      <button className="card2d-run" aria-description={tip} data-tip={tip} onClick={go}>
         {label === '生成' ? <Generate /> : <Again />}
         {/* A blocked run does not run, so its button says only what it goes to fix. */}
         {!blocked && <span className="card2d-value">{label}</span>}

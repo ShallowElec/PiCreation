@@ -431,6 +431,11 @@ button:disabled {
   z-index: 30;
 }
 
+/* Generated text counts towards a control's name; a tip that is already its description must not rename it too. */
+[data-tip][aria-description]::after {
+  content: attr(data-tip) / '';
+}
+
 [data-tip]:hover::after {
   opacity: 1;
   transform: translate(-50%, 0);
