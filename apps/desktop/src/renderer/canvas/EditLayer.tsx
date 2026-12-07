@@ -463,8 +463,12 @@ function AddStepItems({
   })
 }
 
-/** What a step's state badge says of step `link` that is not running, and its tone; null for a current one. */
-function stepBadge(link: Link, blocker: string | undefined): { text: string; tone: 'neutral' | 'warn' } | null {
+/**
+ * What a step's state badge says of step `link`, and its tone: how far `running`, the run on it, has got, or else its
+ * state; null for a current one.
+ */
+function stepBadge(link: Link, blocker: string | undefined, running?: RunState): { text: string; tone: 'neutral' | 'warn' } | null {
+  if (link.step.on && running) return { text: `${Math.round(running.state === 'running' ? running.progress * 100 : 0)}%`, tone: 'neutral' }
   if (!link.step.on) return { text: '已停用', tone: 'neutral' }
   if (link.fresh) return null
   if (blocker) return { text: '待设置', tone: 'warn' }
@@ -478,11 +482,17 @@ function stepBadge(link: Link, blocker: string | undefined): { text: string; ton
  */
 export function StepList({ store, id, open }: { store: Store; id: string; open: ((step: string) => void) | undefined }) {
   const node = useStore(store, (s) => s.doc.nodes[id])
-  const backend = useStore(store, (s) => s.backend)
-  const kinds = useEditSteps(store)
   const p = readImage(node)
-  if (!p) return null
+  return p ? <StepRows store={store} id={id} p={p} open={open} /> : null
+}
+
+function StepRows({ store, id, p, open }: { store: Store; id: string; p: ImageParams; open: ((step: string) => void) | undefined }) {
+  const backend = useStore(store, (s) => s.backend)
+  const run = useStore(store, (s) => s.runs.get(id))
+  const kinds = useEditSteps(store)
+  const { checks } = useStepChecks(store, id, p, kinds)
   const { links } = frames(p)
+  const running = runningStep(links, run)
   const { offered, unable } = addable(p, kinds, backend)
   const change = (steps: Step[] | null) => steps && setSteps(store, id, steps)
   return (
@@ -493,7 +503,7 @@ export function StepList({ store, id, open }: { store: Store; id: string; open: 
             const kind = kinds.get(l.step.kind)
             const name = kind?.data.name ?? MISSING
             const still = l.output && stillOf(l.output)
-            const badge = stepBadge(l, undefined)
+            const badge = stepBadge(l, checks.get(l.step.id)?.blocker, running === l.step.id ? run : undefined)
             return (
               <li key={l.step.id} className={l.step.on ? undefined : 'off'} style={{ '--hue': kind?.data.hue ?? 0 } as CSSProperties}>
                 <button className="inspector-step-open" aria-label={`编辑「${name}」`} disabled={!open} onClick={() => open?.(l.step.id)}>
@@ -541,6 +551,12 @@ export function StepList({ store, id, open }: { store: Store; id: string; open: 
     </>
   )
 }
+
+const isBusy = (run: RunState | undefined): boolean => run?.state === 'running' || run?.state === 'queued'
+
+/** The step picture's run `run` is on, by id: the first that is not current, as a run goes through them in order. */
+const runningStep = (links: Link[], run: RunState | undefined): string | undefined =>
+  isBusy(run) ? staleSteps(links)[0]?.step.id : undefined
 
 /** The order of a picture's steps, as one string. */
 const orderOf = (steps: readonly Step[]): string => JSON.stringify(steps.map((s) => s.id))
@@ -607,7 +623,8 @@ function Timeline({
   const { checks, problem } = useStepChecks(store, id, p, kinds)
   const { base, links } = frames(p)
   const stale = staleSteps(links)
-  const busy = run?.state === 'running' || run?.state === 'queued'
+  const busy = isBusy(run)
+  const running = runningStep(links, run)
   const chosen = links.find((l) => l.step.id === step)
   const media = mediaOf(p)
   // A video's card shows its poster; a thumbnail is of a picture only.
@@ -751,7 +768,7 @@ function Timeline({
               kind={kinds.get(l.step.kind)}
               blocker={checks.get(l.step.id)?.blocker}
               chosen={step === l.step.id}
-              running={busy && stale[0]?.step.id === l.step.id ? run : undefined}
+              running={running === l.step.id ? run : undefined}
               onChoose={() => {
                 if (dragged.current) dragged.current = false
                 else onStep(l.step.id)
@@ -819,8 +836,7 @@ function StepCard({
   const { step, output, fresh } = link
   const still = output && stillOf(output)
   const name = kind?.data.name ?? MISSING
-  const state =
-    step.on && running ? `${Math.round(running.state === 'running' ? running.progress * 100 : 0)}%` : (stepBadge(link, blocker)?.text ?? '')
+  const state = stepBadge(link, blocker, running)?.text ?? ''
   return (
     <div
       className={`step-card${chosen ? ' on' : ''}${step.on ? '' : ' off'}${lifted ? ' lifted' : ''}${kind ? '' : ' missing'}`}

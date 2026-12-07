@@ -414,6 +414,29 @@ it('a selected picture’s inspector lists its edit steps under 编辑步骤, ea
   })
 })
 
+it.each([
+  ['one that cannot run until it is set up says so', [{ id: 's', blocker: '尚未涂抹需要重绘的区域', costs: [] }], undefined, '待设置'],
+  ['the one a run is on says how far it has got', [], { node: 'n1', state: 'running', progress: 0.4 } as const, '40%'],
+])('a step in the inspector’s 编辑步骤 has the state its timeline card has: %s', async (_, checks, run, state) => {
+  vi.spyOn(api, 'checkSteps').mockResolvedValue(checks)
+  const step = { id: 's', on: true, kind: 'test.steps:inpaint', version: 1, settings: {} }
+  const node = picture('n1')
+  const kind = {
+    kind: 'editSteps',
+    plugin: 'test.steps',
+    id: 'inpaint',
+    enabled: true,
+    data: { name: '局部重绘', hue: 0, version: 1, media: ['image'], needs: [], defaults: {}, settings: {} },
+  } as unknown as Contribution
+  const store = storeWith([{ ...node, params: { ...node.params, steps: [step] } } as typeof node], [kind])
+  if (run) store.set({ runs: new Map([['n1', run]]) })
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  // The steps are checked a moment after the picture last changed.
+  await page.settle(() => vi.advanceTimersByTime(200))
+  // The step's row reads its name, then its state.
+  expect(page.text()).toContain(`局部重绘${state}`)
+})
+
 it('an older result’s recipe in the inspector marks what it was made with differently from the current one', () => {
   const node = picture('n1')
   const result = (seed: number, prompt: string) => ({
