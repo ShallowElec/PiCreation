@@ -56,7 +56,10 @@ async function answerInTab(tabId: number, rule: SiteShellRule, url: string): Pro
   const read = injection?.result
   if (!read) throw new Error(`无法读取 ${host}`)
   if ('error' in read) throw new Error(`无法读取 ${host}：${read.error}`)
-  return siteAnswer(new Response(read.text, { status: read.status }), (status) => new Error(statusProblem(host, status, '：可能需要先登录')))
+  return siteAnswer(
+    new Response(read.text, { status: read.status }),
+    (status) => new Error(statusProblem(host, status, '：可能需要先登录')),
+  )
 }
 
 /** The kernel's last step on `page`, the address of tab `tabId` on the site of `rule`, its requests run in the tab. */
