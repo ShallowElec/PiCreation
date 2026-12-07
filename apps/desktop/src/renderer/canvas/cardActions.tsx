@@ -11,9 +11,13 @@ import * as act from '../actions'
 import { openDelivery } from '../chrome/ExportCard'
 import * as icon from '../icons'
 import { MOD } from '../labels'
-import { shell } from '../shell'
+import { canDragOut, dragOut, shell } from '../shell'
 import { holds, type Store } from '../store'
+import { toast } from '../toast'
 import { copy } from './clipboard'
+
+/** How the hidden drag out is held: with ⌥ on a Mac, as the shortcuts page says, else with Alt. */
+const ALT = navigator.platform.startsWith('Mac') ? '⌥' : 'Alt'
 
 /** What the one picture selected can be made to do that the canvas knows how. */
 export interface PictureVerbs {
@@ -24,6 +28,12 @@ export interface PictureVerbs {
   edit?: () => void
   /** Starts a new picture from it. */
   draw(): void
+}
+
+/** What several pictures selected can be made to do that the canvas knows how. */
+export interface SelectionVerbs {
+  compare(): void
+  group(): void
 }
 
 export interface CardAction {
@@ -40,6 +50,8 @@ export interface CardAction {
   disabled?: string
   /** `from` is what it was picked from, which a card it opens opens beside. */
   run(from: Element | null): void
+  /** Dragging its row hands the system this, as dragging the card with Alt does; a click only says so. */
+  drag?: () => void
 }
 
 /** Puts what `copied` holds on the clipboard, as ⌘C does: one picture also as an image, for other apps. */
@@ -52,20 +64,31 @@ function toClipboard(store: Store, copied: NonNullable<ReturnType<typeof copy>>)
 
 /**
  * The actions on the cards of `ids`, in order, as far as the page's token allows: those of the one picture, with
- * `verbs`, first and on the toolbar, then 复制, 复制配方, 导出, 下载 (in a browser), 用它画一张新图, 置于顶层, 置于底层
- * and 删除.
+ * `verbs`, first and on the toolbar; for several pictures, with `several`, 对比 and 编组; then 复制, 复制配方, 导出, for
+ * several the rest of the selection bar's 交付 (预览拼图, 分享, 导出配方), 下载 (in a browser) or 拖出到其他应用 (in the
+ * desktop app), 用它画一张新图, 置于顶层, 置于底层 and 删除.
  */
-export function cardActions(store: Store, ids: string[], verbs: PictureVerbs | null, key: (command: AppCommand) => string): CardAction[] {
+export function cardActions(
+  store: Store,
+  ids: string[],
+  verbs: PictureVerbs | null,
+  key: (command: AppCommand) => string,
+  several: SelectionVerbs | null = null,
+): CardAction[] {
   const { doc, project } = store.state
   const mayEdit = holds(store.state, 'edit')
   const [first] = ids
   const p = ids.length === 1 && first !== undefined ? readImage(doc.nodes[first]) : null
   const one = p && verbs ? { p, verbs } : null
+  const pictures = ids.filter((id) => readImage(doc.nodes[id]))
+  const many = several && pictures.length >= 2 ? several : null
   const result = p?.results[p.current]
   const liked = !!result?.liked
   const shown = p && shownResult(p)
   const copied = copy(doc, ids, project.dir)
   const all: (CardAction | false | null | undefined)[] = [
+    many && { id: 'compare', label: '对比', icon: <icon.Compare />, hint: key('compare'), run: many.compare },
+    many && mayEdit && { id: 'group', label: '编组', icon: <icon.Frame />, hint: key('group'), run: many.group },
     one &&
       mayEdit &&
       holds(store.state, 'run') &&
@@ -121,13 +144,22 @@ export function cardActions(store: Store, ids: string[], verbs: PictureVerbs | n
       icon: <icon.Recipe />,
       run: () => act.copyRecipes(store, ids),
     },
-    one && {
+    (one || many) && {
       id: 'export',
       label: '导出',
       icon: <icon.Export />,
       hint: key('export'),
-      run: (from) => openDelivery(store, 'export', ids, from),
+      run: (from) => openDelivery(store, 'export', pictures, from),
     },
+    many && { id: 'sheet', label: '预览拼图', icon: <icon.Sheet />, run: (from) => openDelivery(store, 'sheet', pictures, from) },
+    many &&
+      holds(store.state, 'own') && {
+        id: 'share',
+        label: '分享',
+        icon: <icon.Share />,
+        run: (from) => openDelivery(store, 'share', pictures, from),
+      },
+    many && { id: 'exportRecipes', label: '导出配方', icon: <icon.Recipe />, run: () => act.exportRecipeFile(store, pictures) },
     // The desktop app drags a picture out with Alt; a browser saves it instead.
     one &&
       !shell &&
@@ -137,9 +169,20 @@ export function cardActions(store: Store, ids: string[], verbs: PictureVerbs | n
         icon: <icon.Download />,
         run: () => act.download(assetUrl(shown.asset), `${one.p.name}${shown.asset.slice(shown.asset.lastIndexOf('.'))}`),
       },
+    // Alt + drag on the card does it unseen; this row shows it is there, and its own drag does it too.
+    one &&
+      shown &&
+      canDragOut(shown.asset, one.p.name) && {
+        id: 'dragOut',
+        label: '拖出到其他应用',
+        icon: <icon.Hand />,
+        hint: `${ALT} 拖动`,
+        drag: () => void dragOut(project.dir, shown.asset, one.p.name).catch(act.failed),
+        run: () => toast(`把这一项拖到桌面或其他应用，或者按住 ${ALT} 拖动图片`),
+      },
     one && mayEdit && { id: 'draw', label: '用它画一张新图', icon: <icon.Variant />, run: one.verbs.draw },
-    mayEdit && { id: 'front', label: '置于顶层', icon: <icon.ToFront />, run: () => void act.reorder(ids, 'front') },
-    mayEdit && { id: 'back', label: '置于底层', icon: <icon.ToBack />, run: () => void act.reorder(ids, 'back') },
+    mayEdit && { id: 'front', label: '置于顶层', icon: <icon.ToFront />, hint: key('toFront'), run: () => void act.reorder(ids, 'front') },
+    mayEdit && { id: 'back', label: '置于底层', icon: <icon.ToBack />, hint: key('toBack'), run: () => void act.reorder(ids, 'back') },
     mayEdit && { id: 'remove', label: '删除', icon: <icon.Trash />, hint: key('remove'), run: () => void act.remove(ids) },
   ]
   return all.filter((a): a is CardAction => !!a)

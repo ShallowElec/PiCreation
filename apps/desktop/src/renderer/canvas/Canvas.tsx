@@ -17,10 +17,10 @@ import { quietSparkles } from '../sparkle'
 import { useEditSteps, useKeymap, useWhenContext } from '../registry'
 import { useNarrow } from '../narrow'
 import { holds, useStore, type Store } from '../store'
-import { PERSPECTIVE, toScreen, toWorld, type Point } from './camera'
+import { PERSPECTIVE, toScreen, toWorld, type Point, type Rect } from './camera'
 import { focusState, HISTORY } from './focus'
 import { FocusBar, FocusScene, focusKeysOf, useFocusView } from './FocusScene'
-import { bounds, intersects } from './geometry'
+import { bounds, CARD_CHROME, intersects } from './geometry'
 import { AddPanel, ContextMenu, PANEL } from './AddPanel'
 import { masking } from './EditLayer'
 import { Ground } from './Ground'
@@ -36,7 +36,7 @@ import { CardTiers } from './lod'
 import { ScreenLayer } from './layers/ScreenLayer'
 import { blockState } from './minimapModel'
 import { Mount } from './Mount'
-import { cardBox } from './NodeCard'
+import { cardBox, drawnBox } from './NodeCard'
 import { PortPopover, WireLabels } from './Ports'
 import { SelectionBar } from './SelectionBar'
 import { MoreMenu, PictureTools, SelectionToolbar } from './SelectionToolbar'
@@ -62,6 +62,8 @@ import { inputPort, lines, Wires } from './wires'
 const NO_FLOW: ReadonlySet<string> = new Set()
 /** What the first picture is suggested to be, ready to send with Enter or change. */
 const FIRST_PROMPT = '黄昏时分海边的灯塔，温暖的光线'
+/** Screen px the selection toolbar keeps off the window's edges, which the tool rail and the top and bottom bars hold. */
+const TOOLBAR_EDGE = { left: 64, top: 56, side: 8, bottom: 56 }
 /** Zoom `z` rounded to half steps, so what follows it changes only every half step, not on every frame of a zoom. */
 const halfStep = (z: number) => 2 ** (Math.round(Math.log2(z) * 2) / 2)
 
@@ -377,6 +379,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     enterEdit,
     chooseStep,
     verbs: verbsOf,
+    several: { compare: compareSelected, group: groupSelected },
     keys,
     wireAt: (at) => wires.at(at),
     menuPaste,
@@ -454,6 +457,30 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     const rect = restOf(id)
     return rect && cardBox(rect, tiers.of(id) ?? 'full')
   }
+  // The toolbar goes below a card whose top has no room, so it measures the card's control row, which a selected one shows.
+  const drawnOf = (id: string) => {
+    const rect = restOf(id)
+    const el = worldRef.current?.querySelector<HTMLElement>(`[data-node="${CSS.escape(id)}"]`) ?? null
+    return rect && drawnBox(el, rect, tiers.of(id) ?? 'full')
+  }
+  // The cards the toolbar could cover near world box `near`; the index has their media, which their chrome reaches past.
+  const othersNear = (near: Rect) =>
+    index
+      .query({
+        x: near.x - CARD_CHROME.right,
+        y: near.y - CARD_CHROME.bottom,
+        w: near.w + CARD_CHROME.left + CARD_CHROME.right,
+        h: near.h + CARD_CHROME.top + CARD_CHROME.bottom,
+      })
+      .flatMap((id) => (selected.has(id) || hidden.has(id) ? [] : (cardOf(id) ?? [])))
+  // The toolbar stays in reach: right of the tool rail, under the top bar, above the bottom one and clear of the inspector.
+  const toolbarRoom = (): Rect => {
+    const { w, h } = view.viewport
+    const panel = rootRef.current?.querySelector<HTMLElement>(':scope > .inspector')
+    const right = panel && !narrow ? panel.offsetLeft - TOOLBAR_EDGE.side : w - TOOLBAR_EDGE.side
+    const bottom = panel && narrow ? panel.offsetTop - TOOLBAR_EDGE.side : h - TOOLBAR_EDGE.bottom
+    return { x: TOOLBAR_EDGE.left, y: TOOLBAR_EDGE.top, w: right - TOOLBAR_EDGE.left, h: bottom - TOOLBAR_EDGE.top }
+  }
   const focusCard = inFocus && focus.choice ? focus.groups[focus.choice.group]?.cards[focus.choice.card] : undefined
   // The step chosen in the editor has its settings in the inspector, as in the focus view; a phone's inspector is a
   // sheet that would cover the timeline, so there they stay over it.
@@ -477,11 +504,11 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
               : null
   const toolbar =
     gesture || !inspected || inFocus || inspected.kind === 'step' ? null : inspected.kind === 'picture' ? (
-      <SelectionToolbar view={view} box={() => cardOf(inspected.id)}>
+      <SelectionToolbar view={view} box={() => drawnOf(inspected.id)} others={othersNear} room={toolbarRoom}>
         <PictureTools store={store} id={inspected.id} verbs={verbsOf(inspected.id)} />
       </SelectionToolbar>
     ) : inspected.kind === 'pictures' ? (
-      <SelectionToolbar view={view} box={() => bounds(pictures.flatMap((id) => cardOf(id) ?? []))}>
+      <SelectionToolbar view={view} box={() => bounds(pictures.flatMap((id) => cardOf(id) ?? []))} others={othersNear} room={toolbarRoom}>
         <SelectionBar
           store={store}
           items={pictures.flatMap((id) => byId.get(id) ?? []).map((i) => ({ id: i.node.id, rect: i.rect }))}
@@ -493,7 +520,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       </SelectionToolbar>
     ) : (
       frame && (
-        <SelectionToolbar view={view} box={() => frame.box}>
+        <SelectionToolbar view={view} box={() => frame.box} others={othersNear} room={toolbarRoom}>
           <FrameBar
             store={store}
             id={frame.node.id}

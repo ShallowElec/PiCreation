@@ -72,8 +72,12 @@ export async function prepareDragOut(asset: string, name: string): Promise<void>
   }
 }
 
-/** Whether picture `asset`, named `name`, can be dragged out of the window now (`prepareDragOut`). */
-export const canDragOut = (asset: string, name: string): boolean => !!shell || fetched.get(fetchedKey(asset, name)) === true
+/**
+ * Whether picture `asset`, named `name`, can be dragged out of the window now (`prepareDragOut`). A browser has nothing
+ * fetched, so it is not asked where the picture would be, which the menus listing the actions ask on every draw.
+ */
+export const canDragOut = (asset: string, name: string): boolean =>
+  !!shell || (!!serverShell && fetched.get(fetchedKey(asset, name)) === true)
 
 /**
  * Drags picture `asset` of the project in folder `project` out of the window as a file named `name`. Called from a

@@ -451,3 +451,11 @@ it('a text’s card shows its words, and sends what is written in it once the ca
     sent: { command: 'node.setParams', args: { id: 't1', params: { text: '雨中灯塔' } } },
   })
 })
+
+it.each(['compact', 'block'] as const)('a text’s card too far to read, at %s, shows what it is in place of its words', async (tier) => {
+  const page = mount(
+    <TextCard store={fed()} id="t1" rect={{ x: -400, y: 0, w: 320, h: 160 }} tier={tier} selected={false} feeds dimmed={false} />,
+  )
+  await page.settle()
+  expect(page.tagged('span').some((a) => a.role === 'img' && a['aria-label'] === '文本 1')).toBe(true)
+})

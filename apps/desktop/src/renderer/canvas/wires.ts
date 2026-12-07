@@ -8,7 +8,7 @@ import { sockets, type Socket } from '@picreation/kernel/shared/image'
 import type { Draft } from '../actions'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { toScreen, toWorld, type Camera, type Point, type Rect } from './camera'
-import { intersects, slot } from './geometry'
+import { cardFootprint, intersects, slot } from './geometry'
 import type { Tier } from './lod'
 
 /** A line as drawn: a real one between two pictures, or one that will feed the picture being drafted. */
@@ -121,6 +121,19 @@ function along(c: Curve, t: number): Point {
 }
 
 export const wireMiddle = (c: Curve): Point => along(c, 0.5)
+
+/** Where along a wire its label may sit: from its middle out to a fifth of the way from either end, nearest first. */
+const LABEL_AT = [0.5, ...Array.from({ length: 15 }, (_, i) => [0.48 - i * 0.02, 0.52 + i * 0.02]).flat()]
+
+/**
+ * Where on curve `c` its label, `pad` world px out from its middle each way, goes: the point nearest the middle where it
+ * covers none of the cards on `ends`, chrome and all, so it never sits on a title or a description; else the middle.
+ */
+export function labelSpot(c: Curve, ends: readonly Rect[], pad: { x: number; y: number }): Point {
+  const boxes = ends.map(cardFootprint)
+  const clear = (p: Point) => !boxes.some((b) => intersects({ x: p.x - pad.x, y: p.y - pad.y, w: 2 * pad.x, h: 2 * pad.y }, b))
+  return LABEL_AT.map((t) => along(c, t)).find(clear) ?? wireMiddle(c)
+}
 
 /** A box the curve lies within: it never leaves the box round its ends and control points. */
 function curveBox(c: Curve): Rect {
@@ -346,8 +359,10 @@ export class Wires {
     for (const { line, curve } of drawn) {
       const label = this.labels.get(line.id)
       if (!label) continue
-      const middle = toScreen(camera, wireMiddle(curve))
-      label.style.transform = `translate(${middle.x}px, ${middle.y}px)`
+      const ends = line.ends.flatMap((id) => this.state.rectOf(id) ?? [])
+      const pad = { x: label.offsetWidth / 2 / z, y: label.offsetHeight / 2 / z }
+      const spot = toScreen(camera, labelSpot(curve, ends, pad))
+      label.style.transform = `translate(${spot.x}px, ${spot.y}px)`
     }
   }
 

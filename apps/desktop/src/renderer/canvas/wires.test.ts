@@ -1,10 +1,12 @@
 import type { Socket } from '@picreation/kernel/shared/image'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { Camera, Rect } from './camera'
+import { cardFootprint, intersects } from './geometry'
 import type { Line } from './wires'
 import {
   inputPort,
   inputsByNode,
+  labelSpot,
   landOn,
   outputPort,
   readInputs,
@@ -225,4 +227,15 @@ it('a wire into a card a run is under way in carries dots along it, and keeps th
     ],
     flows: [true, false],
   })
+})
+
+it('puts a wire’s label off the cards at its ends, so it does not sit on the title of a card just below the other', () => {
+  // `low` just clear of `high`, below it, wired into its layout port: the wire's middle is on `low`'s title row.
+  const high = { x: 0, y: 0, w: 320, h: 240 }
+  const low = { x: 100, y: 348, w: 320, h: 240 }
+  const curve = wireCurve(outputPort(high), inputPort(low, 'control'))
+  const pad = { x: 40, y: 12 }
+  const spot = labelSpot(curve, [high, low], pad)
+  const label = { x: spot.x - pad.x, y: spot.y - pad.y, w: 2 * pad.x, h: 2 * pad.y }
+  expect([high, low].some((r) => intersects(label, cardFootprint(r)))).toBe(false)
 })

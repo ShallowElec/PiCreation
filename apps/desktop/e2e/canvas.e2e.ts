@@ -825,6 +825,65 @@ test('several selected pictures can be grouped, and moving the group moves the p
   }
 })
 
+type Box = { x: number; y: number; width: number; height: number } | null
+/** Whether two boxes on screen overlap. */
+const overlap = (a: Box, b: Box) => !!a && !!b && a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+
+test('the toolbar of pictures panned to the top of the window goes below them, inside the window', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.35, 0.5], '甲')
+    await makePicture(window, [0.65, 0.5], '乙')
+    await expect(node(window, '乙')).toBeVisible(TWO_RUNS)
+    await window.keyboard.press('Escape')
+    // Panned up by a drag with the right button until the pictures' cards meet the window's top edge.
+    const top = (await node(window, '甲').boundingBox())?.y ?? 0
+    const from = (await window.evaluate(() => innerHeight)) - 60
+    await window.mouse.move(150, from)
+    await window.mouse.down({ button: 'right' })
+    await window.mouse.move(150, from - top, { steps: 4 })
+    await window.mouse.up({ button: 'right' })
+    await window.keyboard.press('Control+a')
+    const bar = window.locator('.toolbar2d-pill')
+    await expect(bar).toContainText('已选 2 张')
+    const box = await bar.boundingBox()
+    const card = await node(window, '甲').boundingBox()
+    expect({ inside: (box?.y ?? -1) >= 0, below: (box?.y ?? 0) > (card?.y ?? 0) }).toEqual({ inside: true, below: true })
+  } finally {
+    await app.close()
+  }
+})
+
+test('the toolbar of a picture with another just above it goes below it, clear of the one above', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    // Tall enough for the toolbar to fit below the lower picture, its control row and all.
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 900))
+    await makePicture(window, [0.45, 0.18], '上')
+    await makePicture(window, [0.45, 0.75], '下')
+    await expect(node(window, '下')).toBeVisible(TWO_RUNS)
+    await window.keyboard.press('Escape')
+    // Dragged up by its picture until its card meets the bottom of the one above.
+    const above = await node(window, '上').boundingBox()
+    const below = await media(window, '下').boundingBox()
+    const card = await node(window, '下').boundingBox()
+    if (!above || !below || !card) throw new Error('the pictures are not on screen')
+    const lift = card.y - (above.y + above.height)
+    await window.mouse.move(below.x + below.width / 2, below.y + below.height / 2)
+    await window.mouse.down()
+    await window.mouse.move(below.x + below.width / 2, below.y + below.height / 2 - lift, { steps: 6 })
+    await window.mouse.up()
+    await node(window, '下').click()
+    const bar = window.locator('.toolbar2d-pill')
+    await expect(bar).toBeVisible()
+    expect(overlap(await bar.boundingBox(), await node(window, '上').locator('.card2d-stack').boundingBox())).toBe(false)
+  } finally {
+    await app.close()
+  }
+})
+
 test('N and the view panel step from one group to the next, and Alt+← and Alt+→ walk back and forward through them', async () => {
   const app = await launch()
   try {

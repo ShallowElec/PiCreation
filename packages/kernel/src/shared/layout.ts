@@ -42,34 +42,60 @@ export function orderGroups<T extends Rect>(frames: readonly T[]): T[] {
 }
 
 /**
+ * World px a card draws around its node's box on the 2D canvas at full detail: its title row above, a picture's
+ * description below, and its ports, which hang 26 px out of either side. New cards are placed clear of the others by
+ * these, so no title, description or port lands on another card's.
+ */
+export const CARD_CHROME = { top: 28, right: 26, bottom: 40, left: 26 }
+
+/** The box a card takes on the canvas, its chrome and all, around node box `r`. */
+export const cardFootprint = (r: Rect): Rect => ({
+  x: r.x - CARD_CHROME.left,
+  y: r.y - CARD_CHROME.top,
+  w: r.w + CARD_CHROME.left + CARD_CHROME.right,
+  h: r.h + CARD_CHROME.top + CARD_CHROME.bottom,
+})
+const grown = (s: { w: number; h: number }) => ({
+  w: s.w + CARD_CHROME.left + CARD_CHROME.right,
+  h: s.h + CARD_CHROME.top + CARD_CHROME.bottom,
+})
+/** The node box's top-left corner in a card whose chrome starts at `p`. */
+const inner = (p: Point): Point => ({ x: p.x + CARD_CHROME.left, y: p.y + CARD_CHROME.top })
+
+/**
  * Where a new picture of `size` goes beside `source`: right of it, below, below right, left, then above, the first
- * place no other picture overlaps with a gap around it. Variants grow next to what they came from, so kinship shows as
- * nearness instead of as another line.
+ * place where its card comes no nearer than a gap to any other's, chrome and all. Variants grow next to what they came
+ * from, so kinship shows as nearness instead of as another line.
  */
 export function besides(source: Rect, size: { w: number; h: number }, others: Rect[], gap = 40): { x: number; y: number } {
-  const below = source.y + source.h + gap * 2
+  const from = cardFootprint(source)
+  const card = grown(size)
+  const taken = others.map(cardFootprint)
+  const below = from.y + from.h + gap
   const candidates = [
-    { x: source.x + source.w + gap, y: source.y },
-    { x: source.x, y: below },
-    { x: source.x + source.w + gap, y: below },
-    { x: source.x - gap - size.w, y: source.y },
-    { x: source.x, y: source.y - gap * 2 - size.h },
+    { x: from.x + from.w + gap, y: from.y },
+    { x: from.x, y: below },
+    { x: from.x + from.w + gap, y: below },
+    { x: from.x - gap - card.w, y: from.y },
+    { x: from.x, y: from.y - gap - card.h },
   ]
   const padded = (r: Rect): Rect => ({ x: r.x - gap / 2, y: r.y - gap / 2, w: r.w + gap, h: r.h + gap })
-  const free = (p: { x: number; y: number }) => others.every((o) => !intersects(padded({ ...p, ...size }), o))
+  const free = (p: { x: number; y: number }) => taken.every((o) => !intersects(padded({ ...p, ...card }), o))
   const found = candidates.find(free)
-  if (found) return found
+  if (found) return inner(found)
   // Everything around is taken: keep going right until there is room.
-  for (let x = source.x + source.w + gap; ; x += size.w + gap) if (free({ x, y: source.y })) return { x, y: source.y }
+  for (let x = from.x + from.w + gap; ; x += card.w + gap) if (free({ x, y: from.y })) return inner({ x, y: from.y })
 }
 
 /**
  * Where pictures of `sizes`, brought in together, go around `at`: in rows of up to ⌈√n⌉ (one row for up to three),
- * each row centred, the block centred on `at`, or moved the least it can to where it comes no nearer than a gap to any
- * picture in `others`. A place inside `view` wins over a nearer one outside it, so what comes in is seen arriving.
- * Returns each picture's top-left corner, in order.
+ * each row centred, the block centred on `at`, or moved the least it can to where its cards come no nearer than a gap
+ * to the card of any picture in `others`, chrome and all. A place inside `view` wins over a nearer one outside it, so
+ * what comes in is seen arriving. Returns each picture's top-left corner, in order.
  */
-export function placeAround(sizes: { w: number; h: number }[], at: Point, others: Rect[], view?: Rect, gap = 40): Point[] {
+export function placeAround(given: { w: number; h: number }[], at: Point, others: Rect[], view?: Rect, gap = 40): Point[] {
+  const sizes = given.map(grown)
+  const taken = others.map(cardFootprint)
   const columns = sizes.length <= 3 ? sizes.length : Math.ceil(Math.sqrt(sizes.length))
   const rows = Array.from({ length: Math.ceil(sizes.length / columns) }, (_, i) => sizes.slice(i * columns, (i + 1) * columns))
   const rowWidth = (row: typeof sizes) => row.reduce((sum, s) => sum + s.w, 0) + gap * (row.length - 1)
@@ -86,8 +112,10 @@ export function placeAround(sizes: { w: number; h: number }[], at: Point, others
     y += tallest + gap
   }
   const block = { w: width, h: Math.max(0, y - gap) }
-  const start = { x: at.x - block.w / 2, y: at.y - block.h / 2 }
-  const free = (p: Point) => others.every((o) => !intersects({ x: p.x - gap, y: p.y - gap, w: block.w + 2 * gap, h: block.h + 2 * gap }, o))
+  // The chrome is not even round a card: shifting by half the difference keeps one card's node box centred on `at`.
+  const middle = { x: at.x + (CARD_CHROME.right - CARD_CHROME.left) / 2, y: at.y + (CARD_CHROME.bottom - CARD_CHROME.top) / 2 }
+  const start = { x: middle.x - block.w / 2, y: middle.y - block.h / 2 }
+  const free = (p: Point) => taken.every((o) => !intersects({ x: p.x - gap, y: p.y - gap, w: block.w + 2 * gap, h: block.h + 2 * gap }, o))
   const seen = (p: Point) =>
     !view || (p.x >= view.x && p.y >= view.y && p.x + block.w <= view.x + view.w && p.y + block.h <= view.y + view.h)
   // Rings of places a gap apart, further out each time; within a ring the nearest comes first.
@@ -97,11 +125,11 @@ export function placeAround(sizes: { w: number; h: number }[], at: Point, others
       for (let i = -ring; i <= ring; i++) steps.push({ x: i, y: -ring }, { x: i, y: ring }, { x: -ring, y: i }, { x: ring, y: i })
       steps.sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y))
       const found = steps.map((d) => ({ x: start.x + d.x * gap, y: start.y + d.y * gap })).find(fits)
-      if (found) return offsets.map((o) => ({ x: found.x + o.x, y: found.y + o.y }))
+      if (found) return offsets.map((o) => inner({ x: found.x + o.x, y: found.y + o.y }))
     }
   }
   // Nothing free within 100 gaps: a canvas that full gets them where they were asked for.
-  return offsets.map((o) => ({ x: start.x + o.x, y: start.y + o.y }))
+  return offsets.map((o) => inner({ x: start.x + o.x, y: start.y + o.y }))
 }
 
 export type Alignment = 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom'

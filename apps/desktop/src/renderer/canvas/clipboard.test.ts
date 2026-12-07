@@ -3,7 +3,8 @@ import type { BackendInfo } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, type ImageParams } from '@picreation/kernel/shared/image'
 import { TEXT } from '@picreation/kernel/shared/text'
 import { describe, expect, it } from 'vitest'
-import { assetsOf, copy, type Copied } from './clipboard'
+import { assetsOf, copy, placed, type Copied } from './clipboard'
+import { intersects } from './geometry'
 
 const file = (c: string, ext = 'png') => `${c.repeat(64)}.${ext}`
 const copied = (params: Record<string, unknown>): Copied => ({
@@ -70,4 +71,14 @@ it.each([
   ['with the text that describes it', ['p', 't']],
 ])('a picture copied %s keeps the values of plugins’ recipe fields', (_, ids) => {
   expect(copiedRecipe(ids)?.plugins).toEqual(PLUGINS)
+})
+
+describe('where pasted pictures go', () => {
+  const one = copied({ name: '图', recipe: null, results: [], current: 0, size: 320, steps: [], outputs: {} })
+  const box = (nodes: Copied['nodes']) => ({ ...nodes[0]!.position, w: 320, h: 240 })
+
+  it('puts a second paste at the same point clear of the first, so the copies do not stack', () => {
+    const first = box(placed(one, { x: 0, y: 0 }, []))
+    expect(intersects(box(placed(one, { x: 0, y: 0 }, [first])), first)).toBe(false)
+  })
 })

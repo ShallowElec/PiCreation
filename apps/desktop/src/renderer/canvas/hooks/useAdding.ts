@@ -9,7 +9,8 @@ import { holds, type Store } from '../../store'
 import type { MenuEntry } from '../AddPanel'
 import { roleOn, type AddFrom, type AddRow } from '../addRows'
 import { toWorld, type Point } from '../camera'
-import { cardActions, type CardAction, type PictureVerbs } from '../cardActions'
+import { cardRect, clearSpot } from '../geometry'
+import { cardActions, type CardAction, type PictureVerbs, type SelectionVerbs } from '../cardActions'
 import { newStep } from '../EditLayer'
 import { incoming, type Incoming } from '../incoming'
 import type { Navigation } from '../navigation'
@@ -43,6 +44,8 @@ interface Adding {
   chooseStep(step: string): void
   /** What picture `id` can be made to do, as its toolbar does it. */
   verbs(id: string): PictureVerbs
+  /** What several pictures selected can be made to do, as the selection bar does it. */
+  several: SelectionVerbs
   keys: Pick<CanvasKeys, 'handlers' | 'runCommand'>
   /** The wire under screen point `at`; null when none is. */
   wireAt(at: Point): string | null
@@ -166,7 +169,10 @@ export function useAdding(a: Adding) {
         if (what) bring.bringIn(what, world, into)
       })
     } else if (action.do === 'node') {
-      void act.createNode(action.type, world).then((id) => id && setSelection(new Set([id])))
+      // A node's card is as big as its type makes it; it goes in the middle of `world`, clear of the cards there.
+      const { w, h } = cardRect({ id: '', type: action.type, position: world, params: {} })
+      const middle = clearSpot(world, { w, h }, act.allRects(store))
+      void act.createNode(action.type, { x: middle.x - w / 2, y: middle.y - h / 2 }).then((id) => id && setSelection(new Set([id])))
     } else if (action.do === 'step') {
       const p = readImage(store.state.doc.nodes[action.node])
       const step = newStep(action.step)
@@ -205,13 +211,14 @@ export function useAdding(a: Adding) {
    */
   const cardEntries = (node: string): (MenuEntry | 'line')[] => {
     const ids = [...scene.selected]
-    const entry = ({ label, hint, disabled, run }: CardAction): MenuEntry => ({
+    const entry = ({ label, hint, disabled, run, drag }: CardAction): MenuEntry => ({
       label,
       ...(hint ? { hint } : {}),
       ...(disabled ? { disabled } : {}),
+      ...(drag ? { drag } : {}),
       run: () => run(null),
     })
-    const actions = cardActions(store, ids, ids.length === 1 ? a.verbs(node) : null, keyOf)
+    const actions = cardActions(store, ids, ids.length === 1 ? a.verbs(node) : null, keyOf, a.several)
     const bar = actions.filter((x) => x.bar).map(entry)
     const paste: MenuEntry = {
       label: '粘贴',

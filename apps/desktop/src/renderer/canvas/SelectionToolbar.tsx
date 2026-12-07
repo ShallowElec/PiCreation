@@ -1,5 +1,5 @@
 /**
- * The selection toolbar: a pill above what is selected, in screen space, with what can be done to it. What
+ * The selection toolbar: a pill above what is selected, or below it, in screen space, with what can be done to it. What
  * is set on it is the inspector's (Inspector.tsx), and so is the run button where its card has none. One picture gets
  * 变体, 喜欢, 聚焦 and 编辑, and ⋯ with the rest, as its right-click menu lists them too (cardActions.tsx); several get
  * the selection bar's actions, a frame the frame bar's. Each ⋯ ends with what plugins place in its menu: `node.bar`,
@@ -15,19 +15,47 @@ import { holds, useStore, type Store } from '../store'
 import { toScreen, type Rect } from './camera'
 import { cardActions, type PictureVerbs } from './cardActions'
 import { IconMenu, MenuAction } from './controls'
+import { toolbarSpot } from './geometry'
 import type { View } from './view'
 
+/** Screen px the toolbar keeps from what is selected. */
+const GAP = 12
+
 /**
- * Holds `children` centred above `box()`, a world box, at their size on screen at any zoom: out of the world, it follows
- * the camera by one transform for each of its moves, reading the box then, as a card's tier may have changed it.
+ * Holds `children` centred above `box()`, the world box of what is selected as drawn, at their size on screen at any
+ * zoom; below it instead when above is out of `room()` or over a card of `others(near)`, the world boxes of the cards
+ * near `near`, and inside `room()`, a screen box, whatever the camera does (`toolbarSpot`). Out of the world, it follows
+ * the camera by one transform for each of its moves, reading the boxes then, as a card's tier may have changed them.
  */
-export function SelectionToolbar({ view, box, children }: { view: View; box: () => Rect | null; children: ReactNode }) {
+export function SelectionToolbar({
+  view,
+  box,
+  others,
+  room,
+  children,
+}: {
+  view: View
+  box: () => Rect | null
+  others: (near: Rect) => Rect[]
+  room: () => Rect
+  children: ReactNode
+}) {
   const ref = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const place = () => {
       const b = box()
-      const at = b && toScreen(view.camera, { x: b.x + b.w / 2, y: b.y })
-      if (at && ref.current) ref.current.style.transform = `translate(${at.x}px, ${at.y}px)`
+      const pill = ref.current?.firstElementChild
+      if (!b || !ref.current || !(pill instanceof HTMLElement)) return
+      const cam = view.camera
+      const corner = toScreen(cam, b)
+      const shown = { ...corner, w: b.w * cam.z, h: b.h * cam.z }
+      const size = { w: pill.offsetWidth, h: pill.offsetHeight }
+      // Where it may go, above or below, in the world, to find the cards it could cover.
+      const reach = (GAP + size.h) / cam.z
+      const near = { x: b.x + b.w / 2 - size.w / 2 / cam.z, y: b.y - reach, w: size.w / cam.z, h: b.h + 2 * reach }
+      const covered = others(near).map((o) => ({ ...toScreen(cam, o), w: o.w * cam.z, h: o.h * cam.z }))
+      const at = toolbarSpot(shown, size, room(), covered, GAP)
+      ref.current.style.transform = `translate(${at.x}px, ${at.y}px)`
     }
     place()
     return view.subscribe(place)
@@ -106,6 +134,7 @@ export function PictureTools({ store, id, verbs }: { store: Store; id: string; v
                 label={a.label}
                 {...(a.hint ? { hint: a.hint } : {})}
                 {...(a.disabled ? { disabled: a.disabled } : {})}
+                {...(a.drag ? { onDrag: a.drag } : {})}
                 onPick={() => {
                   close()
                   a.run(anchor)

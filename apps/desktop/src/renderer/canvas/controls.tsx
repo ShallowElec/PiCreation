@@ -380,6 +380,7 @@ export function MenuAction({
   hint,
   disabled,
   onPick,
+  onDrag,
 }: {
   icon: ReactNode
   label: string
@@ -387,9 +388,25 @@ export function MenuAction({
   /** Why it cannot be picked now; it still shows. */
   disabled?: string
   onPick(): void
+  /** Dragging the row starts this in place of the page's own drag, which would carry only a picture of the row. */
+  onDrag?: () => void
 }) {
   return (
-    <button className="menu-item menu-action" role="menuitem" disabled={!!disabled} title={disabled} onClick={onPick}>
+    <button
+      className="menu-item menu-action"
+      role="menuitem"
+      disabled={!!disabled}
+      title={disabled}
+      onClick={onPick}
+      draggable={!!onDrag}
+      onDragStart={
+        onDrag &&
+        ((e) => {
+          e.preventDefault()
+          onDrag()
+        })
+      }
+    >
       <span className="menu-action-name">
         {icon}
         {label}

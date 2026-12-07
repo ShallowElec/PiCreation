@@ -3,6 +3,7 @@ import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
+import { canDragOut, dragOut } from '../shell'
 import { Store } from '../store'
 import type { MenuEntry } from './AddPanel'
 import { useAdding } from './hooks/useAdding'
@@ -20,6 +21,13 @@ vi.hoisted(() => {
   vi.stubGlobal('innerWidth', 1920)
   vi.stubGlobal('innerHeight', 1080)
 })
+
+// The page as the desktop app's would be once a picture's file can be handed to the system, which a test turns on.
+vi.mock(import('../shell'), async (original) => ({
+  ...(await original()),
+  canDragOut: vi.fn(() => false),
+  dragOut: vi.fn(() => Promise.resolve()),
+}))
 
 const none = () => undefined
 const backend = { models: [], backends: [], runsOn: {} }
@@ -94,4 +102,41 @@ it.each([
   await toolbar.click('更多')
   await toolbar.click(label)
   expect(execute.mock.calls.map(([request]) => request)).toEqual([{ command: 'node.reorder', args: { ids: ['p'], to } }])
+})
+
+/** The right-click menu of the first of `selected`, all of them selected, as the canvas lists it. */
+async function menuOf(store: Store, selected: string[], extra: object = {}): Promise<(MenuEntry | 'line')[]> {
+  const got: { menu?: (MenuEntry | 'line')[] } = {}
+  function Menu() {
+    const verbs = () => ({ variant: none, draw: none })
+    const adding = useAdding({ store, scene: { selected: new Set(selected) }, verbs, ...extra } as unknown as Parameters<
+      typeof useAdding
+    >[0])
+    got.menu = adding.cardEntries(selected[0] ?? '')
+    return null
+  }
+  await mount(<Menu />).settle()
+  return got.menu ?? []
+}
+const entry = (menu: (MenuEntry | 'line')[], label: string) => menu.find((e): e is MenuEntry => e !== 'line' && e.label === label)
+
+it('the right-click menu of several pictures offers 对比, 编组 and what the selection bar’s 交付 does', async () => {
+  const store = page(['view', 'edit', 'run', 'own'], true)
+  const p = store.state.doc.nodes.p!
+  store.set({ doc: { ...store.state.doc, nodes: { p, q: { ...p, id: 'q', position: { x: 400, y: 0 } } } } })
+  const compare = vi.fn()
+  const menu = await menuOf(store, ['p', 'q'], { several: { compare, group: none } })
+  entry(menu, '对比')?.run()
+  const offered = ['对比', '编组', '导出', '预览拼图', '分享', '导出配方'].filter((label) => entry(menu, label))
+  expect({ offered, compared: compare.mock.calls.length }).toEqual({
+    offered: ['对比', '编组', '导出', '预览拼图', '分享', '导出配方'],
+    compared: 1,
+  })
+})
+
+it('the right-click menu of a picture the desktop app can hand out offers 拖出到其他应用, whose drag hands over its file', async () => {
+  vi.mocked(canDragOut).mockReturnValue(true)
+  const menu = await menuOf(page(['view', 'edit', 'run'], true), ['p'])
+  entry(menu, '拖出到其他应用')?.drag?.()
+  expect(vi.mocked(dragOut)).toHaveBeenCalledWith('/projects/sea', `${'a'.repeat(64)}.png`, '灯塔')
 })

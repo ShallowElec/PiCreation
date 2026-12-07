@@ -80,6 +80,8 @@ describe('matchKey', () => {
     ['2 on the number pad in the depth view', press('2', { code: 'Numpad2' }), on('depth'), 'layer'],
     ['2 on the number pad with NumLock off, which types ArrowDown', press('ArrowDown', { code: 'Numpad2' }), on('depth'), 'layerDown'],
     ['Shift+P in the library', press('P', { shiftKey: true }), on('library'), 'library'],
+    ['Mod+] on a selection, which brings it to the front', press(']', MOD), on('canvas', 'selection'), 'toFront'],
+    ['Mod+[ on a selection, which sends it to the back', press('[', MOD), on('canvas', 'selection'), 'toBack'],
     ['[ while editing', press('['), on('canvas', 'selection', 'edit'), 'stepEarlier'],
     ['\\ while editing', press('\\'), on('canvas', 'selection', 'edit'), 'compareStep'],
     ['⌥← while editing, which stays with the camera', press('ArrowLeft', { altKey: true }), on('canvas', 'selection', 'edit'), 'back'],

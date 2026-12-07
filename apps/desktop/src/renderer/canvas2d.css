@@ -362,7 +362,7 @@ body,
 }
 
 /*
- * Under the media: one line of the prompt, 9 + 20 + 10 px and the border, as NodeCard's PROMPT_ROW counts; then, on a
+ * Under the media: one line of the prompt, 9 + 20 + 10 px and the border, as CARD_CHROME (shared/layout.ts) counts; then, on a
  * card worked on, the control row, and on a failed one its reason.
  */
 .card2d-body {
@@ -868,6 +868,20 @@ body,
 
 .card2d-words p.none {
   color: var(--sr-t4);
+}
+
+/* Too far to read, a text's card shows the type's glyph instead, sized by the card's width to read at that zoom. */
+.card2d-kind {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--sr-type-text);
+}
+
+.card2d-kind svg {
+  width: calc(var(--w) / 5);
+  height: calc(var(--w) / 5);
 }
 
 /* The field fills the card, its words where the plain ones were. */
@@ -1549,8 +1563,8 @@ body,
 }
 
 /*
- * The selection toolbar (canvas/SelectionToolbar.tsx): a pill 12 px above what is selected, at its size on screen; the
- * camera moves its anchor, which holds the pill centred above it.
+ * The selection toolbar (canvas/SelectionToolbar.tsx): a pill 12 px above what is selected, or below it, at its size on
+ * screen; the camera moves it by its top-left corner, which the page works out from the pill's size.
  */
 .toolbar2d {
   position: absolute;
@@ -1561,7 +1575,6 @@ body,
 }
 
 .toolbar2d-pill {
-  transform: translate(-50%, calc(-100% - 12px));
   pointer-events: auto;
 }
 
