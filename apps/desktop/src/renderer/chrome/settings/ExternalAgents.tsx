@@ -189,7 +189,7 @@ const CLIENTS = [
     value: 'stdio',
     label: '高级',
     config: 'stdio 配置',
-    note: '供只能启动程序的客户端使用。macOS 应用未移入「应用程序」时路径会变，配置随之失效。',
+    note: '供只能启动程序的客户端和多人共用的电脑使用，不经过本机端口。macOS 应用未移入「应用程序」时路径会变，配置随之失效。',
   },
 ] as const satisfies readonly { value: McpClient; label: string; config: string; note: string }[]
 
@@ -204,7 +204,7 @@ function Created({ name, token, mcp, onDone }: { name: string; token: string; mc
       <Copyable label="访问令牌" text={token} />
       {mcp && (
         <>
-          <Row label="客户端" note="客户端经「设置 › 通用」中的本机端口连接，需保持 PiCreation 运行。">
+          <Row label="客户端" note="客户端经「设置 › 通用」中的本机端口连接，需保持 PiCreation 运行；多人共用的电脑上请用「高级」。">
             <Choice value={client.value} options={[...CLIENTS]} onChange={(v) => setClient(CLIENTS.find((c) => c.value === v) ?? client)} />
           </Row>
           <Copyable label={client.config} note={client.note} text={mcpConfig(client.value, mcp, token)} />

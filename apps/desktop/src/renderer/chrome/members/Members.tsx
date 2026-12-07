@@ -140,7 +140,11 @@ function MemberActions({ m, onReinvite }: { m: MemberInfo; onReinvite(): void })
           <Play playing={false} />
         </IconButton>
       ) : (
-        <IconButton label="停用：退出所有设备，保留文件" small onClick={() => void gateway['members.disable'](m.id).catch(act.failed)}>
+        <IconButton
+          label="停用：退出设备，取消排队任务，保留文件"
+          small
+          onClick={() => void gateway['members.disable'](m.id).catch(act.failed)}
+        >
           <Play playing />
         </IconButton>
       )}

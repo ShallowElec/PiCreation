@@ -109,7 +109,8 @@ it('the tabs count the plugins installed and those the catalog offers, and 外�
 })
 
 it.each<[string, Partial<PluginInfo>, string[]]>([
-  ['crashed', { state: 'crashed', restartIn: 2_000 }, ['2 秒后重启']],
+  ['crashed', { state: 'crashed', restartIn: 2_000 }, ['已崩溃，2 秒后重启']],
+  ['struck off after its crashes', { state: 'struck' }, ['多次崩溃', '插件进程多次崩溃，已停止运行']],
   ['blocked', { state: 'blocked', reason: '会删除文件' }, ['已封禁', '会删除文件']],
   ['failed', { state: 'failed', reason: 'this plugin always fails' }, ['启动失败', 'this plugin always fails']],
 ])('a plugin %s says so in its row, and why', async (_, patch, said) => {

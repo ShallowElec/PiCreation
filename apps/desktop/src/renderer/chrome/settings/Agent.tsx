@@ -12,7 +12,7 @@ import { Chip, Choice, MenuItem } from '../../canvas/controls'
 import { isEnter } from '../../keys'
 import type { Store } from '../../store'
 import { SearchField } from '../../ui/inputs'
-import { Chip as Tag } from '../../ui/labels'
+import { Status, Chip as Tag } from '../../ui/labels'
 import { Group, Row, Setting, typedAmount, usePreferences } from './primitives'
 
 /**
@@ -73,8 +73,13 @@ export function modelNote(providers: readonly AgentProvider[], prefs: AgentPrefe
   if (inUse === undefined)
     return prefs.provider === null ? '登录一个提供方后即可选择模型。' : `提供方 ${prefs.provider} 不可用，改选其他提供方或「自动」。`
   if (inUse.loggedIn === null) return `${inUse.name} 尚未登录，登录后即可使用。`
+  if (noLatest(inUse, prefs)) return '列表中没有可作为最新的模型，对话会失败。请从列表中选一个模型。'
   return '选最新时，提供方推出新版本后自动改用新版本。'
 }
+
+/** Whether a turn would ask for the newest model while the provider's list has none: the kernel then fails the turn. */
+const noLatest = (provider: AgentProvider, prefs: AgentPreferences): boolean =>
+  provider.latest === null && (prefs.provider === null || prefs.model === null)
 
 /** The model a turn would use, as its chip reads: the one chosen, or the newest with the id that resolves to. */
 export function modelLabel(provider: AgentProvider, prefs: AgentPreferences): string {
@@ -89,7 +94,7 @@ const EFFORT = [
   { value: 'high', label: '高' },
 ]
 
-const TIERS = '查看与修改直接执行；超预算花费、删除、安装插件先询问；导出密钥与改权限禁止。'
+const TIERS = '查看与修改直接执行；超预算花费、删除、安装 Agent 编写的平台插件先询问；导出密钥、安装其他插件、改权限禁止。'
 
 export function Agent({ store }: { store: Store }) {
   const [preferences, save] = usePreferences(store)
@@ -183,6 +188,7 @@ export function Agent({ store }: { store: Store }) {
               )}
             </Chip>
           )}
+          {inUse && noLatest(inUse, prefs) && <Status tone="warn">无匹配模型</Status>}
         </Setting>
         <Setting store={store} id="effort">
           <Choice

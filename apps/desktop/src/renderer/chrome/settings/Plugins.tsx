@@ -28,8 +28,9 @@ export const PLUGIN_STATE: Record<PluginInfo['state'], string> = {
   starting: '启动中',
   active: '运行中',
   failed: '启动失败',
-  crashed: '重启中',
-  struck: '已停用',
+  crashed: '已崩溃',
+  // Not 已停用 as for `off`: its switch stays on, so the pill names what stopped it.
+  struck: '多次崩溃',
   off: '已停用',
   idle: '无需运行',
   blocked: '已封禁',
@@ -70,12 +71,18 @@ const troubled = (p: PluginInfo) => p.repair !== undefined || BAD.has(p.state)
 /** Where an installed plugin stands, as its state pill says it. */
 function stateText(p: Pick<PluginInfo, 'state' | 'restartIn' | 'repair'>): string {
   if (p.repair) return '待修复'
-  if (p.state === 'crashed' && p.restartIn !== undefined) return `${Math.ceil(p.restartIn / 1000)} 秒后重启`
+  if (p.state === 'crashed' && p.restartIn !== undefined) return `已崩溃，${Math.ceil(p.restartIn / 1000)} 秒后重启`
   return PLUGIN_STATE[p.state]
 }
 
-/** Why it does not run as it should, under its state: for a provider an agent wrote, what the platform said last. */
-const whyText = (p: PluginInfo): string | undefined => (p.repair ? p.repair.errors.at(-1) : p.reason)
+/**
+ * Why it does not run as it should, under its state: for a provider an agent wrote, what the platform said last. The
+ * kernel gives no reason for a plugin struck off after its crashes, so the row says it and how to try again.
+ */
+const whyText = (p: PluginInfo): string | undefined =>
+  p.repair
+    ? p.repair.errors.at(-1)
+    : (p.reason ?? (p.state === 'struck' ? '插件进程多次崩溃，已停止运行。关闭后重新启用即可重试。' : undefined))
 
 /**
  * The catalog as the kernel has it, asked again whenever the plugins change, since what is installed decides what it

@@ -92,6 +92,12 @@ it.each<[string, string | null, AgentProvider[], string]>([
     '提供方 gone 不可用，改选其他提供方或「自动」。',
   ],
   ['how the newest follows new versions', null, [provider('a', { loggedIn: 'oauth' })], '选最新时，提供方推出新版本后自动改用新版本。'],
+  [
+    'that a turn fails while the list has no newest',
+    null,
+    [provider('a', { loggedIn: 'oauth', latest: null })],
+    '列表中没有可作为最新的模型，对话会失败。请从列表中选一个模型。',
+  ],
 ])('tells in the model note %s', (_, chosen, providers, text) => {
   expect(modelNote(providers, prefs({ provider: chosen }))).toBe(text)
 })
