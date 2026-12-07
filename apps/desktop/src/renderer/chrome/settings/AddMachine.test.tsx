@@ -101,7 +101,7 @@ function adding() {
     await shown.click('指纹和服务商页面上的一致')
     await shown.click('信任并连接')
   }
-  return { shown, calls, command, trust, done }
+  return { shown, calls, command, trust, done, store }
 }
 
 it('Escape on 添加机器 goes back to 引擎与平台, as its ‹ does, and leaves the place to the next Escape', async () => {
@@ -115,6 +115,28 @@ it('Escape on 添加机器 goes back to 引擎与平台, as its ‹ does, and le
   } finally {
     place()
   }
+})
+
+it('what was typed is there again on coming back after Escape, and 取消 clears it', async () => {
+  const { shown, calls, command, done, store } = adding()
+  await shown.type('比如：A6000 租用', 'A6000')
+  await command(COMMAND)
+  await shown.settle(() => [...keys].forEach((listener) => listener({ key: 'Escape' })))
+  // As 引擎与平台 draws the page again for its 添加机器.
+  const back = async () => {
+    shown.show(null)
+    shown.show(<AddMachine store={store} onDone={done} />)
+    await shown.settle()
+    await shown.settle(() => vi.advanceTimersByTime(600))
+  }
+  await back()
+  expect(shown.text()).toContain('SHA256:pinnedkey')
+  expect(calls.scan).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'A6000', host: TARGET.host }))
+  await shown.click('取消')
+  calls.scan.mockClear()
+  await back()
+  expect(shown.text()).not.toContain('gpu.example.com')
+  expect(calls.scan).not.toHaveBeenCalled()
 })
 
 it('keeps the host keys read when an edit of the command reaches the same machine', async () => {
