@@ -49,14 +49,15 @@ export const receiptCounts = ({ created, changed, generated }: ReceiptCounts): [
   ).filter(([, count]) => count > 0)
 
 /**
- * A running turn's spend against its caps, each a figure of its own with the tip that says what it measures: its model
- * calls against the turn cap, and with a plan approved, everything it spent in the plan's currency against the plan's cap.
+ * A running turn's spend against its caps, each a figure of its own with the label that tells it from the other and the
+ * tip that says what it measures: its model calls against the turn cap, and with a plan approved, everything it spent in
+ * the plan's currency against the plan's cap.
  */
-export function spendTexts({ model, plan, spent }: Pick<AgentTurn, 'model' | 'plan' | 'spent'>): { tip: string; text: string }[] {
-  const models = { tip: '这一轮模型的花费 / 每轮上限', text: `${money(model.spent)} / ${money(model.cap)}` }
+export function spendTexts({ model, plan, spent }: Pick<AgentTurn, 'model' | 'plan' | 'spent'>): { label: string; tip: string; text: string }[] {
+  const models = { label: '模型', tip: '这一轮模型的花费 / 每轮上限', text: `${money(model.spent)} / ${money(model.cap)}` }
   if (!plan) return [models]
   const inPlan = spent.filter((c) => c.currency === plan.currency).reduce((sum, c) => sum + c.amount, 0)
-  return [models, { tip: '计划内的花费 / 计划上限', text: `${money({ amount: inPlan, currency: plan.currency })} / ${money(plan)}` }]
+  return [models, { label: '计划', tip: '计划内的花费 / 计划上限', text: `${money({ amount: inPlan, currency: plan.currency })} / ${money(plan)}` }]
 }
 
 /**

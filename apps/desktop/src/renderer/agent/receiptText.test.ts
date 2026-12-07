@@ -73,14 +73,17 @@ it.each([
 })
 
 it.each([
-  ['the model calls against the turn cap', {}, ['US$0.42 / US$1.00']],
+  ['the model calls against the turn cap', {}, [['模型', 'US$0.42 / US$1.00']]],
   [
-    'and with a plan, what was spent in its currency against it, as a figure of its own',
+    'and with a plan, what was spent in its currency against it, as a labelled figure of its own',
     { plan: cny(5), spent: [usd(0.42), cny(2.1)] },
-    ['US$0.42 / US$1.00', '¥2.10 / ¥5.00'],
+    [
+      ['模型', 'US$0.42 / US$1.00'],
+      ['计划', '¥2.10 / ¥5.00'],
+    ],
   ],
-])('spendTexts gives %s', (_, turn, texts) => {
-  expect(spendTexts({ model: { spent: usd(0.42), cap: usd(1) }, spent: [usd(0.42)], ...turn }).map((s) => s.text)).toEqual(texts)
+])('spendTexts gives %s', (_, turn, figures) => {
+  expect(spendTexts({ model: { spent: usd(0.42), cap: usd(1) }, spent: [usd(0.42)], ...turn }).map((s) => [s.label, s.text])).toEqual(figures)
 })
 
 describe('shownReceipt', () => {

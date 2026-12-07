@@ -13,6 +13,7 @@ import { isEnter } from '../keys'
 import { duration } from '../motion'
 import { placeAt } from '../places/places'
 import { useStore, type Store } from '../store'
+import { Stat } from '../ui/labels'
 import { ReceiptCard } from './Receipt'
 import { shownReceipt, spendTexts, walk } from './receiptText'
 
@@ -115,9 +116,11 @@ export function PromptLine({
           {running && (
             <>
               <span className="agent-status">{running.status}</span>
-              {spendTexts(running).map(({ tip, text }) => (
-                <span key={tip} className="agent-spend" data-tip={tip}>
-                  {text}
+              {spendTexts(running).map(({ label, tip, text }) => (
+                <span key={label} className="agent-spend" data-tip={tip}>
+                  <Stat label={label} mono>
+                    {text}
+                  </Stat>
                 </span>
               ))}
               <button className="pill" onClick={() => void api.agentAbort().catch(act.failed)}>

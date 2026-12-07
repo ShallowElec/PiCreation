@@ -1413,6 +1413,18 @@ input.number {
   font-variant-numeric: tabular-nums;
 }
 
+/* The line is one row high, so each figure's label sits before it rather than above it. */
+.agent-spend .ui-stat {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.agent-spend .ui-stat-value {
+  color: var(--sr-t3);
+  font-size: 12.5px;
+}
+
 .agent-line .pill {
   flex: none;
   padding: 5px 12px;
