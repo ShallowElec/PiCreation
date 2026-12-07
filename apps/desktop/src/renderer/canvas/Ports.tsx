@@ -5,7 +5,7 @@
 import { modelBlocker, PROMPT, socketsFor, type Socket } from '@picreation/kernel/shared/image'
 import type { MediaKind } from '@picreation/plugin-api'
 import { roleHue } from '@picreation/kernel/shared/roles'
-import { useCallback, useLayoutEffect, useRef, useSyncExternalStore, type CSSProperties, type PointerEvent } from 'react'
+import { useCallback, useLayoutEffect, useRef, useSyncExternalStore, type CSSProperties } from 'react'
 import { Models, Pick, Plus, Unlink } from '../icons'
 import { useStore, type Store } from '../store'
 import { inside } from './AddPanel'
@@ -28,11 +28,10 @@ function PortTitle({ role }: { role: Socket }) {
 }
 
 /**
- * Where the name tag of the port the pointer comes onto slides out: left of it, unless another card is drawn there, as a
- * card feeding it from close by is; then right, over the port's own card, rather than over a card it does not belong to.
+ * Where the name tag of `port` slides out as it shows: left of it, unless another card is drawn there, as a card feeding
+ * it from close by is; then right, over the port's own card, rather than over a card it does not belong to.
  */
-function placeTag(e: PointerEvent<HTMLElement>) {
-  const port = e.currentTarget
+function placeTag(port: HTMLElement) {
   port.classList.remove('right')
   const tag = port.querySelector('.port2d-tag')?.getBoundingClientRect()
   if (!tag?.width) return
@@ -77,6 +76,17 @@ export function InputPorts({
   ).split('\n')
   const inputs = readInputs(wired)
   const lit = takes?.split(' ') ?? []
+  // A tag shows on hover, which placeTag follows as the pointer comes on, and while a wire or file snaps to its port,
+  // which comes with no pointer over it, as the canvas holds the pointer through the drag. A new class list also drops
+  // the side a hover chose. So each port showing its tag is placed again whenever the ports are drawn.
+  const shown = useRef(new Map<Socket, HTMLElement>())
+  useLayoutEffect(() => {
+    for (const port of shown.current.values()) if (port.matches(':hover, .target')) placeTag(port)
+  })
+  const keep = (role: Socket) => (el: HTMLElement | null) => {
+    if (el) shown.current.set(role, el)
+    else shown.current.delete(role)
+  }
   return ports.map((role, i) => {
     const edges = inputs.get(role) ?? []
     const why = (drop?.zone === role && drop.blockers[role]) || refused[i]
@@ -94,7 +104,14 @@ export function InputPorts({
     if (edges.length)
       return (
         // Pressed, the port picks up the end of its last line, to take it to another port or off into empty canvas.
-        <span key={role} className={className} style={style} data-edge-end={edges.at(-1)} onPointerEnter={placeTag}>
+        <span
+          key={role}
+          ref={keep(role)}
+          className={className}
+          style={style}
+          data-edge-end={edges.at(-1)}
+          onPointerEnter={(e) => placeTag(e.currentTarget)}
+        >
           {portName[role][0]}
           {edges.length > 1 && <sup>{edges.length}</sup>}
           {tag}
@@ -106,8 +123,9 @@ export function InputPorts({
         className={className}
         style={style}
         data-port-in={role}
+        ref={keep(role)}
         aria-label={`${portName[role]}：未连接`}
-        onPointerEnter={placeTag}
+        onPointerEnter={(e) => placeTag(e.currentTarget)}
       >
         {portName[role][0]}
         {tag}
