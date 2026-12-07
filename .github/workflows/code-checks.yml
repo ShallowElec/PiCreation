@@ -39,7 +39,8 @@ jobs:
   e2e:
     name: E2E
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # The suite's own run is 9-14 minutes on a hosted runner; 15 left no room for install, build and a slow runner.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
