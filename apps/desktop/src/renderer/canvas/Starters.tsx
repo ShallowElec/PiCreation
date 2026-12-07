@@ -28,6 +28,7 @@ const sampleShipped = () =>
 
 export function Starters({ store, pick, add }: { store: Store; pick(row: AddRow): void; add(at: Point): void }) {
   const backend = useStore(store, (s) => s.backend)
+  const doc = useStore(store, (s) => s.doc)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   // The sample board opens as a project of one's own, which an editor of someone else's projects may not make.
   const mayOwn = useStore(store, (s) => holds(s, 'own'))
@@ -48,7 +49,7 @@ export function Starters({ store, pick, add }: { store: Store; pick(row: AddRow)
     <div className="starters" role="region" aria-label="从这里开始">
       <h2>从这里开始</h2>
       <div className="starter-cards">
-        {starterRows(backend).map((row) => {
+        {starterRows({ backend, doc }).map((row) => {
           const Tile = TILES[row.tile]
           return (
             <button
@@ -61,8 +62,10 @@ export function Starters({ store, pick, add }: { store: Store; pick(row: AddRow)
               <span className="add-tile">
                 <Tile />
               </span>
-              <span className="starter-name">{row.name}</span>
-              {row.disabled && <small>{row.disabled}</small>}
+              <span className="starter-text">
+                <span className="starter-name">{row.name}</span>
+                {row.disabled && <small>{row.disabled}</small>}
+              </span>
             </button>
           )
         })}

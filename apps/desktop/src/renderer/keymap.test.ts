@@ -3,7 +3,7 @@ import { KINDS, when, type Contributes, type Kind } from '@picreation/plugin-api
 import type { Contribution } from '@picreation/kernel/shared/api'
 import { APP_COMMANDS, APP_KEYBINDINGS } from '@picreation/kernel/shared/appContributions'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
-import { chordOf, CONTEXT_PRIORITY, holderOf, keymapOf, matchKey, withKeys, type KeyBinding } from './keymap'
+import { chordOf, chordText, CONTEXT_PRIORITY, holderOf, keymapOf, matchKey, withKeys, type KeyBinding } from './keymap'
 import { EVERY_CONTEXT } from './registry'
 
 // The registry's store reads the page's window and location at import, which unit tests do not have.
@@ -180,5 +180,22 @@ describe('changing a chord', () => {
     ['none for the command’s own chord', 'minimap', 'M', undefined],
   ])('a chord a command would take is held by %s', (_, command, chord, holder) => {
     expect(holderOf(APP_KEYS, command, chord, EVERY_CONTEXT)?.label).toBe(holder)
+  })
+})
+
+describe('writing a chord', () => {
+  it.each<[string, boolean, string]>([
+    ['Shift+T', true, '⇧T'],
+    ['Shift+T', false, 'Shift+T'],
+    ['Shift+Mod+G', true, '⇧⌘G'],
+    ['Shift+Mod+G', false, 'Ctrl+Shift+G'],
+    ['Alt+ArrowLeft', true, '⌥←'],
+    ['Alt+ArrowLeft', false, 'Alt+←'],
+    ['Mod+0', true, '⌘0'],
+    ['Mod+0', false, 'Ctrl+0'],
+    ['Mod++', false, 'Ctrl++'],
+    ['Escape', false, 'Esc'],
+  ])('writes %s in one notation (on a Mac: %s) as %s', (chord, mac, text) => {
+    expect(chordText(chord, mac)).toBe(text)
   })
 })

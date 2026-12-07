@@ -152,7 +152,7 @@ it.each([
   const several = { compare: none, group: none }
   const menu = await menuOf(store, ['p', 'q'], { several })
   const items = ['p', 'q'].map((id) => ({ id, rect: { x: 0, y: 0, w: 1, h: 1 } }))
-  const bar = mount(<SelectionBar store={store} items={items} several={several} onTidy={none} />)
+  const bar = mount(<SelectionBar store={store} items={items} label="已选 2 张" several={several} onTidy={none} />)
   const before = bar.said()
   await bar.click('导出')
   // A row reads out as its label, then its key.

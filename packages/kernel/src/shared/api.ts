@@ -634,6 +634,12 @@ export interface Update {
   history: History
 }
 
+/**
+ * Whether the open project's changes are in its file: being written, written, or the last write failed, with why. Sent
+ * as it changes, so a burst of changes is one `saving` and one outcome.
+ */
+export type SaveState = { state: 'saving' | 'saved' } | { state: 'failed'; reason: string }
+
 /** A page is always the person at the keyboard; the kernel fills in the actor. */
 export type Request = Omit<Invocation, 'actor' | 'turn' | 'account'>
 
@@ -726,6 +732,7 @@ export const EVENTS = {
   /** The built-in agent's providers, turns under way and receipts, after any of them changed. */
   agent: person<AgentState>('edit'),
   update: project<Update>('view'),
+  save: project<SaveState>('view'),
   runs: project<RunState[]>('view'),
   /** What the open project's calls to language models have cost, per currency, after another was recorded. */
   llmSpent: person<Cost[]>('view'),

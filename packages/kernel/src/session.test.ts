@@ -6,7 +6,7 @@ import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import type { Cost, EditStepContribution, JobState, ModelEntry, ModelRef, StepMade } from '@picreation/plugin-api'
-import type { RunState } from './shared/api'
+import type { RunState, SaveState } from './shared/api'
 import { VIEW } from './shared/savedView'
 import { TEXT } from './shared/text'
 import { freshness, IMAGE, projectCost, readImage, shownResult, stepChain, type ImageParams, type Offering } from './shared/image'
@@ -198,6 +198,8 @@ async function open(types: NodeTypeDef[] = APP_NODE_TYPES, using = backends, acc
   const reported: RunState[][] = []
   /** What calls to language models cost, as the session told the pages each time. */
   const llm: Cost[][] = []
+  /** What the session told the pages of saving the project, oldest first. */
+  const saves: SaveState[] = []
   const waiting: (() => void)[] = []
   const busy = () => runs.some((r) => r.state !== 'failed')
   const grants = new Grants()
@@ -212,6 +214,7 @@ async function open(types: NodeTypeDef[] = APP_NODE_TYPES, using = backends, acc
         if (!busy()) waiting.splice(0).forEach((resolve) => resolve())
       },
       llmSpent: (total) => llm.push(total),
+      save: (state) => saves.push(state),
       error: (e) => {
         throw e
       },
@@ -235,10 +238,19 @@ async function open(types: NodeTypeDef[] = APP_NODE_TYPES, using = backends, acc
   }
   /** Resolves once no run is queued or running. */
   const idle = () => (busy() ? new Promise<void>((resolve) => waiting.push(resolve)) : Promise.resolve())
-  return { session, create, idle, runs: () => runs, reported, grants, llm }
+  return { session, create, idle, runs: () => runs, reported, grants, llm, saves }
 }
 
 describe('Session', () => {
+  it('tells the pages a burst of changes is being saved, then once that the file has them all', async () => {
+    const { session, create, saves } = await open()
+    create(params())
+    create(params({ prompt: '海边' }))
+    await session.flush()
+    expect(saves).toEqual([{ state: 'saving' }, { state: 'saved' }])
+    expect(JSON.parse(await readFile(join(dir, 'project.json'), 'utf8')).document.nodes).toEqual(session.bus.document.nodes)
+  })
+
   it('lets an agent delete a picture only with a grant the kernel issued for it', async () => {
     const { session, create, grants } = await open()
     const id = create(params())

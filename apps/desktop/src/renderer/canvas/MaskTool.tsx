@@ -21,6 +21,7 @@ import * as act from '../actions'
 import { reason } from '../actions/commands'
 import { api } from '../bridge'
 import { Lasso, ObjectSelect, Pencil } from '../icons'
+import { chordText } from '../keymap'
 import { Field, Slider } from './controls'
 
 export type MaskMode = 'brush' | 'lasso' | 'object'
@@ -334,7 +335,7 @@ export function MaskTool({
 
 const MODES: { mode: MaskMode; label: string; tip: string; icon: ReactNode }[] = [
   { mode: 'brush', label: '画笔', tip: '画笔 B（Alt 擦除）', icon: <Pencil /> },
-  { mode: 'lasso', label: '套索', tip: '套索 ⇧L（Alt 减选）', icon: <Lasso /> },
+  { mode: 'lasso', label: '套索', tip: `套索 ${chordText('Shift+L')}（Alt 减选）`, icon: <Lasso /> },
   { mode: 'object', label: '选择对象', tip: '选择对象 O（Alt 排除）', icon: <ObjectSelect /> },
 ]
 

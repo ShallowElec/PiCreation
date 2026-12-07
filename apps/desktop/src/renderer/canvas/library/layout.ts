@@ -75,6 +75,13 @@ export function islandsOf(summaries: readonly ProjectSummary[], current: Project
   ]
 }
 
+/** The place after the last of `islands`, laid out by `islandsOf`, where the library offers to make a new project. */
+export function spareIsland(islands: readonly Island[]): Placed {
+  const others = islands.length - 1
+  const cell = cells(others + 1)[others] ?? { x: 0, y: 0 }
+  return newIsland({ x: cell.x * PITCH, y: cell.y * PITCH })
+}
+
 /**
  * The library camera that shows `island` where `camera` shows its project: a point of the project is on the same pixel
  * through either, so the canvas can trade one for the other between two frames.

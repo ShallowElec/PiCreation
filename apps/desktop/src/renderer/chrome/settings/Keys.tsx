@@ -72,7 +72,7 @@ export function Keys({ store }: { store: Store }) {
     ...keymap.map((b): Shortcut => ({
       label: b.label,
       group: b.group ?? plugins.find((p) => p.id === b.plugin)?.name ?? b.plugin,
-      keys: b.keys.map(chordText),
+      keys: b.keys.map((k) => chordText(k)),
       binding: b,
     })),
     ...GESTURES,

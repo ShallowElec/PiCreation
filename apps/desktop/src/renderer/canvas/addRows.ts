@@ -6,7 +6,7 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import { stepKind, when, type MediaKind, type WhenContext } from '@picreation/plugin-api'
-import { thumbUrl, type BackendInfo, type Contribution } from '@picreation/kernel/shared/api'
+import { thumbUrl, type BackendInfo, type BackendModel, type Contribution } from '@picreation/kernel/shared/api'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
 import {
   canMake,
@@ -83,7 +83,7 @@ export interface AddRow {
   section: Exclude<Section, 'recent'>
   name: string
   /** What its tile is tinted and drawn as. */
-  tile: 'image' | 'video' | 'text' | 'frame' | 'plugin' | 'step' | 'command' | 'paste'
+  tile: 'image' | 'video' | 'text' | 'frame' | 'plugin' | 'step' | 'command' | 'paste' | 'import'
   /** The chip besides 全部 that lists it, if any. */
   category?: Category
   /** Its key, at the right. */
@@ -116,10 +116,17 @@ export interface AddSources {
   query: string
   /** The role a wire let go on empty canvas feeds the new picture in, from the panel's row of roles. */
   role: Role
+  /** The model a new picture starts with (`newPictureRecipe`), whose facts 新建图片's card shows; empty with none. */
+  model: string
   now: number
   /** Why 粘贴 cannot read the clipboard on this page; undefined when it can. */
   pasteBlocked?: string
 }
+
+/** What the rows of the models a new node starts with read: the models there are and the runs the project made. */
+type Project = Pick<AddSources, 'backend' | 'doc'>
+
+const TEXT_TO_IMAGE = '从提示词生成图片'
 
 /** How many pictures on the canvas it lists at most. */
 const PICTURES = 8
@@ -147,7 +154,7 @@ export function addRows(s: AddSources): AddRow[] {
   const pictures = pictureRows(s)
   if (!mayEdit) return [...(from.from === 'canvas' ? [...topRows(s), ...commandRows(s)] : []), ...pictures]
   if (from.from === 'input') {
-    return [imageRow('生成一张新图片，接到这里'), importRow, ...pictures]
+    return [imageRow({ text: '生成一张新图片，接到这里' }), importRow, ...pictures]
   }
   const source = from.from === 'output' ? readImage(s.doc.nodes[from.node]) : null
   // A video feeds nothing a picture takes; only the steps that edit it apply to it.
@@ -161,21 +168,21 @@ export function addRows(s: AddSources): AddRow[] {
   ]
 }
 
-const imageRow = (text: string): AddRow => ({
+const imageRow = (about: AddRow['about']): AddRow => ({
   key: 'node:image',
   section: 'nodes',
   name: '新建图片',
   tile: 'image',
   category: 'image',
   action: { do: 'picture', output: 'image' },
-  about: { text },
+  about,
 })
 
 const importRow: AddRow = {
   key: 'node:import',
   section: 'nodes',
   name: '导入图片…',
-  tile: 'image',
+  tile: 'import',
   category: 'image',
   action: { do: 'import' },
   about: { text: '从电脑里选图片或视频放到画布上' },
@@ -209,8 +216,8 @@ function topRows(s: AddSources): AddRow[] {
 const videoModel = (backend: BackendInfo): string | undefined => runnableModels(backend).find((m) => canMake(backend, m.id, 'video'))?.id
 
 /** A new video, with a model that makes videos; it says why it cannot be added while none can run. */
-function videoRow(backend: BackendInfo): AddRow {
-  const video = videoModel(backend)
+function videoRow(s: Project): AddRow {
+  const video = videoModel(s.backend)
   return {
     key: 'node:video',
     section: 'nodes',
@@ -219,7 +226,7 @@ function videoRow(backend: BackendInfo): AddRow {
     category: 'video',
     ...(video ? {} : { disabled: blockedTip('uninstalled', '没有能生成视频的模型') }),
     action: { do: 'picture', output: 'video', ...(video ? { model: video } : {}) },
-    about: { text: '从提示词或图片生成视频' },
+    about: startsWith(s, video, '从提示词或图片生成视频'),
   }
 }
 
@@ -234,13 +241,13 @@ const textRow: AddRow = {
 }
 
 /** What the empty canvas's starters add (Starters.tsx), as the panel's rows of the same names do. */
-export const starterRows = (backend: BackendInfo): AddRow[] => [imageRow('从提示词生成图片'), videoRow(backend), textRow, importRow]
+export const starterRows = (s: Project): AddRow[] => [imageRow({ text: TEXT_TO_IMAGE }), videoRow(s), textRow, importRow]
 
 function nodeRows(s: AddSources): AddRow[] {
   const plugins = s.entries.filter((e): e is Contribution<'nodeTypes'> => e.kind === 'nodeTypes' && e.enabled && e.plugin !== APP)
   return [
-    imageRow('从提示词生成图片'),
-    videoRow(s.backend),
+    imageRow(startsWith(s, s.model, TEXT_TO_IMAGE)),
+    videoRow(s),
     // A wire's picture feeds a picture; a text, a frame, a file or a plugin's node takes no wire.
     ...(s.from.from === 'output'
       ? []
@@ -249,7 +256,7 @@ function nodeRows(s: AddSources): AddRow[] {
           {
             key: 'node:frame',
             section: 'nodes',
-            name: '画框',
+            name: '新建画框',
             tile: 'frame',
             action: { do: 'frame' },
             about: { text: '把几张图片框在一起，一起移动和整理' },
@@ -268,9 +275,39 @@ function nodeRows(s: AddSources): AddRow[] {
   ]
 }
 
-function modelRows(s: AddSources): AddRow[] {
-  const { backend, doc, from } = s
+/**
+ * What a row that starts a picture with model `m` shows of it: where it runs, as an icon, and on the card what it can
+ * do, where it runs, and its price or about how long a run takes, from the project's own runs when its backend does
+ * not say.
+ */
+function modelFacts(s: Project, m: BackendModel): Pick<AddRow, 'runsOn'> & { about: AddRow['about'] } {
+  const { backend, doc } = s
   const results = Object.values(doc.nodes).flatMap((n) => readImage(n)?.results ?? [])
+  const at = placeOf(backend, m.id)
+  const where = at === undefined ? undefined : backend.backends.find((b) => b.id === at)
+  const here = backend.models.find((x) => x.id === m.id && x.backend === at) ?? m
+  const price = here.prices?.[0]
+  const seconds = runSeconds(here, results)
+  return {
+    // Where it runs is never guessed: with no place chosen yet, no icon, and the card says it is chosen on first use.
+    ...(where ? { runsOn: where.machine ? 'machine' : where.cloud ? 'cloud' : 'local' } : {}),
+    about: {
+      tags: capabilityTags(m.capabilities),
+      place: where?.name ?? '第一次用时选择',
+      ...(price ? { cost: priceText(price) } : {}),
+      ...(seconds === undefined ? {} : { seconds }),
+    },
+  }
+}
+
+/** The card's facts of the model a new picture or video starts with, beside `text`; `text` alone when none can run. */
+function startsWith(s: Project, model: string | undefined, text: string): AddRow['about'] {
+  const m = runnableModels(s.backend).find((x) => x.id === model)
+  return { text, ...(m ? modelFacts(s, m).about : {}) }
+}
+
+function modelRows(s: AddSources): AddRow[] {
+  const { backend, from } = s
   const seen = new Set<string>()
   return runnableModels(backend).flatMap((m): AddRow[] => {
     if (seen.has(m.id)) return []
@@ -280,11 +317,7 @@ function modelRows(s: AddSources): AddRow[] {
     if (!output) return []
     // From a wire, only a model that takes the picture in the role asked for.
     if (from.from === 'output' && modelBlocker(backend, m.id, [roleOn(output, s.role)])) return []
-    const at = placeOf(backend, m.id)
-    const where = at === undefined ? undefined : backend.backends.find((b) => b.id === at)
-    const here = backend.models.find((x) => x.id === m.id && x.backend === at) ?? m
-    const price = here.prices?.[0]
-    const seconds = runSeconds(here, results)
+    const { runsOn, about } = modelFacts(s, m)
     return [
       {
         key: `model:${m.id}`,
@@ -292,16 +325,9 @@ function modelRows(s: AddSources): AddRow[] {
         name: m.name,
         tile: output,
         category: output,
-        // Where it runs is never guessed: with no place chosen yet, no icon, and the card says it is chosen on first use.
-        ...(where ? { runsOn: where.machine ? 'machine' : where.cloud ? 'cloud' : 'local' } : {}),
+        ...(runsOn ? { runsOn } : {}),
         action: { do: 'picture', output, model: m.id },
-        about: {
-          ...(m.note ? { text: m.note } : {}),
-          tags: capabilityTags(m.capabilities),
-          place: where?.name ?? '第一次用时选择',
-          ...(price ? { cost: priceText(price) } : {}),
-          ...(seconds === undefined ? {} : { seconds }),
-        },
+        about: { ...(m.note ? { text: m.note } : {}), ...about },
       },
     ]
   })

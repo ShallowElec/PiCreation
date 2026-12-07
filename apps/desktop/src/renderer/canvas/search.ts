@@ -15,8 +15,8 @@ export interface Hit {
   /** The result that matched best; absent when it was the picture's own recipe. */
   result?: number
   score: number
-  /** Where it matched, as the list of hits says it: `描述：…海边的灯塔…`. */
-  why: string
+  /** Each way it matched, as the list of hits shows them, one chip each: `提示词：…海边的灯塔…`, `种子：41`. */
+  why: string[]
 }
 
 type Filter =
@@ -165,7 +165,7 @@ function meet(
   facet: Facet,
   query: ReturnType<typeof parse>,
   modelName: (id: string) => string,
-): { score: number; why: string } | null {
+): { score: number; why: string[] } | null {
   const why: string[] = []
   let score = 0
   for (const [i, word] of query.words.entries()) {
@@ -196,7 +196,7 @@ function meet(
       why.push(`日期：${when(at)}`)
     }
   }
-  return { score, why: why.join(' · ') }
+  return { score, why }
 }
 
 /**
@@ -221,7 +221,7 @@ export function search(
     if (!p) continue
     // Of equally good matches, the result the picture shows, then the newest.
     const rank = (f: Facet, score: number) => [score, f.result === p.current ? 1 : 0, f.at ?? -1] as const
-    let best: { facet: Facet; score: number; why: string } | null = null
+    let best: { facet: Facet; score: number; why: string[] } | null = null
     for (const facet of facets(ctx.doc, node.id, p)) {
       const met = meet(p.name, facet, parsed, modelName)
       if (met && (!best || ahead(rank(facet, met.score), rank(best.facet, best.score)))) best = { facet, ...met }

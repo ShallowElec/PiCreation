@@ -1412,6 +1412,15 @@ body,
   white-space: nowrap;
 }
 
+/* Room round the save dot, so its tip comes up without aiming at 8 px. */
+.save-dot {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+}
+
 .project-cluster input.rename {
   width: 14em;
   padding: 4px 8px;
@@ -1567,15 +1576,13 @@ body,
   gap: 16px;
 }
 
+/* Each starter as large as what it holds: its tile beside its name, and why it cannot be used under the name. */
 .starter {
   box-sizing: border-box;
   display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  align-items: flex-start;
-  width: 180px;
-  height: 120px;
-  padding: 12px;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px 10px 10px;
   border: 1px solid var(--sr-field);
   border-radius: 14px;
   background: var(--sr-card);
@@ -1604,6 +1611,12 @@ body,
 .starter .add-tile svg {
   width: 18px;
   height: 18px;
+}
+
+.starter-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .starter small {
@@ -1646,7 +1659,7 @@ body,
   color: var(--sr-t4);
 }
 
-/* On a phone or in a short window: smaller cards, two to a row on a phone, so the starters keep to the middle. */
+/* On a phone or in a short window: smaller cards and gaps, so the starters keep to the middle. */
 @media (width < 640px), (height < 500px) {
   .starters,
   .starter-cards {
@@ -1658,9 +1671,8 @@ body,
   }
 
   .starter {
-    width: 120px;
-    height: 72px;
-    padding: 10px;
+    gap: 8px;
+    padding: 8px 12px 8px 8px;
   }
 
   .starter .add-tile {
@@ -2657,7 +2669,8 @@ body,
   color: var(--sr-t2);
 }
 
-.tile-image .add-tile {
+.tile-image .add-tile,
+.tile-import .add-tile {
   background: var(--sr-type-image-rest);
   color: var(--sr-type-image);
 }

@@ -1522,10 +1522,13 @@ input.number {
   box-shadow: 0 0 0 calc(1.5px * var(--inv)) oklch(0.8 0.045 240 / 0.55);
 }
 
+/* A search hit on one grid: its picture or mark down the left, its name over the chips of how it was found. */
 .flyout .item.hit {
-  justify-content: flex-start;
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
   align-items: center;
-  gap: 10px;
+  justify-items: start;
+  gap: 4px 10px;
   padding: 6px 8px;
 }
 
@@ -1535,49 +1538,33 @@ input.number {
   color: var(--sr-t1);
 }
 
-.flyout .hit img,
-.flyout .hit .none {
-  flex: none;
+.flyout .hit-thumb {
+  grid-row: span 2;
   width: 32px;
   height: 32px;
   border-radius: 6px;
   object-fit: cover;
-  background: oklch(0.975 0.014 85 / 0.06);
 }
 
-.flyout .hit span {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-/* A text has no picture: its mark in the picture's place. */
-.flyout .hit .none {
-  align-items: center;
-  justify-content: center;
-  color: var(--sr-t3);
-}
-
-.flyout .hit .none svg {
-  width: 16px;
-  height: 16px;
-}
-
-.flyout .hit b,
-.flyout .hit small {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.flyout .hit-thumb .add-tile {
+  width: 32px;
+  height: 32px;
 }
 
 .flyout .hit b {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: 500;
   color: var(--sr-t1);
 }
 
-.flyout .hit small {
-  font-size: 12px;
-  color: var(--sr-t3);
+.flyout .hit-why {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 100%;
 }
 
 .icon-button .mark {
@@ -1675,7 +1662,9 @@ input.number {
   color: var(--sr-t4);
 }
 
+/* A gap between groups of rows, without the margins a browser gives a rule, which set them far apart. */
 .flyout hr {
+  margin: 0;
   border: 0;
   height: 6px;
 }
@@ -4582,6 +4571,35 @@ input.number {
   pointer-events: none;
 }
 
+/* The tile that makes a new project where the next island goes: an empty card with a plus at one size on screen. */
+.new-island::before {
+  background: oklch(0.975 0.014 85 / 0.025);
+}
+
+.new-island-mark {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--sr-t3);
+}
+
+.new-island-mark svg {
+  width: 28px;
+  height: 28px;
+  transform: scale(var(--inv));
+}
+
+.new-island:hover .new-island-mark {
+  color: var(--sr-t1);
+}
+
+/* Under the project being made it is not seen, but still takes the second click of a double-click (Library.tsx). */
+.new-island:disabled {
+  opacity: 0;
+  cursor: default;
+}
+
 .island-picture {
   position: absolute;
   display: block;
@@ -4657,24 +4675,25 @@ input.island-name {
   flex-basis: 100%;
 }
 
-/* ---- frames: a faint area behind the pictures it groups, no outline ---- */
+/* ---- frames: an area behind the nodes it groups, edged by one crisp line, as a card is (design §1.5) ---- */
 
 .frame {
   position: absolute;
   left: 0;
   top: 0;
-  border-radius: calc(18px * min(1, var(--inv) * 2));
-  background: oklch(0.975 0.014 85 / 0.035);
-  transition: background var(--sr-medium);
+  box-sizing: border-box;
+  border: 1px solid var(--sr-field);
+  border-radius: 18px;
+  background: #ffffff05;
 }
 
 .frame:hover {
-  background: oklch(0.975 0.014 85 / 0.05);
+  border-color: var(--sr-line-hi);
 }
 
 .frame.selected {
-  background: oklch(0.975 0.014 85 / 0.06);
-  box-shadow: 0 0 calc(40px * var(--inv)) oklch(0.975 0.014 85 / 0.12);
+  outline: 2px solid var(--sr-star);
+  outline-offset: 2px;
 }
 
 .frame-name {
@@ -4705,8 +4724,7 @@ input.frame-name {
 }
 
 .frame.collapsed {
-  background: var(--panel);
-  box-shadow: 0 18px 50px oklch(0.06 0.008 60 / 0.6);
+  background: var(--sr-card);
 }
 
 .frame-card {
@@ -4724,15 +4742,21 @@ input.frame-name {
   display: flex;
 }
 
-.frame-thumbs img {
+.frame-thumbs :is(img, .add-tile) {
+  display: grid;
   width: 64px;
   height: 64px;
   object-fit: cover;
   border-radius: 10px;
-  box-shadow: 0 6px 18px oklch(0.06 0.008 60 / 0.6);
+  box-shadow: 0 0 0 2px var(--sr-card);
 }
 
-.frame-thumbs img + img {
+.frame-thumbs .add-tile svg {
+  width: 24px;
+  height: 24px;
+}
+
+.frame-thumbs > * + * {
   margin-left: -28px;
 }
 
