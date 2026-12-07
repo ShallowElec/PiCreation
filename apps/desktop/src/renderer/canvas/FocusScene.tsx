@@ -44,6 +44,7 @@ import {
   focusCamera,
   focusGroups,
   focusLayout,
+  LIFT,
   type FocusCard,
   type FocusChoice,
   type FocusGroup,
@@ -255,9 +256,6 @@ function FocusRun({
   )
 }
 
-/** World px at a picture 420 wide that the chosen card stands forward of its place, tilted, so it reads as picked up. */
-const LIFT = 40
-
 const placeStyle = (at: Placed, lift: number, extra?: CSSProperties): CSSProperties => ({
   transform: `translate3d(${at.x}px, ${at.y}px, ${at.z + lift}px)`,
   width: at.w,
@@ -456,9 +454,9 @@ export const FocusScene = memo(function FocusScene({
           if (!card) return null
           const picked = choice?.group === g && choice.card === i
           const { label, body, tab, hue, name } = face(card, at)
-          // Tilted, the chosen card stands forward; an older result comes out of the stack in front of the picture, which
-          // hid all of it but a sliver.
-          const lift = !picked || !focus.frame.tilted ? 0 : card.kind === 'result' ? LIFT * u - at.z : LIFT * u
+          // Tilted, the chosen card stands forward; an older result comes out of the stack to its place in front of the picture.
+          const out = picked && card.kind === 'result' && layout.lifted
+          const lift = !picked || !focus.frame.tilted || out ? 0 : LIFT * u
           // An older result's tab is its number, and the chips for what differs stand beside it, on the chosen one only,
           // so the stacked tabs and chips never overlap.
           const tabbed = tab ?? (picked && card.kind === 'result' ? label : null)
@@ -468,7 +466,7 @@ export const FocusScene = memo(function FocusScene({
               role="button"
               tabIndex={-1}
               className={`focus-card ${card.kind}${picked ? ' chosen' : ''}`}
-              style={placeStyle(at, lift, hue === undefined ? undefined : ({ '--hue': hue } as CSSProperties))}
+              style={placeStyle(out ? { ...out, h: at.h } : at, lift, hue === undefined ? undefined : ({ '--hue': hue } as CSSProperties))}
               aria-label={label}
               aria-pressed={picked}
               onClick={() => choose({ group: g, card: i })}

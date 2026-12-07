@@ -138,6 +138,12 @@ export interface FocusLayout {
   /** The picture as it was before its steps, at the start of the bottom row while it has steps. */
   base: Placed | null
   /**
+   * Tilted, where an older result chosen stands, at the height of the tallest: in front of the picture, which hid all of
+   * the stack but a sliver, at the nearest older result's offset. In its own place far back, perspective had drawn it
+   * small and towards the middle, so the camera, fitted to that, left the deeper ones lifted from there off the window.
+   */
+  lifted: Placed | null
+  /**
    * Everything drawn, with the tabs above the cards, the names under the steps and the run button under the picture:
    * what the camera fits.
    */
@@ -154,6 +160,8 @@ const UNIT = 420
 const INPUT = { w: 190, left: 270, gap: 44 }
 /** Each older result's offset from the one in front of it, tilted: up and to the right, and back. */
 const FAN = { x: 85, y: -55, z: -130 }
+/** World px at a picture 420 wide that the chosen card stands forward of its place, tilted, so it reads as picked up. */
+export const LIFT = 40
 const ROW = { w: 140, below: 96, pitch: 176, left: -10 }
 /** Flat, the older results are a row of small cards above the picture, centred over it. */
 const FLAT_HISTORY = { share: 0.3, gap: 20, above: 56 }
@@ -181,9 +189,11 @@ export function focusLayout(rect: Rect, groups: readonly FocusGroup[], tilted: b
   const older = history?.cards ?? []
   const flatW = rect.w * FLAT_HISTORY.share
   const flatH = Math.max(0, ...older.map((c) => flatW * c.aspect))
-  // Centred over the picture, the row grows both ways as runs add results, so the view stays balanced about the picture.
+  // Centred over the picture, the row grows both ways as runs add results, so the view stays balanced about the picture;
+  // but no further left than the inputs' column, which stands higher than the picture once it holds three or more.
   const shownCount = older.length + (history && history.count > older.length ? 1 : 0)
-  const rowStart = rect.x + rect.w / 2 - (shownCount * flatW + Math.max(0, shownCount - 1) * FLAT_HISTORY.gap * u) / 2
+  const centred = rect.x + rect.w / 2 - (shownCount * flatW + Math.max(0, shownCount - 1) * FLAT_HISTORY.gap * u) / 2
+  const rowStart = inputs.length ? Math.max(centred, rect.x + (INPUT.w - INPUT.left + FLAT_HISTORY.gap) * u) : centred
   const olderAt = (i: number, aspect: number): Placed =>
     tilted
       ? { x: rect.x + FAN.x * u * (i + 1), y: rect.y + FAN.y * u * (i + 1), w: rect.w, h: rect.w * aspect, z: FAN.z * u * (i + 1) }
@@ -196,6 +206,7 @@ export function focusLayout(rect: Rect, groups: readonly FocusGroup[], tilted: b
         }
   const historyCards = older.map((c, i) => olderAt(i, c.aspect))
   const more = history && history.count > older.length ? olderAt(older.length, older.at(-1)?.aspect ?? rect.h / rect.w) : null
+  const lifted = tilted && older.length ? { ...olderAt(0, Math.max(...older.map((c) => c.aspect))), z: LIFT * u } : null
 
   const steps = groups[STEPS]?.cards ?? []
   const rowY = rect.y + rect.h + ROW.below * u
@@ -221,9 +232,9 @@ export function focusLayout(rect: Rect, groups: readonly FocusGroup[], tilted: b
   const bottom = Math.max(rect.y + rect.h + RUN * u, ...others.map((r) => r.y + r.h + (r.y > rect.y + rect.h ? NAME * u : 0)))
   const boxes = [
     { ...rect, z: 0, y: rect.y - TAB * u, h: rect.h + (TAB + RUN) * u },
-    ...others.map((r) => ({ ...r, y: r.y - TAB * u, h: r.h + (TAB + NAME) * u })),
+    ...[...others, ...(lifted ? [lifted] : [])].map((r) => ({ ...r, y: r.y - TAB * u, h: r.h + (TAB + NAME) * u })),
   ]
-  return { cards, more, base, bounds: { x, y, w: right - x, h: bottom - y }, boxes }
+  return { cards, more, base, lifted, bounds: { x, y, w: right - x, h: bottom - y }, boxes }
 }
 
 /** The most of the room's width and height the picture with its tab and run button takes. */
