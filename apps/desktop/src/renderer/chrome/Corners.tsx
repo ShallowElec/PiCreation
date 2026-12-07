@@ -16,7 +16,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
-import { anyCanRun, money, readImage, sumCosts } from '@picreation/kernel/shared/image'
+import { anyCanRun, money, readImage } from '@picreation/kernel/shared/image'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { api, client } from '../bridge'
 import * as act from '../actions'
@@ -38,6 +38,7 @@ import { dismiss, keep, useToasts } from '../toast'
 import { Chip, Stat } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { BillingPills } from './BillingPill'
+import { comingText, queueText } from './queue'
 import { ServerStatus } from './ServerStatus'
 import { DeliveryHost, openDelivery } from './ExportCard'
 import { Flyout } from './Flyout'
@@ -485,20 +486,13 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
 /** The row's items that open a place, or a section of one; every other acts on the canvas. */
 const PLACE_ITEMS: ReadonlySet<string> = new Set<AppCommand>(['models', 'engines', 'plugins', 'settings', 'members', 'servers'])
 
-/**
- * What the queue holds, counted by runs, as its panel lists them: a run of several pictures is one, and one waiting is
- * not one being made.
- */
-const queueText = (running: number, queued: number): string =>
-  [running && `${running} 项生成中`, queued && `${queued} 项排队中`].filter(Boolean).join('，')
-
 function QueuePanel({ store, close }: { store: Store; close: () => void }) {
   const runs = useStore(store, (s) => s.runs)
   const doc = useStore(store, (s) => s.doc)
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   const list = [...runs.values()].filter((r) => doc.nodes[r.node])
   const spent = useProjectSpent(store)
-  const coming = sumCosts(list.flatMap((r) => (r.state !== 'failed' && r.cost ? [r.cost] : [])))
+  const backend = useStore(store, (s) => s.backend)
   // The canvas selects the picture once the camera is there.
   const show = (id: string) => store.set({ showNode: id })
   return (
@@ -536,7 +530,7 @@ function QueuePanel({ store, close }: { store: Store; close: () => void }) {
       {list.length > 0 && (
         <p className="library-facts spent">
           <Stat label="进行中合计" mono>
-            {coming.length > 0 ? `约 ${coming.map(money).join(' + ')}` : '免费'}
+            {comingText(list, doc.nodes, backend)}
           </Stat>
           <Stat label="本项目已花费" mono>
             {spent.length > 0 ? spent.map(money).join(' + ') : '未花费'}
