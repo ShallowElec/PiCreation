@@ -372,7 +372,8 @@ export function freshness(doc: ProjectDocument, node: string): Freshness {
   const result = currentResult(p)
   if (!result) return 'empty'
   if (!result.made) return 'fresh'
-  const recipe = !equal(result.made.recipe, runRecipe(doc, node, p.recipe))
+  // How many a run makes is no part of any one result: asking for more next time leaves this one as it was made.
+  const recipe = !equal({ ...result.made.recipe, count: 0 }, { ...runRecipe(doc, node, p.recipe), count: 0 })
   const key = (i: { role: string; node: string; asset: string | null }) => `${i.role}|${i.node}|${i.asset ?? ''}`
   const inputs = !equal(currentInputs(doc, node).map(key).sort(), result.made.inputs.map(key).sort())
   return recipe && inputs ? 'stale-both' : recipe ? 'stale-recipe' : inputs ? 'stale-inputs' : 'fresh'

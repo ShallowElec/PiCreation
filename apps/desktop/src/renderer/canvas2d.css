@@ -439,7 +439,8 @@ body,
 
 /*
  * Every chip gives up width with an ellipsis rather than wrap or spill out of the card, the run button's word first,
- * down to 96 px; 模型 and 运行于 take what is left, each at least 72. A row too tight (ControlRow) drops that word.
+ * down to 96 px; 模型 and 运行于 take what is left, each at least 72. A row too tight (ControlRow) drops the button's
+ * estimate, which the inspector's foot shows as well, and keeps its word, which says what a click does.
  */
 .card2d-row .chip-wrap {
   flex: 0 1 auto;
@@ -447,8 +448,14 @@ body,
   min-width: 0;
 }
 
-.card2d-row.tight .card2d-run .card2d-value {
+.card2d-row.tight .card2d-run .card2d-estimate {
   display: none;
+}
+
+/* Its word must still fit a tight row, 再生成 3 张 the longest, so the button's padding and gap shrink there. */
+.card2d-row.tight .card2d-run {
+  gap: 4px;
+  padding: 0 8px;
 }
 
 .card2d-row .chip {
@@ -578,6 +585,11 @@ body,
 .card2d-icon svg {
   width: 15px;
   height: 15px;
+}
+
+/* Its tip is the app's own, centred over it. */
+.card2d-icon[data-tip] {
+  position: relative;
 }
 
 /*

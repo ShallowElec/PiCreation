@@ -13,6 +13,7 @@ import {
   isStale,
   modelBlocker,
   money,
+  placeOf,
   readImage,
   sumCosts,
   type Recipe,
@@ -27,8 +28,9 @@ import { useMachines } from '../chrome/settings/Machines'
 import { PLUGIN_STATE } from '../chrome/settings/Plugins'
 import { modelName, priceText, runSeconds, tierName } from '../labels'
 import { placeAt } from '../places/places'
-import { holds, useStore, type Store } from '../store'
-import { Chip as Tag, Unavailable } from '../ui/labels'
+import { holds, useStore, type State, type Store } from '../store'
+import { Stat, Unavailable } from '../ui/labels'
+import { Meter } from '../ui/meters'
 import { Chip, MenuItem, NumberField } from './controls'
 import { type ModelCheck } from './hooks/useCheck'
 import { CatalogInstall } from './MissingNode'
@@ -458,7 +460,8 @@ export function ReadinessChip({ store, state, onUse }: { store: Store; state: Re
 
 /**
  * What a picture's status line shows: its words, whether they are bad news, and for a run, how far it is (0 to 1),
- * about how many seconds are left, and what it is about to cost, each shown as a control of its own.
+ * about how many seconds are left, and what it is about to cost, or for one waiting, where it is in the queue, each
+ * shown as a control of its own.
  */
 export interface StatusLine {
   text: string
@@ -466,19 +469,65 @@ export interface StatusLine {
   progress?: number
   eta?: number
   cost?: Cost
+  queue?: QueuePlace
 }
 
-/** What a run's state and the picture's freshness say, or null when there is nothing to say. */
-export function statusOf(run: RunState | undefined, fresh: Freshness): StatusLine | null {
+/** What a run's state, where it waits and the picture's freshness say, or null when there is nothing to say. */
+export function statusOf(run: RunState | undefined, fresh: Freshness, queue?: QueuePlace | null): StatusLine | null {
   if (run?.state === 'running') {
     const eta = run.etaSeconds !== undefined && run.etaSeconds >= 1 ? { eta: Math.ceil(run.etaSeconds) } : {}
     return { text: run.phase ?? '生成中', bad: false, progress: run.progress, ...eta, ...(run.cost && { cost: run.cost }) }
   }
-  if (run?.state === 'queued') return { text: '排队中', bad: false, ...(run.cost && { cost: run.cost }) }
+  if (run?.state === 'queued') return { text: '排队中', bad: false, ...(queue && { queue }), ...(run.cost && { cost: run.cost }) }
   if (run?.state === 'failed') return { text: `生成失败：${run.message}`, bad: true }
   if (fresh === 'empty') return { text: '尚未生成', bad: false }
   const why = staleWhy(fresh)
   return why ? { text: `已过期：${why}`, bad: false } : null
+}
+
+/** Where a waiting run is in the queue: its place, the run under way counted first, and about how long until it starts. */
+export interface QueuePlace {
+  position: number
+  startsIn?: number
+}
+
+/**
+ * Where picture `node`'s run waits in `runs`, which list the run under way first and then those waiting in the order
+ * they start; null unless it waits. It starts once those before it are done: the one under way in the time it says is
+ * left, each waiting one in the time `seconds` says its run takes. Without a time for any of them, only its place is
+ * known.
+ */
+function queuePlace(runs: ReadonlyMap<string, RunState>, node: string, seconds: (node: string) => number | undefined): QueuePlace | null {
+  if (runs.get(node)?.state !== 'queued') return null
+  const line = [...runs.values()].filter((r) => r.state === 'running' || r.state === 'queued')
+  const at = line.findIndex((r) => r.node === node)
+  const times = line.slice(0, at).map((r) => {
+    const whole = seconds(r.node)
+    if (r.state !== 'running') return whole
+    return r.etaSeconds ?? (whole === undefined ? undefined : whole * (1 - r.progress))
+  })
+  if (times.some((t) => t === undefined)) return { position: at + 1 }
+  return { position: at + 1, startsIn: times.reduce<number>((a, b) => a + (b ?? 0), 0) }
+}
+
+/** When a waiting run starts, as its card and its status say it: in about so many seconds, or once the one before it ends. */
+export const startsInText = (seconds: number): string => (seconds >= 1 ? `约 ${Math.ceil(seconds)} 秒后` : '即将')
+
+/** Where picture `id`'s run waits, each run's time as its picture's recipe is declared to take. */
+export function useQueuePlace(store: Store, id: string): QueuePlace | null {
+  const place = (s: State) =>
+    queuePlace(s.runs, id, (node) => {
+      const recipe = readImage(s.doc.nodes[node])?.recipe
+      return recipe ? declared(s.backend, s.doc, recipe)?.seconds : undefined
+    })
+  // Two numbers rather than one object, which would be new on every look and draw the card again each time.
+  const position = useStore(store, (s) => place(s)?.position)
+  const startsIn = useStore(store, (s) => {
+    const wait = place(s)?.startsIn
+    return wait === undefined ? undefined : Math.ceil(wait)
+  })
+  if (position === undefined) return null
+  return startsIn === undefined ? { position } : { position, startsIn }
 }
 
 /** Why a picture's result no longer matches it, as its 已改动 badge and the inspector say; null while it matches. */
@@ -497,38 +546,62 @@ export interface Estimated {
 
 /**
  * What the backends' checks say a run takes and costs, summed over the models it makes the recipe with, on the backend
- * each runs on. A run of several makes each with a request of its own, so it costs that many times one.
+ * each runs on. A run of several makes each with a request of its own, one after another, so it takes and costs that
+ * many times one.
  */
 export function checked(checks: ModelCheck[] | null, count: number): Estimated | null {
   const fine = checks?.filter((c) => c.result.ok) ?? []
   const timed = fine.flatMap((c) => c.result.seconds ?? [])
   return {
-    ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) } : {}),
+    ...(timed.length ? { seconds: timed.reduce((a, b) => a + b, 0) * count } : {}),
     costs: sumCosts(fine.flatMap(({ result: { cost } }) => (cost ? [{ ...cost, amount: cost.amount * count }] : []))),
   }
 }
 
-/** The estimate beside the run button: a time chip and a chip per currency it costs in, each only when known. */
-export function Estimate({ estimate }: { estimate: Estimated | null }) {
-  if (!estimate || (estimate.seconds === undefined && !estimate.costs.length)) return null
+/** A minute fills the time bar: most pictures take less, so the bar tells a quick run from a slow one at a glance. */
+const BAR_SECONDS = 60
+
+/**
+ * What a run takes and costs, in the inspector's foot: the time as its value over a bar, and the cost, or 免费 when
+ * the run is `free`; each only when known.
+ */
+export function Estimate({ estimate, free }: { estimate: Estimated | null; free: boolean }) {
+  if (!estimate) return null
+  const { seconds, costs } = estimate
+  if (seconds === undefined && !costs.length && !free) return null
   return (
-    <span className="run-estimate" title="预计时间和花费">
-      {estimate.seconds !== undefined && <Tag>约 {Math.max(1, Math.round(estimate.seconds))} 秒</Tag>}
-      {estimate.costs.map((c) => (
-        <Tag key={c.currency} tone="warn">
-          {money(c)}
-        </Tag>
-      ))}
+    <span className="run-estimate">
+      {seconds !== undefined && (
+        <Meter value={seconds} max={BAR_SECONDS} label="预计用时" valueText={`约 ${Math.max(1, Math.round(seconds))} 秒`} />
+      )}
+      {costs.length > 0 ? (
+        <Stat label="预计花费" mono>
+          {costs.map(money).join(' + ')}
+        </Stat>
+      ) : (
+        free && <Stat label="预计花费">免费</Stat>
+      )}
     </span>
   )
 }
 
-/** The run button's word for the picture's state. */
-export function runLabel(run: RunState | undefined, fresh: Freshness): string {
+/**
+ * Whether a run with each of `models` costs nothing: each runs on this machine or on one not paid for by the time. A
+ * run on a platform is never called free, as a platform that names no price may still charge.
+ */
+export function runsFree(info: BackendInfo, models: readonly string[]): boolean {
+  return models.every((model) => {
+    const at = info.backends.find((b) => b.id === placeOf(info, model))
+    return at !== undefined && !at.cloud && !at.billed
+  })
+}
+
+/** The run button's word for the picture's state, and for one that matches its result, how many a run adds. */
+export function runLabel(run: RunState | undefined, fresh: Freshness, count: number): string {
   if (run?.state === 'failed') return '重试'
   if (fresh === 'empty') return '生成'
   if (isStale(fresh)) return '重新生成'
-  return '再生成一张'
+  return count > 1 ? `再生成 ${count} 张` : '再生成一张'
 }
 
 /**

@@ -314,6 +314,13 @@ export const Close = ({ size }: { size?: number }) => (
   </Icon>
 )
 
+/** A rounded square, as on a player: stop what is under way. */
+export const Stop = () => (
+  <Icon filled>
+    <rect x="7" y="7" width="10" height="10" rx="2" />
+  </Icon>
+)
+
 /** Line pictures up: a guide line and two bars against it, one icon per edge and middle. */
 const align = {
   left: 'M4 4v16M8 7h11M8 13h7',

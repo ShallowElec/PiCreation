@@ -240,7 +240,7 @@ function FocusRun({
   const backend = useStore(store, (s) => s.backend)
   const p = readImage(doc.nodes[id])
   if (!p?.recipe || !mayRun) return null
-  if (run?.state === 'running' || run?.state === 'queued') return <CancelRun id={id} actions={actions} />
+  if (run?.state === 'running' || run?.state === 'queued') return <CancelRun id={id} run={run} actions={actions} />
   const roles = inputEdges(doc, id).map((e) => e.role)
   return (
     <RunGo
@@ -426,7 +426,7 @@ export const FocusScene = memo(function FocusScene({
       >
         <div className="card2d-media">
           {main}
-          <RunOverlay id={id} run={run} />
+          <RunOverlay store={store} id={id} run={run} />
         </div>
         <span className="focus-tab">
           当前

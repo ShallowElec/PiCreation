@@ -55,6 +55,7 @@ import { holds, useStore, type Store } from '../store'
 import { Switch } from '../ui/inputs'
 import { CountBadge, Stat } from '../ui/labels'
 import {
+  cancelLabel,
   choosePlace,
   ModelChoice,
   PlaceChoice,
@@ -91,6 +92,7 @@ import {
   statusOf,
   TierItems,
   Triggers,
+  useQueuePlace,
 } from './RecipeBar'
 import { RunStatus } from './RunStatus'
 import { SweepFields } from './SweepFields'
@@ -266,6 +268,7 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
   const chosen = useStore(store, (s) => s.choosingPlace === id)
   const choosing = [chosen, (open: boolean) => store.set({ choosingPlace: open ? id : null })] as const
   const [sweeping, setSweeping] = useState(false)
+  const queue = useQueuePlace(store, id)
   const p = useMemo(() => readImage(node), [node])
   if (!p) return null
   const { recipe } = p
@@ -274,7 +277,11 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
   const blocked = recipe ? runBlocker(backend, recipe.model) : null
   // A result that no longer matches says why here as well as on its card's badge.
   const status =
-    blocked && !busy ? { text: blocked.reason, bad: true } : busy || run?.state === 'failed' || isStale(fresh) ? statusOf(run, fresh) : null
+    blocked && !busy
+      ? { text: blocked.reason, bad: true }
+      : busy || run?.state === 'failed' || isStale(fresh)
+        ? statusOf(run, fresh, queue)
+        : null
   const go = () => runOrFix(store, id, actions, () => choosePlace(store, id))
   const roles = inputEdges(doc, id).map((e) => e.role)
   const others = recipe ? othersOf(picks[id], recipe, backend, roles) : []
@@ -288,7 +295,7 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
     (tier === 'full' || focused ? (
       <RunSummary store={store} id={id} recipe={recipe} made={made} others={others} />
     ) : busy ? (
-      <CancelButton onClick={() => actions.cancel(id)} />
+      <CancelButton label={cancelLabel(run)} onClick={() => actions.cancel(id)} />
     ) : (
       <RunGo store={store} id={id} recipe={recipe} made={made} run={run} freshness={fresh} others={others} go={go} />
     ))

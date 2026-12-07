@@ -50,7 +50,20 @@ import { RoleTag } from './EdgeChip'
 import { Clip, PulseRing, seeThrough, useDecodedSrc, type DropZones } from './ImageNode'
 import type { Tier } from './lod'
 import { MissingWhy } from './MissingNode'
-import { CompareMenu, FpsItems, othersOf, OutputItems, outputsOf, SeedItems, SizeItems, staleWhy, Triggers } from './RecipeBar'
+import {
+  CompareMenu,
+  FpsItems,
+  othersOf,
+  OutputItems,
+  outputsOf,
+  type QueuePlace,
+  SeedItems,
+  SizeItems,
+  staleWhy,
+  startsInText,
+  Triggers,
+  useQueuePlace,
+} from './RecipeBar'
 import type { NodeTypeView } from './nodeTypes'
 import { InputPorts } from './Ports'
 import type { Pulse } from './view'
@@ -122,9 +135,16 @@ function TitleRow({ icon, name, children }: { icon: ReactNode; name: string; chi
   )
 }
 
-/** What a run is doing, on the media's corner; nothing while no run is under way or failed. */
-function RunBadge({ run }: { run: RunState | undefined }) {
-  if (run?.state === 'queued') return <span className="card2d-state">排队</span>
+/** What a run is doing, or where it waits, on the media's corner; nothing while no run is under way or failed. */
+function RunBadge({ run, queue }: { run: RunState | undefined; queue: QueuePlace | null }) {
+  if (run?.state === 'queued')
+    return (
+      <span className="card2d-state">
+        排队
+        {queue && <b>第 {queue.position} 位</b>}
+        {queue?.startsIn !== undefined && <span className="card2d-eta">{startsInText(queue.startsIn)}开始</span>}
+      </span>
+    )
   if (run?.state === 'failed')
     return (
       <span className="card2d-state failed" title={run.message}>
@@ -146,13 +166,14 @@ function RunBadge({ run }: { run: RunState | undefined }) {
  * The state of picture `id`'s run over its media, on its card and in its focus view alike, as design §3 keeps it always
  * visible: the live preview, the badge and the progress along the bottom.
  */
-export function RunOverlay({ id, run }: { id: string; run: RunState | undefined }) {
+export function RunOverlay({ store, id, run }: { store: Store; id: string; run: RunState | undefined }) {
+  const queue = useQueuePlace(store, id)
   return (
     <>
       {run?.state === 'running' && run.preview && (
         <img className="card2d-preview" src={previewUrl(id, run.preview)} alt="" draggable={false} />
       )}
-      <RunBadge run={run} />
+      <RunBadge run={run} queue={queue} />
       {(run?.state === 'running' || run?.state === 'queued') && (
         <span className="card2d-progress">
           <i style={{ width: `${run.state === 'running' ? Math.round(run.progress * 100) : 0}%` }} />
@@ -287,7 +308,7 @@ function PictureCardView(props: CardProps) {
                 {tier === 'full' && p.recipe && <span>描述你想要的画面</span>}
               </span>
             )}
-            <RunOverlay id={id} run={run} />
+            <RunOverlay store={store} id={id} run={run} />
             {older > 0 && <span className="card2d-count">{p.results.length}</span>}
             {hovered && mayEdit && tier === 'full' && result && <LikeButton store={store} id={id} liked={liked} />}
           </div>
@@ -304,7 +325,7 @@ function PictureCardView(props: CardProps) {
                 ) : (
                   prompt
                 )}
-                {busy && mayRun && <CancelRun id={id} actions={actions} />}
+                {busy && mayRun && <CancelRun id={id} run={run} actions={actions} />}
               </div>
               {run?.state === 'failed' && <Failed store={store} id={id} run={run} mayRun={mayRun} actions={actions} retry={go} />}
               {controls && recipe && (

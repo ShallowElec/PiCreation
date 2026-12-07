@@ -373,6 +373,20 @@ export function estimated(p: Progress, elapsedSeconds: number, typicalSeconds: n
   }
 }
 
+/**
+ * Progress of request `index` of a run of `count`, each request one picture, as progress of the whole run: its share,
+ * and the time left in it, the rest of this request and each request after it taking as long as this one looks to.
+ */
+export function wholeRun(now: RunProgress, elapsedSeconds: number, index: number, count: number): RunProgress {
+  const fraction = Math.max(0, Math.min(1, now.fraction))
+  const after = count - index - 1
+  return {
+    ...now,
+    fraction: (index + fraction) / count,
+    ...(now.etaSeconds === undefined ? {} : { etaSeconds: now.etaSeconds + after * (elapsedSeconds + now.etaSeconds) }),
+  }
+}
+
 /** What a request made, refused when it made nothing or wrote outside its folder, which the app would then read. */
 function validOutputs(made: Made, dir: string): Made {
   if (!made.outputs.length) throw new Error('引擎没有返回结果')
@@ -1491,9 +1505,10 @@ export class Backends {
             hooks.submitted(i, s)
           },
           progress: ({ preview: rewritten, ...p }) => {
-            const now = estimated(p, (Date.now() - started) / 1000, typical, last)
+            const elapsed = (Date.now() - started) / 1000
+            const now = estimated(p, elapsed, typical, last)
             last = Math.max(0, Math.min(1, now.fraction))
-            hooks.progress({ ...now, fraction: (i + last) / count })
+            hooks.progress(wholeRun(now, elapsed, i, count))
             // Read at once, before the next preview replaces the file. A preview that cannot be read is only a missed
             // look at the picture so far; the run goes on.
             if (rewritten)

@@ -22,6 +22,7 @@ test('cancelling a queued picture leaves the running one going', async () => {
     await makePicture(window, [0.3, 0.3], '雾中灯塔')
     await makePicture(window, [0.7, 0.3], '海边的小屋')
     await expect(window.locator('.bar-status')).toHaveText('排队中')
+    await expect(window.locator('[data-node]', { hasText: '海边的小屋' }).locator('.card2d-state')).toContainText('排队第 2 位')
 
     await openQueue(window)
     await expect(line(window, '海边的小屋')).toContainText('排队中')

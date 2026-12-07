@@ -99,6 +99,7 @@ describe('freshness', () => {
     ['a picture with no result yet', doc([picture('a', { results: 0 })]), 'a', 'empty'],
     ['an imported picture', doc([picture('a', { recipe: null })]), 'a', 'fresh'],
     ['a picture whose recipe changed after its run', doc([picture('a', { made: { ...recipe, steps: 10 } })]), 'a', 'stale-recipe'],
+    ['a picture asked to make more next time', doc([picture('a', { made: { ...recipe, count: recipe.count + 3 } })]), 'a', 'fresh'],
     [
       'a picture whose input was connected after its run',
       doc([picture('src'), picture('a')], [['src', 'a', 'reference']]),

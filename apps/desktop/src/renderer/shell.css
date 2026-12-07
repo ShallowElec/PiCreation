@@ -823,11 +823,18 @@ button:disabled {
   min-width: 96px;
 }
 
-/* How long a run takes and what it costs, beside the run button. */
+/* How long a run takes, its value over a bar, and what it costs, in the inspector's foot before the budget left. */
 .run-estimate {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+  flex: 1 1 160px;
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  min-width: 0;
+}
+
+.run-estimate .ui-meter {
+  flex: 1;
+  min-width: 96px;
 }
 
 .menu-head {

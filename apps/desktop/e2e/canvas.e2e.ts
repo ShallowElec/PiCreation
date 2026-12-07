@@ -144,7 +144,7 @@ test('a line dropped on the 底图 port of a picture feeds it in to redraw, and 
     // The new picture is still the one selected: its card says it changed, and the run key makes it again.
     await expect(target.locator('.card2d-tag.warn')).toHaveText('已改动')
     await window.keyboard.press('Control+Enter')
-    await expect(inspectorOf(window).locator('.run-estimate')).toHaveText(/^约 \d+ 秒$/)
+    await expect(inspectorOf(window).locator('.run-estimate')).toHaveText(/^预计用时约 \d+ 秒预计花费免费$/)
   } finally {
     await app.close()
   }
@@ -192,6 +192,9 @@ test('double-clicking empty canvas drops an empty picture card to write and make
     await expect(card.locator('.card2d-empty')).toBeVisible()
     await expect(card.locator('[data-tip^="模型："]')).toBeVisible()
     await expect(card.getByRole('button', { name: '生成', exact: true })).toBeVisible()
+    // Its button says what it does even in the two tight rows of a model with tiers, as the fake backend's first is.
+    await expect(card.locator('.card2d-run .card2d-value')).toHaveText('生成')
+    await expect(card.locator('.card2d-run .card2d-value')).toBeVisible()
     await card.getByRole('button', { name: '不要这张图 Esc' }).click()
     await expect(card).toHaveCount(0)
     await expect(window.locator('.node')).toHaveCount(0)
@@ -300,7 +303,7 @@ test("Enter in the inspector's description sends the new description and makes t
     await window.keyboard.press('Enter')
     await expect(node(window, '夜里的灯塔')).toBeVisible()
     await expect(inspector.getByRole('button', { name: /^第 \d 张/ })).toHaveCount(2)
-    await expect(inspector.locator('.run-estimate')).toHaveText(/^约 \d+ 秒$/)
+    await expect(inspector.locator('.run-estimate')).toHaveText(/^预计用时约 \d+ 秒预计花费免费$/)
   } finally {
     await app.close()
   }

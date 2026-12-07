@@ -17,7 +17,17 @@ import type { KeyCheck, UpdatePolicy } from './shared/api'
 import { OWNER as OWNER_ACCOUNT } from './shared/calls/worker'
 import { placesOf, type Input, type Recipe } from './shared/image'
 import type { Bitmap, Codec } from './edits'
-import { Backends, estimated, requestFor, type BackendCalls, type Call, type Job, type PluginCredentials, type TaskCall } from './backend'
+import {
+  Backends,
+  estimated,
+  requestFor,
+  wholeRun,
+  type BackendCalls,
+  type Call,
+  type Job,
+  type PluginCredentials,
+  type TaskCall,
+} from './backend'
 import { ProviderHealth } from './providerHealth'
 import { RequestFolders } from './requestFolders'
 
@@ -123,6 +133,17 @@ describe('estimated', () => {
     ['where it was when the model gives no usual time', {}, 10, undefined, 0.2],
   ])('is %s', (_, progress, elapsed, typical, fraction) => {
     expect(estimated(progress, elapsed, typical, 0.2).fraction).toBe(fraction)
+  })
+})
+
+describe('wholeRun', () => {
+  it.each([
+    ['the first of three, each taking as long as it looks to', 0, 3, { fraction: 0.5, etaSeconds: 4 }, 0.5 / 3, 4 + 2 * 8],
+    ['the last of three, with only its own time left', 2, 3, { fraction: 0.5, etaSeconds: 4 }, 2.5 / 3, 4],
+    ['a run of one, as the request says', 0, 1, { fraction: 0.5, etaSeconds: 4 }, 0.5, 4],
+    ['a request that tells no time left, with none', 1, 2, { fraction: 0.5 }, 0.75, undefined],
+  ])('makes %s', (_, index, count, now, fraction, eta) => {
+    expect(wholeRun(now, 4, index, count)).toEqual({ fraction, ...(eta === undefined ? {} : { etaSeconds: eta }) })
   })
 })
 
