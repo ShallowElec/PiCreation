@@ -884,7 +884,7 @@ test('settings open from the star, keep a change after a restart, and leave with
     await window.getByRole('button', { name: '地方' }).click()
     await window.getByRole('button', { name: '设置', exact: true }).click()
     await window.getByRole('button', { name: '外观与动画', exact: true }).click()
-    await window.locator('.pref', { hasText: '星空背景' }).getByRole('switch').click()
+    await window.locator('.pref', { hasText: '始终显示星空' }).getByRole('switch').click()
     await window.keyboard.press('Escape')
     await expect(window.locator('.place')).toHaveCount(0)
     await expect(window.locator('canvas.sky')).toBeVisible()
