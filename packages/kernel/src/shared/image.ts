@@ -23,7 +23,7 @@ export const mediaKinds = ['image', 'video', 'audio'] as const satisfies readonl
 
 export const roles = ['reference', 'init', 'control', 'first', 'last'] as const
 export type Role = (typeof roles)[number]
-export const roleName: Record<Role, string> = { reference: '参考', init: '重绘', control: '构图', first: '首帧', last: '尾帧' }
+export const roleName: Record<Role, string> = { reference: '参考', init: '底图', control: '构图', first: '首帧', last: '尾帧' }
 /** The port a picture takes its description at, from a text node, in place of its own. */
 export const PROMPT = 'prompt'
 /** What a line arriving at a picture does there: feed it a picture in a role, or its description. */
@@ -416,7 +416,7 @@ function reaches(doc: ProjectDocument, start: string, goal: string): boolean {
 
 const notAccepted: Record<Role, string> = {
   reference: '当前模型用不了参考图（需要一个编辑用的 LoRA）',
-  init: '当前模型不能重绘',
+  init: '当前模型不能用底图',
   control: '当前模型没有构图用的控制适配器',
   first: '当前模型不能从图片生成视频',
   last: '当前模型不能指定尾帧',

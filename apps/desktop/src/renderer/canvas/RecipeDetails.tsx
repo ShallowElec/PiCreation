@@ -13,9 +13,9 @@ import {
   fitChange,
   inputEdges,
   offersFor,
+  PROMPT,
   promptSource,
   readImage,
-  roleName,
   stillOf,
   type Recipe,
 } from '@picreation/kernel/shared/image'
@@ -27,7 +27,9 @@ import { PluginMount } from '../plugins/PluginMount'
 import { useWhenContext, visible } from '../registry'
 import { useStore, type Store } from '../store'
 import { Chip, Choice, Field, MenuItem, Slider } from './controls'
+import { hueOf, RoleItems, RoleTag } from './EdgeChip'
 import { PipelineView } from './PipelineView'
+import { portName } from './wires'
 
 /** The detail sections the page draws, by their contribution's id. */
 const SECTION_VIEWS: Record<string, (props: { store: Store; id: string }) => ReactNode> = { flow: PipelineView }
@@ -202,39 +204,51 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
       {vae}
     </>,
     <>
-      {inputs.length === 0 && !text && <p className="quiet">没有输入。把别的图右边的点拖到这张图上，它就成了参考、重绘或构图。</p>}
+      {inputs.length === 0 && !text && <p className="quiet">没有输入。把别的图右边的点拖到这张图上，它就成了参考、底图或构图。</p>}
       {/* The text it takes its description from is one of its inputs, as its focus view shows it. */}
       {text && (
         <div className="input-row">
           <span className="thumb-empty" aria-label="文本">
             <TextGlyph />
           </span>
-          <span>{text.text.name}</span>
-          <CancelButton small label="断开" onClick={() => void act.disconnect(store, text.edge.id)} />
+          <span className="input-name" title={text.text.name}>
+            {text.text.name}
+          </span>
+          <RoleTag role={PROMPT} />
+          <CancelButton small label={`断开「${text.text.name}」`} onClick={() => void act.disconnect(store, text.edge.id)} />
         </div>
       )}
+      {/* Each input with its role to change and, under it, how strongly that role steers the picture. */}
       {inputs.map(({ edge, role }) => {
         const source = readImage(doc.nodes[edge.from.node])
         const r = source && currentResult(source)
         const still = r && stillOf(r)
+        const name = source?.name ?? '?'
         return (
-          <div key={edge.id} className="input-row">
-            {still ? <img src={thumbUrl(still)} alt="" /> : <span className="thumb-empty" />}
-            <span>
-              {roleName[role]} · {source?.name ?? '?'}
-            </span>
-            <CancelButton small label="断开" onClick={() => void act.disconnect(store, edge.id)} />
+          <div key={edge.id} className="input-item">
+            <div className="input-row">
+              {still ? <img src={thumbUrl(still)} alt="" /> : <span className="thumb-empty" />}
+              <span className="input-name" title={name}>
+                {name}
+              </span>
+              <span className="role-chip" style={hueOf(role)}>
+                <Chip label={portName[role]} title="换作用">
+                  {(close) => <RoleItems store={store} edge={edge.id} to={id} role={role} output={recipe.output} close={close} />}
+                </Chip>
+              </span>
+              <CancelButton small label={`断开「${name}」`} onClick={() => void act.disconnect(store, edge.id)} />
+            </div>
+            {role === 'init' && (
+              <Field label="重绘强度">
+                <Slider value={recipe.strength} min={0} max={1} step={0.05} format={fixed(2)} onCommit={(strength) => set({ strength })} />
+              </Field>
+            )}
+            {role === 'control' && (
+              <ControlFields recipe={recipe} controls={offers.controls} family={family} all={all} onAll={setAll} set={set} />
+            )}
           </div>
         )
       })}
-      {inputs.some((i) => i.role === 'init') && (
-        <Field label="重绘强度">
-          <Slider value={recipe.strength} min={0} max={1} step={0.05} format={fixed(2)} onCommit={(strength) => set({ strength })} />
-        </Field>
-      )}
-      {inputs.some((i) => i.role === 'control') && (
-        <ControlFields recipe={recipe} controls={offers.controls} family={family} all={all} onAll={setAll} set={set} />
-      )}
     </>,
   ]
   return { bodies, vae }

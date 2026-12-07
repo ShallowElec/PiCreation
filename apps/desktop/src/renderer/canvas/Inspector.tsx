@@ -17,6 +17,7 @@ import {
   money,
   offersFor,
   placeOf,
+  placesOf,
   promptSource,
   runRecipe,
   readImage,
@@ -40,14 +41,15 @@ import {
   Copy,
   Film,
   Frame,
-  Heart,
   Pencil,
+  Pick,
   Picture,
   Plugin,
   Text as TextGlyph,
   Unlink,
 } from '../icons'
 import { modelTitle, tierName } from '../labels'
+import { placeAt } from '../places/places'
 import { useEditSteps, useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { Switch } from '../ui/inputs'
@@ -72,7 +74,7 @@ import type { FocusCard } from './focus'
 import { pluginFields, PluginFieldRows } from './PluginRecipeFields'
 import { SectionBody, useDetailBodies, useDetailSections } from './RecipeDetails'
 import type { CardTiers } from './lod'
-import { placeName, runBlocker } from './ModelPicker'
+import { ModelMenu, placeName, recipeRows, runBlocker } from './ModelPicker'
 import {
   CompareMenu,
   CountItems,
@@ -595,7 +597,7 @@ function FocusInspector({ store, id, card, deselect }: Props & { id: string; car
         mayEdit && (
           <>
             <button className="inspector-use" onClick={() => void act.setCurrent(id, card.index)}>
-              <Heart />
+              <Pick />
               用这一张
             </button>
             {made && (
@@ -740,9 +742,10 @@ function PicturesInspector({ store, ids, deselect }: Props & { ids: string[] }) 
 const MIXED = '混合'
 
 /**
- * 档位, 比例 and 张数 of the pictures with `recipes`, `first` the first of them: a field says 混合 where they differ, and
- * setting it sets it on every one, fitted to each one's model, as one undo step. 档位 is there only while they share
- * one model with tiers to choose from, as the tiers are a model's own.
+ * 模型, 运行于, 档位, 比例 and 张数 of the pictures with `recipes`, `first` the first of them: a field says 混合 where they
+ * differ, and setting it sets it on every one, fitted to each one's model, as one undo step. 模型 is there while they
+ * make the same kind of thing, which the models listed must make; 运行于 and 档位 only while they share one model, as
+ * where a model runs and its tiers are the model's own.
  */
 function SharedFields({
   store,
@@ -755,9 +758,14 @@ function SharedFields({
   recipes: { id: string; recipe: Recipe }[]
   locked: boolean
 }) {
+  const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
+  const library = useStore(store, (s) => s.models.models)
+  const gpu = useStore(store, (s) => s.gpu)
   const same = (of: (r: Recipe) => unknown) => recipes.every(({ recipe }) => JSON.stringify(of(recipe)) === JSON.stringify(of(first)))
-  const model = same((r) => r.model) ? backend.models.find((m) => m.id === first.model) : undefined
+  const shared = same((r) => r.model)
+  const model = shared ? backend.models.find((m) => m.id === first.model) : undefined
+  const at = shared ? placeOf(backend, first.model) : undefined
   const set = (patch: Partial<Recipe>) =>
     void act.setRecipes(
       store,
@@ -765,15 +773,50 @@ function SharedFields({
     )
   const [tiered, sized, counted] = [same((r) => r.tier), same((r) => [r.width, r.height]), same((r) => r.count)]
   const unit = recipes.every(({ recipe }) => recipe.output === 'video') ? '段' : '张'
+  // A model picked must take every role any of them is fed in.
+  const roles = [...new Set(recipes.flatMap(({ id }) => inputEdges(doc, id).map((e) => e.role)))]
+  const toEngine = (close: () => void) => (plugin: string) => {
+    close()
+    store.set({ place: placeAt('engine', plugin) })
+  }
   return (
     <>
-      {model && model.tiers.length > 1 && (
+      {same((r) => r.output) && (
         <Section store={store} name="模型" locked={locked}>
-          <Field label="档位">
-            <Chip label={tiered ? tierName(first.tier) : MIXED} title="档位：质量和速度">
-              {(close) => <TierItems model={model} recipe={first} mixed={!tiered} set={set} close={close} />}
+          <Field label="模型">
+            <Chip label={shared ? modelTitle(backend, library, first) : MIXED} title="模型" wide>
+              {(close) => (
+                <ModelMenu
+                  store={store}
+                  doc={doc}
+                  info={backend}
+                  library={library}
+                  gpu={gpu}
+                  listed={recipeRows(backend, first, roles)}
+                  // Mixed, none of their models is the one picked.
+                  picked={shared ? first.model : ''}
+                  tier={first.tier}
+                  pick={(model) => set({ model })}
+                  close={close}
+                  onKeys={toEngine(close)}
+                />
+              )}
             </Chip>
           </Field>
+          {shared && placesOf(backend, first.model).length > 0 && (
+            <Field label="运行于">
+              <Chip label={at === undefined ? '选择运行位置' : placeName(backend, at).name} warn={!!runBlocker(backend, first.model)} wide>
+                {(close) => <PlaceChoice store={store} model={first.model} tier={first.tier} close={close} />}
+              </Chip>
+            </Field>
+          )}
+          {model && model.tiers.length > 1 && (
+            <Field label="档位">
+              <Chip label={tiered ? tierName(first.tier) : MIXED} title="档位：质量和速度">
+                {(close) => <TierItems model={model} recipe={first} mixed={!tiered} set={set} close={close} />}
+              </Chip>
+            </Field>
+          )}
         </Section>
       )}
       <Section store={store} name="尺寸" locked={locked}>

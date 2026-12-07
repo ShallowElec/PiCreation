@@ -12,7 +12,6 @@ import {
   offersFor,
   PROMPT,
   readImage,
-  roleName,
   runnableModels,
   shownResult,
   stillOf,
@@ -47,6 +46,7 @@ import {
   type CardActions,
 } from './CardControls'
 import { Chip, Text } from './controls'
+import { RoleTag } from './EdgeChip'
 import { Clip, PulseRing, seeThrough, useDecodedSrc, type DropZones } from './ImageNode'
 import type { Tier } from './lod'
 import { MissingWhy } from './MissingNode'
@@ -336,7 +336,7 @@ function PictureCardView(props: CardProps) {
             className={`card2d-out${feeds ? ' fed' : ''}`}
             style={{ top: rect.h / 2 }}
             data-port={id}
-            title="拖到另一张图上作为它的输入，拖到空白处用它画新图"
+            data-tip="拖到另一张图上作为它的输入，拖到空白处用它画新图"
           >
             {video ? <Film /> : <Picture />}
           </span>
@@ -450,6 +450,7 @@ export function DraftCard({
           {others.length > 0 && <span className="card2d-value">对比 {others.length}</span>}
         </>
       }
+      name={others.length ? undefined : '更多设置'}
       title="更多设置：不要出现、种子、输入和对比"
     >
       {(close) => (
@@ -493,9 +494,10 @@ export function DraftCard({
                 return (
                   <div key={input.from} className="input-row menu-field">
                     {still ? <img src={thumbUrl(still)} alt="" /> : <span className="thumb-empty" />}
-                    <span>
-                      {roleName[input.role]} · {name}
+                    <span className="input-name" title={name}>
+                      {name}
                     </span>
+                    <RoleTag role={input.role} />
                     <CancelButton
                       small
                       label={`断开「${name}」`}
@@ -675,7 +677,7 @@ export const TextCard = memo(function TextCard({
           className={`card2d-out text${feeds ? ' fed' : ''}`}
           style={{ top: rect.h / 2 }}
           data-port={id}
-          title="拖到图片的「文本」插口，作为它的描述"
+          data-tip="拖到图片的「文本」插口，作为它的描述"
         >
           <TextGlyph />
         </span>

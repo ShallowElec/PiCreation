@@ -37,7 +37,7 @@ test('a chip’s menu near the foot of the inspector opens upward, inside the pa
     await window.keyboard.press('Control+a')
     const panel = window.getByRole('complementary', { name: '参数面板' })
     await expect(panel.locator('.inspector-name')).toHaveText('已选 2 张')
-    await panel.getByTitle('每次生成几张').click()
+    await panel.locator('[data-tip="每次生成几张"]').click()
     const menu = panel.locator('.menu')
     await expect(menu).toBeVisible()
     const [inside, shown] = [await panel.locator('.inspector-body').boundingBox(), await menu.boundingBox()]

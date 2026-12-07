@@ -317,6 +317,14 @@ it.each([
   expect(page.tagged('div').flatMap((a) => (a.class?.startsWith('card2d-row') ? [a.class] : []))).toEqual(rows)
 })
 
+it('a card’s controls show their tips in the app’s style, none in the browser’s', async () => {
+  const page = mount(soloCard(storeWith()))
+  await page.settle()
+  const controls = [...page.tagged('button'), ...page.tagged('span').filter((a) => a.class === 'card2d-count-step')]
+  expect(controls.filter((a) => a.title !== undefined)).toEqual([])
+  expect(controls.map((a) => a['data-tip'])).toEqual(expect.arrayContaining([expect.stringMatching(/^模型：/), '每次生成几张']))
+})
+
 it('the count stepper asks for one more picture per run', async () => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
   const page = mount(soloCard(storeWith()))
@@ -346,7 +354,7 @@ it.each<[string, RunState[], () => (page: ReturnType<typeof mount>) => Promise<u
   await how()(page)
   await page.settle()
   const chooser = page.tagged('button').find((b) => String(b['aria-expanded']) === 'true')
-  expect({ chooser: chooser?.title, ran: actions.run.mock.calls }).toEqual({ chooser: '请先选择在哪里运行', ran: [] })
+  expect({ chooser: chooser?.['data-tip'], ran: actions.run.mock.calls }).toEqual({ chooser: '请先选择在哪里运行', ran: [] })
 })
 
 it('a card’s run button estimates its run with the other models its bar picked, as its run makes it with them too', async () => {
@@ -458,4 +466,24 @@ it.each(['compact', 'block'] as const)('a text’s card too far to read, at %s, 
   )
   await page.settle()
   expect(page.tagged('span').some((a) => a.role === 'img' && a['aria-label'] === '文本 1')).toBe(true)
+})
+
+it('a picture’s description is not marked by the spelling checker', () => {
+  const page = mount(soloCard(storeWith()))
+  expect(page.tagged('textarea').map((a) => a.spellCheck)).toEqual([false])
+})
+
+it('the model picker lists the model a picture was made with once, under 最近', async () => {
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ models: [] } as never)
+  // An open menu fits itself into the window and closes on Escape.
+  Object.assign(window, { innerWidth: 1600, innerHeight: 900, addEventListener: () => undefined, removeEventListener: () => undefined })
+  vi.stubGlobal('innerWidth', 1600)
+  vi.stubGlobal('innerHeight', 900)
+  const offered = { controls: [], loras: [], vaes: [], samplers: [], schedulers: [] }
+  const info = { ...backend, backends: [{ id: 'b', name: '本机', ready: true, offers: offered }] }
+  const page = mount(soloCard(storeWith(picture(), [], undefined, info)))
+  await page.settle()
+  await page.click('SDXL')
+  await page.settle()
+  expect(page.tagged('button').filter((b) => b.role === 'menuitemradio' && b['aria-label'] === 'SDXL')).toHaveLength(1)
 })

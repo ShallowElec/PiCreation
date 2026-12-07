@@ -9,7 +9,7 @@ import { useCallback, useState, type ClipboardEvent } from 'react'
 import type { ProjectDocument } from '@picreation/core'
 import type { BackendSummary, EnvInfo, GpuState, PluginInfo, UpdatePolicy } from '@picreation/kernel/shared/api'
 import { gb } from '@picreation/kernel/shared/gpu'
-import { money, projectCost, readImage, sumCosts } from '@picreation/kernel/shared/image'
+import { money, readImage, sumCosts } from '@picreation/kernel/shared/image'
 import type { Cost, LibraryItem, LibraryState } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { api } from '../../bridge'
@@ -19,7 +19,7 @@ import { isEnter } from '../../keys'
 import { dateTime, pasteText } from '../../labels'
 import { placeAt, type Where } from '../../places/places'
 import { Reveal } from '../Reveal'
-import { holds, useStore, type Store } from '../../store'
+import { holds, useProjectSpent, useStore, type Store } from '../../store'
 import { Card, Chip, Empty, Stat, Status, Unavailable, type Tone } from '../../ui/labels'
 import { Meter, SegmentedProgress } from '../../ui/meters'
 import { AddMachine } from './AddMachine'
@@ -672,10 +672,9 @@ function KeyField({
  */
 function Spend({ store }: { store: Store }) {
   const [preferences, save] = usePreferences(store)
-  const llmSpent = useStore(store, (s) => s.llmSpent)
-  // A subscription's calls cost nothing each, so they are recorded at nothing.
-  const llm = llmSpent.filter((c) => c.amount > 0)
-  const spent = sumCosts([...projectCost(useStore(store, (s) => s.doc)), ...llm])
+  // A subscription's calls cost nothing each, so they are recorded at nothing: a currency only they are in is left out.
+  const llm = useStore(store, (s) => s.llmSpent).filter((c) => c.amount > 0)
+  const spent = useProjectSpent(store).filter((c) => c.amount > 0)
   const prices = useStore(store, (s) => s.backend.models).flatMap((m) => m.prices ?? [])
   const { budget } = preferences
   const [currency, setCurrency] = useState(budget?.currency ?? spent[0]?.currency ?? 'CNY')

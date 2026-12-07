@@ -491,7 +491,10 @@ body,
   white-space: nowrap;
 }
 
-/* 模型 and 运行于 share what the row leaves them, each at least 72 px. */
+/*
+ * 模型 and 运行于 share what the row leaves them, each at least 72 px. Each starts from its name's width, so a short
+ * place leaves a long model name the room it needs (MOSS-Image SFT and Base differ only at the end) before both are cut.
+ */
 .card2d-shared {
   display: flex;
   flex: 2 1 0;
@@ -500,7 +503,7 @@ body,
 }
 
 .card2d-shared > .chip-wrap {
-  flex: 1 1 0;
+  flex: 1 1 auto;
   min-width: 72px;
 }
 
@@ -514,6 +517,7 @@ body,
 }
 
 .card2d-count-step {
+  position: relative;
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -610,6 +614,11 @@ body,
   font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
+}
+
+/* Its tip is the app's own, as every button's in the chrome is, centred over it. */
+.card2d-run[data-tip] {
+  position: relative;
 }
 
 .card2d-run svg {
@@ -824,6 +833,7 @@ body,
 }
 
 .prompt-unlink {
+  position: relative;
   display: grid;
   flex: none;
   place-items: center;
@@ -1895,6 +1905,7 @@ body,
 
 .inspector-foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
@@ -1907,13 +1918,18 @@ body,
   height: 36px;
 }
 
-/* While the card holds the run button: what a run takes and lacks, in the button's place. */
+/* What a run takes, costs and lacks, and the budget left: in the button's place while the card holds it, else above it. */
 .inspector-summary {
-  flex: 1;
+  flex: 1 1 100%;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   min-height: 36px;
+}
+
+.inspector-summary:empty {
+  display: none;
 }
 
 /* Folded: a tab on the right edge with what is selected, written down the edge. */
@@ -1950,6 +1966,33 @@ body,
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 10px 16px;
+}
+
+/* A field's chip sits at the panel's left edge: its tip starts there, so it shows whole inside the panel. */
+.inspector-fields [data-tip]::after {
+  left: 0;
+  transform: translateY(4px);
+}
+
+.inspector-fields [data-tip]:hover::after {
+  transform: none;
+}
+
+/* An input's tips end at its control's right edge, the panel's, so they show whole inside it. */
+.inspector .input-row [data-tip]::after {
+  left: auto;
+  right: 0;
+  transform: translateY(4px);
+}
+
+.inspector .input-row [data-tip]:hover::after {
+  transform: none;
+}
+
+/* The inspector is narrower than the strip of a card's eight newest results with 全部: it wraps rather than scrolls sideways. */
+.inspector .card2d-strip {
+  flex-wrap: wrap;
+  padding: 0;
 }
 
 .inspector-use {

@@ -25,7 +25,7 @@ import * as act from '../actions'
 import { api } from '../bridge'
 import { useMachines } from '../chrome/settings/Machines'
 import { PLUGIN_STATE } from '../chrome/settings/Plugins'
-import { costText, modelName, priceText, runSeconds, tierName } from '../labels'
+import { modelName, priceText, runSeconds, tierName } from '../labels'
 import { placeAt } from '../places/places'
 import { holds, useStore, type Store } from '../store'
 import { Chip as Tag, Unavailable } from '../ui/labels'
@@ -456,13 +456,25 @@ export function ReadinessChip({ store, state, onUse }: { store: Store; state: Re
   )
 }
 
+/**
+ * What a picture's status line shows: its words, whether they are bad news, and for a run, how far it is (0 to 1),
+ * about how many seconds are left, and what it is about to cost, each shown as a control of its own.
+ */
+export interface StatusLine {
+  text: string
+  bad: boolean
+  progress?: number
+  eta?: number
+  cost?: Cost
+}
+
 /** What a run's state and the picture's freshness say, or null when there is nothing to say. */
-export function statusOf(run: RunState | undefined, fresh: Freshness): { text: string; bad: boolean } | null {
+export function statusOf(run: RunState | undefined, fresh: Freshness): StatusLine | null {
   if (run?.state === 'running') {
-    const eta = run.etaSeconds !== undefined && run.etaSeconds >= 1 ? ` · 剩余约 ${Math.ceil(run.etaSeconds)} 秒` : ''
-    return { text: `${run.phase ?? '生成中'} ${Math.round(run.progress * 100)}%${eta}${costText(run)}`, bad: false }
+    const eta = run.etaSeconds !== undefined && run.etaSeconds >= 1 ? { eta: Math.ceil(run.etaSeconds) } : {}
+    return { text: run.phase ?? '生成中', bad: false, progress: run.progress, ...eta, ...(run.cost && { cost: run.cost }) }
   }
-  if (run?.state === 'queued') return { text: `排队中${costText(run)}`, bad: false }
+  if (run?.state === 'queued') return { text: '排队中', bad: false, ...(run.cost && { cost: run.cost }) }
   if (run?.state === 'failed') return { text: `生成失败：${run.message}`, bad: true }
   if (fresh === 'empty') return { text: '尚未生成', bad: false }
   const why = staleWhy(fresh)

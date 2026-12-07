@@ -1,16 +1,19 @@
 /**
  * A picture's status line as its card, its recipe bar and its detail cards all show it, so the three cannot drift
- * apart: the status, the GPU's memory while a local run nears full, a run on a remote machine while the connection to
- * it is lost, and a failed run's fixes as chips.
+ * apart: the status, a run's progress as a bar with the time left and what it costs beside it, the GPU's memory while a
+ * local run nears full, a run on a remote machine while the connection to it is lost, and a failed run's fixes as chips.
  */
 import type { RunState } from '@picreation/kernel/shared/api'
 import { AWAY, AWAY_SUBMITTING, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { gb } from '@picreation/kernel/shared/gpu'
+import { money } from '@picreation/kernel/shared/image'
 import { machineCard } from '../chrome/settings/MachineBilling'
 import { MachineChip, useMachines, useNow } from '../chrome/settings/Machines'
 import { SettingsText } from '../chrome/settings/sections'
 import type { Store } from '../store'
 import { Chip, Stat, Status } from '../ui/labels'
+import { Meter } from '../ui/meters'
+import type { StatusLine } from './RecipeBar'
 
 /** From this share of the GPU's memory in use, a run is near running out, so its picture says how near. */
 const VRAM_SHOWN = 0.8
@@ -35,7 +38,7 @@ export function RunStatus({
   onFix,
   store,
 }: {
-  status: { text: string; bad: boolean } | null
+  status: StatusLine | null
   run: RunState | undefined
   className: string
   onFix?: (index: number) => void
@@ -48,8 +51,21 @@ export function RunStatus({
       {away ? (
         <Away m={away} submitting={run?.state === 'running' && run.phase === AWAY_SUBMITTING} />
       ) : (
-        <span className={`${className}${status?.bad ? ' bad' : ''}`}>{status && <SettingsText store={store} text={status.text} />}</span>
+        <span className={`${className}${status?.bad ? ' bad' : ''}`}>
+          {status &&
+            (status.progress === undefined ? (
+              <SettingsText store={store} text={status.text} />
+            ) : (
+              <Meter value={status.progress} label={status.text} valueText={`${Math.round(status.progress * 100)}%`} progress />
+            ))}
+        </span>
       )}
+      {status?.eta !== undefined && (
+        <Stat label="剩余" mono>
+          约 {status.eta} 秒
+        </Stat>
+      )}
+      {status?.cost && <Chip tone="warn">约 {money(status.cost)}</Chip>}
       {vram && <span className="run-vram">{vram}</span>}
       {onFix &&
         run?.state === 'failed' &&

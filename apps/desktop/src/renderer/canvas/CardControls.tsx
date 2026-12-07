@@ -45,7 +45,8 @@ import {
 import { modelTitle, tierName } from '../labels'
 import { placeAt } from '../places/places'
 import { useKeyOf } from '../registry'
-import { useStore, type Store } from '../store'
+import { useProjectSpent, useStore, type Store } from '../store'
+import { Stat } from '../ui/labels'
 import { Chip, Text } from './controls'
 import { useCheck, useEstimate } from './hooks/useCheck'
 import type { NodeActions } from './ImageNode'
@@ -143,11 +144,13 @@ export function PromptFrom({ store, from, unlink }: { store: Store; from: string
   const node = useStore(store, (s) => s.doc.nodes[from])
   const text = useMemo(() => readText(node), [node])
   return (
-    <span className="prompt-from" title={text?.text}>
+    <span className="prompt-from">
       <TextGlyph />
-      <span className="prompt-from-name">描述来自「{text?.name}」</span>
+      <span className="prompt-from-name" title={text?.text}>
+        描述来自「{text?.name}」
+      </span>
       {unlink && (
-        <button className="prompt-unlink" aria-label="断开文本" title="断开文本，换回这张图自己的描述" onClick={unlink}>
+        <button className="prompt-unlink" aria-label="断开文本" data-tip="断开文本，换回这张图自己的描述" onClick={unlink}>
           <Unlink />
         </button>
       )}
@@ -284,7 +287,7 @@ export function ControlRow({
     </span>
   )
   const count = (
-    <span className="card2d-count-step" title={`每次生成几${unit}`}>
+    <span className="card2d-count-step" role="group" aria-label={`每次生成几${unit}`} data-tip={`每次生成几${unit}`}>
       <button aria-label={`少一${unit}`} disabled={recipe.count <= 1} onClick={() => set({ count: recipe.count - 1 })}>
         <Minus />
       </button>
@@ -420,14 +423,28 @@ export function RunSummary({
       )}
       <Estimate estimate={estimated} />
       {needs && <ReadinessChip store={store} state={needs} onUse={() => void (needs.fill && act.setRecipe(store, id, needs.fill))} />}
+      <BudgetLeft store={store} />
     </span>
   )
 }
 
+/** What is left of the project's budget, in its currency, beside what a run is about to cost; nothing without a budget. */
+function BudgetLeft({ store }: { store: Store }) {
+  const budget = useStore(store, (s) => s.preferences.budget)
+  const spent = useProjectSpent(store)
+  if (!budget) return null
+  const inBudget = spent.find((c) => c.currency === budget.currency)?.amount ?? 0
+  return (
+    <Stat label="预算剩余" mono>
+      {money({ amount: Math.max(0, budget.amount - inBudget), currency: budget.currency })}
+    </Stat>
+  )
+}
+
 /**
- * The run button of several pictures selected, or of a frame's, in the inspector's foot as the one picture's is: 全部生成
- * with what running them all takes and costs, and what any of them lacks, each file or plugin once, which 用这个 puts
- * into every picture that lacks it.
+ * The run button of several pictures selected, or of a frame's, in the inspector's foot as the one picture's is: 全部生成,
+ * and above it what running them all takes and costs, what is left of the budget, and what any of them lacks, each file
+ * or plugin once, which 用这个 puts into every picture that lacks it.
  */
 export function RunAll({ store, ids }: { store: Store; ids: string[] }) {
   const doc = useStore(store, (s) => s.doc)
@@ -443,16 +460,25 @@ export function RunAll({ store, ids }: { store: Store; ids: string[] }) {
   })
   const needs = [...new Map(lacking.flatMap((l) => l.needs).map((n) => [JSON.stringify(n), n])).values()]
   const fills = lacking.flatMap(({ id, recipe, fill }) => (fill ? [{ id, recipe: { ...recipe, ...fill } }] : []))
-  const estimate = estimateText(estimated)
   return (
-    <span className="card2d-go">
-      <button className="card2d-run" title={`全部生成 ${key('run')}`} onClick={() => void act.run(store, ids)}>
-        <Generate />
-        <span className="card2d-value">全部生成</span>
-        {estimate && <span className="card2d-estimate">{estimate}</span>}
-      </button>
-      {needs.length > 0 && <ReadinessChip store={store} state={{ needs }} onUse={() => void act.setRecipes(store, fills)} />}
-    </span>
+    <>
+      <span className="inspector-summary">
+        <Estimate estimate={estimated} />
+        {needs.length > 0 && <ReadinessChip store={store} state={{ needs }} onUse={() => void act.setRecipes(store, fills)} />}
+        <BudgetLeft store={store} />
+      </span>
+      <span className="card2d-go">
+        <button
+          className="card2d-run"
+          aria-description={`全部生成 ${key('run')}`}
+          data-tip={`全部生成 ${key('run')}`}
+          onClick={() => void act.run(store, ids)}
+        >
+          <Generate />
+          <span className="card2d-value">全部生成</span>
+        </button>
+      </span>
+    </>
   )
 }
 
@@ -488,9 +514,10 @@ export function RunGo({
   const label = runLabel(run, freshness)
   const busy = run?.state === 'running' || run?.state === 'queued'
   const compared = others.length ? `，另用 ${others.length} 个模型对比` : ''
+  const tip = blocked?.reason ?? refusal ?? `${label}${compared} ${key('run')}`
   return busy ? null : (
     <span className={`card2d-go${blocked ? ' blocked' : ''}`}>
-      <button className="card2d-run" title={blocked?.reason ?? refusal ?? `${label}${compared} ${key('run')}`} onClick={go}>
+      <button className="card2d-run" aria-description={tip} data-tip={tip} onClick={go}>
         {label === '生成' ? <Generate /> : <Again />}
         {/* A blocked run does not run, so its button says only what it goes to fix. */}
         {!blocked && <span className="card2d-value">{label}</span>}
@@ -532,7 +559,7 @@ export function DraftGo({ store, recipe, blocked, go }: { store: Store; recipe: 
   const estimate = blocked ? null : estimateText(declared(backend, doc, recipe))
   return (
     <span className={`card2d-go${blocked ? ' blocked' : ''}`}>
-      <button className="card2d-run" aria-label={blocked?.reason ?? '生成'} title={blocked?.reason ?? '生成'} onClick={go}>
+      <button className="card2d-run" aria-label={blocked?.reason ?? '生成'} data-tip={blocked?.reason ?? '生成'} onClick={go}>
         <Generate />
         {blocked ? <span className="card2d-warn">{blocked.label}</span> : <span className="card2d-value">生成</span>}
         {estimate && <span className="card2d-estimate">{estimate}</span>}

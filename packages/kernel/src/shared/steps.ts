@@ -66,6 +66,12 @@ export function withoutFiles(step: Step, assets: readonly string[]): Step {
   return { ...step, settings: Object.fromEntries(Object.entries(step.settings).map(([k, v]) => [k, assets.includes(k) ? null : v])) }
 }
 
+/** A model an engine call goes to, and the backend that runs it, by their names. */
+export interface ModelOnBackend {
+  model: string
+  backend: string
+}
+
 /** What a step would do as it is now, for its card and its panel (`checkSteps`). */
 export interface StepCheck {
   id: string
@@ -74,8 +80,8 @@ export interface StepCheck {
   output?: { width: number; height: number; duration?: number }
   /** What its engine calls would cost, by currency. */
   costs: Cost[]
-  /** Who runs its engine calls, e.g. 「fal · BiRefNet」. */
-  runs?: string
+  /** Who runs its engine calls: each model and the backend it runs on, once. */
+  runs?: ModelOnBackend[]
   /** What the user should know of how it will run, such as a region drawn smaller than it is. */
   note?: string
   /** Its settings brought to the contribution's version, when they were saved at an older one: what the panel shows. */

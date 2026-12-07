@@ -8,11 +8,12 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { assetUrl } from '@picreation/kernel/shared/api'
 import { currentResult, kindOf, readImage, shownResult } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
-import { Heart, IconButton } from '../icons'
-import { modelName } from '../labels'
+import { Globe, Heart, IconButton, Machine, Models, Monitor } from '../icons'
+import { modelTitle, tierName } from '../labels'
 import { duration } from '../motion'
 import { sparkleOutline } from '../sparkle'
 import { holds, useStore, type Store } from '../store'
+import { Chip } from '../ui/labels'
 import type { Rect } from './camera'
 
 /** How many pictures are compared at once. */
@@ -57,13 +58,17 @@ export function CompareView({ store, ids, from, viewport, onClose }: Props) {
     const r = p && shownResult(p)
     // What made the picture, so pictures of one recipe made with several models tell themselves apart.
     const made = p && currentResult(p)?.made?.recipe
-    const by = made && backend.backends.find((b) => b.id === backend.models.find((m) => m.id === made.model)?.backend)
+    const model = made && backend.models.find((m) => m.id === made.model)
+    const by = model && backend.backends.find((b) => b.id === model.backend)
     return p && r
       ? [
           {
             id,
             name: p.name,
-            madeBy: made ? [modelName(backend, library, made), by?.name].filter(Boolean).join(' · ') : '',
+            model: made && modelTitle(backend, library, made),
+            // The tier only tells pictures apart where the model has more than one.
+            tier: made && model && model.tiers.length > 1 ? tierName(made.tier) : undefined,
+            by,
             asset: r.asset,
             video: kindOf(r) === 'video',
             aspect: r.width / r.height,
@@ -213,7 +218,9 @@ export function CompareView({ store, ids, from, viewport, onClose }: Props) {
             </div>
             <div className="compare-label" style={{ left: rect.x, top: rect.y + rect.h + 14, width: rect.w }}>
               <span>{s.name}</span>
-              {s.madeBy && <span className="quiet-inline">{s.madeBy}</span>}
+              {s.model && <Chip icon={<Models />}>{s.model}</Chip>}
+              {s.tier && <Chip>{s.tier}</Chip>}
+              {s.by && <Chip icon={s.by.machine ? <Machine /> : s.by.cloud ? <Globe /> : <Monitor />}>{s.by.name}</Chip>}
               {mayEdit && (
                 <IconButton label={s.liked ? '取消喜欢 L' : '喜欢 L'} onClick={() => void act.like(store, [s.id], !s.liked)}>
                   <Heart filled={s.liked} />

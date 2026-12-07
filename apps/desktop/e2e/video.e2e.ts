@@ -28,7 +28,7 @@ test('makes a short video from a picture connected as its first frame, plays and
     // A new picture that makes a video, from its description alone.
     await draftAt(window, [0.6, 0.45])
     const draft = window.locator('.draft-card')
-    await draft.getByTitle(MORE).click()
+    await draft.locator(`[data-tip="${MORE}"]`).click()
     await window.getByRole('menuitemradio', { name: '视频' }).click()
     await draft.locator('.card2d-field').click()
     await window.keyboard.type('海浪')
@@ -105,7 +105,7 @@ test('interpolating a video doubles its frame rate', async () => {
     const size = await window.evaluate(() => [innerWidth, innerHeight])
     await window.mouse.dblclick((size[0] ?? 0) * 0.5, (size[1] ?? 0) * 0.4)
     const draft = window.locator('.draft-card')
-    await draft.getByTitle(MORE).click()
+    await draft.locator(`[data-tip="${MORE}"]`).click()
     await window.getByRole('menuitemradio', { name: '视频' }).click()
     await draft.locator('.card2d-field').click()
     await window.keyboard.type('海浪')
@@ -160,7 +160,7 @@ test('asks before a new video that would take the project past its budget with a
     const draft = window.locator('.draft-card')
     const video = async (x: number, prompt: string) => {
       await draftAt(window, [x, 0.3])
-      await draft.getByTitle(MORE).click()
+      await draft.locator(`[data-tip="${MORE}"]`).click()
       await window.getByRole('menuitemradio', { name: '视频' }).click()
       await draft.locator('.card2d-field').click()
       await window.keyboard.type(prompt)
@@ -178,7 +178,8 @@ test('asks before a new video that would take the project past its budget with a
     await expect(card).toContainText('生成后，本项目的花费预计达到 ¥2.00，超出预算 ¥1.50。')
     await card.getByRole('button', { name: '仍要生成' }).click()
     // Queued behind the first, which takes 30 steps' time, with what the backend's check says it will cost.
-    await expect(status).toHaveText('排队中 · 约 ¥1.00')
+    await expect(status).toHaveText('排队中')
+    await expect(window.getByRole('complementary', { name: '参数面板' }).locator('.run-status')).toContainText('约 ¥1.00')
   } finally {
     await app.close()
   }
@@ -192,9 +193,9 @@ test('weighs a video made with a second priced model against the budget as a who
     const size = await window.evaluate(() => [innerWidth, innerHeight])
     await window.mouse.dblclick((size[0] ?? 0) * 0.3, (size[1] ?? 0) * 0.15)
     const draft = window.locator('.draft-card')
-    await draft.getByTitle(MORE).click()
+    await draft.locator(`[data-tip="${MORE}"]`).click()
     await window.getByRole('menuitemradio', { name: '视频' }).click()
-    await draft.getByTitle(MORE).click()
+    await draft.locator(`[data-tip="${MORE}"]`).click()
     await window.getByRole('menuitemcheckbox', { name: '同时用 演示视频 · 极速 生成' }).click()
     await window.keyboard.press('Escape')
     await draft.locator('.card2d-field').click()
@@ -210,8 +211,8 @@ test('weighs a video made with a second priced model against the budget as a who
     await expect(window.locator('.node')).toHaveCount(1)
     await expect(window.locator('.node .card2d-run')).toHaveText(/^生成/)
     const inspector = window.getByRole('complementary', { name: '参数面板' })
-    await expect(inspector.getByTitle('档位：质量和速度')).toHaveText('高')
-    await expect(inspector.getByTitle('用别的模型同时生成，生成后并排对比')).toHaveText('另用 1 个模型')
+    await expect(inspector.locator('[data-tip="档位：质量和速度"]')).toHaveText('高')
+    await expect(inspector.locator('[data-tip="用别的模型同时生成，生成后并排对比"]')).toHaveText('另用 1 个模型')
   } finally {
     await app.close()
   }

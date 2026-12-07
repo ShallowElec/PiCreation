@@ -6,13 +6,15 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { ProjectDocument } from '@picreation/core'
 import type { PipelineInfo } from '@picreation/kernel/shared/api'
-import { currentInputs, outputName, readImage, roleName } from '@picreation/kernel/shared/image'
+import { currentInputs, outputName, readImage } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { tierName } from '../labels'
 import { useEditSteps } from '../registry'
 import { useStore, type Store } from '../store'
 import { toast } from '../toast'
+import { Chip, Stat } from '../ui/labels'
+import { RoleTag } from './EdgeChip'
 import type { StepKinds } from './EditLayer'
 import { placesKey } from './hooks/useCheck'
 
@@ -43,66 +45,113 @@ function Stage({ name, children }: { name: string; children: ReactNode }) {
 
 const fixed = (n: number) => n.toFixed(2)
 
-/** The stages of `info` from the inputs down to the output; `steps` names its edit steps. */
+/** The stages of `info` from the inputs down to the output; `steps` names its edit steps. Each value is a field of its own. */
 function Stages({ info, doc, steps }: { info: PipelineInfo; doc: ProjectDocument; steps: StepKinds }) {
   const r = info.request
   const model = (kind: Model['kind'], id: string) => info.models.find((m) => m.kind === kind && m.id === id)
   const main = model('model', r.model)
   const vae = r.vae ? model('vae', r.vae) : undefined
   const engine = info.backend?.engine
-  const inputs = info.inputs.map((input) => {
-    const name = readImage(doc.nodes[input.node])?.name || '未命名'
-    const how =
-      input.role === 'init' && r.init
-        ? ` · 强度 ${fixed(r.init.strength)}`
-        : input.role === 'control' && r.control
-          ? ` · ${model('control', r.control.adapter)?.name ?? r.control.adapter} · 强度 ${fixed(r.control.strength)} · 步数 ${fixed(r.control.start)}–${fixed(r.control.end)}`
-          : ''
-    return `${roleName[input.role]} · ${name}${how}`
-  })
   return (
     <ol className="flow">
       <Stage name="输入">
-        <span>描述：{r.prompt || '（空）'}</span>
-        {r.negative && <span>不要出现：{r.negative}</span>}
-        {inputs.map((line) => (
-          <span key={line}>{line}</span>
+        <Stat label="描述">{r.prompt || '（空）'}</Stat>
+        {r.negative && <Stat label="不要出现">{r.negative}</Stat>}
+        {info.inputs.map((input) => (
+          <span key={`${input.role} ${input.node}`} className="flow-input">
+            <span className="flow-row">
+              <RoleTag role={input.role} />
+              <span>{readImage(doc.nodes[input.node])?.name || '未命名'}</span>
+            </span>
+            {input.role === 'init' && r.init && (
+              <span className="flow-stats">
+                <Stat label="强度" mono>
+                  {fixed(r.init.strength)}
+                </Stat>
+              </span>
+            )}
+            {input.role === 'control' && r.control && (
+              <span className="flow-stats">
+                <Stat label="适配器">{model('control', r.control.adapter)?.name ?? r.control.adapter}</Stat>
+                <Stat label="强度" mono>
+                  {fixed(r.control.strength)}
+                </Stat>
+                <Stat label="步数区间" mono>
+                  {fixed(r.control.start)}–{fixed(r.control.end)}
+                </Stat>
+              </span>
+            )}
+          </span>
         ))}
       </Stage>
       <Stage name="模型">
-        <span>
+        <span className="flow-row">
           <Hashed name={main?.name ?? r.model} model={main} />
-          {r.tier && ` · ${tierName(r.tier)}`}
+          {r.tier && <Chip>{tierName(r.tier)}</Chip>}
         </span>
-        <span>VAE：{r.vae ? <Hashed name={vae?.name ?? r.vae} model={vae} /> : '模型自带'}</span>
-        <span className="quiet">
-          {info.backend
-            ? `${info.backend.name} · ${info.backend.plugin} ${info.backend.version}${engine ? ` · ${engine.name} ${engine.version}` : ''}`
-            : '没有就绪的后端提供这个模型'}
+        <span className="flow-stats">
+          <Stat label="VAE">{r.vae ? <Hashed name={vae?.name ?? r.vae} model={vae} /> : '模型自带'}</Stat>
         </span>
+        {info.backend ? (
+          <span className="flow-stats">
+            <Stat label="后端">{info.backend.name}</Stat>
+            <Stat label="插件" mono>
+              {info.backend.plugin} {info.backend.version}
+            </Stat>
+            {engine && (
+              <Stat label="引擎" mono>
+                {engine.name} {engine.version}
+              </Stat>
+            )}
+          </span>
+        ) : (
+          <span className="quiet">没有就绪的后端提供这个模型</span>
+        )}
       </Stage>
       <Stage name="LoRA">
         {r.loras.length === 0 && <span>无</span>}
         {r.loras.map((l) => (
-          <span key={l.id}>
-            <Hashed name={model('lora', l.id)?.name ?? l.id} model={model('lora', l.id)} /> · {fixed(l.strength)}
+          <span key={l.id} className="flow-row">
+            <Hashed name={model('lora', l.id)?.name ?? l.id} model={model('lora', l.id)} />
+            <Stat label="强度" mono>
+              {fixed(l.strength)}
+            </Stat>
           </span>
         ))}
       </Stage>
       <Stage name="采样">
-        <span>
-          {r.sampler} · {r.scheduler}
+        <span className="flow-stats">
+          <Stat label="采样器">{r.sampler}</Stat>
+          <Stat label="调度器">{r.scheduler}</Stat>
+          <Stat label="步数" mono>
+            {r.steps}
+          </Stat>
+          <Stat label="CFG" mono>
+            {r.cfg}
+          </Stat>
+          <Stat label="Shift" mono>
+            {r.shift}
+          </Stat>
+          <Stat label="种子" mono>
+            {r.seed ?? '每次随机'}
+          </Stat>
         </span>
-        <span>
-          {r.steps} 步 · CFG {r.cfg} · shift {r.shift}
-        </span>
-        <span>种子：{r.seed ?? '每次随机'}</span>
       </Stage>
       <Stage name="尺寸">
-        <span>
-          {r.width} × {r.height}
-          {r.duration !== undefined && ` · ${r.duration} 秒`}
-          {r.fps !== undefined && ` · ${r.fps} 帧/秒`}
+        <span className="flow-stats">
+          <Stat label="宽×高" mono>
+            {r.width}×{r.height}
+          </Stat>
+          {r.duration !== undefined && (
+            <Stat label="时长" mono>
+              {r.duration} 秒
+            </Stat>
+          )}
+          {r.fps !== undefined && (
+            <Stat label="帧率" mono>
+              {r.fps} 帧/秒
+            </Stat>
+          )}
         </span>
       </Stage>
       <Stage name="编辑步骤">

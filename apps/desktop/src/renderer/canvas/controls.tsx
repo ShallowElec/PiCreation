@@ -69,6 +69,8 @@ export function Text({
       value={draft}
       placeholder={placeholder}
       autoFocus={autoFocus}
+      // Descriptions mix Chinese, English and names a spelling dictionary does not know, so it would mark most words.
+      spellCheck={false}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={() => draft !== value && onCommit(draft)}
       onKeyDown={(e) => {
@@ -224,12 +226,14 @@ function shownIn(element: Element | null) {
 
 /**
  * A chip that shows a setting and opens a small menu to change it. The menu closes on a pick, a click elsewhere or
- * Escape. `warn` marks a setting that keeps the recipe from running; `wide` gives the menu room for rows of details,
- * and opens it where it covers none of the bar's rows (`besideBar`).
+ * Escape. `title` shows as the app's tip and is read out as its description; `name` names a chip whose label is an
+ * icon. `warn` marks a setting that keeps the recipe from running; `wide` gives the menu room for rows of details, and
+ * opens it where it covers none of the bar's rows (`besideBar`).
  */
 export function Chip({
   label,
   title,
+  name,
   warn,
   wide,
   shown,
@@ -237,6 +241,7 @@ export function Chip({
 }: {
   label: ReactNode
   title?: string
+  name?: string
   warn?: boolean
   wide?: boolean
   /** Whether the menu is open and how to open or close it, for a chip whose menu something else opens too. */
@@ -276,7 +281,8 @@ export function Chip({
       const box = menu.getBoundingClientRect()
       const scale = box.height / menu.offsetHeight || 1
       if (wide) {
-        const bar = root.current?.closest('.bar')?.getBoundingClientRect() ?? chip
+        // On a card, its whole card is its bar: a menu over the card would hide the picture and the prompt it is for.
+        const bar = root.current?.closest('.bar, .card2d')?.getBoundingClientRect() ?? chip
         const at = besideBar(chip, bar, box, { width: innerWidth, height: innerHeight })
         menu.style.left = `${(at.x - chip.left) / scale}px`
         menu.style.top = 'top' in at ? `${(at.top - chip.top) / scale}px` : 'auto'
@@ -298,7 +304,14 @@ export function Chip({
   )
   return (
     <span className="chip-wrap" ref={root}>
-      <button className={warn ? 'chip warn' : 'chip'} aria-expanded={open} title={title} onClick={() => setOpen(!open)}>
+      <button
+        className={warn ? 'chip warn' : 'chip'}
+        aria-expanded={open}
+        aria-label={name}
+        aria-description={title}
+        data-tip={title}
+        onClick={() => setOpen(!open)}
+      >
         {label}
       </button>
       {open && (

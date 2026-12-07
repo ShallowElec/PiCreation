@@ -150,6 +150,38 @@ test('a line dropped on the 底图 port of a picture feeds it in to redraw, and 
   }
 })
 
+test("the inspector never scrolls sideways, with an input's tip at its right edge and a full strip of results", async () => {
+  // Two pictures and a second run of four make it.
+  test.slow()
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.15, 0.4], '参考')
+    await draftAt(window, [0.55, 0.4])
+    await window.keyboard.type('成图')
+    const card = window.locator('.draft-card')
+    for (let more = 0; more < 3; more++) await card.getByRole('button', { name: '多一张' }).click()
+    await card.getByRole('button', { name: '生成', exact: true }).click()
+    const target = node(window, '成图')
+    await expect(target).toBeVisible(TWO_RUNS)
+    await node(window, '参考').locator('.card2d-out').hover()
+    await window.mouse.down()
+    await target.locator('[data-port-in="init"]').hover()
+    await window.mouse.up()
+    await window.keyboard.press('Control+Enter')
+    const inspector = inspectorOf(window)
+    await expect(inspector.getByRole('button', { name: /^第 \d 张/ })).toHaveCount(8, TWO_RUNS)
+    await inspector.getByRole('button', { name: '断开「参考」' }).hover()
+    // scrollWidth counts what sticks out even where it is clipped, so it tells what would scroll, not what shows.
+    const { scrollWidth, clientWidth } = await inspector
+      .locator('.inspector-body')
+      .evaluate((body) => ({ scrollWidth: body.scrollWidth, clientWidth: body.clientWidth }))
+    expect(scrollWidth).toBeLessThanOrEqual(clientWidth)
+  } finally {
+    await app.close()
+  }
+})
+
 test('double-clicking empty canvas drops an empty picture card to write and make there, which 不要这张图 takes away', async () => {
   const app = await launch()
   try {
@@ -158,7 +190,7 @@ test('double-clicking empty canvas drops an empty picture card to write and make
     const card = window.locator('.draft-card')
     await expect(card.locator('.card2d-field')).toBeFocused()
     await expect(card.locator('.card2d-empty')).toBeVisible()
-    await expect(card.getByTitle(/^模型：/)).toBeVisible()
+    await expect(card.locator('[data-tip^="模型："]')).toBeVisible()
     await expect(card.getByRole('button', { name: '生成', exact: true })).toBeVisible()
     await card.getByRole('button', { name: '不要这张图 Esc' }).click()
     await expect(card).toHaveCount(0)
@@ -1424,7 +1456,7 @@ test('a model two backends offer asks once where it runs, runs there, and keeps 
     const where = card.locator('.card2d-shared .chip').last()
     await expect(where).toHaveText('选择运行位置')
     await expect(card.locator('.card2d-warn')).toHaveText('选择运行位置')
-    await card.getByTitle(/^模型：/).click()
+    await card.locator('[data-tip^="模型："]').click()
     await window.getByRole('menuitemradio', { name: 'MOSS-Image SFT' }).click()
     await expect(window.getByText('「MOSS-Image SFT」在哪里运行？')).toBeVisible()
     await window.getByRole('menuitemradio', { name: '第二个演示后端' }).click()
@@ -1465,15 +1497,17 @@ test('a recipe made with a second model too lands as two pictures, which compare
     await window.mouse.dblclick((size[0] ?? 0) * 0.3, (size[1] ?? 0) * 0.15)
     await window.keyboard.type('雾中灯塔')
     const card = window.locator('.draft-card')
-    await card.getByTitle(DRAFT_MORE).click()
+    await card.locator(`[data-tip="${DRAFT_MORE}"]`).click()
     await window.getByRole('menuitemcheckbox', { name: '同时用 MOSS-Image Base · 高 生成' }).click()
     await window.keyboard.press('Escape')
-    await expect(card.getByTitle(DRAFT_MORE)).toHaveText('对比 1')
+    await expect(card.locator(`[data-tip="${DRAFT_MORE}"]`)).toHaveText('对比 1')
     await card.getByRole('button', { name: '生成', exact: true }).click()
 
     const compare = window.getByRole('dialog', { name: '对比' })
     await expect(compare.locator('.compare-slot')).toHaveCount(2, TWO_RUNS)
-    await expect(compare.locator('.compare-label')).toHaveText([/MOSS-Image SFT · 高 · 演示后端/, /MOSS-Image Base · 高 · 演示后端/])
+    const labels = compare.locator('.compare-label')
+    await expect(labels.nth(0).locator('.ui-chip')).toHaveText(['MOSS-Image SFT', '高', '演示后端'])
+    await expect(labels.nth(1).locator('.ui-chip')).toHaveText(['MOSS-Image Base', '高', '演示后端'])
     await window.keyboard.press('Escape')
     await expect(compare).toHaveCount(0)
     await expect(node(window, '雾中灯塔')).toHaveCount(2)
@@ -1523,7 +1557,7 @@ test('the run shortcut makes a picture with the models picked in its bar too', a
     const window = await app.firstWindow()
     await makePicture(window, [0.3, 0.15], '海边的灯塔')
     await expect(node(window, '海边的灯塔')).toBeVisible()
-    await inspectorOf(window).getByTitle(COMPARE).click()
+    await inspectorOf(window).locator(`[data-tip="${COMPARE}"]`).click()
     await window.getByRole('menuitemcheckbox', { name: '同时用 MOSS-Image Base · 高 生成' }).click()
     await window.keyboard.press('Escape')
     await window.keyboard.press('Control+Enter')
@@ -1542,7 +1576,7 @@ test('a 2 × 2 sweep of CFG and seed lands as a frame of four pictures named by 
     const bar = inspectorOf(window)
     await bar.getByRole('button', { name: '扫描', exact: true }).click()
     await bar.getByLabel('横轴的值').fill('3, 5')
-    await bar.getByTitle('纵轴扫描什么').click()
+    await bar.locator('[data-tip="纵轴扫描什么"]').click()
     await window.getByRole('menuitemradio', { name: '种子' }).click()
     await bar.getByLabel('纵轴的值').fill('1, 2')
     await expect(bar.locator('.sweep-foot')).toContainText('2 × 2 = 4 张')

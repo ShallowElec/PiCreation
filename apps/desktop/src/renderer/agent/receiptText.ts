@@ -16,11 +16,15 @@ export const costsText = (costs: readonly Cost[], estimated: boolean): string =>
 const paid = (costs: readonly Cost[]): Cost[] => sumCosts([...costs]).filter((c) => c.amount > 0)
 
 /**
- * A receipt in one line: how the turn ended and what it spent, with the model's share when something else spent too, as
- * `完成 · 花费 ¥2.10（模型 US$0.12）`. What the turn did to the canvas is not counted from the entries, which name the
- * pictures a tool was pointed at rather than what it did to them and leave out free runs, but from `counts`.
+ * A receipt's line: how the turn ended, and what it spent, with the model's share when something else spent too, as
+ * `花费 ¥2.10（模型 US$0.12）`; no cost when nothing was paid. What the turn did to the canvas is not counted from the
+ * entries, which name the pictures a tool was pointed at rather than what it did to them and leave out free runs, but
+ * from `counts`.
  */
-export function receiptLine({ outcome, entries, total }: Pick<Receipt, 'outcome' | 'entries' | 'total'>): string {
+export function receiptLine({ outcome, entries, total }: Pick<Receipt, 'outcome' | 'entries' | 'total'>): {
+  outcome: string
+  cost: string
+} {
   const spent = paid(total)
   const models = entries.filter((e) => e.kind === 'llm')
   const llm = paid(models.flatMap((e) => e.cost))
@@ -31,7 +35,7 @@ export function receiptLine({ outcome, entries, total }: Pick<Receipt, 'outcome'
     const share = llm.length ? `（模型 ${costsText(llm, guessed(models))}）` : ''
     cost = onlyModels ? `模型花费 ${costsText(llm, guessed(models))}` : `花费 ${costsText(spent, guessed(entries))}${share}`
   }
-  return [OUTCOME[outcome], cost].filter(Boolean).join(' · ')
+  return { outcome: OUTCOME[outcome], cost }
 }
 
 /** The count chips beside a receipt's line, as label and number: only what the turn did, in the order it does it. */
