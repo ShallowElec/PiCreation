@@ -98,7 +98,7 @@ test('revoking a device ends its session', async ({ browser }) => {
     const device = card.locator('.library-item', { hasText: '测试平板' })
     await device.getByRole('button', { name: '撤销' }).click()
     await expect(device).toHaveCount(0)
-    await expect(page.getByText('与内核的连接断开了')).toBeVisible()
+    await expect(page.getByText('连接已断开，正在重连…')).toBeVisible()
     await page.reload()
     await expect(page.getByRole('heading', { name: '输入配对码' })).toBeVisible()
     await context.close()

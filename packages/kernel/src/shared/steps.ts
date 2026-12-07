@@ -26,6 +26,9 @@ export type StepCallRecord = z.infer<typeof callSchema>
 export const stepSchema = z.object({ id: z.string().min(1), on: z.boolean(), ...callSchema.shape })
 export type Step = z.infer<typeof stepSchema>
 
+/** Why a step's settings cannot be kept, in the words the page shows as they are: the first issue. */
+export const invalidSettings = (why: string): string => `步骤设置无效：${why}`
+
 /** A step's call, without its id and on/off: what its output depends on. */
 export const callOf = (step: Step): StepCallRecord => ({ kind: step.kind, version: step.version, settings: step.settings })
 

@@ -178,9 +178,9 @@ describe('KINDS', () => {
     ['number', { type: 'number', title: '强度', min: 0 }, null],
     ['boolean', { type: 'boolean', title: '高清' }, null],
     ['choice', { type: 'choice', title: '画风', options: [{ value: 'ink', title: '水墨' }] }, null],
-    ['secret', { type: 'secret', title: '令牌' }, '「令牌」的类型 secret 不能放进配方，只能是 text、number、boolean、choice'],
-    ['file', { type: 'file', title: '蒙版' }, '「蒙版」的类型 file 不能放进配方，只能是 text、number、boolean、choice'],
-    ['folders', { type: 'folders', title: '目录' }, '「目录」的类型 folders 不能放进配方，只能是 text、number、boolean、choice'],
+    ['secret', { type: 'secret', title: '令牌' }, '「令牌」的类型 secret 不能作为参数字段，只能是 text、number、boolean、choice'],
+    ['file', { type: 'file', title: '蒙版' }, '「蒙版」的类型 file 不能作为参数字段，只能是 text、number、boolean、choice'],
+    ['folders', { type: 'folders', title: '目录' }, '「目录」的类型 folders 不能作为参数字段，只能是 text、number、boolean、choice'],
   ])('a recipe field of type %s is taken or refused, naming the field and the types a recipe holds', (_, field, message) => {
     const issues = contributesSchema.safeParse({ recipeFields: [{ id: 'f', title: '字段', field }] }).error?.issues ?? []
     expect(issues.map((i) => i.message)).toEqual(message === null ? [] : [message])

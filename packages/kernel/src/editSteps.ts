@@ -37,7 +37,7 @@ import type { InvokeOptions } from './pluginHost'
 import type { RequestFolders } from './requestFolders'
 import { originAccount, type RunOrigin } from './runs'
 import { readImage, sumCosts, type Recipe } from './shared/image'
-import { costSchema, sizeBlocker, type ModelOnBackend, type StepCheck } from './shared/steps'
+import { costSchema, invalidSettings, sizeBlocker, type ModelOnBackend, type StepCheck } from './shared/steps'
 import { unpaid, type SpendGate } from './spend'
 
 /** A step as a picture keeps it: which plugin's step it is, and its settings, at the version they were saved at. */
@@ -557,10 +557,10 @@ export class EditSteps implements StepRuns {
   async #prepare(step: ContributedStep, input: StepMedia | string, job: Pick<StepJob, 'description'>): Promise<Prepared | string> {
     const [plugin, id] = splitKind(step.kind)
     const entry = this.#d.contributions.get('editSteps', plugin, id)
-    if (!entry) return `缺少插件 ${plugin}`
-    if (!entry.enabled) return `插件 ${plugin} 已停用：启用后重试`
+    if (!entry) return `插件「${plugin}」未安装`
+    if (!entry.enabled) return `插件「${plugin}」已停用：启用后重试`
     const c = entry.data
-    if (step.version > c.version) return `这一步来自插件 ${plugin} 的新版本：更新插件后重试`
+    if (step.version > c.version) return `这一步来自插件「${plugin}」的新版本：更新插件后重试`
     if (typeof input !== 'string' && !c.media.includes(input.kind))
       return input.kind === 'video' ? '这一步不能用于视频' : '这一步不能用于图片'
     let settings = step.settings
@@ -617,7 +617,7 @@ export class EditSteps implements StepRuns {
 
 /** A step kind's plugin and step ids; a kind with no plugin part names no plugin found. */
 const settingsMessage = (c: Pick<EditStepContribution, 'settings'>, error: z.ZodError): string =>
-  `步骤设置不对：${explainIssues(error, stepTitles(c))}`
+  invalidSettings(explainIssues(error, stepTitles(c)))
 
 /**
  * Why the steps a command leaves on its pictures cannot be kept: the first step it adds or changes the settings of that

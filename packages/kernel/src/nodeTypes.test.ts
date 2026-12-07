@@ -45,13 +45,9 @@ describe('NodeTypes', () => {
   })
 
   it.each([
-    ['a picture with no size', node('image', { ...picture, size: 0 }), '图片的参数不对：「size」'],
-    ['a frame with no width', node('frame', { ...frame, w: -1 }), '画框的参数不对：「w」'],
-    [
-      "a plugin's type with a count that is not a number",
-      node('someone.thing/box', { count: 'x' }, 2),
-      '盒子的参数不对：「count」要填数字',
-    ],
+    ['a picture with no size', node('image', { ...picture, size: 0 }), '图片参数无效：「size」'],
+    ['a frame with no width', node('frame', { ...frame, w: -1 }), '画框参数无效：「w」'],
+    ["a plugin's type with a count that is not a number", node('someone.thing/box', { count: 'x' }, 2), '盒子参数无效：「count」要填数字'],
     ['params stored by a newer version of the type', node('someone.thing/box', { count: 3 }, 3), '来自更新的版本'],
     ['params still at an older version than the type', node('someone.thing/box', { n: 3 }), '还是旧版本'],
   ])('refuses %s, saying why', (_, n, reason) => {

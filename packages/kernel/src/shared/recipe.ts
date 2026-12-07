@@ -89,7 +89,7 @@ const FILE_TITLES: FieldTitles = {
       size: '大小',
       position: '位置',
       model: { title: '模型', fields: { id: '编号', name: '名称' } },
-      recipe: { title: '配方', fields: RECIPE_TITLES },
+      recipe: { title: '生成参数', fields: RECIPE_TITLES },
       edits: '编辑步骤',
       inputs: { title: '输入', fields: { role: '角色', name: '名称', from: '来自' } },
     },
@@ -169,11 +169,11 @@ export function importRecipes(
   try {
     json = JSON.parse(text)
   } catch {
-    return '这不是配方文件：内容不是 JSON。'
+    return '这不是参数文件：内容不是 JSON'
   }
   const parsed = fileSchema.safeParse(upgrade(json))
   // The first fault is enough to tell what is wrong with a file; another kind of file has one under every field.
-  if (!parsed.success) return `这不是可用的配方文件：${explainIssues({ issues: parsed.error.issues.slice(0, 1) }, FILE_TITLES)}`
+  if (!parsed.success) return `这不是可用的参数文件：${explainIssues({ issues: parsed.error.issues.slice(0, 1) }, FILE_TITLES)}`
   const { pictures } = parsed.data
   return {
     nodes: pictures.map((p, i) => ({

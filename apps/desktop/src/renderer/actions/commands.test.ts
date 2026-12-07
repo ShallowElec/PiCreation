@@ -2,7 +2,8 @@ import type { Actor, NodeRecord, Outcome } from '@picreation/core'
 import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, type ImageParams } from '@picreation/kernel/shared/image'
 import { intersects } from '@picreation/kernel/shared/layout'
-import type { Step } from '@picreation/kernel/shared/steps'
+import { invalidParams } from '@picreation/kernel/shared/nodeTypes'
+import { invalidSettings, type Step } from '@picreation/kernel/shared/steps'
 import { TEXT_BOX } from '@picreation/kernel/shared/text'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
@@ -122,9 +123,12 @@ it('connects a picture into a taken port that takes one line in place of the lin
   )
 })
 
-it('says why the kernel refused steps whose settings do not fit, in its words', async () => {
+it.each([
+  ['a picture whose params do not fit', invalidParams('图片', '「size」要填数字')],
+  ['a plugin node whose params do not fit', invalidParams('盒子', '「count」要填数字')],
+  ['steps whose settings do not fit', invalidSettings('「强度」不能大于 1')],
+])('says why the kernel refused %s, in its words', async (_, message) => {
   const { store } = stepsPage()
-  const message = '步骤设置不对：「强度」不能大于 1'
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: false, code: 'invalid_args', message, rev: 1 })
   await setSteps(store, 'p', [step('bad')])
   expect(toast).toHaveBeenCalledWith(message)

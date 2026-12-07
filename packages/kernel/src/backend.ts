@@ -1070,7 +1070,7 @@ export class Backends {
     if (blocker) return { ok: false, reason: blocker }
     const bitmap = mask && 'data' in mask ? mask : null
     if (bitmap && (bitmap.width !== size.width || bitmap.height !== size.height)) {
-      return { ok: false, reason: `遮罩是 ${bitmap.width}×${bitmap.height}，图片是 ${size.width}×${size.height}` }
+      return { ok: false, reason: `蒙版是 ${bitmap.width}×${bitmap.height}，图片是 ${size.width}×${size.height}` }
     }
     const limits = this.#limits(recipe.model, account)
     const region = mask && !('data' in mask) ? mask : masked ? { x: 0, y: 0, ...size } : null

@@ -92,7 +92,7 @@ function Browser({ request }: { request: Request }) {
         setProblem(null)
         setSelected([])
       },
-      (error: unknown) => current && setProblem(`打不开这个文件夹：${error instanceof Error ? error.message : String(error)}`),
+      (error: unknown) => current && setProblem(`无法打开文件夹：${error instanceof Error ? error.message : String(error)}`),
     )
     return () => {
       current = false

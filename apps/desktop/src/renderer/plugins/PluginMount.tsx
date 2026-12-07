@@ -56,7 +56,7 @@ function uiApi(plugin: string): PluginUiApi {
 function Plugged({ plugin, entry, component, props }: { plugin: string; entry: string | undefined; component: string; props: object }) {
   const module = loadPluginModule(plugin, entry)
   const exported = module && use(module)[component]
-  if (typeof exported !== 'function') throw new Error(`插件界面没有导出 ${component}`)
+  if (typeof exported !== 'function') throw new Error(`插件界面加载失败：缺少组件 ${component}`)
   return createElement(exported as ComponentType<object>, props)
 }
 

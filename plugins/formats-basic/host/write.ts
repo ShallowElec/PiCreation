@@ -133,7 +133,7 @@ export function jpegXmp(jpeg: Buffer, m: ExportMeta): Buffer {
   if (jpeg[0] !== 0xff || jpeg[1] !== 0xd8) throw new Error('这不是 JPEG 图片')
   const packet = Buffer.concat([Buffer.from(XMP_NAMESPACE, 'latin1'), Buffer.from(xmp(m), 'utf8')])
   // A segment's length counts its own two bytes and stops at 65535; extended XMP across segments is not written.
-  if (packet.length + 2 > 0xffff) throw new Error('配方太长，JPEG 的 XMP 段放不下')
+  if (packet.length + 2 > 0xffff) throw new Error('生成参数太长，JPEG 的 XMP 段放不下：改为导出 PNG')
   const length = Buffer.alloc(2)
   length.writeUInt16BE(packet.length + 2)
   const segment = Buffer.concat([Buffer.from([0xff, APP1]), length, packet])

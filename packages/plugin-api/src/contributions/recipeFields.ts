@@ -14,7 +14,7 @@ const recipeField = z.discriminatedUnion('type', [fieldTypes.text, fieldTypes.nu
     if (issue.code !== 'invalid_union') return undefined
     const { title, type } = (issue.input ?? {}) as { title?: unknown; type?: unknown }
     const named = typeof title === 'string' ? `「${title}」` : '这个字段'
-    return `${named}的类型 ${String(type)} 不能放进配方，只能是 ${kinds.join('、')}`
+    return `${named}的类型 ${String(type)} 不能作为参数字段，只能是 ${kinds.join('、')}`
   },
 })
 

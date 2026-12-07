@@ -206,7 +206,7 @@ export async function redraw(
 ): Promise<Redrawn[]> {
   const { input, mask, count = 1 } = spec
   if (mask && (mask.width !== input.width || mask.height !== input.height)) {
-    throw new Error(`遮罩是 ${mask.width}×${mask.height}，图片是 ${input.width}×${input.height}`)
+    throw new Error(`蒙版是 ${mask.width}×${mask.height}，图片是 ${input.width}×${input.height}`)
   }
   const plan = redrawPasses(input, mask, tools.limits)
   if (typeof plan === 'string') throw new Error(plan)
@@ -369,7 +369,7 @@ export async function instruct(
 ): Promise<Redrawn[]> {
   const { input, mask, count = 1 } = spec
   if (mask && (mask.width !== input.width || mask.height !== input.height)) {
-    throw new Error(`遮罩是 ${mask.width}×${mask.height}，图片是 ${input.width}×${input.height}`)
+    throw new Error(`蒙版是 ${mask.width}×${mask.height}，图片是 ${input.width}×${input.height}`)
   }
   const painted = mask && maskBox(mask)
   // A mask that lets nothing through changes nothing, as with a redraw.
