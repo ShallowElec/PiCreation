@@ -11,7 +11,8 @@ import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
 import { Back, Check, Engine as EngineIcon, Folder, Globe, IconButton, Terminal } from '../../icons'
-import { useStore, type Store } from '../../store'
+import { useEscapeBack } from '../../modal'
+import { useStore, type State, type Store } from '../../store'
 import { Switch } from '../../ui/inputs'
 import { Card, Chip, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
 import { Meter, SegmentedProgress } from '../../ui/meters'
@@ -41,9 +42,12 @@ type InstallOptions = Parameters<typeof api.machineInstall>[1]
 type InstallSteps = Partial<Record<MachineInstallStep['step'], MachineInstallStep>>
 
 export function AddMachine({ store, onDone }: { store: Store; onDone(): void }) {
+  useEscapeBack('add-machine', onDone)
   const keyProtection = useStore(store, (s) => s.machines?.keyProtection)
   const [step, setStep] = useState<Step>('connect')
-  const [name, setName] = useState('')
+  const { name, command } = useStore(store, (s) => s.machineDraft)
+  const keep = (typed: Partial<State['machineDraft']>) => store.set({ machineDraft: { ...store.state.machineDraft, ...typed } })
+  const discard = () => store.set({ machineDraft: { name: '', command: '' } })
   const [target, setTarget] = useState<(SshTarget & { note?: string }) | null>(null)
   const [scan, setScan] = useState<{ draft: string; keys: HostKeyInfo[] } | null>(null)
   const [probe, setProbe] = useState<MachineProbe | null>(null)
@@ -74,6 +78,7 @@ export function AddMachine({ store, onDone }: { store: Store; onDone(): void }) 
         if (wanted && wanted !== machine.name) void api.machinesRename(machine.id, wanted).catch(act.failed)
         setAdded({ ...machine, name: wanted || machine.name })
         setStep('done')
+        discard()
       },
       (error: unknown) => setInstallError(act.reason(error)),
     )
@@ -90,13 +95,18 @@ export function AddMachine({ store, onDone }: { store: Store; onDone(): void }) 
         <Connect
           open={step === 'connect'}
           name={name}
-          setName={setName}
+          setName={(name) => keep({ name })}
+          command={command}
+          setCommand={(command) => keep({ command })}
           target={target}
           setTarget={setTarget}
           scan={scan}
           setScan={setScan}
           keychain={keyProtection === 'keychain'}
-          onCancel={onDone}
+          onCancel={() => {
+            discard()
+            onDone()
+          }}
           onTrusted={(found) => {
             setProbe(found)
             setStep('check')
@@ -167,6 +177,8 @@ function Connect({
   open,
   name,
   setName,
+  command,
+  setCommand,
   target,
   setTarget,
   scan,
@@ -178,6 +190,8 @@ function Connect({
   open: boolean
   name: string
   setName(name: string): void
+  command: string
+  setCommand(command: string): void
   target: (SshTarget & { note?: string }) | null
   setTarget(target: (SshTarget & { note?: string }) | null): void
   scan: { draft: string; keys: HostKeyInfo[] } | null
@@ -186,7 +200,6 @@ function Connect({
   onCancel(): void
   onTrusted(probe: MachineProbe): void
 }) {
-  const [command, setCommand] = useState('')
   const [parseError, setParseError] = useState<string | null>(null)
   const [scanError, setScanError] = useState<string | null>(null)
   const [password, setPassword] = useState('')
@@ -248,6 +261,12 @@ function Connect({
       },
     )
   }
+
+  // A command kept from an earlier visit is read again, the machine's keys with it: they are not kept.
+  useEffect(() => {
+    if (command.trim()) read(command)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the command found on arrival, once
+  }, [])
 
   const trust = () => {
     if (!scan) return

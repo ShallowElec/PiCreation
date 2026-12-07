@@ -219,7 +219,7 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
   const titled = list.length > 1 && !tabbed
   return (
     <section ref={root} className="place" data-place={place} aria-label={name} tabIndex={-1} inert={inert}>
-      <div className={tabbed ? 'place-column tabbed' : 'place-column'}>
+      <div className="place-column">
         <header className="place-head">
           <h1>{name}</h1>
           {tabbed && (

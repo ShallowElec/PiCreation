@@ -26,13 +26,14 @@ it('the view shown stays drawn beside the next until it has slid out', async () 
   expect(shown.text()).toBe('[page]')
 })
 
-it('says the next view has landed only once the one shown has slid out', async () => {
-  const landed = vi.fn()
+it('says the next view has landed only once the one shown has slid out and is gone', async () => {
+  const seen: string[] = []
+  const landed = () => seen.push(shown.text())
   const shown = mount(slide('list', landed))
   shown.show(slide('page', landed))
-  expect(landed).not.toHaveBeenCalled()
+  expect(seen).toEqual([])
   await shown.fire('animationend', 'leaving')
-  expect(landed).toHaveBeenCalledOnce()
+  expect(seen).toEqual(['[page]'])
 })
 
 it.each<[string, () => void]>([

@@ -1,6 +1,7 @@
 import type { Settings } from '@picreation/kernel/shared/api'
-import { canMake } from '@picreation/kernel/shared/image'
+import { canMake, placeOf, placesOf } from '@picreation/kernel/shared/image'
 import * as act from '../../actions'
+import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
 import { needsText, tierName } from '../../labels'
 import { placeAt } from '../../places/places'
@@ -21,55 +22,58 @@ export function NewPictures({ store }: { store: Store }) {
   const backend = useStore(store, (s) => s.backend)
   const save = (patch: Partial<Settings>) => act.saveSettings(store, patch)
   const model = backend.models.find((m) => m.id === settings.model)
-  const pictures = backend.models.filter((m) => canMake(backend, m.id, 'image'))
-  // One row per backend that offers models; a cloud backend says so, and what it still needs.
-  const groups = backend.backends.flatMap((b) => {
-    const models = pictures.filter((m) => m.backend === b.id)
-    return models.length ? [{ b, models }] : []
-  })
+  // Each model once, however many backends offer it: where it runs is a choice of its own, as on the canvas.
+  const pictures = [...new Map(backend.models.filter((m) => canMake(backend, m.id, 'image')).map((m) => [m.id, m])).values()]
+  const places = model ? placesOf(backend, model.id) : []
+  const at = model && placeOf(backend, model.id)
+  const where = backend.backends.find((b) => b.id === at)
   return (
     <Group title="默认参数">
-      {groups.length ? (
-        groups.map(({ b, models }) => (
-          <Setting
-            key={b.id}
-            store={store}
-            id="model"
-            className="model-row"
-            note={groups.length > 1 ? null : undefined}
-            detail={
-              (groups.length > 1 || b.cloud || b.missing) && (
-                <span className="links">
-                  {groups.length > 1 && <Chip>{b.name}</Chip>}
-                  {b.cloud && <Chip>云端</Chip>}
-                  {b.missing && (
-                    <button className="link" onClick={() => store.set({ place: placeAt('engine', b.plugin) })}>
-                      {needsText(b.missing)}
-                    </button>
-                  )}
-                </span>
-              )
-            }
-          >
-            <Choice
-              value={settings.model}
-              options={models.map((m) => ({ value: m.id, label: m.name }))}
-              onChange={(id) => {
-                const tiers = backend.models.find((m) => m.id === id)?.tiers ?? []
-                save({
-                  model: id,
-                  tier: tiers.includes(settings.tier) ? settings.tier : tiers.includes('high') ? 'high' : (tiers[0] ?? ''),
-                })
-              }}
-            />
-          </Setting>
-        ))
-      ) : (
-        <Setting store={store} id="model">
+      <Setting store={store} id="model">
+        {pictures.length ? (
+          <Choice
+            value={settings.model}
+            options={pictures.map((m) => ({ value: m.id, label: m.name }))}
+            onChange={(id) => {
+              const tiers = backend.models.find((m) => m.id === id)?.tiers ?? []
+              save({
+                model: id,
+                tier: tiers.includes(settings.tier) ? settings.tier : tiers.includes('high') ? 'high' : (tiers[0] ?? ''),
+              })
+            }}
+          />
+        ) : (
           <span className="quiet">暂无可用模型</span>
+        )}
+      </Setting>
+      {model && places.length > 0 && (
+        <Setting
+          store={store}
+          id="runsOn"
+          detail={
+            where &&
+            (where.cloud || where.missing) && (
+              <span className="links">
+                {where.cloud && <Chip>云端</Chip>}
+                {where.missing && (
+                  <button className="link" onClick={() => store.set({ place: placeAt('engine', where.plugin) })}>
+                    {needsText(where.missing)}
+                  </button>
+                )}
+              </span>
+            )
+          }
+        >
+          {/* Several backends ask once which one runs it, as the canvas asks the first time the model is used. */}
+          <Choice
+            value={at ?? ''}
+            options={places.map((p) => ({ value: p, label: backend.backends.find((b) => b.id === p)?.name ?? p }))}
+            onChange={(p) => void api.runOn(model.id, p).catch(act.failed)}
+          />
         </Setting>
       )}
-      {model && (
+      {/* A model with one tier has nothing to choose. */}
+      {model && model.tiers.length > 1 && (
         <Setting store={store} id="tier">
           <Choice
             value={settings.tier}

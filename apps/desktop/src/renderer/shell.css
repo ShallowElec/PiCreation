@@ -1935,7 +1935,8 @@ input.number {
 /* Time and source in fixed columns, so the messages line up; the level is the line's tone. */
 .log-line {
   display: grid;
-  grid-template-columns: 8ch 8em 1fr;
+  /* Wide enough for an engine's name such as 「Diffusers 本地引擎」, which the source is told by. */
+  grid-template-columns: 8ch 10em 1fr;
   gap: 0 12px;
   padding: 3px 8px;
   margin-bottom: 1px;
@@ -2061,10 +2062,6 @@ input.number {
   margin-right: auto;
 }
 
-.place-column.tabbed {
-  max-width: calc(var(--measure) + 96px);
-}
-
 .models-bar {
   display: flex;
   flex-wrap: wrap;
@@ -2088,6 +2085,10 @@ input.number {
   grid-template-columns: 210px minmax(0, 1fr);
   gap: 32px;
   margin-top: 24px;
+}
+
+.models-main.no-facets {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 /* The facets stay in view beside a long list, under the place's heading. */
@@ -2301,6 +2302,8 @@ input.number {
   flex: none;
   color: var(--sr-t3);
   font-size: 12px;
+  /* A price such as US$0.025/百万像素 is read as one: it never breaks between its amount and its unit. */
+  white-space: nowrap;
 }
 
 .model-body .model-chips {
@@ -2338,7 +2341,7 @@ input.number {
 
 .model-line {
   display: grid;
-  grid-template-columns: 22px 8px minmax(0, 1.4fr) minmax(0, 1.6fr) minmax(0, 1fr) 6em 26px;
+  grid-template-columns: 22px 8px minmax(0, 1.4fr) minmax(0, 1.6fr) minmax(0, 1fr) 10em 26px;
   align-items: center;
   gap: 14px;
   box-sizing: border-box;
@@ -2459,6 +2462,19 @@ input.number {
   font-size: 13px;
 }
 
+.models-cloud {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.models-cloud h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+}
+
 .models-selection .models-details {
   max-height: 50vh;
   overflow: auto;
@@ -2575,6 +2591,8 @@ input.number {
   font-size: 14px;
   --measure: 1100px;
   --nav: 200px;
+  /* As wide in every place, so the heading and Esc 回画布 stay put moving from one place to another. */
+  --column: 1100px;
 }
 
 .place:focus {
@@ -2587,7 +2605,7 @@ input.number {
 
 .place-column {
   box-sizing: border-box;
-  max-width: calc(var(--nav) + 56px + var(--measure) + 96px);
+  max-width: calc(var(--column) + 96px);
   margin: 0 auto;
   padding: 0 48px 48px;
 }
@@ -2642,7 +2660,8 @@ input.number {
 .place-main {
   display: grid;
   grid-template-columns: var(--nav) minmax(0, var(--measure));
-  justify-content: center;
+  /* Under the heading's start: a narrower page, such as 设置's, lines up with it rather than floating in the middle. */
+  justify-content: start;
   gap: 56px;
 }
 
@@ -2909,16 +2928,29 @@ input.number {
   line-height: 1.55;
 }
 
-/* A model row: the backend's name is short, so its models keep beside it rather than wrapping under it. */
-.pref.model-row .pref-label {
-  flex-basis: 12em;
-}
-
 .pref-detail {
   display: flex;
   flex-direction: column;
   gap: 4px;
   margin-top: 4px;
+}
+
+/* A chip under a row's words is as wide as what it says, as everywhere else. */
+.pref-detail > .ui-chip {
+  align-self: flex-start;
+}
+
+/* The ways to connect a server, inset in their card as a row's words are. */
+.servers-add {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px 22px;
+}
+
+.servers-add > .add-keys {
+  align-self: stretch;
 }
 
 /* The versions the app runs on, side by side under its name in 关于. */
@@ -3486,8 +3518,9 @@ input.number {
   font-size: 12px;
 }
 
-/* A card unfolded to its log or its builds takes the whole row, so the lines and the rows read at the page's width. */
-.engine-grid > :has(.engine-log, .engine-details) {
+/* A card unfolded to its log or its builds takes the whole row, so the lines and the rows read at the page's width. A
+   platform's own fields, such as BFL's region, are part of its card as it always is, and leave it in its cell. */
+.engine-grid > :has(.engine-log, .engine-details:not(.platform-fields)) {
   grid-column: 1 / -1;
 }
 
@@ -3994,8 +4027,9 @@ input.number {
   background: none;
 }
 
-.add-input input:focus,
-.add-input textarea:focus,
+/* A field inside a box lights the box, not a narrower strip of its own (only a field standing alone lights itself). */
+.add-input > input:focus,
+.add-input > textarea:focus,
 .add-input-box:focus-within {
   background: oklch(0.975 0.014 85 / 0.1);
 }
@@ -4311,6 +4345,14 @@ input.number {
 
 .plugin-page-title small.bad {
   color: var(--sr-err);
+}
+
+/* A plugin's pages elsewhere, and the count that opens the list of what it brings: each a word beside its icon or badge. */
+.plugin-links .link,
+.plugin-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 /* What the plugin does, in its own words. */

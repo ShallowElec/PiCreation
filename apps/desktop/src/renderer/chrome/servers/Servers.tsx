@@ -271,15 +271,17 @@ function AddServer({ manage, choose }: { manage: Servers; choose: Choose }) {
   const [via, setVia] = useState('network')
   return (
     <Group title="连接服务器" note="粘贴服务器所有者发来的邀请。服务器只在它自己的 127.0.0.1 上监听时，用 SSH 登录它来连接。">
-      <Choice
-        value={via}
-        options={[
-          { value: 'network', label: '邀请链接' },
-          { value: 'ssh', label: '通过 SSH' },
-        ]}
-        onChange={setVia}
-      />
-      {via === 'ssh' ? <AddSshServer manage={manage} choose={choose} /> : <AddNetworkServer manage={manage} choose={choose} />}
+      <div className="servers-add">
+        <Choice
+          value={via}
+          options={[
+            { value: 'network', label: '邀请链接' },
+            { value: 'ssh', label: '通过 SSH' },
+          ]}
+          onChange={setVia}
+        />
+        {via === 'ssh' ? <AddSshServer manage={manage} choose={choose} /> : <AddNetworkServer manage={manage} choose={choose} />}
+      </div>
     </Group>
   )
 }
@@ -308,6 +310,11 @@ function InviteField({ text, busy, onChange }: { text: string; busy: boolean; on
  */
 function AddSshServer({ manage, choose }: { manage: Servers; choose: Choose }) {
   const [command, setCommand] = useState('')
+  // The machine the command reaches as the kernel reads it while it is typed, as 添加机器 reads it, or why it does not.
+  const [target, setTarget] = useState<SshTarget | null>(null)
+  const [parseError, setParseError] = useState<string | null>(null)
+  // Only the answer to the latest command counts: an earlier one may come back after it.
+  const typed = useRef(0)
   const [scan, setScan] = useState<{ target: SshTarget; draft: string; keys: HostKeyInfo[] } | null>(null)
   const [password, setPassword] = useState('')
   const [same, setSame] = useState(false)
@@ -323,9 +330,20 @@ function AddSshServer({ manage, choose }: { manage: Servers; choose: Choose }) {
       .catch((e: unknown) => setError(act.reason(e)))
       .finally(() => setBusy(false))
   }
-  const read = () =>
+  const type = (text: string) => {
+    setCommand(text)
+    setScan(null)
+    setTarget(null)
+    setParseError(null)
+    const at = ++typed.current
+    if (!text.trim()) return
+    api.machineParse(text).then(
+      (found) => at === typed.current && setTarget(found),
+      (e: unknown) => at === typed.current && setParseError(act.reason(e)),
+    )
+  }
+  const read = (target: SshTarget) =>
     run(async () => {
-      const target = await api.machineParse(command)
       const found = await api.machineScan({ name: target.host, host: target.host, port: target.port, user: target.user })
       setScan({ target, ...found })
       setSame(false)
@@ -354,13 +372,11 @@ function AddSshServer({ manage, choose }: { manage: Servers; choose: Choose }) {
             spellCheck={false}
             autoComplete="off"
             disabled={busy}
-            onChange={(e) => {
-              setCommand(e.target.value)
-              setScan(null)
-            }}
+            onChange={(e) => type(e.target.value)}
           />
         </span>
       </label>
+      <Problem text={parseError} />
       {scan ? (
         <>
           <span className="add-field-label">主机指纹</span>
@@ -402,7 +418,7 @@ function AddSshServer({ manage, choose }: { manage: Servers; choose: Choose }) {
             {busy ? '正在连接…' : '信任并连接'}
           </button>
         ) : (
-          <button className="pill primary" disabled={!command.trim() || busy} onClick={read}>
+          <button className="pill primary" disabled={!target || busy} onClick={() => target && read(target)}>
             {busy ? '正在读取…' : '读取主机指纹'}
           </button>
         )}

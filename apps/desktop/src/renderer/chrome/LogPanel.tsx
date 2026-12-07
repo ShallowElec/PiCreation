@@ -11,6 +11,7 @@ import { Choice } from '../canvas/controls'
 import { Copy, IconButton } from '../icons'
 import { MOD } from '../labels'
 import { Reveal } from './Reveal'
+import { SettingsText } from './settings/sections'
 import { useStore, type Store } from '../store'
 import { toast } from '../toast'
 
@@ -132,7 +133,10 @@ export function LogPanel({ store, source: only = '' }: { store: Store; source?: 
             <span className="log-source" title={nameOf(e.source)}>
               {nameOf(e.source)}
             </span>
-            <span className="log-message">{e.message}</span>
+            {/* A line that names where to fix what it says, such as 「设置 › 运行环境」, leads there. */}
+            <span className="log-message">
+              <SettingsText store={store} text={e.message} />
+            </span>
           </div>
         ))}
       </div>

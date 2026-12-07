@@ -63,6 +63,16 @@ describe('libraryModels', () => {
     ])
   })
 
+  it.each([
+    ['a picture', ['text-to-image'], 'model'],
+    ['a video', ['image-to-video'], 'video'],
+    ['only an edit step’s task', ['remove-background'], 'other'],
+  ] as const)('a platform’s model that makes %s is of kind %s', (_, capabilities, kind) => {
+    const models = [{ ...offered('keyed', 'm'), capabilities: [...capabilities] }]
+    const [listed] = libraryModels({ ...holdings, entries: [], incoming: [], info: { ...holdings.info, models } })
+    expect(listed?.kind).toBe(kind)
+  })
+
   it('offers a part a model lacks only from the backends that run it, and none once the person calls it a LoRA', () => {
     const flux: ModelEntry = { ...lora, id: 'sha256:bb', path: '/data/models/flux.safetensors', kind: 'model', architecture: 'flux' }
     const vae = { id: 'ae', kind: 'vae' as const, name: 'AE', state: 'available' as const }

@@ -45,6 +45,30 @@ test('every place opens from its icon, and every section of it from its side lis
   }
 })
 
+test('every place has its heading and Esc 回画布 at the same spots, so they stay put going from one to another', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await window.getByRole('button', { name: '地方' }).click()
+    const spots = new Set<string>()
+    for (const place of [...PLACES.map(([name]) => name), '插件']) {
+      await window
+        .locator('.unfold')
+        .getByRole('button', { name: new RegExp(`^${place}(：|$)`) })
+        .click()
+      const page = window.getByRole('region', { name: place })
+      await expect.poll(() => page.boundingBox()).toMatchObject({ x: 0 })
+      const heading = await page.getByRole('heading', { level: 1 }).boundingBox()
+      const back = await page.getByRole('button', { name: '回到画布' }).boundingBox()
+      spots.add(`${heading?.x} ${back?.x}`)
+    }
+    expect([...spots]).toHaveLength(1)
+  } finally {
+    await app.close()
+  }
+})
+
 test('settings slide the canvas off the window with nothing laid over it, and Escape slides it back as it was', async () => {
   const app = await launch()
   try {

@@ -70,6 +70,35 @@ test('a folder of model files imported into the 模型库 is filtered, searched,
   }
 })
 
+test('挑选推荐的模型 in an empty 下载 tab slides to the 模型 tab and brings the recommended models into view', async () => {
+  // Enough models that the recommended ones, under them, start below the window.
+  const folder = join(newHome(), 'many-loras')
+  // Each with tensors of its own, as files with the same bytes are one model.
+  for (let i = 0; i < 14; i++)
+    safetensors(join(folder, `lora-${i}.safetensors`), [`lora_unet_double_blocks_${i}_img_attn_qkv.lora_down.weight`])
+  const app = await launch()
+  try {
+    await app.evaluate(({ dialog }, path) => {
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [path] })) as unknown as typeof dialog.showOpenDialog
+    }, folder)
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await window.getByRole('button', { name: '地方' }).click()
+    await window.getByRole('button', { name: '模型库', exact: true }).click()
+    const place = window.getByRole('region', { name: '模型库' })
+    await place.getByRole('button', { name: '导入文件夹', exact: true }).first().dispatchEvent('click')
+    await expect(place.getByRole('tab', { name: '模型' })).toContainText('14')
+    const offered = place.locator('[data-setting="offered"]')
+    await expect(offered).not.toBeInViewport()
+    await place.getByRole('tab', { name: '下载' }).click()
+    await place.getByRole('button', { name: '挑选推荐的模型' }).click()
+    await expect(place.getByRole('tab', { name: '模型' })).toHaveAttribute('aria-selected', 'true')
+    await expect(offered).toBeInViewport()
+  } finally {
+    await app.close()
+  }
+})
+
 test('a model site opens in its own window from the 模型库’s 发现 tab, four clicks from the folded ✦', async () => {
   const app = await launch()
   try {

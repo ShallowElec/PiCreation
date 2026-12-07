@@ -304,6 +304,21 @@ const PREFIX = '设置 › '
  */
 const MOVED: Record<string, string> = { 引擎: 'engine', 运行环境: 'engine' }
 
+/** The section a path between the brackets names, as `SettingsText` links it, and whether by its own name. */
+function sectionOf(part: string, sections: Sections): { section: SectionDef; named: boolean } | undefined {
+  const name = part.startsWith(PREFIX) ? part.slice(PREFIX.length) : part
+  const named = sections.find((s) => s.name === name)
+  const section = named ?? sections.find((s) => s.id === MOVED[name])
+  return section && { section, named: named !== undefined }
+}
+
+/** The ids of the sections `text` leads to, as `SettingsText` links them. */
+export const sectionsNamedIn = (text: string, sections: Sections): string[] =>
+  text
+    .split(PATH)
+    .filter((_, i) => i % 2 === 1)
+    .flatMap((part) => sectionOf(part, sections)?.section.id ?? [])
+
 /**
  * `text` with each settings path or place it names as a link that opens the section of that name, the app's or a
  * plugin's, in the place that holds it (`placeAt`), so the kernel's and the plugins' messages lead where they say
@@ -314,16 +329,14 @@ export function SettingsText({ store, text }: { store: Store; text: string }): R
   // Split by a pattern with one group, what is between the brackets is every other part.
   const parts = text.split(PATH).map((part, i) => {
     if (i % 2 === 0) return part
-    const name = part.startsWith(PREFIX) ? part.slice(PREFIX.length) : part
-    const named = sections.find((s) => s.name === name)
-    const section = named ?? sections.find((s) => s.id === MOVED[name])
-    if (!section) return `「${part}」`
-    const open = () => store.set({ place: placeAt(section.id) })
+    const found = sectionOf(part, sections)
+    if (!found) return `「${part}」`
+    const open = () => store.set({ place: placeAt(found.section.id) })
     return createElement(
       Fragment,
       null,
       '「',
-      createElement('button', { className: 'link', onClick: open }, named ? part : section.name),
+      createElement('button', { className: 'link', onClick: open }, found.named ? part : found.section.name),
       '」',
     )
   })

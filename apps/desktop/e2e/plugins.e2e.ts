@@ -129,6 +129,22 @@ async function openPlugin(window: Page, name: string) {
   return window.locator('.plugin-page')
 }
 
+test("Escape on a plugin's page goes back to the list, and only the next one leaves 插件 for the canvas", async () => {
+  const app = await launchApp()
+  try {
+    const window = await app.firstWindow()
+    const page = await openPlugin(window, 'Hugging Face')
+    await expect(page).toBeVisible()
+    await window.keyboard.press('Escape')
+    await expect(window.locator('.plugin-page')).toHaveCount(0)
+    await expect(window.getByRole('tabpanel', { name: '已安装' })).toBeVisible()
+    await window.keyboard.press('Escape')
+    await expect(window.getByRole('region', { name: '插件' })).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
 test('a plugin component with hooks renders and calls its host', async () => {
   const { app, lines } = await launch(fixtures('plugins'))
   try {
@@ -158,6 +174,9 @@ test('a crashing plugin component is contained', async () => {
     await expect(page.locator('.plugin-failed')).toContainText('this component always fails')
     // The rest of the page keeps working: the plugin's other component, and the canvas beside the place.
     await expect(page.getByRole('button', { name: '加一（0）' })).toBeVisible()
+    // Escape steps back from the plugin's page to the list first, then leaves the place.
+    await window.keyboard.press('Escape')
+    await expect(page.getByRole('button', { name: '加一（0）' })).toHaveCount(0)
     await window.keyboard.press('Escape')
     await expect(window.locator('.place')).toHaveCount(0)
     // Folded, the star's row no longer takes the first click on the canvas.

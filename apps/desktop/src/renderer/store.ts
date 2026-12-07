@@ -139,6 +139,13 @@ export interface State {
    * inspector's run button or from the picture's own in its focus view; null once closed.
    */
   choosingPlace: string | null
+  /** The 模型库 shows its models as cards or as a list, as last chosen there. A view setting, not saved. */
+  modelsView: 'grid' | 'list'
+  /**
+   * What was typed on 添加机器's first step, kept when the page is left by ‹ or Escape so going back finds it, and
+   * cleared by its 取消 or once the machine is added. Not saved.
+   */
+  machineDraft: { name: string; command: string }
   /** The picture being edited and the step chosen on its timeline, as the canvas last drew. */
   edited: { node: string; step: string | null } | null
   /**
@@ -269,6 +276,8 @@ export class Store {
       writeText: null,
       tool: 'select',
       inspectorFolded: false,
+      modelsView: 'grid',
+      machineDraft: { name: '', command: '' },
       foldedSections: [],
       choosingPlace: null,
       edited: null,

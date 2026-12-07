@@ -9,6 +9,7 @@ import { Chip, Stat } from '../../ui/labels'
 import { copyLink } from '../ExportCard'
 import { LanShareOptions, useLanShare } from '../LanShare'
 import { Foot, Group, Row } from './primitives'
+import { dateTime } from '../../labels'
 
 /**
  * The open project's share links, newest first, with what viewers did with them; they change as viewers like. On a
@@ -51,7 +52,7 @@ export function ShareList({ store }: { store: Store }) {
                       <Chip>{s.pictures.length} 张</Chip>
                     </span>
                     <span className="library-facts">
-                      <Stat label="创建于">{new Date(s.created).toLocaleString()}</Stat>
+                      <Stat label="创建于">{dateTime(s.created)}</Stat>
                       <Stat label="访问" mono>
                         {s.views} 次
                       </Stat>

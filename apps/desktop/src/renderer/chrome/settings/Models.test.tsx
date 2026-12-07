@@ -395,3 +395,71 @@ it('Escape on the 模型库 lets go of the selected models first, and leaves the
     place()
   }
 })
+
+it('a platform’s model with no price shows no size, as it has no file', () => {
+  const html = renderToStaticMarkup(
+    <ModelTile model={model({ source: 'cloud', locations: [], size: 0 })} names={NAMES} selected={false} onSelect={() => undefined} />,
+  )
+  expect(html).not.toContain('KB')
+})
+
+it('names an edit step’s task among what models can make in words, not by its id', () => {
+  const page = { ...PAGE, facets: { ...PAGE.facets, makes: { 'remove-background': 1, 'video-interpolate': 1 } } }
+  const shown = mount(
+    <FacetColumn page={page} facets={{}} names={NAMES} unrecognised={false} onChange={() => undefined} onUnrecognised={() => undefined} />,
+  )
+  expect(shown.said()).toEqual(expect.arrayContaining(['去背景1', '插帧1']))
+})
+
+/** The page's state with the library holding `models`, and the backends `backends`. */
+const holding = (models: LibraryModel[], backends: unknown[] = []) =>
+  new Store(
+    {
+      runs: [],
+      backend: { models: [], backends },
+      models: { models, folders: [], found: [] },
+      downloads: { downloads: [] },
+      contributions: { entries: [] },
+      preferences: { remoteMachines: false },
+      principal: { scopes: ['view', 'own', 'admin'] },
+    } as unknown as Session,
+    { state: 'idle' },
+  )
+
+it('the 模型库 opens again as the list it was left as', async () => {
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [model({})], total: 1 })
+  const store = holding([model({})])
+  const first = mount(<Models store={store} />)
+  await first.settle()
+  await first.click('列表')
+  const again = mount(<Models store={store} />)
+  await again.settle()
+  expect(again.tagged('div').some((d) => d.class === 'models-list')).toBe(true)
+})
+
+it('an empty library keeps no column for facets beside its ways in', async () => {
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [], total: 0 })
+  const shown = mount(<Models store={holding([])} />)
+  await shown.settle()
+  expect(shown.tagged('aside')).toEqual([])
+  expect(shown.tagged('div').some((d) => d.class === 'models-main no-facets')).toBe(true)
+})
+
+it('selecting a platform’s model shows where it runs, its price and the way to its platform', async () => {
+  const flux = model({
+    id: 'cloud:bfl:flux',
+    source: 'cloud',
+    locations: [],
+    size: 0,
+    runsOn: ['bfl'],
+    prices: [{ tier: 'high', per: 'run', amount: 0.04, currency: 'USD' }],
+  })
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [flux], total: 1 })
+  const store = holding([], [{ id: 'bfl', name: 'Black Forest Labs', plugin: 'picreation.bfl', ready: true, cloud: true, offers: {} }])
+  const shown = mount(<Models store={store} />)
+  await shown.settle()
+  await shown.click('选择 FLUX.1 dev')
+  expect(shown.text()).toContain('US$0.04/张')
+  await shown.click('查看「Black Forest Labs」的密钥和花费')
+  expect(store.state.place).toEqual(placeAt('engine', 'picreation.bfl'))
+})

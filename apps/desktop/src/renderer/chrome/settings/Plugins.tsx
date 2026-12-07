@@ -9,7 +9,9 @@ import type { Kind } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { RepairLink } from '../../agent/Receipt'
 import { api } from '../../bridge'
-import { Back, Close, Code, Download, Engine, FolderOpen, Globe, IconButton, IconLink, People, Trash } from '../../icons'
+import { Back, Close, Code, Download, Engine, FolderOpen, Globe, IconButton, People, Trash } from '../../icons'
+import { dateTime } from '../../labels'
+import { useEscapeBack } from '../../modal'
 import { PLACE_NAMES, placeAt, type Where } from '../../places/places'
 import { Slide } from '../../places/Slide'
 import { Reveal } from '../Reveal'
@@ -219,12 +221,16 @@ export function PluginsPlace({ store, where, sections }: { store: Store; where: 
   )
 }
 
-const BackLink = ({ onClick }: { onClick(): void }) => (
-  <button className="link place-up" onClick={onClick}>
-    <Back />
-    全部插件
-  </button>
-)
+/** The way back to the lists from a page a step in, which Escape takes too before it leaves the place. */
+function BackLink({ onClick }: { onClick(): void }) {
+  useEscapeBack('plugin-page', onClick)
+  return (
+    <button className="link place-up" onClick={onClick}>
+      <Back />
+      全部插件
+    </button>
+  )
+}
 
 /**
  * 已安装: once a plugin not built in is on, the notice that it has the app's rights, until the person has read it; then
@@ -360,7 +366,7 @@ function CatalogTab({ store, read, installable }: { store: Store; read: ReturnTy
       </Group>
     )
   return (
-    <Group note={`目录更新于 ${new Date(catalog.generated).toLocaleString()}。`}>
+    <Group note={`目录更新于 ${dateTime(catalog.generated)}。`}>
       {installable.length === 0 ? (
         <Row label="插件目录中的插件都已安装" />
       ) : (
@@ -407,16 +413,17 @@ function CatalogTab({ store, read, installable }: { store: Store; read: ReturnTy
  * The kinds a plugin's page lists under what it brings, with their names. The settings, the sections and the parts of
  * the page a plugin adds to are on the page themselves or show where they are used.
  */
-const BRINGS: [Kind, string][] = [
+/** Each kind a plugin brings, with what it is called and, for one whose entries a data file names, the section listing them. */
+const BRINGS: [Kind, string, string?][] = [
   ['backends', '引擎'],
   ['modelFamilies', '模型系列'],
   ['editSteps', '编辑步骤'],
-  ['sites', '模型网站'],
+  ['sites', '模型网站', 'sites'],
   ['agentTools', 'Agent 工具'],
   ['agentProviders', 'Agent 提供方'],
-  ['components', '运行环境'],
-  ['pythonEnvs', 'Python 环境'],
-  ['mirrors', '镜像'],
+  ['components', '运行环境', 'engine'],
+  ['pythonEnvs', 'Python 环境', 'engine'],
+  ['mirrors', '镜像', 'network'],
   ['importers', '导入格式'],
   ['exporters', '导出格式'],
   ['toolFolders', '共用的模型文件夹'],
@@ -436,13 +443,14 @@ function brought(
   entries: readonly Contribution[],
   backend: State['backend'],
   plugin: string,
-): { label: string; count: number; names: string[] }[] {
+): { label: string; count: number; names: string[]; listed?: string }[] {
   const own = entries.filter((e) => e.plugin === plugin)
   const backends = new Set(backend.backends.filter((b) => b.plugin === plugin).map((b) => b.id))
   const models = new Set(backend.models.filter((m) => backends.has(m.backend)).map((m) => m.id))
-  const kinds = BRINGS.flatMap(([kind, label]) => {
+  const kinds = BRINGS.flatMap(([kind, label, listed]) => {
     const entries = own.filter((e) => e.kind === kind)
-    return entries.length ? [{ label, count: entries.length, names: entries.flatMap((e) => nameOf(e) ?? []) }] : []
+    const names = entries.flatMap((e) => nameOf(e) ?? [])
+    return entries.length ? [{ label, count: entries.length, names, ...(!names.length && listed && { listed }) }] : []
   })
   return models.size ? [{ label: '能跑的模型', count: models.size, names: [] }, ...kinds] : kinds
 }
@@ -483,24 +491,26 @@ function PluginPage({
           <h2>{p.name}</h2>
           <span className="plugin-tags">
             <Status tone={p.repair ? 'danger' : STATE_TONE[p.state]}>{stateText(p)}</Status>
-            <Chip>{`v${p.version}`}</Chip>
             {p.builtIn && <Chip tone="accent">内置</Chip>}
             {p.license && <Chip>{p.license}</Chip>}
           </span>
           {p.description && <p className="plugin-about">{p.description}</p>}
           {why && <small className={troubled(p) ? 'bad' : ''}>{why}</small>}
           <PluginActions store={store} plugin={p} />
+          {/* Named beside their icons: a tip over a bare icon would cover the description above it. */}
           {(p.homepage || p.repository) && (
-            <span className="links">
+            <span className="links plugin-links">
               {p.homepage && (
-                <IconLink label="主页" href={p.homepage}>
+                <a className="link" href={p.homepage} target="_blank" rel="noreferrer">
                   <Globe />
-                </IconLink>
+                  主页
+                </a>
               )}
               {p.repository && (
-                <IconLink label="源代码" href={p.repository}>
+                <a className="link" href={p.repository} target="_blank" rel="noreferrer">
                   <Code />
-                </IconLink>
+                  源代码
+                </a>
               )}
             </span>
           )}
@@ -544,7 +554,14 @@ function PluginPage({
                 )
               }
             >
-              <CountBadge count={k.count} />
+              {k.listed ? (
+                <button className="link plugin-count" onClick={() => store.set({ place: placeAt(k.listed ?? '') })}>
+                  查看
+                  <CountBadge count={k.count} />
+                </button>
+              ) : (
+                <CountBadge count={k.count} />
+              )}
             </Row>
           ))}
         </Group>

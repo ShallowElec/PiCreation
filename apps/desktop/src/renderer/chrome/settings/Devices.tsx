@@ -11,6 +11,7 @@ import { Globe, IconButton, Monitor, Plugin, Trash } from '../../icons'
 import { Chip, Stat } from '../../ui/labels'
 import { PairCode } from './Remote'
 import { Foot, Group, Row, timeLeft } from './primitives'
+import { dateTime } from '../../labels'
 
 const KINDS: Record<DeviceKind, { name: string; Icon: ComponentType }> = {
   browser: { name: '浏览器', Icon: Globe },
@@ -48,7 +49,7 @@ export function Devices() {
                     {d.current && <Chip tone="accent">本设备</Chip>}
                   </span>
                   <span className="library-facts">
-                    <Stat label="上次使用">{new Date(d.lastSeen).toLocaleString()}</Stat>
+                    <Stat label="上次使用">{dateTime(d.lastSeen)}</Stat>
                     <Stat label="地址" mono>
                       {d.lastAddress}
                     </Stat>

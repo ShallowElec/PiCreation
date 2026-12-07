@@ -2,7 +2,7 @@ import type { Capability, Choice } from '@picreation/plugin-api'
 import type { BackendModel } from '@picreation/kernel/shared/api'
 import { defaultRecipe, type Result } from '@picreation/kernel/shared/image'
 import { describe, expect, it } from 'vitest'
-import { byFamily, capabilityTags, modelName, modelTitle, needsText, pasteText, priceText, runSeconds } from './labels'
+import { byFamily, capabilityTags, dateTime, modelName, modelTitle, needsText, pasteText, priceText, runSeconds } from './labels'
 
 describe('priceText', () => {
   it.each([
@@ -157,4 +157,8 @@ describe('byFamily', () => {
     expect(list.shown.map((s) => [s.choice.id, s.other])).toEqual(shown)
     expect(list.others).toBe(others)
   })
+})
+
+it('writes a moment as it is written in Chinese, with a 24-hour clock', () => {
+  expect(dateTime(new Date(2026, 11, 2, 19, 37, 10).getTime())).toBe('2026/12/2 19:37:10')
 })
