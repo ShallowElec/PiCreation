@@ -33,7 +33,7 @@ import type { Account } from './shared/calls/worker'
 import { capabilitiesOf, resolvePlace, sumCosts, type Input, type Provenance, type Recipe } from './shared/image'
 import { autoV2, entryOf, familyOf, formerRefs, modelRef, renamedRecipe, type LibraryEntry } from './shared/models'
 import { KernelError } from './shared/rpc'
-import type { Box, Size } from './shared/steps'
+import type { Box, ModelOnBackend, Size } from './shared/steps'
 import type { Bitmap, Codec } from './edits'
 import { masked } from './masked'
 import type { ProviderHealth } from './providerHealth'
@@ -1049,7 +1049,7 @@ export class Backends {
     size: Size,
     mask: Bitmap | Box | null,
     masked = mask !== null,
-  ): Promise<CheckResult & { runs?: string }> {
+  ): Promise<CheckResult & { runs?: ModelOnBackend }> {
     const { backend, catalog, calls, credentials } = this.#ready(recipe.model, account)
     const model = this.#now('model', recipe.model)
     const blocker = redrawBlocker(catalog, model, masked)
@@ -1084,16 +1084,16 @@ export class Backends {
     return { ok: true, ...(cost ? { cost } : {}), runs }
   }
 
-  /** Who runs a call, as the user reads it: 「模型（后端）」. */
-  #runs(backend: string, model: string): string {
-    return `${model}（${this.#declared.find((d) => d.id === backend)?.name ?? backend}）`
+  /** Who runs a call: the model and its backend, by the names the user reads. */
+  #runs(backend: string, model: string): ModelOnBackend {
+    return { model, backend: this.#declared.find((d) => d.id === backend)?.name ?? backend }
   }
 
   /**
-   * Whether a task would run, what it would cost, and who would run it (`runs`, as 「模型（后端）」); a task no backend
+   * Whether a task would run, what it would cost, and who would run it (`runs`); a task no backend
    * can do now is refused with the reason.
    */
-  async checkTask(call: TaskCall): Promise<CheckResult & { runs?: string }> {
+  async checkTask(call: TaskCall): Promise<CheckResult & { runs?: ModelOnBackend }> {
     const chosen = this.#choose(call)
     if (typeof chosen === 'string') return { ok: false, reason: chosen }
     const { ready, model } = chosen
@@ -1161,7 +1161,7 @@ export class Backends {
     model: string | undefined,
     size: Size,
     mask: Bitmap | Box | null,
-  ): Promise<CheckResult & { runs?: string; note?: string }> {
+  ): Promise<CheckResult & { runs?: ModelOnBackend; note?: string }> {
     const call: TaskCall = {
       task: 'instruct-edit',
       recipe,

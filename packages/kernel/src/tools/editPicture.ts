@@ -60,7 +60,7 @@ function stepsText(
           : [
               ...(check?.output ? [`makes ${check.output.width}×${check.output.height}`] : []),
               ...(check?.costs.length ? [`costs ${costText(check.costs)}`] : []),
-              ...(check?.runs === undefined ? [] : [`run by ${check.runs}`]),
+              ...(check?.runs === undefined ? [] : [`run by ${check.runs.map((r) => `${r.model} on ${r.backend}`).join(', ')}`]),
             ]),
       ].join(' · ')
     }),

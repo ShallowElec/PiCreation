@@ -37,7 +37,7 @@ import type { InvokeOptions } from './pluginHost'
 import type { RequestFolders } from './requestFolders'
 import { originAccount, type RunOrigin } from './runs'
 import { readImage, sumCosts, type Recipe } from './shared/image'
-import { costSchema, sizeBlocker, type StepCheck } from './shared/steps'
+import { costSchema, sizeBlocker, type ModelOnBackend, type StepCheck } from './shared/steps'
 import { unpaid, type SpendGate } from './spend'
 
 /** A step as a picture keeps it: which plugin's step it is, and its settings, at the version they were saved at. */
@@ -496,14 +496,16 @@ export class EditSteps implements StepRuns {
       const results = await Promise.all(plan.calls.map((c) => this.#price(c, job.recipe, job.account, files, kind)))
       const refused = results.find((r) => !r.ok)
       const costs = sumCosts(plan.calls.flatMap((c, i) => callCost(c, results[i] ?? {})))
-      const runs = [...new Set(results.flatMap((r) => (r.runs ? [r.runs] : [])))].join('、')
+      const runs = results
+        .flatMap((r) => (r.runs ? [r.runs] : []))
+        .filter((r, i, all) => all.findIndex((o) => o.model === r.model && o.backend === r.backend) === i)
       const note = [...new Set(results.flatMap((r) => ('note' in r && r.note ? [r.note] : [])))].join('；')
       return {
         check: {
           ...base,
           costs,
           ...(refused ? { blocker: refused.reason ?? '后端不能运行这一步' } : {}),
-          ...(runs ? { runs } : {}),
+          ...(runs.length ? { runs } : {}),
           ...(note ? { note } : {}),
         },
         output,
@@ -523,7 +525,7 @@ export class EditSteps implements StepRuns {
     account: string | undefined,
     files: { paths: string[]; dir?: string },
     kind: StepMedia['kind'],
-  ): Promise<CheckResult & { runs?: string; note?: string }> {
+  ): Promise<CheckResult & { runs?: ModelOnBackend; note?: string }> {
     if (REDRAWS.has(c.task) || c.task === INSTRUCT) {
       // A mask painted before a step ahead of it changed size is drawn through at this size, as a run's would be.
       let mask = c.mask ? await this.#d.codec.read(readable(files, c.mask)) : null

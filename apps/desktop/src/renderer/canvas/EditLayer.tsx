@@ -6,7 +6,7 @@
  * overlay tool its one tool-bound field picks works on the picture itself: the area to redraw (MaskTool.tsx), the edges
  * to drag out, the part to keep.
  */
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { Fragment, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { stepKind, type MediaKind } from '@picreation/plugin-api'
 import { capabilityVerb, thumbUrl, type BackendInfo, type Contribution, type RunState } from '@picreation/kernel/shared/api'
 import { currentResult, kindOf, money, readImage, shownResult, stillOf, type ImageParams } from '@picreation/kernel/shared/image'
@@ -949,14 +949,19 @@ function StepPanel({
         ) : (
           <MissingStep store={store} plugin={pluginOf(step.kind)} onRemove={onRemove} />
         )}
-        {(check?.output || check?.runs || !!check?.costs.length) && (
+        {(check?.output || !!check?.runs?.length || !!check?.costs.length) && (
           <div className="step-facts">
             {check.output && (
               <Stat label="输出" mono>
                 {check.output.width}×{check.output.height}
               </Stat>
             )}
-            {check.runs && <Stat label="运行于">{check.runs}</Stat>}
+            {check.runs?.map((r) => (
+              <Fragment key={`${r.model}\n${r.backend}`}>
+                <Stat label="模型">{r.model}</Stat>
+                <Stat label="运行于">{r.backend}</Stat>
+              </Fragment>
+            ))}
             {check.costs.length > 0 && (
               <Stat label="花费" mono>
                 {check.costs.map(money).join(' + ')}

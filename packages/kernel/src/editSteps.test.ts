@@ -227,11 +227,15 @@ describe('EditSteps.check', () => {
       { task: 'segment', width: 1024, height: 768 },
       { task: 'remove-background', width: 1024, height: 768, count: 2 },
     ]
-    const checkTask = vi.fn(async (_: { task: string }) => ({ ok: true, cost: { amount: 0.25, currency: 'USD' }, runs: 'fal · BiRefNet' }))
+    const checkTask = vi.fn(async (_: { task: string }) => ({
+      ok: true,
+      cost: { amount: 0.25, currency: 'USD' },
+      runs: { model: 'BiRefNet', backend: 'fal' },
+    }))
     const [check] = await editSteps({ 'cut.plan': () => ({ output: { width: 1024, height: 768 }, calls }) }, { checkTask }).check(
       job([step('s')]),
     )
-    expect(check).toMatchObject({ costs: [{ amount: 0.75, currency: 'USD' }], runs: 'fal · BiRefNet' })
+    expect(check).toMatchObject({ costs: [{ amount: 0.75, currency: 'USD' }], runs: [{ model: 'BiRefNet', backend: 'fal' }] })
     expect(check?.blocker).toBeUndefined()
     expect(checkTask.mock.calls.map(([call]) => call.task)).toEqual(['segment', 'remove-background'])
   })

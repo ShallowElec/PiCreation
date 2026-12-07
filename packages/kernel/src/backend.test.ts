@@ -921,15 +921,25 @@ describe('Backends', () => {
     }
 
     it.each([
-      ['the step’s model', { active: [r, cut('a')], local: [], cloud: [cut('c')] }, { model: 'cloud:cloud:c' }, 'C（云端）'],
-      ['the recipe’s model', { active: [cut('a')], local: [cut('l')], cloud: [] }, { recipe: { ...recipe, model: 'l' } }, 'L（本机）'],
-      ['the first local backend that can', { active: [r, cut('a')], local: [cut('l')], cloud: [] }, {}, 'A（当前）'],
-      ['a local backend before a cloud one', { active: [r], local: [cut('l')], cloud: [cut('c')] }, {}, 'L（本机）'],
-      ['a cloud backend when no other can', { active: [r], local: [], cloud: [cut('c')] }, {}, 'C（云端）'],
+      [
+        'the step’s model',
+        { active: [r, cut('a')], local: [], cloud: [cut('c')] },
+        { model: 'cloud:cloud:c' },
+        { model: 'C', backend: '云端' },
+      ],
+      [
+        'the recipe’s model',
+        { active: [cut('a')], local: [cut('l')], cloud: [] },
+        { recipe: { ...recipe, model: 'l' } },
+        { model: 'L', backend: '本机' },
+      ],
+      ['the first local backend that can', { active: [r, cut('a')], local: [cut('l')], cloud: [] }, {}, { model: 'A', backend: '当前' }],
+      ['a local backend before a cloud one', { active: [r], local: [cut('l')], cloud: [cut('c')] }, {}, { model: 'L', backend: '本机' }],
+      ['a cloud backend when no other can', { active: [r], local: [], cloud: [cut('c')] }, {}, { model: 'C', backend: '云端' }],
     ])('a task goes to %s', async (_, models, overrides, runs) => {
       const check = vi.fn(async (_backend: string, _request: GenerateRequest) => ({ ok: true }))
       expect(await tasks(models, { check }).checkTask(call(overrides))).toEqual({ ok: true, runs })
-      expect(check.mock.calls[0]?.[1]).toMatchObject({ task: 'remove-background', model: runs[0]?.toLowerCase() })
+      expect(check.mock.calls[0]?.[1]).toMatchObject({ task: 'remove-background', model: runs.model.toLowerCase() })
     })
 
     it.each([
@@ -1111,7 +1121,7 @@ describe('Backends', () => {
         { width: 128, height: 128 },
         null,
       )
-      expect(result).toMatchObject({ ok: true, runs: '画师（云端）' })
+      expect(result).toMatchObject({ ok: true, runs: { model: '画师', backend: '云端' } })
       expect(result.cost?.amount).toBeCloseTo(0.9)
       expect(check).toHaveBeenCalledTimes(1)
     })
@@ -1159,7 +1169,7 @@ describe('Backends', () => {
       expect([made?.bitmap.width, made?.bitmap.height, made?.cost]).toEqual([1600, 900, cost])
       expect(check.mock.calls[0]?.[1]).toMatchObject({ task: 'instruct-edit', width: 1344, height: 768 })
       // 1344×768 is fewer pixels than the 1600×900 it edits.
-      expect(checked).toMatchObject({ ok: true, cost, runs: '编辑器（云端）', note: expect.any(String) as unknown })
+      expect(checked).toMatchObject({ ok: true, cost, runs: { model: '编辑器', backend: '云端' }, note: expect.any(String) as unknown })
     })
 
     it('says a redraw the model cannot do will not run, without asking the backend', async () => {
