@@ -28,11 +28,12 @@ export const PLUGIN_STATE: Record<PluginInfo['state'], string> = {
   starting: '启动中',
   active: '运行中',
   failed: '启动失败',
-  crashed: '插件进程崩溃，正在重启',
-  struck: '已停用：插件进程多次崩溃',
+  crashed: '已崩溃',
+  // Not 已停用 as for `off`: its switch stays on, so the pill names what stopped it.
+  struck: '多次崩溃',
   off: '已停用',
   idle: '无需运行',
-  blocked: '已被插件目录封禁',
+  blocked: '已封禁',
 }
 
 const STATE_TONE: Record<PluginInfo['state'], Tone> = {
@@ -50,7 +51,7 @@ const PROCESS_STATE: Record<PluginProcess['state'], string> = {
   idle: '未启动',
   starting: '启动中',
   ready: '运行中',
-  backoff: '等待重启',
+  backoff: '待重启',
   exited: '已退出',
 }
 
@@ -69,13 +70,19 @@ const troubled = (p: PluginInfo) => p.repair !== undefined || BAD.has(p.state)
 
 /** Where an installed plugin stands, as its state pill says it. */
 function stateText(p: Pick<PluginInfo, 'state' | 'restartIn' | 'repair'>): string {
-  if (p.repair) return '需要修复'
+  if (p.repair) return '待修复'
   if (p.state === 'crashed' && p.restartIn !== undefined) return `已崩溃，${Math.ceil(p.restartIn / 1000)} 秒后重启`
   return PLUGIN_STATE[p.state]
 }
 
-/** Why it does not run as it should, under its state: for a provider an agent wrote, what the platform said last. */
-const whyText = (p: PluginInfo): string | undefined => (p.repair ? p.repair.errors.at(-1) : p.reason)
+/**
+ * Why it does not run as it should, under its state: for a provider an agent wrote, what the platform said last. The
+ * kernel gives no reason for a plugin struck off after its crashes, so the row says it and how to try again.
+ */
+const whyText = (p: PluginInfo): string | undefined =>
+  p.repair
+    ? p.repair.errors.at(-1)
+    : (p.reason ?? (p.state === 'struck' ? '插件进程多次崩溃，已停止运行。关闭后重新启用即可重试。' : undefined))
 
 /**
  * The catalog as the kernel has it, asked again whenever the plugins change, since what is installed decides what it
@@ -349,7 +356,7 @@ function CatalogTab({ store, read, installable }: { store: Store; read: ReturnTy
     return (
       <Group>
         {failed ? (
-          <Row label="没能读取插件目录" note={failed}>
+          <Row label="无法读取插件目录" note={failed}>
             {again}
           </Row>
         ) : (
@@ -360,7 +367,7 @@ function CatalogTab({ store, read, installable }: { store: Store; read: ReturnTy
   if (!catalog.generated)
     return (
       <Group>
-        <Row label="还没有读到插件目录" note="联网后会自动读取。">
+        <Row label="尚未获取插件目录" note="联网后会自动读取。">
           {again}
         </Row>
       </Group>
@@ -415,18 +422,18 @@ function CatalogTab({ store, read, installable }: { store: Store; read: ReturnTy
  */
 /** Each kind a plugin brings, with what it is called and, for one whose entries a data file names, the section listing them. */
 const BRINGS: [Kind, string, string?][] = [
-  ['backends', '引擎'],
-  ['modelFamilies', '模型系列'],
+  ['backends', '运行位置'],
+  ['modelFamilies', '基础模型'],
   ['editSteps', '编辑步骤'],
   ['sites', '模型网站', 'sites'],
   ['agentTools', 'Agent 工具'],
   ['agentProviders', 'Agent 提供方'],
   ['components', '运行环境', 'engine'],
-  ['pythonEnvs', 'Python 环境', 'engine'],
-  ['mirrors', '镜像', 'network'],
+  ['pythonEnvs', 'Python 运行环境', 'engine'],
+  ['mirrors', '下载源', 'network'],
   ['importers', '导入格式'],
   ['exporters', '导出格式'],
-  ['toolFolders', '共用的模型文件夹'],
+  ['toolFolders', '模型文件夹'],
   ['nodeTypes', '画布节点'],
   ['commands', '命令'],
 ]
@@ -452,7 +459,7 @@ function brought(
     const names = entries.flatMap((e) => nameOf(e) ?? [])
     return entries.length ? [{ label, count: entries.length, names, ...(!names.length && listed && { listed }) }] : []
   })
-  return models.size ? [{ label: '能跑的模型', count: models.size, names: [] }, ...kinds] : kinds
+  return models.size ? [{ label: '可运行的模型', count: models.size, names: [] }, ...kinds] : kinds
 }
 
 /** One plugin's page: where it stands, its settings, what it brings, its programs and its version. */
@@ -530,7 +537,7 @@ function PluginPage({
             <CredentialRow key={c.key} c={c} mark={mark(c.key)} />
           ))}
           {elsewhere && (
-            <Row label={card.cloud ? '密钥' : '连接'} note={`在${PLACE_NAMES.engines}中它的卡片上填写。`}>
+            <Row label={card.cloud ? '密钥' : '连接'} note={`在「${PLACE_NAMES.engines}」中填写。`}>
               <IconButton label={`打开${PLACE_NAMES.engines}`} onClick={() => store.set({ place: placeAt('engine', p.id) })}>
                 <Engine />
               </IconButton>

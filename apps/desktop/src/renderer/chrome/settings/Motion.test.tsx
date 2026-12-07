@@ -15,6 +15,6 @@ it('names the star field’s switch, on its row and when read out, for what it d
   const preferences: Preferences = defaultPreferences('1.0.0')
   const store = new Store({ runs: [], app: { version: '1.0.0' }, preferences } as unknown as Session, { state: 'idle' })
   const page = mount(<Motion store={store} />)
-  expect(page.text()).toContain('星空背景：始终显示')
-  expect(page.said()).toContain('星空背景：始终显示')
+  expect(page.text()).toContain('始终显示星空')
+  expect(page.said()).toContain('始终显示星空')
 })

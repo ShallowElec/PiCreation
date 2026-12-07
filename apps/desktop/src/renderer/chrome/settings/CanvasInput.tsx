@@ -33,7 +33,7 @@ export function CanvasInput({ store }: { store: Store }) {
           />
         </Setting>
         <Setting store={store} id="depthView">
-          <Switch checked={preferences.depthView} label="三维视图" onChange={(depthView) => save({ depthView })} />
+          <Switch checked={preferences.depthView} label="3D 视图" onChange={(depthView) => save({ depthView })} />
         </Setting>
       </Group>
     </>

@@ -132,7 +132,7 @@ export class Updates {
    */
   async rollback(): Promise<void> {
     if (this.#state.state === 'unsupported') return
-    if (this.#state.state === 'checking' || this.#state.state === 'downloading') throw new Error('正在检查或下载更新，请等它结束后再回退。')
+    if (this.#state.state === 'checking' || this.#state.state === 'downloading') throw new Error('正在检查或下载更新，完成后再回退。')
     const previous = await this.#kernel.previous()
     if (!previous) throw new Error('没有可以回退到的版本。')
     const asked = await this.#ask(
@@ -155,7 +155,7 @@ export class Updates {
   async resume(): Promise<void> {
     if (this.#state.state === 'unsupported') return
     // A download under way would still finish and wait as if it were a newer version.
-    if (this.#state.state === 'checking' || this.#state.state === 'downloading') throw new Error('正在检查或下载更新，请等它结束后再试。')
+    if (this.#state.state === 'checking' || this.#state.state === 'downloading') throw new Error('正在检查或下载更新，完成后再试。')
     await rm(this.#pinFile, { force: true })
     this.#pin = null
     this.#rollback = null

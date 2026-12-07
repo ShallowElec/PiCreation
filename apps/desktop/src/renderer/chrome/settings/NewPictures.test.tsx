@@ -47,5 +47,5 @@ it('lists a model several platforms offer once, and where it runs as a choice of
 })
 
 it('offers no tier to choose for a model with only one', () => {
-  expect(defaults().text()).not.toContain('质量档位')
+  expect(defaults().text()).not.toContain('质量')
 })

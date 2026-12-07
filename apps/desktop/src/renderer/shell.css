@@ -2693,7 +2693,7 @@ input.number {
   font-size: 14px;
   --measure: 1100px;
   --nav: 200px;
-  /* As wide in every place, so the heading and Esc 回画布 stay put moving from one place to another. */
+  /* As wide in every place, so the heading and Esc 回到画布 stay put moving from one place to another. */
   --column: 1100px;
 }
 

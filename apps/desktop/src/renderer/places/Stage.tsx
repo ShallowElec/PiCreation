@@ -234,7 +234,7 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
             />
           )}
           <button className="place-back" aria-label="回到画布" onClick={() => store.set({ place: CANVAS })}>
-            <kbd>Esc</kbd> 回画布
+            <kbd>Esc</kbd> 回到画布
           </button>
         </header>
         {/* 插件 lays out its own sections: two tabs over its lists, and a page for each plugin; 服务器 has none. */}

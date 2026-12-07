@@ -141,8 +141,8 @@ async function setBudget(window: Page, amount: string) {
   await window.locator('.canvas').waitFor()
   await window.getByRole('button', { name: '地方' }).click()
   await window.getByRole('button', { name: /^引擎与平台/ }).click()
-  // With no budget yet, the 费用 group under 云端平台 offers one as 设预算; it is named 项目预算 only once set.
-  const budget = window.getByRole('region', { name: '引擎与平台' }).locator('.pref', { hasText: '设预算' })
+  // The 花费 group under 云端平台 offers the project's budget as 项目预算, with nothing set yet.
+  const budget = window.getByRole('region', { name: '引擎与平台' }).locator('.pref', { hasText: '项目预算' })
   await budget.getByRole('radio', { name: 'CNY' }).click()
   await budget.getByLabel('预算金额').fill(amount)
   await budget.getByLabel('预算金额').press('Enter')

@@ -20,7 +20,7 @@ import { dateTime, pasteText } from '../../labels'
 import { placeAt, type Where } from '../../places/places'
 import { Reveal } from '../Reveal'
 import { holds, useProjectSpent, useStore, type Store } from '../../store'
-import { Card, Chip, Empty, Stat, Status, Unavailable, type Tone } from '../../ui/labels'
+import { Card, Chip, CountBadge, Empty, Stat, Status, Unavailable, type Tone } from '../../ui/labels'
 import { Meter, SegmentedProgress } from '../../ui/meters'
 import { AddMachine } from './AddMachine'
 import { ComponentList } from './Components'
@@ -68,8 +68,8 @@ export type PlatformState = 'valid' | 'invalid' | 'none' | 'unchecked'
 export const PLATFORM_LOOK: Record<PlatformState, Look> = {
   valid: { tone: 'ok', label: '密钥有效' },
   invalid: { tone: 'danger', label: '密钥无效' },
-  none: { tone: 'neutral', label: '没有密钥' },
-  unchecked: { tone: 'info', label: '密钥未验证' },
+  none: { tone: 'neutral', label: '需密钥' },
+  unchecked: { tone: 'info', label: '未验证' },
 }
 
 /** A platform the last check could not tell about counts as unchecked: its key is saved, nothing says it is wrong. */
@@ -153,7 +153,7 @@ export function Engines({ store }: { store: Store }) {
             <h3>本机引擎</h3>
             {finding && <p className="quiet">正在查找引擎…</p>}
             {!finding && local.length === 0 && (
-              <Missing store={store} title="还没有本机引擎" text="本机引擎由插件提供，装好后用这台电脑的显卡生成图片，模型文件留在本机。" />
+              <Missing store={store} title="还没有本机引擎" text="本机引擎由插件提供，用这台电脑的显卡生成。" />
             )}
             <div className="engine-grid">
               {local.map((b) => (
@@ -176,7 +176,7 @@ export function Engines({ store }: { store: Store }) {
         <h3>云端平台</h3>
         {finding && <p className="quiet">正在查找云端平台…</p>}
         {!finding && cloud.length === 0 && (
-          <Missing store={store} title="还没有云端平台" text="云端平台由插件提供，填好密钥后在平台的服务器上生成，按次计费。" />
+          <Missing store={store} title="还没有云端平台" text="云端平台由插件提供，填写 API 密钥后即可生成。" />
         )}
         <div className="engine-grid">
           {cloud.map((b) => (
@@ -190,9 +190,7 @@ export function Engines({ store }: { store: Store }) {
       {mayAdmin && (
         <section className="engines-part" aria-label="运行环境">
           <h3>运行环境</h3>
-          <p className="quiet">
-            引擎共用的运行环境由应用统一提供：优先使用本机已安装的版本，缺失时才下载，下载内容只保存在 PiCreation 的数据文件夹中。
-          </p>
+          <p className="quiet">引擎共用的运行环境：优先用本机已装版本，缺失时才下载。</p>
           <ComponentList store={store} />
         </section>
       )}
@@ -256,7 +254,7 @@ function GpuHead({ gpu }: { gpu: GpuState }) {
 const UPDATE_CHOICES: { value: UpdatePolicy; label: string }[] = [
   { value: 'notify', label: '提醒我' },
   { value: 'auto', label: '自动' },
-  { value: 'pinned', label: '固定此版本' },
+  { value: 'pinned', label: '固定版本' },
 ]
 
 const ENV_TONE: Record<EnvInfo['state'], Tone> = { ready: 'ok', installing: 'info', outdated: 'warn', failed: 'danger', absent: 'neutral' }
@@ -316,7 +314,7 @@ function EngineCard({
               {b.engine.version}
             </Stat>
           )}
-          {b.modelCount !== undefined && <Stat label="能跑">{b.modelCount} 个模型</Stat>}
+          {b.modelCount !== undefined && <Stat label="可运行">{b.modelCount} 个模型</Stat>}
           {builds.some((i) => i.active) ? <Stat label="来源">PiCreation 安装</Stat> : b.ready && <Stat label="来源">本机已有</Stat>}
         </span>
       )}
@@ -435,8 +433,8 @@ function Installing({ item, envs }: { item: LibraryItem | undefined; envs: EnvIn
             </Stat>
           )}
           {progress?.etaSeconds !== undefined && (
-            <Stat label="还要" mono>
-              {Math.ceil(progress.etaSeconds)} 秒
+            <Stat label="剩余" mono>
+              约 {Math.ceil(progress.etaSeconds)} 秒
             </Stat>
           )}
         </span>
@@ -465,7 +463,14 @@ function EngineDetails({ store, b, plugin }: { store: Store; b: BackendSummary; 
           </ul>
           {builds.length > mine.length && (
             <button className="library-more link" onClick={() => setAll(!all)}>
-              {all ? '仅显示推荐与已安装的版本' : `显示全部版本（另有 ${builds.length - mine.length} 个）`}
+              {all ? (
+                '收起'
+              ) : (
+                <>
+                  显示全部
+                  <CountBadge count={builds.length - mine.length} />
+                </>
+              )}
             </button>
           )}
         </Group>
@@ -524,7 +529,7 @@ function PlatformCard({ store, b, plugin, keyed }: { store: Store; b: BackendSum
   const [hint, setHint] = useState<string | null>(null)
   const doc = useStore(store, (s) => s.doc)
   const state = platformState(b)
-  const look = checking ? { tone: 'info' as const, label: '正在检查' } : PLATFORM_LOOK[state]
+  const look = checking ? { tone: 'info' as const, label: '检查中' } : PLATFORM_LOOK[state]
   const secret = plugin?.credentials.find((c) => c.type === 'secret')
   const others = plugin?.credentials.filter((c) => c !== secret) ?? []
   const spent = monthSpent(doc, b.id, new Date())
@@ -558,8 +563,8 @@ function PlatformCard({ store, b, plugin, keyed }: { store: Store; b: BackendSum
             {money(b.key.balance)}
           </Stat>
         )}
-        {b.modelCount !== undefined && <Stat label="能跑">{b.modelCount} 个模型</Stat>}
-        <Stat label="本项目本月花费" mono>
+        {b.modelCount !== undefined && <Stat label="可运行">{b.modelCount} 个模型</Stat>}
+        <Stat label="本月花费" mono>
           {spent.length ? spent.map(money).join(' + ') : '暂无'}
         </Stat>
       </span>
@@ -658,7 +663,7 @@ function KeyField({
       />
       {(hint || getKeyUrl) && (
         <span className="platform-key-help">
-          {hint && <small>怎么获取密钥：{hint}</small>}
+          {hint && <small>获取方法：{hint}</small>}
           {getKeyUrl && <GetKey href={getKeyUrl} />}
         </span>
       )}
@@ -681,7 +686,7 @@ function Spend({ store }: { store: Store }) {
   const currencies = [...new Set(['CNY', 'USD', ...spent.map((c) => c.currency), ...prices.map((p) => p.currency), currency])]
   const inBudget = budget ? (spent.find((c) => c.currency === budget.currency)?.amount ?? 0) : 0
   return (
-    <Group title="费用" note="每次生成、模型对话和平台试用都记录花费；不同币种分别累计，不做换算。">
+    <Group title="花费" note="每次生成、模型对话和平台试用都记录花费；不同币种分别累计，不做换算。">
       {budget && (
         <Row label="本项目预算">
           <span className="engines-budget">
@@ -698,14 +703,11 @@ function Spend({ store }: { store: Store }) {
         <span>{spent.length ? spent.map(money).join(' + ') : '暂无'}</span>
       </Row>
       {llm.length > 0 && (
-        <Row label="其中模型对话和平台试用">
+        <Row label="对话与试用">
           <span>{llm.map(money).join(' + ')}</span>
         </Row>
       )}
-      <Row
-        label={budget ? '项目预算' : '设预算'}
-        note="生成或运行编辑步骤前，若预计花费会使本项目超出预算，先提醒。只计入同币种的花费。留空则不提醒。"
-      >
+      <Row label="项目预算" note="预计花费超出项目预算时先提醒；留空则不提醒。">
         <input
           className="pref-input budget"
           key={String(budget?.amount)}

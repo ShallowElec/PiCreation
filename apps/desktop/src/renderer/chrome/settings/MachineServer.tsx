@@ -21,12 +21,12 @@ import { PortInput } from './primitives'
 const PORT = 47610
 
 const TLS: { value: ServerTls['mode']; label: string }[] = [
-  { value: 'self-signed', label: '自签名证书' },
-  { value: 'platform', label: '平台提供 HTTPS' },
-  { value: 'ssh', label: '只通过 SSH' },
+  { value: 'self-signed', label: '自签证书' },
+  { value: 'platform', label: '平台 HTTPS' },
+  { value: 'ssh', label: '仅 SSH' },
 ]
 
-const NAMES: Record<MachineServeStep['step'], string> = { bundle: '获取服务器', start: '启动', update: '更新' }
+const NAMES: Record<MachineServeStep['step'], string> = { bundle: '下载程序', start: '启动', update: '更新' }
 
 /** The steps of opening or updating machine `id` as the kernel last told each, and a way to start over. */
 function useSteps(id: string): [Partial<Record<MachineServeStep['step'], MachineServeStep>>, () => void] {
@@ -54,8 +54,8 @@ export async function redeem(manage: Servers, opened: ServerOpened): Promise<str
   if (added.state === 'added') return added.id
   throw new Error(
     added.state === 'mismatch'
-      ? '服务器出示的证书和邀请里的指纹不一致，没有登录'
-      : '邀请里没有证书指纹，没有登录；请在「服务器」里用下面的邀请添加',
+      ? '证书指纹与邀请不一致，未登录。请向所有者核对邀请'
+      : '邀请缺少证书指纹，未登录：在「服务器」中用下方邀请添加',
   )
 }
 
@@ -215,7 +215,7 @@ function OpenToPeople({
       <Choice value={mode} options={TLS} onChange={(v) => setMode(v as ServerTls['mode'])} />
       {mode === 'platform' && (
         <label className="add-input">
-          <span className="add-field-label">平台给的 HTTPS 地址</span>
+          <span className="add-field-label">平台 HTTPS 地址</span>
           <span className="add-input-box">
             <Globe />
             <input
@@ -239,8 +239,8 @@ function OpenToPeople({
         {!m.billed
           ? '这台机器不计费：服务器不会让它关机。'
           : m.idleShutdown
-            ? '这台机器计费：服务器按现在的上限和空闲时间自己关机，这台电脑关着也一样；开放后不能再改。'
-            : '这台机器计费：服务器到上限时自己关机，空闲时不关，这台电脑关着也一样；开放后不能再改。'}
+            ? '计费机器：服务器按当前上限和空闲时间自动关机，开放后不可更改。'
+            : '计费机器：服务器到上限时自动关机，开放后不可更改。'}
       </p>
       {(busy || error) && <Progress steps={steps} order={['bundle', 'start']} />}
       <Problem text={error} />
@@ -270,7 +270,9 @@ interface SignIn {
 function Opened({ opened, signedIn, error, onClose }: SignIn & { onClose(): void }) {
   return (
     <div className="add-keys">
-      <Status tone={signedIn ? 'ok' : 'warn'}>{signedIn ? '这台电脑已作为所有者登录' : '这台电脑还没有以所有者身份登录'}</Status>
+      <span className="machine-tip" data-tip="以所有者身份">
+        <Status tone={signedIn ? 'ok' : 'warn'}>{signedIn ? '已登录' : '未登录'}</Status>
+      </span>
       <span className="engine-chips">
         {opened.address && (
           <Stat label="地址" mono>

@@ -366,7 +366,7 @@ test('a blocked plugin shows its reason', async () => {
   try {
     const window = await app.firstWindow()
     const bfl = rowIn(await openPlugins(window), 'Black Forest Labs')
-    await expect(bfl).toContainText('已被插件目录封禁')
+    await expect(bfl).toContainText('已封禁')
     await expect(bfl).toContainText('接口已停用')
     await window.getByRole('tab', { name: '插件目录' }).click()
     const offered = rowIn(window.getByRole('tabpanel', { name: '插件目录' }), '印章插件')

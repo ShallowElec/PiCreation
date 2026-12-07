@@ -29,7 +29,7 @@ const SCAN_AFTER_MS = 600
 /** The install's parts, in the order the kernel goes through them, with their names. */
 const PARTS: { step: MachineInstallStep['step']; name: string }[] = [
   { step: 'node', name: '下载 Node' },
-  { step: 'bundle', name: '上传运行包' },
+  { step: 'bundle', name: '上传远程程序' },
   { step: 'start', name: '启动' },
 ]
 
@@ -135,7 +135,7 @@ export function AddMachine({ store, onDone }: { store: Store; onDone(): void }) 
             onDone={onDone}
           />
         ) : (
-          <Later n={3} title="安装" text="在这台机器上下载 Node、上传运行包并启动，之后就能在上面生成图片。" />
+          <Later n={3} title="安装" text="在这台机器上下载 Node、上传远程程序并启动，之后就能在上面生成图片。" />
         )}
       </div>
     </section>
@@ -360,10 +360,10 @@ function Connect({
         </div>
       )}
       <div className="add-keys">
-        <span className="add-field-label">之后的登录方式</span>
+        <span className="add-field-label">后续登录</span>
         <span className="engine-chips">
           <Chip>ed25519 密钥</Chip>
-          {keychain ? <Chip tone="ok">存在系统钥匙串</Chip> : <Chip tone="warn">密钥未放进系统钥匙串</Chip>}
+          {keychain ? <Chip tone="ok">已入钥匙串</Chip> : <Chip tone="warn">未入钥匙串</Chip>}
         </span>
       </div>
       {open && (
@@ -494,7 +494,7 @@ function Survey({
           <GpuChips gpus={probe.gpus.map((g) => ({ name: g.name, bytes: g.memoryMiB * MiB }))} cuda={probe.cuda} />
         </span>
       ) : (
-        <Chip tone="warn">没有找到 NVIDIA 显卡</Chip>
+        <Chip tone="warn">无 NVIDIA 显卡</Chip>
       )}
       <div className="add-keys">
         <span className="add-field-label">磁盘</span>
@@ -522,10 +522,10 @@ function Survey({
             {hosts(probe.urls).map(({ host, urls }) => {
               const reached = urls.filter((u) => u.reachable).length
               return (
-                <span key={host} className="add-source" data-tip={urls.map((u) => (u.reachable ? u.url : `${u.url}  连不上`)).join('\n')}>
+                <span key={host} className="add-source" data-tip={urls.map((u) => (u.reachable ? u.url : `${u.url}  无法连接`)).join('\n')}>
                   <Chip icon={<StatusDot tone={reached === urls.length ? 'ok' : reached ? 'warn' : 'danger'} />}>
                     {host}
-                    {reached < urls.length && <span>{reached ? '部分连不上' : '连不上'}</span>}
+                    {reached < urls.length && <span>{reached ? '部分无法连接' : '无法连接'}</span>}
                   </Chip>
                 </span>
               )
@@ -542,7 +542,7 @@ function Survey({
       </label>
       <div className="add-row">
         <label className="add-input">
-          <span className="add-field-label">每小时费用，可不填</span>
+          <span className="add-field-label">每小时费用</span>
           <span className="add-input-box">
             <input value={rate} inputMode="decimal" placeholder="不计费" disabled={!open} onChange={(e) => setRate(e.target.value)} />
             <span className="quiet">/时</span>
@@ -552,7 +552,7 @@ function Survey({
       </div>
       {amount != null && (
         <label className="add-input">
-          <span className="add-field-label">花费上限，可不填</span>
+          <span className="add-field-label">花费上限</span>
           <input value={cap} inputMode="decimal" placeholder="不限" disabled={!open} onChange={(e) => setCap(e.target.value)} />
         </label>
       )}
@@ -633,7 +633,7 @@ function Install({
     )
   return (
     <StepCard n={3} title="安装" open>
-      <Status tone={failed ? 'danger' : 'info'}>{failed ? '安装失败' : '正在安装'}</Status>
+      <Status tone={failed ? 'danger' : 'info'}>{failed ? '安装失败' : '安装中'}</Status>
       <SegmentedProgress parts={parts} label="安装进度" />
       {PARTS.map((p) => {
         const s = steps[p.step]
@@ -690,7 +690,7 @@ function Moving({ s }: { s: MachineInstallStep }) {
   return (
     <>
       {sent !== undefined && (
-        <Stat label="已传" mono>
+        <Stat label="已上传" mono>
           {bytes(sent)}
         </Stat>
       )}
@@ -700,8 +700,8 @@ function Moving({ s }: { s: MachineInstallStep }) {
         </Stat>
       )}
       {speed && size !== undefined && sent !== undefined && (
-        <Stat label="还要" mono>
-          {timeLeft((size - sent) / speed)}
+        <Stat label="剩余" mono>
+          约 {timeLeft((size - sent) / speed)}
         </Stat>
       )}
     </>

@@ -177,7 +177,7 @@ export function PortInput({ value, label, onChange }: { value: number; label: st
         if (port === value) return
         if (Number.isInteger(port) && port >= 1024 && port <= 65535) return onChange(port)
         e.currentTarget.value = String(value)
-        toast('端口需为 1024 到 65535 之间的整数')
+        toast('端口需为 1024–65535 的整数')
       }}
     />
   )

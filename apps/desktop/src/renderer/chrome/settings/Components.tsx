@@ -29,7 +29,7 @@ function ComponentRow({ c }: { c: ComponentInfo }) {
               ? `不可用：${c.problem ?? ''}`
               : c.problem
                 ? `检查失败：${c.problem}`
-                : '未安装，需要时自动下载'
+                : '未安装'
   const size = c.state === 'missing' && !c.problem ? c.size : undefined
   return (
     <li className={`library-item ${c.state}`}>
@@ -38,7 +38,7 @@ function ComponentRow({ c }: { c: ComponentInfo }) {
         <small>{c.purpose}</small>
         {c.licence && <small>{c.licence}</small>}
         {downloading ? (
-          <Meter value={fraction} progress label="正在下载" valueText={`${Math.round(fraction * 100)}%`} />
+          <Meter value={fraction} progress label="下载中" valueText={`${Math.round(fraction * 100)}%`} />
         ) : (
           <small className={c.state === 'failed' || (c.state === 'missing' && c.problem) ? 'bad' : ''}>{said}</small>
         )}
@@ -102,9 +102,9 @@ export function ComponentList({ store }: { store: Store }) {
   const app = components.filter((c) => c.owner === APP)
   const owners = [...new Set(components.map((c) => c.owner))].filter((owner) => owner !== APP)
   const groups = [
-    { label: 'Python 工具', list: app.filter((c) => c.id === 'uv' || c.id === 'python') },
-    { label: '视频工具', list: app.filter((c) => c.id === 'ffmpeg') },
-    { label: 'CUDA 库', list: app.filter((c) => c.id.startsWith('cuda') || c.id.startsWith('cudnn')) },
+    { label: 'Python', list: app.filter((c) => c.id === 'uv' || c.id === 'python') },
+    { label: 'FFmpeg', list: app.filter((c) => c.id === 'ffmpeg') },
+    { label: 'CUDA 运行库', list: app.filter((c) => c.id.startsWith('cuda') || c.id.startsWith('cudnn')) },
     ...owners.map((owner) => ({
       label: `插件「${plugins.find((p) => p.id === owner)?.name ?? owner}」`,
       list: components.filter((c) => c.owner === owner),

@@ -30,21 +30,21 @@ const prefs = (o: Partial<AgentPreferences> = {}): AgentPreferences => ({
 })
 
 describe('loginState', () => {
-  it.each<[string, Partial<AgentProvider>, string]>([
-    ['logged out', {}, '未登录'],
-    ['logged in with a key', { loggedIn: 'api_key' }, '已用 API 密钥登录'],
-    ['logged in with an account', { loggedIn: 'oauth' }, '已登录账号'],
-    ['logging in again over an old login', { loggedIn: 'oauth', login: '等待登录' }, '等待登录'],
-  ])('tells a provider %s as %s', (_, o, text) => {
-    expect(loginState(provider('p', o))).toBe(text)
+  it.each<[string, Partial<AgentProvider>, ReturnType<typeof loginState>]>([
+    ['logged out', {}, { text: '未登录' }],
+    ['logged in with a key', { loggedIn: 'api_key' }, { text: '已登录', method: 'API 密钥' }],
+    ['logged in with an account', { loggedIn: 'oauth' }, { text: '已登录', method: '账号' }],
+    ['logging in again over an old login', { loggedIn: 'oauth', login: '等待登录' }, { text: '等待登录' }],
+  ])('tells a provider %s', (_, o, state) => {
+    expect(loginState(provider('p', o))).toEqual(state)
   })
 })
 
 it.each<[AgentProvider['auth'], string[]]>([
-  [['oauth'], ['用账号登录']],
+  [['oauth'], ['账号登录']],
   [
     ['api_key', 'oauth'],
-    ['用 API 密钥登录', '用账号登录'],
+    ['API 密钥登录', '账号登录'],
   ],
 ])('names each login button of a provider offering %j by its method', (auth, labels) => {
   expect(loginButtons(provider('p', { auth })).map((b) => b.label)).toEqual(labels)
@@ -89,9 +89,15 @@ it.each<[string, string | null, AgentProvider[], string]>([
     'that the chosen provider is gone, though another is logged in',
     'gone',
     [provider('a', { loggedIn: 'api_key' })],
-    '所选的提供方 gone 已不可用，请改选或选自动。',
+    '提供方 gone 不可用，改选其他提供方或「自动」。',
   ],
   ['how the newest follows new versions', null, [provider('a', { loggedIn: 'oauth' })], '选最新时，提供方推出新版本后自动改用新版本。'],
+  [
+    'that a turn fails while the list has no newest',
+    null,
+    [provider('a', { loggedIn: 'oauth', latest: null })],
+    '列表中没有可作为最新的模型，对话会失败。请从列表中选一个模型。',
+  ],
 ])('tells in the model note %s', (_, chosen, providers, text) => {
   expect(modelNote(providers, prefs({ provider: chosen }))).toBe(text)
 })
@@ -102,7 +108,7 @@ describe('modelLabel', () => {
     ['a chosen model', { provider: 'p', model: 'p-1' }, {}, 'p-1'],
     // The kernel takes a model only with its provider named, so a model left behind is not the one in use.
     ['the newest when a model is chosen without its provider', { model: 'p-1' }, {}, '最新（当前：p-latest）'],
-    ['that nothing matches when the list has no newest', {}, { latest: null }, '最新（列表中没有匹配的模型）'],
+    ['the newest alone when the list has no newest', {}, { latest: null }, '最新'],
   ])('shows %s', (_, o, p, text) => {
     expect(modelLabel(provider('p', p), prefs(o))).toBe(text)
   })

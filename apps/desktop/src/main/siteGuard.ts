@@ -58,6 +58,6 @@ export function cookieHeader(
  */
 export const windowAnswer = (response: Response, url: string): Promise<SiteAnswer> =>
   siteAnswer(response, (status) => {
-    const hint = status === 401 || status === 403 ? '，可能需要先登录' : ''
-    return new Error(`${new URL(url).host} 回答 HTTP ${status}${hint}`)
+    const { host } = new URL(url)
+    return new Error(status === 401 || status === 403 ? `${host} 拒绝访问，可能需要先登录` : `${host} 出错（状态码 ${status}）`)
   })

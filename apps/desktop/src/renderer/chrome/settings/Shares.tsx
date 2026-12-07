@@ -30,7 +30,7 @@ export function ShareList({ store }: { store: Store }) {
   if (owner !== undefined)
     return (
       <Group title="分享链接">
-        <Row label="这个项目是别人共享给你的" note={`只有项目的主人${owner}能查看、创建和撤销分享链接。`} />
+        <Row label="他人共享的项目" note={`只有所有者「${owner}」能管理分享链接。`} />
       </Group>
     )
   if (!shares) return null
@@ -39,7 +39,7 @@ export function ShareList({ store }: { store: Store }) {
       <Group title="分享链接">
         <LanShareOptions lan={lan} Line={Row} />
         {shares.length === 0 ? (
-          <Row label="尚未分享" note="在画布上选中图片，点击选择栏中的「分享」即可创建只读链接。" />
+          <Row label="尚未分享" note="在画布上选中图片，点击选择栏中的「分享」即可创建分享链接。" />
         ) : (
           <ul className="library">
             {shares.map((s) => {

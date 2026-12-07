@@ -56,7 +56,7 @@ export function About({ store }: { store: Store }) {
                   value={preferences.updateChannel}
                   options={[
                     { value: 'stable', label: '稳定版' },
-                    { value: 'nightly', label: '预览版（每日构建）' },
+                    { value: 'nightly', label: '预览版' },
                   ]}
                   onChange={(channel) => save({ updateChannel: channel as Preferences['updateChannel'] })}
                 />
@@ -131,7 +131,7 @@ function UpdateStatus({ store, shell }: { store: Store; shell: Shell }) {
             value={updates.percent}
             max={100}
             progress
-            label={`正在下载 ${updates.version}`}
+            label={`下载中 ${updates.version}`}
             valueText={`${Math.round(updates.percent)}%`}
           />
         </span>
@@ -141,7 +141,7 @@ function UpdateStatus({ store, shell }: { store: Store; shell: Shell }) {
         <>
           <span>{updates.version} 已下载</span>
           <button className="link" onClick={() => void shell.installUpdate().catch(act.failed)}>
-            {updates.rollback ? '重新启动并回退' : '重新启动并更新'}
+            {updates.rollback ? '重启并回退' : '重启并更新'}
           </button>
           {updates.rollback && (
             <button className="link" onClick={() => void shell.resumeUpdates().catch(act.failed)}>

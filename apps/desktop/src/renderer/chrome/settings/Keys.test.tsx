@@ -30,7 +30,7 @@ it('lists a gesture that does what a command does in that command’s row, besid
     principal: { scopes: ['view', 'edit', 'run'] },
   }
   const page = mount(<Keys store={new Store(session as unknown as Session, { state: 'idle' })} />)
-  await page.type('搜索快捷键', '双击卡片上的画面')
+  await page.type('搜索快捷键', '双击节点上的画面')
   expect(page.text()).toContain('聚焦所选图片')
   expect(page.text()).toContain('Enter')
 })

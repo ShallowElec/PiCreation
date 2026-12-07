@@ -102,7 +102,7 @@ function AddDevice({ count }: { count: number }) {
   if (!waiting)
     return (
       <Group title="添加设备">
-        <Row label="配对码" note="五分钟内有效，只能使用一次。">
+        <Row label="配对码" note="5 分钟内有效，仅限一次。">
           <button className="link" onClick={start}>
             生成配对码
           </button>

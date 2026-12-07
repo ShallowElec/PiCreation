@@ -13,9 +13,9 @@ vi.hoisted(() => {
 const PROJECT = '0123456789abcdef'
 
 it.each([
-  ['lets 小红 only look', '只看', ['share', PROJECT, 'b', 'view']],
-  ['stops sharing with 小红', '不再共享给小红', ['unshare', PROJECT, 'b']],
-  ['shares with 小刚, who may edit', '共享给小刚，可编辑', ['share', PROJECT, 'c', 'edit']],
+  ['lets 小红 only look', '仅查看', ['share', PROJECT, 'b', 'view']],
+  ['stops sharing with 小红', '不再共享给 小红', ['unshare', PROJECT, 'b']],
+  ['shares with 小刚, who may edit', '共享给 小刚（可编辑）', ['share', PROJECT, 'c', 'edit']],
 ])('%s on the project of this page', async (_, control, [call, ...args]) => {
   vi.spyOn(gateway, 'projects.members').mockResolvedValue({
     members: [{ id: 'b', name: '小红', role: 'edit' }],

@@ -99,7 +99,7 @@ it("本机连接's port is marked in a browser and is a field in the desktop app
 
   const browser = await page(connection, false)
   const marked = browser.tagged('button').filter((b) => b['aria-disabled'] === 'true')
-  expect(marked.map((b) => [b['aria-label'], b['data-tip']])).toEqual([['本机端口', '需要桌面应用：命令行启动的内核用 --port 指定端口']])
+  expect(marked.map((b) => [b['aria-label'], b['data-tip']])).toEqual([['本机端口', '需要桌面应用：命令行启动时用 --port 指定']])
 
   const desktop = await page(connection, true)
   await desktop.settle()

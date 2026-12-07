@@ -61,12 +61,12 @@ function buttons(node: ReactNode): Record<string, () => void> {
 
 it('shows the update badge from models state', () => {
   const html = renderToStaticMarkup(<ModelSiteInfo model={FROM_SITE} update={{ version: '32988', page: PAGE }} />)
-  expect(html).toContain('有新版本')
+  expect(html).toContain('可更新')
   expect(html).toContain('更新')
   expect(html).toContain('href="https://civitai.com/models/25995?modelVersionId=30000"')
   // A model from a site is already known there.
   expect(html).not.toContain('从网站识别')
-  expect(renderToStaticMarkup(<ModelSiteInfo model={FROM_SITE} />)).not.toContain('有新版本')
+  expect(renderToStaticMarkup(<ModelSiteInfo model={FROM_SITE} />)).not.toContain('可更新')
 })
 
 /** The update's outcome as the row shows it: queued, or the ids of the files listed to pick from. */
@@ -115,7 +115,7 @@ it('adopts an identified card only after confirming', async () => {
     expect(html).toContain(part)
   expect(adoptSiteSource).not.toHaveBeenCalled()
 
-  buttons(shown)['不是这个']?.()
+  buttons(shown)['忽略']?.()
   expect(onReject).toHaveBeenCalled()
   expect(adoptSiteSource).not.toHaveBeenCalled()
 

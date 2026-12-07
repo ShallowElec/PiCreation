@@ -72,7 +72,7 @@ export const sites = {
       if ('capture' in step) {
         const { page } = step.capture
         const site = (await api.siteRules()).find((r) => onHosts(page, r.hosts))
-        return { problem: '这个网站的模型要在网站上下载：打开网站，在模型页点下载', ...(site ? { capture: { site, page } } : {}) }
+        return { problem: '请在该网站的模型页下载', ...(site ? { capture: { site, page } } : {}) }
       }
       return { problem: '这个地址不是已知网站的模型页', elsewhere: true }
     } catch (error) {
@@ -122,7 +122,7 @@ export const sites = {
   identify: async (model: Pick<ModelEntry, 'id'>): Promise<Found> => {
     try {
       const offer = await api.identifyModel(model.id)
-      return offer ? { offer } : { problem: '没有网站认出这个模型' }
+      return offer ? { offer } : { problem: '模型网站上未找到这个模型' }
     } catch (error) {
       return { problem: reason(error) }
     }
@@ -136,7 +136,7 @@ export const sites = {
   fetchRef: async (ref: ModelRef): Promise<string | undefined> => {
     const sha256 = ref.sha256?.toLowerCase()
     const autov2 = ref.autov2?.toLowerCase() ?? (sha256 && autoV2(sha256))
-    if (!autov2) return '文件没有记下哈希，无法在网站上查找'
+    if (!autov2) return '文件未记录哈希，无法查找'
     try {
       const offer = await api.lookupModel(sha256 ? { sha256, autov2 } : { autov2 })
       if (!offer) return `找不到 ${autov2}`

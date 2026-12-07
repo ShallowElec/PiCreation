@@ -95,7 +95,7 @@ export function GpuPanel({ gpu }: { gpu: GpuState }) {
               <span className="library-name">
                 <span className="gpu-swatch ours" style={tone(i)} />
                 {h.name}
-                {h.busy && <Status tone="ok">正在使用</Status>}
+                {h.busy && <Status tone="ok">使用中</Status>}
               </span>
               <small>占用 {gb(h.bytes)}</small>
             </div>

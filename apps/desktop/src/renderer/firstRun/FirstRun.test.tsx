@@ -162,7 +162,7 @@ it('the found folders and the disk show while the model site has not answered', 
   await page.settle()
   expect(page.text()).toContain('正在读取')
   expect(page.said()).toContain('使用选中的')
-  expect(page.text()).toContain('模型放在')
+  expect(page.text()).toContain('模型位置')
 })
 
 it('a plan whose files cannot be read says why and does not start', async () => {
@@ -273,7 +273,7 @@ it('a key the platform refused says why and asks for another, and the map waits 
   await page.settle()
   expect(page.text()).toContain('密钥无效')
   expect(page.text()).toContain('平台说：密钥不存在')
-  expect(page.text()).not.toContain('双击任意处')
+  expect(page.text()).not.toContain('双击新建图片')
 })
 
 it('a key saved before the map showed is asked about, and the map waits for the answer before it calls the cloud ready', async () => {
@@ -282,7 +282,7 @@ it('a key saved before the map showed is asked about, and the map waits for the 
   await page.settle()
   expect(check).toHaveBeenCalledWith('cloud')
   expect(page.text()).toContain('正在检查')
-  expect(page.text()).not.toContain('双击任意处')
+  expect(page.text()).not.toContain('双击新建图片')
 })
 
 it('a saved key can be replaced or cleared on the map, and the platform’s key page stays linked', async () => {
@@ -359,15 +359,15 @@ it.each([
 ])('offers the sample board only when it can open: %s', async (_, sampleBoard, scopes, offered) => {
   const page = mount(<FirstRun store={firstRun({ sampleBoard, scopes })} onFirstPicture={none} onDone={none} />)
   await page.settle()
-  expect(page.said().includes('先看看示例画板')).toBe(offered)
+  expect(page.said().includes('打开示例项目')).toBe(offered)
 })
 
-it('先看看示例画板 opens one copy of the board however often it is pressed while it opens', async () => {
+it('打开示例项目 opens one copy of the board however often it is pressed while it opens', async () => {
   const open = vi.spyOn(api, 'openSampleBoard').mockReturnValue(new Promise(() => {}))
   const page = mount(<FirstRun store={firstRun()} onFirstPicture={none} onDone={none} />)
   await page.settle()
-  await page.click('先看看示例画板')
-  await page.click('先看看示例画板')
+  await page.click('打开示例项目')
+  await page.click('打开示例项目')
   expect(open).toHaveBeenCalledTimes(1)
 })
 
@@ -393,5 +393,5 @@ it.each([
   const page = mount(<FirstRun store={firstRun({ role })} onFirstPicture={none} onDone={none} />)
   await page.settle()
   expect(page.text()).toContain('用云端')
-  for (const question of ['在本机运行', '用已有的', '图片和项目放在']) expect(page.text().includes(question)).toBe(asked)
+  for (const question of ['在本机运行', '用已有的', '项目位置']) expect(page.text().includes(question)).toBe(asked)
 })

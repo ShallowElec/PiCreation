@@ -38,7 +38,7 @@ import { bytes } from './primitives'
 export function machineLook(state: MachineState): { tone: Tone; label: string } {
   switch (state.state) {
     case 'connecting':
-      return { tone: 'info', label: '正在连接' }
+      return { tone: 'info', label: '连接中' }
     case 'connected':
       return { tone: 'ok', label: '已连接' }
     case 'disconnected':
@@ -59,11 +59,18 @@ export function NextTry({ state, now }: { state: MachineState; now: number }) {
   return (
     <span className="machine-tip" data-tip={state.retries > 0 ? `下次重连，已重试 ${state.retries} 次` : '下次重连'}>
       <Chip tone="warn" icon={<Clock />}>
-        <span className="ui-mono">{seconds > 0 ? `${seconds} 秒` : '正在重连'}</span>
+        <span className="ui-mono">{seconds > 0 ? `${seconds} 秒` : '重连中'}</span>
       </Chip>
     </span>
   )
 }
+
+/** Beside a part of a machine's card that shows what was last heard, as it is not connected now. */
+const LastSeen = () => (
+  <span className="machine-tip" data-tip="上次连接时的数据">
+    <Chip>离线</Chip>
+  </span>
+)
 
 /** A machine's name with its state's dot, as the places that name one show it. */
 export const MachineChip = ({ m }: { m: MachineInfo }) => <Chip icon={<StatusDot tone={machineLook(m.state).tone} />}>{m.name}</Chip>
@@ -163,7 +170,7 @@ export function RemoteMachines({ store, onAdd }: { store: Store; onAdd(): void }
       {/* A list the kernel told since the ask failed is newer than the failure. */}
       {machines === null && error ? (
         <p className="engine-problem bad machines-error">
-          读不到远程机器：{error}
+          无法读取远程机器：{error}
           <button className="link" onClick={again}>
             重试
           </button>
@@ -211,7 +218,7 @@ function ServerCard({ server: { online, view, closing }, account }: { server: Se
           <Status tone={look.tone}>{look.label}</Status>
         </span>
       </header>
-      {closing && <p className="engine-problem bad">服务器即将关闭（已到所有者设的费用上限）</p>}
+      {closing && <p className="engine-problem bad">已达所有者设的花费上限，服务器即将关闭</p>}
       {view && (
         <>
           <span className="engine-chips">
@@ -224,18 +231,20 @@ function ServerCard({ server: { online, view, closing }, account }: { server: Se
             ) : (
               <Chip tone="warn">无显卡</Chip>
             )}
-            <Chip icon={<StatusDot tone={view.busy ? 'accent' : 'neutral'} />}>{view.busy ? '正在生成' : '空闲'}</Chip>
+            <Chip icon={<StatusDot tone={view.busy ? 'accent' : 'neutral'} />}>{view.busy ? '生成中' : '空闲'}</Chip>
           </span>
           <span className="machine-part">
             <span className="machine-label">
-              {online ? '排队' : '排队，上次所见'}
+              排队
               <CountBadge count={view.queued} />
+              {!online && <LastSeen />}
             </span>
             {mine.length > 0 && (
               <span className="engine-chips" aria-label="我的任务">
                 {mine.map((position) => (
                   <Chip key={position} tone="info">
-                    第 {position} 位
+                    排队中
+                    <CountBadge count={position} />
                   </Chip>
                 ))}
               </span>
@@ -277,13 +286,9 @@ function MachineCard({ m, keyProtection, now, store }: { m: MachineInfo; keyProt
         {m.update && (
           <span
             className="machine-tip"
-            data-tip={
-              m.update === 'waiting'
-                ? '这台机器上的远程程序不是这个版本的 PiCreation，等它的任务结束后自动换成新版本'
-                : '正在换成这个版本的 PiCreation，发到这台机器的任务等换好后运行'
-            }
+            data-tip={m.update === 'waiting' ? '远程程序版本不同，任务结束后自动更新' : '远程程序更新中，新任务稍后运行'}
           >
-            <Chip tone="info">{m.update === 'waiting' ? '待更新' : '正在更新'}</Chip>
+            <Chip tone="info">{m.update === 'waiting' ? '待更新' : '更新中'}</Chip>
           </span>
         )}
         {m.gpus &&
@@ -297,11 +302,8 @@ function MachineCard({ m, keyProtection, now, store }: { m: MachineInfo; keyProt
         {m.cap && <Chip>上限 {'hours' in m.cap ? `${m.cap.hours} 小时` : money(m.cap)}</Chip>}
         <BillingChips m={m} />
         {keyProtection === 'vault' && (
-          <span
-            className="machine-tip"
-            data-tip="没有可用的系统钥匙串，密钥存在 PiCreation 的数据文件夹里，能以你的身份运行程序的人都能读到"
-          >
-            <Chip tone="warn">密钥未放进系统钥匙串</Chip>
+          <span className="machine-tip" data-tip="系统钥匙串不可用，密钥存于数据文件夹">
+            <Chip tone="warn">未入钥匙串</Chip>
           </span>
         )}
       </span>
@@ -310,7 +312,10 @@ function MachineCard({ m, keyProtection, now, store }: { m: MachineInfo; keyProt
       {gpu && <Vram gpu={gpu} connected={connected} />}
       {m.engines.length > 0 && (
         <span className="machine-part">
-          <span className="machine-label">{connected ? '引擎' : '引擎，上次所见'}</span>
+          <span className="machine-label">
+            引擎
+            {!connected && <LastSeen />}
+          </span>
           <span className="engine-chips">
             {m.engines.map((e) => (
               <Chip key={e.id} icon={<StatusDot tone={e.ready ? 'ok' : connected && e.problem ? 'warn' : 'neutral'} />}>
@@ -322,8 +327,9 @@ function MachineCard({ m, keyProtection, now, store }: { m: MachineInfo; keyProt
       )}
       <span className="machine-part">
         <span className="machine-label">
-          {connected ? '模型' : '模型，上次所见'}
+          模型
           <CountBadge count={m.models} />
+          {!connected && <LastSeen />}
         </span>
         {m.disk && m.disk.size > 0 && <Disk disk={m.disk} />}
       </span>
@@ -380,12 +386,10 @@ function Disk({ disk }: { disk: { free: number; size: number } }) {
   )
 }
 
-/** The machine's first GPU's memory, as last heard while it is not connected. */
+/** The machine's first GPU's memory: only its size while it is not connected, as what is used then is not known. */
 function Vram({ gpu, connected }: { gpu: GpuState['devices'][number]; connected: boolean }) {
-  const label = connected ? '显存' : '显存，上次所见'
-  if (gpu.usedBytes === undefined || !connected)
-    return <Meter max={gpu.totalBytes} label={label} valueText={gb(gpu.totalBytes)} value={0} />
-  return <Meter max={gpu.totalBytes} label={label} valueText={`${gb(gpu.usedBytes)} / ${gb(gpu.totalBytes)}`} value={gpu.usedBytes} />
+  if (gpu.usedBytes === undefined || !connected) return <Meter max={gpu.totalBytes} label="显存" valueText={gb(gpu.totalBytes)} value={0} />
+  return <Meter max={gpu.totalBytes} label="显存" valueText={`${gb(gpu.usedBytes)} / ${gb(gpu.totalBytes)}`} value={gpu.usedBytes} />
 }
 
 /** What connecting to the machine needs now: stop, start again, or try again. */

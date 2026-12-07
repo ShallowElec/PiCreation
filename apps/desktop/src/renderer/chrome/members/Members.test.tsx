@@ -70,8 +70,8 @@ it('counts the owner’s GPU time, cost and jobs waiting with those of their des
   const page = mount(<Members store={ownerStore()} />)
   await page.settle()
   const [owner, member] = page.text().split('小红')
-  expect(owner).toContain('本月显卡时长1 小时本月费用¥2.00排队任务2')
-  expect(member).toContain('本月显卡时长2 小时本月费用¥4.00排队任务1')
+  expect(owner).toContain('本月显卡时长1 小时本月花费¥2.00排队任务2')
+  expect(member).toContain('本月显卡时长2 小时本月花费¥4.00排队任务1')
 })
 
 it('lists a member’s requested download with its format, who asked and where from, and approves it through the worker', async () => {
@@ -91,6 +91,6 @@ it('lists a member’s requested download with its format, who asked and where f
   await page.settle()
   expect(page.text().split('下载请求')[1]).toContain('像素CKPT请求者小红')
   expect(page.text()).toContain('hub.example')
-  await page.click('批准：这种格式可能含有可执行代码，会再确认一次')
+  await page.click('批准：此格式可能含可执行代码')
   expect(calls).toHaveBeenCalledWith('downloadsApprove', ['r1'])
 })

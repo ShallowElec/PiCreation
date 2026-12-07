@@ -193,11 +193,11 @@ export function CloudPath({ store, recommended }: { store: Store; recommended: b
       name="用云端"
       recommended={recommended}
       lit={runnableBy(info, 'cloud').length > 0}
-      line="贴一个 API 密钥，马上就能出图。按次付费，不占本机显卡。"
+      line="填入 API 密钥即可生成。按次付费，不占用本机显卡。"
     >
       {platforms.length === 0 ? (
         <p className="first-run-note">
-          还没有可以出图的云端平台。
+          没有可用的云端平台
           <button className="link" onClick={() => store.set({ place: placeAt('plugins') })}>
             安装平台插件
           </button>
@@ -259,7 +259,7 @@ function partsOf(plan: StarterPlan, size: Size, engineReady: boolean): Part[] {
   const model = size === undefined ? undefined : size instanceof Error ? null : (size.bytes ?? null)
   return [
     ...(engineReady ? [] : [{ key: 'engine', name: plan.engine.name, note: '引擎', bytes: plan.engine.bytes ?? null }]),
-    { key: 'model', name: plan.model.name, note: '含全部配件', bytes: model },
+    { key: 'model', name: plan.model.name, note: '含全部组件', bytes: model },
   ]
 }
 
@@ -298,7 +298,7 @@ function OtherEngine({ store, b, item }: { store: Store; b: BackendSummary; item
   if (item.state === 'downloading' || item.state === 'failed')
     return (
       <span className="first-run-actions">
-        {item.state === 'failed' ? <Status tone="danger">引擎没有装好</Status> : <Status tone="info">安装中</Status>}
+        {item.state === 'failed' ? <Status tone="danger">引擎安装失败</Status> : <Status tone="info">安装中</Status>}
         <button className="link" onClick={() => store.set({ place: placeAt('engine', b.plugin) })}>
           {item.state === 'failed' ? '查看原因' : '查看进度'}
         </button>
@@ -385,7 +385,7 @@ export function LocalPath({
 
   let body: ReactNode
   if (ready > 0) body = <Status tone="ok">{ready} 个模型可用</Status>
-  else if (lookup === undefined) body = <p className="first-run-note">正在查看这台电脑…</p>
+  else if (lookup === undefined) body = <p className="first-run-note">正在检测硬件…</p>
   else if (lookup instanceof Error) body = <p className="first-run-note error">{lookup.message}</p>
   else if (!plan) {
     const other = otherEngine(info, envs)
@@ -409,7 +409,7 @@ export function LocalPath({
           ))}
         </ul>
         <span className="first-run-chips">
-          <Chip tone={plan.licence.commercial ? 'neutral' : 'warn'}>{plan.licence.commercial ? '可以商用' : '仅限非商业用途'}</Chip>
+          <Chip tone={plan.licence.commercial ? 'neutral' : 'warn'}>{plan.licence.commercial ? '可商用' : '非商用'}</Chip>
           <a className="link quiet-link" href={licenceLink(plan)} target="_blank" rel="noreferrer">
             <Chip>{plan.licence.name}</Chip>
           </a>
@@ -443,7 +443,7 @@ export function LocalPath({
         {size instanceof Error && <p className="first-run-note error">{size.message}</p>}
         {env?.state === 'failed' && (
           <span className="first-run-actions">
-            <Status tone="danger">引擎没有装好</Status>
+            <Status tone="danger">引擎安装失败</Status>
             <button className="link" onClick={() => store.set({ place: placeAt('engine', plan.engine.plugin) })}>
               查看原因
             </button>
@@ -645,7 +645,7 @@ export function Folders({
   return (
     <div className="first-run-folders">
       <FolderRow
-        label="图片和项目放在"
+        label="项目位置"
         path={app.projects}
         disk={known?.projectsDisk}
         moveLabel="改图片和项目的位置"
@@ -653,7 +653,7 @@ export function Folders({
       />
       {disk && (
         <FolderRow
-          label="模型放在"
+          label="模型位置"
           path={disk.path}
           disk={disk}
           moveLabel="改模型的位置"

@@ -22,7 +22,7 @@ type Security = Shell['security']
 
 const ROLE_OPTIONS = [
   { value: 'editor', label: '可编辑' },
-  { value: 'viewer', label: '只读' },
+  { value: 'viewer', label: '仅查看' },
 ]
 
 const EXPIRIES = [
@@ -39,7 +39,7 @@ const same = (a: readonly Scope[], b: readonly Scope[]) => a.length === b.length
 /** What a device may do, by its role's name when its scopes are one's. */
 function roleOf({ scopes }: Principal): string {
   if (same(scopes, ROLES.editor)) return '可编辑'
-  if (same(scopes, ROLES.viewer)) return '只读'
+  if (same(scopes, ROLES.viewer)) return '仅查看'
   if (same(scopes, ROLES.owner)) return '全部权限'
   return scopes.map((s) => SCOPE_LABELS[s]).join('、')
 }
@@ -62,8 +62,8 @@ function FromTheCommandLine() {
   return (
     <Group title="远程访问">
       <p className="settings-text">
-        远程访问只能在运行内核的电脑上设置：在那台电脑上打开 PiCreation，或在终端运行{' '}
-        <code>picreation-kernel pair --data &lt;数据文件夹&gt; --role editor --expires 7d</code> 生成配对码（只读访问用{' '}
+        远程访问只能在运行 PiCreation 的电脑上设置：在那台电脑上打开 PiCreation，或在终端运行{' '}
+        <code>picreation-kernel pair --data &lt;数据文件夹&gt; --role editor --expires 7d</code> 生成配对码（仅查看用{' '}
         <code>--role viewer</code>），用 <code>picreation-kernel tokens list --data &lt;数据文件夹&gt;</code> 列出已连接的设备，用{' '}
         <code>picreation-kernel tokens revoke --data &lt;数据文件夹&gt; &lt;id&gt;</code> 撤销其中一台。
       </p>
@@ -105,12 +105,12 @@ function RemoteSettings({ security }: { security: Security }) {
         <Row label="允许其他设备访问" note="开启后，同一网络中的设备打开下面的地址，输入配对码即可进入画布。开启前会再次确认。">
           <Switch checked={state.enabled} label="允许其他设备访问" onChange={(enabled) => change({ enabled })} />
         </Row>
-        <Row label="端口" note="1024 到 65535 之间。">
+        <Row label="端口" note="1024–65535">
           <PortInput key={answers} value={state.port} label="端口" onChange={(port) => change({ port })} />
         </Row>
         <Row
           label="证书"
-          note="选择证书与私钥（PEM 文件）后改用 HTTPS 访问，证书续期后自动生效。使用 Tailscale 时，可以用 tailscale cert 为这台电脑获取证书，或关闭这里的访问，改用 tailscale serve 转发到本机。"
+          note="选择证书与私钥（PEM）后改用 HTTPS，续期后自动生效。"
           detail={
             state.tls && (
               <>
@@ -228,13 +228,13 @@ function Pairing({ security, devices, refresh }: { security: Security; devices: 
   if (!code) {
     return (
       <Group title="连接新设备">
-        <Row label="权限" note="可编辑的设备可以修改画布和生成图片；只读的设备只能查看。">
+        <Row label="权限" note="可编辑的设备可以修改画布和生成图片；仅查看的设备只能查看。">
           <Choice value={role} options={ROLE_OPTIONS} onChange={(v) => setRole(v as 'editor' | 'viewer')} />
         </Row>
         <Row label="有效期" note="到期后，设备需要重新配对。">
           <Choice value={days} options={EXPIRIES} onChange={setDays} />
         </Row>
-        <Row label="配对码" note="五分钟内有效，只能使用一次。">
+        <Row label="配对码" note="5 分钟内有效，仅限一次。">
           <button className="link" onClick={() => void start(make).catch(act.failed)}>
             生成配对码
           </button>
@@ -250,7 +250,7 @@ function Pairing({ security, devices, refresh }: { security: Security; devices: 
         detail={!joined && clock && <PairCode code={code} />}
       >
         <button className="link" onClick={clear}>
-          {joined ? '连接另一台设备' : '重新生成'}
+          {joined ? '连接新设备' : '重新生成'}
         </button>
       </Row>
     </Group>

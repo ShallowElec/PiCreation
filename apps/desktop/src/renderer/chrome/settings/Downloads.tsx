@@ -17,7 +17,7 @@ import { Again, Close, First, Globe, IconButton, Play } from '../../icons'
 import { placeAt } from '../../places/places'
 import { Reveal } from '../Reveal'
 import { holds, useStore, type Store } from '../../store'
-import { Card, Chip, Empty, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
+import { Card, Chip, CountBadge, Empty, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
 import { Meter, SegmentedProgress, Sparkline } from '../../ui/meters'
 import { MachineChip, useMachines } from './Machines'
 import { KINDS, OFFERED } from './Models'
@@ -26,10 +26,10 @@ import { bytes, Foot, timeLeft } from './primitives'
 /** Each state's tone, and the words of its pill; one under way has none, its bar and figures say it. */
 const STATES: Record<DownloadStage, { tone: Tone; label?: string }> = {
   running: { tone: 'accent' },
-  verifying: { tone: 'info', label: '正在校验' },
+  verifying: { tone: 'info', label: '校验中' },
   queued: { tone: 'neutral', label: '排队中' },
   paused: { tone: 'warn', label: '已暂停' },
-  failed: { tone: 'danger', label: '下载失败' },
+  failed: { tone: 'danger', label: '失败' },
   done: { tone: 'ok', label: '已完成' },
   cancelled: { tone: 'neutral', label: '已取消' },
 }
@@ -37,7 +37,7 @@ const STATES: Record<DownloadStage, { tone: Tone; label?: string }> = {
 /** How far a file is, in its legend: a share while it comes in, else its state. */
 const PART_WORDS: Record<Exclude<DownloadStage, 'running'>, string> = {
   verifying: '校验中',
-  queued: '排队',
+  queued: '排队中',
   paused: '已暂停',
   failed: '失败',
   done: '已完成',
@@ -90,7 +90,6 @@ const partTone = (part: DownloadPart): Tone =>
 export function DownloadRow({ g, machine }: { g: DownloadGroup; machine?: MachineInfo | undefined }) {
   const [cancelling, setCancelling] = useState(false)
   const { tone, label } = connecting(g) ? { tone: 'info' as const, label: '连接中' } : STATES[g.state]
-  const status = g.state === 'queued' && g.position ? `排队第 ${g.position}` : label
   const kind = kindName(g.kind)
   const ended = g.state === 'done' || g.state === 'cancelled'
   const actions: ReactNode[] = []
@@ -101,7 +100,7 @@ export function DownloadRow({ g, machine }: { g: DownloadGroup; machine?: Machin
   )
   if (g.state === 'running' || g.state === 'queued') actions.push(button('暂停', <Play playing />, () => act.downloads.pause(g.id)))
   if (g.state === 'paused') actions.push(button('继续', <Play playing={false} />, () => act.downloads.resume(g.id)))
-  if (g.state === 'queued' && (g.position ?? 1) > 1) actions.push(button('先下这个', <First />, () => act.downloads.first(g.id)))
+  if (g.state === 'queued' && (g.position ?? 1) > 1) actions.push(button('优先下载', <First />, () => act.downloads.first(g.id)))
   if (g.state === 'failed')
     actions.push(
       <button key="retry" className="pill primary download-retry" onClick={() => void act.downloads.resume(g.id)}>
@@ -130,7 +129,8 @@ export function DownloadRow({ g, machine }: { g: DownloadGroup; machine?: Machin
           <div className="download-name">
             <span>{g.name}</span>
             {kind && <Chip tone={g.kind === 'video' ? 'video' : 'neutral'}>{kind}</Chip>}
-            {status && <Status tone={tone}>{status}</Status>}
+            {label && <Status tone={tone}>{label}</Status>}
+            {g.state === 'queued' && g.position ? <CountBadge count={g.position} /> : null}
           </div>
           {!ended && (
             <SegmentedProgress
@@ -159,8 +159,8 @@ export function DownloadRow({ g, machine }: { g: DownloadGroup; machine?: Machin
             )
           )}
           {moving(g) && g.etaSeconds !== undefined && (
-            <Stat label="还要" mono>
-              {timeLeft(g.etaSeconds)}
+            <Stat label="剩余" mono>
+              约 {timeLeft(g.etaSeconds)}
             </Stat>
           )}
           {moving(g) && g.bytesPerSecond !== undefined && (
@@ -224,7 +224,7 @@ function Overview({ downloads }: { downloads: DownloadGroup[] }) {
           <Meter
             max={disk.total}
             label="磁盘"
-            valueText={after >= 0 ? `下完后剩 ${bytes(after)}` : `还差 ${bytes(-after)}`}
+            valueText={after >= 0 ? `下载后剩余 ${bytes(after)}` : `空间不足 ${bytes(-after)}`}
             segments={[
               { value: disk.total - disk.free, tone: 'neutral' },
               { value: Math.min(left, disk.free), tone: after >= 0 ? 'accent' : 'danger' },
@@ -247,10 +247,10 @@ function Overview({ downloads }: { downloads: DownloadGroup[] }) {
   )
 }
 
-/** The fold's words: most downloads finished today, so 今天下完 N 个 while they all did; else how many in all. */
+/** The fold's words: most downloads finished today, so 今天完成 N 个 while they all did; else how many in all. */
 function doneLabel(done: DownloadGroup[], now: Date): string {
   const today = (at: number | undefined) => at !== undefined && new Date(at).toDateString() === now.toDateString()
-  return done.every((g) => today(g.ended)) ? `今天下完 ${done.length} 个` : `已下完 ${done.length} 个`
+  return done.every((g) => today(g.ended)) ? `今天完成 ${done.length} 个` : `已完成 ${done.length} 个`
 }
 
 /** A download's row, with the remote machine it goes to among `machines`. */
@@ -304,7 +304,7 @@ function ServerDownloadRow({ d }: { d: ServerDownload }) {
             </Stat>
           )}
           {d.account && (
-            <Stat label="为">
+            <Stat label="请求者">
               <Chip>{d.account}</Chip>
             </Stat>
           )}
@@ -331,7 +331,7 @@ function Requested({ server, account }: { server: ServerInfo; account: string | 
               <div className="download-main">
                 <div className="download-name">
                   <span>{r.name}</span>
-                  {r.declinedAt === undefined ? <Status tone="warn">等待批准</Status> : <Status tone="danger">已拒绝</Status>}
+                  {r.declinedAt === undefined ? <Status tone="warn">待批准</Status> : <Status tone="danger">已拒绝</Status>}
                 </div>
               </div>
               <div className="download-facts">
@@ -404,9 +404,9 @@ export function DownloadList({ store }: { store: Store }) {
           </IconButton>
         </div>
         {listed.length === 0 ? (
-          <Empty title="没有下载任务" text="下载的模型与引擎在这里排队，可以暂停、继续或取消，退出后再次启动会接着下载。">
+          <Empty title="没有下载任务" text="模型与引擎的下载在这里排队，重启后自动继续。">
             <button className="pill" onClick={() => store.set({ place: OFFERED })}>
-              挑选推荐的模型
+              浏览推荐模型
             </button>
           </Empty>
         ) : (
@@ -419,7 +419,7 @@ export function DownloadList({ store }: { store: Store }) {
       <Foot text="下载请求附带的登录凭据仅保存在本机，不写入日志，也不在界面中显示。">
         {ended && (
           <button className="link" onClick={() => void act.downloads.clear()}>
-            清除已结束的任务
+            清除已结束
           </button>
         )}
       </Foot>

@@ -161,15 +161,15 @@ test('an agent token made in 外部 Agent is shown once with configs that reach 
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
     const card = await openExternalAgents(window)
-    await card.getByLabel('令牌名字').fill('测试 Agent')
+    await card.getByLabel('令牌名称').fill('测试 Agent')
 
     await answerDialogs(app, 1)
-    await card.getByRole('button', { name: '创建令牌' }).click()
+    await card.getByRole('button', { name: '创建访问令牌' }).click()
     await expect.poll(() => asked(app)).toBe(1)
-    await expect(card.getByText('尚无令牌')).toBeVisible()
+    await expect(card.getByText('尚无访问令牌')).toBeVisible()
 
     await answerDialogs(app, 0)
-    await card.getByRole('button', { name: '创建令牌' }).click()
+    await card.getByRole('button', { name: '创建访问令牌' }).click()
     const shown = async <T>(client: string, label: string) => {
       await card.getByRole('radio', { name: client }).click()
       const text = await card.locator('.pref', { hasText: label }).locator('.mcp-config').textContent()
@@ -186,7 +186,7 @@ test('an agent token made in 外部 Agent is shown once with configs that reach 
     await card.getByRole('button', { name: '完成' }).click()
     await expect(card.locator('.mcp-config')).toHaveCount(0)
     const agent = card.locator('.library-item', { hasText: '测试 Agent' })
-    await expect(agent.locator('.ui-chip', { hasText: '可以修改' })).toBeVisible()
+    await expect(agent.locator('.ui-chip', { hasText: '可编辑' })).toBeVisible()
     await agent.getByRole('button', { name: '撤销' }).click()
     await expect(agent).toHaveCount(0)
     expect(initializeOverStdio(stdio).error?.message).toContain('401')

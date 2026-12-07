@@ -23,8 +23,8 @@ import { Group, Row } from '../settings/primitives'
 const STATUS: Record<ServerStatus | 'checking', { tone: Tone; text: string }> = {
   checking: { tone: 'neutral', text: '检查中' },
   online: { tone: 'ok', text: '在线' },
-  offline: { tone: 'warn', text: '无法连接' },
-  changed: { tone: 'danger', text: '证书已改变' },
+  offline: { tone: 'warn', text: '离线' },
+  changed: { tone: 'danger', text: '证书变更' },
 }
 
 const ROLE = { owner: '所有者', member: '成员' } as const
@@ -102,7 +102,7 @@ function Places({ manage }: { manage: Servers }) {
   return (
     <div className="settings-page">
       <header className="settings-head">
-        <p>选择窗口在哪里工作：本机的项目，或用邀请登录的服务器。服务器上的项目和显卡由它的所有者管理。</p>
+        <p>选择在本机或已登录的服务器上工作。</p>
       </header>
       <Group title="位置">
         <Row {...LOCAL}>
@@ -158,7 +158,7 @@ function ServerRow({
     void manage
       .remove(server.id)
       .then((told) => {
-        if (!told) toast(`没能通知「${server.name}」移除这台电脑，可以在服务器的「我的设备」里移除它`, 8000)
+        if (!told) toast(`无法通知「${server.name}」，在服务器的「设置 › 我的设备」中移除`, 8000)
         refresh()
       })
       .catch(act.failed)
@@ -223,7 +223,7 @@ function Trouble({
   moving: boolean
 }) {
   const [typed, setTyped] = useState('')
-  if (problem.kind === 'unreachable') return <Problem text={`没能连接：${problem.message}`} />
+  if (problem.kind === 'unreachable') return <Problem text={`无法连接：${problem.message}`} />
   if (problem.kind === 'protocol') return <Problem text={problem.message} />
   const trust = () =>
     void manage
@@ -232,7 +232,7 @@ function Trouble({
       .catch(act.failed)
   return (
     <div className="add-keys">
-      <Problem text="服务器出示的证书和上次信任的不同。可能是所有者换了证书，也可能有人冒充这台服务器，请先向所有者核对新的指纹。" />
+      <Problem text="证书与上次信任的不同，可能已更换或遭冒充。请向所有者核对新指纹。" />
       <span className="engine-chips">
         <Stat label="上次信任的指纹" mono>
           {problem.pinned}
@@ -242,7 +242,7 @@ function Trouble({
         </Stat>
       </span>
       <label className="add-input">
-        <span className="add-field-label">核对无误后，输入新指纹的第一组</span>
+        <span className="add-field-label">新指纹第一组</span>
         <input
           className="ui-mono"
           value={typed}
@@ -270,7 +270,7 @@ function Trouble({
 function AddServer({ manage, choose }: { manage: Servers; choose: Choose }) {
   const [via, setVia] = useState('network')
   return (
-    <Group title="连接服务器" note="粘贴服务器所有者发来的邀请。服务器只在它自己的 127.0.0.1 上监听时，用 SSH 登录它来连接。">
+    <Group title="连接服务器" note="粘贴所有者发来的邀请；服务器只监听 127.0.0.1 时改用 SSH。">
       <div className="servers-add">
         <Choice
           value={via}
@@ -295,7 +295,7 @@ function InviteField({ text, busy, onChange }: { text: string; busy: boolean; on
         className="ui-mono"
         rows={4}
         value={text}
-        placeholder={'https://服务器地址/i/…\n验证码  123456\n证书指纹  ABCD-…'}
+        placeholder={'https://服务器地址/i/…\n邀请码  123456\n证书指纹  ABCD-…'}
         spellCheck={false}
         disabled={busy}
         onChange={(e) => onChange(e.target.value)}
@@ -399,7 +399,7 @@ function AddSshServer({ manage, choose }: { manage: Servers; choose: Choose }) {
                 <input
                   type="password"
                   value={password}
-                  placeholder="这台电脑的密钥还没装到服务器上时才需要"
+                  placeholder="未装密钥时填写"
                   autoComplete="off"
                   disabled={busy}
                   onChange={(e) => setPassword(e.target.value)}
@@ -471,7 +471,7 @@ function AddNetworkServer({ manage, choose }: { manage: Servers; choose: Choose 
       )}
       {asked?.state === 'mismatch' && (
         <>
-          <Problem text="服务器出示的证书和邀请里的指纹不一致，没有连接。请向所有者核对邀请。" />
+          <Problem text="证书指纹与邀请不一致，未连接。请向所有者核对邀请。" />
           <span className="engine-chips">
             <Stat label="邀请里的指纹" mono>
               {asked.expected}

@@ -38,11 +38,11 @@ export function SiteLogin({ site, token }: { site: SiteShellRule; token: Credent
       </Row>
       {token && (
         <CredentialRow
-          c={{ ...token, title: 'API 令牌' }}
+          c={{ ...token, title: '访问令牌' }}
           detail={
             help && (
               <a className="link" href={help} target="_blank" rel="noreferrer">
-                在哪里创建
+                获取令牌
               </a>
             )
           }
@@ -50,7 +50,7 @@ export function SiteLogin({ site, token }: { site: SiteShellRule; token: Credent
       )}
       {/* In a browser a site with no token keeps no login the app could clear. */}
       {(shell || token) && (
-        <Row label="登录" note={shell ? '清除保存的 API 令牌，以及网站窗口中的登录状态、存储与缓存。' : '清除保存的 API 令牌。'}>
+        <Row label="登录" note={shell ? '清除访问令牌，以及网站窗口的登录状态与缓存。' : '清除保存的访问令牌。'}>
           <button className="link quiet-link" onClick={() => void act.sites.clearLogin(site)}>
             清除登录
           </button>
@@ -66,7 +66,7 @@ export function SitesSection({ store }: { store: Store }) {
   if (problem)
     return (
       <Group>
-        <Row label="读不到网站列表" note={problem} />
+        <Row label="无法读取网站列表" note={problem} />
       </Group>
     )
   if (!sites) return null
@@ -74,7 +74,7 @@ export function SitesSection({ store }: { store: Store }) {
     token && plugins.find((p) => p.id === token.plugin)?.credentials.find((c) => c.key === token.credential)
   if (sites.length === 0)
     return (
-      <Empty title="还没有模型网站" text="模型网站由插件提供，启用后可以在这里打开网站、填写网站的 API 令牌。">
+      <Empty title="还没有模型网站" text="模型网站由插件提供，安装后可在这里打开。">
         <button className="pill primary" onClick={() => store.set({ place: placeAt('plugins') })}>
           安装插件
         </button>

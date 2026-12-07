@@ -86,9 +86,9 @@ export function FirstRun({ store, onFirstPicture, onDone }: { store: Store; onFi
     >
       {stage.at === 'gesture' ? (
         <header className="first-run-head">
-          <h2>双击任意处，新建一张图</h2>
+          <h2>双击新建图片</h2>
           <p>
-            {stage.via === 'cloud' ? '云端平台已经可以出图。' : '本机已经可以出图。'}
+            {stage.via === 'cloud' ? '云端平台已就绪' : '本机已就绪'}
             <button className="link" onClick={onFirstPicture}>
               在中间新建
             </button>
@@ -110,7 +110,7 @@ export function FirstRun({ store, onFirstPicture, onDone }: { store: Store; onFi
         {mayOwn && lookup && !(lookup instanceof Error) && lookup.sampleBoard && (
           <button className="first-run-sample" disabled={sample.opening} onClick={sample.open}>
             <icon.Sheet />
-            先看看示例画板
+            打开示例项目
           </button>
         )}
       </div>
