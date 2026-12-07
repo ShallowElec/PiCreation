@@ -6,7 +6,7 @@ import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { savedViews } from '@picreation/kernel/shared/savedView'
 import * as act from '../actions'
 import { openDelivery } from '../chrome/ExportCard'
-import { isTyping } from '../keys'
+import { isPressable, isTyping } from '../keys'
 import { matchKey, type KeyBinding } from '../keymap'
 import { covered } from '../modal'
 import type { Store } from '../store'
@@ -82,6 +82,9 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
         return
       }
       if (isTyping(e.target)) return
+      // Enter presses the button that has the focus, a chip opening its menu, say; flying into the picture selected as
+      // well would do two things at once.
+      if (e.key === 'Enter' && !(e.metaKey || e.ctrlKey || e.altKey) && isPressable(e.target)) return
       if (e.code === 'Space') {
         space.current = true
         root.current?.classList.add('panning')

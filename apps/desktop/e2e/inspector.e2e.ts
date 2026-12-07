@@ -66,13 +66,9 @@ test('a chip’s menu opened with Enter takes the keyboard: Tab reaches the next
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    // Two pictures selected, so that Enter, which flies into the one picture selected, opens only the menu.
-    await makePicture(window, [0.35, 0.3], '雾中灯塔')
-    await makePicture(window, [0.65, 0.3], '海边的小屋')
-    await window.keyboard.press('Escape')
-    await window.keyboard.press('Control+a')
+    // One picture selected, whose Enter flies into it: on the chip, Enter is the chip's.
+    await makePicture(window, [0.5, 0.3], '雾中灯塔')
     const panel = window.getByRole('complementary', { name: '参数面板' })
-    await expect(panel.locator('.inspector-name')).toHaveText('已选 2 张')
     const chip = panel.locator('[data-tip="数量"]')
     await chip.focus()
     await window.keyboard.press('Enter')
@@ -83,6 +79,23 @@ test('a chip’s menu opened with Enter takes the keyboard: Tab reaches the next
     await expect(window.locator('.menu')).toHaveCount(0)
     await expect(chip).toHaveText(next)
     await expect(chip).toBeFocused()
+    await expect(window.locator('.focus-scene.open')).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('after a pick with the pointer from a card chip’s menu, Enter flies into the one picture selected', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.3], '雾中灯塔')
+    await node(window, '雾中灯塔').locator('[data-tip^="模型："]').click()
+    await window.locator('.menu .picker-row[aria-label]:enabled').first().click()
+    await expect(window.locator('.menu')).toHaveCount(0)
+    await window.keyboard.press('Enter')
+    await expect(window.locator('.focus-scene.open')).toHaveCount(1)
+    await expect(window.locator('.menu')).toHaveCount(0)
   } finally {
     await app.close()
   }
