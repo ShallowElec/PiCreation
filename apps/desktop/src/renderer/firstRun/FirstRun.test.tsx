@@ -3,6 +3,7 @@ import type { BackendSummary, Session } from '@picreation/kernel/shared/api'
 import type { FirstRunInfo } from '@picreation/kernel/shared/firstRun'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
+import { bytes } from '../chrome/settings/primitives'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { FirstRun } from './FirstRun'
@@ -38,6 +39,7 @@ const INFO: FirstRunInfo = {
   ],
   found: FOUND.map((f) => ({ ...f, count: 3 })),
   disk: { path: '/data/models', freeBytes: 100e9, totalBytes: 500e9 },
+  projectsDisk: { freeBytes: 40e9, totalBytes: 250e9 },
   sampleBoard: true,
 }
 
@@ -360,6 +362,21 @@ it('先看看示例画板 opens one copy of the board however often it is presse
   await page.click('先看看示例画板')
   await page.click('先看看示例画板')
   expect(open).toHaveBeenCalledTimes(1)
+})
+
+it('shows the space left on the disks of both folders, and reads the projects’ again once they move', async () => {
+  const page = mount(<FirstRun store={firstRun()} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect(page.text()).toContain(bytes(100e9))
+  expect(page.text()).toContain(bytes(40e9))
+  picked.path = '/other/projects'
+  vi.spyOn(api, 'moveProjects').mockResolvedValue('/other/projects')
+  vi.spyOn(api, 'firstRun').mockResolvedValue({ ...INFO, projectsDisk: { freeBytes: 3e9, totalBytes: 250e9 } })
+  await page.click('改图片和项目的位置')
+  await page.settle()
+  expect(page.text()).toContain('/other/projects')
+  expect(page.text()).toContain(bytes(3e9))
+  picked.path = null
 })
 
 it.each([

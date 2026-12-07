@@ -594,7 +594,7 @@ function FolderRow({
 }: {
   label: string
   path: string
-  disk?: FirstRunInfo['disk']
+  disk?: FirstRunInfo['projectsDisk']
   move(): void
   moveLabel: string
 }) {
@@ -617,19 +617,37 @@ function FolderRow({
 }
 
 /**
- * Where pictures and models go, with the space left where models go, asked once before anything is downloaded;
- * `movedModels` hears where new models go once the user moved them.
+ * Where pictures and models go, with the space left on each one's disk, asked once before anything is downloaded;
+ * `movedModels` hears where new models go once the user moved them, and `movedProjects` that the projects moved.
  */
-export function Folders({ store, lookup, movedModels }: { store: Store; lookup: Lookup; movedModels(dir: string): void }) {
+export function Folders({
+  store,
+  lookup,
+  movedModels,
+  movedProjects,
+}: {
+  store: Store
+  lookup: Lookup
+  movedModels(dir: string): void
+  movedProjects(): void
+}) {
   const app = useStore(store, (s) => s.app)
-  const disk = lookup && !(lookup instanceof Error) ? lookup.disk : undefined
+  const known = lookup && !(lookup instanceof Error) ? lookup : undefined
+  const disk = known?.disk
+  const moveProjects = async () => {
+    const dir = await act.moveProjects()
+    if (!dir) return
+    store.set({ app: { ...app, projects: dir } })
+    movedProjects()
+  }
   return (
     <div className="first-run-folders">
       <FolderRow
         label="图片和项目放在"
         path={app.projects}
+        disk={known?.projectsDisk}
         moveLabel="改图片和项目的位置"
-        move={() => void act.moveProjects().then((dir) => dir && store.set({ app: { ...app, projects: dir } }), act.failed)}
+        move={() => void moveProjects().catch(act.failed)}
       />
       {disk && (
         <FolderRow

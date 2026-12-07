@@ -53,6 +53,7 @@ function serve({
   site = 'answers',
   manifest = MANIFEST,
   sampleBoard,
+  projects,
 }: {
   env?: EnvInfo['state']
   groups?: SiteFileGroup[]
@@ -60,6 +61,8 @@ function serve({
   site?: 'answers' | 'silent'
   manifest?: Manifest
   sampleBoard?: string
+  /** The person's projects folder, else the workspace's. */
+  projects?: string
 } = {}) {
   const contributions = new Contributions(APP_MANIFEST, () => {})
   contributions.rebuild([{ manifest, builtIn: true, enabled: true }])
@@ -85,6 +88,8 @@ function serve({
       gpuMonitor: { devices: () => devices ?? [{ index: 0, name: 'RTX 4070', vendor: 'nvidia', totalBytes: 12 * GiB }] },
       envs,
       network: { upstreamOf: async () => 'huggingface' },
+      persons: { get: () => ({ projects }) },
+      workspace: { projects: '/no/such/workspace' },
       sampleBoard,
     },
     sites,
@@ -109,6 +114,13 @@ it('tells the plans, the folders found and the disk while the model site does no
     found: [{ tool: 'ComfyUI' }],
     disk: { path: tmpdir() },
   })
+})
+
+it('tells the space left on the disk of the person’s projects folder', async () => {
+  const { routes } = serve({ projects: tmpdir() })
+  const { projectsDisk } = await routes.firstRun({})
+  expect(projectsDisk.totalBytes).toBeGreaterThan(0)
+  expect(projectsDisk.freeBytes).toBeLessThanOrEqual(projectsDisk.totalBytes)
 })
 
 it.each([

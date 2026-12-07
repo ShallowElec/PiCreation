@@ -60,6 +60,10 @@ export function FirstRun({ store, onFirstPicture, onDone }: { store: Store; onFi
     recheck()
   }
 
+  /** The projects are on another folder now, maybe on another disk, whose space the map reads again. */
+  const movedProjects = () =>
+    void api.firstRun().then(({ projectsDisk }) => setLookup((l) => (l && !(l instanceof Error) ? { ...l, projectsDisk } : l)), act.failed)
+
   useEffect(() => setStage((s) => advance(s, { cloud, local, made })), [cloud, local, made])
 
   /** The page loads anew once the board is open; until then a second press would open a second copy. */
@@ -108,7 +112,7 @@ export function FirstRun({ store, onFirstPicture, onDone }: { store: Store; onFi
         {!member && <FoundPath store={store} lookup={lookup} />}
       </div>
       <div className="first-run-foot">
-        {!member && <Folders store={store} lookup={lookup} movedModels={movedModels} />}
+        {!member && <Folders store={store} lookup={lookup} movedModels={movedModels} movedProjects={movedProjects} />}
         {lookup && !(lookup instanceof Error) && lookup.sampleBoard && (
           <button className="first-run-sample" disabled={opening} onClick={openSample}>
             <icon.Sheet />
