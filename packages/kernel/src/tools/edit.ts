@@ -4,7 +4,7 @@
  * checks it as it checks the person's writes and a turn undoes as one step; and each write is checked against the
  * revisions at which the caller last read what it relies on, so it never writes over an edit it has not seen.
  */
-import { equal, type Outcome, type ProjectDocument } from '@picreation/core'
+import { equal, type EdgeRecord, type Outcome, type ProjectDocument } from '@picreation/core'
 import { assetFields, settingsSchema, stepKind } from '@picreation/plugin-api'
 import { IN_ENGLISH } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
@@ -23,9 +23,9 @@ import {
   PROMPT,
   promptSource,
   readImage,
+  replacedLine,
   roles,
   sockets,
-  takenBlocker,
   type ImageParams,
   type Offering,
   type Recipe,
@@ -90,6 +90,21 @@ const personOf = (ctx: ToolContext): string => ctx.account ?? OWNER
 export function handleOf(ctx: ToolContext, id: string): string {
   const type = ctx.session.bus.document.nodes[id]?.type
   return ctx.handles.of(type === FRAME ? 'f' : type === TEXT ? 'x' : 'p', id)
+}
+
+/**
+ * What an answer says of line `edge`, which a new line took the place of, as a drop on the canvas replaces the line in a
+ * socket that takes one: the model hears what it undid.
+ */
+function replacing(ctx: ToolContext, edge: EdgeRecord): string {
+  return `replacing the ${edge.to.port} line from ${handleOf(ctx, edge.from.node)} into ${handleOf(ctx, edge.to.node)}`
+}
+
+/** `edges` without line `id`, the one a new line takes the place of, if any. */
+function without(edges: ProjectDocument['edges'], id: string | undefined): ProjectDocument['edges'] {
+  if (id === undefined) return edges
+  const { [id]: _, ...rest } = edges
+  return rest
 }
 
 /** The picture `id`, or an error naming its handle when it is none. */
@@ -168,7 +183,9 @@ const createInput = z.object({
         inputs: z
           .array(z.object({ from: picture, role: lineRoles }))
           .optional()
-          .describe('Pictures that feed it, by line role.'),
+          .describe(
+            'Pictures that feed it, by line role. Of two in a role that takes one line (init, control, first, last), the later is kept.',
+          ),
       }),
     )
     .min(1)
@@ -221,7 +238,9 @@ const textsInput = z.object({
           name: z.string().min(1).optional().describe('Left out, 文本 and a number.'),
           feeds: pictures
             .optional()
-            .describe('Pictures that take its words as their description from now on, by a line into their prompt port.'),
+            .describe(
+              'Pictures that take its words as their description from now on, by a line into their prompt port; a picture another text feeds takes this one in its place.',
+            ),
         }),
         z.object({
           item: text,
@@ -322,10 +341,17 @@ export function changedStep(
 /**
  * Runs `command` as the caller in its turn. `read` names the pictures the write relies on: every picture it changes or
  * changes a line of, and those it takes from, since a line counts as read with the pictures at its ends. It is refused
- * when one of them, or a record it changes, was written after the caller last read those pictures. They are then read
- * as of this write, so the caller's next change to them or their lines goes through.
+ * when one of them, or a record it changes, was written after the caller last read those pictures; `lines` narrows the
+ * latter to the pictures the lines it changes arrive at, where a picture's inputs are read, for a write that changes
+ * only lines. They are then read as of this write, so the caller's next change to them or their lines goes through.
  */
-export function write(ctx: ToolContext, command: string, args: unknown, read: string[], grant?: string): unknown {
+export function write(
+  ctx: ToolContext,
+  command: string,
+  args: unknown,
+  read: string[],
+  { grant, lines = read }: { grant?: string; lines?: string[] } = {},
+): unknown {
   const { bus } = ctx.session
   // The bus checks only the records a command changes; a picture the write relies on but leaves alone, such as an
   // end of a new line, is checked here, so the caller is never taken to have read an edit it has not seen.
@@ -336,7 +362,7 @@ export function write(ctx: ToolContext, command: string, args: unknown, read: st
     actor: ctx.actor,
     ...(ctx.turn === undefined ? {} : { turn: ctx.turn }),
     ...(ctx.turnLabel === undefined ? {} : { turnLabel: ctx.turnLabel }),
-    ...(read.length ? { baseRev: ctx.handles.readAt(read) } : {}),
+    ...(lines.length ? { baseRev: ctx.handles.readAt(lines) } : {}),
     ...ctx.session.stepAccount(ctx.account),
     ...(grant === undefined ? {} : { grant }),
   })
@@ -403,25 +429,38 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       )
       // Each line is checked on the canvas as it will be, with the new picture and the lines before it in place.
       let ahead: ProjectDocument = doc
-      const edges = made.flatMap(({ params, inputs }, i) => {
+      // A picture given two inputs in a role that takes one takes the later, as a second drop on its socket would.
+      const replaced: { picture: number; from: string; line: EdgeRecord }[] = []
+      const lines = new Map<string, { from: string; to: string; port: string; fromPort: string }>()
+      made.forEach(({ params, inputs }, i) => {
         const key = `new-${i}`
         ahead = { ...ahead, nodes: { ...ahead.nodes, [key]: { id: key, type: IMAGE, position: positions[i]!, params } } }
-        return inputs.map(({ from, role }) => {
-          const blocker = connectBlocker(ahead, from, key, role, offering) ?? takenBlocker(ahead, key, role)
+        for (const { from, role } of inputs) {
+          const blocker = connectBlocker(ahead, from, key, role, offering)
           if (blocker)
             throw new KernelError('invalid', `Nothing added: picture ${i + 1} cannot take ${handleOf(ctx, from)} as ${role}: ${blocker}`)
+          const taken = replacedLine(ahead, key, role)
+          if (taken) {
+            replaced.push({ picture: i, from, line: taken })
+            lines.delete(taken.id)
+          }
           const edge = { id: `${key}-${from}`, from: { node: from, port: OUT }, to: { node: key, port: role } }
-          ahead = { ...ahead, edges: { ...ahead.edges, [edge.id]: edge } }
-          return { from, to: key, port: role, fromPort: OUT }
-        })
+          ahead = { ...ahead, edges: { ...without(ahead.edges, taken?.id), [edge.id]: edge } }
+          lines.set(edge.id, { from, to: key, port: role, fromPort: OUT })
+        }
       })
       const nodes = made.map(({ params }, i) => ({ key: `new-${i}`, type: IMAGE, position: positions[i]!, params }))
+      const edges = [...lines.values()]
       // The pictures that feed the new ones are read too: the lines were chosen on what they showed.
       const sources = [...new Set(edges.map((e) => e.from))]
       const { ids } = write(ctx, 'canvas.paste', { nodes, edges }, sources) as { ids: string[] }
       ctx.handles.saw(ids, ctx.session.bus.rev)
-      const lines = ids.map((id, i) => `${handleOf(ctx, id)} "${made[i]!.params.name}" (${describe(made[i]!.params.recipe!)})`)
-      return { text: `Added ${lines.join('; ')}. Nothing is made yet.${await runOn(placed, personOf(ctx))}` }
+      const added = ids.map((id, i) => `${handleOf(ctx, id)} "${made[i]!.params.name}" (${describe(made[i]!.params.recipe!)})`)
+      const instead = replaced.map(
+        ({ picture, from, line }) =>
+          ` ${handleOf(ctx, ids[picture]!)} takes one ${line.to.port} line: ${handleOf(ctx, from)} replaced ${handleOf(ctx, line.from.node)} there.`,
+      )
+      return { text: `Added ${added.join('; ')}.${instead.join('')} Nothing is made yet.${await runOn(placed, personOf(ctx))}` }
     },
   }
 
@@ -519,7 +558,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     name: 'connect',
     title: '连线',
     description:
-      'Feeds one picture into another by a line of a role, or a text into a picture as its description (role prompt), changes the role or strength of a line there is, or takes a line away. Lines are checked as on the canvas: the model must take the role, and some roles take one line only.',
+      'Feeds one picture into another by a line of a role, or a text into a picture as its description (role prompt), changes the role or strength of a line there is, or takes a line away. Lines are checked as on the canvas: the model must take the role. A picture takes one line only as init, control, first, last and prompt; a new line there replaces the one there, as a drop on the canvas does, and the answer names it.',
     effect: 'edit',
     input: connectInput,
     source: 'builtin',
@@ -545,18 +584,23 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           return `${from} no longer feeds ${to}.`
         }
         const { role, strength } = link
-        const fed = `${from} feeds ${to} as ${role}`
+        let fed = `${from} feeds ${to} as ${role}`
         const line = lines[0]
         if (line?.role !== role) {
-          const blocker =
-            connectBlocker(doc, link.from, link.to, role, catalog(personOf(ctx)), line?.edge.id) ??
-            takenBlocker(doc, link.to, role, line?.edge.id)
+          const blocker = connectBlocker(doc, link.from, link.to, role, catalog(personOf(ctx)), line?.edge.id)
           if (blocker) throw new KernelError('invalid', `${from} cannot feed ${to} as ${role}: ${blocker}`)
-          if (line) write(ctx, 'edge.rewire', { id: line.edge.id, to: { node: link.to, port: role } }, [link.from, link.to])
+          const taken = replacedLine(doc, link.to, role, line?.edge.id)
+          const replace = taken ? { replace: taken.id } : {}
+          // The line moved or replaced arrives at `to`, and was seen there even when `from` was read before it was drawn.
+          const seen = { lines: [link.to] }
+          if (line)
+            write(ctx, 'edge.rewire', { id: line.edge.id, to: { node: link.to, port: role }, ...replace }, [link.from, link.to], seen)
           else {
             const port = readText(doc.nodes[link.from]) ? TEXT_OUT : OUT
-            write(ctx, 'edge.connect', { from: { node: link.from, port }, to: { node: link.to, port: role } }, [link.from, link.to])
+            const ends = { from: { node: link.from, port }, to: { node: link.to, port: role } }
+            write(ctx, 'edge.connect', { ...ends, ...replace }, [link.from, link.to], seen)
           }
+          if (taken) fed += `, ${replacing(ctx, taken)}`
         }
         if (strength === undefined) return `${fed}.`
         try {
@@ -615,18 +659,24 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
           : place(ctx, [TEXT_BOX], undefined)[0]!
         // Each line is checked on the canvas as it will be, with the new text and the lines before it in place.
         let ahead: ProjectDocument = { ...doc, nodes: { ...doc.nodes, new: { id: 'new', type: TEXT, position, params } } }
+        const replaced: string[] = []
         const edges = feeds.map((to) => {
-          const blocker = connectBlocker(ahead, 'new', to, PROMPT, catalog(personOf(ctx))) ?? takenBlocker(ahead, to, PROMPT)
+          const blocker = connectBlocker(ahead, 'new', to, PROMPT, catalog(personOf(ctx)))
           if (blocker) throw new KernelError('invalid', `No text added: it cannot feed ${handleOf(ctx, to)}: ${blocker}`)
+          // The text there is one on the canvas: this one feeding `to` twice is refused above.
+          const taken = replacedLine(ahead, to, PROMPT)
           const edge = { id: `new-${to}`, from: { node: 'new', port: TEXT_OUT }, to: { node: to, port: PROMPT } }
-          ahead = { ...ahead, edges: { ...ahead.edges, [edge.id]: edge } }
-          return { from: 'new', to, port: PROMPT, fromPort: TEXT_OUT }
+          ahead = { ...ahead, edges: { ...without(ahead.edges, taken?.id), [edge.id]: edge } }
+          if (!taken) return { from: 'new', to, port: PROMPT, fromPort: TEXT_OUT }
+          replaced.push(`, ${replacing(ctx, taken)}`)
+          return { from: 'new', to, port: PROMPT, fromPort: TEXT_OUT, replace: taken.id }
         })
         const nodes = [{ key: 'new', type: TEXT, position, params }]
         const { ids } = write(ctx, 'canvas.paste', { nodes, edges }, feeds) as { ids: string[] }
         ctx.handles.saw(ids, ctx.session.bus.rev)
         const made = handleOf(ctx, ids[0]!)
-        return `Added ${made} "${params.name}"${feeds.length ? `, the description of ${feeds.map((id) => handleOf(ctx, id)).join(', ')}` : ''}.`
+        const described = feeds.length ? `, the description of ${feeds.map((id) => handleOf(ctx, id)).join(', ')}` : ''
+        return `Added ${made} "${params.name}"${described}${replaced.join('')}.`
       })
     },
   }
@@ -770,7 +820,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     targets: ({ items }) => items,
     async run({ items }, ctx) {
       const named = items.map((id) => handleOf(ctx, id))
-      write(ctx, 'node.delete', { ids: items }, items, ctx.grant('node.delete'))
+      write(ctx, 'node.delete', { ids: items }, items, { grant: ctx.grant('node.delete') })
       return { text: `Deleted ${named.join(', ')}.` }
     },
   }

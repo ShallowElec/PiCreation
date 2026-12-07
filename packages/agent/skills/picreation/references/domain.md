@@ -39,7 +39,7 @@ A line feeds the picture it leaves into the run of the picture it reaches, in on
 - first (首帧) and last (尾帧): for a video, the frame it starts or ends on.
 - prompt (文本): from a text only, which gives the picture its description. One per picture.
 
-A picture offers only the sockets its model can use. A line carries what its source shows, after the source's edit steps, so a new result upstream puts the pictures downstream out of date.
+A picture offers only the sockets its model can use. A new line into a socket that takes one replaces the line there, in the same step; the tool's answer names the line it replaced. A line carries what its source shows, after the source's edit steps, so a new result upstream puts the pictures downstream out of date.
 
 ## Edit steps
 

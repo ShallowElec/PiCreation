@@ -49,8 +49,8 @@ export function pluginFields(entries: readonly Contribution[], values: Values = 
 const shown = (value: unknown): string => (typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value))
 
 /**
- * The fields of one plugin's section. `set` changes one field's value; a field of a kind a recipe cannot hold (a secret,
- * a file, folders) is left out, as is a section's every field while its plugin is off or missing.
+ * The fields of one plugin's section. `set` changes one field's value. While the plugin is off or missing its kept values
+ * are shown instead, unchangeable.
  */
 export function PluginFieldRows({ group, set }: { group: PluginFields; set(field: string, value: Value): void }): ReactNode {
   if (group.missing) {
@@ -67,7 +67,6 @@ export function PluginFieldRows({ group, set }: { group: PluginFields; set(field
     )
   }
   return group.fields.map(({ id, data: { field } }) => {
-    if (field.type !== 'text' && field.type !== 'number' && field.type !== 'boolean' && field.type !== 'choice') return null
     const value = group.values[id] ?? field.default
     // A plain field gives words, a number or on and off: values a recipe holds as they are.
     return <PlainField key={id} field={field} value={value} onChange={(v) => set(id, v as Value)} />
