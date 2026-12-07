@@ -203,7 +203,7 @@ describe('focusCamera', () => {
     [1024, 640],
   ])('tilted, an older result chosen stands in front of the picture within the room at %i×%i', (w, h) => {
     // Nine results: eight older ones drawn, the deepest of them chosen.
-    const many = focusLayout(rect, focusGroups(docOf([picture('p', 9)]), 'p', []), true)
+    const many = focusLayout(rect, focusGroups(docOf([picture('p', 9)]), 'p', []), true, true)
     const camera = focusCamera(many, centre, { w, h }, true, true)
     const card = { ...many.lifted!, h: many.cards[HISTORY]!.at(-1)!.h }
     const shown = [card.x, card.x + card.w].flatMap((x) =>
@@ -220,7 +220,7 @@ describe('focusCamera', () => {
     [1600, 1000],
     [1024, 640],
   ])('tilted, an older result chosen stands beside the picture and its tab, not over them, at %i×%i', (w, h) => {
-    const many = focusLayout(rect, focusGroups(docOf([picture('p', 3)]), 'p', []), true)
+    const many = focusLayout(rect, focusGroups(docOf([picture('p', 3)]), 'p', []), true, true)
     const camera = focusCamera(many, centre, { w, h }, true, true)
     const xs = (b: { x: number; y: number; w: number; h: number; z: number }) =>
       [b.x, b.x + b.w].flatMap((x) => [b.y, b.y + b.h].map((y) => tiltedPoint(camera, centre, { x, y, z: b.z }, { w, h }).x))
@@ -228,6 +228,22 @@ describe('focusCamera', () => {
     const main = xs(many.boxes[0]!)
     const card = xs({ ...many.lifted!, h: many.cards[HISTORY]!.at(-1)!.h })
     expect(Math.min(...card)).toBeGreaterThan(Math.max(...main))
+  })
+
+  it.each([
+    [1600, 1000],
+    [1024, 640],
+  ])('tilted, with nothing chosen, centres the picture and its older results in the room at %i×%i', (w, h) => {
+    const stack = focusLayout(rect, focusGroups(docOf([picture('p', 3)]), 'p', []), true)
+    const camera = focusCamera(stack, centre, { w, h }, true, true)
+    // The picture's box and its older results', each with its tab, as the camera fits them.
+    const xs = stack.boxes
+      .slice(0, 1 + stack.cards[HISTORY]!.length)
+      .flatMap((b) =>
+        [b.x, b.x + b.w].flatMap((x) => [b.y, b.y + b.h].map((y) => tiltedPoint(camera, centre, { x, y, z: b.z }, { w, h }).x)),
+      )
+    // The room: right of the rail, left of the inspector; within a pixel, as the perspective is not quite linear.
+    expect(Math.abs((Math.min(...xs) + Math.max(...xs)) / 2 - (88 + (w - 88 - 368) / 2))).toBeLessThanOrEqual(1)
   })
 
   it('centres the tilted view as it shows on screen in the room left of the inspector and above the group bar', () => {

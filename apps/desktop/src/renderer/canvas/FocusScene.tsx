@@ -44,6 +44,7 @@ import {
   focusCamera,
   focusGroups,
   focusLayout,
+  HISTORY,
   LIFT,
   type FocusCard,
   type FocusChoice,
@@ -114,7 +115,11 @@ export function useFocusView({
   // `rect` is a new object on every render of the canvas; its values are what count.
   const placed = rect !== null
   const [x, y, w, h] = rect ? [rect.x, rect.y, rect.w, rect.h] : [0, 0, 0, 0]
-  const layout = useMemo(() => focusLayout({ x, y, w, h }, groups, tilted), [x, y, w, h, groups, tilted])
+  const choice = useMemo(() => (chosen.id === id ? findCard(groups, chosen.key) : null), [chosen, id, groups])
+  // Only an older result chosen takes room beside the picture, so the camera moves over to it as it is picked and back
+  // once it is put down, and the view with none chosen stays centred on the picture and its stack.
+  const olderChosen = choice?.group === HISTORY
+  const layout = useMemo(() => focusLayout({ x, y, w, h }, groups, tilted, olderChosen), [x, y, w, h, groups, tilted, olderChosen])
   const frame = useMemo<FocusFrame | null>(
     () =>
       id
@@ -127,7 +132,6 @@ export function useFocusView({
         : null,
     [id, x, y, w, h, layout, inspector, tilted],
   )
-  const choice = useMemo(() => (chosen.id === id ? findCard(groups, chosen.key) : null), [chosen, id, groups])
   // One object while nothing it holds changes, so the scene, which is memoised, draws again only then.
   return useMemo(
     () =>
