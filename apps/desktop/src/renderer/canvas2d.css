@@ -2069,10 +2069,74 @@ body,
   box-shadow: inset 2px 0 var(--sr-star);
 }
 
-.inspector-step-actions {
+/* A picture's edit steps, one row each: what it made and its name, which open it, then its state and its controls. */
+.inspector-steps {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.inspector-steps li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.inspector-steps li.off .inspector-step-open {
+  opacity: 0.5;
+}
+
+.inspector-step-open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 3px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.inspector-step-open:hover:not(:disabled) {
+  background: oklch(1 0 0 / 0.06);
+}
+
+.inspector-step-open img,
+.inspector-step-open .step-empty {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  object-fit: cover;
+  box-shadow: inset 0 0 0 2px oklch(0.72 0.12 var(--hue));
+}
+
+/* Its name over its state, so the name keeps the row's width beside the controls. */
+.inspector-step-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+
+.inspector-step-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 前移 is 后移's chevron turned over. */
+.inspector-step-up svg {
+  rotate: 180deg;
 }
 
 /* A step's panel from the editor, in the inspector: its section is its frame, and the inspector's header its name. */

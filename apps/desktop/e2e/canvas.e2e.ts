@@ -362,6 +362,67 @@ test('dragging a step card before another reorders the steps and undo puts them 
   }
 })
 
+test('the rail lights one tool at a time: the mask brush, its kind of step chosen beside it, is put down by 选择', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.4], '灯塔')
+    const picture = node(window, '灯塔')
+    await expect(picture.locator('.card2d-state')).toHaveCount(0)
+    await picture.locator('.card2d-title').dblclick()
+    const rail = window.getByRole('navigation', { name: '工具' })
+    const lit = rail.getByRole('button', { pressed: true })
+    await rail.getByRole('button', { name: /^蒙版画笔/ }).click()
+    // Several kinds of step draw a mask: none is added before one is chosen.
+    await expect(window.locator('.timeline-steps .step-card:not(.base)')).toHaveCount(0)
+    await rail.locator('.flyout').getByRole('button', { name: '局部重绘' }).click()
+    await expect(window.locator('.timeline-steps .step-card:not(.base) .step-name')).toHaveText(['局部重绘'])
+    await expect(lit).toHaveCount(1)
+    await expect(lit).toHaveAccessibleName(/^蒙版画笔/)
+    await expect(window.locator('.mask-tool')).toBeVisible()
+    await rail.getByRole('button', { name: /^选择/ }).click()
+    await expect(lit).toHaveCount(1)
+    await expect(lit).toHaveAccessibleName(/^选择/)
+    await expect(window.locator('.mask-tool')).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('a step run shows its result on the picture, and the timeline’s 按住对比 shows its input until the pointer is let go, even off the button', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.4], '灯塔')
+    const picture = node(window, '灯塔')
+    await expect(picture.locator('.card2d-state')).toHaveCount(0)
+    await picture.locator('.card2d-title').dblclick()
+    await window.locator('.timeline .chip').click()
+    await window.getByRole('menuitemradio', { name: '裁剪和调色' }).click()
+    await expect(window.locator('.crop-frame')).toBeVisible()
+    await window.getByRole('radio', { name: '顺时针 90°' }).click()
+    await window.getByRole('button', { name: '运行 1 个步骤' }).click()
+    await expect(window.locator('.step-panel .bar-status')).toHaveText('已是最新')
+    // The landscape picture turned a quarter stands upright: the result, with the crop frame put away.
+    const upright = () =>
+      picture
+        .locator('.pile .card img')
+        .first()
+        .evaluate((img: HTMLImageElement) => img.complete && img.naturalHeight > img.naturalWidth)
+    await expect.poll(upright).toBe(true)
+    await expect(window.locator('.crop-frame')).toHaveCount(0)
+    const hold = (await window.locator('.timeline').getByRole('button', { name: '按住对比' }).boundingBox())!
+    await window.mouse.move(hold.x + hold.width / 2, hold.y + hold.height / 2)
+    await window.mouse.down()
+    await window.mouse.move(hold.x - 200, hold.y - 200, { steps: 4 })
+    await expect.poll(upright).toBe(false)
+    await window.mouse.up()
+    await expect.poll(upright).toBe(true)
+  } finally {
+    await app.close()
+  }
+})
+
 /** Opens a new picture's edit timeline with a redraw step in object mode; its footer, and clicks and shades on its mask. */
 async function objectMode(window: Page) {
   await makePicture(window, [0.5, 0.4], '灯塔')

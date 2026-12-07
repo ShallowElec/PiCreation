@@ -1,6 +1,6 @@
 /**
- * Pictures out of the project: as files in a folder or a zip, with or without their recipe inside, and as one contact
- * sheet. Everything is encoded by sharp from the project's own files; nothing here changes the project.
+ * Pictures out of the project: as files in a folder or a zip, one alone as its own file, with or without their recipe
+ * inside, and as one contact sheet. Everything is encoded by sharp from the project's own files; nothing here changes the project.
  *
  * With metadata, each picture's recipe is written into its file by the exporter for its type (`imageFormats.ts`); an
  * imported picture has no recipe and carries only its name. Without metadata a file has none at all: no EXIF, XMP, ICC
@@ -23,7 +23,7 @@ import {
   type SheetOptions,
 } from './shared/delivery'
 import { loadSharp } from './loadSharp'
-import { currentResult, kindOf, readImage, shownResult, stepChain, type Provenance, type Recipe } from './shared/image'
+import { ASSET_TYPES, currentResult, kindOf, readImage, shownResult, stepChain, type Provenance, type Recipe } from './shared/image'
 import { callOf, withoutFiles, type StepCallRecord } from './shared/steps'
 import { ZipWriter } from './zip'
 
@@ -202,6 +202,22 @@ export async function exportToFolder(
     progress(i + 1)
   }
   return { files: pictures.length, bytes, folder }
+}
+
+/**
+ * One picture as the file an export of it alone makes: the name and bytes it gets in a folder, and its media type. The
+ * bytes are made only when asked for.
+ */
+export function exportFile(
+  p: Picture,
+  o: ExportOptions,
+  embed: Embed,
+  date = new Date(),
+): { name: string; type: string; bytes(): Promise<Uint8Array> } {
+  const name = named([p], o, date)[0]![1]
+  // A video's or sound's asset id ends in one of the types an asset may have (ASSET_ID).
+  const type = p.kind === 'image' ? `image/${o.format}` : ASSET_TYPES[extname(p.asset) as keyof typeof ASSET_TYPES]
+  return { name, type, bytes: () => encode(p, o, embed) }
 }
 
 /** Writes the pictures as one zip, piece by piece, through `write`. */

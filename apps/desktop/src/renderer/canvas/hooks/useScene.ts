@@ -3,7 +3,7 @@ import { frameBox, membersOf, readFrame } from '@picreation/kernel/shared/frame'
 import { readImage } from '@picreation/kernel/shared/image'
 import { useCallback, useMemo } from 'react'
 import type { Rect } from '../camera'
-import { editShown, type StepKinds } from '../EditLayer'
+import { editShown, type EditLook, type StepKinds } from '../EditLayer'
 import { cardRect, nodeRect } from '../geometry'
 import type { FramePiece } from '../layers/FramesLayer'
 import type { Picture } from '../layers/NodesLayer'
@@ -58,12 +58,11 @@ export interface Scene {
 
 /**
  * The document as the canvas draws it: pieces with their places, folded frames, the selection and the minimap.
- * `editing` is the picture being edited, the step its timeline shows, of a kind among `steps`, and whether that step's
- * other side is held up to compare.
+ * `editing` is the picture being edited and how it is looked at, its steps of kinds among `steps`.
  */
 export function useScene(
   doc: ProjectDocument,
-  editing: { node: string; step: string | null; held: boolean } | null,
+  editing: (EditLook & { node: string }) | null,
   selection: ReadonlySet<string>,
   view: View,
   steps: StepKinds,
@@ -75,7 +74,7 @@ export function useScene(
         if (!p) return []
         // The picture being edited takes the shape of the state its timeline shows.
         const rect = nodeRect(node, p)
-        const shown = editing?.node === node.id ? editShown(p, editing.step, steps, editing.held, rect) : undefined
+        const shown = editing?.node === node.id ? editShown(p, editing, steps, rect) : undefined
         return [{ node, p, rect: shown?.rect ?? rect, frame: shown?.frame, box: shown?.box }]
       }),
     [doc, editing, steps],

@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef } from 'react'
 import type { Draft, ModelPick } from '../../actions'
 import type { Store } from '../../store'
 import type { Rect } from '../camera'
-import { EditTool } from '../EditLayer'
+import { EditTool, type EditLook } from '../EditLayer'
 import type { Guide } from '../geometry'
 import type { GestureState } from '../hooks/usePointerGestures'
 import { DraftCard } from '../NodeCard'
@@ -26,7 +26,7 @@ export function BarsLayer({
   changeDraft(update: (d: Draft) => Draft): void
   finishDraft(start: boolean, others: ModelPick[]): void
   cancelDraft(): void
-  editing: { node: string; step: string | null; held: boolean } | null
+  editing: (EditLook & { node: string }) | null
   byId: ReadonlyMap<string, Picture>
   /** The press going on, whose drag shows what the dragged pictures line up with. */
   gestures: GestureState
@@ -37,8 +37,8 @@ export function BarsLayer({
       {draft && ghost && (
         <DraftCard store={store} draft={draft} rect={ghost} change={changeDraft} create={finishDraft} cancel={cancelDraft} />
       )}
-      {/* Held up to compare, the picture shows without the tool that works on it. */}
-      {editing && edited && !editing.held && (
+      {/* Only while in hand; held up to compare, the picture shows without it. */}
+      {editing && edited && editing.inHand && !editing.held && (
         <EditTool store={store} id={editing.node} step={editing.step} rect={edited.rect} frame={edited.frame} />
       )}
       <Guides gestures={gestures} />

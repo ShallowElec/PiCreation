@@ -184,8 +184,7 @@ button:disabled {
   transform-style: preserve-3d;
 }
 
-.card,
-.older {
+.card {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -194,11 +193,6 @@ button:disabled {
   overflow: hidden;
   background: var(--sr-s1);
   box-shadow: 0 18px 50px oklch(0.06 0.008 60 / 0.6);
-}
-
-.older {
-  object-fit: cover;
-  opacity: 0.75;
 }
 
 .card img {
@@ -5181,11 +5175,6 @@ input.frame-name {
   padding: 12px 24px 20px;
 }
 
-/* Beside the run button, away from the status. */
-.step-foot .hold-compare {
-  margin-left: auto;
-}
-
 /* The tools, on the picture in world units. */
 .edit-tool {
   position: absolute;
@@ -6294,10 +6283,20 @@ button.first-run-row {
   right: -4px;
 }
 
-/* Its name is shown below it: above, the card's top edge would cut it off. */
+/*
+ * Its name is shown below it: above, the card's top edge would cut it off. It ends at the button's right edge, at the
+ * card's: centred, its hidden half would stand past the card, which would then scroll sideways.
+ */
 .deliver-close [data-tip]::after {
   top: calc(100% + 8px);
   bottom: auto;
+  left: auto;
+  right: 0;
+  transform: translate(0, 4px);
+}
+
+.deliver-close [data-tip]:hover::after {
+  transform: none;
 }
 
 .deliver-body {

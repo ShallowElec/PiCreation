@@ -138,7 +138,7 @@ it('a focus view flattened into the editor stays built with its groups out, so E
   })
 })
 
-it('the tool rail’s 裁剪, on a picture with no step that crops, adds the first kind of step that does and chooses it', () => {
+it('the tool rail’s 裁剪, on a picture with no step that crops, adds the one kind of step that does, chooses it and takes its tool up', () => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
   const crop = {
     plugin: 'test.steps',
@@ -148,17 +148,27 @@ it('the tool rail’s 裁剪, on a picture with no step that crops, adds the fir
   }
   const { store, modes, editing } = canvas(new Map([['test.steps:adjust', crop as unknown as Contribution<'editSteps'>]]))
   act(() => void modes().enterEdit('p'))
-  act(() => store.set({ pickTool: 'crop' }))
+  act(() => store.set({ pickTool: { tool: 'crop' } }))
   const sent = execute.mock.calls.at(-1)?.[0] as { args: { steps: { id: string; kind: string }[] } } | undefined
   expect({
     steps: sent?.args.steps.map((s) => s.kind),
     chosen: editing()?.step === sent?.args.steps[0]?.id,
     asked: store.state.pickTool,
+    tool: store.state.tool,
   }).toEqual({
     steps: ['test.steps:adjust'],
     chosen: true,
     asked: null,
+    tool: 'edit',
   })
+})
+
+it('an edit tool in hand is put down as the edited picture starts running, so what the run makes shows', () => {
+  const { store, modes } = canvas()
+  act(() => void modes().enterEdit('p'))
+  act(() => store.set({ tool: 'edit' }))
+  act(() => store.set({ runs: new Map([['p', { state: 'queued' }]]) } as never))
+  expect(store.state.tool).toBe('select')
 })
 
 /** A canvas root whose selected card has parts at `parts` (left, right) on screen, as the page lays them out. */

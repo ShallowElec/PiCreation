@@ -123,8 +123,11 @@ export interface State {
   recentAdds: readonly string[]
   /** The text the add panel just added, whose field takes the keys as it shows, as a new picture's does; null once it has. */
   writeText: string | null
-  /** What a left drag on the canvas does: select, or pan as Space held does. A view setting, not saved. */
-  tool: 'select' | 'pan'
+  /**
+   * What a left drag on the canvas does: select, pan as Space held does, or, while a picture is edited, work the chosen
+   * step's tool on it (`edit`, one of the rail's edit tools). One at a time, so the rail lights one. Not saved.
+   */
+  tool: 'select' | 'pan' | 'edit'
   /**
    * The inspector is folded to a tab on the window's right edge, and stays so for every selection until
    * opened again. A view setting, not saved, as are the inspector's sections folded, by name.
@@ -133,8 +136,13 @@ export interface State {
   foldedSections: readonly string[]
   /** The picture being edited and the step chosen on its timeline, as the canvas last drew. */
   edited: { node: string; step: string | null } | null
-  /** The edit tool the tool rail asked for, which the editor chooses a step for, adding one if none has it; null once done. */
-  pickTool: RailTool | null
+  /**
+   * The edit tool the tool rail asked for, which the editor chooses a step for and takes up, adding one of kind `kind`
+   * if the picture has none (else one only when a single kind can); null once done.
+   */
+  pickTool: { tool: RailTool; kind?: string } | null
+  /** An edit tool asked for that several kinds of step could be added for: the rail offers them beside it. */
+  offerTool: RailTool | null
 }
 
 /** The edit tools of the tool rail: three ways to draw a mask, and the crop, the extended edges and the trim. */
@@ -259,6 +267,7 @@ export class Store {
       foldedSections: [],
       edited: null,
       pickTool: null,
+      offerTool: null,
     }
   }
 

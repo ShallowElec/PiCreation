@@ -1,14 +1,14 @@
 /**
  * The picture being edited on its own (EditLayer.tsx), drawn as the picture alone, filling the editor, where the cards
- * (NodeCard.tsx) draw every other: the state its timeline shows, with its older results peeking out from under it. A
- * video shows its poster until the picture is hovered or selected, then plays muted, with a scrubber along its bottom
- * and its length in the corner. Its pieces (the video, the decoded source, the pulse) are the cards' too.
+ * (NodeCard.tsx) draw every other: the state its timeline shows, alone, with no older result peeking out behind the
+ * stage. A video shows its poster until the picture is hovered or selected, then plays muted, with a scrubber along its
+ * bottom and its length in the corner. Its pieces (the video, the decoded source, the pulse) are the cards' too.
  */
 import type { NodeRecord } from '@picreation/core'
 import { NoiseVeil } from '@picreation/starry'
 import { memo, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { assetUrl, previewUrl, thumbUrl, type RunState } from '@picreation/kernel/shared/api'
-import { shownResult, stillOf, type ImageParams, type Socket } from '@picreation/kernel/shared/image'
+import { shownResult, type ImageParams, type Socket } from '@picreation/kernel/shared/image'
 import { steppedWidth } from '@picreation/kernel/shared/thumbs'
 import { duration } from '../motion'
 import type { Rect } from './camera'
@@ -50,10 +50,7 @@ interface Props {
    * screen then, or its full file.
    */
   zoom: number
-  /**
-   * How much of it is drawn for its size on screen. It is being worked on, so never less than `thumb` (lodOf's `held`):
-   * below `full`, its older results do not peek out.
-   */
+  /** How much of it is drawn for its size on screen. It is being worked on, so never less than `thumb` (lodOf's `held`). */
   lod: Lod
   /** Edited on its own: the state of the picture its timeline shows, instead of what its edit steps make of it. */
   show?: Frame | undefined
@@ -185,8 +182,6 @@ export function useDecodedSrc(asset: string | undefined, url: string | undefined
   return same ? shown.url : url
 }
 
-/** Older results that peek out from under the current one. */
-const PEEK = 2
 function ImageNodeView({ node, p, rect, run, selected, zoom, lod, show, quiet, pulse, dimmed, agent }: Props) {
   // Edited on its own, a picture is looked at closely and shows its full file.
   const thumb = show ? null : steppedWidth(rect.w * zoom, window.devicePixelRatio)
@@ -241,16 +236,11 @@ function ImageNodeView({ node, p, rect, run, selected, zoom, lod, show, quiet, p
   }, [preview])
 
   const currentLiked = !!p.results[p.current]?.liked
-  const older = lod === 'full' ? p.results.filter((_, i) => i !== p.current).slice(-PEEK) : []
   const style = {
     transform: `translate(${rect.x}px, ${rect.y}px)`,
     width: rect.w,
     height: rect.h,
   } as CSSProperties
-
-  const peek = (i: number) => ({
-    transform: `translate(${(older.length - i) * 7}px, ${-(older.length - i) * 7}px) rotate(${i % 2 ? 1.6 : -1.6}deg)`,
-  })
 
   // Out of date or not, the picture edited shows at full strength: its timeline says which steps are not made yet.
   const shell = {
@@ -264,14 +254,6 @@ function ImageNodeView({ node, p, rect, run, selected, zoom, lod, show, quiet, p
   return (
     <div {...shell}>
       <div className="pile">
-        {older.map((r, i) => {
-          const still = stillOf(r)
-          return still ? (
-            <img key={r.asset + i} className="older" src={thumbUrl(still, 128)} alt="" draggable={false} style={peek(i)} />
-          ) : (
-            <span key={r.asset + i} className="older" style={peek(i)} />
-          )
-        })}
         <div className="card">
           {/* Hidden while the veil covers it: with GPU compositing the picture can otherwise draw over the veil. */}
           {clip ? (

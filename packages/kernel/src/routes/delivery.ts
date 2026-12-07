@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { OWNER } from '../auth'
-import { contactSheet, exportToFolder, exportZip, freeName, resolvePictures, type Picture } from '../delivery'
+import { contactSheet, exportFile, exportToFolder, exportZip, freeName, resolvePictures, type Picture } from '../delivery'
 import { jailed, ownersOnly } from '../jail'
 import type { KernelParts } from '../parts'
 import type { deliveryCalls } from '../shared/calls/delivery'
@@ -82,8 +82,13 @@ export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads):
     async prepareDownload(kind, options) {
       const stamp = day(new Date())
       let download: Download
-      // Each kind has its own options, and only these two have `naming` and `columns`.
-      if (kind === 'zip' && 'naming' in options) {
+      // Each kind has its own options: an export's have `naming`, a sheet's `columns`.
+      if (kind === 'file' && 'naming' in options) {
+        const [picture, ...others] = await picturesOf(options.pictures)
+        if (!picture || others.length) throw new KernelError('invalid', 'a file download is of one picture')
+        const file = exportFile(picture, options, embed)
+        download = { name: file.name, type: file.type, send: async (write) => write(await file.bytes()) }
+      } else if (kind === 'zip' && 'naming' in options) {
         const pictures = await picturesOf(options.pictures)
         download = {
           name: `${current().project.name} ${stamp}.zip`,

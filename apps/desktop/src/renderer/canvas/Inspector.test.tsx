@@ -373,12 +373,68 @@ it('an edit step chosen in a focus view shows its settings in the inspector, whi
   // A description is sent once it is left: here, as the inspector closes.
   page.show(null)
   expect({ said, sent: execute.mock.calls.at(-1)?.[0] }).toEqual({
-    said: expect.arrayContaining(['关闭这一步', '编辑这一步']),
+    said: expect.arrayContaining(['启用这一步', '编辑这一步']),
     sent: expect.objectContaining({
       command: 'image.setSteps',
       args: { id: 'n1', steps: [{ ...step, settings: { instruction: '换成雪天' } }] },
     }),
   })
+})
+
+it('a selected picture’s inspector lists its edit steps under 编辑步骤, each opening the editor at that step', async () => {
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([])
+  const step = { id: 's', on: true, kind: 'test.steps:instruct', version: 1, settings: {} }
+  const node = picture('n1')
+  const kind = {
+    kind: 'editSteps',
+    plugin: 'test.steps',
+    id: 'instruct',
+    enabled: true,
+    data: { name: '按描述修改', hue: 0, version: 1, media: ['image'], needs: [], defaults: {}, settings: {} },
+  } as unknown as Contribution
+  const store = storeWith([{ ...node, params: { ...node.params, steps: [step] } } as typeof node], [kind])
+  const editStep = vi.fn()
+  const page = mount(
+    <Inspector
+      store={store}
+      inspected={{ kind: 'picture', id: 'n1' }}
+      tiers={new CardTiers()}
+      actions={actions}
+      picks={{}}
+      setPicks={none}
+      sweep={none}
+      deselect={none}
+      editStep={editStep}
+    />,
+  )
+  await page.click('编辑「按描述修改」')
+  expect({ said: page.said(), opened: editStep.mock.calls }).toEqual({
+    said: expect.arrayContaining(['启用「按描述修改」', '删除「按描述修改」', '＋ 添加步骤']),
+    opened: [['s']],
+  })
+})
+
+it.each([
+  ['one that cannot run until it is set up says so', [{ id: 's', blocker: '尚未涂抹需要重绘的区域', costs: [] }], undefined, '待设置'],
+  ['the one a run is on says how far it has got', [], { node: 'n1', state: 'running', progress: 0.4 } as const, '40%'],
+])('a step in the inspector’s 编辑步骤 has the state its timeline card has: %s', async (_, checks, run, state) => {
+  vi.spyOn(api, 'checkSteps').mockResolvedValue(checks)
+  const step = { id: 's', on: true, kind: 'test.steps:inpaint', version: 1, settings: {} }
+  const node = picture('n1')
+  const kind = {
+    kind: 'editSteps',
+    plugin: 'test.steps',
+    id: 'inpaint',
+    enabled: true,
+    data: { name: '局部重绘', hue: 0, version: 1, media: ['image'], needs: [], defaults: {}, settings: {} },
+  } as unknown as Contribution
+  const store = storeWith([{ ...node, params: { ...node.params, steps: [step] } } as typeof node], [kind])
+  if (run) store.set({ runs: new Map([['n1', run]]) })
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  // The steps are checked a moment after the picture last changed.
+  await page.settle(() => vi.advanceTimersByTime(200))
+  // The step's row reads its name, then its state.
+  expect(page.text()).toContain(`局部重绘${state}`)
 })
 
 it('an older result’s recipe in the inspector marks what it was made with differently from the current one', () => {

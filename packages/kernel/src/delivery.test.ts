@@ -151,6 +151,16 @@ describe('exporting pictures', () => {
     expect(execFileSync('unzip', ['-Z1', zip]).toString().trim().split('\n')).toEqual(['灯塔.jpg', '海.jpg'])
     expect(download?.name).toMatch(/\.zip$/)
   })
+
+  it('downloads one picture as its own file, named and encoded as an export to a folder', async () => {
+    const a = await picture('灯塔', recipe('a', 5))
+    const path = await kernel.prepareDownload('file', options([a], { format: 'jpeg' }))
+    const download = kernel.download(path.split('/')[2] ?? '')
+    const chunks: Uint8Array[] = []
+    await download?.send(async (chunk) => void chunks.push(chunk))
+    expect([download?.name, download?.type]).toEqual(['灯塔.jpg', 'image/jpeg'])
+    expect((await sharp(Buffer.concat(chunks)).metadata()).format).toBe('jpeg')
+  })
 })
 
 describe('made pictures', () => {

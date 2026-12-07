@@ -29,3 +29,20 @@ test('exports the selected pictures into the folder the user picks', async () =>
     await app.close()
   }
 })
+
+test('the export card fits its width, with nothing to scroll sideways', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.4], '雾中灯塔')
+    const picture = node(window, '雾中灯塔')
+    await expect(picture.locator('.card2d-state')).toHaveCount(0)
+    await picture.locator('.card2d-title').click()
+    await window.keyboard.press('Control+e')
+    const card = window.getByRole('dialog', { name: '导出' })
+    await expect(card).toBeVisible()
+    expect(await card.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
+  } finally {
+    await app.close()
+  }
+})

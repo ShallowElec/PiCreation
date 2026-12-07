@@ -16,7 +16,7 @@ import { motionOff } from '../../motion'
 import { isNarrow } from '../../narrow'
 import { useStore, type Store } from '../../store'
 import { fitInto, type Camera, type Rect, type Viewport } from '../camera'
-import { editable, moveStep, newStep, padOf, railTool, stepForTool, taskBlocker, type StepKinds } from '../EditLayer'
+import { editable, moveStep, newStep, padOf, stepForTool, stepTool, taskBlocker, type StepKinds } from '../EditLayer'
 import { besides, cardRoom, clearOf, writable } from '../geometry'
 import type { NodeActions } from '../ImageNode'
 import { chooseMaskMode } from '../MaskTool'
@@ -189,25 +189,53 @@ export function useEditMode(m: EditMode) {
     [store, editingRef],
   )
 
-  // An edit tool of the tool rail chooses the step its tool works on, adding one where the picture has none, and a way
-  // to draw a mask is also the mask tool's mode.
+  // An edit tool of the tool rail chooses the step its tool works on, adding one where the picture has none, takes the
+  // tool up, and a way to draw a mask is also the mask tool's mode. Several kinds of step could be added for it: the
+  // rail offers them, and the one picked comes back here.
   const asked = useStore(store, (s) => s.pickTool)
   useEffect(() => {
     if (!asked) return
-    store.set({ pickTool: null })
+    store.set({ pickTool: null, offerTool: null })
     const e = editingRef.current
     const p = e && readImage(store.state.doc.nodes[e.node])
-    const to = e && p && stepForTool(p, e.step, railTool[asked], steps, store.state.backend)
+    const to = e && p && stepForTool(p, e.step, asked.tool, steps, store.state.backend, asked.kind)
     if (!e || !p || !to) return
+    if ('offer' in to) {
+      store.set({ offerTool: asked.tool })
+      return
+    }
     if ('add' in to) {
       const created = newStep(to.add)
       void act.setSteps(store, e.node, [...p.steps, created])
       chooseStep(created.id)
     } else chooseStep(to.choose)
-    if (asked === 'brush' || asked === 'lasso' || asked === 'object') {
-      chooseMaskMode(asked, asked === 'object' ? taskBlocker('segment', store.state.backend) : undefined)
+    if (asked.tool === 'brush' || asked.tool === 'lasso' || asked.tool === 'object') {
+      chooseMaskMode(asked.tool, asked.tool === 'object' ? taskBlocker('segment', store.state.backend) : undefined)
     }
+    store.set({ tool: 'edit' })
   }, [asked, store, editingRef, steps, chooseStep])
+
+  // Choosing a step whose tool works on the picture, or adding one, takes its tool up, and one with none puts it down;
+  // running the steps puts it down, so what they make shows, unmasked. Leaving the editor leaves the select tool, as
+  // an edit tool means nothing there.
+  // A step just added is chosen before the document has it: its tool is not known yet (undefined) and stays in hand.
+  const chosenTool = useStore(store, (s) => {
+    const p = editing && readImage(s.doc.nodes[editing.node])
+    if (!editing || !p || editing.step === null) return null
+    return p.steps.some((x) => x.id === editing.step) ? stepTool(p, editing.step, steps) : undefined
+  })
+  useEffect(() => {
+    if (chosenTool) store.set({ tool: 'edit' })
+    else if (chosenTool === null && store.state.tool === 'edit') store.set({ tool: 'select' })
+  }, [store, editing?.node, editing?.step, chosenTool])
+  const running = useStore(store, (s) => {
+    const run = editing && s.runs.get(editing.node)
+    return run?.state === 'running' || run?.state === 'queued'
+  })
+  const editingNow = editing !== null
+  useEffect(() => {
+    if ((running || !editingNow) && store.state.tool === 'edit') store.set({ tool: 'select' })
+  }, [store, running, editingNow])
 
   // While a step that extends the picture's edges is chosen, the camera keeps the picture and its new border in sight:
   // it glides back as the border grows, and in again when the step is left. Entering edit mode frames the picture
