@@ -378,7 +378,7 @@ function nodeOf(steps: { items?: string[] | undefined }[]): { node?: string } {
 function namesOf(session: Session, ids: string[]): string {
   const names = ids.slice(0, MAX_NAMED).map((id) => {
     const name = readImage(session.bus.document.nodes[id])?.name
-    return name ? `「${name}」` : '未命名的图'
+    return name ? `「${name}」` : '未命名图片'
   })
   return `${names.join('')}${ids.length > MAX_NAMED ? ` 等 ${ids.length} 张` : ''}`
 }

@@ -325,7 +325,7 @@ describe.skipIf(process.platform === 'win32')('a managed ComfyUI', () => {
 
   it('starts no ComfyUI while its environment is not ready, and says why', async () => {
     const { managed, work, env } = await installed()
-    env.problem = '未安装运行环境：请在「设置 › 运行环境」中安装「ComfyUI 运行环境」'
+    env.problem = '未安装运行环境：在「引擎与平台」中安装「ComfyUI 运行环境」'
     await expect(managed.url(true)).rejects.toThrow(env.problem)
     expect(await starts(work).catch(() => 0)).toBe(0)
   })
@@ -693,6 +693,6 @@ describe.skipIf(process.platform === 'win32')('a managed ComfyUI on the preview 
     ready.github.status = 503
     await ready.managed.start()
     await until(ready.managed, () => ready.managed.state().problem !== undefined)
-    expect(ready.managed.state().problem).toBe('没能查到 ComfyUI 的最新版本，显示的是上次查到的')
+    expect(ready.managed.state().problem).toBe('无法获取 ComfyUI 最新版本，显示上次的结果')
   })
 })

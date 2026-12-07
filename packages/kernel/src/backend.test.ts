@@ -94,7 +94,7 @@ describe('requestFor', () => {
   })
 
   it('refuses a layout input when the backend has no control adapter', () => {
-    expect(() => requestFor(job([input('control', 'c.png')]), 0, { controls: [] }, files, '/tmp/run')).toThrow('控制适配器')
+    expect(() => requestFor(job([input('control', 'c.png')]), 0, { controls: [] }, files, '/tmp/run')).toThrow('ControlNet')
   })
 
   it('asks for a video with its length and frame rate, starting and ending on the pictures connected for that', () => {
@@ -514,7 +514,7 @@ describe('Backends', () => {
       schedulers: [],
       controls: [],
     })
-    await expect(backends.check(job([]), files)).rejects.toThrow('请先在「引擎与平台」中填写「云端」的API 密钥')
+    await expect(backends.check(job([]), files)).rejects.toThrow('先在「引擎与平台」中填写「云端」的API 密钥')
   })
 
   describe('a newer engine build', () => {
@@ -566,7 +566,7 @@ describe('Backends', () => {
 
   describe('a platform key check', () => {
     /** What provider-kit throws when a platform refuses the key. */
-    const AUTH = 'API 密钥无效或没有权限，请在「引擎与平台」中检查后重试'
+    const AUTH = 'API 密钥无效或无权限：在「引擎与平台」中检查'
     const setup = (balance: () => Promise<Cost | null>, checkKey?: () => Promise<boolean>) => {
       let values: Record<string, string> = { apiKey: 'sk-first-0123456789' }
       const backends = new Backends(
@@ -589,8 +589,8 @@ describe('Backends', () => {
       ['cannot tell when the platform has no balance call', async () => null, { state: 'unknown' }],
       [
         'cannot tell when the platform cannot be reached',
-        () => Promise.reject(new Error('无法连接到平台：fetch failed')),
-        { state: 'unknown', reason: '无法连接到平台：fetch failed' },
+        () => Promise.reject(new Error('无法连接平台：检查网络或代理后重试（fetch failed）')),
+        { state: 'unknown', reason: '无法连接平台：检查网络或代理后重试（fetch failed）' },
       ],
       [
         'cannot tell when the account is empty',
@@ -703,9 +703,9 @@ describe('Backends', () => {
         '「B」现在没有模型「M」',
       ],
       ['the backend chosen for it, though that one is not ready', [{ a: ['m'], b: ['m'], bReady: false }, { m: 'b' }], '引擎没有安装'],
-      ['the backend chosen for it, though that one has not reported yet', [{ a: ['m'], b: null }, { m: 'b' }], '后端还在启动'],
-      ['nowhere while several offer it and none is chosen', [{ a: ['m'], b: ['m'] }], '「M」可以在A、B运行，请先在「运行于」中选一处'],
-      ['nowhere when none offers it', [{ a: [], b: [] }], '没有后端提供模型「m」'],
+      ['the backend chosen for it, though that one has not reported yet', [{ a: ['m'], b: null }, { m: 'b' }], '引擎启动中'],
+      ['nowhere while several offer it and none is chosen', [{ a: ['m'], b: ['m'] }], '「M」可以在A、B运行：先在「运行于」中选择'],
+      ['nowhere when none offers it', [{ a: [], b: [] }], '没有运行位置提供「m」：在「模型库」中检查'],
     ])('a run goes to %s', async (_, [offers, choices], where) => {
       const { backends, check } = places(offers, choices)
       const sent = backends.check(job([], { model: 'm' }), files).then(
@@ -943,21 +943,21 @@ describe('Backends', () => {
     })
 
     it.each([
-      ['no backend offers it', { active: [r], local: [], cloud: [] }, {}, '没有可用的后端能「去除背景」'],
-      ['the model chosen for it cannot do it', { active: [r], local: [], cloud: [] }, { model: 'r' }, '「R」不能去除背景'],
+      ['no backend offers it', { active: [r], local: [], cloud: [] }, {}, '没有能抠图的模型：在「引擎与平台」中安装引擎或启用平台'],
+      ['the model chosen for it cannot do it', { active: [r], local: [], cloud: [] }, { model: 'r' }, '「R」不能抠图'],
       [
         'the model chosen for it is offered by two backends and none was chosen for it',
         { active: [r, cut('x')], local: [cut('x')], cloud: [] },
         { model: 'x' },
-        '「X」可以在当前、本机运行，请先在「运行于」中选一处',
+        '「X」可以在当前、本机运行：先在「运行于」中选择',
       ],
       [
         'it is offered only by a backend without credentials, naming the missing one',
         { active: [r], local: [], cloud: [cut('c')] },
         {},
-        '「云端」能去除背景，但请先在「引擎与平台」中填写「云端」的API 密钥',
+        '「云端」能抠图：先在「引擎与平台」中填写「云端」的API 密钥',
       ],
-      ['a backend that may offer it is still starting', { active: [r], local: [] }, {}, '后端还在启动，还不知道哪个能「去除背景」'],
+      ['a backend that may offer it is still starting', { active: [r], local: [] }, {}, '引擎启动中，稍后重试'],
     ])('a task is refused with a reason when %s', async (_, models, overrides, reason) => {
       const check = vi.fn()
       expect(await tasks(models, { check }, 'c').checkTask(call(overrides))).toEqual({ ok: false, reason })
@@ -967,7 +967,7 @@ describe('Backends', () => {
     it('a task is refused as offered by none, not as still to come, once a backend that never reported has dropped out', async () => {
       const backends = tasks({ active: [r], cloud: [] }, { check: vi.fn() })
       backends.catalog('local', null)
-      expect(await backends.checkTask(call())).toEqual({ ok: false, reason: '没有可用的后端能「去除背景」' })
+      expect(await backends.checkTask(call())).toEqual({ ok: false, reason: '没有能抠图的模型：在「引擎与平台」中安装引擎或启用平台' })
     })
 
     it('a run of a model no backend offers fails at once, without waiting, once a backend that never reported has dropped out', async () => {
@@ -981,7 +981,7 @@ describe('Backends', () => {
         made: async () => {},
       }
       // Waiting for the dropped backend would take START_WAIT_MS, past the test's own time limit.
-      await expect(backends.runner(files).generate(job([], { model: 'z' }), hooks)).rejects.toThrow('没有后端提供模型「z」')
+      await expect(backends.runner(files).generate(job([], { model: 'z' }), hooks)).rejects.toThrow('没有运行位置提供「z」')
     })
 
     it('a task gives the backend copies of its files in its plugin’s own folder, and moves what it makes into the folder it is given', async () => {
@@ -1190,7 +1190,7 @@ describe('Backends', () => {
 describe('the errors of a provider an agent wrote', () => {
   // With characters an address encodes, as a key sent by query shows in an error's URL.
   const KEY = 'sk/live+7f3a9='
-  const REFUSED = '内容未通过平台的安全审核，请修改描述或输入图片后重试'
+  const REFUSED = '未通过平台安全审核：修改提示词或输入图片后重试'
   const offering = {
     ready: true,
     cloud: true,
@@ -1218,8 +1218,8 @@ describe('the errors of a provider an agent wrote', () => {
       ['e1', 'e2', 'HTTP 404 at https://api.pix.example/v1?key=••••'],
     ],
     ['no refusal of the content', ['e1', 'e2', REFUSED], true, undefined],
-    ['no request that found no connection', ['e1', 'e2', '无法连接到平台：fetch failed'], true, undefined],
-    ['no request sent too often', ['e1', 'e2', '平台的请求过多，暂时不接受新的请求，请稍后重试'], true, undefined],
+    ['no request that found no connection', ['e1', 'e2', '无法连接平台：检查网络或代理后重试（fetch failed）'], true, undefined],
+    ['no request sent too often', ['e1', 'e2', '平台请求过多，稍后重试'], true, undefined],
     ['no account short of money', ['e1', 'e2', '账户余额不足，请充值后重试'], true, undefined],
     ['errors on either side of a refusal in a row', ['e1', REFUSED, 'e2', 'e3'], true, ['e1', 'e2', 'e3']],
   ])('count towards a repair: %s', async (_, outcomes, generated, failing) => {
@@ -1328,7 +1328,7 @@ describe('each person’s keys and choices', () => {
 
   it('runs a picture for no one in particular with no key, refused as a missing key is', async () => {
     const { backends, sent } = server({ a: 'sk-a' }, [M])
-    await expect(backends.runner(files).generate(job([]), hooks())).rejects.toThrow('请先在「引擎与平台」中填写「云端」的API 密钥')
+    await expect(backends.runner(files).generate(job([]), hooks())).rejects.toThrow('先在「引擎与平台」中填写「云端」的API 密钥')
     expect(sent).toEqual([])
   })
 

@@ -180,7 +180,7 @@ describe('site updates', () => {
     expect(Object.keys(marked)).not.toHaveLength(0)
     failing = true
     try {
-      await expect(kernel.checkModelUpdates()).rejects.toThrow(/Hub.*HTTP 500/)
+      await expect(kernel.checkModelUpdates()).rejects.toThrow(/Hub.*状态码 500/)
     } finally {
       failing = false
     }

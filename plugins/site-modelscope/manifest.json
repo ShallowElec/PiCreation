@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "picreation.site-modelscope",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "Apache-2.0",
   "name": "ModelScope",
   "description": "在魔搭 ModelScope 浏览模型并直接下载到模型库。",
@@ -13,7 +13,7 @@
     "credentials": {
       "token": {
         "type": "secret",
-        "title": "API 令牌",
+        "title": "访问令牌",
         "description": "下载受限或私有的模型时才需要。在 https://modelscope.cn/my/access/token 创建。",
         "optional": true
       }

@@ -386,7 +386,7 @@ export class Session {
   async pipeline(node: string, account: string | undefined): Promise<PipelineInfo> {
     const doc = this.bus.document
     const p = readImage(doc.nodes[node])
-    if (!p?.recipe) throw new Error(p ? '导入的图没有生成流程' : '这不是一张图')
+    if (!p?.recipe) throw new Error(p ? '导入的图片没有生成流程' : '这不是图片')
     const inputs = currentInputs(doc, node).filter((i): i is Input => i.asset !== null)
     const blocker = runBlocker(doc, node)
     const job = forAccount({ node, recipe: runRecipe(doc, node, p.recipe), inputs }, account)
@@ -453,7 +453,7 @@ export class Session {
         },
       })
       const mask = made?.outputs.find((o) => o.kind === 'image')
-      if (!mask) throw new Error('后端没有给出物体的遮罩')
+      if (!mask) throw new Error('引擎没有返回物体遮罩')
       return await this.project.putAsset(await grayMask(mask.file, width, height))
     } finally {
       await rm(dir, { recursive: true, force: true })
@@ -522,7 +522,7 @@ export class Session {
     const doc = this.bus.document
     const blocker = runBlocker(doc, node)
     const p = readImage(doc.nodes[node])
-    if (blocker || !p?.recipe) return blocker ?? '这不是一张图'
+    if (blocker || !p?.recipe) return blocker ?? '这不是图片'
     const inputs = currentInputs(doc, node).filter((i): i is Input => i.asset !== null)
     return { node, recipe: runRecipe(doc, node, p.recipe), inputs }
   }
@@ -616,9 +616,9 @@ export class Session {
     for (const output of made.outputs) {
       if (output.kind === 'image') await this.#backends.embed(output.file, output.mime, meta)
       const asset = await this.project.putFile(output.file)
-      if ((output.kind === 'image') !== isPictureAsset(asset)) throw new Error('后端给出的文件与它说的类型不符')
+      if ((output.kind === 'image') !== isPictureAsset(asset)) throw new Error('引擎返回的文件类型不对')
       const poster = output.kind === 'video' && output.poster ? await this.project.putFile(output.poster) : undefined
-      if (poster && !isPictureAsset(poster)) throw new Error('后端给出的视频封面不是图片')
+      if (poster && !isPictureAsset(poster)) throw new Error('引擎返回的视频封面不是图片')
       const size = output.kind === 'audio' ? SOUND_STRIP : { width: output.width, height: output.height }
       results.push({
         ...(output.kind === 'image' ? {} : { kind: output.kind }),
@@ -657,10 +657,10 @@ export class Session {
    */
   #stepsRun(node: string, origin: RunOrigin | undefined): Run | string {
     const p = readImage(this.bus.document.nodes[node])
-    if (!p) return '这不是一张图'
+    if (!p) return '这不是图片'
     const links = stepChain(p)
     const first = shown(currentResult(p), links)
-    if (!first) return '还没有图可以编辑'
+    if (!first) return '还没有可编辑的图片'
     const input = stepInput(first)
     if (!input) return '编辑步骤不能用于声音'
     const steps = staleSteps(links).map((l) => l.step)

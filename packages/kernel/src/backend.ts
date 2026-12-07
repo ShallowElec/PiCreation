@@ -232,14 +232,14 @@ export function requestFor(
   const r = job.recipe
   const path = (input: Input) => {
     const file = assetPath(input.asset)
-    if (!file) throw new Error('一张输入的图在项目里找不到了')
+    if (!file) throw new Error('找不到输入图片：重新连接或断开')
     return file
   }
   const role = (name: Input['role']) => job.inputs.find((i) => i.role === name)
   const [init, control, first, last] = [role('init'), role('control'), role('first'), role('last')]
   const references = job.inputs.filter((i) => i.role === 'reference')
   const adapter = r.control.adapter || catalog.controls[0]?.id
-  if (control && !adapter) throw new Error('这个后端没有构图用的控制适配器')
+  if (control && !adapter) throw new Error('当前引擎没有可用的 ControlNet')
   return {
     kind: r.output,
     ...sampling(r),
@@ -375,10 +375,10 @@ export function estimated(p: Progress, elapsedSeconds: number, typicalSeconds: n
 
 /** What a request made, refused when it made nothing or wrote outside its folder, which the app would then read. */
 function validOutputs(made: Made, dir: string): Made {
-  if (!made.outputs.length) throw new Error('后端没有给出结果')
+  if (!made.outputs.length) throw new Error('引擎没有返回结果')
   const inside = (file: string | undefined) => file === undefined || resolve(file).startsWith(resolve(dir) + sep)
   if (!made.outputs.every((o: Output) => inside(o.file) && inside(o.kind === 'video' ? o.poster : undefined))) {
-    throw new Error('后端把结果写到了它的文件夹之外')
+    throw new Error('引擎返回的结果位置不对')
   }
   return made
 }
@@ -601,7 +601,7 @@ export class Backends {
   /** Runs `model` on `backend` from now on, for `account`, and keeps that. */
   async runOn(model: string, backend: string, account: string): Promise<void> {
     const declared = this.#declared.find((d) => d.id === backend)
-    if (!declared) throw new KernelError('invalid', `没有名为 ${backend} 的后端`)
+    if (!declared) throw new KernelError('invalid', `找不到运行位置「${backend}」：在「运行于」中重选`)
     if (!this.#catalogs.get(backend)?.models.some((m) => m.id === model))
       throw new KernelError('invalid', `「${declared.name}」没有模型「${model}」`)
     const person = this.#person(account)
@@ -781,7 +781,7 @@ export class Backends {
 
   /** Acts on `backend`'s library. */
   libraryCall(method: LibraryMethod, args: unknown[], backend: string): Promise<void> {
-    if (!this.#libraries.has(backend)) throw new Error('这个后端没有可管理的引擎和模型')
+    if (!this.#libraries.has(backend)) throw new Error('这个运行位置没有可管理的引擎和模型')
     return this.#calls.libraryCall(backend, method, args)
   }
 
@@ -795,7 +795,7 @@ export class Backends {
     const declared = this.#declared.some((d) => d.id === backend)
     return (
       this.#catalogs.get(backend) ??
-      nothing(!this.#plugins ? '正在启动插件' : declared ? '后端还在启动' : `没有找到后端 ${backend}，请在模型面板里换一个`)
+      nothing(!this.#plugins ? '正在启动插件' : declared ? '引擎启动中' : `找不到运行位置「${backend}」：在「运行于」中换一个`)
     )
   }
 
@@ -971,9 +971,9 @@ export class Backends {
    */
   async checkKey(backend: string, account: string): Promise<KeyCheck> {
     const declared = this.#declared.find((d) => d.id === backend)
-    if (!declared || !this.#reachable(backend)) throw new Error(`没有名为 ${backend} 的后端`)
+    if (!declared || !this.#reachable(backend)) throw new Error(`找不到运行位置「${backend}」：在「运行于」中重选`)
     const { values, missing } = this.#credentialsOf(declared, account)
-    if (missing) throw new Error(`请先填写${missing}`)
+    if (missing) throw new Error(`先填写${missing}`)
     let check: KeyCheck
     try {
       const balance = await this.#calls.balance(backend, values)
@@ -1139,7 +1139,7 @@ export class Backends {
         const task = { ...call, model: on.id, references: [file], prompt: ask.prompt, seed: ask.seed, ...size }
         const made = await this.task(task, out, signal, report)
         const picture = made.outputs.find((output) => output.kind === 'image')
-        if (!picture) throw new Error('后端没有画出图片')
+        if (!picture) throw new Error('引擎没有返回图片')
         const seed = made.seed ?? ask.seed
         return { bitmap: await codec.read(picture.file), ...(seed === null ? {} : { seed }), ...(made.cost ? { cost: made.cost } : {}) }
       } finally {
@@ -1311,7 +1311,7 @@ export class Backends {
   /** A new folder for one call of `backend`, in its plugin's folder of calls. */
   #folder(backend: string, kind: string): Promise<string> {
     const plugin = this.pluginOf(backend)
-    if (plugin === undefined) throw new Error(`没有找到后端 ${backend}`)
+    if (plugin === undefined) throw new Error(`找不到运行位置「${backend}」：在「运行于」中重选`)
     return this.#requests.folder(plugin, kind)
   }
 
@@ -1353,11 +1353,11 @@ export class Backends {
       if (backend === undefined || !model) continue
       const ready = this.#usable(backend, call.account)
       if (typeof ready !== 'string') return { ready, model }
-      blocked ??= `「${this.#declared.find((d) => d.id === backend)?.name ?? backend}」能${verb}，但${ready}`
+      blocked ??= `「${this.#declared.find((d) => d.id === backend)?.name ?? backend}」能${verb}：${ready}`
     }
     if (blocked) return blocked
-    if (this.#starting()) return `后端还在启动，还不知道哪个能「${verb}」`
-    return `没有可用的后端能「${verb}」`
+    if (this.#starting()) return '引擎启动中，稍后重试'
+    return `没有能${verb}的模型：在「引擎与平台」中安装引擎或启用平台`
   }
 
   /** Whether `backend` is a machine's that is paid for by the time. */
@@ -1400,10 +1400,10 @@ export class Backends {
   #unplaced(model: string): string {
     const offering = this.#offering(model)
     const names = offering.map((id) => this.#declared.find((d) => d.id === id)?.name ?? id).join('、')
-    if (offering.length > 1) return `「${this.#nameOf(model)}」可以在${names}运行，请先在「运行于」中选一处`
-    if (offering.length === 1) return `「${this.#nameOf(model)}」只能在按时计费的${names}运行，请先在「运行于」中选它`
-    if (this.#starting()) return '后端还在启动'
-    return `没有后端提供模型「${model}」`
+    if (offering.length > 1) return `「${this.#nameOf(model)}」可以在${names}运行：先在「运行于」中选择`
+    if (offering.length === 1) return `「${this.#nameOf(model)}」只能在按时计费的${names}运行：先在「运行于」中选择`
+    if (this.#starting()) return '引擎启动中'
+    return `没有运行位置提供「${model}」：在「模型库」中检查`
   }
 
   /** `model`'s name, as a backend that offers it names it. */
@@ -1431,9 +1431,9 @@ export class Backends {
     const catalog = this.#catalogOf(backend)
     const declared = this.#declared.find((d) => d.id === backend)
     const waits = handed && declared?.machine !== undefined
-    if ((!catalog.ready && !waits) || !this.#reachable(backend)) return catalog.problem ?? '后端还没准备好'
+    if ((!catalog.ready && !waits) || !this.#reachable(backend)) return catalog.problem ?? '引擎尚未就绪'
     const credentials = this.#credentialsOf(declared, account)
-    if (credentials.missing) return `请先在「引擎与平台」中填写「${declared?.name ?? backend}」的${credentials.missing}`
+    if (credentials.missing) return `先在「引擎与平台」中填写「${declared?.name ?? backend}」的${credentials.missing}`
     return { backend, catalog, calls: this.#calls, credentials: credentials.values }
   }
 
@@ -1547,7 +1547,7 @@ export class Backends {
         request.dir,
       )
       const picture = made.outputs.find((output) => output.kind === 'image')
-      if (!picture) throw new Error('后端没有画出图片')
+      if (!picture) throw new Error('引擎没有返回图片')
       const bitmap = await codec.read(picture.file)
       if (handed !== undefined) await calls.taken?.(backend, handed)
       return { bitmap, seed: made.seed ?? o.seed ?? 0, ...(made.cost ? { cost: made.cost } : {}) }

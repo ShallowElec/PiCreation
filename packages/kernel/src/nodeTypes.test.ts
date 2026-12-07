@@ -45,8 +45,8 @@ describe('NodeTypes', () => {
   })
 
   it.each([
-    ['a picture with no size', node('image', { ...picture, size: 0 }), '图的参数不对：size'],
-    ['a frame with no width', node('frame', { ...frame, w: -1 }), '分组的参数不对：w'],
+    ['a picture with no size', node('image', { ...picture, size: 0 }), '图片的参数不对：size'],
+    ['a frame with no width', node('frame', { ...frame, w: -1 }), '画框的参数不对：w'],
     ["a plugin's type with a count that is not a number", node('someone.thing/box', { count: 'x' }, 2), '盒子的参数不对：count'],
     ['params stored by a newer version of the type', node('someone.thing/box', { count: 3 }, 3), '来自更新的版本'],
     ['params still at an older version than the type', node('someone.thing/box', { n: 3 }), '还是旧版本'],
@@ -72,8 +72,8 @@ describe('NodeTypes', () => {
   })
 
   it.each([
-    ['a line from a port the picture has not', 'image', 'frame', '图没有插口 frame'],
-    ['a line to a port the picture has not', 'image', 'image', '图没有插口 image'],
+    ['a line from a port the picture has not', 'image', 'frame', '图片没有插口 frame'],
+    ['a line to a port the picture has not', 'image', 'image', '图片没有插口 image'],
   ])('refuses %s', (_, fromPort, toPort, reason) => {
     const doc = { nodes: { a: node('image', picture), b: node('image', picture) }, edges: {} }
     const change: Change = {

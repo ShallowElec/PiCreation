@@ -65,9 +65,9 @@ describe('OpenAI', () => {
   })
 
   it.each([
-    ['a refusal by the safety system', 400, moderationBlocked, '内容未通过平台的安全审核'],
+    ['a refusal by the safety system', 400, moderationBlocked, '未通过平台安全审核'],
     ['an account out of credit, which also comes as a 429', 429, creditExhausted, '账户余额不足'],
-    ['a wrong key', 401, invalidKey, 'API 密钥无效或没有权限'],
+    ['a wrong key', 401, invalidKey, 'API 密钥无效或无权限'],
   ])('reports %s', async (_, status, json, message) => {
     const backend = await openai({ 'POST api.openai.com/v1/images/generations': { status, json } })
     await expect(runOn(backend, { model })).rejects.toThrow(message)
@@ -94,7 +94,7 @@ describe('OpenAI', () => {
       ],
     })
     await expect(backend.checkKey!({ apiKey: 'good' })).resolves.toBeUndefined()
-    await expect(backend.checkKey!({ apiKey: 'bad' })).rejects.toThrow('API 密钥无效或没有权限')
+    await expect(backend.checkKey!({ apiKey: 'bad' })).rejects.toThrow('API 密钥无效或无权限')
   })
 
   // A restricted key scoped to images may make pictures without reading the model list.
@@ -103,6 +103,6 @@ describe('OpenAI', () => {
     const backend = await openai({ 'GET api.openai.com/v1/models': { status, json: { error: missing } } })
     const refusal = backend.checkKey!({ apiKey: 'sk-proj-restricted' })
     await expect(refusal).rejects.toThrow(missing)
-    await expect(refusal).rejects.not.toThrow('API 密钥无效或没有权限')
+    await expect(refusal).rejects.not.toThrow('API 密钥无效或无权限')
   })
 })

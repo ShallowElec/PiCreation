@@ -236,8 +236,7 @@ export async function mcpCommand(
 
 async function publishedUrl(dataDir: string): Promise<string> {
   const text = await readFile(join(dataDir, MCP_FILE), 'utf8').catch((error: unknown) => {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT')
-      throw new Error(`${NOT_RUNNING}：${dataDir} 上没有在运行的内核，请先打开 PiCreation`)
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new Error(`${NOT_RUNNING}：先打开 PiCreation（数据文件夹 ${dataDir}）`)
     throw error
   })
   const published = parsed(text)

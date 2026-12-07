@@ -110,7 +110,7 @@ it('runs the site step loop through the tab', async () => {
 it('queues the picked file', async () => {
   paired()
   answers['/rpc/downloadModel'] = () => json({ queued: ['d1'], already: [] })
-  // The user said 不交 for the site and had it remembered.
+  // The user said 不交给 for the site and had it remembered.
   const shown = { kind: 'offer', offer: OFFER, site: RULE, kernel: KERNEL, login: false } as const
 
   const view = await pick(shown, { file: 'f1' })

@@ -53,8 +53,8 @@ export function taskBlocker(task: string, backend: Backends): string | undefined
   const verb = capabilityVerb(task)
   const locked = offering[0]
   return locked
-    ? `「${locked.name}」能${verb}，但请先在「引擎与平台」中填写「${locked.name}」的${locked.missing}`
-    : `没有可用的后端能「${verb}」`
+    ? `「${locked.name}」能${verb}：先在「引擎与平台」中填写「${locked.name}」的${locked.missing}`
+    : `没有能${verb}的模型：在「引擎与平台」中安装引擎或启用平台`
 }
 
 /** Why each of `steps` cannot run yet, by kind, for those that cannot: the first engine task it needs that cannot. */

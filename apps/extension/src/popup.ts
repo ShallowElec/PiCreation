@@ -207,7 +207,7 @@ export async function answer(view: ConsentView, give: boolean, keep: boolean): P
   if (give)
     return (await ask({ view, keep }))
       ? given(view, keep)
-      : { ...view.offer, note: `浏览器没有允许读取 ${hostsOf(view.offer.site)} 的登录信息，没有加入下载队列` }
+      : { ...view.offer, note: `未加入下载队列：浏览器不允许读取 ${hostsOf(view.offer.site)} 的登录信息` }
   if (keep) await remember(view.offer.site, view.offer.kernel, false)
   return send({ ...view.offer, ...(keep ? { login: false } : {}) }, view.choice)
 }
@@ -244,11 +244,11 @@ export function mount(root: HTMLElement): void {
     return button
   }
 
-  /** 交给 and 不交, each calling its handler in the click. */
+  /** 交给 and 不交给, each calling its handler in the click. */
   function choices(give: () => void, refuse: () => void): HTMLElement {
     const row = element('div', '', 'choices')
     const yes = element('button', '交给', 'primary')
-    const no = element('button', '不交')
+    const no = element('button', '不交给')
     yes.addEventListener('click', give)
     no.addEventListener('click', refuse)
     row.append(yes, no)
@@ -279,7 +279,7 @@ export function mount(root: HTMLElement): void {
       }
       return [
         element('h1', offer.card.name),
-        ...offer.groups.map((g) => item(`整个文件夹 · ${g.name}`, groupDetail(g), () => picked({ group: g.id }))),
+        ...offer.groups.map((g) => item(`${g.name}（整个文件夹）`, groupDetail(g), () => picked({ group: g.id }))),
         ...offer.files.map((f) => item(f.name, fileDetail(f), () => picked({ file: f.id }))),
         note(view.note, view.repair),
       ]
@@ -325,8 +325,8 @@ export function mount(root: HTMLElement): void {
     }
     form.append(
       element('h1', '连接 PiCreation'),
-      element('p', '在 PiCreation 的 ✦ → 模型网站 → 连接浏览器扩展 里可以看到内核地址和配对码', 'quiet'),
-      field('内核地址', address),
+      element('p', '在 PiCreation 的「模型库 › 发现」中点「连接浏览器扩展」，可看到地址和配对码', 'quiet'),
+      field('PiCreation 地址', address),
       field('配对码', code),
       submit,
       element('p', view.note ?? '', 'note'),

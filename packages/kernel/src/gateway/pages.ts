@@ -42,7 +42,7 @@ export function invitePage(
     status,
     title: '加入 PiCreation 服务器',
     heading: '加入 PiCreation 服务器',
-    text: `这是给 ${escape(person)} 的邀请，${hours} 小时后失效。输入邀请里的六位验证码。`,
+    text: `这是给 ${escape(person)} 的邀请，${hours} 小时后失效。输入邀请里的六位邀请码。`,
     device,
     button: '加入',
     note: '服务器的所有者能看到服务器上的所有文件。',
@@ -90,7 +90,7 @@ export function failedPage(res: ServerResponse, project: string, why: string, re
     res,
     503,
     project,
-    `<h1>项目没能打开</h1><p>${escape(why)}</p><form action="${escape(retry)}"><input type="hidden" name="retry"><button>重试</button></form>`,
+    `<h1>无法打开项目</h1><p>${escape(why)}</p><form action="${escape(retry)}"><input type="hidden" name="retry"><button>重试</button></form>`,
   )
 }
 

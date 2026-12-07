@@ -183,9 +183,9 @@ describe('SpendGate', () => {
   })
 
   it.each([
-    ['declined', 'decline', '没有运行：没有同意这笔花费'],
-    ['not answered in time', 'timeout', '没有运行：询问花费时没有人回答'],
-    ['asked with no page to answer', 'unavailable', '没有运行：这笔花费要先经过同意，但没有打开的页面可以询问'],
+    ['declined', 'decline', '未运行：没有同意这笔花费'],
+    ['not answered in time', 'timeout', '未运行：花费确认超时'],
+    ['asked with no page to answer', 'unavailable', '未运行：需要确认花费，打开 PiCreation 后重试'],
   ] as const)('refuses a run past the budget %s and starts nothing', async (_, answer, reason) => {
     const { session, queued } = project()
     const { spend } = gate(session, 0.1, answer)
@@ -388,7 +388,7 @@ describe('SpendGate', () => {
     const done = { count: 0 }
     await expect(spend.run(outside(actor, 0.5, [yuan(0.5)], done))).rejects.toMatchObject({
       code: 'refused',
-      message: '没有生成配音：没有同意这笔花费',
+      message: '未生成配音：没有同意这笔花费',
     })
     expect([done.count, asked.length, entries]).toEqual([0, 1, []])
   })

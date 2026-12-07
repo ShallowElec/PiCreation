@@ -62,7 +62,7 @@ it.each<[string, Pick<BackendSummary, 'missing' | 'key'>, PlatformState]>([
   ['whose key the platform refused', { key: { state: 'invalid', reason: 'API 密钥无效' } }, 'invalid'],
   ['whose key is saved and not checked', {}, 'unchecked'],
   ['that cannot tell without spending', { key: { state: 'unknown' } }, 'unchecked'],
-  ['that could not be reached', { key: { state: 'unknown', reason: '无法连接到平台：fetch failed' } }, 'unchecked'],
+  ['that could not be reached', { key: { state: 'unknown', reason: '无法连接平台：检查网络或代理后重试（fetch failed）' } }, 'unchecked'],
 ])('a platform %s shows as %s', (_, backend, state) => {
   expect(platformState(backend)).toBe(state)
 })

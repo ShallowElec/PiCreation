@@ -31,7 +31,7 @@
     {
       "id": "fal-ai/flux-pro/kontext",
       "name": "FLUX.1 Kontext [pro]",
-      "note": "按描述修改一张输入图片",
+      "note": "指令编辑图片",
       "seconds": 15,
       "price": [{ "amount": 0.04 }],
       "params": { "endpoint": "fal-ai/flux-pro/kontext", "ratio": true },
@@ -84,7 +84,7 @@
     {
       "id": "fal-ai/birefnet/v2",
       "name": "BiRefNet v2",
-      "note": "去掉图片背景，边缘和发丝清晰；按算力秒计费，无法预估",
+      "note": "抠图，边缘和发丝清晰；按算力秒计费，无法预估",
       "seconds": 5,
       "unpriced": true,
       "uses": { "remove-background": { "operation": "cutout" } }
@@ -100,7 +100,7 @@
     {
       "id": "fal-ai/rife/video",
       "name": "RIFE",
-      "note": "在视频的帧之间插帧；按算力秒计费，无法预估",
+      "note": "视频补帧；按算力秒计费，无法预估",
       "seconds": 60,
       "unpriced": true,
       "uses": { "video-interpolate": { "operation": "interpolate" } }
@@ -116,7 +116,7 @@
     {
       "id": "fal-ai/mmaudio-v2",
       "name": "MMAudio V2",
-      "note": "按描述给视频配上与画面同步的声音",
+      "note": "按提示词为视频生成同步音效",
       "seconds": 30,
       "price": [{ "amount": 0.001, "per": "second" }],
       "uses": { "video-to-audio": { "operation": "soundtrack" } }

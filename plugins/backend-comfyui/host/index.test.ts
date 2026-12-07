@@ -532,7 +532,7 @@ describe('the node packs a workflow lacks', () => {
 
   it('names what a workflow lacks on its model and runs nothing of it', async () => {
     const { backend, model } = await lacking(API)
-    const note = '缺少节点：VHS_VideoCombine — 在「设置 › 引擎」中安装'
+    const note = '缺少节点：VHS_VideoCombine — 在「引擎与平台」中安装'
     expect(backend.catalog().models.find((m) => m.id === model)).toMatchObject({ note })
     await expect(backend.generate(await requestFor({ model }), { ...job().context, credentials: {} })).rejects.toThrow(note)
     expect(fake.queued).toEqual([])
@@ -583,7 +583,7 @@ describe('the node packs a workflow lacks', () => {
     const backend = await backendOn(fake.url, [folder])
     const model = `workflow:${path}`
     expect(backend.catalog().models.find((m) => m.id === model)?.note).toBe(
-      `缺少节点：VHS_VideoCombine — 请在 ${fake.url} 上的 ComfyUI 中安装`,
+      `缺少节点：VHS_VideoCombine — 在 ${fake.url} 上的 ComfyUI 中安装`,
     )
     fake.nodes = { ...fake.nodes, VHS_VideoCombine: {} }
     fake.play = playsOut(fake, OUTPUT)
@@ -685,7 +685,7 @@ describe('the templates ComfyUI serves', () => {
   const TXT2IMG = fixture('editor-txt2img') as { nodes: unknown[] }
   const MODEL = 'template:image_sdxl'
   const FILE = 'file:checkpoints/sd_xl_base_1.0.safetensors'
-  const LACKS = '缺少模型文件：sd_xl_base_1.0.safetensors（在「设置 › 引擎」中下载）'
+  const LACKS = '缺少模型文件：sd_xl_base_1.0.safetensors（在「引擎与平台」中下载）'
 
   /** A ComfyUI serving the txt2img template, one of a paid service, one with subgraphs and an audio one; `checkpoints` it lists. */
   function serving(checkpoints: string[]) {
@@ -792,7 +792,7 @@ describe('the templates ComfyUI serves', () => {
         .map((m) => m.id),
     ).toEqual([MODEL])
     expect(logs.find((l) => l.includes('image_broken'))).toMatch(
-      /^left out 1 ComfyUI templates \(image_broken\): 读取失败：ComfyUI 返回 HTTP 500/,
+      /^left out 1 ComfyUI templates \(image_broken\): 读取失败：ComfyUI 出错（状态码 500）/,
     )
   })
 

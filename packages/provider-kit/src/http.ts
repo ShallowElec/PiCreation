@@ -14,11 +14,11 @@ export interface Transport {
 }
 
 export const MESSAGES = {
-  refused: '内容未通过平台的安全审核，请修改描述或输入图片后重试',
-  auth: 'API 密钥无效或没有权限，请在「引擎与平台」中检查后重试',
+  refused: '未通过平台安全审核：修改提示词或输入图片后重试',
+  auth: 'API 密钥无效或无权限：在「引擎与平台」中检查',
   quota: '账户余额不足，请充值后重试',
-  busy: '平台的请求过多，暂时不接受新的请求，请稍后重试',
-  unreachable: '无法连接到平台',
+  busy: '平台请求过多，稍后重试',
+  unreachable: '无法连接平台',
 }
 
 /**
@@ -148,7 +148,7 @@ export async function send(
     } catch (error) {
       if (signal.aborted) throw signal.reason
       throw new Error(
-        `${MESSAGES.unreachable}：${error instanceof Error ? ((error.cause as Error | undefined)?.message ?? error.message) : String(error)}`,
+        `${MESSAGES.unreachable}：检查网络或代理后重试（${error instanceof Error ? ((error.cause as Error | undefined)?.message ?? error.message) : String(error)}）`,
         {
           cause: error,
         },
@@ -172,6 +172,8 @@ export async function send(
       continue
     }
     const detail = message ? `：${message}` : ''
-    throw new Error(status >= 500 ? `平台暂时无法处理请求（HTTP ${status}）${detail}` : `平台拒绝了这个请求（HTTP ${status}）${detail}`)
+    throw new Error(
+      status >= 500 ? `平台暂时无法处理请求，稍后重试（状态码 ${status}）${detail}` : `平台拒绝了请求（状态码 ${status}）${detail}`,
+    )
   }
 }

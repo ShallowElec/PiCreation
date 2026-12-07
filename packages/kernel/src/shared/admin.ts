@@ -20,7 +20,7 @@ export const tokenRequestSchema = z
     ttlMs: z.int().positive().nullable(),
     limits: z.strictObject({ allowance: costSchema.optional(), elicit: z.boolean().optional() }).optional(),
   })
-  .refine((o) => !o.limits || o.kind === 'agent', { message: '只有 Agent 的令牌有限额', path: ['limits'] })
+  .refine((o) => !o.limits || o.kind === 'agent', { message: '只有 Agent 令牌有额度', path: ['limits'] })
 
 export type TokenRequest = z.output<typeof tokenRequestSchema>
 

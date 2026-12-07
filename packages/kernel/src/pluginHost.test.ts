@@ -353,7 +353,7 @@ export function deactivate() { off = true; report(); log('deactivated') }`
     vi.advanceTimersByTime(60_000)
     await failed
     accept?.()
-    await expect.poll(() => said, { timeout: 10_000 }).toContain('没有生成配音：询问花费时取消了')
+    await expect.poll(() => said, { timeout: 10_000 }).toContain('未生成配音：已取消花费确认')
     expect(said).not.toContain('spent')
     expect(entries).toEqual([])
   })

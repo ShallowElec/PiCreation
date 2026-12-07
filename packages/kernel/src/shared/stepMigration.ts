@@ -42,7 +42,7 @@ function editFrom(call: Json, lose: (what: string) => void): Json | null {
   if (plugin !== BASIC || !step || !KINDS.includes(step) || version !== 1 || !isObject(settings)) return null
   if (step !== 'inpaint') return { kind: step, ...settings }
   const { count, ...rest } = settings
-  if (count !== COUNT) lose('个局部重绘步骤的张数')
+  if (count !== COUNT) lose('个局部重绘步骤的数量')
   return { kind: step, ...rest }
 }
 

@@ -235,7 +235,7 @@ function python(m: Machine, root: string, net: RuntimeNet, uvOf: () => Promise<F
       const args = ['python', 'install', '3.12', '--install-dir', dir, '--no-bin', ...(m.platform === 'win32' ? ['--no-registry'] : [])]
       // uv checks each Python download against the hash it ships with, so a mirror of the builds is safe to hand it.
       const env = await net.env(['python-build-standalone'])
-      if ((await m.run(tool, args, { env, timeout: 15 * 60_000 })) === null) throw new Error('uv 没能装好 Python 3.12')
+      if ((await m.run(tool, args, { env, timeout: 15 * 60_000 })) === null) throw new Error('uv 无法安装 Python 3.12')
     },
   }
 }
@@ -331,7 +331,7 @@ function ffmpeg(m: Machine, root: string, net: RuntimeNet): Runtime {
         const xz = await onPath(m, 'xz')
         if (!xz) throw new Error('解压 FFmpeg 需要系统的 xz 工具，请先用系统的软件包管理器安装 xz（xz-utils）')
         if ((await m.run(xz, ['--decompress', '--force', archive], { timeout: 10 * 60_000 })) === null)
-          throw new Error(`xz 没能解压 ${asset.name}`)
+          throw new Error(`xz 无法解压 ${asset.name}`)
         archive = archive.slice(0, -'.xz'.length)
       }
       const staging = join(dir, '.staging')

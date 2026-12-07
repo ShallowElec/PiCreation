@@ -182,19 +182,17 @@ describe('fal.ai', () => {
     ['a picture the safety check blacked out', { [`GET ${request}`]: { json: resultFlagged } }],
   ])('reports %s as a refusal', async (_, routes) => {
     const backend = await fal({ ...queue('fal-ai/flux/schnell', resultImage), ...routes })
-    await expect(runOn(backend, { model: 'fal-ai/flux/schnell' })).rejects.toThrow('内容未通过平台的安全审核')
+    await expect(runOn(backend, { model: 'fal-ai/flux/schnell' })).rejects.toThrow('未通过平台安全审核')
   })
 
   it('reports a request that failed in the queue, which fal still marks as completed', async () => {
     const backend = await fal({ ...queue('fal-ai/flux/schnell', resultImage), [`GET ${request}/status`]: { json: failed } })
-    await expect(runOn(backend, { model: 'fal-ai/flux/schnell' })).rejects.toThrow(
-      '平台上的任务失败了：Runner disconnected during the request',
-    )
+    await expect(runOn(backend, { model: 'fal-ai/flux/schnell' })).rejects.toThrow('平台任务失败：Runner disconnected during the request')
   })
 
   it('says the key is wrong when fal rejects it', async () => {
     const backend = await fal({ 'POST queue.fal.run/fal-ai/flux/schnell': { status: 401, json: rejectedKey } })
-    await expect(runOn(backend, { model: 'fal-ai/flux/schnell' })).rejects.toThrow('API 密钥无效或没有权限')
+    await expect(runOn(backend, { model: 'fal-ai/flux/schnell' })).rejects.toThrow('API 密钥无效或无权限')
   })
 
   it('asks the model list of fal, which spends nothing, whether it takes a key, and hears a refusal', async () => {
@@ -205,7 +203,7 @@ describe('fal.ai', () => {
       ],
     })
     await expect(backend.checkKey!({ apiKey: 'good' })).resolves.toBeUndefined()
-    await expect(backend.checkKey!({ apiKey: 'bad' })).rejects.toThrow('API 密钥无效或没有权限')
+    await expect(backend.checkKey!({ apiKey: 'bad' })).rejects.toThrow('API 密钥无效或无权限')
   })
 
   it('does not take the 403 of a locked account as the key refused', async () => {

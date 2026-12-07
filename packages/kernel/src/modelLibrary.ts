@@ -405,10 +405,7 @@ export class ModelLibrary {
       // A folder that cannot be read is refused below, saying why.
       const names = await readdir(dir).catch(() => [])
       if (names.some((n) => !LITTER.has(n)))
-        throw new KernelError(
-          'refused',
-          `模型不能放在 ${dir}：里面已经有文件。已有的模型请用「导入」在原处使用，下载位置要选新的或空的文件夹`,
-        )
+        throw new KernelError('refused', `${dir} 不是空文件夹：选一个空文件夹作下载位置，已有模型用「导入」`)
     }
     await writable(dir)
     const before = this.#dir
@@ -442,7 +439,7 @@ export class ModelLibrary {
     const folder = this.#downloadFolderOf(file)
     if (folder === undefined || folder === this.#default) return undefined
     if ((await stat(folder).catch(() => null))?.isDirectory()) return undefined
-    return `下载位置 ${folder} 不存在，可能已被移动或删除，或者它所在的磁盘没有连接；接上后重试，或在模型库里改位置`
+    return `找不到下载位置 ${folder}：接上磁盘后重试，或在「模型库」中更改位置`
   }
 
   #downloadFolderOf(file: string): string | undefined {

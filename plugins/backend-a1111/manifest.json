@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "picreation.a1111",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "Apache-2.0",
   "name": "AUTOMATIC1111 / Forge",
   "description": "连接以 --api 启动的 AUTOMATIC1111 或 Forge WebUI，用它生成图片。插件不负责安装和启动 WebUI。",

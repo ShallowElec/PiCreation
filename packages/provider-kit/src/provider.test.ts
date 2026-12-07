@@ -150,11 +150,11 @@ describe('a provider definition', () => {
   })
 
   it.each([
-    [{ status: 401, json: { error: { message: 'bad key' } } }, 'API 密钥无效或没有权限，请在「引擎与平台」中检查后重试'],
+    [{ status: 401, json: { error: { message: 'bad key' } } }, 'API 密钥无效或无权限：在「引擎与平台」中检查'],
     [{ status: 402, json: {} }, '账户余额不足，请充值后重试'],
-    [{ status: 400, json: { error: { code: 'unsafe', message: 'no' } } }, '内容未通过平台的安全审核，请修改描述或输入图片后重试'],
-    [{ status: 400, json: { error: { message: 'width too large' } } }, '平台拒绝了这个请求（HTTP 400）：width too large'],
-    [{ status: 429, json: {} }, '平台的请求过多，暂时不接受新的请求，请稍后重试'],
+    [{ status: 400, json: { error: { code: 'unsafe', message: 'no' } } }, '未通过平台安全审核：修改提示词或输入图片后重试'],
+    [{ status: 400, json: { error: { message: 'width too large' } } }, '平台拒绝了请求（状态码 400）：width too large'],
+    [{ status: 429, json: {} }, '平台请求过多，稍后重试'],
   ])('turns an error answer into words for the user: %j', async (reply, message) => {
     const backend = await provider({ 'POST api.demo.test/v1/images': reply })
     await expect(runOn(backend, { model: 'pic' })).rejects.toThrow(message)
@@ -166,7 +166,7 @@ describe('a provider definition', () => {
     await expect(backend.checkKey!({ apiKey: 'k', region: 'world' })).resolves.toBeUndefined()
   })
 
-  const AUTH = 'API 密钥无效或没有权限，请在「引擎与平台」中检查后重试'
+  const AUTH = 'API 密钥无效或无权限：在「引擎与平台」中检查'
   it.each<[string, Record<string, unknown>, { status: number; json: unknown }, string]>([
     ['a 401', {}, { status: 401, json: {} }, AUTH],
     ['a 403', {}, { status: 403, json: {} }, AUTH],
@@ -181,18 +181,18 @@ describe('a provider definition', () => {
       'a 403 the definition does not list',
       { keyRefused: [401] },
       { status: 403, json: { error: { message: 'User is locked' } } },
-      '平台拒绝了这个请求（HTTP 403）：User is locked',
+      '平台拒绝了请求（状态码 403）：User is locked',
     ],
-    ['a 404, from a wrong address', {}, { status: 404, json: {} }, '平台拒绝了这个请求（HTTP 404）'],
+    ['a 404, from a wrong address', {}, { status: 404, json: {} }, '平台拒绝了请求（状态码 404）'],
     [
       'a 400 that is not about the key',
       {},
       { status: 400, json: { error: { message: 'User location is not supported' } } },
-      '平台拒绝了这个请求（HTTP 400）：User location is not supported',
+      '平台拒绝了请求（状态码 400）：User location is not supported',
     ],
     ['a 402', {}, { status: 402, json: {} }, '账户余额不足，请充值后重试'],
-    ['a 429', {}, { status: 429, json: {} }, '平台的请求过多，暂时不接受新的请求，请稍后重试'],
-    ['a 503', {}, { status: 503, json: {} }, '平台暂时无法处理请求（HTTP 503）'],
+    ['a 429', {}, { status: 429, json: {} }, '平台请求过多，稍后重试'],
+    ['a 503', {}, { status: 503, json: {} }, '平台暂时无法处理请求，稍后重试（状态码 503）'],
   ])('a key check says the key was refused, or what the platform said, for %s', async (_, more, reply, said) => {
     fake = await fakeProvider({ 'GET api.demo.test/v1/me': reply })
     const backend = createProvider({ ...definition, ...more, keyCheck: { url: '/me' } }, {}, fake)

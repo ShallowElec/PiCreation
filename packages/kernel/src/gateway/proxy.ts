@@ -98,7 +98,7 @@ export function forward(
     if (res.headersSent) return res.destroy()
     res
       .writeHead(502, { 'content-type': 'application/json', 'cache-control': 'no-store' })
-      .end(JSON.stringify({ error: `这个项目的内核没有回应：${error.message}`, code: 'unavailable' }))
+      .end(JSON.stringify({ error: `这个项目没有响应：${error.message}`, code: 'unavailable' }))
   })
   // A tab that went stops what it asked for, an event stream above all, which would never end otherwise.
   res.on('close', () => {

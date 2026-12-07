@@ -328,7 +328,7 @@ export class PluginHost {
           // reports over this. Only the plugin's own count, as its process says what it likes.
           const unregistered: unknown = message.unregistered
           const silent = Array.isArray(unregistered) ? this.#plugin.backends.filter((b) => unregistered.includes(b)) : []
-          for (const backend of silent) this.#events.catalog(backend, nothing('插件没有注册这个后端'))
+          for (const backend of silent) this.#events.catalog(backend, nothing('插件没有提供这个引擎'))
           this.#setStatus({ state: 'active' })
         } else {
           this.#events.log('kernel', 'error', `plugin ${id} failed to activate: ${message.reason}`)

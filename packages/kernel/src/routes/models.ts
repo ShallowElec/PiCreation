@@ -123,7 +123,7 @@ export function modelsRoutes({ library, backends, queue, updates, plugins, dataD
               ...(ours
                 ? []
                 : [
-                    { path: dataDir, why: '内核的数据文件夹' },
+                    { path: dataDir, why: '应用的数据文件夹' },
                     ...configFolders(home).map((folder) => ({ path: folder, why: '程序的设置和启动项所在的文件夹' })),
                   ]),
               ...plugins.guarded(),

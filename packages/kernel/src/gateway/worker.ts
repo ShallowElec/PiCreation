@@ -83,7 +83,7 @@ export class GatewayWorker {
   async url(): Promise<string> {
     let timer: NodeJS.Timeout | undefined
     const late = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`服务器的 worker 没有在 ${READY_MS / 1000} 秒内准备好`)), READY_MS)
+      timer = setTimeout(() => reject(new Error('服务器的后台服务启动超时')), READY_MS)
     })
     try {
       return await Promise.race([this.#ready.promise, late])
@@ -200,7 +200,7 @@ export class GatewayWorker {
     child.on('error', (error) => this.#o.log(`the server's worker: ${error.message}`))
     child.once('exit', (code, signal) => {
       clearTimeout(late)
-      this.#connection.abort(new Unreachable('服务器的 worker 退出了'))
+      this.#connection.abort(new Unreachable('服务器的后台服务已退出'))
       this.#connection = new AbortController()
       if (this.#closed) return
       this.#ready = Promise.withResolvers()

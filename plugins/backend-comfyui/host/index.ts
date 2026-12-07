@@ -332,7 +332,7 @@ export class ComfyBackend implements Backend {
     } catch (error) {
       problem = error instanceof Error ? error.message : String(error)
       if (!saved && this.#runner?.state().items.every((i) => i.state === 'available'))
-        problem = '未找到 ComfyUI：可在「设置 › 引擎」中安装由 PiCreation 运行的 ComfyUI，或在插件设置中填写已在运行的 ComfyUI 的地址'
+        problem = '未找到 ComfyUI：在「引擎与平台」中安装，或在插件设置中填写地址'
     }
     const files = await this.#readWorkflows()
     const templates = offers ? await this.#templatesOf(comfy) : []
@@ -455,20 +455,20 @@ export class ComfyBackend implements Backend {
     const files = workflow.template?.missing.map((f) => f.name).join('、')
     if (needs && !types?.length && files)
       return needs.managed
-        ? `缺少模型文件：${files}（在「设置 › 引擎」中下载）`
+        ? `缺少模型文件：${files}（在「引擎与平台」中下载）`
         : `缺少模型文件：${files} — 请放入 ${needs.base} 上的 ComfyUI 的模型文件夹`
     if (!needs || !types?.length) return undefined
     const unfound = types.filter((type) => !needs.packs.has(type))
     const installed = new Set(this.#runner?.nodes.state().packs.map((p) => p.id))
     const hint = !needs.managed
-      ? `请在 ${needs.base} 上的 ComfyUI 中安装`
+      ? `在 ${needs.base} 上的 ComfyUI 中安装`
       : unfound.length && needs.unreached
-        ? '没能连上 Comfy Registry 查找节点包，可在「设置 › 引擎」中点「检查更新」重试'
+        ? '无法连接 Comfy Registry 查找节点包，在「引擎与平台」中点「检查更新」重试'
         : unfound.length
           ? `Comfy Registry 上找不到提供 ${unfound.join('、')} 的节点包`
           : types.every((type) => installed.has(needs.packs.get(type)!.id))
             ? '节点包已安装，ComfyUI 重新启动后可用'
-            : '在「设置 › 引擎」中安装'
+            : '在「引擎与平台」中安装'
     return `缺少节点：${types.join('、')} — ${hint}`
   }
 
@@ -756,9 +756,9 @@ export class ComfyBackend implements Backend {
   }
 
   async #run(r: GenerateRequest, job: JobContext, kept: Kept | null): Promise<Made> {
-    if (r.kind === 'audio') throw new Error('ComfyUI 后端只能生成图片和视频')
+    if (r.kind === 'audio') throw new Error('ComfyUI 只能生成图片和视频')
     if (r.kind === 'video' && !r.model.startsWith(WORKFLOW) && !r.model.startsWith(TEMPLATE))
-      throw new Error('ComfyUI 的检查点只能生成图片：视频要用保存视频的工作流或模板')
+      throw new Error('ComfyUI 的大模型只能生成图片：视频要用保存视频的工作流或模板')
     if (r.kind === 'video' && (r.duration === undefined || r.fps === undefined)) throw new Error('视频请求缺少时长或帧率')
     this.#runs++
     try {

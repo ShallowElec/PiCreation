@@ -171,7 +171,7 @@ describe('the moss library', () => {
     const library = new MossLibrary(dir, hooks)
     await library.start()
     await library.refresh()
-    expect(library.state().problem).toBe('模型列表没能更新，引擎版本没能更新，显示的是上次保存的')
+    expect(library.state().problem).toBe('模型列表更新失败，引擎版本列表更新失败，显示的是上次保存的')
     expect(levels.filter((l) => l !== 'info')).toEqual([])
   })
 

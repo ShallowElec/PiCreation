@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "picreation.backend-moss",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "license": "Apache-2.0",
   "name": "MOSS 本地引擎",
   "description": "在本机用 MOSS 引擎运行 MOSS-Image 模型生成图片。",
@@ -22,8 +22,8 @@
     "settings": {
       "enginePath": {
         "type": "file",
-        "title": "引擎 moss-server（高级）",
-        "description": "未在「设置 › 引擎」中安装引擎时，使用此处指定的 moss-server；未指定时依次查找 MOSS_SERVER 环境变量与 PATH。"
+        "title": "引擎路径",
+        "description": "未在「引擎与平台」中安装引擎时，使用此处指定的 moss-server；未指定时依次查找 MOSS_SERVER 环境变量与 PATH。"
       }
     }
   }

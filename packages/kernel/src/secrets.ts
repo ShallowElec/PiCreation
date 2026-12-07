@@ -249,7 +249,7 @@ export function keychainVault(file: string, keychain: Keychain, legacy: string):
 /** The secrets are kept with a keychain that this start of the kernel has not got. */
 export class KeychainNeeded extends KernelError {
   constructor() {
-    super('refused', '凭据由系统钥匙串加密保存，这次启动没有钥匙串，无法读取，也不能保存新的凭据。请从能使用系统钥匙串的桌面应用启动。')
+    super('refused', '无法使用系统钥匙串，凭据不能读取或保存：从桌面应用启动')
   }
 }
 

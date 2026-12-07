@@ -239,7 +239,7 @@ describe('Dispatcher', () => {
   it.each<[string, AskAnswer | null, boolean, string]>([
     ['a yes', { action: 'accept', values: {} }, true, 'started'],
     ['a no', { action: 'decline' }, false, '没有同意这笔花费'],
-    ['a way that cannot carry it', null, false, '没有打开的页面可以询问'],
+    ['a way that cannot carry it', null, false, '需要确认花费'],
   ])(
     'with no page, asks about a run past the allowance the caller’s way, and runs it only on a yes (%s)',
     async (_, answer, runs, text) => {

@@ -137,7 +137,7 @@ export class MachineModels {
     if (sourceOf(model) !== undefined) throw new KernelError('refused', `「${model.card.name}」可以由远程机器自己下载，不用上传`)
     if (model.format === 'folder') throw new KernelError('refused', '模型文件夹不能上传到远程机器')
     if (model.path === undefined || model.sha256 === undefined)
-      throw new KernelError('refused', `这台电脑上没有「${model.card.name}」的文件，或者它还没算完哈希`)
+      throw new KernelError('refused', `这台电脑上没有「${model.card.name}」的文件，或校验值还在计算`)
     await on.reach(AbortSignal.timeout(CONNECT_MS))
     // Asked again while it goes, it is the same upload, not a second one beside it.
     const running = on.uploading(model.sha256)

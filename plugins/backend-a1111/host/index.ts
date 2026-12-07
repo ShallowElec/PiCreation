@@ -57,7 +57,7 @@ async function call<T>(server: Server, path: string, options: { body?: unknown; 
     throw new Error(`无法连接到 ${server.base} 上的 WebUI：请确认它已用 --api 参数启动`)
   })
   if (response.ok) return (await response.json()) as T
-  if (response.status === 401) throw new WebUiError(401, 'WebUI 拒绝了登录：请在插件设置中填写正确的「API 登录」')
+  if (response.status === 401) throw new WebUiError(401, 'WebUI 拒绝登录：在插件设置中检查「API 登录」')
   if (response.status === 404) throw new WebUiError(404, `${server.base} 上没有 WebUI 的 API：请用 --api 参数启动 WebUI`)
   const text = await response.text()
   const detail = (() => {
@@ -68,7 +68,7 @@ async function call<T>(server: Server, path: string, options: { body?: unknown; 
       return text // not JSON: the WebUI or a proxy in front of it answered in plain text or HTML
     }
   })()
-  throw new WebUiError(response.status, `WebUI 返回 HTTP ${response.status}：${detail.slice(0, 300)}`)
+  throw new WebUiError(response.status, `WebUI 出错：${detail.slice(0, 300)}（状态码 ${response.status}）`)
 }
 
 interface SdModel {

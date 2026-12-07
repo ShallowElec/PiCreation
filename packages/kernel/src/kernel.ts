@@ -110,6 +110,7 @@ import {
   type Settings,
 } from './shared/api'
 import { isPictureAsset, newPictureRecipe, runnableModels } from './shared/image'
+import { statusProblem } from './shared/http'
 import type { DownloadsState, NetSettings } from './shared/models'
 import { onHosts } from './shared/sites'
 import { DEFAULT_NET, defaultPreferences, defaultSettings, renamedSettings } from './shared/prefs'
@@ -897,13 +898,13 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
       nodeRelease(process.versions.node, arch, {
         text: async (url) => {
           const response = await network.fetch(url)
-          if (!response.ok) throw new Error(`${new URL(url).host} 回答 HTTP ${response.status}`)
+          if (!response.ok) throw new Error(statusProblem(new URL(url).host, response.status))
           return response.text()
         },
         sources: async (url, sha256) => expand([url], await mirrorRules.rules(), net(), { sha256 }).map((source) => source.url),
       }),
     bundle: () => {
-      if (!bundle) throw new KernelError('unavailable', '这个内核不是从打包好的文件启动的，没有可以装到远程机器上的运行包')
+      if (!bundle) throw new KernelError('unavailable', '开发版没有远程程序，无法装到远程机器')
       return bundle()
     },
     progress: (step) => emit('machineInstall', step),
@@ -1338,7 +1339,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     importImage: importImage(parts),
     uploadProject: uploadProject(parts),
     uploadPluginArchive: (body, principal) => {
-      if (!serverAdmin) return Promise.reject(new KernelError('not-found', '这个内核不在服务器上，插件包从本机的文件安装'))
+      if (!serverAdmin) return Promise.reject(new KernelError('not-found', '不在服务器上：从本机文件安装插件包'))
       return serverAdmin.putArchive(body, principal)
     },
     connect: (client, principal) => clients.connect(client, principal),
@@ -1479,7 +1480,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         opened = true
       } catch (error) {
         logs.add('kernel', 'warn', `could not reopen ${last}: ${error instanceof Error ? error.message : String(error)}`)
-        notice = `上次的项目「${basename(last)}」打不开（${error instanceof Error ? error.message : String(error)}），先打开了默认项目。`
+        notice = `无法打开上次的项目「${basename(last)}」，已打开默认项目（${error instanceof Error ? error.message : String(error)}）`
       }
     }
     if (!opened) await openProject(workspace.dirOf(NEW_PROJECT), NEW_PROJECT, OWNER)

@@ -169,7 +169,7 @@ export class SiteUpdates {
     const [first] = failed
     if (!first) return
     const names = [...new Set(failed.map((f) => f.site))].join('、')
-    throw new KernelError('unavailable', `没能向 ${names} 检查 ${failed.length} 个模型的新版本：${first.reason}`)
+    throw new KernelError('unavailable', `无法向 ${names} 检查 ${failed.length} 个模型的新版本：${first.reason}`)
   }
 
   async #find(entry: SiteEntry, lookup: SiteLookup, given: Record<string, unknown>): Promise<Found | null> {

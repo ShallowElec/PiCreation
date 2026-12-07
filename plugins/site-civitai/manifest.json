@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "picreation.site-civitai",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "license": "Apache-2.0",
   "name": "Civitai",
   "description": "在 Civitai 浏览模型并直接下载到模型库，识别本机模型、检查新版本，并按示例图片的配方再做一张。",
@@ -13,7 +13,7 @@
     "credentials": {
       "token": {
         "type": "secret",
-        "title": "API 令牌",
+        "title": "访问令牌",
         "description": "下载要求登录的模型时才需要，在账户设置的 API Keys 一栏创建。",
         "getKeyUrl": "https://civitai.com/user/account",
         "optional": true

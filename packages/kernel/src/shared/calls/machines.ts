@@ -122,8 +122,8 @@ export type MachineState =
  * The phase of a run on a machine while the connection to it is gone, as pages show it: its job goes on there, or the
  * worker has not answered its submit yet, so there may be no job until the run submits again once the machine is back.
  */
-export const AWAY = '连接中断，任务在远程继续'
-export const AWAY_SUBMITTING = '连接中断，连上后继续提交'
+export const AWAY = '远程生成中（已断开）'
+export const AWAY_SUBMITTING = '待提交（已断开）'
 
 /**
  * A billed machine's limit, in money or in hours since its session began: once there, it runs no new job, and shuts

@@ -363,7 +363,7 @@ const agent = (loggedIn: boolean): AgentState => ({
   running: [],
   receipts: [],
 })
-const REPAIR = { repair: { docs: 'https://docs.pix.example', errors: ['平台拒绝了这个请求（HTTP 404）'] } }
+const REPAIR = { repair: { docs: 'https://docs.pix.example', errors: ['平台拒绝了请求（状态码 404）'] } }
 
 it.each<[string, Partial<PluginInfo>, { scopes?: Scope[]; agent?: AgentState | null }, string | undefined]>([
   ['a page that administers plugins, with a provider logged in', REPAIR, { agent: agent(true) }, '让 Agent 修复（预计不超过 US$1.00）'],
@@ -373,7 +373,7 @@ it.each<[string, Partial<PluginInfo>, { scopes?: Scope[]; agent?: AgentState | n
 ])('a plugin that needs repair offers the agent’s repair to %s', async (_, patch, page, offered) => {
   const shown = await place(storeFor([plugin(patch)], page), INSTALLED)
   expect(shown.text()).toContain('需要修复')
-  expect(shown.text()).toContain('平台拒绝了这个请求（HTTP 404）')
+  expect(shown.text()).toContain('平台拒绝了请求（状态码 404）')
   expect(shown.said().find((s) => s.includes('修复'))).toBe(offered)
 })
 

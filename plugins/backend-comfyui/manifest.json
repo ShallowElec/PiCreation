@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "picreation.comfyui",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "Apache-2.0",
   "name": "ComfyUI",
   "description": "用 ComfyUI 生成：连接已在运行的 ComfyUI，或由 PiCreation 安装并运行一份。",
@@ -25,7 +25,7 @@
       "channel": {
         "type": "choice",
         "title": "ComfyUI 版本",
-        "description": "预览版是 ComfyUI 在 GitHub 上的最新发布，在稳定版的运行环境上按它自己的依赖派生，PyTorch 不变。切换后在「设置 › 引擎」中安装；已安装的会直接换用，换下的版本保留，可以换回。",
+        "description": "预览版跟随 ComfyUI 最新发布，按它自己的依赖派生运行环境，PyTorch 不变。切换后在「引擎与平台」中安装，换下的版本会保留。",
         "options": [
           { "value": "stable", "title": "稳定版（PiCreation 验证过的版本）" },
           { "value": "preview", "title": "预览版（最新发布，新模型最先支持）" }
@@ -43,14 +43,14 @@
       "workflows": {
         "type": "folders",
         "title": "工作流文件夹",
-        "description": "文件夹中每个以「导出（API）」保存的 ComfyUI 工作流（.json）都会成为一个可选的模型；描述、尺寸、种子、步数、CFG 和输入图片按插件说明中的约定填入。"
+        "description": "文件夹中每个以「导出（API）」保存的 ComfyUI 工作流（.json）都会成为一个可选的模型；提示词、尺寸、种子、步数、CFG 和输入图片按插件说明中的约定填入。"
       }
     },
     "credentials": {
       "url": {
         "type": "text",
         "title": "ComfyUI 地址",
-        "description": "已在运行的 ComfyUI 的地址。留空时使用在「设置 › 引擎」中安装、由 PiCreation 运行的 ComfyUI；没有安装时使用 http://127.0.0.1:8188。",
+        "description": "已在运行的 ComfyUI 的地址。留空时使用在「引擎与平台」中安装的 ComfyUI；没有安装时使用 http://127.0.0.1:8188。",
         "optional": true
       }
     }

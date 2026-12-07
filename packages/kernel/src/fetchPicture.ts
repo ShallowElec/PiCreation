@@ -4,6 +4,7 @@
  * what comes back must be a picture, which a GIF, AVIF, HEIF or TIFF becomes by turning into a PNG of its first frame.
  */
 import { loadSharp } from './loadSharp'
+import { statusProblem } from './shared/http'
 
 export interface FetchLimits {
   /** The most bytes taken; a larger picture is refused, by its Content-Length or as it arrives. */
@@ -41,9 +42,9 @@ export async function fetchPicture(url: string, limits: FetchLimits = FETCH_LIMI
     throw error
   }
   const response = await fetch(address, { redirect: 'follow', signal }).catch((error: unknown) =>
-    timedOut(new Error(`没能下载图片：${String((error as Error).cause ?? error)}`)),
+    timedOut(new Error(`图片下载失败：${String((error as Error).cause ?? error)}`)),
   )
-  if (!response.ok || !response.body) throw new Error(`没能下载图片（HTTP ${response.status}）`)
+  if (!response.ok || !response.body) throw new Error(`图片下载失败：${statusProblem(address.host, response.status)}`)
   const type = response.headers.get('content-type') ?? ''
   if (type && !type.startsWith('image/') && !type.startsWith('application/octet-stream')) {
     await response.body.cancel()

@@ -191,7 +191,7 @@ describe('a site’s API token', () => {
       'test.other.token': true,
       'test.other.account': false,
     })
-    await expect(kernel.siteOffer(PAGE)).rejects.toThrow('HTTP 401')
+    await expect(kernel.siteOffer(PAGE)).rejects.toThrow('状态码 401')
   })
 
   it('clearSiteLogin takes the token out of the site’s downloads kept in downloads.json', async () => {

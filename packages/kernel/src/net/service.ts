@@ -8,6 +8,7 @@
 import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
 import { download, NO_PROXY, scopedFetch, useProxy, type Route, type Source } from '../download'
+import { statusProblem } from '../shared/http'
 import type { NetSettings, UpstreamStatus } from '../shared/models'
 import { KernelError } from '../shared/rpc'
 import { isPublicAddress } from './address'
@@ -311,7 +312,7 @@ export class Net {
     const response = await this.fetch(url, init)
     if (!response.ok) {
       await response.body?.cancel()
-      throw new Error(`${new URL(url).host} 回答 HTTP ${response.status}`)
+      throw new Error(statusProblem(new URL(url).host, response.status))
     }
     return (await response.json()) as T
   }

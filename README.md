@@ -22,7 +22,7 @@ mv picreation-server-<version>-linux-x64 ~/picreation-server
 ~/picreation-server/bin/picreation-server serve --root ~/picreation-data --host 0.0.0.0
 ```
 
-The first start prints the owner's invite to the console, a link and a six-digit code, also kept in `<root>/owner-invite.txt` until it is used: open the link and enter the code to become the server's owner, then invite the others from 成员. `serve --new-owner-invite` makes a new one. Everything the server keeps is under `--root`.
+The first start prints the owner's invite to the console, a link and a six-digit invite code, also kept in `<root>/owner-invite.txt` until it is used: open the link and enter the code to become the server's owner, then invite the others from 成员. `serve --new-owner-invite` makes a new one. Everything the server keeps is under `--root`.
 
 To keep it running, install `picreation-server.service` as a systemd user service (the steps, `loginctl enable-linger` included, are in the file), or, where there is no systemd, as in most rented containers, start it as `~/picreation-server/run.sh serve …`. `picreation-server update <tarball> --root <dir>` (or `--latest`, the newest release, downloaded through the mirrors and proxy the server's own downloads use) waits up to 10 minutes for the jobs running (`--now` does not), stops the server, puts the new version in place and lets systemd, `run.sh` or Docker start it again; `update --rollback --root <dir>` goes back to the version before.
 

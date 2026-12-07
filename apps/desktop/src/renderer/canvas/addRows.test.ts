@@ -173,7 +173,7 @@ it('an edit step no backend here can run can still be added, saying why it canno
   const listed = rows({ from: 'canvas' }).filter((r) => r.section === 'steps')
   expect(listed.map((r) => [r.name, r.unable])).toEqual([
     ['去背景', undefined],
-    ['插帧', expect.stringMatching(/^没有可用的后端能/)],
+    ['插帧', expect.stringMatching(/^没有能.*的模型/)],
   ])
 })
 

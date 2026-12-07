@@ -199,8 +199,8 @@ describe('EditSteps.check', () => {
       'when no backend offers a task its plan needs',
       step('s'),
       { 'cut.plan': () => ({ output: { width: 1024, height: 768 }, calls: [{ task: 'remove-background', width: 1024, height: 768 }] }) },
-      { checkTask: async () => ({ ok: false, reason: '没有可用的后端能「去背景」' }) },
-      '没有可用的后端能「去背景」',
+      { checkTask: async () => ({ ok: false, reason: '没有能抠图的模型：在「引擎与平台」中安装引擎或启用平台' }) },
+      '没有能抠图的模型：在「引擎与平台」中安装引擎或启用平台',
     ],
   ])('a step %s is blocked with the reason', async (_, s, handlers, backends, blocker) => {
     expect(await editSteps(handlers, backends).check(job([s]))).toMatchObject([{ id: 's', blocker }])
@@ -465,7 +465,7 @@ describe('EditSteps.run', () => {
     expect(store.mock.calls[0]?.[3]).toEqual([usd(amount)])
   })
 
-  const refused = '没有抠图调用估算之外的模型：没有同意这笔花费'
+  const refused = '未抠图调用估算之外的模型：没有同意这笔花费'
   it.each([
     ['two calls of a run weighed for one, by the person past the budget, who agrees', 'user', 0.4, 'accept', [usd(0.5)], 2, 1, 'done'],
     ['two calls of a run weighed for one, by the person past the budget, who declines', 'user', 0.4, 'decline', [usd(0.5)], 2, 1, refused],
@@ -515,7 +515,7 @@ describe('EditSteps.run', () => {
   })
 
   it.each([
-    ['the person past the budget, who declines', 'user', 0.4, 'decline', '没有生成配音：没有同意这笔花费', []],
+    ['the person past the budget, who declines', 'user', 0.4, 'decline', '未生成配音：没有同意这笔花费', []],
     ['an agent with nothing allowed, once the person agrees', 'agent:a', null, 'accept', 'done', [usd(0.6)]],
   ] as const)('weighs what a step spends on its own platform as the run’s, for %s', async (_, actor, budget, answer, outcome, cost) => {
     const { gate, asked, entries } = budgeted(budget, answer)

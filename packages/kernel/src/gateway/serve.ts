@@ -150,10 +150,10 @@ export const OWNER_INVITE = 'owner-invite.txt'
 const CODE_TRIES = 10
 const CODE_WINDOW_MS = 60_000
 
-const NO_DEVICE = '请打开服务器所有者发来的邀请链接，用邀请里的验证码登录。'
+const NO_DEVICE = '请打开服务器所有者发来的邀请链接，用邀请里的邀请码登录。'
 const NO_INVITE = '这个邀请不存在、已经用过或已经失效，请向服务器的所有者重新获取。'
-const WRONG_CODE = '验证码不对，请核对邀请里的六位数字。'
-const VOIDED = '验证码错了太多次，这个邀请已经失效，请向服务器的所有者重新获取。'
+const WRONG_CODE = '邀请码不对，请核对邀请里的六位数字。'
+const VOIDED = '邀请码错误次数过多，这个邀请已经失效，请向服务器的所有者重新获取。'
 const TOO_MANY = '尝试次数太多，请一分钟后再试。'
 const BUSY = `尝试次数过多，请 ${SERVER_WINDOW_MS / 60_000} 分钟后再试`
 const FOREIGN = '只接受来自本服务器页面的请求'
@@ -541,7 +541,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         throw error
       }
       if (state.phase !== 'ready')
-        return turnAway(req, res, 'unavailable', state.phase === 'failed' ? state.message : '这个项目的内核没有启动')
+        return turnAway(req, res, 'unavailable', state.phase === 'failed' ? state.message : '这个项目没有运行：重新打开页面')
       kernels.called(project.id)
       track(res, device.id)
       forward(req, res, `/p/${project.id}/rpc/${call}`, state.port, {
@@ -816,7 +816,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       const lines = [
         `PiCreation 服务器所有者的邀请，${INVITE_MS / 3_600_000} 小时内有效，只能用一次：`,
         `  链接    ${publicOrigin ? `${publicOrigin}/` : url}i/${id}`,
-        `  验证码  ${code}`,
+        `  邀请码  ${code}`,
         ...certificate,
       ]
       await writeAtomic(join(root, OWNER_INVITE), `${lines.join('\n')}\n`, 0o600)

@@ -201,7 +201,7 @@
     {
       "id": "moss-color-depth-control",
       "kind": "control",
-      "name": "颜色与深度构图适配器",
+      "name": "颜色与深度 ControlNet",
       "note": "用颜色图或深度图控制构图",
       "repo": "Comfy-Org/MOSS-Image",
       "revision": "2929efe3cdd506c0a430bcfca70a9a8d805cc095",

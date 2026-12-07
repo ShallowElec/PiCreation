@@ -116,7 +116,7 @@ describe('Project', () => {
 
   it('refuses a project saved by a later version of the app, and says to update', async () => {
     await writeFile(join(dir, 'project.json'), JSON.stringify({ version: 99, app: '9.0.0', name: 'x', document: { nodes: {}, edges: {} } }))
-    await expect(Project.open(dir, 'p', '0.1.0')).rejects.toThrow('PiCreation 9.0.0 保存的（格式 99）')
+    await expect(Project.open(dir, 'p', '0.1.0')).rejects.toThrow('这个项目来自 PiCreation 9.0.0：更新应用后再打开')
     expect(JSON.parse(await readFile(join(dir, 'project.json'), 'utf8'))).toMatchObject({ version: 99 })
   })
 

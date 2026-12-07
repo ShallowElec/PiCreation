@@ -178,11 +178,7 @@ class MossBackend implements Backend {
     const noModels = this.#hello && !this.#busy && f.models.length === 0
     return {
       ready: !this.#problem && !noModels && f.models.length > 0,
-      ...(this.#problem
-        ? { problem: this.#problem }
-        : noModels
-          ? { problem: '未找到模型：请在「设置 › 模型」中下载推荐模型，或导入模型文件夹' }
-          : {}),
+      ...(this.#problem ? { problem: this.#problem } : noModels ? { problem: '未找到模型：在「模型库」中下载推荐模型或导入' } : {}),
       ...(this.#busy ? { busy: this.#busy } : {}),
       note: this.#hello ? `moss-server ${this.#hello.version}，使用本机显卡生成图片。` : '使用本机显卡通过 moss-server 生成图片。',
       models: f.models,
@@ -223,12 +219,12 @@ class MossBackend implements Backend {
     const path = await findEngine(this.library.engine(), this.#context.settings.get('enginePath'))
     if (stale()) return
     if (!path) {
-      this.#problem = '未安装引擎：请在「设置 › 引擎」中下载推荐版本'
+      this.#problem = '未安装引擎：在「引擎与平台」中安装推荐版本'
       this.#changed()
       return
     }
     if (/-system-cuda[\\/]/.test(path)) {
-      this.#problem = '正在准备 CUDA 运行库：首次使用需要下载，进度见「设置 › 运行环境」'
+      this.#problem = '正在下载 CUDA 运行库：进度见「引擎与平台」'
       this.#changed()
     }
     try {
@@ -364,7 +360,10 @@ class MossBackend implements Backend {
           plan: { estimate?: { total_s?: number } } | null
         }>('check', { load: params.load, generate: params.generate })
         if (!result.ok)
-          return { ok: false, reason: result.error ? explainError(result.error.code, result.error.message) : '引擎无法执行此请求' }
+          return {
+            ok: false,
+            reason: result.error ? explainError(result.error.code, result.error.message) : '引擎不支持这项操作：换一个模型或运行位置',
+          }
         const seconds = result.plan?.estimate?.total_s
         return { ok: true, ...(seconds !== undefined ? { seconds } : {}) }
       } catch (error) {

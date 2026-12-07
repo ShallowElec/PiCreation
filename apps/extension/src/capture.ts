@@ -74,7 +74,7 @@ async function accept(notification: string): Promise<void> {
     await kernel(taken.paired).captureDownload({ ...taken.request, ...(cookie ? { cookie } : {}) })
   } catch (error) {
     // Nothing else shows a failure here, in the background; the browser's download goes on.
-    await tell(outcome, '没能加入下载队列', error instanceof Error ? error.message : String(error))
+    await tell(outcome, '加入下载队列失败', error instanceof Error ? error.message : String(error))
     return
   }
   await chrome.downloads.cancel(id)

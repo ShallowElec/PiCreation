@@ -74,7 +74,7 @@ export class Lifecycle {
       return null
     }
     const { account } = ask
-    if (!mayOpen(project, account)) throw new KernelError('forbidden', '这个项目的内核不能替别人办事')
+    if (!mayOpen(project, account)) throw new KernelError('forbidden', '无权替其他成员操作这个项目')
     switch (ask.op) {
       case 'person':
         return this.#o.people.get(account)

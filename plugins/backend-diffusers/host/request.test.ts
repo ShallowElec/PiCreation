@@ -64,7 +64,7 @@ describe('the app’s request, in the server’s terms', () => {
     expect(serverParams(lora('/sd1-lora.safetensors'))).toMatchObject({
       loras: [{ path: '/sd1-lora.safetensors', strength: 0.8 }],
     })
-    expect(() => serverParams(lora('/sdxl-lora.safetensors'))).toThrow('与模型不是同一系列')
+    expect(() => serverParams(lora('/sdxl-lora.safetensors'))).toThrow('与模型的基础模型不同')
   })
 
   it('gives an edit model the LoRAs of the model it was trained from', () => {
@@ -140,7 +140,7 @@ describe('the app’s request, in the server’s terms', () => {
       { task: 'segment', model: '/sam2/model.safetensors', media: ['/in.png'], params: { points: [{ x: 1 }] } },
       '以像素计的 x 和 y',
     ],
-    ['a task it has no method for', { task: 'video-upscale', media: ['/in.mp4'] }, '不能执行「video-upscale」'],
+    ['a task it has no method for', { task: 'video-upscale', media: ['/in.mp4'] }, '不支持这项任务（video-upscale）'],
   ] as const)('refuses a task request with %s, saying why', (_, rest, why) => {
     expect(() => serverCall({ ...request, ...rest } as GenerateRequest, sources, '/out/p.png')).toThrow(why)
   })
@@ -285,13 +285,9 @@ describe('a video request, in the server’s terms', () => {
 
   it.each([
     ['an image model', { model: '/m.safetensors' }, '未找到该视频模型的文件'],
-    ['a first frame for a text-to-video model', { firstFrame: '/first.png' }, '不能从图片开始'],
-    ['no first frame for an image-to-video model', { model: '/wan-i2v' }, '需要一张起始图'],
-    [
-      'a last frame for a model that cannot end on one',
-      { model: '/wan-i2v', firstFrame: '/f.png', lastFrame: '/l.png' },
-      '不能指定结束画面',
-    ],
+    ['a first frame for a text-to-video model', { firstFrame: '/first.png' }, '不支持首帧'],
+    ['no first frame for an image-to-video model', { model: '/wan-i2v' }, '需要首帧'],
+    ['a last frame for a model that cannot end on one', { model: '/wan-i2v', firstFrame: '/f.png', lastFrame: '/l.png' }, '不支持尾帧'],
     ['a LoRA', { loras: [{ id: '/sd1-lora.safetensors', strength: 1 }] }, '不能使用 LoRA'],
   ])('refuses %s, saying why', (_, rest, why) => {
     expect(() => params(rest)).toThrow(why)

@@ -137,7 +137,7 @@ export class Remote {
   }
 
   async #open({ host, port, tls }: RemoteSettings): Promise<void> {
-    if (!this.#listen) throw new KernelError('unavailable', '这个内核不能对网络提供访问')
+    if (!this.#listen) throw new KernelError('unavailable', '当前版本不能对网络提供访问')
     this.#listener = await this.#listen(host, port, tls)
   }
 }

@@ -273,7 +273,7 @@ async function fakeGateway(answer: 'gone' | 'error'): Promise<void> {
 
 it.each([
   ['exits without answering', 'gone' as const, /没有换版本就退出了/],
-  ['cannot put the release in place', 'error' as const, /没能换上这个版本.*disk full/],
+  ['cannot put the release in place', 'error' as const, /无法换用这个版本.*disk full/],
 ])('update with a gateway that %s fails and leaves the version in place', async (_, answer, said) => {
   await fakeGateway(answer)
 

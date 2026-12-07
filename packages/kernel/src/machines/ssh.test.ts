@@ -18,7 +18,7 @@ import { serve, type Server } from '../http'
 import { createKernel, type Kernel } from '../kernel'
 import { RequestFolders } from '../requestFolders'
 import type { BackendInfo } from '../shared/api'
-import type { MachineInstallStep } from '../shared/calls/machines'
+import { AWAY, type MachineInstallStep } from '../shared/calls/machines'
 import { defaultRecipe } from '../shared/image'
 import { sshRemote, status, stop } from '../ssh/bootstrap'
 import { run } from '../ssh/command'
@@ -321,7 +321,7 @@ sleep 600 & wait
 
     await done
 
-    expect(phases).toContain('连接中断，任务在远程继续')
+    expect(phases).toContain(AWAY)
     expect(made).toHaveLength(1)
     expect(await tunnels()).toHaveLength(1)
   })

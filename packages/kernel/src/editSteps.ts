@@ -282,7 +282,7 @@ export class EditSteps implements StepRuns {
       if (typeof prepared === 'string') throw new Error(prepared)
       // What its card says stops a run too, so no step starts work it cannot finish, such as a picture past the size cap.
       const plan = planSchema.safeParse(await this.#ask(prepared, 'plan', [prepared.call]))
-      if (!plan.success) throw new Error(`插件出错：计划不对（${explainIssues(plan.error)}）`)
+      if (!plan.success) throw new Error(`插件出错：${explainIssues(plan.error)}`)
       const blocker = plan.data.blocker ?? sizeBlocker(plan.data.output)
       if (blocker) throw new Error(blocker)
       const progress = stepProgress(`${prepared.contribution.name} · ${i + 1}/${steps.length}`, i, steps.length, hooks)
@@ -472,7 +472,7 @@ export class EditSteps implements StepRuns {
     let plan: z.infer<typeof planSchema>
     try {
       const answer = planSchema.safeParse(await this.#ask(prepared, 'plan', [prepared.call]))
-      if (!answer.success) return blocked(`插件出错：计划不对（${explainIssues(answer.error)}）`)
+      if (!answer.success) return blocked(`插件出错：${explainIssues(answer.error)}`)
       plan = answer.data
     } catch (error) {
       return blocked(fault(error))
@@ -504,7 +504,7 @@ export class EditSteps implements StepRuns {
         check: {
           ...base,
           costs,
-          ...(refused ? { blocker: refused.reason ?? '后端不能运行这一步' } : {}),
+          ...(refused ? { blocker: refused.reason ?? '当前模型不能运行这一步：换一个模型' } : {}),
           ...(runs.length ? { runs } : {}),
           ...(note ? { note } : {}),
         },
@@ -558,9 +558,9 @@ export class EditSteps implements StepRuns {
     const [plugin, id] = splitKind(step.kind)
     const entry = this.#d.contributions.get('editSteps', plugin, id)
     if (!entry) return `缺少插件 ${plugin}`
-    if (!entry.enabled) return `插件 ${plugin} 已关闭`
+    if (!entry.enabled) return `插件 ${plugin} 已停用：启用后重试`
     const c = entry.data
-    if (step.version > c.version) return `这一步是插件 ${plugin} 的新版本保存的，请更新插件`
+    if (step.version > c.version) return `这一步来自插件 ${plugin} 的新版本：更新插件后重试`
     if (typeof input !== 'string' && !c.media.includes(input.kind))
       return input.kind === 'video' ? '这一步不能用于视频' : '这一步不能用于图片'
     let settings = step.settings

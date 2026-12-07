@@ -175,7 +175,7 @@ const sizeOf = (path: string) =>
 async function readLedger(dir: string): Promise<Uint8Array | null> {
   const size = await sizeOf(join(dir, LEDGER))
   if (size === null) return null
-  if (size > LEDGER_LIMIT) throw refused('Agent 的花费记录超过 16 MB，项目包装不下')
+  if (size > LEDGER_LIMIT) throw refused('Agent 的花费记录超过 16 MB，项目文件装不下')
   const bytes = await readFile(join(dir, LEDGER))
   // The agent appends as it works, so the last line may be half written; it goes in the next export.
   return bytes.subarray(0, bytes.lastIndexOf(0x0a) + 1)
@@ -244,29 +244,29 @@ async function entrySize(path: string, name: string): Promise<number | null> {
     if (gone(error)) return null
     throw error
   })
-  if (info && !info.isFile()) throw refused(`项目包里的 ${name} 不是普通文件`)
+  if (info && !info.isFile()) throw refused(`项目文件里的 ${name} 不是普通文件`)
   return info?.size ?? null
 }
 
 async function readManifest(path: string): Promise<BundleManifest> {
-  if ((await entrySize(path, MANIFEST)) === null) throw refused(`这不是 PiCreation 项目包：里面没有 ${MANIFEST}`)
+  if ((await entrySize(path, MANIFEST)) === null) throw refused(`这不是 PiCreation 项目文件：里面没有 ${MANIFEST}`)
   let json: unknown
   try {
     json = JSON.parse(await readFile(path, 'utf8'))
   } catch {
-    throw refused(`项目包的 ${MANIFEST} 不是 JSON`)
+    throw refused(`项目文件的 ${MANIFEST} 不是 JSON`)
   }
   const parsed = manifestSchema.safeParse(json)
-  if (!parsed.success) throw refused(`项目包的 ${MANIFEST} 不对：${explainIssues({ issues: parsed.error.issues.slice(0, 1) })}`)
+  if (!parsed.success) throw refused(`项目文件的 ${MANIFEST} 不对：${explainIssues({ issues: parsed.error.issues.slice(0, 1) })}`)
   return parsed.data
 }
 
 /** Refuses an asset that is missing or whose bytes are not those its name is the hash of. */
 async function checkAsset(path: string, id: string): Promise<void> {
-  if ((await entrySize(path, `assets/${id}`)) === null) throw refused(`项目包里缺少 assets/${id}`)
+  if ((await entrySize(path, `assets/${id}`)) === null) throw refused(`项目文件里缺少 assets/${id}`)
   const hash = createHash('sha256')
   for await (const piece of createReadStream(path)) hash.update(piece as Buffer)
-  if (hash.digest('hex') !== id.slice(0, 64)) throw refused(`项目包里的 assets/${id} 已损坏：内容和名字对不上`)
+  if (hash.digest('hex') !== id.slice(0, 64)) throw refused(`项目文件里的 assets/${id} 已损坏：内容和名字对不上`)
 }
 
 /** Refuses a ledger with a line that is not JSON. */
@@ -278,7 +278,7 @@ async function checkLedger(path: string): Promise<void> {
     try {
       JSON.parse(line)
     } catch {
-      throw refused(`项目包里的 Agent 花费记录第 ${i + 1} 行不是 JSON`)
+      throw refused(`项目文件里的 Agent 花费记录第 ${i + 1} 行不是 JSON`)
     }
   })
 }
@@ -288,13 +288,13 @@ type SizeCheck = (size: number) => true
 const atMost =
   (path: string, limit: number): SizeCheck =>
   (size) => {
-    if (size > limit) throw refused(`项目包里的 ${path} 超过 ${limit / 1024 / 1024} MB`)
+    if (size > limit) throw refused(`项目文件里的 ${path} 超过 ${limit / 1024 / 1024} MB`)
     return true
   }
 const exactly =
   (path: string, bytes: number): SizeCheck =>
   (size) => {
-    if (size !== bytes) throw refused(`项目包里 ${path} 的大小和清单上的不一样`)
+    if (size !== bytes) throw refused(`项目文件里 ${path} 的大小和清单上的不一样`)
     return true
   }
 
@@ -333,12 +333,12 @@ export async function unpackBundle(
     ])
     await unpackChecked(archive, temp, (path, size) => {
       const fits = listed.get(path)
-      if (!fits) throw refused(`项目包里有清单上没有的文件：${path}`)
+      if (!fits) throw refused(`项目文件里有清单上没有的文件：${path}`)
       return fits(size)
     })
     for (const { id } of manifest.assets) await checkAsset(join(temp, 'assets', id), id)
     await checkLedger(join(temp, LEDGER))
-    if ((await entrySize(join(temp, PROJECT), PROJECT)) === null) throw refused(`项目包里缺少 ${PROJECT}`)
+    if ((await entrySize(join(temp, PROJECT), PROJECT)) === null) throw refused(`项目文件里缺少 ${PROJECT}`)
     const text = await readFile(join(temp, PROJECT), 'utf8')
     let file: ReturnType<typeof parseProjectFile>
     try {

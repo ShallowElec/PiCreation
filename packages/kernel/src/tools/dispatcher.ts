@@ -306,7 +306,7 @@ function question(def: ToolDef, targets: string[], actor: Actor, session: Sessio
   const names = targets.map((id) => {
     const node = session.bus.document.nodes[id]
     const name = node && (readImage(node)?.name ?? node.params.name)
-    return typeof name === 'string' && name !== '' ? `「${name}」` : '未命名的图'
+    return typeof name === 'string' && name !== '' ? `「${name}」` : '未命名图片'
   })
   return {
     title: `${origin(actor, undefined).label}想${def.title}`,

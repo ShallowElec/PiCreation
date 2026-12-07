@@ -167,7 +167,7 @@ describe('a project bundle', () => {
     ['a path that leaves the folder', () => bundleOf(entries({ extra: '../evil.png' })), /跳出目录/],
     ['an asset whose bytes are not the hash of its name', () => bundleOf(entries({ asset: png(2) })), /内容和名字对不上/],
     ['an asset whose size is not the one listed', () => bundleOf(entries({ bytes: 1 })), /大小和清单上的不一样/],
-    ['a project of a newer format', () => bundleOf(entries({ project: { version: FORMAT + 1 } })), /请先更新 PiCreation/],
+    ['a project of a newer format', () => bundleOf(entries({ project: { version: FORMAT + 1 } })), /更新应用后再打开/],
     [
       'bytes that are no zip',
       async () => {

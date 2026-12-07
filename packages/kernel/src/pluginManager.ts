@@ -319,11 +319,12 @@ export class PluginManager {
      * one already running, in the same tick, so the call is under way before whatever the caller does next.
      */
     const onHost = async <T>(backend: string, use: (host: PluginHost) => Promise<T>): Promise<T> => {
-      const plugin = this.#declared.find((d) => d.id === backend)?.plugin
+      const declared = this.#declared.find((d) => d.id === backend)
+      const plugin = declared?.plugin
       const waking = plugin === undefined ? undefined : this.#wake(plugin)
       if (waking) await waking
       const host = plugin === undefined ? undefined : this.#hosts.get(plugin)
-      if (!host) throw new Error(`后端 ${backend} 的插件没有在运行`)
+      if (!host) throw new Error(`引擎「${declared?.name ?? backend}」的插件没有运行`)
       return use(host)
     }
     // The targets a backend's plugin registers for it in its process: `backend:<id>` and, with a library, `library:<id>`.
@@ -751,7 +752,7 @@ export class PluginManager {
     const found = this.#found.find((p) => p.manifest.id === plugin)
     if (!found) throw new KernelError('not-found', `没有插件 ${plugin}`)
     const { name } = found.manifest
-    if (!this.#uiFolder(found)) throw new KernelError('refused', `插件「${name}」的界面现在不能使用`)
+    if (!this.#uiFolder(found)) throw new KernelError('refused', `插件「${name}」的界面不可用：重新启用插件`)
     return this.#caller(plugin).actor
   }
 

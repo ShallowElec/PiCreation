@@ -125,7 +125,7 @@ describe('download', () => {
           chunk: CHUNK,
         },
       ),
-    ).rejects.toThrow('SHA-256')
+    ).rejects.toThrow('校验失败')
     for (const path of [target, `${target}.part`, `${target}.part.json`]) await expect(stat(path)).rejects.toThrow()
   })
 

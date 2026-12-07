@@ -422,7 +422,7 @@ function knownOf(info: BackendInfo, versions: Record<string, string>): KnownBack
       version: versions[b.plugin] ?? '',
       catalog: {
         ready: b.ready,
-        ...(b.problem ? { problem: b.problem } : b.starting ? { problem: '远程机器上的后端还在启动' } : {}),
+        ...(b.problem ? { problem: b.problem } : b.starting ? { problem: '远程机器上的引擎启动中' } : {}),
         ...(b.engine ? { engine: b.engine } : {}),
         // Each model carries its capabilities, as `Backends.info` lists them.
         models: info.models.filter((m) => m.backend === b.id).map(({ backend: _backend, ...m }) => here(m)),
@@ -1041,7 +1041,7 @@ export class Machine {
       await update.updates.upload()
     } catch (error) {
       if (this.#update !== update || error instanceof Unreachable) return
-      const reason = `没能把新版本传到远程机器：${error instanceof Error ? error.message : String(error)}`
+      const reason = `无法把新版本传到远程机器：${error instanceof Error ? error.message : String(error)}`
       this.#d.log(`machine ${this.id}: ${reason}`)
       if (update.incompatible) await this.stop({ state: 'failed', reason })
       return
@@ -1080,7 +1080,7 @@ export class Machine {
       if (!(error instanceof Unreachable)) {
         // Such as a worker built before it could list every client's jobs. One of another protocol would hold new runs
         // for ever, so the machine fails, saying why, and they are refused; one of this protocol runs on, asked again.
-        const reason = `没能确认远程机器上没有任务，所以没有更新它：${error instanceof Error ? error.message : String(error)}`
+        const reason = `无法确认远程机器上没有任务，没有更新它：${error instanceof Error ? error.message : String(error)}`
         this.#d.log(`machine ${this.id}: ${reason}`)
         if (update.incompatible) {
           await this.stop({ state: 'failed', reason })
