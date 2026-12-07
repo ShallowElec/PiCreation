@@ -113,6 +113,7 @@ export function Popover({
   }, [anchor])
   useLayoutEffect(() => {
     const menu = ref.current
+    const back = anchor.current?.querySelector<HTMLElement>(FOCUSABLE)
     const first =
       menu?.querySelector<HTMLElement>('input[type="search"]') ??
       menu?.querySelector<HTMLElement>('[aria-checked="true"]:not(:disabled)') ??
@@ -121,7 +122,7 @@ export function Popover({
     // Run before the menu leaves the page, while the focus is still in it.
     return () => {
       const focused = document.activeElement
-      if (focused && menu?.contains(focused)) anchor.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus({ preventScroll: true })
+      if (focused && menu?.contains(focused)) back?.focus({ preventScroll: true })
     }
   }, [anchor])
   // The keys pressed in it are its own: going on to the window, they would also work the canvas's shortcuts, Enter on an
