@@ -16,7 +16,7 @@
       {
         "id": "sdcpp",
         "name": "stable-diffusion.cpp",
-        "components": ["cuda-12", "cudart-12"]
+        "components": ["cuda-12", "cudart-12", "ffmpeg"]
       }
     ]
   }
