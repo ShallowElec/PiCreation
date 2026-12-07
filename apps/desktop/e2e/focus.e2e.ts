@@ -18,7 +18,7 @@ async function atRest(window: Page) {
 
 /** Picture 海边 with `results` results, open in its focus view, the camera at rest. */
 async function focused(window: Page, results: number) {
-  await makePicture(window, [0.4, 0.4], '海边')
+  await makePicture(window, [0.4, 0.3], '海边')
   await node(window, '海边').click()
   await window.keyboard.press('Enter')
   await expect(window.locator('.focus-scene.open')).toHaveCount(1)
@@ -143,7 +143,7 @@ test('a video open in its focus view plays, with its scrubber', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await draftAt(window, [0.4, 0.4])
+    await draftAt(window, [0.4, 0.3])
     const draft = window.locator('.draft-card')
     await draft.getByTitle('更多设置：不要出现、种子、输入和对比').click()
     await window.getByRole('menuitemradio', { name: '视频' }).click()

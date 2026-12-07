@@ -944,8 +944,8 @@ test('the toolbar of pictures panned to the top of the window goes below them, i
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await makePicture(window, [0.35, 0.5], '甲')
-    await makePicture(window, [0.65, 0.5], '乙')
+    await makePicture(window, [0.35, 0.3], '甲')
+    await makePicture(window, [0.65, 0.3], '乙')
     await expect(node(window, '乙')).toBeVisible(TWO_RUNS)
     await window.keyboard.press('Escape')
     // Panned up by a drag with the right button until the pictures' cards meet the window's top edge.
