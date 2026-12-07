@@ -480,7 +480,7 @@ test('a step run shows its result on the picture, and the timeline’s 按住对
     await expect(picture.locator('.card2d-state')).toHaveCount(0)
     await picture.locator('.card2d-title').dblclick()
     await window.locator('.timeline .chip').click()
-    await window.getByRole('menuitemradio', { name: '裁剪和调色' }).click()
+    await window.getByRole('menuitemradio', { name: '裁剪与调整' }).click()
     await expect(window.locator('.crop-frame')).toBeVisible()
     await window.getByRole('radio', { name: '顺时针 90°' }).click()
     await window.getByRole('button', { name: '运行 1 个步骤' }).click()
