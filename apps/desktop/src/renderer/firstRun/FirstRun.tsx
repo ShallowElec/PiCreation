@@ -14,7 +14,7 @@ import { api } from '../bridge'
 import * as icon from '../icons'
 import { duration } from '../motion'
 import { sparkle } from '../sparkle'
-import { useStore, type Store } from '../store'
+import { holds, useStore, type Store } from '../store'
 import { CloudPath, Folders, FoundPath, LocalPath, type Lookup } from './paths'
 import { useOpenSample } from './sample'
 import { advance, CHOOSE, factsOf, type Stage } from './stage'
@@ -27,6 +27,8 @@ export function FirstRun({ store, onFirstPicture, onDone }: { store: Store; onFi
   const doc = useStore(store, (s) => s.doc)
   const downloading = useStore(store, (s) => s.downloads.downloads.some((d) => d.state === 'running'))
   const member = useStore(store, (s) => s.server?.role === 'member')
+  // The sample board opens as a project of one's own, which an editor of someone else's projects may not make.
+  const mayOwn = useStore(store, (s) => holds(s, 'own'))
   const [lookup, setLookup] = useState<Lookup>()
   const [stage, setStage] = useState<Stage>(CHOOSE)
   const sample = useOpenSample()
@@ -105,7 +107,7 @@ export function FirstRun({ store, onFirstPicture, onDone }: { store: Store; onFi
       </div>
       <div className="first-run-foot">
         {!member && <Folders store={store} lookup={lookup} movedModels={movedModels} movedProjects={movedProjects} />}
-        {lookup && !(lookup instanceof Error) && lookup.sampleBoard && (
+        {mayOwn && lookup && !(lookup instanceof Error) && lookup.sampleBoard && (
           <button className="first-run-sample" disabled={sample.opening} onClick={sample.open}>
             <icon.Sheet />
             先看看示例画板

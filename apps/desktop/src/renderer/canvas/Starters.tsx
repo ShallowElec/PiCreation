@@ -29,16 +29,19 @@ const sampleShipped = () =>
 export function Starters({ store, pick, add }: { store: Store; pick(row: AddRow): void; add(at: Point): void }) {
   const backend = useStore(store, (s) => s.backend)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  // The sample board opens as a project of one's own, which an editor of someone else's projects may not make.
+  const mayOwn = useStore(store, (s) => holds(s, 'own'))
   const keyOf = useKeyOf(store)
   const [sample, setSample] = useState(false)
   const opener = useOpenSample()
   useEffect(() => {
+    if (!mayOwn) return
     let live = true
     sampleShipped().then((has) => live && setSample(has), act.failed)
     return () => {
       live = false
     }
-  }, [])
+  }, [mayOwn])
   // A page that may only look has nothing to start.
   if (!mayEdit) return null
   return (
@@ -76,7 +79,7 @@ export function Starters({ store, pick, add }: { store: Store; pick(row: AddRow)
         <kbd>{keyOf('add')}</kbd>
       </button>
       <p className="starter-hint">或者双击任意处、把图片拖进来、粘贴进来</p>
-      {sample && (
+      {mayOwn && sample && (
         <button className="starter-sample" disabled={opener.opening} onClick={opener.open}>
           <icon.Sheet />
           打开示例画板
