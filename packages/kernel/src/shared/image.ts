@@ -540,17 +540,23 @@ export const anyCanRun = (info: Pick<BackendInfo, 'backends'>): boolean => info.
 /**
  * Where a model runs, from the backends that offer it and the one the person chose for it: the chosen one, whether or
  * not it can run the model now, since a run never moves elsewhere behind their back; else the only one that offers it,
- * unless that one is `billed` by the time, which only the person sends runs to. Undefined when the person picks first:
- * several offer it and none was chosen, or only a billed one does; or when none does.
+ * not counting a platform `keyless` for the person while another offers it too, unless that one is `billed` by the
+ * time, which only the person sends runs to. Undefined when the person picks first: several offer it and none was
+ * chosen, or only a billed one does; or when none does.
  */
 export function resolvePlace(
   places: readonly string[],
   chosen: string | undefined,
   billed: (backend: string) => boolean,
+  keyless: (backend: string) => boolean,
 ): string | undefined {
   if (chosen !== undefined) return chosen
-  const [only] = places
-  return places.length === 1 && only !== undefined && !billed(only) ? only : undefined
+  // A platform without the person's key is no choice to them: a model several platforms offer, such as one of an
+  // identity, runs on the one they have a key for, as it did when that one alone offered it.
+  const keyed = places.filter((p) => !keyless(p))
+  const offering = keyed.length ? keyed : places
+  const [only] = offering
+  return offering.length === 1 && only !== undefined && !billed(only) ? only : undefined
 }
 
 /** The backends that offer `model`, each once, in the order `info` lists them. */
@@ -559,8 +565,15 @@ export const placesOf = (info: Pick<BackendInfo, 'models'>, model: string): stri
 ]
 
 /** Where `model` runs, as `info` tells it; see resolvePlace. */
-export const placeOf = (info: Pick<BackendInfo, 'models' | 'runsOn' | 'backends'>, model: string): string | undefined =>
-  resolvePlace(placesOf(info, model), info.runsOn[model], (id) => !!info.backends.find((b) => b.id === id)?.billed)
+export const placeOf = (info: Pick<BackendInfo, 'models' | 'runsOn' | 'backends'>, model: string): string | undefined => {
+  const backend = (id: string) => info.backends.find((b) => b.id === id)
+  return resolvePlace(
+    placesOf(info, model),
+    info.runsOn[model],
+    (id) => !!backend(id)?.billed,
+    (id) => !!backend(id)?.missing,
+  )
+}
 
 /**
  * The recipe a new picture starts from: `defaultRecipe` over only the models that can run now, so the user's default

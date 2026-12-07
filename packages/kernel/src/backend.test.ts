@@ -12,6 +12,7 @@ import type {
   ModelEntry,
 } from '@picreation/plugin-api'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { createProvider } from '@picreation/provider-kit'
 import { OWNER } from './auth'
 import type { KeyCheck, UpdatePolicy } from './shared/api'
 import { OWNER as OWNER_ACCOUNT } from './shared/calls/worker'
@@ -28,6 +29,7 @@ import {
   type PluginCredentials,
   type TaskCall,
 } from './backend'
+import { libraryModels } from './modelQuery'
 import { ProviderHealth } from './providerHealth'
 import { RequestFolders } from './requestFolders'
 
@@ -754,6 +756,70 @@ describe('Backends', () => {
       expect(save).toHaveBeenCalledWith(OWNER, { m: 'b' })
       expect(backends.info(OWNER).runsOn).toEqual({ m: 'b' })
       await expect(backends.runOn('n', 'b', OWNER)).rejects.toThrow('「B」没有模型「n」')
+    })
+  })
+
+  describe('one model on several platforms', () => {
+    /** A platform `id` offering FLUX.1 Kontext [pro] as `model`, at `amount` a run, under the identity platforms share. */
+    const platform = (id: string, model: string, amount: number) =>
+      createProvider({
+        schemaVersion: 1,
+        id,
+        baseUrl: `https://${id}.example/v1`,
+        auth: { header: 'authorization', value: 'Key {{credentials.apiKey}}' },
+        currency: 'USD',
+        models: [
+          {
+            id: model,
+            name: 'FLUX.1 Kontext [pro]',
+            identity: 'flux-1-kontext-pro',
+            seconds: 15,
+            price: [{ amount }],
+            uses: { 'text-to-image': { operation: 'edit' } },
+          },
+        ],
+        operations: { edit: { submit: { url: '/edit' }, outputs: { list: 'images[]', url: 'url' } } },
+      }).catalog()
+    /** Platforms `bfl` and `fal` offering the model, with a key for those in `keyed`. */
+    function platforms(keyed: string[]) {
+      const check = vi.fn(async (_backend: string, _request: unknown) => ({ ok: true }))
+      const backends = new Backends(
+        (plugin): PluginCredentials =>
+          keyed.includes(plugin) ? { fields: [], values: { apiKey: 'k' } } : { fields: [], values: {}, missing: 'API Key' },
+        () => undefined,
+        requests,
+      )
+      backends.attach(
+        [
+          { id: 'bfl', name: 'BFL', plugin: 'bfl', version: '1.0.0' },
+          { id: 'fal', name: 'fal', plugin: 'fal', version: '1.0.0' },
+        ],
+        { check } as unknown as BackendCalls,
+      )
+      backends.catalog('bfl', platform('bfl', 'flux-kontext-pro', 0.04))
+      backends.catalog('fal', platform('fal', 'fal-ai/flux-pro/kontext', 0.05))
+      return { backends, check }
+    }
+
+    it('is one model of the 模型库 that runs on each platform, at its price there', () => {
+      const { backends } = platforms(['bfl', 'fal'])
+      const listed = libraryModels({ entries: [], about: () => ({}), info: backends.info(OWNER), libraries: [], incoming: [], updates: {} })
+      expect(listed.map(({ id, runsOn, platforms }) => ({ id, runsOn, platforms }))).toEqual([
+        {
+          id: 'cloud:flux-1-kontext-pro',
+          runsOn: ['bfl', 'fal'],
+          platforms: [
+            { backend: 'bfl', prices: [{ tier: 'standard', amount: 0.04, currency: 'USD', per: 'run' }], seconds: 15 },
+            { backend: 'fal', prices: [{ tier: 'standard', amount: 0.05, currency: 'USD', per: 'run' }], seconds: 15 },
+          ],
+        },
+      ])
+    })
+
+    it('runs a recipe that names the model by its platform’s own id from before on the platform the person has a key for', async () => {
+      const { backends, check } = platforms(['fal'])
+      await backends.check(job([], { model: 'cloud:fal:fal-ai/flux-pro/kontext' }), files)
+      expect(check).toHaveBeenCalledWith('fal', expect.objectContaining({ model: 'fal-ai/flux-pro/kontext' }), { apiKey: 'k' })
     })
   })
 

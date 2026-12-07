@@ -31,6 +31,7 @@
     {
       "id": "fal-ai/flux-pro/kontext",
       "name": "FLUX.1 Kontext [pro]",
+      "identity": "flux-1-kontext-pro",
       "note": "指令编辑图片",
       "seconds": 15,
       "price": [{ "amount": 0.04 }],

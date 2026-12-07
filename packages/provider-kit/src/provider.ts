@@ -177,6 +177,7 @@ export function createProvider(definition: unknown, hooks: ProviderHooks = {}, t
       id: m.id,
       name: m.name,
       ...(m.note ? { note: m.note } : {}),
+      ...(m.identity ? { identity: m.identity } : {}),
       tiers: m.tiers,
       capabilities: Object.keys(m.uses) as Capability[],
       ...(m.limits ? { limits: m.limits } : {}),

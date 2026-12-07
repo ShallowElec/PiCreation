@@ -651,7 +651,7 @@ export class Backends {
     const named = <C extends Choice>(choices: C[], { own, current }: Names): C[] =>
       choices.flatMap((c) => {
         const id = modelRef(backend, !!reported.cloud, c, this.#files)
-        for (const former of formerRefs(c, this.#files)) if (!current.has(former)) current.set(former, id)
+        for (const former of formerRefs(backend, !!reported.cloud, c, this.#files)) if (!current.has(former)) current.set(former, id)
         current.set(id, id)
         // Copies of one file that a backend lists apart are one model, run as the first it lists.
         if (own.has(id)) return []
@@ -839,7 +839,16 @@ export class Backends {
   #placeOf(model: string, account: string | undefined): string | undefined {
     const now = this.#now('model', model)
     const { choices } = this.#person(account)
-    return resolvePlace(this.#offering(now), Object.hasOwn(choices, now) ? choices[now] : undefined, (id) => this.#billed(id))
+    return resolvePlace(
+      this.#offering(now),
+      Object.hasOwn(choices, now) ? choices[now] : undefined,
+      (id) => this.#billed(id),
+      (id) =>
+        !!this.#credentialsOf(
+          this.#declared.find((d) => d.id === id),
+          account,
+        ).missing,
+    )
   }
 
   /**

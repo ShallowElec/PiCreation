@@ -375,7 +375,9 @@ describe('find_models', () => {
     ['which backend it runs on', { twin: 'cloudy' }, ['runs on cloudy', 'runs here']],
   ])('says of a model several backends offer %s', async (_, runsOn, said) => {
     const models = [model('twin', 'moss', ['text-to-image']), model('twin', 'cloudy', ['text-to-image'])]
-    const { text } = await tools(undefined, { ...info, models, runsOn })('find_models')
+    // With its key: a platform without one is no place the model would otherwise run.
+    const backends = info.backends.map(({ missing: _missing, ...b }) => b)
+    const { text } = await tools(undefined, { ...info, models, runsOn, backends })('find_models')
     expect(
       text
         .split('\n')

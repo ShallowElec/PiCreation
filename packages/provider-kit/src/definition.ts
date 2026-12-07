@@ -169,6 +169,14 @@ const model = z.strictObject({
   id: z.string().min(1),
   name: z.string().min(1),
   note: z.string().optional(),
+  /**
+   * The model it is whichever platform offers it, written like a model family's id (`flux-1-kontext-pro`): models of
+   * one identity are one model of the 模型库 that runs on each of their platforms (`Choice.identity`).
+   */
+  identity: z
+    .string()
+    .regex(/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/, 'an identity is lower case words, e.g. flux-1-kontext-pro')
+    .optional(),
   /** Quality tiers, best first; `tier` in templates. */
   tiers: z.array(z.string().min(1)).min(1).default(['standard']),
   limits: z
