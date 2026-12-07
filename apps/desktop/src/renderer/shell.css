@@ -6035,6 +6035,26 @@ input.frame-name {
   gap: 4px;
 }
 
+/*
+ * A row with a key field, a state, two buttons and the key page's link holds more than a narrow card has room for: the
+ * field keeps room to paste into, and the buttons and the link go on together to a second line.
+ */
+.first-run-platform .first-run-row {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.first-run-platform .first-run-key {
+  min-width: 6em;
+}
+
+.first-run-row-end {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+
 button.first-run-row {
   width: 100%;
   font: inherit;

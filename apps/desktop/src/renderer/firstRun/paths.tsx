@@ -155,23 +155,25 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
             {money(b.key.balance)}
           </Stat>
         )}
-        {credential && state !== 'none' && (
-          <>
-            <IconButton label={replacing ? '不换了' : '更换密钥'} onClick={() => setReplacing(!replacing)}>
-              {replacing ? <Close size={16} /> : <Settings />}
-            </IconButton>
-            <IconButton
-              label="清除密钥"
-              onClick={() => {
-                setReplacing(false)
-                void api.saveCredential(credential.plugin, credential.key, '').catch(act.failed)
-              }}
-            >
-              <Trash />
-            </IconButton>
-          </>
-        )}
-        {credential?.getKeyUrl && <GetKey href={credential.getKeyUrl} />}
+        <span className="first-run-row-end">
+          {credential && state !== 'none' && (
+            <>
+              <IconButton label={replacing ? '不换了' : '更换密钥'} onClick={() => setReplacing(!replacing)}>
+                {replacing ? <Close size={16} /> : <Settings />}
+              </IconButton>
+              <IconButton
+                label="清除密钥"
+                onClick={() => {
+                  setReplacing(false)
+                  void api.saveCredential(credential.plugin, credential.key, '').catch(act.failed)
+                }}
+              >
+                <Trash />
+              </IconButton>
+            </>
+          )}
+          {credential?.getKeyUrl && <GetKey href={credential.getKeyUrl} />}
+        </span>
       </span>
       {reason && !replacing && <p className={b.key?.state === 'invalid' ? 'first-run-note error' : 'first-run-note'}>{reason}</p>}
     </li>
