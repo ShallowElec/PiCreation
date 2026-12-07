@@ -64,6 +64,8 @@ const NO_FLOW: ReadonlySet<string> = new Set()
 const FIRST_PROMPT = '黄昏时分海边的灯塔，温暖的光线'
 /** World px past its media that a card's title row, at its tallest (compact), and its prompt reach. */
 const CARD_REACH = 2 * CARD_CHROME.top
+/** World px under its media that a selected card reaches, at most: its prompt at its tallest and two rows of controls. */
+const SELECTED_REACH = 200
 /** Screen px the selection toolbar keeps off the window's edges, which the tool rail and the top and bottom bars hold. */
 const TOOLBAR_EDGE = { left: 64, top: 56, side: 8, bottom: 56 }
 /** Zoom `z` rounded to half steps, so what follows it changes only every half step, not on every frame of a zoom. */
@@ -464,23 +466,38 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const flowing = quiet || motionOff() ? NO_FLOW : running
   // The wires are hidden in depth, editing one picture, comparing, reviewing and in the library.
   const wiresShown = !openNode && !editing && !comparing && !review && !projects.shown
-  useLayoutEffect(() =>
+  useLayoutEffect(() => {
+    // How far past `cardBox` each card the wires look at draws, measured once until the canvas draws again: it does not
+    // change as the camera moves, and the wires paint on every frame of a pan, where a measure would lay the page out.
+    const grown = new Map<string, number>()
+    const measured = (id: string) => {
+      const rect = rectOf(id)
+      const box = cardAt(id, rect)
+      if (!box) return null
+      let more = grown.get(id)
+      if (more === undefined) {
+        more = (drawnAt(id, rect)?.h ?? box.h) - box.h
+        grown.set(id, more)
+      }
+      return { ...box, h: box.h + more }
+    }
     wires.set({
       lines: wiresShown ? edges : [],
       rectOf,
-      boxOf: (id) => drawnAt(id, rectOf(id)),
-      // A card draws its title and prompt round its media, a selected one its control row too, which is measured.
+      boxOf: measured,
+      // A card draws its title and prompt round its media, a selected one its control row too, which is measured; only
+      // cards whose media is near enough for that to reach `area` are looked at.
       cardsIn: (area) =>
-        [...new Set([...index.query({ x: area.x, y: area.y - CARD_REACH, w: area.w, h: area.h + 2 * CARD_REACH }), ...selected])].flatMap(
-          (id) => (hidden.has(id) ? [] : ((selected.has(id) ? drawnAt(id, rectOf(id)) : cardAt(id, rectOf(id))) ?? [])),
-        ),
+        index
+          .query({ x: area.x, y: area.y - SELECTED_REACH, w: area.w, h: area.h + SELECTED_REACH + CARD_REACH })
+          .flatMap((id) => (hidden.has(id) ? [] : ((selected.has(id) ? measured(id) : cardAt(id, rectOf(id))) ?? []))),
       selected,
       wire: edgeSelected,
       drawing: () => (gestureRef.current?.kind === 'link' ? gestureRef.current : null),
       tierOf: tiers.of,
       flowing,
-    }),
-  )
+    })
+  })
   const link = gesture?.kind === 'link' ? gesture : null
   // The toolbar and inspector stand for the selection on the canvas; an edit, a comparison, a review, the library and a
   // new picture's card have their own. A focus view's inspector is its picture's, or its chosen card's.
