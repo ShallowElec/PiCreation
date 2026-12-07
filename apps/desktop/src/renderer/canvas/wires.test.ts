@@ -1,7 +1,7 @@
 import type { Socket } from '@picreation/kernel/shared/image'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { Camera, Rect } from './camera'
-import { cardFootprint, intersects } from './geometry'
+import { intersects } from './geometry'
 import type { Line } from './wires'
 import {
   inputPort,
@@ -103,13 +103,36 @@ it.each([
   expect(wireCurve(a, end)).toEqual([a, { x: a.x + bend, y: a.y }, { x: end.x - bend, y: end.y }, end])
 })
 
-it.each([
-  ['a wire running back between cards side by side dips under both', { x: 900, y: 40, w: 320, h: 240 }, true],
-  ['a wire running back from a card far below runs as an S', { x: 900, y: 600, w: 320, h: 240 }, false],
-  ['a wire running forward runs as an S', { x: -500, y: 40, w: 320, h: 240 }, false],
-])('%s', (_, from, under) => {
-  const lowest = Math.max(from.y + from.h, b.rect.y + b.rect.h)
-  expect(wireMiddle(wireBetween(from, b.rect, 'reference')).y > lowest).toBe(under)
+/** The points of curve `c`, cut into 48 pieces, between its ends. */
+const pointsOf = (c: readonly { x: number; y: number }[]) =>
+  Array.from({ length: 47 }, (_, i) => {
+    const t = (i + 1) / 48
+    const k = [(1 - t) ** 3, 3 * (1 - t) ** 2 * t, 3 * (1 - t) * t ** 2, t ** 3]
+    return { x: k.reduce((s, w, j) => s + w * c[j]!.x, 0), y: k.reduce((s, w, j) => s + w * c[j]!.y, 0) }
+  })
+const inside = (p: { x: number; y: number }, r: Rect) => p.x > r.x && p.x < r.x + r.w && p.y > r.y && p.y < r.y + r.h
+/** What a card on media `r` draws: its title row above, and `below` px under it, its prompt or its control row. */
+const drawnOf = (r: Rect, below = 40): Rect => ({ x: r.x, y: r.y - 28, w: r.w, h: r.h + 28 + below })
+const high = { x: 0, y: 0, w: 320, h: 240 }
+
+it.each<[string, Rect, number]>([
+  ['beside it, under the control row of the card it feeds', { x: 900, y: 40, w: 320, h: 240 }, 190],
+  ['from a card below and right of it', { x: 500, y: 420, w: 320, h: 240 }, 40],
+  ['from a card far above and right of it', { x: 900, y: -700, w: 320, h: 240 }, 190],
+  ['from a card far below and right of it', { x: 900, y: 600, w: 320, h: 240 }, 190],
+])('a wire running back, %s, passes clear of both cards', (_, from, below) => {
+  const around = [drawnOf(from), drawnOf(b.rect, below)] as const
+  const crossed = pointsOf(wireBetween(from, b.rect, 'reference', () => around)).filter((p) => around.some((r) => inside(p, r)))
+  expect(crossed).toEqual([])
+})
+
+it('a wire running forward runs as an S, without measuring the cards', () => {
+  const from = { x: -500, y: 40, w: 320, h: 240 }
+  const around = vi.fn(() => [from, b.rect] as const)
+  expect([wireBetween(from, b.rect, 'reference', around), around.mock.calls.length]).toEqual([
+    wireCurve(outputPort(from), inputPort(b.rect, 'reference')),
+    0,
+  ])
 })
 
 /** Picture `a` at the origin feeding card `b` as a reference, and picture `c` feeding it a layout. */
@@ -131,6 +154,8 @@ function painted(lines: Line[], state: Partial<WireState> = {}, camera: Camera =
   wires.set({
     lines,
     rectOf: (id) => rects[id] ?? null,
+    boxOf: (id) => rects[id] ?? null,
+    cardsIn: () => Object.values(rects),
     selected: new Set(),
     wire: null,
     drawing: () => null,
@@ -239,13 +264,27 @@ it('a wire into a card a run is under way in carries dots along it, and keeps th
   })
 })
 
-it('puts a wire’s label off the cards at its ends, so it does not sit on the title of a card just below the other', () => {
-  // `low` just clear of `high`, below it, wired into its layout port: the wire's middle is on `low`'s title row.
-  const high = { x: 0, y: 0, w: 320, h: 240 }
-  const low = { x: 100, y: 348, w: 320, h: 240 }
-  const curve = wireCurve(outputPort(high), inputPort(low, 'control'))
+it.each<[string, Rect, Rect, Rect[]]>([
+  // `low` just clear of `high`, below it: the wire's middle is on `low`'s title row.
+  ['off the cards at its ends, so not on the title of a card just below the other', high, { x: 100, y: 348, w: 320, h: 240 }, []],
+])('puts a wire’s label %s', (_, from, to, others) => {
+  const cards = [from, to, ...others].map((r) => drawnOf(r))
+  const curve = wireCurve(outputPort(from), inputPort(to, 'control'))
   const pad = { x: 40, y: 12 }
-  const spot = labelSpot(curve, [high, low], pad)
+  const spot = labelSpot(curve, cards, pad)
   const label = { x: spot.x - pad.x, y: spot.y - pad.y, w: 2 * pad.x, h: 2 * pad.y }
-  expect([high, low].some((r) => intersects(label, cardFootprint(r)))).toBe(false)
+  // Ports hang 26 px out of either side of a card.
+  expect(cards.filter((r) => intersects(label, { ...r, x: r.x - 26, w: r.w + 52 }))).toEqual([])
+})
+
+it('puts the label of the wire selected off every card near it, not only the cards at its ends', () => {
+  // A card lying on the middle of the wire from `c` into `b`'s layout port.
+  const lying = { x: 250, y: 600, w: 100, h: 60 }
+  const label = { offsetWidth: 80, offsetHeight: 24, style: { transform: '' } }
+  const { wires, repaint } = painted([line('e2', 'c', 'control')], { wire: 'e2', cardsIn: () => [...Object.values(rects), lying] })
+  wires.label('e2', label as unknown as HTMLElement)
+  repaint({ x: 0, y: 0, z: 1 })
+  const [x = 0, y = 0] = label.style.transform.match(/-?[\d.]+/g)?.map(Number) ?? []
+  const box = { x: x - 40, y: y - 12, w: 80, h: 24 }
+  expect([...Object.values(rects), lying].filter((r) => intersects(box, { ...r, x: r.x - 26, w: r.w + 52 }))).toEqual([])
 })

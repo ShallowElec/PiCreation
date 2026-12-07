@@ -17,7 +17,7 @@ import { isNarrow } from '../../narrow'
 import { useStore, type Store } from '../../store'
 import { fitInto, type Camera, type Rect, type Viewport } from '../camera'
 import { editable, moveStep, newStep, padOf, stepForTool, stepTool, taskBlocker, type StepKinds } from '../EditLayer'
-import { besides, cardRoom, clearOf, writable } from '../geometry'
+import { besides, CARD_ROOM, cardRoom, clearOf, writable } from '../geometry'
 import type { NodeActions } from '../ImageNode'
 import { chooseMaskMode } from '../MaskTool'
 import type { Picture } from '../layers/NodesLayer'
@@ -30,11 +30,7 @@ const EDIT_BOTTOM = 150
 const EDIT_SIDE = 380
 /** How long, in ms, the camera takes to flatten a picture's focus view to edit it, and to go back. */
 const FLATTEN_MS = 420
-/**
- * Room, in px, a selected card is brought within: right of the tool rail, below the room its selection toolbar takes
- * above it, and off the window's other edges; and how far it stays from the inspector.
- */
-const CARD_ROOM = { left: 72, top: 60, right: 24, bottom: 64 }
+/** How far, in px, a selected card stays from the inspector. */
 const INSPECTOR_GAP = 16
 
 /**
@@ -276,8 +272,11 @@ export function useEditMode(m: EditMode) {
   // button and the ports hanging outside its edges too, is in sight and clear of the inspector (`clearOf`). A drafted card also comes to a zoom it can be written at (`writable`).
   // Only once per selection: later pans are the user's. With motion reduced the camera cuts there (`glide`).
   const cardChecked = useRef<string | null>(null)
+  // The draft's rect is a new object on every render: keyed on it, each render would cancel the frame the card is
+  // measured in, and a canvas rendering every frame would never bring the card into sight.
+  const drafting = ghost !== null
   useLayoutEffect(() => {
-    const key = ghost ? 'draft' : solo
+    const key = drafting ? 'draft' : solo
     if (key === null) cardChecked.current = null
     if (cardChecked.current === key) return
     // The camera waits for the press that selected the card to end, so a card being dragged is not moved.
@@ -286,7 +285,7 @@ export function useEditMode(m: EditMode) {
     // just made, is looked for again as the pictures change.
     const frame = requestAnimationFrame(() => {
       const root = rootRef.current
-      const card = root?.querySelector(ghost ? '.draft-card' : `[data-node="${CSS.escape(solo ?? '')}"]`)
+      const card = root?.querySelector(drafting ? '.draft-card' : `[data-node="${CSS.escape(solo ?? '')}"]`)
       const parts = [...(card?.querySelectorAll('.card2d-title, .card2d-stack, .port2d, .card2d-out') ?? [])].map((e) =>
         e.getBoundingClientRect(),
       )
@@ -314,11 +313,13 @@ export function useEditMode(m: EditMode) {
       // except on a phone, where one too big for the room above the sheet shrinks to fit it.
       const move = clearOf(shown, room, cover, INSPECTOR_GAP)
       const next =
-        ghost || sheet ? writable(shown, cam, room, cover, INSPECTOR_GAP, ghost ? 1 : 0) : { ...cam, x: cam.x + move.x, y: cam.y + move.y }
+        drafting || sheet
+          ? writable(shown, cam, room, cover, INSPECTOR_GAP, drafting ? 1 : 0)
+          : { ...cam, x: cam.x + move.x, y: cam.y + move.y }
       if (next.x !== cam.x || next.y !== cam.y || next.z !== cam.z) view.glide(next, 240)
     })
     return () => cancelAnimationFrame(frame)
-  }, [solo, ghost, byId, still, view, rootRef])
+  }, [solo, drafting, byId, still, view, rootRef])
 
   return { actions, variant, openDepth, enterEdit, canEdit, exitEdit, chooseStep, holdCompare, moveChosen, drawFrom }
 }

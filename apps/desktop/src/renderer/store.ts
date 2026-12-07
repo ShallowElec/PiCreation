@@ -118,6 +118,10 @@ export interface State {
   agentPrompts: readonly SentPrompt[]
   /** The prompt line to open, or to type into again, from elsewhere on the page, as / does; false once done. */
   openAgent: boolean
+  /** The prompt line is open; Escape on the canvas folds it before it lets go of the selection. */
+  agentLine: boolean
+  /** A node to select and glide to, as a row of the queue asks; null once done. */
+  showNode: string | null
   /** The add panel to open in the middle of the window, as A and the tool rail's ＋ ask; false once open. */
   openAdd: boolean
   /** What the add panel added last, newest first, by its rows' keys; its 最近 lists them. Kept until the page reloads. */
@@ -272,6 +276,8 @@ export class Store {
       agentTouched: NONE,
       agentPrompts: [],
       openAgent: false,
+      agentLine: false,
+      showNode: null,
       openAdd: false,
       recentAdds: [],
       writeText: null,

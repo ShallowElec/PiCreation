@@ -8,7 +8,7 @@ import { PROMPT, roleName, sockets, type Socket } from '@picreation/kernel/share
 import type { Draft } from '../actions'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { toScreen, toWorld, type Camera, type Point, type Rect } from './camera'
-import { cardFootprint, intersects, slot } from './geometry'
+import { CARD_CHROME, intersects, slot } from './geometry'
 import type { Tier } from './lod'
 
 /** A line as drawn: a real one between two pictures, or one that will feed the picture being drafted. */
@@ -76,8 +76,13 @@ const PORT_SNAP = 48
 const WIRE_HIT = 8
 /** World px a wire's control points stand off its ends, at least: a short wire still leaves and arrives level. */
 const BEND = 60
-/** World px under the lower media that a wire running back passes: below the prompt and controls under it. */
-const UNDER = 120
+/** World px a wire running back passes under the cards it joins, all they draw now included; and the more it drops by each time it still runs behind one. */
+const UNDER = 40
+/** How many times a wire running back drops by UNDER more to get clear of the cards it joins. */
+const DIPS = 8
+/** Points along a wire running back at which it is checked clear of the cards it joins, and world px it keeps off them. */
+const CHECKS = 64
+const CLEAR = 8
 /** Straight pieces a wire is cut into to find the pointer's distance from it. */
 const PIECES = 24
 /** Screen px between the dots that travel along a wire into a running card, and the ms each takes to move that far. */
@@ -110,19 +115,42 @@ export function wireCurve(a: Point, b: Point): Curve {
 
 /**
  * The wire from the output of the card whose media is `from` to its port for `role` on the card whose media is `to`.
- * One that runs back, into a card left of the one it leaves with the two side by side, dips under both: as an S it ran
- * behind them, and only its two ends showed, one seeming to go into another port.
+ * One that runs back, into a port left of where it leaves, loops under both cards, as low as it must to pass clear of
+ * what each draws now, `around` (title, prompt or control row): as an S it ran behind the card it feeds, its control
+ * row and its title, and only its two ends showed. Measuring what the cards draw costs a look at the page, so only a
+ * wire that runs back asks for it.
  */
-export function wireBetween(from: Rect, to: Rect, role: Socket): Curve {
+export function wireBetween(from: Rect, to: Rect, role: Socket, around: () => readonly [Rect, Rect]): Curve {
   const [a, b] = [outputPort(from), inputPort(to, role)]
-  const beside = from.y < to.y + to.h && to.y < from.y + from.h
-  if (b.x >= a.x || !beside) return wireCurve(a, b)
-  // Both control points drop by the same amount, and the curve's middle drops by three quarters of it. They stand off
-  // the ends by half as much as an S's, so the loop round the cards' outer sides stays near them.
-  const under = Math.max(from.y + from.h, to.y + to.h) + UNDER
-  const drop = ((under - (a.y + b.y) / 2) * 4) / 3
-  const d = Math.max(BEND, (a.x - b.x) * 0.25)
-  return [a, { x: a.x + d, y: a.y + drop }, { x: b.x - d, y: b.y + drop }, b]
+  if (b.x >= a.x) return wireCurve(a, b)
+  const boxes = around()
+  const lowest = Math.max(...boxes.map((r) => r.y + r.h)) + UNDER
+  // Each dip drops the loop's middle by UNDER more, to `lowest` and below, and stands its control points off the ends
+  // by as much more, so it reaches past the cards' outer sides before it rises. They start at half an S's, so the loop
+  // stays near the cards. Both control points drop by the same amount, and the curve's middle by three quarters of it.
+  const loop = (dip: number): Curve => {
+    const d = Math.max(BEND, (a.x - b.x) * 0.25) + dip * UNDER
+    const drop = ((lowest + dip * UNDER - (a.y + b.y) / 2) * 4) / 3
+    return [a, { x: a.x + d, y: a.y + drop }, { x: b.x - d, y: b.y + drop }, b]
+  }
+  for (let dip = 0; dip <= DIPS; dip++) {
+    const curve = loop(dip)
+    if (!crosses(curve, boxes)) return curve
+  }
+  // Cards that overlap leave no way round them; the shallowest loop is then the one that shows most.
+  return loop(0)
+}
+
+/**
+ * Whether curve `c` runs through any of `boxes` between its ends, or within CLEAR of one: it is checked at points
+ * along it, and the margin keeps it from cutting a box's corner between two of them.
+ */
+function crosses(c: Curve, boxes: readonly Rect[]): boolean {
+  for (let i = 1; i < CHECKS; i++) {
+    const p = along(c, i / CHECKS)
+    if (boxes.some((r) => p.x > r.x - CLEAR && p.x < r.x + r.w + CLEAR && p.y > r.y - CLEAR && p.y < r.y + r.h + CLEAR)) return true
+  }
+  return false
 }
 
 /** The point at `t` (0–1) along curve `c`. */
@@ -139,10 +167,11 @@ const LABEL_AT = [0.5, ...Array.from({ length: 15 }, (_, i) => [0.48 - i * 0.02,
 
 /**
  * Where on curve `c` its label, `pad` world px out from its middle each way, goes: the point nearest the middle where it
- * covers none of the cards on `ends`, chrome and all, so it never sits on a title or a description; else the middle.
+ * covers none of `cards`, the boxes the cards near it draw, with their ports hanging out of either side, so it sits on a
+ * stretch of the wire that shows (wires run under the cards) and never on a title or a control; else the middle.
  */
-export function labelSpot(c: Curve, ends: readonly Rect[], pad: { x: number; y: number }): Point {
-  const boxes = ends.map(cardFootprint)
+export function labelSpot(c: Curve, cards: readonly Rect[], pad: { x: number; y: number }): Point {
+  const boxes = cards.map((r) => ({ ...r, x: r.x - CARD_CHROME.left, w: r.w + CARD_CHROME.left + CARD_CHROME.right }))
   const clear = (p: Point) => !boxes.some((b) => intersects({ x: p.x - pad.x, y: p.y - pad.y, w: 2 * pad.x, h: 2 * pad.y }, b))
   return LABEL_AT.map((t) => along(c, t)).find(clear) ?? wireMiddle(c)
 }
@@ -247,6 +276,10 @@ export interface WireState {
   lines: readonly Line[]
   /** Where each node is drawn now, a dragged one included. */
   rectOf(id: string): Rect | null
+  /** The box node `id` draws now, its title and its prompt or control row with its media, as `rectOf` has it. */
+  boxOf(id: string): Rect | null
+  /** The boxes the cards draw now that may reach into world box `area`. */
+  cardsIn(area: Rect): Rect[]
   /** The selected nodes, whose wires are lit. */
   selected: ReadonlySet<string>
   /** The wire selected, lit too. */
@@ -276,6 +309,8 @@ export class Wires {
   private state: WireState = {
     lines: [],
     rectOf: () => null,
+    boxOf: () => null,
+    cardsIn: () => [],
     selected: new Set(),
     wire: null,
     drawing: () => null,
@@ -315,8 +350,13 @@ export class Wires {
     return lines.map((line) => {
       const a = rectOf(line.ends[0]) ?? line.a
       const b = line.real ? (rectOf(line.ends[1]) ?? line.b) : line.b
-      return { line, curve: wireBetween(a, b, line.role) }
+      return { line, curve: wireBetween(a, b, line.role, this.around(line.ends[0], a, line.real ? line.ends[1] : null, b)) }
     })
+  }
+
+  /** What the cards at a wire's ends, `from` on `a` and `to` (none for the draft's) on `b`, draw now. */
+  private around(from: string, a: Rect, to: string | null, b: Rect): () => readonly [Rect, Rect] {
+    return () => [this.state.boxOf(from) ?? a, (to !== null && this.state.boxOf(to)) || b]
   }
 
   private lit(line: Line): boolean {
@@ -363,16 +403,19 @@ export class Wires {
     const from = drawing && this.state.rectOf(drawing.from)
     if (drawing && from) {
       const target = drawing.target && this.state.rectOf(drawing.target)
-      const curve = target ? wireBetween(from, target, drawing.zone) : wireCurve(outputPort(from), drawing.at)
+      const curve = target
+        ? wireBetween(from, target, drawing.zone, this.around(drawing.from, from, drawing.target, target))
+        : wireCurve(outputPort(from), drawing.at)
       if (target) stroke(curve, `oklch(${tokens.lit} ${roleHue[drawing.zone]})`, 2.5)
       else stroke(curve, tokens.free, 1.5, [6, 5])
     }
     for (const { line, curve } of drawn) {
       const label = this.labels.get(line.id)
       if (!label) continue
-      const ends = line.ends.flatMap((id) => this.state.rectOf(id) ?? [])
       const pad = { x: label.offsetWidth / 2 / z, y: label.offsetHeight / 2 / z }
-      const spot = toScreen(camera, labelSpot(curve, ends, pad))
+      const box = curveBox(curve)
+      const area = { x: box.x - pad.x, y: box.y - pad.y, w: box.w + 2 * pad.x, h: box.h + 2 * pad.y }
+      const spot = toScreen(camera, labelSpot(curve, this.state.cardsIn(area), pad))
       label.style.transform = `translate(${spot.x}px, ${spot.y}px)`
     }
   }

@@ -13,7 +13,7 @@
  * (agent/PromptLine.tsx) grows along the bottom's middle. The first page of a project just imported shows what it lacks
  * (ImportNotice.tsx).
  */
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
 import { anyCanRun, money, readImage, sumCosts } from '@picreation/kernel/shared/image'
@@ -23,8 +23,7 @@ import * as act from '../actions'
 import { PromptLine } from '../agent/PromptLine'
 import { visibleAsks } from '../ask/asks'
 import { AskCard } from '../ask/AskCard'
-import { fit, toWorld } from '../canvas/camera'
-import { nodeRect } from '../canvas/geometry'
+import { toWorld } from '../canvas/camera'
 import { Mount } from '../canvas/Mount'
 import { type Navigation } from '../canvas/navigation'
 import { useView, type View } from '../canvas/view'
@@ -89,7 +88,8 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   }, [corner])
   const [carded, setCarded] = useState(false)
   const [panel, setPanel] = useState<Panel | null>(null)
-  const [agentOpen, setAgentOpen] = useState(false)
+  const agentOpen = useStore(store, (s) => s.agentLine)
+  const setAgentOpen = useCallback((open: boolean) => store.set({ agentLine: open }), [store])
   const [imported, setImported] = useState(act.importedReport)
   const runs = useStore(store, (s) => s.runs)
   const onlyLiked = useStore(store, (s) => s.onlyLiked)
@@ -104,6 +104,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   // Runs of pictures that are gone are not shown anywhere, so they are not counted either.
   const shown = [...runs.values()].filter((r) => doc.nodes[r.node])
   const active = shown.filter((r) => r.state !== 'failed').length
+  const running = shown.filter((r) => r.state === 'running').length
   const failed = shown.filter((r) => r.state === 'failed').length
   const asking = useStore(store, (s) => visibleAsks(s.asks, client).length > 0)
   const repair = useStore(store, (s) => s.plugins.plugins.some((p) => p.repair))
@@ -130,14 +131,14 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     if (!away) return
     setPanel(null)
     setAgentOpen(false)
-  }, [away])
+  }, [away, setAgentOpen])
   const openLogs = useStore(store, (s) => s.openLogs)
   useEffect(() => {
     if (!openLogs) return
     // The log is the engines place's.
     store.set({ place: ENGINE_LOGS, openLogs: false })
   }, [openLogs, store])
-  const closeAgent = useCallback(() => setAgentOpen(false), [])
+  const closeAgent = useCallback(() => setAgentOpen(false), [setAgentOpen])
   const agentField = useRef<HTMLInputElement>(null)
   const openAgent = useStore(store, (s) => s.openAgent)
   const openLine = useCallback(() => {
@@ -145,7 +146,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     setUnfolded(false)
     setPanel(null)
     setAgentOpen(true)
-  }, [])
+  }, [setAgentOpen])
   useEffect(() => {
     if (!openAgent) return
     openLine()
@@ -214,7 +215,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       on: onlyLiked,
     },
     queue: {
-      label: active ? `队列：${active} 张生成中` : failed ? `队列：${failed} 张失败` : '队列',
+      label: active ? `队列：${queueText(running, active - running)}` : failed ? `队列：${failed} 项失败` : '队列',
       icon: <icon.Queue />,
       onClick: () => toggle('queue'),
       on: panel === 'queue',
@@ -338,7 +339,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
 
   const panels = (
     <>
-      {panel === 'queue' && <QueuePanel store={store} view={view} close={close} />}
+      {panel === 'queue' && <QueuePanel store={store} close={close} />}
       {panel === 'more' && (
         <Flyout close={close}>
           {more.map((item) => (
@@ -373,6 +374,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const prompt = (
     <PromptLine
       store={store}
+      view={view}
       open={agentOpen}
       close={closeAgent}
       field={agentField}
@@ -483,18 +485,22 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
 /** The row's items that open a place, or a section of one; every other acts on the canvas. */
 const PLACE_ITEMS: ReadonlySet<string> = new Set<AppCommand>(['models', 'engines', 'plugins', 'settings', 'members', 'servers'])
 
-function QueuePanel({ store, view, close }: { store: Store; view: View; close: () => void }) {
+/**
+ * What the queue holds, counted by runs, as its panel lists them: a run of several pictures is one, and one waiting is
+ * not one being made.
+ */
+const queueText = (running: number, queued: number): string =>
+  [running && `${running} 项生成中`, queued && `${queued} 项排队中`].filter(Boolean).join('，')
+
+function QueuePanel({ store, close }: { store: Store; close: () => void }) {
   const runs = useStore(store, (s) => s.runs)
   const doc = useStore(store, (s) => s.doc)
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   const list = [...runs.values()].filter((r) => doc.nodes[r.node])
   const spent = useProjectSpent(store)
   const coming = sumCosts(list.flatMap((r) => (r.state !== 'failed' && r.cost ? [r.cost] : [])))
-  const show = (id: string) => {
-    const node = doc.nodes[id]
-    const p = readImage(node)
-    if (node && p) view.glide(fit(nodeRect(node, p), view.viewport, 200, 1.5))
-  }
+  // The canvas selects the picture once the camera is there.
+  const show = (id: string) => store.set({ showNode: id })
   return (
     <Flyout close={close} size="wide">
       <h3>队列</h3>
@@ -516,28 +522,25 @@ function QueuePanel({ store, view, close }: { store: Store; view: View; close: (
               {text}
               {r.state !== 'failed' && r.cost && <Chip tone="warn">约 {money(r.cost)}</Chip>}
             </span>
-            {r.state === 'running' && <Meter value={r.progress} progress />}
+            {/* Its action ends the row's first line, as every row's does, and the meter takes a line of its own under it. */}
             {mayRun &&
               (r.state === 'failed' ? (
                 <button onClick={() => void act.run(store, [r.node])}>重试</button>
               ) : (
                 <button onClick={() => void api.cancel(r.node)}>取消</button>
               ))}
+            {r.state === 'running' && <Meter value={r.progress} progress />}
           </div>
         )
       })}
-      {(coming.length > 0 || spent.length > 0) && (
+      {list.length > 0 && (
         <p className="library-facts spent">
-          {coming.length > 0 && (
-            <Stat label="进行中合计" mono>
-              约 {coming.map(money).join(' + ')}
-            </Stat>
-          )}
-          {spent.length > 0 && (
-            <Stat label="本项目已花费" mono>
-              {spent.map(money).join(' + ')}
-            </Stat>
-          )}
+          <Stat label="进行中合计" mono>
+            {coming.length > 0 ? `约 ${coming.map(money).join(' + ')}` : '免费'}
+          </Stat>
+          <Stat label="本项目已花费" mono>
+            {spent.length > 0 ? spent.map(money).join(' + ') : '未花费'}
+          </Stat>
         </p>
       )}
     </Flyout>
@@ -546,8 +549,22 @@ function QueuePanel({ store, view, close }: { store: Store; view: View; close: (
 
 function Toasts({ store }: { store: Store }) {
   const toasts = useToasts()
+  // A toast about the card selected, such as how to drag it out, must not hide it: where the bottom's middle is over a
+  // selected card, they show at the top instead.
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    el.classList.remove('top')
+    const at = el.getBoundingClientRect()
+    const over = [...document.querySelectorAll('.node.selected, .draft-card')].some((card) => {
+      const r = card.getBoundingClientRect()
+      return at.left < r.right && r.left < at.right && at.top < r.bottom && r.top < at.bottom
+    })
+    el.classList.toggle('top', over)
+  }, [toasts])
   return (
-    <div className="toasts" role="status">
+    <div ref={ref} className="toasts" role="status">
       {toasts.map((t) => (
         <p key={t.id}>
           <SettingsText store={store} text={t.text} />

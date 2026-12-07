@@ -245,9 +245,13 @@ export function outlierAt(model: MapModel, size: Viewport, p: Point): Outlier | 
   )
 }
 
+/** A window smaller than this either way, in px, leaves the cards too little room for the map to take a corner of it. */
+const SMALL_WINDOW = { w: 1280, h: 720 }
+
 /**
  * Whether the map is open. `auto` opens it only once the content no longer fits the window at half size: with a few
- * pictures there is nothing to find, and it would only cover the canvas.
+ * pictures there is nothing to find, and it would only cover the canvas. In a small window it stays folded into its
+ * toggle on the zoom pill.
  */
 export function mapShown(
   setting: Preferences['minimap'],
@@ -255,6 +259,7 @@ export function mapShown(
   viewport: Viewport,
 ): boolean {
   if (setting !== 'auto') return setting === 'shown'
+  if (viewport.w < SMALL_WINDOW.w || viewport.h < SMALL_WINDOW.h) return false
   const box = boundsOf([...content.pictures.map((p) => p.rect), ...content.frames.map((f) => f.box)])
   return !!box && (box.w / 2 > viewport.w || box.h / 2 > viewport.h)
 }

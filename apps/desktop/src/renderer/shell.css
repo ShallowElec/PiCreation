@@ -2089,6 +2089,12 @@ input.number {
   z-index: 90;
 }
 
+/* Over a selected card at the bottom, they show at the top instead (Corners.tsx). */
+.toasts.top {
+  top: 64px;
+  bottom: auto;
+}
+
 .toasts p {
   display: flex;
   flex-wrap: wrap;

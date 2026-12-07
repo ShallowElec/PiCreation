@@ -5,7 +5,7 @@
 import { modelBlocker, PROMPT, socketsFor, type Socket } from '@picreation/kernel/shared/image'
 import type { MediaKind } from '@picreation/plugin-api'
 import { roleHue } from '@picreation/kernel/shared/roles'
-import { useCallback, useLayoutEffect, useRef, useSyncExternalStore, type CSSProperties } from 'react'
+import { useCallback, useLayoutEffect, useRef, useSyncExternalStore, type CSSProperties, type PointerEvent } from 'react'
 import { Models, Pick, Plus, Unlink } from '../icons'
 import { useStore, type Store } from '../store'
 import { inside } from './AddPanel'
@@ -25,6 +25,26 @@ function PortTitle({ role }: { role: Socket }) {
       {role === PROMPT && <small>作为提示词</small>}
     </>
   )
+}
+
+/**
+ * Where the name tag of the port the pointer comes onto slides out: left of it, unless another card is drawn there, as a
+ * card feeding it from close by is; then right, over the port's own card, rather than over a card it does not belong to.
+ */
+function placeTag(e: PointerEvent<HTMLElement>) {
+  const port = e.currentTarget
+  port.classList.remove('right')
+  const tag = port.querySelector('.port2d-tag')?.getBoundingClientRect()
+  if (!tag?.width) return
+  const own = port.closest('.card2d')
+  const y = tag.top + tag.height / 2
+  const covered = [tag.left + 1, tag.left + tag.width / 2].some((x) =>
+    document.elementsFromPoint(x, y).some((el) => {
+      const card = el.closest('.card2d')
+      return card !== null && card !== own
+    }),
+  )
+  port.classList.toggle('right', covered)
 }
 
 /**
@@ -74,14 +94,21 @@ export function InputPorts({
     if (edges.length)
       return (
         // Pressed, the port picks up the end of its last line, to take it to another port or off into empty canvas.
-        <span key={role} className={className} style={style} data-edge-end={edges.at(-1)}>
+        <span key={role} className={className} style={style} data-edge-end={edges.at(-1)} onPointerEnter={placeTag}>
           {portName[role][0]}
           {edges.length > 1 && <sup>{edges.length}</sup>}
           {tag}
         </span>
       )
     return (
-      <button key={role} className={className} style={style} data-port-in={role} aria-label={`${portName[role]}：未连接`}>
+      <button
+        key={role}
+        className={className}
+        style={style}
+        data-port-in={role}
+        aria-label={`${portName[role]}：未连接`}
+        onPointerEnter={placeTag}
+      >
         {portName[role][0]}
         {tag}
       </button>

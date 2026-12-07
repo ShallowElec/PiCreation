@@ -66,6 +66,8 @@ it('the label of the wire selected shows the role it was changed to', async () =
     wires.set({
       lines: [line(role)],
       rectOf: () => RECT,
+      boxOf: () => RECT,
+      cardsIn: () => [],
       selected: new Set(),
       wire: 'e',
       drawing: () => null,

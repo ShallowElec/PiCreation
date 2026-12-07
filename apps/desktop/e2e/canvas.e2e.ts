@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, type Page, type Route } from '@playwright/test'
-import { cameraOf, draftAt, hoverWire, launch, makePicture, media, newHome, node, test, TWO_RUNS } from './app'
+import { cameraOf, draftAt, hoverWire, launch, makePicture, media, newHome, node, stillCamera, test, TWO_RUNS } from './app'
 
 /** The backends that look for an engine on this machine or ask the network, which a first run in a test turns off. */
 const PROBING = [
@@ -198,6 +198,32 @@ test('double-clicking empty canvas drops an empty picture card to write and make
     await card.getByRole('button', { name: '放弃 Esc' }).click()
     await expect(card).toHaveCount(0)
     await expect(window.locator('.node')).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('a picture card made by double-click by the bottom-right corner comes wholly into the canvas, clear of the zoom pill', async () => {
+  const home = newHome()
+  mkdirSync(join(home, 'user-data'))
+  writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: PROBING }))
+  const app = await launch(home, { PICREATION_FAKE_BACKEND: '' })
+  try {
+    const window = await app.firstWindow()
+    await draftAt(window, [0.8, 0.88])
+    const card = window.locator('.draft-card')
+    await expect(card).toBeVisible()
+    await stillCamera(window)
+    const [box, pill, size] = [
+      await card.locator('.card2d-stack').boundingBox(),
+      await window.locator('.zoom-cluster').boundingBox(),
+      await window.evaluate(() => ({ w: innerWidth, h: innerHeight })),
+    ]
+    if (!box || !pill) throw new Error('no card or no zoom pill')
+    const inside = box.x >= 0 && box.y >= 0 && box.x + box.width <= size.w && box.y + box.height <= size.h
+    const underPill =
+      box.x < pill.x + pill.width && pill.x < box.x + box.width && box.y < pill.y + pill.height && pill.y < box.y + box.height
+    expect({ inside, underPill }).toEqual({ inside: true, underPill: false })
   } finally {
     await app.close()
   }

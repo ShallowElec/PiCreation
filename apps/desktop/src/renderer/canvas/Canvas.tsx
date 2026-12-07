@@ -17,7 +17,7 @@ import { quietSparkles } from '../sparkle'
 import { useEditSteps, useKeymap, useWhenContext } from '../registry'
 import { useNarrow } from '../narrow'
 import { holds, useStore, type Store } from '../store'
-import { PERSPECTIVE, toScreen, toWorld, type Point, type Rect } from './camera'
+import { fit, PERSPECTIVE, toScreen, toWorld, type Point, type Rect } from './camera'
 import { focusState, HISTORY } from './focus'
 import { FocusBar, FocusScene, focusKeysOf, useFocusView } from './FocusScene'
 import { bounds, CARD_CHROME, intersects } from './geometry'
@@ -62,6 +62,8 @@ import { inputPort, lines, Wires } from './wires'
 const NO_FLOW: ReadonlySet<string> = new Set()
 /** What the first picture is suggested to be, ready to send with Enter or change. */
 const FIRST_PROMPT = '黄昏时分海边的灯塔，温暖的光线'
+/** World px past its media that a card's title row, at its tallest (compact), and its prompt reach. */
+const CARD_REACH = 2 * CARD_CHROME.top
 /** Screen px the selection toolbar keeps off the window's edges, which the tool rail and the top and bottom bars hold. */
 const TOOLBAR_EDGE = { left: 64, top: 56, side: 8, bottom: 56 }
 /** Zoom `z` rounded to half steps, so what follows it changes only every half step, not on every frame of a zoom. */
@@ -410,6 +412,16 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     adding.add({ x: w / 2 - PANEL.w / 2, y: h / 2 - PANEL.h / 2 }, { from: 'canvas' }, center())
   })
 
+  // A row of the queue asks for its picture: the camera flies there and, once it is, the picture is selected, so the
+  // selection does not move the camera on again from wherever the flight had got to.
+  const showAsked = useStore(store, (s) => s.showNode)
+  useEffect(() => {
+    if (!showAsked) return
+    store.set({ showNode: null })
+    const rect = byId.get(showAsked)?.rect
+    if (rect) void view.fly(fit(rect, view.viewport, 200, 1.5), 320).then((arrived) => arrived && setSelection(new Set([showAsked])))
+  }, [showAsked, store, byId, view, setSelection])
+
   const pointerHandlers = usePointerGestures({
     state: gestureState,
     store,
@@ -439,6 +451,12 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   // A wire being drawn moves outside React; the ground draws it again with every move.
   useEffect(() => gestureState.subscribe(() => gestureRef.current?.kind === 'link' && wires.changed()), [gestureState, gestureRef, wires])
 
+  // The box a card on media `rect` draws at its tier, and that box as drawn now, measured on the page.
+  const cardAt = (id: string, rect: Rect | null) => rect && cardBox(rect, tiers.of(id) ?? 'full')
+  const drawnAt = (id: string, rect: Rect | null) => {
+    const el = worldRef.current?.querySelector<HTMLElement>(`[data-node="${CSS.escape(id)}"]`) ?? null
+    return rect && drawnBox(el, rect, tiers.of(id) ?? 'full')
+  }
   // The world's layers draw things where the document has them; the glide shifts what moves (usePositionGlide).
   const edges = lines(doc, hidden, restOf, draft, ghost)
   // What runs flows along the wires into it, standing still while the GPU here is busy or motion is off.
@@ -450,6 +468,12 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     wires.set({
       lines: wiresShown ? edges : [],
       rectOf,
+      boxOf: (id) => drawnAt(id, rectOf(id)),
+      // A card draws its title and prompt round its media, a selected one its control row too, which is measured.
+      cardsIn: (area) =>
+        [...new Set([...index.query({ x: area.x, y: area.y - CARD_REACH, w: area.w, h: area.h + 2 * CARD_REACH }), ...selected])].flatMap(
+          (id) => (hidden.has(id) ? [] : ((selected.has(id) ? drawnAt(id, rectOf(id)) : cardAt(id, rectOf(id))) ?? [])),
+        ),
       selected,
       wire: edgeSelected,
       drawing: () => (gestureRef.current?.kind === 'link' ? gestureRef.current : null),
@@ -464,17 +488,22 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const pictures = [...selected].filter((id) => byId.has(id) && !hidden.has(id))
   const frame = soloFrame ? frameById.get(soloFrame) : undefined
   const members = frame ? membersOfFrame(frame.node.id).filter((m) => byId.has(m)) : []
-  const cardOf = (id: string) => {
-    const rect = restOf(id)
-    return rect && cardBox(rect, tiers.of(id) ?? 'full')
-  }
+  const cardOf = (id: string) => cardAt(id, restOf(id))
   // The toolbar goes below a card whose top has no room, so it measures the card's control row, which a selected one shows.
-  const drawnOf = (id: string) => {
-    const rect = restOf(id)
-    const el = worldRef.current?.querySelector<HTMLElement>(`[data-node="${CSS.escape(id)}"]`) ?? null
-    return rect && drawnBox(el, rect, tiers.of(id) ?? 'full')
+  const drawnOf = (id: string) => drawnAt(id, restOf(id))
+  // The minimap and the zoom pill hold the bottom-right corner, over the canvas: the toolbar keeps off them as off a card.
+  const cornerChrome = (): Rect[] => {
+    const root = rootRef.current
+    if (!root) return []
+    const at = root.getBoundingClientRect()
+    return [...root.querySelectorAll('.minimap.open .minimap-map, .zoom-cluster')].map((el) => {
+      const r = el.getBoundingClientRect()
+      const corner = toWorld(view.camera, { x: r.left - at.left, y: r.top - at.top })
+      return { ...corner, w: r.width / view.camera.z, h: r.height / view.camera.z }
+    })
   }
-  // The cards the toolbar could cover near world box `near`; the index has their media, which their chrome reaches past.
+  // The cards the toolbar could cover near world box `near`, whose media the index has, which their chrome reaches past;
+  // and the chrome in the corner.
   const othersNear = (near: Rect) =>
     index
       .query({
@@ -484,6 +513,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         h: near.h + CARD_CHROME.top + CARD_CHROME.bottom,
       })
       .flatMap((id) => (selected.has(id) || hidden.has(id) ? [] : (cardOf(id) ?? [])))
+      .concat(cornerChrome())
   // The toolbar stays in reach: right of the tool rail, under the top bar, above the bottom one and clear of the inspector.
   const toolbarRoom = (): Rect => {
     const { w, h } = view.viewport

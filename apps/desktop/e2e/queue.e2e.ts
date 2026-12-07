@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test'
-import { launch, makePicture, test } from './app'
+import { draftAt, launch, makePicture, test } from './app'
 
 /** A minute a sampling step: no run in these tests ends by itself, so whatever leaves the queue was cancelled. */
 const SLOW = { PICREATION_MOCK_STEP_MS: '60000' }
@@ -77,6 +77,28 @@ test('cancelling the running picture stops it', async () => {
     // A running picture leaves the queue only once the backend has stopped and answered.
     await expect(window.getByText('队列为空')).toBeVisible()
     await expect(runButton(window, '雾中灯塔')).toHaveText(/^生成/)
+  } finally {
+    await app.close()
+  }
+})
+
+test('the queue counts runs as its rows do, and a row selects its picture as the camera goes there', async () => {
+  const app = await launch(undefined, SLOW)
+  try {
+    const window = await app.firstWindow()
+    // One run of four pictures going and one waiting: the queue counts the runs, as its rows do.
+    await draftAt(window, [0.3, 0.3])
+    const draft = window.locator('.draft-card')
+    for (let i = 0; i < 3; i++) await draft.getByRole('button', { name: '多一张' }).click()
+    await draft.locator('.card2d-field').fill('雾中灯塔')
+    await draft.locator('.card2d-field').press('Enter')
+    await expect(draft).toHaveCount(0)
+    await makePicture(window, [0.7, 0.3], '海边的小屋')
+    const queue = window.getByRole('button', { name: /^队列/ })
+    await expect(queue).toHaveAttribute('aria-label', '队列：1 项生成中，1 项排队中')
+    await openQueue(window)
+    await window.getByRole('button', { name: '雾中灯塔', exact: true }).click()
+    await expect(window.locator('.node.selected')).toContainText('雾中灯塔')
   } finally {
     await app.close()
   }

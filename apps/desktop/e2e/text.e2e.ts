@@ -76,3 +76,26 @@ test('a text added from the add panel takes what is typed next, not the canvas�
     await app.close()
   }
 })
+
+test('the name of a port fed by a text just left of it slides out clear of the text', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.3], '雾中灯塔')
+    const lighthouse = node(window, '雾中灯塔')
+    await lighthouse.locator('[data-port-in="prompt"]').click()
+    await window.getByRole('button', { name: '新建文本' }).click()
+    const text = window.locator('.card2d.text')
+    await expect(lighthouse.locator('.port2d.connected')).toHaveCount(1)
+    await window.keyboard.press('Escape')
+    await lighthouse.locator('.port2d.connected').hover()
+    const tag = await lighthouse.locator('.port2d.connected .port2d-tag').boundingBox()
+    const boxes = [await text.locator('.card2d-box').boundingBox(), await text.locator('.card2d-out').boundingBox()]
+    const over = boxes.filter(
+      (b) => tag && b && tag.x < b.x + b.width && b.x < tag.x + tag.width && tag.y < b.y + b.height && b.y < tag.y + tag.height,
+    )
+    expect({ shown: tag !== null, over }).toEqual({ shown: true, over: [] })
+  } finally {
+    await app.close()
+  }
+})

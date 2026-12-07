@@ -7,8 +7,13 @@
  * dismissed. With no provider logged in, the line says so and leads to the Agent settings.
  */
 import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import type { ProjectDocument } from '@picreation/core'
+import { readImage } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { api, client } from '../bridge'
+import { toScreen, type Rect } from '../canvas/camera'
+import { bounds, CARD_ROOM, cardFootprint, cardRoom, nodeRect, writable } from '../canvas/geometry'
+import type { View } from '../canvas/view'
 import { isEnter } from '../keys'
 import { duration } from '../motion'
 import { placeAt } from '../places/places'
@@ -18,15 +23,53 @@ import { ReceiptCard } from './Receipt'
 import { shownReceipt, spendTexts, walk } from './receiptText'
 
 const GROW = { duration: 300, easing: 'cubic-bezier(.22,.8,.24,1)' }
+/** Screen px the pictures a turn made keep from its receipt and the line as they are brought into sight. */
+const RECEIPT_GAP = 16
+
+/**
+ * Brings the pictures of `ids`, their titles, prompts and ports included, into sight in `view`: all of them where the
+ * room a selected card is brought into has space, clear of `cover` (the receipt and the line under it, on screen) and
+ * of the inspector; zoomed out as far as they need to fit, and not moved at all when they are already in sight.
+ */
+function bringIntoSight(view: View, ids: readonly string[], doc: ProjectDocument, cover: Rect | undefined) {
+  const box = bounds(
+    ids.flatMap((id) => {
+      const node = doc.nodes[id]
+      const p = readImage(node)
+      return node && p ? [cardFootprint(nodeRect(node, p))] : []
+    }),
+  )
+  const canvas = document.querySelector<HTMLElement>('.canvas')
+  if (!box || !canvas) return
+  const at = canvas.getBoundingClientRect()
+  const panel = canvas.querySelector<HTMLElement>(':scope > .inspector')
+  const cam = view.camera
+  const corner = toScreen(cam, box)
+  const right = panel ? view.viewport.w - panel.offsetLeft + RECEIPT_GAP : CARD_ROOM.right
+  const floor = Math.max(CARD_ROOM.bottom, view.insets.bottomRight.h + 12)
+  const room = cardRoom(view.viewport, { ...CARD_ROOM, right }, floor, null)
+  const receipt = cover && { ...cover, x: cover.x - at.x, y: cover.y - at.y }
+  const next = writable({ ...corner, w: box.w * cam.z, h: box.h * cam.z }, cam, room, receipt ?? null, RECEIPT_GAP, 0)
+  if (next.x !== cam.x || next.y !== cam.y || next.z !== cam.z) view.glide(next, 360)
+}
+
+/** The screen box of the line and the receipt above it, which stands outside the line's own box. */
+function docked(): Rect | undefined {
+  const parts = [...document.querySelectorAll('.agent-dock, .agent-dock .flyout.receipt')].map((el) => el.getBoundingClientRect())
+  return bounds(parts.map((r) => ({ x: r.left, y: r.top, w: r.width, h: r.height }))) ?? undefined
+}
 
 export function PromptLine({
   store,
+  view,
   open,
   close,
   field,
   covered,
 }: {
   store: Store
+  /** The canvas's camera, which brings what a turn made into sight once it ends. */
+  view: View
   open: boolean
   close(): void
   /** The field, which / puts the keys back in while the line is open. */
@@ -49,10 +92,28 @@ export function PromptLine({
   const signedOut = agent !== null && !agent.providers.some((p) => p.loggedIn !== null)
   const text = at >= 0 ? (prompts[at]?.text ?? '') : draft
 
+  // What the document held as this page sent its prompt, and the turn that took it. Once the turn's receipt is in and
+  // the document holds what the receipt counts as made, the camera brings that into sight above the receipt, which is
+  // laid out by then. A turn may end before this page ever hears it run, so the receipt is what is waited for.
+  const before = useRef<{ nodes: ReadonlySet<string>; turn?: string } | null>(null)
+  const doc = useStore(store, (s) => s.doc)
+  useLayoutEffect(() => {
+    const was = before.current
+    const ended = was?.turn !== undefined && !running && agent?.receipts.find((r) => r.turn === was.turn)
+    if (!was || !ended) return
+    const made = Object.keys(doc.nodes).filter((id) => !was.nodes.has(id))
+    if (made.length < ended.counts.created) return
+    before.current = null
+    if (made.length) bringIntoSight(view, made, doc, docked())
+  }, [agent, running, doc, prompts, view])
+
   const send = () => {
     const words = text.trim()
     if (!words) return
+    const sent = { nodes: new Set(Object.keys(store.state.doc.nodes)) }
+    before.current = sent
     api.agentPrompt(words).then(({ turn }) => {
+      if (before.current === sent) before.current = { ...sent, turn }
       store.set({ agentPrompts: [{ turn, text: words }, ...store.state.agentPrompts] })
       setDraft('')
       setAt(-1)
