@@ -1,12 +1,15 @@
 import type { Actor, NodeRecord, Outcome } from '@picreation/core'
 import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, type ImageParams } from '@picreation/kernel/shared/image'
+import { intersects } from '@picreation/kernel/shared/layout'
 import type { Step } from '@picreation/kernel/shared/steps'
+import { TEXT_BOX } from '@picreation/kernel/shared/text'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { Store } from '../store'
 import { toast } from '../toast'
 import { connect, latestPrompt, setRecipe, setSteps } from './commands'
+import { createText } from './text'
 
 vi.mock(import('../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
 
@@ -125,4 +128,13 @@ it('says why the kernel refused steps whose settings do not fit, in its words', 
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: false, code: 'invalid_args', message, rev: 1 })
   await setSteps(store, 'p', [step('bad')])
   expect(toast).toHaveBeenCalledWith(message)
+})
+
+it('adds a text asked for over a picture clear of it, so its port does not land on the picture’s', async () => {
+  const session = { document: { nodes: { p: picture('a cat') }, edges: {} }, rev: 1, runs: [] }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { id: 't' }, rev: 2 })
+  await createText(store, { x: 0, y: 128 })
+  const { position } = (execute.mock.calls[0]?.[0] as { args: { position: { x: number; y: number } } }).args
+  expect(intersects({ ...position, ...TEXT_BOX }, { x: 0, y: 0, w: 256, h: 256 })).toBe(false)
 })

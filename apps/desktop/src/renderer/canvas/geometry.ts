@@ -9,6 +9,8 @@ export {
   aligned,
   besides,
   bounds,
+  CARD_CHROME,
+  cardFootprint,
   cardRect,
   distributed,
   intersects,
@@ -50,6 +52,22 @@ export function clearOf(card: Rect, room: Rect, cover: Rect | null, gap: number)
   ].filter((w) => into(at.x + w.x, at.w, room.x, room.x + room.w) === 0 && into(at.y + w.y, at.h, room.y, room.y + room.h) === 0)
   const [least] = ways.sort((a, b) => Math.abs(a.x) + Math.abs(a.y) - Math.abs(b.x) - Math.abs(b.y))
   return least ? { x: x + least.x, y: y + least.y } : { x, y }
+}
+
+/**
+ * Where the selection toolbar, `size` on screen, goes for a selection drawn at `box` on screen: centred `gap` above it,
+ * or `gap` below it when above leaves `room` or covers one of `others`, the other cards on screen, and below does
+ * neither. Either way it is kept inside `room`, over the selection if it must, so its actions are always in reach.
+ * Returns its top-left corner.
+ */
+export function toolbarSpot(box: Rect, size: { w: number; h: number }, room: Rect, others: Rect[], gap: number): Point {
+  const x = box.x + box.w / 2 - size.w / 2
+  const above = { x, y: box.y - gap - size.h }
+  const below = { x, y: box.y + box.h + gap }
+  const fits = (p: Point) => p.y >= room.y && p.y + size.h <= room.y + room.h && !others.some((o) => intersects({ ...p, ...size }, o))
+  const at = fits(above) || !fits(below) ? above : below
+  const within = (v: number, from: number, to: number) => Math.max(from, Math.min(v, to))
+  return { x: within(at.x, room.x, room.x + room.w - size.w), y: within(at.y, room.y, room.y + room.h - size.h) }
 }
 
 /** The least height, in px, worth bringing a card to above a phone's sheet: less would shrink it to a speck. */

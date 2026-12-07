@@ -12,6 +12,7 @@ import { OWNER } from '../auth'
 import type { Contribution } from '../shared/api'
 import { FRAME, frameAround, readFrame } from '../shared/frame'
 import {
+  cardRects,
   connectBlocker,
   currentResult,
   fitChange,
@@ -112,14 +113,6 @@ export function pictureOf(ctx: ToolContext, id: string): ImageParams {
   const p = readImage(ctx.session.bus.document.nodes[id])
   if (!p) throw new KernelError('invalid', `${handleOf(ctx, id)} is not a picture.`)
   return p
-}
-
-/** Where every picture on the canvas is, so new ones are placed clear of them, as on the page. */
-function pictureRects(doc: ProjectDocument) {
-  return Object.values(doc.nodes).flatMap((n) => {
-    const p = readImage(n)
-    return p ? [nodeRect(n, p)] : []
-  })
 }
 
 /**
@@ -470,7 +463,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
    */
   function place(ctx: ToolContext, sizes: { w: number; h: number }[], beside: string[] | undefined) {
     const doc = ctx.session.bus.document
-    const taken = pictureRects(doc)
+    const taken = cardRects(doc)
     const near = beside?.map((id) => nodeRect(doc.nodes[id]!, pictureOf(ctx, id)))
     const page = (ctx.client === undefined ? undefined : views.of(ctx.client)) ?? views.active()
     if (page && !near) {

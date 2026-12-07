@@ -253,6 +253,8 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
         const ungroup = [...selected].filter((i) => frameById.has(i))
         if (ungroup.length) void act.remove(ungroup)
       },
+      toFront: () => selected.size && void act.reorder([...selected], 'front'),
+      toBack: () => selected.size && void act.reorder([...selected], 'back'),
       selectAll: () => setSelection(new Set([...items, ...cards].map((i) => i.node.id))),
       fitAll: () => navigation.fitAll(),
       fitSelection: () => navigation.fitSelection(),

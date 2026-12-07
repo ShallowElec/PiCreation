@@ -262,6 +262,17 @@ describe('edit tools', () => {
     expect(Math.abs(a!.x - b!.x) >= 260 || Math.abs(a!.y - b!.y) >= 260).toBe(true)
   })
 
+  it('places a new picture clear of a text in the middle of the view, as the page places one', async () => {
+    const { call, user, views } = await setup()
+    views.report('tab', view(0, 0))
+    const text = { x: 640, y: 370, w: 320, h: 160 }
+    user('node.create', { type: TEXT, position: { x: text.x, y: text.y }, params: { name: '文本 1', text: '灯塔' } })
+    await call('create_pictures', { pictures: [{ prompt: '海浪' }] })
+    const [made] = pictureIds()
+    const at = doc().nodes[made!]!.position
+    expect(at.x + 320 <= text.x || at.x >= text.x + text.w || at.y + 240 <= text.y || at.y >= text.y + text.h).toBe(true)
+  })
+
   it.each([
     ['the picture someone changed since', 'p1', true],
     ['another picture', 'p2', false],

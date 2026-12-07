@@ -290,6 +290,8 @@ export interface MenuEntry {
   picked?: boolean
   disabled?: string
   run(): void
+  /** Dragging the entry starts this in place of the page's own drag (MenuAction's `onDrag`). */
+  drag?: () => void
 }
 
 /** A right-click menu at `at` on the canvas whose size is `room`: it closes as an entry is picked, or on Escape. */
@@ -329,6 +331,13 @@ export function ContextMenu({
             onClick={() => {
               close()
               e.run()
+            }}
+            draggable={!!e.drag}
+            onDragStart={(event) => {
+              if (!e.drag) return
+              event.preventDefault()
+              e.drag()
+              close()
             }}
           >
             <span>{e.label}</span>

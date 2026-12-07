@@ -1,6 +1,15 @@
 /** Sending commands to the kernel and saying what went wrong, plus the graph edits that are one command each. */
 import type { Actor, Outcome, ProjectDocument, Undone } from '@picreation/core'
-import { connectBlocker, nameFromPrompt, OUT, readImage, replacedLine, type Recipe, type Socket } from '@picreation/kernel/shared/image'
+import {
+  cardRects,
+  connectBlocker,
+  nameFromPrompt,
+  OUT,
+  readImage,
+  replacedLine,
+  type Recipe,
+  type Socket,
+} from '@picreation/kernel/shared/image'
 import { readText, TEXT_OUT } from '@picreation/kernel/shared/text'
 import type { Preferences, Settings } from '@picreation/kernel/shared/api'
 import type { Presence } from '@picreation/kernel/shared/auth'
@@ -242,7 +251,7 @@ export async function setRecipes(store: Store, changes: { id: string; recipe: Re
 }
 
 /**
- * Pastes copied pictures centred on `at`, as one undoable step; pictures copied from another project bring their files
+ * Pastes copied pictures centred on `at`, or the nearest place there clear of the cards on the canvas, as one undoable step; pictures copied from another project bring their files
  * over first. Returns the new pictures' ids.
  */
 export async function paste(store: Store, copied: Copied, at: { x: number; y: number }): Promise<string[]> {
@@ -254,7 +263,7 @@ export async function paste(store: Store, copied: Copied, at: { x: number; y: nu
     if (missing === null) return []
     if (missing.length) toast(`有 ${missing.length} 张图在原来的项目里找不到了，粘贴过来会是空的`)
   }
-  const outcome = await send('canvas.paste', { nodes: placed(copied, at), edges: copied.edges })
+  const outcome = await send('canvas.paste', { nodes: placed(copied, at, cardRects(store.state.doc)), edges: copied.edges })
   return outcome.ok ? ((outcome.result as { ids: string[] }).ids ?? []) : []
 }
 

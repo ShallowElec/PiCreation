@@ -9,6 +9,9 @@ import type { BackendCatalog, Capability, Choice, Cost, MediaKind, ModelChoice, 
 import type { FieldTitles } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
 import type { BackendInfo, BackendSummary, Offers } from './api'
+import { readFrame } from './frame'
+import { cardRect } from './layout'
+import { VIEW } from './savedView'
 import { chain, costSchema, outputSchema, shown, stepSchema, type Link, type Output } from './steps'
 import { readText, type TextParams } from './text'
 
@@ -292,6 +295,18 @@ export function nodeRect(node: NodeRecord, p: ImageParams): { x: number; y: numb
   const result = shownResult(p)
   const aspect = result ? result.height / result.width : p.recipe ? p.recipe.height / p.recipe.width : 0.75
   return { x: node.position.x, y: node.position.y, w: p.size, h: p.size * aspect }
+}
+
+/**
+ * Where the cards on the canvas are, pictures, texts and other nodes' cards, so new ones, the page's and agents' alike,
+ * are placed clear of them. Frames are left out, as pictures are put into them, and saved views, which are not drawn.
+ */
+export function cardRects(doc: ProjectDocument): { x: number; y: number; w: number; h: number }[] {
+  return Object.values(doc.nodes).flatMap((n) => {
+    const p = readImage(n)
+    if (p) return [nodeRect(n, p)]
+    return readFrame(n) || n.type === VIEW ? [] : [cardRect(n)]
+  })
 }
 
 /** Every edge arriving at a node, with its role. Edges whose port is not a role are not inputs. */

@@ -52,6 +52,8 @@ export const APP_COMMANDS = [
   { id: 'selectAll', title: '选中全部图片', category: '图片', effect: 'read' },
   { id: 'group', title: '编组所选图片', category: '图片', effect: 'edit', when: 'scope.edit' },
   { id: 'ungroup', title: '取消编组', category: '图片', effect: 'destructive', when: 'scope.edit' },
+  { id: 'toFront', title: '置于顶层', category: '图片', effect: 'edit', when: 'scope.edit' },
+  { id: 'toBack', title: '置于底层', category: '图片', effect: 'edit', when: 'scope.edit' },
   { id: 'remove', title: '删除所选图片或连线', category: '图片', effect: 'destructive', when: 'scope.edit' },
   { id: 'undo', title: '撤销', category: '图片', effect: 'edit', when: 'scope.edit' },
   { id: 'redo', title: '重做', category: '图片', effect: 'edit', when: 'scope.edit' },
@@ -139,6 +141,9 @@ export const APP_KEYBINDINGS = [
   bind('selectAll', ['Mod+A'], 'canvas'),
   bind('group', ['Mod+G'], 'canvas'),
   bind('ungroup', ['Shift+Mod+G'], 'canvas'),
+  // Brackets, as design tools stack with them; the edit view's bare ones move a step instead.
+  bind('toFront', ['Mod+]'], 'selection'),
+  bind('toBack', ['Mod+['], 'selection'),
   bind('remove', ['Delete', 'Backspace'], 'canvas'),
   bind('undo', ['Mod+Z'], 'canvas || depth'),
   bind('redo', ['Shift+Mod+Z', 'Mod+Y'], 'canvas || depth'),

@@ -19,6 +19,7 @@ import {
   type Freshness,
   type ImageParams,
 } from '@picreation/kernel/shared/image'
+import { CARD_CHROME } from '@picreation/kernel/shared/layout'
 import { pluginOf } from '@picreation/kernel/shared/nodeTypes'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { readText } from '@picreation/kernel/shared/text'
@@ -55,10 +56,11 @@ import { InputPorts } from './Ports'
 import type { Pulse } from './view'
 import { readInputs } from './wires'
 
-/** World px above a card's media that its title row takes at `full`: the row, 20, and the gap under it, 8. */
-const TITLE_ROW = 28
-/** World px under a card's media that its prompt takes at `full`: one 20 px line and its padding. */
-const PROMPT_ROW = 40
+/**
+ * World px above a card's media that its title row takes at `full`, the row, 20, and the gap under it, 8; and under it
+ * that its prompt takes, one 20 px line and its padding. New cards are placed clear of the others by these.
+ */
+const { top: TITLE_ROW, bottom: PROMPT_ROW } = CARD_CHROME
 /** World px around a card's box that its outline, port and the results peeking out behind it reach into. */
 const REACH = { x: 30, y: 10 }
 
@@ -67,6 +69,15 @@ export function cardBox(rect: Rect, tier: Tier): Rect {
   const above = tier === 'full' ? TITLE_ROW : tier === 'compact' ? 2 * TITLE_ROW : 0
   const below = tier === 'full' ? PROMPT_ROW : 0
   return { x: rect.x, y: rect.y - above, w: rect.w, h: rect.h + above + below }
+}
+
+/**
+ * The world box card `el`, at `tier` with its media on `rect`, takes with all it draws now: a selected or hovered card's
+ * control row grows it past `cardBox`. Its height is measured, which a transform does not change.
+ */
+export function drawnBox(el: HTMLElement | null, rect: Rect, tier: Tier): Rect {
+  const box = cardBox(rect, tier)
+  return el ? { ...box, h: Math.max(box.h, el.offsetHeight - 2 * REACH.y) } : box
 }
 
 /**
@@ -625,6 +636,12 @@ export const TextCard = memo(function TextCard({
     >
       {near && <TitleRow icon={<TextGlyph />} name={text.name} />}
       <div className="card2d-box" style={{ height: rect.h }}>
+        {/* Too far to read its words, it shows what it is, as a picture shows its thumbnail. */}
+        {(tier === 'compact' || tier === 'block') && (
+          <span className="card2d-kind" role="img" aria-label={text.name}>
+            <TextGlyph />
+          </span>
+        )}
         {tier === 'full' && (
           <div className="card2d-words">
             {/* As a picture's prompt, a field only on the card selected; the others are plain text. */}

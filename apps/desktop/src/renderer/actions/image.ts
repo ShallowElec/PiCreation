@@ -5,6 +5,7 @@
 import type { ProjectDocument } from '@picreation/core'
 import {
   canMake,
+  cardRects,
   fitChange,
   fitRecipe,
   IMAGE,
@@ -27,8 +28,7 @@ import type { Cell } from '@picreation/kernel/shared/sweep'
 import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import type { DraggedModel } from '../canvas/incoming'
-import { besides, cardRect, nodeRect } from '../canvas/geometry'
-import { onCanvas } from '../canvas/nodeTypes'
+import { besides, nodeRect } from '../canvas/geometry'
 import type { Store } from '../store'
 import { connect, createdId, failed, send, setRecipe } from './commands'
 
@@ -100,18 +100,8 @@ export async function createPicture(store: Store, draft: Draft, start: boolean):
   return id
 }
 
-/**
- * Where the cards on the canvas are, pictures, texts and other nodes' cards, so new ones can be placed clear of them.
- * Frames are left out, as pictures are put into them, and saved views, which are not drawn.
- */
-export function allRects(store: Store) {
-  const { doc } = store.state
-  return Object.values(doc.nodes).flatMap((n) => {
-    const p = readImage(n)
-    if (p) return [nodeRect(n, p)]
-    return readFrame(n) || !onCanvas(n.type) ? [] : [cardRect(n)]
-  })
-}
+/** Where the cards on the canvas are, so new ones can be placed clear of them (`cardRects`). */
+export const allRects = (store: Store) => cardRects(store.state.doc)
 
 /** Makes another picture from the same recipe with a fresh seed, beside the original, and starts it. */
 export async function createVariant(store: Store, id: string): Promise<string | null> {

@@ -5,8 +5,8 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import { ASSET_ID, promptSource, readImage, runRecipe } from '@picreation/kernel/shared/image'
-import type { Point } from './camera'
-import { bounds, nodeRect } from './geometry'
+import type { Point, Rect } from './camera'
+import { bounds, cardRect, clearSpot, nodeRect } from './geometry'
 
 export interface Copied {
   kind: 'picreation/pictures'
@@ -47,15 +47,20 @@ export function readCopied(text: string): Copied | null {
   }
 }
 
-/** The copied pictures moved so that together they are centred on `at`, keeping their places to one another. */
-export function placed(copied: Copied, at: Point): Copied['nodes'] {
-  const rects = copied.nodes.flatMap((n) => {
-    const p = readImage({ id: n.key, type: n.type, position: n.position, params: n.params as never })
-    return p ? [nodeRect({ id: n.key, type: n.type, position: n.position, params: n.params as never }, p)] : []
+/**
+ * The copied pictures moved so that together they are centred on `at`, or on the nearest place there clear of the cards
+ * at `others` (`clearSpot`), keeping their places to one another: pasting twice in one place does not stack the copies.
+ */
+export function placed(copied: Copied, at: Point, others: Rect[]): Copied['nodes'] {
+  const rects = copied.nodes.map((n) => {
+    const node = { id: n.key, type: n.type, position: n.position, params: n.params as never }
+    const p = readImage(node)
+    return p ? nodeRect(node, p) : cardRect(node)
   })
   const box = bounds(rects) ?? { x: at.x, y: at.y, w: 0, h: 0 }
-  const dx = at.x - (box.x + box.w / 2)
-  const dy = at.y - (box.y + box.h / 2)
+  const middle = clearSpot(at, box, others)
+  const dx = middle.x - (box.x + box.w / 2)
+  const dy = middle.y - (box.y + box.h / 2)
   return copied.nodes.map((n) => ({ ...n, position: { x: n.position.x + dx, y: n.position.y + dy } }))
 }
 

@@ -2,7 +2,20 @@ import { describe, expect, it } from 'vitest'
 import { rolesFor } from '@picreation/kernel/shared/image'
 import { toScreen, toWorld } from './camera'
 import type { Rect } from './camera'
-import { aligned, besides, cardRoom, clearOf, clearSpot, distributed, intersects, placeAround, snap, socketAt, writable } from './geometry'
+import {
+  aligned,
+  besides,
+  cardRoom,
+  clearOf,
+  clearSpot,
+  distributed,
+  intersects,
+  placeAround,
+  snap,
+  socketAt,
+  toolbarSpot,
+  writable,
+} from './geometry'
 
 describe('clearOf', () => {
   // A 2000 × 1080 window less its edges, with the inspector over its right side, from 1664 to 1984 and 60 to 660.
@@ -23,6 +36,23 @@ describe('clearOf', () => {
     ['its top-left corner into sight when it is larger than the room', { x: -50, y: -50, w: 2400, h: 1200 }, null, { x: 122, y: 110 }],
   ])('moves a card %s', (_, card, cover, moved) => {
     expect(clearOf(card, room, cover, 16)).toEqual(moved)
+  })
+})
+
+describe('toolbarSpot', () => {
+  // A 1600 × 1000 window less its edges, and a toolbar 200 × 36 kept 12 px off what is selected.
+  const room = { x: 64, y: 56, w: 1520, h: 888 }
+  const size = { w: 200, h: 36 }
+  const card = { x: 500, y: 400, w: 320, h: 300 }
+
+  it.each<[string, Rect, Rect[], { x: number; y: number }]>([
+    ['centred above the selection when there is room', card, [], { x: 560, y: 352 }],
+    ['below the selection when above would cover the card there', card, [{ x: 500, y: 60, w: 320, h: 320 }], { x: 560, y: 712 }],
+    ['below the selection when above would leave the window', { ...card, y: 60 }, [], { x: 560, y: 372 }],
+    ['inside the window when the selection runs off its side', { ...card, x: 1500 }, [], { x: 1384, y: 352 }],
+    ['at the window’s top, over the selection, when below does not fit either', { x: 500, y: 40, w: 320, h: 900 }, [], { x: 560, y: 56 }],
+  ])('puts the toolbar %s', (_, box, others, at) => {
+    expect(toolbarSpot(box, size, room, others, 12)).toEqual(at)
   })
 })
 
@@ -88,16 +118,16 @@ describe('besides', () => {
   const size = { w: 200, h: 150 }
 
   it('puts a variant to the right of its source when there is room', () => {
-    expect(besides(source, size, [source])).toEqual({ x: 240, y: 0 })
+    expect(besides(source, size, [source])).toEqual({ x: 292, y: 0 })
   })
 
   it('goes below when the right is taken', () => {
-    expect(besides(source, size, [source, { x: 240, y: 0, w: 200, h: 150 }])).toEqual({ x: 0, y: 230 })
+    expect(besides(source, size, [source, { x: 240, y: 0, w: 200, h: 150 }])).toEqual({ x: 0, y: 258 })
   })
 
   it('keeps going right when every place around is taken', () => {
     const taken = [source, { x: 240, y: 0, w: 200, h: 150 }, { x: -500, y: -500, w: 960, h: 520 }, { x: -500, y: 200, w: 940, h: 400 }]
-    expect(besides(source, size, taken)).toEqual({ x: 480, y: 0 })
+    expect(besides(source, size, taken)).toEqual({ x: 584, y: 0 })
   })
 })
 
@@ -110,9 +140,9 @@ describe('placeAround', () => {
 
   it('lays a few pictures out in one row centred on the point, middles level', () => {
     expect(placeAround(sizes, { x: 0, y: 0 }, [])).toEqual([
-      { x: -340, y: -50 },
+      { x: -392, y: -50 },
       { x: -100, y: -100 },
-      { x: 140, y: -50 },
+      { x: 192, y: -50 },
     ])
   })
 
@@ -125,9 +155,9 @@ describe('placeAround', () => {
     const taken = { x: -150, y: -150, w: 300, h: 300 }
     const placed = placeAround(sizes, { x: 0, y: 0 }, [taken])
     expect(placed.every((p, i) => !intersects({ ...p, ...sizes[i]! }, taken))).toBe(true)
-    // Eight gaps up or down keep a gap clear of it; sideways would take more.
-    expect(Math.abs(Math.min(...placed.map((p) => p.y)) - -100)).toBe(320)
-    expect(placed[0]?.x).toBe(-340)
+    // Nine gaps up or down keep the cards' title and description a gap clear of it; sideways would take more.
+    expect(Math.abs(Math.min(...placed.map((p) => p.y)) - -100)).toBe(360)
+    expect(placed[0]?.x).toBe(-392)
   })
 
   it('takes a place inside the view over a nearer one outside it', () => {
@@ -143,9 +173,10 @@ describe('clearSpot', () => {
   const size = { w: 320, h: 240 }
   it.each<[string, Rect[], { x: number; y: number }]>([
     ['where it was asked for on an empty canvas', [], { x: 0, y: 0 }],
-    ['where it was asked for a gap from another card', [{ x: 200, y: -120, w: 320, h: 240 }], { x: 0, y: 0 }],
-    ['clear of the card it would cover, the shortest way out: up', [{ x: -160, y: -120, w: 320, h: 240 }], { x: 0, y: -280 }],
-    ['right of the picture its wire came from, which it would overlap', [{ x: -400, y: -120, w: 320, h: 240 }], { x: 120, y: 0 }],
+    ['where it was asked for when its ports keep a gap from another card', [{ x: 252, y: -120, w: 320, h: 240 }], { x: 0, y: 0 }],
+    ['clear of the card it would cover, the shortest way out: up', [{ x: -160, y: -120, w: 320, h: 240 }], { x: 0, y: -360 }],
+    ['right of the picture its wire came from, which it would overlap', [{ x: -400, y: -120, w: 320, h: 240 }], { x: 200, y: 0 }],
+    ['down from a card a gap above, whose description its title would cover', [{ x: -160, y: -400, w: 320, h: 240 }], { x: 0, y: 80 }],
   ])('goes %s', (_, others, middle) => {
     expect(clearSpot({ x: 0, y: 0 }, size, others)).toEqual(middle)
   })
