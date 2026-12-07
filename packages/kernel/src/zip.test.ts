@@ -49,6 +49,6 @@ it('refuses a file that would take the archive past 4 GB before writing any of i
   await writeFile(join(dir, 'huge'), '')
   await truncate(join(dir, 'huge'), 2 ** 32)
   const { pieces, zip } = collect()
-  await expect(zip.addFile('huge', join(dir, 'huge'))).rejects.toThrow('压缩包超过 4 GB，请分批导出')
+  await expect(zip.addFile('huge', join(dir, 'huge'))).rejects.toThrow('压缩包超过 4 GB：分批导出')
   expect(pieces).toEqual([])
 })

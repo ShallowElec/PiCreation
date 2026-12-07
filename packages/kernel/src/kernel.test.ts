@@ -201,7 +201,7 @@ it('keeps the agent preferences saved, and refuses a prompt while no provider is
   const kernel = await createKernel(options)
   try {
     await kernel.savePreferences({ ...(await kernel.session()).preferences, agent })
-    await expect(kernel.agentPrompt('把这组图都换成夜景')).rejects.toThrow('先在「设置 › Agent」中登录模型提供方')
+    await expect(kernel.agentPrompt('把这组图都换成夜景')).rejects.toThrow('先在「设置 › Agent」中登录模型提供商')
   } finally {
     await kernel.close()
   }

@@ -77,5 +77,5 @@ it('lists every network address under the address chip, and makes links on the o
 it('marks the switch as the desktop app’s in a browser on this machine', async () => {
   const { page } = await shares()
   const marked = page.tagged('button').filter((b) => b['aria-disabled'] === 'true')
-  expect(marked.map((b) => [b['aria-label'], b['data-tip']])).toEqual([[SWITCH, '需要桌面应用：浏览器不能开放局域网访问']])
+  expect(marked.map((b) => [b['aria-label'], b['data-tip']])).toEqual([[SWITCH, '需桌面版：浏览器不能开放局域网访问']])
 })

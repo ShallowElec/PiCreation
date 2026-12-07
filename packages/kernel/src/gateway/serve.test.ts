@@ -322,7 +322,7 @@ describe("the gateway's projects", () => {
     expect(shutDown(b)).toBe(false)
     const refused = await get(url, `/p/${a}/`, cookie, PAGE)
     expect(refused.status).toBe(503)
-    expect(await refused.text()).toContain('服务器正忙，请稍后再试')
+    expect(await refused.text()).toContain('服务器正忙：稍后再试')
   })
 
   it('keeps a kernel up while it has a run under way', async () => {
@@ -336,7 +336,7 @@ describe("the gateway's projects", () => {
     })
     expect(busy.status).toBe(204)
     ahead += 20 * MINUTE
-    expect(await (await get(url, `/p/${b}/`, cookie, PAGE)).text()).toContain('服务器正忙，请稍后再试')
+    expect(await (await get(url, `/p/${b}/`, cookie, PAGE)).text()).toContain('服务器正忙：稍后再试')
     expect(shutDown(a)).toBe(false)
   })
 
@@ -371,10 +371,10 @@ describe("the gateway's projects", () => {
     vi.advanceTimersByTime(MINUTE)
     await vi.waitFor(() => expect(shutDown(a)).toBe(true))
     const reconnect = await get(url, `/p/${a}/events?client=tab-1`, cookie)
-    expect([reconnect.status, await reconnect.json()]).toEqual([503, { error: '这个项目已暂停，请重新打开页面', code: 'paused' }])
+    expect([reconnect.status, await reconnect.json()]).toEqual([503, { error: '这个项目已暂停：重新打开页面', code: 'paused' }])
     // Had the reconnect started it, the kernel would be starting now.
     expect(await (await get(url, `/p/${a}/rpc/session`, cookie)).json()).toEqual({
-      error: '这个项目已暂停，请重新打开页面',
+      error: '这个项目已暂停：重新打开页面',
       code: 'paused',
     })
     await opened(url, a, cookie)

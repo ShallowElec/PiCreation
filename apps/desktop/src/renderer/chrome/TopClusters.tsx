@@ -96,7 +96,7 @@ export function ProjectCluster({
           {mayEdit ? (
             <Item onClick={() => void act.projects.clean(() => undefined).catch(act.failed)}>清理未使用的文件</Item>
           ) : (
-            <Unavailable look="item" reason="owner" tip={VIEW_ONLY}>
+            <Unavailable look="item" reason="viewer" why={VIEW_ONLY}>
               清理未使用的文件
             </Unavailable>
           )}

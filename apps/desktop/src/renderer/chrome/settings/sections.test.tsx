@@ -44,8 +44,23 @@ it("a plugin's section follows the app's, in a group of its own after the app's 
 
 it.each<[string, string, string | null, Where, string?]>([
   ['an app section', '请在「设置 › 网络」中修改', '设置 › 网络', { place: 'settings', section: 'network' }],
-  ['a section of another place', '下载失败，可在「设置 › 下载」中重试', '设置 › 下载', { place: 'models', section: 'downloads' }],
-  ['a plugin’s section', '令牌见「设置 › sync」', '设置 › sync', { place: 'plugins', section: 'test.notes.sync' }],
+  [
+    'a section of another place, by where it is now',
+    '下载失败，可在「设置 › 下载」中重试',
+    '模型库 › 下载',
+    { place: 'models', section: 'downloads' },
+    '下载失败，可在「模型库 › 下载」中重试',
+  ],
+  ['a plugin’s section', '令牌见「设置 › sync」', '插件 › sync', { place: 'plugins', section: 'test.notes.sync' }, '令牌见「插件 › sync」'],
+  ['a place by its name', '在「模型库」中下载推荐模型', '模型库', { place: 'models', section: 'models' }],
+  ['a section of a place', '在「模型库 › 发现」中连接浏览器扩展', '模型库 › 发现', { place: 'models', section: 'sites' }],
+  [
+    'the section a place opens at, under the place’s name',
+    '在「设置 › 模型」中导入',
+    '模型库',
+    { place: 'models', section: 'models' },
+    '在「模型库」中导入',
+  ],
   [
     'the place of engines and platforms by its name',
     '请先在「引擎与平台」中填写密钥',
@@ -60,18 +75,15 @@ it.each<[string, string, string | null, Where, string?]>([
     '未安装运行环境：请在「引擎与平台」中安装「Torch」',
   ],
   ['no section, which stays text', '请在「设置 › 显卡」中查看', null, CANVAS],
-])(
-  'a settings path a message names opens the place holding the section of that name, at it: %s',
-  async (_, text, link, where, shown = text) => {
-    const session = { runs: [], contributions: { entries: [section('sync', '同步')] }, principal: { scopes: ['view', 'own', 'admin'] } }
-    const store = new Store(session as unknown as Session, { state: 'idle' })
-    const page = mount(<SettingsText store={store} text={text} />)
-    expect(page.text()).toBe(shown)
-    expect(page.said()).toEqual(link ? [link] : [])
-    if (link) await page.click(link)
-    expect(store.state.place).toEqual(where)
-  },
-)
+])('a place or section a message names opens the place holding it, at it: %s', async (_, text, link, where, shown = text) => {
+  const session = { runs: [], contributions: { entries: [section('sync', '同步')] }, principal: { scopes: ['view', 'own', 'admin'] } }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const page = mount(<SettingsText store={store} text={text} />)
+  expect(page.text()).toBe(shown)
+  expect(page.said()).toEqual(link ? [link] : [])
+  if (link) await page.click(link)
+  expect(store.state.place).toEqual(where)
+})
 
 it.each([
   ['an editor, with neither own nor admin, only those that change nothing', ROLES.editor, {}, ['general', 'keys']],

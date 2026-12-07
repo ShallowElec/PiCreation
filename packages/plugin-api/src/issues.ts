@@ -17,15 +17,87 @@ export interface FieldTitles {
 }
 
 /**
- * The issues of `error` as one sentence, each the field by its title and zod's message: 「旋转：无效选项：…」. A nested
- * field names each field on its path, `›` between them; a key without a title is named by itself, a place in a list
- * by its number, and the fields of a list's items are titled as the list's own.
+ * What a value people fill in has to be, by the kind of field, in the words every check of such a value says after the
+ * field's title: 「亮度」不能大于 100. The answers to the kernel's questions (`shared/ask.ts`) are checked in these too.
+ */
+export const MUST = {
+  fill: '还没有填',
+  text: '要填文字',
+  number: '要填数字',
+  integer: '要填整数',
+  boolean: '要选是或否',
+  choice: '要从选项里选一个',
+  atLeast: (n: number | bigint) => `不能小于 ${n}`,
+  atMost: (n: number | bigint) => `不能大于 ${n}`,
+}
+
+const TYPES: Record<string, string> = { string: MUST.text, number: MUST.number, int: MUST.integer, boolean: MUST.boolean }
+
+/** A bound zod checked, as a number's or a length's: 不能大于 1, 最多 20 个字, 至少 1 项. */
+function bound(issue: z.core.$ZodIssueTooBig | z.core.$ZodIssueTooSmall): string {
+  const big = issue.code === 'too_big'
+  const n = big ? issue.maximum : issue.minimum
+  const unit = issue.origin === 'string' ? '个字' : issue.origin === 'array' || issue.origin === 'set' ? '项' : undefined
+  if (unit === undefined) {
+    if (issue.inclusive === false) return big ? `要小于 ${n}` : `要大于 ${n}`
+    return big ? MUST.atMost(n) : MUST.atLeast(n)
+  }
+  if (!big && Number(n) === 1) return MUST.fill
+  return big ? `最多 ${n} ${unit}` : `至少 ${n} ${unit}`
+}
+
+/** What is wrong with a value, by what zod found, never in zod's own words, which name types and codes. */
+function wrong(issue: z.core.$ZodIssue): string {
+  switch (issue.code) {
+    case 'invalid_type':
+      return TYPES[issue.expected] ?? '格式不对'
+    case 'invalid_value':
+      return issue.values.length === 1 ? `只能是 ${String(issue.values[0])}` : MUST.choice
+    case 'too_big':
+    case 'too_small':
+      return bound(issue)
+    case 'not_multiple_of':
+      return Number(issue.divisor) === 1 ? MUST.integer : `要是 ${issue.divisor} 的倍数`
+    case 'unrecognized_keys':
+      return `没有${issue.keys.map((key) => `「${key}」`).join('、')}这一项`
+    // What these say in zod's words names a format, a pattern or a schema; people need only know the value is wrong.
+    case 'invalid_format':
+    case 'invalid_union':
+    case 'invalid_key':
+    case 'invalid_element':
+    case 'custom':
+      return '格式不对'
+  }
+}
+
+/** What zod says of an issue by itself, in each language a process has it speak (`chineseIssues`). */
+const DEFAULTS = [z.locales.en().localeError, z.locales.zhCN().localeError]
+
+/**
+ * Whether the schema gave `issue` its message, as `regex(…, '…')` and `refine` do: a sentence for people, kept as it
+ * is. zod words the rest itself; what it says of a wrong type depends on the value, which the issue no longer has, and
+ * no schema here words one.
+ */
+function ownMessage(issue: z.core.$ZodIssue): boolean {
+  if (issue.code === 'invalid_type') return false
+  return !DEFAULTS.some((said) => {
+    const message = said(issue as z.core.$ZodRawIssue)
+    return (typeof message === 'string' ? message : message?.message) === issue.message
+  })
+}
+
+/**
+ * The issues of `error` as one sentence, each the field by its title and what is wrong with it in the app's words:
+ * 「旋转」要从选项里选一个. A nested field names each field on its path, `›` between them; a key without a title is named
+ * by itself, a place in a list by its number, and the fields of a list's items are titled as the list's own. A message
+ * of the schema's own follows its field after a colon, as it is a sentence of its own.
  */
 export function explainIssues(error: Pick<z.ZodError, 'issues'>, titles: FieldTitles = {}): string {
   return error.issues
     .map((issue) => {
       const at = fieldPath(issue.path, titles)
-      return at ? `${at}：${issue.message}` : issue.message
+      if (ownMessage(issue)) return at ? `${at}：${issue.message}` : issue.message
+      return at ? `「${at}」${wrong(issue)}` : wrong(issue)
     })
     .join('；')
 }

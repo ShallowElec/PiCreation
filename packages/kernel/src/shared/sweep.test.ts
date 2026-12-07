@@ -150,7 +150,7 @@ describe('sweep', () => {
       ],
     }
     const result = sweep(recipe, [axis], catalog, ['control'])
-    expect(result).toMatchObject({ skipped: ['Flux：当前模型没有构图用的控制适配器'] })
+    expect(result).toMatchObject({ skipped: ['Flux：当前模型没有可用的 ControlNet'] })
     expect('cells' in result && result.cells.map((c) => c.name)).toEqual(['XL'])
   })
 
@@ -192,7 +192,7 @@ describe('sweep', () => {
     [
       'a model axis with no model left',
       [{ kind: 'model', values: [{ model: 'flux', tier: 'high', name: 'Flux' }] }],
-      '没有能用的模型：Flux：当前模型没有构图用的控制适配器',
+      '没有能用的模型：Flux：当前模型没有可用的 ControlNet',
     ],
     ['steps past what its model takes', [{ kind: 'steps', values: [20, 40] }], '「40 步」超出 Turbo 的上限 30', { model: 'turbo' }],
     [

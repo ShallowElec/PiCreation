@@ -44,7 +44,7 @@ const reveal = async (props: { link?: string; tip?: string } = {}) => {
 }
 
 const revealed = () => expect(shell.reveal).toHaveBeenCalledWith('/projects/灯塔')
-const needs = /^需要桌面应用/
+const needs = /^需桌面版：/
 
 it.each<[string, () => Promise<ReactNode>, string, RegExp, () => void]>([
   ['在文件夹中显示 as an icon button', () => reveal(), '在文件夹中显示', needs, revealed],
@@ -53,7 +53,7 @@ it.each<[string, () => Promise<ReactNode>, string, RegExp, () => void]>([
     "a model's location, its path the tip",
     () => reveal({ tip: '/projects/灯塔' }),
     '/projects/灯塔',
-    /^\/projects\/灯塔；需要桌面应用才能在文件夹中显示$/,
+    /^\/projects\/灯塔；需桌面版：浏览器无法打开文件夹$/,
     revealed,
   ],
   ['检查更新 in 关于', about, '检查更新', needs, () => expect(shell.checkUpdates).toHaveBeenCalled()],
@@ -63,7 +63,7 @@ it.each<[string, () => Promise<ReactNode>, string, RegExp, () => void]>([
   expect(browser.said()).toContain(name)
   expect(marked).toHaveLength(1)
   expect(marked[0]?.['data-tip']).toMatch(tip)
-  expect(marked[0]?.['aria-description']).toMatch(/^需要桌面应用[^；]*$/)
+  expect(marked[0]?.['aria-description']).toMatch(/^需桌面版：[^；]*$/)
 
   const desktop = await page(render, true)
   expect(desktop.tagged('button').some((b) => b['aria-disabled'])).toBe(false)
@@ -72,12 +72,8 @@ it.each<[string, () => Promise<ReactNode>, string, RegExp, () => void]>([
 })
 
 it.each([
-  ['as an icon button', {}, '在服务器上'],
-  [
-    'as a model’s location',
-    { tip: '/srv/models/flux.safetensors' },
-    '/srv/models/flux.safetensors；在服务器上，不能在这台电脑的文件夹中显示',
-  ],
+  ['as an icon button', {}, '不支持：文件在服务器上'],
+  ['as a model’s location', { tip: '/srv/models/flux.safetensors' }, '/srv/models/flux.safetensors；不支持：文件在服务器上'],
 ])(
   '在文件夹中显示 in a desktop window on a server is marked as on the server, not as needing the desktop app: %s',
   async (_, props, tip) => {
@@ -99,7 +95,7 @@ it("本机连接's port is marked in a browser and is a field in the desktop app
 
   const browser = await page(connection, false)
   const marked = browser.tagged('button').filter((b) => b['aria-disabled'] === 'true')
-  expect(marked.map((b) => [b['aria-label'], b['data-tip']])).toEqual([['本机端口', '需要桌面应用：命令行启动时用 --port 指定']])
+  expect(marked.map((b) => [b['aria-label'], b['data-tip']])).toEqual([['本机端口', '需桌面版：命令行启动时用 --port 指定']])
 
   const desktop = await page(connection, true)
   await desktop.settle()

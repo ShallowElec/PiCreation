@@ -57,7 +57,7 @@ it('checks the protocol and opens the event stream under the page’s base', asy
 })
 
 it.each([
-  ['paused, and stops trying', { error: '这个项目已暂停，请重新打开页面', code: 'paused' }, ['offline', 'paused'], 1],
+  ['paused, and stops trying', { error: '这个项目已暂停：重新打开页面', code: 'paused' }, ['offline', 'paused'], 1],
   ['lost, and tries again while the kernel starts', { error: '正在准备这个项目', code: 'unavailable' }, ['offline'], 2],
 ])('when the event stream drops and the server answers %s', async (_, said, heard, streams) => {
   vi.resetModules()

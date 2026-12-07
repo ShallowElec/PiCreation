@@ -368,7 +368,7 @@ const REPAIR = { repair: { docs: 'https://docs.pix.example', errors: ['平台拒
 
 it.each<[string, Partial<PluginInfo>, { scopes?: Scope[]; agent?: AgentState | null }, string | undefined]>([
   ['a page that administers plugins, with a provider logged in', REPAIR, { agent: agent(true) }, '让 Agent 修复（预计不超过 US$1.00）'],
-  ['with no provider logged in, as the way to log in', REPAIR, { agent: agent(false) }, '先登录模型提供方，再让 Agent 修复'],
+  ['with no provider logged in, as the way to log in', REPAIR, { agent: agent(false) }, '先登录模型提供商，再让 Agent 修复'],
   ['no page that may not administer plugins', REPAIR, { scopes: ['view', 'edit', 'run'], agent: agent(true) }, undefined],
   ['no page without the agent', REPAIR, {}, undefined],
 ])('a plugin that needs repair offers the agent’s repair to %s', async (_, patch, page, offered) => {

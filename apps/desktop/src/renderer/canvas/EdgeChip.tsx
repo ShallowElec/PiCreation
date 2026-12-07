@@ -95,7 +95,7 @@ export const EdgeChip = memo(function EdgeChip({ store, id, x, y }: { store: Sto
             {role !== PROMPT && <RoleItems store={store} edge={id} to={to} role={role} output={recipe?.output ?? 'image'} close={close} />}
             {strength !== undefined && (
               <div className="menu-field">
-                <Field label={role === 'init' ? '重绘强度' : '构图强度'}>
+                <Field label={role === 'init' ? '重绘幅度' : '构图权重'}>
                   <Slider value={strength} min={0} max={role === 'init' ? 1 : 2} step={0.05} format={fixed2} onCommit={set} />
                 </Field>
               </div>

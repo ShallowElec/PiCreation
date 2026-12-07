@@ -85,7 +85,7 @@ export function PromptLine({
         <Line closing={!open} onGone={gone} onEscape={close}>
           {signedOut ? (
             <p className="agent-note">
-              先登录一个模型提供方
+              先登录一个模型提供商
               <button
                 className="link"
                 onClick={() => {

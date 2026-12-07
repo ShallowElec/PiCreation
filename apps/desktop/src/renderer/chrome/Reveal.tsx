@@ -9,12 +9,10 @@ import { Folder, IconButton } from '../icons'
 import { serverShell, shell } from '../shell'
 import { Unavailable, type UnavailableReason } from '../ui/labels'
 
-const WHY = '浏览器不能打开本机文件夹'
-
-/** Why the control cannot be used here, and what its tip says after where the file is. */
-const MARKED: { reason: UnavailableReason; why?: string; tip: string } = serverShell
-  ? { reason: 'server', tip: '在服务器上，不能在这台电脑的文件夹中显示' }
-  : { reason: 'desktop', why: WHY, tip: '需要桌面应用才能在文件夹中显示' }
+/** Why the control cannot be used here. */
+const MARKED: { reason: UnavailableReason; why: string } = serverShell
+  ? { reason: 'server', why: '文件在服务器上' }
+  : { reason: 'desktop', why: '浏览器无法打开文件夹' }
 
 export function Reveal({
   path,
@@ -28,7 +26,7 @@ export function Reveal({
   label?: string
   /**
    * The accessible label of an icon button instead of `label`, such as where the file is, for one that tells where
-   * before it shows it; in a browser its visible tip adds that showing it needs the desktop app.
+   * before it shows it; in a browser its visible tip adds why it cannot be shown there.
    */
   tip?: string
   /** The class of the text link it is drawn as (`link`, `link quiet-link`); without one it is an icon button. */
@@ -39,13 +37,12 @@ export function Reveal({
   const look = link ?? `icon-button${small ? ' small' : ''}`
   const name = tip ?? label
   if (!shell) {
-    const { tip: told, ...marked } = MARKED
     return link ? (
-      <Unavailable look={look} {...marked}>
+      <Unavailable look={look} {...MARKED}>
         {label}
       </Unavailable>
     ) : (
-      <Unavailable look={look} label={name} {...marked} {...(tip ? { lead: tip, tip: told } : {})}>
+      <Unavailable look={look} label={name} {...MARKED} {...(tip ? { lead: tip } : {})}>
         {icon}
       </Unavailable>
     )

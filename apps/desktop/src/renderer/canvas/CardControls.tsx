@@ -46,7 +46,7 @@ import { modelTitle, tierName } from '../labels'
 import { placeAt } from '../places/places'
 import { useKeyOf } from '../registry'
 import { useProjectSpent, useStore, type Store } from '../store'
-import { Stat } from '../ui/labels'
+import { BLOCKED, blockedTip, Stat } from '../ui/labels'
 import { Chip, Text } from './controls'
 import { useCheck, useEstimate } from './hooks/useCheck'
 import type { NodeActions } from './ImageNode'
@@ -107,8 +107,8 @@ function estimateTip(e: Estimated | null): string {
   return parts.length ? `，预计${parts.join('，')}` : ''
 }
 
-/** What a blocked run's button says in place of its estimate, by what fixes it. */
-const BLOCKED: Record<PlaceBlocker['fix'], string> = { choose: '选择运行位置', key: '填密钥', engine: '引擎未启动' }
+/** What a blocked run's button says in place of its estimate, by what fixes it: the state, or where it runs to choose. */
+const BLOCKED_SAYS: Record<PlaceBlocker['fix'], string> = { choose: '选择运行位置', key: BLOCKED.key, engine: BLOCKED.stopped }
 
 /** Opens picture `id`'s 运行于 chooser in the inspector: the panel unfolds if folded, and its 模型 section with it. */
 export function choosePlace(store: Store, id: string): void {
@@ -430,7 +430,7 @@ export function RunSummary({
     <span className="inspector-summary">
       {(blocked || refusal) && (
         <span className="card2d-warn" title={blocked?.reason ?? refusal}>
-          {blocked ? BLOCKED[blocked.fix] : '无法运行'}
+          {blocked ? BLOCKED_SAYS[blocked.fix] : '无法运行'}
         </span>
       )}
       <Estimate estimate={estimated} free={free} />
@@ -538,7 +538,7 @@ export function RunGo({
         {/* A blocked run does not run, so its button says only what it goes to fix. */}
         {!blocked && <span className="card2d-value">{label}</span>}
         {estimate && <span className="card2d-estimate">{estimate}</span>}
-        {(blocked || refusal) && <span className="card2d-warn">{blocked ? BLOCKED[blocked.fix] : '无法运行'}</span>}
+        {(blocked || refusal) && <span className="card2d-warn">{blocked ? BLOCKED_SAYS[blocked.fix] : '无法运行'}</span>}
       </button>
       {needs && <ReadinessChip store={store} state={needs} onUse={() => void (needs.fill && act.setRecipe(store, id, needs.fill))} />}
     </span>
@@ -560,9 +560,9 @@ interface DraftBlocker extends PlaceBlocker {
 export function draftBlocker(info: BackendInfo, recipe: Recipe): DraftBlocker | null {
   if (info.starting) return null
   if (!runnableModels(info).length)
-    return { reason: '还没有可用的模型：请在「引擎与平台」中安装引擎，或接入云端平台', label: '添加模型', fix: 'engine' }
+    return { reason: blockedTip('uninstalled', '没有能运行的模型'), label: BLOCKED.uninstalled, fix: 'engine' }
   const blocked = runBlocker(info, recipe.model)
-  return blocked && { ...blocked, label: BLOCKED[blocked.fix] }
+  return blocked && { ...blocked, label: BLOCKED_SAYS[blocked.fix] }
 }
 
 /**

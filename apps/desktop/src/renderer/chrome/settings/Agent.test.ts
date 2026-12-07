@@ -83,15 +83,15 @@ describe('providerInUse', () => {
 })
 
 it.each<[string, string | null, AgentProvider[], string]>([
-  ['to log in when nothing is logged in', null, [provider('a')], '登录一个提供方后即可选择模型。'],
+  ['to log in when nothing is logged in', null, [provider('a')], '登录一个提供商后即可选择模型。'],
   ['that the chosen provider is logged out', 'a', [provider('a')], 'a 尚未登录，登录后即可使用。'],
   [
     'that the chosen provider is gone, though another is logged in',
     'gone',
     [provider('a', { loggedIn: 'api_key' })],
-    '提供方 gone 不可用，改选其他提供方或「自动」。',
+    '提供商 gone 不可用，改选其他提供商或「自动」。',
   ],
-  ['how the newest follows new versions', null, [provider('a', { loggedIn: 'oauth' })], '选最新时，提供方推出新版本后自动改用新版本。'],
+  ['how the newest follows new versions', null, [provider('a', { loggedIn: 'oauth' })], '选最新时，提供商推出新版本后自动改用新版本。'],
   [
     'that a turn fails while the list has no newest',
     null,

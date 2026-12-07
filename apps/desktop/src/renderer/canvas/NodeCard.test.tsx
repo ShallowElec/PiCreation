@@ -213,7 +213,7 @@ it('a connected port picks up its last line and counts its lines, and a port the
     ]),
   )
   expect(page.tagged('sup')).toHaveLength(1)
-  expect(page.text()).toContain('当前模型没有构图用的控制适配器')
+  expect(page.text()).toContain('当前模型没有可用的 ControlNet')
 })
 
 it('while a wire is drawn, a card lights the ports it may land on and shows why the one it snaps to refuses', async () => {
@@ -354,7 +354,7 @@ it.each<[string, RunState[], () => (page: ReturnType<typeof mount>) => Promise<u
   await how()(page)
   await page.settle()
   const chooser = page.tagged('button').find((b) => String(b['aria-expanded']) === 'true')
-  expect({ chooser: chooser?.['data-tip'], ran: actions.run.mock.calls }).toEqual({ chooser: '请先选择在哪里运行', ran: [] })
+  expect({ chooser: chooser?.['data-tip'], ran: actions.run.mock.calls }).toEqual({ chooser: '还没有选择运行位置', ran: [] })
 })
 
 it('a card’s run button estimates its run with the other models its bar picked, as its run makes it with them too', async () => {

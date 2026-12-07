@@ -15,7 +15,7 @@ import type { Island } from './layout'
 import type { LibraryState } from './Library'
 
 /** Why a page that may only look at the open project cannot clean its files up. */
-export const VIEW_ONLY = '这个项目共享给你时只能看，不能清理其中的文件'
+export const VIEW_ONLY = '不能清理这个项目的文件'
 
 export function ProjectBar({ island, library }: { island: Island; library: LibraryState }) {
   const p = island.project
@@ -76,7 +76,7 @@ export function ProjectBar({ island, library }: { island: Island; library: Libra
           </icon.IconButton>
         ) : (
           p.open && (
-            <Unavailable look="icon-button" reason="owner" label="清理未使用的文件" tip={VIEW_ONLY}>
+            <Unavailable look="icon-button" reason="viewer" label="清理未使用的文件" why={VIEW_ONLY}>
               <icon.Sweep />
             </Unavailable>
           )

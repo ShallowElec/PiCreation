@@ -30,10 +30,13 @@ import { Again, IconButton, Link } from '../icons'
 import { capabilityTags, familyName, priceText, runSeconds } from '../labels'
 import type { Store } from '../store'
 import { SearchField } from '../ui/inputs'
-import { Chip, Stat } from '../ui/labels'
+import { blockedTip, Chip, Stat } from '../ui/labels'
 import { Meter } from '../ui/meters'
 
-/** Why a run cannot go now, and what fixes it: a credential to fill in, an engine to set up, or another backend. */
+/**
+ * Why a run cannot go now, as its tip says it (`blockedTip` where a state of the app's set names it), and what fixes it:
+ * a credential to fill in, an engine to set up, or another backend.
+ */
 export interface PlaceBlocker {
   reason: string
   fix: 'choose' | 'key' | 'engine'
@@ -44,11 +47,11 @@ export interface PlaceBlocker {
 /** Why `model` cannot run on `backend` now, or null when it can. */
 function placeBlocker(info: BackendInfo, model: string, backend: string): PlaceBlocker | null {
   const b = info.backends.find((x) => x.id === backend)
-  if (!b) return { reason: `没有找到后端 ${backend}，请在「运行于」中换一处`, fix: 'choose' }
-  if (b.missing) return { reason: `「${b.name}」还没有填写${b.missing}`, fix: 'key', plugin: b.plugin }
-  if (!b.ready) return { reason: `「${b.name}」还没准备好`, fix: 'engine', plugin: b.plugin }
+  if (!b) return { reason: `找不到「${backend}」：在「运行于」中换一个`, fix: 'choose' }
+  if (b.missing) return { reason: blockedTip('key', `「${b.name}」还没有填写${b.missing}`), fix: 'key', plugin: b.plugin }
+  if (!b.ready) return { reason: blockedTip('stopped', `「${b.name}」还没准备好`), fix: 'engine', plugin: b.plugin }
   if (!info.models.some((m) => m.id === model && m.backend === backend)) {
-    return { reason: `「${b.name}」现在没有这个模型，请在「运行于」中换一处`, fix: 'choose' }
+    return { reason: `「${b.name}」没有这个模型：在「运行于」中换一个`, fix: 'choose' }
   }
   return null
 }
@@ -62,7 +65,7 @@ export function runBlocker(info: BackendInfo, model: string): PlaceBlocker | nul
   if (!model || info.starting) return null
   const at = placeOf(info, model)
   if (at !== undefined) return placeBlocker(info, model, at)
-  return placesOf(info, model).length ? { reason: '请先选择在哪里运行', fix: 'choose' } : null
+  return placesOf(info, model).length ? { reason: '还没有选择运行位置', fix: 'choose' } : null
 }
 
 /** Whether `model` asks where it runs before it is used: it is offered, but where it runs is not settled (`placeOf`). */

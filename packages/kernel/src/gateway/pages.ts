@@ -73,7 +73,7 @@ export function waitingPage(res: ServerResponse, device: string): void {
     res,
     200,
     '等待批准',
-    `<h1>等待批准</h1><p>请在已经登录的设备上批准「${escape(device)}」加入。</p>`,
+    `<h1>等待批准</h1><p>在已经登录的设备上批准「${escape(device)}」加入。</p>`,
     'setTimeout(()=>location.reload(),2000)',
   )
 }

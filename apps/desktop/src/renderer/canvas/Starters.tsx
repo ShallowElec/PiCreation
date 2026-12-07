@@ -82,7 +82,7 @@ export function Starters({ store, pick, add }: { store: Store; pick(row: AddRow)
       {mayOwn && sample && (
         <button className="starter-sample" disabled={opener.opening} onClick={opener.open}>
           <icon.Sheet />
-          打开示例画板
+          打开示例项目
         </button>
       )}
     </div>

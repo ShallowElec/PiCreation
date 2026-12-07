@@ -303,7 +303,9 @@ function ffmpeg(m: Machine, root: string, net: RuntimeNet): Runtime {
     async unusable() {
       return ffmpegAsset(m.platform, m.arch)
         ? null
-        : { reason: `应用不提供这个系统的 FFmpeg，请自行安装 ${MIN_FFMPEG} 或更高版本（macOS 可用 brew install ffmpeg），再点「重新检查」` }
+        : {
+            reason: `PiCreation 不提供这个系统的 FFmpeg：请自行安装 ${MIN_FFMPEG} 或更高版本（macOS 可用 brew install ffmpeg），再点「重新检查」`,
+          }
     },
     async system() {
       const path = await onPath(m, 'ffmpeg')
@@ -322,14 +324,14 @@ function ffmpeg(m: Machine, root: string, net: RuntimeNet): Runtime {
     },
     async install(job) {
       const asset = ffmpegAsset(m.platform, m.arch)
-      if (!asset) throw new Error('应用不提供这个系统的 FFmpeg')
+      if (!asset) throw new Error('PiCreation 不提供这个系统的 FFmpeg')
       let archive = join(dir, '.downloads', asset.name)
       await net.download({ urls: [asset.url], target: archive, size: asset.size, sha256: asset.sha256 }, job.signal, job.progress)
       if (archive.endsWith('.xz')) {
         // Node reads no xz, and the Linux builds come only as .tar.xz; xz only unpacks it to a tar, which `extract`
         // then reads with its own checks on every path. Every Linux distribution's package tools depend on xz.
         const xz = await onPath(m, 'xz')
-        if (!xz) throw new Error('解压 FFmpeg 需要系统的 xz 工具，请先用系统的软件包管理器安装 xz（xz-utils）')
+        if (!xz) throw new Error('缺少系统的 xz 工具，无法解压 FFmpeg：请用系统的软件包管理器安装 xz（xz-utils）')
         if ((await m.run(xz, ['--decompress', '--force', archive], { timeout: 10 * 60_000 })) === null)
           throw new Error(`xz 无法解压 ${asset.name}`)
         archive = archive.slice(0, -'.xz'.length)

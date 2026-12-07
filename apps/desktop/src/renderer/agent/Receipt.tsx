@@ -40,7 +40,7 @@ export function RepairLink({ store, plugin }: { store: Store; plugin: Failing })
   if (signedOut)
     return (
       <button className="link" onClick={() => store.set({ place: placeAt('agent') })}>
-        先登录模型提供方，再让 Agent 修复
+        先登录模型提供商，再让 Agent 修复
       </button>
     )
   return (

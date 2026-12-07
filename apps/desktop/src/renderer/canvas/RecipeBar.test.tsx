@@ -88,7 +88,7 @@ function drafting(
   return { page: mount(<Drafting />), seen }
 }
 
-const NO_MODEL = '还没有可用的模型：请在「引擎与平台」中安装引擎，或接入云端平台'
+const NO_MODEL = '未安装：没有能运行的模型'
 
 it.each([
   ['不要这张图', (page: ReturnType<typeof mount>) => page.click('不要这张图 Esc')],
@@ -194,11 +194,11 @@ it.each<[string, BackendInfo, (store: Store) => act.Draft['recipe']]>([
 it.each([
   ['not while the backend is starting', starting, false],
   ['once the backend has reported that none can run', reported(false), true],
-])('a new picture offers to add a model, as none can run, %s', async (_, backend, said) => {
+])('a new picture says no model is installed, as none can run, %s', async (_, backend, said) => {
   const store = firstRun()
   const { page } = drafting(store)
   await page.settle(() => store.set({ backend }))
-  expect(page.text().includes('添加模型')).toBe(said)
+  expect(page.text().includes('未安装')).toBe(said)
   expect(page.said().includes(NO_MODEL)).toBe(said)
 })
 
@@ -228,7 +228,7 @@ const noFavourites = () =>
 
 it.each([
   ['runs where the one backend that offers its model is, without asking', reported(true), '生成', '本地'],
-  ['asks where its model runs when several backends offer it', twice(), '请先选择在哪里运行', '选择运行位置'],
+  ['asks where its model runs when several backends offer it', twice(), '还没有选择运行位置', '选择运行位置'],
   ['runs where the person chose for its model', twice({ sketch: 'other' }), '生成', '另一处'],
 ])('a new picture %s', async (_, backend, run, chip) => {
   noFavourites()
@@ -250,9 +250,9 @@ it('a new picture whose model is kept on a backend that cannot run it is not mad
   const info = reported(true)
   const pinned = { ...info, runsOn: { sketch: 'cloud' }, models: [...info.models, model('sketch', 'cloud')] } as unknown as BackendInfo
   await page.settle(() => store.set({ backend: pinned }))
-  const reason = '「云端」还没有填写API 密钥'
+  const reason = '需密钥：「云端」还没有填写API 密钥'
   expect(page.said()).toContain(reason)
-  expect(page.text()).toContain('填密钥')
+  expect(page.text()).toContain('需密钥')
   await page.click(reason)
   expect(create).not.toHaveBeenCalled()
   expect(store.state.place).toEqual(placeAt('engine', 'q'))
@@ -470,11 +470,11 @@ it.each<[string, string[], string[]]>([
 
 it.each<[string, Scope[], string | undefined, number]>([
   ['looks the model up on its sites for a page that may administer the machine', ['view', 'edit', 'run', 'own', 'admin'], undefined, 1],
-  ['is marked as the owner’s, and fetches nothing, for a page that may not', ['view', 'edit', 'run', 'own'], '需要所有者权限', 0],
+  ['is marked as the owner’s, and fetches nothing, for a page that may not', ['view', 'edit', 'run', 'own'], '仅所有者', 0],
 ])('a missing model’s 下载 %s', async (_, scopes, tip, lookups) => {
   const lookupModel = vi.spyOn(api, 'lookupModel').mockResolvedValue(null)
   const page = await heldRemotely(['gpu'], scopes)
-  expect(page.tagged('button').find((b) => b['data-tip'] === '需要所有者权限')?.['data-tip']).toBe(tip)
+  expect(page.tagged('button').find((b) => b['data-tip'] === '仅所有者')?.['data-tip']).toBe(tip)
   await page.click('下载')
   expect(lookupModel).toHaveBeenCalledTimes(lookups)
 })
@@ -519,6 +519,6 @@ it('a missing model with no hash to look it up by leads to the 模型库’s 发
   )
   await page.settle()
   await page.click('缺 1 项')
-  await page.click('去模型网站')
+  await page.click('在模型库查找')
   expect(store.state.place).toEqual({ place: 'models', section: 'sites' })
 })

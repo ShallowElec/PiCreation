@@ -417,7 +417,7 @@ function NeedRow({ store, need, onUse }: { store: Store; need: Need; onUse: () =
       // Without a hash no site can be asked for the file, so the person looks for it on the sites themselves.
       <>
         {quiet('没有记下哈希，无法查找')}
-        {machineLink('去模型网站', () => store.set({ place: placeAt('sites') }))}
+        {machineLink('在模型库查找', () => store.set({ place: placeAt('sites') }))}
       </>
     )
   return (

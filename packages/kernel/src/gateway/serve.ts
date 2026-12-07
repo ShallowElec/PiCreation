@@ -19,7 +19,7 @@
  * account opened last through the gateway, the first one it owns made on its first visit; and `/p/<project>/…`, a
  * project's own, which the project's kernel answers (see `proxy.ts`) to the account that owns it. Opening its page
  * starts the kernel when none runs: meanwhile the page says 正在准备这个项目 and asks again, and every other request is
- * 503 with `Retry-After`. Any other request while none runs is 503 这个项目已暂停，请重新打开页面. The
+ * 503 with `Retry-After`. Any other request while none runs is 503 这个项目已暂停：重新打开页面. The
  * kernel's admin channel, pairing, MCP and `?token=` are not reachable through it; uploads to it are refused while the
  * disk is below its floor (`disk.ts`). `/gateway/rpc/<name>` and `/gateway/events` are the gateway's own calls and
  * events for a signed-in device's pages (`rpc.ts`, `members.ts`). `GET /join` and `POST /join` let a new device of
@@ -150,17 +150,17 @@ export const OWNER_INVITE = 'owner-invite.txt'
 const CODE_TRIES = 10
 const CODE_WINDOW_MS = 60_000
 
-const NO_DEVICE = '请打开服务器所有者发来的邀请链接，用邀请里的邀请码登录。'
-const NO_INVITE = '这个邀请不存在、已经用过或已经失效，请向服务器的所有者重新获取。'
-const WRONG_CODE = '邀请码不对，请核对邀请里的六位数字。'
-const VOIDED = '邀请码错误次数过多，这个邀请已经失效，请向服务器的所有者重新获取。'
-const TOO_MANY = '尝试次数太多，请一分钟后再试。'
-const BUSY = `尝试次数过多，请 ${SERVER_WINDOW_MS / 60_000} 分钟后再试`
+const NO_DEVICE = '还没有登录：打开服务器所有者发来的邀请链接，用邀请码登录。'
+const NO_INVITE = '这个邀请不存在、已用过或已失效：请向服务器所有者重新获取。'
+const WRONG_CODE = '邀请码不对：核对邀请里的六位数字。'
+const VOIDED = '邀请码错误次数过多，邀请已失效：请向服务器所有者重新获取。'
+const TOO_MANY = '尝试次数过多：一分钟后再试。'
+const BUSY = `尝试次数过多：${SERVER_WINDOW_MS / 60_000} 分钟后再试`
 const FOREIGN = '只接受来自本服务器页面的请求'
 const NO_PROJECT = '没有这个项目'
-const SERVER_FULL = '服务器正忙，请稍后再试'
-const PAUSED = '这个项目已暂停，请重新打开页面'
-const WRONG_PAIR_CODE = '配对码不对，或已经失效。请在已经登录的设备上重新生成。'
+const SERVER_FULL = '服务器正忙：稍后再试'
+const PAUSED = '这个项目已暂停：重新打开页面'
+const WRONG_PAIR_CODE = '配对码不对或已失效：在已经登录的设备上重新生成。'
 const NO_EXTENSION = '需要重新配对'
 const DISK_FULL = '服务器磁盘空间不足'
 /**
@@ -491,7 +491,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
           .end()
       }
       res.setHeader('set-cookie', joinCookie(joinName, '', secure(tls)))
-      joinPage(res, { device, problem: claim.state === 'rejected' ? '没有获准加入。' : '等待已经超时，请重新生成配对码。' })
+      joinPage(res, { device, problem: claim.state === 'rejected' ? '没有获准加入。' : '等待已超时：重新生成配对码。' })
     }
 
     /**
@@ -517,7 +517,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       if (claim.state === 'approved') return json(res, 200, { token: claim.token, expiresAt: null })
       if (res.destroyed) return
       if (claim.state === 'rejected') return turnAway(req, res, 'forbidden', '没有获准加入')
-      turnAway(req, res, 'refused', '等待批准已经超时，请重新生成配对码')
+      turnAway(req, res, 'refused', '等待批准已超时：重新生成配对码')
     }
 
     /**
@@ -532,7 +532,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       if (account.role !== 'owner' && !MEMBER_SITES_CALLS.has(call))
         return turnAway(req, res, 'forbidden', '只有服务器所有者的浏览器扩展能读取模型页和下载模型')
       const project = (await lifecycle.last(account.id)) ?? projects.ownedBy(account.id).at(-1)
-      if (!project) return turnAway(req, res, 'not-found', '请先在 PiCreation 里打开一个项目')
+      if (!project) return turnAway(req, res, 'not-found', '还没有打开项目：先在 PiCreation 里打开一个')
       let state: KernelState
       try {
         state = await kernels.ready(project)

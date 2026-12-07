@@ -178,7 +178,7 @@ const storing = () =>
 describe('EditSteps.settingsProblem', () => {
   it.each<[string, ContributedStep, boolean, string | null]>([
     ['settings that fit', step('s'), true, null],
-    ['settings that do not fit', step('s', { strength: 2 }), true, '步骤设置不对：强度：Too big: expected number to be <=1'],
+    ['settings that do not fit', step('s', { strength: 2 }), true, '步骤设置不对：「强度」不能大于 1'],
     ['a required field left empty, which a run asks for', step('s', { mask: null }), true, null],
     ['settings of an older version, which a run migrates', { ...step('s', { strength: 50 }), version: 1 }, true, null],
     ['settings of a step whose plugin is off', step('s', { strength: 2 }), false, null],
@@ -191,7 +191,7 @@ describe('EditSteps.settingsProblem', () => {
 describe('EditSteps.check', () => {
   it.each<[string, ContributedStep, Record<string, Handler>, Partial<EditStepsDeps['backends']>, string]>([
     ['whose plugin is missing, naming it', step('s', {}, 'gone.plugin:cut'), {}, {}, '缺少插件 gone.plugin'],
-    ['whose settings are not valid', step('s', { strength: 2 }), {}, {}, '步骤设置不对：强度：Too big: expected number to be <=1'],
+    ['whose settings are not valid', step('s', { strength: 2 }), {}, {}, '步骤设置不对：「强度」不能大于 1'],
     ['whose required field is empty', step('s', { mask: null }), {}, {}, '尚未选择区域'],
     ['that edits videos, on a picture', step('s', {}, `${PLUGIN}:clip`), {}, {}, '这一步不能用于图片'],
     ['by its plan', step('s'), { 'cut.plan': () => ({ blocker: '区域太小', output: { width: 1, height: 1 }, calls: [] }) }, {}, '区域太小'],

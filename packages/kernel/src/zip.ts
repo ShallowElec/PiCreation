@@ -10,7 +10,7 @@ import { stat } from 'node:fs/promises'
 import { crc32, deflateRawSync } from 'node:zlib'
 
 const LIMIT = 0xffffffff
-const TOO_LARGE = '压缩包超过 4 GB，请分批导出'
+const TOO_LARGE = '压缩包超过 4 GB：分批导出'
 
 /** Date and time in MS-DOS form, local time, as zip keeps them. */
 function dos(date: Date): { time: number; date: number } {
@@ -72,7 +72,7 @@ export class ZipWriter {
 
   /** Writes an entry's local header; its data follows. */
   async #head(name: string, data: Pick<Entry, 'method' | 'crc' | 'stored' | 'size'>, date: Date): Promise<void> {
-    if (this.#entries.length === 0xffff) throw new Error('压缩包最多 65535 个文件，请分批导出')
+    if (this.#entries.length === 0xffff) throw new Error('压缩包最多 65535 个文件：分批导出')
     const entry: Entry = { name: Buffer.from(name, 'utf8'), ...data, offset: this.#offset, stamp: dos(date) }
     const head = Buffer.alloc(30)
     head.writeUInt32LE(0x04034b50, 0)

@@ -741,7 +741,7 @@ describe('plugin page modules', () => {
 
 describe('tokens and their scopes', () => {
   const note = { command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: {} } }
-  const expired = { error: '访问链接已过期或无效，请向项目所有者重新获取。' }
+  const expired = { error: '访问链接已过期或无效：请向项目所有者重新获取。' }
 
   it.each([
     ['viewer', 'session', [], 200, undefined],

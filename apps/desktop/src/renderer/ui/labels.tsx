@@ -5,7 +5,7 @@
  * 「·」, and never restyle them locally.
  */
 import { createContext, useContext, type ReactNode } from 'react'
-import { Machine, Monitor, People } from '../icons'
+import { Eye, Machine, Monitor, People } from '../icons'
 
 /** The meaning a label's colour carries. `accent` is the star's own light: what is chosen or the app's own. */
 export type Tone = 'neutral' | 'ok' | 'warn' | 'danger' | 'info' | 'video' | 'accent'
@@ -93,11 +93,32 @@ export const Empty = ({ title, text, children }: { title: string; text: string; 
 )
 
 /**
+ * The words that say a control cannot be used here, or a run cannot go: the app's fixed set, so the same state reads
+ * the same everywhere. A tip says the word, a colon and one clause of why (`blockedTip`).
+ */
+export const BLOCKED = {
+  desktop: '需桌面版',
+  uninstalled: '未安装',
+  stopped: '未启动',
+  key: '需密钥',
+  denied: '无权限',
+  owner: '仅所有者',
+  viewer: '仅查看',
+  unsupported: '不支持',
+} as const
+
+type Blocked = keyof typeof BLOCKED
+
+/** A blocked state's tip: its word, then why after a colon when there is a why, 「需桌面版：浏览器无法打开本机文件夹」. */
+export const blockedTip = (state: Blocked, why?: string): string => (why ? `${BLOCKED[state]}：${why}` : BLOCKED[state])
+
+/**
  * Why a control is shown but cannot be used here: `desktop`, only the desktop app can carry it out, as in a browser;
  * `admin`, it changes the machine, and the page's token may not; `server`, in a desktop window on a server, what it
- * acts on is on the server and not on this computer; `owner`, it is another person's project shared with this one.
+ * acts on is on the server and not on this computer; `owner`, it is another person's project shared with this one;
+ * `viewer`, that project is shared to be looked at only.
  */
-export type UnavailableReason = 'desktop' | 'admin' | 'server' | 'owner'
+export type UnavailableReason = 'desktop' | 'admin' | 'server' | 'owner' | 'viewer'
 
 /**
  * Whether the page is on a server (`session().server`), whose machine its administrator manages; elsewhere the machine
@@ -105,28 +126,33 @@ export type UnavailableReason = 'desktop' | 'admin' | 'server' | 'owner'
  */
 export const OnServer = createContext(false)
 
-const UNAVAILABLE: Record<UnavailableReason, { says: (server: boolean) => string; Badge: (props: { size?: number }) => ReactNode }> = {
-  desktop: { says: () => '需要桌面应用', Badge: Monitor },
-  admin: { says: (server) => (server ? '由服务器管理员管理' : '需要所有者权限'), Badge: Machine },
-  server: { says: () => '在服务器上', Badge: Machine },
-  owner: { says: () => '只有项目的主人可以操作', Badge: People },
+/** Each reason's state, and the clause that says why when the caller gives none. */
+const UNAVAILABLE: Record<
+  UnavailableReason,
+  { marked: (server: boolean) => { state: Blocked; why?: string }; Badge: (props: { size?: number }) => ReactNode }
+> = {
+  desktop: { marked: () => ({ state: 'desktop' }), Badge: Monitor },
+  admin: { marked: (server) => (server ? { state: 'denied', why: '由服务器管理员管理' } : { state: 'owner' }), Badge: Machine },
+  server: { marked: () => ({ state: 'unsupported', why: '在服务器上' }), Badge: Machine },
+  owner: { marked: () => ({ state: 'owner' }), Badge: People },
+  viewer: { marked: () => ({ state: 'viewer' }), Badge: Eye },
 }
 
 /**
- * A control that cannot be used here, as a page shows it: where it would be, greyed out, with the badge of its
- * `reason` and a tip that says it, and `why` when one clause helps. Left out instead, it would leave the person unsure
- * whether the app has it at all. It is `aria-disabled` rather than `disabled`, which would take it out of the tab order
- * and so keep its tip from the keyboard. `look` is the class of the control it stands for (`icon-button`, `link`, a
- * field's `pref-input`); `label` names one that shows only an icon or nothing. `tip` replaces what the reason says,
- * which is also what a screen reader is told beyond the label; `lead` goes before it in the visible tip where the
- * control's own tip says something first, such as where a file is.
+ * A control that cannot be used here, as a page shows it: where it would be, greyed out, with a badge of its state's
+ * icon and word (the icon alone where there is no room for the word, as on an icon button) and a tip of the word and
+ * why: `why` when the caller gives one, else the reason's own clause. Left out instead, it would leave the person
+ * unsure whether the app has it at all. It is `aria-disabled` rather than `disabled`, which would take it out of the tab
+ * order and so keep its tip from the keyboard. `look` is the class of the control it stands for (`icon-button`, `link`,
+ * a field's `pref-input`); `label` names one that shows only an icon or nothing, and one that shows words is named by
+ * them, so the badge's word is read out once, in the tip. `lead` goes before the tip where the control's own tip says
+ * something first, such as where a file is.
  */
 export function Unavailable({
   look,
   reason = 'desktop',
   label,
   why,
-  tip,
   lead,
   children,
 }: {
@@ -134,26 +160,26 @@ export function Unavailable({
   reason?: UnavailableReason
   label?: string
   why?: string
-  tip?: string
   lead?: string
   children?: ReactNode
 }) {
   const server = useContext(OnServer)
-  const { Badge } = UNAVAILABLE[reason]
-  const says = UNAVAILABLE[reason].says(server)
-  const told = tip ?? (why ? `${says}：${why}` : says)
+  const { Badge, marked } = UNAVAILABLE[reason]
+  const { state, why: own } = marked(server)
+  const told = blockedTip(state, why ?? own)
   return (
     <button
       type="button"
       className={`${look} unavailable`}
       aria-disabled="true"
-      aria-label={label}
+      aria-label={label ?? (typeof children === 'string' ? children : undefined)}
       aria-description={told}
       data-tip={lead ? `${lead}；${told}` : told}
     >
       {children}
-      <span className="unavailable-badge">
+      <span className="unavailable-badge" aria-hidden="true">
         <Badge size={10} />
+        <span className="unavailable-word">{BLOCKED[state]}</span>
       </span>
     </button>
   )

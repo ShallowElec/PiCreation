@@ -43,7 +43,7 @@ const VIDEO = 'fake-video'
 
 const catalog = (jobSeconds: number): BackendCatalog => ({
   ready: true,
-  note: '用于演示的后端：根据描述与参数绘制示意图，并按重绘强度与蒙版混合输入图片；也能生成演示视频。无需显卡和账号。',
+  note: '用于演示的后端：根据描述与参数绘制示意图，并按重绘幅度与蒙版混合输入图片；也能生成演示视频。无需显卡和账号。',
   models: [
     { id: 'moss-image-sft', name: 'MOSS-Image SFT', tiers: ['reference', 'high', 'turbo'] },
     { id: 'moss-image-base', name: 'MOSS-Image Base', tiers: ['reference', 'high'] },

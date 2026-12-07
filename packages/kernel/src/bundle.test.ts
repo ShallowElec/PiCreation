@@ -277,6 +277,22 @@ describe('the sample board', () => {
     await expect(kernel.openSampleBoard()).rejects.toMatchObject({ code: 'unavailable' })
   })
 
+  it('the shipped board opens as 示例项目, the name the first run and the empty canvas offer it by', async () => {
+    const app = await createKernel({
+      dataDir: join(dir, 'app'),
+      projectsDir: appProjects(),
+      version: '1.2.3',
+      fakeBackend: true,
+      sampleBoard: fileURLToPath(new URL('../../../apps/desktop/resources/sample-board.picreation', import.meta.url)),
+    })
+    try {
+      await app.openSampleBoard()
+      expect((await app.session()).project.name).toBe('示例项目')
+    } finally {
+      await app.close()
+    }
+  })
+
   it('the shipped board lacks only SDXL base, by its file’s hash, and every recipe runs once that file is downloaded', async () => {
     const shipped = fileURLToPath(new URL('../../../apps/desktop/resources/sample-board.picreation', import.meta.url))
     // sd_xl_base_1.0.safetensors, as Hugging Face lists it.

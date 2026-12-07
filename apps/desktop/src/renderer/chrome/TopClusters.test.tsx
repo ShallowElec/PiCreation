@@ -64,11 +64,11 @@ it.each([
 })
 
 it.each([
-  ['to edit, leaves renaming it to its owner', ['view', 'edit', 'run', 'own'], ['只有项目的主人可以操作：这是阿明共享给你的项目']],
+  ['to edit, leaves renaming it to its owner', ['view', 'edit', 'run', 'own'], ['仅所有者：这是阿明共享给你的项目']],
   [
     'only to look, leaves cleaning it up to those who may change it too',
     ['view', 'own'],
-    ['只有项目的主人可以操作：这是阿明共享给你的项目', VIEW_ONLY],
+    ['仅所有者：这是阿明共享给你的项目', `仅查看：${VIEW_ONLY}`],
   ],
 ])('the menu of a project another person shared %s', async (_, scopes, unavailable) => {
   const shown = mount(<ProjectCluster store={page({ scopes, owner: '阿明' })} back={null} />)
@@ -81,7 +81,7 @@ it.each([
     .tagged('button')
     .filter((b) => b['aria-disabled'] === 'true')
     .map((b) => b['data-tip'])
-  expect(tips.filter((tip) => !tip?.startsWith('需要桌面应用'))).toEqual(unavailable)
+  expect(tips.filter((tip) => !tip?.startsWith('需桌面版'))).toEqual(unavailable)
 })
 
 it('renames the project in place from its name', async () => {
