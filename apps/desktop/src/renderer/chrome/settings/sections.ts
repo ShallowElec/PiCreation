@@ -29,7 +29,6 @@ import { DeclaredSection } from './pluginFields'
 import { Members } from '../members/Members'
 import { Queue } from '../members/Queue'
 import { ServerSection } from '../members/ServerSection'
-import { ShareList } from './Shares'
 import { Sharing } from './Sharing'
 import { SitesSection } from './SitesSection'
 
@@ -133,14 +132,6 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     Component: Devices,
     needs: 'own',
     serverOnly: true,
-  },
-  {
-    id: 'shares',
-    group: '偏好设置',
-    name: '分享',
-    intro: '当前项目通过分享链接分享的图片：访问次数、每张图收到的喜欢，以及复制或撤销链接。',
-    Component: ShareList,
-    needs: 'own',
   },
   {
     id: 'sharing',

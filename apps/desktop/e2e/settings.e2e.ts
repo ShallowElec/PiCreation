@@ -9,7 +9,7 @@ import { cameraOf, launch, makePicture, node, stillCamera, test } from './app'
 const PLACES: [string, string[]][] = [
   ['模型库', ['模型', '下载', '发现']],
   ['引擎与平台', []],
-  ['设置', ['通用', '画布与输入', '外观与动画', '新图片默认值', '快捷键', '网络', 'Agent', '分享']],
+  ['设置', ['通用', '画布与输入', '外观与动画', '新图片默认值', '快捷键', '网络', 'Agent']],
 ]
 
 test('every place opens from its icon, and every section of it from its side list with its heading', async () => {
@@ -150,6 +150,27 @@ test('a search result chosen keeps the search and its results, so the next is on
     await expect(place.locator('.pref[data-setting="sky"]')).toHaveAttribute('data-found', 'true')
     await expect(field).toHaveValue('星空')
     await expect(place.getByRole('list', { name: '搜索结果' })).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
+test('the switch for share links on the local network, found by search, opens the share card over the canvas', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await window.getByRole('button', { name: '页面' }).click()
+    await window.getByRole('button', { name: '设置', exact: true }).click()
+    const place = window.getByRole('region', { name: '设置' })
+    await place.getByRole('searchbox', { name: '搜索设置' }).fill('局域网')
+    await place
+      .getByRole('list', { name: '搜索结果' })
+      .getByRole('button', { name: /^允许局域网打开分享链接/ })
+      .click()
+    await expect(place).toHaveCount(0)
+    const card = window.getByRole('dialog', { name: '分享链接' })
+    await expect(card.getByRole('switch', { name: '允许局域网打开分享链接' })).toBeVisible()
   } finally {
     await app.close()
   }

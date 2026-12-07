@@ -6,6 +6,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { useStore, type Store } from '../../store'
 import { SearchField } from '../../ui/inputs'
 import { Chip, CountBadge } from '../../ui/labels'
+import { openShares } from '../ExportCard'
 import type { SectionDef } from './sections'
 import { modifiedCount, search, type Hit } from './settingsIndex'
 
@@ -36,6 +37,7 @@ export function Finder({
   const choose = (hit: Hit) => {
     onModified(false)
     store.set({ place: hit.where })
+    if (hit.share) openShares()
   }
   return (
     <>

@@ -1,5 +1,6 @@
 /**
- * Getting pictures out: one card for exporting files, previewing and saving a contact sheet, and making a share link.
+ * Getting pictures out: one card for exporting files, previewing and saving a contact sheet, and making share links and
+ * keeping the ones given out.
  * It unfolds out of the button that opened it and folds back into it; the canvas stays where it is, a little dimmed,
  * and takes no input while the card is open. The options are kept while the page is open, so the next export starts
  * where the last one left off.
@@ -19,11 +20,13 @@ import {
   type SheetOptions,
   type ShareInfo,
 } from '@picreation/kernel/shared/delivery'
+import { thumbUrl } from '@picreation/kernel/shared/api'
 import { kindOf, readImage } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { Choice, NumberField, Slider } from '../canvas/controls'
-import { CancelButton, Copy, IconButton } from '../icons'
+import { CancelButton, Copy, Heart, IconButton, Unlink } from '../icons'
+import { dateTime } from '../labels'
 import { holdModal, ownsKeys } from '../modal'
 import { duration } from '../motion'
 import { isNarrow } from '../narrow'
@@ -31,10 +34,9 @@ import { sparkleOutline } from '../sparkle'
 import { pickPath, serverShell } from '../shell'
 import { LanShareOptions, useLanShare } from './LanShare'
 import { Reveal } from './Reveal'
-import type { Store } from '../store'
+import { useStore, type Store } from '../store'
 import { toast } from '../toast'
-import { SettingsText } from './settings/sections'
-import { Chip } from '../ui/labels'
+import { Chip, Stat, Unavailable } from '../ui/labels'
 import { Meter } from '../ui/meters'
 
 export type DeliveryKind = 'export' | 'sheet' | 'share'
@@ -71,7 +73,19 @@ export function openDelivery(
     toast(liked ? '还没有喜欢的图片' : '所选图片尚未生成')
     return
   }
-  request = { kind, picks, liked, from: from?.getBoundingClientRect() ?? null, key: ++opened }
+  show({ kind, picks, liked, from: from?.getBoundingClientRect() ?? null })
+}
+
+/**
+ * Opens the share card with no picture to share, at the links given out and the switch for the local network, as the
+ * settings search leads to them.
+ */
+export function openShares(): void {
+  show({ kind: 'share', picks: [], liked: false, from: null })
+}
+
+function show(opening: Omit<Request, 'key'>) {
+  request = { ...opening, key: ++opened }
   emit()
 }
 
@@ -128,8 +142,16 @@ function DeliveryCard({ store, request, onClose }: { store: Store; request: Requ
     // A phone's card is as wide as the screen (shell.css), edge to edge.
     const side = isNarrow() ? 0 : EDGE
     const left = Math.min(Math.max(side, from.x + from.width / 2 - width / 2), innerWidth - width - side)
-    if (from.top - GAP - height >= EDGE) el.style.bottom = `${innerHeight - from.top + GAP}px`
-    else el.style.top = `${Math.min(from.bottom + GAP, innerHeight - height - EDGE)}px`
+    // Kept to the room it is placed in, so what shows once loaded, as the share card's links, scrolls inside the card
+    // rather than past the window's edge.
+    if (from.top - GAP - height >= EDGE) {
+      el.style.bottom = `${innerHeight - from.top + GAP}px`
+      el.style.maxHeight = `${from.top - GAP - EDGE}px`
+    } else {
+      const top = Math.min(from.bottom + GAP, innerHeight - height - EDGE)
+      el.style.top = `${top}px`
+      el.style.maxHeight = `${innerHeight - top - EDGE}px`
+    }
     el.style.left = `${left}px`
     const box = el.getBoundingClientRect()
     const folded = {
@@ -173,10 +195,12 @@ function DeliveryCard({ store, request, onClose }: { store: Store; request: Requ
       <div ref={card} className="deliver-card" role="dialog" aria-label={TITLES[request.kind]}>
         <header className="deliver-head">
           <h2>{TITLES[request.kind]}</h2>
-          <p>
-            {request.liked ? '全部喜欢的图片' : '所选图片'}
-            <Chip>{count} 张</Chip>
-          </p>
+          {count > 0 && (
+            <p>
+              {request.liked ? '全部喜欢的图片' : '所选图片'}
+              <Chip>{count} 张</Chip>
+            </p>
+          )}
           <span className="deliver-close">
             <CancelButton label="关闭 Esc" small onClick={fold} />
           </span>
@@ -510,13 +534,20 @@ export async function copyLink(url: string, field?: HTMLInputElement | null): Pr
   }
 }
 
+/**
+ * Making a link to the pictures picked, when there are any, the switch for the local network, and the links already
+ * given out. A project another person shared on a server is theirs to publish: the kernel makes and shows its links to
+ * no one else, so the card says so instead.
+ */
 function SharePane({ store, picks }: { store: Store; picks: PicturePick[] }) {
+  const owner = useStore(store, (s) => s.project.owner)
   const [title, setTitle] = useState(store.state.project.name)
   const [share, setShare] = useState<ShareInfo | null>(null)
   const [busy, setBusy] = useState(false)
   const link = useRef<HTMLInputElement>(null)
   const lan = useLanShare()
   const url = share && shareUrl(lan.origin, share)
+  const picked = picks.length > 0
 
   const create = async () => {
     setBusy(true)
@@ -550,30 +581,121 @@ function SharePane({ store, picks }: { store: Store; picks: PicturePick[] }) {
             </span>
           </Option>
         ) : (
-          <Option label="标题">
-            <input className="deliver-input" aria-label="标题" value={title} maxLength={80} onChange={(e) => setTitle(e.target.value)} />
-          </Option>
+          picked && (
+            <Option label="标题">
+              <input className="deliver-input" aria-label="标题" value={title} maxLength={80} onChange={(e) => setTitle(e.target.value)} />
+            </Option>
+          )
         )}
         <LanShareOptions lan={lan} Line={Option} />
         <p className="deliver-note">
-          {share ? (
-            <SettingsText store={store} text="对方只能浏览这些图片并标记喜欢。可在「设置 › 分享」查看访问次数或撤销链接。" />
-          ) : (
-            '对方只能浏览这些图片的当前版本并标记喜欢，无法访问项目的其他内容。'
-          )}
+          {owner !== undefined
+            ? `只有所有者「${owner}」能分享这个项目和管理它的链接。`
+            : !picked
+              ? '在画布上选中图片，从「导出」菜单创建新链接。'
+              : share
+                ? '对方只能浏览这些图片并标记喜欢。'
+                : '对方只能浏览这些图片的当前版本并标记喜欢，无法访问项目的其他内容。'}
         </p>
       </div>
-      <Actions>
-        {share ? (
-          <button className="deliver-primary" onClick={() => void copy()}>
-            复制链接
-          </button>
-        ) : (
-          <button className="deliver-primary" disabled={busy} onClick={() => void create()}>
-            创建链接
-          </button>
-        )}
-      </Actions>
+      {owner === undefined && <ShareLinks origin={lan.origin} />}
+      {picked && (
+        <Actions>
+          {owner !== undefined ? (
+            <Unavailable look="deliver-primary" reason="owner" why={`只有所有者「${owner}」能分享这个项目`}>
+              创建链接
+            </Unavailable>
+          ) : share ? (
+            <button className="deliver-primary" onClick={() => void copy()}>
+              复制链接
+            </button>
+          ) : (
+            <button className="deliver-primary" disabled={busy} onClick={() => void create()}>
+              创建链接
+            </button>
+          )}
+        </Actions>
+      )}
     </>
+  )
+}
+
+/**
+ * The open project's links given out, newest first, with what viewers did with them; they change as viewers like.
+ * Revoking one asks once more, as a revoked link cannot be given back.
+ */
+function ShareLinks({ origin }: { origin: string }) {
+  const [shares, setShares] = useState<ShareInfo[] | null>(null)
+  const [revoking, setRevoking] = useState<string | null>(null)
+  useEffect(() => {
+    const stop = api.on('shares', setShares)
+    void api.listShares().then(setShares, act.failed)
+    return stop
+  }, [])
+  if (!shares?.length) return null
+  return (
+    <section className="deliver-shares" aria-label="已分享的链接">
+      <h3>
+        已分享
+        <Chip>{shares.length} 个</Chip>
+      </h3>
+      <ul>
+        {shares.map((s) => {
+          const likes = s.pictures.reduce((n, p) => n + p.likes.length, 0)
+          return (
+            <li key={s.id} className="deliver-share">
+              <div className="deliver-share-text">
+                <span className="deliver-share-name">
+                  {s.title}
+                  <Chip>{s.pictures.length} 张</Chip>
+                </span>
+                <span className="library-facts">
+                  <Stat label="创建于">{dateTime(s.created)}</Stat>
+                  <Stat label="访问" mono>
+                    {s.views} 次
+                  </Stat>
+                  <Stat label="喜欢" mono>
+                    {likes} 次
+                  </Stat>
+                </span>
+                <span className="share-pictures">
+                  {s.pictures.map((p, i) => {
+                    const names = p.likes.flatMap((l) => (l.name ? [l.name] : []))
+                    const anonymous = p.likes.length - names.length
+                    const who = [...names, ...(anonymous ? [`${anonymous} 位未署名的访客`] : [])].join('、')
+                    return (
+                      <span key={i} className="share-picture" data-tip={p.likes.length ? `${p.name}：${who} 喜欢` : `${p.name}：暂无喜欢`}>
+                        <img src={thumbUrl(p.asset)} alt={p.name} />
+                        {p.likes.length > 0 && (
+                          <span className="share-likes">
+                            <Heart filled />
+                            {p.likes.length}
+                          </span>
+                        )}
+                      </span>
+                    )
+                  })}
+                </span>
+              </div>
+              <span className="deliver-share-actions">
+                <IconButton label="复制链接" small onClick={() => void copyLink(shareUrl(origin, s))}>
+                  <Copy />
+                </IconButton>
+                {revoking === s.id ? (
+                  <button className="link bad" onClick={() => void api.revokeShare(s.id).catch(act.failed)}>
+                    确认撤销
+                  </button>
+                ) : (
+                  <IconButton label="撤销链接" small onClick={() => setRevoking(s.id)}>
+                    <Unlink />
+                  </IconButton>
+                )}
+              </span>
+            </li>
+          )
+        })}
+      </ul>
+      <p className="deliver-note">撤销后链接立即失效，访客无法再打开；项目中的图片不受影响。</p>
+    </section>
   )
 }

@@ -13,7 +13,7 @@ import { Switch } from '../ui/inputs'
 import { Unavailable } from '../ui/labels'
 
 /** Whether the page reached the kernel on this machine only, so a link made from its address works nowhere else. */
-const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
+export const loopback = (): boolean => ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
 
 const LABEL = '允许局域网打开分享链接'
 
@@ -35,7 +35,7 @@ export function useLanShare(): LanShare {
   const [state, setState] = useState<LanShareState | null>(null)
   const [address, setAddress] = useState(picked)
   useEffect(() => {
-    if (loopback && shell) void shell.security.lanShare().then(setState, act.failed)
+    if (loopback() && shell) void shell.security.lanShare().then(setState, act.failed)
   }, [])
   const urls = state?.enabled ? state.urls : []
   const chosen = urls.find((url) => url === address) ?? urls[0]
@@ -67,7 +67,7 @@ type Line = (props: { label: string; note?: string; children: ReactNode }) => Re
  * links are its own.
  */
 export function LanShareOptions({ lan, Line }: { lan: LanShare; Line: Line }) {
-  if (!loopback) return null
+  if (!loopback()) return null
   const here = '链接只能在这台电脑上打开。'
   if (serverShell)
     return (

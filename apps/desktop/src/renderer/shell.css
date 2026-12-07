@@ -6683,7 +6683,63 @@ button.first-run-row {
   box-shadow: 0 0 34px oklch(0.975 0.014 85 / 0.42);
 }
 
-/* A share in settings: its pictures small in a row, each with the likes it got. */
+/* The links given out, under the share card's options: a row each, what it holds under its name, its actions at the right. */
+.deliver-shares {
+  margin-top: 16px;
+}
+
+.deliver-shares h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 4px 8px;
+  color: var(--sr-t2);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.deliver-shares ul {
+  margin: 0;
+  padding: 4px 0;
+  border-radius: 16px;
+  background: oklch(0.975 0.014 85 / 0.028);
+  list-style: none;
+}
+
+.deliver-share {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 16px;
+}
+
+.deliver-share-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.deliver-share-name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  color: var(--sr-t1);
+}
+
+.deliver-share-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.deliver-card .link.bad {
+  color: var(--sr-err);
+}
+
+/* A share link's pictures small in a row, each with the likes it got. */
 .share-pictures {
   display: flex;
   flex-wrap: wrap;

@@ -107,9 +107,9 @@ it.each<[string, string, string, Where]>([
   expect(first?.where).toEqual(where)
 })
 
-it('search leads a page that that may not change settings only to what it may open', () => {
+it.each(['代理', '分享'])('search leads a page that that may not change settings only to what it may open: %s', (query) => {
   const store = storeWith({}, ['view'])
-  expect(search('代理', store.state, sectionsOf([], [...ROLES.editor]))).toEqual([])
+  expect(search(query, store.state, sectionsOf([], [...ROLES.editor]))).toEqual([])
 })
 
 it.each<[string, Parameters<typeof storeWith>[0], number]>([

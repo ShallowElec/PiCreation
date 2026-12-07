@@ -8,8 +8,9 @@ import type { AgentPreferences, AnimationId, Contribution, Preferences } from '@
 import type { NetSettings } from '@picreation/kernel/shared/models'
 import { DEFAULT_NET, defaultPreferences, defaultSettings } from '@picreation/kernel/shared/prefs'
 import * as act from '../../actions'
-import { PLACE_NAMES, placeAt, type Where } from '../../places/places'
-import type { State, Store } from '../../store'
+import { CANVAS, PLACE_NAMES, placeAt, type Where } from '../../places/places'
+import { holds, type State, type Store } from '../../store'
+import { loopback } from '../LanShare'
 
 export interface SettingDef {
   section: string
@@ -269,8 +270,16 @@ const SECTION_WORDS: Readonly<Record<string, readonly string[]>> = {
   queue: ['任务', '排队', '暂停', '取消', 'GPU'],
   server: ['磁盘', '空间'],
   sharing: ['协作', '仅查看', '只看', '可编辑'],
-  shares: ['局域网'],
 }
+
+/**
+ * What the share card in the canvas's 导出 menu holds, which no place does, as the page that may share (`own`) finds
+ * it; the switch only where the card shows it, on a page that reached the kernel at this machine's address.
+ */
+const shareCard = (): { key: string; label: string; words: string[] }[] => [
+  { key: 'share', label: '分享链接', words: ['分享', '只读链接', '撤销', '访问次数', '喜欢'] },
+  ...(loopback() ? [{ key: 'lanShare', label: '允许局域网打开分享链接', words: ['局域网', 'LAN', '其他设备', '同一网络'] }] : []),
+]
 
 /**
  * The names of what the plugins bring to a section, which find it too: the sites, the backends and their engines, the
@@ -290,12 +299,17 @@ const SECTION_NAMES: Readonly<Record<string, (state: State) => readonly string[]
 /** A plugin's setting or credential as the index names it, which its row on the plugin's page carries. */
 export const fieldId = (plugin: string, key: string) => `plugin:${plugin}.${key}`
 
-/** A search's result: what it is, and where choosing it goes. `at` names its section, its plugin, or another place. */
+/**
+ * A search's result: what it is, and where choosing it goes. `at` names its section, its plugin, another place, or the
+ * menu that holds it.
+ */
 export interface Hit {
   key: string
   label: string
   at: string
   where: Where
+  /** Choosing it opens the share card over the canvas too (`openShares`). */
+  share?: true
 }
 
 interface Section {
@@ -350,6 +364,10 @@ export function search(query: string, state: State, sections: readonly Section[]
           return [{ key, label: f.title, at: p.name, where }, [f.description, p.name]]
         })
     }),
+    ...(holds(state, 'own') ? shareCard() : []).map((c): [Hit, string[]] => [
+      { key: `card:${c.key}`, label: c.label, at: '导出', where: CANVAS, share: true },
+      c.words,
+    ]),
   ]
   const hits = found.filter(([h, words]) => has([h.label, ...words])).map(([h]) => h)
   const named = hits.filter((h) => has([h.label]))
