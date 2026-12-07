@@ -665,6 +665,12 @@ export function activate(context) {
     expect(await Promise.all([calls.check('cloud', REQUEST, {}), calls.check('cloud', REQUEST, {})])).toEqual([{ ok: true }, { ok: true }])
   })
 
+  it('bundles for a worker the plugins whose engines, components or model families it uses, and no others', async () => {
+    const none = 'export function activate() {}'
+    const { plugins } = await start({ a: CRASHES_ON_CHECK, families: none, sox: none, keys: none })
+    expect(plugins.workerPlugins().map((p) => p.id)).toEqual(['test.a', 'test.families', 'test.sox'])
+  })
+
   it('on a server’s kernel, names the model families of a plugin the worker does not list', async () => {
     const { contributions } = await start({ families: 'export function activate() {}' }, { served: true })
     expect(contributions.list('modelFamilies', { enabled: true }).map((f) => f.data.name)).toEqual(['测试家族'])
