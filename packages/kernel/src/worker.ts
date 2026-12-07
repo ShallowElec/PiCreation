@@ -104,7 +104,7 @@ const DISK_FULL = '服务器磁盘空间不足'
 const STORED = /^store:([0-9a-f]{64})$/
 
 /** What a plugin declares that only its machine runs; a kernel on the server never runs a plugin that declares any. */
-const MACHINE_KINDS = ['components', 'pythonEnvs', 'starterPlans', 'mirrors', 'toolFolders'] as const
+export const MACHINE_KINDS = ['components', 'pythonEnvs', 'starterPlans', 'mirrors', 'toolFolders'] as const
 
 /** The calls on a download (`downloadsCalls`) the account that asked for it may make, as well as the admin. */
 const REQUESTER_CALLS: ReadonlySet<string> = new Set(['pauseDownload', 'resumeDownload', 'cancelDownload', 'downloadFirst'])

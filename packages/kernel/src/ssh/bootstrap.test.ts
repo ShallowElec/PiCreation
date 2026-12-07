@@ -55,6 +55,18 @@ describe('probe', () => {
     expect(found.disks.map((d) => d.mount)).toEqual(['/', join(root, 'bin')])
   })
 
+  it.each([
+    ['595', '| NVIDIA-SMI 595.112.07             Driver Version: 595.112.07     CUDA Version: 13.2     |', '13.2'],
+    ['620', '| NVIDIA-SMI 620.73.04              KMD Version: 620.73.04     CUDA UMD Version: 13.5     |', '13.5'],
+  ])('reads the CUDA version from the header of driver %s', async (_, header, cuda) => {
+    const remote = await machine(['df'])
+    await writeFile(join(root, 'bin', 'nvidia-smi'), `#!/bin/sh\ncase "$*" in *--query-gpu*) ;; *) echo '${header}' ;; esac\n`, {
+      mode: 0o755,
+    })
+
+    expect((await probe(remote)).cuda).toBe(cuda)
+  })
+
   it('finds no GPU, Python, uv or way to fetch on a bare machine', async () => {
     const remote = await machine(['df'])
 

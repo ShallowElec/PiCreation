@@ -55,7 +55,8 @@ if command -v nvidia-smi >/dev/null 2>&1; then
   { nvidia-smi --query-gpu=name,memory.total,driver_version,compute_cap --format=csv,noheader,nounits 2>/dev/null ||
     nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader,nounits; } |
     while IFS= read -r line; do say gpu "$line"; done
-  say cuda "$(nvidia-smi | sed -n 's/.*CUDA Version: *\\([0-9.]*\\).*/\\1/p' | head -n 1)"
+  # Newer drivers (620 does, 595 does not) call it "CUDA UMD Version", beside the kernel driver's "KMD Version".
+  say cuda "$(nvidia-smi | sed -n 's/.*CUDA \\(UMD \\)\\{0,1\\}Version: *\\([0-9.]*\\).*/\\2/p' | head -n 1)"
 fi
 # Only disks the data folder can live on: not memory, the kernel's own file systems, images, a file mounted on its own
 # (a container's /etc/hosts), or one with no room at all. Whether this user may write there, in the mount itself or

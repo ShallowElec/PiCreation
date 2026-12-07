@@ -63,6 +63,7 @@ import { APP } from './shared/nodeTypes'
 import type { PersonPlugin } from './shared/calls/worker'
 import type { NetSettings } from './shared/models'
 import { KernelError } from './shared/rpc'
+import { MACHINE_KINDS } from './worker'
 
 /** A plugin event's payload as JSON, at most: an event says where the plugin stands, and pictures belong in assets. */
 const MAX_EVENT_BYTES = 256 * 1024
@@ -107,6 +108,16 @@ export function personalCredentials(
 
 /** What a server's kernel takes from every plugin it finds, listed by the worker or not (`served`): kinds that run nothing. */
 const SERVED_KINDS: readonly Kind[] = ['modelFamilies']
+
+/**
+ * What a worker reads of the plugins: besides what only a machine runs (`MACHINE_KINDS`), the engines it runs, the sites
+ * it downloads from, and the families its model library tells files by. Without the families, a checkpoint's own VAE
+ * tensors are all the library recognises in it, and it lists the checkpoint as a VAE.
+ */
+const WORKER_KINDS = [...MACHINE_KINDS, 'backends', 'sites', 'modelFamilies'] as const satisfies readonly Kind[]
+
+/** Whether a worker needs the plugin `manifest` declares, so a machine's bundle carries it (`workerPlugins`). */
+export const runsOnWorker = ({ contributes }: Manifest): boolean => WORKER_KINDS.some((kind) => !!contributes?.[kind]?.length)
 
 /** Throws unless an archive's manifest is the catalog entry's plugin, at its version. */
 function refuseUnlike(manifest: Manifest, entry: CatalogEntry): void {
@@ -1005,14 +1016,13 @@ export class PluginManager {
   }
 
   /**
-   * The plugins a worker runs, by id and folder: those turned on that run engines on a machine or tell where to
-   * download from (`backends`, `mirrors`, `sites`). The others are this computer's: its pages, its agent, its exports.
+   * The plugins a worker runs, by id and folder: those turned on that contribute anything a worker reads
+   * (`runsOnWorker`). The others are this computer's: its pages, its agent, its exports.
    */
   workerPlugins(): { id: string; dir: string }[] {
     const off = new Set(this.#o.prefs.value.disabledPlugins)
     return this.#found
-      .filter(({ manifest }) => !off.has(manifest.id) && !this.#blocked.has(manifest.id))
-      .filter(({ manifest: { contributes: c } }) => !!(c?.backends?.length || c?.mirrors?.length || c?.sites?.length))
+      .filter(({ manifest }) => !off.has(manifest.id) && !this.#blocked.has(manifest.id) && runsOnWorker(manifest))
       .map(({ manifest, dir }) => ({ id: manifest.id, dir }))
   }
 
