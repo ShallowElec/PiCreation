@@ -1,0 +1,33 @@
+import type { ServersState } from '../../../shared/shell'
+import { expect, it, vi } from 'vitest'
+
+// The desktop app's window on its own kernel, which manages the servers; the page's modules read its shell and location
+// at import. React checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
+vi.hoisted(() => {
+  const list = (): Promise<ServersState> => Promise.resolve({ current: null, servers: [] })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, picreationShell: { kernel: 'local', servers: { list } } })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+})
+
+const { api } = await import('../../bridge')
+const { mount } = await import('../../fakeDom')
+const { ServersPlace } = await import('./Servers')
+
+it('通过 SSH reads the host keys only of a command the kernel can read, and says why it cannot', async () => {
+  vi.spyOn(api, 'machineParse').mockImplementation((command) =>
+    command === 'ssh root@'
+      ? Promise.reject(new Error('缺少用户名，应该像 root@主机'))
+      : Promise.resolve({ host: 'gpu.example.com', port: 22, user: 'root' }),
+  )
+  const shown = mount(<ServersPlace />)
+  await shown.settle()
+  await shown.click('通过 SSH')
+  const reading = () => shown.tagged('button').find((b) => b.class === 'pill primary')
+  await shown.type('ssh -p 22 root@主机', 'ssh root@')
+  expect(shown.text()).toContain('缺少用户名，应该像 root@主机')
+  expect(reading()).toHaveProperty('disabled')
+  await shown.type('ssh -p 22 root@主机', 'ssh root@gpu.example.com')
+  expect(shown.text()).not.toContain('缺少用户名')
+  expect(reading()).not.toHaveProperty('disabled')
+})
