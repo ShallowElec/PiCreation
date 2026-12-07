@@ -440,7 +440,7 @@ body,
 /*
  * Every chip gives up width with an ellipsis rather than wrap or spill out of the card, the run button's word first,
  * down to 96 px; 模型 and 运行于 take what is left, each at least 72. A row too tight (ControlRow) drops the button's
- * estimate, which the inspector's foot shows as well, and keeps its word, which says what a click does.
+ * estimate, which its tip and the inspector's foot show as well, and keeps its word, which says what a click does.
  */
 .card2d-row .chip-wrap {
   flex: 0 1 auto;

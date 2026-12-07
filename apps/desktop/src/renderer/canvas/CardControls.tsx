@@ -98,6 +98,15 @@ function estimateText(e: Estimated | null): string | null {
   return e?.seconds === undefined ? null : `≈${Math.max(1, Math.round(e.seconds))}秒`
 }
 
+/**
+ * The estimate as the run button's tip says it after its word, time and cost both where known: a tight row hides the
+ * estimate on the button, and the tip is where the card still tells it.
+ */
+function estimateTip(e: Estimated | null): string {
+  const parts = [...(e?.seconds === undefined ? [] : [`约 ${Math.max(1, Math.round(e.seconds))} 秒`]), ...(e?.costs ?? []).map(money)]
+  return parts.length ? `，预计${parts.join('，')}` : ''
+}
+
 /** What a blocked run's button says in place of its estimate, by what fixes it. */
 const BLOCKED: Record<PlaceBlocker['fix'], string> = { choose: '选择运行位置', key: '填密钥', engine: '引擎未启动' }
 
@@ -521,7 +530,7 @@ export function RunGo({
   const label = runLabel(run, freshness, recipe.count)
   const busy = run?.state === 'running' || run?.state === 'queued'
   const compared = others.length ? `，另用 ${others.length} 个模型对比` : ''
-  const tip = blocked?.reason ?? refusal ?? `${label}${compared} ${key('run')}`
+  const tip = blocked?.reason ?? refusal ?? `${label}${compared}${estimateTip(estimated)} ${key('run')}`
   return busy ? null : (
     <span className={`card2d-go${blocked ? ' blocked' : ''}`}>
       <button className="card2d-run" aria-description={tip} data-tip={tip} onClick={go}>
@@ -563,10 +572,12 @@ export function draftBlocker(info: BackendInfo, recipe: Recipe): DraftBlocker | 
 export function DraftGo({ store, recipe, blocked, go }: { store: Store; recipe: Recipe; blocked: DraftBlocker | null; go(): void }) {
   const backend = useStore(store, (s) => s.backend)
   const doc = useStore(store, (s) => s.doc)
-  const estimate = blocked ? null : estimateText(declared(backend, doc, recipe))
+  const estimated = blocked ? null : declared(backend, doc, recipe)
+  const estimate = estimateText(estimated)
+  const tip = blocked?.reason ?? `生成${estimateTip(estimated)}`
   return (
     <span className={`card2d-go${blocked ? ' blocked' : ''}`}>
-      <button className="card2d-run" aria-label={blocked?.reason ?? '生成'} data-tip={blocked?.reason ?? '生成'} onClick={go}>
+      <button className="card2d-run" aria-label={blocked?.reason ?? '生成'} aria-description={tip} data-tip={tip} onClick={go}>
         <Generate />
         {blocked ? <span className="card2d-warn">{blocked.label}</span> : <span className="card2d-value">生成</span>}
         {estimate && <span className="card2d-estimate">{estimate}</span>}

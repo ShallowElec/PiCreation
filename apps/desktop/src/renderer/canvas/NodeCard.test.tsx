@@ -371,14 +371,18 @@ it('a card’s run button estimates its run with the other models its bar picked
   expect(page.text()).toContain('¥0.20')
 })
 
-it('a card’s run button estimates the time of every picture its run makes, one after another', async () => {
+it('a card’s run button estimates the time of every picture its run makes, one after another, in its tip as well', async () => {
   vi.useFakeTimers()
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 20 })
   const page = mount(soloCard(storeWith(picture({ recipe: { ...recipe, count: 3 } }))))
   await page.settle(() => vi.advanceTimersByTime(400))
   vi.useRealTimers()
-  expect(page.tagged('span').find((a) => a.class === 'card2d-estimate')).toBeDefined()
-  expect(page.text()).toContain('≈60秒')
+  const run = page.tagged('button').find((a) => a.class === 'card2d-run')
+  // A tight row hides the estimate on the button, which the tip still says.
+  expect({ shown: page.text().includes('≈60秒'), tip: String(run?.['data-tip']).startsWith('再生成 3 张，预计约 60 秒') }).toEqual({
+    shown: true,
+    tip: true,
+  })
 })
 
 it.each([
