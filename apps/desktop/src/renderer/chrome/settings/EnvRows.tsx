@@ -3,7 +3,6 @@ import { useState, type ReactNode } from 'react'
 import type { EnvInfo, PluginInfo } from '@picreation/kernel/shared/api'
 import * as act from '../../actions'
 import { Again, Close, Download, IconButton, Trash, Undo } from '../../icons'
-import { Group } from './primitives'
 import { Chip } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
 
@@ -26,7 +25,7 @@ function said(env: EnvInfo): string {
  * One environment. An install only runs alone, so it offers only cancelling; something on disk (in use, outdated or
  * kept from before) can be deleted; rollback needs the previous one kept.
  */
-function EnvRow({ env, plugin }: { env: EnvInfo; plugin: string }) {
+function EnvRow({ env, plugin }: { env: EnvInfo; plugin: string | undefined }) {
   const [removing, setRemoving] = useState(false)
   const { state, previous } = env
   const button = (label: string, icon: ReactNode, run: (e: EnvInfo) => unknown) => (
@@ -40,7 +39,7 @@ function EnvRow({ env, plugin }: { env: EnvInfo; plugin: string }) {
       <div className="library-text">
         <span className="library-name">
           {env.name}
-          <Chip>{plugin}</Chip>
+          {plugin && <Chip>{plugin}</Chip>}
         </span>
         {env.note && <small>{env.note}</small>}
         <small className={state === 'failed' ? 'bad' : ''}>{said(env)}</small>
@@ -72,19 +71,13 @@ function EnvRow({ env, plugin }: { env: EnvInfo; plugin: string }) {
   )
 }
 
-/** The environments every plugin declares, a turned-off plugin's too, so that they can be deleted. */
-export function EnvRows({ envs, plugins }: { envs: EnvInfo[]; plugins: PluginInfo[] }) {
-  if (!envs.length) return null
-  const nameOf = (id: string) => plugins.find((p) => p.id === id)?.name ?? id
-  return (
-    <Group title="Python 运行环境" note="由插件声明，按插件锁定的版本安装。修复会删除后重新安装。">
-      <ul className="library">
-        {/* Keyed by its state too, so that a change of state starts the row afresh: the row of a removed environment
-            stays (absent), and a delete confirm armed before must not still be armed once it is installed again. */}
-        {envs.map((e) => (
-          <EnvRow key={`${e.plugin}/${e.id}/${e.state}/${e.previous}`} env={e} plugin={nameOf(e.plugin)} />
-        ))}
-      </ul>
-    </Group>
-  )
+/**
+ * Rows of the environments `envs`, each with the name of its plugin among `plugins`, left out where the rows stand
+ * under that plugin's engine.
+ */
+export function EnvRows({ envs, plugins }: { envs: EnvInfo[]; plugins?: PluginInfo[] }) {
+  const nameOf = (id: string) => plugins && (plugins.find((p) => p.id === id)?.name ?? id)
+  // Keyed by its state too, so that a change of state starts the row afresh: the row of a removed environment stays
+  // (absent), and a delete confirm armed before must not still be armed once it is installed again.
+  return envs.map((e) => <EnvRow key={`${e.plugin}/${e.id}/${e.state}/${e.previous}`} env={e} plugin={nameOf(e.plugin)} />)
 }

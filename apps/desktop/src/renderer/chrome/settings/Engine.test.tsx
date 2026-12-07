@@ -1,5 +1,5 @@
 import type { ProjectDocument } from '@picreation/core'
-import type { BackendSummary, CredentialInfo, EnvInfo, PluginInfo, Session } from '@picreation/kernel/shared/api'
+import type { BackendSummary, ComponentInfo, CredentialInfo, EnvInfo, PluginInfo, Session } from '@picreation/kernel/shared/api'
 import { ROLES } from '@picreation/kernel/shared/auth'
 import { defaultRecipe } from '@picreation/kernel/shared/image'
 import type { LibraryItem, LibraryState } from '@picreation/plugin-api'
@@ -270,4 +270,73 @@ it('a log line that names where to fix it leads there', async () => {
   await shown.settle()
   await shown.click('引擎与平台')
   expect(store.state.place).toEqual(placeAt('engine'))
+})
+
+/**
+ * The place with local engines 甲 and 乙, of plugins `acme.a` and `acme.b`, whose manifests name the runtimes in
+ * `declared`, and with the runtimes `components` and `acme.a`'s Python environment.
+ */
+function runtimesPlace(declared: Record<'甲' | '乙', string[]>, components: Partial<ComponentInfo>[], env: EnvInfo['state'] = 'ready') {
+  const engines = [
+    { id: '甲', plugin: 'acme.a' },
+    { id: '乙', plugin: 'acme.b' },
+  ] as const
+  const session = {
+    document: { nodes: {}, edges: {} },
+    runs: [],
+    llmSpent: [],
+    backend: { models: [], backends: engines.map((e) => ({ ...e, name: e.id, ready: true, offers: {} })) },
+    plugins: { plugins: engines.map((e) => ({ id: e.plugin, name: e.id, dir: `/plugins/${e.plugin}`, settings: [], credentials: [] })) },
+    contributions: {
+      entries: engines.map((e) => ({
+        plugin: e.plugin,
+        enabled: true,
+        kind: 'backends',
+        id: e.id,
+        data: { name: e.id, components: declared[e.id] },
+      })),
+    },
+    components: components.map((c) => ({ owner: 'picreation.app', purpose: '用途', state: 'installed', ...c })),
+    envs: [{ plugin: 'acme.a', id: 'torch', name: '甲的 Python 环境', state: env, previous: false }],
+    gpu: { devices: [] },
+    preferences: {},
+    principal: { scopes: ['view', 'edit', 'run', 'own', 'admin'] },
+  }
+  return mount(<Engines store={new Store(session as unknown as Session, { state: 'idle' })} />)
+}
+
+it('an engine lists the runtimes its manifest names and its Python environment, and those no engine uses stand once below', async () => {
+  const shown = runtimesPlace({ 甲: ['shared-lib'], 乙: [] }, [
+    { id: 'shared-lib', name: '共用库' },
+    { id: 'spare-lib', name: '备用库' },
+  ])
+  expect([shown.text().includes('共用库'), shown.text().includes('其他运行环境'), shown.said().includes('修复')]).toEqual([
+    false,
+    true,
+    false,
+  ])
+  await shown.click('运行环境')
+  expect(shown.said()).toContain('修复')
+  expect(shown.text().split('共用库').length - 1).toBe(1)
+  expect(shown.text().split('备用库').length - 1).toBe(1)
+})
+
+it('a runtime two engines use shows under each, and nowhere else', async () => {
+  const shown = runtimesPlace({ 甲: ['shared-lib'], 乙: ['shared-lib'] }, [{ id: 'shared-lib', name: '共用库' }])
+  await shown.click('运行环境')
+  await shown.click('运行环境')
+  expect(shown.said().filter((label) => label === '收起运行环境')).toHaveLength(2)
+  expect(shown.text().split('共用库').length - 1).toBe(2)
+  expect(shown.text()).not.toContain('其他运行环境')
+})
+
+it('removing a runtime under one engine names the other engine that uses it before it is removed', async () => {
+  const removed = vi.spyOn(api, 'componentRemove').mockResolvedValue(undefined)
+  const shown = runtimesPlace({ 甲: ['shared-lib'], 乙: ['shared-lib'] }, [{ id: 'shared-lib', name: '共用库' }], 'absent')
+  await shown.click('运行环境')
+  await shown.click('删除')
+  expect(shown.text()).toContain('「乙」也在用它')
+  expect(removed).not.toHaveBeenCalled()
+  await shown.click('确认删除')
+  expect(removed).toHaveBeenCalledWith('shared-lib')
 })

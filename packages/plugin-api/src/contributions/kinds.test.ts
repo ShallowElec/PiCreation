@@ -14,11 +14,11 @@ const entryRows: [Kind, unknown, { id: string; data: unknown }[]][] = [
     'backends',
     [
       { id: 'fal', name: 'fal.ai' },
-      { id: 'fal-queue', name: 'fal.ai 队列' },
+      { id: 'comfyui', name: 'ComfyUI', components: ['uv', 'ffmpeg'] },
     ],
     [
       { id: 'fal', data: { name: 'fal.ai' } },
-      { id: 'fal-queue', data: { name: 'fal.ai 队列' } },
+      { id: 'comfyui', data: { name: 'ComfyUI', components: ['uv', 'ffmpeg'] } },
     ],
   ],
   [

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { access, mkdir, mkdtemp, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { access, chmod, mkdir, mkdtemp, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -232,6 +232,44 @@ describe('Components', () => {
     expect(components.list()[0]).toMatchObject({ state: 'installed', path: join(root, 'uv', '0.13.9', 'uv') })
     await components.remove('uv')
     expect(components.list()[0]).toMatchObject({ state: 'system', path: '/usr/bin/uv' })
+  })
+
+  it('tells the bytes its own download takes on disk, and none once it is removed', async () => {
+    await mkdir(join(root, 'uv', '0.13.9'), { recursive: true })
+    await writeFile(join(root, 'uv', '0.13.9', 'uv'), Buffer.alloc(1000))
+    await writeFile(join(root, 'uv', '0.13.9', 'uvx'), Buffer.alloc(234))
+    const components = new Components(root, fakeNet(), () => {}, appOnly, machine(['/usr/bin/uv'], { '/usr/bin/uv --version': 'uv 0.9.7' }))
+    await components.detect()
+    expect(components.list()[0]).toMatchObject({ state: 'installed', disk: 1234 })
+    await components.remove('uv')
+    expect(components.list()[0]).not.toHaveProperty('disk')
+  })
+
+  it.each([
+    ['looking again', (c: Components) => c.detect()],
+    ['installing it', (c: Components) => c.install('python')],
+  ])('keeps a runtime whose size cannot be read installed and usable after %s', async (_, act) => {
+    const python = join(root, 'python', 'cpython-3.12.0-linux-x86_64-gnu', 'bin', 'python3')
+    await mkdir(dirname(python), { recursive: true })
+    await writeFile(python, '')
+    // Reading the size fails on a folder that cannot be read, as for any user but root.
+    const locked = join(root, 'python', 'locked')
+    await mkdir(locked, { mode: 0o000 })
+    try {
+      const m = machine(['/usr/bin/uv'], {
+        '/usr/bin/uv --version': 'uv 0.9.7',
+        [`/usr/bin/uv python install 3.12 --install-dir ${join(root, 'python')} --no-bin`]: '',
+        [`${python} --version`]: 'Python 3.12.0',
+      })
+      const components = new Components(root, fakeNet(), () => {}, appOnly, m)
+      await act(components)
+      const listed = components.list().find((c) => c.id === 'python')
+      expect(listed).toMatchObject({ state: 'installed' })
+      expect(listed).not.toHaveProperty('problem')
+      expect(await components.need('python')).toBe(python)
+    } finally {
+      await chmod(locked, 0o755)
+    }
   })
 
   const UV_RELEASES = 'https://api.github.com/repos/astral-sh/uv/releases/latest'
