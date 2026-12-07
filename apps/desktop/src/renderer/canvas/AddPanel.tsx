@@ -116,8 +116,12 @@ export function AddPanel({
       e.preventDefault()
       const n = shown.length
       if (n) setActive((a) => (Math.min(a, n - 1) + (e.key === 'ArrowDown' ? 1 : -1) + n) % n)
-    } else if (isEnter(e)) choose(current)
-    else if (e.key === 'Tab') {
+    } else if (isEnter(e)) {
+      // What the row adds takes the focus before the key's default lands, as a new picture's description does, which
+      // would start with a new line.
+      e.preventDefault()
+      choose(current)
+    } else if (e.key === 'Tab') {
       e.preventDefault()
       if (current) setQuery(current.name)
     } else if (e.key === 'Escape') {

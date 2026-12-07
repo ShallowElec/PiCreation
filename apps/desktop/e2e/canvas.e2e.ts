@@ -192,6 +192,21 @@ test('a line dropped on empty canvas starts a new picture fed by it', async () =
   }
 })
 
+test('Enter on the add panel’s first row starts a new picture whose description holds only what is typed next', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await window.keyboard.press('a')
+    await expect(window.getByRole('dialog', { name: '添加' }).getByRole('option', { name: '新图片', selected: true })).toBeVisible()
+    await window.keyboard.press('Enter')
+    await window.keyboard.type('red fox')
+    await expect(window.locator('.draft-card .card2d-field')).toHaveValue('red fox')
+  } finally {
+    await app.close()
+  }
+})
+
 test("Enter in the inspector's description sends the new description and makes the picture again", async () => {
   const app = await launch()
   try {
@@ -962,6 +977,36 @@ test('Ctrl+F finds a picture by a word of its description, Enter glides there an
     await window.keyboard.press('Escape')
     await expect(window.getByRole('textbox', { name: '搜索图片和文本' })).toHaveCount(0)
     await expect(window.locator('.node.dimmed')).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('a choice in the zoom menu closes it', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await window.getByRole('button', { name: /^视图 \d+%$/ }).click()
+    const menu = window.locator('.zoom-cluster .flyout')
+    await menu.getByRole('button', { name: /^100%/ }).click()
+    await expect(menu).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('Escape closes the tool rail’s ⋯ menu and leaves the picture selected', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.4], '灯塔')
+    await window.getByRole('navigation', { name: '工具' }).getByRole('button', { name: '更多' }).click()
+    const menu = window.locator('.rail .flyout')
+    await expect(menu).toBeVisible()
+    await window.keyboard.press('Escape')
+    await expect(menu).toHaveCount(0)
+    await expect(window.locator('.inspector')).toBeVisible()
   } finally {
     await app.close()
   }

@@ -527,7 +527,10 @@ describe('placeOf', () => {
 describe('nameFromPrompt', () => {
   it.each([
     ['清晨的海边灯塔，薄雾，胶片质感', '清晨的海边灯塔'],
-    ['a very long description without any break at all', 'a very long …'],
+    ['a very long description without any break at all', 'a very long description'],
+    ['lighthouse at dusk', 'lighthouse at dusk'],
+    ['一座立在悬崖边上被海浪拍打着的古老白色灯塔在暴风雨的夜里发出光', '一座立在悬崖边上被海浪拍打着的古老白色灯塔在暴风'],
+    ['Supercalifragilisticexpialidocious and more', 'Supercalifragilisticexpi'],
     ['   ', '未命名'],
   ])('names %j %j', (prompt, name) => {
     expect(nameFromPrompt(prompt)).toBe(name)

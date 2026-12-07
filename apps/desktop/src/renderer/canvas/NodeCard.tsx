@@ -607,6 +607,12 @@ export const TextCard = memo(function TextCard({
   const node = useStore(store, (s) => s.doc.nodes[id])
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const text = useMemo(() => readText(node), [node])
+  const writable = tier === 'full' && selected && mayEdit
+  const writing = useStore(store, (s) => s.writeText === id)
+  // Its field took the keys as it showed; selected again later, the text is only selected.
+  useEffect(() => {
+    if (writing && writable) store.set({ writeText: null })
+  }, [writing, writable, store])
   if (!text) return null
   const near = tier === 'full' || tier === 'compact'
   const hint = '写一段描述，连到图片的「文本」插口'
@@ -622,11 +628,12 @@ export const TextCard = memo(function TextCard({
         {tier === 'full' && (
           <div className="card2d-words">
             {/* As a picture's prompt, a field only on the card selected; the others are plain text. */}
-            {selected && mayEdit ? (
+            {writable ? (
               <Text
                 className="card2d-field"
                 value={text.text}
                 placeholder={hint}
+                autoFocus={writing}
                 onCommit={(words) => void act.setText(id, words)}
                 onEscape={() => (document.activeElement as HTMLElement | null)?.blur()}
               />

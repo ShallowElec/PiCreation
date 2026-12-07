@@ -4,7 +4,7 @@
  * to, is only taken away.
  */
 import { memo, type CSSProperties } from 'react'
-import { PROMPT, readImage, roleName, rolesFor, type Role, type Socket } from '@picreation/kernel/shared/image'
+import { PROMPT, readImage, roleName, rolesFor, sockets, type Role } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { useStore, type Store } from '../store'
@@ -21,22 +21,13 @@ const roleNote: Record<Role, string> = {
 const fixed2 = (v: number) => v.toFixed(2)
 
 /** `x` and `y` are where the tag sits in the world; as plain numbers, a render of the lines leaves an unmoved tag alone. */
-export const EdgeChip = memo(function EdgeChip({
-  store,
-  id,
-  role,
-  to,
-  x,
-  y,
-}: {
-  store: Store
-  id: string
-  role: Socket
-  to: string
-  x: number
-  y: number
-}) {
+export const EdgeChip = memo(function EdgeChip({ store, id, x, y }: { store: Store; id: string; x: number; y: number }) {
   const doc = useStore(store, (s) => s.doc)
+  // Read from the document, which a change of the wire's role renders: the wire keeps its id.
+  const edge = doc.edges[id]
+  const role = sockets.find((r) => r === edge?.to.port)
+  if (!edge || !role) return null
+  const to = edge.to.node
   const recipe = readImage(doc.nodes[to])?.recipe
   const strength = !recipe ? undefined : role === 'init' ? recipe.strength : role === 'control' ? recipe.control.strength : undefined
   const set = (value: number) =>
