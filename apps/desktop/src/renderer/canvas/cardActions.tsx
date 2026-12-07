@@ -1,7 +1,8 @@
 /**
- * What can be done to the cards selected, listed once for the two places that offer it, each its own way: the selection
- * toolbar, as icons with tooltips and its ⋯ (SelectionToolbar.tsx), and a card's right-click menu, as labelled rows
- * (hooks/useAdding.ts). Each place adds only what is its own: plugins' entries for its menu, and the menu 粘贴.
+ * What can be done to the cards selected, listed once for the places that offer it, each its own way: the selection
+ * toolbar, as icons with tooltips and its ⋯ (SelectionToolbar.tsx) or, for several pictures, the selection bar's icons
+ * and 交付 (SelectionBar.tsx), and a card's right-click menu, as labelled rows (hooks/useAdding.ts). Each place adds only
+ * what is its own: plugins' entries for its menu, the menu 粘贴, and the bar's 全部喜欢, 排列 and 整理.
  */
 import type { ReactNode } from 'react'
 import { assetUrl } from '@picreation/kernel/shared/api'

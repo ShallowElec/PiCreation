@@ -512,8 +512,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         <SelectionBar
           store={store}
           items={pictures.flatMap((id) => byId.get(id) ?? []).map((i) => ({ id: i.node.id, rect: i.rect }))}
-          onGroup={groupSelected}
-          onCompare={compareSelected}
+          several={{ compare: compareSelected, group: groupSelected }}
           onTidy={tidySelected}
           toolbar={{ more: <MoreMenu store={store} menu="selection.bar" /> }}
         />

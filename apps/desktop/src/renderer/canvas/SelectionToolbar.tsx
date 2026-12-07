@@ -13,7 +13,7 @@ import * as icon from '../icons'
 import { useKeyOf, useMenu } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { toScreen, type Rect } from './camera'
-import { cardActions, type PictureVerbs } from './cardActions'
+import { cardActions, type CardAction, type PictureVerbs } from './cardActions'
 import { IconMenu, MenuAction } from './controls'
 import { toolbarSpot } from './geometry'
 import type { View } from './view'
@@ -101,6 +101,32 @@ export function MoreMenu({
   )
 }
 
+/** Action `action` as a toolbar's icon, its tooltip naming it, then what it does or its key. */
+export function ActionButton({ action: a }: { action: CardAction }) {
+  return (
+    <icon.IconButton label={[a.about ? `${a.label}：${a.about}` : a.label, a.hint].filter(Boolean).join(' ')} onClick={() => a.run(null)}>
+      {a.icon}
+    </icon.IconButton>
+  )
+}
+
+/** Action `action` as a row of a toolbar's menu, which `close` closes before it runs from `anchor`. */
+export function ActionRow({ action: a, close, anchor }: { action: CardAction; close: () => void; anchor: HTMLElement | null }) {
+  return (
+    <MenuAction
+      icon={a.icon}
+      label={a.label}
+      {...(a.hint ? { hint: a.hint } : {})}
+      {...(a.disabled ? { disabled: a.disabled } : {})}
+      {...(a.drag ? { onDrag: a.drag } : {})}
+      onPick={() => {
+        close()
+        a.run(anchor)
+      }}
+    />
+  )
+}
+
 /** The one picture selected: its actions (cardActions.tsx) on the toolbar, and in ⋯ the rest, then plugins' `node.bar`. */
 export function PictureTools({ store, id, verbs }: { store: Store; id: string; verbs: PictureVerbs }) {
   // The actions read the picture and the page's token when listed; these draw them again as either changes.
@@ -115,33 +141,10 @@ export function PictureTools({ store, id, verbs }: { store: Store; id: string; v
       {actions
         .filter((a) => a.bar)
         .map((a) => (
-          <icon.IconButton
-            key={a.id}
-            label={[a.about ? `${a.label}：${a.about}` : a.label, a.hint].filter(Boolean).join(' ')}
-            onClick={() => a.run(null)}
-          >
-            {a.icon}
-          </icon.IconButton>
+          <ActionButton key={a.id} action={a} />
         ))}
       <MoreMenu store={store} menu="node.bar">
-        {(close, anchor) =>
-          actions
-            .filter((a) => !a.bar)
-            .map((a) => (
-              <MenuAction
-                key={a.id}
-                icon={a.icon}
-                label={a.label}
-                {...(a.hint ? { hint: a.hint } : {})}
-                {...(a.disabled ? { disabled: a.disabled } : {})}
-                {...(a.drag ? { onDrag: a.drag } : {})}
-                onPick={() => {
-                  close()
-                  a.run(anchor)
-                }}
-              />
-            ))
-        }
+        {(close, anchor) => actions.filter((a) => !a.bar).map((a) => <ActionRow key={a.id} action={a} close={close} anchor={anchor} />)}
       </MoreMenu>
     </div>
   )

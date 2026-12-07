@@ -1,16 +1,17 @@
 /**
  * The bar under several selected pictures: what can be done to all of them at once, each as one undoable step, as far
- * as the page's token allows.
+ * as the page's token allows. 对比, 编组, 交付's rows and 删除 are the ones their right-click menu lists (cardActions.tsx).
  */
 import type { ReactNode } from 'react'
 import * as act from '../actions'
-import { openDelivery } from '../chrome/ExportCard'
 import * as icon from '../icons'
 import { useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
+import type { Rect } from './camera'
+import { cardActions, type SelectionVerbs } from './cardActions'
 import { IconMenu, MenuAction } from './controls'
 import { aligned, distributed, type Alignment } from './geometry'
-import type { Rect } from './camera'
+import { ActionButton, ActionRow } from './SelectionToolbar'
 
 const ALIGNMENTS: { how: Alignment; name: string }[] = [
   { how: 'left', name: '左对齐' },
@@ -21,18 +22,19 @@ const ALIGNMENTS: { how: Alignment; name: string }[] = [
   { how: 'bottom', name: '底部对齐' },
 ]
 
+/** The actions of several pictures that 交付 holds. */
+const DELIVERY = new Set(['export', 'sheet', 'share', 'exportRecipes'])
+
 export function SelectionBar({
   store,
   items,
-  onGroup,
-  onCompare,
+  several,
   onTidy,
   toolbar,
 }: {
   store: Store
   items: { id: string; rect: Rect }[]
-  onGroup(): void
-  onCompare(): void
+  several: SelectionVerbs
   onTidy(): void
   /** In the selection toolbar: `more` ends it, and the inspector holds the run button. */
   toolbar?: { more: ReactNode }
@@ -41,15 +43,20 @@ export function SelectionBar({
   const move = (moves: { id: string; position: { x: number; y: number } }[]) => moves.length && void act.move(moves)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const mayRun = useStore(store, (s) => holds(s, 'run'))
-  const mayShare = useStore(store, (s) => holds(s, 'own'))
+  // The actions read the page's token when listed; this draws them again as 分享's scope changes.
+  useStore(store, (s) => holds(s, 'own'))
   const key = useKeyOf(store)
+  const actions = cardActions(store, ids, null, key, several)
+  const action = (id: string) => {
+    const a = actions.find((x) => x.id === id)
+    return a && <ActionButton action={a} />
+  }
+  const delivery = actions.filter((a) => DELIVERY.has(a.id))
   return (
     <div className="bar selection-bar">
       <span className="bar-status">已选 {items.length} 张</span>
       <div className="bar-actions">
-        <icon.IconButton label={`并排对比 ${key('compare')}`} onClick={onCompare}>
-          <icon.Compare />
-        </icon.IconButton>
+        {action('compare')}
         {mayEdit && (
           <icon.IconButton label={`全部喜欢 ${key('like')}`} onClick={() => void act.like(store, ids, true)}>
             <icon.Heart />
@@ -99,57 +106,13 @@ export function SelectionBar({
             <icon.Tidy />
           </icon.IconButton>
         )}
-        {mayEdit && (
-          <icon.IconButton label={`编组 ${key('group')}`} onClick={onGroup}>
-            <icon.Frame />
-          </icon.IconButton>
+        {action('group')}
+        {delivery.length > 0 && (
+          <IconMenu label="交付" icon={<icon.Export />}>
+            {(close, anchor) => delivery.map((a) => <ActionRow key={a.id} action={a} close={close} anchor={anchor} />)}
+          </IconMenu>
         )}
-        <IconMenu label="交付" icon={<icon.Export />}>
-          {(close, anchor) => (
-            <>
-              <MenuAction
-                icon={<icon.Export />}
-                label="导出"
-                hint={key('export')}
-                onPick={() => {
-                  close()
-                  openDelivery(store, 'export', ids, anchor)
-                }}
-              />
-              <MenuAction
-                icon={<icon.Sheet />}
-                label="预览拼图"
-                onPick={() => {
-                  close()
-                  openDelivery(store, 'sheet', ids, anchor)
-                }}
-              />
-              {mayShare && (
-                <MenuAction
-                  icon={<icon.Share />}
-                  label="分享"
-                  onPick={() => {
-                    close()
-                    openDelivery(store, 'share', ids, anchor)
-                  }}
-                />
-              )}
-              <MenuAction
-                icon={<icon.Recipe />}
-                label="导出配方"
-                onPick={() => {
-                  close()
-                  act.exportRecipeFile(store, ids)
-                }}
-              />
-            </>
-          )}
-        </IconMenu>
-        {mayEdit && (
-          <icon.IconButton label="删除 Delete" onClick={() => void act.remove(ids)}>
-            <icon.Trash />
-          </icon.IconButton>
-        )}
+        {action('remove')}
         {toolbar?.more}
         {mayRun && !toolbar && (
           <icon.IconButton label={`全部生成 ${key('run')}`} primary onClick={() => void act.run(store, ids)}>

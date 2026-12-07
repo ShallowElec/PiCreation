@@ -8,6 +8,7 @@ import { Store } from '../store'
 import type { MenuEntry } from './AddPanel'
 import { useAdding } from './hooks/useAdding'
 import { incoming } from './incoming'
+import { SelectionBar } from './SelectionBar'
 import { PictureTools } from './SelectionToolbar'
 
 // The page in a browser: the page's modules read the window and location at import. React checks the window for a
@@ -139,4 +140,26 @@ it('the right-click menu of a picture the desktop app can hand out offers 拖出
   const menu = await menuOf(page(['view', 'edit', 'run'], true), ['p'])
   entry(menu, '拖出到其他应用')?.drag?.()
   expect(vi.mocked(dragOut)).toHaveBeenCalledWith('/projects/sea', `${'a'.repeat(64)}.png`, '灯塔')
+})
+
+it.each([
+  ['a page that owns the project', ['view', 'edit', 'run', 'own']],
+  ['a page that may not share', ['view', 'edit', 'run']],
+])('the selection bar’s 交付 offers what the right-click menu of the pictures does: %s', async (_, scopes) => {
+  const store = page(scopes, true)
+  const p = store.state.doc.nodes.p!
+  store.set({ doc: { ...store.state.doc, nodes: { p, q: { ...p, id: 'q', position: { x: 400, y: 0 } } } } })
+  const several = { compare: none, group: none }
+  const menu = await menuOf(store, ['p', 'q'], { several })
+  const items = ['p', 'q'].map((id) => ({ id, rect: { x: 0, y: 0, w: 1, h: 1 } }))
+  const bar = mount(<SelectionBar store={store} items={items} several={several} onTidy={none} />)
+  const before = bar.said()
+  await bar.click('交付')
+  // A row reads out as its label, then its key.
+  const rows = bar.said().filter((name) => !before.includes(name))
+  const delivered = ['导出', '预览拼图', '分享', '导出配方'].flatMap((label) => {
+    const e = entry(menu, label)
+    return e ? [`${e.label}${e.hint ?? ''}`] : []
+  })
+  expect(rows).toEqual(delivered)
 })
