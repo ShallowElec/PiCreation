@@ -452,7 +452,7 @@ body,
   display: none;
 }
 
-/* Its word must still fit a tight row, 再生成 3 张 the longest, so the button's padding and gap shrink there. */
+/* Its word must still fit a tight row, 重新生成 3 张 the longest, so the button's padding and gap shrink there. */
 .card2d-row.tight .card2d-run {
   gap: 4px;
   padding: 0 8px;

@@ -442,6 +442,15 @@ it('the 模型库 opens again as the list it was left as', async () => {
   expect(again.tagged('div').some((d) => d.class === 'models-list')).toBe(true)
 })
 
+it('the 模型库 opened at a model a message names searches for it', async () => {
+  const query = vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [], total: 0 })
+  const store = holding([model({})])
+  store.set({ place: { ...placeAt('models'), search: 'SDXL base' } })
+  const shown = mount(<Models store={store} />)
+  await shown.settle()
+  expect(query).toHaveBeenLastCalledWith(expect.objectContaining({ text: 'SDXL base' }))
+})
+
 it('an empty library keeps no column for facets beside its ways in', async () => {
   vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [], total: 0 })
   const shown = mount(<Models store={holding([])} />)

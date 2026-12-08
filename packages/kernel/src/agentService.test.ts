@@ -40,6 +40,7 @@ const backends: SessionBackends = {
   }),
   check: unused,
   priced: () => false,
+  blocked: () => null,
   steps: { check: unused, run: unused, contribution: unused, settingsProblem: () => null },
   task: unused,
   checkTask: unused,

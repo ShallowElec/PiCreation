@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest'
 import type { Contribution, Session } from '@picreation/kernel/shared/api'
 import { ROLES } from '@picreation/kernel/shared/auth'
 import { mount } from '../../fakeDom'
-import { CANVAS, sectionsAt, type Where } from '../../places/places'
+import { CANVAS, placeAt, sectionsAt, type Where } from '../../places/places'
 import { Store } from '../../store'
 import { GROUPS, groupsOf, SECTIONS, sectionsOf, SettingsText } from './sections'
 
@@ -112,6 +112,22 @@ it.each([
   ['elsewhere holds nothing', {}, []],
 ])('the owner’s 成员 %s', (_, on, ids) => {
   expect(sectionsAt({ place: 'members' }, sectionsOf([], [...ROLES.owner], on)).list.map((s) => s.id)).toEqual(ids)
+})
+
+it.each([
+  [
+    'the 模型库 searched for it',
+    '没有能运行「SDXL base」的引擎或平台：在「模型库」中查找',
+    '模型库',
+    { ...placeAt('models'), search: 'SDXL base' },
+  ],
+  ['any other place as it is', '请先在「引擎与平台」中填写密钥', '引擎与平台', placeAt('engine')],
+])('a message about a model opens %s', async (_, text, link, where) => {
+  const session = { runs: [], contributions: { entries: [] }, principal: { scopes: ['view', 'own', 'admin'] } }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const page = mount(<SettingsText store={store} text={text} model="SDXL base" />)
+  await page.click(link)
+  expect(store.state.place).toEqual(where)
 })
 
 it('a member’s page on a server shows its downloads too, which every page there may see', () => {

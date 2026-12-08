@@ -36,6 +36,35 @@ test('cancelling a queued picture leaves the running one going', async () => {
   }
 })
 
+test('a running picture shows its progress where its picture will be, not the empty picture', async () => {
+  const app = await launch(undefined, SLOW)
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.4], '雾中灯塔')
+    const card = window.locator('[data-node]', { hasText: '雾中灯塔' })
+    await expect(card.locator('.card2d-state')).toBeVisible()
+    await expect(card.locator('.card2d-empty')).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('Ctrl+Enter on a picture already queued says so and queues it no second time', async () => {
+  const app = await launch(undefined, SLOW)
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.3, 0.3], '雾中灯塔')
+    await makePicture(window, [0.7, 0.3], '海边的小屋')
+    await expect(window.locator('.bar-status')).toHaveText('排队中')
+    await window.keyboard.press('Control+Enter')
+    await expect(window.getByText('已在排队')).toBeVisible()
+    await openQueue(window)
+    await expect(line(window, '海边的小屋')).toHaveCount(1)
+  } finally {
+    await app.close()
+  }
+})
+
 test('cancelling the running picture stops it', async () => {
   const app = await launch(undefined, SLOW)
   try {

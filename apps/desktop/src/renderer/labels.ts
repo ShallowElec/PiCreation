@@ -2,7 +2,7 @@
 import type { Capability, Choice, KnownCapability, Price } from '@picreation/plugin-api'
 import type { BackendInfo, BackendModel, Offers } from '@picreation/kernel/shared/api'
 import { money, sameFamily, type Recipe, type Result } from '@picreation/kernel/shared/image'
-import { refHash, type LibraryEntry } from '@picreation/kernel/shared/models'
+import { modelTitle as titleOf, type LibraryEntry } from '@picreation/kernel/shared/models'
 
 const tiers: Record<string, string> = { reference: '最高', high: '高', medium: '标准', low: '极速', turbo: '极速', standard: '标准' }
 export const tierName = (tier: string): string => tiers[tier] ?? tier
@@ -21,24 +21,13 @@ export function modelName(
   return m && m.tiers.length > 1 ? `${name} · ${tierName(pick.tier)}` : name
 }
 
-/**
- * What a recipe's model is called wherever the canvas names it: as a backend offers it; else as the model library has
- * it, by its file's name unless given another; else by the name the recipe brought along for it; never by its hash.
- */
+/** What a recipe's model is called wherever the canvas names it (`modelTitle` of the kernel's), or 选择模型 without one. */
 export function modelTitle(
   backend: Pick<BackendInfo, 'models'>,
   library: readonly LibraryEntry[],
   recipe: Pick<Recipe, 'model' | 'refs'>,
 ): string {
-  const { model, refs } = recipe
-  if (!model) return '选择模型'
-  const sha256 = refHash(model)
-  return (
-    backend.models.find((m) => m.id === model)?.name ??
-    library.find((m) => m.id === model)?.card.name ??
-    refs.find((r) => r.kind === 'model' && sha256 !== undefined && r.sha256 === sha256)?.name ??
-    model
-  )
+  return recipe.model ? titleOf(backend.models, library, recipe) : '选择模型'
 }
 
 /** A LoRA's name among the LoRAs a backend offers, as `offersFor` gives them. */

@@ -9,6 +9,7 @@ import { settle, type Awaiting } from '../awaiting'
 import type { Point, Rect } from '../camera'
 import { clearSpot } from '../geometry'
 import type { Picture } from '../layers/NodesLayer'
+import { choosePlace, lacksOf, runOrFix } from '../CardControls'
 import { othersOf } from '../RecipeBar'
 import { NOTHING } from './useScene'
 
@@ -63,7 +64,11 @@ export interface DraftState {
    * A picture's picks are spent once it runs with them.
    */
   runModels(id: string, others: act.ModelPick[]): Promise<void>
-  /** Runs picture `id` as its run button does: with the other models picked in its bar too, when it has any. */
+  /**
+   * Runs picture `id` as its run button does, Ctrl+Enter too: with the other models picked in its bar, when it has any,
+   * or to what fixes what keeps it from running (`runOrFix`). One already queued or under way is not queued again, and
+   * says so.
+   */
   runPicture(id: string): void
 }
 
@@ -120,12 +125,19 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     [store, selectUnmoved],
   )
   const runModels = useCallback((id: string, others: act.ModelPick[]) => withModels(id, others, moves.current), [withModels])
-  const runPicture = (id: string) => {
+  const start = (id: string) => {
     const recipe = readImage(store.state.doc.nodes[id])?.recipe
     const taking = inputEdges(store.state.doc, id).map((e) => e.role)
     const others = recipe ? othersOf(picks[id], recipe, store.state.backend, taking) : []
     if (others.length) void runModels(id, others)
     else void act.run(store, [id])
+  }
+  const runPicture = (id: string) => {
+    const state = runs.get(id)?.state
+    if (state === 'queued' || state === 'running') return toast(state === 'queued' ? '已在排队' : '正在生成')
+    // The keys open no menu, so what the picture lacks is said; its run button's 缺 N 项 holds what gets each.
+    const lacking = () => toast(`缺 ${lacksOf(store.state, id)} 项：补齐后才能生成`)
+    runOrFix(store, id, { run: start }, { choose: () => choosePlace(store, id), lacking })
   }
   // A deleted picture's picks go with it.
   useEffect(

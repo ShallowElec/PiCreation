@@ -219,8 +219,9 @@ function DiffChips({ store, doc, p, index }: { store: Store; doc: ProjectDocumen
 
 /**
  * The run button of picture `id` in its focus view, under the picture as on its card, and the only one of the view: the
- * inspector's foot says only what a run takes. ✕ cancels a run under way. A run that waits on where it runs opens the
- * inspector's 运行于 chooser, as the inspector's own button did.
+ * inspector's foot says only what a run takes. In its place, a run that waits or is under way is cancelled by a button
+ * that says so, as the view has the room. A run that waits on where it runs opens the inspector's 运行于 chooser, as the
+ * inspector's own button did; one that lacks a file or plugin opens its 缺 N 项 menu.
  */
 function FocusRun({
   store,
@@ -238,9 +239,10 @@ function FocusRun({
   const run = useStore(store, (s) => s.runs.get(id))
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   const backend = useStore(store, (s) => s.backend)
+  const needing = useState(false)
   const p = readImage(doc.nodes[id])
   if (!p?.recipe || !mayRun) return null
-  if (run?.state === 'running' || run?.state === 'queued') return <CancelRun id={id} run={run} actions={actions} />
+  if (run?.state === 'running' || run?.state === 'queued') return <CancelRun id={id} run={run} actions={actions} worded />
   const roles = inputEdges(doc, id).map((e) => e.role)
   return (
     <RunGo
@@ -251,7 +253,8 @@ function FocusRun({
       run={run}
       freshness={freshness(doc, id)}
       others={othersOf(also, p.recipe, backend, roles)}
-      go={() => runOrFix(store, id, actions, () => choosePlace(store, id))}
+      go={() => runOrFix(store, id, actions, { choose: () => choosePlace(store, id), lacking: () => needing[1](true) })}
+      needing={needing}
     />
   )
 }

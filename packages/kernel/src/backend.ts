@@ -31,7 +31,8 @@ import { OWNER } from './auth'
 import type { BackendInfo, CredentialInfo, KeyCheck, LibraryMethod, PipelineInfo, UpdatePolicy } from './shared/api'
 import type { Account } from './shared/calls/worker'
 import { capabilitiesOf, resolvePlace, sumCosts, type Input, type Provenance, type Recipe } from './shared/image'
-import { autoV2, entryOf, familyOf, formerRefs, modelRef, renamedRecipe, type LibraryEntry } from './shared/models'
+import { autoV2, entryOf, familyOf, formerRefs, modelRef, modelTitle, renamedRecipe, type LibraryEntry } from './shared/models'
+import { NEED_KIND, readiness } from './shared/readiness'
 import { KernelError } from './shared/rpc'
 import type { Box, ModelOnBackend, Size } from './shared/steps'
 import type { Bitmap, Codec } from './edits'
@@ -174,6 +175,9 @@ export interface DeclaredBackend {
   /** Runs on it are paid for by the time, so none lands there unless the person chose it. */
   billed?: boolean
 }
+
+/** A recipe's model, with the refs that name the file it stands for, which name it in a message where nothing else does. */
+type Named = Pick<Recipe, 'model' | 'refs'>
 
 /** A backend, ready to take a request. */
 interface Ready {
@@ -1042,7 +1046,7 @@ export class Backends {
     progress: (progress: RunProgress) => void,
   ): Promise<Redrawn[]> {
     // The limits are the model's, known once its backend has started.
-    await this.#started(signal, recipe.model, account?.id)
+    await this.#started(signal, recipe, account?.id)
     const engine: Engine = (init, mask, o, report) => this.#draw(recipe, account, codec, init, mask, o, signal, report)
     return redraw(spec, { codec, engine, limits: this.#limits(recipe.model, account?.id), progress })
   }
@@ -1056,7 +1060,7 @@ export class Backends {
   }
 
   async check(job: Job, assetPath: (asset: string) => string | null): Promise<CheckResult> {
-    const { backend, catalog, calls, credentials } = this.#ready(job.recipe.model, job.account)
+    const { backend, catalog, calls, credentials } = this.#ready(job.recipe, job.account)
     return calls.check(backend, requestFor(job, 0, catalog, assetPath, join(this.#requests.root, 'check')), credentials)
   }
 
@@ -1073,7 +1077,7 @@ export class Backends {
     mask: Bitmap | Box | null,
     masked = mask !== null,
   ): Promise<CheckResult & { runs?: ModelOnBackend }> {
-    const { backend, catalog, calls, credentials } = this.#ready(recipe.model, account)
+    const { backend, catalog, calls, credentials } = this.#ready(recipe, account)
     const model = this.#now('model', recipe.model)
     const blocker = redrawBlocker(catalog, model, masked)
     if (blocker) return { ok: false, reason: blocker }
@@ -1355,7 +1359,7 @@ export class Backends {
       // A model the user chose is not swapped for another behind their back: it runs the task, or its reason shows.
       const owner = this.#placeOf(call.model, call.account)
       // Several backends offering it with none chosen is not a missing model: the person picks where it runs.
-      if (owner === undefined) return this.#unplaced(call.model)
+      if (owner === undefined) return this.#unplaced({ model: call.model, refs: call.recipe.refs })
       const model = this.#catalogs.get(owner)?.models.find((m) => m.id === call.model)
       if (!model) return `找不到模型「${call.model}」`
       if (!able(owner, model.id)) return `「${model.name}」不能${verb}`
@@ -1394,12 +1398,13 @@ export class Backends {
   }
 
   /**
-   * The backend `model` runs on, ready to take a request; the reason, thrown, when there is none or it is not ready.
-   * With `handed`, for a request handed over before (see `#usable`).
+   * The backend `recipe`'s model runs on, ready to take a request; the reason, thrown, when there is none or it is not
+   * ready. With `handed`, for a request handed over before (see `#usable`).
    */
-  #ready(model: string, account: string | undefined, handed = false): Ready {
+  #ready(recipe: Named, account: string | undefined, handed = false): Ready {
+    const { model } = recipe
     const place = this.#placeOf(model, account)
-    if (place === undefined) throw new Error(this.#unplaced(model))
+    if (place === undefined) throw new Error(this.#unplaced(recipe))
     const now = this.#now('model', model)
     const lacks = () => !this.#catalogOf(place).models.some((m) => m.id === now)
     // Before whether the place is ready, and only where something would get the model there: that connects a machine
@@ -1407,35 +1412,53 @@ export class Backends {
     const lacking = this.#proxies.get(place)?.lacking
     if (!handed && lacking && lacks()) throw lacking(place, now)
     const ready = this.#reach(place, account, handed)
-    if (lacks()) throw this.#lacking(place, now)
+    if (lacks()) throw this.#lacking(place, recipe)
     return ready
   }
 
-  /** Why `place`, chosen for `model`, cannot run it: it does not have it now. */
-  #lacking(place: string, model: string): Error {
-    return new Error(`「${this.#declared.find((d) => d.id === place)?.name ?? place}」现在没有模型「${this.#nameOf(model)}」`)
+  /** Why `place`, chosen for `recipe`'s model, cannot run it: it does not have it now. */
+  #lacking(place: string, recipe: Named): Error {
+    return new Error(`「${this.#declared.find((d) => d.id === place)?.name ?? place}」现在没有模型「${this.#nameOf(recipe)}」`)
   }
 
   /**
-   * Why `model` runs nowhere: several backends offer it and none was chosen, only a machine billed by the time does and
-   * the person has not sent it there, or none offers it.
+   * Why a run of `recipe` for `account` would not start, so it is refused before it is queued: no backend offers its
+   * model, or several do and none was chosen, or only a machine billed by the time does and the person has not sent it
+   * there; or it names a file that is not in place (`readiness`), which the page shows as 缺 N 项, and a run that skips
+   * the page's run button, such as several at once or the agent's, must not start without it either. Null when it
+   * would start, and while the backends are still starting, as a run asked for then waits for them (`#started`).
    */
-  #unplaced(model: string): string {
-    const offering = this.#offering(model)
-    const names = offering.map((id) => this.#declared.find((d) => d.id === id)?.name ?? id).join('、')
-    if (offering.length > 1) return `「${this.#nameOf(model)}」可以在${names}运行：先在「运行于」中选择`
-    if (offering.length === 1) return `「${this.#nameOf(model)}」只能在按时计费的${names}运行：先在「运行于」中选择`
-    if (this.#starting()) return '引擎启动中'
-    return `没有运行位置提供「${model}」：在「模型库」中检查`
+  blocked(recipe: Recipe, account: string | undefined): string | null {
+    if (this.#starting()) return null
+    if (this.#placeOf(recipe.model, account) === undefined) return this.#unplaced(recipe)
+    // How the picture was made is the page's to show; a run asks only for the files its recipe names, never a plugin.
+    const ready = readiness(this.currentRecipe(recipe), this.info(account), this.#files, [])
+    const needs = ready && 'needs' in ready ? ready.needs.filter((n) => n.kind !== 'plugin') : []
+    const first = needs[0]
+    if (!first) return null
+    const kind = NEED_KIND[first.kind]
+    const more = needs.length > 1 ? `等 ${needs.length} 项` : ''
+    // A Latin name such as LoRA stands a space apart from the Chinese before it, as the app writes it elsewhere.
+    return `缺少${/^[A-Z]/.test(kind) ? ' ' : ''}${kind}「${first.ref.name}」${more}：补齐后才能生成`
   }
 
-  /** `model`'s name, as a backend that offers it names it. */
-  #nameOf(model: string): string {
-    for (const catalog of this.#catalogs.values()) {
-      const found = catalog.models.find((m) => m.id === model)
-      if (found) return found.name
-    }
-    return model
+  /**
+   * Why `recipe`'s model runs nowhere: several backends offer it and none was chosen, only a machine billed by the time
+   * does and the person has not sent it there, or none offers it.
+   */
+  #unplaced(recipe: Named): string {
+    const offering = this.#offering(recipe.model)
+    const names = offering.map((id) => this.#declared.find((d) => d.id === id)?.name ?? id).join('、')
+    if (offering.length > 1) return `「${this.#nameOf(recipe)}」可以在${names}运行：先在「运行于」中选择`
+    if (offering.length === 1) return `「${this.#nameOf(recipe)}」只能在按时计费的${names}运行：先在「运行于」中选择`
+    if (this.#starting()) return '引擎启动中'
+    return `没有能运行「${this.#nameOf(recipe)}」的引擎或平台：在「模型库」中查找`
+  }
+
+  /** `recipe`'s model as people read it (`modelTitle`): as a backend offering it, the library or the recipe names it. */
+  #nameOf(recipe: Named): string {
+    const offered = [...this.#catalogs.values()].flatMap((c) => c.models)
+    return modelTitle(offered, this.#files, recipe)
   }
 
   #reach(backend: string, account: string | undefined, handed = false): Ready {
@@ -1461,12 +1484,12 @@ export class Backends {
   }
 
   /** Like #ready, but first waits for the backend if it has not started yet: a run asked for at launch is not lost. */
-  async #started(signal: AbortSignal, model: string, account: string | undefined, handed = false): Promise<Ready> {
+  async #started(signal: AbortSignal, recipe: Named, account: string | undefined, handed = false): Promise<Ready> {
     await this.#settled(signal, () => {
-      const place = this.#placeOf(model, account)
-      return place !== undefined && this.#offering(model).includes(place)
+      const place = this.#placeOf(recipe.model, account)
+      return place !== undefined && this.#offering(recipe.model).includes(place)
     })
-    return this.#ready(model, account, handed)
+    return this.#ready(recipe, account, handed)
   }
 
   /** Waits until `found` holds or every backend has reported, for at most START_WAIT_MS. */
@@ -1491,7 +1514,7 @@ export class Backends {
   async #generate(asked: Job, assetPath: (asset: string) => string | null, hooks: GenerateHooks): Promise<void> {
     const { signal } = hooks
     const handed = hooks.from?.state !== undefined
-    const { backend, catalog, calls, credentials } = await this.#started(signal, asked.recipe.model, asked.account, handed)
+    const { backend, catalog, calls, credentials } = await this.#started(signal, asked.recipe, asked.account, handed)
     const job = { ...asked, recipe: this.currentRecipe(asked.recipe) }
     const count = job.recipe.count
     const typical = catalog.models.find((m) => m.id === job.recipe.model)?.seconds
@@ -1546,7 +1569,7 @@ export class Backends {
     signal: AbortSignal,
     progress: (progress: Progress) => void,
   ): Promise<Redrawn> {
-    const { backend, catalog, calls, credentials } = await this.#started(signal, recipe.model, account?.id)
+    const { backend, catalog, calls, credentials } = await this.#started(signal, recipe, account?.id)
     const blocker = redrawBlocker(catalog, this.#now('model', recipe.model), !!mask)
     if (blocker) throw new Error(blocker)
     const dir = await this.#folder(backend, 'edit')

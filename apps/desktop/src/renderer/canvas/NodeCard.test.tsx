@@ -297,7 +297,7 @@ it.each<[string, Partial<ComponentProps<typeof PictureCard>>, Scope[], { field: 
   expect({
     field: page.tagged('textarea').length === 1,
     row: page.said().includes('更多设置'),
-    run: page.said().some((b) => b.startsWith('再生成')),
+    run: page.said().some((b) => b.startsWith('重新生成')),
   }).toEqual(shows)
 })
 
@@ -357,6 +357,37 @@ it.each<[string, RunState[], () => (page: ReturnType<typeof mount>) => Promise<u
   expect({ chooser: chooser?.['data-tip'], ran: actions.run.mock.calls }).toEqual({ chooser: '未选择运行位置', ran: [] })
 })
 
+const failed: RunState[] = [{ node: 'n1', state: 'failed', message: '显存不足' }]
+it.each<[string, RunState[], Partial<ComponentProps<typeof PictureCard>>, () => (page: ReturnType<typeof mount>) => Promise<unknown>]>([
+  ['its run button', [], { selected: true, solo: true }, () => (page) => page.fire('click', 'card2d-run')],
+  ['Enter in its prompt', [], { selected: true, solo: true }, () => (page) => page.press('描述你想要的画面，回车生成', 'Enter')],
+  ['重试', failed, { selected: true, solo: true }, () => (page) => page.fire('click', 'card2d-retry')],
+  // Its run button and the menu with it show only on the one card selected, which 重试 does not make it.
+  ['重试 on a card selected with others', failed, { selected: true }, () => (page) => page.fire('click', 'card2d-retry')],
+])('a picture whose model nothing here offers opens its 缺 1 项 menu from %s instead of running', async (_, runs, props, how) => {
+  actions.run.mockClear()
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  Object.assign(window, { innerWidth: 1600, innerHeight: 900, addEventListener: () => undefined, removeEventListener: () => undefined })
+  vi.stubGlobal('innerWidth', 1600)
+  vi.stubGlobal('innerHeight', 900)
+  const page = mount(card(storeWith(picture({ recipe: { ...recipe, model: 'gone' } }), runs), props))
+  await page.settle()
+  await how()(page)
+  await page.settle()
+  const menu = page.tagged('button').find((b) => String(b['aria-expanded']) === 'true')
+  expect({ menu: menu?.['data-tip'], ran: actions.run.mock.calls }).toEqual({ menu: '缺少的模型和插件', ran: [] })
+})
+
+it.each<[string, RunState[], boolean]>([
+  ['not made yet shows its empty picture', [], true],
+  ['waiting shows its place in the queue there instead', [{ node: 'n1', state: 'queued' }], false],
+  ['under way shows its progress there instead', [{ node: 'n1', state: 'running', progress: 0.07, phase: '采样' }], false],
+])('a picture %s', async (_, runs, empty) => {
+  const page = mount(soloCard(storeWith(picture({ results: [] }), runs)))
+  await page.settle()
+  expect(page.tagged('span').some((s) => s.class === 'card2d-empty')).toBe(empty)
+})
+
 it('a card’s run button estimates its run with the other models its bar picked, as its run makes it with them too', async () => {
   vi.useFakeTimers()
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true, cost: { amount: 0.1, currency: 'CNY' } })
@@ -379,15 +410,15 @@ it('a card’s run button estimates the time of every picture its run makes, one
   vi.useRealTimers()
   const run = page.tagged('button').find((a) => a.class === 'card2d-run')
   // A tight row hides the estimate on the button, which the tip still says.
-  expect({ shown: page.text().includes('约 60 秒'), tip: String(run?.['data-tip']).startsWith('再生成 3 张，预计约 60 秒') }).toEqual({
+  expect({ shown: page.text().includes('约 60 秒'), tip: String(run?.['data-tip']).startsWith('重新生成 3 张，预计约 60 秒') }).toEqual({
     shown: true,
     tip: true,
   })
 })
 
 it.each([
-  [1, '再生成'],
-  [3, '再生成 3 张'],
+  [1, '重新生成'],
+  [3, '重新生成 3 张'],
 ])('a card whose result matches its recipe, which makes %i a run, says how many on its run button', async (count, label) => {
   const page = mount(soloCard(storeWith(picture({ recipe: { ...recipe, count } }))))
   await page.settle()
@@ -425,7 +456,7 @@ it.each<[string, RunState, string]>([
   const page = mount(soloCard(storeWith(picture(), [run])))
   await page.settle()
   await page.click(label)
-  expect({ run: page.said().some((b) => b.startsWith('再生成')), cancelled: actions.cancel.mock.calls }).toEqual({
+  expect({ run: page.said().some((b) => b.startsWith('重新生成')), cancelled: actions.cancel.mock.calls }).toEqual({
     run: false,
     cancelled: [['n1']],
   })

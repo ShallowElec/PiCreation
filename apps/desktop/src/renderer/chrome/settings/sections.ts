@@ -330,16 +330,18 @@ export const sectionsNamedIn = (text: string, sections: Sections): string[] =>
 /**
  * `text` with each place or section it names as a link that opens the section, the app's or a plugin's, in the place
  * that holds it (`placeAt`), so the kernel's and the plugins' messages lead where they say without carrying links of
- * their own. A name no section has stays text.
+ * their own. A name no section has stays text. With `model`, the text is about that model, and the 模型库 opens searched
+ * for it.
  */
-export function SettingsText({ store, text }: { store: Store; text: string }): ReactNode {
+export function SettingsText({ store, text, model }: { store: Store; text: string; model?: string | undefined }): ReactNode {
   const sections = useSections(store)
   // Split by a pattern with one group, what is between the brackets is every other part.
   const parts = text.split(PATH).map((part, i) => {
     if (i % 2 === 0) return part
     const found = sectionOf(part, sections)
     if (!found) return `「${part}」`
-    const open = () => store.set({ place: placeAt(found.id) })
+    const at = placeAt(found.id)
+    const open = () => store.set({ place: model !== undefined && found.id === 'models' ? { ...at, search: model } : at })
     return createElement(Fragment, null, '「', createElement('button', { className: 'link', onClick: open }, pathOf(found, sections)), '」')
   })
   return createElement(Fragment, null, ...parts)

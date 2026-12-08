@@ -112,6 +112,7 @@ const backends: SessionBackends = {
   }),
   check: async () => ({ ok: true, cost: yuan(0.25) }),
   priced: (job) => job.recipe.model === 'cloud',
+  blocked: () => null,
   steps: stepsOf(),
   task: () => Promise.reject(new Error('no session test runs a task but the one that says so')),
   checkTask: () => Promise.reject(new Error('no session test checks a task but the one that says so')),
@@ -279,6 +280,17 @@ describe('Session', () => {
     ])
     expect(p?.current).toBe(0)
     expect(freshness(session.bus.document, id)).toBe('fresh')
+  })
+
+  it('refuses a run whose model has nowhere to run before it is queued, so nothing is sent to a backend', async () => {
+    const generate = vi.fn<ReturnType<SessionBackends['runner']>['generate']>()
+    const nowhere: SessionBackends = { ...backends, runner: () => ({ generate }), blocked: (recipe) => `没有能运行「${recipe.model}」` }
+    const { session, create } = await open(APP_NODE_TYPES, nowhere)
+    const id = create(params())
+    session.runs.start([id])
+    expect(session.runs.states()).toEqual([{ node: id, state: 'failed', message: '没有能运行「moss-image-sft」' }])
+    await session.runs.settled()
+    expect(generate).not.toHaveBeenCalled()
   })
 
   it('makes a picture a text feeds from the text’s description, keeping its own under it', async () => {

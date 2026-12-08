@@ -9,7 +9,7 @@ import type { PipelineInfo } from '@picreation/kernel/shared/api'
 import { currentInputs, outputName, readImage } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { api } from '../bridge'
-import { tierName } from '../labels'
+import { modelTitle, tierName } from '../labels'
 import { useEditSteps } from '../registry'
 import { useStore, type Store } from '../store'
 import { toast } from '../toast'
@@ -45,8 +45,11 @@ function Stage({ name, children }: { name: string; children: ReactNode }) {
 
 const fixed = (n: number) => n.toFixed(2)
 
-/** The stages of `info` from the inputs down to the output; `steps` names its edit steps. Each value is a field of its own. */
-function Stages({ info, doc, steps }: { info: PipelineInfo; doc: ProjectDocument; steps: StepKinds }) {
+/**
+ * The stages of `info` from the inputs down to the output; `steps` names its edit steps, `title` its model where no
+ * backend offers it. Each value is a field of its own.
+ */
+function Stages({ info, doc, steps, title }: { info: PipelineInfo; doc: ProjectDocument; steps: StepKinds; title: string }) {
   const r = info.request
   const model = (kind: Model['kind'], id: string) => info.models.find((m) => m.kind === kind && m.id === id)
   const main = model('model', r.model)
@@ -89,7 +92,7 @@ function Stages({ info, doc, steps }: { info: PipelineInfo; doc: ProjectDocument
       </Stage>
       <Stage name="模型">
         <span className="flow-row">
-          <Hashed name={main?.name ?? r.model} model={main} />
+          <Hashed name={main?.name ?? title} model={main} />
           {r.tier && <Chip>{tierName(r.tier)}</Chip>}
         </span>
         <span className="flow-stats">
@@ -174,6 +177,7 @@ function Stages({ info, doc, steps }: { info: PipelineInfo; doc: ProjectDocument
 export function PipelineView({ store, id }: { store: Store; id: string }) {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
+  const library = useStore(store, (s) => s.models.models)
   const steps = useEditSteps(store)
   const p = readImage(doc.nodes[id])
   const key = p?.recipe ? JSON.stringify([p.recipe, currentInputs(doc, id), p.steps, placesKey(backend, [p.recipe.model])]) : ''
@@ -204,7 +208,12 @@ export function PipelineView({ store, id }: { store: Store; id: string }) {
   return (
     <>
       {info.blocker && <p className="flow-problem">无法生成：{info.blocker}</p>}
-      <Stages info={info} doc={doc} steps={steps} />
+      <Stages
+        info={info}
+        doc={doc}
+        steps={steps}
+        title={modelTitle(backend, library, { model: info.request.model, refs: p?.recipe?.refs ?? [] })}
+      />
       <div className="flow-raw">
         <button className="show-all" role="switch" aria-checked={raw} onClick={() => setRaw(!raw)}>
           原始数据

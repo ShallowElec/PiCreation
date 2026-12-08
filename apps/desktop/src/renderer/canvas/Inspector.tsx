@@ -267,6 +267,8 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
   // The 运行于 chooser, open while a run of a model not yet told where it runs asks first.
   const chosen = useStore(store, (s) => s.choosingPlace === id)
   const choosing = [chosen, (open: boolean) => store.set({ choosingPlace: open ? id : null })] as const
+  // The foot's 缺 N 项 menu, which a run of the description's Enter opens while the recipe lacks something.
+  const needing = useState(false)
   const [sweeping, setSweeping] = useState(false)
   const queue = useQueuePlace(store, id)
   const p = useMemo(() => readImage(node), [node])
@@ -282,7 +284,7 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
       : busy || run?.state === 'failed' || isStale(fresh)
         ? statusOf(run, fresh, queue)
         : null
-  const go = () => runOrFix(store, id, actions, () => choosePlace(store, id))
+  const go = () => runOrFix(store, id, actions, { choose: () => choosePlace(store, id), lacking: () => needing[1](true) })
   const roles = inputEdges(doc, id).map((e) => e.role)
   const others = recipe ? othersOf(picks[id], recipe, backend, roles) : []
   const video = (recipe?.output ?? p.results[p.current]?.kind) === 'video'
@@ -293,11 +295,11 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
     recipe &&
     mayRun &&
     (tier === 'full' || focused ? (
-      <RunSummary store={store} id={id} recipe={recipe} made={made} others={others} />
+      <RunSummary store={store} id={id} recipe={recipe} made={made} others={others} needing={needing} />
     ) : busy ? (
       <CancelButton label={cancelLabel(run)} onClick={() => actions.cancel(id)} />
     ) : (
-      <RunGo store={store} id={id} recipe={recipe} made={made} run={run} freshness={fresh} others={others} go={go} />
+      <RunGo store={store} id={id} recipe={recipe} made={made} run={run} freshness={fresh} others={others} go={go} needing={needing} />
     ))
   return (
     <Panel

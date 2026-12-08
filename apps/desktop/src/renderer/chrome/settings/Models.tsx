@@ -528,6 +528,13 @@ export function Models({ store }: { store: Store }) {
     setFacets(next)
     setSelected(new Map())
   }
+  // Opened at a model a message names, the library searches for it; each opening is a new place, so it searches again.
+  const place = useStore(store, (s) => s.place)
+  useEffect(() => {
+    if (place.search === undefined) return
+    setText(place.search)
+    setSelected(new Map())
+  }, [place])
   const startDrag = (m: LibraryModel) => {
     const dragged = draggedOf(m, backend)
     if (!dragged) return undefined

@@ -32,6 +32,7 @@ const backends: SessionBackends = {
   runner: () => ({ generate: unused }),
   check: unused,
   priced: () => true,
+  blocked: () => null,
   steps: {
     check: async (job) =>
       job.steps.map((s) =>

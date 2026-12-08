@@ -29,7 +29,7 @@ export function vramLine(run: RunState | undefined): string | null {
  * `status` in the class `className` gives it where it shows, with what `run` adds to it. The fixes show only with
  * `onFix`, which makes fix `index` and runs the picture again, so a page that may not run is offered none; a fix on a
  * remote machine, such as raising its cap, is the person's to make on its card, which it takes the page to. A settings
- * path the status names is a link to that section.
+ * path the status names is a link to that section, the 模型库 searched for `model`, the picture's model, when given.
  */
 export function RunStatus({
   status,
@@ -37,12 +37,14 @@ export function RunStatus({
   className,
   onFix,
   store,
+  model,
 }: {
   status: StatusLine | null
   run: RunState | undefined
   className: string
   onFix?: (index: number) => void
   store: Store
+  model?: string | undefined
 }) {
   const vram = vramLine(run)
   const away = useAway(store, run?.state === 'running' ? run.machine : undefined)
@@ -54,7 +56,7 @@ export function RunStatus({
         <span className={`${className}${status?.bad ? ' bad' : ''}`}>
           {status &&
             (status.progress === undefined ? (
-              <SettingsText store={store} text={status.text} />
+              <SettingsText store={store} text={status.text} model={model} />
             ) : (
               <Meter value={status.progress} label={status.text} valueText={`${Math.round(status.progress * 100)}%`} progress />
             ))}

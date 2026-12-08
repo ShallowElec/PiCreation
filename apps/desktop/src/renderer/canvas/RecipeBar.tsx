@@ -21,7 +21,7 @@ import {
   type Role,
 } from '@picreation/kernel/shared/image'
 import { autoV2 } from '@picreation/kernel/shared/models'
-import { type Need, type Readiness } from '@picreation/kernel/shared/readiness'
+import { NEED_KIND, type Need, type Readiness } from '@picreation/kernel/shared/readiness'
 import { addTriggers, dropTriggers, hasTrigger } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
 import { api } from '../bridge'
@@ -341,7 +341,6 @@ export function Rename({ name, mayEdit, rename }: { name: string; mayEdit: boole
   )
 }
 
-const NEED_KIND: Record<Need['kind'], string> = { model: '模型', lora: 'LoRA', vae: 'VAE', plugin: '插件' }
 const needName = (need: Need) => `${NEED_KIND[need.kind]} ${need.kind === 'plugin' ? need.name : need.ref.name}`
 /** The short hash A1111 and Civitai show, which tells the user which file is meant. */
 const shortHash = (ref: ModelRef) => ref.autov2 ?? (ref.sha256 ? autoV2(ref.sha256) : undefined)
@@ -420,12 +419,10 @@ function NeedRow({ store, need, onUse }: { store: Store; need: Need; onUse: () =
         {machineLink('在模型库查找', () => store.set({ place: placeAt('sites') }))}
       </>
     )
+  // The hash tells the file apart only for someone comparing it with another tool's, so it waits in the name's tip.
   return (
     <div className="need-row">
-      <span>
-        {needName(need)}
-        {hash && <span className="quiet-inline">AutoV2 {hash}</span>}
-      </span>
+      <span {...(hash ? { 'data-tip': `AutoV2 ${hash}` } : {})}>{needName(need)}</span>
       {note ? quiet(note) : action}
     </div>
   )
@@ -436,9 +433,20 @@ const needKey = (need: Need, i: number) => `${i}:${needName(need)}:${need.kind =
 
 /**
  * Whether the recipe can run here: 就绪, 检查中 while a plugin starts, or how many things it lacks, each in its menu
- * with what gets it. Nothing when the recipe names no model, which the bar's status already explains.
+ * with what gets it, which `shown` opens from elsewhere too, as a run button that cannot run does. Nothing when the
+ * recipe names no model, which the bar's status already explains.
  */
-export function ReadinessChip({ store, state, onUse }: { store: Store; state: Readiness; onUse: () => void }) {
+export function ReadinessChip({
+  store,
+  state,
+  onUse,
+  shown,
+}: {
+  store: Store
+  state: Readiness
+  onUse: () => void
+  shown?: readonly [boolean, (open: boolean) => void]
+}) {
   if (!state) return null
   if ('ready' in state || 'checking' in state) {
     return (
@@ -452,7 +460,7 @@ export function ReadinessChip({ store, state, onUse }: { store: Store; state: Re
   }
   return (
     <span className="readiness">
-      <Chip label={`缺 ${state.needs.length} 项`} title="缺少的模型和插件">
+      <Chip label={`缺 ${state.needs.length} 项`} title="缺少的模型和插件" {...(shown ? { shown } : {})}>
         {() => state.needs.map((need, i) => <NeedRow key={needKey(need, i)} store={store} need={need} onUse={onUse} />)}
       </Chip>
     </span>
@@ -619,7 +627,7 @@ export function runLabel(run: RunState | undefined, fresh: Freshness, count: num
   if (run?.state === 'failed') return '重试'
   if (fresh === 'empty') return '生成'
   if (isStale(fresh)) return '重新生成'
-  return count > 1 ? `再生成 ${count} 张` : '再生成'
+  return count > 1 ? `重新生成 ${count} 张` : '重新生成'
 }
 
 /**
