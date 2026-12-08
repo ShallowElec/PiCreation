@@ -52,7 +52,7 @@ function FrameNodeView({ node, f, box, selected, count, thumbs, pulse }: Props) 
           }}
         />
       ) : (
-        <span className="frame-name" onDoubleClick={() => setRenaming(true)} title="双击改名">
+        <span className="frame-name" onDoubleClick={() => setRenaming(true)} data-tip="双击改名">
           {f.name}
         </span>
       )}

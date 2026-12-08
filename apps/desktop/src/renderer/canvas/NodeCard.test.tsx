@@ -95,7 +95,7 @@ const card = (store: Store, props: Partial<ComponentProps<typeof PictureCard>> =
 
 /** All a card says: its text, and what its badges and icons are read out as or explain on hover. */
 const said = (page: ReturnType<typeof mount>) =>
-  [page.text(), ...page.tagged('span').flatMap((a) => [a.title ?? '', a['aria-label'] ?? ''])].join(' ')
+  [page.text(), ...page.tagged('span').flatMap((a) => [a['data-tip'] ?? '', a['aria-label'] ?? ''])].join(' ')
 
 const step = (id: string) => ({ id, on: true, kind: 'picreation.step-background:remove-background', version: 1, settings: {} })
 
@@ -118,7 +118,7 @@ it.each<[Freshness, string]>([
 ])('a card %s says why on its 已改动 badge', async (freshness, why) => {
   const page = mount(card(storeWith(picture()), { freshness }))
   await page.settle()
-  expect(page.tagged('span').find((a) => a.class === 'card2d-tag warn')?.title).toBe(why)
+  expect(page.tagged('span').find((a) => a.class === 'card2d-tag warn')?.['data-tip']).toBe(why)
 })
 
 it('a fresh picture made for nothing has only its name in its title row', async () => {

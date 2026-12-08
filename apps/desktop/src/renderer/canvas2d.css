@@ -587,11 +587,6 @@ body,
   height: 15px;
 }
 
-/* Its tip is the app's own, centred over it. */
-.card2d-icon[data-tip] {
-  position: relative;
-}
-
 /*
  * The one run button, at the row's end: the star light, with the estimate dimmer inside it, or in its place a warn
  * chip of what keeps the recipe from running. A run blocked by where it runs is greyed; its click goes to the fix.
@@ -626,11 +621,6 @@ body,
   font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
-}
-
-/* Its tip is the app's own, as every button's in the chrome is, centred over it. */
-.card2d-run[data-tip] {
-  position: relative;
 }
 
 .card2d-run svg {
@@ -1329,8 +1319,9 @@ body,
   color: var(--sr-star-ink);
 }
 
-/* The tool rail, centred down the left edge. */
+/* The tool rail, centred down the left edge; its tips go beside it, where they cover none of its other buttons. */
 .rail {
+  --tip-side: right;
   left: 12px;
   top: 0;
   bottom: 0;
@@ -1354,17 +1345,6 @@ body,
   margin: 3px 0;
   border: 0;
   background: var(--sr-field);
-}
-
-.rail [data-tip]::after {
-  left: calc(100% + 10px);
-  bottom: auto;
-  top: 50%;
-  transform: translate(-4px, -50%);
-}
-
-.rail [data-tip]:hover::after {
-  transform: translate(0, -50%);
 }
 
 /*
@@ -1450,18 +1430,6 @@ body,
   padding: 3px 12px;
 }
 
-.project-cluster [data-tip]::after,
-.people-cluster [data-tip]::after {
-  bottom: auto;
-  top: calc(100% + 8px);
-  transform: translate(-50%, -4px);
-}
-
-.project-cluster [data-tip]:hover::after,
-.people-cluster [data-tip]:hover::after {
-  transform: translate(-50%, 0);
-}
-
 .presence {
   position: relative;
   display: flex;
@@ -1529,16 +1497,6 @@ body,
 .zoom-cluster > .flyout {
   right: 0;
   bottom: calc(100% + 8px);
-}
-
-.zoom-cluster [data-tip]::after {
-  left: auto;
-  right: 0;
-  transform: translate(0, 4px);
-}
-
-.zoom-cluster [data-tip]:hover::after {
-  transform: none;
 }
 
 .minimap-map {
@@ -1978,27 +1936,6 @@ body,
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 10px 16px;
-}
-
-/* A field's chip sits at the panel's left edge: its tip starts there, so it shows whole inside the panel. */
-.inspector-fields [data-tip]::after {
-  left: 0;
-  transform: translateY(4px);
-}
-
-.inspector-fields [data-tip]:hover::after {
-  transform: none;
-}
-
-/* An input's tips end at its control's right edge, the panel's, so they show whole inside it. */
-.inspector .input-row [data-tip]::after {
-  left: auto;
-  right: 0;
-  transform: translateY(4px);
-}
-
-.inspector .input-row [data-tip]:hover::after {
-  transform: none;
 }
 
 /* The inspector is narrower than the strip of a card's eight newest results with 全部: it wraps rather than scrolls sideways. */

@@ -830,7 +830,7 @@ function SelectionBar({
               <Again />
             </IconButton>
             {local.length && into.length ? (
-              <IconMenu label="移动到文件夹" icon={<FolderOpen />}>
+              <IconMenu label="移动到文件夹" icon={<FolderOpen />} menuClass="models-menu">
                 {(close) =>
                   into.map((f) => (
                     <MenuAction
@@ -852,7 +852,7 @@ function SelectionBar({
               </IconButton>
             )}
             {machines.length > 0 && movable.length > 0 && (
-              <IconMenu label="下载到…" icon={<Download />}>
+              <IconMenu label="下载到…" icon={<Download />} menuClass="models-menu">
                 {(close) => <DownloadTo models={movable} machines={machines} close={close} />}
               </IconMenu>
             )}

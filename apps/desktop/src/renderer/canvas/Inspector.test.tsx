@@ -468,7 +468,7 @@ const textChosen = () => {
 
 it('a text chosen in a picture’s focus view has its own name in the inspector, which a double-click renames', () => {
   const page = mount(textChosen())
-  expect(page.tagged('span').filter((a) => a.title === '双击改名')).toHaveLength(1)
+  expect(page.tagged('span').filter((a) => a['data-tip'] === '双击改名')).toHaveLength(1)
 })
 
 it('a text chosen in a picture’s focus view is cut from the picture by 断开 in the inspector', async () => {

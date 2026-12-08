@@ -89,6 +89,7 @@ export const EdgeChip = memo(function EdgeChip({ store, id, x, y }: { store: Sto
           </>
         }
         title={role === PROMPT ? '断开连线' : '编辑连线'}
+        menuClass="edge-menu"
       >
         {(close) => (
           <>

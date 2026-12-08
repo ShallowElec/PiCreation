@@ -517,7 +517,13 @@ function RecipeSections({
             )}
           </Chip>,
         )}
-        <button className="chip quiet" aria-pressed={sweeping[0]} title="按参数取值生成网格" onClick={() => sweeping[1](!sweeping[0])}>
+        <button
+          className="chip quiet"
+          aria-pressed={sweeping[0]}
+          aria-description="按参数取值生成网格"
+          data-tip="按参数取值生成网格"
+          onClick={() => sweeping[1](!sweeping[0])}
+        >
           参数网格
         </button>
         {/* A sweep of a picture a text gives its description varies the text's description, which each cell then holds as its own. */}

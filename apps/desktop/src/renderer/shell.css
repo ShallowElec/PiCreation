@@ -138,9 +138,8 @@ button:disabled {
   color: oklch(0.75 0.05 var(--hue));
 }
 
-.edge-chip .menu {
-  left: 50%;
-  transform: translateX(-50%);
+/* Room for the strength's slider beside its name. */
+.menu.edge-menu {
   min-width: 240px;
 }
 
@@ -408,27 +407,19 @@ button:disabled {
   height: 14px;
 }
 
-/* A button's name, shown above it while the pointer rests on it. */
+/*
+ * A control's tip shows in the window's top layer (popover.tsx `Tips`); here its words stay part of what the control is
+ * read out as, in a box too small to show or to widen a panel that scrolls.
+ */
 [data-tip]::after {
   content: attr(data-tip);
   position: absolute;
-  left: 50%;
-  bottom: calc(100% + 8px);
-  transform: translate(-50%, 4px);
-  padding: 5px 9px;
-  border-radius: 8px;
-  background: oklch(0.24 0.008 64 / 0.96);
-  box-shadow: var(--sr-float);
-  color: var(--sr-t1);
-  font-size: 12px;
-  font-weight: 400;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
   white-space: nowrap;
   pointer-events: none;
-  opacity: 0;
-  transition:
-    opacity var(--sr-quick),
-    transform var(--sr-quick);
-  z-index: 30;
 }
 
 /* Generated text counts towards a control's name; a tip that is already its description must not rename it too. */
@@ -436,21 +427,35 @@ button:disabled {
   content: attr(data-tip) / '';
 }
 
-[data-tip]:hover::after {
-  opacity: 1;
-  transform: translate(-50%, 0);
-  transition-delay: 350ms;
+/* The tip of the control the pointer rests on, above it unless its styles' `--tip-side` says otherwise. */
+.tip {
+  position: fixed;
+  z-index: 95;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(420px, calc(100vw - 16px));
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: var(--sr-pop);
+  box-shadow: var(--sr-float);
+  color: var(--sr-t1);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.45;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  animation: tip-in var(--sr-quick) both;
 }
 
-/* One tip at a time: over a part with a tip of its own, such as a chip in the billing pill, that part's tip wins. */
-[data-tip]:has([data-tip]:hover)::after {
-  opacity: 0;
-  transition-delay: 0s;
+@keyframes tip-in {
+  from {
+    opacity: 0;
+  }
 }
 
-/* A chip's tip would cover the menu it opened. */
-[data-tip][aria-expanded='true']::after {
-  display: none;
+:root[data-motion='off'] .tip {
+  animation: none;
 }
 
 /* ---- the recipe bar ---- */
@@ -639,15 +644,16 @@ button:disabled {
   opacity: 0.45;
 }
 
+/* A chip's menu, in the window's top layer (popover.tsx), which places it; opaque, so nothing under it shows through. */
 .menu {
-  position: absolute;
-  left: 0;
-  top: calc(100% + 6px);
-  z-index: 5;
+  position: fixed;
+  z-index: 80;
+  width: max-content;
+  max-width: calc(100vw - 28px);
   min-width: 180px;
   padding: 6px;
   border-radius: 12px;
-  background: oklch(0.2 0.008 64 / 0.96);
+  background: var(--sr-pop);
   box-shadow: var(--sr-float);
   display: flex;
   flex-direction: column;
@@ -680,12 +686,6 @@ button:disabled {
 /* An entry that can still be picked, but whose step cannot run yet; its hint says why. */
 .menu-item .unavailable {
   opacity: 0.45;
-}
-
-/* A menu with no room below its chip opens above it. */
-.menu.flip {
-  top: auto;
-  bottom: calc(100% + 6px);
 }
 
 /* Room for a row of details: the model picker and the chooser of where a model runs. */
@@ -1633,11 +1633,6 @@ input.number {
   color: var(--sr-t2);
 }
 
-/* An item that cannot be used now says why above itself (`data-tip`). */
-.flyout .item[data-tip] {
-  position: relative;
-}
-
 .flyout .item:hover:not(:disabled),
 .offer .item:hover:not(:disabled) {
   background: var(--sr-s3);
@@ -1769,17 +1764,6 @@ input.number {
 
 .flyout .saved-view .item {
   flex: 1;
-}
-
-/* Tips end at their button's right edge: centred, the last one's would run past the panel and widen what it scrolls. */
-.flyout .saved-view [data-tip]::after {
-  left: auto;
-  right: 0;
-  transform: translateY(4px);
-}
-
-.flyout .saved-view [data-tip]:hover::after {
-  transform: none;
 }
 
 .flyout .saved-view input.rename {
@@ -2550,15 +2534,15 @@ input.number {
 }
 
 /* The folders to move into go by their paths, which can be long: the menu keeps to the window and a path breaks. */
-.models-selection .menu {
+.menu.models-menu {
   max-width: min(520px, calc(100vw - 32px));
 }
 
-.models-selection .menu-item {
+.models-menu .menu-item {
   white-space: normal;
 }
 
-.models-selection .menu-action-name {
+.models-menu .menu-action-name {
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -4183,14 +4167,6 @@ input.number {
   display: inline-flex;
 }
 
-/* As wide as its longest address, up to a width the form's column holds, where an address breaks. */
-.add-source[data-tip]::after {
-  width: max-content;
-  max-width: 420px;
-  white-space: pre-line;
-  overflow-wrap: anywhere;
-}
-
 .add-scan-failed {
   display: flex;
   flex-wrap: wrap;
@@ -4833,18 +4809,6 @@ input.frame-name {
   gap: 6px;
 }
 
-/* The tray sits in the top left corner: a tip above its mark, centred on it, would leave the window. */
-.mount-marks [data-tip]::after {
-  top: calc(100% + 8px);
-  bottom: auto;
-  left: 0;
-  transform: translate(0, -4px);
-}
-
-.mount-marks [data-tip]:hover::after {
-  transform: none;
-}
-
 /* A part of the canvas that failed to draw, in its place: small, but never gone without a trace. */
 .mount-failed {
   position: relative;
@@ -5201,11 +5165,6 @@ input.frame-name {
   font-size: 20px;
 }
 
-.timeline > .chip-wrap .menu {
-  top: auto;
-  bottom: calc(100% + 8px);
-}
-
 /* The chosen step's settings: beside the picture, above the timeline, in the step's colour. */
 .step-panel {
   position: absolute;
@@ -5424,15 +5383,6 @@ input.frame-name {
 
 .mask-modes .icon-button::before {
   content: none;
-}
-
-.mask-modes [data-tip]::after {
-  left: 0;
-  transform: translate(0, 4px);
-}
-
-.mask-modes [data-tip]:hover::after {
-  transform: translate(0, 0);
 }
 
 .pad-handles {
@@ -6463,22 +6413,6 @@ button.first-run-row {
   right: -4px;
 }
 
-/*
- * Its name is shown below it: above, the card's top edge would cut it off. It ends at the button's right edge, at the
- * card's: centred, its hidden half would stand past the card, which would then scroll sideways.
- */
-.deliver-close [data-tip]::after {
-  top: calc(100% + 8px);
-  bottom: auto;
-  left: auto;
-  right: 0;
-  transform: translate(0, 4px);
-}
-
-.deliver-close [data-tip]:hover::after {
-  transform: none;
-}
-
 .deliver-body {
   display: flex;
   flex-direction: column;
@@ -6786,17 +6720,8 @@ button.first-run-row {
 
 /* A menu that opens above its bar (the multi-select bar's 排列 and 交付), its actions each an icon and a name. */
 .menu.up {
-  top: auto;
-  bottom: calc(100% + 8px);
-  left: 50%;
-  transform: translateX(-50%);
   min-width: 168px;
   animation: menu-up var(--sr-quick) var(--sr-drift) both;
-}
-
-.menu.up.opens-down {
-  top: calc(100% + 8px);
-  bottom: auto;
 }
 
 @keyframes menu-up {
@@ -6863,7 +6788,7 @@ button.first-run-row {
   }
 
   /* A finger needs 44 px to hit what it aims at. */
-  .selection-bar .menu-item,
+  .menu.up .menu-item,
   .place-nav button {
     min-height: 44px;
   }
