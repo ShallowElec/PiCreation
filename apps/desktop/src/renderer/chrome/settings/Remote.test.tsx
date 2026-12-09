@@ -39,6 +39,17 @@ it('makes a new pairing code with one press of 重新生成', async () => {
   expect([shell.security.pair.mock.calls.length, page.text()]).toEqual([2, expect.stringContaining('333 444')])
 })
 
+it('makes the next pairing code with a role changed after a code was shown', async () => {
+  const expiresAt = Date.now() + 300_000
+  shell.security.pair.mockResolvedValue({ code: '111222', expiresAt, urls: [] })
+  const page = mount(<Remote />)
+  await page.settle()
+  await page.click('生成配对码')
+  await page.click('仅查看')
+  await page.click('生成配对码')
+  expect(shell.security.pair.mock.calls.map(([options]) => options.role)).toEqual(['editor', 'viewer'])
+})
+
 it('says the certificate is unchanged when the key’s dialog is cancelled', async () => {
   shell.pickPath.mockResolvedValueOnce('/certs/cert.pem').mockResolvedValueOnce(null)
   const page = mount(<Remote />)
