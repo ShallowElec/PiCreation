@@ -465,18 +465,29 @@ function SheetPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
   const [preview, setPreview] = useState<string | null>(null)
   const [shown, setShown] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // A preview that could not be made or loaded, so the frame says so rather than that one is still coming; `attempt`
+  // counts the presses of 重试, each of which asks again for the same options.
+  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
   const wanted = JSON.stringify(options)
 
   useEffect(() => {
     let live = true
     const wait = setTimeout(() => {
-      api.prepareDownload('sheet', JSON.parse(wanted) as SheetOptions).then((path) => live && setPreview(path), act.failed)
+      setFailed(false)
+      api.prepareDownload('sheet', JSON.parse(wanted) as SheetOptions).then(
+        (path) => live && setPreview(path),
+        (error: unknown) => {
+          if (live) setFailed(true)
+          act.failed(error)
+        },
+      )
     }, PREVIEW_WAIT_MS)
     return () => {
       live = false
       clearTimeout(wait)
     }
-  }, [wanted])
+  }, [wanted, attempt])
 
   const save = async () => {
     const folder = await pickPath('folder', '保存拼图到文件夹').catch((error: unknown) => (act.failed(error), null))
@@ -495,8 +506,20 @@ function SheetPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
     <>
       {/* Until the first sheet has come there is nothing to dim, only an empty frame: it says the sheet is being made. */}
       <div className={`deliver-preview${shown === preview ? '' : ' loading'}${shown ? '' : ' first'}`}>
-        {!shown && <span className="deliver-preview-wait">正在生成预览…</span>}
-        {preview && <img src={preview} alt="拼图预览" onLoad={() => setShown(preview)} />}
+        {failed ? (
+          <span className="deliver-preview-wait">
+            预览生成失败{' '}
+            <button className="link" onClick={() => setAttempt((n) => n + 1)}>
+              重试
+            </button>
+          </span>
+        ) : (
+          <>
+            {!shown && <span className="deliver-preview-wait">正在生成预览…</span>}
+            {/* Keyed by the attempt, so a retry that is given the same file loads it again. */}
+            {preview && <img key={attempt} src={preview} alt="拼图预览" onLoad={() => setShown(preview)} onError={() => setFailed(true)} />}
+          </>
+        )}
       </div>
       <div className="deliver-body">
         <Option label="标题">
