@@ -144,6 +144,7 @@ export function Inspector(props: Props) {
       <button
         className="inspector-tab"
         aria-label={`展开参数面板 ${key('inspector')}`}
+        data-tip={`展开参数面板 ${key('inspector')}`}
         onClick={() => store.set({ inspectorFolded: false })}
       >
         {inspected.kind === 'frame' ? <Frame /> : <Picture />}
@@ -197,11 +198,12 @@ function Panel({
         <button
           className="card2d-icon inspector-fold"
           aria-label={`收起参数面板 ${key('inspector')}`}
+          data-tip={`收起参数面板 ${key('inspector')}`}
           onClick={() => store.set({ inspectorFolded: true })}
         >
           <ChevronDown />
         </button>
-        <button className="card2d-icon" aria-label="取消选择 Esc" onClick={deselect}>
+        <button className="card2d-icon" aria-label="取消选择 Esc" data-tip="取消选择 Esc" onClick={deselect}>
           <Close />
         </button>
       </header>
@@ -324,6 +326,7 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
       {p.results.length > 0 && (
         <Section store={store} name="结果">
           <ResultsStrip id={id} p={p} mayEdit={mayEdit} review={() => actions.review(id)} />
+          <MadeStats made={p.results[p.current]?.made} />
         </Section>
       )}
       {recipe && own && (
@@ -399,6 +402,7 @@ function RecipeSections({
   const set = (patch: Partial<Recipe>) => void act.setRecipe(store, id, patch)
   const fit = (patch: Partial<Recipe>) => set(fitChange(recipe, patch, backend))
   const model = backend.models.find((m) => m.id === recipe.model)
+  const offers = offersFor(backend, recipe.model)
   const outputs = outputsOf(backend, recipe)
   const roles = inputEdges(doc, id).map((e) => e.role)
   // A text that gives the picture its description takes the place of its own, which stays under it.
@@ -415,7 +419,7 @@ function RecipeSections({
           <>
             <PromptField store={store} id={id} recipe={recipe} {...(go ? { run: go } : {})} />
             <Triggers
-              words={recipeTriggers(offersFor(backend, recipe.model).loras, library, recipe.loras)}
+              words={recipeTriggers(offers.loras, library, recipe.loras)}
               prompt={recipe.prompt}
               latestPrompt={() => act.latestPrompt(store, id)}
               setPrompt={(prompt) => set({ prompt })}
@@ -464,9 +468,12 @@ function RecipeSections({
           </Chip>,
         )}
       </Section>
-      <Section store={store} name="LoRA" locked={locked}>
-        {bodies[2]}
-      </Section>
+      {/* Only where it applies: a recipe without LoRA, for a model that is offered none, has nothing to set there. */}
+      {(recipe.loras.length > 0 || offers.loras.length > 0) && (
+        <Section store={store} name="LoRA" locked={locked}>
+          {bodies[2]}
+        </Section>
+      )}
       <Section store={store} name="尺寸" locked={locked}>
         {field(
           '比例',
@@ -516,15 +523,17 @@ function RecipeSections({
             )}
           </Chip>,
         )}
-        <button
-          className="chip quiet"
-          aria-pressed={sweeping[0]}
-          aria-description="按参数取值生成网格"
-          data-tip="按参数取值生成网格"
-          onClick={() => sweeping[1](!sweeping[0])}
-        >
-          参数网格
-        </button>
+        <span className="chip-wrap">
+          <button
+            className="chip"
+            aria-expanded={sweeping[0]}
+            aria-description="按参数取值生成网格"
+            data-tip="按参数取值生成网格"
+            onClick={() => sweeping[1](!sweeping[0])}
+          >
+            <Value>参数网格</Value>
+          </button>
+        </span>
         {/* A sweep of a picture a text gives its description varies the text's description, which each cell then holds as its own. */}
         {sweeping[0] && (
           <SweepFields store={store} id={id} recipe={runRecipe(doc, id, recipe)} backend={backend} roles={roles} create={sweep} />
@@ -598,7 +607,7 @@ function FocusInspector({ store, id, card, deselect }: Props & { id: string; car
     <Panel
       store={store}
       icon={<Clock />}
-      name={`历史：第 ${card.index + 1} 张`}
+      name={`历史：第 ${card.index + 1} ${r.kind === 'video' ? '段' : '张'}`}
       deselect={deselect}
       foot={
         mayEdit && (
@@ -619,19 +628,29 @@ function FocusInspector({ store, id, card, deselect }: Props & { id: string; car
     >
       <Section store={store} name="结果">
         {still && <img className="inspector-still" src={thumbUrl(still, 512)} alt="" draggable={false} />}
-        <div className="inspector-stats">
-          {made ? (
-            <>
-              {made.ms !== undefined && <Stat label="用时">{(made.ms / 1000).toFixed(1)} 秒</Stat>}
-              <Stat label="花费">{made.cost ? money(made.cost) : '免费'}</Stat>
-            </>
-          ) : (
-            <Stat label="来源">导入</Stat>
-          )}
-        </div>
+        <MadeStats made={made} />
       </Section>
       {made && <MadeWith store={store} p={p} result={r} />}
     </Panel>
+  )
+}
+
+/** How a result was made, each a label over its value: its seed, how long it took and what it cost; or that it was imported. */
+function MadeStats({ made }: { made: Result['made'] }) {
+  return (
+    <div className="inspector-stats">
+      {made ? (
+        <>
+          <Stat label="种子" mono>
+            {made.seed}
+          </Stat>
+          {made.ms !== undefined && <Stat label="用时">{(made.ms / 1000).toFixed(1)} 秒</Stat>}
+          <Stat label="花费">{made.cost ? money(made.cost) : '免费'}</Stat>
+        </>
+      ) : (
+        <Stat label="来源">导入</Stat>
+      )}
+    </div>
   )
 }
 

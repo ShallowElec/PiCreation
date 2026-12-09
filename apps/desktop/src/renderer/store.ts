@@ -143,9 +143,10 @@ export interface State {
   tool: 'select' | 'pan' | 'edit'
   /**
    * The inspector is folded to a tab on the window's right edge, and stays so for every selection until
-   * opened again. A view setting, not saved, as are the inspector's sections folded, by name.
+   * opened again. A view setting, not saved.
    */
   inspectorFolded: boolean
+  /** The inspector's sections folded, by name, for every selection; this device keeps them (`keepFolds`). */
   foldedSections: readonly string[]
   /**
    * The picture whose 运行于 chooser in the inspector is open: a run that waits on where its model runs opens it, from the
@@ -295,7 +296,7 @@ export class Store {
       inspectorFolded: false,
       modelsView: 'grid',
       machineDraft: { name: '', command: '' },
-      foldedSections: [],
+      foldedSections: FOLDED_AT_FIRST,
       choosingPlace: null,
       edited: null,
       pickTool: null,
@@ -391,6 +392,36 @@ export class Store {
   }
 }
 
+/**
+ * The inspector's sections folded until the user unfolds them: they are read seldom, and 流程 asks the kernel for the
+ * picture's pipeline each time it shows.
+ */
+const FOLDED_AT_FIRST: readonly string[] = ['流程', '对比与网格']
+
+/** Where a device keeps the inspector's sections folded. */
+const FOLDED = 'picreation.foldedSections'
+
+/**
+ * Folds `store`'s inspector sections as `storage` last kept them, then keeps them there as they change, so they stay
+ * as the user left them across restarts. A view of this device, as the window's size is, not the person's preference.
+ */
+export function keepFolds(store: Store, storage: Pick<Storage, 'getItem' | 'setItem'>): void {
+  // Damaged, they only cost the user some clicks: the sections start as they do on a new device.
+  let kept: unknown = null
+  try {
+    kept = JSON.parse(storage.getItem(FOLDED) ?? 'null')
+  } catch (error) {
+    console.error('[inspector] the sections folded kept on this device are damaged:', error)
+  }
+  if (Array.isArray(kept) && kept.every((name) => typeof name === 'string')) store.set({ foldedSections: kept })
+  let last = store.state.foldedSections
+  store.subscribe(() => {
+    if (store.state.foldedSections === last) return
+    last = store.state.foldedSections
+    storage.setItem(FOLDED, JSON.stringify(last))
+  })
+}
+
 /** Whether the page's token holds `scope`; what it does not hold, the page does not offer. */
 export const holds = (state: State, scope: Scope): boolean => state.principal.scopes.includes(scope)
 
@@ -461,6 +492,7 @@ export async function connect(): Promise<Store> {
     toast(`${switchedBy} 打开了另一个项目`)
   }
   const ready = new Store(session, updates)
+  keepFolds(ready, localStorage)
   for (const update of early) ready.update(update)
   ready.set(earlySlices)
   if (earlyUpdates) ready.set({ updates: earlyUpdates })
