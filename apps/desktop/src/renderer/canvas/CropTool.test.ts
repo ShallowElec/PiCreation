@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { dragCrop, fitRatio, type Crop } from './CropTool'
+import { dragCrop, draggedCrop, fitRatio, type Crop } from './CropTool'
 
 const crop = (x: number, y: number, w: number, h: number): Crop => ({ x, y, w, h })
 /** `c` to six places, so shares worked out by different sums compare equal. */
@@ -25,5 +25,33 @@ it.each([
 })
 
 it('a ratio chosen makes the largest crop of it the picture holds, around the crop’s middle', () => {
-  expect(rounded(fitRatio(crop(0.6, 0, 0.4, 1), 1, 2))).toEqual(crop(0.5, 0, 0.5, 1))
+  expect(rounded(fitRatio(crop(0.6, 0, 0.4, 1), 1, 2)!)).toEqual(crop(0.5, 0, 0.5, 1))
+})
+
+const kept = crop(0.1, 0.1, 0.5, 0.5)
+
+// `draggedCrop` gives back the crop it was given, the same object, when there is nothing to save.
+it.each([
+  ['a draw shorter than the narrowest crop one way', kept, 'draw', { x: 0.8, y: 0.8 }, 0.01, 0.3],
+  ['a draw along one edge', kept, 'draw', { x: 0.2, y: 0.8 }, 0.3, 0],
+  ['a draw from the picture’s edge outward', null, 'draw', { x: 1.05, y: 0.5 }, 0.2, 0.2],
+  ['a slip moving the whole picture', null, 'move', { x: 0.5, y: 0.5 }, 0.01, -0.01],
+  ['a corner pushed past the picture’s edge', crop(0, 0, 0.5, 0.5), 'nw', { x: 0, y: 0 }, -0.1, -0.1],
+] as const)('dragging the crop saves nothing for %s', (_, from, handle, at, dx, dy) => {
+  expect(draggedCrop(from, handle, at, dx, dy, 2, null)).toBe(from)
+})
+
+it.each([
+  ['a draw makes the crop between the points', kept, 'draw', { x: 0.2, y: 0.2 }, 0.3, 0.4, crop(0.2, 0.2, 0.3, 0.4)],
+  ['a crop dragged out to the whole picture is no crop', crop(0, 0, 0.5, 1), 'e', { x: 0.5, y: 0.5 }, 0.5, 0, null],
+] as const)('dragging the crop: %s', (_, from, handle, at, dx, dy, to) => {
+  const next = draggedCrop(from, handle, at, dx, dy, 2, null)
+  expect(next && rounded(next)).toEqual(to)
+})
+
+it.each([
+  ['原图', 2, 2],
+  ['16:9 on 1920×1080', 16 / 9, 1920 / 1080],
+])('a ratio the whole picture already has leaves no crop: %s', (_, ratio, aspect) => {
+  expect(fitRatio(null, ratio, aspect)).toBeNull()
 })

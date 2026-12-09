@@ -13,8 +13,11 @@ type Handle = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'
 
 const HANDLES: Handle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']
 
-/** The narrowest part kept, as a share of each side: a click without a drag crops nothing. */
+/** The narrowest part kept, as a share of each side; a new crop is drawn only once the pointer has gone further. */
 const MIN = 0.02
+
+/** Shares closer than this are the same, so sums that round differently do not make a change nobody saw. */
+const EPSILON = 1e-6
 
 const WHOLE: Crop = { x: 0, y: 0, w: 1, h: 1 }
 
@@ -87,16 +90,54 @@ export function dragCrop(c: Crop, handle: Handle | 'move', dx: number, dy: numbe
 }
 
 /**
- * The largest crop of `ratio` (width over height, in pixels) a picture `aspect` wide for each unit high holds, around the
- * middle of crop `c` (of the whole picture when there is none) as far as the picture lets it.
+ * Crop `next` as a change to crop `from`: `from` itself when it keeps the same part, so nothing is saved, and null when it
+ * keeps the whole picture, as no crop does.
  */
-export function fitRatio(c: Crop | null, ratio: number, aspect: number): Crop {
+function settle(from: Crop | null, next: Crop): Crop | null {
+  const same = (a: Crop, b: Crop) =>
+    Math.abs(a.x - b.x) < EPSILON && Math.abs(a.y - b.y) < EPSILON && Math.abs(a.w - b.w) < EPSILON && Math.abs(a.h - b.h) < EPSILON
+  const whole = (c: Crop | null) => c === null || same(c, WHOLE)
+  if (whole(next)) return whole(from) ? from : null
+  return from && same(from, next) ? from : next
+}
+
+/**
+ * Crop `from` after a drag by `dx`, `dy` (shares of the picture's width and height) that began at `at` (shares, maybe
+ * past the picture's edge) with `handle`, the frame inside (move) or the shade outside it (draw: a new crop from the
+ * point pressed), as `settle` leaves it. A new crop is drawn only once the pointer has gone further than MIN across and
+ * down inside the picture, so a click, a slip or a drag along one edge keeps the crop there was.
+ */
+export function draggedCrop(
+  from: Crop | null,
+  handle: Handle | 'move' | 'draw',
+  at: { x: number; y: number },
+  dx: number,
+  dy: number,
+  aspect: number,
+  ratio: number | null,
+): Crop | null {
+  if (handle !== 'draw') return settle(from, dragCrop(from ?? WHOLE, handle, dx, dy, aspect, ratio))
+  const start = { x: clamp(at.x, 0, 1), y: clamp(at.y, 0, 1), w: 0, h: 0 }
+  // The way the pointer went inside the picture, so a press on its edge dragged outward draws nothing.
+  const [across, down] = [clamp(at.x + dx, 0, 1) - start.x, clamp(at.y + dy, 0, 1) - start.y]
+  if (Math.abs(across) <= MIN || Math.abs(down) <= MIN) return from
+  // A new crop grows from the point pressed toward the pointer, as the corner that way.
+  const toward = `${down < 0 ? 'n' : 's'}${across < 0 ? 'w' : 'e'}` as const
+  return settle(from, dragCrop(start, toward, across, down, aspect, ratio))
+}
+
+/**
+ * The largest crop of `ratio` (width over height, in pixels) a picture `aspect` wide for each unit high holds, around the
+ * middle of crop `c` (of the whole picture when there is none) as far as the picture lets it, as a change to `c` that
+ * `settle` leaves.
+ */
+export function fitRatio(c: Crop | null, ratio: number, aspect: number): Crop | null {
   const { x, y, w, h } = c ?? WHOLE
   const width = Math.min(aspect, ratio)
   const height = width / ratio
   const left = clamp((x + w / 2) * aspect - width / 2, 0, aspect - width)
   const top = clamp(y + h / 2 - height / 2, 0, 1 - height)
-  return { x: left / aspect, y: top, w: width / aspect, h: height }
+  return settle(c, { x: left / aspect, y: top, w: width / aspect, h: height })
 }
 
 /**
@@ -114,7 +155,7 @@ export function CropFrame({
   width: number
   height: number
   value: Crop | null
-  onCrop(crop: Crop): void
+  onCrop(crop: Crop | null): void
 }) {
   const [crop, setCrop] = useState(value)
   useEffect(() => setCrop(value), [value])
@@ -132,14 +173,11 @@ export function CropFrame({
     const el = e.currentTarget
     el.setPointerCapture(e.pointerId)
     const at = { x: (e.clientX - box.left) / box.width, y: (e.clientY - box.top) / box.height }
-    const start = handle === 'draw' ? { x: clamp(at.x, 0, 1), y: clamp(at.y, 0, 1), w: 0, h: 0 } : kept
-    let now = start
+    const from = crop
+    let now = from
     setDragging(true)
     const move = (m: PointerEvent) => {
-      const [dx, dy] = [(m.clientX - e.clientX) / box.width, (m.clientY - e.clientY) / box.height]
-      // A new crop grows from the point pressed toward the pointer, as the corner that way.
-      const toward = handle === 'draw' ? (`${dy < 0 ? 'n' : 's'}${dx < 0 ? 'w' : 'e'}` as const) : handle
-      now = dragCrop(start, toward, dx, dy, aspect, ratio)
+      now = draggedCrop(from, handle, at, (m.clientX - e.clientX) / box.width, (m.clientY - e.clientY) / box.height, aspect, ratio)
       setCrop(now)
     }
     const end = (keep: boolean) => () => {
@@ -147,7 +185,8 @@ export function CropFrame({
       el.removeEventListener('pointerup', up)
       el.removeEventListener('pointercancel', cancel)
       setDragging(false)
-      if (keep && now !== start) onCrop(now)
+      // `draggedCrop` gives back `from` itself for a drag that changed nothing, so it adds no undo step.
+      if (keep && now !== from) onCrop(now)
       else setCrop(value)
     }
     const up = end(true)
@@ -189,17 +228,19 @@ export function CropRatios({
 }: {
   crop: Crop | null
   input: { width: number; height: number } | null
-  onChange(crop: Crop): void
+  onChange(crop: Crop | null): void
 }) {
   const name = useRatio()
   return (
     <Choice
       value={name}
       options={RATIOS.map((r) => ({ value: r.name, label: r.name }))}
-      onChange={(next) => {
-        setRatio(next)
-        const ratio = input && ratioOf(next, input.width / input.height)
-        if (input && ratio !== null) onChange(fitRatio(crop, ratio, input.width / input.height))
+      onChange={(chosen) => {
+        setRatio(chosen)
+        const ratio = input && ratioOf(chosen, input.width / input.height)
+        if (!input || ratio === null) return
+        const next = fitRatio(crop, ratio, input.width / input.height)
+        if (next !== crop) onChange(next)
       }}
     />
   )
