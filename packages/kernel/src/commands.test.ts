@@ -107,3 +107,23 @@ describe('image.setRecipes', () => {
     expect([set, counts(bus)]).toEqual([{ counts: [2, 2], tier: 'low', prompt: '灯塔' }, [1, 3]])
   })
 })
+
+describe('image.setCurrent', () => {
+  it('shows another result as one undo step named 设为当前, and undo shows the one before', () => {
+    const results = [0, 1].map((n) => ({ asset: asset(n), width: 64, height: 64 }))
+    const params: ImageParams = { name: '图', recipe: null, results, current: 0, size: 256, steps: [], outputs: {} }
+    const document: ProjectDocument = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
+    const bus = new CommandBus([...builtinCommands, ...appCommands], {
+      newId: () => 'x',
+      document,
+      onListenerError: (error) => {
+        throw error
+      },
+    })
+    const current = () => readImage(bus.document.nodes['p'])?.current
+    bus.execute({ command: 'image.setCurrent', args: { id: 'p', index: 1 }, actor: 'user' })
+    const set = { current: current(), label: bus.undoLabel }
+    bus.undo({ actor: 'user' })
+    expect([set, current()]).toEqual([{ current: 1, label: '设为当前' }, 0])
+  })
+})

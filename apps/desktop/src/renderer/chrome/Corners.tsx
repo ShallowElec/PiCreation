@@ -309,6 +309,10 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
 
   const homes = (home: Home) => row.filter((item) => homeOf(item.key) === home)
   const more = homes('more')
+  // Tidying moves the canvas's cards, which a picture edited on its own hides.
+  const tidies = mayEdit && !library && !edited
+  // With nothing in it, as while a picture is edited, the rail has no ⋯.
+  const hasMore = more.length > 0 || tidies
   const lib = homes('project')[0]
   const back = lib?.onClick ? { label: lib.label, onClick: lib.onClick } : null
 
@@ -350,7 +354,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
               {item.label}
             </Item>
           ))}
-          {mayEdit && !library && (
+          {tidies && (
             <Item
               hint={keyOf('tidy')}
               onClick={() => {
@@ -446,19 +450,22 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       {!away && (
         <>
           <nav className="rail cluster" aria-label="工具">
-            {railGroups.map((group, i) => [...group, <hr key={`end${i}`} />])}
-            <button
-              className={`icon-button${panel === 'more' ? ' on' : ''}`}
-              aria-label="更多"
-              data-tip="更多"
-              aria-expanded={panel === 'more'}
-              onClick={() => toggle('more')}
-            >
-              <icon.More />
-            </button>
+            {railGroups.map((group, i) => [...group, (i < railGroups.length - 1 || hasMore) && <hr key={`end${i}`} />])}
+            {hasMore && (
+              <button
+                className={`icon-button${panel === 'more' ? ' on' : ''}`}
+                aria-label="更多"
+                data-tip="更多"
+                aria-expanded={panel === 'more'}
+                onClick={() => toggle('more')}
+              >
+                <icon.More />
+              </button>
+            )}
             {panels}
           </nav>
-          {open ? <FocusBack onClick={() => view.closeDepth()} /> : <ProjectCluster store={store} back={back} />}
+          {/* While a picture is edited, its edit view holds the way back here (EditLayer.tsx). */}
+          {open ? <FocusBack onClick={() => view.closeDepth()} /> : !edited && <ProjectCluster store={store} back={back} />}
           <PeopleCluster store={store} people={homes('people')[0]?.label ?? null} />
         </>
       )}

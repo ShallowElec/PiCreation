@@ -29,7 +29,7 @@ describe('pictures made with several models', () => {
   })
 
   it('leave out a picture whose run failed, and compare none when fewer than two are left', () => {
-    const runs = new Map<string, RunState>([['b', { node: 'b', state: 'failed', message: '显存不足' }]])
+    const runs = new Map<string, RunState>([['b', { node: 'b', state: 'failed', kind: 'generate', message: '显存不足' }]])
     expect(settle(awaiting, { ...done, runs, results: (id) => (id === 'a' ? 2 : 0) })).toBeNull()
   })
 })

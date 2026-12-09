@@ -7,7 +7,7 @@ import type { Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { RunProgress as Progress } from './backend'
 import type { Fix } from './gpu/fixes'
-import type { RunState } from './shared/api'
+import type { RunKind, RunState } from './shared/api'
 import type { Account } from './shared/calls/worker'
 import { KernelError } from './shared/rpc'
 
@@ -16,9 +16,6 @@ import { KernelError } from './shared/rpc'
  * PNG of the picture so far, which the queue keeps only while the run lasts.
  */
 export type Run = (signal: AbortSignal, progress: (progress: Progress) => void, preview: (png: Uint8Array) => void) => Promise<void>
-
-/** Making a picture from its recipe, or running its edit steps. */
-export type RunKind = 'generate' | 'steps'
 
 /** A run's failure with what the kernel can do about it (gpu/fixes.ts); the queue offers the fixes with the message. */
 export class RunFailure extends Error {
@@ -71,6 +68,7 @@ export interface RunHooks {
 interface Job {
   node: string
   run: Run
+  kind: RunKind
   /** Its place in the order runs were queued in, which tells it from the node's runs before and after it. */
   seq: number
   origin?: RunOrigin
@@ -94,7 +92,7 @@ interface Running {
 export class RunQueue {
   readonly #hooks: RunHooks
   readonly #waiting: Job[] = []
-  readonly #failed = new Map<string, { message: string; seq: number; fixes: Fix[] }>()
+  readonly #failed = new Map<string, { kind: RunKind; message: string; seq: number; fixes: Fix[] }>()
   /** The newest run queued for each node, kept once it ends. */
   readonly #latest = new Map<string, number>()
   readonly #listeners = new Set<() => void>()
@@ -122,8 +120,8 @@ export class RunQueue {
       })
     }
     for (const job of this.#waiting) states.push({ node: job.node, state: 'queued', ...(job.cost ? { cost: job.cost.cost } : {}) })
-    for (const [node, { message, fixes }] of this.#failed)
-      states.push({ node, state: 'failed', message, ...(fixes.length ? { fixes: fixes.map(shownFix) } : {}) })
+    for (const [node, { kind, message, fixes }] of this.#failed)
+      states.push({ node, state: 'failed', kind, message, ...(fixes.length ? { fixes: fixes.map(shownFix) } : {}) })
     return states
   }
 
@@ -147,17 +145,17 @@ export class RunQueue {
       this.#failed.delete(node)
       const seq = this.#next(node)
       const run = this.#hooks.job(node, kind, origin)
-      if (typeof run === 'string') this.#failed.set(node, { message: run, seq, fixes: [] })
-      else this.#waiting.push({ node, run, seq, ...(origin ? { origin } : {}) })
+      if (typeof run === 'string') this.#failed.set(node, { kind, message: run, seq, fixes: [] })
+      else this.#waiting.push({ node, run, kind, seq, ...(origin ? { origin } : {}) })
     }
     this.#changed()
     this.#pump()
   }
 
-  /** Queues a run made elsewhere, such as one picked up after a restart, unless the node already has one. */
+  /** Queues a generation made elsewhere, such as one picked up after a restart, unless the node already has a run. */
   add(node: string, run: Run, origin?: RunOrigin): void {
     if (this.#has(node)) return
-    this.#waiting.push({ node, run, seq: this.#next(node), ...(origin ? { origin } : {}) })
+    this.#waiting.push({ node, run, kind: 'generate', seq: this.#next(node), ...(origin ? { origin } : {}) })
     this.#changed()
     this.#pump()
   }
@@ -260,6 +258,7 @@ export class RunQueue {
       .catch((error: unknown) => {
         if (!running.abort.signal.aborted)
           this.#failed.set(job.node, {
+            kind: job.kind,
             message: error instanceof Error ? error.message : String(error),
             seq: job.seq,
             fixes: error instanceof RunFailure ? error.fixes : [],

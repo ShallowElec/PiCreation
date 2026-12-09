@@ -60,7 +60,7 @@ export function ScreenLayer({
   showMinimap: boolean
   mapPictures: MapPicture[]
   mapFrames: MapFrame[]
-  editing: { node: string; step: string | null } | null
+  editing: { node: string; step: string | null; focused?: boolean } | null
   /** The chosen step's settings show over the timeline, where the inspector does not hold them. */
   stepSettings: boolean
   onStep(step: string | null): void
@@ -114,6 +114,7 @@ export function ScreenLayer({
             settings={stepSettings}
             onStep={onStep}
             onHold={onHold}
+            back={editing.focused ? '聚焦' : '画布'}
             onExit={exitEdit}
           />
         )}

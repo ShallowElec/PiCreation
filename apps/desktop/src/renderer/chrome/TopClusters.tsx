@@ -20,13 +20,16 @@ import { Flyout } from './Flyout'
 import { Reveal } from './Reveal'
 import { Item, RenameField } from './ViewMenu'
 
-/** The way out of a picture's focus view, in words where the project's cluster stands (design §6.1): not Esc alone. */
-export function FocusBack({ onClick }: { onClick(): void }) {
+/**
+ * The way out of a picture's focus view or its edit view, in words where the project's cluster stands (design §6.1):
+ * not Esc alone. `to` names where it goes.
+ */
+export function FocusBack({ to = '画布', onClick }: { to?: string; onClick(): void }) {
   return (
     <div className="project-cluster cluster">
       <button className="focus-back" onClick={onClick}>
         <icon.Back />
-        回到画布
+        回到{to}
         <kbd>Esc</kbd>
       </button>
     </div>

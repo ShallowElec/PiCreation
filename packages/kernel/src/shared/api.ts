@@ -156,6 +156,9 @@ export interface BackendInfo {
   starting?: true
 }
 
+/** Making a picture from its recipe, or running its edit steps. */
+export type RunKind = 'generate' | 'steps'
+
 export type RunState =
   /** `cost` is about what a priced run will cost, and once it has made something, what it has spent so far. */
   | { node: string; state: 'queued'; cost?: Cost }
@@ -176,10 +179,11 @@ export type RunState =
       machine?: string
     }
   /**
-   * `fixes` are what the kernel can do about the failure, each `applyFix(node, index)` away, then the run goes again;
-   * one with a `machine` is the person's to do on that machine's card, which the page opens instead.
+   * `kind` is what the run that failed did, so a generation's failure is never put on an edit step. `fixes` are what
+   * the kernel can do about the failure, each `applyFix(node, index)` away, then the run goes again; one with a
+   * `machine` is the person's to do on that machine's card, which the page opens instead.
    */
-  | { node: string; state: 'failed'; message: string; fixes?: { label: string; machine?: string }[] }
+  | { node: string; state: 'failed'; kind: RunKind; message: string; fixes?: { label: string; machine?: string }[] }
 
 /**
  * What a picture would run as now, to read and copy: the request its backend would be sent for its first picture, with

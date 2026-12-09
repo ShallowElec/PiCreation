@@ -72,7 +72,7 @@ it.each<[string, number, 'previousResult' | 'nextResult', number | null]>([
   handlers[command]({} as KeyboardEvent)
   await Promise.resolve()
   expect(execute.mock.calls.map(([c]) => c)).toEqual(
-    shown === null ? [] : [{ command: 'node.setParams', args: { id: 'n1', params: { current: shown } } }],
+    shown === null ? [] : [{ command: 'image.setCurrent', args: { id: 'n1', index: shown } }],
   )
 })
 

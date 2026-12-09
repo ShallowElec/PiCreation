@@ -66,7 +66,7 @@ describe('RunQueue', () => {
     const { runs, ctl, states } = queue({ a: '还没有描述' })
     runs.start(['a'])
     expect(ctl.started).toEqual([])
-    expect(states()).toEqual([{ node: 'a', state: 'failed', message: '还没有描述' }])
+    expect(states()).toEqual([{ node: 'a', state: 'failed', kind: 'generate', message: '还没有描述' }])
   })
 
   it('keeps a failed run with its message until the node is started again', async () => {
@@ -74,9 +74,17 @@ describe('RunQueue', () => {
     runs.start(['a'])
     ctl.fail('a', '显存不足')
     await settle()
-    expect(states()).toEqual([{ node: 'a', state: 'failed', message: '显存不足' }])
+    expect(states()).toEqual([{ node: 'a', state: 'failed', kind: 'generate', message: '显存不足' }])
     runs.start(['a'])
     expect(states()).toEqual([{ node: 'a', state: 'running', progress: 0 }])
+  })
+
+  it.each(['generate', 'steps'] as const)('says a failed run was a %s run', async (kind) => {
+    const { runs, ctl, states, settle } = queue()
+    runs.start(['a'], kind)
+    ctl.fail('a', '显存不足')
+    await settle()
+    expect(states()).toEqual([expect.objectContaining({ state: 'failed', kind })])
   })
 
   it('lists the fixes a failure comes with by their labels, and keeps their actions until the node runs again', async () => {
@@ -84,7 +92,7 @@ describe('RunQueue', () => {
     const free: Fix = { label: '释放「ComfyUI」占用的 3.0 GB 并重试', action: { kind: 'free', plugin: 'picreation.backend-comfyui' } }
     runs.add('a', () => Promise.reject(new RunFailure('显存不足', [free])))
     await settle()
-    expect(states()).toEqual([{ node: 'a', state: 'failed', message: '显存不足', fixes: [{ label: free.label }] }])
+    expect(states()).toEqual([{ node: 'a', state: 'failed', kind: 'generate', message: '显存不足', fixes: [{ label: free.label }] }])
     expect(runs.fix('a', 0)).toBe(free)
     runs.start(['a'])
     expect(runs.fix('a', 0)).toBeUndefined()

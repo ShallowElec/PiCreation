@@ -44,6 +44,7 @@ import {
   focusCamera,
   focusGroups,
   focusLayout,
+  HISTORY,
   LIFT,
   type FocusCard,
   type FocusChoice,
@@ -114,7 +115,11 @@ export function useFocusView({
   // `rect` is a new object on every render of the canvas; its values are what count.
   const placed = rect !== null
   const [x, y, w, h] = rect ? [rect.x, rect.y, rect.w, rect.h] : [0, 0, 0, 0]
-  const layout = useMemo(() => focusLayout({ x, y, w, h }, groups, tilted), [x, y, w, h, groups, tilted])
+  const choice = useMemo(() => (chosen.id === id ? findCard(groups, chosen.key) : null), [chosen, id, groups])
+  // Only an older result chosen takes room beside the picture, so the camera moves over to it as it is picked and back
+  // once it is put down, and the view with none chosen stays centred on the picture and its stack.
+  const olderChosen = choice?.group === HISTORY
+  const layout = useMemo(() => focusLayout({ x, y, w, h }, groups, tilted, olderChosen), [x, y, w, h, groups, tilted, olderChosen])
   const frame = useMemo<FocusFrame | null>(
     () =>
       id
@@ -127,7 +132,6 @@ export function useFocusView({
         : null,
     [id, x, y, w, h, layout, inspector, tilted],
   )
-  const choice = useMemo(() => (chosen.id === id ? findCard(groups, chosen.key) : null), [chosen, id, groups])
   // One object while nothing it holds changes, so the scene, which is memoised, draws again only then.
   return useMemo(
     () =>
@@ -300,6 +304,8 @@ export const FocusScene = memo(function FocusScene({
   const { id, rect, groups, layout, choice, choose, zoom } = focus
   const scene = useRef<HTMLDivElement>(null)
   const run = useStore(store, (s) => s.runs.get(id))
+  // The clip the person paused, by its file: it plays in the view until paused, and another clip shown plays again.
+  const [paused, setPaused] = useState<string | null>(null)
   // Hidden, the scene's pictures are fetched but decoded only as they first show, in the opening frames; decoding them
   // now keeps that out. Only a head start: a picture that cannot be decoded shows, once open, as it would anyway.
   useEffect(() => {
@@ -311,10 +317,19 @@ export const FocusScene = memo(function FocusScene({
   const u = rect.w / 420
   const still = motionOff()
   const shown = shownResult(p)
+  const stopped = shown !== undefined && paused === shown.asset
   // A clip plays in the view, as on its card, with its scrubber; a picture shows its full file.
   const main =
     shown?.kind === 'video' ? (
-      <Clip key={shown.asset} result={shown} name={p.name} small={false} playing={open && !choice} hidden={false} src={assetUrl} />
+      <Clip
+        key={shown.asset}
+        result={shown}
+        name={p.name}
+        small={false}
+        playing={open && !choice && !stopped}
+        hidden={false}
+        src={assetUrl}
+      />
     ) : (
       shown && <img src={assetUrl(shown.asset)} alt="" draggable={false} />
     )
@@ -390,6 +405,9 @@ export const FocusScene = memo(function FocusScene({
 
   // The current result before its edit steps: the start of the bottom row, and what the seed on the picture's tab made.
   const result = currentResult(p)
+  // While a run's preview stands over the picture, the tab is that run's: its seed is the recipe's, or drawn as it ends.
+  const previewing = run?.state === 'running' && run.preview !== undefined
+  const seed = previewing ? (p.recipe?.seed ?? '随机') : result?.made?.seed
   const baseStill = result && stillOf(result)
   return (
     <div
@@ -430,10 +448,17 @@ export const FocusScene = memo(function FocusScene({
         <div className="card2d-media">
           {main}
           <RunOverlay store={store} id={id} run={run} />
+          {shown?.kind === 'video' && (
+            <span className="focus-play">
+              <icon.IconButton small label={stopped ? '播放' : '暂停'} onClick={() => setPaused(stopped ? null : shown.asset)}>
+                <icon.Play playing={!stopped} />
+              </icon.IconButton>
+            </span>
+          )}
         </div>
         <span className="focus-tab">
           当前
-          {result?.made && <span className="focus-value">种子 {result.made.seed}</span>}
+          {seed !== undefined && <span className="focus-value">种子 {seed}</span>}
         </span>
         <div className="focus-run">
           <FocusRun store={store} doc={doc} id={id} actions={actions} also={also} />

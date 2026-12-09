@@ -453,7 +453,7 @@ it('an older result chosen in a picture’s focus view is made the current one a
     }),
   )
   await page.click('设为当前')
-  expect(execute.mock.calls).toEqual([[{ command: 'node.setParams', args: { id: 'n1', params: { current: 0 } } }]])
+  expect(execute.mock.calls).toEqual([[{ command: 'image.setCurrent', args: { id: 'n1', index: 0 } }]])
 })
 
 /** Picture `n1` with text `note` giving it its description over line `e`, the text chosen in the picture's focus view. */

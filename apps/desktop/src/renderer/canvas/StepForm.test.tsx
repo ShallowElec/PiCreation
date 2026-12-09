@@ -42,14 +42,14 @@ const offering = {
   ],
 } as unknown as BackendInfo
 
-const store = () =>
+const store = (backend: BackendInfo = offering) =>
   new Store(
     {
       project: { name: '海', dir: '/projects/sea' },
       document: { nodes: {}, edges: {} },
       rev: 0,
       runs: [],
-      backend: offering,
+      backend,
       settings: { model: '', tier: '', width: 512, height: 384, count: 1 },
       models: { models: [] },
       preferences: {},
@@ -62,14 +62,14 @@ const store = () =>
     { state: 'idle' },
   )
 
-const settings = (onChange: (patch: Record<string, unknown>) => void = () => undefined) => (
+const settings = (onChange: (patch: Record<string, unknown>) => void = () => undefined, models: BackendInfo = offering) => (
   <StepSettings
-    store={store()}
+    store={store(models)}
     step={cutOut}
     settings={{ model: 'rmbg' }}
     input={null}
     check={undefined}
-    models={offering}
+    models={models}
     cannotSelect={undefined}
     onChange={onChange}
   />
@@ -94,4 +94,14 @@ it('where a step’s model runs is a chip of its own, whose menu tells the kerne
   await page.click('选择位置')
   await page.click('云端')
   expect(runOn).toHaveBeenCalledWith('rmbg', 'cloud')
+})
+
+it('a step kept on a model no longer offered can still pick the one model that can do it', async () => {
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ models: [] } as never)
+  const onChange = vi.fn()
+  const page = mount(settings(onChange, { ...offering, models: [cutter('birefnet', 'BiRefNet', 'local')] }))
+  await page.settle()
+  await page.click('rmbg')
+  await page.click('BiRefNet')
+  expect(onChange).toHaveBeenCalledWith({ model: 'birefnet' })
 })

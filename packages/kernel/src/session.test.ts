@@ -288,7 +288,7 @@ describe('Session', () => {
     const { session, create } = await open(APP_NODE_TYPES, nowhere)
     const id = create(params())
     session.runs.start([id])
-    expect(session.runs.states()).toEqual([{ node: id, state: 'failed', message: '没有能运行「moss-image-sft」' }])
+    expect(session.runs.states()).toEqual([{ node: id, state: 'failed', kind: 'generate', message: '没有能运行「moss-image-sft」' }])
     await session.runs.settled()
     expect(generate).not.toHaveBeenCalled()
   })
@@ -789,7 +789,7 @@ describe('Session', () => {
     const id = create(params({ width: 4096, height: 4096 }))
     session.runs.start([id])
     await idle()
-    expect(runs()).toEqual([{ node: id, state: 'failed', message: expect.stringContaining('显存不足') }])
+    expect(runs()).toEqual([{ node: id, state: 'failed', kind: 'generate', message: expect.stringContaining('显存不足') }])
     expect(readImage(session.bus.document.nodes[id])?.results).toEqual([])
   })
 

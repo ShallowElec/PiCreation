@@ -75,6 +75,21 @@ const chooseVariant = defineCommand({
   },
 })
 
+/** Shows another of a picture's results: an undo step of its own, named for what the person did rather than 修改. */
+const setCurrent = defineCommand({
+  id: 'image.setCurrent',
+  title: '设为当前',
+  effect: 'edit',
+  args: z.strictObject({ id: z.string(), index: z.int().min(0) }),
+  run(tx, { id, index }) {
+    const node = tx.node(id)
+    const p = readImage(node)
+    if (!p) throw new CommandError('this node is not a picture')
+    if (!p.results[index]) throw new CommandError(`this picture has no result ${index}`)
+    tx.put('nodes', { ...node, params: { ...node.params, current: index } })
+  },
+})
+
 /** Likes or unlikes results of one or more pictures, as one undo step: liking a whole selection is one action. */
 const like = defineCommand({
   id: 'image.like',
@@ -158,4 +173,4 @@ const rewire = defineCommand({
   },
 })
 
-export const appCommands = [setRecipe, setRecipes, setSteps, chooseVariant, paste, rewire, like]
+export const appCommands = [setRecipe, setRecipes, setSteps, chooseVariant, setCurrent, paste, rewire, like]

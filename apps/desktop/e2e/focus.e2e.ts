@@ -47,6 +47,27 @@ test('the focus view says how to leave it: 回到画布 in the top left takes th
   }
 })
 
+test('a picture edited from its focus view names the way back, which the top left keeps too, and both go to the focus view', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await focused(window, 1)
+    await window.keyboard.press('e')
+    await expect(window.getByRole('list', { name: '编辑步骤' })).toBeVisible()
+    await expect(window.locator('.timeline').getByRole('button', { name: '回到聚焦 Esc' })).toBeVisible()
+    // In the top left, in words where the project's name stood on the canvas.
+    await expect(window.locator('.project-name')).toHaveCount(0)
+    await window
+      .getByRole('button', { name: /^回到聚焦/ })
+      .first()
+      .click()
+    await expect(window.getByRole('list', { name: '编辑步骤' })).toHaveCount(0)
+    await expect(window.locator('.focus-scene.open')).toHaveCount(1)
+  } finally {
+    await app.close()
+  }
+})
+
 test('a picture open in its focus view runs from its own button and shows the run on itself', async () => {
   const app = await launch(undefined, { PICREATION_MOCK_STEP_MS: '300' })
   try {
@@ -61,6 +82,24 @@ test('a picture open in its focus view runs from its own button and shows the ru
     await expect(mainOf(window).locator('.focus-run button')).toHaveText('停止生成')
     // One run button for the picture: the inspector's foot has none.
     await expect(inspectorOf(window).locator('.inspector-foot button.card2d-run')).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('while a new run previews over a picture in its focus view, the picture’s tab shows that run’s seed', async () => {
+  const app = await launch(undefined, { PICREATION_MOCK_STEP_MS: '300' })
+  try {
+    const window = await app.firstWindow()
+    await focused(window, 1)
+    const tab = mainOf(window).locator('.focus-tab')
+    await expect(tab).toContainText(/种子 \d+/)
+    await mainOf(window)
+      .getByRole('button', { name: /^重新生成/ })
+      .click()
+    await expect(mainOf(window).locator('.card2d-preview')).toBeVisible()
+    // A new picture draws a new seed for each run, known only once it is made.
+    await expect(tab).toContainText('种子 随机')
   } finally {
     await app.close()
   }
@@ -141,28 +180,46 @@ test('a focus view left with a card chosen opens again on the picture', async ()
   }
 })
 
+/** A new video 海浪, open in its focus view; whether its clip plays there now. */
+async function focusedVideo(window: Page) {
+  await draftAt(window, [0.4, 0.3])
+  const draft = window.locator('.draft-card')
+  await draft.locator('[data-tip="更多设置"]').click()
+  await window.getByRole('menuitemradio', { name: '视频' }).click()
+  await draft.locator('.card2d-field').click()
+  await window.keyboard.type('海浪')
+  await window.keyboard.press('Enter')
+  await expect(window.locator('.node', { has: window.locator('video[aria-label="海浪"]') })).toBeVisible()
+  await window.keyboard.press('Enter')
+  await expect(mainOf(window).locator('video')).toHaveCount(1)
+  return () =>
+    mainOf(window)
+      .locator('video')
+      .evaluate((v: HTMLVideoElement) => !v.paused)
+}
+
 test('a video open in its focus view plays, with its scrubber', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await draftAt(window, [0.4, 0.3])
-    const draft = window.locator('.draft-card')
-    await draft.locator('[data-tip="更多设置"]').click()
-    await window.getByRole('menuitemradio', { name: '视频' }).click()
-    await draft.locator('.card2d-field').click()
-    await window.keyboard.type('海浪')
-    await window.keyboard.press('Enter')
-    await expect(window.locator('.node', { has: window.locator('video[aria-label="海浪"]') })).toBeVisible()
-    await window.keyboard.press('Enter')
-    await expect(mainOf(window).locator('video')).toHaveCount(1)
+    const playing = await focusedVideo(window)
     await expect(mainOf(window).getByRole('slider', { name: '播放位置' })).toBeVisible()
-    await expect
-      .poll(() =>
-        mainOf(window)
-          .locator('video')
-          .evaluate((v: HTMLVideoElement) => !v.paused),
-      )
-      .toBe(true)
+    await expect.poll(playing).toBe(true)
+  } finally {
+    await app.close()
+  }
+})
+
+test('a video open in its focus view pauses and plays again from its own button', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    const playing = await focusedVideo(window)
+    await expect.poll(playing).toBe(true)
+    await mainOf(window).getByRole('button', { name: '暂停' }).click()
+    await expect.poll(playing).toBe(false)
+    await mainOf(window).getByRole('button', { name: '播放' }).click()
+    await expect.poll(playing).toBe(true)
   } finally {
     await app.close()
   }

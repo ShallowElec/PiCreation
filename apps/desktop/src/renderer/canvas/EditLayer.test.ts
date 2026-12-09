@@ -1,11 +1,16 @@
-import type { BackendInfo, Contribution } from '@picreation/kernel/shared/api'
+import type { BackendInfo, Contribution, RunState, Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, readImage, type ImageParams } from '@picreation/kernel/shared/image'
-import { callOf, type Step } from '@picreation/kernel/shared/steps'
+import { callOf, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
+import { createElement } from 'react'
 import { expect, it, vi } from 'vitest'
+import { api } from '../bridge'
+import { mount } from '../fakeDom'
+import { Store } from '../store'
 import {
   availability,
   cardShift,
   dropOrder,
+  EditBar,
   editable,
   editFrame,
   editShown,
@@ -17,10 +22,12 @@ import {
   type StepKinds,
 } from './EditLayer'
 
-// The page in a browser, which has no shell: the page's modules read the window and location at import.
+// The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
+// the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
 vi.hoisted(() => {
-  vi.stubGlobal('window', {})
+  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
 const picture = (model: string): ImageParams => {
@@ -304,4 +311,42 @@ it.each([
   ],
 ])('a rail tool is shown unavailable, with why, when %s', (_, p, offered, reason) => {
   expect(railBlocker(p, 'brush', offered, offering('text-to-image'))).toBe(reason)
+})
+
+/**
+ * The edit timeline of a picture with one step out of date, of a kind with no tool, as its check `check` says and with
+ * the picture's run `runs`.
+ */
+async function timeline(check: StepCheck, runs: RunState[]) {
+  vi.useFakeTimers()
+  const step = { id: 's', on: true, kind: 'test.steps:x', version: 1, settings: {} } as Step
+  const results = [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 4 }]
+  const params = { name: 'p', recipe: null, results, current: 0, size: 260, steps: [step] }
+  const document = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
+  const session = { document, rev: 0, runs, backend: { models: [], backends: [] } }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const data = { name: '指令编辑', hue: 0, version: 1, media: ['image'], needs: [], defaults: {}, settings: {} }
+  const kind = { kind: 'editSteps', plugin: 'test.steps', id: 'x', enabled: true, data }
+  store.set({ contributions: { entries: [kind as unknown as Contribution] } })
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([check])
+  const none = () => undefined
+  const page = mount(
+    createElement(EditBar, { store, id: 'p', step: null, settings: true, back: '聚焦', onStep: none, onHold: none, onExit: none }),
+  )
+  await page.settle(() => vi.advanceTimersByTime(1000))
+  vi.useRealTimers()
+  return page
+}
+
+it('a step that cannot run yet greys the run button, which says what the step lacks', async () => {
+  const page = await timeline({ id: 's', blocker: '还没有填写指令', costs: [] }, [])
+  expect(page.said().filter((name) => name.startsWith('运行') || name.startsWith('待设置'))).toEqual(['待设置：还没有填写指令'])
+})
+
+it.each([
+  ['a steps run that failed shows the failure on the step it stopped at', 'steps', '失败：显存不足'],
+  ['a generation that failed leaves the step cards without a failure', 'generate', undefined],
+] as const)('%s', async (_, kind, tip) => {
+  const page = await timeline({ id: 's', costs: [] }, [{ node: 'p', state: 'failed', kind, message: '显存不足' }])
+  expect(page.tagged('span').find((a) => a.class === 'step-state bad')?.['data-tip']).toBe(tip)
 })

@@ -195,8 +195,9 @@ const STAR_ROW: [AppCommand, string?][] = [
   ['agent', '!library'],
   ['onlyLiked', '!library'],
   ['queue', '!library'],
-  ['importRecipes', '!library'],
-  ['exportLiked', '!library'],
+  // Neither belongs to a picture being edited on its own, whose rail holds only what edits it.
+  ['importRecipes', '!library && !edit'],
+  ['exportLiked', '!library && !edit'],
   ['models'],
   ['engines'],
   ['plugins'],

@@ -8,12 +8,14 @@ import type { EditStepContribution, StepField } from '@picreation/plugin-api'
 import type { BackendInfo, Contribution } from '@picreation/kernel/shared/api'
 import { placeOf, placesOf } from '@picreation/kernel/shared/image'
 import type { StepCheck } from '@picreation/kernel/shared/steps'
+import { Models } from '../icons'
 import { PluginMount } from '../plugins/PluginMount'
-import type { Store } from '../store'
+import { useStore, type Store } from '../store'
+import { Chip as Badge } from '../ui/labels'
 import { PlaceChoice, TaskModelChoice } from './CardControls'
 import { Chip, Choice, Field, NumberField, Slider, Text } from './controls'
 import { MaskPanel } from './MaskTool'
-import { placeName } from './ModelPicker'
+import { placeName, taskRows } from './ModelPicker'
 import { trimClock, type Trim } from './TrimBar'
 
 type Settings = Record<string, unknown>
@@ -129,6 +131,8 @@ function StepForm({
   cannotSelect: string | undefined
   onChange(patch: Settings): void
 }) {
+  // The mask's ways to draw are lit only while its tool is in hand, as the rail's are: 选择 or 平移 put both down.
+  const inHand = useStore(store, (s) => s.tool === 'edit')
   return (
     <>
       {Object.entries(step.settings).map(([key, field]) => (
@@ -140,6 +144,7 @@ function StepForm({
           input={input}
           models={models}
           cannotSelect={cannotSelect}
+          inHand={inHand}
           onChange={(value) => onChange({ [key]: value })}
         />
       ))}
@@ -154,6 +159,7 @@ function StepField({
   input,
   models,
   cannotSelect,
+  inHand,
   onChange,
 }: {
   store: Store
@@ -162,6 +168,7 @@ function StepField({
   input: StepInputSize | null
   models: Offered
   cannotSelect: string | undefined
+  inHand: boolean
   onChange(value: unknown): void
 }) {
   switch (f.type) {
@@ -184,14 +191,22 @@ function StepField({
       )
     case 'model': {
       const id = typeof value === 'string' ? value : ''
+      const able = taskRows(models, f.task)
       const name = id ? (models.models.find((m) => m.id === id)?.name ?? id) : '自动'
       const at = id ? placeOf(models, id) : undefined
+      // With one model able to run it, or none, and that one or 自动 kept, there is nothing to choose; a model kept that
+      // is no longer offered keeps the menu, to go to the one that can run it or back to 自动.
+      const fixed = able.length <= 1 && (id === '' || id === able[0]?.model.id)
       return (
         <>
           <Field label={f.title}>
-            <Chip label={name} title={`${f.title}：${name}`} wide>
-              {(close) => <TaskModelChoice store={store} task={f.task} model={id} pick={onChange} close={close} />}
-            </Chip>
+            {fixed ? (
+              <Badge icon={<Models />}>{id ? name : (able[0]?.model.name ?? name)}</Badge>
+            ) : (
+              <Chip label={name} title={`${f.title}：${name}`} wide>
+                {(close) => <TaskModelChoice store={store} task={f.task} model={id} pick={onChange} close={close} />}
+              </Chip>
+            )}
           </Field>
           {/* As on a picture, where the model runs is a choice of its own, and always says where; 自动 has none. */}
           {id && placesOf(models, id).length > 0 && (
@@ -211,6 +226,7 @@ function StepField({
           mask={typeof value === 'string' ? value : null}
           input={input}
           cannotSelect={cannotSelect}
+          inHand={inHand}
           // A way to draw chosen here takes the mask tool up, as the rail's does, on the picture being edited.
           onMode={() => store.state.edited && store.set({ tool: 'edit' })}
           onChange={onChange}

@@ -38,6 +38,7 @@ it.each<[string, RunState | undefined, string | null]>([
 const FAILED: RunState = {
   node: 'n',
   state: 'failed',
+  kind: 'generate',
   message: '显存不足',
   fixes: [{ label: '释放 ComfyUI' }, { label: '改用 768×768' }],
 }
@@ -130,6 +131,7 @@ it('takes the page to the cap of a machine whose cap refused the run, instead of
   const capped: RunState = {
     node: 'n',
     state: 'failed',
+    kind: 'generate',
     message: '机房 已到花费上限（¥30.00）',
     fixes: [{ label: '提高上限', machine: 'm-aaaaaaaaaa' }],
   }

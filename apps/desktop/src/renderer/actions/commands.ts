@@ -270,7 +270,7 @@ export async function paste(store: Store, copied: Copied, at: { x: number; y: nu
   return outcome.ok ? ((outcome.result as { ids: string[] }).ids ?? []) : []
 }
 
-export const setCurrent = (id: string, index: number) => send('node.setParams', { id, params: { current: index } })
+export const setCurrent = (id: string, index: number) => send('image.setCurrent', { id, index })
 export const rename = (id: string, name: string) => send('node.setParams', { id, params: { name } })
 export const move = (moves: { id: string; position: { x: number; y: number } }[]) => send('node.move', { moves })
 export const remove = (ids: string[]) => send('node.delete', { ids })

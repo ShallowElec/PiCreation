@@ -347,6 +347,7 @@ export function MaskPanel({
   mask,
   input,
   cannotSelect,
+  inHand,
   onMode,
   onChange,
 }: {
@@ -355,6 +356,8 @@ export function MaskPanel({
   /** The size of the picture the step reads, which the mask has; null while the step before has not made it yet. */
   input: { width: number; height: number } | null
   cannotSelect: string | undefined
+  /** The mask tool is in hand: only then is its way to draw lit, so one tool at a time shows as active. */
+  inHand: boolean
   /** A way to draw the mask was chosen. */
   onMode(): void
   onChange(mask: string | null): void
@@ -369,12 +372,13 @@ export function MaskPanel({
       <div className="mask-modes" role="group" aria-label="选区方式">
         {MODES.map((m) => {
           const off = m.mode === 'object' ? cannotSelect : undefined
+          const on = inHand && mode === m.mode && !off
           return (
             <button
               key={m.mode}
-              className={`icon-button${mode === m.mode && !off ? ' on' : ''}`}
+              className={`icon-button${on ? ' on' : ''}`}
               aria-label={m.label}
-              aria-pressed={mode === m.mode && !off}
+              aria-pressed={on}
               data-tip={off ?? m.tip}
               disabled={!!off}
               onClick={() => {

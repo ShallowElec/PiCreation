@@ -474,6 +474,45 @@ test('the rail lights one tool at a time: the mask brush, its kind of step chose
   }
 })
 
+test('选择 puts down the mask tool everywhere: neither the rail nor the step’s settings still show a way to draw lit', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.4], '灯塔')
+    const picture = node(window, '灯塔')
+    await expect(picture.locator('.card2d-state')).toHaveCount(0)
+    await picture.locator('.card2d-title').dblclick()
+    const rail = window.getByRole('navigation', { name: '工具' })
+    await rail.getByRole('button', { name: /^画笔/ }).click()
+    await rail.locator('.flyout').getByRole('button', { name: '局部重绘' }).click()
+    const modes = window.getByRole('group', { name: '选区方式' })
+    await expect(modes.getByRole('button', { name: '画笔', pressed: true })).toBeVisible()
+    await window.keyboard.press('v')
+    const lit = window.locator('.rail [aria-pressed="true"], .mask-modes [aria-pressed="true"]')
+    await expect(lit).toHaveCount(1)
+    await expect(lit).toHaveAccessibleName(/^选择 /)
+  } finally {
+    await app.close()
+  }
+})
+
+test('a step not set up cannot be run: the run button is greyed and says what the step lacks', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.4], '灯塔')
+    const picture = node(window, '灯塔')
+    await expect(picture.locator('.card2d-state')).toHaveCount(0)
+    await picture.locator('.card2d-title').dblclick()
+    await window.locator('.timeline .chip').click()
+    await window.getByRole('menuitemradio', { name: '局部重绘' }).click()
+    const run = window.locator('.timeline').getByRole('button', { name: '待设置：尚未涂抹需要重绘的区域' })
+    await expect(run).toBeDisabled()
+  } finally {
+    await app.close()
+  }
+})
+
 test('a step run shows its result on the picture, and the timeline’s 按住对比 shows its input until the pointer is let go, even off the button', async () => {
   const app = await launch()
   try {

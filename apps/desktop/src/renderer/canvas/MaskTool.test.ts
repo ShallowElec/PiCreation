@@ -76,7 +76,9 @@ it.each([
         },
       )
       vi.spyOn(api, 'checkSteps').mockResolvedValue([])
-      const page = mount(createElement(EditBar, { store, id: 'p', step: 's', settings: true, onStep: none, onHold: none, onExit: none }))
+      const page = mount(
+        createElement(EditBar, { store, id: 'p', step: 's', settings: true, back: '画布', onStep: none, onHold: none, onExit: none }),
+      )
       await page.click('反选')
       return page
     },

@@ -14,7 +14,8 @@ import { chain, staleSteps, type Link, type Output, type Step, type StepCheck } 
 import * as act from '../actions'
 import { reason } from '../actions/commands'
 import { api } from '../bridge'
-import { BeforeAfter, CancelButton, ChevronDown, IconButton, RunButton, Trash } from '../icons'
+import { FocusBack } from '../chrome/TopClusters'
+import { BeforeAfter, CancelButton, ChevronDown, IconButton, Models, RunButton, Trash } from '../icons'
 import { motionOff } from '../motion'
 import { useEditSteps } from '../registry'
 import { useStore, type RailTool, type Store } from '../store'
@@ -353,6 +354,7 @@ export function EditBar({
   id,
   step,
   settings,
+  back,
   onStep,
   onHold,
   onExit,
@@ -361,6 +363,8 @@ export function EditBar({
   id: string
   step: string | null
   settings: boolean
+  /** Where leaving goes, as the way back names it: 聚焦 or 画布. */
+  back: string
   onStep(step: string | null): void
   /** Holding to compare starts (true) or ends (false). */
   onHold(held: boolean): void
@@ -370,7 +374,18 @@ export function EditBar({
   const run = useStore(store, (s) => s.runs.get(id))
   const p = readImage(doc.nodes[id])
   return p ? (
-    <Timeline store={store} id={id} p={p} step={step} settings={settings} run={run} onStep={onStep} onHold={onHold} onExit={onExit} />
+    <Timeline
+      store={store}
+      id={id}
+      p={p}
+      step={step}
+      settings={settings}
+      run={run}
+      back={back}
+      onStep={onStep}
+      onHold={onHold}
+      onExit={onExit}
+    />
   ) : null
 }
 
@@ -464,12 +479,18 @@ function AddStepItems({
 }
 
 /**
- * What a step's state badge says of step `link`, and its tone: how far `running`, the run on it, has got, or else its
- * state; null for a current one.
+ * What a step's state badge says of step `link`, and its tone: how far `running`, the run on it, has got, that the run
+ * failed on it (`failed`), or else its state; null for a current one.
  */
-function stepBadge(link: Link, blocker: string | undefined, running?: RunState): { text: string; tone: 'neutral' | 'warn' } | null {
+function stepBadge(
+  link: Link,
+  blocker: string | undefined,
+  running?: RunState,
+  failed?: string,
+): { text: string; tone: 'neutral' | 'warn' | 'danger' } | null {
   if (link.step.on && running) return { text: `${Math.round(running.state === 'running' ? running.progress * 100 : 0)}%`, tone: 'neutral' }
   if (!link.step.on) return { text: '已停用', tone: 'neutral' }
+  if (failed !== undefined) return { text: '失败', tone: 'danger' }
   if (link.fresh) return null
   if (blocker) return { text: '待设置', tone: 'warn' }
   return link.output ? { text: '待更新', tone: 'warn' } : { text: '未运行', tone: 'neutral' }
@@ -493,6 +514,7 @@ function StepRows({ store, id, p, open }: { store: Store; id: string; p: ImagePa
   const { checks } = useStepChecks(store, id, p, kinds)
   const { links } = frames(p)
   const running = runningStep(links, run)
+  const failed = failedStep(links, run)
   const { offered, unable } = addable(p, kinds, backend)
   const change = (steps: Step[] | null) => steps && setSteps(store, id, steps)
   return (
@@ -503,7 +525,12 @@ function StepRows({ store, id, p, open }: { store: Store; id: string; p: ImagePa
             const kind = kinds.get(l.step.kind)
             const name = kind?.data.name ?? MISSING
             const still = l.output && stillOf(l.output)
-            const badge = stepBadge(l, checks.get(l.step.id)?.blocker, running === l.step.id ? run : undefined)
+            const badge = stepBadge(
+              l,
+              checks.get(l.step.id)?.blocker,
+              running === l.step.id ? run : undefined,
+              failed?.step === l.step.id ? failed.message : undefined,
+            )
             return (
               <li key={l.step.id} className={l.step.on ? undefined : 'off'} style={{ '--hue': kind?.data.hue ?? 0 } as CSSProperties}>
                 <button className="inspector-step-open" aria-label={`编辑「${name}」`} disabled={!open} onClick={() => open?.(l.step.id)}>
@@ -558,6 +585,27 @@ const isBusy = (run: RunState | undefined): boolean => run?.state === 'running' 
 const runningStep = (links: Link[], run: RunState | undefined): string | undefined =>
   isBusy(run) ? staleSteps(links)[0]?.step.id : undefined
 
+/**
+ * The step picture's failed run `run` stopped at, and why: the first not current, as those before it were stored as
+ * they were made. Undefined while the picture's last run did not fail on its steps, as when a generation failed.
+ */
+const failedStep = (links: Link[], run: RunState | undefined): { step: string; message: string } | undefined => {
+  if (run?.state !== 'failed' || run.kind !== 'steps') return undefined
+  const step = staleSteps(links)[0]?.step.id
+  return step ? { step, message: run.message } : undefined
+}
+
+/**
+ * What the run button runs of the steps out of date, `stale`: a run goes through them in order and stops at the first
+ * that cannot run (`checks`), so those before it. With none before it, it runs nothing, and `blocked` says why.
+ */
+function runnableSteps(stale: readonly Link[], checks: ReadonlyMap<string, StepCheck>): { count: number; blocked?: string } {
+  const first = stale.findIndex((l) => checks.get(l.step.id)?.blocker)
+  if (first < 0) return { count: stale.length }
+  const blocker = checks.get(stale[first]!.step.id)?.blocker
+  return first > 0 ? { count: first } : { count: 0, blocked: `待设置：${blocker}` }
+}
+
 /** The order of a picture's steps, as one string. */
 const orderOf = (steps: readonly Step[]): string => JSON.stringify(steps.map((s) => s.id))
 
@@ -604,6 +652,7 @@ function Timeline({
   step,
   settings,
   run,
+  back,
   onStep,
   onHold,
   onExit,
@@ -614,6 +663,7 @@ function Timeline({
   step: string | null
   settings: boolean
   run: RunState | undefined
+  back: string
   onStep(step: string | null): void
   onHold(held: boolean): void
   onExit(): void
@@ -625,6 +675,8 @@ function Timeline({
   const stale = staleSteps(links)
   const busy = isBusy(run)
   const running = runningStep(links, run)
+  const failed = failedStep(links, run)
+  const runnable = runnableSteps(stale, checks)
   const chosen = links.find((l) => l.step.id === step)
   const media = mediaOf(p)
   // A video's card shows its poster; a thumbnail is of a picture only.
@@ -735,6 +787,7 @@ function Timeline({
 
   return (
     <div className="edit-bar">
+      <FocusBack to={back} onClick={onExit} />
       {chosen && settings && (
         <StepPanel
           key={chosen.step.id}
@@ -753,7 +806,7 @@ function Timeline({
         />
       )}
       <div className="timeline" role="list" aria-label="编辑步骤">
-        <IconButton label="回到画布 Esc" onClick={onExit}>
+        <IconButton label={`回到${back} Esc`} onClick={onExit}>
           <span className="timeline-back">‹</span>
         </IconButton>
         <div ref={row} className={`timeline-steps${drag ? ' dragging' : ''}`}>
@@ -769,6 +822,7 @@ function Timeline({
               blocker={checks.get(l.step.id)?.blocker}
               chosen={step === l.step.id}
               running={running === l.step.id ? run : undefined}
+              failed={failed?.step === l.step.id ? failed.message : undefined}
               onChoose={() => {
                 if (dragged.current) dragged.current = false
                 else onStep(l.step.id)
@@ -793,7 +847,11 @@ function Timeline({
           (busy ? (
             <CancelButton onClick={() => void api.cancel(id)} />
           ) : (
-            <RunButton label={`运行 ${stale.length} 个步骤`} onClick={() => void act.runSteps(id)} />
+            <RunButton
+              label={`运行 ${runnable.count} 个步骤`}
+              {...(runnable.blocked === undefined ? {} : { blocked: runnable.blocked })}
+              onClick={() => void act.runSteps(id)}
+            />
           ))}
       </div>
     </div>
@@ -806,6 +864,7 @@ function StepCard({
   blocker,
   chosen,
   running,
+  failed,
   first,
   last,
   shift,
@@ -821,6 +880,8 @@ function StepCard({
   blocker: string | undefined
   chosen: boolean
   running: RunState | undefined
+  /** Why the picture's run failed on this step, when it did. */
+  failed: string | undefined
   first: boolean
   last: boolean
   /** How far, in px, the card stands from its place while a card is dragged. */
@@ -836,7 +897,7 @@ function StepCard({
   const { step, output, fresh } = link
   const still = output && stillOf(output)
   const name = kind?.data.name ?? MISSING
-  const state = stepBadge(link, blocker, running)?.text ?? ''
+  const state = stepBadge(link, blocker, running, failed)?.text ?? ''
   return (
     <div
       className={`step-card${chosen ? ' on' : ''}${step.on ? '' : ' off'}${lifted ? ' lifted' : ''}${kind ? '' : ' missing'}`}
@@ -846,7 +907,14 @@ function StepCard({
       <span className="step-link" />
       <button className="step-face" onClick={onChoose} onPointerDown={onDragStart} aria-label={name}>
         {still ? <img src={thumbUrl(still)} alt="" draggable={false} className={fresh ? '' : 'stale'} /> : <span className="step-empty" />}
-        {state && <span className="step-state">{state}</span>}
+        {state &&
+          (failed === undefined ? (
+            <span className="step-state">{state}</span>
+          ) : (
+            <span className="step-state bad" data-tip={`${state}：${failed}`}>
+              {state}
+            </span>
+          ))}
       </button>
       <span className="step-name">{name}</span>
       <span className="step-tools">
@@ -958,7 +1026,9 @@ function StepPanel({
             )}
             {check.runs?.map((r) => (
               <Fragment key={`${r.model}\n${r.backend}`}>
-                <Stat label="模型">{r.model}</Stat>
+                <Stat label="模型">
+                  <Badge icon={<Models />}>{r.model}</Badge>
+                </Stat>
                 <Stat label="运行于">{r.backend}</Stat>
               </Fragment>
             ))}
