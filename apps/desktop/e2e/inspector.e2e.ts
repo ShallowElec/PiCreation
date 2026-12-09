@@ -20,6 +20,15 @@ test('in a window narrower than 900 px the inspector is a sheet along the bottom
     await expect.poll(async () => (await sheet.boundingBox())?.y).toBeCloseTo(760 * 0.55, 0)
     const [star, panel] = [await window.locator('.corner .star').boundingBox(), await sheet.boundingBox()]
     expect(star && panel && star.y + star.height <= panel.y).toBe(true)
+    // Editing shows no sheet, so the timeline keeps to the bottom edge instead of standing where the sheet would be.
+    const picture = node(window, '雾中灯塔')
+    await expect(picture.locator('.card2d-state')).toHaveCount(0)
+    await picture.click()
+    await window.keyboard.press('e')
+    await expect(sheet).toHaveCount(0)
+    const timeline = window.locator('.timeline')
+    await expect(timeline).toBeVisible()
+    await expect.poll(async () => (await timeline.boundingBox())?.y).toBeGreaterThan(760 * 0.55)
   } finally {
     await app.close()
   }

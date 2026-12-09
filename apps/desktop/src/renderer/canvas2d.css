@@ -2780,6 +2780,10 @@ body,
 
   .canvas:is(.editing, :has(> .inspector)) .edit-bar {
     right: 0;
+  }
+
+  /* Editing shows no sheet, so the bar lifts only when one is there. */
+  .canvas:has(> .inspector) .edit-bar {
     bottom: 45%;
   }
 
