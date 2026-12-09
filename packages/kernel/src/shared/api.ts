@@ -246,7 +246,10 @@ export interface Preferences {
   budget: Cost | null
   /** How the built-in agent works. */
   agent: AgentPreferences
-  /** The chords the user gave commands in place of their own, by the command's global id; a command not here keeps its keys. */
+  /**
+   * The chords the user gave commands in place of their own, by the command's global id; a command not here keeps its
+   * keys, and one with none here has no key.
+   */
   keys: Record<string, string[]>
   /** The person has read that a plugin not built in has the app's rights, which the 插件 place says until then. */
   pluginsNoticed: boolean

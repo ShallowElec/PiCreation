@@ -87,6 +87,16 @@ it('a source cooling down is offered with the 未连接 badge, which says why on
   expect(markup).not.toContain('暂不可用')
 })
 
+it.each([
+  ['marks a row whose source was picked 已修改', { huggingface: 'hf-mirror' }, true],
+  ['leaves a row on 自动 unmarked', {}, false],
+])('in settings, 下载源 %s', (_, picks, marked) => {
+  const markup = renderToStaticMarkup(
+    <Mirrors net={{ ...NET, picks }} upstreams={[HUGGING_FACE]} mark={{ id: 'mirrors', found: false }} save={save} />,
+  )
+  expect(/data-modified="true".*Hugging Face/.test(markup)).toBe(marked)
+})
+
 it('a row on 自动 names the source a pick on the upstream around it chose', () => {
   const ghProxy = { id: 'gh-proxy', name: 'gh-proxy' }
   const github: UpstreamStatus = { id: 'github', name: 'GitHub', current: 'gh-proxy', sources: [ORIGIN, ghProxy] }

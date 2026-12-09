@@ -145,6 +145,23 @@ test("Escape on a plugin's page goes back to the list, and only the next one lea
   }
 })
 
+test("on a plugin's page the place's head says 返回 and goes back to the list, then says 回到画布 again", async () => {
+  const app = await launchApp()
+  try {
+    const window = await app.firstWindow()
+    await openPlugin(window, 'Hugging Face')
+    const head = window.getByRole('region', { name: '插件' }).locator('.place-head')
+    await expect(head.getByRole('button', { name: '回到画布' })).toHaveCount(0)
+    const back = head.getByRole('button', { name: '返回', exact: true })
+    await expect(back).toHaveText(/返回\s*Esc/)
+    await back.click()
+    await expect(window.getByRole('tabpanel', { name: '已安装' })).toBeVisible()
+    await expect(head.getByRole('button', { name: '回到画布' })).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
 test("Escape on a plugin's page opened low in the list goes back to the list where it was, that plugin's row in sight", async () => {
   const app = await launchApp()
   try {
@@ -260,7 +277,7 @@ test('a new version of a plugin replaces its page module', async () => {
     const label = join(folder, 'ui', 'label.js')
     writeFileSync(label, readFileSync(label, 'utf8').replace("'加一'", "'再加一'"))
     // Turned off and on again, the plugin is read afresh from its folder.
-    await page.getByRole('button', { name: '全部插件' }).click()
+    await window.getByRole('region', { name: '插件' }).getByRole('button', { name: '返回', exact: true }).click()
     const row = window.locator('.plugin', { hasText: '界面插件' })
     await row.getByRole('switch').click()
     await expect(row).toContainText('已停用')
@@ -405,7 +422,7 @@ test('a catalog plugin installs with one click, says once that it has the app’
     await expect(style.getByRole('radio', { name: '圆形' })).toHaveAttribute('aria-checked', 'true')
     await style.getByRole('radio', { name: '方形' }).click()
     // The value is the kernel's: it comes back with the plugin's info when the page opens again.
-    await page.getByRole('button', { name: '全部插件' }).click()
+    await window.getByRole('region', { name: '插件' }).getByRole('button', { name: '返回', exact: true }).click()
     await installed.getByRole('button', { name: '印章插件', exact: true }).click()
     await expect(style.getByRole('radio', { name: '方形' })).toHaveAttribute('aria-checked', 'true')
   } finally {

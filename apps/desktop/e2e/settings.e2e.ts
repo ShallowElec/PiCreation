@@ -155,6 +155,62 @@ test('a search result chosen keeps the search and its results, so the next is on
   }
 })
 
+test('Escape after a search result was clicked empties the search and stays in settings', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await window.getByRole('button', { name: '页面' }).click()
+    await window.getByRole('button', { name: '设置', exact: true }).click()
+    const place = window.getByRole('region', { name: '设置' })
+    const field = place.getByRole('searchbox', { name: '搜索设置' })
+    await field.fill('星空')
+    await place.getByRole('list', { name: '搜索结果' }).getByRole('button').first().click()
+    await window.keyboard.press('Escape')
+    await expect(field).toHaveValue('')
+    await expect(place.getByRole('list', { name: '搜索结果' })).toHaveCount(0)
+    await expect(place.getByRole('heading', { level: 1, name: '设置' })).toBeVisible()
+    await window.keyboard.press('Escape')
+    await expect(place).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('只看已修改的 on a fresh home says every setting is at its default', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await window.getByRole('button', { name: '页面' }).click()
+    await window.getByRole('button', { name: '设置', exact: true }).click()
+    const place = window.getByRole('region', { name: '设置' })
+    await place.getByRole('button', { name: /^只看已修改的/ }).click()
+    await expect(place.getByText('所有设置都是默认值。')).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
+test('只看已修改的 shows an upstream whose download source was picked, marked 已修改', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await window.getByRole('button', { name: '页面' }).click()
+    await window.getByRole('button', { name: '设置', exact: true }).click()
+    const place = window.getByRole('region', { name: '设置' })
+    await place.locator('.place-nav-group').getByRole('button', { name: '网络', exact: true }).click()
+    const row = place.locator('.pref', { hasText: 'Hugging Face' })
+    await row.getByRole('radio', { name: /^hf-mirror/ }).click()
+    await expect(row.getByText('已修改')).toBeVisible()
+    await place.getByRole('button', { name: /^只看已修改的/ }).click()
+    await expect(place.locator('.only-modified .pref', { hasText: 'Hugging Face' })).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
 test('the switch for share links on the local network, found by search, opens the share card over the canvas', async () => {
   const app = await launch()
   try {

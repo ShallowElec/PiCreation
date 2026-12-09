@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { placeAt, sectionsAt, type Where } from '../../places/places'
+import { PlaceBackContext } from '../../places/stepIn'
 import { Store } from '../../store'
 import { PluginsPlace } from './Plugins'
 import { sectionsOf } from './sections'
@@ -118,14 +119,19 @@ it.each<[string, Partial<PluginInfo>, string[]]>([
   for (const part of said) expect(shown.text()).toContain(part)
 })
 
-it('a plugin’s row opens its page, and the page goes back to the list', async () => {
+it('a plugin’s row opens its page, which gives the place’s head the way back to the list', async () => {
   const store = storeFor([plugin()])
   const shown = await place(store, INSTALLED)
   await shown.click('印章')
   expect(store.state.place).toEqual(PAGE)
-  shown.show(<PluginsPlace store={store} where={store.state.place} sections={sectionsAt(PAGE, sectionsOf([], OWNER)).list} />)
+  const backs: (() => void)[] = []
+  shown.show(
+    <PlaceBackContext value={(go) => (backs.push(go), () => undefined)}>
+      <PluginsPlace store={store} where={store.state.place} sections={sectionsAt(PAGE, sectionsOf([], OWNER)).list} />
+    </PlaceBackContext>,
+  )
   expect(shown.text()).toContain('/data/installed-plugins/acme.stamp')
-  await shown.click('全部插件')
+  await shown.settle(() => backs.at(-1)?.())
   expect(store.state.place).toEqual(INSTALLED)
 })
 
@@ -183,7 +189,7 @@ it('a plugin’s page slides in beside the list, which stays drawn until it has 
   const shown = await place(store, INSTALLED)
   await shown.click('印章')
   shown.show(<PluginsPlace store={store} where={store.state.place} sections={sectionsAt(PAGE, sectionsOf([], OWNER)).list} />)
-  expect(shown.text()).toMatch(/已安装1.*全部插件/)
+  expect(shown.text()).toMatch(/已安装1.*\/data\/installed-plugins\/acme\.stamp/)
   await shown.fire('animationend', 'leaving')
   expect(shown.text()).not.toContain('已安装1')
 })

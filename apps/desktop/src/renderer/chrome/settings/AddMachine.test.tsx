@@ -127,7 +127,7 @@ it('Escape on 添加机器 goes back to 引擎与平台, as its ‹ does, and le
 
 it('what was typed is there again on coming back after Escape, and 取消 clears it', async () => {
   const { shown, calls, command, done, store } = adding()
-  await shown.type('比如：A6000 租用', 'A6000')
+  await shown.type('例如：A6000 租用', 'A6000')
   await command(COMMAND)
   await shown.settle(() => [...keys].forEach((listener) => listener({ key: 'Escape' })))
   // As 引擎与平台 draws the page again for its 添加机器.
@@ -221,7 +221,7 @@ async function installing() {
   let finish = (_: MachineInfo) => undefined as void
   const install = vi.spyOn(api, 'machineInstall').mockReturnValue(new Promise((resolve) => (finish = resolve)))
   const { shown, trust, done } = adding()
-  await shown.type('比如：A6000 租用', '机房')
+  await shown.type('例如：A6000 租用', '机房')
   await trust('hunter2')
   await shown.click('安装')
   const tell = (part: Omit<MachineInstallStep, 'draft'>) => shown.settle(() => heard.forEach((h) => h({ draft: DRAFT, ...part })))

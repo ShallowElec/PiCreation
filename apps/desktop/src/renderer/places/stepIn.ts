@@ -3,8 +3,9 @@
  * cards: each opens at its top, and going back shows the list where it was left, at the row that opened the page, not
  * at the list's top.
  */
-import { createContext, use, useLayoutEffect, useState } from 'react'
+import { createContext, use, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
+import { useEscapeBack } from '../modal'
 
 /** The scroll of the place shown (places/Stage.tsx): how far down it is now, and moving it. */
 export interface PlaceScroll {
@@ -13,6 +14,26 @@ export interface PlaceScroll {
 }
 
 export const PlaceScrollContext = createContext<PlaceScroll>({ top: () => 0, to: () => undefined })
+
+/**
+ * The place's way back in its head (places/Stage.tsx), which a page a step in takes over until the returned release:
+ * there the head goes back to the list, as Escape does, not to the canvas.
+ */
+export const PlaceBackContext = createContext<(back: () => void) => () => void>(() => () => undefined)
+
+/**
+ * For a page a step in, while it is drawn: the place's head says 返回 and goes back to the page's list with `back`,
+ * and so does Escape, held as `name` (modal.ts), before the place goes back to the canvas.
+ */
+export function useBackTo(name: string, back: () => void): void {
+  useEscapeBack(name, back)
+  const latest = useRef(back)
+  useEffect(() => {
+    latest.current = back
+  })
+  const take = use(PlaceBackContext)
+  useEffect(() => take(() => latest.current()), [take])
+}
 
 /**
  * For a page a step in: `back`, which leaves it for its list, made to return the list to where it was. The list's place

@@ -267,7 +267,7 @@ test('a viewer link opens the canvas read-only', async ({ page, browser }) => {
   }
 })
 
-test('in a browser, the remote access settings explain the command line and offer no switch', async ({ page }) => {
+test('in a browser, the remote access switch and pairing show where they would be, unavailable 需桌面版', async ({ page }) => {
   const { close } = await open(page)
   try {
     await page.locator('.canvas').waitFor()
@@ -275,8 +275,11 @@ test('in a browser, the remote access settings explain the command line and offe
     await page.getByRole('button', { name: '设置', exact: true }).click()
     const card = page.getByRole('region', { name: '设置' })
     await card.locator('nav').getByRole('button', { name: '通用', exact: true }).click()
-    await expect(card.locator('code', { hasText: 'picreation-kernel pair' })).toBeVisible()
-    await expect(card.getByText('允许其他设备访问')).toHaveCount(0)
+    const toggle = card.getByRole('button', { name: '允许其他设备访问' })
+    await expect(toggle).toHaveAttribute('aria-disabled', 'true')
+    await expect(toggle).toHaveAttribute('data-tip', '需桌面版：在桌面应用里开启')
+    await expect(card.getByRole('button', { name: '生成配对码' })).toHaveAttribute('data-tip', '需桌面版：在桌面应用里配对')
+    await expect(card.locator('code', { hasText: 'picreation-kernel' })).toHaveCount(0)
   } finally {
     await close()
   }
