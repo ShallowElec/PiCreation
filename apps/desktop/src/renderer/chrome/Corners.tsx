@@ -441,10 +441,10 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
         <button
           className={`star${unfolded ? ' unfolded' : ''}${failed ? ' bad' : active || agentRunning ? ' busy' : ''}${updates.state === 'ready' || asking || repair || serverTrouble ? ' marked' : ''}`}
           aria-expanded={unfolded}
-          aria-label={away ? '回到画布' : starTip}
-          data-tip={away ? '回到画布 Esc' : unfolded ? undefined : starTip}
+          aria-label={starTip}
+          data-tip={unfolded ? undefined : starTip}
+          // In a place too it unfolds the row, so another place is one click away; Escape and the place's head go back.
           onClick={() => {
-            if (away) return store.set({ place: CANVAS })
             setUnfolded(!unfolded)
             setPanel(null)
             setAgentOpen(false)

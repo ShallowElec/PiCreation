@@ -30,7 +30,8 @@ export const preferencesSchema = z.object({
     // Models are priced in USD; a cap in another currency could never be reached, and a turn's model calls would have none.
     turnCap: z.object({ amount: z.number().positive(), currency: z.literal('USD', '每轮的模型花费上限以美元计') }),
   }),
-  keys: z.record(z.string().min(1), z.array(z.string().min(1)).min(1)),
+  // An empty list is a command the user took every chord from.
+  keys: z.record(z.string().min(1), z.array(z.string().min(1))),
   pluginsNoticed: z.boolean(),
   remoteMachines: z.boolean(),
   modelsView: z.enum(['grid', 'list']),

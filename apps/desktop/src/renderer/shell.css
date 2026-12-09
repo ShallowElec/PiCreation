@@ -2892,6 +2892,12 @@ input.number {
   font: inherit;
 }
 
+.place-back svg {
+  width: 16px;
+  height: 16px;
+  vertical-align: -3px;
+}
+
 .place-main {
   display: grid;
   grid-template-columns: var(--nav) minmax(0, var(--measure));
@@ -3000,10 +3006,11 @@ input.number {
 }
 
 /* 只看已修改的: every section with a change, one after another, showing only the rows that differ from their default
-   and the groups that hold one. */
+   and the groups that hold one; the sections' own filters and sentences give way, not the filter's own sentence that
+   nothing differs. */
 .only-modified .pref:not([data-modified]),
 .only-modified .settings-group:not(:has(.pref[data-modified])),
-.only-modified :is(.keys-filter, .library-foot, .settings-text) {
+.only-modified .settings-page :is(.keys-filter, .provider-filter, .library-foot, .settings-text) {
   display: none;
 }
 
@@ -4559,19 +4566,6 @@ input.number {
   margin-top: 20px;
 }
 
-/* A page inside 插件 goes back to the lists from its top left, above its heading. */
-.place-up {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-bottom: 18px;
-}
-
-.place-up svg {
-  width: 16px;
-  height: 16px;
-}
-
 /* A plugin's page: its name with its state and version as chips, why it does not run as it should and what can be done
    about it, and its switch at the right. */
 .plugin-page-head {
@@ -4661,6 +4655,14 @@ input.number {
   align-items: center;
   justify-content: flex-end;
   gap: 6px;
+}
+
+/* What the pointer does is words, not keys: each on a line of its own, so two never read as one. */
+.key-gesture {
+  flex-basis: 100%;
+  color: var(--sr-t2);
+  font-size: 13px;
+  text-align: right;
 }
 
 .keycaps kbd {
@@ -6897,6 +6899,15 @@ button.first-run-row {
   background: var(--sr-star);
   color: oklch(0.15 0.01 60);
   box-shadow: 0 0 24px oklch(0.975 0.014 85 / 0.35);
+  transition:
+    background var(--sr-quick),
+    box-shadow var(--sr-quick);
+}
+
+/* Its own hover, as `.pill:hover` above would turn it grey: it glows brighter, as the primary icon button does. */
+.pill.primary:hover:not(:disabled, .unavailable) {
+  background: var(--sr-star);
+  box-shadow: 0 0 34px oklch(0.975 0.014 85 / 0.55);
 }
 
 /* ---- getting pictures out: the export, contact sheet and share card ---- */

@@ -10,9 +10,8 @@ import { money } from '@picreation/kernel/shared/image'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
-import { Back, Check, Engine as EngineIcon, Folder, Globe, IconButton, Terminal } from '../../icons'
-import { useEscapeBack } from '../../modal'
-import { useStepIn } from '../../places/stepIn'
+import { Check, Engine as EngineIcon, Folder, Globe, Terminal } from '../../icons'
+import { useBackTo, useStepIn } from '../../places/stepIn'
 import { useStore, type State, type Store } from '../../store'
 import { Switch } from '../../ui/inputs'
 import { Card, Chip, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
@@ -63,7 +62,7 @@ export function AddMachine({ store, onDone }: { store: Store; onDone(): void }) 
   const [leaving, setLeaving] = useState(false)
   const busy = step === 'install' && installError === null
   const leave = () => (busy ? setLeaving(true) : done())
-  useEscapeBack('add-machine', leave)
+  useBackTo('add-machine', leave)
   // Heard from the start, as the first part may be told before the install's card is drawn.
   const draft = scan?.draft
   useEffect(
@@ -94,9 +93,6 @@ export function AddMachine({ store, onDone }: { store: Store; onDone(): void }) 
   return (
     <section className="add-machine" aria-label="添加机器">
       <header className="add-machine-head">
-        <IconButton label="返回引擎与平台" onClick={leave}>
-          <Back />
-        </IconButton>
         <h3>添加机器</h3>
       </header>
       {leaving && busy && (
@@ -313,7 +309,7 @@ function Connect({
         <span className="add-field-label">机器名称</span>
         <input
           value={name}
-          placeholder={target?.host ?? '比如：A6000 租用'}
+          placeholder={target?.host ?? '例如：A6000 租用'}
           maxLength={80}
           disabled={!open}
           onChange={(e) => setName(e.target.value)}

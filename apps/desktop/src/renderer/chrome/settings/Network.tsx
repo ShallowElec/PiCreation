@@ -85,8 +85,10 @@ export function Mirrors({
           // Under 自动 the speeds choose, or a pick on an upstream around this one does, so the source in use is named.
           const current = u.sources.find((s) => s.id === u.current)?.name
           const auto = value === 'auto' && current ? `自动（当前：${current}）` : '自动'
+          // A source picked is a change from 自动, which 只看已修改的 shows and 恢复默认 takes back, row by row.
+          const changed = mark && value !== 'auto' ? { id: `${mark.id}.${u.id}`, found: false, reset: () => pick(u.id, 'auto') } : undefined
           return (
-            <Row key={u.id} label={u.name}>
+            <Row key={u.id} label={u.name} {...(changed && { mark: changed })}>
               <Choice
                 value={value}
                 options={[{ value: 'auto', label: auto }, ...u.sources.map((s) => ({ value: s.id, label: sourceLabel(s) }))]}

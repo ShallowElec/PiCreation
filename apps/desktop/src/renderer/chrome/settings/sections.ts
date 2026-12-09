@@ -88,7 +88,7 @@ export const SECTIONS: [SectionDef, ...SectionDef[]] = [
     id: 'canvas',
     group: '偏好设置',
     name: '画布与输入',
-    intro: '鼠标与触控板在画布上的操作方式，以及小地图和图片详情的显示方式。',
+    intro: '鼠标与触控板在画布上的操作方式，以及小地图和 3D 视图的显示方式。',
     Component: CanvasInput,
     needs: 'own',
   },

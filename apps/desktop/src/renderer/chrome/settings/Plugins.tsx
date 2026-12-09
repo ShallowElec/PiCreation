@@ -9,12 +9,11 @@ import type { Kind } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { RepairLink } from '../../agent/Receipt'
 import { api } from '../../bridge'
-import { Back, Close, Code, Download, Engine, FolderOpen, Globe, IconButton, People, Trash } from '../../icons'
+import { Close, Code, Download, Engine, FolderOpen, Globe, IconButton, People, Trash } from '../../icons'
 import { dateTime } from '../../labels'
-import { useEscapeBack } from '../../modal'
 import { PLACE_NAMES, placeAt, type Where } from '../../places/places'
 import { Slide } from '../../places/Slide'
-import { useStepIn } from '../../places/stepIn'
+import { useBackTo, useStepIn } from '../../places/stepIn'
 import { Reveal } from '../Reveal'
 import { useStore, type State, type Store } from '../../store'
 import { toast } from '../../toast'
@@ -83,7 +82,7 @@ function stateText(p: Pick<PluginInfo, 'state' | 'restartIn' | 'repair'>): strin
 const whyText = (p: PluginInfo): string | undefined =>
   p.repair
     ? p.repair.errors.at(-1)
-    : (p.reason ?? (p.state === 'struck' ? '插件进程多次崩溃，已停止运行。关闭后重新启用即可重试。' : undefined))
+    : (p.reason ?? (p.state === 'struck' ? '插件进程多次崩溃，已停止运行。停用后再启用即可重试。' : undefined))
 
 /**
  * The catalog as the kernel has it, asked again whenever the plugins change, since what is installed decides what it
@@ -195,19 +194,7 @@ export function PluginsPlace({ store, where, sections }: { store: Store; where: 
           </Slide>
         </div>
       )
-    if (view === agents?.id)
-      return (
-        agents.Component && (
-          <div className="plugin-page">
-            <BackLink onClick={back} />
-            <header className="settings-head">
-              <h2>{agents.name}</h2>
-              <p>{agents.intro}</p>
-            </header>
-            <agents.Component store={store} />
-          </div>
-        )
-      )
+    if (view === agents?.id) return <AgentsPage store={store} section={agents} onBack={back} />
     const shown = info.plugins.find((p) => `plugin:${p.id}` === view)
     return (
       shown && (
@@ -230,17 +217,24 @@ export function PluginsPlace({ store, where, sections }: { store: Store; where: 
 }
 
 /**
- * The way back to the lists from a page a step in, which Escape takes too before it leaves the place, to the row the
- * page was opened from.
+ * The way back to the lists from a page a step in, which the place's head and Escape take before the place goes back to
+ * the canvas, to the row the page was opened from.
  */
-function BackLink({ onClick }: { onClick(): void }) {
-  const back = useStepIn(onClick)
-  useEscapeBack('plugin-page', back)
+const useBackToList = (onBack: () => void) => useBackTo('plugin-page', useStepIn(onBack))
+
+/** 外部 Agent, a step in from 已安装's list. */
+function AgentsPage({ store, section, onBack }: { store: Store; section: SectionDef; onBack(): void }) {
+  useBackToList(onBack)
   return (
-    <button className="link place-up" onClick={back}>
-      <Back />
-      全部插件
-    </button>
+    section.Component && (
+      <div className="plugin-page">
+        <header className="settings-head">
+          <h2>{section.name}</h2>
+          <p>{section.intro}</p>
+        </header>
+        <section.Component store={store} />
+      </div>
+    )
   )
 }
 
@@ -495,9 +489,9 @@ function PluginPage({
   const credentials = card ? [] : p.credentials.filter((c) => !placed.has(c.key))
   const elsewhere = card && p.credentials.length > 0
   const why = whyText(p)
+  useBackToList(onBack)
   return (
     <div className="plugin-page">
-      <BackLink onClick={onBack} />
       <header className="plugin-page-head">
         <div className="plugin-page-title">
           <h2>{p.name}</h2>
