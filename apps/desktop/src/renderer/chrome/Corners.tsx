@@ -70,6 +70,8 @@ interface RowItem {
   mark?: string
   /** The mark says something failed. */
   bad?: boolean
+  /** A mark with no number, which pulses: something it opens is under way out of sight, as its label says. */
+  busy?: boolean
 }
 
 export function Corners({ store, view, navigation }: { store: Store; view: View; navigation: Navigation }) {
@@ -154,7 +156,11 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     agentField.current?.focus()
     store.set({ openAgent: false })
   }, [openAgent, openLine, store])
-  const agentRunning = useStore(store, (s) => s.agent?.running.some((t) => t.client === client) ?? false)
+  // What this page's running turn does; undefined while none runs.
+  const agentStatus = useStore(store, (s) => s.agent?.running.find((t) => t.client === client)?.status)
+  const agentRunning = agentStatus !== undefined
+  // The line says what the turn does while it is open; closed, the rail's item does.
+  const agentUnseen = agentRunning && !agentOpen
   const searchField = useRef<HTMLInputElement>(null)
   const openSearch = useStore(store, (s) => s.openSearch)
   useEffect(() => {
@@ -207,7 +213,13 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       disabled: !history.redo,
     },
     search: { label: `搜索 ${keyOf('search')}`, icon: <icon.Search />, onClick: () => toggle('search'), on: panel === 'search' },
-    agent: { label: `交给 Agent ${keyOf('agent')}`, icon: <icon.Spark />, onClick: openLine, on: agentOpen },
+    agent: {
+      label: agentUnseen ? `Agent 正在做：${agentStatus}` : `交给 Agent ${keyOf('agent')}`,
+      icon: <icon.Spark />,
+      onClick: openLine,
+      on: agentOpen,
+      busy: agentUnseen,
+    },
     onlyLiked: {
       label: `${onlyLiked ? '显示全部图片' : '只看喜欢的图片'} ${keyOf('onlyLiked')}`,
       icon: <icon.Heart filled={onlyLiked} />,
@@ -334,6 +346,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     >
       {item.icon}
       {item.mark && <span className={item.bad ? 'mark bad' : 'mark'}>{item.mark}</span>}
+      {item.busy && <span className="mark busy" />}
     </button>
   )
 

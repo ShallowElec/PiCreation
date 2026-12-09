@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Receipt, ReceiptEntry } from '@picreation/kernel/shared/agent'
-import { receiptCounts, receiptLine, shownReceipt, spendTexts, walk } from './receiptText'
+import { receiptCounts, receiptLine, shownReceipt, spendText, walk } from './receiptText'
 
 const usd = (amount: number) => ({ amount, currency: 'USD' })
 const cny = (amount: number) => ({ amount, currency: 'CNY' })
@@ -73,19 +73,15 @@ it.each([
 })
 
 it.each([
-  ['the model calls against the turn cap', {}, [['模型', 'US$0.42 / US$1.00']]],
+  ['the model calls against the turn cap', {}, ['模型', 'US$0.42 / US$1.00', '这一轮模型的花费 / 每轮上限']],
   [
-    'and with a plan, what was spent in its currency against it, as a labelled figure of its own',
+    'and with a plan, what was spent in its currency against it, in the tip rather than as a second figure',
     { plan: cny(5), spent: [usd(0.42), cny(2.1)] },
-    [
-      ['模型', 'US$0.42 / US$1.00'],
-      ['计划', '¥2.10 / ¥5.00'],
-    ],
+    ['模型', 'US$0.42 / US$1.00', '这一轮模型的花费 / 每轮上限\n计划内的花费 / 计划上限：¥2.10 / ¥5.00'],
   ],
-])('spendTexts gives %s', (_, turn, figures) => {
-  expect(spendTexts({ model: { spent: usd(0.42), cap: usd(1) }, spent: [usd(0.42)], ...turn }).map((s) => [s.label, s.text])).toEqual(
-    figures,
-  )
+])('spendText gives %s', (_, turn, figure) => {
+  const { label, text, tip } = spendText({ model: { spent: usd(0.42), cap: usd(1) }, spent: [usd(0.42)], ...turn })
+  expect([label, text, tip]).toEqual(figure)
 })
 
 describe('shownReceipt', () => {

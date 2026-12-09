@@ -1376,9 +1376,10 @@ input.number {
   color: var(--sr-t3);
 }
 
+/* Room to steer a running turn in, which what the turn does gives up first. */
 .agent-field {
   flex: 1;
-  min-width: 0;
+  min-width: 10em;
   padding: 8px 0;
   border: 0;
   outline: none;
@@ -1408,6 +1409,8 @@ input.number {
 }
 
 .agent-status {
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: 12em;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1430,8 +1433,20 @@ input.number {
 }
 
 .agent-line .pill {
+  display: inline-flex;
   flex: none;
+  align-items: center;
+  gap: 6px;
   padding: 5px 12px;
+}
+
+.agent-line .pill svg {
+  width: 14px;
+  height: 14px;
+}
+
+.agent-line .icon-button {
+  flex: none;
 }
 
 /* A turn's receipt rises out of the line, as wide and in line with it, and its actions unfold upward above it
@@ -1498,6 +1513,14 @@ input.number {
   display: flex;
   justify-content: space-between;
   gap: 12px;
+}
+
+/* An action and a chip for each picture it was done to. */
+.receipt-entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
 }
 
 @keyframes receipt-rise {
@@ -1585,6 +1608,27 @@ input.number {
 
 .icon-button .mark.bad {
   background: var(--sr-err);
+}
+
+/* Under way, with nothing to count: a dot that breathes as the star does. */
+.icon-button .mark.busy {
+  top: 3px;
+  right: 3px;
+  min-width: 8px;
+  height: 8px;
+  padding: 0;
+  animation: mark-breathe 1.8s ease-in-out infinite;
+}
+
+@keyframes mark-breathe {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+:root[data-motion='off'] .icon-button .mark.busy,
+:root.gpu-busy .icon-button .mark.busy {
+  animation: none;
 }
 
 .flyout {
@@ -1872,6 +1916,23 @@ input.number {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+
+/* The words over a thin bar of the time left, as wide as the room beside the buttons. */
+.ask-countdown {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ask-countdown .ui-meter-track {
+  height: 3px;
+}
+
+.ask-buttons kbd {
+  margin-left: 6px;
 }
 
 .flyout .ask-text {

@@ -67,27 +67,30 @@ export interface KeyAt {
 }
 
 /**
- * What a key pressed while the card is open does: give an answer, stay with whatever has the focus ('native'), or
- * nothing at all (null). Enter gives the safe answer, and a button moved to with Tab answers as itself, except that only
- * a click says yes to what cannot be taken back. A held key repeats into the next question as it opens, unread.
+ * What a key pressed while the card is open does: give an answer, stay with whatever has the focus ('native'), nothing
+ * at all (null), or nothing but a word that only the buttons answer ('click'). Enter says yes to an ordinary question,
+ * and a button moved to with Tab answers as itself. Only a click says yes to what cannot be taken back, and Enter there
+ * says no neither: pressed to finish a field, it would throw away what was typed. A held key repeats into the next
+ * question as it opens, unread.
  */
 export function keyAnswer(
   ask: PendingAsk,
   key: Pick<KeyboardEvent, 'key' | 'repeat' | 'isComposing'>,
   at: KeyAt,
-): Answer | 'native' | null {
+): Answer | 'native' | 'click' | null {
   if (at.elsewhere || (key.key === 'Enter' && key.isComposing)) return 'native'
   if (key.key !== 'Escape' && key.key !== 'Enter') return 'native'
   if (key.repeat) return null
   if (key.key === 'Escape') return 'decline'
-  if (at.radio || (at.choice && !(ask.danger && at.choice === 'accept'))) return 'native'
-  return safeChoice(ask)
+  if (at.radio || at.choice === 'decline') return 'native'
+  if (ask.danger) return 'click'
+  return at.choice ? 'native' : 'accept'
 }
 
-/** The question's two buttons, the safe one first. */
-export function buttons(ask: PendingAsk): { choice: Answer; label: string }[] {
-  const accept = { choice: 'accept' as const, label: ask.accept }
-  const decline = { choice: 'decline' as const, label: ask.decline ?? '取消' }
+/** The question's two buttons, the safe one first, each with the key that gives its answer; no key says yes to a danger. */
+export function buttons(ask: PendingAsk): { choice: Answer; label: string; key?: string }[] {
+  const accept = { choice: 'accept' as const, label: ask.accept, ...(ask.danger ? {} : { key: '↵' }) }
+  const decline = { choice: 'decline' as const, label: ask.decline ?? '取消', key: 'Esc' }
   return ask.danger ? [decline, accept] : [accept, decline]
 }
 
@@ -124,13 +127,13 @@ export function valuesOf(fields: Record<string, AskField>, drafts: Drafts): { ok
   return validateAnswer(fields, given)
 }
 
-/** How long to count down in words before a question ends unanswered. */
-const COUNTDOWN_MS = 30_000
+/** How many seconds to count down before a question ends unanswered. */
+export const COUNTDOWN = 30
 
 /** The whole seconds a question has left once it is near its end; null before then. */
 export function secondsLeft(ask: PendingAsk, now: number): number | null {
   const left = ask.expiresAt - now
-  return left > COUNTDOWN_MS ? null : Math.max(0, Math.ceil(left / 1000))
+  return left > COUNTDOWN * 1000 ? null : Math.max(0, Math.ceil(left / 1000))
 }
 
 /**
