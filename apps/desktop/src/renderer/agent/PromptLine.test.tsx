@@ -30,6 +30,7 @@ function line(receipt?: Partial<Receipt>) {
     entries: [],
     total: [],
     counts: { created: 0, changed: 0, generated: 0 },
+    wrote: false,
     ...receipt,
   }
   store.set({
@@ -51,7 +52,8 @@ it('sends a prompt once when Enter is pressed again before the agent has taken i
 
 it.each<[string, Partial<Receipt>, string[]]>([
   ['a turn that changed nothing offers no undo', {}, []],
-  ['a turn that made a picture can be undone', { counts: { created: 1, changed: 0, generated: 0 } }, ['撤销这一轮']],
+  ['a turn that made a picture can be undone', { counts: { created: 1, changed: 0, generated: 0 }, wrote: true }, ['撤销这一轮']],
+  ['a turn that only deleted a picture can be undone', { wrote: true }, ['撤销这一轮']],
   ['a turn that reached its cap leads to the cap', { outcome: 'capped' }, ['调整上限']],
   ['a turn that failed can be asked again', { outcome: 'error' }, ['重试']],
 ])('the receipt: %s', (_, receipt, offered) => {

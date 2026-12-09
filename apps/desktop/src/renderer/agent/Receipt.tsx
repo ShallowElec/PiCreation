@@ -115,8 +115,7 @@ export function ReceiptCard({
         </p>
       ))}
       <footer className="receipt-foot">
-        {/* Once undone it counts nothing, and still says so. */}
-        {(counts.length > 0 || undone) && (
+        {receipt.wrote && (
           <button className="link" disabled={undone} onClick={onUndo}>
             {undone ? '已撤销这一轮' : '撤销这一轮'}
           </button>

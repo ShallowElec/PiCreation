@@ -14,6 +14,7 @@ const turn = (...entries: ReceiptEntry[]): Receipt => ({
   entries,
   total: entries.flatMap((e) => e.cost),
   counts: { created: 0, changed: 0, generated: 0 },
+  wrote: false,
 })
 
 describe('repairEstimate', () => {

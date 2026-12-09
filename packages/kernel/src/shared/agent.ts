@@ -88,6 +88,11 @@ export interface Receipt {
   entries: ReceiptEntry[]
   total: Cost[]
   counts: ReceiptCounts
+  /**
+   * It wrote to the document, so it has something to undo: deleting a picture or drawing or cutting a line counts here,
+   * though `counts` leaves both out. Taken as it ends.
+   */
+  wrote: boolean
 }
 
 export interface AgentState {

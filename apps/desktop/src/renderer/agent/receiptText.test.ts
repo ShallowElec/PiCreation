@@ -94,6 +94,7 @@ describe('shownReceipt', () => {
     entries: [],
     total: [],
     counts: { created: 0, changed: 0, generated: 0 },
+    wrote: false,
   })
   const receipts = [receipt('newest', 'done'), receipt('older', 'error'), receipt('elsewhere', 'error')]
   const prompts = [
