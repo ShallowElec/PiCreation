@@ -5266,18 +5266,25 @@ input.frame-name {
   opacity: 1;
 }
 
-.step-tools button {
+.step-tools .icon-button {
   width: 20px;
   height: 20px;
-  border-radius: 50%;
   color: var(--sr-t3);
-  font-size: 12px;
-  line-height: 1;
 }
 
-.step-tools button:hover {
+.step-tools .icon-button svg {
+  width: 12px;
+  height: 12px;
+}
+
+.step-tools .icon-button:hover {
   background: var(--sr-s3);
   color: var(--sr-t1);
+}
+
+/* 后移 is 前移's chevron turned over. */
+.step-later svg {
+  rotate: 180deg;
 }
 
 /* Dragging a card: the others slide aside into their new places, and the card follows the pointer above them. */
@@ -5623,14 +5630,130 @@ input.frame-name {
 }
 
 .crop-frame {
-  overflow: hidden;
   cursor: crosshair;
+}
+
+/* The part cut away is shaded up to the picture's edge, and no further. */
+.crop-shade {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.crop-shade > div {
+  position: absolute;
+  box-shadow: 0 0 0 100vmax oklch(0.08 0.006 60 / 0.6);
 }
 
 .crop-keep {
   position: absolute;
+  cursor: move;
   outline: calc(1.5px * var(--inv)) solid oklch(0.85 0.1 22);
-  box-shadow: 0 0 0 100vmax oklch(0.08 0.006 60 / 0.6);
+}
+
+/* A handle on each corner and side, the same size at any zoom. */
+.crop-handle {
+  position: absolute;
+  width: calc(12px * var(--inv));
+  height: calc(12px * var(--inv));
+  translate: -50% -50%;
+  border-radius: calc(3px * var(--inv));
+  background: oklch(0.85 0.1 22);
+  box-shadow: 0 0 calc(8px * var(--inv)) oklch(0.08 0.006 60 / 0.6);
+}
+
+.crop-handle:is(.nw, .n, .ne) {
+  top: 0;
+}
+
+.crop-handle:is(.w, .e) {
+  top: 50%;
+}
+
+.crop-handle:is(.sw, .s, .se) {
+  top: 100%;
+}
+
+.crop-handle:is(.nw, .w, .sw) {
+  left: 0;
+}
+
+.crop-handle:is(.n, .s) {
+  left: 50%;
+}
+
+.crop-handle:is(.ne, .e, .se) {
+  left: 100%;
+}
+
+.crop-handle:is(.nw, .se) {
+  cursor: nwse-resize;
+}
+
+.crop-handle:is(.ne, .sw) {
+  cursor: nesw-resize;
+}
+
+.crop-handle:is(.n, .s) {
+  cursor: ns-resize;
+}
+
+.crop-handle:is(.w, .e) {
+  cursor: ew-resize;
+}
+
+/*
+ * What a drag on the picture reads out as it goes, the same size at any zoom: the size kept, a border's width, a trim
+ * handle's time. Placed at its point by the page; the transform puts it beside that point in screen pixels, then scales.
+ */
+:is(.crop-size, .edit-value) {
+  position: absolute;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: oklch(0.12 0.01 60 / 0.75);
+  color: var(--sr-t1);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  transform-origin: 0 0;
+  scale: var(--inv);
+}
+
+.crop-size {
+  left: 50%;
+  top: 100%;
+  transform: translate(-50%, calc(-100% - 10px));
+}
+
+.edit-value.left {
+  transform: translate(calc(-100% - 12px), -50%);
+}
+
+.edit-value.right {
+  transform: translate(12px, -50%);
+}
+
+.edit-value.top {
+  transform: translate(-50%, calc(-100% - 12px));
+}
+
+.edit-value.bottom {
+  transform: translate(-50%, 12px);
+}
+
+.edit-value.trim {
+  top: 0;
+  transform: translate(-50%, calc(-100% - 8px));
+}
+
+/* Which side of the step the picture shows while held up to compare, over its top. */
+.edit-held {
+  position: absolute;
+  top: 72px;
+  left: 50%;
+  translate: -50% 0;
 }
 
 /* The trim range on the video's scrubber: only the handles and the play button take the pointer, so the scrubber still seeks. */
@@ -5691,6 +5814,8 @@ input.frame-name {
   transform: translate(calc(10px * var(--inv)), 0) scale(var(--inv));
   transform-origin: 0 100%;
   pointer-events: auto;
+  display: flex;
+  gap: 6px;
 }
 
 .trim-play .icon-button {

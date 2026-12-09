@@ -1,11 +1,12 @@
 /**
  * The trim tool: the part of a video to keep, between two handles on its scrubber, in seconds of the video the step
- * reads. The kept part is lit. While a handle is dragged the video shows the frame under it, and 播放所选 plays the
- * kept part once; both show in a video of the tool's own over the picture, so the picture's own keeps playing beneath.
+ * reads. The kept part is lit. While a handle is dragged the video shows the frame under it and the handle its time, and
+ * 播放所选 plays the kept part once, silent unless 声音 is on; both show in a video of the tool's own over the picture, so
+ * the picture's own keeps playing beneath. A handle with the focus moves a frame with ←/→, a second with ⇧.
  */
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { assetUrl } from '@picreation/kernel/shared/api'
-import { IconButton, Play } from '../icons'
+import { IconButton, Play, Sound } from '../icons'
 
 /** The part of a video kept, in seconds from its start. */
 export interface Trim {
@@ -56,6 +57,9 @@ export function TrimBar({
   const [range, setRange] = useState(value)
   useEffect(() => setRange(value), [value])
   const [showing, setShowing] = useState<Showing>(null)
+  /** The handle being dragged, whose time reads out above it meanwhile. */
+  const [dragged, setDragged] = useState<'start' | 'end' | null>(null)
+  const [sound, setSound] = useState(false)
   const video = useRef<HTMLVideoElement>(null)
   const track = useRef<HTMLDivElement>(null)
   const kept = range ?? { start: 0, end: length }
@@ -94,6 +98,7 @@ export function TrimBar({
     el.setPointerCapture(e.pointerId)
     let now = kept
     setShowing('drag')
+    setDragged(handle)
     if (video.current) video.current.currentTime = now[handle]
     const move = (m: PointerEvent) => {
       now = dragTrim(now, handle, (m.clientX - box.left) / box.width, length, gap)
@@ -105,6 +110,7 @@ export function TrimBar({
       el.removeEventListener('pointerup', up)
       el.removeEventListener('pointercancel', cancel)
       setShowing(null)
+      setDragged(null)
       // One change for the whole drag, so one undo puts the handle back.
       if (keep && (now.start !== kept.start || now.end !== kept.end)) onTrim(now)
       else setRange(value)
@@ -116,23 +122,44 @@ export function TrimBar({
     el.addEventListener('pointercancel', cancel)
   }
 
+  /** ←/→ move the handle one frame, with ⇧ one second; each press is one change. The edit view's ←/→ wait meanwhile. */
+  const nudge = (which: 'start' | 'end') => (e: React.KeyboardEvent) => {
+    const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key]
+    if (!by || e.altKey || e.ctrlKey || e.metaKey) return
+    e.preventDefault()
+    e.stopPropagation()
+    const moved = dragTrim(kept, which, (kept[which] + by * (e.shiftKey ? 1 : gap)) / length, length, gap)
+    if (moved.start === kept.start && moved.end === kept.end) return
+    setRange(moved)
+    onTrim(moved)
+  }
+
   const share = (t: number) => (Math.min(length, Math.max(0, t)) / length) * 100
   const handle = (which: 'start' | 'end', name: string) => (
     <span
       className={`trim-handle ${which}`}
       style={{ left: `${share(kept[which])}%` }}
       role="slider"
+      tabIndex={0}
       aria-label={name}
       aria-valuemin={0}
       aria-valuemax={length}
       aria-valuenow={kept[which]}
       aria-valuetext={trimClock(kept[which])}
       onPointerDown={drag(which)}
+      onKeyDown={nudge(which)}
     />
   )
   return (
     <div className="edit-tool trim-bar" style={style}>
-      <video ref={video} className={`trim-preview${showing ? ' on' : ''}`} src={assetUrl(asset)} muted playsInline preload="auto" />
+      <video
+        ref={video}
+        className={`trim-preview${showing ? ' on' : ''}`}
+        src={assetUrl(asset)}
+        muted={!sound}
+        playsInline
+        preload="auto"
+      />
       <span className="trim-play">
         <IconButton
           small
@@ -141,11 +168,19 @@ export function TrimBar({
         >
           <Play playing={showing === 'play'} />
         </IconButton>
+        <IconButton small label="声音" pressed={sound} onClick={() => setSound((on) => !on)}>
+          <Sound on={sound} />
+        </IconButton>
       </span>
       <div ref={track} className="trim-track">
         <span className="trim-kept" style={{ left: `${share(kept.start)}%`, width: `${share(kept.end) - share(kept.start)}%` }} />
         {handle('start', '保留起点')}
         {handle('end', '保留终点')}
+        {dragged && (
+          <span className="edit-value trim" style={{ left: `${share(kept[dragged])}%` }}>
+            {trimClock(kept[dragged])}
+          </span>
+        )}
       </div>
     </div>
   )

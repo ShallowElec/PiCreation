@@ -36,21 +36,64 @@ const setRecipes = defineCommand({
   },
 })
 
+/** The type of field `key` of a step of kind `kind` (`StepField['type']`), as its plugin declares it; undefined when unknown. */
+export type StepFieldType = (kind: string, key: string) => string | undefined
+
+/** What changing the one field of a step whose type is this changes, as the undo history names it. */
+const FIELD_LABEL: Record<string, string> = { mask: '修改遮罩', crop: '修改裁剪', pad: '修改扩展范围', trim: '修改修剪范围' }
+
+/** A step as sent: any JSON, which the session checks once the command has run. */
+type Sent = { id?: unknown; on?: unknown; kind?: unknown; settings?: Record<string, unknown> }
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+
+/** A step sent as anything but an object, which the session refuses, reads as one with no fields. */
+const sent = (s: unknown): Sent => (s !== null && typeof s === 'object' && !Array.isArray(s) ? s : {})
+
+/**
+ * What replacing a picture's steps `before` with `after` did, as one undo step's name: a step added, removed or moved,
+ * turned on or off, or one field changed, named for the tool it is when it has one (`fieldType`).
+ */
+function stepsLabel(before: readonly Sent[], after: readonly Sent[], fieldType: StepFieldType): string {
+  const was = new Map(before.map((s) => [s.id, s]))
+  const now = new Set(after.map((s) => s.id))
+  if (after.some((s) => !was.has(s.id))) return '添加步骤'
+  if (before.some((s) => !now.has(s.id))) return '删除步骤'
+  const changed = after.filter((s) => !same(s, was.get(s.id)))
+  if (changed.length === 0)
+    return same(
+      before.map((s) => s.id),
+      after.map((s) => s.id),
+    )
+      ? '修改编辑步骤'
+      : '移动步骤'
+  const [step] = changed
+  const old = was.get(step?.id)
+  if (changed.length > 1 || !step || !old) return '修改编辑步骤'
+  if (step.on !== old.on) return step.on ? '启用步骤' : '停用步骤'
+  const keys = Object.keys({ ...old.settings, ...step.settings }).filter((k) => !same(old.settings?.[k], step.settings?.[k]))
+  const type = keys.length === 1 && typeof step.kind === 'string' ? fieldType(step.kind, keys[0]!) : undefined
+  return (type && FIELD_LABEL[type]) ?? '修改步骤设置'
+}
+
 /**
  * Replaces a picture's edit steps; adding, changing, moving, turning off and removing one are all this, so each is one
- * undo step. Outputs stay: a step put back by undo finds its output current again. Main checks the steps themselves.
+ * undo step, named for which it was (`stepsLabel`, with the step fields' types from `fieldType`). Outputs stay: a step
+ * put back by undo finds its output current again. Main checks the steps themselves.
  */
-const setSteps = defineCommand({
-  id: 'image.setSteps',
-  title: '修改编辑步骤',
-  effect: 'edit',
-  args: z.strictObject({ id: z.string(), steps: z.array(z.json()) }),
-  run(tx, { id, steps }) {
-    const node = tx.node(id)
-    if (!readImage(node)) throw new CommandError('this node is not a picture')
-    tx.put('nodes', { ...node, params: { ...node.params, steps } })
-  },
-})
+const setSteps = (fieldType: StepFieldType) =>
+  defineCommand({
+    id: 'image.setSteps',
+    title: '修改编辑步骤',
+    label: ({ id, steps }, document) => stepsLabel(readImage(document.nodes[id])?.steps ?? [], steps.map(sent), fieldType),
+    effect: 'edit',
+    args: z.strictObject({ id: z.string(), steps: z.array(z.json()) }),
+    run(tx, { id, steps }) {
+      const node = tx.node(id)
+      if (!readImage(node)) throw new CommandError('this node is not a picture')
+      tx.put('nodes', { ...node, params: { ...node.params, steps } })
+    },
+  })
 
 /**
  * Shows another of the variants an edit step's last run made: its fields become the output's own, which is what the
@@ -173,4 +216,14 @@ const rewire = defineCommand({
   },
 })
 
-export const appCommands = [setRecipe, setRecipes, setSteps, chooseVariant, setCurrent, paste, rewire, like]
+/** The app's commands, each step field's type read through `fieldType` to name step changes in the undo history. */
+export const appCommands = (fieldType: StepFieldType) => [
+  setRecipe,
+  setRecipes,
+  setSteps(fieldType),
+  chooseVariant,
+  setCurrent,
+  paste,
+  rewire,
+  like,
+]

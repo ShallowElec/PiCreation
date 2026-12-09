@@ -114,8 +114,14 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
     // whoever starts one is the person, who spends of their own budget.
     run: (nodes, options, ctx) => spend.run({ ...options, ...originOf(ctx.principal), kind: 'generate', nodes, client: ctx.client }),
     cancel: (node) => current().runs.cancel(node),
-    runSteps: async (node, ctx) => {
-      await spend.run({ ...originOf(ctx.principal), kind: 'steps', nodes: [node], client: ctx.client })
+    runSteps: async (node, until, ctx) => {
+      await spend.run({
+        ...originOf(ctx.principal),
+        kind: 'steps',
+        nodes: [node],
+        client: ctx.client,
+        ...(until === undefined ? {} : { until }),
+      })
     },
     check: (node, recipe, ctx) => current().check(node, accountOf(ctx.principal), recipe),
     pipeline: (node, ctx) => current().pipeline(node, accountOf(ctx.principal)),

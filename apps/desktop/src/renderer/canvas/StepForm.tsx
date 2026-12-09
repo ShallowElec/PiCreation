@@ -14,6 +14,7 @@ import { useStore, type Store } from '../store'
 import { Chip as Badge } from '../ui/labels'
 import { PlaceChoice, TaskModelChoice } from './CardControls'
 import { Chip, Choice, Field, NumberField, Slider, Text } from './controls'
+import { CropRatios, type Crop } from './CropTool'
 import { MaskPanel } from './MaskTool'
 import { placeName, taskRows } from './ModelPicker'
 import { trimClock, type Trim } from './TrimBar'
@@ -238,11 +239,10 @@ function StepField({
       return (
         <>
           {f.description && <p className="quiet">{f.description}</p>}
-          {value !== null && value !== undefined && (
-            <button className="link" onClick={() => onChange(null)}>
-              取消裁剪
-            </button>
-          )}
+          <Field label="比例">
+            <CropRatios crop={(value as Crop | null) ?? null} input={input} onChange={onChange} />
+          </Field>
+          {value !== null && value !== undefined && <Reset onClick={() => onChange(null)} />}
         </>
       )
     case 'trim': {
@@ -258,16 +258,19 @@ function StepField({
               </span>
             </Field>
           )}
-          {value !== null && value !== undefined && (
-            <button className="link" onClick={() => onChange(null)}>
-              清除
-            </button>
-          )}
+          {value !== null && value !== undefined && <Reset onClick={() => onChange(null)} />}
         </>
       )
     }
   }
 }
+
+/** Puts an overlay tool's field back as its step starts: one word for the crop, the extension and the trim alike. */
+const Reset = ({ onClick }: { onClick(): void }) => (
+  <button className="link" onClick={onClick}>
+    重置
+  </button>
+)
 
 /** The kinds of field every form has: words, a number, on or off, one of some options. */
 type Plain = Extract<StepField, { type: 'text' | 'number' | 'boolean' | 'choice' }>
@@ -353,8 +356,8 @@ function PadField({
   const w = input?.width ?? 1024
   const h = input?.height ?? 1024
   const set = (patch: Partial<Sides>) => onChange({ ...pad, ...patch })
-  // As wide as 16:9 at the picture's height, or nothing for one wider already.
-  const wide = Math.max(0, Math.round(((h * 16) / 9 - w) / 2))
+  // As wide as 16:9 at the picture's height; a picture that wide already has nothing to add.
+  const wide = Math.round(((h * 16) / 9 - w) / 2)
   return (
     <>
       {description && <p className="quiet">{description}</p>}
@@ -372,12 +375,17 @@ function PadField({
         >
           四周各扩展 1/4
         </button>
-        <button className="link" onClick={() => set({ left: wide, right: wide, top: 0, bottom: 0 })}>
+        <button
+          className="link"
+          disabled={wide <= 0}
+          {...(wide <= 0 ? { 'data-tip': '图片已是 16:9 或更宽' } : {})}
+          onClick={() => set({ left: wide, right: wide, top: 0, bottom: 0 })}
+        >
           扩展为 16:9
         </button>
-        <button className="link" onClick={() => set({ left: 0, right: 0, top: 0, bottom: 0 })}>
-          不扩展
-        </button>
+        {[pad.left, pad.top, pad.right, pad.bottom].some((v) => v > 0) && (
+          <Reset onClick={() => set({ left: 0, right: 0, top: 0, bottom: 0 })} />
+        )}
       </span>
     </>
   )

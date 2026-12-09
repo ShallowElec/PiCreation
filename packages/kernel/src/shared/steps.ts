@@ -146,6 +146,16 @@ export function chain(base: string | null, steps: Step[], outputs: Record<string
 export const staleSteps = (links: Link[]): Link[] => links.filter((l) => l.step.on && !l.fresh)
 
 /**
+ * The steps out of date that a run up to step `until` goes through: those of `staleSteps` up to it and it; all of them
+ * without `until`, none when no step is `until`.
+ */
+export function staleUpTo(links: Link[], until?: string): Link[] {
+  if (until === undefined) return staleSteps(links)
+  const last = links.findIndex((l) => l.step.id === until)
+  return staleSteps(links.slice(0, last + 1))
+}
+
+/**
  * What the picture shows, and what lines leaving it carry: the output of the last step that is on, as long as every
  * step on before it is current; otherwise the last current one before the first that is not.
  */

@@ -377,6 +377,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     openDepth,
     edit: enterEdit,
     variant,
+    chooseStepBy: edit.chooseStepBy,
     moveStep: edit.moveChosen,
     holdCompare: edit.holdCompare,
     compare: compareSelected,
