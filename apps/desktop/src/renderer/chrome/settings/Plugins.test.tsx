@@ -388,3 +388,16 @@ it('a page that may not administer plugins is shown no plugins', async () => {
   await shown.settle()
   expect(shown.text()).toBe('')
 })
+
+it.each<[string, string, string[]]>([
+  ['by name', '印章', ['印章']],
+  ['by what it does, case aside', 'WATERMARK', ['水印']],
+  ['by its id', 'acme.stamp', ['印章']],
+  ['to nothing, which it says', '没有这个', []],
+])('the installed list narrows as its search is typed in, %s', async (_, query, rows) => {
+  const plugins = [plugin(), plugin({ id: 'acme.mark', name: '水印', description: 'Adds a watermark' })]
+  const shown = await place(storeFor(plugins), INSTALLED)
+  await shown.type('搜索插件', query)
+  expect(shown.said().filter((name) => name === '印章' || name === '水印' || name === '外部 Agent')).toEqual(rows)
+  expect(shown.text().includes('没有找到插件')).toBe(rows.length === 0)
+})

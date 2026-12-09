@@ -2093,8 +2093,11 @@ input.number {
 }
 
 .log-filters {
-  justify-content: space-between;
   gap: 12px;
+}
+
+.log-end {
+  margin-left: auto;
 }
 
 .log-list {
@@ -3724,29 +3727,20 @@ input.number {
 }
 
 .engine-install {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 44px;
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: baseline;
+  gap: 10px;
   margin-top: auto;
-  padding: 0 14px;
-  border-radius: 12px;
-  background: oklch(0.975 0.014 85 / 0.14);
-  color: var(--sr-t1);
-  font-size: 14px;
-  transition: background var(--sr-quick);
-}
-
-.engine-install:hover {
-  background: oklch(0.975 0.014 85 / 0.2);
 }
 
 .engine-install + .engine-actions {
   margin-top: 0;
 }
 
+/* The download's size, beside 安装 on the pill's own colour, a step quieter. */
 .engine-install .ui-mono {
-  color: var(--sr-t3);
+  opacity: 0.7;
   font-size: 12px;
 }
 
@@ -3762,14 +3756,6 @@ input.number {
   flex-direction: column;
   gap: 8px;
   height: 320px;
-}
-
-.engine-log select {
-  padding: 6px 10px;
-  border: 0;
-  border-radius: 8px;
-  outline: none;
-  background: var(--sr-s2);
 }
 
 .engine-log .log-head h3 {
@@ -3793,7 +3779,15 @@ input.number {
   gap: 8px;
 }
 
+.platform-key-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
 .platform-key-field input {
+  flex: 1;
+  min-width: 0;
   padding: 10px 14px;
   border: 0;
   border-radius: 12px;
@@ -4542,8 +4536,8 @@ input.number {
   gap: 8px;
 }
 
-/* 插件: its tabs under the place's heading, then the tab's lists. */
-.plugins-place [role='tabpanel'] > .settings-group:first-child {
+/* 插件: its tabs under the place's heading, then the tab's lists, under the search of 已安装 there. */
+.plugins-place [role='tabpanel'] > :is(.settings-group, .ui-search):first-child {
   margin-top: 20px;
 }
 

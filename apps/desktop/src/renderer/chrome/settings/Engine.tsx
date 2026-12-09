@@ -356,7 +356,7 @@ function EngineCard({
       {state === 'absent' && (offered || absentEnvs.length > 0) && (
         // A build asks for its environments as it installs; without builds to offer, the environments are the install.
         <button
-          className="engine-install"
+          className="pill primary engine-install"
           onClick={() => {
             if (offered) void act.library.download(offered.id, b.id)
             else for (const e of absentEnvs) void act.envs.install(e)
@@ -368,7 +368,7 @@ function EngineCard({
       )}
       {state === 'unset' && (
         <button
-          className="engine-install"
+          className="pill engine-install"
           onClick={() => {
             setConnecting(true)
             if (configurable) setOpen('more')
@@ -378,7 +378,7 @@ function EngineCard({
         </button>
       )}
       {state === 'empty' && (
-        <button className="engine-install" onClick={() => store.set({ place: placeAt('models') })}>
+        <button className="pill engine-install" onClick={() => store.set({ place: placeAt('models') })}>
           <span>打开模型库</span>
         </button>
       )}
@@ -387,19 +387,24 @@ function EngineCard({
           <p className="engine-problem">
             <SettingsText store={store} text={b.library.problem} />
           </p>
-          <button className="engine-install" onClick={() => void act.library.refresh(b.id)}>
+          <button className="pill engine-install" onClick={() => void act.library.refresh(b.id)}>
             <span>重新获取引擎版本</span>
           </button>
         </>
       )}
       {/* Kept when not installed too: a setting, such as the address of an engine of the user's own, may be what it needs. */}
       <div className="engine-actions">
-        <IconButton label={open === 'logs' ? '收起日志' : '日志'} onClick={() => toggle('logs')}>
+        <IconButton label={open === 'logs' ? '收起日志' : '日志'} expanded={open === 'logs'} onClick={() => toggle('logs')}>
           <Log />
         </IconButton>
-        {plugin && <Reveal path={plugin.dir} label="打开文件夹" />}
+        {/* Its plugin's code is no step towards installing it, which is what a card not installed is about. */}
+        {plugin && state !== 'absent' && <Reveal path={plugin.dir} label="打开文件夹" />}
         {(envs.length > 0 || runtimes.length > 0) && (
-          <IconButton label={open === 'runtimes' ? '收起运行环境' : '运行环境'} onClick={() => toggle('runtimes')}>
+          <IconButton
+            label={open === 'runtimes' ? '收起运行环境' : '运行环境'}
+            expanded={open === 'runtimes'}
+            onClick={() => toggle('runtimes')}
+          >
             <Layers />
           </IconButton>
         )}
@@ -414,7 +419,7 @@ function EngineCard({
           </IconButton>
         )}
         {(b.library || configurable) && (
-          <IconButton label={open === 'more' ? '收起版本与设置' : '版本与设置'} onClick={() => toggle('more')}>
+          <IconButton label={open === 'more' ? '收起版本与设置' : '版本与设置'} expanded={open === 'more'} onClick={() => toggle('more')}>
             <Settings />
           </IconButton>
         )}
@@ -567,6 +572,7 @@ export function NodePacks({ library, backend }: { library: LibraryState; backend
 /** A cloud platform's card; `keyed` when the page may save its keys, which shows where they would be otherwise. */
 function PlatformCard({ store, b, plugin, keyed }: { store: Store; b: BackendSummary; plugin?: PluginInfo; keyed: boolean }) {
   const [replacing, setReplacing] = useState(false)
+  const [clearing, setClearing] = useState(false)
   const [checking, setChecking] = useState(false)
   const [hint, setHint] = useState<string | null>(null)
   const doc = useStore(store, (s) => s.doc)
@@ -606,7 +612,8 @@ function PlatformCard({ store, b, plugin, keyed }: { store: Store; b: BackendSum
           </Stat>
         )}
         {b.modelCount !== undefined && <Stat label="可运行">{b.modelCount} 个模型</Stat>}
-        <Stat label="本月花费" mono>
+        {/* Only the open project's pictures say what they cost: what other projects spent is not counted. */}
+        <Stat label="本项目本月" mono>
           {spent.length ? spent.map(money).join(' + ') : '暂无'}
         </Stat>
       </span>
@@ -637,12 +644,35 @@ function PlatformCard({ store, b, plugin, keyed }: { store: Store; b: BackendSum
             <IconButton label="更换密钥" onClick={() => setReplacing(true)}>
               <Settings />
             </IconButton>
-            <IconButton label="清除密钥" onClick={() => void api.saveCredential(secret.plugin, secret.key, '').catch(act.failed)}>
-              <Trash />
-            </IconButton>
+            {clearing ? (
+              <span className="links">
+                <button
+                  className="link bad"
+                  onClick={() => {
+                    setClearing(false)
+                    void api.saveCredential(secret.plugin, secret.key, '').catch(act.failed)
+                  }}
+                >
+                  确认清除
+                </button>
+                <button className="link quiet-link" onClick={() => setClearing(false)}>
+                  取消
+                </button>
+              </span>
+            ) : (
+              <IconButton label="清除密钥" onClick={() => setClearing(true)}>
+                <Trash />
+              </IconButton>
+            )}
           </div>
         ) : (
-          <KeyField title={secret.title} hint={secret.description} getKeyUrl={secret.getKeyUrl} save={save} />
+          <KeyField
+            title={secret.title}
+            hint={secret.description}
+            getKeyUrl={secret.getKeyUrl}
+            save={save}
+            {...(secret.saved && { cancel: () => setReplacing(false) })}
+          />
         ))}
       {keyed && others.length > 0 && (
         <div className="engine-details platform-fields">
@@ -664,18 +694,21 @@ export const GetKey = ({ href }: { href: string }) => (
 
 /**
  * Where a key is pasted: a paste is saved and checked at once, as a key is pasted far more often than typed; typed, it
- * waits for Enter. `hint` is the plugin's sentence on where to get one, and `getKeyUrl` the page where it is got.
+ * waits for Enter or 保存. `hint` is the plugin's sentence on where to get one, and `getKeyUrl` the page where it is got.
+ * Given `cancel`, it replaces a saved key, which 取消 or Escape keeps: the field takes the focus, so Escape is its own.
  */
 function KeyField({
   title,
   hint,
   getKeyUrl,
   save,
+  cancel,
 }: {
   title: string
   hint?: string | undefined
   getKeyUrl?: string | undefined
   save(value: string): void
+  cancel?: () => void
 }) {
   const [draft, setDraft] = useState('')
   const paste = (e: ClipboardEvent<HTMLInputElement>) => {
@@ -685,24 +718,42 @@ function KeyField({
     setDraft('')
     save(text)
   }
+  const typed = () => {
+    save(draft)
+    setDraft('')
+  }
   return (
     <div className="platform-key-field">
-      <input
-        type="password"
-        value={draft}
-        aria-label={title}
-        placeholder={pasteText(title)}
-        autoComplete="off"
-        spellCheck={false}
-        onChange={(e) => setDraft(e.currentTarget.value)}
-        onPaste={paste}
-        onKeyDown={(e) => {
-          if (isEnter(e) && draft.trim()) {
-            save(draft)
-            setDraft('')
-          }
-        }}
-      />
+      <span className="platform-key-row">
+        <input
+          type="password"
+          value={draft}
+          aria-label={title}
+          placeholder={pasteText(title)}
+          autoComplete="off"
+          spellCheck={false}
+          autoFocus={cancel !== undefined}
+          onChange={(e) => setDraft(e.currentTarget.value)}
+          onPaste={paste}
+          onKeyDown={(e) => {
+            if (isEnter(e) && draft.trim()) typed()
+            if (e.key !== 'Escape' || !cancel) return
+            // The key kept, not the place left: the place takes an Escape that reaches the window.
+            e.stopPropagation()
+            cancel()
+          }}
+        />
+        {draft.trim() && (
+          <button className="link" onClick={typed}>
+            保存
+          </button>
+        )}
+        {cancel && (
+          <button className="link quiet-link" onClick={cancel}>
+            取消
+          </button>
+        )}
+      </span>
       {(hint || getKeyUrl) && (
         <span className="platform-key-help">
           {hint && <small>获取方法：{hint}</small>}

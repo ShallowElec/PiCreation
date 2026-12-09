@@ -76,6 +76,7 @@ function RemoteSettings({ security }: { security: Security }) {
   // Counts the answers, so the port field shows the served port again after a refused or cancelled change.
   const [answers, setAnswers] = useState(0)
   const [devices, setDevices] = useState<Principal[]>([])
+  const [revoking, setRevoking] = useState<string | null>(null)
   const answered = useCallback((next: RemoteState) => {
     setState(next)
     setAnswers((n) => n + 1)
@@ -160,9 +161,26 @@ function RemoteSettings({ security }: { security: Security }) {
                   </span>
                   <When principal={d} now={Date.now()} />
                 </div>
-                <IconButton label="撤销" small onClick={() => void api.revokeDevice(d.id).then(refresh, act.failed)}>
-                  <Close size={16} />
-                </IconButton>
+                {revoking === d.id ? (
+                  <span className="links">
+                    <button
+                      className="link bad"
+                      onClick={() => {
+                        setRevoking(null)
+                        void api.revokeDevice(d.id).then(refresh, act.failed)
+                      }}
+                    >
+                      确认撤销
+                    </button>
+                    <button className="link quiet-link" onClick={() => setRevoking(null)}>
+                      取消
+                    </button>
+                  </span>
+                ) : (
+                  <IconButton label="撤销" small onClick={() => setRevoking(d.id)}>
+                    <Close size={16} />
+                  </IconButton>
+                )}
               </li>
             ))}
           </ul>

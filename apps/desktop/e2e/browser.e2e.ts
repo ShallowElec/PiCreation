@@ -306,7 +306,7 @@ test('on a plain-HTTP network address, copying a share link selects it for copyi
   }
 })
 
-test('on a plain-HTTP network address, copying the log by hand copies every line, labelled, whatever the filter', async ({ page }) => {
+test('on a plain-HTTP network address, copying the log by hand copies the lines shown, labelled', async ({ page }) => {
   const { close } = await open(page, { overNetwork: true })
   try {
     await makePicture(page, [0.5, 0.4], '雾中灯塔')
@@ -314,10 +314,9 @@ test('on a plain-HTTP network address, copying the log by hand copies every line
     await page.getByRole('button', { name: '页面' }).click()
     await page.getByRole('button', { name: /^引擎与平台/ }).click()
     await expect(page.getByRole('log').locator('.log-line', { hasText: '雾中灯塔' })).toBeVisible()
-    await page.getByRole('radio', { name: '仅错误' }).click()
-    await page.getByRole('button', { name: '复制全部' }).click()
+    await page.getByRole('button', { name: /^复制 \d+ 条$/ }).click()
 
-    await expect(page.getByRole('status')).toContainText('无法写入剪贴板，请按 Ctrl+C 复制全部')
+    await expect(page.getByRole('status')).toContainText(/无法写入剪贴板，请按 Ctrl\+C 复制这 \d+ 条日志/)
     // What the user's Ctrl+C would put on the clipboard: the page cannot read the clipboard back over plain HTTP.
     const copied = await page.evaluate(() => {
       const data = new DataTransfer()

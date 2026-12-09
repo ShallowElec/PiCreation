@@ -18,7 +18,7 @@ import { useStepIn } from '../../places/stepIn'
 import { Reveal } from '../Reveal'
 import { useStore, type State, type Store } from '../../store'
 import { toast } from '../../toast'
-import { Switch, Tabs } from '../../ui/inputs'
+import { SearchField, Switch, Tabs } from '../../ui/inputs'
 import { Chip, CountBadge, Stat, Status, type Tone } from '../../ui/labels'
 import { CredentialRow, PluginSettingRow, useFieldMarks } from './pluginFields'
 import { bytes, Foot, Group, Row } from './primitives'
@@ -68,6 +68,12 @@ const PROCESS_TONE: Record<PluginProcess['state'], Tone> = {
 const BAD = new Set<PluginInfo['state']>(['failed', 'crashed', 'struck', 'blocked'])
 
 const troubled = (p: PluginInfo) => p.repair !== undefined || BAD.has(p.state)
+
+/** Whether a row whose words are `words` is one the search `query` asks for: one of them holds it, case aside. */
+const matches = (query: string, ...words: (string | undefined)[]) => {
+  const q = query.trim().toLowerCase()
+  return !q || words.some((w) => w?.toLowerCase().includes(q))
+}
 
 /** Where an installed plugin stands, as its state pill says it. */
 function stateText(p: Pick<PluginInfo, 'state' | 'restartIn' | 'repair'>): string {
@@ -262,6 +268,9 @@ function InstalledTab({
   agents?: SectionDef
 }) {
   const { plugins, problems, allowsUnlisted } = info
+  const [query, setQuery] = useState('')
+  const listed = plugins.filter((p) => matches(query, p.name, p.description, p.id))
+  const agentsListed = agents && matches(query, agents.name, agents.intro)
   const noticed = useStore(store, (s) => s.preferences.pluginsNoticed)
   // A server's worker installs no plugin from a path of its own, only an archive sent from here.
   const onServer = useStore(store, (s) => s.serverState !== undefined)
@@ -280,9 +289,10 @@ function InstalledTab({
           </Row>
         </Group>
       )}
+      <SearchField label="搜索插件" placeholder="名称、说明、标识" value={query} onChange={setQuery} />
       <Group>
         <ul className="library">
-          {agents && (
+          {agentsListed && (
             <li className="library-item plugin">
               <button className="plugin-open" aria-label={agents.name} onClick={() => open(placeAt(agents.id))}>
                 <span className="library-name">
@@ -293,7 +303,7 @@ function InstalledTab({
               </button>
             </li>
           )}
-          {plugins.map((p) => {
+          {listed.map((p) => {
             const why = whyText(p)
             const update = updates.get(p.id)
             return (
@@ -316,6 +326,7 @@ function InstalledTab({
             )
           })}
         </ul>
+        {query.trim() && !agentsListed && listed.length === 0 && <Row label="没有找到插件" note="换个名称或标识再试。" />}
       </Group>
       {problems.length > 0 && (
         <Group title="无法加载的插件" note="以下文件夹的结构类似插件，但无法读取其清单。">
@@ -599,14 +610,42 @@ function PluginPage({
         <Row label="位置" detail={<span className="path">{p.dir}</span>}>
           <Reveal path={p.dir} icon={<FolderOpen />} />
         </Row>
-        {!p.builtIn && (
-          <Row label="卸载" note="从这台电脑上移除这个插件。">
-            <IconButton label={`卸载「${p.name}」`} onClick={() => void api.removePlugin(p.id).catch(act.failed)}>
-              <Trash />
-            </IconButton>
-          </Row>
-        )}
+        {!p.builtIn && <Uninstall plugin={p} onRemoved={onBack} />}
       </Group>
     </div>
+  )
+}
+
+/**
+ * 卸载, which cannot be undone: it asks in its row first, saying what goes with the plugin (`PluginManager.remove`).
+ * Once it is gone, its page has nothing left to show, so `onRemoved` leads back to the list.
+ */
+function Uninstall({ plugin: p, onRemoved }: { plugin: PluginInfo; onRemoved(): void }) {
+  const [asking, setAsking] = useState(false)
+  if (!asking)
+    return (
+      <Row label="卸载" note="从这台电脑上移除这个插件。">
+        <IconButton label={`卸载「${p.name}」`} onClick={() => setAsking(true)}>
+          <Trash />
+        </IconButton>
+      </Row>
+    )
+  return (
+    <Row label="卸载" note="插件的文件夹和它的 Python 运行环境会被删除，无法撤销。">
+      <span className="links">
+        <button
+          className="link bad"
+          onClick={() => {
+            setAsking(false)
+            void api.removePlugin(p.id).then(onRemoved, act.failed)
+          }}
+        >
+          确认卸载
+        </button>
+        <button className="link quiet-link" onClick={() => setAsking(false)}>
+          取消
+        </button>
+      </span>
+    </Row>
   )
 }

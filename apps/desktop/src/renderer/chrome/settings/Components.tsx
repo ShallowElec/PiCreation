@@ -115,9 +115,14 @@ function ComponentRow({ c, others = [] }: { c: ComponentInfo; others?: string[] 
         )}
         {(c.state === 'installed' || c.state === 'update') &&
           (removing ? (
-            <button className="link bad" onClick={remove}>
-              确认删除
-            </button>
+            <>
+              <button className="link bad" onClick={remove}>
+                确认删除
+              </button>
+              <button className="link quiet-link" onClick={() => setRemoving(false)}>
+                取消
+              </button>
+            </>
           ) : (
             <button className="link quiet-link" onClick={() => (others.length ? setRemoving(true) : remove())}>
               删除
