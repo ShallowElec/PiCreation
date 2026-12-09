@@ -4,10 +4,17 @@ name: Plugin checks
 # licence, its CODEOWNERS entry, the static scan, then its types, lint, unit tests and the plugin contract test. A
 # change to plugin-api or to these checks checks every plugin. The job runs on every pull request and passes at once
 # when no plugin changed, instead of filtering by path, because it is a required check and a required check that a
-# path filter skips blocks the merge.
+# path filter skips blocks the merge. Run by hand on a branch with no pull request, it compares the branch with the
+# `base` input.
 on:
   pull_request:
   merge_group:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: The branch the change goes into
+        type: string
+        default: main
 
 concurrency:
   group: plugin-checks-${{ github.event.pull_request.number || github.ref }}
@@ -33,7 +40,7 @@ jobs:
       - id: changed
         name: Find the changed plugin folders
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || format('origin/{0}', inputs.base) }}
         run: |
           plugins=$(node .github/scripts/plugins/changed.mjs "$BASE")
           echo "plugins=$plugins" >> "$GITHUB_OUTPUT"
