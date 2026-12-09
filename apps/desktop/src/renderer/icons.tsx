@@ -414,6 +414,15 @@ export const Lasso = () => (
   </Icon>
 )
 
+/** A tilted eraser on the line it rubs out: take away from what is selected. */
+export const Eraser = () => (
+  <Icon>
+    <path d="M8.5 19.5 4.2 15.2a1.8 1.8 0 0 1 0-2.5l8.5-8.5a1.8 1.8 0 0 1 2.5 0l4.6 4.6a1.8 1.8 0 0 1 0 2.5l-8.1 8.2z" />
+    <path d="m9 9 6.5 6.5" />
+    <path d="M8.5 19.5h11" />
+  </Icon>
+)
+
 /** A pointer on a dashed outline: click an object to select it. */
 export const ObjectSelect = () => (
   <Icon>

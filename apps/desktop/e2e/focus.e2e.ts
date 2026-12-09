@@ -47,6 +47,17 @@ test('the focus view says how to leave it: 回到画布 in the top left takes th
   }
 })
 
+test('the rail in focus offers nothing that would act on the canvas hidden behind it: no ⋯ with 整理全部, 导入参数… or 导出喜欢的图片', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await focused(window, 1)
+    await expect(window.getByRole('navigation', { name: '工具' }).getByRole('button', { name: '更多' })).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
 test('a picture edited from its focus view names the way back, which the top left keeps too, and both go to the focus view', async () => {
   const app = await launch()
   try {

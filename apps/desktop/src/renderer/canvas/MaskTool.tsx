@@ -1,9 +1,10 @@
 /**
  * The mask tool of a step whose kind declares a mask field: the selection is the mask, white on black at the picture's
  * own size, shown over it in the step's colour. Three ways to select: paint it with the brush, draw round it with the
- * lasso, or click an object, which the engine task `segment` finds; Alt takes away in each. Every change that settles
- * stores the mask in the project and puts it in the step. The tool works on the picture (`MaskTool`); its mode, the
- * brush size and the actions on the whole mask are in the step's panel (`MaskPanel`).
+ * lasso, or click an object, which the engine task `segment` finds; the panel's 擦除 takes away in each, and Alt held
+ * does the other of what it is set to. Every change that settles stores the mask in the project and puts it in the step.
+ * The tool works on the picture (`MaskTool`); its mode, the brush size and the actions on the whole mask are in the
+ * step's panel (`MaskPanel`).
  */
 import {
   useEffect,
@@ -20,7 +21,7 @@ import type { ObjectPoint } from '@picreation/kernel/shared/calls/document'
 import * as act from '../actions'
 import { reason } from '../actions/commands'
 import { api } from '../bridge'
-import { Lasso, ObjectSelect, Pencil } from '../icons'
+import { Eraser, Lasso, ObjectSelect, Pencil } from '../icons'
 import { chordText } from '../keymap'
 import { Field, Slider } from './controls'
 
@@ -33,15 +34,20 @@ interface Point {
 
 /**
  * What the tool on the picture and the panel share, kept in the page for the session: the mode, the brush's size as a
- * share of the picture's width, and what an object selection is doing, which the panel's footer shows.
+ * share of the picture's width, whether it takes away, and what an object selection is doing, which the panel's footer
+ * shows.
  */
 interface MaskState {
   mode: MaskMode
   size: number
+  erase: boolean
   status: { text: string; bad: boolean } | null
 }
 
-let state: MaskState = { mode: 'brush', size: 0.06, status: null }
+/** The brush's sizes, as shares of the picture's width, and the step `[` and `]` change it by, as its slider does. */
+const BRUSH = { min: 0.01, max: 0.25, step: 0.01 }
+
+let state: MaskState = { mode: 'brush', size: 0.06, erase: false, status: null }
 const listeners = new Set<() => void>()
 function update(patch: Partial<MaskState>): void {
   state = { ...state, ...patch }
@@ -64,6 +70,16 @@ export function chooseMaskMode(mode: MaskMode, blocker?: string): void {
   if (mode === 'object' && blocker) update({ status: { text: blocker, bad: true } })
   else update({ mode, status: null })
 }
+
+/** Makes the brush one step smaller (-1) or larger (1), within its sizes. */
+export function resizeBrush(by: -1 | 1): void {
+  // Rounded to the step, so adding hundredths does not drift off the slider's marks.
+  const size = Math.round((state.size + by * BRUSH.step) / BRUSH.step) * BRUSH.step
+  update({ size: Math.min(BRUSH.max, Math.max(BRUSH.min, size)) })
+}
+
+/** Whether a press takes away: the 擦除 switch, turned the other way while Alt is held. */
+const subtracting = (alt: boolean): boolean => state.erase !== alt
 
 /**
  * Which pixels of a `width` × `height` picture a lasso along `path` (in its pixels) takes in, 1 for each: those whose
@@ -183,9 +199,15 @@ export function MaskTool({
   onMask(mask: string): void
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
-  const { mode, size } = useMaskTool()
+  const { mode, size, erase } = useMaskTool()
   const last = useRef<Point | null>(null)
   const [lasso, setLasso] = useState<{ path: Point[]; erase: boolean } | null>(null)
+  /** Where the pointer is over the picture, in its pixels, which the brush's outline follows; null off it. */
+  const [pointer, setPointer] = useState<Point | null>(null)
+  /** Alt was held as the pointer last moved, which turns 擦除 the other way: the brush's outline shows which way it paints. */
+  const [alt, setAlt] = useState(false)
+  /** The clicks of the object being selected, drawn on the picture; null once it ends. */
+  const [picked, setPicked] = useState<Pick<Selecting, 'points' | 'erase'> | null>(null)
   /**
    * The mask this tool stored last, which needs no drawing when it comes back as the step's, and the size the canvas was
    * drawn at: a canvas given another size is cleared, and has to be drawn again.
@@ -212,6 +234,7 @@ export function MaskTool({
     stored.current = mask
     drawn.current = size
     endObject(object, asked)
+    setPicked(null)
     const ctx = canvas.current?.getContext('2d', { willReadFrequently: true })
     if (!ctx) return
     ctx.fillStyle = '#000'
@@ -225,7 +248,10 @@ export function MaskTool({
       current = false
     }
   }, [mask, width, height])
-  useEffect(() => endObject(object, asked), [mode])
+  useEffect(() => {
+    endObject(object, asked)
+    setPicked(null)
+  }, [mode])
   // A step left with an answer on its way: the answer must not reach the footer of the step shown next.
   useEffect(() => () => endObject(object, asked), [])
 
@@ -246,7 +272,7 @@ export function MaskTool({
     const ctx = context()
     if (!ctx) return
     const p = at(e)
-    ctx.strokeStyle = e.altKey ? '#000' : '#fff'
+    ctx.strokeStyle = subtracting(e.altKey) ? '#000' : '#fff'
     ctx.lineWidth = size * width
     ctx.lineCap = 'round'
     ctx.beginPath()
@@ -269,12 +295,14 @@ export function MaskTool({
     const ctx = context()
     if (!ctx) return
     const p = at(e)
-    const now = object.current ?? { points: [], erase: e.altKey, before: ctx.getImageData(0, 0, width, height) }
-    // `segment` finds the object at the points it includes. The object a first Alt-click takes away is the one under
-    // it, so in that object Alt-clicks include and plain clicks exclude.
-    const point = { x: Math.min(1, Math.max(0, p.x / width)), y: Math.min(1, Math.max(0, p.y / height)), include: e.altKey === now.erase }
+    const away = subtracting(e.altKey)
+    const now = object.current ?? { points: [], erase: away, before: ctx.getImageData(0, 0, width, height) }
+    // `segment` finds the object at the points it includes. The object a first click taking away takes away is the one
+    // under it, so in that object clicks taking away include and the others exclude.
+    const point = { x: Math.min(1, Math.max(0, p.x / width)), y: Math.min(1, Math.max(0, p.y / height)), include: away === now.erase }
     now.points = [...now.points, point]
     object.current = now
+    setPicked({ points: now.points, erase: now.erase })
     const n = ++asked.current
     update({ status: { text: '正在分析图片…', bad: false } })
     try {
@@ -287,7 +315,23 @@ export function MaskTool({
       if (n !== asked.current) return
       // The object stays as its last answer drew it; a click that found nothing is not one of its points.
       now.points = now.points.filter((q) => q !== point)
+      setPicked({ points: now.points, erase: now.erase })
       update({ status: { text: reason(error), bad: true } })
+    }
+  }
+
+  /**
+   * Ends the stroke or the lasso being drawn. What the brush painted shows already, so it is stored either way; a lasso
+   * cut short (`whole` false: the pointer was taken away, by a touch turning into a pinch say) takes in nothing.
+   */
+  const finish = (whole: boolean) => {
+    // A press that began elsewhere painted nothing here, so there is nothing to store.
+    if (mode === 'brush' && last.current) {
+      last.current = null
+      void save()
+    } else if (lasso) {
+      setLasso(null)
+      if (whole && fill(lasso)) void save()
     }
   }
 
@@ -303,32 +347,50 @@ export function MaskTool({
           return
         }
         endObject(object, asked)
+        setPicked(null)
         e.currentTarget.setPointerCapture(e.pointerId)
         if (mode === 'brush') paint(e)
-        else setLasso({ path: [at(e)], erase: e.altKey })
+        else setLasso({ path: [at(e)], erase: subtracting(e.altKey) })
       }}
       onPointerMove={(e) => {
+        if (mode === 'brush') setPointer(at(e))
+        setAlt(e.altKey)
         if (e.buttons !== 1) return
         if (mode === 'brush') paint(e)
         else if (lasso) setLasso({ ...lasso, path: [...lasso.path, at(e)] })
       }}
-      onPointerUp={() => {
-        // A press that began elsewhere painted nothing here, so there is nothing to store.
-        if (mode === 'brush' && last.current) {
-          last.current = null
-          void save()
-        } else if (lasso) {
-          setLasso(null)
-          if (fill(lasso)) void save()
-        }
-      }}
+      onPointerLeave={() => setPointer(null)}
+      onPointerUp={() => finish(true)}
+      onPointerCancel={() => finish(false)}
     >
       <canvas ref={canvas} className="mask-paint" width={width} height={height} />
-      {lasso && (
-        <svg className="mask-lasso" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none">
-          <polygon points={lasso.path.map((p) => `${p.x},${p.y}`).join(' ')} vectorEffect="non-scaling-stroke" />
+      {(lasso || (mode === 'brush' && pointer)) && (
+        <svg
+          className={`mask-lasso${(lasso ? lasso.erase : erase !== alt) ? ' erase' : ''}`}
+          viewBox={`0 0 ${width} ${height}`}
+          preserveAspectRatio="none"
+        >
+          {lasso && <polygon points={lasso.path.map((p) => `${p.x},${p.y}`).join(' ')} vectorEffect="non-scaling-stroke" />}
+          {/* The brush's own size on the picture, so its outline grows and shrinks with the zoom as its strokes do. */}
+          {!lasso && pointer && (
+            <circle className="brush-outline" cx={pointer.x} cy={pointer.y} r={(size * width) / 2} vectorEffect="non-scaling-stroke" />
+          )}
         </svg>
       )}
+      {picked?.points.map((p, i) => {
+        // A click that takes away from the mask: an include in an object taken away, or an exclude in one added.
+        const away = p.include === picked.erase
+        return (
+          <span
+            key={i}
+            className={`mask-point${away ? ' away' : ''}`}
+            style={{ left: `${p.x * 100}%`, top: `${p.y * 100}%` }}
+            aria-hidden="true"
+          >
+            {away ? '−' : '+'}
+          </span>
+        )
+      })}
     </div>
   )
 }
@@ -363,7 +425,7 @@ export function MaskPanel({
   onMode(): void
   onChange(mask: string | null): void
 }) {
-  const { mode } = useMaskTool()
+  const { mode, erase } = useMaskTool()
   /** The `onChange` of the latest render: an inverted mask is stored after a wait, in which the step may change again. */
   const latest = useRef(onChange)
   latest.current = onChange
@@ -391,6 +453,15 @@ export function MaskPanel({
             </button>
           )
         })}
+        <button
+          className={`icon-button${erase ? ' on' : ''}`}
+          aria-label="擦除"
+          aria-pressed={erase}
+          data-tip="擦除（或按住 Alt）"
+          onClick={() => update({ erase: !erase })}
+        >
+          <Eraser />
+        </button>
       </div>
       {mode === 'brush' && <BrushSize />}
       <span className="links">
@@ -422,9 +493,9 @@ function BrushSize() {
     <Field label="笔刷大小">
       <Slider
         value={size}
-        min={0.01}
-        max={0.25}
-        step={0.01}
+        min={BRUSH.min}
+        max={BRUSH.max}
+        step={BRUSH.step}
         format={(v) => `${Math.round(v * 100)}%`}
         onCommit={(v) => update({ size: v })}
       />

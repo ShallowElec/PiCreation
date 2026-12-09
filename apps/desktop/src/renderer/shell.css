@@ -5492,6 +5492,45 @@ input.frame-name {
   stroke-dasharray: 5 4;
 }
 
+/* Taking away: red, the colour of what is lost, so a subtracting lasso or brush reads as such before it is let go. */
+.mask-lasso.erase polygon {
+  fill: oklch(0.65 0.2 25 / 0.16);
+  stroke: oklch(0.78 0.15 25);
+}
+
+.brush-outline {
+  fill: none;
+  stroke: oklch(0.97 0.01 85 / 0.9);
+  stroke-width: 1.5;
+}
+
+.mask-lasso.erase .brush-outline {
+  stroke: oklch(0.72 0.19 25);
+  stroke-dasharray: 4 3;
+}
+
+/* An object's clicks, at a fixed size on screen whatever the zoom: + adds, − takes away. */
+.mask-point {
+  position: absolute;
+  width: calc(16px * var(--inv));
+  height: calc(16px * var(--inv));
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: calc(13px * var(--inv));
+  font-weight: 600;
+  line-height: 1;
+  color: #fff;
+  background: oklch(0.62 0.17 150);
+  box-shadow: 0 0 0 calc(1.5px * var(--inv)) oklch(0.15 0 0 / 0.6);
+  pointer-events: none;
+}
+
+.mask-point.away {
+  background: oklch(0.6 0.2 25);
+}
+
 .mask-modes {
   position: relative;
   display: flex;

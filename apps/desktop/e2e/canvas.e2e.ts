@@ -709,6 +709,43 @@ test('each selection mode of a redraw step is chosen by a click on its own butto
   }
 })
 
+test('an object’s clicks are marked on the picture: + for each that adds, − for one that takes away', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    const { click, shade } = await objectMode(window)
+    await click(0.5, 0.5)
+    await click(0.2, 0.5)
+    await click(0.5, 0.5, true)
+    await expect.poll(() => shade(0.5, 0.5)).toBe(0)
+    await expect(window.locator('.mask-point')).toHaveText(['+', '+', '−'])
+  } finally {
+    await app.close()
+  }
+})
+
+test('the brush’s outline follows the pointer at the size it paints, and turns to the eraser’s while Alt is held', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await objectMode(window)
+    await window.locator('.step-panel').getByRole('button', { name: '画笔' }).click()
+    const tool = window.locator('.mask-tool')
+    const box = (await tool.boundingBox())!
+    await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    const outline = tool.locator('.brush-outline')
+    // The brush is 6% of the picture's width across, at whatever zoom the picture is shown.
+    await expect.poll(async () => Math.abs((await outline.boundingBox())!.width - box.width * 0.06)).toBeLessThan(1.5)
+    await expect(tool.locator('.mask-lasso.erase')).toHaveCount(0)
+    await window.keyboard.down('Alt')
+    await window.mouse.move(box.x + box.width / 3, box.y + box.height / 2)
+    await expect(tool.locator('.mask-lasso.erase .brush-outline')).toHaveCount(1)
+    await window.keyboard.up('Alt')
+  } finally {
+    await app.close()
+  }
+})
+
 test('inverting the mask while an object is being found drops the answer and stops saying the picture is being analysed', async () => {
   const app = await launch()
   try {

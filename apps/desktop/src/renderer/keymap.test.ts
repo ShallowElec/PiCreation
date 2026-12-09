@@ -90,6 +90,11 @@ describe('matchKey', () => {
     ['Shift+L on a mask step', press('L', { shiftKey: true }), on('canvas', 'selection', 'edit', 'mask'), 'maskLasso'],
     ['L on a mask step, which still likes the picture', press('l'), on('canvas', 'selection', 'edit', 'mask'), 'like'],
     ['O on a mask step', press('o'), on('canvas', 'selection', 'edit', 'mask'), 'maskObject'],
+    // The rail shows the mask tools' keys on any step: they choose or add a mask step.
+    ['O on a step without a mask', press('o'), on('canvas', 'selection', 'edit'), 'maskObject'],
+    ['Shift+L on a step without a mask, not 只看喜欢', press('L', { shiftKey: true }), on('canvas', 'selection', 'edit'), 'maskLasso'],
+    ['[ on a mask step, which sizes the brush', press('['), on('canvas', 'selection', 'edit', 'mask'), 'brushSmaller'],
+    ['] on a mask step', press(']'), on('canvas', 'selection', 'edit', 'mask'), 'brushLarger'],
     ["a plugin's key", press('J', { shiftKey: true }), on('canvas'), 'test.notes.addNote'],
   ])('matches each binding from its key event: %s', (_, event, contexts, command) => {
     expect(matchKey(event, contexts, NOTES)?.command).toBe(command)
@@ -99,7 +104,6 @@ describe('matchKey', () => {
     ['a layer digit outside the depth view', press('1'), on('canvas', 'selection')],
     ['L with nothing selected', press('l'), on('canvas')],
     ['] outside edit mode', press(']'), on('canvas', 'selection')],
-    ['O on a step without a mask', press('o'), on('canvas', 'selection', 'edit')],
     ['Delete in the depth view', press('Delete'), on('depth')],
     ['Delete in the library', press('Delete'), on('library')],
     ['N in review, which keeps the camera still', press('n'), on('review')],
@@ -109,6 +113,17 @@ describe('matchKey', () => {
     ["Mod+Enter on a viewer's page", press('Enter', MOD), viewing('canvas', 'selection')],
   ])('does not match a binding outside its context: %s', (_, event, contexts) => {
     expect(matchKey(event, contexts, NOTES)).toBeUndefined()
+  })
+
+  it.each([
+    ['Delete, which would delete it', press('Delete')],
+    ['Enter, which would open focus over it', press('Enter')],
+    ['R', press('r')],
+    ['Mod+D', press('d', MOD)],
+    ['Shift+T', press('T', { shiftKey: true })],
+    ['Mod+A', press('a', MOD)],
+  ])('runs no canvas command on the picture being edited: %s', (_, event) => {
+    expect(matchKey(event, on('canvas', 'selection', 'edit'), APP_KEYS)).toBeUndefined()
   })
 
   const binding = (command: string, when: string, priority?: number): KeyBinding => ({
@@ -135,12 +150,14 @@ describe('matchKey', () => {
     // Each chord of a binding, pressed in each mode its when names alongside the modes that rank the same, has to
     // reach that binding; another binding on the same chord there would take it from one of the two.
     const contexts = Object.keys(CONTEXT_PRIORITY)
+    const peersOf = (c: string) => contexts.filter((p) => CONTEXT_PRIORITY[p] === CONTEXT_PRIORITY[c])
     const shadowed = keymap.flatMap((b) =>
       b.keys.flatMap((chord) =>
         contexts
-          .filter((c) => b.when === undefined || when(b.when).keys.includes(c))
+          // A mode the binding names only to stay out of, as `!edit`, is not one where it has to be reached.
+          .filter((c) => b.when === undefined || (when(b.when).keys.includes(c) && when(b.when).test(on(...peersOf(c)))))
           .flatMap((c) => {
-            const peers = contexts.filter((p) => CONTEXT_PRIORITY[p] === CONTEXT_PRIORITY[c])
+            const peers = peersOf(c)
             const got = matchKey(pressing(chord), on(...peers), keymap)?.command
             return got === b.command ? [] : [`${b.command} ${chord} in ${c} → ${got}`]
           }),
