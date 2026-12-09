@@ -338,6 +338,13 @@ export const Stop = () => (
   </Icon>
 )
 
+/** An arrow up, as a chat's send button: hand the words over. */
+export const Send = () => (
+  <Icon>
+    <path d="M12 19V5M6 11l6-6 6 6" />
+  </Icon>
+)
+
 /** Line pictures up: a guide line and two bars against it, one icon per edge and middle. */
 const align = {
   left: 'M4 4v16M8 7h11M8 13h7',

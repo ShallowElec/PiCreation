@@ -2,9 +2,9 @@
  * The page's one place for the kernel's questions (`Ask`), and on a server for devices asking to join the person's
  * account (`joinAsk`): a card that unfolds out of the star in the corner, the
  * oldest question for this tab first, and folds back into it once answered here or anywhere else. While it is open
- * the canvas's keys rest; Enter gives the safe answer, which is never yes to something that cannot be taken back, and
- * Escape says no. A question about a picture first brings it into view and makes it flash, so it is answered knowing
- * which.
+ * the canvas's keys rest; Enter says yes to an ordinary question, only a click says yes to something that cannot be
+ * taken back, and Escape says no. A question about a picture first brings it into view and makes it flash, so it is
+ * answered knowing which.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { AskField, AskReply, PendingAsk } from '@picreation/kernel/shared/ask'
@@ -19,9 +19,12 @@ import { isTyping } from '../keys'
 import { holdModal } from '../modal'
 import { duration } from '../motion'
 import { useStore, type Store } from '../store'
+import { CountBadge } from '../ui/labels'
+import { Meter } from '../ui/meters'
 import { Details } from './Details'
 import {
   buttons,
+  COUNTDOWN,
   initialDrafts,
   keyAnswer,
   pageAsks,
@@ -65,7 +68,7 @@ export function AskCard({ store, navigation, onShown }: { store: Store; navigati
     <Card
       key={current.id}
       ask={current}
-      count={shown.length > 1 ? `1/${shown.length}` : null}
+      waiting={shown.length}
       closing={!ask}
       onAnswered={(id) => setAnswered((a) => new Set(a).add(id))}
       onGone={gone}
@@ -75,13 +78,14 @@ export function AskCard({ store, navigation, onShown }: { store: Store; navigati
 
 function Card({
   ask,
-  count,
+  waiting,
   closing,
   onAnswered,
   onGone,
 }: {
   ask: PendingAsk
-  count: string | null
+  /** The questions waiting for this tab, this one included. */
+  waiting: number
   closing: boolean
   onAnswered(id: string): void
   onGone(): void
@@ -92,6 +96,8 @@ function Card({
   const [drafts, setDrafts] = useState(() => initialDrafts(fields))
   const [error, setError] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
+  // Enter was pressed where only a click answers.
+  const [clickOnly, setClickOnly] = useState(false)
   const [now, setNow] = useState(() => Date.now())
   const safe = safeChoice(ask)
 
@@ -169,7 +175,8 @@ function Card({
       // Kept from the button too, which would otherwise answer as itself.
       e.preventDefault()
       e.stopImmediatePropagation()
-      if (result) answer(result)
+      if (result === 'click') setClickOnly(true)
+      else if (result) answer(result)
     }
     window.addEventListener('keydown', key, true)
     return () => window.removeEventListener('keydown', key, true)
@@ -180,7 +187,11 @@ function Card({
     <div ref={card} className="flyout ask" role="alertdialog" aria-label={ask.title} inert={closing}>
       <header className="ask-head">
         <span className="quiet">{ask.origin.label}</span>
-        {count && <span className="quiet">{count}</span>}
+        {waiting > 1 && (
+          <span data-tip={`${waiting} 个询问等待回答`}>
+            <CountBadge count={waiting} />
+          </span>
+        )}
       </header>
       <h3>{ask.title}</h3>
       {ask.message && <p className="ask-text">{ask.message}</p>}
@@ -197,8 +208,16 @@ function Card({
         />
       ))}
       {error && <p className="bad">{error}</p>}
+      {clickOnly && <p className="quiet">这项操作无法撤销，请点按钮确认</p>}
       <footer className="ask-foot">
-        <span className="quiet">{left !== null && `还剩 ${left} 秒`}</span>
+        <span className="ask-countdown quiet">
+          {left !== null && (
+            <>
+              还剩 {left} 秒
+              <Meter value={left} max={COUNTDOWN} />
+            </>
+          )}
+        </span>
         <span className="ask-buttons">
           {buttons(ask).map((b) => (
             <button
@@ -209,6 +228,7 @@ function Card({
               onClick={() => answer(b.choice)}
             >
               {b.label}
+              {b.key && <kbd aria-hidden="true">{b.key}</kbd>}
             </button>
           ))}
         </span>

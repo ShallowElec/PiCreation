@@ -566,6 +566,7 @@ export class AgentService {
       this.#turns.delete(turn)
       if (conversation.running === running) delete conversation.running
     }
+    const changes = session.bus.turnChanges(turn)
     const receipt: Ended = {
       turn,
       account: running.account,
@@ -574,7 +575,8 @@ export class AgentService {
       at: Date.now(),
       ...ended,
       // Taken as the turn ends, so undoing the turn afterwards leaves the receipt saying what the turn did.
-      counts: nodeCounts(session.bus.turnChanges(turn), session.bus.document),
+      counts: nodeCounts(changes, session.bus.document),
+      wrote: changes.length > 0,
     }
     this.#ended.set(session, [receipt, ...(this.#ended.get(session) ?? [])].slice(0, RECEIPTS))
     this.#changed()

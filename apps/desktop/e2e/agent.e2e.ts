@@ -66,3 +66,28 @@ test('what the agent made is in sight and clear of its receipt, and Escape on th
     await app.close()
   }
 })
+
+test('a turn running with the line closed marks the rail’s Agent item with what it does', async () => {
+  const app = await launch(undefined, FAKE_AGENT)
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await window.keyboard.press('/')
+    const line = window.getByRole('textbox', { name: '让 Agent 做' })
+    // The fake agent holds a turn asked this until it is stopped.
+    await line.fill('等到停止')
+    await line.press('Enter')
+    await expect(window.getByRole('button', { name: '停止' })).toBeVisible()
+    await line.press('Escape')
+    await expect(line).toHaveCount(0)
+
+    const item = window.getByRole('navigation', { name: '工具' }).getByRole('button', { name: /^Agent 正在做：/ })
+    await expect(item.locator('.mark.busy')).toBeVisible()
+    await item.click()
+    await window.getByRole('button', { name: '停止' }).click()
+    await expect(window.getByRole('status', { name: 'Agent 这一轮的结果' })).toContainText('已停止')
+    await expect(window.locator('.rail .mark.busy')).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})

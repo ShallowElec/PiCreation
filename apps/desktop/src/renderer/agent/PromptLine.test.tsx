@@ -1,0 +1,75 @@
+import type { Receipt } from '@picreation/kernel/shared/agent'
+import type { Session } from '@picreation/kernel/shared/api'
+import { createRef } from 'react'
+import { expect, it, vi } from 'vitest'
+import { api } from '../bridge'
+import { mount } from '../fakeDom'
+import { Store } from '../store'
+import { PromptLine } from './PromptLine'
+
+// The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
+// the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
+vi.hoisted(() => {
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+})
+
+const FIELD = '让 Agent 做'
+
+/** The open line of a page with a provider logged in, whose one prompt went to a turn that ended with `receipt`. */
+function line(receipt?: Partial<Receipt>) {
+  const session = { document: { nodes: {}, edges: {} }, runs: [], plugins: { plugins: [] }, principal: { scopes: ['view', 'edit'] } }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const ended: Receipt = {
+    turn: 't1',
+    label: 'Agent：雾中灯塔',
+    at: 0,
+    outcome: 'done',
+    reply: '',
+    entries: [],
+    total: [],
+    counts: { created: 0, changed: 0, generated: 0 },
+    wrote: false,
+    ...receipt,
+  }
+  store.set({
+    agent: { providers: [{ loggedIn: 'api_key' }], running: [], receipts: receipt ? [ended] : [] } as never,
+    agentPrompts: receipt ? [{ turn: 't1', text: '雾中灯塔' }] : [],
+  })
+  const shown = mount(<PromptLine store={store} open close={() => undefined} field={createRef()} covered={false} />)
+  return { store, shown }
+}
+
+it('sends a prompt once when Enter is pressed again before the agent has taken it', async () => {
+  const prompt = vi.spyOn(api, 'agentPrompt').mockReturnValue(new Promise(() => undefined))
+  const { shown } = line()
+  await shown.type(FIELD, '雾中灯塔')
+  await shown.press(FIELD, 'Enter')
+  await shown.press(FIELD, 'Enter')
+  expect(prompt).toHaveBeenCalledExactlyOnceWith('雾中灯塔')
+})
+
+it.each<[string, Partial<Receipt>, string[]]>([
+  ['a turn that changed nothing offers no undo', {}, []],
+  ['a turn that made a picture can be undone', { counts: { created: 1, changed: 0, generated: 0 }, wrote: true }, ['撤销这一轮']],
+  ['a turn that only deleted a picture can be undone', { wrote: true }, ['撤销这一轮']],
+  ['a turn that reached its cap leads to the cap', { outcome: 'capped' }, ['调整上限']],
+  ['a turn that failed can be asked again', { outcome: 'error' }, ['重试']],
+])('the receipt: %s', (_, receipt, offered) => {
+  const { shown } = line(receipt)
+  expect(shown.said().filter((name) => ['撤销这一轮', '调整上限', '重试'].includes(name))).toEqual(offered)
+})
+
+it('调整上限 opens the Agent settings at the turn cap', async () => {
+  const { store, shown } = line({ outcome: 'capped' })
+  await shown.click('调整上限')
+  expect(store.state.place).toMatchObject({ place: 'settings', section: 'agent', setting: 'turnCap' })
+})
+
+it('重试 asks the agent again in the failed turn’s words', async () => {
+  const prompt = vi.spyOn(api, 'agentPrompt').mockReturnValue(new Promise(() => undefined))
+  const { shown } = line({ outcome: 'error' })
+  await shown.click('重试')
+  expect(prompt).toHaveBeenCalledExactlyOnceWith('雾中灯塔')
+})

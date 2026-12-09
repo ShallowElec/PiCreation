@@ -104,7 +104,7 @@ const calls = (...tools: [string, Record<string, string>][]): FauxResponseStep =
 
 /**
  * A service over a project with fixture tools: `canvas_view` reads, `add_note` adds a note under the caller's turn,
- * `rename` renames a node in it, `generate` starts a run of a picture for it,
+ * `rename` renames a node in it, `remove` deletes one in it once the person agrees, `generate` starts a run of a picture for it,
  * `pay` puts 2 CNY for a run of the turn in the ledger, `ask_page` asks the turn's page as the spend gate does, without
  * the turn's signal, and `hold` waits for `release`, taking no signal as the spend gate's weighing does, then pays as
  * `pay` does. `reply` answers each question as it is asked; `use` opens another project in the first one's place.
@@ -172,6 +172,25 @@ async function setup(
       })
       if (!outcome.ok) throw new Error(outcome.message)
       return { text: 'renamed' }
+    },
+  })
+  registry.register({
+    name: 'remove',
+    title: '删除',
+    description: 'Deletes a node.',
+    effect: 'destructive',
+    input: z.object({ id: z.string() }),
+    source: 'builtin',
+    async run({ id }, ctx) {
+      const outcome = ctx.session.bus.execute({
+        command: 'node.delete',
+        args: { ids: [id] },
+        actor: ctx.actor,
+        grant: ctx.grant('node.delete'),
+        ...(ctx.turn === undefined ? {} : { turn: ctx.turn }),
+      })
+      if (!outcome.ok) throw new Error(outcome.message)
+      return { text: 'removed' }
     },
   })
   registry.register({
@@ -326,6 +345,17 @@ describe('AgentService', () => {
     const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
     expect((await receipt(turn)).counts).toEqual({ created: 1, changed: 0, generated: 0 })
     expect(Object.keys(session.bus.document.nodes)).toEqual(['node-1'])
+  })
+
+  it.each<[string, FauxResponseStep[], boolean]>([
+    ['one that only deleted a node, which it counts nowhere, wrote', [calls(['remove', { id: 'node-1' }])], true],
+    ['one that only looked wrote nothing', [calls(['canvas_view', {}])], false],
+  ])('says on the receipt whether the turn has anything to undo: %s', async (_, steps, wrote) => {
+    const models = fauxAgentModels([...steps, fauxAssistantMessage('好')])
+    const { agent, session, receipt } = await setup({ models, reply: () => ({ action: 'accept', values: {} }) })
+    session.execute({ command: 'node.create', args: { type: 'note', position: { x: 0, y: 0 }, params: { name: '灯塔' } } }, undefined)
+    const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
+    expect(await receipt(turn)).toMatchObject({ counts: { created: 0, changed: 0 }, wrote })
   })
 
   it("acts on a server as the asking person's own agent, putting what it spends down to their account", async () => {

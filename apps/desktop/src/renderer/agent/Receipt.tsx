@@ -1,8 +1,9 @@
 /**
  * A turn's receipt, above the prompt line: how the turn ended and what it spent, how many pictures it made and
- * changed, the model's last reply, 撤销这一轮, and 明细, which unfolds the turn's actions upward as the ledger has them,
- * each with what it was done to and what it cost. Below the turn's line, each provider plugin an agent wrote that needs
- * repair, with 让 Agent 修复.
+ * changed, the model's last reply, 撤销这一轮 when it changed anything, the way on from how it ended (调整上限 for one
+ * that reached its cap, 重试 for one that failed), and 明细, which unfolds the turn's actions upward as the ledger has
+ * them, each with what it was done to and what it cost. Below the turn's line, each provider plugin an agent wrote that
+ * needs repair, with 让 Agent 修复.
  */
 import { useState } from 'react'
 import type { Receipt, ReceiptEntry } from '@picreation/kernel/shared/agent'
@@ -60,6 +61,7 @@ export function ReceiptCard({
   receipt,
   undone,
   onUndo,
+  onRetry,
   onDismiss,
 }: {
   store: Store
@@ -67,6 +69,8 @@ export function ReceiptCard({
   /** The turn was taken back from here already. */
   undone: boolean
   onUndo(): void
+  /** Asks again what the turn was asked; absent where the words are not this page's to send again. */
+  onRetry?: (() => void) | undefined
   onDismiss(): void
 }) {
   const [details, setDetails] = useState(false)
@@ -75,15 +79,18 @@ export function ReceiptCard({
   const failing = plugins.flatMap((p): Failing[] => (p.repair ? [{ ...p, repair: p.repair }] : []))
   const name = (id: string) => readImage(doc.nodes[id])?.name ?? '已删除的图'
   const line = receiptLine(receipt)
+  const counts = receiptCounts(receipt.counts)
   return (
     <div className="flyout receipt" role="status" aria-label="Agent 这一轮的结果">
       {details && (
         <ul className="receipt-entries">
           {receipt.entries.map((e, i) => (
             <li key={i}>
-              <span>
+              <span className="receipt-entry">
                 {e.title}
-                {e.targets?.length ? <small className="quiet"> · {e.targets.map(name).join('、')}</small> : null}
+                {e.targets?.map((target, j) => (
+                  <Chip key={j}>{name(target)}</Chip>
+                ))}
               </span>
               <span className="quiet">{entryCost(e)}</span>
             </li>
@@ -93,7 +100,7 @@ export function ReceiptCard({
       <p className={`receipt-line receipt-summary${receipt.outcome === 'done' ? '' : ' bad'}`}>
         <Status tone={TONE[receipt.outcome]}>{line.outcome}</Status>
         {line.cost && <Chip tone="warn">{line.cost}</Chip>}
-        {receiptCounts(receipt.counts).map(([label, count]) => (
+        {counts.map(([label, count]) => (
           <Chip key={label}>
             {label}
             <CountBadge count={count} />
@@ -108,9 +115,21 @@ export function ReceiptCard({
         </p>
       ))}
       <footer className="receipt-foot">
-        <button className="link" disabled={undone} onClick={onUndo}>
-          {undone ? '已撤销这一轮' : '撤销这一轮'}
-        </button>
+        {receipt.wrote && (
+          <button className="link" disabled={undone} onClick={onUndo}>
+            {undone ? '已撤销这一轮' : '撤销这一轮'}
+          </button>
+        )}
+        {receipt.outcome === 'capped' && (
+          <button className="link" onClick={() => store.set({ place: { ...placeAt('agent'), setting: 'turnCap' } })}>
+            调整上限
+          </button>
+        )}
+        {receipt.outcome === 'error' && onRetry && (
+          <button className="link" onClick={onRetry}>
+            重试
+          </button>
+        )}
         {receipt.entries.length > 0 && (
           <button className="link" aria-expanded={details} onClick={() => setDetails(!details)}>
             明细
