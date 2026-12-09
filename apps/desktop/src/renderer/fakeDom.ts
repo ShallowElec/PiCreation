@@ -10,7 +10,7 @@ import { createRoot } from 'react-dom/client'
 import { vi } from 'vitest'
 
 /** The element `focus` was last called on. */
-let focused: FakeNode | null = null
+const keyboard: { focused: FakeNode | null } = { focused: null }
 
 class FakeNode {
   childNodes: FakeNode[] = []
@@ -98,7 +98,7 @@ class FakeNode {
   // The keyboard's focus goes where React or the page puts it, as on a field with `autoFocus` or a list a page focuses
   // itself, and only there: a click moves no focus. A key a test presses (`key`) goes to it.
   focus = () => {
-    focused = this
+    keyboard.focused = this
   }
   getContext = () => new Proxy({}, { get: () => () => undefined })
   toBlob(done: (blob: Blob) => void) {
@@ -110,7 +110,7 @@ class FakeNode {
 export function mount(first: ReactNode) {
   // The body holds what opens in the window's top layer, such as a chip's menu, beside the page.
   const body = new FakeNode('BODY')
-  focused = null
+  keyboard.focused = null
   vi.stubGlobal('document', {
     body,
     createElement: (tag: string) => new FakeNode(tag.toUpperCase()),
@@ -216,6 +216,7 @@ export function mount(first: ReactNode) {
    */
   const key = (key: string) =>
     act(async () => {
+      const { focused } = keyboard
       const target = focused && elements().includes(focused) ? focused : undefined
       if (!target) throw new Error(`Nothing has the focus to hear ${key}`)
       send({ type: 'keydown', target, key, timeStamp: 0, preventDefault: () => undefined })
