@@ -57,6 +57,7 @@ function canvas(steps: StepKinds = new Map(), selected: { root: HTMLDivElement }
       preferences: { depthView: true },
       document: { nodes: { p: node }, edges: {} },
       rev: 0,
+      backend: { models: [], backends: [] },
     } as unknown as Session,
     { state: 'idle' },
   )
@@ -160,6 +161,27 @@ it('the tool rail’s 裁剪, on a picture with no step that crops, adds the one
     chosen: true,
     asked: null,
     tool: 'edit',
+  })
+})
+
+it.each([
+  ['O, while no backend can find objects', 'object', []],
+  ['B, while no backend can run a step that masks', 'brush', ['inpaint']],
+] as const)('a rail tool’s key asks as its disabled button would, and adds no step: %s', (_, tool, needs) => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const inpaint = {
+    plugin: 'test.steps',
+    id: 'inpaint',
+    enabled: true,
+    data: { version: 1, media: ['image'], needs, defaults: {}, settings: { mask: { type: 'mask' } } },
+  }
+  const { store, modes, editing } = canvas(new Map([['test.steps:inpaint', inpaint as unknown as Contribution<'editSteps'>]]))
+  act(() => void modes().enterEdit('p'))
+  act(() => store.set({ pickTool: { tool } }))
+  expect({ sent: execute.mock.calls.length, step: editing()?.step, tool: store.state.tool }).toEqual({
+    sent: 0,
+    step: null,
+    tool: 'select',
   })
 })
 

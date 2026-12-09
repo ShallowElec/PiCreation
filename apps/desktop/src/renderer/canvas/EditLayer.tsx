@@ -135,8 +135,7 @@ export const kindsFor = (p: ImageParams, tool: RailTool, kinds: StepKinds) =>
  * The step of picture `p` that the rail's `tool` works on: the chosen step (`chosen`) when its tool is that one, else
  * the last step whose tool it is, else a new step to add: of kind `kind` when given, else of the one kind turned on
  * whose tool it is that a backend of `backend` can run. Several such kinds are offered to choose from, as no one of
- * them is what the tool means; null when none. When none can run it adds the first such kind, which only happens where
- * `railBlocker` already shows the tool unavailable.
+ * them is what the tool means; null when none.
  */
 export function stepForTool(
   p: ImageParams,
@@ -158,7 +157,7 @@ export function stepForTool(
   const unable = availability(offering, backend)
   const able = offering.filter((c) => !unable.has(stepKind(c.plugin, c.id)))
   if (able.length > 1) return { offer: offering }
-  const first = able[0] ?? offering[0]
+  const first = able[0]
   return first ? { add: first } : null
 }
 
