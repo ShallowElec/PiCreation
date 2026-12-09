@@ -1,3 +1,4 @@
+import type { Session } from '@picreation/kernel/shared/api'
 import type { ServersState } from '../../../shared/shell'
 import { expect, it, vi } from 'vitest'
 
@@ -12,7 +13,10 @@ vi.hoisted(() => {
 
 const { api } = await import('../../bridge')
 const { mount } = await import('../../fakeDom')
+const { Store } = await import('../../store')
 const { ServersPlace } = await import('./Servers')
+
+const store = new Store({ runs: [], principal: { scopes: [] } } as unknown as Session, { state: 'idle' })
 
 it('通过 SSH reads the host keys only of a command the kernel can read, and says why it cannot', async () => {
   vi.spyOn(api, 'machineParse').mockImplementation((command) =>
@@ -20,7 +24,7 @@ it('通过 SSH reads the host keys only of a command the kernel can read, and sa
       ? Promise.reject(new Error('缺少用户名，应该像 root@主机'))
       : Promise.resolve({ host: 'gpu.example.com', port: 22, user: 'root' }),
   )
-  const shown = mount(<ServersPlace />)
+  const shown = mount(<ServersPlace store={store} />)
   await shown.settle()
   await shown.click('通过 SSH')
   const reading = () => shown.tagged('button').find((b) => b.class === 'pill primary')
@@ -33,7 +37,7 @@ it('通过 SSH reads the host keys only of a command the kernel can read, and sa
 })
 
 it('names 本机 once, with 当前 while the window is on it', async () => {
-  const shown = mount(<ServersPlace />)
+  const shown = mount(<ServersPlace store={store} />)
   await shown.settle()
   expect(shown.text()).toContain('本机当前')
   expect(shown.text()).not.toContain('这台电脑')

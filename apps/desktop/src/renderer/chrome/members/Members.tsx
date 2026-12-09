@@ -5,15 +5,15 @@
  * downloads members asked for (`Requests`). Who they are comes from the gateway (`members.list`); their time and jobs
  * from the worker, through the project's kernel (`onWorker`), and stay out when it cannot be reached.
  */
-import { useEffect, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { Cost } from '@picreation/plugin-api'
 import { OWNER, type QueuedJob, type UsageTotal } from '@picreation/kernel/shared/calls/worker'
-import type { InviteInfo, MemberInfo, SharedProject } from '@picreation/kernel/shared/gateway'
+import type { InviteInfo, MemberInfo } from '@picreation/kernel/shared/gateway'
 import { money } from '@picreation/kernel/shared/image'
 import * as act from '../../actions'
 import { reason } from '../../actions/commands'
 import { gateway, onGateway, onGatewayOpen } from '../../gateway'
-import { Again, IconButton, Play, Trash, Undo } from '../../icons'
+import { Again, IconButton, Off, Play, Trash, Undo } from '../../icons'
 import { isEnter } from '../../keys'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
@@ -36,15 +36,16 @@ const hueOf = (id: string) => Number.parseInt(id.slice(0, 4), 16) % 360 || 0
 /** The worker's accounts that are person `m`'s: their own, and for the owner the worker's admin, their desktop's. */
 const accountsOf = (m: MemberInfo) => (m.role === 'owner' ? [m.id, OWNER.id] : [m.id])
 
-const gpuTime = (seconds: number) => (seconds < 60 ? '不到 1 分' : timeLeft(seconds))
+/** GPU time in words: none is 0 分, a few seconds 不到 1 分, as a month's total is read in minutes. */
+export const gpuTime = (seconds: number) => (seconds <= 0 ? '0 分' : seconds < 60 ? '不到 1 分' : timeLeft(seconds))
 
 export function Members({ store }: { store: Store }) {
   const server = useStore(store, (s) => s.server?.name ?? '')
-  const [members, setMembers] = useState<MemberInfo[] | null>(null)
+  const [members, setMembers] = useState<MemberInfo[] | string | null>(null)
   const [use, setUse] = useState<WorkerUse | string | null>(null)
   const [invite, setInvite] = useState<{ name: string; made: InviteInfo } | null>(null)
+  const read = useCallback(() => void gateway['members.list']().then(setMembers, (error: unknown) => setMembers(reason(error))), [])
   useEffect(() => {
-    const read = () => void gateway['members.list']().then(setMembers, act.failed)
     const stops = [onGateway('members', setMembers), onGatewayOpen(read)]
     read()
     const now = new Date()
@@ -54,8 +55,16 @@ export function Members({ store }: { store: Store }) {
       (error: unknown) => setUse(reason(error)),
     )
     return () => stops.forEach((stop) => stop())
-  }, [])
-  if (!members) return null
+  }, [read])
+  if (members === null) return <p className="settings-text">正在读取成员…</p>
+  if (typeof members === 'string')
+    return (
+      <Foot text={`无法读取成员：${members}`} bad>
+        <button className="link" onClick={read}>
+          重试
+        </button>
+      </Foot>
+    )
   const reinvite = (m: MemberInfo) => void gateway['members.reinvite'](m.id).then((made) => setInvite({ name: m.name, made }), act.failed)
   const archived = members.filter((m) => m.archived)
   return (
@@ -108,31 +117,49 @@ export function Members({ store }: { store: Store }) {
 }
 
 /**
- * What the owner does to member `m`: invite them again, disable or enable them, and delete them, which first lists the
- * projects of theirs others lose with them, as a deleted person's projects are no one's to open.
+ * What the owner does to member `m`: invite them again, disable or enable them, and delete them. Each of the three that
+ * takes something away asks first, in the row, saying what goes: deleting lists the projects of theirs others lose with
+ * them, as a deleted person's projects are no one's to open.
  */
 function MemberActions({ m, onReinvite }: { m: MemberInfo; onReinvite(): void }) {
-  const [losing, setLosing] = useState<SharedProject[] | null>(null)
-  const deleting = () => void gateway['members.deletePreview'](m.id).then(setLosing, act.failed)
-  if (losing)
+  const [asking, setAsking] = useState<{ text: string; action: string; yes(): Promise<unknown> } | null>(null)
+  const deleting = () =>
+    void gateway['members.deletePreview'](m.id).then(
+      (losing) =>
+        setAsking({
+          text: losing.length
+            ? `删除后，${losing.map((p) => `${p.members.map((x) => x.name).join('、')} 不能再打开「${p.name}」`).join('；')}。`
+            : `删除后，${m.name} 的文件夹移到归档，可以恢复。`,
+          action: '确认删除',
+          yes: () => gateway['members.delete'](m.id),
+        }),
+      act.failed,
+    )
+  if (asking)
     return (
       <span className="links">
-        <span className="quiet-inline">
-          {losing.length
-            ? `删除后，${losing.map((p) => `${p.members.map((x) => x.name).join('、')} 不能再打开「${p.name}」`).join('；')}。`
-            : `删除后，${m.name} 的文件夹移到归档，可以恢复。`}
-        </span>
-        <button className="link bad" onClick={() => void gateway['members.delete'](m.id).then(() => setLosing(null), act.failed)}>
-          确认删除
+        <span className="quiet-inline">{asking.text}</span>
+        <button className="link bad" onClick={() => void asking.yes().then(() => setAsking(null), act.failed)}>
+          {asking.action}
         </button>
-        <button className="link quiet-link" onClick={() => setLosing(null)}>
+        <button className="link quiet-link" onClick={() => setAsking(null)}>
           取消
         </button>
       </span>
     )
   return (
     <span className="links">
-      <IconButton label="重新邀请：旧的邀请随即失效" small onClick={onReinvite}>
+      <IconButton
+        label="重新邀请"
+        small
+        onClick={() =>
+          setAsking({
+            text: `${m.name} 之前的邀请随即失效。`,
+            action: '重新邀请',
+            yes: async () => onReinvite(),
+          })
+        }
+      >
         <Again />
       </IconButton>
       {m.disabled ? (
@@ -141,11 +168,17 @@ function MemberActions({ m, onReinvite }: { m: MemberInfo; onReinvite(): void })
         </IconButton>
       ) : (
         <IconButton
-          label="停用：退出设备，取消排队任务，保留文件"
+          label="停用"
           small
-          onClick={() => void gateway['members.disable'](m.id).catch(act.failed)}
+          onClick={() =>
+            setAsking({
+              text: `停用后，${m.name} 的设备全部退出，排队的任务被取消，文件保留。`,
+              action: '停用',
+              yes: () => gateway['members.disable'](m.id),
+            })
+          }
         >
-          <Play playing />
+          <Off />
         </IconButton>
       )}
       <IconButton label="删除：停用，并把文件夹移到归档" small onClick={deleting}>
@@ -237,6 +270,11 @@ function Invite({
 }) {
   const [name, setName] = useState('')
   const [spki, setSpki] = useState<string | null>(null)
+  // A new invite shows at the page's end, which may be below what the person was looking at, as 重新邀请 is.
+  const made = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (shown) made.current?.scrollIntoView({ block: 'nearest' })
+  }, [shown])
   useEffect(() => {
     void fetch('../../hello')
       .then((res) => res.json() as Promise<{ fingerprints?: { spki: string } }>)
@@ -282,7 +320,7 @@ function Invite({
           label={`给 ${shown.name} 的邀请`}
           note="只显示这一次，只能使用一次。"
           detail={
-            <span className="library-facts">
+            <span className="library-facts" ref={made}>
               <Stat label="链接" mono>
                 {link}
               </Stat>

@@ -82,3 +82,17 @@ it('signs this desktop in as the owner of a server it is not signed in to, with 
   expect(shell.addSsh).toHaveBeenCalledExactlyOnceWith(INVITE, LOGIN)
   expect(shown.text()).toContain('已登录')
 })
+
+it('opens a billed machine only once the person confirmed its billing cannot change after, saying why until then', async () => {
+  const serve = vi.spyOn(api, 'machineServe').mockReturnValue(new Promise(() => undefined))
+  const transport = { kind: 'ssh', host: 'gpu.example', port: 22, user: 'root', dataDir: '/data' } as const
+  const shown = mount(<MachineServer m={{ ...SERVED, transport, billed: true }} />)
+  await shown.settle()
+  await shown.click('开放给多人使用')
+  await shown.click('开放')
+  expect(serve).not.toHaveBeenCalled()
+  expect(shown.text()).toContain('确认计费设置后才能开放')
+  await shown.click('开放后不再更改计费设置')
+  await shown.click('开放')
+  expect(serve).toHaveBeenCalledOnce()
+})

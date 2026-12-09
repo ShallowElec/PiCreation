@@ -5,10 +5,12 @@
  * read again every few seconds while shown.
  */
 import { useCallback, useEffect, useState } from 'react'
-import type { JobList } from '@picreation/kernel/shared/calls/worker'
+import { OWNER, type JobList, type QueuedJob } from '@picreation/kernel/shared/calls/worker'
 import * as act from '../../actions'
 import { reason } from '../../actions/commands'
 import { Close, IconButton } from '../../icons'
+import { modelTitle } from '../../labels'
+import { useStore, type Store } from '../../store'
 import { Chip, CountBadge, Status } from '../../ui/labels'
 import { Foot, Group, Row } from '../settings/primitives'
 import { onWorker } from './worker'
@@ -17,8 +19,13 @@ const EVERY_MS = 5000
 
 const KINDS = { image: '图片', video: '视频', audio: '音频' } as const
 
-export function Queue() {
+export function Queue({ store }: { store: Store }) {
+  const backend = useStore(store, (s) => s.backend)
+  const library = useStore(store, (s) => s.models.models)
+  const me = useStore(store, (s) => s.principal.account)
   const [list, setList] = useState<JobList | string | null>(null)
+  // The job whose cancelling is being asked about: someone else's, running, whose work so far is lost with it.
+  const [asking, setAsking] = useState<string | null>(null)
   const read = useCallback(
     () =>
       onWorker('jobsList').then(
@@ -32,13 +39,16 @@ export function Queue() {
     const timer = setInterval(() => void read(), EVERY_MS)
     return () => clearInterval(timer)
   }, [read])
-  if (list === null) return null
+  if (list === null) return <p className="settings-text">正在读取队列…</p>
   if (typeof list === 'string')
     return (
-      <Foot text={list} bad>
-        {null}
+      <Foot text={`无法读取队列：${list}`} bad>
+        <button className="link" onClick={() => void read()}>
+          重试
+        </button>
       </Foot>
     )
+  const theirs = (job: QueuedJob) => job.account.id !== OWNER.id && job.account.id !== me
   const after = (done: Promise<unknown>) => void done.then(read, act.failed)
   const queue = list.queue ?? []
   return (
@@ -72,11 +82,33 @@ export function Queue() {
                       </>
                     )}
                   </span>
-                  <small className="ui-mono">{job.model}</small>
+                  <small>{modelTitle(backend, library, { model: job.model, refs: [] })}</small>
                 </div>
-                <IconButton label="取消任务" small onClick={() => after(onWorker('jobsCancel', job.id))}>
-                  <Close />
-                </IconButton>
+                {asking === job.id ? (
+                  <span className="links">
+                    <span className="quiet-inline">{job.account.name} 的任务正在生成，取消后已生成的部分作废。</span>
+                    <button
+                      className="link bad"
+                      onClick={() => {
+                        setAsking(null)
+                        after(onWorker('jobsCancel', job.id))
+                      }}
+                    >
+                      取消任务
+                    </button>
+                    <button className="link quiet-link" onClick={() => setAsking(null)}>
+                      保留
+                    </button>
+                  </span>
+                ) : (
+                  <IconButton
+                    label="取消任务"
+                    small
+                    onClick={() => (job.state === 'running' && theirs(job) ? setAsking(job.id) : after(onWorker('jobsCancel', job.id)))}
+                  >
+                    <Close />
+                  </IconButton>
+                )}
               </li>
             ))}
           </ul>
