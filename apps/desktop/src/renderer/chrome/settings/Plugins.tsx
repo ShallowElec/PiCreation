@@ -14,6 +14,7 @@ import { dateTime } from '../../labels'
 import { useEscapeBack } from '../../modal'
 import { PLACE_NAMES, placeAt, type Where } from '../../places/places'
 import { Slide } from '../../places/Slide'
+import { useStepIn } from '../../places/stepIn'
 import { Reveal } from '../Reveal'
 import { useStore, type State, type Store } from '../../store'
 import { toast } from '../../toast'
@@ -228,11 +229,15 @@ export function PluginsPlace({ store, where, sections }: { store: Store; where: 
   )
 }
 
-/** The way back to the lists from a page a step in, which Escape takes too before it leaves the place. */
+/**
+ * The way back to the lists from a page a step in, which Escape takes too before it leaves the place, to the row the
+ * page was opened from.
+ */
 function BackLink({ onClick }: { onClick(): void }) {
-  useEscapeBack('plugin-page', onClick)
+  const back = useStepIn(onClick)
+  useEscapeBack('plugin-page', back)
   return (
-    <button className="link place-up" onClick={onClick}>
+    <button className="link place-up" onClick={back}>
       <Back />
       全部插件
     </button>
@@ -462,7 +467,7 @@ function brought(
   return models.size ? [{ label: '可运行的模型', count: models.size, names: [] }, ...kinds] : kinds
 }
 
-/** One plugin's page: where it stands, its settings, what it brings, its programs and its version. */
+/** One plugin's page: where it stands, its settings, what it brings, its programs, and its version and where it is. */
 function PluginPage({
   store,
   plugin: p,
@@ -585,7 +590,7 @@ function PluginPage({
           ))}
         </Group>
       )}
-      <Group title="版本">
+      <Group title="关于">
         <UpdateRow store={store} plugin={p} update={update} />
         <Row label="标识">
           <span className="ui-mono">{p.id}</span>

@@ -145,6 +145,63 @@ test("Escape on a plugin's page goes back to the list, and only the next one lea
   }
 })
 
+test("Escape on a plugin's page opened low in the list goes back to the list where it was, that plugin's row in sight", async () => {
+  const app = await launchApp()
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    // Too short for the list, so the last plugin is reached by scrolling.
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1200, 480))
+    const list = await openPlugins(window)
+    const place = window.getByRole('region', { name: '插件' })
+    const last = list.locator('.plugin-open').last()
+    const name = await last.getAttribute('aria-label')
+    const top = await place.evaluate((el) => {
+      el.scrollTo({ top: el.scrollHeight })
+      return el.scrollTop
+    })
+    expect(top).toBeGreaterThan(100)
+    await last.click()
+    await expect(window.locator('.plugin-page').getByRole('heading', { level: 2, name: name ?? '' })).toBeVisible()
+    await window.keyboard.press('Escape')
+    await expect(window.locator('.plugin-page')).toHaveCount(0)
+    await expect.poll(() => place.evaluate((el) => el.scrollTop)).toBe(top)
+    await expect(list.getByRole('button', { name: name ?? '', exact: true })).toBeInViewport()
+  } finally {
+    await app.close()
+  }
+})
+
+test("a plugin's page opened low in the list slides in while the list leaves from where it showed, not from its top", async () => {
+  const app = await launchApp()
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1200, 480))
+    const list = await openPlugins(window)
+    const place = window.getByRole('region', { name: '插件' })
+    const last = list.locator('.plugin-open').last()
+    const top = await place.evaluate((el) => {
+      el.scrollTo({ top: el.scrollHeight })
+      return el.scrollTop
+    })
+    expect(top).toBeGreaterThan(100)
+    const shows = await last.evaluate((el) => el.getBoundingClientRect().top)
+    // Where the row is as the list's slide out starts: by then the place has scrolled to the page's top.
+    await window.evaluate(() => {
+      document.addEventListener('animationstart', (e) => {
+        const page = e.target instanceof Element && e.target.matches('.place-pages.across > .place-page.leaving') && e.target
+        const row = page && [...page.querySelectorAll('.plugin-open')].at(-1)
+        if (row && document.body.dataset.rowAt === undefined) document.body.dataset.rowAt = String(row.getBoundingClientRect().top)
+      })
+    })
+    await last.click()
+    await expect.poll(async () => Number(await window.evaluate(() => document.body.dataset.rowAt))).toBeCloseTo(shows, 0)
+  } finally {
+    await app.close()
+  }
+})
+
 test('a plugin component with hooks renders and calls its host', async () => {
   const { app, lines } = await launch(fixtures('plugins'))
   try {

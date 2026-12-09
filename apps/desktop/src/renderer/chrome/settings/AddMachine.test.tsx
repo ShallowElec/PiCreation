@@ -104,6 +104,13 @@ function adding() {
   return { shown, calls, command, trust, done, store }
 }
 
+it('asks whether the fingerprint matches the provider’s page only once it has been read', async () => {
+  const { shown, command } = adding()
+  expect(shown.text()).not.toContain('指纹和服务商页面上的一致')
+  await command(COMMAND)
+  expect(shown.text()).toContain('指纹和服务商页面上的一致')
+})
+
 it('Escape on 添加机器 goes back to 引擎与平台, as its ‹ does, and leaves the place to the next Escape', async () => {
   // Held as the place holds it while it shows (places/Stage.tsx).
   const place = holdModal('place')

@@ -1,9 +1,10 @@
 import type { Settings } from '@picreation/kernel/shared/api'
-import { canMake, placeOf, placesOf } from '@picreation/kernel/shared/image'
+import { canMake, defaultRecipe, placeOf, placesOf } from '@picreation/kernel/shared/image'
 import * as act from '../../actions'
 import { api } from '../../bridge'
-import { Choice } from '../../canvas/controls'
-import { needsText, tierName } from '../../labels'
+import { Chip as Picker, Choice } from '../../canvas/controls'
+import { ModelMenu, recipeRows } from '../../canvas/ModelPicker'
+import { modelTitle, needsText, tierName } from '../../labels'
 import { placeAt } from '../../places/places'
 import { useStore, type Store } from '../../store'
 import { Chip } from '../../ui/labels'
@@ -20,28 +21,49 @@ const SIZES: [number, number][] = [
 export function NewPictures({ store }: { store: Store }) {
   const settings = useStore(store, (s) => s.settings)
   const backend = useStore(store, (s) => s.backend)
+  const doc = useStore(store, (s) => s.doc)
+  const library = useStore(store, (s) => s.models.models)
+  const gpu = useStore(store, (s) => s.gpu)
   const save = (patch: Partial<Settings>) => act.saveSettings(store, patch)
   const model = backend.models.find((m) => m.id === settings.model)
-  // Each model once, however many backends offer it: where it runs is a choice of its own, as on the canvas.
-  const pictures = [...new Map(backend.models.filter((m) => canMake(backend, m.id, 'image')).map((m) => [m.id, m])).values()]
+  // What a new picture starts from, whose model is the default's, or the first offered while that one is not.
+  const recipe = defaultRecipe(settings, backend)
+  const pictures = backend.models.some((m) => canMake(backend, m.id, 'image'))
   const places = model ? placesOf(backend, model.id) : []
   const at = model && placeOf(backend, model.id)
   const where = backend.backends.find((b) => b.id === at)
   return (
     <Group title="默认参数">
       <Setting store={store} id="model">
-        {pictures.length ? (
-          <Choice
-            value={settings.model}
-            options={pictures.map((m) => ({ value: m.id, label: m.name }))}
-            onChange={(id) => {
-              const tiers = backend.models.find((m) => m.id === id)?.tiers ?? []
-              save({
-                model: id,
-                tier: tiers.includes(settings.tier) ? settings.tier : tiers.includes('high') ? 'high' : (tiers[0] ?? ''),
-              })
-            }}
-          />
+        {pictures ? (
+          // The canvas's own picker: the model a new picture gets in sight, the ones that cannot run folded away, and a
+          // search for a library of many.
+          <Picker label={modelTitle(backend, library, recipe)} title="新图片的模型">
+            {(close) => (
+              <ModelMenu
+                store={store}
+                doc={doc}
+                info={backend}
+                library={library}
+                gpu={gpu}
+                listed={recipeRows(backend, recipe, [])}
+                picked={recipe.model}
+                tier={settings.tier}
+                pick={(id) => {
+                  const tiers = backend.models.find((m) => m.id === id)?.tiers ?? []
+                  save({
+                    model: id,
+                    tier: tiers.includes(settings.tier) ? settings.tier : tiers.includes('high') ? 'high' : (tiers[0] ?? ''),
+                  })
+                }}
+                close={close}
+                onKeys={(plugin) => {
+                  close()
+                  store.set({ place: placeAt('engine', plugin) })
+                }}
+              />
+            )}
+          </Picker>
         ) : (
           <span className="quiet">暂无可用模型</span>
         )}

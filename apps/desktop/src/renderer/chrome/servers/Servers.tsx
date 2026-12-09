@@ -11,7 +11,7 @@ import type { ServerAdded, ServerProblem, Servers, ServerStatus, ServersState, S
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
-import { IconButton, Machine, Monitor, Terminal, Trash } from '../../icons'
+import { IconButton, Machine, Terminal, Trash } from '../../icons'
 import { backToLocal, servers } from '../../shell'
 import { useStore, type Store } from '../../store'
 import { toast } from '../../toast'
@@ -54,7 +54,8 @@ export function ServersPlace() {
   return servers ? <Places manage={servers} /> : null
 }
 
-const LOCAL = { label: '本机', note: '这台电脑上的项目', detail: <Chip icon={<Monitor size={14} />}>这台电脑</Chip> }
+/** This machine's own kernel, by one name: the page's sentence above says what working there means. */
+const LOCAL = { label: '本机' }
 
 /** On a server's page: the way back to 本机, as the servers and the accounts there are kept from the server. */
 function OnServer({ back }: { back: () => Promise<void> }) {

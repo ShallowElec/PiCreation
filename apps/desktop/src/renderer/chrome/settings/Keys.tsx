@@ -1,6 +1,6 @@
 import { useState, type KeyboardEvent } from 'react'
 import * as act from '../../actions'
-import { IconButton, Pencil } from '../../icons'
+import { IconButton, Lock, Pencil } from '../../icons'
 import { chordOf, chordText, holderOf, numbered, type KeyBinding } from '../../keymap'
 import { MOD } from '../../labels'
 import { EVERY_CONTEXT, useKeymap } from '../../registry'
@@ -106,7 +106,7 @@ export function Keys({ store }: { store: Store }) {
 
   return (
     <>
-      <div className="model-filter">
+      <div className="keys-filter">
         <SearchField label="搜索快捷键" placeholder="按名称或按键搜索" value={query} onChange={setQuery} />
       </div>
       {shown.length === 0 && <p className="settings-text">没有匹配「{query.trim()}」的快捷键。</p>}
@@ -115,6 +115,8 @@ export function Keys({ store }: { store: Store }) {
           {shortcuts.map((s) => {
             const b = s.binding
             const editing = b && recording?.command === b.command
+            // A row of keys by number, as 1 to 9 go to the views, keeps them: one per number, none to give another.
+            const fixed = b && numbered(b)
             return (
               <Row
                 key={s.label}
@@ -144,15 +146,28 @@ export function Keys({ store }: { store: Store }) {
                   </button>
                 ) : (
                   <span className="keycaps">
-                    {s.keys.map((k) => (
-                      <kbd key={k}>{k}</kbd>
-                    ))}
+                    {fixed ? (
+                      // Its first and last, as its label names the numbers between: nine caps would wrap under it.
+                      <>
+                        <kbd>{s.keys[0]}</kbd>–<kbd>{s.keys.at(-1)}</kbd>
+                      </>
+                    ) : (
+                      s.keys.map((k) => <kbd key={k}>{k}</kbd>)
+                    )}
                   </span>
                 )}
-                {mayChange && b && !numbered(b) && !editing && (
-                  <IconButton label={`更改「${s.label}」的快捷键`} small onClick={() => setRecording({ command: b.command })}>
-                    <Pencil />
-                  </IconButton>
+                {fixed ? (
+                  <span className="key-fixed" role="img" aria-label="固定按键" data-tip="固定按键">
+                    <Lock />
+                  </span>
+                ) : (
+                  mayChange &&
+                  b &&
+                  !editing && (
+                    <IconButton label={`更改「${s.label}」的快捷键`} small onClick={() => setRecording({ command: b.command })}>
+                      <Pencil />
+                    </IconButton>
+                  )
                 )}
               </Row>
             )

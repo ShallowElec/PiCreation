@@ -26,19 +26,16 @@ export function loginState(p: AgentProvider): { text: string; method?: string } 
   return { text: '未登录' }
 }
 
+/** Where a provider's login stands, as a state with its dot: logged in, under way, or not. */
 function LoginState({ p }: { p: AgentProvider }) {
   const { text, method } = loginState(p)
   return (
     <>
-      <span className={method ? 'ok' : 'quiet'}>{text}</span>
+      <Status tone={method ? 'ok' : p.login !== undefined ? 'info' : 'neutral'}>{text}</Status>
       {method && <Tag>{method}</Tag>}
     </>
   )
 }
-
-/** Who pays for a provider's requests. */
-const billingNote = (p: AgentProvider): string =>
-  p.billing === 'plan' ? `使用你的 ${p.name} 套餐，不另收费` : '按提供商的价格计费，花费计入项目'
 
 /** The login buttons of a provider, one per method it offers, each naming its method, so the list shows how each logs in. */
 export function loginButtons(p: AgentProvider): { type: AgentProvider['auth'][number]; label: string }[] {
@@ -112,7 +109,10 @@ export function Agent({ store }: { store: Store }) {
   const inUse = providerInUse(providers, prefs)
   return (
     <>
-      <Group title="模型提供商" note="登录信息加密保存在本机的数据文件夹中，不写入项目和偏好设置。">
+      <Group
+        title="模型提供商"
+        note="按提供商的价格计费，花费计入项目；标「套餐」的用你的套餐，不另收费。登录信息加密保存在本机的数据文件夹中，不写入项目和偏好设置。"
+      >
         {providers.length === 0 ? (
           <Row label="没有可用的提供商" note="提供登录的插件均已停用，可在「插件」中启用。" />
         ) : (
@@ -121,8 +121,9 @@ export function Agent({ store }: { store: Store }) {
               <SearchField label="搜索提供商" placeholder="搜索提供商" value={query} onChange={setQuery} />
             </div>
             {listedProviders(providers, query).map((p) => (
-              <Row key={p.id} label={p.name} note={billingNote(p)}>
+              <Row key={p.id} label={p.name}>
                 <span className="links">
+                  {p.billing === 'plan' && <Tag>套餐</Tag>}
                   <LoginState p={p} />
                   {p.login === undefined &&
                     (p.loggedIn !== null ? (

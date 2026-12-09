@@ -31,3 +31,10 @@ it('通过 SSH reads the host keys only of a command the kernel can read, and sa
   expect(shown.text()).not.toContain('缺少用户名')
   expect(reading()).not.toHaveProperty('disabled')
 })
+
+it('names 本机 once, with 当前 while the window is on it', async () => {
+  const shown = mount(<ServersPlace />)
+  await shown.settle()
+  expect(shown.text()).toContain('本机当前')
+  expect(shown.text()).not.toContain('这台电脑')
+})

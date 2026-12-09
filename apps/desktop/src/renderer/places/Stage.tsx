@@ -21,6 +21,7 @@ import { Tabs } from '../ui/inputs'
 import { CANVAS, PLACE_NAMES, sectionsAt, TABBED, type Away, type Where } from './places'
 import { skyShown } from './sky'
 import { Slide } from './Slide'
+import { PlaceScrollContext, type PlaceScroll } from './stepIn'
 
 /** How long, in ms, the slide to or from a place takes: a camera move across one window's width. */
 const SLIDE_MS = 480
@@ -157,6 +158,21 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
   const { list, current } = sectionsAt(where, sections)
   const root = useRef<HTMLElement>(null)
   const [modified, setModified] = useState(false)
+  // The place drawn last: a page a step in that opens as the window moves here from another place has no list of this
+  // one to go back to, and lands at the list's top.
+  const drawn = useRef(place)
+  useLayoutEffect(() => {
+    drawn.current = place
+  })
+  const scroll = useMemo<PlaceScroll>(
+    () => ({
+      top: () => (drawn.current === place ? (root.current?.scrollTop ?? 0) : 0),
+      to: (top) => {
+        root.current?.scrollTo({ top })
+      },
+    }),
+    [place],
+  )
   // The keys go to the place as it arrives, so the arrows and Page Down scroll it. Block bodies: Chrome's scrollTo
   // answers a promise, which React would take for the effect's cleanup.
   useEffect(() => {
@@ -219,76 +235,78 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
   const titled = list.length > 1 && !tabbed
   return (
     <section ref={root} className="place" data-place={place} aria-label={name} tabIndex={-1} inert={inert}>
-      <div className="place-column">
-        <header className="place-head">
-          <h1>{name}</h1>
-          {tabbed && (
-            <Tabs
-              label={name}
-              tabs={list.map((s, i) => {
-                const count = Number(counts[i])
-                return { value: s.id, label: s.name, ...(count > 0 ? { count, countTone: s.countTone } : {}) }
-              })}
-              value={current?.id ?? ''}
-              onChange={(section) => store.set({ place: { place, section } })}
-            />
+      <PlaceScrollContext value={scroll}>
+        <div className="place-column">
+          <header className="place-head">
+            <h1>{name}</h1>
+            {tabbed && (
+              <Tabs
+                label={name}
+                tabs={list.map((s, i) => {
+                  const count = Number(counts[i])
+                  return { value: s.id, label: s.name, ...(count > 0 ? { count, countTone: s.countTone } : {}) }
+                })}
+                value={current?.id ?? ''}
+                onChange={(section) => store.set({ place: { place, section } })}
+              />
+            )}
+            <button className="place-back" aria-label="回到画布" onClick={() => store.set({ place: CANVAS })}>
+              <kbd>Esc</kbd> 回到画布
+            </button>
+          </header>
+          {/* 插件 lays out its own sections: two tabs over its lists, and a page for each plugin; 服务器 has none. */}
+          {place === 'plugins' ? (
+            <div className="place-main single">
+              <PluginsPlace store={store} where={where} sections={list} />
+            </div>
+          ) : place === 'servers' ? (
+            <div className="place-main single">
+              <ServersPlace />
+            </div>
+          ) : (
+            <div className={`place-main${list.length > 1 && !tabbed ? '' : ' single'}`}>
+              {list.length > 1 && !tabbed && (
+                <nav className="place-nav">
+                  {place === 'settings' ? (
+                    <Finder store={store} sections={sections} own={list} modified={modified} onModified={setModified}>
+                      {nav}
+                    </Finder>
+                  ) : (
+                    nav
+                  )}
+                </nav>
+              )}
+              {modified ? (
+                <div className="only-modified">
+                  {shown.length ? (
+                    shown.map((s) => <Page key={s.id} store={store} section={s} titled tab={false} />)
+                  ) : (
+                    <p className="settings-text">所有设置都是默认值。</p>
+                  )}
+                </div>
+              ) : (
+                current && (
+                  // Another section comes in by its place in the list, as the camera would move down or up the place, also
+                  // for a search's result. One in another place lies too far to move to: that place simply shows.
+                  <Slide
+                    view={current.id}
+                    spot={(id) => {
+                      const order = list.findIndex((s) => s.id === id)
+                      return order < 0 ? undefined : { depth: 0, order }
+                    }}
+                    onLanded={reveal}
+                  >
+                    {(id) => {
+                      const section = list.find((s) => s.id === id)
+                      return section && <Page store={store} section={section} titled={titled} tab={tabbed} />
+                    }}
+                  </Slide>
+                )
+              )}
+            </div>
           )}
-          <button className="place-back" aria-label="回到画布" onClick={() => store.set({ place: CANVAS })}>
-            <kbd>Esc</kbd> 回到画布
-          </button>
-        </header>
-        {/* 插件 lays out its own sections: two tabs over its lists, and a page for each plugin; 服务器 has none. */}
-        {place === 'plugins' ? (
-          <div className="place-main single">
-            <PluginsPlace store={store} where={where} sections={list} />
-          </div>
-        ) : place === 'servers' ? (
-          <div className="place-main single">
-            <ServersPlace />
-          </div>
-        ) : (
-          <div className={`place-main${list.length > 1 && !tabbed ? '' : ' single'}`}>
-            {list.length > 1 && !tabbed && (
-              <nav className="place-nav">
-                {place === 'settings' ? (
-                  <Finder store={store} sections={sections} own={list} modified={modified} onModified={setModified}>
-                    {nav}
-                  </Finder>
-                ) : (
-                  nav
-                )}
-              </nav>
-            )}
-            {modified ? (
-              <div className="only-modified">
-                {shown.length ? (
-                  shown.map((s) => <Page key={s.id} store={store} section={s} titled tab={false} />)
-                ) : (
-                  <p className="settings-text">所有设置都是默认值。</p>
-                )}
-              </div>
-            ) : (
-              current && (
-                // Another section comes in by its place in the list, as the camera would move down or up the place, also
-                // for a search's result. One in another place lies too far to move to: that place simply shows.
-                <Slide
-                  view={current.id}
-                  spot={(id) => {
-                    const order = list.findIndex((s) => s.id === id)
-                    return order < 0 ? undefined : { depth: 0, order }
-                  }}
-                  onLanded={reveal}
-                >
-                  {(id) => {
-                    const section = list.find((s) => s.id === id)
-                    return section && <Page store={store} section={section} titled={titled} tab={tabbed} />
-                  }}
-                </Slide>
-              )
-            )}
-          </div>
-        )}
-      </div>
+        </div>
+      </PlaceScrollContext>
     </section>
   )
 }

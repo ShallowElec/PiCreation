@@ -24,9 +24,10 @@ export function CredentialRow({ c, detail, mark }: { c: CredentialInfo; detail?:
     void api.saveCredential(c.plugin, c.key, value).then(() => c.type === 'secret' && setDraft(''), act.failed)
   const changed = c.type === 'secret' ? draft !== '' : draft !== (c.value ?? '')
   // The page where the key is made, as a link: a description that spelled the address out would repeat it beside one.
+  // Named as the glossary names what it gets, a site's 访问令牌 or a platform's API 密钥, as 发现 and the cards say it.
   const where = c.getKeyUrl && (
     <a className="link" href={c.getKeyUrl} target="_blank" rel="noreferrer">
-      在哪里创建
+      {c.title.includes('令牌') ? '获取令牌' : '获取密钥'}
     </a>
   )
   return (

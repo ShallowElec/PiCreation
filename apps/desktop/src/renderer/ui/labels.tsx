@@ -5,7 +5,7 @@
  * 「·」, and never restyle them locally.
  */
 import { createContext, useContext, type ReactNode } from 'react'
-import { Eye, Machine, Monitor, People } from '../icons'
+import { Eye, Machine, Monitor, Off, People } from '../icons'
 
 /** The meaning a label's colour carries. `accent` is the star's own light: what is chosen or the app's own. */
 export type Tone = 'neutral' | 'ok' | 'warn' | 'danger' | 'info' | 'video' | 'accent'
@@ -112,6 +112,7 @@ export const BLOCKED = {
   desktop: '需桌面版',
   uninstalled: '未安装',
   stopped: '未启动',
+  off: '已停用',
   key: '需密钥',
   denied: '无权限',
   owner: '仅所有者',
@@ -128,9 +129,9 @@ export const blockedTip = (state: Blocked, why?: string): string => (why ? `${BL
  * Why a control is shown but cannot be used here: `desktop`, only the desktop app can carry it out, as in a browser;
  * `admin`, it changes the machine, and the page's token may not; `server`, in a desktop window on a server, what it
  * acts on is on the server and not on this computer; `owner`, it is another person's project shared with this one;
- * `viewer`, that project is shared to be looked at only.
+ * `viewer`, that project is shared to be looked at only; `off`, a setting it hangs on is turned off, which `why` names.
  */
-export type UnavailableReason = 'desktop' | 'admin' | 'server' | 'owner' | 'viewer'
+export type UnavailableReason = 'desktop' | 'admin' | 'server' | 'owner' | 'viewer' | 'off'
 
 /**
  * Whether the page is on a server (`session().server`), whose machine its administrator manages; elsewhere the machine
@@ -148,6 +149,7 @@ const UNAVAILABLE: Record<
   server: { marked: () => ({ state: 'unsupported', why: '在服务器上' }), Badge: Machine },
   owner: { marked: () => ({ state: 'owner' }), Badge: People },
   viewer: { marked: () => ({ state: 'viewer' }), Badge: Eye },
+  off: { marked: () => ({ state: 'off' }), Badge: Off },
 }
 
 /**
