@@ -32,7 +32,7 @@ export const axisName: Record<AxisKind, string> = {
 
 export interface Cell {
   recipe: Recipe
-  /** Its axes' values, such as 「CFG 5 · 种子 2」. */
+  /** Its axes' values one after another, such as 「CFG 5 种子 2」: a name, so words and no marks between them. */
   name: string
   row: number
   col: number
@@ -46,6 +46,9 @@ const MAX_AXES = 2
 const MAX_CELLS = 36
 
 const tooMany = (count: number) => `最多 ${MAX_CELLS} 张，当前 ${count} 张`
+
+/** An axis's name inside Chinese text, set off by spaces where it is a Latin word, as Chinese text spaces one: CFG. */
+const inText = (kind: AxisKind): string => (/[A-Za-z]/.test(axisName[kind]) ? ` ${axisName[kind]} ` : axisName[kind])
 
 /** The schema of each number an axis takes, so a value the recipe would refuse is refused before any picture is made. */
 const numberSchema = {
@@ -78,7 +81,7 @@ export function parseNumbers(kind: keyof typeof numberSchema, text: string, rand
   const values: number[] = []
   for (const word of parseWords(text)) {
     const value = Number(word)
-    if (!numberSchema[kind].safeParse(value).success) return `「${word}」不是可用的${axisName[kind]}值`
+    if (!numberSchema[kind].safeParse(value).success) return `「${word}」不是可用的${inText(kind)}值`
     values.push(value)
   }
   return values
@@ -128,7 +131,7 @@ function apply(recipe: Recipe, axis: Axis, i: number): Recipe {
 
 /** Why `axis` cannot be swept on `recipe`, or null when it can. */
 function axisBlocker(recipe: Recipe, axis: Axis): string | null {
-  if (!axis.values.length) return `${axisName[axis.kind]}还没有值`
+  if (!axis.values.length) return `${inText(axis.kind).trimStart()}还没有值`
   if (axis.kind !== 'prompt') return null
   if (!axis.search) return '先写要替换的词'
   return recipe.prompt.includes(axis.search) ? null : `提示词里没有「${axis.search}」`
@@ -209,7 +212,7 @@ export function sweep(recipe: Recipe, axes: Axis[], catalog: Offering, roles: re
         const reason = unfit(fitted, axis, i, catalog)
         if (reason) return { refused: reason }
       }
-      cells.push({ recipe: fitted, name: placed.map(({ axis, i }) => valueName(axis, i)).join(' · '), row, col })
+      cells.push({ recipe: fitted, name: placed.map(({ axis, i }) => valueName(axis, i)).join(' '), row, col })
     }
   }
   return { cells, skipped }

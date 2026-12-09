@@ -249,6 +249,12 @@ function fit(text: string, size: number, width: number): string {
   return `${cut.join('')}…`
 }
 
+/**
+ * What sets the facts of a sheet's line apart: an ideographic space, wide enough to part 「30 步」 from 「种子 7」 where a
+ * plain one, as narrow as the spaces inside them, would run them together; and no mark, which would read as text.
+ */
+const APART = '\u3000'
+
 /** The line under a picture on a sheet: model, steps (or a video's length) and seed, or that it was imported. */
 const sheetLine = (p: Picture) =>
   p.recipe
@@ -258,7 +264,7 @@ const sheetLine = (p: Picture) =>
         p.seed === undefined ? '' : `种子 ${p.seed}`,
       ]
         .filter(Boolean)
-        .join(' · ')
+        .join(APART)
     : '导入的图片'
 
 /** The largest side a sheet may have: WebP stops at 16383 pixels. */
@@ -301,7 +307,7 @@ export async function contactSheet(pictures: Picture[], o: SheetOptions, date = 
   const text = [
     star(margin - starSize * 0.08, margin + titleSize * 0.12, starSize),
     `<text x="${margin + starSize * 1.25}" y="${margin + titleSize * 0.86}" ${font} font-size="${titleSize}" font-weight="600" fill="${theme.title}">${xml(fit(title, titleSize, width - margin * 2 - starSize * 1.25))}</text>`,
-    `<text x="${margin}" y="${margin + titleSize + subSize * 1.8}" ${font} font-size="${subSize}" fill="${theme.quiet}">${xml(`${day(date)} · ${pictures.length} 张`)}</text>`,
+    `<text x="${margin}" y="${margin + titleSize + subSize * 1.8}" ${font} font-size="${subSize}" fill="${theme.quiet}">${xml(`${day(date)}${APART}${pictures.length} 张`)}</text>`,
     ...pictures.flatMap((p, i) => {
       const { x, y } = at(i)
       const nameY = y + frame + nameSize * 0.9 + nameSize

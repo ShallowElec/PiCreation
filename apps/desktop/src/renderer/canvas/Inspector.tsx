@@ -16,7 +16,6 @@ import {
   isStale,
   money,
   offersFor,
-  placeOf,
   placesOf,
   promptSource,
   runRecipe,
@@ -41,6 +40,7 @@ import {
   Copy,
   Film,
   Frame,
+  Models,
   Pencil,
   Pick,
   Picture,
@@ -57,8 +57,8 @@ import { CountBadge, Stat } from '../ui/labels'
 import {
   cancelLabel,
   choosePlace,
-  ModelChoice,
-  PlaceChoice,
+  ModelChip,
+  PlaceChip,
   PromptField,
   PromptFrom,
   ResultsStrip,
@@ -66,6 +66,7 @@ import {
   RunGo,
   runOrFix,
   RunSummary,
+  Value,
   type CardActions,
 } from './CardControls'
 import { Chip, Field, Text } from './controls'
@@ -398,8 +399,6 @@ function RecipeSections({
   const set = (patch: Partial<Recipe>) => void act.setRecipe(store, id, patch)
   const fit = (patch: Partial<Recipe>) => set(fitChange(recipe, patch, backend))
   const model = backend.models.find((m) => m.id === recipe.model)
-  const at = placeOf(backend, recipe.model)
-  const blocked = runBlocker(backend, recipe.model)
   const outputs = outputsOf(backend, recipe)
   const roles = inputEdges(doc, id).map((e) => e.role)
   // A text that gives the picture its description takes the place of its own, which stays under it.
@@ -423,33 +422,31 @@ function RecipeSections({
             />
           </>
         )}
-        {field('反向提示词', <Text value={recipe.negative} placeholder="例如：文字、水印" onCommit={(negative) => set({ negative })} />)}
+        {field(
+          '反向提示词',
+          <Text
+            className="card2d-field"
+            value={recipe.negative}
+            placeholder="例如：文字、水印"
+            onCommit={(negative) => set({ negative })}
+          />,
+        )}
       </Section>
       <Section store={store} name="模型" locked={locked}>
         {outputs.length > 1 &&
           field(
             '类型',
-            <Chip label={outputName(recipe)} title="输出类型">
+            <Chip label={<Value>{outputName(recipe)}</Value>} title="输出类型">
               {(close) => <OutputItems outputs={outputs} recipe={recipe} set={fit} close={close} />}
             </Chip>,
           )}
-        {field(
-          '模型',
-          <Chip label={modelTitle(backend, library, recipe)} title="模型" wide>
-            {(close) => <ModelChoice store={store} edit={act.pictureEdit(store, id)} recipe={recipe} close={close} />}
-          </Chip>,
-        )}
-        {field(
-          '运行于',
-          <Chip label={at === undefined ? '选择位置' : placeName(backend, at).name} warn={!!blocked} wide shown={choosing}>
-            {(close) => <PlaceChoice store={store} model={recipe.model} tier={recipe.tier} close={close} />}
-          </Chip>,
-        )}
+        {field('模型', <ModelChip store={store} edit={act.pictureEdit(store, id)} recipe={recipe} />)}
+        {field('运行于', <PlaceChip store={store} recipe={recipe} choosing={choosing} />)}
         {model &&
           model.tiers.length > 1 &&
           field(
             '质量',
-            <Chip label={tierName(recipe.tier)} title="质量">
+            <Chip label={<Value>{tierName(recipe.tier)}</Value>} title="质量">
               {(close) => <TierItems model={model} recipe={recipe} set={set} close={close} />}
             </Chip>,
           )}
@@ -775,7 +772,6 @@ function SharedFields({
   const same = (of: (r: Recipe) => unknown) => recipes.every(({ recipe }) => JSON.stringify(of(recipe)) === JSON.stringify(of(first)))
   const shared = same((r) => r.model)
   const model = shared ? backend.models.find((m) => m.id === first.model) : undefined
-  const at = shared ? placeOf(backend, first.model) : undefined
   const set = (patch: Partial<Recipe>) =>
     void act.setRecipes(
       store,
@@ -794,7 +790,7 @@ function SharedFields({
       {same((r) => r.output) && (
         <Section store={store} name="模型" locked={locked}>
           <Field label="模型">
-            <Chip label={shared ? modelTitle(backend, library, first) : MIXED} title="模型" wide>
+            <Chip label={<Value icon={<Models />}>{shared ? modelTitle(backend, library, first) : MIXED}</Value>} title="模型" wide>
               {(close) => (
                 <ModelMenu
                   store={store}
@@ -815,14 +811,12 @@ function SharedFields({
           </Field>
           {shared && placesOf(backend, first.model).length > 0 && (
             <Field label="运行于">
-              <Chip label={at === undefined ? '选择位置' : placeName(backend, at).name} warn={!!runBlocker(backend, first.model)} wide>
-                {(close) => <PlaceChoice store={store} model={first.model} tier={first.tier} close={close} />}
-              </Chip>
+              <PlaceChip store={store} recipe={first} />
             </Field>
           )}
           {model && model.tiers.length > 1 && (
             <Field label="质量">
-              <Chip label={tiered ? tierName(first.tier) : MIXED} title="质量">
+              <Chip label={<Value>{tiered ? tierName(first.tier) : MIXED}</Value>} title="质量">
                 {(close) => <TierItems model={model} recipe={first} mixed={!tiered} set={set} close={close} />}
               </Chip>
             </Field>

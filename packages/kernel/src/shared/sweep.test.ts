@@ -90,10 +90,10 @@ describe('sweep', () => {
         { kind: 'seed', values: [1, 2] },
       ],
       [
-        { name: 'CFG 3 · 种子 1', row: 0, col: 0, has: { cfg: 3, seed: 1 } },
-        { name: 'CFG 5 · 种子 1', row: 0, col: 1, has: { cfg: 5, seed: 1 } },
-        { name: 'CFG 3 · 种子 2', row: 1, col: 0, has: { cfg: 3, seed: 2 } },
-        { name: 'CFG 5 · 种子 2', row: 1, col: 1, has: { cfg: 5, seed: 2 } },
+        { name: 'CFG 3 种子 1', row: 0, col: 0, has: { cfg: 3, seed: 1 } },
+        { name: 'CFG 5 种子 1', row: 0, col: 1, has: { cfg: 5, seed: 1 } },
+        { name: 'CFG 3 种子 2', row: 1, col: 0, has: { cfg: 3, seed: 2 } },
+        { name: 'CFG 5 种子 2', row: 1, col: 1, has: { cfg: 5, seed: 2 } },
       ],
     ],
     [
@@ -182,6 +182,7 @@ describe('sweep', () => {
       '两个轴不能是同一项',
     ],
     ['an axis with no values', [{ kind: 'sampler', values: [] }], '采样器还没有值'],
+    ['an axis with no values, its Latin name spaced from the Chinese', [{ kind: 'cfg', values: [] }], 'CFG 还没有值'],
     ['a search word the description does not have', [{ kind: 'prompt', search: '绿', values: ['蓝'] }], '提示词里没有「绿」'],
     [
       'a LoRA its model does not take',
@@ -258,8 +259,8 @@ describe('parseNumbers', () => {
     ['seed', '随机 2', [2 ** 31, 2 ** 31]],
     ['seed', '随机 40', '最多 36 张，当前 40 张'],
     ['steps', '20, 2.5', '「2.5」不是可用的步数值'],
-    ['cfg', '3, 高', '「高」不是可用的CFG值'],
-    ['cfg', '31', '「31」不是可用的CFG值'],
+    ['cfg', '3, 高', '「高」不是可用的 CFG 值'],
+    ['cfg', '31', '「31」不是可用的 CFG 值'],
   ])('reads %s from 「%s」', (kind, text, expected) => {
     expect(parseNumbers(kind, text, () => 0.5)).toEqual(expected)
   })

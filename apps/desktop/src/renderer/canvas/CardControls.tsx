@@ -197,7 +197,7 @@ function useMenuReads(store: Store, close: () => void) {
 }
 
 /** A recipe's 模型 chip's menu. */
-export function ModelChoice({ store, edit, recipe, close }: { store: Store; edit: RecipeEdit; recipe: Recipe; close(): void }) {
+function ModelChoice({ store, edit, recipe, close }: { store: Store; edit: RecipeEdit; recipe: Recipe; close(): void }) {
   const reads = useMenuReads(store, close)
   return (
     <ModelMenu
@@ -247,13 +247,55 @@ export function PlaceChoice({ store, model, tier, close }: { store: Store; model
  * A chip's value, cut short with an ellipsis rather than wrapped, after its icon and, on 模型 and 运行于, before the
  * chevron; the short ones go without, as the design draws them, which leaves them their value's room.
  */
-const Value = ({ icon, children, short }: { icon?: ReactNode; children: ReactNode; short?: boolean }) => (
+export const Value = ({ icon, children, short }: { icon?: ReactNode; children: ReactNode; short?: boolean }) => (
   <>
     {icon}
     <span className="card2d-value">{children}</span>
     {!short && <ChevronDown />}
   </>
 )
+
+/** A recipe's 模型 chip, on its card and in the inspector alike: its model by name, opening the model picker. */
+export function ModelChip({ store, edit, recipe }: { store: Store; edit: RecipeEdit; recipe: Recipe }) {
+  const name = useStore(store, (s) => modelTitle(s.backend, s.models.models, recipe))
+  return (
+    <Chip label={<Value icon={<Models />}>{name}</Value>} title={`模型：${name}`} wide>
+      {(close) => <ModelChoice store={store} edit={edit} recipe={recipe} close={close} />}
+    </Chip>
+  )
+}
+
+/**
+ * A recipe's 运行于 chip, on its card and in the inspector alike: where its model runs, by the kind of place, or
+ * 选择位置 until it is told, opening the chooser. `choosing` opens and closes it from elsewhere too.
+ */
+export function PlaceChip({
+  store,
+  recipe,
+  choosing,
+}: {
+  store: Store
+  recipe: Recipe
+  choosing?: readonly [boolean, (open: boolean) => void] | undefined
+}) {
+  const backend = useStore(store, (s) => s.backend)
+  const at = placeOf(backend, recipe.model)
+  const where = at === undefined ? undefined : backend.backends.find((b) => b.id === at)
+  const blocked = runBlocker(backend, recipe.model)
+  const place = at === undefined ? '选择位置' : placeName(backend, at).name
+  const kind = where?.machine ? <Machine /> : where?.cloud ? <Globe /> : <Monitor />
+  return (
+    <Chip
+      label={<Value icon={kind}>{place}</Value>}
+      title={blocked?.reason ?? `运行于：${place}`}
+      warn={!!blocked}
+      wide
+      {...(choosing ? { shown: choosing } : {})}
+    >
+      {(close) => <PlaceChoice store={store} model={recipe.model} tier={recipe.tier} close={close} />}
+    </Chip>
+  )
+}
 
 /**
  * The control row: 张数, 模型, 运行于, 档位 (for a model that has tiers), 比例 or, for a video, 时长, ⚙, and `run` at the
@@ -280,33 +322,15 @@ export function ControlRow({
 }) {
   const backend = useStore(store, (s) => s.backend)
   const model = backend.models.find((m) => m.id === recipe.model)
-  const at = placeOf(backend, recipe.model)
-  const where = at === undefined ? undefined : backend.backends.find((b) => b.id === at)
-  const blocked = runBlocker(backend, recipe.model)
   const { set } = edit
   const video = recipe.output === 'video'
   const unit = video ? '段' : '张'
-  const modelName = useStore(store, (s) => modelTitle(s.backend, s.models.models, recipe))
-  const place = at === undefined ? '选择位置' : placeName(backend, at).name
-  const kind = where?.machine ? <Machine /> : where?.cloud ? <Globe /> : <Monitor />
-  const placed = at !== undefined || placesOf(backend, recipe.model).length > 0
+  const placed = placeOf(backend, recipe.model) !== undefined || placesOf(backend, recipe.model).length > 0
   const tiered = !!model && model.tiers.length > 1
   const shared = (
     <span className="card2d-shared">
-      <Chip label={<Value icon={<Models />}>{modelName}</Value>} title={`模型：${modelName}`} wide>
-        {(close) => <ModelChoice store={store} edit={edit} recipe={recipe} close={close} />}
-      </Chip>
-      {placed && (
-        <Chip
-          label={<Value icon={kind}>{place}</Value>}
-          title={blocked?.reason ?? `运行于：${place}`}
-          warn={!!blocked}
-          wide
-          {...(choosing ? { shown: choosing } : {})}
-        >
-          {(close) => <PlaceChoice store={store} model={recipe.model} tier={recipe.tier} close={close} />}
-        </Chip>
-      )}
+      <ModelChip store={store} edit={edit} recipe={recipe} />
+      {placed && <PlaceChip store={store} recipe={recipe} choosing={choosing} />}
     </span>
   )
   const count = (
@@ -418,7 +442,9 @@ function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance 
   const lacks = useLacks(store, recipe, made)
   const needs = blocked ? null : lacks
   const refusal = check?.find((c) => !c.result.ok)?.result.reason
-  return { blocked, needs, refusal, estimated: blocked || needs || refusal ? null : checked(check, recipe.count) }
+  // Until the backends answer there is no estimate at all: a part of one, the cost a place is known to charge without
+  // the time its check tells, would read as the whole.
+  return { blocked, needs, refusal, estimated: blocked || needs || refusal || !check ? null : checked(check, recipe.count) }
 }
 
 /** The files and plugins `recipe` lacks to run here (`readiness`), with the fill that takes those offered; null for none. */

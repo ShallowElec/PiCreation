@@ -2,9 +2,9 @@
  * The sweep fields inside a picture's recipe bar: one or two axes, each a kind and its values, how many pictures the
  * grid makes with about how long and what it would take, and 生成网格. The grid itself is `sweep` (shared/sweep.ts).
  */
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { BackendInfo } from '@picreation/kernel/shared/api'
-import { canMake, money, offersFor, type Recipe, type Role } from '@picreation/kernel/shared/image'
+import { canMake, fitChange, money, offersFor, type Recipe, type Role } from '@picreation/kernel/shared/image'
 import {
   axisName,
   estimateSweep,
@@ -16,10 +16,10 @@ import {
   type Cell,
 } from '@picreation/kernel/shared/sweep'
 import type * as act from '../actions'
-import { loraName, modelName } from '../labels'
+import { loraName, modelName, pickTier } from '../labels'
 import type { Store } from '../store'
 import { Chip as Tag } from '../ui/labels'
-import { Chip, MenuItem } from './controls'
+import { Chip, MenuItem, NameChip } from './controls'
 import { useCheck, type ModelCheck } from './hooks/useCheck'
 
 const KINDS: AxisKind[] = ['cfg', 'seed', 'steps', 'model', 'lora', 'prompt', 'sampler']
@@ -40,28 +40,37 @@ interface Draft {
   text: string
   search: string
   lora: string
-  /** The models (as `model/tier`) or samplers picked; null until changed, for the kind's own defaults. */
+  /** The models or samplers picked; null until changed, for the kind's own defaults. */
   picks: string[] | null
 }
 
 const empty = (kind: AxisKind | null): Draft => ({ kind, text: '', search: '', lora: '', picks: null })
 
-const pickKey = (model: string, tier: string) => `${model}\n${tier}`
+/** The 质量 a model axis makes model `model`'s cells at: the recipe's own where the model has it, as fitting keeps it. */
+const tierFor = (recipe: Recipe, model: string, backend: BackendInfo) => fitChange(recipe, { model }, backend).tier
 
 /**
  * What a model or sampler axis can pick from, and what it starts with: the recipe's own model or sampler, so a model
- * axis adds another model, perhaps a paid one, only when it is picked.
+ * axis adds another model, perhaps a paid one, only when it is picked. A model is listed once, as the 模型库 lists
+ * it, however many places offer it, with the 质量 its cells are made at as a chip of its own.
  */
-function options(kind: 'model' | 'sampler', recipe: Recipe, backend: BackendInfo) {
+function options(
+  kind: 'model' | 'sampler',
+  recipe: Recipe,
+  backend: BackendInfo,
+): { all: { key: string; label: ReactNode }[]; picked: string[] } {
   if (kind === 'sampler') {
     const all = offersFor(backend, recipe.model).samplers.map((s) => ({ key: s, label: s }))
     return { all, picked: [recipe.sampler] }
   }
-  const models = backend.models.filter((m) => canMake(backend, m.id, recipe.output))
-  const all = models.flatMap((m) =>
-    m.tiers.map((tier) => ({ key: pickKey(m.id, tier), label: modelName(backend, [], { model: m.id, tier, refs: [] }) })),
+  const models = backend.models.filter(
+    (m, i, every) => every.findIndex((o) => o.id === m.id) === i && canMake(backend, m.id, recipe.output),
   )
-  return { all, picked: [pickKey(recipe.model, recipe.tier)] }
+  const all = models.map((m) => ({
+    key: m.id,
+    label: <NameChip name={m.name} chip={pickTier(backend, { model: m.id, tier: tierFor(recipe, m.id, backend) })} />,
+  }))
+  return { all, picked: [recipe.model] }
 }
 
 /** The axis a draft says, or why it says none. */
@@ -85,8 +94,8 @@ function toAxis(draft: Draft & { kind: AxisKind }, recipe: Recipe, backend: Back
       return { kind, search: draft.search.trim(), values: parseWords(text) }
     case 'model': {
       const picks = draft.picks ?? options(kind, recipe, backend).picked
-      const values = picks.map((key) => {
-        const [model = '', tier = ''] = key.split('\n')
+      const values = picks.map((model) => {
+        const tier = tierFor(recipe, model, backend)
         return { model, tier, name: modelName(backend, [], { model, tier, refs: recipe.refs }) }
       })
       return { kind, values }
@@ -169,13 +178,16 @@ function AxisFields({
         <Chip label={`${picks.length} 个${axisName[listed]}`} title={`${label}的${axisName[listed]}`}>
           {() =>
             picking.all.map((o) => (
-              <MenuItem
+              <button
                 key={o.key}
-                picked={picks.includes(o.key)}
-                onPick={() => set({ picks: picks.includes(o.key) ? picks.filter((p) => p !== o.key) : [...picks, o.key] })}
+                className="menu-item"
+                role="menuitemcheckbox"
+                aria-checked={picks.includes(o.key)}
+                onClick={() => set({ picks: picks.includes(o.key) ? picks.filter((p) => p !== o.key) : [...picks, o.key] })}
               >
                 {o.label}
-              </MenuItem>
+                <span className="menu-check">{picks.includes(o.key) ? '✓' : '+'}</span>
+              </button>
             ))
           }
         </Chip>

@@ -1,5 +1,6 @@
+import { fileURLToPath } from 'node:url'
 import { expect, type Page } from '@playwright/test'
-import { launch, makePicture, node, test, TWO_RUNS } from './app'
+import { draftAt, launch, makePicture, newHome, node, test, TWO_RUNS } from './app'
 
 test('in a window narrower than 900 px the inspector is a sheet along the bottom, and ✦ stands above it', async () => {
   const app = await launch()
@@ -169,6 +170,38 @@ test('the inspector of a picture with an input and a text for its prompt does no
     // The text's row and the lighthouse's, with its role's chip.
     await expect(body.locator('.input-row')).toHaveCount(2)
     expect(await body.evaluate((b) => b.scrollWidth - b.clientWidth)).toBe(0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('a model and where it runs, picked in the inspector, are the card’s too', async () => {
+  // A second backend offers MOSS-Image SFT as well, so where it runs is a choice.
+  const env = { PICREATION_PLUGIN_DIRS: fileURLToPath(new URL('fixtures/backends', import.meta.url)) }
+  const app = await launch(newHome(), env)
+  try {
+    const window = await app.firstWindow()
+    await draftAt(window, [0.35, 0.3])
+    const draft = window.locator('.draft-card')
+    await draft.locator('[data-tip^="模型："]').click()
+    await window.getByRole('menuitemradio', { name: 'MOSS-Image Base' }).click()
+    await draft.locator('.card2d-field').click()
+    await window.keyboard.type('雾中灯塔')
+    await window.keyboard.press('Enter')
+    const card = node(window, '雾中灯塔')
+    await expect(card).toBeVisible(TWO_RUNS)
+    const panel = window.getByRole('complementary', { name: '参数面板' })
+    const [model, where] = [card.locator('[data-tip^="模型："]'), card.locator('.card2d-shared .chip').last()]
+
+    await panel.locator('[data-tip="模型：MOSS-Image Base"]').click()
+    await window.getByRole('menuitemradio', { name: 'MOSS-Image SFT' }).click()
+    await window.getByRole('menuitemradio', { name: '第二个演示后端', exact: true }).click()
+    await expect(model).toHaveText('MOSS-Image SFT')
+    await expect(where).toHaveText('第二个演示后端')
+
+    await panel.locator('[data-tip="运行于：第二个演示后端"]').click()
+    await window.getByRole('menuitemradio', { name: '演示后端', exact: true }).click()
+    await expect(where).toHaveText('演示后端')
   } finally {
     await app.close()
   }
