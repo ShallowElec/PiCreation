@@ -139,15 +139,23 @@ describe('hit', () => {
 })
 
 describe('mapShown', () => {
-  const big = { pictures: [picture('a', 0, 0), picture('far', 2500, 0)], frames: [] }
+  const big = { pictures: [picture('a', 0, 0), picture('far', 4000, 0)], frames: [] }
   const small = { pictures: cluster, frames: [] }
+  const [large, laptop, smallest] = [
+    { w: 1600, h: 1000 },
+    { w: 1366, h: 700 },
+    { w: 1024, h: 640 },
+  ]
   it.each([
-    ['auto', small, false],
-    ['auto', big, true],
-    ['shown', small, true],
-    ['hidden', big, false],
-  ] as const)('with %s, opens the map for that content: %#', (setting, content, shown) => {
-    expect(mapShown(setting, content, viewport)).toBe(shown)
+    ['auto', small, large, false],
+    ['auto', big, large, true],
+    ['auto', big, laptop, true],
+    ['auto', big, smallest, false],
+    ['shown', small, large, true],
+    ['shown', big, smallest, true],
+    ['hidden', big, large, false],
+  ] as const)('with %s, opens the map for that content in that window: %#', (setting, content, window, shown) => {
+    expect(mapShown(setting, content, window)).toBe(shown)
   })
 })
 

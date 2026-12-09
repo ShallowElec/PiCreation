@@ -76,3 +76,36 @@ test('a text added from the add panel takes what is typed next, not the canvas�
     await app.close()
   }
 })
+
+test('the name of a port fed by a text just left of it slides out clear of the text, hovered or with a wire on it', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.3], '雾中灯塔')
+    const lighthouse = node(window, '雾中灯塔')
+    await lighthouse.locator('[data-port-in="prompt"]').click()
+    await window.getByRole('button', { name: '新建文本' }).click()
+    const text = window.locator('.card2d.text')
+    const port = lighthouse.locator('.port2d.connected')
+    await expect(port).toHaveCount(1)
+    await window.keyboard.press('Escape')
+    /** Which of the text's box and output the port's name tag lies over, once it shows. */
+    const tagOver = async () => {
+      const tag = await port.locator('.port2d-tag').boundingBox()
+      if (!tag) throw new Error('the port shows no name')
+      const boxes = [await text.locator('.card2d-box').boundingBox(), await text.locator('.card2d-out').boundingBox()]
+      return boxes.filter(
+        (b) => b && tag.x < b.x + b.width && b.x < tag.x + tag.width && tag.y < b.y + b.height && b.y < tag.y + tag.height,
+      )
+    }
+    await port.hover()
+    expect(await tagOver()).toEqual([])
+    // Pressed, the port picks up its wire's end, which snaps back onto it: the canvas holds the pointer from then on.
+    await window.mouse.down()
+    await expect(lighthouse.locator('.port2d.target')).toHaveCount(1)
+    expect(await tagOver()).toEqual([])
+    await window.mouse.up()
+  } finally {
+    await app.close()
+  }
+})

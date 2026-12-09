@@ -59,7 +59,11 @@ button:disabled {
 .canvas {
   position: fixed;
   inset: 0;
-  overflow: hidden;
+  /*
+   * Clipped, not hidden: a hidden overflow still scrolls, and focusing a field or bringing an element into view at the
+   * edge would shift the whole canvas, corners and all, under a camera that no longer knows where anything is.
+   */
+  overflow: clip;
   touch-action: none;
   /* A held finger is the right button's press, not the system's menu for the picture under it; a tap flashes nothing. */
   -webkit-touch-callout: none;
@@ -2087,6 +2091,12 @@ input.number {
   gap: 6px;
   pointer-events: none;
   z-index: 90;
+}
+
+/* Over a selected card at the bottom, they show at the top instead (Corners.tsx). */
+.toasts.top {
+  top: 64px;
+  bottom: auto;
 }
 
 .toasts p {

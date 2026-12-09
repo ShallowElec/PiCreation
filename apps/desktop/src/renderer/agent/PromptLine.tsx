@@ -9,6 +9,8 @@
 import { useCallback, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import * as act from '../actions'
 import { api, client } from '../bridge'
+import type { Rect } from '../canvas/camera'
+import { bounds } from '../canvas/geometry'
 import { isEnter } from '../keys'
 import { duration } from '../motion'
 import { placeAt } from '../places/places'
@@ -18,6 +20,12 @@ import { ReceiptCard } from './Receipt'
 import { shownReceipt, spendTexts, walk } from './receiptText'
 
 const GROW = { duration: 300, easing: 'cubic-bezier(.22,.8,.24,1)' }
+
+/** The screen box of the line and the receipt above it, which stands outside the line's own box. */
+function docked(): Rect | null {
+  const parts = [...document.querySelectorAll('.agent-dock, .agent-dock .flyout.receipt')].map((el) => el.getBoundingClientRect())
+  return bounds(parts.map((r) => ({ x: r.left, y: r.top, w: r.width, h: r.height })))
+}
 
 export function PromptLine({
   store,
@@ -49,10 +57,28 @@ export function PromptLine({
   const signedOut = agent !== null && !agent.providers.some((p) => p.loggedIn !== null)
   const text = at >= 0 ? (prompts[at]?.text ?? '') : draft
 
+  // What the document held as this page sent its prompt, and the turn that took it. Once the turn's receipt is in and
+  // the document holds what the receipt counts as made, the canvas brings that into sight above the receipt, which is
+  // laid out by then. A turn may end before this page ever hears it run, so the receipt is what is waited for.
+  const before = useRef<{ nodes: ReadonlySet<string>; turn?: string } | null>(null)
+  const doc = useStore(store, (s) => s.doc)
+  useLayoutEffect(() => {
+    const was = before.current
+    const ended = was?.turn !== undefined && !running && agent?.receipts.find((r) => r.turn === was.turn)
+    if (!was || !ended) return
+    const made = Object.keys(doc.nodes).filter((id) => !was.nodes.has(id))
+    if (made.length < ended.counts.created) return
+    before.current = null
+    if (made.length) store.set({ bringIntoSight: { ids: made, clear: docked() } })
+  }, [agent, running, doc, prompts, store])
+
   const send = () => {
     const words = text.trim()
     if (!words) return
+    const sent = { nodes: new Set(Object.keys(store.state.doc.nodes)) }
+    before.current = sent
     api.agentPrompt(words).then(({ turn }) => {
+      if (before.current === sent) before.current = { ...sent, turn }
       store.set({ agentPrompts: [{ turn, text: words }, ...store.state.agentPrompts] })
       setDraft('')
       setAt(-1)

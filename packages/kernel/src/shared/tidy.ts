@@ -6,11 +6,11 @@
 import type { NodeRecord, Position as Point, ProjectDocument } from '@picreation/core'
 import { membersOf, readFrame, type Box as Rect } from './frame'
 import { nodeRect, readImage } from './image'
-import { bounds, cardRect, orderGroups } from './layout'
+import { bounds, CARD_CHROME, cardFootprint, cardRect, orderGroups } from './layout'
 import { VIEW } from './savedView'
 
-/** The space between tidied pictures, in world units. */
-const GAP = 48
+/** The space between tidied pieces, in world units: between cards, past their titles and ports (`cardFootprint`). */
+const GAP = 24
 /** The margin inside a frame: what a new frame leaves around its pictures (`frameAround`). */
 const PAD = 40
 
@@ -188,16 +188,23 @@ function arrange(
     const inner = frames.filter((o) => nests(o.area, area))
     for (const m of [...membersOf(doc, id, drawn), ...inner.map((o) => o.id)]) if (!carrier.has(m)) carrier.set(m, id)
   }
+  // A card is laid out by all it draws, its title above and its ports either side, so none of them meets another's; a
+  // frame draws within its area.
+  const cards = new Set<string>()
   const pieces = ids.flatMap((id) => {
     const node = doc.nodes[id]
     if (!node || carrier.has(id)) return []
-    const rect = areaOf(doc, id) ?? drawn(node)
-    return rect ? [{ id, rect }] : []
+    const area = areaOf(doc, id)
+    if (area) return [{ id, rect: area }]
+    const rect = drawn(node)
+    if (rect) cards.add(id)
+    return rect ? [{ id, rect: cardFootprint(rect) }] : []
   })
   const lift = (id: string) => carrier.get(id) ?? id
   const edges = Object.values(doc.edges).map((e) => ({ from: lift(e.from.node), to: lift(e.to.node) }))
   const carried = Map.groupBy(carrier.keys(), (id) => carrier.get(id)!)
   const moves = tidy(pieces, edges, within?.(pieces))
+    .map((m) => (cards.has(m.id) ? { id: m.id, position: { x: m.position.x + CARD_CHROME.left, y: m.position.y + CARD_CHROME.top } } : m))
     .flatMap((m) => {
       const from = doc.nodes[m.id]!.position
       const dx = m.position.x - from.x

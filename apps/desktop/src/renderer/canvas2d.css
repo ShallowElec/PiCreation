@@ -1035,6 +1035,12 @@ body,
   display: flex;
 }
 
+/* Another card drawn where it would slide out: it slides out right instead, over its own card (Ports.tsx `placeTag`). */
+.port2d.right .port2d-tag {
+  right: auto;
+  left: 30px;
+}
+
 .port2d-tag small {
   font-size: 10px;
   color: var(--sr-t4);
@@ -1692,6 +1698,25 @@ body,
   transform: translateX(-50%);
 }
 
+/*
+ * Beside the minimap and the zoom pill at the bottom right, which step left of the inspector while it shows, its middle
+ * is the middle of the room between them and the star, so neither the line nor the receipt reaches under them.
+ */
+@media (width >= 640px) and (height >= 500px) {
+  .agent-dock {
+    --agent-left: 72px;
+    --agent-right: 272px;
+    --agent-width: max(16em, min(36em, calc(100vw - var(--agent-left) - var(--agent-right) - 32px)));
+    left: calc((var(--agent-left) + 100vw - var(--agent-right)) / 2);
+  }
+}
+
+@media (min-width: 900px) {
+  #root:has(.canvas > .inspector) .agent-dock {
+    --agent-right: 608px;
+  }
+}
+
 .agent-dock .flyout.receipt {
   bottom: 52px;
   left: 0;
@@ -1785,6 +1810,20 @@ body,
 
 .canvas:has(> .inspector) :is(.minimap, .zoom-cluster) {
   right: 352px;
+}
+
+/*
+ * A small window has no room left of the inspector for the zoom pill, which would stand in the canvas's middle: it keeps
+ * its corner, and the inspector ends above it. The minimap is folded there unless it was opened (minimapModel.ts).
+ */
+@media (900px <= width < 1280px) {
+  .canvas:has(> .inspector) .zoom-cluster {
+    right: 16px;
+  }
+
+  .canvas:has(> .inspector) > .inspector {
+    max-height: calc(100% - 128px);
+  }
 }
 
 /* The edit timeline centres in the room left of the inspector, which would otherwise cover its end and its add chip. */

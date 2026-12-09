@@ -47,6 +47,8 @@ export interface CanvasKeys {
   closeReview(): void
   closeDepth(): void
   leaveLibrary(): void
+  /** Folds the agent's prompt line, the last thing opened over the canvas; false when it was not open. */
+  closeLine(): boolean
   deselect(): void
   /** Copies or cuts the selection; not called while a field or the settings have the keys, or text is selected. */
   copy(e: ClipboardEvent, cut: boolean): void
@@ -78,7 +80,7 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
         else if (k.editing) k.exitEdit()
         else if (k.depth) k.closeDepth()
         else if (k.library) k.leaveLibrary()
-        else k.deselect()
+        else if (!k.closeLine()) k.deselect()
         return
       }
       if (isTyping(e.target)) return
@@ -173,7 +175,7 @@ interface KeyTargets {
   bring: Pick<BringIn, 'bringIn' | 'busyElsewhere'>
 }
 
-type KeyHandler = 'handlers' | 'runCommand' | 'closeDepth' | 'leaveLibrary' | 'deselect' | 'copy' | 'paste'
+type KeyHandler = 'handlers' | 'runCommand' | 'closeDepth' | 'leaveLibrary' | 'closeLine' | 'deselect' | 'copy' | 'paste'
 
 /** What each key command does on the canvas, and what copy, cut and paste do there. */
 export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
@@ -303,6 +305,11 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
     runCommand: act.runPluginCommand,
     closeDepth: () => view.closeDepth(),
     leaveLibrary: () => store.set({ library: false }),
+    closeLine: () => {
+      if (!store.state.agentLine) return false
+      store.set({ agentLine: false })
+      return true
+    },
     deselect: () => {
       setSelection(NOTHING)
       setEdgeSelected(null)

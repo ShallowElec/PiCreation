@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import { membersOf, type Box as Rect } from './frame'
-import { cardRect, intersects } from './layout'
+import { cardFootprint, cardRect, intersects } from './layout'
 import { VIEW } from './savedView'
 import { tidy, tidyMoves, type Move } from './tidy'
 
@@ -117,6 +117,17 @@ describe('tidyMoves', () => {
     const saved = { id: 'v', type: VIEW, position: { x: 5000, y: 5000 }, params: { name: '视图 1', w: 1000, h: 800, order: 1 } }
     const doc = { ...cards, nodes: { ...cards.nodes, v: saved } }
     expect(tidyMoves(doc, 'canvas')?.map((m) => m.id)).toEqual(['b'])
+  })
+
+  it('leaves 24 px between the cards it tidies, past their titles and their ports, wired or not', () => {
+    const cards = docOf({ text: [0, 0], fox: [900, 40], lighthouse: [300, 500], loose: [60, 900] })
+    const wire = (id: string, from: string, to: string) => ({ id, from: { node: from, port: 'out' }, to: { node: to, port: 'init' } })
+    const doc = { ...cards, edges: { e1: wire('e1', 'text', 'fox'), e2: wire('e2', 'fox', 'lighthouse') } }
+    const boxes = Object.values(applied(doc, tidyMoves(doc, 'canvas')!).nodes).map((n) => cardFootprint(cardRect(n)))
+    const gaps = boxes.flatMap((a, i) =>
+      boxes.slice(i + 1).map((b) => Math.max(b.x - (a.x + a.w), a.x - (b.x + b.w), b.y - (a.y + a.h), a.y - (b.y + b.h))),
+    )
+    expect(Math.min(...gaps)).toBe(24)
   })
 
   it('refuses to tidy a selection into a frame it is not in', () => {

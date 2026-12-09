@@ -77,10 +77,12 @@ class FakeNode {
     return { left: 0, top: 0, width: 0, height: 0 }
   }
   setPointerCapture = () => undefined
-  // Nor do elements sit inside the classes a page's styles give them: nothing is found above one.
+  // Nor do elements sit inside the classes a page's styles give them: nothing is found above one, or in one, and a class
+  // a page adds by hand, as where a port's name slides out, changes nothing.
   closest = () => null
   // Nor below one: a menu, which focuses a control of its own as it opens, finds none.
   querySelector = () => null
+  classList = { add: () => undefined, remove: () => undefined, toggle: () => false, contains: () => false }
   // Nor is anything scrolled: a part brought into view, as a card opened for its plugin is, stays where it is, and only
   // counts how often it was asked to. It answers a promise, as Chromium's does.
   scrolledIntoView = 0

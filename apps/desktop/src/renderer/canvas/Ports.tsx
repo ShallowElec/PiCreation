@@ -28,6 +28,25 @@ function PortTitle({ role }: { role: Socket }) {
 }
 
 /**
+ * Where the name tag of `port` slides out as it shows: left of it, unless another card is drawn there, as a card feeding
+ * it from close by is; then right, over the port's own card, rather than over a card it does not belong to.
+ */
+function placeTag(port: HTMLElement) {
+  port.classList.remove('right')
+  const tag = port.querySelector('.port2d-tag')?.getBoundingClientRect()
+  if (!tag?.width) return
+  const own = port.closest('.card2d')
+  const y = tag.top + tag.height / 2
+  const covered = [tag.left + 1, tag.left + tag.width / 2].some((x) =>
+    document.elementsFromPoint(x, y).some((el) => {
+      const card = el.closest('.card2d')
+      return card !== null && card !== own
+    }),
+  )
+  port.classList.toggle('right', covered)
+}
+
+/**
  * The input ports of a card making `output` with `model`, down the left side of its media, `h` world px tall. `wired`
  * has the lines into it (`inputsByNode`); `takes`, while a wire is drawn, the ports it may land on, which light up; `drop`
  * is the port a wire or file being dropped on the card snaps to. A port the model cannot take shows hollow, with why.
@@ -57,6 +76,16 @@ export function InputPorts({
   ).split('\n')
   const inputs = readInputs(wired)
   const lit = takes?.split(' ') ?? []
+  // A tag shows on hover, which placeTag follows as the pointer comes on, and while a wire or file snaps to its port,
+  // which comes with no pointer over it, as the canvas holds the pointer through the drag; its new class list drops the
+  // side a hover chose, too. So the port snapped to is placed each time the ports are drawn.
+  const target = useRef<HTMLElement | null>(null)
+  const aim = useCallback((port: HTMLElement | null) => {
+    target.current = port
+  }, [])
+  useLayoutEffect(() => {
+    if (target.current) placeTag(target.current)
+  })
   return ports.map((role, i) => {
     const edges = inputs.get(role) ?? []
     const why = (drop?.zone === role && drop.blockers[role]) || refused[i]
@@ -74,14 +103,29 @@ export function InputPorts({
     if (edges.length)
       return (
         // Pressed, the port picks up the end of its last line, to take it to another port or off into empty canvas.
-        <span key={role} className={className} style={style} data-edge-end={edges.at(-1)}>
+        <span
+          key={role}
+          ref={drop?.zone === role ? aim : undefined}
+          className={className}
+          style={style}
+          data-edge-end={edges.at(-1)}
+          onPointerEnter={(e) => placeTag(e.currentTarget)}
+        >
           {portName[role][0]}
           {edges.length > 1 && <sup>{edges.length}</sup>}
           {tag}
         </span>
       )
     return (
-      <button key={role} className={className} style={style} data-port-in={role} aria-label={`${portName[role]}：未连接`}>
+      <button
+        key={role}
+        className={className}
+        style={style}
+        data-port-in={role}
+        ref={drop?.zone === role ? aim : undefined}
+        aria-label={`${portName[role]}：未连接`}
+        onPointerEnter={(e) => placeTag(e.currentTarget)}
+      >
         {portName[role][0]}
         {tag}
       </button>
