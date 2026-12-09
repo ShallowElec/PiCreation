@@ -140,17 +140,29 @@ it('names the site whose window downloads the model of a capture page', async ()
 })
 
 it.each<[string, Shell['security'] | undefined, boolean]>([
-  ['in a browser, which has no shell, the command that makes a code instead of a button', undefined, false],
+  ['in a browser, which has no shell, the button greyed as needing the desktop app', undefined, false],
   [
     'in the desktop app, a button that makes a code through the shell',
     { pair: vi.fn() } as Partial<Shell['security']> as Shell['security'],
     true,
   ],
-])('shows the kernel’s address to pair the browser extension with, and %s', (_, security, button) => {
+])('shows the kernel’s address to pair the browser extension with, and %s', (_, security, usable) => {
   const html = renderToStaticMarkup(<ExtensionPairing security={security} />)
   expect(html).toContain('http://127.0.0.1:7860')
-  expect(html.includes('<button')).toBe(button)
-  expect(html.includes('picreation-kernel pair')).toBe(!button)
+  expect(html).toContain('生成配对码')
+  expect(html.includes('需桌面版')).toBe(!usable)
+  expect(html).not.toContain('picreation-kernel pair')
+})
+
+it('重新生成 makes a new pairing code in one click', async () => {
+  let made = 0
+  const pair = vi.fn(() => Promise.resolve({ code: String(123450 + ++made), expiresAt: Date.now() + 300_000, urls: [] }))
+  vi.spyOn(api, 'devices').mockResolvedValue([])
+  const page = mount(<ExtensionPairing security={{ pair } as Partial<Shell['security']> as Shell['security']} />)
+  await page.click('生成配对码')
+  await page.click('重新生成')
+  expect(pair).toHaveBeenCalledTimes(2)
+  expect(page.text()).toContain('123 452')
 })
 
 it.each<[string, LocalPort | null, string, boolean]>([

@@ -276,9 +276,7 @@ it.each([
   ['asks for a state from the list of states', {}, '缺配件1', { state: ['partial'] }],
 ])('clicking a facet’s chip %s', async (_, facets, chip, asked) => {
   const onChange = vi.fn()
-  const shown = mount(
-    <FacetColumn page={PAGE} facets={facets} names={NAMES} unrecognised={false} onChange={onChange} onUnrecognised={() => undefined} />,
-  )
+  const shown = mount(<FacetColumn page={PAGE} facets={facets} names={NAMES} onChange={onChange} onUnrecognised={() => undefined} />)
   await shown.click(chip)
   expect(onChange).toHaveBeenCalledWith(asked)
 })
@@ -518,9 +516,7 @@ it('a platform’s model with no price shows no size, as it has no file', () => 
 
 it('names an edit step’s task among what models can make in words, not by its id', () => {
   const page = { ...PAGE, facets: { ...PAGE.facets, makes: { 'remove-background': 1, 'video-interpolate': 1 } } }
-  const shown = mount(
-    <FacetColumn page={page} facets={{}} names={NAMES} unrecognised={false} onChange={() => undefined} onUnrecognised={() => undefined} />,
-  )
+  const shown = mount(<FacetColumn page={page} facets={{}} names={NAMES} onChange={() => undefined} onUnrecognised={() => undefined} />)
   expect(shown.said()).toEqual(expect.arrayContaining(['抠图1', '补帧1']))
 })
 
@@ -597,4 +593,69 @@ it('selecting a platform’s model shows each platform it runs on with its price
   expect(shown.said()).toContain('查看「fal.ai」的密钥和花费')
   await shown.click('查看「Black Forest Labs」的密钥和花费')
   expect(store.state.place).toEqual(placeAt('engine', 'picreation.bfl'))
+})
+
+it('sorting the 模型库 asks the kernel for the order picked', async () => {
+  const query = vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [model({})], total: 1 })
+  const shown = mount(<Models store={holding([model({})])} />)
+  await shown.settle()
+  expect(query).toHaveBeenLastCalledWith(expect.objectContaining({ sort: 'name' }))
+  await shown.click('名称')
+  await shown.click('大小')
+  expect(query).toHaveBeenLastCalledWith(expect.objectContaining({ sort: 'size' }))
+})
+
+it('全选 selects every model the search finds, past the pages the window asked for', async () => {
+  const all = Array.from({ length: 1200 }, (_, i) => model({ id: `sha256:${i}`, name: `m${i}` }))
+  vi.spyOn(api, 'queryModels').mockImplementation((s) =>
+    Promise.resolve({ ...PAGE, models: all.slice(s.offset ?? 0, (s.offset ?? 0) + (s.limit ?? 100)), total: all.length }),
+  )
+  const shown = mount(<Models store={holding([])} />)
+  await shown.settle()
+  await shown.click('全选')
+  expect(shown.text()).toContain('已选1200')
+})
+
+it('a card shows the cover set on the model’s card over its colours', () => {
+  const cover = 'https://example.com/flux.jpg'
+  const html = renderToStaticMarkup(
+    <ModelTile
+      model={model({ entry: { card: { name: 'FLUX.1 dev', cover } } as LibraryModel['entry'] })}
+      names={NAMES}
+      selected={false}
+      onSelect={() => undefined}
+      onEngines={() => undefined}
+    />,
+  )
+  expect(html).toContain(`<img class="model-cover-picture" src="${cover}"`)
+})
+
+it.each([
+  ['the app downloaded, whose files go anyway, without the switch to delete files', '/data/models/flux.safetensors', false],
+  ['in another folder, with the switch to delete its file too', '/sd/models/flux.safetensors', true],
+])('deleting a model %s says the platform’s model selected with it is left alone', async (_, path, switched) => {
+  const local = model({ id: 'sha256:a', locations: [path] })
+  const cloud = model({ id: 'cloud:x', name: 'Seedream', source: 'cloud', locations: [], size: 0 })
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [local, cloud], total: 2 })
+  const store = holding([])
+  store.set({ models: { ...store.state.models, folders: [{ path: '/data/models', own: true }] } })
+  const shown = mount(<Models store={store} />)
+  await shown.settle()
+  await shown.click('选择 FLUX.1 dev')
+  await shown.click('选择 Seedream')
+  await shown.click('删除')
+  expect(shown.text()).toContain('选中的 1 个云端模型不受影响')
+  expect(shown.said().includes('同时删除原文件')).toBe(switched)
+})
+
+it('a model’s recommended settings are named as the app names those parameters', async () => {
+  const card = { name: 'FLUX.1 dev', settings: { steps: 28, cfg: 3.5 } }
+  const flux = model({ entry: { format: 'folder', source: {}, card } as unknown as LibraryEntry })
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [flux], total: 1 })
+  const shown = mount(<Models store={holding([flux])} />)
+  await shown.settle()
+  await shown.click('选择 FLUX.1 dev')
+  await shown.click('编辑')
+  expect(shown.text()).toMatch(/步数28.*CFG3\.5/)
+  expect(shown.text()).not.toContain('steps')
 })

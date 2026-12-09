@@ -55,6 +55,17 @@ it('opens the site’s window from its card in the 网站 tab', async () => {
   expect(openSite).toHaveBeenCalledWith('huggingface')
 })
 
+it('清除登录 asks first, and 取消 leaves the login as it was', async () => {
+  const clearSiteLogin = vi.spyOn(api, 'clearSiteLogin').mockResolvedValue(undefined)
+  const page = mount(<SiteLogin site={SITE} token={TOKEN} />)
+  await page.click('清除登录')
+  await page.click('取消')
+  expect(clearSiteLogin).not.toHaveBeenCalled()
+  await page.click('清除登录')
+  await page.click('确认清除')
+  expect(clearSiteLogin).toHaveBeenCalledWith('huggingface')
+})
+
 it('clears the login in the kernel and the shell', async () => {
   const clearSiteLogin = vi.spyOn(api, 'clearSiteLogin').mockResolvedValue(undefined)
   await act.sites.clearLogin(SITE)

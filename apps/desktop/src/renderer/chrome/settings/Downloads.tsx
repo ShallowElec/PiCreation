@@ -13,7 +13,7 @@ import type { ServerDownload } from '@picreation/kernel/shared/calls/worker'
 import type { DownloadGroup, DownloadPart, DownloadStage } from '@picreation/kernel/shared/models'
 import type { ModelKind } from '@picreation/plugin-api'
 import * as act from '../../actions'
-import { Again, Close, First, Globe, IconButton, Play } from '../../icons'
+import { Again, Close, Film, First, Globe, IconButton, Models as ModelIcon, Play } from '../../icons'
 import { placeAt } from '../../places/places'
 import { Reveal } from '../Reveal'
 import { holds, useStore, type Store } from '../../store'
@@ -61,13 +61,12 @@ function amount(done: number, size: number | undefined): string {
   return `${(done / scale).toFixed(digits)} / ${(size / scale).toFixed(digits)} ${unit}`
 }
 
-/** A model with no picture of its own gets the colours of its name, the same wherever it shows. */
-function thumbOf(name: string): string {
-  let hash = 0
-  for (const c of name) hash = (hash * 31 + (c.codePointAt(0) ?? 0)) >>> 0
-  const hue = hash % 360
-  return `linear-gradient(135deg, oklch(0.56 0.08 ${hue}), oklch(0.24 0.03 ${(hue + 40) % 360}))`
-}
+/** A download's picture: its kind's icon, as a download has no picture of its own, and colours alone read as one failed to load. */
+const Thumb = ({ kind }: { kind?: ModelKind | undefined }) => (
+  <span className="download-thumb" aria-hidden="true">
+    {kind === 'video' ? <Film /> : <ModelIcon />}
+  </span>
+)
 
 /** A file's words in the legend: its kind names it, unless another file shares the kind, which only its name tells apart. */
 function legendOf(part: DownloadPart, parts: DownloadPart[]): string {
@@ -124,7 +123,7 @@ export function DownloadRow({ g, machine }: { g: DownloadGroup; machine?: Machin
   return (
     <li>
       <Card className={`download ${g.state}`}>
-        <span className="download-thumb" style={{ background: thumbOf(g.name) }} aria-hidden="true" />
+        <Thumb kind={g.kind} />
         <div className="download-main">
           <div className="download-name">
             <span>{g.name}</span>
@@ -237,6 +236,17 @@ function Overview({ downloads }: { downloads: DownloadGroup[] }) {
               { value: Math.min(left, disk.free), tone: after >= 0 ? 'accent' : 'danger' },
             ]}
           />
+          <span className="ui-legend">
+            <span>
+              <StatusDot tone="neutral" />
+              已用 {bytes(disk.total - disk.free)}
+            </span>
+            <span>
+              <StatusDot tone={after >= 0 ? 'accent' : 'danger'} />
+              待下载 {bytes(left)}
+            </span>
+            <span>共 {bytes(disk.total)}</span>
+          </span>
         </span>
       )}
       {pausable.length > 0 ? (
@@ -289,7 +299,7 @@ function ServerDownloadRow({ d }: { d: ServerDownload }) {
   return (
     <li>
       <Card className={`download ${d.state}`}>
-        <span className="download-thumb" style={{ background: thumbOf(d.name) }} aria-hidden="true" />
+        <Thumb />
         <div className="download-main">
           <div className="download-name">
             <span>{d.name}</span>
@@ -334,7 +344,7 @@ function Requested({ server, account }: { server: ServerInfo; account: string | 
         {mine.map((r) => (
           <li key={r.id}>
             <Card className="download">
-              <span className="download-thumb" style={{ background: thumbOf(r.name) }} aria-hidden="true" />
+              <Thumb />
               <div className="download-main">
                 <div className="download-name">
                   <span>{r.name}</span>

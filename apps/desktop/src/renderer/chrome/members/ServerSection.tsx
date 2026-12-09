@@ -52,7 +52,7 @@ export function ServerSection({ store }: { store: Store }) {
             <Meter
               max={disk.total}
               label="磁盘已用"
-              valueText={`可用 ${bytes(disk.free)} / ${bytes(disk.total)}`}
+              valueText={`已用 ${bytes(disk.total - disk.free)} / 共 ${bytes(disk.total)}`}
               segments={[{ value: disk.total - disk.free, tone: disk.low ? 'danger' : 'accent' }]}
             />
           </div>

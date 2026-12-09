@@ -1,9 +1,10 @@
 /** The kernel's model library, download queue and shared runtimes, each failure said in a toast. */
 import type { ComponentId, ModelCard } from '@picreation/plugin-api'
 import type { EnvInfo, LibraryMethod } from '@picreation/kernel/shared/api'
-import type { ModelSearch, ModelType, NetSettings } from '@picreation/kernel/shared/models'
+import type { LibraryModel, ModelFolder, ModelSearch, ModelType, NetSettings } from '@picreation/kernel/shared/models'
 import { api } from '../bridge'
 import { pickPath, pickPaths } from '../shell'
+import { toast } from '../toast'
 import { failed } from './commands'
 
 /** What the user can do in a backend's library; its state comes with the backend (`state.backend.backends[].library`). */
@@ -16,18 +17,48 @@ export const library = {
   refresh: (backend: string) => libraryCall('refresh', [], backend),
 }
 
-/** The app's model library (`state.models`), and the 模型库 searched whole. `importPaths` asks for the files or folders first. */
+/** How long a toast with 撤销 stays: long enough to read what was done and reach back. */
+const UNDO_MS = 8000
+
+/** Whether `path` is `folder` or in it, whichever separator the kernel's machine writes. */
+export const within = (path: string, folder: string): boolean =>
+  path === folder || path.startsWith(`${folder}/`) || path.startsWith(`${folder}\\`)
+
+const folderOf = (path: string) => path.slice(0, Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')))
+
+/** Uses `paths` where they are, saying `done` once the library lists what is in them. */
+const imported = (paths: string[], done: string) => api.importModels(paths).then(() => toast(done), failed)
+
+/**
+ * The app's model library (`state.models`), and the 模型库 searched whole. `importPaths` asks for the files or folders
+ * first. Each change says it is done in a toast, as the list it changes may be scrolled away, with 撤销 where the kernel
+ * can put things back as they were.
+ */
 export const models = {
   /** A page of the 模型库; a failure is the caller's to show, as the page it would fill shows it. */
   query: (search: Partial<ModelSearch>) => api.queryModels(search),
-  import: (paths: string[]) => api.importModels(paths).catch(failed),
+  /** Shares other tools' models folders where they are. */
+  import: (paths: string[]) => imported(paths, `已共用 ${paths.length} 个文件夹`),
   importPaths: async (kind: 'file' | 'folder') => {
     const paths = await pickPaths(kind, kind === 'file' ? '导入模型文件' : '导入模型文件夹', true).catch(
       (error: unknown) => (failed(error), []),
     )
-    if (paths.length) await api.importModels(paths).catch(failed)
+    if (paths.length) await imported(paths, kind === 'file' ? `已导入 ${paths.length} 个模型文件` : `已导入 ${paths.length} 个文件夹`)
   },
-  forget: (path: string) => api.forgetModels(path).catch(failed),
+  /**
+   * Stops using a folder. Importing it again brings it back as it was, except a folder downloads went to before, which
+   * would come back as a plain import and no longer take the downloads still bound for it.
+   */
+  forget: ({ path, former }: Pick<ModelFolder, 'path' | 'former'>) =>
+    api
+      .forgetModels(path)
+      .then(
+        () =>
+          former
+            ? toast('已移除文件夹')
+            : toast('已移除文件夹', UNDO_MS, { label: '撤销', run: () => void api.importModels([path]).catch(failed) }),
+        failed,
+      ),
   /** Asks for the folder new downloads go to and sends them there; returns it, or null when cancelled or refused. */
   downloadInto: async (): Promise<string | null> => {
     try {
@@ -39,10 +70,50 @@ export const models = {
       return null
     }
   },
-  /** Deletes the files in the app's own folder; those elsewhere only with `files`, else they are no longer listed. */
-  remove: (ids: string[], files: boolean) => api.removeModels(ids, { files }).catch(failed),
-  /** Moves models into `folder`, the app's own or one imported (`state.models.folders`). */
-  move: (ids: string[], folder: string) => api.moveModels(ids, folder).catch(failed),
+  /**
+   * Deletes the files in the app's own folder `own`; those elsewhere only with `files`, else they are no longer listed.
+   * Only that is undone, by importing their paths again, which lists what was hidden: a deleted file is gone.
+   */
+  remove: (removed: LibraryModel[], files: boolean, own: string | undefined) => {
+    const paths = removed.flatMap((m) => m.locations)
+    const deletes = files || (own !== undefined && paths.some((p) => within(p, own)))
+    const undo = { label: '撤销', run: () => void api.importModels(paths).catch(failed) }
+    return api
+      .removeModels(
+        removed.map((m) => m.id),
+        { files },
+      )
+      .then(
+        () => (deletes ? toast(`已删除 ${removed.length} 个模型`) : toast(`已从模型库移除 ${removed.length} 个模型`, UNDO_MS, undo)),
+        failed,
+      )
+  },
+  /**
+   * Moves models into `folder`, the app's own or one imported (`state.models.folders`). 撤销 moves each back to the
+   * folder it came from when every one came from one of `folders`, those a model can be moved into, and keeps its id:
+   * one known by its path rather than its hash would not be found under it after the move.
+   */
+  move: (moved: LibraryModel[], folder: string, folders: string[]) => {
+    const going = moved.flatMap((m) => {
+      const from = m.locations[0] === undefined ? '' : folderOf(m.locations[0])
+      return from === folder ? [] : [{ id: m.id, from }]
+    })
+    const back = going.length > 0 && going.every((m) => folders.includes(m.from) && m.id.startsWith('sha256:'))
+    const undo = async () => {
+      for (const from of new Set(going.map((m) => m.from)))
+        await api.moveModels(
+          going.filter((m) => m.from === from).map((m) => m.id),
+          from,
+        )
+    }
+    const said = `已移动 ${going.length} 个模型`
+    return api
+      .moveModels(
+        moved.map((m) => m.id),
+        folder,
+      )
+      .then(() => (back ? toast(said, UNDO_MS, { label: '撤销', run: () => void undo().catch(failed) }) : toast(said)), failed)
+  },
   refresh: (ids: string[]) => api.refreshModels(ids).catch(failed),
   favourite: (ids: string[], on: boolean) => api.favouriteModels(ids, on).catch(failed),
   setType: (id: string, type: ModelType) => api.setModelType(id, type).catch(failed),
