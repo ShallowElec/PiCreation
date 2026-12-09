@@ -274,6 +274,7 @@ function AddServer({ manage, choose }: { manage: Servers; choose: Choose }) {
     <Group title="连接服务器" note="粘贴所有者发来的邀请；服务器只监听 127.0.0.1 时改用 SSH。">
       <div className="servers-add">
         <Choice
+          label="连接方式"
           value={via}
           options={[
             { value: 'network', label: '邀请链接' },

@@ -177,3 +177,19 @@ it('one picture selected offers what 导出 holds for several, with 拼图 greye
     ['导出参数', 'offered'],
   ])
 })
+
+it('the right-click menu of a picture sets 删除 and the plugins’ entries apart by a line', async () => {
+  const store = page(['view', 'edit', 'run', 'own'], true)
+  const plugin = { plugin: 'test.flip', version: '1.0.0', enabled: true, builtIn: false }
+  store.set({
+    contributions: {
+      entries: [
+        { ...plugin, kind: 'commands', id: 'flip', data: { title: '水平翻转', effect: 'edit' } },
+        { ...plugin, kind: 'menus', id: '0', data: { menu: 'context', command: 'flip' } },
+      ],
+    } as never,
+  })
+  const menu = await menuOf(store, ['p'])
+  const before = (label: string) => menu[menu.findIndex((e) => e !== 'line' && e.label === label) - 1]
+  expect([before('删除'), before('水平翻转')]).toEqual(['line', 'line'])
+})

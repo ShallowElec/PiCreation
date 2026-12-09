@@ -37,9 +37,16 @@ export interface SelectionVerbs {
   group(): void
 }
 
+/**
+ * The part of a menu an action is in, which a line sets apart from the next: what makes or looks at a picture, the
+ * clipboard, handing pictures out, stacking, and 删除 on its own, so that a pick meant for one is not made in another.
+ */
+type ActionGroup = 'make' | 'clipboard' | 'export' | 'stack' | 'remove'
+
 export interface CardAction {
   id: string
   label: string
+  group: ActionGroup
   /** What a tooltip adds to the label, which a menu's row has no room for. */
   about?: string
   icon: ReactNode
@@ -65,9 +72,9 @@ function toClipboard(store: Store, copied: NonNullable<ReturnType<typeof copy>>)
 
 /**
  * The actions on the cards of `ids`, in order, as far as the page's token allows: those of the one picture, with
- * `verbs`, first and on the toolbar; for several pictures, with `several`, 对比 and 编组; then 复制, 复制参数, what the
- * selection bar's 导出 holds (导出图片, 拼图, 分享链接, 导出参数), 下载 (in a browser) or 拖出到其他应用 (in the desktop
- * app), 以此新建图片, 置于顶层, 置于底层 and 删除.
+ * `verbs`, first and on the toolbar, then 以此新建图片; for several pictures, with `several`, 对比 and 编组; then 复制,
+ * 复制参数, what the selection bar's 导出 holds (导出图片, 拼图, 分享链接, 导出参数), 下载 (in a browser) or 拖出到其他应用
+ * (in the desktop app), 置于顶层, 置于底层 and 删除.
  */
 export function cardActions(
   store: Store,
@@ -88,14 +95,15 @@ export function cardActions(
   const shown = p && shownResult(p)
   const copied = copy(doc, ids, project.dir)
   const all: (CardAction | false | null | undefined)[] = [
-    many && { id: 'compare', label: '对比', icon: <icon.Compare />, hint: key('compare'), run: many.compare },
-    many && mayEdit && { id: 'group', label: '编组', icon: <icon.Frame />, hint: key('group'), run: many.group },
+    many && { id: 'compare', label: '对比', group: 'make', icon: <icon.Compare />, hint: key('compare'), run: many.compare },
+    many && mayEdit && { id: 'group', label: '编组', group: 'make', icon: <icon.Frame />, hint: key('group'), run: many.group },
     one &&
       mayEdit &&
       holds(store.state, 'run') &&
       !!one.p.recipe && {
         id: 'variant',
         label: '变体',
+        group: 'make',
         about: '换种子重新生成',
         icon: <icon.Variant />,
         hint: key('variant'),
@@ -107,6 +115,7 @@ export function cardActions(
       result && {
         id: 'like',
         label: liked ? '取消喜欢' : '喜欢',
+        group: 'make',
         icon: <icon.Heart filled={liked} />,
         hint: key('like'),
         bar: true,
@@ -115,6 +124,7 @@ export function cardActions(
     one?.verbs.focus && {
       id: 'focus',
       label: '聚焦',
+      group: 'make',
       about: '输入、历史和细节',
       icon: <icon.Layers />,
       hint: key('openDepth'),
@@ -125,15 +135,18 @@ export function cardActions(
       mayEdit && {
         id: 'edit',
         label: '编辑',
+        group: 'make',
         about: '加步骤修改这张图',
         icon: <icon.Pencil />,
         hint: key('editPicture'),
         bar: true,
         run: one.verbs.edit,
       },
+    one && mayEdit && { id: 'draw', label: '以此新建图片', group: 'make', icon: <icon.Plus />, run: one.verbs.draw },
     {
       id: 'copy',
       label: '复制',
+      group: 'clipboard',
       icon: <icon.Copy />,
       hint: `${MOD}C`,
       ...(copied ? {} : { disabled: '选中的里面没有能复制的' }),
@@ -142,12 +155,14 @@ export function cardActions(
     ids.some((id) => readImage(doc.nodes[id])?.recipe) && {
       id: 'copyRecipe',
       label: '复制参数',
+      group: 'clipboard',
       icon: <icon.Recipe />,
       run: () => act.copyRecipes(store, ids),
     },
     (one || many) && {
       id: 'export',
       label: '导出图片',
+      group: 'export',
       icon: <icon.Export />,
       hint: key('export'),
       run: (from) => openDelivery(store, 'export', pictures, from),
@@ -156,6 +171,7 @@ export function cardActions(
     (one || many) && {
       id: 'sheet',
       label: '拼图',
+      group: 'export',
       icon: <icon.Sheet />,
       ...(many ? {} : { disabled: '拼图需要选中至少两张图片' }),
       run: (from) => openDelivery(store, 'sheet', pictures, from),
@@ -164,16 +180,24 @@ export function cardActions(
       holds(store.state, 'own') && {
         id: 'share',
         label: '分享链接',
+        group: 'export',
         icon: <icon.Share />,
         run: (from) => openDelivery(store, 'share', pictures, from),
       },
-    (one || many) && { id: 'exportRecipes', label: '导出参数', icon: <icon.Recipe />, run: () => act.exportRecipeFile(store, pictures) },
+    (one || many) && {
+      id: 'exportRecipes',
+      label: '导出参数',
+      group: 'export',
+      icon: <icon.Recipe />,
+      run: () => act.exportRecipeFile(store, pictures),
+    },
     // The desktop app drags a picture out with Alt; a browser saves it instead.
     one &&
       !shell &&
       shown && {
         id: 'download',
         label: '下载',
+        group: 'export',
         icon: <icon.Download />,
         run: () => act.download(assetUrl(shown.asset), `${one.p.name}${shown.asset.slice(shown.asset.lastIndexOf('.'))}`),
       },
@@ -183,15 +207,34 @@ export function cardActions(
       canDragOut(shown.asset, one.p.name) && {
         id: 'dragOut',
         label: '拖出到其他应用',
+        group: 'export',
         icon: <icon.Hand />,
         hint: `${ALT} 拖动`,
         drag: () => void dragOut(project.dir, shown.asset, one.p.name).catch(act.failed),
         run: () => toast(`把这一项拖到桌面或其他应用，或者按住 ${ALT} 拖动图片`),
       },
-    one && mayEdit && { id: 'draw', label: '以此新建图片', icon: <icon.Plus />, run: one.verbs.draw },
-    mayEdit && { id: 'front', label: '置于顶层', icon: <icon.ToFront />, hint: key('toFront'), run: () => void act.reorder(ids, 'front') },
-    mayEdit && { id: 'back', label: '置于底层', icon: <icon.ToBack />, hint: key('toBack'), run: () => void act.reorder(ids, 'back') },
-    mayEdit && { id: 'remove', label: '删除', icon: <icon.Trash />, hint: key('remove'), run: () => void act.remove(ids) },
+    mayEdit && {
+      id: 'front',
+      label: '置于顶层',
+      group: 'stack',
+      icon: <icon.ToFront />,
+      hint: key('toFront'),
+      run: () => void act.reorder(ids, 'front'),
+    },
+    mayEdit && {
+      id: 'back',
+      label: '置于底层',
+      group: 'stack',
+      icon: <icon.ToBack />,
+      hint: key('toBack'),
+      run: () => void act.reorder(ids, 'back'),
+    },
+    mayEdit && { id: 'remove', label: '删除', group: 'remove', icon: <icon.Trash />, hint: key('remove'), run: () => void act.remove(ids) },
   ]
   return all.filter((a): a is CardAction => !!a)
+}
+
+/** `actions` in order as `row` makes each, with a line where one group ends and the next begins. */
+export function lined<T>(actions: readonly CardAction[], row: (action: CardAction) => T): (T | 'line')[] {
+  return actions.flatMap((a, i) => (i > 0 && actions[i - 1]?.group !== a.group ? ['line' as const, row(a)] : [row(a)]))
 }

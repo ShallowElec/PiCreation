@@ -1,5 +1,7 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it } from 'vitest'
-import { besideBar } from './controls'
+import { besideBar, Choice } from './controls'
 
 const box = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom })
 const DESKTOP = { width: 1600, height: 900 }
@@ -80,4 +82,18 @@ it.each([
   ],
 ])('a menu that must leave its bar in sight opens %s', (_, chip, bar, menu, screen, at) => {
   expect(besideBar(chip, bar, menu, screen)).toEqual(at)
+})
+
+it('a row of choices is one stop for Tab, on the choice picked, and is read out by its name', () => {
+  const options = ['跟随系统', '慢', '标准'].map((label) => ({ value: label, label }))
+  const html = renderToStaticMarkup(createElement(Choice, { label: '动画速度', value: '慢', options, onChange: () => undefined }))
+  const stops = [...html.matchAll(/tabindex="(-?\d)"[^>]*>([^<]+)</g)].map(([, at, name]) => [name, at])
+  expect([html.match(/aria-label="([^"]+)"/)?.[1], stops]).toEqual([
+    '动画速度',
+    [
+      ['跟随系统', '-1'],
+      ['慢', '0'],
+      ['标准', '-1'],
+    ],
+  ])
 })

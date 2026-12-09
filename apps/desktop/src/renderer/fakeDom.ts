@@ -105,13 +105,17 @@ class FakeNode {
 export function mount(first: ReactNode) {
   // The body holds what opens in the window's top layer, such as a chip's menu, beside the page.
   const body = new FakeNode('BODY')
+  // What listens on the document, as the window's top layer does for the focus moving.
+  const heard: Record<string, ((event: object) => void)[]> = {}
   vi.stubGlobal('document', {
     body,
     createElement: (tag: string) => new FakeNode(tag.toUpperCase()),
     createElementNS: (_: string, tag: string) => new FakeNode(tag),
     createTextNode: (text: string) => new FakeNode('#text', text),
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
+    addEventListener: (type: string, listener: (event: object) => void) => (heard[type] ??= []).push(listener),
+    removeEventListener: (type: string, listener: (event: object) => void) => {
+      heard[type] = heard[type]?.filter((l) => l !== listener) ?? []
+    },
   })
   // The page is a desktop's: wide and tall, motion not reduced, so no media query the page asks about matches.
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }))
@@ -204,10 +208,15 @@ export function mount(first: ReactNode) {
     })
     return prevented
   }
+  /** Sends `event` of `type` to what listens on the document, as a browser sends where the focus goes. */
+  const tell = (type: string, event: object) =>
+    act(async () => {
+      for (const listener of heard[type] ?? []) listener({ type, ...event })
+    })
   /** Makes `change`, such as to the page's store, lets the promises the mounted parts wait on settle, and draws the result. */
   const settle = (change?: () => void) => act(async () => change?.())
   /** The attributes of each element brought into view so far, and how often it was. */
   const scrolled = () => elements().flatMap((n) => (n.scrolledIntoView ? [{ attrs: n.attrs, times: n.scrolledIntoView }] : []))
   show(first)
-  return { show, said, links, tagged, styleOf, text, click, fire, type, press, settle, scrolled }
+  return { show, said, links, tagged, styleOf, text, click, fire, type, press, tell, settle, scrolled }
 }

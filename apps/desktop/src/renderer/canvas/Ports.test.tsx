@@ -58,6 +58,8 @@ it('the label of the wire selected shows the role it was changed to', async () =
     document: { nodes: {}, edges: edge('init') },
     runs: [],
     backend: { models: [], backends: [] },
+    contributions: { entries: [] },
+    preferences: { keys: {} },
     principal: { scopes: ['view', 'edit'] },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })

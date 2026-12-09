@@ -33,7 +33,7 @@ import * as icon from '../icons'
 import { EditTools } from './EditTools'
 import { useKeyOf, useMenu } from '../registry'
 import { holds, useProjectSpent, useStore, type Store } from '../store'
-import { dismiss, keep, useToasts } from '../toast'
+import { dismiss, hold, keep, useToasts } from '../toast'
 import { Chip, Stat } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { BillingPills } from './BillingPill'
@@ -539,17 +539,23 @@ function QueuePanel({ store, close }: { store: Store; close: () => void }) {
   )
 }
 
+/**
+ * What a toast must not hide, along the bottom's middle where toasts show: the card selected, which a toast about it,
+ * such as how to drag it out, is read beside; the Agent's receipt; the focus view's groups; and the bars of comparing
+ * and reviewing.
+ */
+const UNDER_TOASTS = '.node.selected, .draft-card, .flyout.receipt, .focus-groups, .focus-hint, .compare-foot, .review-foot'
+
 function Toasts({ store }: { store: Store }) {
   const toasts = useToasts()
-  // A toast about the card selected, such as how to drag it out, must not hide it: where the bottom's middle is over a
-  // selected card, they show at the top instead.
+  // Where the bottom's middle is over something they must not hide, they show at the top instead.
   const ref = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
     el.classList.remove('top')
     const at = el.getBoundingClientRect()
-    const over = [...document.querySelectorAll('.node.selected, .draft-card')].some((card) => {
+    const over = [...document.querySelectorAll(UNDER_TOASTS)].some((card) => {
       const r = card.getBoundingClientRect()
       return at.left < r.right && r.left < at.right && at.top < r.bottom && r.top < at.bottom
     })
@@ -558,7 +564,8 @@ function Toasts({ store }: { store: Store }) {
   return (
     <div ref={ref} className="toasts" role="status">
       {toasts.map((t) => (
-        <p key={t.id}>
+        // Read, or about to be acted on: its time stops meanwhile.
+        <p key={t.id} onPointerEnter={() => hold(t.id, true)} onPointerLeave={() => hold(t.id, false)}>
           <SettingsText store={store} text={t.text} />
           {t.action && (
             <button className="link" onClick={t.action.run}>
@@ -570,12 +577,8 @@ function Toasts({ store }: { store: Store }) {
               详情
             </button>
           )}
-          {t.kept && (
-            <>
-              <icon.CancelButton label="关闭" small onClick={() => dismiss(t.id)} />
-              <code className="toast-detail">{t.detail}</code>
-            </>
-          )}
+          {(t.kept || t.closable) && <icon.CancelButton label="关闭" small onClick={() => dismiss(t.id)} />}
+          {t.kept && <code className="toast-detail">{t.detail}</code>}
         </p>
       ))}
     </div>

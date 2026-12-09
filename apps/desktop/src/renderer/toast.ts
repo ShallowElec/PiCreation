@@ -17,14 +17,44 @@ export interface Toast {
   detail?: string
   /** Opened to read its detail: it stays until closed. */
   kept?: boolean
+  /** Shown long enough that waiting for it to go is a chore: it can be closed. */
+  closable?: boolean
 }
+
+/** How many toasts show at once, as far as the ones that must not be missed allow. */
+const MOST = 3
+/** From how long a toast shows on, it has a close button. */
+const CLOSABLE_MS = 8000
 
 let toasts: Toast[] = []
 let next = 1
 const listeners = new Set<() => void>()
 const emit = () => listeners.forEach((l) => l())
 
+/** Each toast's time left: counting down from `since`, or stopped while the pointer is on it. */
+const clocks = new Map<number, { left: number; since: number; timer?: ReturnType<typeof setTimeout>; held: boolean }>()
+
+const stop = (id: number) => {
+  const clock = clocks.get(id)
+  if (clock?.timer === undefined) return
+  clearTimeout(clock.timer)
+  clock.left -= Date.now() - clock.since
+  delete clock.timer
+}
+
+const start = (id: number) => {
+  const clock = clocks.get(id)
+  if (!clock || clock.held || clock.timer !== undefined) return
+  clock.since = Date.now()
+  clock.timer = setTimeout(() => {
+    clocks.delete(id)
+    if (!toasts.find((t) => t.id === id)?.kept) dismiss(id)
+  }, clock.left)
+}
+
 export const dismiss = (id: number) => {
+  stop(id)
+  clocks.delete(id)
   toasts = toasts.filter((t) => t.id !== id)
   emit()
 }
@@ -35,8 +65,40 @@ export const keep = (id: number) => {
   emit()
 }
 
+/** Stops toast `id`'s time while `held`, as the pointer rests on it to read it or to reach its action, and starts it again after. */
+export function hold(id: number, held: boolean): void {
+  const clock = clocks.get(id)
+  if (!clock) return
+  clock.held = held
+  if (held) stop(id)
+  else start(id)
+}
+
+/**
+ * Room for one more among `shown`: the oldest go that nothing is lost with. One being read (kept), or one with an action
+ * such as 撤销, stays however many come after it, as the next message would otherwise take away the one way back.
+ */
+function roomIn(shown: Toast[]): Toast[] {
+  const left = [...shown]
+  while (left.length >= MOST) {
+    const plain = left.findIndex((t) => !t.kept && !t.action)
+    if (plain < 0) break
+    const [gone] = left.splice(plain, 1)
+    if (gone) {
+      stop(gone.id)
+      clocks.delete(gone.id)
+    }
+  }
+  return left
+}
+
+/**
+ * Shows `text` for `ms`, with `action` and `detail` if given. The same text again replaces the toast already showing it,
+ * which shows for `ms` again from then, rather than standing twice in the stack.
+ */
 export function toast(text: string, ms = 3600, action?: ToastAction, detail?: string): void {
-  const id = next++
+  const same = toasts.find((t) => t.text === text)
+  const id = same?.id ?? next++
   // Taken once: a second click would undo what the first brought back.
   const once = action && {
     label: action.label,
@@ -45,11 +107,19 @@ export function toast(text: string, ms = 3600, action?: ToastAction, detail?: st
       action.run()
     },
   }
-  toasts = [...toasts.slice(-2), { id, text, ...(once ? { action: once } : {}), ...(detail ? { detail } : {}) }]
+  const shown: Toast = {
+    id,
+    text,
+    ...(once ? { action: once } : {}),
+    ...(detail ? { detail } : {}),
+    ...(same?.kept ? { kept: true } : {}),
+    ...(ms >= CLOSABLE_MS ? { closable: true } : {}),
+  }
+  toasts = [...roomIn(toasts.filter((t) => t.id !== id)), shown]
+  stop(id)
+  clocks.set(id, { left: ms, since: Date.now(), held: clocks.get(id)?.held ?? false })
+  start(id)
   emit()
-  setTimeout(() => {
-    if (!toasts.find((t) => t.id === id)?.kept) dismiss(id)
-  }, ms)
 }
 
 export const useToasts = (): Toast[] =>

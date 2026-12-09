@@ -1,0 +1,95 @@
+import { expect, it, vi } from 'vitest'
+import { mount } from './fakeDom'
+import { moveInMenu, place, Tips, type Placement, type Side } from './popover'
+
+// React checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test. The tips
+// hear Escape on the window, and tell a focused control by its class.
+const { onWindow } = vi.hoisted(() => {
+  const onWindow: Record<string, ((event: object) => void)[]> = {}
+  vi.stubGlobal('window', {
+    HTMLIFrameElement: class {},
+    addEventListener: (type: string, listener: (event: object) => void) => (onWindow[type] ??= []).push(listener),
+    removeEventListener: () => undefined,
+  })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('Element', class {})
+  vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '' }))
+  return { onWindow }
+})
+
+const box = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom })
+const SCREEN = { width: 1600, height: 900 }
+const MENU = { width: 200, height: 300 }
+
+it.each<[string, ReturnType<typeof box>, Side, 'start' | 'center', Placement]>([
+  ['below its chip, from its left edge, where there is room', box(500, 100, 560, 124), 'below', 'start', { x: 500, top: 130, height: 762 }],
+  ['above its chip at the window’s foot', box(500, 800, 560, 824), 'below', 'start', { x: 500, bottom: 794, height: 786 }],
+  ['below its button at the window’s top, though asked above', box(500, 20, 560, 44), 'above', 'center', { x: 430, top: 50, height: 842 }],
+  ['moved left from the window’s right edge', box(1500, 100, 1560, 124), 'below', 'start', { x: 1392, top: 130, height: 762 }],
+  [
+    'moved right from the window’s left edge, centred on a button there',
+    box(0, 400, 40, 424),
+    'above',
+    'center',
+    { x: 8, bottom: 394, height: 386 },
+  ],
+  ['beside a rail’s button, level with its middle', box(12, 400, 52, 440), 'right', 'center', { x: 58, top: 270, height: 622 }],
+  [
+    'left of a button at the window’s right edge, though asked beside it on the right',
+    box(1550, 400, 1590, 440),
+    'right',
+    'center',
+    { x: 1344, top: 270, height: 622 },
+  ],
+  ['beside a button at the window’s foot, moved up into it', box(12, 860, 52, 890), 'right', 'center', { x: 58, top: 592, height: 300 }],
+])('a menu or a tip goes %s', (_, anchor, side, align, at) => {
+  expect(place(anchor, MENU, SCREEN, side, align, 6)).toEqual(at)
+})
+
+/** A control on the page with tip `tip`, focused by the keyboard (`visible`) or by a click. */
+const control = (tip: string, visible: boolean) =>
+  Object.assign(Object.create(Element.prototype) as Element, {
+    isConnected: true,
+    matches: (selector: string) => selector === ':focus-visible' && visible,
+    closest: () => control(tip, visible),
+    getAttribute: (name: string) => (name === 'data-tip' ? tip : null),
+    getBoundingClientRect: () => ({ left: 100, top: 400, right: 140, bottom: 424 }),
+  })
+
+it.each([
+  ['the keyboard shows the tip of the control it focuses, which says why it cannot be used', true, true],
+  ['a click that focuses a control leaves its tip to the pointer resting on it', false, false],
+])('%s', async (_, visible, shown) => {
+  const page = mount(<Tips />)
+  await page.tell('focusin', { target: control('需桌面版：在桌面应用里打开', visible) })
+  expect(page.text().includes('需桌面版：在桌面应用里打开')).toBe(shown)
+})
+
+it('Escape takes away the tip the keyboard brought up', async () => {
+  const page = mount(<Tips />)
+  await page.tell('focusin', { target: control('需桌面版：在桌面应用里打开', true) })
+  const shown = page.text()
+  await page.settle(() => onWindow.keydown?.forEach((listener) => listener({ key: 'Escape' })))
+  expect([shown, page.text()]).toEqual(['需桌面版：在桌面应用里打开', ''])
+})
+
+/** A menu of `rows`, the `at`th of them focused (-1: none, as before the menu has the focus), and the row focused after. */
+function menu(rows: number, at: number) {
+  const focused: { row?: number } = {}
+  const items = Array.from({ length: rows }, (_, i) => ({ focus: () => (focused.row = i), matches: () => false }))
+  vi.stubGlobal('document', { activeElement: at < 0 ? null : items[at] })
+  const element = { querySelectorAll: () => items, contains: (e: unknown) => items.includes(e as never) } as unknown as Element
+  return { element, focused }
+}
+
+it.each([
+  ['↓ to the next row', 'ArrowDown', 1, 2],
+  ['↓ from the last row round to the first', 'ArrowDown', 3, 0],
+  ['↑ to the row before', 'ArrowUp', 1, 0],
+  ['Home to the first row', 'Home', 2, 0],
+  ['End to the last row', 'End', 0, 3],
+  ['↓, from the page behind the menu, to its first row', 'ArrowDown', -1, 0],
+])('a key in an open menu moves the focus: %s', (_, key, at, to) => {
+  const { element, focused } = menu(4, at)
+  expect([moveInMenu(element, key), focused.row]).toEqual([true, to])
+})

@@ -190,11 +190,6 @@ button.unavailable[aria-disabled]:not(.pref-input):hover {
   text-decoration: none;
 }
 
-.unavailable:focus-visible::after {
-  opacity: 1;
-  transform: translate(-50%, 0);
-}
-
 .unavailable-badge {
   display: inline-flex;
   align-items: center;
