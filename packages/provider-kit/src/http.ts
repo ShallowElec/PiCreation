@@ -157,7 +157,7 @@ export async function send(
       response = await transport.fetch(request.url, { ...request.init, signal: signal as AbortSignal })
     } catch (error) {
       if (signal.aborted) throw signal.reason
-      // What the system said, such as `connect ECONNREFUSED 127.0.0.1:9`, stays in the cause for the log.
+      // What the system said, such as `connect ECONNREFUSED 127.0.0.1:9`, stays in the cause, which the plugin host logs.
       throw new Error(MESSAGES.unreachable, { cause: error })
     }
     const answer = await answerOf(response)

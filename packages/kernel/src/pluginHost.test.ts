@@ -195,7 +195,7 @@ export function deactivate() { off = true; report(); log('deactivated') }`
     /**
      * Backend `b`: its check answers with the request's prompt; its generate hands the job over, reports halfway, and
      * finishes, unless the prompt is `wait`, then it waits to be cancelled and logs that it was, or `oom`, then it fails
-     * out of memory with a fix and something that is none.
+     * out of memory with a fix and something that is none, or `offline`, then it fails as a fetch does with no connection.
      */
     const BACKEND = `export function activate(context) {
   context.backends.register({
@@ -203,7 +203,9 @@ export function deactivate() { off = true; report(); log('deactivated') }`
     catalog: () => ({ ready: true, models: [], capabilities: [], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }),
     onCatalog: () => () => {},
     check: async (request) => ({ ok: true, prompt: request.prompt }),
-    generate: (request, job) => request.prompt === 'oom'
+    generate: (request, job) => request.prompt === 'offline'
+      ? Promise.reject(new Error('无法连接平台', { cause: new TypeError('fetch failed', { cause: new Error('connect ECONNREFUSED 127.0.0.1:9') }) }))
+      : request.prompt === 'oom'
       ? Promise.reject(Object.assign(new Error('显存不足'), {
           code: 'out_of_memory',
           fixes: [{ label: '改用省显存模式', setting: 'vram', value: 'low' }, { label: 7 }],
@@ -251,6 +253,13 @@ export function deactivate() { off = true; report(); log('deactivated') }`
         code: 'out_of_memory',
         fixes: [{ label: '改用省显存模式', setting: 'vram', value: 'low' }],
       })
+    })
+
+    it('rejects with the plugin’s message and writes what the system said under it to the log', async () => {
+      const lines: string[] = []
+      const host = await active(events({ log: (from, level, line) => lines.push(`${from} ${level} ${line}`) }))
+      await expect(host.invoke('backend:b', 'generate', [{ prompt: 'offline' }, {}])).rejects.toThrow(/^无法连接平台$/)
+      expect(lines).toContainEqual('test.c warn backend:b generate failed: 无法连接平台 (fetch failed: connect ECONNREFUSED 127.0.0.1:9)')
     })
 
     it('passes progress of kind submitted and progress to the caller', async () => {

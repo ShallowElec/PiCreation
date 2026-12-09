@@ -87,6 +87,19 @@ function detailsOf(error: unknown): { code?: string; fixes?: unknown[] } {
   const { code, fixes } = error as Error & { code?: unknown; fixes?: unknown }
   return { ...(typeof code === 'string' ? { code } : {}), ...(Array.isArray(fixes) ? { fixes } : {}) }
 }
+/**
+ * What lies under a plugin's error, outermost first: the system's own words under the plugin's, such as `fetch failed`
+ * and then `connect ECONNREFUSED 127.0.0.1:9` under 无法连接平台, which only the log keeps.
+ */
+function causesOf(error: unknown): string[] {
+  const said: string[] = []
+  // A cycle of causes is possible; five is deeper than any library nests them.
+  for (let at = error instanceof Error ? error.cause : undefined; at !== undefined && said.length < 5;) {
+    said.push(messageOf(at))
+    at = at instanceof Error ? at.cause : undefined
+  }
+  return said
+}
 const unsupported = (target: string, method: string) => new Error(`${target} 不支持 ${method}`)
 
 /** The `call` of a facade call made now: the invoke being answered, if any. */
@@ -529,6 +542,10 @@ async function invoke({ call, target, method, args }: Extract<KernelMessage, { t
     const value = await answering.run(call, () => handler(method, args, { signal: abort.signal, progress }))
     send({ type: 'result', call, ok: true, value })
   } catch (error) {
+    // The result carries only the message, which is for the person; the system's words under it are for the log.
+    const causes = causesOf(error)
+    if (causes.length > 0)
+      send({ type: 'log', level: 'warn', message: `${target} ${method} failed: ${messageOf(error)} (${causes.join(': ')})` })
     send({ type: 'result', call, ok: false, error: messageOf(error), ...detailsOf(error) })
   } finally {
     calls.delete(call)
