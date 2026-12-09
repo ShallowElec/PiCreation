@@ -1,6 +1,6 @@
 /**
  * The clusters along the canvas's top edge. At the left, the project: the way out to every project, its name, which a
- * click renames in place, and its menu; while a picture is open in its focus view, the way back to the canvas in its
+ * click renames in place, 仅查看 on a page that may not edit it, and its menu; while a picture is open in its focus view, the way back to the canvas in its
  * place. At the right, the people and the money: who has the project open while someone else does, what the project has
  * spent against the budget, and the remote machines being paid for by the time, which are never hidden.
  */
@@ -12,7 +12,7 @@ import * as act from '../actions'
 import { VIEW_ONLY } from '../canvas/library/ProjectBar'
 import * as icon from '../icons'
 import { holds, useProjectSpent, useStore, type Store } from '../store'
-import { Stat, StatusDot, Unavailable, type Tone } from '../ui/labels'
+import { BLOCKED, blockedTip, Chip, Stat, StatusDot, Unavailable, type Tone } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { BillingPills } from './BillingPill'
 import { ServerStatus } from './ServerStatus'
@@ -74,6 +74,12 @@ export function ProjectCluster({
         <span className="project-name">{project.name}</span>
       )}
       <SaveDot store={store} />
+      {/* A page that may only look says so where the project is named, as nothing on the canvas changes for it. */}
+      {!mayEdit && (
+        <span className="view-only" data-tip={blockedTip('viewer', '不能修改或生成')}>
+          <Chip icon={<icon.Eye />}>{BLOCKED.viewer}</Chip>
+        </span>
+      )}
       {mayOwn && !renaming && (
         <button className="icon-button small" aria-label="项目菜单" data-tip="项目菜单" aria-expanded={menu} onClick={() => setMenu(!menu)}>
           <icon.ChevronDown />

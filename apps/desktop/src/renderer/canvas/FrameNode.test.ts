@@ -1,14 +1,19 @@
 import type { NodeRecord } from '@picreation/core'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
+import { FRAME } from '@picreation/kernel/shared/frame'
 import { TEXT } from '@picreation/kernel/shared/text'
+import { createElement } from 'react'
 import { expect, it, vi } from 'vitest'
-import { foldedSummary } from './FrameNode'
+import { mount } from '../fakeDom'
+import { FrameNode, foldedSummary } from './FrameNode'
 
-// The page's modules read the window and location at import.
+// The page's modules read the window and location at import. React checks the window for a focused iframe on each
+// commit, and `act` warns unless told it runs in a test.
 vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {} })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('navigator', { platform: 'Linux' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
 const recipe = defaultRecipe(
@@ -39,4 +44,19 @@ it('a folded frame counts and shows every node it holds, a text and a picture no
     { id: 't', kind: 'text' },
     { id: 'b', kind: 'image' },
   ])
+})
+
+it.each([
+  ['a page that may edit renames it from its name and resizes it by its handle', true, ['frame-name rename'], 1],
+  ['a page that may only look does neither', false, [], 0],
+])('a selected frame: %s', async (_, mayEdit, fields, handles) => {
+  const f = { name: '画框 1', w: 400, h: 300, collapsed: false }
+  const node: NodeRecord = { id: 'f', type: FRAME, position: { x: 0, y: 0 }, params: f }
+  const box = { x: 0, y: 0, w: 400, h: 300 }
+  const page = mount(createElement(FrameNode, { node, f, box, selected: true, members: [], pulse: null, mayEdit }))
+  await page.fire('dblclick', 'frame-name')
+  expect({
+    fields: page.tagged('input').map((a) => a.class),
+    handles: page.tagged('span').filter((a) => a.class === 'frame-resize').length,
+  }).toEqual({ fields, handles })
 })

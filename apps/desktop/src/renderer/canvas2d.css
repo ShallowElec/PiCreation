@@ -110,6 +110,7 @@ body,
 }
 
 .card2d-title {
+  position: relative;
   display: flex;
   align-items: center;
   gap: calc(6px * var(--t));
@@ -118,6 +119,21 @@ body,
   font-size: calc(12px * var(--t));
   font-weight: 500;
   white-space: nowrap;
+}
+
+/* Who else has the card selected, above-left of its title in their colour. */
+.card2d-seen {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 4px * var(--t));
+  height: calc(18px * var(--t));
+  padding: 0 calc(6px * var(--t));
+  border-radius: calc(9px * var(--t));
+  background: oklch(var(--sr-line-lit) var(--seen));
+  color: var(--sr-star-ink);
+  font-size: calc(11px * var(--t));
+  line-height: calc(18px * var(--t));
+  font-weight: 600;
 }
 
 .card2d-title > svg {
@@ -136,6 +152,11 @@ body,
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.card2d-name input.rename {
+  width: 100%;
+  font: inherit;
 }
 
 .card2d.selected .card2d-name {
@@ -211,6 +232,12 @@ body,
 
 .card2d.failed .card2d-box {
   border-color: #df7f78;
+}
+
+/* Someone else has it selected (design §9): dashed, so it is never read as one's own outline or as a wire. */
+.card2d.seen .card2d-box {
+  outline: 2px dashed oklch(var(--sr-line-lit) var(--seen));
+  outline-offset: 2px;
 }
 
 .card2d.selected .card2d-box {
@@ -1559,6 +1586,12 @@ body,
 
 .starters button {
   pointer-events: auto;
+}
+
+.starters-empty {
+  margin: 0;
+  font-size: 14px;
+  color: var(--sr-t3);
 }
 
 .starters h2 {

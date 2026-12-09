@@ -1,4 +1,4 @@
-import { expect } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 import { launch, makePicture, node, test, TWO_RUNS } from './app'
 
 test('a picture’s description made into a text gives a second picture its description, which a run then draws from', async () => {
@@ -105,6 +105,80 @@ test('the name of a port fed by a text just left of it slides out clear of the t
     await expect(lighthouse.locator('.port2d.target')).toHaveCount(1)
     expect(await tagOver()).toEqual([])
     await window.mouse.up()
+  } finally {
+    await app.close()
+  }
+})
+
+/** Adds a text from the add panel in the middle of the window and lets go of its field, leaving it selected. */
+async function addText(window: Page) {
+  await window.keyboard.press('a')
+  await window.getByRole('dialog', { name: '添加' }).getByRole('option', { name: '新建文本', exact: true }).click()
+  await expect(window.locator('.card2d.text .card2d-field')).toBeFocused()
+  await window.keyboard.press('Escape')
+}
+
+test('the toolbar’s 删除 takes the texts selected with the pictures, as Delete does, and one undo brings them all back', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1440, 900))
+    await makePicture(window, [0.3, 0.25], '甲')
+    await makePicture(window, [0.6, 0.25], '乙')
+    await expect(node(window, '乙')).toBeVisible(TWO_RUNS)
+    await window.keyboard.press('Escape')
+    await addText(window)
+    // A box dragged on empty canvas from above the left picture to below the text takes all three.
+    const [first, text] = [await node(window, '甲').boundingBox(), await window.locator('.card2d.text').boundingBox()]
+    if (!first || !text) throw new Error('the cards are not on screen')
+    const right = await node(window, '乙').boundingBox()
+    await window.mouse.move(first.x - 30, first.y - 30)
+    await window.mouse.down()
+    await window.mouse.move(Math.max(text.x + text.width, (right?.x ?? 0) + (right?.width ?? 0)) + 30, text.y + text.height + 30, {
+      steps: 8,
+    })
+    await window.mouse.up()
+    const bar = window.locator('.toolbar2d-pill')
+    await expect(bar).toContainText('已选 3 项')
+    await bar.getByRole('button', { name: /^删除/ }).click()
+    await expect(window.locator('.node')).toHaveCount(0)
+    await window.keyboard.press('Control+z')
+    await expect(window.locator('.node')).toHaveCount(3)
+  } finally {
+    await app.close()
+  }
+})
+
+test('one text selected has the toolbar, whose ⋯ copies or deletes it', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await addText(window)
+    await expect(window.locator('.card2d.text.selected')).toHaveCount(1)
+    await window.locator('.toolbar2d').getByRole('button', { name: '更多' }).click()
+    await expect(window.getByText('复制', { exact: true })).toBeVisible()
+    await window.getByText('删除', { exact: true }).click()
+    await expect(window.locator('.card2d.text')).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('a double-click on a card’s name renames it in place, a picture’s without opening it to edit', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.3], '甲')
+    await expect(node(window, '甲')).toBeVisible(TWO_RUNS)
+    const name = node(window, '甲').locator('.card2d-name')
+    await name.dblclick()
+    const field = name.locator('input.rename')
+    await expect(field).toBeFocused()
+    await field.fill('黄昏灯塔')
+    await field.press('Enter')
+    await expect(window.locator('.node .card2d-name')).toHaveText('黄昏灯塔')
+    await expect(window.locator('.canvas.editing')).toHaveCount(0)
   } finally {
     await app.close()
   }

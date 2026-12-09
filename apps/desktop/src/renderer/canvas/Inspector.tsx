@@ -105,7 +105,8 @@ import { SweepFields } from './SweepFields'
  */
 export type Inspected =
   | { kind: 'picture'; id: string }
-  | { kind: 'pictures'; ids: string[] }
+  /** Several cards selected, the pictures among them `ids`; `label` counts them all, texts too (「已选 3 项」). */
+  | { kind: 'pictures'; ids: string[]; label: string }
   | { kind: 'frame'; id: string; name: string; members: string[] }
   | { kind: 'focus'; id: string; card: Extract<FocusCard, { kind: 'input' | 'text' | 'result' }> }
   | { kind: 'step'; id: string; step: string }
@@ -133,7 +134,7 @@ export function Inspector(props: Props) {
   const folded = useStore(store, (s) => s.inspectorFolded)
   const name = useStore(store, (s) =>
     inspected.kind === 'pictures'
-      ? `已选 ${inspected.ids.length} 张`
+      ? inspected.label
       : inspected.kind === 'frame'
         ? inspected.name
         : (readImage(s.doc.nodes[inspected.id])?.name ?? ''),
@@ -156,7 +157,7 @@ export function Inspector(props: Props) {
       {inspected.kind === 'picture' ? (
         <PictureInspector key={inspected.id} {...props} id={inspected.id} />
       ) : inspected.kind === 'pictures' ? (
-        <PicturesInspector key={inspected.ids.join(' ')} {...props} ids={inspected.ids} />
+        <PicturesInspector key={inspected.ids.join(' ')} {...props} ids={inspected.ids} label={inspected.label} />
       ) : inspected.kind === 'focus' ? (
         <FocusInspector {...props} id={inspected.id} card={inspected.card} />
       ) : inspected.kind === 'step' ? (
@@ -720,10 +721,10 @@ function StepSection({ store, id, step, deselect, editStep }: Props & { id: stri
 }
 
 /**
- * Several pictures: the fields of their recipes set most often to all of them at once, and the run button of them all.
- * The rest is set on each one's card.
+ * Several cards, the pictures among them `ids`: the fields of their recipes set most often to all of them at once, and
+ * the run button of them all. The rest is set on each one's card.
  */
-function PicturesInspector({ store, ids, deselect }: Props & { ids: string[] }) {
+function PicturesInspector({ store, ids, label, deselect }: Props & { ids: string[]; label: string }) {
   const doc = useStore(store, (s) => s.doc)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const mayRun = useStore(store, (s) => holds(s, 'run'))
@@ -733,13 +734,7 @@ function PicturesInspector({ store, ids, deselect }: Props & { ids: string[] }) 
   })
   const [first] = recipes
   return (
-    <Panel
-      store={store}
-      icon={<Picture />}
-      name={`已选 ${ids.length} 张`}
-      deselect={deselect}
-      foot={mayRun && first && <RunAll store={store} ids={ids} />}
-    >
+    <Panel store={store} icon={<Picture />} name={label} deselect={deselect} foot={mayRun && first && <RunAll store={store} ids={ids} />}>
       {first && <SharedFields store={store} first={first.recipe} recipes={recipes} locked={!mayEdit} />}
     </Panel>
   )

@@ -9,7 +9,7 @@ import type { MenuEntry } from './AddPanel'
 import { useAdding } from './hooks/useAdding'
 import { incoming } from './incoming'
 import { SelectionBar } from './SelectionBar'
-import { PictureTools } from './SelectionToolbar'
+import { CardTools } from './SelectionToolbar'
 
 // The page in a browser: the page's modules read the window and location at import. React checks the window for a
 // focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -73,7 +73,7 @@ it.each([
     return null
   }
   await mount(<Menu />).settle()
-  const toolbar = mount(<PictureTools store={store} id="p" verbs={verbs} />)
+  const toolbar = mount(<CardTools store={store} id="p" verbs={verbs} />)
   await toolbar.click('更多')
   // The toolbar names an action first, then what it does or its key; only the menu has 粘贴.
   const offered = toolbar.said().filter((name) => name !== '更多')
@@ -85,7 +85,7 @@ it.each([
 })
 
 it('复制参数 in the toolbar’s ⋯ copies the picture’s recipe as a file a paste takes back in', async () => {
-  const toolbar = mount(<PictureTools store={page(['view', 'edit', 'run'], true)} id="p" verbs={{ variant: none, draw: none }} />)
+  const toolbar = mount(<CardTools store={page(['view', 'edit', 'run'], true)} id="p" verbs={{ variant: none, draw: none }} />)
   await toolbar.click('更多')
   await toolbar.click(toolbar.said().find((name) => name.startsWith('复制参数')) ?? '')
   const text = String(vi.mocked(navigator.clipboard.writeText).mock.calls[0]?.[0])
@@ -99,7 +99,7 @@ it.each([
   ['置于底层', 'back'],
 ])('%s in the toolbar’s ⋯ sends node.reorder to the %s for the picture', async (label, to) => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: undefined, rev: 1 })
-  const toolbar = mount(<PictureTools store={page(['view', 'edit', 'run'], true)} id="p" verbs={{ variant: none, draw: none }} />)
+  const toolbar = mount(<CardTools store={page(['view', 'edit', 'run'], true)} id="p" verbs={{ variant: none, draw: none }} />)
   await toolbar.click('更多')
   await toolbar.click(label)
   expect(execute.mock.calls.map(([request]) => request)).toEqual([{ command: 'node.reorder', args: { ids: ['p'], to } }])
@@ -152,7 +152,7 @@ it.each([
   const several = { compare: none, group: none }
   const menu = await menuOf(store, ['p', 'q'], { several })
   const items = ['p', 'q'].map((id) => ({ id, rect: { x: 0, y: 0, w: 1, h: 1 } }))
-  const bar = mount(<SelectionBar store={store} items={items} label="已选 2 张" several={several} onTidy={none} />)
+  const bar = mount(<SelectionBar store={store} ids={['p', 'q']} items={items} label="已选 2 张" several={several} onTidy={none} />)
   const before = bar.said()
   await bar.click('导出')
   // A row reads out as its label, then its key.

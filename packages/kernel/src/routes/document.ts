@@ -38,7 +38,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
   return {
     async session(ctx): Promise<Session> {
       const s = current()
-      const { name, kind, scopes, account: own } = ctx.principal ?? principals.owner
+      const { id, name, kind, scopes, account: own } = ctx.principal ?? principals.owner
       const account = accountOf(ctx.principal)
       // What a channel carries is left out of the session for whoever may not hear that channel, as the stream leaves it
       // out, and a person channel's part is the caller's own, as their stream has it.
@@ -72,7 +72,7 @@ export function documentRoutes(parts: KernelParts, takeNotice: () => string | un
         unseenLogs: hears('log') ? logs.unseen : 0,
         app: { name: 'PiCreation', version, projects: scopes.includes('own') ? (persons.get(account).projects ?? workspace.projects) : '' },
         notice: takeNotice(),
-        principal: { name, kind, scopes, ...(own === undefined ? {} : { account: own }) },
+        principal: { id, name, kind, scopes, ...(own === undefined ? {} : { account: own }) },
         ...(parts.serverName === undefined
           ? {}
           : { server: { name: parts.serverName, role: scopes.includes('admin') ? 'owner' : 'member' } }),

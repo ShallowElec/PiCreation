@@ -164,6 +164,29 @@ test('with an input chosen in a focus view, a click on the picture makes the pic
   }
 })
 
+test('with an edit step chosen in a focus view, a click on 原图 chooses the picture as made', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.4, 0.3], '海边')
+    await node(window, '海边').locator('.card2d-title > svg').dblclick()
+    await window.locator('.timeline .chip').click()
+    await window.getByRole('menuitemradio', { name: '放大' }).click()
+    await window.keyboard.press('Escape')
+    await expect(window.getByRole('list', { name: '编辑步骤' })).toHaveCount(0)
+    await node(window, '海边').click()
+    await window.keyboard.press('Enter')
+    await atRest(window)
+    await window.keyboard.press('3')
+    await expect(window.locator('.focus-card.step.chosen')).toHaveCount(1)
+    await window.locator('.focus-scene.open').getByRole('button', { name: '原图' }).click()
+    await expect(mainOf(window)).toHaveClass(/\bchosen\b/)
+    await expect(window.locator('.focus-card.step.chosen')).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
 test('a focus view left with a card chosen opens again on the picture', async () => {
   const app = await launch()
   try {

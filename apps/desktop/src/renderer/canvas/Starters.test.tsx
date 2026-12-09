@@ -39,3 +39,9 @@ it.each([
   expect(shown.said().some((name) => name.startsWith('添加节点'))).toBe(true)
   expect(shown.said().includes('打开示例项目')).toBe(offered)
 })
+
+it('the empty canvas of a page that may only look says it is empty and offers nothing to start', async () => {
+  const shown = mount(<Starters store={page(['view'])} pick={() => undefined} add={() => undefined} />)
+  await shown.settle()
+  expect({ text: shown.text(), buttons: shown.said() }).toEqual({ text: '画布上还没有内容', buttons: [] })
+})

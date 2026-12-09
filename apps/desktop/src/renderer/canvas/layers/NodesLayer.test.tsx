@@ -1,6 +1,8 @@
 import type { NodeRecord } from '@picreation/core'
 import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
+import type { Presence } from '@picreation/kernel/shared/auth'
 import { defaultRecipe, IMAGE, nodeRect, readImage } from '@picreation/kernel/shared/image'
+import { TEXT } from '@picreation/kernel/shared/text'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
@@ -48,7 +50,7 @@ const STALE: NodeRecord = {
  * The nodes layer with picture `node` (`n1`) in view, edited on its own if `editing`, and after it in the document
  * `others`, pictures or nodes drawn as other cards, in view too.
  */
-function layer(node: NodeRecord = IMPORTED, editing = false, others: NodeRecord[] = []) {
+function layer(node: NodeRecord = IMPORTED, editing = false, others: NodeRecord[] = [], clients: Presence[] = []) {
   const nodes = [node, ...others]
   const pictures = nodes.flatMap((n): Picture[] => {
     const p = readImage(n)
@@ -62,12 +64,13 @@ function layer(node: NodeRecord = IMPORTED, editing = false, others: NodeRecord[
       rev: 0,
       runs: [],
       preferences: {},
-      principal: { scopes: ['view', 'edit', 'run'] },
+      principal: { id: 'me', scopes: ['view', 'edit', 'run'] },
       contributions: { entries: [] },
       plugins: { plugins: [], problems: [] },
     } as unknown as Session,
     { state: 'idle' },
   )
+  store.set({ clients })
   const view = new View()
   const none = () => undefined
   /** The layer as drawn at `zoom`, with its thumbnails sized for `settledZoom` and `solo` selected on its own. */
@@ -161,4 +164,30 @@ it('decodes the full file of a picture selected on its own, ahead of it opening 
   page.show(scene(1, 1, 'n1'))
   await page.settle()
   expect(decoded.slice(before)).toEqual([`assets/${MADE}`])
+})
+
+it('draws what someone else has selected with their dashed outline and name, and nothing for one’s own selection', async () => {
+  const person = (principalId: string, name: string, selected: string[]): Presence => ({
+    principalId,
+    name,
+    kind: 'person',
+    account: principalId,
+    devices: [],
+    selected,
+    since: 1,
+  })
+  const text: NodeRecord = { id: 't1', type: TEXT, position: { x: 400, y: 0 }, params: { name: '文本 1', text: '雾' } }
+  const { page } = layer(
+    IMPORTED,
+    false,
+    [{ ...IMPORTED, id: 'n2', position: { x: 0, y: 400 } }, text],
+    [person('me', '我', ['n2']), person('ann', '阿明', ['n1', 't1'])],
+  )
+  await page.settle()
+  const seen = page.tagged('div').flatMap((d) => (d.class?.split(' ').includes('seen') ? [d['data-node']] : []))
+  expect({ seen, tags: page.tagged('span').filter((a) => a.class === 'card2d-seen').length, text: page.text() }).toEqual({
+    seen: ['n1', 't1'],
+    tags: 2,
+    text: expect.stringContaining('阿明'),
+  })
 })

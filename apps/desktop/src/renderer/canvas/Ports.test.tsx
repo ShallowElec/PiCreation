@@ -84,4 +84,31 @@ it('the label of the wire selected shows the role it was changed to', async () =
   expect(page.text()).toBe('构图')
 })
 
+it.each([
+  ['a page that may edit opens it to change the line', ['view', 'edit'], ['编辑连线']],
+  ['a page that may only look reads it and opens nothing', ['view'], []],
+])('the label of a wire: %s', (_, scopes, buttons) => {
+  const session = {
+    document: { nodes: {}, edges: { e: { id: 'e', from: { node: 'a', port: 'out' }, to: { node: 'b', port: 'control' } } } },
+    runs: [],
+    backend: { models: [], backends: [] },
+    principal: { scopes },
+  }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const wires = new Wires()
+  wires.set({
+    lines: [{ id: 'e', from: 'a', to: 'b', a: RECT, b: RECT, ends: ['a', 'b'] as const, role: 'control', real: true }],
+    rectOf: () => RECT,
+    boxOf: () => RECT,
+    cardsIn: () => [],
+    selected: new Set(),
+    wire: 'e',
+    drawing: () => null,
+    tierOf: () => 'full',
+    flowing: new Set(),
+  })
+  const page = mount(<WireLabels store={store} wires={wires} tiers={new CardTiers()} select={() => undefined} />)
+  expect({ text: page.text(), buttons: page.tagged('button').map((b) => b['aria-description']) }).toEqual({ text: '构图', buttons })
+})
+
 const RECT = { x: 0, y: 0, w: 320, h: 240 }

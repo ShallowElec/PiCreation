@@ -9,7 +9,7 @@ import { FocusScene, useFocusView } from './FocusScene'
 import { Inspector, type Inspected } from './Inspector'
 import { NodesLayer, type Picture } from './layers/NodesLayer'
 import { CardTiers } from './lod'
-import { PictureTools } from './SelectionToolbar'
+import { CardTools } from './SelectionToolbar'
 import { SweepFields } from './SweepFields'
 import { View } from './view'
 
@@ -290,7 +290,7 @@ it('⋯ on the one picture selected lists what plugins put in node.bar, and runs
       { ...plugin, kind: 'menus', id: '0', data: { menu: 'node.bar', command: 'flip' } },
     ],
   )
-  const page = mount(<PictureTools store={store} id="n1" verbs={{ variant: none, draw: none }} />)
+  const page = mount(<CardTools store={store} id="n1" verbs={{ variant: none, draw: none }} />)
   await page.click('更多')
   await page.click('水平翻转')
   expect(run.mock.calls).toEqual([['test.flip.flip']])
@@ -298,7 +298,9 @@ it('⋯ on the one picture selected lists what plugins put in node.bar, and runs
 
 it('several pictures that differ in 张数 say 混合 there, and a count picked is set on all of them in one step', async () => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
-  const page = mount(inspector(storeWith([picture('a'), picture('b', made({ count: 3 }))]), { kind: 'pictures', ids: ['a', 'b'] }))
+  const page = mount(
+    inspector(storeWith([picture('a'), picture('b', made({ count: 3 }))]), { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }),
+  )
   await page.settle()
   const mixed = page.said().filter((b) => b === '混合').length
   await page.click('混合')
@@ -330,7 +332,7 @@ const lacking = () => {
 it.each<[string, Inspected, Record<string, { seconds: number; cost?: { amount: number; currency: string } }>, string]>([
   [
     'the foot of several pictures says each one’s price times its count, added up',
-    { kind: 'pictures', ids: ['a', 'b'] },
+    { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' },
     { a: { seconds: 8, cost: { amount: 0.1, currency: 'USD' } }, b: { seconds: 5, cost: { amount: 0.2, currency: 'USD' } } },
     'US$0.70',
   ],
@@ -382,7 +384,7 @@ it('several pictures of different models say 混合 under 模型, and a model pi
   vi.spyOn(api, 'queryModels').mockResolvedValue({ models: [] } as never)
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
   const store = storeWith([picture('a'), picture('b', made({ model: 'n' }))], [], three)
-  const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'] }))
+  const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
   await page.settle()
   await page.click('混合')
   await page.click('Qwen')
@@ -405,7 +407,11 @@ it.each([
   ['pictures of different models do not', 'n', false],
 ])('运行于 under 模型: %s', async (_, other, shown) => {
   const page = mount(
-    inspector(storeWith([picture('a'), picture('b', made({ model: other }))], [], three), { kind: 'pictures', ids: ['a', 'b'] }),
+    inspector(storeWith([picture('a'), picture('b', made({ model: other }))], [], three), {
+      kind: 'pictures',
+      ids: ['a', 'b'],
+      label: '已选 2 张',
+    }),
   )
   await page.settle()
   expect(page.text().includes('运行于')).toBe(shown)
@@ -427,7 +433,7 @@ it.each<[string, { amount: number; currency: string } | null, { amount: number; 
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
   const store = storeWith([picture('a'), picture('b')])
   store.set({ preferences: { ...store.state.preferences, budget }, llmSpent: spent })
-  const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'] }))
+  const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
   await page.settle()
   expect(/预算剩余(¥[\d.]+)/.exec(page.text())?.[1] ?? null).toBe(left)
 })
@@ -435,7 +441,7 @@ it.each<[string, { amount: number; currency: string } | null, { amount: number; 
 it('what several pictures lack is listed once, and 使用本机文件 puts it into all of them in one step', async () => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
-  const page = mount(inspector(lacking(), { kind: 'pictures', ids: ['a', 'b'] }))
+  const page = mount(inspector(lacking(), { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
   await page.settle()
   await page.click('缺 1 项')
   await page.click('使用本机文件')

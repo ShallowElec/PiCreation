@@ -471,10 +471,18 @@ export const FocusScene = memo(function FocusScene({
         </button>
       )}
       {layout.base && (
-        <div className="focus-card step base" style={placeStyle(layout.base, 0)}>
+        // The result its steps start from is the picture's own, as made: choosing it chooses the picture, whose recipe
+        // made it, as every other card here is chosen by a click.
+        <button
+          type="button"
+          className="focus-card step base"
+          style={placeStyle(layout.base, 0)}
+          aria-label="原图"
+          onClick={() => choose(null)}
+        >
           {baseStill && <img src={thumb(baseStill, layout.base.w)} alt="" draggable={false} />}
           <span className="focus-name">原图</span>
-        </div>
+        </button>
       )}
       {layout.cards.map((placed, g) =>
         placed.map((at, i) => {
