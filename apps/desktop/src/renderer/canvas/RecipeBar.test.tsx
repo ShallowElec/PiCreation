@@ -448,7 +448,7 @@ async function heldRemotely(engines: string[], scopes: Scope[] = ['view', 'edit'
       pulse={null}
       dimmed={false}
       agent={false}
-      actions={{ run: none, cancel: none, fix: none, review: none }}
+      actions={{ run: none, cancel: none, fix: none, review: none, select: none, edit: none }}
     />,
   )
   await page.settle()
@@ -514,7 +514,7 @@ it('a missing model with no hash to look it up by leads to the 模型库’s 发
       pulse={null}
       dimmed={false}
       agent={false}
-      actions={{ run: none, cancel: none, fix: none, review: none }}
+      actions={{ run: none, cancel: none, fix: none, review: none, select: none, edit: none }}
     />,
   )
   await page.settle()

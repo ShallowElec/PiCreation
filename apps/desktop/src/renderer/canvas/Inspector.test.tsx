@@ -4,6 +4,7 @@ import { TEXT } from '@picreation/kernel/shared/text'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
+import { placeAt } from '../places/places'
 import { Store } from '../store'
 import { FocusScene, useFocusView } from './FocusScene'
 import { Inspector, type Inspected } from './Inspector'
@@ -76,7 +77,7 @@ const storeWith = (nodes: ReturnType<typeof picture>[], entries: Contribution[] 
   )
 
 const none = () => undefined
-const actions = { run: none, cancel: none, fix: none, review: none }
+const actions = { run: none, cancel: none, fix: none, review: none, select: none, edit: none }
 const inspector = (store: Store, inspected: Inspected, tiers = new CardTiers()) => (
   <Inspector store={store} inspected={inspected} tiers={tiers} actions={actions} picks={{}} setPicks={none} sweep={none} deselect={none} />
 )
@@ -265,7 +266,7 @@ it('folding the inspector leaves a tab on the edge, and the card’s ⚙ opens i
   await page.settle()
   await page.click(page.said().find((b) => b.startsWith('收起参数面板')) ?? '')
   const folded = { panel: page.tagged('aside').length, tab: page.said().some((b) => b.startsWith('展开参数面板')) }
-  await page.click('更多设置')
+  await page.click(page.said().find((b) => b.startsWith('参数面板')) ?? '')
   expect([folded, page.tagged('aside').length]).toEqual([{ panel: 0, tab: true }, 1])
 })
 
@@ -327,6 +328,9 @@ const lacking = () => {
   return storeWith([picture('a', recipe(1)), picture('b', recipe(3))], [], offered)
 }
 
+/** Pictures `a`, making one, and `b`, making three, of model `m`, which runs here. */
+const runnable = () => storeWith([picture('a', made({ count: 1 })), picture('b', made({ count: 3 }))], [], offered)
+
 it.each<[string, Inspected, Record<string, { seconds: number; cost?: { amount: number; currency: string } }>, string]>([
   [
     'the foot of several pictures says each one’s price times its count, added up',
@@ -342,7 +346,7 @@ it.each<[string, Inspected, Record<string, { seconds: number; cost?: { amount: n
   ],
 ])('%s', async (_, inspected, checks, estimate) => {
   vi.spyOn(api, 'check').mockImplementation((id: string) => Promise.resolve({ ok: true, ...checks[id] }))
-  const page = mount(inspector(lacking(), inspected))
+  const page = mount(inspector(runnable(), inspected))
   await page.settle()
   await page.settle(() => vi.advanceTimersByTime(400))
   expect(page.tagged('span').some((a) => a.class === 'inspector-summary') && page.text().includes(estimate)).toBe(true)
@@ -430,6 +434,87 @@ it.each<[string, { amount: number; currency: string } | null, { amount: number; 
   const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'] }))
   await page.settle()
   expect(/预算剩余(¥[\d.]+)/.exec(page.text())?.[1] ?? null).toBe(left)
+})
+
+it.each<[string, () => Store, string, { ran: string[]; menu: boolean; chosen: string | null; selected: string[][] }]>([
+  [
+    'the ones that can run, counted on the button',
+    () => storeWith([picture('a'), picture('b', made({ model: 'old', refs: [{ kind: 'model', name: 'SDXL' }] }))], [], offered),
+    '生成 1/2 张',
+    { ran: ['a'], menu: false, chosen: null, selected: [] },
+  ],
+  ['none while each lacks a model, opening what they lack', lacking, '全部生成', { ran: [], menu: true, chosen: null, selected: [] }],
+  [
+    'none while none is told where it runs, selecting the first to choose where',
+    () => storeWith([picture('a'), picture('b')], [], twoPlaces()),
+    '全部生成',
+    { ran: [], menu: false, chosen: 'a', selected: [['a']] },
+  ],
+])('全部生成 of several pictures runs %s', async (_, made, label, outcome) => {
+  const run = vi.spyOn(api, 'run').mockResolvedValue({} as never)
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const store = made()
+  const select = vi.fn()
+  const page = mount(
+    <Inspector
+      {...{ store, picks: {}, setPicks: none, sweep: none, deselect: none }}
+      inspected={{ kind: 'pictures', ids: ['a', 'b'] }}
+      tiers={new CardTiers()}
+      actions={{ ...actions, select }}
+    />,
+  )
+  await page.settle()
+  await page.click(label)
+  await page.settle()
+  expect({
+    ran: run.mock.calls.flatMap((c) => c[0]),
+    menu: page.tagged('button').some((b) => String(b['aria-expanded']) === 'true' && b['data-tip'] === '缺少的模型和插件'),
+    chosen: store.state.choosingPlace,
+    selected: select.mock.calls,
+  }).toEqual(outcome)
+})
+
+it.each<[string, BackendInfo, string, (store: Store) => unknown, unknown]>([
+  [
+    '选择位置 opens the 运行于 chooser, unfolding 模型',
+    twoPlaces(),
+    '选择位置',
+    (s) => [s.state.choosingPlace, s.state.foldedSections],
+    ['n1', []],
+  ],
+  [
+    '需密钥 opens the platform’s settings',
+    { ...offered, backends: [{ id: 'a', name: '云端', ready: true, missing: 'API 密钥', plugin: 'cloud' }] } as unknown as BackendInfo,
+    '需密钥',
+    (s) => s.state.place,
+    { place: 'engines', section: 'engine', plugin: 'cloud' },
+  ],
+])('what keeps a run from starting is a button in the inspector’s foot: %s', async (_, info, label, after, outcome) => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const store = storeWith([picture('n1')], [], info)
+  store.set({ foldedSections: ['模型'] })
+  const page = mount(
+    <Inspector
+      {...{ store, actions, picks: {}, setPicks: none, sweep: none, deselect: none }}
+      inspected={{ kind: 'picture', id: 'n1' }}
+      tiers={new CardTiers()}
+      focused
+    />,
+  )
+  await page.settle()
+  await page.click(label)
+  expect(after(store)).toEqual(outcome)
+})
+
+it('a failed run’s 状态 sends the person to the 模型库 searched for the picture’s model', async () => {
+  const store = storeWith([picture('n1')], [], offered)
+  // Only a page that may change the machine has the 模型库 to go to.
+  store.set({ principal: { ...store.state.principal, scopes: ['view', 'edit', 'run', 'admin'] } })
+  store.set({ runs: new Map([['n1', { node: 'n1', state: 'failed', kind: 'generate', message: '找不到模型文件：在「模型库」中检查' }]]) })
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  await page.click('模型库')
+  expect(store.state.place).toEqual({ ...placeAt('models'), search: 'SDXL' })
 })
 
 it('what several pictures lack is listed once, and 使用本机文件 puts it into all of them in one step', async () => {

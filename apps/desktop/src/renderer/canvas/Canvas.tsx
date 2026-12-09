@@ -218,12 +218,20 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     steps,
   })
   const { actions, variant, openDepth, enterEdit, canEdit, exitEdit, chooseStep, drawFrom } = edit
-  // A card's run button runs as ⌘↵ does, with the models picked in its bar too, and its strip reviews; both change with
-  // every render, the cards' actions must not, or every card would draw again.
-  const cardTargets = useRef({ run: runPicture, review: reviewing.commands.open })
-  cardTargets.current = { run: runPicture, review: reviewing.commands.open }
+  // A card's run button runs as ⌘↵ does, with the models picked in its bar too, its strip reviews, its ⚙ selects it and
+  // its failed steps' 编辑 opens the editor; these change with every render, the cards' actions must not, or every card
+  // would draw again.
+  const targets = { run: runPicture, review: reviewing.commands.open, select: setSelection, edit: enterEdit }
+  const cardTargets = useRef(targets)
+  cardTargets.current = targets
   const cardActions = useMemo<CardActions>(
-    () => ({ ...actions, run: (id) => cardTargets.current.run(id), review: (id) => cardTargets.current.review([id]) }),
+    () => ({
+      ...actions,
+      run: (id) => cardTargets.current.run(id),
+      review: (id) => cardTargets.current.review([id]),
+      select: (id) => cardTargets.current.select(new Set([id])),
+      edit: (id) => void cardTargets.current.edit(id),
+    }),
     [actions],
   )
 

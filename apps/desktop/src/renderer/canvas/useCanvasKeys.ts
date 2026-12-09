@@ -10,7 +10,9 @@ import { isPressable, isTyping } from '../keys'
 import { matchKey, type KeyBinding } from '../keymap'
 import { covered } from '../modal'
 import type { Store } from '../store'
+import { toast } from '../toast'
 import { toScreen, toWorld, zoomAt, type Point } from './camera'
+import { lacksOf, runAll } from './CardControls'
 import { copy } from './clipboard'
 import type { BringIn } from './hooks/useBringIn'
 import { NOTHING, type Scene } from './hooks/useScene'
@@ -225,7 +227,12 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       },
       run: () => {
         if (solo) t.runPicture(solo)
-        else void act.run(store, [...selected])
+        // The keys open no menu, so what the first picture lacks is said, as for the one selected.
+        else
+          runAll(store, [...selected], {
+            select: (id) => setSelection(new Set([id])),
+            lacking: (id) => toast(`缺 ${lacksOf(store.state, id)} 项：补齐后才能生成`),
+          })
       },
       openDepth: () => solo && t.openDepth(solo),
       compare: () => t.compare(),

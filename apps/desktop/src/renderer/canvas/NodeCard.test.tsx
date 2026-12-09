@@ -68,7 +68,7 @@ const storeWith = (node = picture(), runs: RunState[] = [], scopes: Scope[] = ['
   )
 
 /** What the canvas does when a card asks it to run, cancel, fix or review a picture. */
-const actions = { run: vi.fn(), cancel: vi.fn(), fix: vi.fn(), review: vi.fn() }
+const actions = { run: vi.fn(), cancel: vi.fn(), fix: vi.fn(), review: vi.fn(), select: vi.fn(), edit: vi.fn() }
 
 const card = (store: Store, props: Partial<ComponentProps<typeof PictureCard>> = {}) => (
   <PictureCard
@@ -296,7 +296,7 @@ it.each<[string, Partial<ComponentProps<typeof PictureCard>>, Scope[], { field: 
   await page.settle()
   expect({
     field: page.tagged('textarea').length === 1,
-    row: page.said().includes('更多设置'),
+    row: page.said().some((b) => b.startsWith('参数面板')),
     run: page.said().some((b) => b.startsWith('重新生成')),
   }).toEqual(shows)
 })
@@ -336,7 +336,8 @@ it('the count stepper asks for one more picture per run', async () => {
 it.each<[string, RunState[], () => (page: ReturnType<typeof mount>) => Promise<unknown>]>([
   ['its run button', [], () => (page) => page.fire('click', 'card2d-run')],
   ['Enter in its prompt', [], () => (page) => page.press('描述你想要的画面，回车生成', 'Enter')],
-  ['重试', [{ node: 'n1', state: 'failed', kind: 'generate', message: '显存不足' }], () => (page) => page.fire('click', 'card2d-retry')],
+  // A failed generation's 重试 is the run button of the one card selected.
+  ['重试', [{ node: 'n1', state: 'failed', kind: 'generate', message: '显存不足' }], () => (page) => page.fire('click', 'card2d-run')],
 ])('a model offered in two places and not told where it runs opens the 运行于 chooser from %s instead of running', async (_, runs, how) => {
   actions.run.mockClear()
   vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
@@ -361,7 +362,7 @@ const failed: RunState[] = [{ node: 'n1', state: 'failed', kind: 'generate', mes
 it.each<[string, RunState[], Partial<ComponentProps<typeof PictureCard>>, () => (page: ReturnType<typeof mount>) => Promise<unknown>]>([
   ['its run button', [], { selected: true, solo: true }, () => (page) => page.fire('click', 'card2d-run')],
   ['Enter in its prompt', [], { selected: true, solo: true }, () => (page) => page.press('描述你想要的画面，回车生成', 'Enter')],
-  ['重试', failed, { selected: true, solo: true }, () => (page) => page.fire('click', 'card2d-retry')],
+  ['重试, its run button', failed, { selected: true, solo: true }, () => (page) => page.fire('click', 'card2d-run')],
   // Its run button and the menu with it show only on the one card selected, which 重试 does not make it.
   ['重试 on a card selected with others', failed, { selected: true }, () => (page) => page.fire('click', 'card2d-retry')],
 ])('a picture whose model nothing here offers opens its 缺 1 项 menu from %s instead of running', async (_, runs, props, how) => {
@@ -426,19 +427,9 @@ it.each([
 })
 
 it.each<[string, RunState[], string, string | null]>([
-  [
-    'behind a run that says its time left',
-    [{ node: 'n0', state: 'running', progress: 0.5, etaSeconds: 12.2 }],
-    '第 2 位',
-    '约 13 秒后开始',
-  ],
-  [
-    'behind a run that says no time left, of a model with no usual time',
-    [{ node: 'n0', state: 'running', progress: 0.5 }],
-    '第 2 位',
-    null,
-  ],
-  ['first in line', [], '第 1 位', '即将开始'],
+  ['behind a run that says its time left', [{ node: 'n0', state: 'running', progress: 0.5, etaSeconds: 12.2 }], '2', '约 13 秒后开始'],
+  ['behind a run that says no time left, of a model with no usual time', [{ node: 'n0', state: 'running', progress: 0.5 }], '2', null],
+  ['first in line', [], '1', '即将开始'],
 ])('a card waiting %s says its place in the queue, and when it starts where that is known', async (_, ahead, place, starts) => {
   const page = mount(card(storeWith(picture(), [...ahead, { node: 'n1', state: 'queued' }])))
   await page.settle()
@@ -476,6 +467,114 @@ it('a failed card, selected or not, says why with 重试 and the kernel’s fixe
     run: [['n1']],
     fix: [['n1', 0]],
   })
+})
+
+const failedAs = (kind: 'generate' | 'steps'): RunState[] => [{ node: 'n1', state: 'failed', kind, message: '显存不足' }]
+
+it.each<[string, 'generate' | 'steps', { steps: string[][]; run: string[][] }]>([
+  ['the edit steps alone, never a new picture', 'steps', { steps: [['n1']], run: [] }],
+  ['the picture, as its run button does', 'generate', { steps: [], run: [['n1']] }],
+])('重试 of a failed run makes again what failed: %s', async (_, kind, made) => {
+  actions.run.mockClear()
+  const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined as never)
+  const page = mount(card(storeWith(picture(), failedAs(kind))))
+  await page.settle()
+  await page.click('重试')
+  expect({ steps: runSteps.mock.calls, run: actions.run.mock.calls }).toEqual(made)
+})
+
+it.each<[string, Partial<ComponentProps<typeof PictureCard>>, Partial<ImageParams>, 'generate' | 'steps', number]>([
+  ['the one selected whose generation failed, on its run button only', { selected: true, solo: true }, {}, 'generate', 1],
+  ['the one selected whose steps failed, beside a run button that makes it anew', { selected: true, solo: true }, {}, 'steps', 1],
+  ['one not selected whose generation failed', {}, {}, 'generate', 1],
+  ['an imported picture, none for a generation it has no recipe to redo', {}, { recipe: null }, 'generate', 0],
+  ['an imported picture, one for its edit steps', {}, { recipe: null }, 'steps', 1],
+])('a failed card offers 重试 as often as it can redo it: %s', async (_, props, params, kind, retries) => {
+  const page = mount(card(storeWith(picture(params), failedAs(kind)), props))
+  await page.settle()
+  expect(page.said().filter((b) => b === '重试').length).toBe(retries)
+})
+
+it('详情 of a failed run selects its card and opens the inspector at 状态', async () => {
+  actions.select.mockClear()
+  const store = storeWith(picture(), failedAs('generate'))
+  store.set({ inspectorFolded: true, foldedSections: ['状态', '模型'] })
+  const page = mount(card(store))
+  await page.settle()
+  await page.click('详情')
+  expect({ selected: actions.select.mock.calls, folded: store.state.inspectorFolded, sections: store.state.foldedSections }).toEqual({
+    selected: [['n1']],
+    folded: false,
+    sections: ['模型'],
+  })
+})
+
+it.each<['generate' | 'steps', string[][]]>([
+  ['steps', [['n1']]],
+  ['generate', []],
+])('a failed run of kind %s offers 编辑, which opens the picture in the editor, only for its edit steps', async (kind, edited) => {
+  actions.edit.mockClear()
+  const page = mount(card(storeWith(picture(), failedAs(kind))))
+  await page.settle()
+  if (page.said().includes('编辑')) await page.click('编辑')
+  expect(actions.edit.mock.calls).toEqual(edited)
+})
+
+it('⚙ on a card under the pointer selects it and unfolds the inspector, and on the one selected folds it again', async () => {
+  actions.select.mockClear()
+  const store = storeWith()
+  store.set({ inspectorFolded: true })
+  const page = mount(card(store))
+  await page.settle()
+  await page.fire('pointerover', 'card2d-stack')
+  const panel = () => page.said().find((b) => b.startsWith('参数面板')) ?? ''
+  await page.click(panel())
+  const opened = { selected: actions.select.mock.calls, folded: store.state.inspectorFolded }
+  page.show(soloCard(store))
+  await page.settle()
+  const pressed = page.tagged('button').find((b) => String(b['aria-label']).startsWith('参数面板'))?.['aria-pressed']
+  await page.click(panel())
+  expect({ opened, pressed, folded: store.state.inspectorFolded }).toEqual({
+    opened: { selected: [['n1']], folded: false },
+    pressed: true,
+    folded: true,
+  })
+})
+
+it('the one selected, on a page that may only view, opens the inspector from ⚙ but greys its 模型 chip', async () => {
+  const store = storeWith(picture(), [], ['view'])
+  store.set({ inspectorFolded: true })
+  const page = mount(soloCard(store))
+  await page.settle()
+  await page.click(page.said().find((b) => b.startsWith('参数面板')) ?? '')
+  await page.click('SDXL')
+  expect({
+    folded: store.state.inspectorFolded,
+    model: page.tagged('button').find((b) => b['data-tip'] === '模型：SDXL')?.['aria-expanded'],
+  }).toEqual({ folded: false, model: false })
+})
+
+it.each([
+  [240, 3],
+  [320, 5],
+  [400, 6],
+])('the results strip of a card %i px wide shows the %i newest of 8 results, 全部 still inside it', async (w, shown) => {
+  const page = mount(
+    soloCard(storeWith(picture({ size: w, results: Array.from({ length: 8 }, () => result) })), { rect: { x: 0, y: 0, w, h: 240 } }),
+  )
+  await page.settle()
+  expect(page.said().filter((b) => b.startsWith('第 ')).length).toBe(shown)
+})
+
+it.each([
+  [300, false],
+  [320, true],
+  [400, true],
+])('a card %i px wide, of a model with tiers, keeps ⚙ in its second row: %s', async (w, kept) => {
+  const info = { ...backend, models: [{ ...backend.models[0], tiers: ['fast', 'high'] }] }
+  const page = mount(soloCard(storeWith(picture({ size: w }), [], undefined, info), { rect: { x: 0, y: 0, w, h: 240 } }))
+  await page.settle()
+  expect(page.said().some((b) => b.startsWith('参数面板'))).toBe(kept)
 })
 
 it('the one picture selected lists its results under its picture, one to show on a click and all to review', async () => {

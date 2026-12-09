@@ -29,6 +29,7 @@ import { CancelButton, Close, Film, Heart, Pencil, Picture, Plugin, Settings, Te
 import { placeAt } from '../places/places'
 import { PluginMount } from '../plugins/PluginMount'
 import { holds, useStore, type Store } from '../store'
+import { CountBadge } from '../ui/labels'
 import type { Rect } from './camera'
 import type { Draft, ModelPick } from '../actions'
 import {
@@ -40,6 +41,7 @@ import {
   LacksMenu,
   lacksOf,
   LikeButton,
+  PanelButton,
   PromptField,
   PromptFrom,
   ResultsStrip,
@@ -143,7 +145,7 @@ function RunBadge({ run, queue }: { run: RunState | undefined; queue: QueuePlace
     return (
       <span className="card2d-state">
         排队中
-        {queue && <b>第 {queue.position} 位</b>}
+        {queue && <CountBadge count={queue.position} />}
         {queue?.startsIn !== undefined && <span className="card2d-eta">{startsInText(queue.startsIn)}开始</span>}
       </span>
     )
@@ -286,6 +288,13 @@ function PictureCardView(props: CardProps) {
   const controls = !!recipe && (solo || choosing[0] || lacking || (hovered && !selected))
   const prompt = <Prompt p={p} />
   const go = () => runOrFix(store, id, actions, { choose: () => choosing[1](true), lacking: () => needing[1](true) })
+  // The selection shows one 重试: the card's run button says it for a failed generation where it shows. A failure of
+  // the edit steps is retried by running the steps alone, never by making the picture again, which the run button does;
+  // an imported picture has no recipe to make it again from.
+  const ran = solo && mayRun && !!recipe
+  const retry =
+    run?.state !== 'failed' || !mayRun ? undefined : run.kind === 'steps' ? () => void act.runSteps(id) : p.recipe && !ran ? go : undefined
+  const panel = <PanelButton store={store} id={id} solo={solo} select={actions.select} />
   return (
     <div className={className} data-node={id} data-tier={tier} style={placed(rect, tier)}>
       <TitleRow icon={video ? <Film /> : <Picture />} name={p.name}>
@@ -321,7 +330,7 @@ function PictureCardView(props: CardProps) {
             {older > 0 && <span className="card2d-count">{p.results.length}</span>}
             {hovered && mayEdit && tier === 'full' && result && <LikeButton store={store} id={id} liked={liked} />}
           </div>
-          {controls && solo && older > 0 && <ResultsStrip id={id} p={p} mayEdit={mayEdit} review={() => actions.review(id)} />}
+          {controls && solo && older > 0 && <ResultsStrip id={id} p={p} mayEdit={mayEdit} review={() => actions.review(id)} w={rect.w} />}
           {tier === 'full' && (
             <div className="card2d-body">
               <div className="card2d-line">
@@ -336,9 +345,11 @@ function PictureCardView(props: CardProps) {
                 )}
                 {busy && mayRun && <CancelRun id={id} run={run} actions={actions} />}
               </div>
-              {run?.state === 'failed' && <Failed store={store} id={id} run={run} mayRun={mayRun} actions={actions} retry={go} />}
+              {run?.state === 'failed' && (
+                <Failed store={store} id={id} run={run} mayRun={mayRun} mayEdit={mayEdit} actions={actions} retry={retry} />
+              )}
               {controls && recipe && (
-                <fieldset className="card2d-controls" disabled={!mayEdit}>
+                <div className="card2d-controls">
                   {solo && mayRun ? (
                     <SoloControls
                       store={store}
@@ -352,6 +363,8 @@ function PictureCardView(props: CardProps) {
                       go={go}
                       choosing={choosing}
                       needing={needing}
+                      select={actions.select}
+                      locked={!mayEdit}
                     />
                   ) : (
                     <ControlRow
@@ -360,6 +373,8 @@ function PictureCardView(props: CardProps) {
                       recipe={recipe}
                       w={rect.w}
                       choosing={choosing}
+                      settings={panel}
+                      locked={!mayEdit}
                       run={
                         lacking && (
                           <LacksMenu store={store} id={id} recipe={recipe} made={p.results[p.current]?.made?.provenance} shown={needing} />
@@ -367,7 +382,7 @@ function PictureCardView(props: CardProps) {
                       }
                     />
                   )}
-                </fieldset>
+                </div>
               )}
             </div>
           )}

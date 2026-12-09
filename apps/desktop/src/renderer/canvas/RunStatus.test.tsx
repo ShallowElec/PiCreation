@@ -65,7 +65,14 @@ function storeWith(scopes: string[]) {
 
 const none = () => undefined
 /** What a card and the inspector hand to the canvas, which makes a fix with the kernel. */
-const actions = { run: none, cancel: none, fix: (id: string, index: number) => void act.applyFix(id, index), review: none }
+const actions = {
+  run: none,
+  cancel: none,
+  fix: (id: string, index: number) => void act.applyFix(id, index),
+  review: none,
+  select: none,
+  edit: none,
+}
 
 /** What each place says of the failure: the card's state badge says 失败 above the reason. */
 const SAID: Record<string, string> = { card: '显存不足', inspector: '失败：显存不足' }
@@ -225,5 +232,5 @@ it('a run waiting in the queue shows its place and when it starts, each as a val
   const page = mount(
     <RunStatus store={store} status={statusOf(run, 'fresh', { position: 2, startsIn: 39.4 })} run={run} className="bar-status" />,
   )
-  expect(page.text()).toBe('排队中位置第 2 位开始约 40 秒后')
+  expect(page.text()).toBe('排队中位置2开始约 40 秒后')
 })

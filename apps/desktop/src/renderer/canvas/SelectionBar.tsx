@@ -45,7 +45,6 @@ export function SelectionBar({
   const ids = items.map((i) => i.id)
   const move = (moves: { id: string; position: { x: number; y: number } }[]) => moves.length && void act.move(moves)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
-  const mayRun = useStore(store, (s) => holds(s, 'run'))
   // The actions read the page's token when listed; this draws them again as 分享's scope changes.
   useStore(store, (s) => holds(s, 'own'))
   const key = useKeyOf(store)
@@ -117,11 +116,6 @@ export function SelectionBar({
         )}
         {action('remove')}
         {toolbar?.more}
-        {mayRun && !toolbar && (
-          <icon.IconButton label={`全部生成 ${key('run')}`} primary onClick={() => void act.run(store, ids)}>
-            <icon.Generate />
-          </icon.IconButton>
-        )}
       </div>
     </div>
   )
