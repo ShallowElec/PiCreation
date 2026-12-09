@@ -2015,8 +2015,11 @@ body,
   }
 }
 
-/* The edit timeline centres in the room left of the inspector, which would otherwise cover its end and its add chip. */
-.canvas:has(> .inspector) .edit-bar {
+/*
+ * The edit timeline centres in the room left of the inspector, which would otherwise cover its end and its add chip.
+ * In the editor it keeps that room while the inspector comes and goes with the step chosen, so choosing 原图 never moves it.
+ */
+.canvas:is(.editing, :has(> .inspector)) .edit-bar {
   right: 352px;
 }
 
@@ -2642,9 +2645,11 @@ body,
   display: none;
 }
 
-/* While a picture is edited, the inspector stops above the timeline along the bottom. */
-.canvas.editing ~ .inspector {
-  max-height: calc(100% - 60px - 156px);
+/* While a picture is edited, the inspector beside the canvas stops above the timeline along the bottom. */
+@media (min-width: 900px) {
+  .canvas.editing > .inspector {
+    max-height: calc(100% - 60px - 156px);
+  }
 }
 
 /* The groups of the focus view along the bottom: a key, a name and a count each. */
@@ -2769,7 +2774,7 @@ body,
     right: 16px;
   }
 
-  .canvas:has(> .inspector) .edit-bar {
+  .canvas:is(.editing, :has(> .inspector)) .edit-bar {
     right: 0;
   }
 }

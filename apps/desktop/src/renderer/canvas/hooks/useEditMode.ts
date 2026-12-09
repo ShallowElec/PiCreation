@@ -191,6 +191,18 @@ export function useEditMode(m: EditMode) {
   const chooseStep = useCallback((step: string | null) => setEditing((e) => (e ? { ...e, step, held: false } : e)), [setEditing])
   /** Holds the chosen step's other side up to compare (hold to compare), or lets it go. */
   const holdCompare = useCallback((held: boolean) => setEditing((e) => (e && e.held !== held ? { ...e, held } : e)), [setEditing])
+  /** Chooses the card before (-1) or after (1) the chosen one on the timeline, the picture as made first; none past its ends. */
+  const chooseStepBy = useCallback(
+    (by: -1 | 1) => {
+      const e = editingRef.current
+      const p = e && readImage(store.state.doc.nodes[e.node])
+      if (!p) return
+      const cards = [null, ...p.steps.map((s) => s.id)]
+      const next = cards[cards.indexOf(e.step) + by]
+      if (next !== undefined) chooseStep(next)
+    },
+    [store, editingRef, chooseStep],
+  )
   /** Moves the chosen step one place earlier (-1) or later (1) on the timeline. */
   const moveChosen = useCallback(
     (by: -1 | 1) => {
@@ -363,5 +375,5 @@ export function useEditMode(m: EditMode) {
     if (next.x !== cam.x || next.y !== cam.y || next.z !== cam.z) view.glide(next, 360)
   }, [sightAsked, store, rootRef, byId, view])
 
-  return { actions, variant, openDepth, enterEdit, canEdit, exitEdit, chooseStep, holdCompare, moveChosen, drawFrom }
+  return { actions, variant, openDepth, enterEdit, canEdit, exitEdit, chooseStep, chooseStepBy, holdCompare, moveChosen, drawFrom }
 }

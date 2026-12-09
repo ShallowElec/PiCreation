@@ -1,4 +1,5 @@
 import type { z } from 'zod'
+import type { ProjectDocument } from './document'
 import type { Transaction } from './transaction'
 
 /** What a command does to the project, which decides what an actor may run without asking. */
@@ -16,6 +17,11 @@ export interface CommandDef<A = unknown, R = unknown> {
   id: string
   /** The name the user reads in menus and the undo history, in the UI language. */
   title: string
+  /**
+   * The name of one invocation in the undo history, when `title` is too general to say what it changed: read from the
+   * document as it is before the command runs. `title` names it when absent.
+   */
+  label?(args: A, document: ProjectDocument): string
   effect: Effect
   args: z.ZodType<A>
   run(tx: Transaction, args: A): R

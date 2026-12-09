@@ -154,9 +154,12 @@ export async function run(store: Store, ids: string[]): Promise<void> {
   if (runnable.length) await started(runnable)
 }
 
-/** Runs picture `id`'s edit steps that are out of date, in order; it shows in the runs like making a picture. */
-export async function runSteps(id: string): Promise<void> {
-  await api.runSteps(id).catch(failed)
+/**
+ * Runs picture `id`'s edit steps that are out of date, in order, up to step `until` when given; it shows in the runs
+ * like making a picture.
+ */
+export async function runSteps(id: string, until?: string): Promise<void> {
+  await (until === undefined ? api.runSteps(id) : api.runSteps(id, until)).catch(failed)
 }
 
 /** Makes fix `index` of those picture `id`'s failed run lists, such as a smaller size, and runs it again. */

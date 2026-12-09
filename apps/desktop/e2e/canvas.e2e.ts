@@ -535,6 +535,54 @@ test("the edit timeline keeps left of the step's settings, which would otherwise
   }
 })
 
+test('choosing the picture as made leaves the edit timeline where it was with a step chosen', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.4, 0.3], '灯塔')
+    const picture = node(window, '灯塔')
+    await expect(picture.locator('.card2d-state')).toHaveCount(0)
+    await picture.locator('.card2d-title').dblclick()
+    await window.locator('.timeline .chip').click()
+    await window.getByRole('menuitemradio', { name: '放大' }).click()
+    const timeline = window.getByRole('list', { name: '编辑步骤' })
+    await expect(inspectorOf(window)).toBeVisible()
+    const chosen = (await timeline.boundingBox())!
+    await window.locator('.step-card.base').click()
+    await expect(window.locator('.step-card.base.on')).toBeVisible()
+    expect((await timeline.boundingBox())!.x).toBe(chosen.x)
+  } finally {
+    await app.close()
+  }
+})
+
+test("dragging the crop frame's right handle moves only its right edge, reading out the size kept meanwhile", async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.4, 0.3], '灯塔')
+    const picture = node(window, '灯塔')
+    await expect(picture.locator('.card2d-state')).toHaveCount(0)
+    await picture.locator('.card2d-title').dblclick()
+    await window.locator('.timeline .chip').click()
+    await window.getByRole('menuitemradio', { name: '裁剪与调整' }).click()
+    const keep = window.locator('.crop-keep')
+    const before = (await keep.boundingBox())!
+    const handle = (await window.locator('.crop-handle.e').boundingBox())!
+    await window.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2)
+    await window.mouse.down()
+    await window.mouse.move(handle.x - before.width / 4, handle.y + 40, { steps: 6 })
+    await expect(window.locator('.crop-size')).toHaveText(/^\d+×\d+$/)
+    await window.mouse.up()
+    await expect(window.locator('.crop-size')).toHaveCount(0)
+    const after = (await keep.boundingBox())!
+    expect([after.x, after.y, after.height]).toEqual([before.x, before.y, before.height])
+    expect(after.width).toBeLessThan(before.width * 0.85)
+  } finally {
+    await app.close()
+  }
+})
+
 test('dragging a step card before another reorders the steps and undo puts them back', async () => {
   const app = await launch()
   try {

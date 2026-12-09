@@ -1,5 +1,14 @@
-import { expect, it } from 'vitest'
-import { dragTrim, trimClock } from './TrimBar'
+import { createElement } from 'react'
+import { expect, it, vi } from 'vitest'
+import { mount } from '../fakeDom'
+import { dragTrim, TrimBar, trimClock } from './TrimBar'
+
+// The page's modules read the window and location at import; `act` warns unless told it runs in a test.
+vi.hoisted(() => {
+  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+})
 
 it.each([
   ['the start, from all of the video', null, 'start', 0.25, { start: 2.5, end: 10 }],
@@ -21,4 +30,17 @@ it.each([
   [59.97, '01:00.0'],
 ])('a time of %s s reads %s', (seconds, text) => {
   expect(trimClock(seconds)).toBe(text)
+})
+
+it.each([
+  ['→ moves it a frame later', {}, 2 + 1 / 24],
+  ['⇧→ moves it a second later', { shiftKey: true }, 3],
+])('the end handle with the focus: %s', async (_, keys, end) => {
+  const onTrim = vi.fn()
+  const page = mount(
+    createElement(TrimBar, { style: {}, asset: `${'a'.repeat(64)}.mp4`, length: 4, fps: 24, value: { start: 0, end: 2 }, onTrim }),
+  )
+  await page.fire('keydown', '保留终点', { key: 'ArrowRight', ...keys })
+  expect(onTrim).toHaveBeenCalledTimes(1)
+  expect(onTrim.mock.calls[0]?.[0].end).toBeCloseTo(end, 2)
 })

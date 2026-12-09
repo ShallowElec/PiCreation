@@ -68,6 +68,8 @@ export const APP_COMMANDS = [
   { id: 'focusNext', title: '下一项', category: '聚焦', effect: 'read' },
   { id: 'focusUse', title: '设为当前', category: '聚焦', effect: 'edit', when: 'scope.edit' },
   { id: 'runOpen', title: '生成这张图片', category: '聚焦', effect: 'run', when: 'scope.run' },
+  { id: 'previousStep', title: '上一个步骤', category: '编辑', effect: 'read' },
+  { id: 'nextStep', title: '下一个步骤', category: '编辑', effect: 'read' },
   { id: 'stepEarlier', title: '前移所选步骤', category: '编辑', effect: 'edit', when: 'scope.edit' },
   { id: 'stepLater', title: '后移所选步骤', category: '编辑', effect: 'edit', when: 'scope.edit' },
   { id: 'compareStep', title: '按住对比编辑前后', category: '编辑', effect: 'read' },
@@ -135,8 +137,8 @@ export const APP_KEYBINDINGS = [
   bind('run', ['Mod+Enter'], 'canvas'),
   bind('variant', ['Mod+D'], 'canvas && !edit'),
   bind('like', ['L'], 'selection'),
-  bind('previousResult', ['ArrowLeft'], 'selection'),
-  bind('nextResult', ['ArrowRight'], 'selection'),
+  bind('previousResult', ['ArrowLeft'], 'selection && !edit'),
+  bind('nextResult', ['ArrowRight'], 'selection && !edit'),
   bind('onlyLiked', ['Shift+L'], 'canvas && !edit'),
   bind('compare', ['C'], 'selection && !edit'),
   bind('review', ['R'], 'selection && !edit'),
@@ -160,6 +162,10 @@ export const APP_KEYBINDINGS = [
   bind('focusUse', ['Enter'], 'depth'),
   bind('runOpen', ['Mod+Enter'], 'depth'),
   // Brackets, as image editors move a layer up and down with them; ⌥←/→ stay with the camera's history.
+  // The arrows go along the timeline, as they go through a picture's results on the canvas. The edit view is never
+  // open with the focus view, which ranks the same and has the arrows too; `!depth` says so.
+  bind('previousStep', ['ArrowLeft'], 'edit && !depth'),
+  bind('nextStep', ['ArrowRight'], 'edit && !depth'),
   bind('stepEarlier', ['['], 'edit'),
   bind('stepLater', [']'], 'edit'),
   bind('compareStep', ['\\'], 'edit'),

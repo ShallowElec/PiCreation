@@ -52,6 +52,8 @@ export interface SpendRequest extends Spender {
   planned?: Planned[]
   /** A grant an approval of planned pictures gave, for `nodes` that are those pictures now. */
   grant?: string
+  /** For a run of edit steps: the step it runs up to, of the ones out of date; all of them when absent. */
+  until?: string
 }
 
 /**
@@ -101,11 +103,14 @@ export interface Spending {
   }
   readonly ledger: Pick<Ledger, 'outsideRuns' | 'add' | 'spentBy'>
   /** What a run of `node` for `account` would cost, with `recipe` in place of its own when given. */
-  estimate(node: string, kind: RunKind, account: string | undefined, recipe?: Recipe): Promise<Cost[]>
+  estimate(node: string, kind: RunKind, account: string | undefined, recipe?: Recipe, until?: string): Promise<Cost[]>
   /** What the run under way for `node` has put down in the ledger so far. */
   charged(node: string): Cost[]
-  /** Runs `node`'s edit steps for `origin`; `weighed` is what the gate weighed them at, which their engine calls use up. */
-  runSteps(node: string, origin: RunOrigin, weighed: Cost[]): void
+  /**
+   * Runs `node`'s edit steps for `origin`, up to step `until` when given; `weighed` is what the gate weighed them at,
+   * which their engine calls use up.
+   */
+  runSteps(node: string, origin: RunOrigin, weighed: Cost[], until?: string): void
 }
 
 export interface SpendOptions {
@@ -241,7 +246,8 @@ export class SpendGate {
       // The person agreed to spend on the project they were shown, not on one opened while they were asked.
       if (this.#options.session() !== session) throw new KernelError('refused', `未${verb}：询问期间打开了另一个项目`)
       if (request.kind === 'spend') outside = this.#spend(session, request, adds)
-      else if (request.kind === 'steps') for (const node of request.nodes) session.runSteps(node, origin, each.get(node) ?? [])
+      else if (request.kind === 'steps')
+        for (const node of request.nodes) session.runSteps(node, origin, each.get(node) ?? [], request.until)
       else session.runs.start(request.nodes, 'generate', origin)
     })
     if (!verdict.ok) throw new KernelError('refused', verdict.reason)
@@ -288,7 +294,7 @@ export class SpendGate {
     const going = goingNodes(session)
     const fresh = [...new Set(nodes)].filter((node) => !going.includes(node))
     const [own, more] = await Promise.all([
-      Promise.all(fresh.map((node) => session.estimate(node, kind, request.account))),
+      Promise.all(fresh.map((node) => session.estimate(node, kind, request.account, undefined, request.until))),
       Promise.all(planned.map(({ on, recipe }) => session.estimate(on, 'generate', request.account, recipe))),
     ])
     return { own: own.flat(), each: new Map(fresh.map((node, i) => [node, own[i] ?? []])), more: more.flat() }

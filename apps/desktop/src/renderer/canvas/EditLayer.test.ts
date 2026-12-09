@@ -315,9 +315,9 @@ it.each([
 
 /**
  * The edit timeline of a picture with one step out of date, of a kind with no tool, as its check `check` says and with
- * the picture's run `runs`.
+ * the picture's run `runs`; with that step chosen when `chosen`.
  */
-async function timeline(check: StepCheck, runs: RunState[]) {
+async function timeline(check: StepCheck, runs: RunState[], chosen = false) {
   vi.useFakeTimers()
   const step = { id: 's', on: true, kind: 'test.steps:x', version: 1, settings: {} } as Step
   const results = [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 4 }]
@@ -331,7 +331,17 @@ async function timeline(check: StepCheck, runs: RunState[]) {
   vi.spyOn(api, 'checkSteps').mockResolvedValue([check])
   const none = () => undefined
   const page = mount(
-    createElement(EditBar, { store, id: 'p', step: null, settings: true, back: '聚焦', onStep: none, onHold: none, onExit: none }),
+    createElement(EditBar, {
+      store,
+      id: 'p',
+      step: chosen ? 's' : null,
+      held: false,
+      settings: true,
+      back: '聚焦',
+      onStep: none,
+      onHold: none,
+      onExit: none,
+    }),
   )
   await page.settle(() => vi.advanceTimersByTime(1000))
   vi.useRealTimers()
@@ -349,4 +359,11 @@ it.each([
 ] as const)('%s', async (_, kind, tip) => {
   const page = await timeline({ id: 's', costs: [] }, [{ node: 'p', state: 'failed', kind, message: '显存不足' }])
   expect(page.tagged('span').find((a) => a.class === 'step-state bad')?.['data-tip']).toBe(tip)
+})
+
+it('运行到这一步 in a chosen step’s settings runs the steps only up to that step', async () => {
+  const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  const page = await timeline({ id: 's', costs: [] }, [], true)
+  await page.click('运行到这一步')
+  expect(runSteps).toHaveBeenCalledWith('p', 's')
 })

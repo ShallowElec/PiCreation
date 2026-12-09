@@ -105,3 +105,30 @@ it('a step kept on a model no longer offered can still pick the one model that c
   await page.click('BiRefNet')
   expect(onChange).toHaveBeenCalledWith({ model: 'birefnet' })
 })
+
+it.each([
+  ['widens a square picture by the same on each side', 1024, 1024, [[{ pad: { left: 398, right: 398, top: 0, bottom: 0 } }]]],
+  ['does nothing to a picture 16:9 already', 1920, 1080, []],
+])('扩展为 16:9 %s', async (_, width, height, changes) => {
+  const outpaint = {
+    plugin: 'p',
+    kind: 'editSteps',
+    id: 'outpaint',
+    data: { name: '扩图', version: 1, settings: { pad: { type: 'pad', title: '扩展范围' } } },
+  } as unknown as Contribution<'editSteps'>
+  const onChange = vi.fn()
+  const page = mount(
+    <StepSettings
+      store={store()}
+      step={outpaint}
+      settings={{ pad: { left: 0, top: 0, right: 0, bottom: 0 } }}
+      input={{ width, height, kind: 'image' }}
+      check={undefined}
+      models={offering}
+      cannotSelect={undefined}
+      onChange={onChange}
+    />,
+  )
+  await page.click('扩展为 16:9')
+  expect(onChange.mock.calls).toEqual(changes)
+})

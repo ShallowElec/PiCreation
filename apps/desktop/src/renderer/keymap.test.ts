@@ -84,6 +84,8 @@ describe('matchKey', () => {
     ['Mod+[ on a selection, which sends it to the back', press('[', MOD), on('canvas', 'selection'), 'toBack'],
     ['[ while editing', press('['), on('canvas', 'selection', 'edit'), 'stepEarlier'],
     ['\\ while editing', press('\\'), on('canvas', 'selection', 'edit'), 'compareStep'],
+    ['→ while editing, which goes to the next step', press('ArrowRight'), on('canvas', 'selection', 'edit'), 'nextStep'],
+    ['← while editing', press('ArrowLeft'), on('canvas', 'selection', 'edit'), 'previousStep'],
     ['⌥← while editing, which stays with the camera', press('ArrowLeft', { altKey: true }), on('canvas', 'selection', 'edit'), 'back'],
     ['⌥3, which types £ on a Mac', press('£', { code: 'Digit3', altKey: true }), on('canvas'), 'savedView'],
     ['B on a mask step', press('b'), on('canvas', 'selection', 'edit', 'mask'), 'maskBrush'],

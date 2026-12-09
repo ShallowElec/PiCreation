@@ -10,12 +10,12 @@ import { Fragment, useEffect, useRef, useState, type CSSProperties } from 'react
 import { stepKind, type MediaKind } from '@picreation/plugin-api'
 import { capabilityVerb, thumbUrl, type BackendInfo, type Contribution, type RunState } from '@picreation/kernel/shared/api'
 import { currentResult, kindOf, money, readImage, shownResult, stillOf, type ImageParams } from '@picreation/kernel/shared/image'
-import { chain, staleSteps, type Link, type Output, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
+import { chain, staleSteps, staleUpTo, type Link, type Output, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
 import { reason } from '../actions/commands'
 import { api } from '../bridge'
 import { FocusBack } from '../chrome/TopClusters'
-import { BeforeAfter, CancelButton, ChevronDown, IconButton, Models, RunButton, Trash } from '../icons'
+import { Back, BeforeAfter, CancelButton, ChevronDown, Eye, IconButton, Models, Off, RunButton, Trash } from '../icons'
 import { motionOff } from '../motion'
 import { useEditSteps } from '../registry'
 import { useStore, type RailTool, type Store } from '../store'
@@ -23,6 +23,7 @@ import { Switch } from '../ui/inputs'
 import { BLOCKED, Chip as Badge, Stat } from '../ui/labels'
 import type { Rect } from './camera'
 import { Chip, MenuItem } from './controls'
+import { CropFrame, type Crop } from './CropTool'
 import { MissingStep } from './MissingNode'
 import { MaskTool, useMaskTool } from './MaskTool'
 import { StepSettings, type Sides } from './StepForm'
@@ -352,6 +353,7 @@ export function EditBar({
   store,
   id,
   step,
+  held,
   settings,
   back,
   onStep,
@@ -361,6 +363,8 @@ export function EditBar({
   store: Store
   id: string
   step: string | null
+  /** The chosen step's other side is held up to compare. */
+  held: boolean
   settings: boolean
   /** Where leaving goes, as the way back names it: 聚焦 or 画布. */
   back: string
@@ -378,6 +382,7 @@ export function EditBar({
       id={id}
       p={p}
       step={step}
+      held={held}
       settings={settings}
       run={run}
       back={back}
@@ -403,7 +408,8 @@ function StepOf({ store, id, p, step }: { store: Store; id: string; p: ImagePara
   const backend = useStore(store, (s) => s.backend)
   const run = useStore(store, (s) => s.runs.get(id))
   const { checks, problem } = useStepChecks(store, id, p, kinds)
-  const link = frames(p).links.find((l) => l.step.id === step)
+  const { links } = frames(p)
+  const link = links.find((l) => l.step.id === step)
   if (!link) return null
   return (
     <StepPanel
@@ -411,6 +417,7 @@ function StepOf({ store, id, p, step }: { store: Store; id: string; p: ImagePara
       id={id}
       kind={kinds.get(link.step.kind)}
       link={link}
+      runTo={runTo(links, checks, step, run)}
       media={mediaOf(p)}
       check={checks.get(step)}
       problem={problem}
@@ -605,6 +612,16 @@ function runnableSteps(stale: readonly Link[], checks: ReadonlyMap<string, StepC
   return first > 0 ? { count: first } : { count: 0, blocked: `待设置：${blocker}` }
 }
 
+/**
+ * What 运行到这一步 on step `step` runs, as `runnableSteps` says: the steps out of date up to it. Undefined while it is
+ * current or off, when there is nothing to run up to, or while run `run` is under way.
+ */
+function runTo(links: Link[], checks: ReadonlyMap<string, StepCheck>, step: string, run: RunState | undefined) {
+  const link = links.find((l) => l.step.id === step)
+  if (!link || link.fresh || !link.step.on || isBusy(run)) return undefined
+  return runnableSteps(staleUpTo(links, step), checks)
+}
+
 /** The order of a picture's steps, as one string. */
 const orderOf = (steps: readonly Step[]): string => JSON.stringify(steps.map((s) => s.id))
 
@@ -649,6 +666,7 @@ function Timeline({
   id,
   p,
   step,
+  held,
   settings,
   run,
   back,
@@ -660,6 +678,7 @@ function Timeline({
   id: string
   p: ImageParams
   step: string | null
+  held: boolean
   settings: boolean
   run: RunState | undefined
   back: string
@@ -669,6 +688,7 @@ function Timeline({
 }) {
   const kinds = useEditSteps(store)
   const backend = useStore(store, (s) => s.backend)
+  const inHand = useStore(store, (s) => s.tool === 'edit')
   const { checks, problem } = useStepChecks(store, id, p, kinds)
   const { base, links } = frames(p)
   const stale = staleSteps(links)
@@ -787,6 +807,12 @@ function Timeline({
   return (
     <div className="edit-bar">
       <FocusBack to={back} onClick={onExit} />
+      {/* Held up to compare, the picture flicks to the step's other side: which side it is shows over it. */}
+      {held && chosen && comparable(chosen) && (
+        <span className="edit-held">
+          <Badge>{onInput(chosen, { step, held, inHand }, kinds) ? '编辑后' : '编辑前'}</Badge>
+        </span>
+      )}
       {chosen && settings && (
         <StepPanel
           key={chosen.step.id}
@@ -794,6 +820,7 @@ function Timeline({
           id={id}
           kind={kinds.get(chosen.step.kind)}
           link={chosen}
+          runTo={runTo(links, checks, chosen.step.id, run)}
           media={media}
           check={checks.get(chosen.step.id)}
           problem={problem}
@@ -918,21 +945,23 @@ function StepCard({
       <span className="step-name">{name}</span>
       <span className="step-tools">
         {!first && (
-          <button aria-label="前移" onClick={() => onMove(-1)}>
-            ‹
-          </button>
+          <IconButton small label="前移" onClick={() => onMove(-1)}>
+            <Back />
+          </IconButton>
         )}
-        <button aria-label={step.on ? '停用此步骤' : '启用此步骤'} onClick={onToggle}>
-          {step.on ? '●' : '○'}
-        </button>
+        <IconButton small label={step.on ? '停用此步骤' : '启用此步骤'} onClick={onToggle}>
+          {step.on ? <Eye /> : <Off />}
+        </IconButton>
         {!last && (
-          <button aria-label="后移" onClick={() => onMove(1)}>
-            ›
-          </button>
+          <span className="step-later">
+            <IconButton small label="后移" onClick={() => onMove(1)}>
+              <Back />
+            </IconButton>
+          </span>
         )}
-        <button aria-label="删除此步骤" onClick={onRemove}>
-          ×
-        </button>
+        <IconButton small label="删除此步骤" onClick={onRemove}>
+          <Trash />
+        </IconButton>
       </span>
     </div>
   )
@@ -944,6 +973,7 @@ function StepPanel({
   id,
   kind,
   link,
+  runTo,
   media,
   check,
   problem,
@@ -957,6 +987,8 @@ function StepPanel({
   id: string
   kind: Contribution<'editSteps'> | undefined
   link: Link & { in?: Frame | undefined }
+  /** What 运行到这一步 runs, when it is offered (`runTo`). */
+  runTo: { count: number; blocked?: string } | undefined
   /** What the picture is, and so what each of its steps reads. */
   media: 'image' | 'video'
   check: StepCheck | undefined
@@ -1044,7 +1076,17 @@ function StepPanel({
         <span className={`bar-status${(tool ? tool.bad : failed || blocker) ? ' bad' : ''}`}>
           {tool?.text ?? failed ?? blocker ?? (link.fresh ? '已是最新' : step.on ? '待更新' : '已停用')}
         </span>
-        {/* The timeline's run button runs this step with the others that wait: one button, beside the steps it runs. */}
+        {/* The timeline's run button runs every step that waits; this one stops after this step, as a cloud step costs. */}
+        {runTo && (
+          <button
+            className="chip"
+            disabled={runTo.blocked !== undefined}
+            {...(runTo.blocked === undefined ? {} : { 'data-tip': runTo.blocked })}
+            onClick={() => void act.runSteps(id, step.id)}
+          >
+            运行到这一步
+          </button>
+        )}
       </div>
     </div>
   )
@@ -1160,7 +1202,7 @@ export function EditTool({
     case 'pad':
       return <PadHandles style={style} rect={rect} frame={frame} value={value as Sides} onPad={set} />
     case 'crop':
-      return <CropFrame style={style} value={(value as Crop | null) ?? null} onCrop={set} />
+      return <CropFrame style={style} width={frame.width} height={frame.height} value={(value as Crop | null) ?? null} onCrop={set} />
     case 'trim':
       // A video whose length is not known has no range to choose in.
       return frame.duration ? (
@@ -1177,7 +1219,16 @@ export function EditTool({
   }
 }
 
-/** The edges to extend: drag a side out; the area added shows as a frame around the picture. */
+/** Where the readout of side `side`'s border, `out` world units past the picture, stands: on its handle (CSS moves it beside). */
+const padValueAt = (side: keyof Sides, out: number): CSSProperties =>
+  ({
+    left: { left: -out, top: '50%' },
+    right: { left: `calc(100% + ${out}px)`, top: '50%' },
+    top: { left: '50%', top: -out },
+    bottom: { left: '50%', top: `calc(100% + ${out}px)` },
+  })[side]
+
+/** The edges to extend: drag a side out; the area added shows as a frame around the picture, its size beside the handle dragged. */
 function PadHandles({
   style,
   rect,
@@ -1193,12 +1244,15 @@ function PadHandles({
 }) {
   const [pad, setPad] = useState(value)
   useEffect(() => setPad(value), [value])
+  /** The side being dragged, whose border reads out beside its handle meanwhile. */
+  const [dragged, setDragged] = useState<keyof Sides | null>(null)
   // World units per picture pixel: the handles move in world units, the pad is kept in pixels.
   const k = rect.w / frame.width
   const drag = (side: keyof Sides) => (e: React.PointerEvent) => {
     e.stopPropagation()
     const el = e.currentTarget as HTMLElement
     el.setPointerCapture(e.pointerId)
+    setDragged(side)
     const start = { x: e.clientX, y: e.clientY, pad }
     const scale = el.getBoundingClientRect().width / el.offsetWidth || 1
     const move = (m: PointerEvent) => {
@@ -1210,6 +1264,7 @@ function PadHandles({
     const up = () => {
       el.removeEventListener('pointermove', move)
       el.removeEventListener('pointerup', up)
+      setDragged(null)
       setPad((now) => {
         onPad(now)
         return now
@@ -1230,52 +1285,10 @@ function PadHandles({
       {(['left', 'top', 'right', 'bottom'] as const).map((side) => (
         <span key={side} className={`pad-handle ${side}`} style={{ [side]: outer[side] }} onPointerDown={drag(side)} />
       ))}
-    </div>
-  )
-}
-
-type Crop = { x: number; y: number; w: number; h: number }
-
-/** The part to keep: drag across the picture to draw it, as shares of the picture's width and height. */
-function CropFrame({ style, value, onCrop }: { style: CSSProperties; value: Crop | null; onCrop(crop: Crop | null): void }) {
-  const [crop, setCrop] = useState<Crop | null>(value)
-  useEffect(() => setCrop(value), [value])
-  const share = (e: React.PointerEvent) => {
-    const box = e.currentTarget.getBoundingClientRect()
-    return {
-      x: Math.min(1, Math.max(0, (e.clientX - box.left) / box.width)),
-      y: Math.min(1, Math.max(0, (e.clientY - box.top) / box.height)),
-    }
-  }
-  const start = useRef<{ x: number; y: number } | null>(null)
-  return (
-    <div
-      className="edit-tool crop-frame"
-      style={style}
-      onPointerDown={(e) => {
-        if (e.button !== 0) return
-        e.stopPropagation()
-        e.currentTarget.setPointerCapture(e.pointerId)
-        start.current = share(e)
-      }}
-      onPointerMove={(e) => {
-        const a = start.current
-        if (!a || e.buttons !== 1) return
-        const b = share(e)
-        setCrop({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) })
-      }}
-      onPointerUp={() => {
-        start.current = null
-        // A click without a drag draws no crop.
-        if (crop && crop.w > 0.02 && crop.h > 0.02) onCrop(crop)
-        else setCrop(value)
-      }}
-    >
-      {crop && (
-        <div
-          className="crop-keep"
-          style={{ left: `${crop.x * 100}%`, top: `${crop.y * 100}%`, width: `${crop.w * 100}%`, height: `${crop.h * 100}%` }}
-        />
+      {dragged && (
+        <span className={`edit-value ${dragged}`} style={padValueAt(dragged, pad[dragged] * k)}>
+          +{pad[dragged]} px
+        </span>
       )}
     </div>
   )
