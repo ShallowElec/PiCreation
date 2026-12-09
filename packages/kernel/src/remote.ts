@@ -33,9 +33,11 @@ export const LAN_SHARE: RemoteSettings = { enabled: false, host: '0.0.0.0', port
 /**
  * Interfaces no other device reaches this machine on: the bridges of containers, virtual machines and network
  * namespaces, and their virtual cables. A bridge the owner made for their own network, such as br0, is not one: Docker
- * names its own br-<id>, and Windows its Hyper-V and WSL switches vEthernet (…).
+ * names its own br-<id>. Windows names every Hyper-V switch vEthernet (<switch>), so only WSL's and the Default Switch,
+ * which are internal, are dropped: on an external switch the host's LAN address sits on vEthernet and the card under
+ * it has none.
  */
-const VIRTUAL = /^(docker|br-|veth|virbr|vmnet|vboxnet|lxcbr|lxdbr|podman|cni|vethernet|virtualbox|vmware)/i
+const VIRTUAL = /^(docker|br-|veth(?!ernet)|virbr|vmnet|vboxnet|lxcbr|lxdbr|podman|cni|vethernet \((wsl|default switch)|virtualbox|vmware)/i
 
 /** Networks by the names Linux, Windows and macOS give their interfaces; Linux's predictable en* names are below. */
 const NETWORKS: [RegExp, string][] = [
