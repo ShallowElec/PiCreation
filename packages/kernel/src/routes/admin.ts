@@ -38,4 +38,4 @@ export function adminRoutes(
 }
 
 /** What a page is told of the share links' listener: its address is fixed, so only whether it is on, and where. */
-const lanShareState = ({ enabled, port, urls }: RemoteState): LanShareState => ({ enabled, port, urls })
+const lanShareState = ({ enabled, port, urls, networks }: RemoteState): LanShareState => ({ enabled, port, urls, networks })

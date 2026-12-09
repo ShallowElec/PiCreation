@@ -77,8 +77,9 @@ export function ownAppImage(env: Record<string, string | undefined>, execPath: s
  * file are inside a mount whose path changes at every launch.
  */
 export function security(admin: Admin, window: () => BrowserWindow | null, appImage?: string): Shell['security'] {
-  const confirm = async (message: string, detail: string) => {
-    const box: MessageBoxOptions = { type: 'warning', message, detail, buttons: ['允许', '取消'], defaultId: 1, cancelId: 1, noLink: true }
+  /** Asks `message`; the button that goes ahead says what it does, `action`, so it reads without the question. */
+  const confirm = async (message: string, detail: string, action: string) => {
+    const box: MessageBoxOptions = { type: 'warning', message, detail, buttons: [action, '取消'], defaultId: 1, cancelId: 1, noLink: true }
     const parent = window()
     const { response } = parent ? await dialog.showMessageBox(parent, box) : await dialog.showMessageBox(box)
     return response === 0
@@ -92,7 +93,7 @@ export function security(admin: Admin, window: () => BrowserWindow | null, appIm
         `将在${where(next)}上提供访问${next.tls ? '（HTTPS）' : ''}。其他设备需要输入在这里生成的配对码才能进入。`,
         ...(next.tls ? [] : ['连接未加密，同一网络中的其他人可能看到传输的内容。可以添加证书，或通过 Tailscale 访问。']),
       ].join('\n\n')
-      if (!(await confirm('允许其他设备访问 PiCreation？', detail))) return now
+      if (!(await confirm('允许其他设备访问 PiCreation？', detail, now.enabled ? '更改' : '开启'))) return now
     }
     // All of `next` goes, not only the change: the kernel merges onto its settings as they are when this arrives, and
     // what it applies must be what the dialog described. That includes `enabled`: a listener that failed to open
@@ -107,7 +108,7 @@ export function security(admin: Admin, window: () => BrowserWindow | null, appIm
         `同一网络中的设备可以通过这台电脑的 ${now.port} 端口打开分享链接。打开链接的人只能看到链接里的图片并标记喜欢，无法访问画布和项目的其他内容。`,
         '连接未加密，同一网络中的其他人可能看到分享的图片。撤销链接或关闭此项后立即失效。',
       ].join('\n\n')
-      if (!(await confirm('允许局域网打开分享链接？', detail))) return now
+      if (!(await confirm('允许局域网打开分享链接？', detail, '开启'))) return now
     }
     return admin('lanShare.set', change)
   }
@@ -130,7 +131,7 @@ export function security(admin: Admin, window: () => BrowserWindow | null, appIm
       const [request] = parseArgs(ADMIN_CALLS['pair.start'], [{ ...who, ttlMs: ttlMs(ttlDays) }])
       const what = 'role' in request ? `${ROLE_WORDS[request.role]}，可以${allowed(ROLES[request.role])}` : `可以${allowed(request.scopes)}`
       const detail = `配对码 5 分钟内有效，仅限一次。用它连接的设备${what}，${lasting(ttlDays)}。`
-      if (!(await confirm('允许一台新设备连接？', detail))) return null
+      if (!(await confirm('允许一台新设备连接？', detail, '生成配对码'))) return null
       return admin('pair.start', request)
     },
     async createToken({ ttlDays, ...rest }) {
@@ -150,7 +151,7 @@ export function security(admin: Admin, window: () => BrowserWindow | null, appIm
           : []),
         '访问令牌只显示这一次。',
       ].join('\n\n')
-      if (!(await confirm('创建 Agent 访问令牌？', detail))) return null
+      if (!(await confirm('创建 Agent 访问令牌？', detail, '创建'))) return null
       // The principal stays here: the page lists tokens with `devices`, and needs only what it shows this once.
       const { token, mcp } = await admin('tokens.create', request)
       return { token, ...(mcp && { mcp: appImage ? { ...mcp, command: appImage, args: [] } : mcp }) }

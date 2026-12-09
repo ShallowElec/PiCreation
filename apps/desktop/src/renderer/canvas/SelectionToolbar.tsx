@@ -140,6 +140,7 @@ export function PictureTools({ store, id, verbs }: { store: Store; id: string; v
   const node = useStore(store, (s) => s.doc.nodes[id])
   useStore(store, (s) => holds(s, 'edit'))
   useStore(store, (s) => holds(s, 'run'))
+  useStore(store, (s) => holds(s, 'own'))
   const key = useKeyOf(store)
   if (!readImage(node)) return null
   const actions = cardActions(store, [id], verbs, key)

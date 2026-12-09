@@ -6513,6 +6513,19 @@ button.first-run-row {
   min-width: 0;
 }
 
+/* A chip among the options, as the address links are made on: its value, then the chevron of its menu. */
+.deliver-control .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.deliver-control .chip svg {
+  width: 14px;
+  height: 14px;
+  color: var(--sr-t3);
+}
+
 .deliver-option small {
   grid-column: 1 / -1;
   color: var(--sr-t4);

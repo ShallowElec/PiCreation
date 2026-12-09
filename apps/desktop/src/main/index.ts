@@ -18,6 +18,7 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  nativeTheme,
   safeStorage,
   session,
   shell,
@@ -664,6 +665,9 @@ if (proxying) {
     .then(async () => {
       // The window is all canvas; on macOS the menu stays, since the system bar holds it and Cmd+Q lives there.
       if (process.platform !== 'darwin') Menu.setApplicationMenu(null)
+      // The system's own dialogs, as the security questions that must stay out of the page's reach, are drawn dark
+      // like the app on Windows and macOS; Linux draws them in the GTK theme.
+      nativeTheme.themeSource = 'dark'
       handleShellRequests()
       if (mark.failed) {
         void dialog.showMessageBox({

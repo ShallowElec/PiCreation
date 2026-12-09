@@ -152,6 +152,54 @@ test('one picture exported in the browser downloads as its own image file, and t
   }
 })
 
+/** Waits until picture `name` has a result to show, which is when it can be exported or shared. */
+async function made(page: Page, name: string) {
+  const picture = node(page, name).locator(`img[alt="${name}"]`)
+  await expect.poll(() => picture.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth)).toBeGreaterThan(0)
+}
+
+test('in a browser, one picture is shared from its toolbar, and its link stops opening once revoked', async ({ page }) => {
+  const { close } = await open(page)
+  try {
+    await makePicture(page, [0.5, 0.4], '雾中灯塔')
+    await made(page, '雾中灯塔')
+    await page.locator('.toolbar2d').getByRole('button', { name: '更多' }).click()
+    await page.getByRole('menuitem', { name: '分享链接' }).click()
+    const card = page.getByRole('dialog', { name: '分享链接' })
+    await expect(card.locator('.deliver-head .ui-chip')).toHaveText('1 张')
+    await card.getByRole('button', { name: '创建链接' }).click()
+    const link = await card.getByRole('textbox', { name: '分享链接' }).inputValue()
+    expect((await page.request.get(link)).status()).toBe(200)
+
+    await card.getByRole('button', { name: '撤销链接' }).click()
+    await card.getByRole('button', { name: '确认撤销' }).click()
+    await expect(card.getByRole('region', { name: '已分享的链接' })).toHaveCount(0)
+    expect((await page.request.get(link)).status()).toBe(404)
+  } finally {
+    await close()
+  }
+})
+
+test('in the export card, an option that adds a line leaves the control just pressed where it was', async ({ page }) => {
+  const { close } = await open(page)
+  try {
+    await makePicture(page, [0.5, 0.4], '雾中灯塔')
+    await made(page, '雾中灯塔')
+    await page.keyboard.press('Control+e')
+    const card = page.getByRole('dialog', { name: '导出图片' })
+    // Measured once the card has unfolded, which it does by a transform.
+    await expect.poll(() => card.evaluate((el) => el.getAnimations().every((a) => a.playState === 'finished'))).toBe(true)
+    const jpeg = card.getByRole('radio', { name: 'JPEG' })
+    const before = (await jpeg.boundingBox())?.y ?? NaN
+    await jpeg.click()
+    await expect(card.getByText('质量', { exact: true })).toBeVisible()
+    // Within a pixel: the card is held where it is drawn, by its height in whole pixels.
+    expect(Math.abs(((await jpeg.boundingBox())?.y ?? NaN) - before)).toBeLessThan(1)
+  } finally {
+    await close()
+  }
+})
+
 test('a failure in the system’s words shows in Chinese over the card it came from, its own words behind 详情', async ({ page }) => {
   const { close } = await open(page)
   try {

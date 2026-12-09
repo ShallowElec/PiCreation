@@ -31,21 +31,63 @@ const DEFAULT: RemoteSettings = { enabled: false, host: '0.0.0.0', port: 47600, 
 export const LAN_SHARE: RemoteSettings = { enabled: false, host: '0.0.0.0', port: 47630, tls: null }
 
 /**
- * Where another device opens the kernel served as `settings` say, under `base` as every listener serves it: for
- * 0.0.0.0 or ::, each address of this machine.
+ * Interfaces no other device reaches this machine on: the bridges of containers, virtual machines and network
+ * namespaces, and their virtual cables. A bridge the owner made for their own network, such as br0, is not one: Docker
+ * names its own br-<id>, and Windows its Hyper-V and WSL switches vEthernet (…).
  */
-function urls({ enabled, host, port, tls }: RemoteSettings, base: string): string[] {
-  if (!enabled) return []
-  const hosts =
-    host === '0.0.0.0' || host === '::'
-      ? Object.values(networkInterfaces())
-          .flat()
-          .filter((a): a is NetworkInterfaceInfo => !!a && !a.internal && (host === '::' || a.family === 'IPv4'))
-          .map((a) => a.address)
-          // A link-local IPv6 address needs its interface named, which a browser's address bar does not take.
-          .filter((address) => !address.toLowerCase().startsWith('fe80:'))
-      : [host]
-  return hosts.map((h) => `${tls ? 'https' : 'http'}://${h.includes(':') ? `[${h}]` : h}:${port}${base}`)
+const VIRTUAL = /^(docker|br-|veth|virbr|vmnet|vboxnet|lxcbr|lxdbr|podman|cni|vethernet|virtualbox|vmware)/i
+
+/** Networks by the names Linux, Windows and macOS give their interfaces; Linux's predictable en* names are below. */
+const NETWORKS: [RegExp, string][] = [
+  [/^tailscale/i, 'Tailscale'],
+  [/^(wl|wi-?fi|wireless)/i, 'Wi-Fi'],
+  [/^(eth|以太网)/i, '以太网'],
+  [/^(wg|tun|tap|utun|ppp|zt)/i, 'VPN'],
+]
+
+/** Tailscale's addresses, 100.64.0.0/10 and fd7a:115c:a1e0::/48, whatever its interface is called (utun on a Mac). */
+function tailscale(address: string): boolean {
+  const [a, b] = address.split('.').map(Number)
+  return (a === 100 && b !== undefined && b >= 64 && b < 128) || address.toLowerCase().startsWith('fd7a:115c:a1e0:')
+}
+
+/** An address of this machine another device can open it at, and the network it is on, in words. */
+export interface NetworkAddress {
+  address: string
+  network: string
+}
+
+/**
+ * The addresses in `table`, as `networkInterfaces()` gives it, that another device on a network can reach: not
+ * loopback, not on a virtual bridge, IPv4 alone unless `ipv6`, and no link-local IPv6, which needs its interface named,
+ * which a browser's address bar does not take. Each is named by its network, else by its interface: a Mac calls Wi-Fi
+ * and Ethernet alike en0, en1, so there those keep that name.
+ */
+export function networkAddresses(
+  table: NodeJS.Dict<NetworkInterfaceInfo[]>,
+  ipv6: boolean,
+  platform: NodeJS.Platform = process.platform,
+): NetworkAddress[] {
+  return Object.entries(table).flatMap(([name, addresses = []]) => {
+    if (VIRTUAL.test(name)) return []
+    const known = NETWORKS.find(([pattern]) => pattern.test(name))?.[1]
+    const named = known ?? (platform !== 'darwin' && name.startsWith('en') ? '以太网' : name)
+    return addresses
+      .filter((a) => !a.internal && (ipv6 || a.family === 'IPv4') && !a.address.toLowerCase().startsWith('fe80:'))
+      .map((a) => ({ address: a.address, network: tailscale(a.address) ? 'Tailscale' : named }))
+  })
+}
+
+/**
+ * Where another device opens the kernel served as `settings` say, under `base` as every listener serves it: for
+ * 0.0.0.0 or ::, each address of this machine on a network, with the network it is on.
+ */
+function reach({ enabled, host, port, tls }: RemoteSettings, base: string): Pick<RemoteState, 'urls' | 'networks'> {
+  if (!enabled) return { urls: [], networks: {} }
+  const url = (h: string) => `${tls ? 'https' : 'http'}://${h.includes(':') ? `[${h}]` : h}:${port}${base}`
+  if (host !== '0.0.0.0' && host !== '::') return { urls: [url(host)], networks: {} }
+  const found = networkAddresses(networkInterfaces(), host === '::')
+  return { urls: found.map((a) => url(a.address)), networks: Object.fromEntries(found.map((a) => [url(a.address), a.network])) }
 }
 
 export class Remote {
@@ -94,7 +136,7 @@ export class Remote {
   /** The settings as served: `enabled` only while the listener is open, so one that failed to open shows as off. */
   get(): RemoteState {
     const served = { ...this.#settings, enabled: this.#listener !== null }
-    return { ...served, urls: urls(served, this.#base) }
+    return { ...served, ...reach(served, this.#base) }
   }
 
   /**
