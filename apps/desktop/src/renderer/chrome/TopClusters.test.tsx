@@ -96,6 +96,15 @@ it.each([
   expect(tips.filter((tip) => !tip?.startsWith('需桌面版'))).toEqual(unavailable)
 })
 
+it('opens 共享给成员 from the menu of the owner’s project on a server', async () => {
+  const store = page()
+  store.set({ server: { name: '机房', role: 'member' } })
+  const shown = mount(<ProjectCluster store={store} back={null} />)
+  await shown.click('项目菜单')
+  await shown.click('共享给成员')
+  expect(store.state.place).toEqual({ place: 'settings', section: 'sharing' })
+})
+
 it('renames the project in place from its name', async () => {
   const shown = mount(<ProjectCluster store={page()} back={null} />)
   await shown.click('重命名「海边灯塔」')

@@ -22,6 +22,7 @@ import {
   Link,
   Machine as MachineIcon,
   Plus,
+  Power,
   Terminal,
   Trash,
   Unlink,
@@ -260,8 +261,11 @@ function ServerCard({ server: { online, view, closing }, account }: { server: Se
 /** Where a machine is reached, as its card names it. */
 const hostOf = (t: MachineInfo['transport']) => (t.kind === 'ssh' ? t.host : new URL(t.url).host)
 
+/** What the card asks before doing: removing the machine, or shutting it down with the jobs that run and wait there. */
+type Asking = 'remove' | { running: number; queued: number } | null
+
 function MachineCard({ m, keyProtection, now, store }: { m: MachineInfo; keyProtection: KeyProtection; now: number; store: Store }) {
-  const [removing, setRemoving] = useState(false)
+  const [asking, setAsking] = useState<Asking>(null)
   const look = machineLook(m.state)
   const connected = m.state.state === 'connected'
   const gpu = m.gpus?.[0]
@@ -343,25 +347,56 @@ function MachineCard({ m, keyProtection, now, store }: { m: MachineInfo; keyProt
         </Stat>
       )}
       <MachineServer m={m} />
-      {removing ? (
-        <div className="machine-remove">
-          <p>移除后，在这台机器上运行的任务会被取消，这台电脑不再连接它。</p>
-          <button className="pill danger" onClick={() => void api.machinesRemove(m.id).catch(act.failed)}>
-            移除
-          </button>
-          <button className="pill" onClick={() => setRemoving(false)}>
-            取消
-          </button>
-        </div>
+      {asking === 'remove' ? (
+        <Ask
+          text="移除后，在这台机器上运行的任务会被取消，这台电脑不再连接它。"
+          action="移除"
+          onYes={() => void api.machinesRemove(m.id).catch(act.failed)}
+          onNo={() => setAsking(null)}
+        />
+      ) : asking ? (
+        <Ask
+          text={shutdownText(asking)}
+          action="关机"
+          onYes={() => void api.machineShutdown(m.id).then(() => setAsking(null), act.failed)}
+          onNo={() => setAsking(null)}
+        />
       ) : (
         <div className="engine-actions">
           <ConnectButton m={m} />
-          <IconButton label="移除" onClick={() => setRemoving(true)}>
+          {/* Only a connected worker can turn its machine off; it waits for the jobs there to end. */}
+          {connected && (
+            <IconButton label="关机" onClick={() => void api.machineJobs(m.id).then(setAsking, act.failed)}>
+              <Power />
+            </IconButton>
+          )}
+          <IconButton label="移除" onClick={() => setAsking('remove')}>
             <Trash />
           </IconButton>
         </div>
       )}
     </Card>
+  )
+}
+
+/** What shutting a machine down cuts short: its jobs, everyone's, which it waits for, or nothing. */
+const shutdownText = ({ running, queued }: { running: number; queued: number }) =>
+  running || queued
+    ? `等 ${[running ? `${running} 个运行中` : '', queued ? `${queued} 个排队中` : ''].filter(Boolean).join('、')}的任务结束后关机，停止计费。`
+    : '没有运行中或排队的任务，现在关机，停止计费。'
+
+/** A question on the card, in place of its actions: what doing `action` means, and whether to. */
+function Ask({ text, action, onYes, onNo }: { text: string; action: string; onYes(): void; onNo(): void }) {
+  return (
+    <div className="machine-remove">
+      <p>{text}</p>
+      <button className="pill danger" onClick={onYes}>
+        {action}
+      </button>
+      <button className="pill" onClick={onNo}>
+        取消
+      </button>
+    </div>
   )
 }
 
@@ -392,11 +427,12 @@ function Vram({ gpu, connected }: { gpu: GpuState['devices'][number]; connected:
   return <Meter max={gpu.totalBytes} label="显存" valueText={`${gb(gpu.usedBytes)} / ${gb(gpu.totalBytes)}`} value={gpu.usedBytes} />
 }
 
-/** What connecting to the machine needs now: stop, start again, or try again. */
+/** What connecting to the machine needs now: connect, try again, or stop; a machine turned off is connected to again once it is on. */
 function ConnectButton({ m }: { m: MachineInfo }) {
   const connect = () => void api.machinesConnect(m.id).catch(act.failed)
   switch (m.state.state) {
     case 'disconnected':
+    case 'stopped':
       return (
         <IconButton label="连接" onClick={() => connect()}>
           <Link />
@@ -411,7 +447,6 @@ function ConnectButton({ m }: { m: MachineInfo }) {
     case 'connected':
     case 'connecting':
     case 'lost':
-    case 'stopped':
       return (
         <IconButton label="断开" onClick={() => void api.machinesDisconnect(m.id).catch(act.failed)}>
           <Unlink />

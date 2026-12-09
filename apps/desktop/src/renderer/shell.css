@@ -3848,6 +3848,28 @@ input.number {
   line-height: 1.6;
 }
 
+/* What opening a billed machine to several people fixes for good, said in the warning tone with its confirmation. */
+.machine-lock {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--sr-warn-soft);
+  color: var(--sr-warn);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.machine-lock p {
+  margin: 0;
+}
+
+.machine-invite {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
 .machine-add {
   display: flex;
   flex-direction: column;

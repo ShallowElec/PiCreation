@@ -261,7 +261,7 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
             </div>
           ) : place === 'servers' ? (
             <div className="place-main single">
-              <ServersPlace />
+              <ServersPlace store={store} />
             </div>
           ) : (
             <div className={`place-main${list.length > 1 && !tabbed ? '' : ' single'}`}>
