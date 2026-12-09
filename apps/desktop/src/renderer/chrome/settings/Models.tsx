@@ -88,7 +88,11 @@ const installed = (e: Engine) => e.state !== 'absent' && e.state !== 'unset' && 
  */
 export function enginesOf(backends: BackendSummary[], envs: EnvInfo[]): Names['engines'] {
   const stateOf = (b: BackendSummary): EngineState => {
-    if (b.machine === undefined) return engineState(b, envs.filter((e) => e.plugin === b.plugin))
+    if (b.machine === undefined)
+      return engineState(
+        b,
+        envs.filter((e) => e.plugin === b.plugin),
+      )
     return b.ready ? 'ready' : b.starting ? 'starting' : 'failed'
   }
   return new Map(backends.filter((b) => !b.cloud).map((b) => [b.id, { id: b.id, name: b.name, plugin: b.plugin, state: stateOf(b) }]))
