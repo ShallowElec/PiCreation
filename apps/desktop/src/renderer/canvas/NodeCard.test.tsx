@@ -554,7 +554,8 @@ it.each([
 })
 
 it.each([
-  [320, false],
+  [300, false],
+  [320, true],
   [400, true],
 ])('a card %i px wide, of a model with tiers, keeps ⚙ in its second row: %s', async (w, kept) => {
   const info = { ...backend, models: [{ ...backend.models[0], tiers: ['fast', 'high'] }] }

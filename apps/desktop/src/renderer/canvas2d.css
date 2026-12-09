@@ -453,6 +453,11 @@ body,
   min-width: 0;
 }
 
+/* A tight row's parts sit closer, which leaves a card of the default width room for ⚙ (TIGHT in CardControls). */
+.card2d-row.tight {
+  gap: 4px;
+}
+
 .card2d-row.tight .card2d-run .card2d-estimate {
   display: none;
 }

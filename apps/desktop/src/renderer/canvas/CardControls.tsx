@@ -81,17 +81,20 @@ export interface CardActions extends NodeActions {
  * The width, in world px, each part of the control row reads well at: the stepper, 模型 and 运行于 at the least they
  * shrink to, 档位, 比例 or 时长, ⚙, and the run button with its word and estimate, or with its word only. The row is one
  * row only on a card that holds them all, gaps and padding included; on a narrower one 模型 and 运行于 take the first
- * row of two. A second row too narrow drops the run button's estimate, which its tooltip still says, then ⚙, whose
- * panel the I key still opens, before it squeezes 质量 and 比例 past reading.
+ * row of two. A second row too narrow drops the run button's estimate, which its tooltip still says, and closes its gaps
+ * to TIGHT, which keeps ⚙ on a card of the default width (NODE_SIZE): a new picture is always that wide, and its ⚙ menu
+ * is the only way to its settings. Only on a narrower card does ⚙ go next, whose panel the I key still opens, before the
+ * row squeezes 质量 and 比例 past reading.
  */
 const READS = { count: 68, model: 72, place: 72, tier: 40, shape: 48, more: 26, run: 120, word: 96 }
-/** The gap between two parts of the row, and the card's padding on both sides of it. */
+/** The gap between two parts of the row, and in a tight row (canvas2d.css), and the card's padding on both sides of it. */
 const GAP = 6
+const TIGHT = 4
 const PAD = 24
-/** Whether parts of `widths` fit in one row of a card `w` wide. */
-const fits = (widths: (number | false)[], w: number) => {
+/** Whether parts of `widths` fit in one row of a card `w` wide, `gap` apart. */
+const fits = (widths: (number | false)[], w: number, gap = GAP) => {
   const shown = widths.filter((n) => n !== false)
-  return shown.reduce((a, b) => a + b, 0) + GAP * (shown.length - 1) + PAD <= w
+  return shown.reduce((a, b) => a + b, 0) + gap * (shown.length - 1) + PAD <= w
 }
 /** The most results the strip shows, the newest; 全部 reviews them all. */
 const STRIP = 8
@@ -480,7 +483,7 @@ export function ControlRow({
         {lock(run)}
       </div>
     )
-  const room = fits(rest, w) ? 'full' : fits(word, w) ? 'tight' : 'bare'
+  const room = fits(rest, w) ? 'full' : fits(word, w, TIGHT) ? 'tight' : 'bare'
   return (
     <>
       <div className="card2d-row">{lock(shared)}</div>
