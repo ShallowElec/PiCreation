@@ -12,7 +12,7 @@ import { Chip, Choice, MenuItem } from '../../canvas/controls'
 import { isEnter } from '../../keys'
 import type { Store } from '../../store'
 import { SearchField } from '../../ui/inputs'
-import { Status, Chip as Tag } from '../../ui/labels'
+import { Status, Chip as Tag, type Tone } from '../../ui/labels'
 import { Group, Row, Setting, typedAmount, usePreferences } from './primitives'
 
 /**
@@ -91,7 +91,56 @@ const EFFORT = [
   { value: 'high', label: '高' },
 ]
 
-const TIERS = '查看与修改直接执行；超预算花费、删除、安装 Agent 编写的平台插件先询问；导出密钥、安装其他插件、改权限禁止。'
+/** The Agent's default rules, a row per tier, each action a label in the tier's tone. */
+const TIERS: { label: string; tone: Tone; actions: string[] }[] = [
+  { label: '直接执行', tone: 'ok', actions: ['查看', '修改'] },
+  { label: '先询问', tone: 'warn', actions: ['超预算花费', '删除', '安装 Agent 编写的平台插件'] },
+  { label: '禁止', tone: 'danger', actions: ['导出密钥', '安装其他插件', '改权限'] },
+]
+
+/**
+ * The per-turn cap as typed, saved once Enter or leaving the field commits it. Anything but an amount above zero is
+ * refused where it was typed, and the cap in force stays, rather than the field quietly going back to it.
+ */
+function TurnCap({ store, cap, save }: { store: Store; cap: AgentPreferences['turnCap']; save(cap: AgentPreferences['turnCap']): void }) {
+  const [text, setText] = useState(String(cap.amount))
+  const [bad, setBad] = useState(false)
+  // A cap changed elsewhere, or put back to its default, replaces what was typed.
+  useEffect(() => {
+    setText(String(cap.amount))
+    setBad(false)
+  }, [cap.amount])
+  const commit = () => {
+    const amount = typedAmount(text)
+    setBad(typeof amount !== 'number')
+    if (typeof amount === 'number' && amount !== cap.amount) save({ ...cap, amount })
+  }
+  return (
+    <Setting
+      store={store}
+      id="turnCap"
+      note={
+        bad ? (
+          <span className="bad">
+            需为大于 0 的金额，仍按 {cap.amount} {cap.currency} 计。
+          </span>
+        ) : undefined
+      }
+    >
+      <input
+        className="pref-input budget"
+        value={text}
+        inputMode="decimal"
+        aria-label="每轮花费上限"
+        aria-invalid={bad || undefined}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => isEnter(e) && commit()}
+        onBlur={commit}
+      />
+      <span className="quiet">{cap.currency}</span>
+    </Setting>
+  )
+}
 
 export function Agent({ store }: { store: Store }) {
   const [preferences, save] = usePreferences(store)
@@ -105,7 +154,13 @@ export function Agent({ store }: { store: Store }) {
     void api.agentState().then(show, act.failed)
     return stop
   }, [])
-  if (!providers) return null
+  if (!providers)
+    return (
+      <Group title="模型提供商">
+        <Row label="正在读取提供商…" />
+      </Group>
+    )
+  const listed = listedProviders(providers, query)
   const inUse = providerInUse(providers, prefs)
   return (
     <>
@@ -120,7 +175,8 @@ export function Agent({ store }: { store: Store }) {
             <div className="provider-filter">
               <SearchField label="搜索提供商" placeholder="搜索提供商" value={query} onChange={setQuery} />
             </div>
-            {listedProviders(providers, query).map((p) => (
+            {listed.length === 0 && <Row label={`没有找到「${query.trim()}」`} note="换个名称再搜，或清空搜索查看全部提供商。" />}
+            {listed.map((p) => (
               <Row key={p.id} label={p.name}>
                 <span className="links">
                   {p.billing === 'plan' && <Tag>套餐</Tag>}
@@ -198,25 +254,24 @@ export function Agent({ store }: { store: Store }) {
             onChange={(effort) => saveAgent({ effort: effort as AgentPreferences['effort'] })}
           />
         </Setting>
-        <Setting store={store} id="turnCap">
-          <input
-            className="pref-input budget"
-            key={String(prefs.turnCap.amount)}
-            defaultValue={prefs.turnCap.amount}
-            inputMode="decimal"
-            aria-label="每轮花费上限"
-            onKeyDown={(e) => isEnter(e) && e.currentTarget.blur()}
-            onBlur={(e) => {
-              const amount = typedAmount(e.currentTarget.value)
-              if (typeof amount === 'number') saveAgent({ turnCap: { ...prefs.turnCap, amount } })
-              else e.currentTarget.value = String(prefs.turnCap.amount)
-            }}
-          />
-          <span className="quiet">{prefs.turnCap.currency}</span>
-        </Setting>
+        <TurnCap store={store} cap={prefs.turnCap} save={(turnCap) => saveAgent({ turnCap })} />
       </Group>
-      <Group title="权限">
-        <Row label="默认规则" note={TIERS} />
+      <Group title="权限" note="Agent 的默认规则。">
+        {TIERS.map((tier) => (
+          <Row
+            key={tier.label}
+            label={tier.label}
+            detail={
+              <span className="chips">
+                {tier.actions.map((action) => (
+                  <Tag key={action} tone={tier.tone}>
+                    {action}
+                  </Tag>
+                ))}
+              </span>
+            }
+          />
+        ))}
       </Group>
     </>
   )

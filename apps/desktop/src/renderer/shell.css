@@ -6893,6 +6893,20 @@ button.first-run-row {
   opacity: 0.4;
 }
 
+/* Loading out of sight until it can be shown, so its frame and shadow do not stand empty in the preview. */
+.deliver-preview.first {
+  position: relative;
+}
+
+.deliver-preview.first img {
+  position: absolute;
+  opacity: 0;
+}
+
+.deliver-preview-wait {
+  color: var(--sr-t3);
+}
+
 .deliver-progress,
 .deliver-done {
   display: flex;
@@ -6997,6 +7011,10 @@ button.first-run-row {
   display: flex;
   align-items: center;
   gap: 4px;
+}
+
+.deliver-share-actions .link + .link {
+  margin-left: 10px;
 }
 
 .deliver-card .link.bad {

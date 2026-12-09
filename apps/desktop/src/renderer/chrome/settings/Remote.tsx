@@ -10,8 +10,9 @@ import type { Shell } from '../../../shared/shell'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
-import { Close, IconButton } from '../../icons'
+import { Close, Copy, IconButton } from '../../icons'
 import { pickPath, shell } from '../../shell'
+import { toast } from '../../toast'
 import { Chip, Stat } from '../../ui/labels'
 import { copyLink } from '../ExportCard'
 import { Switch } from '../../ui/inputs'
@@ -95,8 +96,14 @@ function RemoteSettings({ security }: { security: Security }) {
     })
   const pickTls = async () => {
     const cert = await pickPath('file', '选择证书文件（PEM）', ['pem', 'crt', 'cer'])
-    const key = cert && (await pickPath('file', '选择私钥文件（PEM）', ['pem', 'key']))
-    if (cert && key) change({ tls: { cert, key } })
+    if (!cert) return
+    const key = await pickPath('file', '选择私钥文件（PEM）', ['pem', 'key'])
+    // The certificate alone was chosen in the first dialog, so leaving the second must not look as if it took.
+    if (!key) {
+      toast('没有选择私钥，证书未更改')
+      return
+    }
+    change({ tls: { cert, key } })
   }
 
   return (
@@ -224,35 +231,57 @@ function Pairing({ security, devices, refresh }: { security: Security; devices: 
   const [days, setDays] = useState('7')
   const { code, clock, joined, start, clear } = usePairingCode(devices, refresh)
   const make = () => security.pair({ role, ttlDays: days === 'never' ? null : Number(days) })
+  // A code shown under a role or term it was not made with would say the wrong thing, so a change takes it away.
+  const choose =
+    <T,>(set: (v: T) => void) =>
+    (v: T) => {
+      set(v)
+      clear()
+    }
 
-  if (!code) {
-    return (
-      <Group title="连接新设备">
-        <Row label="权限" note="可编辑的设备可以修改画布和生成图片；仅查看的设备只能查看。">
-          <Choice value={role} options={ROLE_OPTIONS} onChange={(v) => setRole(v as 'editor' | 'viewer')} />
-        </Row>
-        <Row label="有效期" note="到期后，设备需要重新配对。">
-          <Choice value={days} options={EXPIRIES} onChange={setDays} />
-        </Row>
+  return (
+    <Group title="连接新设备" note={code && !joined ? '在新设备的浏览器中打开上面的访问地址，输入配对码。' : undefined}>
+      <Row label="权限" note="可编辑的设备可以修改画布和生成图片；仅查看的设备只能查看。">
+        <Choice value={role} options={ROLE_OPTIONS} onChange={choose((v: string) => setRole(v as 'editor' | 'viewer'))} />
+      </Row>
+      <Row label="有效期" note="到期后，设备需要重新配对。">
+        <Choice value={days} options={EXPIRIES} onChange={choose(setDays)} />
+      </Row>
+      {!code ? (
         <Row label="配对码" note="5 分钟内有效，仅限一次。">
           <button className="link" onClick={() => void start(make).catch(act.failed)}>
             生成配对码
           </button>
         </Row>
-      </Group>
-    )
-  }
-  return (
-    <Group title="连接新设备" note={joined ? undefined : '在新设备的浏览器中打开上面的访问地址，输入配对码。'}>
-      <Row
-        label={joined ? `${joined.name} 已连接` : '配对码'}
-        note={joined ? undefined : clock ? `${clock} 后失效` : '已过期'}
-        detail={!joined && clock && <PairCode code={code} />}
-      >
-        <button className="link" onClick={clear}>
-          {joined ? '连接新设备' : '重新生成'}
-        </button>
-      </Row>
+      ) : (
+        <Row
+          label={joined ? `${joined.name} 已连接` : '配对码'}
+          note={joined ? undefined : clock ? `${clock} 后失效` : '已过期'}
+          detail={!joined && clock && <PairCode code={code} />}
+        >
+          {joined ? (
+            <button className="link" onClick={clear}>
+              连接新设备
+            </button>
+          ) : (
+            <span className="links">
+              {clock && (
+                <IconButton
+                  label="复制配对码"
+                  small
+                  onClick={() => void navigator.clipboard.writeText(code).then(() => toast('已复制配对码'), act.failed)}
+                >
+                  <Copy />
+                </IconButton>
+              )}
+              {/* The role and term chosen above, so a new code is one press away. */}
+              <button className="link" onClick={() => void start(make).catch(act.failed)}>
+                重新生成
+              </button>
+            </span>
+          )}
+        </Row>
+      )}
     </Group>
   )
 }
