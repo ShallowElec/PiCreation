@@ -122,6 +122,8 @@ export function SelectionBar({
             {(close, anchor) => delivery.map((a) => <ActionRow key={a.id} action={a} close={close} anchor={anchor} />)}
           </IconMenu>
         )}
+        {/* Set apart, so that a press meant for 导出 beside it does not take the pictures away. */}
+        {actions.some((a) => a.id === 'remove') && <hr />}
         {action('remove')}
         {toolbar?.more}
       </div>

@@ -10,7 +10,7 @@ import type { MenuEntry } from '../AddPanel'
 import { roleOn, type AddFrom, type AddRow } from '../addRows'
 import { toWorld, type Point } from '../camera'
 import { cardRect, clearSpot } from '../geometry'
-import { cardActions, type CardAction, type PictureVerbs, type SelectionVerbs } from '../cardActions'
+import { cardActions, lined, type CardAction, type PictureVerbs, type SelectionVerbs } from '../cardActions'
 import { newStep } from '../EditLayer'
 import { incoming, type Incoming } from '../incoming'
 import type { Navigation } from '../navigation'
@@ -207,7 +207,7 @@ export function useAdding(a: Adding) {
 
   /**
    * The entries of the right-click menu of card `node`, which act on the selection it is in: the selection toolbar's
-   * actions, with 粘贴 after 复制, then the plugins' `context` menu.
+   * actions in their groups, with 粘贴 after 复制, then the plugins' `context` menu, each set apart by a line.
    */
   const cardEntries = (node: string): (MenuEntry | 'line')[] => {
     const ids = [...scene.selected]
@@ -219,20 +219,15 @@ export function useAdding(a: Adding) {
       run: () => run(null),
     })
     const actions = cardActions(store, ids, ids.length === 1 ? a.verbs(node) : null, keyOf, a.several)
-    const bar = actions.filter((x) => x.bar).map(entry)
     const paste: MenuEntry = {
       label: '粘贴',
       hint: `${MOD}V`,
       ...(pasteBlocked ? { disabled: pasteBlocked } : {}),
       run: () => pasteAt(below(node)),
     }
-    const rest = actions
-      .filter((x) => !x.bar)
-      .flatMap((x) => (x.id === 'copy' && holds(store.state, 'edit') ? [entry(x), paste] : [entry(x)]))
+    const own = lined(actions, (x) => (x.id === 'copy' && holds(store.state, 'edit') ? [entry(x), paste] : [entry(x)]))
     return [
-      ...bar,
-      ...(bar.length ? ['line' as const] : []),
-      ...rest,
+      ...own.flatMap((x): (MenuEntry | 'line')[] => (x === 'line' ? ['line'] : x)),
       ...(plugins.length ? ['line' as const] : []),
       ...plugins.map((c) => ({ label: c.data.title, run: () => act.runPluginCommand(contributionId(c)) })),
     ]

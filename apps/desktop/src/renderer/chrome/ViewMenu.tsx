@@ -14,6 +14,7 @@ import { useView, type View } from '../canvas/view'
 import * as icon from '../icons'
 import { isEnter } from '../keys'
 import { chordText } from '../keymap'
+import { MOD } from '../labels'
 import { useKeymap, useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { Flyout } from './Flyout'
@@ -61,6 +62,8 @@ function ViewMenu({ store, view, navigation, close }: { store: Store; view: View
   const doc = useStore(store, (s) => s.doc)
   const tidied = useMemo(() => tidyMoves(doc, 'canvas')?.length === 0, [doc])
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  // What the mouse wheel does is a setting, which the note at the menu's foot follows.
+  const wheel = useStore(store, (s) => s.preferences.wheel)
   // A choice is made once, as in any menu: what it does shows on the canvas, which the menu would stand over.
   const pick = (go: () => void) => () => {
     close()
@@ -125,7 +128,7 @@ function ViewMenu({ store, view, navigation, close }: { store: Store; view: View
         </>
       )}
       <SavedViews store={store} navigation={navigation} pick={pick} />
-      <p className="quiet">鼠标滚轮或双指捏合缩放，鼠标侧键后退和前进</p>
+      <p className="quiet">{wheel === 'pan' ? `鼠标滚轮平移，${MOD}滚轮或双指捏合缩放` : '鼠标滚轮或双指捏合缩放'}，鼠标侧键后退和前进</p>
     </Flyout>
   )
 }

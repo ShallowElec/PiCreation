@@ -9,6 +9,7 @@ import { PROMPT, readImage, rolesFor, sockets, type Role, type Socket } from '@p
 import type { MediaKind } from '@picreation/plugin-api'
 import * as act from '../actions'
 import { roleHue } from '@picreation/kernel/shared/roles'
+import { useKeyOf } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { Chip, Field, MenuItem, Slider } from './controls'
 import { portName } from './wires'
@@ -72,6 +73,7 @@ export function RoleItems({
 export const EdgeChip = memo(function EdgeChip({ store, id, x, y }: { store: Store; id: string; x: number; y: number }) {
   const doc = useStore(store, (s) => s.doc)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
+  const keyOf = useKeyOf(store)
   // Read from the document, which a change of the wire's role renders: the wire keeps its id.
   const edge = doc.edges[id]
   const role = sockets.find((r) => r === edge?.to.port)
@@ -107,6 +109,7 @@ export const EdgeChip = memo(function EdgeChip({ store, id, x, y }: { store: Sto
                 </Field>
               </div>
             )}
+            {role !== PROMPT && <hr />}
             <MenuItem
               picked={false}
               onPick={() => {
@@ -115,7 +118,8 @@ export const EdgeChip = memo(function EdgeChip({ store, id, x, y }: { store: Sto
               }}
             >
               断开
-              <span className="quiet-inline">Delete</span>
+              {/* The key as bound now, as the wire's right-click menu says it. */}
+              <span className="quiet-inline">{keyOf('remove')}</span>
             </MenuItem>
           </>
         )}

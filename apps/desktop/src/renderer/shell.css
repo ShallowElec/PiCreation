@@ -671,6 +671,14 @@ a.link {
   overflow-y: auto;
 }
 
+/* A line between a menu's groups of rows (cardActions.tsx). */
+.menu hr {
+  align-self: stretch;
+  margin: 4px 0;
+  border: none;
+  border-top: 1px solid var(--sr-field);
+}
+
 .menu-item {
   display: flex;
   align-items: baseline;
@@ -876,6 +884,16 @@ a.link {
   display: flex;
   gap: 6px;
   margin-left: auto;
+}
+
+/* A short upright line that sets the bar's 删除 apart from what it does to keep the pictures (SelectionBar.tsx). */
+.bar-actions hr {
+  align-self: center;
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  border: none;
+  background: var(--sr-field);
 }
 
 /* Whether the recipe can run here: 就绪 stays quiet, what it lacks is warm. */
@@ -2161,7 +2179,7 @@ input.number {
   z-index: 90;
 }
 
-/* Over a selected card at the bottom, they show at the top instead (Corners.tsx). */
+/* Over a selected card, the Agent's receipt or a view's bar at the bottom, they show at the top instead (Corners.tsx). */
 .toasts.top {
   top: 64px;
   bottom: auto;
@@ -2180,6 +2198,8 @@ input.number {
   box-shadow: var(--sr-float);
   font-size: 12.5px;
   animation: toast-in 360ms var(--sr-drift);
+  /* Each toast takes the pointer, which stops its time while it rests there; the gaps between them do not. */
+  pointer-events: auto;
 }
 
 /* A failure's own words, under its sentence: selectable, and broken anywhere, as a path has no spaces. */
@@ -2190,13 +2210,11 @@ input.number {
   font-size: 11.5px;
   overflow-wrap: anywhere;
   user-select: text;
-  pointer-events: auto;
 }
 
-/* A toast's one action, such as 撤销: the only part of a toast that takes the pointer. */
+/* A toast's one action, such as 撤销. */
 .toasts button {
   margin-left: 12px;
-  pointer-events: auto;
 }
 
 .toasts .icon-button {
