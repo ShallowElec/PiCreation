@@ -376,13 +376,18 @@ async function chunked(
       const start = i * chunk + (got.get(i) ?? 0)
       const end = i * chunk + length(i) - 1
       return get(source, route, signal, { range: `bytes=${start}-${end}` }, async (response, counted) => {
-        // A server may answer a range that covers the whole file with the whole file.
-        const whole = response.status === 200 && start === 0 && end === file.size - 1
+        // A server that ignores Range answers with the whole file, which is all this chunk needs when the file is one
+        // chunk; it is written from the start, over what an earlier attempt kept.
+        const whole = response.status === 200 && i === 0 && end === file.size - 1
         if ((response.status !== 206 && !whole) || !response.body) {
           await response.body?.cancel()
           throw new HttpError(response.status)
         }
-        let at = start
+        if (whole) {
+          bytes -= got.get(i) ?? 0
+          got.delete(i)
+        }
+        let at = whole ? 0 : start
         for await (const piece of response.body) {
           if (at + piece.byteLength > end + 1) {
             // A source that sends more than it was asked for may have sent wrong bytes before; the chunk starts over.
