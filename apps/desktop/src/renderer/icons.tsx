@@ -398,6 +398,14 @@ export const Lock = () => (
   </Icon>
 )
 
+/** A key: a platform's API key, to replace. */
+export const Key = () => (
+  <Icon>
+    <circle cx="8" cy="15" r="4.5" />
+    <path d="M11.2 11.8L20 3M16.5 6.5l2.5 2.5M14 9l2 2" />
+  </Icon>
+)
+
 /** A pencil: a step that changes the canvas. */
 export const Pencil = () => (
   <Icon>
@@ -574,6 +582,14 @@ export const BeforeAfter = () => (
 /** Playing part of a video; while it plays, two bars that stop it. */
 export const Play = ({ playing }: { playing: boolean }) => (
   <Icon filled>{playing ? <path d="M7.5 6h2.5v12H7.5zM14 6h2.5v12H14z" /> : <path d="M8.5 5.8v12.4L18.5 12z" />}</Icon>
+)
+
+/** Sound: a speaker, with waves while it plays out loud, struck out while it is silent. */
+export const Sound = ({ on }: { on: boolean }) => (
+  <Icon>
+    <path d="M4.5 9.5h3l4.5-4v13l-4.5-4h-3z" />
+    {on ? <path d="M15.5 9.5a3.5 3.5 0 0 1 0 5M18 7a7 7 0 0 1 0 10" /> : <path d="m16 10 4 4M20 10l-4 4" />}
+  </Icon>
 )
 
 /** Out of the app: an arrow rising out of a tray. */

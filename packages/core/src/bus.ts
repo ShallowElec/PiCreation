@@ -216,7 +216,7 @@ export class CommandBus {
       if (invocation.actor !== 'system')
         this.#record({
           actor: invocation.actor,
-          label: invocation.turnLabel ?? command.title,
+          label: invocation.turnLabel ?? command.label?.(parsed.data, this.#doc) ?? command.title,
           changes: written(changes, this.#rev + 1),
           ...turnOf(invocation),
           ...(invocation.account === undefined ? {} : { account: invocation.account }),

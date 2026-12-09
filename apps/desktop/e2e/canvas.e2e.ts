@@ -85,6 +85,10 @@ test('a first run makes no picture until a platform key is pasted on the star ma
     await cloud.getByLabel('速写云的API 密钥').fill('sk-test')
     await window.keyboard.press('Enter')
     await expect(map.getByRole('heading', { name: '双击新建图片' })).toBeVisible()
+    // The way recommended here, now lit, glows as a lit way does instead of keeping the ring that marked it out.
+    await expect(cloud).toHaveClass(/\brecommended\b/)
+    await expect(cloud).toHaveClass(/\blit\b/)
+    expect(await cloud.evaluate((e) => getComputedStyle(e).boxShadow)).not.toContain('inset')
 
     await makePicture(window, [0.12, 0.5], '雾中灯塔')
     await expect(node(window, '雾中灯塔')).toBeVisible()
@@ -144,6 +148,70 @@ test('the first run opens the sample board as a project of its own, its pictures
     await expect(window.getByText('已导入「示例项目」')).toBeVisible()
     for (const name of SAMPLE_PICTURES) await expect(node(window, name)).toBeVisible()
     await expect(window.locator('.node')).toHaveCount(SAMPLE_PICTURES.length)
+  } finally {
+    await app.close()
+  }
+})
+
+/** A first run as the tests above have it, nothing able to make a picture, in the smallest window the app allows. */
+async function smallFirstRun() {
+  const home = newHome()
+  mkdirSync(join(home, 'user-data'))
+  writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: PROBING }))
+  const app = await launch(home, { PICREATION_FAKE_BACKEND: '' })
+  const window = await app.firstWindow()
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
+  await expect.poll(() => window.evaluate(() => [innerWidth, innerHeight])).toEqual([1024, 640])
+  const map = window.getByRole('region', { name: '开始使用' })
+  await expect(map.getByRole('heading', { name: '怎样开始画第一张图？' })).toBeVisible()
+  return { app, window, map }
+}
+
+test('in the smallest window the wheel scrolls the first-run map down to the sample board, and the camera stays', async () => {
+  const { app, window, map } = await smallFirstRun()
+  try {
+    const sample = map.getByRole('button', { name: '打开示例项目' })
+    await expect(sample).not.toBeInViewport()
+    const before = await stillCamera(window)
+    const box = (await map.boundingBox())!
+    await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    for (let i = 0; i < 6; i++) await window.mouse.wheel(0, 200)
+    await expect(sample).toBeInViewport()
+    expect(await stillCamera(window)).toEqual(before)
+  } finally {
+    await app.close()
+  }
+})
+
+test('a picture brought in during the first run ends the map, which would cover it', async () => {
+  const { app, window, map } = await smallFirstRun()
+  try {
+    const png = await app.evaluate(({ nativeImage }) =>
+      Array.from(nativeImage.createFromBitmap(Buffer.alloc(64 * 64 * 4, 0x80), { width: 64, height: 64 }).toPNG()),
+    )
+    const dataTransfer = await window.evaluateHandle((bytes) => {
+      const data = new DataTransfer()
+      data.items.add(new File([new Uint8Array(bytes)], 'lighthouse.png', { type: 'image/png' }))
+      return data
+    }, png)
+    const at = { clientX: 512, clientY: 320 }
+    await window.locator('.canvas').dispatchEvent('dragover', { dataTransfer, ...at })
+    await window.locator('.canvas').dispatchEvent('drop', { dataTransfer, ...at })
+    await expect(node(window, 'lighthouse')).toBeVisible()
+    await expect(map).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('a platform’s key field on the first-run map shows the focus ring when Tab reaches it', async () => {
+  const { app, map } = await smallFirstRun()
+  try {
+    const row = map.locator('.first-run-platform .first-run-row').first()
+    await row.locator('.first-run-name').click()
+    await map.page().keyboard.press('Tab')
+    await expect(row.locator('input')).toBeFocused()
+    expect(await row.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('solid')
   } finally {
     await app.close()
   }
@@ -475,7 +543,7 @@ test('double-clicking a picture outside its media edits it on its own: a step on
     const picture = node(window, '灯塔')
     await expect(picture.locator('.card2d-state')).toHaveCount(0)
     const before = await media(window, '灯塔').boundingBox()
-    await picture.locator('.card2d-title').dblclick()
+    await picture.locator('.card2d-title > svg').dblclick()
     await expect(window.getByRole('list', { name: '编辑步骤' })).toBeVisible()
     await window.locator('.timeline .chip').click()
     await window.getByRole('menuitemradio', { name: '裁剪与调整' }).click()
@@ -506,8 +574,10 @@ test("a picture's bar opens it to edit as a double-click does, and its edit view
     await window.locator('.timeline .chip').click()
     await window.getByRole('menuitemradio', { name: '裁剪与调整' }).click()
     await expect(window.locator('.step-panel')).toBeVisible()
-    // The bar's 运行于 chip says where the model runs; it runs nothing.
-    await expect(window.getByRole('button', { name: /^运行(?!于)/ })).toHaveCount(1)
+    // The bar's 运行于 chip says where the model runs; it runs nothing. The step panel's 运行到这一步 runs only up to
+    // its step, so one button runs the whole edit.
+    await expect(window.getByRole('button', { name: /^运行(?!于|到这一步)/ })).toHaveCount(1)
+    await expect(window.locator('.step-panel').getByRole('button', { name: '运行到这一步' })).toBeVisible()
   } finally {
     await app.close()
   }
@@ -520,7 +590,7 @@ test("the edit timeline keeps left of the step's settings, which would otherwise
     await makePicture(window, [0.4, 0.3], '灯塔')
     const picture = node(window, '灯塔')
     await expect(picture.locator('.card2d-state')).toHaveCount(0)
-    await picture.locator('.card2d-title').dblclick()
+    await picture.locator('.card2d-title > svg').dblclick()
     for (const name of ['放大', '裁剪与调整']) {
       await window.locator('.timeline .chip').click()
       await window.getByRole('menuitemradio', { name }).click()
@@ -530,6 +600,54 @@ test("the edit timeline keeps left of the step's settings, which would otherwise
       (await inspectorOf(window).boundingBox())!,
     ]
     expect(timeline.x + timeline.width).toBeLessThanOrEqual(settings.x)
+  } finally {
+    await app.close()
+  }
+})
+
+test('choosing the picture as made leaves the edit timeline where it was with a step chosen', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.4, 0.3], '灯塔')
+    const picture = node(window, '灯塔')
+    await expect(picture.locator('.card2d-state')).toHaveCount(0)
+    await picture.locator('.card2d-title > svg').dblclick()
+    await window.locator('.timeline .chip').click()
+    await window.getByRole('menuitemradio', { name: '放大' }).click()
+    const timeline = window.getByRole('list', { name: '编辑步骤' })
+    await expect(inspectorOf(window)).toBeVisible()
+    const chosen = (await timeline.boundingBox())!
+    await window.locator('.step-card.base').click()
+    await expect(window.locator('.step-card.base.on')).toBeVisible()
+    expect((await timeline.boundingBox())!.x).toBe(chosen.x)
+  } finally {
+    await app.close()
+  }
+})
+
+test("dragging the crop frame's right handle moves only its right edge, reading out the size kept meanwhile", async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.4, 0.3], '灯塔')
+    const picture = node(window, '灯塔')
+    await expect(picture.locator('.card2d-state')).toHaveCount(0)
+    await picture.locator('.card2d-title > svg').dblclick()
+    await window.locator('.timeline .chip').click()
+    await window.getByRole('menuitemradio', { name: '裁剪与调整' }).click()
+    const keep = window.locator('.crop-keep')
+    const before = (await keep.boundingBox())!
+    const handle = (await window.locator('.crop-handle.e').boundingBox())!
+    await window.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2)
+    await window.mouse.down()
+    await window.mouse.move(handle.x - before.width / 4, handle.y + 40, { steps: 6 })
+    await expect(window.locator('.crop-size')).toHaveText(/^\d+×\d+$/)
+    await window.mouse.up()
+    await expect(window.locator('.crop-size')).toHaveCount(0)
+    const after = (await keep.boundingBox())!
+    expect([after.x, after.y, after.height]).toEqual([before.x, before.y, before.height])
+    expect(after.width).toBeLessThan(before.width * 0.85)
   } finally {
     await app.close()
   }
@@ -545,7 +663,7 @@ test('dragging a step card before another reorders the steps and undo puts them 
     await makePicture(window, [0.5, 0.4], '灯塔')
     const picture = node(window, '灯塔')
     await expect(picture.locator('.card2d-state')).toHaveCount(0)
-    await picture.locator('.card2d-title').dblclick()
+    await picture.locator('.card2d-title > svg').dblclick()
     for (const name of ['放大', '裁剪与调整', '扩图']) {
       await window.locator('.timeline .chip').click()
       await window.getByRole('menuitemradio', { name }).click()
@@ -575,7 +693,7 @@ test('the rail lights one tool at a time: the mask brush, its kind of step chose
     await makePicture(window, [0.5, 0.4], '灯塔')
     const picture = node(window, '灯塔')
     await expect(picture.locator('.card2d-state')).toHaveCount(0)
-    await picture.locator('.card2d-title').dblclick()
+    await picture.locator('.card2d-title > svg').dblclick()
     const rail = window.getByRole('navigation', { name: '工具' })
     const lit = rail.getByRole('button', { pressed: true })
     await rail.getByRole('button', { name: /^画笔/ }).click()
@@ -602,7 +720,7 @@ test('选择 puts down the mask tool everywhere: neither the rail nor the step�
     await makePicture(window, [0.5, 0.4], '灯塔')
     const picture = node(window, '灯塔')
     await expect(picture.locator('.card2d-state')).toHaveCount(0)
-    await picture.locator('.card2d-title').dblclick()
+    await picture.locator('.card2d-title > svg').dblclick()
     const rail = window.getByRole('navigation', { name: '工具' })
     await rail.getByRole('button', { name: /^画笔/ }).click()
     await rail.locator('.flyout').getByRole('button', { name: '局部重绘' }).click()
@@ -624,7 +742,7 @@ test('a step not set up cannot be run: the run button is greyed and says what th
     await makePicture(window, [0.5, 0.4], '灯塔')
     const picture = node(window, '灯塔')
     await expect(picture.locator('.card2d-state')).toHaveCount(0)
-    await picture.locator('.card2d-title').dblclick()
+    await picture.locator('.card2d-title > svg').dblclick()
     await window.locator('.timeline .chip').click()
     await window.getByRole('menuitemradio', { name: '局部重绘' }).click()
     const run = window.locator('.timeline').getByRole('button', { name: '待设置：尚未涂抹需要重绘的区域' })
@@ -641,7 +759,7 @@ test('a step run shows its result on the picture, and the timeline’s 按住对
     await makePicture(window, [0.5, 0.4], '灯塔')
     const picture = node(window, '灯塔')
     await expect(picture.locator('.card2d-state')).toHaveCount(0)
-    await picture.locator('.card2d-title').dblclick()
+    await picture.locator('.card2d-title > svg').dblclick()
     await window.locator('.timeline .chip').click()
     await window.getByRole('menuitemradio', { name: '裁剪与调整' }).click()
     await expect(window.locator('.crop-frame')).toBeVisible()
@@ -673,7 +791,7 @@ async function objectMode(window: Page) {
   await makePicture(window, [0.5, 0.4], '灯塔')
   const picture = node(window, '灯塔')
   await expect(picture.locator('.card2d-state')).toHaveCount(0)
-  await picture.locator('.card2d-title').dblclick()
+  await picture.locator('.card2d-title > svg').dblclick()
   await window.locator('.timeline .chip').click()
   await window.getByRole('menuitemradio', { name: '局部重绘' }).click()
   const status = window.locator('.step-panel .bar-status')
@@ -918,6 +1036,8 @@ test("a picture's 流程 section lists what it would run as, and shows the reque
     await makePicture(window, [0.4, 0.3], '海边')
     await node(window, '海边').click()
     const inspector = inspectorOf(window)
+    // Folded at first, as it asks the kernel each time it shows.
+    await inspector.getByRole('button', { name: '流程', exact: true }).click()
     await expect(inspector.locator('.flow-name')).toHaveText(['输入', '模型', 'LoRA', '采样', '尺寸', '编辑步骤', '输出'])
     await inspector.getByRole('switch', { name: '原始数据' }).click()
     await expect(inspector.locator('.flow-json')).toContainText('"prompt": "海边"')
@@ -1870,6 +1990,7 @@ test('the run shortcut makes a picture with the models picked in its bar too', a
     const window = await app.firstWindow()
     await makePicture(window, [0.3, 0.15], '海边的灯塔')
     await expect(node(window, '海边的灯塔')).toBeVisible()
+    await inspectorOf(window).getByRole('button', { name: '对比与网格', exact: true }).click()
     await inspectorOf(window).locator(`[data-tip="${COMPARE}"]`).click()
     await window.getByRole('menuitemcheckbox', { name: '同时用 MOSS-Image Base 高 生成' }).click()
     await window.keyboard.press('Escape')
@@ -1887,6 +2008,7 @@ test('a 2 × 2 sweep of CFG and seed lands as a frame of four pictures named by 
     await makePicture(window, [0.3, 0.3], '海边的灯塔')
     await expect(node(window, '海边的灯塔')).toBeVisible()
     const bar = inspectorOf(window)
+    await bar.getByRole('button', { name: '对比与网格', exact: true }).click()
     await bar.getByRole('button', { name: '参数网格', exact: true }).click()
     await bar.getByLabel('横轴的值').fill('3, 5')
     await bar.locator('[data-tip="纵轴参数"]').click()

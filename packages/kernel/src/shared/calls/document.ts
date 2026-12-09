@@ -56,10 +56,10 @@ export const documentCalls = {
   }>(),
   cancel: call('run', nodeId).returns(),
   /**
-   * Runs a picture's edit steps that are out of date, in order, as one run of that picture; `cancel` stops it. It asks
-   * past the budget as `run` does.
+   * Runs a picture's edit steps that are out of date, in order, up to the step id given or all of them, as one run of
+   * that picture; `cancel` stops it. It asks past the budget as `run` does.
    */
-  runSteps: call('run', nodeId).returns(),
+  runSteps: call('run', nodeId, z.string().optional()).returns(),
   /**
    * Whether the node's picture would run as it is now, or with `recipe` instead of its own, and about how long it would
    * take and what it would cost.

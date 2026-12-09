@@ -1,8 +1,8 @@
 /**
  * The first run, as a star map in the middle of the empty canvas: three ways to start side by side, each under its
  * star, and where pictures and models go. Several ways can be under way at once; once one can make a picture the map
- * asks for the double-click that makes one, and once a backend has made it the stars drift up into the sky with the
- * camera. Downloads go on in the background and the canvas stays usable throughout. Beside the folders, the sample
+ * asks for the double-click that makes one, and once anything is on the canvas the stars drift up into the sky with
+ * the camera. Downloads go on in the background and the canvas stays usable throughout. Beside the folders, the sample
  * board the app came with opens as a project of its own, to look at and play with before anything can run.
  *
  * A member of a server is asked neither about this machine nor where things go: the server's engines, models and
@@ -32,7 +32,7 @@ export function FirstRun({ store, onFirstPicture, onDone }: { store: Store; onFi
   const [lookup, setLookup] = useState<Lookup>()
   const [stage, setStage] = useState<Stage>(CHOOSE)
   const sample = useOpenSample()
-  const { cloud, local, made } = factsOf(backend, doc)
+  const { cloud, local, begun } = factsOf(backend, doc)
   const cloudReady = cloudVerdict(backend) === 'ready'
   // 推荐 goes to this machine only where a plan fits it or a model runs here already; elsewhere it can do little, and
   // the cloud is the way to take. Neither is named until the machine has been looked at, so the tag does not move.
@@ -68,7 +68,7 @@ export function FirstRun({ store, onFirstPicture, onDone }: { store: Store; onFi
   const movedProjects = () =>
     void api.firstRun().then(({ projectsDisk }) => setLookup((l) => (l && !(l instanceof Error) ? { ...l, projectsDisk } : l)), act.failed)
 
-  useEffect(() => setStage((s) => advance(s, { cloud, local, made })), [cloud, local, made])
+  useEffect(() => setStage((s) => advance(s, { cloud, local, begun })), [cloud, local, begun])
 
   // While the map is up it says what can run, which the 引擎与平台 icon then does not repeat with its mark.
   useEffect(() => {

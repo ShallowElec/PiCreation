@@ -137,3 +137,41 @@ it.each([
   expect(store.state.place).toEqual({ place: 'canvas' })
   expect(page.text()).toContain('撤销后链接立即失效')
 })
+
+/** The export card over the canvas for two pictures, in a browser's page. */
+async function exportCard() {
+  const card = await shareCard()
+  const { openDelivery } = await import('./ExportCard')
+  await card.page.settle(() => openDelivery(card.store, 'export', { picks: [{ node: 'a' }, { node: 'b' }] }))
+  return card
+}
+
+it('packs the zip once however often its button is pressed while it packs', async () => {
+  const { page } = await exportCard()
+  const { api } = await import('../bridge')
+  const prepare = vi.spyOn(api, 'prepareDownload').mockReturnValue(new Promise(() => undefined))
+  await page.click('下载 .zip')
+  await page.click('下载 .zip')
+  expect(prepare).toHaveBeenCalledOnce()
+})
+
+it('shows the file name a custom rule makes as it is typed', async () => {
+  const { page } = await exportCard()
+  await page.click('自定义')
+  await page.type('命名规则', '{n}-海边')
+  expect(page.text()).toContain('例如：01-海边.png')
+})
+
+it('says the sheet preview failed when it could not be made, rather than that it is coming', async () => {
+  const card = await shareCard()
+  const [{ openDelivery }, { api }] = await Promise.all([import('./ExportCard'), import('../bridge')])
+  vi.spyOn(api, 'prepareDownload').mockRejectedValue(new Error('磁盘已满'))
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await card.page.settle(() => openDelivery(card.store, 'sheet', { picks: [{ node: 'a' }, { node: 'b' }] }))
+    await card.page.settle(() => vi.advanceTimersByTime(250))
+  } finally {
+    vi.useRealTimers()
+  }
+  expect([card.page.text().includes('预览生成失败'), card.page.text().includes('正在生成预览')]).toEqual([true, false])
+})

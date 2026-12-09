@@ -1,8 +1,8 @@
 /**
  * The selection toolbar: a pill above what is selected, or below it, in screen space, with what can be done to it. What
  * is set on it is the inspector's (Inspector.tsx), and so is the run button where its card has none. One picture gets
- * 变体, 喜欢, 聚焦 and 编辑, and ⋯ with the rest, as its right-click menu lists them too (cardActions.tsx); several get
- * the selection bar's actions, a frame the frame bar's. Each ⋯ ends with what plugins place in its menu: `node.bar`,
+ * 变体, 喜欢, 聚焦 and 编辑, and ⋯ with the rest, as its right-click menu lists them too (cardActions.tsx); one text
+ * only ⋯; several cards get the selection bar's actions, a frame the frame bar's. Each ⋯ ends with what plugins place in its menu: `node.bar`,
  * `selection.bar` or `frame.bar`.
  */
 import type { NodeRecord } from '@picreation/core'
@@ -134,15 +134,18 @@ export function ActionRow({ action: a, close, anchor }: { action: CardAction; cl
   )
 }
 
-/** The one picture selected: its actions (cardActions.tsx) on the toolbar, and in ⋯ the rest, then plugins' `node.bar`. */
-export function PictureTools({ store, id, verbs }: { store: Store; id: string; verbs: PictureVerbs }) {
-  // The actions read the picture and the page's token when listed; these draw them again as either changes.
+/**
+ * The one card selected: a picture's actions (cardActions.tsx) on the toolbar, and in ⋯ the rest, then plugins'
+ * `node.bar`; a text has only what ⋯ holds, as `verbs` are a picture's.
+ */
+export function CardTools({ store, id, verbs }: { store: Store; id: string; verbs: PictureVerbs }) {
+  // The actions read the card and the page's token when listed; these draw them again as either changes.
   const node = useStore(store, (s) => s.doc.nodes[id])
   useStore(store, (s) => holds(s, 'edit'))
   useStore(store, (s) => holds(s, 'run'))
   useStore(store, (s) => holds(s, 'own'))
   const key = useKeyOf(store)
-  if (!readImage(node)) return null
+  if (!node) return null
   const actions = cardActions(store, [id], verbs, key)
   return (
     <div className="bar">

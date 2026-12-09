@@ -71,8 +71,8 @@ export interface Principal {
   lastUsedAt?: number
 }
 
-/** What a page learns about who it is in `session()`. */
-export type PrincipalInfo = Pick<Principal, 'name' | 'kind' | 'scopes' | 'account'>
+/** What a page learns about who it is in `session()`; by `id` it tells itself from the others present (`Presence`). */
+export type PrincipalInfo = Pick<Principal, 'id' | 'name' | 'kind' | 'scopes' | 'account'>
 
 /** A device signed in to a server, as a request from it names it. */
 export interface DeviceRef {

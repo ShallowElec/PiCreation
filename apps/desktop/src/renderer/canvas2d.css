@@ -26,6 +26,8 @@
    */
   --sr-line-lit: 0.8 0.11;
   --sr-line-rest: 0.4 0.045;
+  /* An empty port's ring and glyph: lighter than a line at rest, so the control reads at 3:1 on its card. */
+  --sr-port-rest: 0.52 0.045;
 
   /* What a port carries where it has no role, as a plugin's typed ports do. A mask is an image's colour, dashed. */
   --sr-type-image: #c5c0b9;
@@ -76,6 +78,12 @@ body,
   z-index: 1;
 }
 
+/* Someone else has it selected: their name tag stands above the title, past what the card's own paint would keep. */
+.node.card2d.seen {
+  z-index: 1;
+  contain: layout style;
+}
+
 /*
  * A new picture's card (DraftCard) is not a `.node` yet: placed as one, it stays over the cards around it, and its
  * chips' menus open past its edge, as a hovered card's do.
@@ -110,6 +118,7 @@ body,
 }
 
 .card2d-title {
+  position: relative;
   display: flex;
   align-items: center;
   gap: calc(6px * var(--t));
@@ -118,6 +127,21 @@ body,
   font-size: calc(12px * var(--t));
   font-weight: 500;
   white-space: nowrap;
+}
+
+/* Who else has the card selected, above-left of its title in their colour. */
+.card2d-seen {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 4px * var(--t));
+  height: calc(18px * var(--t));
+  padding: 0 calc(6px * var(--t));
+  border-radius: calc(9px * var(--t));
+  background: oklch(var(--sr-line-lit) var(--seen));
+  color: var(--sr-star-ink);
+  font-size: calc(11px * var(--t));
+  line-height: calc(18px * var(--t));
+  font-weight: 600;
 }
 
 .card2d-title > svg {
@@ -136,6 +160,11 @@ body,
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.card2d-name input.rename {
+  width: 100%;
+  font: inherit;
 }
 
 .card2d.selected .card2d-name {
@@ -211,6 +240,12 @@ body,
 
 .card2d.failed .card2d-box {
   border-color: #df7f78;
+}
+
+/* Someone else has it selected (design §9): dashed, so it is never read as one's own outline or as a wire. */
+.card2d.seen .card2d-box {
+  outline: 2px dashed oklch(var(--sr-line-lit) var(--seen));
+  outline-offset: 2px;
 }
 
 .card2d.selected .card2d-box {
@@ -990,8 +1025,8 @@ body,
   border: none;
   border-radius: 50%;
   background: var(--sr-card);
-  box-shadow: inset 0 0 0 1.5px oklch(var(--sr-line-rest) var(--hue));
-  color: oklch(var(--sr-line-rest) var(--hue));
+  box-shadow: inset 0 0 0 1.5px oklch(var(--sr-port-rest) var(--hue));
+  color: oklch(var(--sr-port-rest) var(--hue));
   font-family: inherit;
   font-size: 11px;
   font-weight: 700;
@@ -1009,7 +1044,7 @@ body,
 .port2d.refused {
   background: none;
   box-shadow: none;
-  outline: 1px dashed oklch(var(--sr-line-rest) var(--hue));
+  outline: 1px dashed oklch(var(--sr-port-rest) var(--hue));
   outline-offset: -1px;
 }
 
@@ -1076,7 +1111,7 @@ body,
 /* Half as large at `compact`, a plain dot in the role's colour: at rest, or lit once connected. */
 .card2d[data-tier='compact'] .port2d {
   scale: 0.5;
-  background: oklch(var(--sr-line-rest) var(--hue));
+  background: oklch(var(--sr-port-rest) var(--hue));
   color: transparent;
 }
 
@@ -1685,6 +1720,12 @@ body,
   pointer-events: auto;
 }
 
+.starters-empty {
+  margin: 0;
+  font-size: 14px;
+  color: var(--sr-t3);
+}
+
 .starters h2 {
   margin: 0 0 4px;
   font-size: 22px;
@@ -1838,7 +1879,7 @@ body,
  * Beside the minimap and the zoom pill at the bottom right, which step left of the inspector while it shows, its middle
  * is the middle of the room between them and the star, so neither the line nor the receipt reaches under them.
  */
-@media (width >= 640px) and (height >= 500px) {
+@media (width >= 640px) {
   .agent-dock {
     --agent-left: 72px;
     --agent-right: 272px;
@@ -1974,8 +2015,11 @@ body,
   }
 }
 
-/* The edit timeline centres in the room left of the inspector, which would otherwise cover its end and its add chip. */
-.canvas:has(> .inspector) .edit-bar {
+/*
+ * The edit timeline centres in the room left of the inspector, which would otherwise cover its end and its add chip.
+ * In the editor it keeps that room while the inspector comes and goes with the step chosen, so choosing 原图 never moves it.
+ */
+.canvas:is(.editing, :has(> .inspector)) .edit-bar {
   right: 352px;
 }
 
@@ -2160,6 +2204,11 @@ body,
   white-space: nowrap;
   writing-mode: vertical-rl;
   box-shadow: 0 8px 24px #000a;
+  transition: color var(--sr-quick);
+}
+
+.inspector-tab:hover {
+  color: var(--sr-t1);
 }
 
 /* In a focus view: a history entry's picture, what made it, and the way to make it current again. */
@@ -2596,9 +2645,11 @@ body,
   display: none;
 }
 
-/* While a picture is edited, the inspector stops above the timeline along the bottom. */
-.canvas.editing ~ .inspector {
-  max-height: calc(100% - 60px - 156px);
+/* While a picture is edited, the inspector beside the canvas stops above the timeline along the bottom. */
+@media (min-width: 900px) {
+  .canvas.editing > .inspector {
+    max-height: calc(100% - 60px - 156px);
+  }
 }
 
 /* The groups of the focus view along the bottom: a key, a name and a count each. */
@@ -2694,8 +2745,12 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
-/* A narrow window has no room beside the canvas: the inspector is a sheet over the bottom of it. */
-@media (max-width: 899px) {
+/*
+ * A narrow window has no room beside the canvas: the inspector is a sheet over the bottom of it, narrow.ts drawing the
+ * same line for the script. What stands along the bottom goes above it, the minimap and the zoom pill, which have no
+ * room left there, under it.
+ */
+@media (width < 900px) {
   .inspector {
     top: auto;
     right: 0;
@@ -2715,16 +2770,61 @@ body,
     bottom: 45%;
   }
 
-  #root:has(.canvas > .inspector) .corner {
+  #root:has(.canvas > .inspector) :is(.corner, .agent-dock) {
     bottom: calc(45% + 16px);
   }
 
   .canvas:has(> .inspector) :is(.minimap, .zoom-cluster) {
-    right: 16px;
+    display: none;
   }
 
-  .canvas:has(> .inspector) .edit-bar {
+  .canvas:is(.editing, :has(> .inspector)) .edit-bar {
     right: 0;
+  }
+
+  /* Editing shows no sheet, so the bar lifts only when one is there. */
+  .canvas:has(> .inspector) .edit-bar {
+    bottom: 45%;
+  }
+
+  /* ⌄: the chevron points at the edge the sheet folds to. */
+  .inspector-fold svg {
+    rotate: none;
+  }
+
+  /* Folded: a strip along the bottom edge with what is selected, and what stands along the bottom above it. */
+  .inspector-tab {
+    top: auto;
+    bottom: 0;
+    left: 0;
+    width: auto;
+    height: 40px;
+    max-height: none;
+    padding: 0 16px;
+    border: 1px solid var(--sr-field);
+    border-bottom: 0;
+    border-radius: 14px 14px 0 0;
+    writing-mode: horizontal-tb;
+  }
+
+  #root:has(.canvas > .inspector-tab) .rail {
+    bottom: 40px;
+  }
+
+  #root:has(.canvas > .inspector-tab) :is(.corner, .agent-dock) {
+    bottom: 56px;
+  }
+
+  .canvas:has(> .inspector-tab) .zoom-cluster {
+    bottom: 56px;
+  }
+
+  .canvas:has(> .inspector-tab) .minimap {
+    bottom: 100px;
+  }
+
+  .canvas:has(> .inspector-tab) .edit-bar {
+    bottom: 40px;
   }
 }
 

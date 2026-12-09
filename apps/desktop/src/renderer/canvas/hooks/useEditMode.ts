@@ -13,7 +13,7 @@ import {
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { motionOff } from '../../motion'
-import { isNarrow } from '../../narrow'
+import { isNarrow, isSheet } from '../../narrow'
 import { useStore, type Store } from '../../store'
 import { fitInto, toScreen, type Camera, type Rect, type Viewport } from '../camera'
 import { editable, masking, moveStep, newStep, padOf, railBlocker, stepForTool, stepTool, taskBlocker, type StepKinds } from '../EditLayer'
@@ -40,13 +40,13 @@ const INSPECTOR_GAP = 16
 /**
  * The room a card is brought within on canvas `root`, and the inspector it stays clear of where it rests, not where its
  * slide in has it now: offsets leave its animation out. The minimap holds the bottom-right corner: the room ends above
- * it. A phone shows none, so its sheet, which takes the whole width along the bottom, is all the room has to clear.
+ * it. A narrow window's inspector, folded or not, is a sheet along the bottom (canvas2d.css), and the room ends above it.
  */
 function restingRoom(root: HTMLElement, view: View): { room: Rect; cover: Rect | null; sheet: boolean } {
   const panel = root.querySelector<HTMLElement>(':scope > :is(.inspector, .inspector-tab)')
   const cover = panel && { x: panel.offsetLeft, y: panel.offsetTop, w: panel.offsetWidth, h: panel.offsetHeight }
   const floor = Math.max(CARD_ROOM.bottom, view.insets.bottomRight.h + 12)
-  const sheet = isNarrow() && cover !== null
+  const sheet = isSheet() && cover !== null
   return { room: cardRoom(view.viewport, CARD_ROOM, floor, sheet && cover ? cover.y - INSPECTOR_GAP : null), cover, sheet }
 }
 
@@ -191,6 +191,18 @@ export function useEditMode(m: EditMode) {
   const chooseStep = useCallback((step: string | null) => setEditing((e) => (e ? { ...e, step, held: false } : e)), [setEditing])
   /** Holds the chosen step's other side up to compare (hold to compare), or lets it go. */
   const holdCompare = useCallback((held: boolean) => setEditing((e) => (e && e.held !== held ? { ...e, held } : e)), [setEditing])
+  /** Chooses the card before (-1) or after (1) the chosen one on the timeline, the picture as made first; none past its ends. */
+  const chooseStepBy = useCallback(
+    (by: -1 | 1) => {
+      const e = editingRef.current
+      const p = e && readImage(store.state.doc.nodes[e.node])
+      if (!p) return
+      const cards = [null, ...p.steps.map((s) => s.id)]
+      const next = cards[cards.indexOf(e.step) + by]
+      if (next !== undefined) chooseStep(next)
+    },
+    [store, editingRef, chooseStep],
+  )
   /** Moves the chosen step one place earlier (-1) or later (1) on the timeline. */
   const moveChosen = useCallback(
     (by: -1 | 1) => {
@@ -327,7 +339,7 @@ export function useEditMode(m: EditMode) {
       const { room, cover, sheet } = restingRoom(root, view)
       const cam = view.camera
       // A new picture's card is written in, so it also comes near enough to read; a selected one keeps the zoom it has,
-      // except on a phone, where one too big for the room above the sheet shrinks to fit it.
+      // except in a narrow window, where one too big for the room above the sheet shrinks to fit it.
       const move = clearOf(shown, room, cover, INSPECTOR_GAP)
       const next =
         drafting || sheet
@@ -363,5 +375,5 @@ export function useEditMode(m: EditMode) {
     if (next.x !== cam.x || next.y !== cam.y || next.z !== cam.z) view.glide(next, 360)
   }, [sightAsked, store, rootRef, byId, view])
 
-  return { actions, variant, openDepth, enterEdit, canEdit, exitEdit, chooseStep, holdCompare, moveChosen, drawFrom }
+  return { actions, variant, openDepth, enterEdit, canEdit, exitEdit, chooseStep, chooseStepBy, holdCompare, moveChosen, drawFrom }
 }

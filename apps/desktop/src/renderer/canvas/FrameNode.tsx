@@ -1,7 +1,7 @@
 /**
  * A frame on the canvas: an area behind the nodes it groups, edged by a line, named above its top-left corner. Folded,
- * it is a small card with its name, how many nodes it holds and the first few of them. Selected, it gets a handle to
- * resize it and a bar with what can be done to the whole group.
+ * it is a small card with its name, how many nodes it holds and the first few of them. Selected, it gets a bar with
+ * what can be done to the whole group and, on a page that may edit, a handle to resize it.
  */
 import type { NodeRecord } from '@picreation/core'
 import { memo, useState, type CSSProperties, type ReactNode } from 'react'
@@ -52,9 +52,11 @@ interface Props {
   members: readonly NodeRecord[]
   /** The flash that says "here" (navigation.ts), while this frame has one. */
   pulse: Pulse | null
+  /** The page may change the project: a double-click on the name renames the frame, and its handle resizes it. */
+  mayEdit: boolean
 }
 
-function FrameNodeView({ node, f, box, selected, members, pulse }: Props) {
+function FrameNodeView({ node, f, box, selected, members, pulse, mayEdit }: Props) {
   const folded = f.collapsed ? foldedSummary(members) : null
   const [renaming, setRenaming] = useState(false)
   const style = { transform: `translate(${box.x}px, ${box.y}px)`, width: box.w, height: box.h } as CSSProperties
@@ -79,7 +81,7 @@ function FrameNodeView({ node, f, box, selected, members, pulse }: Props) {
           }}
         />
       ) : (
-        <span className="frame-name" onDoubleClick={() => setRenaming(true)} data-tip="双击改名">
+        <span className="frame-name" {...(mayEdit ? { onDoubleClick: () => setRenaming(true), 'data-tip': '双击改名' } : {})}>
           {f.name}
         </span>
       )}
@@ -102,7 +104,7 @@ function FrameNodeView({ node, f, box, selected, members, pulse }: Props) {
           <span>{folded.count}</span>
         </div>
       )}
-      {selected && !f.collapsed && <span className="frame-resize" data-frame-resize={node.id} title="拖动调整大小" />}
+      {selected && mayEdit && !f.collapsed && <span className="frame-resize" data-frame-resize={node.id} title="拖动调整大小" />}
       {pulse && <PulseRing key={pulse.n} pulse={pulse} />}
     </div>
   )

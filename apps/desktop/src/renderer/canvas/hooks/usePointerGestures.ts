@@ -171,6 +171,8 @@ export function usePointerGestures(input: Gestures) {
     lastPointer.current = e.pointerType
     const target = e.target as Element
     if (target.closest(UI)) return
+    // A press on the first-run map's scroll bar, right of what it holds, drags the bar rather than the canvas.
+    if (target.closest('.first-run') === target && e.nativeEvent.offsetX >= target.clientWidth) return
     const touch = e.pointerType === 'touch'
     contextPress.current = !projects.shown && (e.button === 2 || (touch && e.isPrimary)) ? { at: local(e), t: e.timeStamp, touch } : null
     if (e.pointerType === 'touch') {
@@ -485,9 +487,10 @@ export function usePointerGestures(input: Gestures) {
     if (!holds(store.state, 'edit')) return
     const id = target.closest('[data-node]')?.getAttribute('data-node')
     const p = id ? readImage(doc.nodes[id]) : null
-    // A double-click on a picture's media looks into it; elsewhere on it, it opens to edit when a step can edit it
-    // (enterEdit). A card of another node has nothing to edit.
-    if (id && p && target.closest('.card2d-media')) focus(id)
+    // A double-click on a card's name renames it, a picture or a text alike; on a picture's media it looks into it;
+    // elsewhere on it, it opens to edit when a step can edit it (enterEdit). A card of another node has nothing to edit.
+    if (id && (p || readText(doc.nodes[id])) && target.closest('.card2d-name')) store.set({ renameNode: id })
+    else if (id && p && target.closest('.card2d-media')) focus(id)
     else if (id && p) enterEdit(id)
     else if (!id) startDraft(toWorld(view.camera, local(e)))
   }

@@ -29,7 +29,7 @@ function edited(): CommandBus {
     outputs: { s: output },
   }
   const document: ProjectDocument = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
-  return new CommandBus([...builtinCommands, ...appCommands], {
+  return new CommandBus([...builtinCommands, ...appCommands(() => undefined)], {
     newId: () => 'x',
     document,
     onListenerError: (error) => {
@@ -89,7 +89,7 @@ describe('image.setRecipes', () => {
 
   it('sets the fields of every picture listed, keeping their others, and one undo puts all of them back', () => {
     const document = { nodes: { a: picture('a', 1), b: picture('b', 3) }, edges: {} } as unknown as ProjectDocument
-    const bus = new CommandBus([...builtinCommands, ...appCommands], {
+    const bus = new CommandBus([...builtinCommands, ...appCommands(() => undefined)], {
       newId: () => 'x',
       document,
       onListenerError: (error) => {
@@ -113,7 +113,7 @@ describe('image.setCurrent', () => {
     const results = [0, 1].map((n) => ({ asset: asset(n), width: 64, height: 64 }))
     const params: ImageParams = { name: '图', recipe: null, results, current: 0, size: 256, steps: [], outputs: {} }
     const document: ProjectDocument = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
-    const bus = new CommandBus([...builtinCommands, ...appCommands], {
+    const bus = new CommandBus([...builtinCommands, ...appCommands(() => undefined)], {
       newId: () => 'x',
       document,
       onListenerError: (error) => {
@@ -125,5 +125,33 @@ describe('image.setCurrent', () => {
     const set = { current: current(), label: bus.undoLabel }
     bus.undo({ actor: 'user' })
     expect([set, current()]).toEqual([{ current: 1, label: '设为当前' }, 0])
+  })
+})
+
+describe('image.setSteps', () => {
+  const mask: Step = { id: 'm', on: true, kind: 'acme.steps:inpaint', version: 1, settings: { mask: null, strength: 1 } }
+  const other: Step = { id: 'o', on: true, kind: 'acme.steps:adjust', version: 1, settings: {} }
+  const fieldType = (kind: string, key: string) => (kind === 'acme.steps:inpaint' && key === 'mask' ? 'mask' : 'number')
+
+  it.each<[string, Step[], Step[]]>([
+    ['添加步骤', [mask], [mask, other]],
+    ['删除步骤', [mask, other], [other]],
+    ['移动步骤', [mask, other], [other, mask]],
+    ['停用步骤', [mask], [{ ...mask, on: false }]],
+    ['修改遮罩', [mask], [{ ...mask, settings: { ...mask.settings, mask: asset(1) } }]],
+    ['修改步骤设置', [mask], [{ ...mask, settings: { ...mask.settings, strength: 0.5 } }]],
+  ])('names the undo step %s for what replacing the steps did', (label, before, after) => {
+    const results = [{ asset: asset(0), width: 64, height: 64 }]
+    const params: ImageParams = { name: '图', recipe: null, results, current: 0, size: 256, steps: before, outputs: {} }
+    const document: ProjectDocument = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
+    const bus = new CommandBus([...builtinCommands, ...appCommands(fieldType)], {
+      newId: () => 'x',
+      document,
+      onListenerError: (error) => {
+        throw error
+      },
+    })
+    expect(bus.execute({ command: 'image.setSteps', args: { id: 'p', steps: after }, actor: 'user' })).toMatchObject({ ok: true })
+    expect(bus.undoLabel).toBe(label)
   })
 })

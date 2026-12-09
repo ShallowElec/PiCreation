@@ -70,6 +70,23 @@ export function toolbarSpot(box: Rect, size: { w: number; h: number }, room: Rec
   return { x: within(at.x, room.x, room.x + room.w - size.w), y: within(at.y, room.y, room.y + room.h - size.h) }
 }
 
+/**
+ * The room in a `view` window `edge` px inside its sides and `edge.gap` px clear of the inspector `panel` where it rests:
+ * left of it while it stands at the right edge, above it while it is a sheet along the bottom. Which one it is is read
+ * off the panel, whichever leaves more room, so the room follows wherever the stylesheet puts the line between them.
+ */
+export function clearOfPanel(
+  view: { w: number; h: number },
+  edge: { left: number; top: number; right: number; bottom: number; gap: number },
+  panel: Rect | null,
+): Rect {
+  const whole = { x: edge.left, y: edge.top, w: view.w - edge.right - edge.left, h: view.h - edge.bottom - edge.top }
+  if (!panel) return whole
+  const left = { ...whole, w: panel.x - edge.gap - edge.left }
+  const above = { ...whole, h: panel.y - edge.gap - edge.top }
+  return Math.max(left.w, 0) * left.h >= Math.max(above.h, 0) * above.w ? left : above
+}
+
 /** The least height, in px, worth bringing a card to above a phone's sheet: less would shrink it to a speck. */
 const NARROW_ROOM = 96
 

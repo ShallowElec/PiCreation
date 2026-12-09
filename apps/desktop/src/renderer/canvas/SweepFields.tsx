@@ -232,7 +232,7 @@ export function SweepFields({
   const plan = planOf(drafts, recipe, backend, roles, random)
   const change = (i: 0 | 1) => (draft: Draft) => setDrafts((d) => (i === 0 ? [draft, d[1]] : [d[0], draft]))
   const checks = useCheck(store, id, 'cells' in plan ? othersIn(plan.cells, recipe) : [])
-  const status = 'refused' in plan ? { facts: [], notes: plan.refused, bad: true } : summary(plan, recipe.count, checks)
+  const status = 'refused' in plan ? { facts: [], notes: plan.refused, bad: true } : summary(plan, recipe, checks)
   return (
     <div className="sweep">
       <AxisFields label="横轴" draft={drafts[0]} optional={false} recipe={recipe} backend={backend} change={change(0)} />
@@ -244,7 +244,7 @@ export function SweepFields({
           ))}
           {status.notes}
         </span>
-        <button className="chip" disabled={'refused' in plan} onClick={() => 'cells' in plan && create(plan.cells, plan.title)}>
+        <button className="chip" disabled={status.bad} onClick={() => 'cells' in plan && create(plan.cells, plan.title)}>
           生成网格
         </button>
       </div>
@@ -276,25 +276,29 @@ const othersIn = (cells: Cell[], recipe: Recipe): act.ModelPick[] =>
     .filter((pick, i, picks) => !samePick(pick, recipe) && picks.findIndex((p) => samePick(p, pick)) === i)
 
 /**
- * How many pictures a grid makes, in what shape, about how long and what they take (花费未知 until each cell's model
- * has its check, rather than a figure that leaves some out), each a fact of its own; and in words, why a model's check
- * refuses and which models it leaves out.
+ * How many pictures (or videos) a grid of `recipe` makes, in what shape, about how long and what they take (花费未知
+ * until each cell's model has its check, rather than a figure that leaves some out), each a fact of its own; and in
+ * words, how many of them cannot run and why a model's check refuses them, and which values it leaves out. It is bad
+ * only when none of them can run: a grid that some can run is still worth making whole, its shape the comparison.
  */
-function summary({ cells, skipped }: { cells: Cell[]; skipped: string[] }, count: number, checks: ModelCheck[] | null) {
+function summary({ cells, skipped }: { cells: Cell[]; skipped: string[] }, recipe: Recipe, checks: ModelCheck[] | null) {
   const n = cells.length
+  const unit = recipe.output === 'video' ? '段' : '张'
   const cols = Math.max(...cells.map((c) => c.col)) + 1
   const rows = Math.max(...cells.map((c) => c.row)) + 1
-  const { seconds, costs, refused } = estimateSweep(cells, checks, count)
+  const { seconds, costs, refused } = estimateSweep(cells, checks, recipe.count)
+  const blocked = cells.filter((c) => refused.some(({ pick }) => pick.model === c.recipe.model && pick.tier === c.recipe.tier)).length
   const facts = [
-    rows > 1 ? `${cols} × ${rows} = ${n} 张` : `${n} 张`,
+    rows > 1 ? `${cols} × ${rows} = ${n} ${unit}` : `${n} ${unit}`,
     seconds !== null ? `约 ${Math.max(1, Math.round(seconds))} 秒` : '',
     !costs ? '花费未知' : costs.length ? `预计花费 ${costs.map(money).join(' + ')}` : '',
   ].filter(Boolean)
   const notes = [
+    blocked ? `${blocked} ${unit}无法生成` : '',
     ...refused.map((c) => `${c.model}：${c.result.reason ?? '不支持这些参数'}`),
     skipped.length ? `跳过 ${skipped.join('；')}` : '',
   ]
     .filter(Boolean)
     .join('；')
-  return { facts, notes, bad: refused.length > 0 }
+  return { facts, notes, bad: blocked === n }
 }

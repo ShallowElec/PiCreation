@@ -160,6 +160,8 @@ interface KeyTargets {
   /** Opens picture `id` to edit; false when no step can edit it. */
   edit(id: string): boolean
   variant(id: string): void
+  /** Chooses the step before (-1) or after (1) the one chosen on the edited picture's timeline. */
+  chooseStepBy(by: -1 | 1): void
   /** Moves the edited picture's chosen step one place earlier (-1) or later (1). */
   moveStep(by: -1 | 1): void
   /** Holds the edited picture's chosen step's other side up to compare, or lets it go. */
@@ -203,6 +205,8 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       focusNext: () => focus?.step(1, HISTORY),
       focusUse: () => focus?.use(),
       runOpen: () => view.open && t.runPicture(view.open.node),
+      previousStep: () => t.chooseStepBy(-1),
+      nextStep: () => t.chooseStepBy(1),
       stepEarlier: () => t.moveStep(-1),
       stepLater: () => t.moveStep(1),
       compareStep: (e) => {

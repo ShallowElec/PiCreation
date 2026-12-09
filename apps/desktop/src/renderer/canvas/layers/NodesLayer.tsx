@@ -1,5 +1,6 @@
 import { stacked, type NodeRecord, type ProjectDocument } from '@picreation/core'
 import { assetUrl, type BackendInfo, type Contribution, type RunState } from '@picreation/kernel/shared/api'
+import type { Presence } from '@picreation/kernel/shared/auth'
 import {
   connectBlocker,
   freshness,
@@ -151,6 +152,14 @@ export function NodesLayer({
   const declared = useMemo(() => entries.filter((e): e is Contribution<'nodeTypes'> => e.kind === 'nodeTypes'), [entries])
   const plugins = useStore(store, (s) => s.plugins.plugins)
   const touched = useStore(store, (s) => s.agentTouched)
+  // What the others with the project open have selected, each card by the first of them: one's own page is not one.
+  const me = useStore(store, (s) => s.principal.id)
+  const clients = useStore(store, (s) => s.clients)
+  const seen = useMemo(() => {
+    const by = new Map<string, Presence>()
+    for (const person of clients) if (person.principalId !== me) for (const id of person.selected) if (!by.has(id)) by.set(id, person)
+    return by
+  }, [clients, me])
   // Node cards, whose tiers follow the zoom once it settles. The picture edited on its own is drawn as the picture alone,
   // filling the editor; the one in focus stays a card, which its focus view covers.
   const settled = useView(view, (v) => v.settledZoom)
@@ -233,6 +242,7 @@ export function NodesLayer({
             pulse={pulsed?.id === id ? pulsed : null}
             dimmed={found !== null && !found.has(id)}
             agent={touched.has(id)}
+            seenBy={seen.get(id)}
             actions={actions}
             also={solo === id ? picks[id] : undefined}
           />
@@ -275,6 +285,7 @@ export function NodesLayer({
           dimmed={found !== null && !found.has(node.id)}
           away={pickedAway(node.id)}
           pulse={pulsed?.id === node.id ? pulsed : null}
+          seenBy={seen.get(node.id)}
         />
       )
     return (

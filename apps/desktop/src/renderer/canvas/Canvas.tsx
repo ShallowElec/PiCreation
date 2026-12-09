@@ -15,12 +15,13 @@ import { isLocalGpuBusy } from '../gpuBusy'
 import { motionOff } from '../motion'
 import { quietSparkles } from '../sparkle'
 import { useEditSteps, useKeymap, useWhenContext } from '../registry'
-import { useNarrow } from '../narrow'
+import { begun } from '../firstRun/stage'
+import { useNarrow, useSheet } from '../narrow'
 import { holds, useStore, type Store } from '../store'
 import { PERSPECTIVE, toScreen, toWorld, type Point, type Rect } from './camera'
 import { focusState, HISTORY } from './focus'
 import { FocusBar, FocusScene, focusKeysOf, useFocusView } from './FocusScene'
-import { bounds, CARD_CHROME, intersects } from './geometry'
+import { bounds, CARD_CHROME, clearOfPanel, intersects } from './geometry'
 import { AddPanel, ContextMenu, PANEL } from './AddPanel'
 import { masking } from './EditLayer'
 import { Ground } from './Ground'
@@ -39,7 +40,7 @@ import { Mount } from './Mount'
 import { cardBox, drawnBox } from './NodeCard'
 import { PickBanner, PortPopover, WireLabels } from './Ports'
 import { SelectionBar } from './SelectionBar'
-import { howMany, MoreMenu, PictureTools, SelectionToolbar } from './SelectionToolbar'
+import { CardTools, howMany, MoreMenu, SelectionToolbar } from './SelectionToolbar'
 import { useAdding } from './hooks/useAdding'
 import { useBringIn } from './hooks/useBringIn'
 import { useCameraBinding } from './hooks/useCameraBinding'
@@ -67,7 +68,7 @@ const CARD_REACH = 2 * CARD_CHROME.top
 /** World px under its media that a selected card reaches, at most: its prompt at its tallest and two rows of controls. */
 const SELECTED_REACH = 200
 /** Screen px the selection toolbar keeps off the window's edges, which the tool rail and the top and bottom bars hold. */
-const TOOLBAR_EDGE = { left: 64, top: 56, side: 8, bottom: 56 }
+const TOOLBAR_EDGE = { left: 64, top: 56, right: 8, bottom: 56, gap: 8 }
 /** Zoom `z` rounded to half steps, so what follows it changes only every half step, not on every frame of a zoom. */
 const halfStep = (z: number) => 2 ** (Math.round(Math.log2(z) * 2) / 2)
 
@@ -87,6 +88,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const menuPaste = useRef<Point | null>(null)
   const [markTray, setMarkTray] = useState<HTMLDivElement | null>(null)
   const narrow = useNarrow()
+  const sheet = useSheet()
   const [tiers] = useState(() => new CardTiers())
   const [wires] = useState(() => new Wires())
 
@@ -96,17 +98,16 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const [comparing, setComparing] = useState<string[] | null>(null)
   const comparingRef = useRef<unknown>(comparing)
   /**
-   * The first-run star map: shown when this project has no picture yet and nothing can make one, which is known once
-   * the backends have started; it hides itself when done. A person who can already make pictures needs only the
-   * empty canvas's hint.
+   * The first-run star map: shown when this project is empty and nothing can make a picture, which is known once the
+   * backends have started; it hides itself when done. A person who can already make pictures needs only the empty
+   * canvas's hint.
    */
   const starting = useStore(store, (s) => !!s.backend.starting)
   const [onboarding, setOnboarding] = useState<boolean | null>(null)
   useEffect(() => {
     if (onboarding !== null || starting) return
     const { backend, doc } = store.state
-    const empty = !Object.values(doc.nodes).some((n) => (readImage(n)?.results.length ?? 0) > 0)
-    setOnboarding(empty && runnableModels(backend).length === 0)
+    setOnboarding(!begun(doc) && runnableModels(backend).length === 0)
   }, [starting, onboarding, store])
 
   const steps = useEditSteps(store)
@@ -324,9 +325,9 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     if (scene.comparable.length >= 2) setComparing(scene.comparable)
   }
 
-  /** Puts the selected pictures in a new frame around them, and selects it. */
+  /** Puts the selected cards, texts as much as pictures, in a new frame around them, and selects it. */
   const groupSelected = () => {
-    const rects = [...selected].flatMap((i) => byId.get(i)?.rect ?? [])
+    const rects = [...selected].flatMap((i) => byId.get(i)?.rect ?? cardById.get(i)?.rect ?? [])
     if (rects.length) void act.group(store, rects).then((frame) => frame && setSelection(new Set([frame])))
   }
 
@@ -377,6 +378,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     openDepth,
     edit: enterEdit,
     variant,
+    chooseStepBy: edit.chooseStepBy,
     moveStep: edit.moveChosen,
     holdCompare: edit.holdCompare,
     compare: compareSelected,
@@ -561,7 +563,12 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   // The toolbar and inspector stand for the selection on the canvas; an edit, a comparison, a review, the library and a
   // new picture's card have their own. A focus view's inspector is its picture's, or its chosen card's.
   const selectionShown = !openNode && !editing && !comparing && !review && !projects.shown && !draft
-  const pictures = [...selected].filter((id) => byId.has(id) && !hidden.has(id))
+  // Everything selected that is drawn, frames too: what the toolbar's 删除 and the rest take, as the keys do.
+  const chosen = [...selected].filter((id) => !hidden.has(id))
+  const pictures = chosen.filter((id) => byId.has(id))
+  // A text, or another card that is not a picture, selected on its own: it has a toolbar, and nothing to inspect.
+  const soloCard = chosen.length === 1 && chosen[0] !== undefined && cardById.has(chosen[0]) ? chosen[0] : null
+  const chosenLabel = `已选 ${howMany(chosen.flatMap((id) => doc.nodes[id] ?? []))}`
   const frame = soloFrame ? frameById.get(soloFrame) : undefined
   const members = frame ? membersOfFrame(frame.node.id).filter((m) => byId.has(m)) : []
   const cardOf = (id: string) => cardAt(id, restOf(id))
@@ -592,16 +599,14 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       .concat(cornerChrome())
   // The toolbar stays in reach: right of the tool rail, under the top bar, above the bottom one and clear of the inspector.
   const toolbarRoom = (): Rect => {
-    const { w, h } = view.viewport
     const panel = rootRef.current?.querySelector<HTMLElement>(':scope > .inspector')
-    const right = panel && !narrow ? panel.offsetLeft - TOOLBAR_EDGE.side : w - TOOLBAR_EDGE.side
-    const bottom = panel && narrow ? panel.offsetTop - TOOLBAR_EDGE.side : h - TOOLBAR_EDGE.bottom
-    return { x: TOOLBAR_EDGE.left, y: TOOLBAR_EDGE.top, w: right - TOOLBAR_EDGE.left, h: bottom - TOOLBAR_EDGE.top }
+    const rests = panel && { x: panel.offsetLeft, y: panel.offsetTop, w: panel.offsetWidth, h: panel.offsetHeight }
+    return clearOfPanel(view.viewport, TOOLBAR_EDGE, rests ?? null)
   }
   const focusCard = inFocus && focus.choice ? focus.groups[focus.choice.group]?.cards[focus.choice.card] : undefined
-  // The step chosen in the editor has its settings in the inspector, as in the focus view; a phone's inspector is a
-  // sheet that would cover the timeline, so there they stay over it.
-  const stepInspected = !narrow && !!editing?.step
+  // The step chosen in the editor has its settings in the inspector, as in the focus view; a narrow window's inspector
+  // is a sheet that would cover the timeline, so there they stay over it.
+  const stepInspected = !sheet && !!editing?.step
   const inspected: Inspected | null = inFocus
     ? focusCard?.kind === 'step'
       ? { kind: 'step', id: focus.id, step: focusCard.step }
@@ -616,20 +621,30 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
           ? { kind: 'picture', id: solo }
           : frame
             ? { kind: 'frame', id: frame.node.id, name: frame.f.name, members }
-            : pictures.length >= 2
-              ? { kind: 'pictures', ids: pictures }
+            : chosen.length >= 2 && pictures.length > 0
+              ? { kind: 'pictures', ids: pictures, label: chosenLabel }
               : null
+  const one = solo ?? soloCard
   const toolbar =
-    gesture || !inspected || inFocus || inspected.kind === 'step' ? null : inspected.kind === 'picture' ? (
-      <SelectionToolbar view={view} box={() => drawnOf(inspected.id)} others={othersNear} room={toolbarRoom}>
-        <PictureTools store={store} id={inspected.id} verbs={verbsOf(inspected.id)} />
+    gesture || !selectionShown ? null : one ? (
+      <SelectionToolbar view={view} box={() => drawnOf(one)} others={othersNear} room={toolbarRoom}>
+        <CardTools store={store} id={one} verbs={verbsOf(one)} />
       </SelectionToolbar>
-    ) : inspected.kind === 'pictures' ? (
-      <SelectionToolbar view={view} box={() => bounds(pictures.flatMap((id) => cardOf(id) ?? []))} others={othersNear} room={toolbarRoom}>
+    ) : chosen.length >= 2 ? (
+      <SelectionToolbar
+        view={view}
+        box={() => bounds(chosen.flatMap((id) => (frameById.has(id) ? restOf(id) : cardOf(id)) ?? []))}
+        others={othersNear}
+        room={toolbarRoom}
+      >
         <SelectionBar
           store={store}
-          items={pictures.flatMap((id) => byId.get(id) ?? []).map((i) => ({ id: i.node.id, rect: i.rect }))}
-          label={`已选 ${howMany([...selected].flatMap((id) => (hidden.has(id) ? [] : (doc.nodes[id] ?? []))))}`}
+          ids={chosen}
+          items={chosen.flatMap((id) => {
+            const rect = byId.get(id)?.rect ?? cardById.get(id)?.rect
+            return rect ? [{ id, rect }] : []
+          })}
+          label={chosenLabel}
           several={{ compare: compareSelected, group: groupSelected }}
           onTidy={tidySelected}
           toolbar={{ more: <MoreMenu store={store} menu="selection.bar" /> }}
@@ -711,6 +726,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 selected={selected}
                 nodes={doc.nodes}
                 pulsed={pulsed}
+                mayEdit={mayEdit}
               />
             </Mount>
             <Mount id="canvas.world.nodes" store={store} tray={markTray}>

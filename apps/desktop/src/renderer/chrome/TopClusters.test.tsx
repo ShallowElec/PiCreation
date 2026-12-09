@@ -66,6 +66,14 @@ it.each([
 })
 
 it.each([
+  ['a page that may only look says so beside the name', ['view'], true],
+  ['a page that may edit does not', ['view', 'edit', 'run'], false],
+])('the project bar: %s', (_, scopes, viewOnly) => {
+  const shown = mount(<ProjectCluster store={page({ scopes })} back={null} />)
+  expect(shown.text().includes('仅查看')).toBe(viewOnly)
+})
+
+it.each([
   ['saved', { state: 'saved' }, 'ui-dot ui-ok', '已保存'],
   ['failed before the page opened, and why', { state: 'failed', reason: '磁盘已满' }, 'ui-dot ui-danger', '保存失败：磁盘已满'],
 ] as const)('the dot beside the project’s name shows its file %s, as the page opens', (_, saved, dot, label) => {

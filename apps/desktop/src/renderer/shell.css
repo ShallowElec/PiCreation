@@ -1006,12 +1006,19 @@ input.number {
   color: var(--sr-star);
 }
 
+/* A LoRA in the inspector: its name, cut short in a column of its own so a long one never runs over its slider. */
 .lora-row {
   display: grid;
-  grid-template-columns: 52px 1fr auto;
+  grid-template-columns: minmax(0, 8em) 1fr auto;
   align-items: center;
   gap: 10px;
   font-size: 13px;
+}
+
+.lora-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .input-row {
@@ -5060,12 +5067,6 @@ input.frame-name {
   white-space: nowrap;
 }
 
-/* A page that may not edit has nothing to wire, relabel or resize. */
-.canvas.read-only .edge-chip,
-.canvas.read-only .frame-resize {
-  display: none;
-}
-
 /* ---- one picture, edited on its own ---- */
 
 /* Everything but the picture fades as the camera pushes into it. */
@@ -5266,18 +5267,25 @@ input.frame-name {
   opacity: 1;
 }
 
-.step-tools button {
+.step-tools .icon-button {
   width: 20px;
   height: 20px;
-  border-radius: 50%;
   color: var(--sr-t3);
-  font-size: 12px;
-  line-height: 1;
 }
 
-.step-tools button:hover {
+.step-tools .icon-button svg {
+  width: 12px;
+  height: 12px;
+}
+
+.step-tools .icon-button:hover {
   background: var(--sr-s3);
   color: var(--sr-t1);
+}
+
+/* 后移 is 前移's chevron turned over. */
+.step-later svg {
+  rotate: 180deg;
 }
 
 /* Dragging a card: the others slide aside into their new places, and the card follows the pointer above them. */
@@ -5623,14 +5631,130 @@ input.frame-name {
 }
 
 .crop-frame {
-  overflow: hidden;
   cursor: crosshair;
+}
+
+/* The part cut away is shaded up to the picture's edge, and no further. */
+.crop-shade {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.crop-shade > div {
+  position: absolute;
+  box-shadow: 0 0 0 100vmax oklch(0.08 0.006 60 / 0.6);
 }
 
 .crop-keep {
   position: absolute;
+  cursor: move;
   outline: calc(1.5px * var(--inv)) solid oklch(0.85 0.1 22);
-  box-shadow: 0 0 0 100vmax oklch(0.08 0.006 60 / 0.6);
+}
+
+/* A handle on each corner and side, the same size at any zoom. */
+.crop-handle {
+  position: absolute;
+  width: calc(12px * var(--inv));
+  height: calc(12px * var(--inv));
+  translate: -50% -50%;
+  border-radius: calc(3px * var(--inv));
+  background: oklch(0.85 0.1 22);
+  box-shadow: 0 0 calc(8px * var(--inv)) oklch(0.08 0.006 60 / 0.6);
+}
+
+.crop-handle:is(.nw, .n, .ne) {
+  top: 0;
+}
+
+.crop-handle:is(.w, .e) {
+  top: 50%;
+}
+
+.crop-handle:is(.sw, .s, .se) {
+  top: 100%;
+}
+
+.crop-handle:is(.nw, .w, .sw) {
+  left: 0;
+}
+
+.crop-handle:is(.n, .s) {
+  left: 50%;
+}
+
+.crop-handle:is(.ne, .e, .se) {
+  left: 100%;
+}
+
+.crop-handle:is(.nw, .se) {
+  cursor: nwse-resize;
+}
+
+.crop-handle:is(.ne, .sw) {
+  cursor: nesw-resize;
+}
+
+.crop-handle:is(.n, .s) {
+  cursor: ns-resize;
+}
+
+.crop-handle:is(.w, .e) {
+  cursor: ew-resize;
+}
+
+/*
+ * What a drag on the picture reads out as it goes, the same size at any zoom: the size kept, a border's width, a trim
+ * handle's time. Placed at its point by the page; the transform puts it beside that point in screen pixels, then scales.
+ */
+:is(.crop-size, .edit-value) {
+  position: absolute;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: oklch(0.12 0.01 60 / 0.75);
+  color: var(--sr-t1);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  transform-origin: 0 0;
+  scale: var(--inv);
+}
+
+.crop-size {
+  left: 50%;
+  top: 100%;
+  transform: translate(-50%, calc(-100% - 10px));
+}
+
+.edit-value.left {
+  transform: translate(calc(-100% - 12px), -50%);
+}
+
+.edit-value.right {
+  transform: translate(12px, -50%);
+}
+
+.edit-value.top {
+  transform: translate(-50%, calc(-100% - 12px));
+}
+
+.edit-value.bottom {
+  transform: translate(-50%, 12px);
+}
+
+.edit-value.trim {
+  top: 0;
+  transform: translate(-50%, calc(-100% - 8px));
+}
+
+/* Which side of the step the picture shows while held up to compare, over its top. */
+.edit-held {
+  position: absolute;
+  top: 72px;
+  left: 50%;
+  translate: -50% 0;
 }
 
 /* The trim range on the video's scrubber: only the handles and the play button take the pointer, so the scrubber still seeks. */
@@ -5691,6 +5815,8 @@ input.frame-name {
   transform: translate(calc(10px * var(--inv)), 0) scale(var(--inv));
   transform-origin: 0 100%;
   pointer-events: auto;
+  display: flex;
+  gap: 6px;
 }
 
 .trim-play .icon-button {
@@ -6307,20 +6433,24 @@ input.frame-name {
 
 /* ---- the first run: three ways to start, each under its star, in the middle of the empty canvas ---- */
 
-/* The map lets presses through to the canvas, so a double-click beside its cards makes a picture there. */
+/*
+ * Clear of the tool rail on both sides, so it stays centred. It takes the wheel and its scroll bar where it is taller
+ * than the window has room for (useWheel.ts); a press in its gaps still reaches the canvas it is drawn in, so a
+ * double-click beside its cards makes a picture there.
+ */
 .first-run {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: min(1180px, calc(100% - 64px));
+  width: min(1180px, calc(100% - 144px));
   max-height: calc(100% - 120px);
   overflow-y: auto;
+  overscroll-behavior: contain;
   transform: translate(-50%, -50%);
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 24px;
-  pointer-events: none;
   animation: first-run-in var(--sr-gentle) var(--sr-drift) backwards;
   transition-property: transform;
   transition-timing-function: var(--sr-drift);
@@ -6368,13 +6498,6 @@ body:has(.deliver-card) .first-run {
   color: var(--sr-t3);
 }
 
-.first-run-head .link,
-.first-run-path,
-.first-run-folders,
-.first-run-sample {
-  pointer-events: auto;
-}
-
 .first-run-paths {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
@@ -6398,20 +6521,20 @@ body:has(.deliver-card) .first-run {
   box-shadow: 0 0 80px oklch(0.975 0.014 85 / 0.08);
 }
 
+/* The way to take on this machine stands out from the others until it is lit, when the lit glow wins. */
+.first-run-path.recommended:not(.lit) {
+  background: oklch(0.975 0.014 85 / 0.07);
+  box-shadow: inset 0 0 0 1px oklch(0.975 0.014 85 / 0.16);
+}
+
 .first-run-path h3 {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   margin: 0;
   font-size: 20px;
   font-weight: 500;
   color: var(--sr-t1);
-}
-
-.first-run-tag {
-  font-size: 12.5px;
-  font-weight: 400;
-  color: var(--sr-star);
 }
 
 .first-run-line {
@@ -6557,6 +6680,12 @@ button.first-run-row {
   outline: none;
 }
 
+/* The field has no box of its own: the row it is typed in takes the focus ring. */
+.first-run-row:has(.first-run-key input:focus-visible) {
+  outline: 1.5px solid var(--sr-star);
+  outline-offset: 2px;
+}
+
 .first-run-chips,
 .first-run-actions {
   display: flex;
@@ -6605,6 +6734,20 @@ button.first-run-row {
   font-size: 13px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A narrow window has no room for a row's four columns: each folder's disk goes on a line of its own under it. */
+@media (width < 900px) {
+  .first-run-folders {
+    box-sizing: border-box;
+    width: 100%;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-auto-flow: row dense;
+  }
+
+  .first-run-folder-disk {
+    grid-column: 1 / -1;
+  }
 }
 
 /* In the app's palette, as everywhere else, not the browser's blue; a row's link keeps to one line. */
@@ -6892,6 +7035,20 @@ button.first-run-row {
   opacity: 0.4;
 }
 
+/* Loading out of sight until it can be shown, so its frame and shadow do not stand empty in the preview. */
+.deliver-preview.first {
+  position: relative;
+}
+
+.deliver-preview.first img {
+  position: absolute;
+  opacity: 0;
+}
+
+.deliver-preview-wait {
+  color: var(--sr-t3);
+}
+
 .deliver-progress,
 .deliver-done {
   display: flex;
@@ -6996,6 +7153,10 @@ button.first-run-row {
   display: flex;
   align-items: center;
   gap: 4px;
+}
+
+.deliver-share-actions .link + .link {
+  margin-left: 10px;
 }
 
 .deliver-card .link.bad {
@@ -7105,9 +7266,68 @@ button.first-run-row {
   transition: none;
 }
 
-/* ---- a phone's screen, or a window as small; narrow.ts draws the same line for the script ---- */
+/* ---- a narrow window: a place has room for one column; below 900 px too the inspector is a sheet (canvas2d.css) ---- */
 
-@media (width < 640px), (height < 500px) {
+@media (width < 900px) {
+  /* The section list stacks above the page, its items wrapping across the screen. */
+  .place-main {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+  }
+
+  .place-nav {
+    position: static;
+    flex-flow: row wrap;
+    gap: 4px;
+  }
+
+  .place-nav-group {
+    display: contents;
+  }
+
+  .place-nav-group h3 {
+    display: none;
+  }
+
+  .place-nav > :is(.settings-finder, .settings-hits, .settings-hits-none, .settings-modified) {
+    flex-basis: 100%;
+  }
+
+  /* A place's tabs take a line of their own under its name. */
+  .place-head {
+    flex-wrap: wrap;
+  }
+
+  .place-head h1,
+  .place-head .ui-tabs > button {
+    white-space: nowrap;
+  }
+
+  .place-head .ui-tabs {
+    order: 1;
+    flex-basis: 100%;
+  }
+
+  /* The facets wrap above the models. */
+  .models-main {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+
+  .model-facets {
+    position: static;
+    flex-flow: row wrap;
+    gap: 12px 20px;
+  }
+
+  .models-disk {
+    flex-basis: 100%;
+  }
+}
+
+/* ---- a phone's screen, or a window as narrow; narrow.ts draws the same line for the script ---- */
+
+@media (width < 640px) {
   /* Along the bottom, inside what the phone's own bars leave: the star's strip, and the panels docked above it. */
   :root {
     --strip-bottom: calc(env(safe-area-inset-bottom) + 12px);
@@ -7171,78 +7391,12 @@ button.first-run-row {
     bottom: calc(var(--strip-bottom) + var(--corner-height, 44px) + 20px);
   }
 
-  .place-column {
-    padding: env(safe-area-inset-top) calc(env(safe-area-inset-right) + 16px) 32px calc(env(safe-area-inset-left) + 16px);
-  }
-
-  .place-head {
-    padding: 20px 0 16px;
-  }
-
-  .place-head h1 {
-    font-size: 24px;
-  }
-
   /* No keyboard to press Escape on. */
   .place-back kbd {
     display: none;
   }
 
-  /* The section list stacks above the page, its items wrapping across the screen. */
-  .place-main {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 24px;
-  }
-
-  .place-nav {
-    position: static;
-    flex-flow: row wrap;
-    gap: 4px;
-  }
-
-  .place-nav-group {
-    display: contents;
-  }
-
-  .place-nav-group h3 {
-    display: none;
-  }
-
-  .place-nav > :is(.settings-finder, .settings-hits, .settings-hits-none, .settings-modified) {
-    flex-basis: 100%;
-  }
-
-  /* A place's tabs take a line of their own under its name. */
-  .place-head {
-    flex-wrap: wrap;
-  }
-
-  .place-head h1,
-  .place-head .ui-tabs > button {
-    white-space: nowrap;
-  }
-
-  .place-head .ui-tabs {
-    order: 1;
-    flex-basis: 100%;
-  }
-
-  /* The facets wrap above the models, and a list row keeps its name, its state and its size. */
-  .models-main {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 20px;
-  }
-
-  .model-facets {
-    position: static;
-    flex-flow: row wrap;
-    gap: 12px 20px;
-  }
-
-  .models-disk {
-    flex-basis: 100%;
-  }
-
+  /* A list row keeps its name, its state and its size. */
   .model-line {
     grid-template-columns: 22px 8px minmax(0, 1fr) 5em;
   }
@@ -7255,14 +7409,29 @@ button.first-run-row {
     grid-template-columns: minmax(0, 1fr) auto;
   }
 
-  .pref {
-    gap: 10px 16px;
-    padding: 14px 16px;
-  }
-
   .deliver-card {
     box-sizing: border-box;
     width: 100vw;
     padding-inline: calc(env(safe-area-inset-left) + 16px) calc(env(safe-area-inset-right) + 16px);
+  }
+}
+
+/* A short window, as a phone held sideways, or a phone's: tighter spacing, the layout otherwise as wide as it is. */
+@media (width < 640px), (height < 500px) {
+  .place-column {
+    padding: env(safe-area-inset-top) calc(env(safe-area-inset-right) + 16px) 32px calc(env(safe-area-inset-left) + 16px);
+  }
+
+  .place-head {
+    padding: 20px 0 16px;
+  }
+
+  .place-head h1 {
+    font-size: 24px;
+  }
+
+  .pref {
+    gap: 10px 16px;
+    padding: 14px 16px;
   }
 }

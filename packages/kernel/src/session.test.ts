@@ -69,7 +69,7 @@ const makeOne: MakeStep = async (step, input) => {
 /** Edit steps as EditSteps checks and runs them: each costs what its kind does, and makes what `make` makes. */
 function stepsOf(make: MakeStep = makeOne): SessionBackends['steps'] {
   return {
-    contribution: (kind) => (NAMES[kind] ? ({ name: NAMES[kind] } as EditStepContribution) : null),
+    contribution: (kind) => (NAMES[kind] ? ({ name: NAMES[kind], settings: {} } as EditStepContribution) : null),
     settingsProblem: () => null,
     check: async (job: StepJob) => {
       return job.steps.map((s) => ({
@@ -1018,7 +1018,7 @@ describe('Session', () => {
         actor: 'plugin:acme',
         ...session.stepAccount(OWNER),
       })
-      expect(session.history('user', OWNER).undo).toBe('修改编辑步骤')
+      expect(session.history('user', OWNER).undo).toBe('添加步骤')
     })
 
     it('refuses steps that are not steps, as for any picture params', async () => {
@@ -1037,6 +1037,13 @@ describe('Session', () => {
       await run()
       expect(edits.slice(2)).toEqual([`b<${a}`])
       expect(shownResult(image()!)?.asset).toBe(image()?.outputs['b']?.asset)
+    })
+
+    it('runs the steps out of date only up to the step named, leaving those after it out of date', async () => {
+      const { session, id, idle, image } = await edited([step('a'), step('b'), step('c')])
+      session.runSteps(id, undefined, [], 'b')
+      await idle()
+      expect(Object.keys(image()?.outputs ?? {})).toEqual(['a', 'b'])
     })
 
     it('records on each output when it was stored', async () => {
