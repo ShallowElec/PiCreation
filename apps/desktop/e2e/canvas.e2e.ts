@@ -149,6 +149,70 @@ test('the first run opens the sample board as a project of its own, its pictures
   }
 })
 
+/** A first run as the tests above have it, nothing able to make a picture, in the smallest window the app allows. */
+async function smallFirstRun() {
+  const home = newHome()
+  mkdirSync(join(home, 'user-data'))
+  writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: PROBING }))
+  const app = await launch(home, { PICREATION_FAKE_BACKEND: '' })
+  const window = await app.firstWindow()
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
+  await expect.poll(() => window.evaluate(() => [innerWidth, innerHeight])).toEqual([1024, 640])
+  const map = window.getByRole('region', { name: '开始使用' })
+  await expect(map.getByRole('heading', { name: '怎样开始画第一张图？' })).toBeVisible()
+  return { app, window, map }
+}
+
+test('in the smallest window the wheel scrolls the first-run map down to the sample board, and the camera stays', async () => {
+  const { app, window, map } = await smallFirstRun()
+  try {
+    const sample = map.getByRole('button', { name: '打开示例项目' })
+    await expect(sample).not.toBeInViewport()
+    const before = await stillCamera(window)
+    const box = (await map.boundingBox())!
+    await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    for (let i = 0; i < 6; i++) await window.mouse.wheel(0, 200)
+    await expect(sample).toBeInViewport()
+    expect(await stillCamera(window)).toEqual(before)
+  } finally {
+    await app.close()
+  }
+})
+
+test('a picture brought in during the first run ends the map, which would cover it', async () => {
+  const { app, window, map } = await smallFirstRun()
+  try {
+    const png = await app.evaluate(({ nativeImage }) =>
+      Array.from(nativeImage.createFromBitmap(Buffer.alloc(64 * 64 * 4, 0x80), { width: 64, height: 64 }).toPNG()),
+    )
+    const dataTransfer = await window.evaluateHandle((bytes) => {
+      const data = new DataTransfer()
+      data.items.add(new File([new Uint8Array(bytes)], 'lighthouse.png', { type: 'image/png' }))
+      return data
+    }, png)
+    const at = { clientX: 512, clientY: 320 }
+    await window.locator('.canvas').dispatchEvent('dragover', { dataTransfer, ...at })
+    await window.locator('.canvas').dispatchEvent('drop', { dataTransfer, ...at })
+    await expect(node(window, 'lighthouse')).toBeVisible()
+    await expect(map).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('a platform’s key field on the first-run map shows the focus ring when Tab reaches it', async () => {
+  const { app, map } = await smallFirstRun()
+  try {
+    const row = map.locator('.first-run-platform .first-run-row').first()
+    await row.locator('.first-run-name').click()
+    await map.page().keyboard.press('Tab')
+    await expect(row.locator('input')).toBeFocused()
+    expect(await row.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('solid')
+  } finally {
+    await app.close()
+  }
+})
+
 test('a picture being made shows its previews under the noise, and the picture itself once it is made', async () => {
   const app = await launch(newHome(), { PICREATION_MOCK_STEP_MS: '80' })
   try {

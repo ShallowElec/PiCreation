@@ -1879,7 +1879,7 @@ body,
  * Beside the minimap and the zoom pill at the bottom right, which step left of the inspector while it shows, its middle
  * is the middle of the room between them and the star, so neither the line nor the receipt reaches under them.
  */
-@media (width >= 640px) and (height >= 500px) {
+@media (width >= 640px) {
   .agent-dock {
     --agent-left: 72px;
     --agent-right: 272px;
@@ -2745,8 +2745,12 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
-/* A narrow window has no room beside the canvas: the inspector is a sheet over the bottom of it. */
-@media (max-width: 899px) {
+/*
+ * A narrow window has no room beside the canvas: the inspector is a sheet over the bottom of it, narrow.ts drawing the
+ * same line for the script. What stands along the bottom goes above it, the minimap and the zoom pill, which have no
+ * room left there, under it.
+ */
+@media (width < 900px) {
   .inspector {
     top: auto;
     right: 0;
@@ -2766,16 +2770,57 @@ body,
     bottom: 45%;
   }
 
-  #root:has(.canvas > .inspector) .corner {
+  #root:has(.canvas > .inspector) :is(.corner, .agent-dock) {
     bottom: calc(45% + 16px);
   }
 
   .canvas:has(> .inspector) :is(.minimap, .zoom-cluster) {
-    right: 16px;
+    display: none;
   }
 
   .canvas:is(.editing, :has(> .inspector)) .edit-bar {
     right: 0;
+    bottom: 45%;
+  }
+
+  /* ⌄: the chevron points at the edge the sheet folds to. */
+  .inspector-fold svg {
+    rotate: none;
+  }
+
+  /* Folded: a strip along the bottom edge with what is selected, and what stands along the bottom above it. */
+  .inspector-tab {
+    top: auto;
+    bottom: 0;
+    left: 0;
+    width: auto;
+    height: 40px;
+    max-height: none;
+    padding: 0 16px;
+    border: 1px solid var(--sr-field);
+    border-bottom: 0;
+    border-radius: 14px 14px 0 0;
+    writing-mode: horizontal-tb;
+  }
+
+  #root:has(.canvas > .inspector-tab) .rail {
+    bottom: 40px;
+  }
+
+  #root:has(.canvas > .inspector-tab) :is(.corner, .agent-dock) {
+    bottom: 56px;
+  }
+
+  .canvas:has(> .inspector-tab) .zoom-cluster {
+    bottom: 56px;
+  }
+
+  .canvas:has(> .inspector-tab) .minimap {
+    bottom: 100px;
+  }
+
+  .canvas:has(> .inspector-tab) .edit-bar {
+    bottom: 40px;
   }
 }
 

@@ -11,11 +11,11 @@ import * as act from '../actions'
 import { api } from '../bridge'
 import { GetKey, PLATFORM_LOOK, platformState } from '../chrome/settings/Engine'
 import { bytes, timeLeft } from '../chrome/settings/primitives'
-import { Close, IconButton, Settings, Trash } from '../icons'
+import { Close, IconButton, Key, Trash } from '../icons'
 import { pasteText } from '../labels'
 import { placeAt } from '../places/places'
 import { useStore, type Store } from '../store'
-import { Chip, CountBadge, Stat, Status } from '../ui/labels'
+import { BLOCKED, Chip, CountBadge, Stat, Status, type Tone } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { licenceLink } from './licence'
 import { runnableBy } from './stage'
@@ -28,7 +28,7 @@ const FIRST_PLATFORMS = 3
 
 /**
  * A way's card: its star, lit once the way can make a picture, its name, 推荐 when it is the way to take on this
- * machine, and its one line, then what it offers.
+ * machine, which also has the stronger surface, and its one line, then what it offers.
  */
 function Path({
   name,
@@ -44,14 +44,14 @@ function Path({
   children: ReactNode
 }) {
   return (
-    <section className={`first-run-path${lit ? ' lit' : ''}`} aria-label={name}>
+    <section className={`first-run-path${lit ? ' lit' : ''}${recommended ? ' recommended' : ''}`} aria-label={name}>
       <svg className="first-run-star" width={44} height={44} viewBox="-22 -22 44 44" aria-hidden="true">
         <circle className="halo" r={20} />
         <path transform="scale(1.4)" d="M0 -9 C1 -2 2 -1 9 0 C2 1 1 2 0 9 C-1 2 -2 1 -9 0 C-2 -1 -1 -2 0 -9 Z" />
       </svg>
       <h3>
         {name}
-        {recommended && <span className="first-run-tag">推荐</span>}
+        {recommended && <Chip tone="accent">推荐</Chip>}
       </h3>
       <p className="first-run-line">{line}</p>
       {children}
@@ -154,7 +154,7 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
             重试
           </button>
         )}
-        {!asking && !checking && !b.ready && <Status tone="warn">暂时不可用</Status>}
+        {!asking && !checking && !b.ready && <Status tone="warn">{BLOCKED.stopped}</Status>}
         {b.key?.state === 'valid' && b.key.balance && (
           <Stat label="余额" mono>
             {money(b.key.balance)}
@@ -163,8 +163,8 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
         <span className="first-run-row-end">
           {credential && state !== 'none' && (
             <>
-              <IconButton label={replacing ? '不换了' : '更换密钥'} onClick={() => setReplacing(!replacing)}>
-                {replacing ? <Close size={16} /> : <Settings />}
+              <IconButton label={replacing ? '取消' : '更换密钥'} onClick={() => setReplacing(!replacing)}>
+                {replacing ? <Close size={16} /> : <Key />}
               </IconButton>
               <IconButton
                 label="清除密钥"
@@ -300,14 +300,15 @@ const GiB = 2 ** 30
 
 /**
  * An engine of this machine's that runs without the GPU the plans need, such as one on the CPU or on another GPU: its
- * backend's build recommended for this machine, to install, then a model for it from the 模型库.
+ * backend's build recommended for this machine, to install, then a model for it from the 模型库. It is the fallback
+ * beside the cloud, which the map recommends then, so its actions are plain pills and the bright one is not here.
  */
 function OtherEngine({ store, b, item }: { store: Store; b: BackendSummary; item: LibraryItem }) {
   if (b.ready || item.active || item.state === 'installed' || item.state === 'update')
     return (
       <span className="first-run-actions">
         <Status tone="ok">{b.name} 已装好，还需要一个模型</Status>
-        <button className="pill primary first-run-go" onClick={() => store.set({ place: placeAt('models') })}>
+        <button className="pill first-run-go" onClick={() => store.set({ place: placeAt('models') })}>
           去模型库挑选
         </button>
       </span>
@@ -330,7 +331,7 @@ function OtherEngine({ store, b, item }: { store: Store; b: BackendSummary; item
           {item.size !== undefined && <span className="ui-mono">{bytes(item.size)}</span>}
         </li>
       </ul>
-      <button className="pill primary first-run-go" onClick={() => void act.library.download(item.id, b.id)}>
+      <button className="pill first-run-go" onClick={() => void act.library.download(item.id, b.id)}>
         安装引擎
       </button>
     </>
@@ -456,7 +457,14 @@ export function LocalPath({
             </button>
           </span>
         )}
-        {plan.signIn && <Status tone="warn">需要先在 {upstream?.name ?? '模型网站'} 登录，并同意这个模型的协议</Status>}
+        {plan.signIn && (
+          <span className="first-run-actions">
+            <Status tone="warn">需要先在 {upstream?.name ?? '模型网站'} 登录，并同意这个模型的协议</Status>
+            <a className="link" href={plan.model.page} target="_blank" rel="noreferrer">
+              打开模型页
+            </a>
+          </span>
+        )}
         {size instanceof Error && <p className="first-run-note error">{size.message}</p>}
         {env?.state === 'failed' && (
           <span className="first-run-actions">
@@ -559,7 +567,7 @@ export function FoundPath({ store, lookup }: { store: Store; lookup: Lookup }) {
     <Path
       name="用已有的"
       recommended={false}
-      lit={local && lookup.found.some((f) => shared(f.path))}
+      lit={local && (servers.length > 0 || lookup.found.some((f) => shared(f.path)))}
       line="在这台电脑上找到了这些，原地使用，不复制文件。"
     >
       <ul className="first-run-rows">
@@ -596,6 +604,9 @@ export function FoundPath({ store, lookup }: { store: Store; lookup: Lookup }) {
   )
 }
 
+const diskTone = ({ freeBytes, totalBytes }: FirstRunInfo['projectsDisk']): Tone =>
+  freeBytes < totalBytes / 20 ? 'danger' : freeBytes < totalBytes / 10 ? 'warn' : 'accent'
+
 /** A long path as its last two folders, as the map has room for a line; the whole path is its tooltip. */
 function shortPath(path: string): string {
   const sep = path.includes('\\') ? '\\' : '/'
@@ -603,7 +614,10 @@ function shortPath(path: string): string {
   return parts.length > 3 ? `…${sep}${parts.slice(-2).join(sep)}` : path
 }
 
-/** A folder's row: what goes there, where it is, the space left on its disk where it is known, and the way to move it. */
+/**
+ * A folder's row: what goes there, where it is, its disk where it is known, and the way to move it. The disk's bar
+ * fills with what is used, as every disk's bar does, and turns warn under a tenth left and danger under a twentieth.
+ */
 function FolderRow({
   label,
   path,
@@ -623,9 +637,14 @@ function FolderRow({
       <span className="ui-mono first-run-folder-path" title={path}>
         {shortPath(path)}
       </span>
-      <span>
+      <span className="first-run-folder-disk">
         {disk && (
-          <Meter value={disk.totalBytes - disk.freeBytes} max={disk.totalBytes} label="剩余空间" valueText={bytes(disk.freeBytes)} />
+          <Meter
+            max={disk.totalBytes}
+            label="磁盘"
+            valueText={`剩余 ${bytes(disk.freeBytes)}`}
+            segments={[{ value: disk.totalBytes - disk.freeBytes, tone: diskTone(disk) }]}
+          />
         )}
       </span>
       <button className="link" aria-label={moveLabel} onClick={move}>

@@ -15,12 +15,13 @@ import { isLocalGpuBusy } from '../gpuBusy'
 import { motionOff } from '../motion'
 import { quietSparkles } from '../sparkle'
 import { useEditSteps, useKeymap, useWhenContext } from '../registry'
-import { useNarrow } from '../narrow'
+import { begun } from '../firstRun/stage'
+import { useNarrow, useSheet } from '../narrow'
 import { holds, useStore, type Store } from '../store'
 import { PERSPECTIVE, toScreen, toWorld, type Point, type Rect } from './camera'
 import { focusState, HISTORY } from './focus'
 import { FocusBar, FocusScene, focusKeysOf, useFocusView } from './FocusScene'
-import { bounds, CARD_CHROME, intersects } from './geometry'
+import { bounds, CARD_CHROME, clearOfPanel, intersects } from './geometry'
 import { AddPanel, ContextMenu, PANEL } from './AddPanel'
 import { masking } from './EditLayer'
 import { Ground } from './Ground'
@@ -67,7 +68,7 @@ const CARD_REACH = 2 * CARD_CHROME.top
 /** World px under its media that a selected card reaches, at most: its prompt at its tallest and two rows of controls. */
 const SELECTED_REACH = 200
 /** Screen px the selection toolbar keeps off the window's edges, which the tool rail and the top and bottom bars hold. */
-const TOOLBAR_EDGE = { left: 64, top: 56, side: 8, bottom: 56 }
+const TOOLBAR_EDGE = { left: 64, top: 56, right: 8, bottom: 56, gap: 8 }
 /** Zoom `z` rounded to half steps, so what follows it changes only every half step, not on every frame of a zoom. */
 const halfStep = (z: number) => 2 ** (Math.round(Math.log2(z) * 2) / 2)
 
@@ -87,6 +88,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const menuPaste = useRef<Point | null>(null)
   const [markTray, setMarkTray] = useState<HTMLDivElement | null>(null)
   const narrow = useNarrow()
+  const sheet = useSheet()
   const [tiers] = useState(() => new CardTiers())
   const [wires] = useState(() => new Wires())
 
@@ -96,17 +98,16 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const [comparing, setComparing] = useState<string[] | null>(null)
   const comparingRef = useRef<unknown>(comparing)
   /**
-   * The first-run star map: shown when this project has no picture yet and nothing can make one, which is known once
-   * the backends have started; it hides itself when done. A person who can already make pictures needs only the
-   * empty canvas's hint.
+   * The first-run star map: shown when this project is empty and nothing can make a picture, which is known once the
+   * backends have started; it hides itself when done. A person who can already make pictures needs only the empty
+   * canvas's hint.
    */
   const starting = useStore(store, (s) => !!s.backend.starting)
   const [onboarding, setOnboarding] = useState<boolean | null>(null)
   useEffect(() => {
     if (onboarding !== null || starting) return
     const { backend, doc } = store.state
-    const empty = !Object.values(doc.nodes).some((n) => (readImage(n)?.results.length ?? 0) > 0)
-    setOnboarding(empty && runnableModels(backend).length === 0)
+    setOnboarding(!begun(doc) && runnableModels(backend).length === 0)
   }, [starting, onboarding, store])
 
   const steps = useEditSteps(store)
@@ -598,16 +599,14 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       .concat(cornerChrome())
   // The toolbar stays in reach: right of the tool rail, under the top bar, above the bottom one and clear of the inspector.
   const toolbarRoom = (): Rect => {
-    const { w, h } = view.viewport
     const panel = rootRef.current?.querySelector<HTMLElement>(':scope > .inspector')
-    const right = panel && !narrow ? panel.offsetLeft - TOOLBAR_EDGE.side : w - TOOLBAR_EDGE.side
-    const bottom = panel && narrow ? panel.offsetTop - TOOLBAR_EDGE.side : h - TOOLBAR_EDGE.bottom
-    return { x: TOOLBAR_EDGE.left, y: TOOLBAR_EDGE.top, w: right - TOOLBAR_EDGE.left, h: bottom - TOOLBAR_EDGE.top }
+    const rests = panel && { x: panel.offsetLeft, y: panel.offsetTop, w: panel.offsetWidth, h: panel.offsetHeight }
+    return clearOfPanel(view.viewport, TOOLBAR_EDGE, rests ?? null)
   }
   const focusCard = inFocus && focus.choice ? focus.groups[focus.choice.group]?.cards[focus.choice.card] : undefined
-  // The step chosen in the editor has its settings in the inspector, as in the focus view; a phone's inspector is a
-  // sheet that would cover the timeline, so there they stay over it.
-  const stepInspected = !narrow && !!editing?.step
+  // The step chosen in the editor has its settings in the inspector, as in the focus view; a narrow window's inspector
+  // is a sheet that would cover the timeline, so there they stay over it.
+  const stepInspected = !sheet && !!editing?.step
   const inspected: Inspected | null = inFocus
     ? focusCard?.kind === 'step'
       ? { kind: 'step', id: focus.id, step: focusCard.step }

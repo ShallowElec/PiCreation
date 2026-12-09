@@ -398,6 +398,14 @@ export const Lock = () => (
   </Icon>
 )
 
+/** A key: a platform's API key, to replace. */
+export const Key = () => (
+  <Icon>
+    <circle cx="8" cy="15" r="4.5" />
+    <path d="M11.2 11.8L20 3M16.5 6.5l2.5 2.5M14 9l2 2" />
+  </Icon>
+)
+
 /** A pencil: a step that changes the canvas. */
 export const Pencil = () => (
   <Icon>

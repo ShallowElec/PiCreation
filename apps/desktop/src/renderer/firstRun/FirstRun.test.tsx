@@ -55,8 +55,10 @@ interface Machine {
   left?: FoundFolder[]
   /** What the model site answers for the plan's size: its bytes, why its files cannot be read, or nothing yet. */
   site?: number | Error | 'silent'
-  /** Bytes free on the models' disk. */
+  /** Bytes free on the models' disk, of 500 GB. */
   free?: number
+  /** The plan's model site gives its files only to a person signed in there. */
+  signIn?: boolean
   /** Plans offered after the recommended one, with the bytes their model sites answer. */
   alternatives?: { name: string; vramGb: number; bytes: number }[]
   /** The app came with a sample board. */
@@ -96,13 +98,14 @@ function firstRun({
   engines = [],
   envPlugins = [],
   scopes = ['view', 'own', 'admin'],
+  signIn = false,
 }: Machine = {}) {
   const [recommended] = INFO.plans
   const others = alternatives.map(({ name, vramGb }) => ({ ...recommended!, id: `diffusers/${name}`, vramGb, model: { name, page: '' } }))
   const { gpu: _gpu, ...noNvidia } = INFO
   vi.spyOn(api, 'firstRun').mockResolvedValue({
     ...(noGpu ? noNvidia : INFO),
-    plans: noGpu ? [] : [...INFO.plans, ...others],
+    plans: noGpu ? [] : [{ ...recommended!, ...(signIn && { signIn: true as const }) }, ...others],
     disk: { ...INFO.disk, ...(free === undefined ? {} : { freeBytes: free }) },
     sampleBoard,
   })
@@ -360,6 +363,23 @@ it('without an NVIDIA GPU offers to install an engine that runs here all the sam
   expect(call).toHaveBeenCalledWith('download', ['cpu'], 'engine-0')
 })
 
+it('without an NVIDIA GPU the recommended cloud stands out, and the engine offered beside it has no bright action', async () => {
+  const page = mount(
+    <FirstRun store={firstRun({ noGpu: true, engines: [engineOf('cpu', '只用 CPU，很慢')] })} onFirstPicture={none} onDone={none} />,
+  )
+  await page.settle()
+  const recommended = page.tagged('section').filter((s) => s.class?.split(' ').includes('recommended'))
+  expect(recommended.map((s) => s['aria-label'])).toEqual(['用云端'])
+  expect(page.tagged('button').filter((b) => b.class?.split(' ').includes('primary'))).toEqual([])
+})
+
+it('a plan whose site needs a sign-in links its model page beside the warning', async () => {
+  const page = mount(<FirstRun store={firstRun({ signIn: true })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect(page.text()).toContain('需要先在 模型网站 登录')
+  expect(page.links()).toContainEqual({ name: '打开模型页', href: 'https://huggingface.co/stabilityai/sdxl-turbo' })
+})
+
 it('without an NVIDIA GPU does not offer an engine that needs a PyTorch environment, even one declared first', async () => {
   const engines = [engineOf('comfy', '由应用安装并运行'), engineOf('cpu', '只用 CPU，很慢')]
   const page = mount(<FirstRun store={firstRun({ noGpu: true, engines, envPlugins: ['engine-0'] })} onFirstPicture={none} onDone={none} />)
@@ -416,6 +436,20 @@ it('shows the space left on the disks of both folders, and reads the projects’
   expect(page.text()).toContain('/other/projects')
   expect(page.text()).toContain(bytes(3e9))
   picked.path = null
+})
+
+it.each([
+  ['plenty', 400e9, 20, 'accent'],
+  ['under a tenth', 40e9, 92, 'warn'],
+  ['under a twentieth', 10e9, 98, 'danger'],
+])('the models’ disk bar fills with what is used, and with %s left says so in its colour', async (_, free, used, tone) => {
+  const page = mount(<FirstRun store={firstRun({ free })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  const meter = page.tagged('span').filter((s) => s.role === 'meter' && s['aria-label'] === '磁盘')
+  const fills = page.tagged('span').filter((s) => s.class?.split(' ').includes('ui-meter-fill'))
+  expect(meter.at(-1)?.['aria-valuenow']).toBe(used)
+  expect(fills.at(-1)?.class).toBe(`ui-meter-fill ui-${tone}`)
+  expect(page.text()).toContain(`剩余 ${bytes(free)}`)
 })
 
 it.each([
