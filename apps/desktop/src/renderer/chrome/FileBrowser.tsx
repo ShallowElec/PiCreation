@@ -1,12 +1,17 @@
 /**
  * Picking files and folders on the kernel's machine where there is no native dialog: in a browser, which may be on
  * another machine. A card over everything, the places to start from on the left, the folder's contents on the right
- * under the trail that leads to it. A click selects, a double click opens a folder or picks a file, Escape cancels.
+ * under the trail that leads to it, which turns into a field to type a path in. A click selects, a double click opens
+ * a folder or picks a file, as ↑/↓ and Enter do on the list; Escape cancels. Hidden entries, whose names start with a
+ * dot, are left out unless asked for: a model cache such as `.cache/huggingface` is one, and this is the only way to
+ * pick a path in a browser.
  */
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as KeyEvent } from 'react'
 import type { Folder, FolderEntry, Place } from '@picreation/kernel/shared/api'
 import { api } from '../bridge'
+import { IconButton, Pencil } from '../icons'
 import { holdModal, ownsKeys } from '../modal'
+import { Switch } from '../ui/inputs'
 
 interface Request {
   id: number
@@ -66,9 +71,18 @@ function Browser({ request }: { request: Request }) {
   const where = request.machine ? 'machine' : 'own'
   const [at, setAt] = useState<string | null>(last[where])
   const [folder, setFolder] = useState<Folder | null>(null)
+  /** The folder last asked for that has answered, with its contents or why not: until `at` has, it is being read. */
+  const [answered, setAnswered] = useState<string | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [selected, setSelected] = useState<string[]>([])
+  const [hidden, setHidden] = useState(false)
+  /** The path being typed in place of the trail, while it is. */
+  const [typing, setTyping] = useState<string | null>(null)
+  /** The entry ↑/↓ are on, by its place in the list; -1 before they moved. */
+  const [active, setActive] = useState(-1)
   const trail = useRef<HTMLDivElement>(null)
+  const typingNow = useRef(false)
+  typingNow.current = typing !== null
 
   useEffect(() => {
     void (request.machine ? api.folderRoots('machine') : api.folderRoots()).then(
@@ -89,10 +103,16 @@ function Browser({ request }: { request: Request }) {
         if (!current) return
         last[where] = listed.path
         setFolder(listed)
+        setAnswered(at)
         setProblem(null)
         setSelected([])
+        setActive(-1)
       },
-      (error: unknown) => current && setProblem(`无法打开文件夹：${error instanceof Error ? error.message : String(error)}`),
+      (error: unknown) => {
+        if (!current) return
+        setAnswered(at)
+        setProblem(`无法打开文件夹：${error instanceof Error ? error.message : String(error)}`)
+      },
     )
     return () => {
       current = false
@@ -102,14 +122,14 @@ function Browser({ request }: { request: Request }) {
   useLayoutEffect(() => {
     const el = trail.current
     if (el) el.scrollLeft = el.scrollWidth
-  }, [folder])
+  }, [folder, typing])
 
   // While open, the browser owns the keyboard: Escape cancels, and nothing reaches the canvas or the place it opened from.
   useEffect(() => {
     const release = holdModal('files')
     const key = (e: KeyboardEvent) => {
-      // A question over the browser takes Escape for itself.
-      if (e.key !== 'Escape' || !ownsKeys('files')) return
+      // A question over the browser takes Escape for itself, and the path being typed for leaving the field.
+      if (e.key !== 'Escape' || !ownsKeys('files') || typingNow.current) return
       e.stopPropagation()
       settle([])
     }
@@ -121,7 +141,7 @@ function Browser({ request }: { request: Request }) {
   }, [])
 
   const offered = (e: FolderEntry) =>
-    !e.name.startsWith('.') &&
+    (hidden || !e.name.startsWith('.')) &&
     (e.kind === 'folder' || (request.kind === 'file' && (!request.extensions || request.extensions.some((x) => e.name.endsWith(`.${x}`)))))
   const entries = folder?.entries.filter(offered) ?? []
   const pickable = (e: FolderEntry) => e.kind === request.kind
@@ -129,8 +149,37 @@ function Browser({ request }: { request: Request }) {
     if (!pickable(e)) return
     setSelected((s) => (s.includes(e.path) ? s.filter((p) => p !== e.path) : request.many ? [...s, e.path] : [e.path]))
   }
+  const open = (e: FolderEntry) => (e.kind === 'folder' ? setAt(e.path) : settle([e.path]))
   // With nothing selected, a folder request takes the folder being looked at.
   const chosen = selected.length ? selected : request.kind === 'folder' && folder ? [folder.path] : []
+  const reading = at !== null && answered !== at
+
+  /**
+   * ↑/↓ move along the list, a single choice going with them; Enter opens or picks the entry they are on, as a double
+   * click does, or else takes what is chosen.
+   */
+  const listKey = (event: KeyEvent) => {
+    const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
+    if (step) {
+      event.preventDefault()
+      const next = Math.min(Math.max(active + step, 0), entries.length - 1)
+      const entry = entries[next]
+      setActive(next)
+      if (entry && !request.many && pickable(entry)) setSelected([entry.path])
+    } else if (event.key === 'Enter') {
+      event.preventDefault()
+      const entry = entries[active]
+      if (entry) open(entry)
+      else if (chosen.length) settle(chosen)
+    }
+  }
+
+  const pathKey = (event: KeyEvent<HTMLInputElement>) => {
+    if (event.key === 'Escape') setTyping(null)
+    if (event.key !== 'Enter' || !typing?.trim()) return
+    setAt(typing.trim())
+    setTyping(null)
+  }
 
   return (
     <div className="files" role="dialog" aria-label={request.title}>
@@ -145,31 +194,79 @@ function Browser({ request }: { request: Request }) {
           ))}
         </nav>
         <div className="files-main">
-          <div className="files-trail" ref={trail}>
-            {folder?.trail.map((p, i) => (
-              <button key={p.path} aria-current={i === folder.trail.length - 1} onClick={() => setAt(p.path)}>
-                {p.name}
-              </button>
-            ))}
+          <div className="files-path">
+            {typing === null ? (
+              <>
+                <div className="files-trail" ref={trail}>
+                  {folder?.trail.map((p, i) => (
+                    <button key={p.path} aria-current={i === folder.trail.length - 1} onClick={() => setAt(p.path)}>
+                      {p.name}
+                    </button>
+                  ))}
+                </div>
+                <IconButton label="输入路径" small onClick={() => setTyping(folder?.path ?? at ?? '')}>
+                  <Pencil />
+                </IconButton>
+              </>
+            ) : (
+              <input
+                className="files-typed"
+                aria-label="路径"
+                autoFocus
+                spellCheck={false}
+                value={typing}
+                onChange={(e) => setTyping(e.target.value)}
+                onKeyDown={pathKey}
+                onBlur={() => setTyping(null)}
+              />
+            )}
           </div>
-          <ul className="files-list" role="listbox" aria-multiselectable={request.many}>
-            {problem && <li className="files-problem">{problem}</li>}
-            {!problem && folder && entries.length === 0 && <li className="files-problem">这里没有可选的内容</li>}
-            {entries.map((e) => (
-              <li
-                key={e.path}
-                role="option"
-                aria-selected={selected.includes(e.path)}
-                className={`files-entry ${e.kind}${pickable(e) ? '' : ' passive'}`}
-                onClick={() => (e.kind === 'folder' && request.kind === 'file' ? setAt(e.path) : select(e))}
-                onDoubleClick={() => (e.kind === 'folder' ? setAt(e.path) : settle([e.path]))}
-              >
-                <span className="files-name">{e.name}</span>
-                <small>{e.kind === 'folder' ? '文件夹' : size(e.size ?? 0)}</small>
-              </li>
-            ))}
+          <ul
+            className="files-list"
+            role="listbox"
+            aria-multiselectable={request.many}
+            aria-busy={reading}
+            tabIndex={0}
+            autoFocus
+            onKeyDown={listKey}
+          >
+            {reading && <li className="files-problem">读取中…</li>}
+            {!reading && problem && <li className="files-problem">{problem}</li>}
+            {!reading && !problem && folder && entries.length === 0 && <li className="files-problem">这里没有可选的内容</li>}
+            {!reading &&
+              entries.map((e, i) => (
+                <li
+                  key={e.path}
+                  ref={
+                    i === active
+                      ? (row) => {
+                          row?.scrollIntoView({ block: 'nearest' })
+                        }
+                      : undefined
+                  }
+                  role="option"
+                  aria-selected={selected.includes(e.path)}
+                  className={`files-entry ${e.kind}${pickable(e) ? '' : ' passive'}${i === active ? ' active' : ''}`}
+                  onClick={() => (e.kind === 'folder' && request.kind === 'file' ? setAt(e.path) : select(e))}
+                  onDoubleClick={() => open(e)}
+                >
+                  <span className="files-name">{e.name}</span>
+                  <small>{e.kind === 'folder' ? '文件夹' : size(e.size ?? 0)}</small>
+                </li>
+              ))}
           </ul>
           <div className="files-foot">
+            <label className="files-hidden">
+              <Switch
+                checked={hidden}
+                label="显示隐藏项"
+                onChange={(on) => {
+                  setHidden(on)
+                  setActive(-1)
+                }}
+              />
+              显示隐藏项
+            </label>
             <span className="files-chosen">{chosen.length > 1 ? `已选 ${chosen.length} 项` : (chosen[0] ?? '')}</span>
             <button className="link quiet-link" onClick={() => settle([])}>
               取消

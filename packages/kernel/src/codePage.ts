@@ -9,13 +9,21 @@ main{width:100%;max-width:360px;padding:24px;box-sizing:border-box}h1{font-size:
 input,button{box-sizing:border-box;border:0;border-radius:8px;font:inherit;color:inherit}input{background:#1d1a16}
 .code{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-bottom:20px}.code input{height:56px;min-width:0;text-align:center;font-size:24px}
 label{display:block;font-size:13px;color:#a59f94}#name{width:100%;height:44px;padding:0 12px;margin:4px 0 20px}
-button{width:100%;height:44px;background:#e8e2d6;color:#0e0c0a;font-weight:600;cursor:pointer}.note{margin:16px 0 0;font-size:13px}.problem{margin:16px 0 0;color:#e89a84}`
+button{width:100%;height:44px;background:#e8e2d6;color:#0e0c0a;font-weight:600;cursor:pointer}.note{margin:16px 0 0;font-size:13px}.problem{margin:16px 0 0;color:#e89a84}
+button.quiet{background:#1d1a16;color:#e8e2d6;font-weight:400}`
 
-/** Moves between the code's boxes and spreads a pasted code over them. */
+/**
+ * Moves between the code's boxes, by typing, Backspace and ←/→, and spreads a pasted or filled-in code over them. A box
+ * is selected as it takes the focus, and a digit typed into a box that holds one takes its place even where the caret
+ * was put after it: the box's value would be both digits, which would spill the new one into the next box.
+ */
 const CODE_SCRIPT = `const boxes=[...document.querySelectorAll('.code input')];boxes.forEach((box,i)=>{
-box.addEventListener('input',()=>{const digits=box.value.replace(/\\D/g,'').slice(0,6-i);box.value='';
-[...digits].forEach((d,j)=>{boxes[i+j].value=d});if(digits)boxes[Math.min(i+digits.length,5)].focus()});
-box.addEventListener('keydown',(e)=>{if(e.key==='Backspace'&&!box.value&&i)boxes[i-1].focus()})})`
+box.addEventListener('focus',()=>box.select());
+box.addEventListener('input',(e)=>{const typed=e.inputType==='insertText'&&e.data?e.data:box.value;
+const digits=typed.replace(/\\D/g,'').slice(0,6-i);if(!digits){box.value=box.value.replace(/\\D/g,'').slice(0,1);return}
+[...digits].forEach((d,j)=>{boxes[i+j].value=d});boxes[Math.min(i+digits.length,5)].focus()});
+box.addEventListener('keydown',(e)=>{const to=e.key==='ArrowLeft'||(e.key==='Backspace'&&!box.value)?i-1:e.key==='ArrowRight'?i+1:-1;
+if(boxes[to]){e.preventDefault();boxes[to].focus()}})})`
 
 /** Names come from the owner and the people they invite; nothing they hold may become markup. */
 export const escape = (text: string) =>

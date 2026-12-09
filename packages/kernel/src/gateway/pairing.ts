@@ -153,6 +153,12 @@ export class Pairing {
     return { state: 'approved', token: join.device.token, account: join.account }
   }
 
+  /** Gives join `id` up, to the one holding its `secret`; a device approved for it and not yet claimed is signed out. */
+  cancel(id: string, secret: string): void {
+    const join = this.#joins.get(id)
+    if (join && timingSafeEqual(sha256(secret), join.secretHash)) this.#drop(join)
+  }
+
   /** Waits until join `id` is approved, rejected or lapses, then claims it; `signal` gives it up, the join with it. */
   async settled(id: string, secret: string, signal: AbortSignal): Promise<Claim> {
     const join = this.#joins.get(id)

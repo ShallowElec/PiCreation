@@ -30,9 +30,10 @@ export function Devices() {
     return () => stops.forEach((stop) => stop())
   }, [])
   if (!devices) return null
-  const remove = (id: string) => {
+  const remove = ({ id, current }: DeviceInfo) => {
     setRemoving(null)
-    void gateway['devices.remove'](id).catch(act.failed)
+    // This page's device is signed out with it: the server's root is where it signs in again.
+    void gateway['devices.remove'](id).then(() => current && location.assign('/'), act.failed)
   }
   return (
     <>
@@ -57,7 +58,7 @@ export function Devices() {
                 </div>
                 {removing === d.id ? (
                   <span className="links">
-                    <button className="link bad" onClick={() => remove(d.id)}>
+                    <button className="link bad" onClick={() => remove(d)}>
                       确认移除
                     </button>
                     <button className="link quiet-link" onClick={() => setRemoving(null)}>

@@ -56,15 +56,20 @@ it('checks the protocol and opens the event stream under the page’s base', asy
   expect([underBase(fetch.mock.calls[0]?.[0] ?? ''), underBase(streams[0] ?? '')]).toEqual(['/p/x/hello', '/p/x/events'])
 })
 
-it.each([
-  ['paused, and stops trying', { error: '这个项目已暂停：重新打开页面', code: 'paused' }, ['offline', 'paused'], 1],
-  ['lost, and tries again while the kernel starts', { error: '正在准备这个项目', code: 'unavailable' }, ['offline'], 2],
-])('when the event stream drops and the server answers %s', async (_, said, heard, streams) => {
+const STARTING = { error: '正在准备这个项目', code: 'unavailable' }
+
+/**
+ * A started page whose event stream dropped, after which the server answers every call `said` with `status`: the
+ * streams the page opened, by their listeners, and the connection states it told.
+ */
+async function dropped(status: number, said: object) {
   vi.resetModules()
   const bridge = await import('./bridge')
-  let dropped = false
-  const answer = () => (dropped ? Response.json(said, { status: 503 }) : Response.json({ protocol: PROTOCOL }))
-  vi.stubGlobal('fetch', () => Promise.resolve(answer()))
+  let down = false
+  // Signed out, the device still has `hello` answered by a desktop's kernel, which answers it to anyone.
+  const refused = (url: string) => down && (url !== 'hello' || status !== 401)
+  const answer = (url: string) => (refused(url) ? Response.json(said, { status }) : Response.json({ protocol: PROTOCOL }))
+  vi.stubGlobal('fetch', (url: string) => Promise.resolve(answer(url)))
   const opened: Record<string, () => void>[] = []
   vi.stubGlobal(
     'EventSource',
@@ -84,10 +89,29 @@ it.each([
   bridge.onConnection((state) => states.push(state))
   await bridge.start()
   vi.useFakeTimers()
-  dropped = true
+  down = true
   opened[0]?.['error']?.()
+  return { bridge, opened, states }
+}
+
+it.each([
+  ['paused, and stops trying', 503, { error: '这个项目已暂停：重新打开页面', code: 'paused' }, ['offline', 'paused'], 1],
+  ['lost, and tries again while the kernel starts', 503, STARTING, ['offline'], 2],
+  ['the device is signed out, and stops trying', 401, { error: '还没有登录', code: 'forbidden' }, ['offline', 'signedOut'], 1],
+])('when the event stream drops and the server answers %s', async (_, status, said, heard, streams) => {
+  const { opened, states } = await dropped(status, said)
   await vi.advanceTimersByTimeAsync(1000)
   expect([states, opened.length]).toEqual([heard, streams])
+})
+
+it('opens the dropped event stream again at once when asked to, not after the wait', async () => {
+  const { bridge, opened } = await dropped(503, STARTING)
+  // The answer to why it dropped comes before the wait starts.
+  await vi.advanceTimersByTimeAsync(0)
+  bridge.reconnect()
+  expect(opened.length).toBe(2)
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(opened.length).toBe(2)
 })
 
 it('asks for the event stream as a POST when the GET has not opened in 5 s, and hears its events', async () => {

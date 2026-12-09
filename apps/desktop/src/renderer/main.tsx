@@ -8,7 +8,8 @@ import { createRoot } from 'react-dom/client'
 import { Canvas } from './canvas/Canvas'
 import { Navigation } from './canvas/navigation'
 import { View } from './canvas/view'
-import { ConnectionNotice, ProjectClosed } from './chrome/ConnectionNotice'
+import { reconnect } from './bridge'
+import { ConnectionNotice, ProjectClosed, SignedOut, StartFailed } from './chrome/ConnectionNotice'
 import { Corners } from './chrome/Corners'
 import { FileBrowser } from './chrome/FileBrowser'
 import { motionOff, setMotion } from './motion'
@@ -26,6 +27,8 @@ function App({ store }: { store: Store }) {
   const paused = useStore(store, (s) => s.paused)
   const server = useStore(store, (s) => s.server !== undefined)
   const closed = useStore(store, (s) => s.closed)
+  const signedOut = useStore(store, (s) => s.signedOut)
+  if (signedOut) return <SignedOut />
   if (closed !== null) return <ProjectClosed reason={closed} />
   return (
     <OnServer value={server}>
@@ -34,7 +37,7 @@ function App({ store }: { store: Store }) {
       </Stage>
       <Corners store={store} view={view} navigation={navigation} />
       <FileBrowser />
-      <ConnectionNotice online={online} paused={paused} />
+      <ConnectionNotice online={online} paused={paused} reconnect={reconnect} />
       <Tips />
     </OnServer>
   )
@@ -47,7 +50,7 @@ const root = document.getElementById('root')
 if (!root) throw new Error('index.html has no #root element')
 const store = await connect().catch((error: unknown) => {
   // Nothing to show without the kernel; the page says why instead of staying blank.
-  root.textContent = error instanceof Error ? error.message : String(error)
+  createRoot(root).render(<StartFailed reason={error instanceof Error ? error.message : String(error)} />)
   throw error
 })
 let updating = ''

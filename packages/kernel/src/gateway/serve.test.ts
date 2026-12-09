@@ -779,6 +779,23 @@ describe("a server's members and their devices", () => {
     expect(token === undefined ? [] : [(await get(url, '/', `picreation=${token}`)).status]).toEqual(statuses)
   })
 
+  it('gives a waiting join up on 取消, forgetting its cookie and back at the page that takes the code', async () => {
+    const { url, cookie } = await signedInOwner()
+    const { waiting } = await joining(url, cookie)
+    const cancelled = await fetch(new URL('/join?cancel', url), {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { cookie: waiting, origin: new URL(url).origin },
+    })
+    expect([cancelled.status, cancelled.headers.get('location'), cancelled.headers.get('set-cookie')]).toEqual([
+      303,
+      '/join',
+      expect.stringMatching(/^picreation-join=; .*Max-Age=0$/),
+    ])
+    // Kept by a browser that did not let it go, the cookie waits for nothing.
+    expect(await (await get(url, '/join', waiting)).text()).toContain('请求加入')
+  })
+
   it('signs a join in only for the secret its browser holds, not for its code typed again', async () => {
     const { url, cookie } = await signedInOwner()
     const { code, waiting, join } = await joining(url, cookie)

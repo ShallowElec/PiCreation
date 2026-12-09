@@ -7,7 +7,7 @@ import { Devices } from './Devices'
 /** The gateway's event stream: `reopen` tells its listeners that it connected again. */
 const stream = vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {} })
-  vi.stubGlobal('location', { origin: 'https://gpu.example' })
+  vi.stubGlobal('location', { origin: 'https://gpu.example', assign: vi.fn() })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const opened = new Set<() => void>()
   vi.stubGlobal(
@@ -44,6 +44,21 @@ it('signs a device out only once its removal is confirmed', async () => {
   expect(remove).not.toHaveBeenCalled()
   await page.click('确认移除')
   expect(remove).toHaveBeenCalledExactlyOnceWith('d1')
+})
+
+it.each([
+  ['this page’s own device goes to the server’s root, where it signs in again', { current: true as const }, [['/']]],
+  ['another device leaves the page where it is', {}, []],
+])('removing %s', async (_, which, went) => {
+  vi.mocked(location.assign).mockClear()
+  vi.spyOn(gateway, 'devices.list').mockResolvedValue([device('d1', '笔记本', which), device('d2', '平板')])
+  vi.spyOn(gateway, 'devices.remove').mockResolvedValue(undefined)
+  const page = mount(<Devices />)
+  await page.settle()
+  await page.click('移除')
+  await page.click('确认移除')
+  await page.settle()
+  expect(vi.mocked(location.assign).mock.calls).toEqual(went)
 })
 
 it('shows a new code with where to type it', async () => {
