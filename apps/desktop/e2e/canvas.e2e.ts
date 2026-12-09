@@ -1617,7 +1617,7 @@ test('a recipe made with a second model too lands as two pictures, which compare
     await window.keyboard.type('雾中灯塔')
     const card = window.locator('.draft-card')
     await card.locator(`[data-tip="${DRAFT_MORE}"]`).click()
-    await window.getByRole('menuitemcheckbox', { name: '同时用 MOSS-Image Base · 高 生成' }).click()
+    await window.getByRole('menuitemcheckbox', { name: '同时用 MOSS-Image Base 高 生成' }).click()
     await window.keyboard.press('Escape')
     await expect(card.locator(`[data-tip="${DRAFT_MORE}"]`)).toHaveText('对比 1')
     await card.getByRole('button', { name: '生成', exact: true }).click()
@@ -1677,7 +1677,7 @@ test('the run shortcut makes a picture with the models picked in its bar too', a
     await makePicture(window, [0.3, 0.15], '海边的灯塔')
     await expect(node(window, '海边的灯塔')).toBeVisible()
     await inspectorOf(window).locator(`[data-tip="${COMPARE}"]`).click()
-    await window.getByRole('menuitemcheckbox', { name: '同时用 MOSS-Image Base · 高 生成' }).click()
+    await window.getByRole('menuitemcheckbox', { name: '同时用 MOSS-Image Base 高 生成' }).click()
     await window.keyboard.press('Escape')
     await window.keyboard.press('Control+Enter')
     await expect(window.getByRole('dialog', { name: '对比' }).locator('.compare-slot')).toHaveCount(2, TWO_RUNS)
@@ -1704,7 +1704,7 @@ test('a 2 × 2 sweep of CFG and seed lands as a frame of four pictures named by 
     await expect(window.locator('.frame .frame-name')).toHaveText('参数网格：CFG × 种子')
     await expect(window.locator('.node')).toHaveCount(5)
     // Runs go one at a time, so the last of four lands after about four fake runs.
-    for (const name of ['CFG 3 · 种子 1', 'CFG 5 · 种子 1', 'CFG 3 · 种子 2', 'CFG 5 · 种子 2'])
+    for (const name of ['CFG 3 种子 1', 'CFG 5 种子 1', 'CFG 3 种子 2', 'CFG 5 种子 2'])
       await expect(node(window, name)).toBeVisible({ timeout: 20_000 })
   } finally {
     await app.close()

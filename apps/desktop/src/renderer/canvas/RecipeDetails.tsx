@@ -1,6 +1,6 @@
 /**
- * A picture's settings beyond its card, as the inspector (Inspector.tsx) shows them in its sections: sampling, LoRA,
- * model and inputs, each by the part of the recipe it sets, then the detail sections the contributions index lists,
+ * A picture's settings beyond its card, as the inspector (Inspector.tsx) shows them in its sections: sampling, LoRA
+ * and inputs, each by the part of the recipe it sets, then the detail sections the contributions index lists,
  * such as the read-only 流程, drawn by the page or by the plugin that declares them.
  */
 import { useMemo, useState, type ReactNode } from 'react'
@@ -8,9 +8,7 @@ import type { ControlChoice } from '@picreation/plugin-api'
 import { thumbUrl, type Contribution } from '@picreation/kernel/shared/api'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
 import {
-  canMake,
   currentResult,
-  fitChange,
   inputEdges,
   offersFor,
   PROMPT,
@@ -22,11 +20,11 @@ import {
 import { addTriggers, droppedTriggers, dropTriggers, loraTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
 import { CancelButton, Text as TextGlyph } from '../icons'
-import { byFamily, loraName, tierName } from '../labels'
+import { byFamily, familyName, loraName } from '../labels'
 import { PluginMount } from '../plugins/PluginMount'
 import { useWhenContext, visible } from '../registry'
 import { useStore, type Store } from '../store'
-import { Chip, Choice, Field, MenuItem, Slider } from './controls'
+import { Chip, Choice, Field, MenuItem, NameChip, Slider } from './controls'
 import { hueOf, RoleItems, RoleTag } from './EdgeChip'
 import { PipelineView } from './PipelineView'
 import { portName } from './wires'
@@ -60,8 +58,9 @@ export function SectionBody({ store, id, entry }: { store: Store; id: string; en
 const fixed = (digits: number) => (v: number) => v.toFixed(digits)
 
 /**
- * The settings of picture `id`'s own parts of the recipe, by index (1 sampling, 2 LoRA, 3 model, 4 inputs; 0, the
- * picture itself, has none), and its VAE field, which the model section holds too; null for a picture without a recipe.
+ * The settings of picture `id`'s own parts of the recipe, by index (1 sampling, 2 LoRA, 4 inputs; 0, the picture
+ * itself, and 3, the model, whose chips are its card's, have none), and its VAE field, which the inspector's 模型
+ * section holds; null for a picture without a recipe.
  */
 export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]; vae: ReactNode } | null {
   const doc = useStore(store, (s) => s.doc)
@@ -104,7 +103,10 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
         value={recipe.vae}
         options={[
           { value: '', label: '模型自带' },
-          ...vaes.shown.map(({ choice: v, other }) => ({ value: v.id, label: other ? `${v.name} · ${OTHER_FAMILY}` : v.name })),
+          ...vaes.shown.map(({ choice: v, other }) => ({
+            value: v.id,
+            label: <NameChip name={v.name} chip={familyChip(v.family, other)} />,
+          })),
         ]}
         onChange={(vae) => set({ vae })}
       />
@@ -118,14 +120,14 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
       <Field label="采样器">
         <Choice
           value={recipe.sampler}
-          options={offers.samplers.map((s) => ({ value: s, label: s }))}
+          options={keeping(offers.samplers, recipe.sampler).map((s) => ({ value: s, label: s }))}
           onChange={(sampler) => set({ sampler })}
         />
       </Field>
       <Field label="调度器">
         <Choice
           value={recipe.scheduler}
-          options={offers.schedulers.map((s) => ({ value: s, label: s }))}
+          options={keeping(offers.schedulers, recipe.scheduler).map((s) => ({ value: s, label: s }))}
           onChange={(scheduler) => set({ scheduler })}
         />
       </Field>
@@ -175,8 +177,7 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
                       close()
                     }}
                   >
-                    {l.name}
-                    {other && <span className="quiet-inline">{OTHER_FAMILY}</span>}
+                    <NameChip name={l.name} chip={familyChip(l.family, other)} />
                   </MenuItem>
                 ))
               }
@@ -186,25 +187,14 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
         </div>
       )}
     </>,
+    null,
     <>
-      <Field label="模型">
-        <Choice
-          value={recipe.model}
-          options={backend.models.filter((m) => canMake(backend, m.id, recipe.output)).map((m) => ({ value: m.id, label: m.name }))}
-          onChange={(model) => set(fitChange(recipe, { model }, backend))}
-        />
-      </Field>
-      <Field label="质量">
-        <Choice
-          value={recipe.tier}
-          options={(backend.models.find((m) => m.id === recipe.model)?.tiers ?? []).map((t) => ({ value: t, label: tierName(t) }))}
-          onChange={(tier) => set({ tier })}
-        />
-      </Field>
-      {vae}
-    </>,
-    <>
-      {inputs.length === 0 && !text && <p className="quiet">无输入。把其他图片的输出点拖到这里，作为参考、底图或构图。</p>}
+      {inputs.length === 0 && !text && (
+        <div className="inspector-empty">
+          <b>没有输入</b>
+          <span>从其他图片的输出点连线到这张图。</span>
+        </div>
+      )}
       {/* The text it takes its description from is one of its inputs, as its focus view shows it. */}
       {text && (
         <div className="input-row">
@@ -254,8 +244,15 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
   return { bodies, vae }
 }
 
-/** Marks a choice made for another base model than the recipe's model, once 显示全部 lists it. */
-const OTHER_FAMILY = '不同基础模型'
+/** The chip of a choice made for another base model than the recipe's model, once 显示全部 lists it: which one. */
+const familyChip = (family: string | undefined, other: boolean): string | undefined => (other && family ? familyName(family) : undefined)
+
+/**
+ * The values a picker of the recipe's sampler or scheduler offers: those its model's backend does, and the recipe's
+ * own, which a model no backend offers, as one not installed, still runs with once it is, so the field shows it.
+ */
+const keeping = (offered: readonly string[], value: string): string[] =>
+  value && !offered.includes(value) ? [...offered, value] : [...offered]
 
 /** Lists the choices made for other base models too, or hides them again; only there while a picker hides some. */
 function ShowAll({ others, all, onChange }: { others: number; all: boolean; onChange(all: boolean): void }) {
@@ -302,7 +299,10 @@ function ControlFields({
         <Field label="ControlNet">
           <Choice
             value={adapter?.id ?? ''}
-            options={listed.shown.map(({ choice: c, other }) => ({ value: c.id, label: other ? `${c.name} · ${OTHER_FAMILY}` : c.name }))}
+            options={listed.shown.map(({ choice: c, other }) => ({
+              value: c.id,
+              label: <NameChip name={c.name} chip={familyChip(c.family, other)} />,
+            }))}
             onChange={(id) => change({ adapter: id, kind: controls.find((c) => c.id === id)?.kinds[0] ?? recipe.control.kind })}
           />
           <ShowAll others={listed.others} all={all} onChange={onAll} />

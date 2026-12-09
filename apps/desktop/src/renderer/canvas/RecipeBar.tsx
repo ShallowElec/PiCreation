@@ -27,12 +27,11 @@ import * as act from '../actions'
 import { api } from '../bridge'
 import { useMachines } from '../chrome/settings/Machines'
 import { PLUGIN_STATE } from '../chrome/settings/Plugins'
-import { modelName, priceText, runSeconds, tierName } from '../labels'
+import { modelName, pickTier, priceText, runSeconds, tierName } from '../labels'
 import { placeAt } from '../places/places'
 import { holds, useStore, type State, type Store } from '../store'
 import { Stat, Unavailable } from '../ui/labels'
-import { Meter } from '../ui/meters'
-import { Chip, MenuItem, NumberField } from './controls'
+import { Chip, MenuItem, NameChip, NumberField } from './controls'
 import { type ModelCheck } from './hooks/useCheck'
 import { CatalogInstall } from './MissingNode'
 import { placeName, runBlocker } from './ModelPicker'
@@ -188,7 +187,7 @@ export function CompareMenu({
           disabled={!!blocker}
           onClick={() => toggle({ model: m.id, tier })}
         >
-          {name}
+          <NameChip name={m.name} chip={pickTier(backend, { model: m.id, tier })} />
           <span className="menu-check">{added ? '✓' : '+'}</span>
         </button>,
       ]
@@ -584,12 +583,10 @@ export function checked(checks: ModelCheck[] | null, count: number): Estimated |
   }
 }
 
-/** A minute fills the time bar: most pictures take less, so the bar tells a quick run from a slow one at a glance. */
-const BAR_SECONDS = 60
-
 /**
- * What a run takes and costs, in the inspector's foot: the time as its value over a bar, and the cost, or 免费 when
- * the run is `free`; each only when known.
+ * What a run takes and costs, in the inspector's foot: the time and the cost, or 免费 when the run is `free`, each a
+ * label over its value and only when known. The time has no bar: no length of run is full, so a bar would have no
+ * scale to read it by.
  */
 export function Estimate({ estimate, free }: { estimate: Estimated | null; free: boolean }) {
   if (!estimate) return null
@@ -598,7 +595,9 @@ export function Estimate({ estimate, free }: { estimate: Estimated | null; free:
   return (
     <span className="run-estimate">
       {seconds !== undefined && (
-        <Meter value={seconds} max={BAR_SECONDS} label="预计用时" valueText={`约 ${Math.max(1, Math.round(seconds))} 秒`} />
+        <Stat label="预计用时" mono>
+          约 {Math.max(1, Math.round(seconds))} 秒
+        </Stat>
       )}
       {costs.length > 0 ? (
         <Stat label="预计花费" mono>

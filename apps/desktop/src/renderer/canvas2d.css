@@ -1922,6 +1922,43 @@ body,
 
 .inspector-fields .chip-wrap {
   align-self: flex-start;
+  max-width: 100%;
+}
+
+/* A chip that opens a menu reads as the card's do: its icon, its value cut short at the panel's edge, then ⌄. */
+.inspector-fields .chip:has(> .card2d-value) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.inspector-fields .chip:has(> .card2d-value) svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--sr-t3);
+}
+
+.inspector-fields .chip.warn svg {
+  color: inherit;
+}
+
+/* An empty section: what is missing, then in a quiet line how to add it. */
+.inspector-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.inspector-empty b {
+  color: var(--sr-t2);
+  font-weight: 500;
+}
+
+.inspector-empty span {
+  color: var(--sr-t4);
 }
 
 .inspector-foot {
@@ -1989,10 +2026,21 @@ body,
   gap: 10px 16px;
 }
 
-/* The inspector is narrower than the strip of a card's eight newest results with 全部: it wraps rather than scrolls sideways. */
+/*
+ * The inspector is narrower than the strip of a card's eight newest results with 全部: the thumbnails narrow to keep
+ * them and 全部 on one row, rather than 全部 dropping to a row of its own or the strip scrolling sideways.
+ */
 .inspector .card2d-strip {
-  flex-wrap: wrap;
   padding: 0;
+}
+
+.inspector .card2d-strip button {
+  flex: 0 1 40px;
+  min-width: 16px;
+}
+
+.inspector .card2d-strip .card2d-all {
+  flex: none;
 }
 
 .inspector-use {

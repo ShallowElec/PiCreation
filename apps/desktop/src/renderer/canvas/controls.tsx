@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { isEnter } from '../keys'
 import { place, Popover, type Box, type Placement, type Size } from '../popover'
+import { Chip as Tag } from '../ui/labels'
 
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -348,6 +349,17 @@ export function MenuAction({
     </button>
   )
 }
+
+/**
+ * A choice's name with one fact about it after it as a chip, such as a model's 质量 or the base model a LoRA is made
+ * for: a fact of its own, not words run on into the name.
+ */
+export const NameChip = ({ name, chip }: { name: string; chip: string | undefined }) => (
+  <span className="menu-action-name">
+    {name}
+    {chip && <Tag>{chip}</Tag>}
+  </span>
+)
 
 /** One choice in a chip's menu; `disabled` with `title` saying why. */
 export function MenuItem({

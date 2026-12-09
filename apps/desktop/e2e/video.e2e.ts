@@ -196,7 +196,7 @@ test('weighs a video made with a second priced model against the budget as a who
     await draft.locator(`[data-tip="${MORE}"]`).click()
     await window.getByRole('menuitemradio', { name: '视频' }).click()
     await draft.locator(`[data-tip="${MORE}"]`).click()
-    await window.getByRole('menuitemcheckbox', { name: '同时用 演示视频 · 极速 生成' }).click()
+    await window.getByRole('menuitemcheckbox', { name: '同时用 演示视频 极速 生成' }).click()
     await window.keyboard.press('Escape')
     await draft.locator('.card2d-field').click()
     await window.keyboard.type('海浪')

@@ -7,9 +7,15 @@ import { modelTitle as titleOf, type LibraryEntry } from '@picreation/kernel/sha
 const tiers: Record<string, string> = { reference: '最高', high: '高', medium: '标准', low: '极速', turbo: '极速', standard: '标准' }
 export const tierName = (tier: string): string => tiers[tier] ?? tier
 
+/** The 质量 a pick of a model is at, as its chip says it; none for a model with one tier, or one no backend offers. */
+export function pickTier(backend: Pick<BackendInfo, 'models'>, pick: Pick<Recipe, 'model' | 'tier'>): string | undefined {
+  const m = backend.models.find((x) => x.id === pick.model)
+  return m && m.tiers.length > 1 ? tierName(pick.tier) : undefined
+}
+
 /**
- * A model at a tier as the user reads it, `MOSS-Image SFT · 高`, named as `modelTitle` names it; a model with one tier,
- * or one no backend offers, needs no tier.
+ * A model at a tier in words, for a picture's name or a sentence, which hold no chips: `MOSS-Image SFT 高`, named as
+ * `modelTitle` names it, with its tier where `pickTier` gives one. A menu shows the tier as a chip of its own instead.
  */
 export function modelName(
   backend: Pick<BackendInfo, 'models'>,
@@ -17,8 +23,8 @@ export function modelName(
   pick: Pick<Recipe, 'model' | 'tier' | 'refs'>,
 ): string {
   const name = modelTitle(backend, library, pick)
-  const m = backend.models.find((x) => x.id === pick.model)
-  return m && m.tiers.length > 1 ? `${name} · ${tierName(pick.tier)}` : name
+  const tier = pickTier(backend, pick)
+  return tier ? `${name} ${tier}` : name
 }
 
 /** What a recipe's model is called wherever the canvas names it (`modelTitle` of the kernel's), or 选择模型 without one. */

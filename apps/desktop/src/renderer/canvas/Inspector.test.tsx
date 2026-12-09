@@ -10,6 +10,7 @@ import { Inspector, type Inspected } from './Inspector'
 import { NodesLayer, type Picture } from './layers/NodesLayer'
 import { CardTiers } from './lod'
 import { PictureTools } from './SelectionToolbar'
+import { SweepFields } from './SweepFields'
 import { View } from './view'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
@@ -157,16 +158,28 @@ it('the foot says what a run takes while the run button is on the card', async (
 it.each([
   ['as free on this machine', {}, true],
   ['with no price where a platform runs it and names none', { cloud: true }, false],
-])('the foot shows a run’s time over a bar, and its cost %s', async (_, place, free) => {
+])('the foot shows a run’s time as a label over its value, with no bar to read it by, and its cost %s', async (_, place, free) => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 15 })
   const info = { ...offered, backends: [{ ...offered.backends[0], ...place }] } as BackendInfo
   const { page } = selectedCard(info)
   await page.settle()
   await page.settle(() => vi.advanceTimersByTime(400))
-  const bar = page.tagged('span').find((a) => a.role === 'meter')
-  expect({ bar: bar && [bar['aria-label'], bar['aria-valuenow']], free: page.text().includes('预计花费免费') }).toEqual({
-    bar: ['预计用时', 25],
-    free,
+  expect({
+    time: page.text().includes('预计用时约 15 秒'),
+    bar: page.tagged('span').some((a) => a.role === 'meter'),
+    free: page.text().includes('预计花费免费'),
+  }).toEqual({ time: true, bar: false, free })
+})
+
+it('the foot shows no part of an estimate until the run’s check answers, then its time and its cost together', async () => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 15 })
+  const { page } = selectedCard(offered)
+  await page.settle()
+  const before = page.text().includes('预计')
+  await page.settle(() => vi.advanceTimersByTime(400))
+  expect({ before, after: page.text().includes('预计用时约 15 秒') && page.text().includes('预计花费免费') }).toEqual({
+    before: false,
+    after: true,
   })
 })
 
@@ -681,4 +694,43 @@ it('a plugin turned off keeps its values in the recipe, shown as missing with it
     true,
     false,
   ])
+})
+
+it('采样 shows the recipe’s sampler and scheduler for a model no backend here offers, as one not installed', async () => {
+  const recipe = made({ model: 'sdxl', sampler: 'dpmpp_2m', scheduler: 'karras' })
+  const page = mount(inspector(storeWith([picture('n1', recipe)], [], offered), { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  expect(['dpmpp_2m', 'karras'].filter((value) => page.said().includes(value))).toEqual(['dpmpp_2m', 'karras'])
+})
+
+it('参数网格’s model menu lists each model once, however many places offer it, its 质量 a chip, the picture’s own checked', async () => {
+  const model = (id: string, name: string, tiers: string[], backend: string) => ({
+    id,
+    name,
+    tiers,
+    capabilities: ['text-to-image'],
+    backend,
+  })
+  const info = {
+    models: [
+      model('sft', 'MOSS-Image SFT', ['reference', 'high'], 'a'),
+      model('sft', 'MOSS-Image SFT', ['reference', 'high'], 'b'),
+      model('kontext', 'FLUX.1 Kontext', [''], 'b'),
+      model('kontext', 'FLUX.1 Kontext', [''], 'c'),
+    ],
+    backends: ['a', 'b', 'c'].map((id) => ({ id, name: id, ready: true, offers })),
+    runsOn: {},
+  } as unknown as BackendInfo
+  const recipe = made({ model: 'sft', tier: 'high' })
+  const store = storeWith([picture('n1', recipe)], [], info)
+  const page = mount(<SweepFields store={store} id="n1" recipe={recipe} backend={info} roles={[]} create={none} />)
+  await page.settle()
+  await page.click('CFG')
+  await page.click('模型')
+  await page.click('1 个模型')
+  const rows = page.tagged('button').flatMap((b) => (b.role === 'menuitemcheckbox' ? [String(b['aria-checked'])] : []))
+  expect({ rows, said: page.said().filter((name) => /SFT|Kontext/.test(name)) }).toEqual({
+    rows: ['true', 'false'],
+    said: ['MOSS-Image SFT高✓', 'FLUX.1 Kontext+'],
+  })
 })
