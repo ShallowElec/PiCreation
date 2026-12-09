@@ -1,10 +1,10 @@
 /**
  * Large-file downloads that survive a dropped connection, a quit app or a power cut: the file is fetched in Range
- * chunks, a few at a time, into `<target>.part`, and the chunks already written are listed in `<target>.part.json`, so
- * a new attempt fetches only what is missing. Every source must serve the same bytes (mirrors of one file); a route
- * picks the source of each request and learns from how it went, and a request that fails is tried again from the
- * source it picks next. The finished file is checked against its SHA-256 before it takes its name. Run by
- * the kernel's Net service, for the download queue and for plugins' `context.net.download`.
+ * chunks, a few at a time, into `<target>.part`; the chunks already written, and how far each one under way got, are
+ * listed in `<target>.part.json`, so a new attempt fetches only what is missing. Every source must serve the same bytes
+ * (mirrors of one file); a route picks the source of each request and learns from how it went, and a request that
+ * fails is tried again from the source it picks next. The finished file is checked against its SHA-256 before it takes
+ * its name. Run by the kernel's Net service, for the download queue and for plugins' `context.net.download`.
  */
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
@@ -79,6 +79,8 @@ interface Progress {
   chunk: number
   sha256?: string
   done: number[]
+  /** By chunk index: how many bytes from its start a chunk not done has written, so a pause or a break loses none. */
+  partial?: Record<string, number>
 }
 
 class HttpError extends Error {
@@ -346,15 +348,33 @@ async function chunked(
   const count = Math.ceil(file.size / chunk)
   const done = new Set(progress.done.filter((i) => i >= 0 && i < count))
   const length = (i: number) => Math.min(chunk, file.size - i * chunk)
-  let bytes = [...done].reduce((sum, i) => sum + length(i), 0)
+  const got = new Map(
+    Object.entries((resumes && kept.partial) || {})
+      .map(([i, n]) => [Number(i), n] as const)
+      .filter(([i, n]) => !done.has(i) && i >= 0 && i < count && n > 0 && n < length(i)),
+  )
+  let bytes = [...done].reduce((sum, i) => sum + length(i), 0) + [...got.values()].reduce((a, b) => a + b, 0)
   received(bytes)
   const delivered = new Map<Source, number>()
+  // Saves run one after another, so two workers finishing chunks at once cannot interleave their writes; one that
+  // failed fails its caller and does not stop the next.
+  let saving = Promise.resolve()
+  const save = () => {
+    progress.done = [...done]
+    progress.partial = Object.fromEntries(got)
+    const text = JSON.stringify(progress)
+    const write = () => writeFile(map, text)
+    saving = saving.then(write, write)
+    return saving
+  }
   const handle = await open(part, resumes ? 'r+' : 'w+')
+  const workers: Promise<void>[] = []
   try {
     const queue = Array.from({ length: count }, (_, i) => i).filter((i) => !done.has(i))
     const fetchChunk = (i: number, source: Source) => {
-      const start = i * chunk
-      const end = start + length(i) - 1
+      // A chunk an attempt broke off goes on from the bytes it wrote: every source serves the same bytes.
+      const start = i * chunk + (got.get(i) ?? 0)
+      const end = i * chunk + length(i) - 1
       return get(source, route, signal, { range: `bytes=${start}-${end}` }, async (response, counted) => {
         // A server may answer a range that covers the whole file with the whole file.
         const whole = response.status === 200 && start === 0 && end === file.size - 1
@@ -363,22 +383,22 @@ async function chunked(
           throw new HttpError(response.status)
         }
         let at = start
-        try {
-          for await (const piece of response.body) {
-            if (at + piece.byteLength > end + 1) throw new Error('下载源返回的数据有误：换源重试')
-            await handle.write(piece, 0, piece.byteLength, at)
-            at += piece.byteLength
-            bytes += piece.byteLength
-            counted(piece.byteLength)
-            received(bytes)
-            await options.throttle?.(piece.byteLength)
+        for await (const piece of response.body) {
+          if (at + piece.byteLength > end + 1) {
+            // A source that sends more than it was asked for may have sent wrong bytes before; the chunk starts over.
+            bytes -= at - i * chunk
+            got.delete(i)
+            throw new Error('下载源返回的数据有误：换源重试')
           }
-          if (at !== end + 1) throw new Error('连接中断：重试即可继续下载')
-        } catch (error) {
-          // The chunk is fetched again whole, so what it got so far no longer counts.
-          bytes -= at - start
-          throw error
+          await handle.write(piece, 0, piece.byteLength, at)
+          at += piece.byteLength
+          got.set(i, at - i * chunk)
+          bytes += piece.byteLength
+          counted(piece.byteLength)
+          received(bytes)
+          await options.throttle?.(piece.byteLength)
         }
+        if (at !== end + 1) throw new Error('连接中断：重试即可继续下载')
       })
     }
     // A source that lacks the file stays out for the rest of this download; every source gets two goes at a chunk.
@@ -406,12 +426,17 @@ async function chunked(
           }
         }
         done.add(i)
-        progress.done = [...done]
-        await writeFile(map, JSON.stringify(progress))
+        got.delete(i)
+        await save()
       }
     }
-    await Promise.all(Array.from({ length: Math.min(PARALLEL, queue.length) }, worker))
+    workers.push(...Array.from({ length: Math.min(PARALLEL, queue.length) }, worker))
+    await Promise.all(workers)
   } finally {
+    // Once every worker has stopped writing, what the chunks under way got is listed with the rest: a pause, a quit or
+    // a failure keeps every byte that came, and the next attempt goes on from there.
+    await Promise.allSettled(workers)
+    await save()
     await handle.close()
   }
   return delivered

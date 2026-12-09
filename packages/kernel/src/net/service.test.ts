@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -10,7 +10,7 @@ import type { NetSettings, UpstreamStatus } from '../shared/models'
 import { DEFAULT_NET } from '../shared/prefs'
 import { Health } from './health'
 import { compile, type MirrorRules, type MirrorSettings } from './mirrors'
-import { Net, type NetDeps } from './service'
+import { Net, type NetDeps, type Progress } from './service'
 
 const content = Buffer.from('0123456789abcdefghijklmnopqrstuvwxyz')
 const sha256 = createHash('sha256').update(content).digest('hex')
@@ -19,10 +19,13 @@ let server: Server
 let base: string
 /** Each request: its path and its Authorization header. */
 let seen: { url: string; auth?: string }[] = []
+/** While set, the mirror answers no chunk after the first. */
+let stall = false
 
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-net-'))
   seen = []
+  stall = false
   // `<path>` is the origin, `/mirror/<path>` its mirror; the origin's metadata is down, the mirror's answers. A request
   // without a range asks whether a file is there: all are but those named missing.
   server = createServer((request, response) => {
@@ -39,6 +42,7 @@ beforeEach(async () => {
       return
     }
     const [, start, end] = /bytes=(\d+)-(\d+)/.exec(request.headers.range ?? '')!.map(Number) as [number, number, number]
+    if (stall && start > 0 && url.startsWith('/mirror/')) return
     response.writeHead(206, { 'content-range': `bytes ${start}-${end}/${content.length}` })
     response.end(content.subarray(start, end + 1))
   })
@@ -122,6 +126,39 @@ describe('Net', () => {
     await fetchTo(service, 'a')
     await fetchTo(service, 'b')
     expect(Math.max(...waits)).toBe(2000)
+  })
+
+  it('leaves the time to connect out of a resumed download’s speed', async () => {
+    let clock = 0
+    const speeds: number[] = []
+    const target = join(dir, 'a')
+    await writeFile(`${target}.part`, content.subarray(0, 24))
+    await writeFile(`${target}.part.json`, JSON.stringify({ size: content.length, chunk: 8, sha256, done: [0, 1, 2] }))
+    const told = (p: Progress) => {
+      if (p.bytesPerSecond !== undefined) speeds.push(p.bytesPerSecond)
+      // The bytes on disk are told at once; connecting then takes 20 s, and each piece after it comes a second apart.
+      clock += speeds.length || p.bytes > 24 ? 1000 : 20_000
+    }
+    const request = { urls: [`${base}/a`], target, size: content.length, sha256 }
+    await net({ mirrors: 'off' }, { now: () => clock }).download(request, new AbortController().signal, told, { chunk: 8 })
+    expect(speeds.length).toBeGreaterThan(0)
+    expect(Math.min(...speeds)).toBeGreaterThanOrEqual(4)
+  })
+
+  it('names as current the source a download under way comes from, though a new measure would start one elsewhere', async () => {
+    stall = true
+    const health = measured({ m: 2 })
+    const service = net({}, { health })
+    const stop = new AbortController()
+    let source: string | undefined
+    const request = { urls: [`${base}/a`], target: join(dir, 'a'), size: content.length, sha256 }
+    const under = service.download(request, stop.signal, (p) => (source = p.source?.id), { chunk: 8 })
+    await expect.poll(() => source).toBe('m')
+    health.report({ source: { url: `${base}/`, via: new URL(base).host }, ok: true, bytes: 10 * MiB, ms: 1000 })
+    expect(service.status()[0]?.current).toBe('m')
+    stop.abort()
+    await expect(under).rejects.toThrow()
+    expect(service.status()[0]?.current).toBe('origin')
   })
 })
 
