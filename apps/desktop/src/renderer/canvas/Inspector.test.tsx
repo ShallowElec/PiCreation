@@ -1,11 +1,12 @@
 import type { BackendInfo, Contribution, Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, nodeRect, PROMPT, readImage, type Recipe } from '@picreation/kernel/shared/image'
 import { TEXT } from '@picreation/kernel/shared/text'
+import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { placeAt } from '../places/places'
-import { Store } from '../store'
+import { keepFolds, Store } from '../store'
 import { chooseModel } from './CardControls'
 import { FocusScene, useFocusView } from './FocusScene'
 import { Inspector, type Inspected } from './Inspector'
@@ -835,4 +836,126 @@ it('参数网格’s model menu lists each model once, however many places offer
     rows: ['true', 'false'],
     said: ['MOSS-Image SFT高✓', 'FLUX.1 Kontext+'],
   })
+})
+
+/** Model `m` of backend 本机, which offers it the LoRAs `loras`. */
+const offering = (loras: { id: string; name: string }[]) =>
+  ({ ...three, backends: [{ id: 'a', name: '本机', ready: true, offers: { ...offers, loras } }] }) as unknown as BackendInfo
+
+it.each([
+  ['not for a model offered none, in a recipe that uses none', [], [], false],
+  ['for a model offered one', [{ id: 'film', name: '胶片' }], [], true],
+  ['for a recipe that uses one its model is not offered', [], [{ id: 'film', strength: 0.8 }], true],
+])('the inspector has a LoRA section only where it applies: %s', async (_, loras, used, shown) => {
+  const store = storeWith([picture('n1', made({ loras: used }))], [], offering(loras))
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  expect(page.said().includes('LoRA')).toBe(shown)
+})
+
+it('结果 shows how the current result was made, each a label over its value: its seed, its time and its cost', async () => {
+  const result = (seed: number, ms: number, amount: number) => ({
+    asset: `${String(seed % 10).repeat(64)}.png`,
+    width: 4,
+    height: 3,
+    made: { recipe: made(), inputs: [], seed, ms, cost: { amount, currency: 'USD' } },
+  })
+  const node = picture('n1')
+  const params = { ...node.params, results: [result(7, 3000, 0.2), result(42, 8000, 0.1)], current: 1 }
+  const page = mount(inspector(storeWith([{ ...node, params }]), { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  expect(['种子42', '用时8.0 秒', '花费US$0.10', '种子7'].map((stat) => page.text().includes(stat))).toEqual([true, true, true, false])
+})
+
+it('an older result’s 结果 leaves its seed to 生成参数, so the history card shows it once', () => {
+  const node = picture('n1')
+  const result = (seed: number) => ({
+    asset: `${String(seed).repeat(64)}.png`,
+    width: 4,
+    height: 3,
+    made: { recipe: made(), inputs: [], seed, ms: 3000 },
+  })
+  const page = mount(
+    inspector(storeWith([{ ...node, params: { ...node.params, results: [result(8), result(7)], current: 1 } }]), {
+      kind: 'focus',
+      id: 'n1',
+      card: { kind: 'result', index: 0, aspect: 0.75 },
+    }),
+  )
+  expect([page.text().split('种子').length - 1, page.text().includes('用时3.0 秒')]).toEqual([1, true])
+})
+
+it('the inspector’s fold and close buttons, and the tab it folds to, say what they do on hover', async () => {
+  const page = mount(inspector(storeWith([picture('n1')]), { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  const tips = () => page.tagged('button').flatMap((b) => (b['data-tip'] ? [b['data-tip']] : []))
+  const open = tips().filter((tip) => /^(收起参数面板|取消选择)/.test(tip)).length
+  await page.click(page.said().find((b) => b.startsWith('收起参数面板')) ?? '')
+  expect([open, tips().some((tip) => tip.startsWith('展开参数面板'))]).toEqual([2, true])
+})
+
+/** The app's 流程 section, as the contributions index lists it. */
+const flow = {
+  plugin: APP,
+  version: '',
+  enabled: true,
+  builtIn: true,
+  kind: 'detailSections',
+  id: 'flow',
+  data: { title: '流程' },
+} as Contribution
+
+it('流程 and 对比与网格 start folded, and 流程 asks the kernel nothing until it is unfolded', async () => {
+  const pipeline = vi.spyOn(api, 'pipeline').mockReturnValue(new Promise(() => undefined))
+  const page = mount(inspector(storeWith([picture('n1')], [flow]), { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  const folded = { asked: pipeline.mock.calls.length, grid: page.said().includes('参数网格') }
+  await page.click('流程')
+  expect([folded, pipeline.mock.calls.length]).toEqual([{ asked: 0, grid: false }, 1])
+})
+
+it('the sections folded and unfolded stay so after a restart, as the device keeps them', async () => {
+  const kept = new Map<string, string>()
+  const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) }
+  const before = storeWith([picture('n1')])
+  keepFolds(before, storage)
+  const page = mount(inspector(before, { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  await page.click('采样')
+  await page.click('对比与网格')
+  const after = storeWith([picture('n1')])
+  keepFolds(after, storage)
+  page.show(inspector(after, { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  expect({ sampling: page.text().includes('采样器'), grid: page.said().includes('参数网格') }).toEqual({ sampling: false, grid: true })
+})
+
+it.each([
+  ['cannot be made when none of its cells can run', () => true, { made: false, says: false }],
+  ['is made when some cells can run, and says how many cannot', (model: string) => model === 'n', { made: true, says: true }],
+])('a sweep across models %s', async (_, refuses, outcome) => {
+  vi.spyOn(api, 'check').mockImplementation((_id: string, recipe?: { model: string }) =>
+    Promise.resolve(refuses(recipe?.model ?? 'm') ? { ok: false, reason: '缺少文件' } : { ok: true, seconds: 5 }),
+  )
+  const recipe = made()
+  const store = storeWith([picture('n1', recipe)], [], three)
+  const page = mount(<SweepFields store={store} id="n1" recipe={recipe} backend={three} roles={[]} create={none} />)
+  await page.settle()
+  await page.click('CFG')
+  await page.click('模型')
+  await page.click('1 个模型')
+  await page.click('Flux+')
+  await page.settle(() => vi.advanceTimersByTime(400))
+  const grid = page.tagged('button').find((b) => b.class === 'chip' && !('aria-expanded' in b) && 'disabled' in b)
+  expect({ made: grid === undefined, says: page.text().includes('1 张无法生成') }).toEqual(outcome)
+})
+
+it('a sweep of a video counts its cells in 段', async () => {
+  const recipe = made({ output: 'video' })
+  const page = mount(
+    <SweepFields store={storeWith([picture('n1', recipe)])} id="n1" recipe={recipe} backend={backend} roles={[]} create={none} />,
+  )
+  await page.settle()
+  await page.type('横轴的值', '3, 5')
+  expect(page.text()).toContain('2 段')
 })

@@ -206,3 +206,41 @@ test('a model and where it runs, picked in the inspector, are the card’s too',
     await app.close()
   }
 })
+
+test('a LoRA with a long name keeps to its own column in the inspector, cut short, clear of its slider', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.4, 0.3], '雾中灯塔')
+    const id = await window.locator('.node.selected').getAttribute('data-node')
+    // A LoRA no backend offers here reads as its id, which can be as long as any file name.
+    const name = 'CinematicFilmGrainPortraitLightingXL0001'
+    const set = await window.evaluate(
+      async (args) => {
+        const res = await fetch('/rpc/execute', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify([{ command: 'image.setRecipe', args }]),
+        })
+        return ((await res.json()) as { ok: boolean }).ok
+      },
+      { id, recipe: { loras: [{ id: name, strength: 0.8 }] } },
+    )
+    expect(set).toBe(true)
+    const row = window.getByRole('complementary', { name: '参数面板' }).locator('.lora-row')
+    await expect(row.locator('.lora-name')).toHaveAttribute('data-tip', name)
+    // Where the name's text shows to: its end, or its box's where the box cuts it short.
+    const clear = await row.evaluate((r) => {
+      const [label, slider] = [r.querySelector('span'), r.querySelector('.slider')]
+      if (!label || !slider) return false
+      const text = document.createRange()
+      text.selectNodeContents(label)
+      const end = text.getBoundingClientRect().right
+      const shown = getComputedStyle(label).overflowX === 'hidden' ? Math.min(end, label.getBoundingClientRect().right) : end
+      return shown <= slider.getBoundingClientRect().left
+    })
+    expect(clear).toBe(true)
+  } finally {
+    await app.close()
+  }
+})

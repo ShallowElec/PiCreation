@@ -151,7 +151,9 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
       {recipe.loras.length === 0 && <p className="quiet">未使用 LoRA</p>}
       {recipe.loras.map((lora, i) => (
         <div key={lora.id} className="lora-row">
-          <span>{loraName(offers, lora.id)}</span>
+          <span className="lora-name" data-tip={loraName(offers, lora.id)}>
+            {loraName(offers, lora.id)}
+          </span>
           <Slider
             value={lora.strength}
             min={0}

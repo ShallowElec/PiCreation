@@ -1006,12 +1006,19 @@ input.number {
   color: var(--sr-star);
 }
 
+/* A LoRA in the inspector: its name, cut short in a column of its own so a long one never runs over its slider. */
 .lora-row {
   display: grid;
-  grid-template-columns: 52px 1fr auto;
+  grid-template-columns: minmax(0, 8em) 1fr auto;
   align-items: center;
   gap: 10px;
   font-size: 13px;
+}
+
+.lora-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .input-row {

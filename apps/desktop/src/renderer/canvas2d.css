@@ -26,6 +26,8 @@
    */
   --sr-line-lit: 0.8 0.11;
   --sr-line-rest: 0.4 0.045;
+  /* An empty port's ring and glyph: lighter than a line at rest, so the control reads at 3:1 on its card. */
+  --sr-port-rest: 0.52 0.045;
 
   /* What a port carries where it has no role, as a plugin's typed ports do. A mask is an image's colour, dashed. */
   --sr-type-image: #c5c0b9;
@@ -1023,8 +1025,8 @@ body,
   border: none;
   border-radius: 50%;
   background: var(--sr-card);
-  box-shadow: inset 0 0 0 1.5px oklch(var(--sr-line-rest) var(--hue));
-  color: oklch(var(--sr-line-rest) var(--hue));
+  box-shadow: inset 0 0 0 1.5px oklch(var(--sr-port-rest) var(--hue));
+  color: oklch(var(--sr-port-rest) var(--hue));
   font-family: inherit;
   font-size: 11px;
   font-weight: 700;
@@ -1042,7 +1044,7 @@ body,
 .port2d.refused {
   background: none;
   box-shadow: none;
-  outline: 1px dashed oklch(var(--sr-line-rest) var(--hue));
+  outline: 1px dashed oklch(var(--sr-port-rest) var(--hue));
   outline-offset: -1px;
 }
 
@@ -1109,7 +1111,7 @@ body,
 /* Half as large at `compact`, a plain dot in the role's colour: at rest, or lit once connected. */
 .card2d[data-tier='compact'] .port2d {
   scale: 0.5;
-  background: oklch(var(--sr-line-rest) var(--hue));
+  background: oklch(var(--sr-port-rest) var(--hue));
   color: transparent;
 }
 
@@ -2199,6 +2201,11 @@ body,
   white-space: nowrap;
   writing-mode: vertical-rl;
   box-shadow: 0 8px 24px #000a;
+  transition: color var(--sr-quick);
+}
+
+.inspector-tab:hover {
+  color: var(--sr-t1);
 }
 
 /* In a focus view: a history entry's picture, what made it, and the way to make it current again. */
