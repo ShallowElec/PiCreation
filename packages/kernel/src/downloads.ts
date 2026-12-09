@@ -132,6 +132,8 @@ export interface QueueEvents {
 const EVERY_MS = 250
 /** How far back, in seconds, a download's speeds are kept: enough for a small chart of the last minute. */
 const HISTORY_S = 60
+/** The whole seconds of speed a download's time left is worked out from, each of which must have heard one. */
+const PACE_S = 5
 
 /**
  * Which download a file is a part of: its model folder, whose files are one model; else the group its asker named by an
@@ -291,6 +293,10 @@ export class Downloads {
     const speeds = Array.from({ length: HISTORY_S }, (_, k) =>
       sum(items.map((i) => this.#speeds.get(i.id)?.get(second - HISTORY_S + 1 + k) ?? 0)),
     )
+    // Until a download has come in for a few whole seconds, just started, resumed or after a stall, the time left would
+    // go by a speed of a moment and read hours; it is said once it can go by a steady pace.
+    const recent = speeds.slice(-PACE_S - 1, -1)
+    const pace = under && recent.every((s) => s > 0) ? sum(recent) / PACE_S : 0
     // Under way, the fastest file that has heard from a source names it, and none has while it still connects: a file
     // done or failed before names where it came from, not where this attempt does. Else the one that failed, or the first
     // that was fetched.
@@ -312,7 +318,7 @@ export class Downloads {
       bytes,
       ...(size !== undefined ? { size } : {}),
       ...(bytesPerSecond ? { bytesPerSecond } : {}),
-      ...(bytesPerSecond && size !== undefined ? { etaSeconds: Math.max(0, (size - bytes) / bytesPerSecond) } : {}),
+      ...(pace && size !== undefined ? { etaSeconds: Math.max(0, (size - bytes) / pace) } : {}),
       ...(under ? { speeds } : {}),
       ...(source ? { source: source.name } : {}),
       ...(problem ? { problem } : {}),

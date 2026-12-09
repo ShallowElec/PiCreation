@@ -71,7 +71,7 @@ export const PLATFORM_LOOK: Record<PlatformState, Look> = {
   invalid: { tone: 'danger', label: '密钥无效' },
   none: { tone: 'neutral', label: BLOCKED.key },
   unchecked: { tone: 'info', label: '未验证' },
-  offline: { tone: 'warn', label: BLOCKED.offline },
+  offline: { tone: 'warn', label: BLOCKED.disconnected },
 }
 
 /**

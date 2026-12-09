@@ -113,8 +113,8 @@ export const BLOCKED = {
   uninstalled: '未安装',
   stopped: '未启动',
   off: '已停用',
+  disconnected: '未连接',
   key: '需密钥',
-  offline: '未连接',
   denied: '无权限',
   owner: '仅所有者',
   viewer: '仅查看',
@@ -125,6 +125,17 @@ type Blocked = keyof typeof BLOCKED
 
 /** A blocked state's tip: its word, then why after a colon when there is a why, 「需桌面版：浏览器无法打开本机文件夹」. */
 export const blockedTip = (state: Blocked, why?: string): string => (why ? `${BLOCKED[state]}：${why}` : BLOCKED[state])
+
+/**
+ * A state of the set on something that is no control of its own, such as an option to pick: its icon and word, with
+ * the tip of the word and why.
+ */
+export const StateBadge = ({ state, why, icon }: { state: Blocked; why: string; icon: ReactNode }) => (
+  <span className="unavailable-badge" data-tip={blockedTip(state, why)}>
+    {icon}
+    <span className="unavailable-word">{BLOCKED[state]}</span>
+  </span>
+)
 
 /**
  * Why a control is shown but cannot be used here: `desktop`, only the desktop app can carry it out, as in a browser;

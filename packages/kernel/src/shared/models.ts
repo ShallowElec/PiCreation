@@ -191,7 +191,7 @@ export interface NetSettings {
 export interface UpstreamStatus {
   id: string
   name: string
-  /** `origin` or a mirror's id. */
+  /** `origin` or a mirror's id: where a download under way comes from, else where one would start now. */
   current: string
   /** The origin first, then the mirrors that may serve a tool. */
   sources: {
@@ -239,6 +239,7 @@ export interface DownloadGroup {
   /** Unknown while a part's size is. */
   size?: number
   bytesPerSecond?: number
+  /** At its pace over the last few seconds; absent until it has come in for that long without a stall. */
   etaSeconds?: number
   /** While under way: bytes per second over the last 60 s, one a second, the oldest first. */
   speeds?: number[]

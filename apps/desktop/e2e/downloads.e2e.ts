@@ -57,8 +57,14 @@ test('a download pauses and resumes, says why it failed, and finishes when retri
     await window.getByRole('button', { name: '页面' }).click()
     await window.locator('.unfold').getByRole('button', { name: '模型库：1 项下载中' }).click()
     const row = window.locator('.download', { hasText: '测试模型' })
+    // Measured once the place has slid in and the disk's figure has come.
+    await expect.poll(() => window.getByRole('region', { name: '模型库' }).boundingBox()).toMatchObject({ x: 0, y: 0 })
+    await expect(window.locator('.downloads-disk')).toBeVisible()
+    const pause = await row.getByRole('button', { name: '暂停' }).boundingBox()
     await row.getByRole('button', { name: '暂停' }).click()
     await expect(row).toContainText('已暂停')
+    // Pausing moves nothing on the page: 继续 comes where 暂停 was, under the pointer.
+    expect(await row.getByRole('button', { name: '继续' }).boundingBox()).toEqual(pause)
     fake.release()
     await row.getByRole('button', { name: '继续' }).click()
     await expect(row).toContainText('失败')
