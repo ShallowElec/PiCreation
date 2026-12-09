@@ -455,16 +455,18 @@ export function usePointerGestures(input: Gestures) {
   const doubleClick = (e: React.MouseEvent) => {
     // The pointer was captured by the canvas on press, which retargets the click there; ask what is really under it.
     const target = document.elementFromPoint(e.clientX, e.clientY) ?? (e.target as Element)
-    // Each of these makes or changes something, as editing a picture, a new one or a new project does.
-    if (target.closest(UI) || view.open || !holds(store.state, 'edit')) return
-    if (editingRef.current) return
+    if (target.closest(UI) || view.open || editingRef.current) return
+    // Above the projects, what the page may do to the open one does not count: any island opens, and a new project is
+    // the person's own to make.
     if (projects.shown) {
       const dir = target.closest('[data-island]')?.getAttribute('data-island')
       const island = projects.islands.find((i) => i.project.dir === dir)
       if (island) projects.open(island)
-      else if (!dir) projects.create(toWorld(view.camera, local(e)))
+      else if (!dir && projects.creates) projects.create(toWorld(view.camera, local(e)))
       return
     }
+    // Each of these makes or changes something in the project, as editing a picture or a new one does.
+    if (!holds(store.state, 'edit')) return
     const id = target.closest('[data-node]')?.getAttribute('data-node')
     const p = id ? readImage(doc.nodes[id]) : null
     // A double-click on a picture's media looks into it; elsewhere on it, it opens to edit when a step can edit it

@@ -103,3 +103,34 @@ test('the queue counts runs as its rows do, and a row selects its picture as the
     await app.close()
   }
 })
+
+test('移除 on a failed run takes it off the queue and the failure mark off the rail', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.4, 0.4], '雾中灯塔')
+    await expect(runButton(window, '雾中灯塔')).toBeVisible()
+    // A copy asks for more pixels than the stand-in engine has memory for, and fails as a real engine would.
+    await window.keyboard.press('Control+c')
+    await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toContain('picreation/pictures')
+    await app.evaluate(async ({ clipboard }) => {
+      // Electron's clipboard answers with promises.
+      const copied = JSON.parse(await clipboard.readText()) as { nodes: { params: { recipe: object } }[] }
+      for (const n of copied.nodes) Object.assign(n.params.recipe, { width: 2560, height: 2560 })
+      await clipboard.writeText(JSON.stringify(copied))
+    })
+    await window.mouse.move(900, 300)
+    await window.keyboard.press('Control+v')
+    await window.keyboard.press('Control+Enter')
+    const queue = window.getByRole('button', { name: /^队列/ })
+    await expect(queue.locator('.mark')).toHaveText('!')
+
+    await openQueue(window)
+    const failed = window.locator('.run', { hasText: '失败' })
+    await failed.getByRole('button', { name: '移除' }).click()
+    await expect(failed).toHaveCount(0)
+    await expect(queue.locator('.mark')).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})

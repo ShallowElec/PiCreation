@@ -314,3 +314,23 @@ test('asking for the library again on the way back keeps it, and Escape still re
     await app.close()
   }
 })
+
+test('opening the library folds the agent’s line, and the rail offers to bring a project in instead of the tools', async () => {
+  const app = await launch(undefined, { PICREATION_FAKE_AGENT: '1' })
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await window.keyboard.press('/')
+    const line = window.getByRole('textbox', { name: '让 Agent 做' })
+    await expect(line).toBeFocused()
+    await line.blur()
+    await window.keyboard.press('Shift+P')
+    await expect(window.locator('.island.open')).toBeVisible()
+    await expect(line).toHaveCount(0)
+    const rail = window.getByRole('navigation', { name: '工具' })
+    await expect(rail.getByRole('button', { name: '导入项目…' })).toBeVisible()
+    await expect(rail.getByRole('button', { name: /^(选择|平移)/ })).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})

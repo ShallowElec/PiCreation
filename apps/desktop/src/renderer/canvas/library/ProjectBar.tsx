@@ -11,8 +11,24 @@ import { bytes } from '../../chrome/settings/primitives'
 import * as icon from '../../icons'
 import { Reveal } from '../../chrome/Reveal'
 import { Chip, OnServer, Unavailable } from '../../ui/labels'
+import type { Point, Rect } from '../camera'
 import type { Island } from './layout'
 import type { LibraryState } from './Library'
+
+/** Where the bar goes from its island's bottom-left corner on screen: below the island's name, lined up with it. */
+const UNDER = { x: -12, y: 52 }
+
+/**
+ * Where the bar, `size` on screen, goes for an island drawn at `island` on screen: under its name, and moved only as far
+ * as it takes to stay inside `room`, so its actions stay in reach wherever the camera has the island. Its top-left.
+ */
+export function projectBarSpot(island: Rect, size: { w: number; h: number }, room: Rect): Point {
+  const within = (v: number, from: number, to: number) => Math.max(from, Math.min(v, to))
+  return {
+    x: within(island.x + UNDER.x, room.x, room.x + room.w - size.w),
+    y: within(island.y + island.h + UNDER.y, room.y, room.y + room.h - size.h),
+  }
+}
 
 /** Why a page that may only look at the open project cannot clean its files up. */
 export const VIEW_ONLY = '不能清理这个项目的文件'
@@ -89,11 +105,7 @@ export function ProjectBar({ island, library }: { island: Island; library: Libra
           </Unavailable>
         ) : p.elsewhere ? (
           // The folder is the user's own, so the library only stops listing it.
-          <icon.IconButton
-            label={p.open ? '从列表移除：先打开其他项目' : '从列表移除'}
-            disabled={p.open}
-            onClick={() => library.forget(p.dir)}
-          >
+          <icon.IconButton label={p.open ? '从列表移除：先打开其他项目' : '从列表移除'} disabled={p.open} onClick={() => library.forget(p)}>
             <icon.Close />
           </icon.IconButton>
         ) : (

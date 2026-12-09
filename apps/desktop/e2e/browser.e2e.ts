@@ -93,7 +93,6 @@ test('in a browser, opening a project picks its folder in the file browser, whic
   try {
     await page.locator('.canvas').waitFor()
     await page.getByRole('button', { name: '所有项目 Shift+P' }).click()
-    await page.getByRole('button', { name: '更多' }).click()
     await page.getByRole('button', { name: '打开其他位置的项目…' }).click()
     const files = page.getByRole('dialog', { name: '打开项目' })
     await expect(files.getByRole('option', { name: /未命名项目/ })).toBeVisible()

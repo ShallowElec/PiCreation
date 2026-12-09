@@ -54,6 +54,12 @@ async function importFrom(source: { file: File } | { path: string }): Promise<vo
   await opened(api.importProject(from))
 }
 
+/** The projects taken off the list whose 撤销 is still offered, each taking itself off at once when called. */
+const forgetting = new Set<() => Promise<void>>()
+
+/** Takes off the list at once every project still waiting out its 撤销: the page about to load would list them again. */
+const forgetNow = () => Promise.all([...forgetting].map((now) => now()))
+
 let report: ImportReport | null | undefined
 
 /** The report of the import that loaded this page, read once and then forgotten by storage; null for any other load. */
@@ -72,10 +78,16 @@ export function importedReport(): ImportReport | null {
 
 export const projects = {
   /** Opens the project in `dir`. */
-  open: async (dir: string): Promise<void> => go(await api.openProject(dir)),
+  async open(dir: string): Promise<void> {
+    await forgetNow()
+    go(await api.openProject(dir))
+  },
 
   /** Opens a new project. */
-  create: async (): Promise<void> => go(await api.newProject()),
+  async create(): Promise<void> {
+    await forgetNow()
+    go(await api.newProject())
+  },
 
   async rename(store: Store, p: Listed, name: string): Promise<void> {
     await api.renameProject(name, p.dir)
@@ -100,6 +112,34 @@ export const projects = {
     const { batch } = await api.trashProject(p.dir)
     listed()
     toast(`已删除「${p.name}」`, ACTION_MS, { label: '撤销', run: () => void api.restoreProject(batch).then(listed, failed) })
+  },
+
+  /**
+   * Takes a project off the list, its folder left as it is, once the toast offering 撤销 has gone: the kernel keeps
+   * nothing to bring it back with (on a server it drops the project from the gateway's index, with whom it was shared),
+   * so until then the library only hides it. `hidden(false)` shows it again after 撤销 or a failure; `listed` lists the
+   * projects once it is off.
+   */
+  forget(p: Listed, hidden: (on: boolean) => void, listed: () => void): void {
+    hidden(true)
+    const now = () => {
+      clearTimeout(later)
+      forgetting.delete(now)
+      return api.forgetProject(p.dir).then(listed, (error: unknown) => {
+        hidden(false)
+        failed(error)
+      })
+    }
+    const later = setTimeout(() => void now(), ACTION_MS)
+    forgetting.add(now)
+    toast(`已从列表移除「${p.name}」`, ACTION_MS, {
+      label: '撤销',
+      run: () => {
+        clearTimeout(later)
+        forgetting.delete(now)
+        hidden(false)
+      },
+    })
   },
 
   /** Moves the open project's unused files to its trash; `counted` counts them again, after the move and after 撤销. */

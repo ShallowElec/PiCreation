@@ -113,6 +113,9 @@ export function mount(first: ReactNode) {
   keyboard.focused = null
   vi.stubGlobal('document', {
     body,
+    // The root takes the custom properties a page sets on it, such as how tall the corner is; a query finds nothing.
+    documentElement: new FakeNode('HTML'),
+    querySelectorAll: () => [],
     createElement: (tag: string) => new FakeNode(tag.toUpperCase()),
     createElementNS: (_: string, tag: string) => new FakeNode(tag),
     createTextNode: (text: string) => new FakeNode('#text', text),

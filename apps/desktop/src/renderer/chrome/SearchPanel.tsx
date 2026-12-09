@@ -1,16 +1,16 @@
 /**
  * The search in the ✦ row (canvas/search.ts). Its icon unfolds a field in the row, and what it finds lists above it,
- * each hit with its picture, or its kind's mark without one, its name and each way it was found as a chip. ↑ ↓ choose
- * a hit; Enter or a click glides the camera there and flashes the picture, and the search stays open for the next.
- * Pointing at a hit never moves the camera. While it has a query, the pictures and texts it does not find step back on the canvas (NodesLayer).
+ * each hit with its picture, or its kind's mark without one, its name and each way it was found as a chip; the filters
+ * stay over the list as chips that add themselves to the query, and × empties it. ↑ ↓ choose a hit; Enter or a click
+ * glides the camera there, then selects the hit and flashes it, as a row of the queue does, and the search stays open for
+ * the next. Pointing at a hit never moves the camera. While it has a query, the pictures and texts it does not find step
+ * back on the canvas (NodesLayer).
  */
 import { thumbUrl } from '@picreation/kernel/shared/api'
-import { kindOf, nodeRect, readImage, stillOf } from '@picreation/kernel/shared/image'
-import { cardRect } from '@picreation/kernel/shared/layout'
+import { kindOf, readImage, stillOf } from '@picreation/kernel/shared/image'
 import { readText } from '@picreation/kernel/shared/text'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react'
 import { TILES } from '../canvas/AddPanel'
-import type { Navigation } from '../canvas/navigation'
 import { search, type Hit } from '../canvas/search'
 import * as icon from '../icons'
 import { isEnter } from '../keys'
@@ -20,6 +20,21 @@ import { Flyout } from './Flyout'
 
 /** How many hits the list shows; past them, the canvas still shows every one by not dimming it. */
 const SHOWN = 50
+
+/** The filters (canvas/search.ts), each a chip that adds its key to the query, and what it finds as the chip's tip. */
+const FILTERS = [
+  { name: '模型', token: '模型:', tip: '模型名称的一部分，例如 模型:flux' },
+  { name: '种子', token: '种子:', tip: '完整的种子，例如 种子:42' },
+  { name: '日期', token: '日期:', tip: '今天、昨天、本周，或 2026-11-26、2026-11-01..2026-11-26' },
+  { name: '喜欢', token: '喜欢', tip: '只找喜欢的结果' },
+] as const
+
+/** Whether `query` holds filter `token` already, a key with or without its value, in either form of colon. */
+const holdsFilter = (query: string, token: string) =>
+  query
+    .normalize('NFKC')
+    .split(/\s+/)
+    .some((word) => (token.endsWith(':') ? word.startsWith(token) : word === token))
 
 /** What the search finds, best first; null while it has no query, when nothing steps back. */
 export function useSearchHits(store: Store): Hit[] | null {
@@ -31,14 +46,12 @@ export function useSearchHits(store: Store): Hit[] | null {
 
 export function SearchPanel({
   store,
-  navigation,
   close,
   label,
   field,
   style,
 }: {
   store: Store
-  navigation: Navigation
   close: () => void
   /** The row item's label, with its key. */
   label: string
@@ -61,11 +74,23 @@ export function SearchPanel({
   // Closed, it lets every picture back.
   useEffect(() => () => store.set({ search: '' }), [store])
   const shown = hits?.slice(0, SHOWN) ?? []
-  const go = (hit: Hit) => {
-    const node = doc.nodes[hit.node]
-    const p = readImage(node)
-    if (node && p) navigation.goTo(nodeRect(node, p), { pulse: hit.node })
-    else if (node) navigation.goTo(cardRect(node), { pulse: hit.node })
+  const go = (hit: Hit) => store.set({ showNode: hit.node })
+  const ask = (next: string) => {
+    setChosen(0)
+    store.set({ search: next })
+    field.current?.focus()
+  }
+  // A key the query holds already is only typed on; 喜欢, which has no value, comes off again.
+  const filter = (token: string) => {
+    if (!holdsFilter(query, token)) ask(`${query.trimEnd()}${query.trim() ? ' ' : ''}${token}`)
+    else if (token.endsWith(':')) field.current?.focus()
+    else
+      ask(
+        query
+          .split(/\s+/)
+          .filter((word) => word.normalize('NFKC') !== token)
+          .join(' '),
+      )
   }
   const keys = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Escape') {
@@ -86,21 +111,33 @@ export function SearchPanel({
       <button className="icon-button on" aria-label={label} data-tip={label} aria-expanded onClick={close}>
         <icon.Search />
       </button>
-      <input
-        ref={field}
-        className="search-field"
-        value={query}
-        placeholder="搜索图片和文本"
-        aria-label="搜索图片和文本"
-        onChange={(e) => {
-          setChosen(0)
-          store.set({ search: e.target.value })
-        }}
-        onKeyDown={keys}
-      />
+      <span className="search-box">
+        <input
+          ref={field}
+          className="search-field"
+          value={query}
+          placeholder="搜索图片和文本"
+          aria-label="搜索图片和文本"
+          onChange={(e) => {
+            setChosen(0)
+            store.set({ search: e.target.value })
+          }}
+          onKeyDown={keys}
+        />
+        {query && <icon.CancelButton label="清空搜索" small onClick={() => ask('')} />}
+      </span>
       <Flyout close={close} size="wide">
+        <div className="search-filters" role="group" aria-label="筛选">
+          {FILTERS.map((f) => (
+            <span key={f.name} data-tip={f.tip}>
+              <Chip selected={holdsFilter(query, f.token)} onClick={() => filter(f.token)}>
+                {f.name}
+              </Chip>
+            </span>
+          ))}
+        </div>
         {hits === null ? (
-          <p className="quiet">按提示词或名称搜索，可用 模型: 种子: 日期: 喜欢 筛选</p>
+          <p className="quiet">按提示词或名称搜索</p>
         ) : hits.length === 0 ? (
           <p className="quiet">没有找到</p>
         ) : (

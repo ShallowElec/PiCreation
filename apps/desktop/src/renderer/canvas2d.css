@@ -1371,7 +1371,7 @@ body,
   gap: 8px;
 }
 
-/* The search's field unfolds to the right of its icon, and what it finds under the field. */
+/* The search's field unfolds to the right of its icon, with × at its end, and the filters and what it finds under it. */
 .rail .search {
   position: relative;
 }
@@ -1381,12 +1381,30 @@ body,
   content: none;
 }
 
-.rail .search-field {
+.rail .search-box {
   position: absolute;
   left: 46px;
   top: 0;
+  display: flex;
+  align-items: center;
+}
+
+.rail .search-field {
+  padding-right: 34px;
   background: var(--sr-pop);
   box-shadow: 0 8px 24px #000a;
+}
+
+.rail .search-box .icon-button {
+  position: absolute;
+  right: 3px;
+}
+
+.search-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
 }
 
 .rail .search .flyout {
@@ -1443,6 +1461,24 @@ body,
   min-height: 38px;
   gap: 10px;
   padding: 3px 12px;
+}
+
+/* The cluster is the surface: a pill in it is only what it holds, not a second floating card. */
+.people-cluster .billing-pill {
+  padding-block: 0;
+  background: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+
+/* Where the library is, beside the way back, in the project's words. */
+.library-title {
+  margin: 0;
+  padding: 0 6px;
+  color: var(--sr-t1);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .presence {
@@ -1727,6 +1763,18 @@ body,
   #root:has(.canvas > .inspector) .agent-dock {
     --agent-right: 608px;
   }
+}
+
+/*
+ * A focus view's bar holds the bottom's middle, and while its groups are empty, what fills them the two lines over it:
+ * the line and its receipt go above both, 12 px clear.
+ */
+#root:has(.focus-groups) .agent-dock {
+  bottom: 68px;
+}
+
+#root:has(.focus-hint) .agent-dock {
+  bottom: 120px;
 }
 
 .agent-dock .flyout.receipt {
