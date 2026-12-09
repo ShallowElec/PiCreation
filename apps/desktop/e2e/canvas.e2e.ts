@@ -85,6 +85,10 @@ test('a first run makes no picture until a platform key is pasted on the star ma
     await cloud.getByLabel('速写云的API 密钥').fill('sk-test')
     await window.keyboard.press('Enter')
     await expect(map.getByRole('heading', { name: '双击新建图片' })).toBeVisible()
+    // The way recommended here, now lit, glows as a lit way does instead of keeping the ring that marked it out.
+    await expect(cloud).toHaveClass(/\brecommended\b/)
+    await expect(cloud).toHaveClass(/\blit\b/)
+    expect(await cloud.evaluate((e) => getComputedStyle(e).boxShadow)).not.toContain('inset')
 
     await makePicture(window, [0.12, 0.5], '雾中灯塔')
     await expect(node(window, '雾中灯塔')).toBeVisible()
