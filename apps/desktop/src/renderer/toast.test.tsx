@@ -46,6 +46,30 @@ it('the same message twice shows once, for its full time again from the second',
   expect([again, texts()]).toEqual([['无法连接'], ['无法连接']])
 })
 
+it('two toasts of the same text, each with its own 撤销, both show and each undoes its own', async () => {
+  const { page, seen } = showing()
+  const undone: string[] = []
+  await page.settle(() => {
+    toast('已删除「海」', 8000, { label: '撤销', run: () => undone.push('first') })
+    toast('已删除「海」', 8000, { label: '撤销', run: () => undone.push('second') })
+  })
+  const actions = seen.toasts.map((t) => t.action)
+  await page.settle(() => actions.forEach((a) => a?.run()))
+  expect([actions.map((a) => a?.label), undone]).toEqual([
+    ['撤销', '撤销'],
+    ['first', 'second'],
+  ])
+})
+
+it('a plain message with the text of a toast with 撤销 leaves the 撤销 showing', async () => {
+  const { page, seen } = showing()
+  await page.settle(() => {
+    toast('已删除「海」', 8000, { label: '撤销', run: () => undefined })
+    toast('已删除「海」')
+  })
+  expect(seen.toasts.map((t) => t.action?.label)).toEqual(['撤销', undefined])
+})
+
 it('a toast the pointer rests on stays past its time, and goes the rest of its time after the pointer leaves', async () => {
   const { page, texts, seen } = showing()
   await page.settle(() => toast('已复制', 3600))

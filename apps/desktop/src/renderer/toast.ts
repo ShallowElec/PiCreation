@@ -94,10 +94,11 @@ function roomIn(shown: Toast[]): Toast[] {
 
 /**
  * Shows `text` for `ms`, with `action` and `detail` if given. The same text again replaces the toast already showing it,
- * which shows for `ms` again from then, rather than standing twice in the stack.
+ * which shows for `ms` again from then, rather than standing twice in the stack. Not when either has an action: each
+ * action is bound to what its own message did, such as two projects of one name deleted, so each keeps its toast.
  */
 export function toast(text: string, ms = 3600, action?: ToastAction, detail?: string): void {
-  const same = toasts.find((t) => t.text === text)
+  const same = action ? undefined : toasts.find((t) => t.text === text && !t.action)
   const id = same?.id ?? next++
   // Taken once: a second click would undo what the first brought back.
   const once = action && {
