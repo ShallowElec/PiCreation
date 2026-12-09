@@ -11,8 +11,8 @@ vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
-const OFF: LanShareState = { enabled: false, port: 47630, urls: [] }
-const ON: LanShareState = { enabled: true, port: 47630, urls: ['http://192.168.1.5:47630/'] }
+const OFF: LanShareState = { enabled: false, port: 47630, urls: [], networks: {} }
+const ON: LanShareState = { enabled: true, port: 47630, urls: ['http://192.168.1.5:47630/'], networks: {} }
 const SHARE: ShareInfo = { id: 'abc', key: 'key', title: '作品', created: 0, views: 0, pictures: [] }
 const SWITCH = '允许局域网打开分享链接'
 
@@ -88,17 +88,19 @@ it('opens share links to the local network from its switch, and makes links on t
   expect(await copied()).toBe('http://192.168.1.5:47630/s/abc?k=key')
 })
 
-it('lists every network address under the address chip, and makes links on the one picked', async () => {
+it('lists every network address under the address chip by its network, and makes links on the one picked', async () => {
   const urls = ['http://192.168.1.5:47630/', 'http://100.64.0.7:47630/']
-  const lanShare = () => Promise.resolve({ ...ON, urls })
+  const networks = { [urls[0]!]: 'Wi-Fi', [urls[1]!]: 'Tailscale' }
+  const lanShare = () => Promise.resolve({ ...ON, urls, networks })
   const { page, copied } = await opened({ shell: { kernel: 'local', security: { lanShare, setLanShare: lanShare } } })
   expect(await copied()).toBe('http://192.168.1.5:47630/s/abc?k=key')
 
-  await page.click('192.168.1.5')
+  // A chip reads out as what it shows: the network, then the host and port.
+  await page.click('Wi-Fi192.168.1.5:47630')
   const items = () => page.tagged('button').filter((b) => b.role === 'menuitemradio')
   expect(items().map((b) => b['aria-checked'])).toEqual([true, false])
-  expect(page.said()).toEqual(expect.arrayContaining(['192.168.1.5', '100.64.0.7']))
-  await page.click('100.64.0.7')
+  expect(page.said()).toEqual(expect.arrayContaining(['Wi-Fi192.168.1.5:47630', 'Tailscale100.64.0.7:47630']))
+  await page.click('Tailscale100.64.0.7:47630')
   expect(items()).toEqual([])
   expect(await copied()).toBe('http://100.64.0.7:47630/s/abc?k=key')
 })

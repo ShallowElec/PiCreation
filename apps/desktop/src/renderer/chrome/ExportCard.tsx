@@ -25,7 +25,7 @@ import { kindOf, readImage } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { Choice, NumberField, Slider } from '../canvas/controls'
-import { CancelButton, Copy, Heart, IconButton, Unlink } from '../icons'
+import { CancelButton, Copy, Heart, IconButton, Revoke } from '../icons'
 import { dateTime } from '../labels'
 import { holdModal, ownsKeys } from '../modal'
 import { duration } from '../motion'
@@ -164,6 +164,18 @@ function DeliveryCard({ store, request, onClose }: { store: Store; request: Requ
     shed(unfolding)
   }, [request])
 
+  // Once the user reaches into the card, what they reach for stays put. Placed above its button the card grows upward,
+  // so an option that adds a line, as 局域网 its 地址 or a format its 质量, would move the very control pressed; held
+  // at its top from then on, it grows downward.
+  const pin = () => {
+    const el = card.current
+    if (!el?.style.bottom) return
+    const top = innerHeight - parseFloat(el.style.bottom) - el.offsetHeight
+    el.style.bottom = ''
+    el.style.top = `${top}px`
+    el.style.maxHeight = `${innerHeight - top - EDGE}px`
+  }
+
   const fold = () => {
     if (closing) return
     setClosing(true)
@@ -192,7 +204,7 @@ function DeliveryCard({ store, request, onClose }: { store: Store; request: Requ
   return (
     <div className="deliver">
       <div ref={scrim} className="deliver-scrim" onPointerDown={fold} />
-      <div ref={card} className="deliver-card" role="dialog" aria-label={TITLES[request.kind]}>
+      <div ref={card} className="deliver-card" role="dialog" aria-label={TITLES[request.kind]} onPointerDownCapture={pin}>
         <header className="deliver-head">
           <h2>{TITLES[request.kind]}</h2>
           {count > 0 && (
@@ -592,7 +604,7 @@ function SharePane({ store, picks }: { store: Store; picks: PicturePick[] }) {
           {owner !== undefined
             ? `只有所有者「${owner}」能分享这个项目和管理它的链接。`
             : !picked
-              ? '在画布上选中图片，从「导出」菜单创建新链接。'
+              ? '在画布上选中图片，右键选「分享链接」创建新链接。'
               : share
                 ? '对方只能浏览这些图片并标记喜欢。'
                 : '对方只能浏览这些图片的当前版本并标记喜欢，无法访问项目的其他内容。'}
@@ -687,7 +699,7 @@ function ShareLinks({ origin }: { origin: string }) {
                   </button>
                 ) : (
                   <IconButton label="撤销链接" small onClick={() => setRevoking(s.id)}>
-                    <Unlink />
+                    <Revoke />
                   </IconButton>
                 )}
               </span>

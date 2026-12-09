@@ -7,11 +7,16 @@ import { ownAppImage, security } from './remote'
 vi.mock('electron', () => ({ dialog: { showMessageBox: vi.fn() } }))
 
 const ask = vi.mocked(dialog.showMessageBox)
-const OFF: RemoteState = { enabled: false, host: '0.0.0.0', port: 47600, tls: null, urls: [] }
-const ON: RemoteState = { ...OFF, enabled: true, urls: ['http://192.168.1.5:47600/'] }
+const OFF: RemoteState = { enabled: false, host: '0.0.0.0', port: 47600, tls: null, urls: [], networks: {} }
+const ON: RemoteState = { ...OFF, enabled: true, urls: ['http://192.168.1.5:47600/'], networks: { 'http://192.168.1.5:47600/': 'Wi-Fi' } }
 const TLS = { cert: '/c.pem', key: '/k.pem' }
-const LAN_OFF: LanShareState = { enabled: false, port: 47630, urls: [] }
-const LAN_ON: LanShareState = { enabled: true, port: 47630, urls: ['http://192.168.1.5:47630/'] }
+const LAN_OFF: LanShareState = { enabled: false, port: 47630, urls: [], networks: {} }
+const LAN_ON: LanShareState = {
+  enabled: true,
+  port: 47630,
+  urls: ['http://192.168.1.5:47630/'],
+  networks: { 'http://192.168.1.5:47630/': 'Wi-Fi' },
+}
 const ALLOW = { response: 0, checkboxChecked: false }
 const CANCEL = { response: 1, checkboxChecked: false }
 const LAUNCH = {
@@ -45,13 +50,13 @@ function calls(served: RemoteState, appImage?: string, lan = LAN_OFF) {
 
 beforeEach(() => ask.mockReset())
 
-const widening: [string, RemoteState, (s: Shell['security']) => Promise<unknown>][] = [
-  ['turning remote access on', OFF, (s) => s.setRemote({ enabled: true })],
-  ['moving it to another port while on', ON, (s) => s.setRemote({ port: 47601 })],
-  ['serving it with a certificate while on', ON, (s) => s.setRemote({ tls: TLS })],
-  ['making a pairing code', ON, (s) => s.pair({ role: 'viewer', ttlDays: 7 })],
-  ['opening share links to the local network', OFF, (s) => s.setLanShare(true)],
-  ['making an agent token', OFF, (s) => s.createToken({ name: 'Claude', kind: 'agent', scopes: ['view'], ttlDays: null })],
+const widening: [string, RemoteState, (s: Shell['security']) => Promise<unknown>, string][] = [
+  ['turning remote access on', OFF, (s) => s.setRemote({ enabled: true }), '开启'],
+  ['moving it to another port while on', ON, (s) => s.setRemote({ port: 47601 }), '更改'],
+  ['serving it with a certificate while on', ON, (s) => s.setRemote({ tls: TLS }), '更改'],
+  ['making a pairing code', ON, (s) => s.pair({ role: 'viewer', ttlDays: 7 }), '生成配对码'],
+  ['opening share links to the local network', OFF, (s) => s.setLanShare(true), '开启'],
+  ['making an agent token', OFF, (s) => s.createToken({ name: 'Claude', kind: 'agent', scopes: ['view'], ttlDays: null }), '创建'],
 ]
 
 it.each(widening)('asks natively before %s, and a cancel calls nothing', async (_, served, act) => {
@@ -60,6 +65,12 @@ it.each(widening)('asks natively before %s, and a cancel calls nothing', async (
   await act(access)
   expect(ask).toHaveBeenCalledOnce()
   expect(made).toEqual([])
+})
+
+it.each(widening)('the question before %s goes ahead on a button that names what it does', async (_, served, act, action) => {
+  ask.mockResolvedValue(CANCEL)
+  await act(calls(served).access)
+  expect((ask.mock.calls[0]?.[0] as { buttons: string[] }).buttons).toEqual([action, '取消'])
 })
 
 it.each([

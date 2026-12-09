@@ -2,14 +2,14 @@ import { X509Certificate } from 'node:crypto'
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { get } from 'node:https'
 import { createServer, type AddressInfo } from 'node:net'
-import { tmpdir } from 'node:os'
+import { tmpdir, type NetworkInterfaceInfo } from 'node:os'
 import { join } from 'node:path'
 import type { TLSSocket } from 'node:tls'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { serve, type Server } from './http'
 import { createKernel } from './kernel'
-import { Remote } from './remote'
+import { networkAddresses, Remote } from './remote'
 import type { LanShareState, RemoteState } from './shared/admin'
 import type { LogState } from './shared/api'
 
@@ -87,7 +87,7 @@ it('opens a listener of share links alone on every address at its own port on la
 
     await kernel.admin('lanShare.set', [{ enabled: false }])
     await expect(fetch(`${at}/s/any?k=key`)).rejects.toThrow()
-    expect(await kernel.admin('lanShare.get', [])).toEqual({ enabled: false, port: 47630, urls: [] })
+    expect(await kernel.admin('lanShare.get', [])).toEqual({ enabled: false, port: 47630, urls: [], networks: {} })
     expect(JSON.parse(await readFile(join(dir, 'data', 'lan-share.json'), 'utf8'))).toMatchObject({ enabled: false })
   } finally {
     await kernel.close()
@@ -106,6 +106,41 @@ it('gives the addresses of a kernel under a base with the base, where it answers
   } finally {
     await kernel.close()
   }
+})
+
+/** One address of an interface as `networkInterfaces()` gives it. */
+const info = (address: string, internal = false): NetworkInterfaceInfo =>
+  address.includes(':')
+    ? { address, internal, family: 'IPv6', netmask: 'ffff:ffff:ffff:ffff::', mac: '00:00:00:00:00:00', cidr: null, scopeid: 0 }
+    : { address, internal, family: 'IPv4', netmask: '255.255.255.0', mac: '00:00:00:00:00:00', cidr: null }
+
+it.each<[string, string, string, NodeJS.Platform, boolean, string | null]>([
+  ['Linux Wi-Fi', 'wlp3s0', '192.168.1.5', 'linux', false, 'Wi-Fi'],
+  ['Linux Ethernet by its predictable name', 'enp0s31f6', '192.168.1.6', 'linux', false, '以太网'],
+  ['Linux Ethernet by its old name', 'eth0', '10.0.0.2', 'linux', false, '以太网'],
+  ['Windows Wi-Fi', 'Wi-Fi', '192.168.1.7', 'win32', false, 'Wi-Fi'],
+  ['Windows Wi-Fi in Chinese', 'WLAN', '192.168.1.8', 'win32', false, 'Wi-Fi'],
+  ['Windows Ethernet in Chinese', '以太网 2', '192.168.1.9', 'win32', false, '以太网'],
+  ['Tailscale by its interface', 'tailscale0', '100.101.102.103', 'linux', false, 'Tailscale'],
+  ['Tailscale on a Mac by its address', 'utun4', '100.80.1.2', 'darwin', false, 'Tailscale'],
+  ['another VPN', 'wg0', '10.8.0.2', 'linux', false, 'VPN'],
+  ['a Mac’s en0, which may be Wi-Fi or Ethernet, by its name', 'en0', '192.168.1.10', 'darwin', false, 'en0'],
+  ['a bridge the owner made for their network, by its name', 'br0', '192.168.1.11', 'linux', false, 'br0'],
+  ['IPv6 where it is served', 'wlan0', '2001:db8::5', 'linux', true, 'Wi-Fi'],
+  ['not Docker’s bridge', 'docker0', '172.17.0.1', 'linux', false, null],
+  ['not a Docker network’s bridge', 'br-1a2b3c4d5e6f', '172.18.0.1', 'linux', false, null],
+  ['not a container’s virtual cable', 'veth12ab34c', '169.254.10.1', 'linux', false, null],
+  ['not libvirt’s bridge', 'virbr0', '192.168.122.1', 'linux', false, null],
+  ['a Hyper-V external switch, by its name', 'vEthernet (External)', '192.168.1.12', 'win32', false, 'vEthernet (External)'],
+  ['not the WSL switch', 'vEthernet (WSL)', '172.20.0.1', 'win32', false, null],
+  ['not the WSL switch behind its firewall', 'vEthernet (WSL (Hyper-V firewall))', '172.21.0.1', 'win32', false, null],
+  ['not Hyper-V’s Default Switch', 'vEthernet (Default Switch)', '172.22.0.1', 'win32', false, null],
+  ['not loopback', 'lo', '127.0.0.1', 'linux', false, null],
+  ['not IPv6 where only IPv4 is served', 'wlan0', '2001:db8::5', 'linux', false, null],
+  ['not a link-local IPv6 address', 'wlan0', 'fe80::1', 'linux', true, null],
+])('lists the addresses others reach, named by network: %s', (_, name, address, platform, ipv6, network) => {
+  const table = { [name]: [info(address, name === 'lo')] }
+  expect(networkAddresses(table, ipv6, platform)).toEqual(network ? [{ address, network }] : [])
 })
 
 it('refuses a port it cannot listen on and keeps serving the old one', async () => {

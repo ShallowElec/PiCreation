@@ -62,15 +62,20 @@ export const remoteSettingsSchema = z.strictObject({
 export type RemoteSettings = z.output<typeof remoteSettingsSchema>
 
 export interface RemoteState extends RemoteSettings {
-  /** Where another device opens the kernel, one per address of this machine; empty while the network is not served. */
+  /**
+   * Where another device opens the kernel, one per address of this machine on a network; empty while the network is not
+   * served.
+   */
   urls: string[]
+  /** The network each of `urls` is on, in words (Wi-Fi, 以太网, Tailscale…), by url; none for an address the owner set. */
+  networks: Record<string, string>
 }
 
 /**
  * Whether share links open from the local network, and where: a listener on every IPv4 address of this machine, at
  * `port`, that serves the share pages and nothing else of the kernel; `urls` are empty while it is off.
  */
-export type LanShareState = Pick<RemoteState, 'enabled' | 'port' | 'urls'>
+export type LanShareState = Pick<RemoteState, 'enabled' | 'port' | 'urls' | 'networks'>
 
 /** What is under way or waiting on the kernel, each as `session` and `agentState` show it. */
 export interface Work {

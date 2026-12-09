@@ -163,3 +163,17 @@ it.each([
   })
   expect(rows).toEqual(delivered)
 })
+
+it('one picture selected offers what 导出 holds for several, with 拼图 greyed in place, saying why', async () => {
+  const menu = await menuOf(page(['view', 'edit', 'run', 'own'], true), ['p'])
+  const rows = ['导出图片', '拼图', '分享链接', '导出参数'].map((label) => {
+    const e = entry(menu, label)
+    return [label, e ? (e.disabled ?? 'offered') : 'missing']
+  })
+  expect(rows).toEqual([
+    ['导出图片', 'offered'],
+    ['拼图', '拼图需要选中至少两张图片'],
+    ['分享链接', 'offered'],
+    ['导出参数', 'offered'],
+  ])
+})
