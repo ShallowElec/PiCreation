@@ -883,12 +883,16 @@ body,
   overflow: hidden;
 }
 
-/* Clamped to the lines the card holds (TextCard), so long words end in an ellipsis rather than a cut line. */
+/*
+ * Clamped to the lines the card holds (TextCard), so long words end in an ellipsis rather than a cut line. Spaced by
+ * margin, not padding: the lines past the clamp are hidden only outside the padding box, so a bottom padding would
+ * show the top of the next one.
+ */
 .card2d-words p {
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  margin: 0;
-  padding: 6px 8px;
+  margin: 6px 8px;
+  padding: 0;
   overflow: hidden;
   font-size: 14px;
   line-height: 20px;
