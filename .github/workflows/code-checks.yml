@@ -1,12 +1,14 @@
 name: Code checks
 
 # On every pull request, two jobs in parallel: lint, formatting, types, unit tests and unused code; and the built
-# app's E2E tests.
+# app's E2E tests. `gh workflow run code-checks.yml --ref <branch>` runs them on a branch with no pull request, for a
+# fix that lands in a feature branch instead of its own PR; E2E then blocks as it does into main.
 # A failing E2E run does not block a PR into phase/* (it leaves a warning) and does block a PR into main.
 # Duplicated code (jscpd) is reported for the reviewer; jscpd exits 0 when it finds clones.
 on:
   pull_request:
   merge_group:
+  workflow_dispatch:
 
 concurrency:
   group: code-checks-${{ github.event.pull_request.number || github.ref }}
