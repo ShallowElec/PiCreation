@@ -1,28 +1,29 @@
 /**
  * Where the first run's star map stands. It offers the ways to start until one of them can make a picture, then asks
- * for the gesture that makes one, naming the way that got ready first, and ends once a backend has made a picture
- * here. The ways are not exclusive: one getting ready later changes nothing, and losing every one, such as by
- * clearing the only key, goes back to choosing.
+ * for the gesture that makes one, naming the way that got ready first, and ends once anything is on the canvas: a
+ * picture asked for, brought in or pasted, a text or a frame, which the map would otherwise cover. The ways are not
+ * exclusive: one getting ready later changes nothing, and losing every one, such as by clearing the only key, goes
+ * back to choosing.
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { BackendInfo } from '@picreation/kernel/shared/api'
-import { readImage, runnableModels } from '@picreation/kernel/shared/image'
+import { runnableModels } from '@picreation/kernel/shared/image'
 
 export type Way = 'cloud' | 'local'
 
 export type Stage = { at: 'choose' } | { at: 'gesture'; via: Way } | { at: 'done' }
 
-/** What can make a picture now, on a platform and on this machine, and whether a backend has made one here. */
+/** What can make a picture now, on a platform and on this machine, and whether anything is on the canvas yet. */
 export interface Facts {
   cloud: boolean
   local: boolean
-  made: boolean
+  begun: boolean
 }
 
 export const CHOOSE: Stage = { at: 'choose' }
 
-export function advance(stage: Stage, { cloud, local, made }: Facts): Stage {
-  if (stage.at === 'done' || made) return { at: 'done' }
+export function advance(stage: Stage, { cloud, local, begun }: Facts): Stage {
+  if (stage.at === 'done' || begun) return { at: 'done' }
   if (stage.at === 'gesture' && (stage.via === 'cloud' ? cloud : local)) return stage
   // Both at once, the platform is the one named: it is ready on the key alone, without a download.
   if (cloud) return { at: 'gesture', via: 'cloud' }
@@ -53,11 +54,11 @@ export function cloudVerdict(info: BackendInfo): 'ready' | 'unchecked' | 'none' 
   return models.some((m) => took.has(m.backend)) ? 'ready' : 'unchecked'
 }
 
-/** Whether a backend made a picture in `doc`: one brought in was made elsewhere, and is no first picture. */
-const madeHere = (doc: ProjectDocument): boolean => Object.values(doc.nodes).some((n) => readImage(n)?.results.some((r) => r.made) ?? false)
+/** Whether `doc` holds anything; a new picture being written is not in it until it is asked for. */
+export const begun = (doc: ProjectDocument): boolean => Object.keys(doc.nodes).length > 0
 
 export const factsOf = (info: BackendInfo, doc: ProjectDocument): Facts => ({
   cloud: cloudVerdict(info) !== 'none',
   local: runnableBy(info, 'local').length > 0,
-  made: madeHere(doc),
+  begun: begun(doc),
 })

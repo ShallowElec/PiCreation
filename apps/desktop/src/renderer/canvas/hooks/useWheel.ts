@@ -54,6 +54,10 @@ export function useWheel({ view, store, rootRef, focusStep, projectsRef, local }
       }
       last = e.timeStamp
       if (e.target instanceof Element && e.target.closest('.flyout, .menu, .inspector, .add-panel, .context-menu')) return
+      // The first-run map, taller than a small window has room for, scrolls under the wheel to what it holds below; a
+      // pinch still zooms the canvas, as it would zoom the page.
+      const map = e.target instanceof Element ? e.target.closest('.first-run') : null
+      if (map && map.scrollHeight > map.clientHeight && !e.ctrlKey && !e.metaKey) return
       // Comparing zooms the compared pictures, and reviewing covers the canvas: either way the canvas behind stays where it was.
       if (e.target instanceof Element && e.target.closest('.compare, .review')) {
         e.preventDefault()

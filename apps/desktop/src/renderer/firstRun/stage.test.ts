@@ -1,12 +1,15 @@
+import type { ProjectDocument } from '@picreation/core'
 import type { BackendInfo, KeyCheck } from '@picreation/kernel/shared/api'
+import { IMAGE } from '@picreation/kernel/shared/image'
+import { TEXT } from '@picreation/kernel/shared/text'
 import { expect, it } from 'vitest'
-import { advance, CHOOSE, cloudVerdict, type Facts, type Stage } from './stage'
+import { advance, CHOOSE, cloudVerdict, factsOf, type Facts, type Stage } from './stage'
 
-const none: Facts = { cloud: false, local: false, made: false }
+const none: Facts = { cloud: false, local: false, begun: false }
 const cloud: Facts = { ...none, cloud: true }
 const local: Facts = { ...none, local: true }
 const both: Facts = { ...none, cloud: true, local: true }
-const made: Facts = { ...both, made: true }
+const begun: Facts = { ...both, begun: true }
 
 it.each<[string, Facts[], Stage]>([
   ['nothing ready offers the ways to start', [none, none], CHOOSE],
@@ -22,7 +25,7 @@ it.each<[string, Facts[], Stage]>([
   ],
   ['the way named going away hands over to the one still ready', [local, both, cloud], { at: 'gesture', via: 'cloud' }],
   ['every way going away offers them again', [cloud, none], CHOOSE],
-  ['a picture made ends the map, whatever comes after', [cloud, made, none], { at: 'done' }],
+  ['anything on the canvas ends the map, whatever comes after', [cloud, begun, none], { at: 'done' }],
 ])('%s', (_, facts, stage) => {
   expect(facts.reduce(advance, CHOOSE)).toEqual(stage)
 })
@@ -46,4 +49,17 @@ it.each<[string, KeyCheck | undefined, ReturnType<typeof cloudVerdict>]>([
   ['not asked about yet', undefined, 'none'],
 ])('the cloud with a key %s is %s', (_, key, verdict) => {
   expect(cloudVerdict(withKey(key))).toBe(verdict)
+})
+
+const nothingRuns = { models: [], backends: [] } as unknown as BackendInfo
+
+it.each<[string, ProjectDocument['nodes'][string]]>([
+  [
+    'a picture brought in, which no backend made',
+    { id: 'a', type: IMAGE, position: { x: 0, y: 0 }, params: { name: '灯塔', results: [{ made: false }] } },
+  ],
+  ['a text', { id: 'a', type: TEXT, position: { x: 0, y: 0 }, params: { name: '文本 1', text: '灯塔' } }],
+])('the map ends once the canvas holds only %s, which it would cover', (_, node) => {
+  const doc = { nodes: { a: node }, edges: {} } as ProjectDocument
+  expect(advance(CHOOSE, factsOf(nothingRuns, doc))).toEqual({ at: 'done' })
 })

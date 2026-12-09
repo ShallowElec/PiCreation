@@ -171,6 +171,8 @@ export function usePointerGestures(input: Gestures) {
     lastPointer.current = e.pointerType
     const target = e.target as Element
     if (target.closest(UI)) return
+    // A press on the first-run map's scroll bar, right of what it holds, drags the bar rather than the canvas.
+    if (target.closest('.first-run') === target && e.nativeEvent.offsetX >= target.clientWidth) return
     const touch = e.pointerType === 'touch'
     contextPress.current = !projects.shown && (e.button === 2 || (touch && e.isPrimary)) ? { at: local(e), t: e.timeStamp, touch } : null
     if (e.pointerType === 'touch') {

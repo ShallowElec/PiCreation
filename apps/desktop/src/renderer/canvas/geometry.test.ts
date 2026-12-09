@@ -7,6 +7,7 @@ import {
   besides,
   cardRoom,
   clearOf,
+  clearOfPanel,
   clearSpot,
   distributed,
   intersects,
@@ -53,6 +54,20 @@ describe('toolbarSpot', () => {
     ['at the window’s top, over the selection, when below does not fit either', { x: 500, y: 40, w: 320, h: 900 }, [], { x: 560, y: 56 }],
   ])('puts the toolbar %s', (_, box, others, at) => {
     expect(toolbarSpot(box, size, room, others, 12)).toEqual(at)
+  })
+})
+
+describe('clearOfPanel', () => {
+  const edge = { left: 64, top: 56, right: 8, bottom: 56, gap: 8 }
+  /** The inspector where canvas2d.css rests it in a window `w` wide and 700 high: a sheet below 900 px, else at the right. */
+  const panelIn = (w: number): Rect => (w < 900 ? { x: 0, y: 385, w, h: 315 } : { x: w - 336, y: 60, w: 320, h: 500 })
+
+  it.each([600, 800, 1000])('leaves a window %i px wide room for the toolbar clear of the inspector', (w) => {
+    const panel = panelIn(w)
+    const room = clearOfPanel({ w, h: 700 }, edge, panel)
+    expect(room.w).toBeGreaterThan(0)
+    expect(room.h).toBeGreaterThan(0)
+    expect(intersects(room, panel)).toBe(false)
   })
 })
 

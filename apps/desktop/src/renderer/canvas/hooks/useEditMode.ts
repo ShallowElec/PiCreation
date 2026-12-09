@@ -13,7 +13,7 @@ import {
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { motionOff } from '../../motion'
-import { isNarrow } from '../../narrow'
+import { isNarrow, isSheet } from '../../narrow'
 import { useStore, type Store } from '../../store'
 import { fitInto, toScreen, type Camera, type Rect, type Viewport } from '../camera'
 import { editable, masking, moveStep, newStep, padOf, railBlocker, stepForTool, stepTool, taskBlocker, type StepKinds } from '../EditLayer'
@@ -40,13 +40,13 @@ const INSPECTOR_GAP = 16
 /**
  * The room a card is brought within on canvas `root`, and the inspector it stays clear of where it rests, not where its
  * slide in has it now: offsets leave its animation out. The minimap holds the bottom-right corner: the room ends above
- * it. A phone shows none, so its sheet, which takes the whole width along the bottom, is all the room has to clear.
+ * it. A narrow window's inspector, folded or not, is a sheet along the bottom (canvas2d.css), and the room ends above it.
  */
 function restingRoom(root: HTMLElement, view: View): { room: Rect; cover: Rect | null; sheet: boolean } {
   const panel = root.querySelector<HTMLElement>(':scope > :is(.inspector, .inspector-tab)')
   const cover = panel && { x: panel.offsetLeft, y: panel.offsetTop, w: panel.offsetWidth, h: panel.offsetHeight }
   const floor = Math.max(CARD_ROOM.bottom, view.insets.bottomRight.h + 12)
-  const sheet = isNarrow() && cover !== null
+  const sheet = isSheet() && cover !== null
   return { room: cardRoom(view.viewport, CARD_ROOM, floor, sheet && cover ? cover.y - INSPECTOR_GAP : null), cover, sheet }
 }
 
@@ -339,7 +339,7 @@ export function useEditMode(m: EditMode) {
       const { room, cover, sheet } = restingRoom(root, view)
       const cam = view.camera
       // A new picture's card is written in, so it also comes near enough to read; a selected one keeps the zoom it has,
-      // except on a phone, where one too big for the room above the sheet shrinks to fit it.
+      // except in a narrow window, where one too big for the room above the sheet shrinks to fit it.
       const move = clearOf(shown, room, cover, INSPECTOR_GAP)
       const next =
         drafting || sheet
