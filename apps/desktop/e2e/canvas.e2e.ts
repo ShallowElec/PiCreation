@@ -1461,6 +1461,30 @@ test('comparing has its own way back in the top left, and the tool rail is hidde
   }
 })
 
+test('Enter over a compared picture leaves comparing and opens that picture in the focus view', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.3, 0.3], '甲')
+    await makePicture(window, [0.65, 0.5], '乙')
+    await expect(node(window, '乙')).toBeVisible(TWO_RUNS)
+    await window.mouse.click(120, 600)
+    await window.keyboard.press('Control+a')
+    await window.keyboard.press('c')
+    const compare = window.getByRole('dialog', { name: '对比' })
+    await expect(compare.locator('.compare-slot')).toHaveCount(2)
+    await compare
+      .locator('.compare-item', { has: window.locator('.compare-label', { hasText: '乙' }) })
+      .locator('.compare-slot')
+      .hover()
+    await window.keyboard.press('Enter')
+    await expect(compare).toHaveCount(0)
+    await expect(window.locator('.focus-scene.open .focus-card.main')).toHaveAttribute('aria-label', '当前：乙')
+  } finally {
+    await app.close()
+  }
+})
+
 /** Makes picture `prompt` with four results at once, and selects it. */
 async function makeFour(window: Page, prompt: string) {
   await window.locator('.canvas').waitFor()
