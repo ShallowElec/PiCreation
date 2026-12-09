@@ -76,6 +76,12 @@ body,
   z-index: 1;
 }
 
+/* Someone else has it selected: their name tag stands above the title, past what the card's own paint would keep. */
+.node.card2d.seen {
+  z-index: 1;
+  contain: layout style;
+}
+
 /*
  * A new picture's card (DraftCard) is not a `.node` yet: placed as one, it stays over the cards around it, and its
  * chips' menus open past its edge, as a hovered card's do.
