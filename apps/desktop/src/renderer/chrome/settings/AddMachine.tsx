@@ -43,8 +43,9 @@ type InstallOptions = Parameters<typeof api.machineInstall>[1]
 type InstallSteps = Partial<Record<MachineInstallStep['step'], MachineInstallStep>>
 
 export function AddMachine({ store, onDone }: { store: Store; onDone(): void }) {
-  // Back to the cards where they were left, the tile that opened this page in sight.
-  const done = useStepIn(onDone)
+  // Back to the cards where they were left, the tile that opened this page in sight. Opened from 引擎与平台's own state
+  // and not by `where`, so the place does not scroll to this page's top unless told.
+  const done = useStepIn(onDone, { fromTop: true })
   useEscapeBack('add-machine', done)
   const keyProtection = useStore(store, (s) => s.machines?.keyProtection)
   const [step, setStep] = useState<Step>('connect')
