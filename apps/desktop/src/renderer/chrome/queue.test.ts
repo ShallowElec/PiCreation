@@ -39,7 +39,7 @@ const backend = {
 const yuan = { amount: 0.4, currency: 'CNY' }
 
 it.each<[string, RunState[], string]>([
-  ['nothing going', [{ node: 'local', state: 'failed', message: '坏了' }], '无'],
+  ['nothing going', [{ node: 'local', state: 'failed', kind: 'generate', message: '坏了' }], '无'],
   ['only runs here', [{ node: 'local', state: 'queued' }], '免费'],
   ['a priced run', [{ node: 'cloud', state: 'queued', cost: yuan }], '约 ¥0.40'],
   ['an unpriced platform run', [{ node: 'cloud', state: 'queued' }], '未标价'],
