@@ -17,7 +17,7 @@ import { placeAt } from '../../places/places'
 import { holds, useStore, type Store } from '../../store'
 import { framing, type Camera, type Point, type Rect } from '../camera'
 import type { View } from '../view'
-import { islandsOf, newIsland, onIsland, overview, toLibraryCamera, toProjectCamera, type Island, type Placed } from './layout'
+import { islandsOf, newIsland, onIsland, overview, spareIsland, toLibraryCamera, toProjectCamera, type Island, type Placed } from './layout'
 import { ProjectBar } from './ProjectBar'
 
 const NOWHERE: Rect = { x: 0, y: 0, w: 0, h: 0 }
@@ -44,6 +44,8 @@ export interface LibraryState {
   bring(file: File, at: Point): void
   /** The island of the project being made. */
   ghost: Placed | null
+  /** Where the next project goes, which the library offers as a 新建项目 tile; null while it shows no islands. */
+  spare: Placed | null
   /** Drops a project from those opened last: one whose folder is gone, or one outside the projects folder. */
   forget(dir: string): void
   /** Lists the projects again, after one changed. */
@@ -96,6 +98,7 @@ export function useLibrary(store: Store, view: View, doc: ProjectDocument, prepa
     }
     return islandsOf(summaries, current)
   }, [back, summaries, project, doc])
+  const spare = useMemo(() => (islands.length ? spareIsland(islands) : null), [islands])
   const here = useRef<Island | null>(null)
   here.current = islands[0] ?? null
 
@@ -214,6 +217,7 @@ export function useLibrary(store: Store, view: View, doc: ProjectDocument, prepa
     create,
     bring,
     ghost,
+    spare,
     forget,
     refresh: list,
     renaming,
@@ -247,6 +251,7 @@ export function Library({ library, zoom }: { library: LibraryState; zoom: number
           zoom={zoom}
         />
       ))}
+      {library.spare && library.editable && <NewIsland spare={library.spare} library={library} />}
       {library.ghost && <div className="island ghost" style={place(library.ghost.rect)} />}
       {chosen && (
         <div
@@ -261,6 +266,30 @@ export function Library({ library, zoom }: { library: LibraryState; zoom: number
 }
 
 const place = (r: Rect) => ({ transform: `translate(${r.x}px, ${r.y}px)`, width: r.w, height: r.h })
+
+/**
+ * The visible way to what a double-click on the sky does: a tile in the place the next project takes, which makes one
+ * there. It stays, disabled, while the project is made, so the second click of a double-click lands on it, not on the
+ * sky, which would make a second project.
+ */
+function NewIsland({ spare, library }: { spare: Placed; library: LibraryState }) {
+  const { x, y, w, h } = spare.rect
+  return (
+    <button
+      className="island new-island"
+      style={place(spare.rect)}
+      disabled={library.ghost !== null}
+      onClick={() => library.create({ x: x + w / 2, y: y + h / 2 })}
+    >
+      <span className="new-island-mark">
+        <icon.Plus />
+      </span>
+      <span className="island-label">
+        <span className="island-name">新建项目</span>
+      </span>
+    </button>
+  )
+}
 
 function IslandCard({
   island,

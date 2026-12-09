@@ -12,7 +12,7 @@ import * as act from '../actions'
 import { VIEW_ONLY } from '../canvas/library/ProjectBar'
 import * as icon from '../icons'
 import { holds, useProjectSpent, useStore, type Store } from '../store'
-import { Stat, Unavailable, type Tone } from '../ui/labels'
+import { Stat, StatusDot, Unavailable, type Tone } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { BillingPills } from './BillingPill'
 import { ServerStatus } from './ServerStatus'
@@ -73,6 +73,7 @@ export function ProjectCluster({
       ) : (
         <span className="project-name">{project.name}</span>
       )}
+      <SaveDot store={store} />
       {mayOwn && !renaming && (
         <button className="icon-button small" aria-label="项目菜单" data-tip="项目菜单" aria-expanded={menu} onClick={() => setMenu(!menu)}>
           <icon.ChevronDown />
@@ -80,6 +81,14 @@ export function ProjectCluster({
       )}
       {menu && (
         <Flyout close={close}>
+          <Item
+            onClick={() => {
+              close()
+              void act.projects.create().catch(act.failed)
+            }}
+          >
+            新建项目
+          </Item>
           {theirs ? (
             <Unavailable look="item" reason="owner" why={theirs}>
               重命名
@@ -107,6 +116,22 @@ export function ProjectCluster({
         </Flyout>
       )}
     </div>
+  )
+}
+
+/** Whether the project's changes are in its file, as a dot beside its name (design §4.2), saying why when they are not. */
+function SaveDot({ store }: { store: Store }) {
+  const saved = useStore(store, (s) => s.saved)
+  const [tone, label]: [Tone, string] =
+    saved.state === 'failed'
+      ? ['danger', `保存失败：${saved.reason}`]
+      : saved.state === 'saving'
+        ? ['neutral', '正在保存']
+        : ['ok', '已保存']
+  return (
+    <span className="save-dot" data-tip={label}>
+      <StatusDot tone={tone} label={label} />
+    </span>
   )
 }
 

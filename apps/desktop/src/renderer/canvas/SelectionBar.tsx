@@ -28,12 +28,15 @@ const DELIVERY = new Set(['export', 'sheet', 'share', 'exportRecipes'])
 export function SelectionBar({
   store,
   items,
+  label,
   several,
   onTidy,
   toolbar,
 }: {
   store: Store
   items: { id: string; rect: Rect }[]
+  /** What is selected, counted: the pictures the actions take and the other nodes beside them. */
+  label: string
   several: SelectionVerbs
   onTidy(): void
   /** In the selection toolbar: `more` ends it, and the inspector holds the run button. */
@@ -54,7 +57,7 @@ export function SelectionBar({
   const delivery = actions.filter((a) => DELIVERY.has(a.id))
   return (
     <div className="bar selection-bar">
-      <span className="bar-status">已选 {items.length} 张</span>
+      <span className="bar-status">{label}</span>
       <div className="bar-actions">
         {action('compare')}
         {mayEdit && (
@@ -102,7 +105,7 @@ export function SelectionBar({
           </IconMenu>
         )}
         {mayEdit && (
-          <icon.IconButton label="整理 ⇧T" onClick={onTidy}>
+          <icon.IconButton label={`整理 ${key('tidy')}`} onClick={onTidy}>
             <icon.Tidy />
           </icon.IconButton>
         )}

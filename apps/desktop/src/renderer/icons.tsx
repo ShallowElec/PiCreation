@@ -272,11 +272,19 @@ export const Settings = () => (
   </Icon>
 )
 
-/** Another picture from the same recipe. */
+/** Another picture from the same recipe with another seed: crossing arrows, as a shuffle deals another hand. */
 export const Variant = () => (
   <Icon>
-    <rect x="8.5" y="8.5" width="11" height="11" rx="2" />
-    <path d="M5.5 15.5h-.5a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 5 3.5h9A1.5 1.5 0 0 1 15.5 5v.5" />
+    <path d="M4 7.5h2.6c1.7 0 2.7.7 3.6 2.1l3.6 4.8c.9 1.4 1.9 2.1 3.6 2.1H20" />
+    <path d="M4 16.5h2.6c1.3 0 2.2-.4 3-1.2M13.8 8.7c.8-.8 1.7-1.2 3-1.2H20" />
+    <path d="m17.5 5 2.5 2.5-2.5 2.5M17.5 14l2.5 2.5-2.5 2.5" />
+  </Icon>
+)
+
+/** A frame's fold toggle: down to open a folded frame, up to fold an open one. */
+export const Fold = ({ folded }: { folded: boolean }) => (
+  <Icon>
+    <path d={folded ? 'm7 10 5 5 5-5' : 'm7 14 5-5 5 5'} />
   </Icon>
 )
 

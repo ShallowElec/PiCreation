@@ -93,6 +93,7 @@ function start(parts: KernelParts, project: Project, kept: KeptRuns, ledger: Led
         emit('runs', runs)
       },
       llmSpent: (total) => emit('llmSpent', total),
+      save: (state) => emit('save', state),
       error: (error) => {
         logs.add('kernel', 'error', `could not save the project: ${error instanceof Error ? error.message : String(error)}`)
         emit('error', `项目保存失败：${error instanceof Error ? error.message : String(error)}`)

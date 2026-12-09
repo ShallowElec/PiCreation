@@ -7,7 +7,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { builtinCommands, CommandBus, type Actor, type Effect, type Invocation, type Outcome } from '@picreation/core'
-import type { History, PipelineInfo, Request, RunKind, RunState, Update } from './shared/api'
+import type { History, PipelineInfo, Request, RunKind, RunState, SaveState, Update } from './shared/api'
 import type { Principal } from './shared/auth'
 import type { ObjectPoint } from './shared/calls/document'
 import {
@@ -104,6 +104,8 @@ export interface SessionEvents {
   runs(runs: RunState[]): void
   /** What the project spent outside runs, after the ledger recorded another cost of a model call or a tool. */
   llmSpent(total: Cost[]): void
+  /** Whether the project's file has the changes, as that changes. */
+  save(state: SaveState): void
   /** A save or a subscriber failed; the change itself stands. */
   error(error: unknown): void
 }
@@ -131,6 +133,8 @@ export class Session {
   readonly #keepError: (error: unknown) => void
   /** A server's session, where several people spend in one project (`RunHooks.accountNeeded`). */
   readonly #accountNeeded: boolean
+  /** How the project's file stands, as last told the pages, for a page that opens after. */
+  #saved: SaveState = { state: 'saved' }
   readonly #pricing: Pricing = {
     priced: (job) => this.#backends.priced(job),
     check: (job) => this.#backends.check(job, (asset) => this.project.assetPath(asset)),
@@ -193,12 +197,32 @@ export class Session {
     this.#keepError = events.error
     ledger.listen(open((entry) => entry.kind !== 'run' && entry.cost.length > 0 && events.llmSpent(ledger.outsideRuns())))
     const update = open(events.update)
+    const tell = open(events.save)
+    const saveState = (state: SaveState) => {
+      this.#saved = state
+      tell(state)
+    }
+    // Saves run one after another, each writing the whole document, so the last to finish says how the file stands.
+    let saving = 0
+    const settled = (state: SaveState) => --saving === 0 && saveState(state)
     this.#unsubscribe = this.bus.subscribe((broadcast) => {
       update({ broadcast, history: this.history() })
       // A node that is gone has nothing to run for.
       for (const change of broadcast.changes) if (change.table === 'nodes' && !change.after) this.runs.cancel(change.id)
-      this.project.save(this.bus.document).catch(events.error)
+      if (saving++ === 0) saveState({ state: 'saving' })
+      void this.project.save(this.bus.document).then(
+        () => settled({ state: 'saved' }),
+        (error: unknown) => {
+          settled({ state: 'failed', reason: error instanceof Error ? error.message : String(error) })
+          events.error(error)
+        },
+      )
     })
+  }
+
+  /** Whether the project's file has the changes, as the pages were last told on `save`. */
+  get saved(): SaveState {
+    return this.#saved
   }
 
   /** The steps the undo and redo of `actor`, at a page of the person `account`, would take (`undoTarget`). */

@@ -93,7 +93,13 @@ async function setup(answer: AskAnswer['action'] = 'accept', server = false) {
   session = new Session(
     await Project.open(dir, 'p', '0.1.0'),
     backends,
-    { update: () => undefined, runs: () => undefined, llmSpent: () => undefined, error: (e) => expect.fail(String(e)) },
+    {
+      update: () => undefined,
+      runs: () => undefined,
+      llmSpent: () => undefined,
+      save: () => undefined,
+      error: (e) => expect.fail(String(e)),
+    },
     () => `id${++ids}`,
     await KeptRuns.open(join(dir, 'runs.json'), (e) => expect.fail(String(e))),
     grants,

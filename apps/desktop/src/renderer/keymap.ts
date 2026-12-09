@@ -6,7 +6,6 @@
 import { when, type WhenContext } from '@picreation/plugin-api'
 import type { Contribution } from '@picreation/kernel/shared/api'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
-import { MOD } from './labels'
 
 /**
  * When a chord is bound in several active modes, the narrower mode wins. Any other context key a `when` names ranks
@@ -86,13 +85,17 @@ function parseChord(chord: string): Chord {
   return { mod: mods.includes('Mod+'), shift: mods.includes('Shift+'), alt: mods.includes('Alt+'), key }
 }
 
-const ALT = MAC ? '⌥' : 'Alt+'
 const NAMES: Record<string, string> = { Escape: 'Esc', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→' }
 
-/** A chord as the canvas's hints write it: `Ctrl+⇧Z` or `⌘⇧Z`. */
-export function chordText(chord: string): string {
+/**
+ * A chord as every hint, menu and keycap writes it, in its platform's own notation: on a Mac the symbols in the order
+ * its menus put them (`⌥⇧⌘Z`), elsewhere the words joined by `+` (`Ctrl+Alt+Shift+Z`), never a mix of the two.
+ */
+export function chordText(chord: string, mac = MAC): string {
   const { mod, shift, alt, key } = parseChord(chord)
-  return `${mod ? MOD : ''}${alt ? ALT : ''}${shift ? '⇧' : ''}${NAMES[key] ?? (key.length === 1 ? key.toUpperCase() : key)}`
+  const name = NAMES[key] ?? (key.length === 1 ? key.toUpperCase() : key)
+  if (mac) return `${alt ? '⌥' : ''}${shift ? '⇧' : ''}${mod ? '⌘' : ''}${name}`
+  return [mod && 'Ctrl', alt && 'Alt', shift && 'Shift', name].filter(Boolean).join('+')
 }
 
 function pressed(chord: string, e: KeyEvent): boolean {

@@ -2,7 +2,7 @@
  * The canvas's one add panel (addRows.ts says what it lists), and the menus a right-click on a card or a wire opens.
  * Both sit over the canvas at the point they opened from, kept inside the window, and hold the keys while they show.
  */
-import type { Role } from '@picreation/kernel/shared/image'
+import { newPictureRecipe, type Role } from '@picreation/kernel/shared/image'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import * as icon from '../icons'
@@ -30,6 +30,7 @@ export const TILES: Record<AddRow['tile'], () => ReactNode> = {
   step: icon.Pencil,
   command: icon.Spark,
   paste: icon.Copy,
+  import: icon.Import,
 }
 const RUNS_ON: Record<NonNullable<AddRow['runsOn']>, { name: string; Icon: () => ReactNode }> = {
   local: { name: '本机', Icon: () => <icon.Monitor /> },
@@ -96,9 +97,10 @@ export function AddPanel({
   const [role, setRole] = useState<Role>(from.from === 'input' ? from.role : 'reference')
   const [active, setActive] = useState(0)
   const [now] = useState(() => Date.now())
+  const model = useStore(store, (s) => newPictureRecipe(s.settings, s.backend).model)
   const rows = useMemo(
-    () => addRows({ from, mayEdit, doc, backend, entries, context, keymap, solo, canEdit, query, role, now, pasteBlocked }),
-    [from, mayEdit, doc, backend, entries, context, keymap, solo, canEdit, query, role, now, pasteBlocked],
+    () => addRows({ from, mayEdit, doc, backend, entries, context, keymap, solo, canEdit, query, role, model, now, pasteBlocked }),
+    [from, mayEdit, doc, backend, entries, context, keymap, solo, canEdit, query, role, model, now, pasteBlocked],
   )
   const shown = shownRows(rows, category, query, recent)
   const current = shown[Math.min(active, shown.length - 1)]?.row

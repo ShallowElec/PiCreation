@@ -141,7 +141,7 @@ test('double-clicking the sky makes a new project', async () => {
   try {
     const window = await app.firstWindow()
     await window.locator('.canvas').waitFor()
-    await window.getByRole('button', { name: '所有项目 ⇧P' }).click()
+    await window.getByRole('button', { name: '所有项目 Shift+P' }).click()
     await doubleClickSky(window)
     await expect(window.locator('.island')).toHaveCount(0)
 
@@ -152,6 +152,36 @@ test('double-clicking the sky makes a new project', async () => {
     await app.close()
   }
 })
+
+for (const [where, make] of [
+  [
+    'the library’s tile',
+    async (window: Page) => {
+      await window.getByRole('button', { name: '所有项目 Shift+P' }).click()
+      await window.getByRole('button', { name: '新建项目', exact: true }).click()
+    },
+  ],
+  [
+    'the project menu',
+    async (window: Page) => {
+      await window.getByRole('button', { name: '项目菜单' }).click()
+      await window.getByRole('button', { name: '新建项目', exact: true }).click()
+    },
+  ],
+] as const) {
+  test(`新建项目 from ${where} opens a new empty project`, async () => {
+    const app = await launch()
+    try {
+      const window = await app.firstWindow()
+      await makePicture(window, [0.4, 0.3], '雾中灯塔')
+      await make(window)
+      await expect(window.locator('.project-name')).toHaveText('未命名项目 2')
+      await expect(window.locator('[data-node]')).toHaveCount(0)
+    } finally {
+      await app.close()
+    }
+  })
+}
 
 test('the library moves with the camera, and Escape flies back to where the project was', async () => {
   const app = await launch()

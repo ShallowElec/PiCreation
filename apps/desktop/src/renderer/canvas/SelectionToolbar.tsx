@@ -5,6 +5,7 @@
  * the selection bar's actions, a frame the frame bar's. Each ⋯ ends with what plugins place in its menu: `node.bar`,
  * `selection.bar` or `frame.bar`.
  */
+import type { NodeRecord } from '@picreation/core'
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
 import { readImage } from '@picreation/kernel/shared/image'
@@ -20,6 +21,12 @@ import type { View } from './view'
 
 /** Screen px the toolbar keeps from what is selected. */
 const GAP = 12
+
+/**
+ * How many `nodes` there are, every kind counted: by 张 when all are pictures, else by 项, as a text is not one. The
+ * selection's label and a folded frame both say it.
+ */
+export const howMany = (nodes: readonly NodeRecord[]): string => `${nodes.length} ${nodes.every((n) => readImage(n)) ? '张' : '项'}`
 
 /**
  * Holds `children` centred above `box()`, the world box of what is selected as drawn, at their size on screen at any

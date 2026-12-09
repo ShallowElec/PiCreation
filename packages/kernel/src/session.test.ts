@@ -6,7 +6,8 @@ import sharp from 'sharp'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import type { Cost, EditStepContribution, JobState, ModelEntry, ModelRef, StepMade } from '@picreation/plugin-api'
-import type { RunState } from './shared/api'
+import type { ProjectDocument } from '@picreation/core'
+import type { RunState, SaveState } from './shared/api'
 import { VIEW } from './shared/savedView'
 import { TEXT } from './shared/text'
 import { freshness, IMAGE, projectCost, readImage, shownResult, stepChain, type ImageParams, type Offering } from './shared/image'
@@ -190,14 +191,26 @@ async function photo(session: Session): Promise<string> {
   return session.project.putAsset(new Uint8Array(png))
 }
 
-/** A session of the project in `dir`; with `accountNeeded`, a server's, where several people spend. */
-async function open(types: NodeTypeDef[] = APP_NODE_TYPES, using = backends, accountNeeded = false) {
+/**
+ * A session of the project in `dir`; with `accountNeeded`, a server's, where several people spend. A failed save or
+ * subscriber goes to `error`, which by default fails the test.
+ */
+async function open(
+  types: NodeTypeDef[] = APP_NODE_TYPES,
+  using = backends,
+  accountNeeded = false,
+  error = (e: unknown): void => {
+    throw e
+  },
+) {
   let ids = 0
   let runs: RunState[] = []
   /** Every list of runs the session reported, oldest first. */
   const reported: RunState[][] = []
   /** What calls to language models cost, as the session told the pages each time. */
   const llm: Cost[][] = []
+  /** What the session told the pages of saving the project, oldest first. */
+  const saves: SaveState[] = []
   const waiting: (() => void)[] = []
   const busy = () => runs.some((r) => r.state !== 'failed')
   const grants = new Grants()
@@ -212,9 +225,8 @@ async function open(types: NodeTypeDef[] = APP_NODE_TYPES, using = backends, acc
         if (!busy()) waiting.splice(0).forEach((resolve) => resolve())
       },
       llmSpent: (total) => llm.push(total),
-      error: (e) => {
-        throw e
-      },
+      save: (state) => saves.push(state),
+      error,
     },
     () => `id${++ids}`,
     await KeptRuns.open(join(dir, 'runs.json'), (e) => {
@@ -235,10 +247,51 @@ async function open(types: NodeTypeDef[] = APP_NODE_TYPES, using = backends, acc
   }
   /** Resolves once no run is queued or running. */
   const idle = () => (busy() ? new Promise<void>((resolve) => waiting.push(resolve)) : Promise.resolve())
-  return { session, create, idle, runs: () => runs, reported, grants, llm }
+  return { session, create, idle, runs: () => runs, reported, grants, llm, saves }
 }
 
 describe('Session', () => {
+  it('tells the pages a burst of changes is being saved, then once that the file has them all', async () => {
+    const { session, create, saves } = await open()
+    create(params())
+    create(params({ prompt: '海边' }))
+    await session.flush()
+    expect(saves).toEqual([{ state: 'saving' }, { state: 'saved' }])
+    expect(JSON.parse(await readFile(join(dir, 'project.json'), 'utf8')).document.nodes).toEqual(session.bus.document.nodes)
+  })
+
+  it.each([
+    ['the last save fails, says the file lacks the changes and why', [false, true], { state: 'failed', reason: '磁盘已满' }],
+    ['an earlier save fails but the last writes them all, says it is saved', [true, false], { state: 'saved' }],
+  ] as const)('when, of a burst of changes, %s', async (_, fails, last) => {
+    const errors: unknown[] = []
+    const { session, create, saves } = await open(undefined, undefined, false, (e) => errors.push(e))
+    const save = vi.spyOn(session.project, 'save')
+    // Each save fails in its turn, as the project runs its saves one after another.
+    for (const fail of fails)
+      save.mockImplementationOnce(async (doc: ProjectDocument) => {
+        await Project.prototype.save.call(session.project, doc)
+        if (fail) throw new Error('磁盘已满')
+      })
+    create(params())
+    create(params({ prompt: '海边' }))
+    await session.flush()
+    expect(saves).toEqual([{ state: 'saving' }, last])
+    expect(errors).toEqual([new Error('磁盘已满')])
+  })
+
+  it('shows a page that opens after a failed save that it failed, until a later change is written', async () => {
+    const { session, create, saves } = await open(undefined, undefined, false, () => undefined)
+    vi.spyOn(session.project, 'save').mockRejectedValueOnce(new Error('磁盘已满'))
+    create(params())
+    await session.flush()
+    expect(session.saved).toEqual({ state: 'failed', reason: '磁盘已满' })
+    create(params({ prompt: '海边' }))
+    await session.flush()
+    expect(saves.at(-1)).toEqual({ state: 'saved' })
+    expect(session.saved).toEqual({ state: 'saved' })
+  })
+
   it('lets an agent delete a picture only with a grant the kernel issued for it', async () => {
     const { session, create, grants } = await open()
     const id = create(params())

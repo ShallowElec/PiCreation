@@ -93,6 +93,7 @@ function rows(
     canEdit: () => o.canEdit ?? true,
     query: o.query ?? '',
     role: o.role ?? 'reference',
+    model: 'sketch',
     now: 0,
     pasteBlocked: o.pasteBlocked,
   })
@@ -104,7 +105,7 @@ it('from anywhere on the canvas lists the nodes, the models that run, the steps,
     '新建图片',
     '新建视频',
     '新建文本',
-    '画框',
+    '新建画框',
     '导入图片…',
     '便签',
     'Sketch',
@@ -141,6 +142,14 @@ it.each([
   } as unknown as BackendInfo
   const [row] = rows({ from: 'canvas' }, { backend: two }).filter((r) => r.section === 'models')
   expect([row?.runsOn, row?.about.place]).toEqual([runsOn, place])
+})
+
+it.each([
+  ['新建图片', 'Sketch', ['参考图']],
+  ['新建视频', 'Clip', ['视频']],
+])('%s’s card says what %s, the model it starts with, can do and where it runs', (name, _, tags) => {
+  const row = rows({ from: 'canvas' }).find((r) => r.name === name)
+  expect(row?.about).toMatchObject({ tags, place: '本机' })
 })
 
 it.each([
@@ -213,7 +222,7 @@ it('最近 lists what was added last first, once, until a query narrows the list
   const shown = shownRows(listed, 'all', '', ['model:clip', 'node:frame'])
   expect(shown.slice(0, 2).map((s) => [s.section, s.row.name])).toEqual([
     ['recent', 'Clip'],
-    ['recent', '画框'],
+    ['recent', '新建画框'],
   ])
   expect(shown.filter((s) => s.row.name === 'Clip')).toHaveLength(1)
   expect(shownRows(listed, 'all', '画', ['node:frame']).some((s) => s.section === 'recent')).toBe(false)

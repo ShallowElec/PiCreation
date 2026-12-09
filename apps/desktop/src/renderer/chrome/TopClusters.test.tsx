@@ -1,4 +1,4 @@
-import type { Session } from '@picreation/kernel/shared/api'
+import type { SaveState, Session } from '@picreation/kernel/shared/api'
 import type { ReactNode } from 'react'
 import { expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
@@ -19,15 +19,17 @@ vi.mock('./Flyout', () => ({ Flyout: ({ children }: { children: ReactNode }) => 
 
 /**
  * A page on project 海边灯塔 whose language models cost `spent` yuan, with a budget of `budget` yuan or none; with
- * `owner`, the project is theirs, shared with the page's person.
+ * `owner`, the project is theirs, shared with the page's person. Its file stands as `saved` when the page opens.
  */
 function page({
   spent = 0,
   budget = null as number | null,
   scopes = ['view', 'edit', 'own'],
   owner = undefined as string | undefined,
+  saved = { state: 'saved' } as SaveState,
 } = {}) {
   const session = {
+    saved,
     runs: [],
     document: { nodes: {}, edges: {} },
     project: { name: '海边灯塔', dir: '/projects/lighthouse', ...(owner ? { owner } : {}) },
@@ -61,6 +63,16 @@ it.each([
   expect(shown.text()).toContain('海边灯塔')
   expect(shown.said().includes('项目菜单')).toBe(owns)
   expect(shown.said().includes('重命名「海边灯塔」')).toBe(owns)
+})
+
+it.each([
+  ['saved', { state: 'saved' }, 'ui-dot ui-ok', '已保存'],
+  ['failed before the page opened, and why', { state: 'failed', reason: '磁盘已满' }, 'ui-dot ui-danger', '保存失败：磁盘已满'],
+] as const)('the dot beside the project’s name shows its file %s, as the page opens', (_, saved, dot, label) => {
+  const shown = mount(<ProjectCluster store={page({ saved })} back={null} />)
+  expect(shown.tagged('span').filter((a) => a.class?.startsWith('ui-dot'))).toEqual([
+    expect.objectContaining({ class: dot, 'aria-label': label }),
+  ])
 })
 
 it.each([

@@ -181,7 +181,7 @@ export function cardActions(
         drag: () => void dragOut(project.dir, shown.asset, one.p.name).catch(act.failed),
         run: () => toast(`把这一项拖到桌面或其他应用，或者按住 ${ALT} 拖动图片`),
       },
-    one && mayEdit && { id: 'draw', label: '以此新建图片', icon: <icon.Variant />, run: one.verbs.draw },
+    one && mayEdit && { id: 'draw', label: '以此新建图片', icon: <icon.Plus />, run: one.verbs.draw },
     mayEdit && { id: 'front', label: '置于顶层', icon: <icon.ToFront />, hint: key('toFront'), run: () => void act.reorder(ids, 'front') },
     mayEdit && { id: 'back', label: '置于底层', icon: <icon.ToBack />, hint: key('toBack'), run: () => void act.reorder(ids, 'back') },
     mayEdit && { id: 'remove', label: '删除', icon: <icon.Trash />, hint: key('remove'), run: () => void act.remove(ids) },

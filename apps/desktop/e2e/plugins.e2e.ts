@@ -102,7 +102,7 @@ test("a plugin's command runs from its item under the tool rail's ⋯ and from i
     await window.getByRole('button', { name: '设置', exact: true }).click()
     await window.getByRole('button', { name: '快捷键', exact: true }).click()
     const shortcut = window.locator('.settings-group', { hasText: '便签插件' }).locator('.pref', { hasText: '添加便签' })
-    await expect(shortcut.locator('kbd')).toHaveText('⇧J')
+    await expect(shortcut.locator('kbd')).toHaveText('Shift+J')
     // A plugin's section is on its page in 插件, with the rest of what the plugin brings.
     await window.locator('.unfold').getByRole('button', { name: '插件', exact: true }).click()
     await window.getByRole('button', { name: '便签插件', exact: true }).click()

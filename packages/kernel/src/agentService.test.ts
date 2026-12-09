@@ -78,7 +78,13 @@ async function openSession(at: string, grants: Grants): Promise<Session> {
   const opened = new Session(
     await Project.open(at, 'p', '0.1.0'),
     backends,
-    { update: () => undefined, runs: () => undefined, llmSpent: () => undefined, error: (e) => expect.fail(String(e)) },
+    {
+      update: () => undefined,
+      runs: () => undefined,
+      llmSpent: () => undefined,
+      save: () => undefined,
+      error: (e) => expect.fail(String(e)),
+    },
     () => `node-${++ids}`,
     await KeptRuns.open(join(at, 'runs.json'), (e) => expect.fail(String(e))),
     grants,

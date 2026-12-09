@@ -39,7 +39,7 @@ import { Mount } from './Mount'
 import { cardBox, drawnBox } from './NodeCard'
 import { PortPopover, WireLabels } from './Ports'
 import { SelectionBar } from './SelectionBar'
-import { MoreMenu, PictureTools, SelectionToolbar } from './SelectionToolbar'
+import { howMany, MoreMenu, PictureTools, SelectionToolbar } from './SelectionToolbar'
 import { useAdding } from './hooks/useAdding'
 import { useBringIn } from './hooks/useBringIn'
 import { useCameraBinding } from './hooks/useCameraBinding'
@@ -570,6 +570,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         <SelectionBar
           store={store}
           items={pictures.flatMap((id) => byId.get(id) ?? []).map((i) => ({ id: i.node.id, rect: i.rect }))}
+          label={`已选 ${howMany([...selected].flatMap((id) => (hidden.has(id) ? [] : (doc.nodes[id] ?? []))))}`}
           several={{ compare: compareSelected, group: groupSelected }}
           onTidy={tidySelected}
           toolbar={{ more: <MoreMenu store={store} menu="selection.bar" /> }}
@@ -644,7 +645,14 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         ) : (
           <>
             <Mount id="canvas.world.frames" store={store} tray={markTray}>
-              <FramesLayer frames={frames} rectOf={restOf} membersOf={membersOfFrame} selected={selected} byId={byId} pulsed={pulsed} />
+              <FramesLayer
+                frames={frames}
+                rectOf={restOf}
+                membersOf={membersOfFrame}
+                selected={selected}
+                nodes={doc.nodes}
+                pulsed={pulsed}
+              />
             </Mount>
             <Mount id="canvas.world.nodes" store={store} tray={markTray}>
               <NodesLayer

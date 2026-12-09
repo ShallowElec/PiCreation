@@ -31,7 +31,6 @@ import { CANVAS, PLACE_NAMES, placeAt, reopen, type Away } from '../places/place
 import { backToLocal, servers, shell } from '../shell'
 import * as icon from '../icons'
 import { EditTools } from './EditTools'
-import { MOD } from '../labels'
 import { useKeyOf, useMenu } from '../registry'
 import { holds, useProjectSpent, useStore, type Store } from '../store'
 import { dismiss, keep, useToasts } from '../toast'
@@ -177,7 +176,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   // How each of the app's commands in the row shows.
   const app: Partial<Record<AppCommand, Omit<RowItem, 'key'>>> = {
     library: {
-      label: library ? '回到当前项目 ⇧P' : '所有项目 ⇧P',
+      label: `${library ? '回到当前项目' : '所有项目'} ${keyOf('library')}`,
       icon: <icon.Folder />,
       onClick: () => {
         setPanel(null)
@@ -196,13 +195,13 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       onClick: () => void act.projects.importPicked().catch(act.failed),
     },
     undo: {
-      label: history.undo ? `撤销「${history.undo}」 ${MOD}Z` : '撤销',
+      label: history.undo ? `撤销「${history.undo}」 ${keyOf('undo')}` : '撤销',
       icon: <icon.Undo />,
       onClick: () => void act.undo(),
       disabled: !history.undo,
     },
     redo: {
-      label: history.redo ? `重做「${history.redo}」 ${MOD}⇧Z` : '重做',
+      label: history.redo ? `重做「${history.redo}」 ${keyOf('redo')}` : '重做',
       icon: <icon.Redo />,
       onClick: () => void act.redo(),
       disabled: !history.redo,
@@ -210,7 +209,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
     search: { label: `搜索 ${keyOf('search')}`, icon: <icon.Search />, onClick: () => toggle('search'), on: panel === 'search' },
     agent: { label: `交给 Agent ${keyOf('agent')}`, icon: <icon.Spark />, onClick: openLine, on: agentOpen },
     onlyLiked: {
-      label: onlyLiked ? '显示全部图片 ⇧L' : '只看喜欢的图片 ⇧L',
+      label: `${onlyLiked ? '显示全部图片' : '只看喜欢的图片'} ${keyOf('onlyLiked')}`,
       icon: <icon.Heart filled={onlyLiked} />,
       onClick: () => store.set({ onlyLiked: !onlyLiked }),
       on: onlyLiked,
