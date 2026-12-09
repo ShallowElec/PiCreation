@@ -20,7 +20,7 @@ import { dateTime, pasteText } from '../../labels'
 import { placeAt, type Where } from '../../places/places'
 import { Reveal } from '../Reveal'
 import { holds, useProjectSpent, useStore, type Store } from '../../store'
-import { BLOCKED, Card, Chip, CountBadge, Empty, Stat, Status, Unavailable, type Tone } from '../../ui/labels'
+import { BLOCKED, blockedTip, Card, Chip, CountBadge, Empty, Stat, Status, Unavailable, type Tone } from '../../ui/labels'
 import { Meter, SegmentedProgress } from '../../ui/meters'
 import { AddMachine } from './AddMachine'
 import { EngineRuntimes, onThisMachine, OtherRuntimes, uses } from './Components'
@@ -32,17 +32,18 @@ import { CredentialRow, PluginSettingRow } from './pluginFields'
 import { bytes, Foot, Group, Row, typedAmount, usePreferences } from './primitives'
 import { SettingsText, sectionsNamedIn, useSections } from './sections'
 
-type Look = { tone: Tone; label: string }
+type Look = { tone: Tone; label: string; tip?: string }
 
 /** Where a backend that runs on this machine stands, as its card's pill says it. */
-export type EngineState = 'ready' | 'installing' | 'absent' | 'unset' | 'failed' | 'starting'
+export type EngineState = 'ready' | 'installing' | 'absent' | 'empty' | 'unset' | 'failed' | 'starting'
 
 const ENGINE_LOOK: Record<EngineState, Look> = {
   ready: { tone: 'ok', label: '可用' },
   installing: { tone: 'info', label: '安装中' },
-  absent: { tone: 'neutral', label: '未安装' },
-  unset: { tone: 'neutral', label: '未设置' },
-  failed: { tone: 'danger', label: '不可用' },
+  absent: { tone: 'neutral', label: BLOCKED.uninstalled },
+  empty: { tone: 'neutral', label: BLOCKED.uninstalled, tip: blockedTip('uninstalled', '还没有模型') },
+  unset: { tone: 'neutral', label: BLOCKED.disconnected },
+  failed: { tone: 'danger', label: BLOCKED.stopped },
   starting: { tone: 'neutral', label: '启动中' },
 }
 
@@ -50,17 +51,23 @@ const engineBuilds = (b: Pick<BackendSummary, 'library'>): LibraryItem[] => b.li
 
 /**
  * An engine build downloading or a Python environment of its plugin being built is an install whatever else holds,
- * since its card then shows the progress. A backend that offers builds and has none on disk, or lacks an environment,
- * is not installed, which is no failure. One that has neither, such as a WebUI of the user's own that is not running,
- * is not set up: only what the app installed and does not run has failed.
+ * since its card then shows the progress. A backend that offers builds and has none on disk, or could not list any,
+ * or lacks an environment, is not installed, which is no failure. One that has neither, such as a WebUI of the user's
+ * own that is not running, is not connected. What the app installed and does not run has failed, unless it lists no
+ * model, which it waits for.
  */
-export function engineState(b: Pick<BackendSummary, 'ready' | 'starting' | 'library'>, envs: Pick<EnvInfo, 'state'>[] = []): EngineState {
+export function engineState(
+  b: Pick<BackendSummary, 'ready' | 'starting' | 'library' | 'modelCount'>,
+  envs: Pick<EnvInfo, 'state'>[] = [],
+): EngineState {
   const builds = engineBuilds(b)
   if (builds.some((i) => i.state === 'downloading') || envs.some((e) => e.state === 'installing')) return 'installing'
   if (b.ready) return 'ready'
   if (b.starting) return 'starting'
-  if ((builds.length > 0 && builds.every((i) => i.state === 'available')) || envs.some((e) => e.state === 'absent')) return 'absent'
-  return builds.length > 0 || envs.length > 0 ? 'failed' : 'unset'
+  if (builds.every((i) => i.state === 'available') && (builds.length > 0 || b.library !== undefined)) return 'absent'
+  if (envs.some((e) => e.state === 'absent')) return 'absent'
+  if (builds.length === 0 && envs.length === 0) return 'unset'
+  return b.modelCount === 0 && !builds.some((i) => i.state === 'failed') ? 'empty' : 'failed'
 }
 
 /** Where a cloud platform's key stands, as its card's pill says it. */
@@ -272,12 +279,18 @@ function EngineCard({
   const configurable = (plugin?.settings.length ?? 0) + (plugin?.credentials.length ?? 0) > 0
   const [open, setOpen] = useState<'logs' | 'runtimes' | 'more' | null>(wanted && configurable ? 'more' : null)
   const toggle = (part: 'logs' | 'runtimes' | 'more') => setOpen(open === part ? null : part)
+  // Why an engine of the person's own cannot be reached is news only once they set it up or ask it to connect.
+  const [connecting, setConnecting] = useState(plugin?.credentials.some((c) => c.saved) ?? false)
   const state = engineState(b, envs)
   const look = ENGINE_LOOK[state]
   const builds = engineBuilds(b)
   const installing = builds.find((i) => i.state === 'downloading')
   const failed = builds.find((i) => i.state === 'failed')
   const offered = builds.find((i) => i.recommended && i.state === 'available') ?? builds.find((i) => i.state === 'available')
+  const absentEnvs = envs.filter((e) => e.state === 'absent')
+  // What 安装 downloads: the build, which asks for its environments as it installs, or else the environments. A part
+  // whose plugin does not tell its size, such as ComfyUI's source beside its environment, is left out of the sum.
+  const download = [...(offered ? [offered.size] : []), ...absentEnvs.map((e) => e.bytes)].reduce<number>((sum, n) => sum + (n ?? 0), 0)
   const entries = useStore(store, (s) => s.contributions.entries)
   const runtimes = useStore(store, (s) => s.components).filter((c) => uses(entries, b, c))
   const components = runtimes.filter((c) => c.owner === b.plugin)
@@ -285,21 +298,24 @@ function EngineCard({
   // It installs builds it could not list, as when the releases did not come: the card says why and offers to list them
   // again. A problem of the backend's that only sends the person to this very place, as 未安装引擎 does, gives way to it;
   // any other, as an engine of the person's own that does not start, stays.
-  const unlisted = state === 'unset' && b.library?.problem !== undefined && builds.length === 0
+  const unlisted = state === 'absent' && b.library?.problem !== undefined && builds.length === 0
   const here = b.problem ? sectionsNamedIn(b.problem, sections) : []
   const sendsHere = unlisted && here.length > 0 && here.every((id) => id === 'engine')
+  const told = state === 'failed' || state === 'starting' || (state === 'unset' && connecting) || (unlisted && !sendsHere)
   return (
     <Card className={`engine-card ${state}`}>
       <header className="engine-card-head">
         <h4>{b.name}</h4>
-        <Status tone={look.tone}>{look.label}</Status>
+        <Status tone={look.tone} tip={look.tip}>
+          {look.label}
+        </Status>
       </header>
       {state === 'installing' ? (
         <Installing item={installing} envs={envs} />
       ) : state === 'absent' ? (
         offered?.note && (
           <span className="engine-chips">
-            <Chip>{offered.note}</Chip>
+            <Chip tip={offered.tip}>{offered.note}</Chip>
           </span>
         )
       ) : (
@@ -309,11 +325,12 @@ function EngineCard({
               {b.engine.version}
             </Stat>
           )}
-          {b.modelCount !== undefined && <Stat label="可运行">{b.modelCount} 个模型</Stat>}
+          {/* Only a running engine runs anything, whatever it lists. */}
+          {state === 'ready' && b.modelCount !== undefined && <Stat label="可运行">{b.modelCount} 个模型</Stat>}
           {builds.some((i) => i.active) ? <Stat label="来源">PiCreation 安装</Stat> : b.ready && <Stat label="来源">本机已有</Stat>}
         </span>
       )}
-      {(state === 'failed' || state === 'starting' || state === 'unset') && b.problem && !sendsHere && (
+      {told && b.problem && (
         <p className={state === 'failed' ? 'engine-problem bad' : 'engine-problem'}>
           <SettingsText store={store} text={failed?.problem ?? b.problem} />
         </p>
@@ -332,17 +349,33 @@ function EngineCard({
           ))}
         </span>
       )}
-      {state === 'absent' && (
+      {state === 'absent' && (offered || absentEnvs.length > 0) && (
         // A build asks for its environments as it installs; without builds to offer, the environments are the install.
         <button
           className="engine-install"
           onClick={() => {
             if (offered) void act.library.download(offered.id, b.id)
-            else for (const e of envs) if (e.state === 'absent') void act.envs.install(e)
+            else for (const e of absentEnvs) void act.envs.install(e)
           }}
         >
           <span>安装</span>
-          {offered?.size !== undefined && <span className="ui-mono">{bytes(offered.size)}</span>}
+          {download > 0 && <span className="ui-mono">{bytes(download)}</span>}
+        </button>
+      )}
+      {state === 'unset' && (
+        <button
+          className="engine-install"
+          onClick={() => {
+            setConnecting(true)
+            if (configurable) setOpen('more')
+          }}
+        >
+          <span>连接</span>
+        </button>
+      )}
+      {state === 'empty' && (
+        <button className="engine-install" onClick={() => store.set({ place: placeAt('models') })}>
+          <span>打开模型库</span>
         </button>
       )}
       {unlisted && b.library?.problem && (

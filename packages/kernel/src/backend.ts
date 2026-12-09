@@ -900,6 +900,7 @@ export class Backends {
         const shown = this.#shownLibrary(d.id)
         const update = this.#updates(d.id)
         const checked = person.keyChecks.get(d.id)
+        const key = checked && checked.of === fingerprint(values) ? checked.check : undefined
         if (
           c?.cloud &&
           c.ready &&
@@ -920,11 +921,12 @@ export class Backends {
           ...(!c?.ready && problem ? { problem } : {}),
           ...(!this.#reported.has(d.id) ? { starting: true as const } : {}),
           ...(c?.engine ? { engine: c.engine } : {}),
-          ...(c ? { modelCount: c.models.length } : {}),
+          // A platform runs nothing without a key it takes, whatever its catalog lists.
+          ...(c && !missing && key?.state !== 'invalid' ? { modelCount: c.models.length } : {}),
           ...(shown ? { library: shown } : {}),
           ...(update !== 'notify' ? { update } : {}),
           ...(missing ? { missing } : {}),
-          ...(checked && checked.of === fingerprint(values) ? { key: checked.check } : {}),
+          ...(key ? { key } : {}),
           offers: { vaes, loras, samplers, schedulers, controls },
         }
       }),

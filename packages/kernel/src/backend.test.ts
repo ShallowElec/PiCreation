@@ -681,6 +681,35 @@ describe('Backends', () => {
       replaceKey('sk-second-0123456789')
       expect(backends.info(OWNER).backends[0]?.key).toBeUndefined()
     })
+
+    it.each<[string, PluginCredentials, (() => Promise<Cost | null>) | undefined, number | undefined]>([
+      ['with no key', { fields: [], values: {}, missing: 'API 密钥' }, undefined, undefined],
+      ['whose key it refused', { fields: [], values: { apiKey: 'sk-first-0123456789' } }, () => Promise.reject(new Error(AUTH)), undefined],
+      ['whose key it took', { fields: [], values: { apiKey: 'sk-first-0123456789' } }, async () => ({ amount: 1, currency: 'USD' }), 1],
+    ])('counts the models of a platform %s only while it can run them', async (_, credentials, balance, count) => {
+      const backends = new Backends(
+        () => credentials,
+        () => undefined,
+        requests,
+      )
+      backends.attach([{ id: 'cloud', name: '云端', plugin: 'p', version: '1.0.0' }], {
+        balance: vi.fn(balance ?? (async () => null)),
+      } as unknown as BackendCalls)
+      const models = [{ id: 'm', name: 'm', tiers: ['standard'] }]
+      backends.catalog('cloud', {
+        ready: true,
+        cloud: true,
+        models,
+        capabilities: [],
+        vaes: [],
+        loras: [],
+        samplers: [],
+        schedulers: [],
+        controls: [],
+      })
+      if (balance) await backends.checkKey('cloud', OWNER)
+      expect(backends.info(OWNER).backends[0]?.modelCount).toBe(count)
+    })
   })
 
   describe('where a model runs', () => {

@@ -86,11 +86,12 @@ const urlOf = (tag: string, asset: Asset) => `https://github.com/leejet/stable-d
 /** The app's shared libraries a build loads, each needed by the kernel before it starts sd-server. */
 const COMPONENTS: Partial<Record<Variant, ComponentId[]>> = { cuda12: ['cuda-12', 'cudart-12'] }
 
-const VARIANT_NAMES: Record<Variant, string> = {
-  cuda12: 'CUDA 12，NVIDIA 显卡',
-  vulkan: 'Vulkan，NVIDIA、AMD 和 Intel 显卡',
-  cpu: '只用 CPU，很慢',
-  metal: 'Metal，Apple 芯片',
+/** Each build by what it runs on, short enough for a chip, and what that means for the person in its tip. */
+const VARIANTS: Record<Variant, { name: string; tip: string }> = {
+  cuda12: { name: 'CUDA 12', tip: '用于 NVIDIA 显卡' },
+  vulkan: { name: 'Vulkan', tip: '用于 NVIDIA、AMD 和 Intel 显卡' },
+  cpu: { name: 'CPU', tip: '只用 CPU，生成很慢' },
+  metal: { name: 'Metal', tip: '用于 Apple 芯片' },
 }
 
 /** The CUDA 12 floor of NVIDIA's minor version compatibility on Windows, the only system with a CUDA build. */
@@ -236,7 +237,8 @@ export class Engines implements Library {
       id,
       kind: 'engine',
       name: `stable-diffusion.cpp ${installed?.tag ?? this.#release.tag}`,
-      note: VARIANT_NAMES[variant] + (update ? `；可更新至 ${this.#release.tag}` : ''),
+      note: VARIANTS[variant].name,
+      tip: VARIANTS[variant].tip + (update ? `；可更新至 ${this.#release.tag}` : ''),
       ...(asset && (!installed || update) ? { size: asset.size } : {}),
       ...status,
       ...(installed && installed.dir === this.#active ? { active: true } : {}),
@@ -300,7 +302,7 @@ export class Engines implements Library {
       urls: [urlOf(tag, asset)],
       file: `engine/.downloads/${asset.name}`,
       into: 'data',
-      name: `stable-diffusion.cpp ${tag}（${VARIANT_NAMES[variant]}）`,
+      name: `stable-diffusion.cpp ${tag}（${VARIANTS[variant].name}）`,
       size: asset.size,
       sha256: asset.sha256,
     })

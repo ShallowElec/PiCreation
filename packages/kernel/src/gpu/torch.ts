@@ -20,7 +20,7 @@ const minDriver = (cuda: Cuda, platform: string) => MIN_DRIVER[cuda][platform ==
 
 /** Why CUDA `cuda` cannot run with `driver` (null without an NVIDIA driver), or null when it can. */
 export function driverProblem(driver: string | null, cuda: Cuda, platform: string): string | null {
-  if (!driver) return '没有找到 NVIDIA 显卡驱动；CUDA 只能用在 NVIDIA 显卡上'
+  if (!driver) return '没有 NVIDIA 显卡'
   const needs = minDriver(cuda, platform)
   return newer(needs, driver) ? `显卡驱动 ${driver} 太旧，CUDA ${cuda} 需要 ${needs} 或更新` : null
 }

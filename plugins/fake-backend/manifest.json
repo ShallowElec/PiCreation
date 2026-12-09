@@ -1,10 +1,10 @@
 {
   "schemaVersion": 2,
   "id": "picreation.fake-backend",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "Apache-2.0",
-  "name": "演示后端",
-  "description": "不联网、不用显卡的演示后端，画出示意图片，用来试用和测试。",
+  "name": "演示引擎",
+  "description": "不联网、不用显卡的演示引擎，画出示意图片，用来试用和测试。",
   "author": "PiCreation",
   "repository": "https://github.com/ShallowElec/PiCreation/tree/main/plugins/fake-backend",
   "engines": { "@picreation/plugin-api": "^0.6.0" },
@@ -26,7 +26,7 @@
         }
       }
     ],
-    "backends": [{ "id": "fake", "name": "演示后端" }],
+    "backends": [{ "id": "fake", "name": "演示引擎" }],
     "credentials": {
       "apiKey": { "type": "secret", "title": "API 密钥", "description": "演示用，可填任意内容；填写后可查看余额。", "optional": true }
     }

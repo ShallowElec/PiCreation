@@ -11,19 +11,21 @@ import { Eye, Machine, Monitor, Off, People } from '../icons'
 export type Tone = 'neutral' | 'ok' | 'warn' | 'danger' | 'info' | 'video' | 'accent'
 
 /**
- * An icon and a label. With `onClick` it is a filter that is switched on and off, so it is a button that says
- * whether it is pressed.
+ * An icon and a label, with `tip` what the label is too short to say. With `onClick` it is a filter that is switched on
+ * and off, so it is a button that says whether it is pressed.
  */
 export function Chip({
   icon,
   tone = 'neutral',
   selected,
+  tip,
   onClick,
   children,
 }: {
   icon?: ReactNode
   tone?: Tone
   selected?: boolean
+  tip?: string | undefined
   onClick?: () => void
   children: ReactNode
 }) {
@@ -35,11 +37,13 @@ export function Chip({
     </>
   )
   return onClick ? (
-    <button type="button" className={className} aria-pressed={selected ?? false} onClick={onClick}>
+    <button type="button" className={className} aria-pressed={selected ?? false} data-tip={tip} onClick={onClick}>
       {content}
     </button>
   ) : (
-    <span className={className}>{content}</span>
+    <span className={className} data-tip={tip} aria-description={tip}>
+      {content}
+    </span>
   )
 }
 
@@ -59,9 +63,9 @@ export const StatusDot = ({ tone, label }: { tone: Tone; label?: string }) =>
     <span className={`ui-dot ui-${tone}`} aria-hidden="true" />
   )
 
-/** A state in a pill: its dot and its word. */
-export const Status = ({ tone, children }: { tone: Tone; children: ReactNode }) => (
-  <span className="ui-chip ui-status ui-neutral">
+/** A state in a pill: its dot and its word, and as `tip` the word and why (`blockedTip`). */
+export const Status = ({ tone, tip, children }: { tone: Tone; tip?: string | undefined; children: ReactNode }) => (
+  <span className="ui-chip ui-status ui-neutral" data-tip={tip} aria-description={tip}>
     <StatusDot tone={tone} />
     {children}
   </span>
@@ -113,6 +117,7 @@ export const BLOCKED = {
   uninstalled: '未安装',
   stopped: '未启动',
   off: '已停用',
+  disconnected: '未连接',
   key: '需密钥',
   denied: '无权限',
   owner: '仅所有者',

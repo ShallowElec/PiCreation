@@ -143,7 +143,7 @@ export function activate(context: PluginContext): void {
         job.submitted(submitted)
         return collect(r, submitted, job)
       }
-      if (r.kind !== 'image') throw new Error('演示后端只会生成图片和视频')
+      if (r.kind !== 'image') throw new Error('演示引擎只会生成图片和视频')
       const { signal, progress } = job
       await wait(stepMs * 3, signal)
       if (overBudget(r))

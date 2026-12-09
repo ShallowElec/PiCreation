@@ -54,7 +54,11 @@ export function LibraryRow({
         ) : (
           <small>{item.state === 'failed' ? [states.failed, item.problem].filter(Boolean).join('：') : states[item.state]}</small>
         )}
-        {item.note && <small>{item.note}</small>}
+        {item.note && (
+          <small data-tip={item.tip} aria-description={item.tip}>
+            {item.note}
+          </small>
+        )}
         {(item.size !== undefined || speed !== undefined || eta !== undefined) && (
           <span className="library-facts">
             {item.size !== undefined && (

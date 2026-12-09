@@ -615,7 +615,8 @@ describe.skipIf(process.platform === 'win32')('a managed ComfyUI on the preview 
     expect(managed.state().items.find((i) => i.id === PREVIEW)).toMatchObject({
       state: 'installed',
       active: true,
-      note: `预览版 ${LATEST_TAG}：未经 PiCreation 验证`,
+      note: '预览版',
+      tip: `${LATEST_TAG} 未经 PiCreation 验证`,
     })
   })
 

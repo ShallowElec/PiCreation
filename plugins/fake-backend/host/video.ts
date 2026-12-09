@@ -52,13 +52,13 @@ function enlarged(rgba: Uint8Array, width: number, height: number, factor: numbe
 /** The video the task changes: the first of the request's media. */
 async function source(r: GenerateRequest): Promise<Decoded> {
   const file = r.media?.[0]
-  if (!file) throw new Error('演示后端没有收到要处理的视频')
+  if (!file) throw new Error('演示引擎没有收到要处理的视频')
   return decodeMp4(await readFile(file))
 }
 
 const numberParam = (r: GenerateRequest, key: string) => {
   const value = r.params?.[key]
-  if (typeof value !== 'number' || value < 1) throw new Error(`演示后端需要参数 ${key}`)
+  if (typeof value !== 'number' || value < 1) throw new Error(`演示引擎需要参数 ${key}`)
   return value
 }
 
@@ -130,7 +130,7 @@ const RUNS: Record<string, (r: GenerateRequest) => Promise<Made>> = {
   },
   'video-to-audio': (r) => sound(r, tones([{ hertz: 440, seconds: r.duration ?? 2 }])),
   'text-to-speech': (r) => {
-    if (!r.prompt.trim()) throw new Error('演示后端没有收到要朗读的文字')
+    if (!r.prompt.trim()) throw new Error('演示引擎没有收到要朗读的文字')
     // A pitch for each character, from its code, so a text always sounds the same.
     return sound(r, tones([...r.prompt].map((c) => ({ hertz: 220 + ((c.codePointAt(0) ?? 0) % 8) * 40, seconds: PER_CHARACTER }))))
   },
@@ -141,6 +141,6 @@ export const VIDEO_TASKS: Capability[] = Object.keys(RUNS)
 /** Runs task `r.task`, one of VIDEO_TASKS. */
 export async function runVideoTask(r: GenerateRequest): Promise<Made> {
   const run = r.task === undefined ? undefined : RUNS[r.task]
-  if (!run) throw new Error(`演示后端不会「${r.task}」`)
+  if (!run) throw new Error(`演示引擎不会「${r.task}」`)
   return run(r)
 }

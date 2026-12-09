@@ -106,7 +106,7 @@ test('a machine added with remote machines on shows connected with its engine, l
 
     const card = place.locator('.machine-card', { hasText: '测试机' })
     await expect(card.locator('.ui-status')).toHaveText('已连接')
-    await expect(card.locator('.ui-chip', { hasText: '演示后端' })).toBeVisible()
+    await expect(card.locator('.ui-chip', { hasText: '演示引擎' })).toBeVisible()
 
     await stopWorker(worker)
     await expect(card.locator('.ui-status')).toContainText('连接中断')
@@ -156,7 +156,7 @@ test('a machine’s place in 运行于 connects inline and runs there, and a run
     const where = card.locator('.card2d-shared .chip').last()
     await where.click()
     const remote = window.locator('.place-row', { hasText: '测试机' })
-    const pick = remote.getByRole('menuitemradio', { name: '演示后端（测试机）' })
+    const pick = remote.getByRole('menuitemradio', { name: '演示引擎（测试机）' })
     await expect(pick).toBeEnabled({ timeout: 15_000 })
 
     await window.evaluate(async (id) => {
@@ -172,7 +172,7 @@ test('a machine’s place in 运行于 connects inline and runs there, and a run
     await remote.getByRole('button', { name: '连接', exact: true }).click()
     await expect(pick).toBeEnabled({ timeout: 15_000 })
     await pick.click()
-    await expect(where).toHaveText('演示后端（测试机）')
+    await expect(where).toHaveText('演示引擎（测试机）')
 
     await card.locator('.card2d-field').click()
     await window.keyboard.type('灯塔')

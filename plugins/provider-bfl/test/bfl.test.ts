@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { readManifest } from '@picreation/plugin-api'
 import { createProvider } from '@picreation/provider-kit'
 import { fakeProvider, inputPicture, png, requestFor, runOn, type FakeProvider, type Routes } from '@picreation/provider-kit/testing'
+import manifest from '../manifest.json' with { type: 'json' }
 import definition from '../provider.json' with { type: 'json' }
 import credits from './fixtures/credits.json' with { type: 'json' }
 import moderated from './fixtures/moderated.json' with { type: 'json' }
@@ -76,6 +78,12 @@ describe('Black Forest Labs', () => {
     const backend = await bfl({})
     const request = await requestFor({ model: 'flux-2-pro', task: 'instruct-edit', width, height, references: [await inputPicture()] })
     expect(await backend.check!(request, {})).toMatchObject({ ok: true, cost: { amount, currency: 'USD' } })
+  })
+
+  it('asks for the region as a choice of the regions it has an address for, the default first', () => {
+    const read = readManifest(manifest)
+    const region = read.ok ? read.manifest.contributes?.credentials?.['region'] : undefined
+    expect(region?.type === 'choice' && region.options.map((o) => o.value)).toEqual(Object.keys(definition.baseUrl))
   })
 
   it('sends requests to the region the credentials name', async () => {

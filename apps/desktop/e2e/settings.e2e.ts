@@ -272,6 +272,27 @@ test('a section scrolled down slides out from where it shows when another is cho
   }
 })
 
+test('on a fresh home, the WebUI the person would run themselves shows 未连接, and says why only once asked to connect', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.getByRole('button', { name: '页面' }).click()
+    await window
+      .locator('.unfold')
+      .getByRole('button', { name: /^引擎与平台/ })
+      .click()
+    const card = window.getByRole('region', { name: '引擎与平台' }).locator('.engine-card', { hasText: 'AUTOMATIC1111' })
+    await expect(card.locator('.ui-status')).toHaveText('未连接')
+    await expect(card).not.toContainText('可运行')
+    await expect(card).not.toContainText('无法连接')
+    await card.getByRole('button', { name: '连接', exact: true }).click()
+    await expect(card.getByLabel('WebUI 地址')).toBeVisible()
+    await expect(card).toContainText('无法连接')
+  } finally {
+    await app.close()
+  }
+})
+
 test('an engine’s card opens its log, and a platform’s card takes a key once the platform does', async () => {
   const app = await launch(undefined, { PICREATION_PLUGIN_DIRS: fileURLToPath(new URL('fixtures/platforms', import.meta.url)) })
   try {
@@ -285,7 +306,7 @@ test('an engine’s card opens its log, and a platform’s card takes a key once
       .click()
     const place = window.getByRole('region', { name: '引擎与平台' })
 
-    const engine = place.locator('.engine-card', { hasText: '演示后端' })
+    const engine = place.locator('.engine-card', { hasText: '演示引擎' })
     await engine.getByRole('button', { name: '日志', exact: true }).click()
     await expect(engine.getByRole('log').locator('.log-line', { hasText: '雾中灯塔' })).toBeVisible()
 

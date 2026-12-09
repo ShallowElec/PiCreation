@@ -48,6 +48,12 @@ button:disabled {
   opacity: 0.4;
 }
 
+/* The app's links look the same whether they are buttons or anchors: an anchor's underline would set it apart. Where a
+   part underlines its links, it does so on hover. */
+a.link {
+  text-decoration: none;
+}
+
 :focus-visible {
   outline: 1.5px solid var(--sr-star);
   outline-offset: 2px;

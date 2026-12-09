@@ -170,13 +170,14 @@ export class Components {
     })
   }
 
-  #info({ id, owner, status: s }: Entry, { name, purpose, licence }: DeclaredComponent['data']): ComponentInfo {
+  #info({ id, owner, runtime, status: s }: Entry, { name, purpose, licence }: DeclaredComponent['data']): ComponentInfo {
     const found = s.ours ?? s.system
     const base = {
       id,
       name,
       purpose,
       owner,
+      ...(runtime.cuda ? { cuda: runtime.cuda } : {}),
       ...(licence ? { licence } : {}),
       ...(found
         ? {
@@ -201,7 +202,8 @@ export class Components {
       const update = s.latest && s.ours.version && newer(s.latest.version, s.ours.version)
       return { ...base, state: update ? 'update' : 'installed', ...(update ? { latest: s.latest!.version, size: s.latest!.size } : {}) }
     }
-    if (s.unusable && !s.system)
+    // A library on the machine is of no use either without a driver that runs it.
+    if (s.unusable)
       return { ...base, state: 'unavailable', problem: s.unusable.reason, ...(s.unusable.link ? { link: s.unusable.link } : {}) }
     if (s.system) return { ...base, state: 'system' }
     if (s.problem) return { ...base, state: 'failed' }

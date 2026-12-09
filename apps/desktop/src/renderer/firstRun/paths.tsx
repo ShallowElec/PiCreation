@@ -309,7 +309,7 @@ function OtherEngine({ store, b, item }: { store: Store; b: BackendSummary; item
       <ul className="first-run-parts">
         <li>
           <span className="first-run-name">{b.name}</span>
-          {item.note && <Chip>{item.note}</Chip>}
+          {item.note && <Chip tip={item.tip}>{item.note}</Chip>}
           {item.size !== undefined && <span className="ui-mono">{bytes(item.size)}</span>}
         </li>
       </ul>
