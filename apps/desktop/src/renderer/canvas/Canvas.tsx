@@ -39,7 +39,7 @@ import { Mount } from './Mount'
 import { cardBox, drawnBox } from './NodeCard'
 import { PickBanner, PortPopover, WireLabels } from './Ports'
 import { SelectionBar } from './SelectionBar'
-import { howMany, MoreMenu, PictureTools, SelectionToolbar } from './SelectionToolbar'
+import { CardTools, howMany, MoreMenu, SelectionToolbar } from './SelectionToolbar'
 import { useAdding } from './hooks/useAdding'
 import { useBringIn } from './hooks/useBringIn'
 import { useCameraBinding } from './hooks/useCameraBinding'
@@ -324,9 +324,9 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     if (scene.comparable.length >= 2) setComparing(scene.comparable)
   }
 
-  /** Puts the selected pictures in a new frame around them, and selects it. */
+  /** Puts the selected cards, texts as much as pictures, in a new frame around them, and selects it. */
   const groupSelected = () => {
-    const rects = [...selected].flatMap((i) => byId.get(i)?.rect ?? [])
+    const rects = [...selected].flatMap((i) => byId.get(i)?.rect ?? cardById.get(i)?.rect ?? [])
     if (rects.length) void act.group(store, rects).then((frame) => frame && setSelection(new Set([frame])))
   }
 
@@ -561,7 +561,12 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   // The toolbar and inspector stand for the selection on the canvas; an edit, a comparison, a review, the library and a
   // new picture's card have their own. A focus view's inspector is its picture's, or its chosen card's.
   const selectionShown = !openNode && !editing && !comparing && !review && !projects.shown && !draft
-  const pictures = [...selected].filter((id) => byId.has(id) && !hidden.has(id))
+  // Everything selected that is drawn, frames too: what the toolbar's 删除 and the rest take, as the keys do.
+  const chosen = [...selected].filter((id) => !hidden.has(id))
+  const pictures = chosen.filter((id) => byId.has(id))
+  // A text, or another card that is not a picture, selected on its own: it has a toolbar, and nothing to inspect.
+  const soloCard = chosen.length === 1 && chosen[0] !== undefined && cardById.has(chosen[0]) ? chosen[0] : null
+  const chosenLabel = `已选 ${howMany(chosen.flatMap((id) => doc.nodes[id] ?? []))}`
   const frame = soloFrame ? frameById.get(soloFrame) : undefined
   const members = frame ? membersOfFrame(frame.node.id).filter((m) => byId.has(m)) : []
   const cardOf = (id: string) => cardAt(id, restOf(id))
@@ -616,20 +621,30 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
           ? { kind: 'picture', id: solo }
           : frame
             ? { kind: 'frame', id: frame.node.id, name: frame.f.name, members }
-            : pictures.length >= 2
-              ? { kind: 'pictures', ids: pictures }
+            : chosen.length >= 2 && pictures.length > 0
+              ? { kind: 'pictures', ids: pictures, label: chosenLabel }
               : null
+  const one = solo ?? soloCard
   const toolbar =
-    gesture || !inspected || inFocus || inspected.kind === 'step' ? null : inspected.kind === 'picture' ? (
-      <SelectionToolbar view={view} box={() => drawnOf(inspected.id)} others={othersNear} room={toolbarRoom}>
-        <PictureTools store={store} id={inspected.id} verbs={verbsOf(inspected.id)} />
+    gesture || !selectionShown ? null : one ? (
+      <SelectionToolbar view={view} box={() => drawnOf(one)} others={othersNear} room={toolbarRoom}>
+        <CardTools store={store} id={one} verbs={verbsOf(one)} />
       </SelectionToolbar>
-    ) : inspected.kind === 'pictures' ? (
-      <SelectionToolbar view={view} box={() => bounds(pictures.flatMap((id) => cardOf(id) ?? []))} others={othersNear} room={toolbarRoom}>
+    ) : chosen.length >= 2 ? (
+      <SelectionToolbar
+        view={view}
+        box={() => bounds(chosen.flatMap((id) => (frameById.has(id) ? restOf(id) : cardOf(id)) ?? []))}
+        others={othersNear}
+        room={toolbarRoom}
+      >
         <SelectionBar
           store={store}
-          items={pictures.flatMap((id) => byId.get(id) ?? []).map((i) => ({ id: i.node.id, rect: i.rect }))}
-          label={`已选 ${howMany([...selected].flatMap((id) => (hidden.has(id) ? [] : (doc.nodes[id] ?? []))))}`}
+          ids={chosen}
+          items={chosen.flatMap((id) => {
+            const rect = byId.get(id)?.rect ?? cardById.get(id)?.rect
+            return rect ? [{ id, rect }] : []
+          })}
+          label={chosenLabel}
           several={{ compare: compareSelected, group: groupSelected }}
           onTidy={tidySelected}
           toolbar={{ more: <MoreMenu store={store} menu="selection.bar" /> }}
@@ -711,6 +726,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 selected={selected}
                 nodes={doc.nodes}
                 pulsed={pulsed}
+                mayEdit={mayEdit}
               />
             </Mount>
             <Mount id="canvas.world.nodes" store={store} tray={markTray}>

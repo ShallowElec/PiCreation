@@ -59,7 +59,7 @@ describe('the tokens and pair CLI', () => {
       headers: { authorization: `Bearer ${printed[0]}` },
       body: '[]',
     })
-    expect(((await res.json()) as Session).principal).toEqual({ name: '平板', kind: 'person', scopes })
+    expect(((await res.json()) as Session).principal).toEqual({ id: expect.any(String), name: '平板', kind: 'person', scopes })
   })
 
   it('creates an agent’s token, with the tier and allowance asked, that opens /mcp', async () => {

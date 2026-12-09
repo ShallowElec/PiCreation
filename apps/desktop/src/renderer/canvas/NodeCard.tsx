@@ -5,6 +5,7 @@
  */
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { assetUrl, previewUrl, thumbUrl, type RunState } from '@picreation/kernel/shared/api'
+import type { Presence } from '@picreation/kernel/shared/auth'
 import {
   currentResult,
   fitChange,
@@ -25,11 +26,13 @@ import { readText } from '@picreation/kernel/shared/text'
 import type { ThumbWidth } from '@picreation/kernel/shared/thumbs'
 import { recipeTriggers } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
-import { CancelButton, Close, Film, Heart, Pencil, Picture, Plugin, Settings, Text as TextGlyph } from '../icons'
+import { CancelButton, Close, Film, Generate, Heart, Pencil, Picture, Plugin, Settings, Text as TextGlyph } from '../icons'
+import { hueOf } from '../chrome/TopClusters'
+import { RenameField } from '../chrome/ViewMenu'
 import { placeAt } from '../places/places'
 import { PluginMount } from '../plugins/PluginMount'
 import { holds, useStore, type Store } from '../store'
-import { CountBadge } from '../ui/labels'
+import { CountBadge, Unavailable } from '../ui/labels'
 import type { Rect } from './camera'
 import type { Draft, ModelPick } from '../actions'
 import {
@@ -101,16 +104,26 @@ export function drawnBox(el: HTMLElement | null, rect: Rect, tier: Tier): Rect {
 /**
  * Where a card is drawn: its wrapper takes in everything the card paints, so it can contain its own layout and paint,
  * and lets the pointer through outside the card itself. `--w`, the card's width, sizes what a block and a dot show,
- * which must still read on screen at the zoom they are drawn at.
+ * which must still read on screen at the zoom they are drawn at; `--seen` is the hue of `seenBy`, who has it selected.
  */
-function placed(rect: Rect, tier: Tier): CSSProperties {
+function placed(rect: Rect, tier: Tier, seenBy?: Presence): CSSProperties {
   const box = cardBox(rect, tier)
   return {
     transform: `translate(${box.x - REACH.x}px, ${box.y - REACH.y}px)`,
     width: box.w + 2 * REACH.x,
     padding: `${REACH.y}px ${REACH.x}px`,
     '--w': `${rect.w}px`,
+    ...(seenBy && { '--seen': hueOf(seenBy.principalId) }),
   } as CSSProperties
+}
+
+/**
+ * The name of someone else who has the card selected, above its title in their colour, beside the dashed outline the
+ * card's `seen` class draws (design §9). Edits are last-writer-wins, so this is the only warning before one person's
+ * change overwrites the other's.
+ */
+function SeenTag({ by }: { by: Presence | undefined }) {
+  return by ? <span className="card2d-seen">{by.name}</span> : null
 }
 
 /** Whether two objects hold the same values under the same keys. */
@@ -129,14 +142,43 @@ function sameProps<P extends { rect: Rect }>(a: P, b: P): boolean {
   )
 }
 
-/** The title row above a card: what it is, its name, and its badges at the end. */
-function TitleRow({ icon, name, children }: { icon: ReactNode; name: string; children?: ReactNode }) {
+/**
+ * The title row above a card: what it is, its name, and its badges at the end. With `rename`, the card's name is a
+ * field while the store asks to rename it (`renameNode`), which a double-click on the name does (usePointerGestures).
+ */
+function TitleRow({
+  icon,
+  name,
+  rename,
+  children,
+}: {
+  icon: ReactNode
+  name: string
+  rename?: { store: Store; id: string }
+  children?: ReactNode
+}) {
   return (
     <div className="card2d-title">
       {icon}
-      <span className="card2d-name">{name}</span>
+      <span className="card2d-name">{rename ? <CardName {...rename} name={name} /> : name}</span>
       {children}
     </div>
+  )
+}
+
+/** Node `id`'s name, or the field it is renamed in: Enter or leaving it keeps the name, Esc the old one. */
+function CardName({ store, id, name }: { store: Store; id: string; name: string }) {
+  const renaming = useStore(store, (s) => s.renameNode === id)
+  if (!renaming) return name
+  return (
+    <RenameField
+      name={name}
+      label="名称"
+      done={(next) => {
+        store.set({ renameNode: null })
+        if (next && next !== name) void act.rename(id, next)
+      }}
+    />
   )
 }
 
@@ -216,6 +258,8 @@ interface CardProps {
   dimmed: boolean
   /** The agent's running turn has written to it. */
   agent: boolean
+  /** Someone else with the project open who has it selected. */
+  seenBy?: Presence | undefined
   actions: CardActions
   /** For the one selected: the other models its bar picked to make it with too, which its run makes it with. */
   also?: ModelPick[] | undefined
@@ -225,8 +269,27 @@ interface CardProps {
 const runClass = (run: RunState | undefined): string => (run ? ` ${run.state}` : '')
 
 function PictureCardView(props: CardProps) {
-  const { store, id, rect, tier, thumb, selected, solo, freshness, drop, wired, feeds, takes, away, pulse, dimmed, agent, actions, also } =
-    props
+  const {
+    store,
+    id,
+    rect,
+    tier,
+    thumb,
+    selected,
+    solo,
+    freshness,
+    drop,
+    wired,
+    feeds,
+    takes,
+    away,
+    pulse,
+    dimmed,
+    agent,
+    seenBy,
+    actions,
+    also,
+  } = props
   const node = useStore(store, (s) => s.doc.nodes[id])
   const run = useStore(store, (s) => s.runs.get(id))
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
@@ -258,7 +321,7 @@ function PictureCardView(props: CardProps) {
   const liked = !!p.results[p.current]?.liked
   const video = (p.recipe?.output ?? result?.kind) === 'video'
   const className =
-    `node card2d${selected ? ' selected' : ''}${liked ? ' is-liked' : ''}${dimmed ? ' dimmed' : ''}${away ? ' away' : ''}${agent ? ' by-agent' : ''}` +
+    `node card2d${selected ? ' selected' : ''}${seenBy ? ' seen' : ''}${liked ? ' is-liked' : ''}${dimmed ? ' dimmed' : ''}${away ? ' away' : ''}${agent ? ' by-agent' : ''}` +
     `${runClass(run)}${!clip && seeThrough(p, result?.asset) ? ' see-through' : ''}${drop ? ' dropping' : ''}`
   const dropHue = drop && !drop.blockers[drop.zone] ? ({ '--hue': roleHue[drop.zone] } as CSSProperties) : undefined
   const ring = pulse && <PulseRing key={pulse.n} pulse={pulse} />
@@ -266,7 +329,7 @@ function PictureCardView(props: CardProps) {
 
   if (tier === 'dot')
     return (
-      <div className={className} data-node={id} data-tier={tier} style={placed(rect, tier)}>
+      <div className={className} data-node={id} data-tier={tier} style={placed(rect, tier, seenBy)}>
         <div className="card2d-box" style={media}>
           {ring}
         </div>
@@ -274,7 +337,7 @@ function PictureCardView(props: CardProps) {
     )
   if (tier === 'block')
     return (
-      <div className={className} data-node={id} data-tier={tier} style={placed(rect, tier)}>
+      <div className={className} data-node={id} data-tier={tier} style={placed(rect, tier, seenBy)}>
         <div className="card2d-box" style={media}>
           <div className="card2d-media">{shown && <img src={shown} alt={p.name} draggable={false} />}</div>
           {liked && <span className="card2d-liked-dot" role="img" aria-label="喜欢" />}
@@ -297,8 +360,9 @@ function PictureCardView(props: CardProps) {
     run?.state !== 'failed' || !mayRun ? undefined : run.kind === 'steps' ? () => void act.runSteps(id) : p.recipe && !ran ? go : undefined
   const panel = <PanelButton store={store} id={id} solo={solo} select={actions.select} />
   return (
-    <div className={className} data-node={id} data-tier={tier} style={placed(rect, tier)}>
-      <TitleRow icon={video ? <Film /> : <Picture />} name={p.name}>
+    <div className={className} data-node={id} data-tier={tier} style={placed(rect, tier, seenBy)}>
+      <TitleRow icon={video ? <Film /> : <Picture />} name={p.name} rename={{ store, id }}>
+        <SeenTag by={seenBy} />
         <Badges p={p} stale={busy ? null : staleWhy(freshness)} liked={liked} />
       </TitleRow>
       <div
@@ -377,8 +441,19 @@ function PictureCardView(props: CardProps) {
                       settings={panel}
                       locked={!mayEdit}
                       run={
-                        lacking && (
+                        lacking ? (
                           <LacksMenu store={store} id={id} recipe={recipe} made={p.results[p.current]?.made?.provenance} shown={needing} />
+                        ) : (
+                          // The one selected on a page that may not run keeps its run button where it is, greyed, so
+                          // the page says why rather than seeming to lack one.
+                          solo && (
+                            <span className="card2d-go blocked">
+                              <Unavailable look="card2d-run" reason="viewer" label="生成">
+                                <Generate />
+                                <span className="card2d-value">生成</span>
+                              </Unavailable>
+                            </span>
+                          )
                         )
                       }
                     />
@@ -681,6 +756,7 @@ export const TextCard = memo(function TextCard({
   dimmed,
   away = false,
   pulse = null,
+  seenBy,
 }: {
   store: Store
   id: string
@@ -694,6 +770,8 @@ export const TextCard = memo(function TextCard({
   away?: boolean
   /** The flash that says "here", while it has one, as when a new picture waits on it for words. */
   pulse?: Pulse | null
+  /** Someone else with the project open who has it selected. */
+  seenBy?: Presence | undefined
 }) {
   const node = useStore(store, (s) => s.doc.nodes[id])
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
@@ -709,12 +787,16 @@ export const TextCard = memo(function TextCard({
   const hint = '写一段提示词，连到图片的文本插口'
   return (
     <div
-      className={`node card2d text${selected ? ' selected' : ''}${dimmed ? ' dimmed' : ''}${away ? ' away' : ''}`}
+      className={`node card2d text${selected ? ' selected' : ''}${seenBy ? ' seen' : ''}${dimmed ? ' dimmed' : ''}${away ? ' away' : ''}`}
       data-node={id}
       data-tier={tier}
-      style={placed(rect, tier)}
+      style={placed(rect, tier, seenBy)}
     >
-      {near && <TitleRow icon={<TextGlyph />} name={text.name} />}
+      {near && (
+        <TitleRow icon={<TextGlyph />} name={text.name} rename={{ store, id }}>
+          <SeenTag by={seenBy} />
+        </TitleRow>
+      )}
       <div className="card2d-box" style={{ height: rect.h }}>
         {/* Too far to read its words, it shows what it is, as a picture shows its thumbnail. */}
         {(tier === 'compact' || tier === 'block') && (

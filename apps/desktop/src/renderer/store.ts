@@ -141,6 +141,11 @@ export interface State {
   /** The text the add panel just added, whose field takes the keys as it shows, as a new picture's does; null once it has. */
   writeText: string | null
   /**
+   * The card whose name is a field to rename it in, as a double-click on its name asks: the canvas holds the pointer,
+   * so it hears the double-click, not the name; null once done.
+   */
+  renameNode: string | null
+  /**
    * What a left drag on the canvas does: select, pan as Space held does, or, while a picture is edited, work the chosen
    * step's tool on it (`edit`, one of the rail's edit tools). One at a time, so the rail lights one. Not saved.
    */
@@ -301,6 +306,7 @@ export class Store {
       openAdd: false,
       recentAdds: [],
       writeText: null,
+      renameNode: null,
       tool: 'select',
       inspectorFolded: false,
       modelsView: 'grid',

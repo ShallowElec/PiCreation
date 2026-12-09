@@ -5060,12 +5060,6 @@ input.frame-name {
   white-space: nowrap;
 }
 
-/* A page that may not edit has nothing to wire, relabel or resize. */
-.canvas.read-only .edge-chip,
-.canvas.read-only .frame-resize {
-  display: none;
-}
-
 /* ---- one picture, edited on its own ---- */
 
 /* Everything but the picture fades as the camera pushes into it. */

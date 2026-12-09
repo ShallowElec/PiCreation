@@ -1,8 +1,9 @@
 /**
- * The empty canvas of a page that can make pictures: 从这里开始 over the four things a board most often starts with,
- * which add as the add panel's rows of the same names do; the add panel itself, opened under its button; the gestures
- * that add without a button; and the sample board, when the app came with one. Presses between them reach the canvas,
- * so a double-click anywhere still makes a picture there.
+ * The empty canvas: on a page that may only look, one line that it is empty; on a page that can make pictures,
+ * 从这里开始 over the four things a board most often starts with, which add as the add panel's rows of the same names
+ * do; the add panel itself, opened under its button; the gestures that add without a button; and the sample board,
+ * when the app came with one. Presses between them reach the canvas, so a double-click anywhere still makes a picture
+ * there.
  */
 import { useEffect, useState } from 'react'
 import * as act from '../actions'
@@ -43,8 +44,13 @@ export function Starters({ store, pick, add }: { store: Store; pick(row: AddRow)
       live = false
     }
   }, [mayOwn])
-  // A page that may only look has nothing to start.
-  if (!mayEdit) return null
+  // A page that may only look has nothing to start; it says the canvas is empty, not broken.
+  if (!mayEdit)
+    return (
+      <div className="starters" role="status">
+        <p className="starters-empty">画布上还没有内容</p>
+      </div>
+    )
   return (
     <div className="starters" role="region" aria-label="从这里开始">
       <h2>从这里开始</h2>

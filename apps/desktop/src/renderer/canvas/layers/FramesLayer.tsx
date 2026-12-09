@@ -18,6 +18,7 @@ export function FramesLayer({
   selected,
   nodes,
   pulsed,
+  mayEdit,
 }: {
   frames: readonly FramePiece[]
   rectOf(id: string): Rect | null
@@ -26,6 +27,7 @@ export function FramesLayer({
   /** The document's nodes, among them the members a folded frame shows. */
   nodes: Readonly<Record<string, NodeRecord>>
   pulsed: Pulse | null
+  mayEdit: boolean
 }) {
   return frames.map(({ node, f }) => {
     const box = rectOf(node.id)
@@ -39,6 +41,7 @@ export function FramesLayer({
         selected={selected.has(node.id)}
         members={members}
         pulse={pulsed?.id === node.id ? pulsed : null}
+        mayEdit={mayEdit}
       />
     ) : null
   })

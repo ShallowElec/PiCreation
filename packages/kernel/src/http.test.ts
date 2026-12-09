@@ -1642,7 +1642,7 @@ describe('pairing a device', () => {
     const headers = { cookie: cookie.split(';')[0]! }
     expect(await (await fetch(`${base}/`, { headers: { ...html, ...headers } })).text()).toContain('<title>PiCreation</title>')
     const session = (await (await fetch(`${base}/rpc/session`, { method: 'POST', headers, body: '[]' })).json()) as Session
-    expect(session.principal).toEqual({ name: '我的手机', kind: 'device', scopes: ['view'] })
+    expect(session.principal).toEqual({ id: expect.any(String), name: '我的手机', kind: 'device', scopes: ['view'] })
     expect((await post(code)).status).toBe(400)
   })
 

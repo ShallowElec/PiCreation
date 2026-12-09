@@ -1,8 +1,11 @@
 /**
- * The bar under several selected pictures: what can be done to all of them at once, each as one undoable step, as far
- * as the page's token allows. 对比, 编组, 导出's rows and 删除 are the ones their right-click menu lists (cardActions.tsx).
+ * The bar of several selected cards: what can be done to all of them at once, each as one undoable step, as far as the
+ * page's token allows. 排列, 编组 and 删除 take every card, texts as much as pictures, as the keys do; 对比, 喜欢 and
+ * 导出 only the pictures among them. 对比, 编组, 导出's rows and 删除 are the ones their right-click menu lists
+ * (cardActions.tsx).
  */
 import type { ReactNode } from 'react'
+import { readImage } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import * as icon from '../icons'
 import { useKeyOf } from '../registry'
@@ -27,6 +30,7 @@ const DELIVERY = new Set(['export', 'sheet', 'share', 'exportRecipes'])
 
 export function SelectionBar({
   store,
+  ids,
   items,
   label,
   several,
@@ -34,19 +38,23 @@ export function SelectionBar({
   toolbar,
 }: {
   store: Store
+  /** Everything selected, which the actions take. */
+  ids: string[]
+  /** The cards among `ids` that 排列 lines up, with where they are. */
   items: { id: string; rect: Rect }[]
-  /** What is selected, counted: the pictures the actions take and the other nodes beside them. */
+  /** What is selected, counted. */
   label: string
   several: SelectionVerbs
   onTidy(): void
   /** In the selection toolbar: `more` ends it, and the inspector holds the run button. */
   toolbar?: { more: ReactNode }
 }) {
-  const ids = items.map((i) => i.id)
   const move = (moves: { id: string; position: { x: number; y: number } }[]) => moves.length && void act.move(moves)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   // The actions read the page's token when listed; this draws them again as 分享's scope changes.
   useStore(store, (s) => holds(s, 'own'))
+  const nodes = useStore(store, (s) => s.doc.nodes)
+  const pictures = ids.filter((id) => readImage(nodes[id]))
   const key = useKeyOf(store)
   const actions = cardActions(store, ids, null, key, several)
   const action = (id: string) => {
@@ -59,8 +67,8 @@ export function SelectionBar({
       <span className="bar-status">{label}</span>
       <div className="bar-actions">
         {action('compare')}
-        {mayEdit && (
-          <icon.IconButton label={`全部喜欢 ${key('like')}`} onClick={() => void act.like(store, ids, true)}>
+        {mayEdit && pictures.length > 0 && (
+          <icon.IconButton label={`全部喜欢 ${key('like')}`} onClick={() => void act.like(store, pictures, true)}>
             <icon.Heart />
           </icon.IconButton>
         )}

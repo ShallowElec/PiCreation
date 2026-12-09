@@ -31,7 +31,7 @@ export interface PictureVerbs {
   draw(): void
 }
 
-/** What several pictures selected can be made to do that the canvas knows how. */
+/** What several cards selected can be made to do that the canvas knows how: 对比 their pictures, 编组 them all. */
 export interface SelectionVerbs {
   compare(): void
   group(): void
@@ -65,9 +65,10 @@ function toClipboard(store: Store, copied: NonNullable<ReturnType<typeof copy>>)
 
 /**
  * The actions on the cards of `ids`, in order, as far as the page's token allows: those of the one picture, with
- * `verbs`, first and on the toolbar; for several pictures, with `several`, 对比 and 编组; then 复制, 复制参数, what the
- * selection bar's 导出 holds (导出图片, 拼图, 分享链接, 导出参数), 下载 (in a browser) or 拖出到其他应用 (in the desktop
- * app), 以此新建图片, 置于顶层, 置于底层 and 删除.
+ * `verbs`, first and on the toolbar; for several cards, with `several`, 对比 of their pictures and 编组 of them all;
+ * then 复制, 复制参数, what the selection bar's 导出 holds for the pictures among them (导出图片, 拼图, 分享链接,
+ * 导出参数), 下载 (in a browser) or 拖出到其他应用 (in the desktop app), 以此新建图片, 置于顶层, 置于底层 and 删除, which
+ * take every card, texts as much as pictures, as the keys do.
  */
 export function cardActions(
   store: Store,
@@ -82,13 +83,16 @@ export function cardActions(
   const p = ids.length === 1 && first !== undefined ? readImage(doc.nodes[first]) : null
   const one = p && verbs ? { p, verbs } : null
   const pictures = ids.filter((id) => readImage(doc.nodes[id]))
-  const many = several && pictures.length >= 2 ? several : null
+  const many = several && ids.length >= 2 ? several : null
+  // 对比 and 导出 take only the pictures selected; a text beside them neither stops nor joins them.
+  const compared = many && pictures.length >= 2 ? many : null
+  const delivered = !!one || (!!many && pictures.length > 0)
   const result = p?.results[p.current]
   const liked = !!result?.liked
   const shown = p && shownResult(p)
   const copied = copy(doc, ids, project.dir)
   const all: (CardAction | false | null | undefined)[] = [
-    many && { id: 'compare', label: '对比', icon: <icon.Compare />, hint: key('compare'), run: many.compare },
+    compared && { id: 'compare', label: '对比', icon: <icon.Compare />, hint: key('compare'), run: compared.compare },
     many && mayEdit && { id: 'group', label: '编组', icon: <icon.Frame />, hint: key('group'), run: many.group },
     one &&
       mayEdit &&
@@ -145,7 +149,7 @@ export function cardActions(
       icon: <icon.Recipe />,
       run: () => act.copyRecipes(store, ids),
     },
-    (one || many) && {
+    delivered && {
       id: 'export',
       label: '导出图片',
       icon: <icon.Export />,
@@ -153,21 +157,21 @@ export function cardActions(
       run: (from) => openDelivery(store, 'export', pictures, from),
     },
     // A sheet of one picture is only that picture; with one, 拼图 shows greyed where it is with several, so it is found.
-    (one || many) && {
+    delivered && {
       id: 'sheet',
       label: '拼图',
       icon: <icon.Sheet />,
-      ...(many ? {} : { disabled: '拼图需要选中至少两张图片' }),
+      ...(pictures.length >= 2 ? {} : { disabled: '拼图需要选中至少两张图片' }),
       run: (from) => openDelivery(store, 'sheet', pictures, from),
     },
-    (one || many) &&
+    delivered &&
       holds(store.state, 'own') && {
         id: 'share',
         label: '分享链接',
         icon: <icon.Share />,
         run: (from) => openDelivery(store, 'share', pictures, from),
       },
-    (one || many) && { id: 'exportRecipes', label: '导出参数', icon: <icon.Recipe />, run: () => act.exportRecipeFile(store, pictures) },
+    delivered && { id: 'exportRecipes', label: '导出参数', icon: <icon.Recipe />, run: () => act.exportRecipeFile(store, pictures) },
     // The desktop app drags a picture out with Alt; a browser saves it instead.
     one &&
       !shell &&

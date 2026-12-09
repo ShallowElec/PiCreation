@@ -1,14 +1,15 @@
 /**
  * The tag in the middle of a line: what the line does, in the role's colour, and how strongly when that can be set.
  * Opened, it changes the role, sets the strength, or takes the line away; a text's line, which has no role to change
- * to, is only taken away. Its role tag and role menu are also each input's in the inspector.
+ * to, is only taken away. On a page that may not edit it only says what the line does. Its role tag and role menu are
+ * also each input's in the inspector.
  */
 import { memo, type CSSProperties } from 'react'
 import { PROMPT, readImage, rolesFor, sockets, type Role, type Socket } from '@picreation/kernel/shared/image'
 import type { MediaKind } from '@picreation/plugin-api'
 import * as act from '../actions'
 import { roleHue } from '@picreation/kernel/shared/roles'
-import { useStore, type Store } from '../store'
+import { holds, useStore, type Store } from '../store'
 import { Chip, Field, MenuItem, Slider } from './controls'
 import { portName } from './wires'
 
@@ -70,6 +71,7 @@ export function RoleItems({
 /** `x` and `y` are where the tag sits in the world; as plain numbers, a render of the lines leaves an unmoved tag alone. */
 export const EdgeChip = memo(function EdgeChip({ store, id, x, y }: { store: Store; id: string; x: number; y: number }) {
   const doc = useStore(store, (s) => s.doc)
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   // Read from the document, which a change of the wire's role renders: the wire keeps its id.
   const edge = doc.edges[id]
   const role = sockets.find((r) => r === edge?.to.port)
@@ -79,18 +81,22 @@ export const EdgeChip = memo(function EdgeChip({ store, id, x, y }: { store: Sto
   const strength = !recipe ? undefined : role === 'init' ? recipe.strength : role === 'control' ? recipe.control.strength : undefined
   const set = (value: number) =>
     recipe && void act.setRecipe(store, to, role === 'init' ? { strength: value } : { control: { ...recipe.control, strength: value } })
+  const label = (
+    <>
+      {portName[role]}
+      {strength !== undefined && <span className="edge-strength">{fixed2(strength)}</span>}
+    </>
+  )
+  const style = { left: x, top: y, ...hueOf(role) }
+  if (!mayEdit)
+    return (
+      <span className="edge-chip" data-chip={id} style={style}>
+        <span className="chip">{label}</span>
+      </span>
+    )
   return (
-    <span className="edge-chip" data-chip={id} style={{ left: x, top: y, ...hueOf(role) }}>
-      <Chip
-        label={
-          <>
-            {portName[role]}
-            {strength !== undefined && <span className="edge-strength">{fixed2(strength)}</span>}
-          </>
-        }
-        title={role === PROMPT ? '断开连线' : '编辑连线'}
-        menuClass="edge-menu"
-      >
+    <span className="edge-chip" data-chip={id} style={style}>
+      <Chip label={label} title={role === PROMPT ? '断开连线' : '编辑连线'} menuClass="edge-menu">
         {(close) => (
           <>
             {role !== PROMPT && <RoleItems store={store} edge={id} to={to} role={role} output={recipe?.output ?? 'image'} close={close} />}

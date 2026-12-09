@@ -301,6 +301,16 @@ it.each<[string, Partial<ComponentProps<typeof PictureCard>>, Scope[], { field: 
   }).toEqual(shows)
 })
 
+it.each<[string, Scope[], string[]]>([
+  ['a page that may only look greys its run button in place, saying why', ['view'], ['仅查看']],
+  ['a page that may run has none greyed', ['view', 'edit', 'run'], []],
+])('the one picture selected on %s', async (_, scopes, greyed) => {
+  const page = mount(soloCard(storeWith(picture(), [], scopes)))
+  await page.settle()
+  const run = page.tagged('button').filter((b) => b.class === 'card2d-run unavailable' && b['aria-disabled'] === 'true')
+  expect(run.map((b) => b['data-tip'])).toEqual(greyed)
+})
+
 it.each([
   [300, [''], ['card2d-row', 'card2d-row tight']],
   [320, [''], ['card2d-row', 'card2d-row']],
