@@ -919,6 +919,7 @@ export class Backends {
           ...(d.machine === undefined ? {} : { machine: d.machine }),
           ...(d.billed ? { billed: true as const } : {}),
           ...(!c?.ready && problem ? { problem } : {}),
+          ...(!c?.ready && c?.noModels ? { noModels: true as const } : {}),
           ...(!this.#reported.has(d.id) ? { starting: true as const } : {}),
           ...(c?.engine ? { engine: c.engine } : {}),
           // A platform runs nothing without a key it takes, whatever its catalog lists.

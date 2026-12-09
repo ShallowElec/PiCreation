@@ -120,6 +120,8 @@ export interface BackendSummary {
   cloud?: boolean
   /** Why it cannot run now, in words for the user. */
   problem?: string
+  /** Its catalog says it runs but has no model, which is all it lacks. */
+  noModels?: true
   /** It has not reported yet. */
   starting?: true
   /** The program that runs its models, when the backend tells. */

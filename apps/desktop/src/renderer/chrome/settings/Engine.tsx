@@ -52,22 +52,22 @@ const engineBuilds = (b: Pick<BackendSummary, 'library'>): LibraryItem[] => b.li
 /**
  * An engine build downloading or a Python environment of its plugin being built is an install whatever else holds,
  * since its card then shows the progress. A backend that offers builds and has none on disk, or could not list any,
- * or lacks an environment, is not installed, which is no failure. One that has neither, such as a WebUI of the user's
- * own that is not running, is not connected. What the app installed and does not run has failed, unless it lists no
- * model, which it waits for.
+ * or lacks an environment, is not installed, which is no failure. One with no library and no environment, such as a
+ * WebUI of the user's own that is not running, is not connected. What the app installed and does not run has failed,
+ * unless the backend says a model is all it lacks: one that lists none because it did not start has failed.
  */
 export function engineState(
-  b: Pick<BackendSummary, 'ready' | 'starting' | 'library' | 'modelCount'>,
+  b: Pick<BackendSummary, 'ready' | 'starting' | 'library' | 'noModels'>,
   envs: Pick<EnvInfo, 'state'>[] = [],
 ): EngineState {
   const builds = engineBuilds(b)
   if (builds.some((i) => i.state === 'downloading') || envs.some((e) => e.state === 'installing')) return 'installing'
   if (b.ready) return 'ready'
   if (b.starting) return 'starting'
-  if (builds.every((i) => i.state === 'available') && (builds.length > 0 || b.library !== undefined)) return 'absent'
+  if (builds.every((i) => i.state === 'available') && (builds.length > 0 || b.library?.problem !== undefined)) return 'absent'
   if (envs.some((e) => e.state === 'absent')) return 'absent'
-  if (builds.length === 0 && envs.length === 0) return 'unset'
-  return b.modelCount === 0 && !builds.some((i) => i.state === 'failed') ? 'empty' : 'failed'
+  if (b.library === undefined && envs.length === 0) return 'unset'
+  return b.noModels && !builds.some((i) => i.state === 'failed') ? 'empty' : 'failed'
 }
 
 /** Where a cloud platform's key stands, as its card's pill says it. */

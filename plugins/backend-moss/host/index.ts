@@ -178,7 +178,11 @@ class MossBackend implements Backend {
     const noModels = this.#hello && !this.#busy && f.models.length === 0
     return {
       ready: !this.#problem && !noModels && f.models.length > 0,
-      ...(this.#problem ? { problem: this.#problem } : noModels ? { problem: '未找到模型：在「模型库」中下载推荐模型或导入' } : {}),
+      ...(this.#problem
+        ? { problem: this.#problem }
+        : noModels
+          ? { problem: '未找到模型：在「模型库」中下载推荐模型或导入', noModels: true }
+          : {}),
       ...(this.#busy ? { busy: this.#busy } : {}),
       note: this.#hello ? `moss-server ${this.#hello.version}，使用本机显卡生成图片。` : '使用本机显卡通过 moss-server 生成图片。',
       models: f.models,

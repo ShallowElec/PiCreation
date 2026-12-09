@@ -138,10 +138,12 @@ class SdcppBackend implements Backend {
   }
 
   catalog(): BackendCatalog {
-    const problem = this.#problem ?? (this.#found.models.length ? undefined : NO_MODELS)
+    const noModels = this.#problem === undefined && this.#found.models.length === 0
+    const problem = this.#problem ?? (noModels ? NO_MODELS : undefined)
     return {
       ready: !problem,
       ...(problem ? { problem } : {}),
+      ...(noModels ? { noModels: true as const } : {}),
       note: '使用 stable-diffusion.cpp 在本机运行 GGUF 等量化模型，支持 NVIDIA、AMD、Intel 显卡和 Apple 芯片。',
       models: this.#found.models,
       capabilities: ['text-to-image', 'image-to-image', 'inpaint'],

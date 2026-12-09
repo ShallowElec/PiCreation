@@ -37,7 +37,9 @@ it('groups the node packs under 节点包, to install or remove, without the eng
 
 const build = (state: LibraryItem['state']): LibraryState => ({ items: [{ id: 'engine:v1', kind: 'engine', name: 'v1', state }] })
 
-it.each<[string, Pick<BackendSummary, 'ready' | 'starting' | 'library' | 'modelCount'>, EngineState, EnvInfo['state'][]?]>([
+it.each<
+  [string, Pick<BackendSummary, 'ready' | 'starting' | 'library' | 'modelCount' | 'noModels' | 'problem'>, EngineState, EnvInfo['state'][]?]
+>([
   ['ready', { ready: true }, 'ready'],
   ['building its Python environment', { ready: false }, 'installing', ['installing']],
   ['lacking its Python environment', { ready: false }, 'absent', ['absent']],
@@ -45,9 +47,19 @@ it.each<[string, Pick<BackendSummary, 'ready' | 'starting' | 'library' | 'modelC
   ['offering builds with none on disk', { ready: false, library: build('available') }, 'absent'],
   ['with its build failed', { ready: false, library: build('failed') }, 'failed'],
   ['with its installed build not running', { ready: false, library: build('installed') }, 'failed'],
-  ['with its installed build listing no model', { ready: false, library: build('installed'), modelCount: 0 }, 'empty'],
-  ['with its build failed and listing no model', { ready: false, library: build('failed'), modelCount: 0 }, 'failed'],
+  ['with its installed build lacking only a model', { ready: false, library: build('installed'), modelCount: 0, noModels: true }, 'empty'],
+  ['with its build failed and lacking a model', { ready: false, library: build('failed'), modelCount: 0, noModels: true }, 'failed'],
+  [
+    'with its installed build failing to start, so listing no model',
+    { ready: false, library: build('installed'), modelCount: 0, problem: 'ComfyUI 启动超时' },
+    'failed',
+  ],
   ['offering builds it could not list', { ready: false, library: { items: [], problem: '引擎版本没能更新' } }, 'absent'],
+  [
+    'offering no build for this machine, only models',
+    { ready: false, library: { items: [{ id: 'model:m', kind: 'model', name: 'm', state: 'available' }] }, problem: '没有适合本机的引擎' },
+    'failed',
+  ],
   ['with its Python environment built and not running', { ready: false }, 'failed', ['ready']],
   ['not ready with nothing to install, such as a WebUI the user runs that is not running', { ready: false }, 'unset'],
   ['not reported yet', { ready: false, starting: true }, 'starting'],
@@ -243,11 +255,16 @@ it('an engine the person runs themselves shows 未连接 and says why it cannot 
 })
 
 it('an installed engine with no model says so on hover and leads to the model library', async () => {
-  const store = placeStore({ problem: '没有模型', modelCount: 0, library: build('installed') }, [])
+  const store = placeStore({ problem: '没有模型', modelCount: 0, noModels: true, library: build('installed') }, [])
   const shown = mount(<Engines store={store} />)
   expect(shown.tagged('span').some((a) => a['data-tip'] === '未安装：还没有模型')).toBe(true)
   await shown.click('打开模型库')
   expect(store.state.place).toEqual(placeAt('models'))
+})
+
+it('an installed engine that fails to start shows 未启动 and why, though it lists no model', () => {
+  const text = mount(<Engines store={placeStore({ problem: 'ComfyUI 启动超时', modelCount: 0, library: build('installed') }, [])} />).text()
+  expect([text.includes('未启动'), text.includes('ComfyUI 启动超时'), text.includes('打开模型库')]).toEqual([true, true, false])
 })
 
 it.each([

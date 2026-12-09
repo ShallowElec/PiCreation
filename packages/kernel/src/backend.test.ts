@@ -712,6 +712,30 @@ describe('Backends', () => {
     })
   })
 
+  it.each([
+    ['lacks only a model', { problem: '没有模型', noModels: true as const }, true],
+    ['did not start', { problem: '引擎启动超时' }, undefined],
+  ])('tells the page whether a backend that %s lacks only a model', (_, why, lacks) => {
+    const backends = new Backends(
+      () => ({ fields: [], values: {} }),
+      () => undefined,
+      requests,
+    )
+    backends.attach([{ id: 'local', name: '本地', plugin: 'p', version: '1.0.0' }], {} as BackendCalls)
+    backends.catalog('local', {
+      ready: false,
+      ...why,
+      models: [],
+      capabilities: [],
+      vaes: [],
+      loras: [],
+      samplers: [],
+      schedulers: [],
+      controls: [],
+    })
+    expect(backends.info(OWNER).backends[0]?.noModels).toBe(lacks)
+  })
+
   describe('where a model runs', () => {
     const catalogOf = (models: string[], ready = true) => ({
       ready,
