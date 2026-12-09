@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { expect } from '@playwright/test'
 import { launch, newHome, test } from './app'
 
@@ -65,6 +66,63 @@ test('a folder of model files imported into the 模型库 is filtered, searched,
     await window.locator('.canvas').dispatchEvent('drop', { dataTransfer, ...at })
     // No backend here runs the file: the draft keeps it rather than taking a model that can run.
     await expect(window.locator('.draft-card')).toContainText('sdxl-base')
+  } finally {
+    await app.close()
+  }
+})
+
+test('a model file selected in the 模型库 shows where it is and its size at once, and what was written of it behind 编辑', async () => {
+  const folder = join(newHome(), 'my-models')
+  safetensors(join(folder, 'sdxl-base.safetensors'), [
+    'model.diffusion_model.input_blocks.0.0.weight',
+    'model.diffusion_model.label_emb.0.0.weight',
+  ])
+  const app = await launch()
+  try {
+    await app.evaluate(({ dialog }, path) => {
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [path] })) as unknown as typeof dialog.showOpenDialog
+    }, folder)
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await window.getByRole('button', { name: '页面' }).click()
+    await window.getByRole('button', { name: '模型库', exact: true }).click()
+    const place = window.getByRole('region', { name: '模型库' })
+    await place.getByRole('button', { name: '导入文件夹', exact: true }).click()
+    await place.getByRole('checkbox', { name: '选择 sdxl-base' }).click()
+    const details = place.locator('.models-details')
+    await expect(details.getByRole('list', { name: '文件' })).toContainText(join(folder, 'sdxl-base.safetensors'))
+    await expect(details.locator('.ui-stat', { hasText: '大小' })).toContainText('1 KB')
+    await expect(details.getByRole('textbox', { name: '名称' })).toHaveCount(0)
+    await details.getByRole('button', { name: '编辑' }).click()
+    await expect(details.getByRole('textbox', { name: '名称' })).toHaveValue('sdxl-base')
+  } finally {
+    await app.close()
+  }
+})
+
+test('新建图片 in a platform’s model’s details drafts a picture with that model on the canvas', async () => {
+  const app = await launch(undefined, { PICREATION_PLUGIN_DIRS: fileURLToPath(new URL('fixtures/platforms', import.meta.url)) })
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await window.getByRole('button', { name: '页面' }).click()
+    await window
+      .locator('.unfold')
+      .getByRole('button', { name: /^引擎与平台/ })
+      .click()
+    const platform = window.getByRole('region', { name: '引擎与平台' }).locator('.engine-card', { hasText: '测试平台' })
+    const key = platform.getByLabel('API 密钥')
+    await key.fill('good-0123456789')
+    await key.press('Enter')
+    await expect(platform.getByText('密钥有效')).toBeVisible()
+    // Back on the canvas the places' row stays unfolded, as it was left.
+    await window.keyboard.press('Escape')
+    await window.getByRole('button', { name: '模型库', exact: true }).click()
+    const place = window.getByRole('region', { name: '模型库' })
+    await place.getByRole('checkbox', { name: '选择 云端图片' }).click()
+    await place.locator('.models-details').getByRole('button', { name: '新建图片' }).click()
+    await expect(place).toHaveCount(0)
+    await expect(window.locator('.draft-card')).toContainText('云端图片')
   } finally {
     await app.close()
   }

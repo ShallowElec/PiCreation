@@ -459,6 +459,13 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     const { w, h } = view.viewport
     adding.add({ x: w / 2 - PANEL.w / 2, y: h / 2 - PANEL.h / 2 }, { from: 'canvas' }, center())
   })
+  // The 模型库's 新建图片 drafts a picture with its model in the middle of the window, as dropping it there does.
+  const modelAsked = useStore(store, (s) => s.draftModel)
+  useEffect(() => {
+    if (!modelAsked) return
+    store.set({ draftModel: null })
+    if (plain()) startDraft(center(), [], act.modelRecipe(store, modelAsked))
+  })
 
   // A row of the queue or a search hit asks for its picture or text: the camera flies there, a stop Back returns from,
   // and once it is, the node is selected and flashes, so the selection does not move the camera on again from wherever

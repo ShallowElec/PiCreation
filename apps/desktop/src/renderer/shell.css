@@ -2533,9 +2533,12 @@ input.number {
   inset: auto;
 }
 
+/* Two lines of chips fit a row's height, which hold every platform and what a model can make, cut off only past that. */
 .model-line .model-chips,
 .model-line .model-runs {
-  flex-wrap: nowrap;
+  align-content: center;
+  gap: 4px;
+  max-height: 44px;
   overflow: hidden;
   margin: 0;
 }
@@ -2600,7 +2603,7 @@ input.number {
   align-items: center;
   gap: 8px 12px;
   padding: 8px 12px 8px 18px;
-  background: oklch(0.22 0.008 64 / 0.96);
+  background: var(--sr-pop);
   box-shadow: var(--sr-float);
 }
 
@@ -2635,24 +2638,53 @@ input.number {
   font-size: 13px;
 }
 
-.models-cloud {
+.models-about {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 12px;
 }
 
-.models-cloud h3 {
+.models-about h3 {
   margin: 0;
   font-size: 15px;
   font-weight: 500;
 }
 
+.models-about-head,
+.models-about-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.models-files {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.models-files li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.models-files .path {
+  overflow-wrap: anywhere;
+}
+
+/* Opaque, as the rows scrolling under it would show through and be read as its own. */
 .models-selection .models-details {
   max-height: 50vh;
   overflow: auto;
   padding: 16px 20px;
-  background: oklch(0.22 0.008 64 / 0.96);
+  background: var(--sr-pop);
   box-shadow: var(--sr-float);
 }
 
