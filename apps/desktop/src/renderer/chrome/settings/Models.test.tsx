@@ -1,4 +1,4 @@
-import type { BackendInfo, Contribution, Session } from '@picreation/kernel/shared/api'
+import type { BackendInfo, BackendSummary, Contribution, Session } from '@picreation/kernel/shared/api'
 import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import type { LibraryEntry, LibraryModel, ModelsPage } from '@picreation/kernel/shared/models'
 import type { LibraryItem, LibraryState } from '@picreation/plugin-api'
@@ -10,13 +10,14 @@ import { mount } from '../../fakeDom'
 import { holdModal, ownsKeys } from '../../modal'
 import { Store } from '../../store'
 import { placeAt } from '../../places/places'
-import { DownloadTo, draggedOf, FacetColumn, familyNames, Models, ModelTile, OFFERED, Offered } from './Models'
+import { DownloadTo, draggedOf, enginesOf, FacetColumn, familyNames, Models, ModelTile, OFFERED, Offered } from './Models'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
 // checks the window for a focused iframe on each commit, an open menu listens to it for Escape, and `act` warns unless
-// told it runs in a test.
+// told it runs in a test. A click on a card asks whether it landed on an `Element`.
 vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
+  vi.stubGlobal('Element', class {})
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
@@ -38,8 +39,23 @@ const machine = (id: string, name: string, free = 300e9): MachineInfo => ({
 })
 const ROOM = machine('m-aaaaaaaaaa', '机房')
 
+/**
+ * A backend of this machine, named after its id, whose engine is a build it offers: on disk and running, not on disk,
+ * or on disk and not reported yet.
+ */
+const engine = (id: string, name: string, how: 'ready' | 'absent' | 'starting') =>
+  ({
+    id,
+    name,
+    plugin: `picreation.${id}`,
+    ready: how === 'ready',
+    ...(how === 'starting' && { starting: true }),
+    library: { items: [{ kind: 'engine', id: `${id}-build`, name, state: how === 'absent' ? 'available' : 'installed' }] },
+  }) as unknown as BackendSummary
+
 const NAMES = {
   backends: new Map([['comfyui', 'ComfyUI']]),
+  engines: enginesOf([engine('comfyui', 'ComfyUI', 'ready')], []),
   families: familyNames([family('flux', 'Flux'), family('sdxl', 'SDXL')]),
   machines: new Map([[ROOM.id, ROOM]]),
 }
@@ -89,17 +105,71 @@ it.each([
   for (const text of shown) expect(html).toContain(text)
 })
 
+const SDCPP = 'stable-diffusion.cpp'
 it.each([
-  ['an engine here runs it', { runsOn: ['comfyui'] }, '可用', ['ComfyUI']],
-  ['no engine here runs it', { runsOn: [] }, '未安装', ['安装引擎']],
-  ['no engine lists it, as a text encoder, which engines take in unlisted', { kind: 'text-encoder', runsOn: [] }, '可用', []],
-] as [string, Partial<LibraryModel>, string, string[]][])('a model file shows one state when %s', (_, patch, state, foot) => {
-  const html = renderToStaticMarkup(
-    <ModelTile model={model(patch)} names={NAMES} selected={false} onSelect={() => undefined} onEngines={() => undefined} />,
+  ['the engine that lists it is installed and running', [engine('sdcpp', SDCPP, 'ready')], {}, '可用', [SDCPP]],
+  [
+    'the engine that lists it is not installed',
+    [engine('sdcpp', SDCPP, 'absent')],
+    {},
+    '未安装',
+    [`未安装：需要「${SDCPP}」引擎`, `安装 ${SDCPP}`],
+  ],
+  [
+    'the engine that lists it is installed and starting',
+    [engine('sdcpp', SDCPP, 'starting')],
+    {},
+    '未启动',
+    [`未启动：「${SDCPP}」正在启动`, SDCPP],
+  ],
+  [
+    'no engine lists it while one is installed, as sd.cpp lists no LoRA',
+    [engine('sdcpp', SDCPP, 'ready')],
+    { kind: 'lora', runsOn: [] },
+    '可用',
+    [],
+  ],
+  [
+    'no engine lists it and none is installed',
+    [engine('sdcpp', SDCPP, 'absent')],
+    { kind: 'lora', runsOn: [] },
+    '未安装',
+    ['未安装：没有能用它的引擎', '安装引擎'],
+  ],
+  ['no engine lists a text encoder, which engines take in unlisted', [], { kind: 'text-encoder', runsOn: [] }, '可用', []],
+] as [string, BackendSummary[], Partial<LibraryModel>, string, string[]][])(
+  'a model file shows one state when %s',
+  (_, backends, patch, state, shown) => {
+    const names = { ...NAMES, backends: new Map(backends.map((b) => [b.id, b.name])), engines: enginesOf(backends, []) }
+    const html = renderToStaticMarkup(
+      <ModelTile
+        model={model({ runsOn: ['sdcpp'], ...patch })}
+        names={names}
+        selected={false}
+        onSelect={() => undefined}
+        onEngines={() => undefined}
+      />,
+    )
+    expect([...html.matchAll(/ui-status[^>]*><span[^>]*><\/span>([^<]+)</g)].map((m) => m[1])).toEqual([state])
+    for (const text of shown) expect(html).toContain(text)
+    expect(html.includes('class="link"')).toBe(state === '未安装')
+  },
+)
+
+it('a model file no installed engine runs leads to the card of the engine that would', async () => {
+  const backends = [engine('sdcpp', SDCPP, 'absent')]
+  const onEngines = vi.fn()
+  const shown = mount(
+    <ModelTile
+      model={model({ runsOn: ['sdcpp'] })}
+      names={{ ...NAMES, engines: enginesOf(backends, []) }}
+      selected={false}
+      onSelect={() => undefined}
+      onEngines={onEngines}
+    />,
   )
-  expect([...html.matchAll(/ui-status[^>]*><span[^>]*><\/span>([^<]+)</g)].map((m) => m[1])).toEqual([state])
-  for (const text of foot) expect(html).toContain(text)
-  expect(html.includes('未安装：没有能用它的引擎')).toBe(state === '未安装')
+  await shown.click(`安装 ${SDCPP}`)
+  expect(onEngines).toHaveBeenCalledWith('picreation.sdcpp')
 })
 
 it.each([
@@ -239,6 +309,7 @@ function storeWith(info: BackendInfo) {
     preferences: { depthView: true },
     contributions: { entries: [] },
     downloads: { downloads: [] },
+    envs: [],
     principal: { scopes: ['view', 'edit', 'run'] },
   }
   return new Store(session as unknown as Session, { state: 'idle' })
@@ -359,6 +430,7 @@ it('an empty library offers each way in: the recommended models, a folder to imp
     backend: { models: [], backends: [backend('moss', 'MOSS-Image')] },
     models: { models: [], folders: [], found: [{ tool: 'ComfyUI', path: '/home/me/ComfyUI/models' }] },
     downloads: { downloads: [] },
+    envs: [],
     contributions: { entries: [] },
     preferences: { remoteMachines: false },
     principal: { scopes: ['view', 'own', 'admin'] },
@@ -382,6 +454,7 @@ it.each([
     backend: { models: [], backends: [backend('moss', 'MOSS-Image')] },
     models: { models: [model({})], folders: [], found: [] },
     downloads: { downloads: [] },
+    envs: [],
     contributions: { entries: [] },
     preferences: { remoteMachines: false },
     principal: { scopes: ['view', 'own', 'admin'] },
@@ -409,6 +482,7 @@ it('Escape on the 模型库 lets go of the selected models first, and leaves the
     backend: { models: [], backends: [] },
     models: { models: [model({})], folders: [], found: [] },
     downloads: { downloads: [] },
+    envs: [],
     contributions: { entries: [] },
     preferences: { remoteMachines: false },
     principal: { scopes: ['view', 'own', 'admin'] },
@@ -458,6 +532,7 @@ const holding = (models: LibraryModel[], backends: unknown[] = []) =>
       backend: { models: [], backends },
       models: { models, folders: [], found: [] },
       downloads: { downloads: [] },
+      envs: [],
       contributions: { entries: [] },
       preferences: { remoteMachines: false, modelsView: 'grid' },
       principal: { scopes: ['view', 'own', 'admin'] },

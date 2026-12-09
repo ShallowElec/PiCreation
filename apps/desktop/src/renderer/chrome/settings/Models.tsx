@@ -5,7 +5,7 @@
  * remote machines on, a model a machine holds says where its copies are, and the bar gets selected models onto one.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type RefObject } from 'react'
-import type { BackendInfo, Contribution } from '@picreation/kernel/shared/api'
+import type { BackendInfo, BackendSummary, Contribution, EnvInfo } from '@picreation/kernel/shared/api'
 import { RESERVE, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { money } from '@picreation/kernel/shared/image'
 import {
@@ -34,6 +34,7 @@ import { useStore, type Store } from '../../store'
 import { SearchField, Switch } from '../../ui/inputs'
 import { blockedTip, BLOCKED, Chip, CountBadge, Empty, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
+import { engineState, type EngineState } from './Engine'
 import { LibraryRow } from './libraryRow'
 import { MachineChip, RateChip, useMachines } from './Machines'
 import { ModelSiteInfo } from './ModelSiteInfo'
@@ -70,19 +71,71 @@ const STATES: Record<ModelState, { tone: Tone; label: string }> = {
 /** The kinds a backend lists among what it runs (`LibraryModel.runsOn`); a text encoder, say, it takes in unlisted. */
 const RUN_KINDS = new Set<ModelKind>(['model', 'video', 'lora', 'vae', 'control'])
 
-/** A file ready on this machine that no engine here lists: nothing can run it until an engine that can is installed. */
-const engineless = (m: LibraryModel) => m.source !== 'cloud' && m.state === 'ready' && m.runsOn.length === 0 && RUN_KINDS.has(m.kind)
+/** A backend that runs the library's files: its name, the plugin whose card installs it, and how its engine stands. */
+interface Engine {
+  id: string
+  name: string
+  plugin: string
+  state: EngineState
+}
 
-/** How a model stands, as its card, its row and its details show it: one state, 未安装 for a file no engine runs. */
-function standing(m: LibraryModel): { tone: Tone; label: string; tip?: string } {
+/** An engine counts once it is on disk; one being installed does not run anything yet. */
+const installed = (e: Engine) => e.state !== 'absent' && e.state !== 'unset' && e.state !== 'installing'
+
+/**
+ * The backends of this machine and of the remote machines that run files, by id, each as its engine stands. A remote
+ * machine's backend is there because its machine set the engine up, so it is installed whether it answers or not.
+ */
+export function enginesOf(backends: BackendSummary[], envs: EnvInfo[]): Names['engines'] {
+  const stateOf = (b: BackendSummary): EngineState => {
+    if (b.machine === undefined) return engineState(b, envs.filter((e) => e.plugin === b.plugin))
+    return b.ready ? 'ready' : b.starting ? 'starting' : 'failed'
+  }
+  return new Map(backends.filter((b) => !b.cloud).map((b) => [b.id, { id: b.id, name: b.name, plugin: b.plugin, state: stateOf(b) }]))
+}
+
+interface Reach {
+  /** The installed engines that list the file. */
+  runs: Engine[]
+  /** The state the engines give it in place of the library's own. */
+  look?: { tone: Tone; label: string; tip: string }
+  /** For a file nothing installed runs, the engine that would, or `null` where no engine lists it. */
+  install?: Engine | null
+}
+
+/**
+ * How a file of this machine stands with the engines here. A backend lists the files it finds whether or not a build of
+ * its engine is installed, as sd.cpp does, so only an installed one runs it. A file no backend lists, as sd.cpp lists no
+ * LoRA, cannot be told about while some engine is installed; with none installed, nothing runs it.
+ */
+function reach(m: LibraryModel, engines: Names['engines']): Reach {
+  const listed = m.runsOn.map((id) => engines.get(id) ?? { id, name: id, plugin: '', state: 'ready' as const })
+  const runs = listed.filter(installed)
+  if (m.state !== 'ready' || !RUN_KINDS.has(m.kind)) return { runs }
+  const [first] = listed
+  if (first === undefined)
+    return [...engines.values()].some(installed)
+      ? { runs }
+      : { runs, install: null, look: { tone: 'neutral', label: BLOCKED.uninstalled, tip: blockedTip('uninstalled', '没有能用它的引擎') } }
+  if (runs.length === 0) {
+    const why = `需要${listed.map((e) => `「${e.name}」`).join('或')}引擎`
+    return { runs, install: first, look: { tone: 'neutral', label: BLOCKED.uninstalled, tip: blockedTip('uninstalled', why) } }
+  }
+  if (runs.some((e) => e.state === 'ready')) return { runs }
+  const [stopped] = runs as [Engine]
+  const why = `「${stopped.name}」${stopped.state === 'starting' ? '正在启动' : '没有运行'}`
+  return { runs, look: { tone: 'neutral', label: BLOCKED.stopped, tip: blockedTip('stopped', why) } }
+}
+
+/** How a model stands, as its card, its row and its details show it: one state, which the engines here may decide. */
+function standing(m: LibraryModel, engines: Names['engines']): { tone: Tone; label: string; tip?: string } {
   if (m.source === 'cloud') return { tone: 'ok', label: '云端' }
-  if (engineless(m)) return { tone: 'neutral', label: BLOCKED.uninstalled, tip: blockedTip('uninstalled', '没有能用它的引擎') }
-  return STATES[m.state]
+  return reach(m, engines).look ?? STATES[m.state]
 }
 
 /** A model's state as a pill, with why in its tip where the state has one. */
-function Standing({ model }: { model: LibraryModel }) {
-  const { tone, label, tip } = standing(model)
+function Standing({ model, engines }: { model: LibraryModel; engines: Names['engines'] }) {
+  const { tone, label, tip } = standing(model, engines)
   return (
     <span data-tip={tip}>
       <Status tone={tone}>{label}</Status>
@@ -111,9 +164,10 @@ const FACET_GROUPS: { facet: Facet; title: string; label(value: string, names: N
   { facet: 'favourite', title: '收藏', label: () => '已收藏' },
 ]
 
-/** The names of the backends and of the model families, by id, and the remote machines. */
+/** The names of the backends and of the model families, by id, the engines that run files, and the remote machines. */
 interface Names {
   backends: ReadonlyMap<string, string>
+  engines: ReadonlyMap<string, Engine>
   families: ReadonlyMap<string, string>
   machines: ReadonlyMap<string, MachineInfo>
 }
@@ -198,17 +252,32 @@ function Location({ model }: { model: LibraryModel }) {
   return <Reveal path={path} tip={tip} small icon={<FolderOpen />} />
 }
 
-/** The backends that run it, or, where no engine can, the way to install one. */
-function RunsOn({ model, backends, onEngines }: { model: LibraryModel; backends: Names['backends']; onEngines(): void }) {
-  if (engineless(model))
+/** The platforms or the installed engines that run it, or, where nothing installed can, the way to install an engine. */
+function RunsOn({
+  model,
+  names,
+  onEngines,
+}: {
+  model: LibraryModel
+  names: Pick<Names, 'backends' | 'engines'>
+  onEngines: Pickable['onEngines']
+}) {
+  if (model.source === 'cloud')
+    return model.runsOn.map((b) => (
+      <Chip key={b} tone="ok">
+        {names.backends.get(b) ?? b}
+      </Chip>
+    ))
+  const { runs, install } = reach(model, names.engines)
+  if (install !== undefined)
     return (
-      <button type="button" className="link" onClick={onEngines}>
-        安装引擎
+      <button type="button" className="link" onClick={() => onEngines(install?.plugin)}>
+        {install ? `安装 ${install.name}` : '安装引擎'}
       </button>
     )
-  return model.runsOn.map((b) => (
-    <Chip key={b} tone="ok">
-      {backends.get(b) ?? b}
+  return runs.map((e) => (
+    <Chip key={e.id} tone={e.state === 'ready' ? 'ok' : 'neutral'}>
+      {e.name}
     </Chip>
   ))
 }
@@ -259,8 +328,8 @@ interface Pickable {
   onSelect(): void
   /** Starts dragging the model onto the canvas; absent for one that drafts nothing. */
   onDragStart?: (e: DragEvent) => void
-  /** Opens 引擎与平台, for a model no engine here can run. */
-  onEngines(): void
+  /** Opens 引擎与平台, at the card of the plugin given, for a model nothing installed here runs. */
+  onEngines(plugin?: string): void
 }
 
 /** The ring that selects a card or a row, so the keyboard reaches what a click on the card does. */
@@ -294,7 +363,7 @@ export function ModelTile({ model, names, selected, onSelect, onDragStart, onEng
     >
       <div className="ui-card model-card">
         <div className="model-cover" style={{ background: cover(model.entry?.sha256 ?? model.id) }}>
-          <Standing model={model} />
+          <Standing model={model} engines={names.engines} />
           <PickRing model={model} selected={selected} onSelect={onSelect} />
         </div>
         <div className="model-body">
@@ -310,7 +379,7 @@ export function ModelTile({ model, names, selected, onSelect, onDragStart, onEng
             <Fill model={model} />
             {!fetchable(model) && (
               <>
-                <RunsOn model={model} backends={names.backends} onEngines={onEngines} />
+                <RunsOn model={model} names={names} onEngines={onEngines} />
                 <Places model={model} machines={names.machines} />
                 <Location model={model} />
               </>
@@ -324,7 +393,7 @@ export function ModelTile({ model, names, selected, onSelect, onDragStart, onEng
 
 /** One model as a row of the dense list. */
 function ModelLine({ model, names, selected, onSelect, onDragStart, onEngines }: Pickable) {
-  const state = standing(model)
+  const state = standing(model, names.engines)
   return (
     <div
       className={`model-line${selected ? ' selected' : ''}`}
@@ -339,7 +408,7 @@ function ModelLine({ model, names, selected, onSelect, onDragStart, onEngines }:
       </span>
       <Chips model={model} families={names.families} />
       <span className="model-runs">
-        {model.state === 'partial' ? <Fill model={model} /> : <RunsOn model={model} backends={names.backends} onEngines={onEngines} />}
+        {model.state === 'partial' ? <Fill model={model} /> : <RunsOn model={model} names={names} onEngines={onEngines} />}
         <Places model={model} machines={names.machines} />
       </span>
       <span className="ui-mono model-size">{sizeOrPrice(model)}</span>
@@ -456,9 +525,17 @@ export const familyNames = (entries: readonly Contribution[]): Names['families']
     ...entries.flatMap((e) => (e.kind === 'modelFamilies' && e.enabled ? [[e.id, e.data.name] as const] : [])),
   ])
 
-/** The names of the backends and of the families, and the remote machines while they are on. */
+/** The engines that run files, as `enginesOf` finds them in the store. */
+function useEngines(store: Store): Names['engines'] {
+  const backends = useStore(store, (s) => s.backend.backends)
+  const envs = useStore(store, (s) => s.envs)
+  return useMemo(() => enginesOf(backends, envs), [backends, envs])
+}
+
+/** The names of the backends and of the families, the engines, and the remote machines while they are on. */
 function useNames(store: Store): Names {
   const backends = useStore(store, (s) => s.backend.backends)
+  const engines = useEngines(store)
   const { entries } = useStore(store, (s) => s.contributions)
   const { machines } = useMachines(
     store,
@@ -467,10 +544,11 @@ function useNames(store: Store): Names {
   return useMemo(
     () => ({
       backends: new Map(backends.map((b) => [b.id, b.name])),
+      engines,
       families: familyNames(entries),
       machines: new Map((machines?.machines ?? []).map((m) => [m.id, m])),
     }),
-    [backends, entries, machines],
+    [backends, engines, entries, machines],
   )
 }
 
@@ -559,7 +637,7 @@ export function Models({ store }: { store: Store }) {
     setText(place.search)
     setSelected(new Map())
   }, [place])
-  const onEngines = () => store.set({ place: placeAt('engine') })
+  const onEngines = (plugin?: string) => store.set({ place: placeAt('engine', plugin) })
   const startDrag = (m: LibraryModel) => {
     const dragged = draggedOf(m, backend)
     if (!dragged) return undefined
@@ -1312,12 +1390,12 @@ function LocalDetails({ store, model }: { store: Store; model: LibraryModel }) {
   const updates = useStore(store, (s) => s.models.updates)
   const backends = useStore(store, (s) => s.backend.backends)
   const families = familyNames(useStore(store, (s) => s.contributions).entries)
-  const names = new Map(backends.map((b) => [b.id, b.name]))
+  const names = { backends: new Map(backends.map((b) => [b.id, b.name])), engines: useEngines(store) }
   return (
     <div className="models-about">
       <span className="models-about-head">
         <h3>{model.name}</h3>
-        <Standing model={model} />
+        <Standing model={model} engines={names.engines} />
       </span>
       <span className="library-facts">
         <Stat label="大小" mono>
@@ -1325,7 +1403,7 @@ function LocalDetails({ store, model }: { store: Store; model: LibraryModel }) {
         </Stat>
         <Stat label="运行于">
           <span className="model-chips">
-            <RunsOn model={model} backends={names} onEngines={() => store.set({ place: placeAt('engine') })} />
+            <RunsOn model={model} names={names} onEngines={(plugin) => store.set({ place: placeAt('engine', plugin) })} />
           </span>
         </Stat>
       </span>
