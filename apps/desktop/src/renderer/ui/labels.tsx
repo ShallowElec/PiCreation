@@ -115,7 +115,6 @@ export const BLOCKED = {
   off: '已停用',
   disconnected: '未连接',
   key: '需密钥',
-  offline: '未连接',
   denied: '无权限',
   owner: '仅所有者',
   viewer: '仅查看',
