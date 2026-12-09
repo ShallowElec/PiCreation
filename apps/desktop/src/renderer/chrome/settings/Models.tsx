@@ -21,10 +21,11 @@ import {
 } from '@picreation/kernel/shared/models'
 import type { LibraryItem, ModelCard, ModelKind, Price } from '@picreation/plugin-api'
 import * as act from '../../actions'
+import { within } from '../../actions/library'
 import { api } from '../../bridge'
-import { Choice, IconMenu, MenuAction } from '../../canvas/controls'
+import { Choice, Chip as MenuChip, IconMenu, MenuAction, MenuItem } from '../../canvas/controls'
 import { MODEL_TYPE, type DraggedModel } from '../../canvas/incoming'
-import { Again, Close, Download, FolderOpen, Globe, Heart, IconButton, Import, Trash } from '../../icons'
+import { Again, Check, Close, Download, FolderOpen, Heart, IconButton, Import, Trash, Updates } from '../../icons'
 import { isEnter } from '../../keys'
 import { capabilityName, tierName } from '../../labels'
 import { holdModal, ownsKeys } from '../../modal'
@@ -145,6 +146,23 @@ function Standing({ model, engines }: { model: LibraryModel; engines: Names['eng
       <Status tone={tone}>{label}</Status>
     </span>
   )
+}
+
+/** The orders the kernel sorts the library in; size, last used and added put the most first. */
+const SORTS: Record<ModelSearch['sort'], string> = { name: '名称', size: '大小', used: '最近使用', added: '添加时间' }
+
+/** The settings a model's card may say it works best with, by the names the parameters have in the app. */
+const SETTING_NAMES: Record<string, string> = {
+  steps: '步数',
+  cfg: 'CFG',
+  sampler: '采样器',
+  scheduler: '调度器',
+  seed: '种子',
+  width: '宽',
+  height: '高',
+  shift: '偏移',
+  denoise: '重绘幅度',
+  strength: '权重',
 }
 
 /** The states the grid shows; the unrecognised files fold into a group of their own under it. */
@@ -358,6 +376,7 @@ const selecting = (onSelect: () => void) => (e: { target: EventTarget }) => {
 
 /** One model as a card: its cover, how it stands, its name and size or price, its chips, and what runs it. */
 export function ModelTile({ model, names, selected, onSelect, onDragStart, onEngines }: Pickable) {
+  const picture = model.entry?.card.cover
   return (
     <div
       className={`model-cell${selected ? ' selected' : ''}`}
@@ -367,6 +386,8 @@ export function ModelTile({ model, names, selected, onSelect, onDragStart, onEng
     >
       <div className="ui-card model-card">
         <div className="model-cover" style={{ background: cover(model.entry?.sha256 ?? model.id) }}>
+          {/* The colours stay under it: a picture that does not load, with no words to show, leaves them in sight. */}
+          {picture && <img className="model-cover-picture" src={picture} alt="" loading="lazy" draggable={false} />}
           <Standing model={model} engines={names.engines} />
           <PickRing model={model} selected={selected} onSelect={onSelect} />
         </div>
@@ -421,19 +442,20 @@ function ModelLine({ model, names, selected, onSelect, onDragStart, onEngines }:
   )
 }
 
-/** The column of facets: chips with how many each would find, and the states with their dots. */
+/**
+ * The column of facets: chips with how many each would find, and the states with their dots. 未识别 is no filter, as
+ * those files are listed in a fold of their own under the results: `onUnrecognised` opens it and brings it into view.
+ */
 export function FacetColumn({
   page,
   facets,
   names,
-  unrecognised,
   onChange,
   onUnrecognised,
 }: {
   page: ModelsPage
   facets: Facets
   names: Names
-  unrecognised: boolean
   onChange(facets: Facets): void
   onUnrecognised(): void
 }) {
@@ -480,7 +502,7 @@ export function FacetColumn({
             </button>
           ))}
           {others > 0 && (
-            <button type="button" aria-expanded={unrecognised} onClick={onUnrecognised}>
+            <button type="button" onClick={onUnrecognised}>
               <StatusDot tone="neutral" />
               未识别
               <span className="model-facet-count">{others}</span>
@@ -564,16 +586,20 @@ export function Models({ store }: { store: Store }) {
   const names = useNames(store)
   const [text, setText] = useState('')
   const [facets, setFacets] = useState<Facets>({})
+  const [sort, setSort] = useState<ModelSearch['sort']>('name')
   const view = useStore(store, (s) => s.preferences.modelsView)
   // Each selected model as last seen, so the bar works on the selection itself and not on the page in view.
   const [selected, setSelected] = useState<ReadonlyMap<string, LibraryModel>>(new Map())
   const [checking, setChecking] = useState(false)
   const [unrecognised, setUnrecognised] = useState(false)
+  // Counts the times 未识别 in the column was clicked, each of which brings the fold into view once it has opened.
+  const [revealed, setRevealed] = useState(0)
   const [tries, setTries] = useState(0)
   const [result, setResult] = useState<Result>(null)
   const layout = view === 'grid' ? GRID : LIST
   const listRef = useRef<HTMLDivElement>(null)
   const offeredRef = useRef<HTMLDivElement>(null)
+  const unrecognisedRef = useRef<HTMLElement>(null)
   const total = result && 'page' in result ? result.page.total : 0
   const filtered = text.trim() !== '' || Object.keys(facets).length > 0
   // Nothing in the library: the empty state offers every way in, so the grid does not hold its import card alone.
@@ -582,18 +608,41 @@ export function Models({ store }: { store: Store }) {
   const rows = useWindowRows(listRef, layout, cells)
   const offset = Math.floor((rows.first * rows.columns) / CHUNK) * CHUNK
 
+  const query = useMemo(
+    () => ({ text, facets: { ...facets, state: facets.state?.length ? facets.state : SHOWN_STATES }, sort }),
+    [text, facets, sort],
+  )
+
   // Asked again whenever the library, the backends or the downloads change, as each changes what the query finds.
   useEffect(() => {
     let current = true
-    const state = facets.state?.length ? facets.state : SHOWN_STATES
-    act.models.query({ text, facets: { ...facets, state }, offset, limit: 2 * CHUNK }).then(
+    act.models.query({ ...query, offset, limit: 2 * CHUNK }).then(
       (page) => current && setResult({ page, offset }),
       (error: unknown) => current && setResult({ error: act.reason(error) }),
     )
     return () => {
       current = false
     }
-  }, [text, facets, offset, library, backend, downloads, tries])
+  }, [query, offset, library, backend, downloads, tries])
+
+  // Every model the search finds, not only the pages the window has asked for, as many as the kernel gives at a time.
+  const selectAll = async () => {
+    const all: LibraryModel[] = []
+    try {
+      for (let page: ModelsPage | undefined; !page || (page.models.length > 0 && all.length < page.total);) {
+        page = await act.models.query({ ...query, offset: all.length, limit: 1000 })
+        all.push(...page.models)
+      }
+    } catch (error) {
+      act.failed(error)
+      return
+    }
+    setSelected(new Map(all.map((m) => [m.id, m])))
+  }
+
+  useLayoutEffect(() => {
+    if (revealed) unrecognisedRef.current?.scrollIntoView({ block: 'start' })
+  }, [revealed])
 
   // The selected models on a page that comes in are seen as they are now, a favourite turned on among them too.
   useEffect(() => {
@@ -691,6 +740,25 @@ export function Models({ store }: { store: Store }) {
           ]}
           onChange={(v) => act.savePreferences(store, { modelsView: v as 'grid' | 'list' })}
         />
+        <MenuChip label={SORTS[sort]} title="排序">
+          {(close) =>
+            Object.entries(SORTS).map(([value, label]) => (
+              <MenuItem
+                key={value}
+                picked={value === sort}
+                onPick={() => {
+                  close()
+                  setSort(value as ModelSearch['sort'])
+                }}
+              >
+                {label}
+              </MenuItem>
+            ))
+          }
+        </MenuChip>
+        <IconButton label="全选" disabled={total === 0} onClick={() => void selectAll()}>
+          <Check />
+        </IconButton>
         <IconButton label="导入模型文件" onClick={() => void act.models.importPaths('file')}>
           <Import />
         </IconButton>
@@ -706,7 +774,7 @@ export function Models({ store }: { store: Store }) {
               void act.sites.checkUpdates().finally(() => setChecking(false))
             }}
           >
-            <Globe />
+            <Updates />
           </IconButton>
         )}
         {library.busy && <Status tone="info">扫描中</Status>}
@@ -719,9 +787,11 @@ export function Models({ store }: { store: Store }) {
             page={page.page}
             facets={facets}
             names={names}
-            unrecognised={unrecognised}
             onChange={filter}
-            onUnrecognised={() => setUnrecognised(!unrecognised)}
+            onUnrecognised={() => {
+              setUnrecognised(true)
+              setRevealed((n) => n + 1)
+            }}
           />
         )}
         <div className="models-results">
@@ -773,6 +843,7 @@ export function Models({ store }: { store: Store }) {
           )}
           {page && (page.page.facets.state.unrecognised ?? 0) > 0 && (
             <Unrecognised
+              ref={unrecognisedRef}
               store={store}
               text={text}
               families={names.families}
@@ -904,12 +975,17 @@ function SelectionBar({
   onClear(): void
 }) {
   const [confirming, setConfirming] = useState(false)
-  const [files, setFiles] = useState(false)
+  const [deleteFiles, setDeleteFiles] = useState(false)
   const { folders } = useStore(store, (s) => s.models)
   const ids = models.map((m) => m.id)
   const one = models.length === 1 ? models[0] : undefined
   // A platform's model has no file to move, read again or delete; it can only be a favourite.
-  const local = models.filter((m) => m.source !== 'cloud').map((m) => m.id)
+  const files = models.filter((m) => m.source !== 'cloud')
+  const local = files.map((m) => m.id)
+  const cloud = models.length - files.length
+  const own = folders.find((f) => f.own)?.path
+  // Deleting a model the app downloaded deletes its files anyway: the switch would change nothing.
+  const downloaded = own !== undefined && files.every((m) => m.locations.every((p) => within(p, own)))
   const favourite = models.every((m) => m.favourite)
   const into = intoFolders(folders)
   // What a machine can be given: a model the library has an entry for, which a platform's or one downloading has not.
@@ -925,16 +1001,21 @@ function SelectionBar({
         {confirming ? (
           <>
             <span className="models-selection-text">
-              删除选中的 {local.length} 个模型？应用下载的文件会被删除，其他文件夹中的只从模型库移除。
+              {downloaded
+                ? `删除选中的 ${local.length} 个模型？文件会被删除。`
+                : `删除选中的 ${local.length} 个模型？应用下载的文件会被删除，其他文件夹中的只从模型库移除。`}
+              {cloud > 0 && `选中的 ${cloud} 个云端模型不受影响。`}
             </span>
-            <label className="models-switch">
-              <Switch checked={files} label="同时删除原文件" onChange={setFiles} />
-              同时删除原文件
-            </label>
+            {!downloaded && (
+              <label className="models-switch">
+                <Switch checked={deleteFiles} label="同时删除原文件" onChange={setDeleteFiles} />
+                同时删除原文件
+              </label>
+            )}
             <button
               className="link bad"
               onClick={() => {
-                void act.models.remove(local, files)
+                void act.models.remove(files, deleteFiles && !downloaded, own)
                 setConfirming(false)
                 onClear()
               }}
@@ -968,7 +1049,11 @@ function SelectionBar({
                       hint={f.own ? '应用下载' : f.tool}
                       onPick={() => {
                         close()
-                        void act.models.move(local, f.path)
+                        void act.models.move(
+                          files,
+                          f.path,
+                          into.map((i) => i.path),
+                        )
                       }}
                     />
                   ))
@@ -1146,6 +1231,7 @@ function PlaceMenu({ places, size, close }: { places: Place[]; size?: number; cl
 
 /** The files nothing could name, folded under the grid, each with what the person says it is. */
 function Unrecognised({
+  ref,
   store,
   text,
   families,
@@ -1153,6 +1239,7 @@ function Unrecognised({
   open,
   onToggle,
 }: {
+  ref: RefObject<HTMLElement | null>
   store: Store
   text: string
   families: Names['families']
@@ -1174,7 +1261,7 @@ function Unrecognised({
     }
   }, [open, text, library])
   return (
-    <section className="models-unrecognised">
+    <section ref={ref} className="models-unrecognised">
       <button type="button" className="models-fold" aria-expanded={open} onClick={onToggle}>
         <StatusDot tone="neutral" />
         未识别的文件
@@ -1263,7 +1350,7 @@ function Folders({ store, disk, withFound }: { store: Store; disk: Record<string
                   改位置
                 </button>
               ) : (
-                <button className="link quiet-link" onClick={() => void act.models.forget(f.path)}>
+                <button className="link quiet-link" onClick={() => void act.models.forget(f)}>
                   移除
                 </button>
               )}
@@ -1470,7 +1557,7 @@ function CardFields({ id, card }: { id: string; card: ModelCard }) {
         <Row label="推荐设置">
           <span className="library-facts">
             {Object.entries(card.settings).map(([k, v]) => (
-              <Stat key={k} label={k} mono>
+              <Stat key={k} label={SETTING_NAMES[k] ?? k} mono>
                 {v}
               </Stat>
             ))}

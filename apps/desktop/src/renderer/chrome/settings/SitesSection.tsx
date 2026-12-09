@@ -3,6 +3,7 @@
  * pasted into (SiteFinder), pairing the browser extension, then one group per site: opening it, the API token the
  * kernel signs in to it with, and signing out of it, in the kernel and in the desktop app's window for it.
  */
+import { useState } from 'react'
 import type { CredentialInfo } from '@picreation/kernel/shared/api'
 import type { SiteShellRule } from '@picreation/kernel/shared/sites'
 import * as act from '../../actions'
@@ -18,6 +19,7 @@ import { ExtensionPairing, OpenSite, SiteFinder } from './SiteFinder'
 
 /** One site: 打开网站, its token when its rule signs in with one, and 清除登录. */
 export function SiteLogin({ site, token }: { site: SiteShellRule; token: CredentialInfo | undefined }) {
+  const [clearing, setClearing] = useState(false)
   const help = site.token?.help
   return (
     <Group
@@ -51,9 +53,21 @@ export function SiteLogin({ site, token }: { site: SiteShellRule; token: Credent
       {/* In a browser a site with no token keeps no login the app could clear. */}
       {(shell || token) && (
         <Row label="登录" note={shell ? '清除访问令牌，以及网站窗口的登录状态与缓存。' : '清除保存的访问令牌。'}>
-          <button className="link quiet-link" onClick={() => void act.sites.clearLogin(site)}>
-            清除登录
-          </button>
+          {clearing ? (
+            <span className="links">
+              <button className="link bad" onClick={() => void act.sites.clearLogin(site).then(() => setClearing(false))}>
+                确认清除
+              </button>
+              <button className="link quiet-link" onClick={() => setClearing(false)}>
+                取消
+              </button>
+            </span>
+          ) : (
+            // The window's login is the shell's, which does not say whether it holds one: only a token is known unsaved.
+            <button className="link quiet-link" disabled={!shell && !token?.saved} onClick={() => setClearing(true)}>
+              清除登录
+            </button>
+          )}
         </Row>
       )}
     </Group>

@@ -1910,10 +1910,24 @@ input.number {
   gap: 12px;
 }
 
+/* A value to give the extension and the button that copies it. */
+.extension-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.site-address-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
 .site-finder .site-address {
   box-sizing: border-box;
-  width: 100%;
-  margin-bottom: 6px;
+  flex: 1;
+  min-width: 0;
   padding: 7px 10px;
   border: 0;
   border-radius: 8px;
@@ -2427,6 +2441,17 @@ input.number {
   height: 104px;
   padding: 12px;
   box-sizing: border-box;
+  /* Its own stacking context, so the cover picture can sit under the state and the ring and over the colours. */
+  isolation: isolate;
+}
+
+.model-cover-picture {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .model-cover .ui-status {
@@ -2723,6 +2748,8 @@ input.number {
 
 .models-unrecognised {
   margin-top: 28px;
+  /* Brought into view by 未识别 in the facets: below the place's heading, which stays over the page (as .place-nav). */
+  scroll-margin-top: 124px;
 }
 
 .models-fold {
@@ -3375,6 +3402,9 @@ input.number {
 }
 
 .downloads-disk {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   width: 200px;
 }
 
@@ -3401,9 +3431,13 @@ input.number {
 }
 
 .download-thumb {
+  display: grid;
+  place-items: center;
   width: 64px;
   height: 64px;
   border-radius: 10px;
+  background: var(--sr-s2);
+  color: var(--sr-t3);
 }
 
 .download-main {

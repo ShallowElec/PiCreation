@@ -152,6 +152,14 @@ it('on a server, shows a member the server’s downloads with how far each is an
   expect(page.said()).toEqual([])
 })
 
+it('the disk bar says what each part fills and how big the disk is', async () => {
+  vi.spyOn(act.downloads, 'disk').mockResolvedValue({ free: 100e9, total: 500e9 })
+  const session = { runs: [], downloads: { downloads: [download('running')] }, principal: { scopes: ['view', 'own', 'admin'] } }
+  const page = mount(<DownloadList store={new Store(session as unknown as Session, { state: 'idle' })} />)
+  await page.settle()
+  for (const word of ['已用 400.0 GB', '待下载 3.0 GB', '共 500.0 GB']) expect(page.text()).toContain(word)
+})
+
 it.each<[string, DownloadGroup[], string]>([
   ['coming in', [download('running', { bytesPerSecond: 5.6e7, source: 'hf-mirror' })], '56 MB/s'],
   ['started, before a source delivers', [download('running', { bytes: 0 })], '连接中'],

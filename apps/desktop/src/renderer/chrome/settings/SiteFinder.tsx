@@ -12,9 +12,10 @@ import type { LocalPort, Shell } from '../../../shared/shell'
 import * as act from '../../actions'
 import type { Choice, Found } from '../../actions/sites'
 import { api } from '../../bridge'
-import { Check, Folder, PluginImage } from '../../icons'
-import { Chip } from '../../ui/labels'
+import { ArrowForward, Check, Copy, Folder, IconButton, PluginImage } from '../../icons'
+import { Chip, Unavailable } from '../../ui/labels'
 import { shell } from '../../shell'
+import { toast } from '../../toast'
 import { PortTaken, useLocalPort } from './LocalConnection'
 import { bytes, Group } from './primitives'
 import { PairCode, usePairingCode } from './Remote'
@@ -28,6 +29,7 @@ export function SiteFinder({ sites, page }: { sites: readonly SiteShellRule[]; p
   const [refused, setRefused] = useState<string>()
   // An answer for an address pasted before the last one would show files of a page the field no longer names.
   const asked = useRef('')
+  const field = useRef<HTMLInputElement>(null)
   const look = useCallback((text: string) => {
     const url = text.trim()
     if (!url) return
@@ -43,16 +45,23 @@ export function SiteFinder({ sites, page }: { sites: readonly SiteShellRule[]; p
     <Group title="模型网站">
       <div className="site-finder">
         <SiteIcons sites={sites} />
-        <input
-          key={page}
-          defaultValue={page}
-          className="site-address"
-          spellCheck={false}
-          placeholder="粘贴模型页面地址"
-          aria-label="粘贴模型页面地址"
-          onPaste={(e) => look(e.clipboardData.getData('text'))}
-          onKeyDown={(e) => e.key === 'Enter' && look(e.currentTarget.value)}
-        />
+        <span className="site-address-row">
+          <input
+            key={page}
+            ref={field}
+            defaultValue={page}
+            className="site-address"
+            spellCheck={false}
+            placeholder="粘贴模型页面地址"
+            aria-label="粘贴模型页面地址"
+            onPaste={(e) => look(e.clipboardData.getData('text'))}
+            onKeyDown={(e) => e.key === 'Enter' && look(e.currentTarget.value)}
+          />
+          {/* Typed rather than pasted, an address is read on Enter, which nothing on the field says. */}
+          <IconButton label="读取模型页" small onClick={() => look(field.current?.value ?? '')}>
+            <ArrowForward />
+          </IconButton>
+        </span>
         {found === 'looking' && <p className="quiet">正在读取模型信息…</p>}
         {found && found !== 'looking' && 'problem' in found && <p className="bad">{found.problem}</p>}
         {found && found !== 'looking' && 'offer' in found && (
@@ -114,37 +123,49 @@ export function OpenSite({
 
 /**
  * 连接浏览器扩展: the kernel's address for the extension and a pairing code of scope `sites` for the extension to be
- * given, and the extensions paired, each to 断开. Only the shell makes a code, after asking natively; a browser has no
- * button for it and shows the command that makes one on the kernel's machine.
+ * given, each with a button that copies it, and the extensions paired, each to 断开 after asking. Only the shell makes
+ * a code, after asking natively; in a browser the button stays where it would be, unavailable.
  */
 export function ExtensionPairing({ security }: { security: Shell['security'] | undefined }) {
   const [devices, setDevices] = useState<Principal[]>([])
+  const [revoking, setRevoking] = useState<string | null>(null)
   const [local] = useLocalPort()
   const refresh = useCallback(() => void api.devices().then(setDevices, act.failed), [])
   useEffect(refresh, [refresh])
-  const { code, clock, joined, start, clear } = usePairingCode(devices, refresh)
+  const { code, clock, joined, start } = usePairingCode(devices, refresh)
   const paired = devices.filter((d) => d.scopes.includes('sites'))
+  // The extension's token works until it is disconnected here: it can only send a site's model to the library. A new
+  // code takes the place of the one shown, which then lets no one in, so it takes one click.
+  const pair = security && (() => void start(() => security.pair({ scopes: ['sites'], ttlDays: null })).catch(act.failed))
   return (
     <div className="extension">
       <p className="quiet">在扩展中填入 PiCreation 地址和配对码</p>
       <KernelAddress local={local} />
-      {!security ? (
-        <p className="quiet">
-          在运行 PiCreation 的电脑上执行 <code>picreation-kernel pair --data &lt;数据文件夹&gt; --scopes sites --expires never</code>{' '}
+      {!pair ? (
+        <Unavailable look="link" why="在桌面应用里配对">
           生成配对码
-        </p>
+        </Unavailable>
       ) : !code ? (
-        // The extension's token works until it is disconnected here: it can only send a site's model to the library.
-        <button className="link" onClick={() => void start(() => security.pair({ scopes: ['sites'], ttlDays: null })).catch(act.failed)}>
+        <button className="link" onClick={pair}>
           生成配对码
         </button>
       ) : joined ? (
-        <p>{`${joined.name} 已连接`}</p>
+        <p className="paired">
+          <span>{`${joined.name} 已连接`}</span>
+          <button className="link" onClick={pair}>
+            再连接一个
+          </button>
+        </p>
       ) : (
         <>
-          {clock && <PairCode code={code} />}
+          {clock && (
+            <span className="extension-line">
+              <PairCode code={code} />
+              <CopyButton label="复制配对码" text={code} />
+            </span>
+          )}
           <p className="quiet">{clock ? `仅限一次，${clock} 后失效` : '已过期'}</p>
-          <button className="link" onClick={clear}>
+          <button className="link" onClick={pair}>
             重新生成
           </button>
         </>
@@ -152,12 +173,40 @@ export function ExtensionPairing({ security }: { security: Shell['security'] | u
       {paired.map((d) => (
         <p key={d.id} className="paired">
           <span>{d.name}</span>
-          <button className="link" onClick={() => void api.revokeDevice(d.id).then(refresh, act.failed)}>
-            断开
-          </button>
+          {revoking === d.id ? (
+            <span className="links">
+              <button
+                className="link bad"
+                onClick={() =>
+                  void api.revokeDevice(d.id).then(() => {
+                    setRevoking(null)
+                    refresh()
+                  }, act.failed)
+                }
+              >
+                确认断开
+              </button>
+              <button className="link quiet-link" onClick={() => setRevoking(null)}>
+                取消
+              </button>
+            </span>
+          ) : (
+            <button className="link" onClick={() => setRevoking(d.id)}>
+              断开
+            </button>
+          )}
         </p>
       ))}
     </div>
+  )
+}
+
+/** An icon button that copies `text`, saying so in a toast. */
+function CopyButton({ label, text }: { label: string; text: string }) {
+  return (
+    <IconButton label={label} small onClick={() => void navigator.clipboard.writeText(text).then(() => toast(`已${label}`), act.failed)}>
+      <Copy />
+    </IconButton>
   )
 }
 
@@ -166,10 +215,17 @@ export function ExtensionPairing({ security }: { security: Shell['security'] | u
  * launches unless it was taken at this one; in a browser, the address the page was given.
  */
 export function KernelAddress({ local }: { local: LocalPort | null }) {
-  if (!local) return <p className="path">{location.origin}</p>
+  const address = local ? `http://127.0.0.1:${local.listening}` : location.origin
+  const line = (
+    <span className="extension-line">
+      <span className="path">{address}</span>
+      <CopyButton label="复制地址" text={address} />
+    </span>
+  )
+  if (!local) return line
   return (
     <>
-      <p className="path">{`http://127.0.0.1:${local.listening}`}</p>
+      {line}
       {local.listening !== local.asked && (
         <>
           <PortTaken local={local} />

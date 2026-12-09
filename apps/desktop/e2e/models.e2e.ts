@@ -71,6 +71,47 @@ test('a folder of model files imported into the 模型库 is filtered, searched,
   }
 })
 
+test('未识别 in the 模型库’s filters opens the unrecognised files and brings them into view', async () => {
+  const folder = join(newHome(), 'my-models')
+  // Enough models that the fold of unrecognised files starts below the window; a tensor of its own gives each a hash of its own.
+  for (let i = 0; i < 16; i++)
+    safetensors(join(folder, `sdxl-${i}.safetensors`), [
+      'model.diffusion_model.input_blocks.0.0.weight',
+      'model.diffusion_model.label_emb.0.0.weight',
+      `model.diffusion_model.extra_${i}.weight`,
+    ])
+  safetensors(join(folder, 'mystery.safetensors'), ['something.weight'])
+  const app = await launch()
+  try {
+    await app.evaluate(({ dialog }, path) => {
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [path] })) as unknown as typeof dialog.showOpenDialog
+    }, folder)
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await window.getByRole('button', { name: '页面' }).click()
+    await window.getByRole('button', { name: '模型库', exact: true }).click()
+    const place = window.getByRole('region', { name: '模型库' })
+    await place.getByRole('button', { name: '导入文件夹', exact: true }).click()
+    // The grid draws only the rows near the window, so the tab's count says when all are in.
+    await expect(place.getByRole('tab', { name: '模型' })).toContainText('17')
+    const fold = place.getByRole('button', { name: /未识别的文件/ })
+    await expect(fold).not.toBeInViewport()
+
+    await place
+      .getByRole('complementary', { name: '筛选' })
+      .getByRole('button', { name: /^未识别/ })
+      .click()
+    await expect(fold).toBeInViewport()
+    await expect(fold).toHaveAttribute('aria-expanded', 'true')
+    await expect(place.locator('.model-type', { hasText: 'mystery' })).toBeVisible()
+    // Clear of the place's heading, which stays over the page: a click reaches it and folds it.
+    await fold.click()
+    await expect(fold).toHaveAttribute('aria-expanded', 'false')
+  } finally {
+    await app.close()
+  }
+})
+
 test('a model file selected in the 模型库 shows where it is and its size at once, and what was written of it behind 编辑', async () => {
   const folder = join(newHome(), 'my-models')
   safetensors(join(folder, 'sdxl-base.safetensors'), [

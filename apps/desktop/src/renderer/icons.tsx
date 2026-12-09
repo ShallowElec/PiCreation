@@ -317,6 +317,14 @@ export const Again = () => (
   </Icon>
 )
 
+/** Newer versions: an arrow rising in a ring. */
+export const Updates = () => (
+  <Icon>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M12 16.5v-9M8.5 11 12 7.5l3.5 3.5" />
+  </Icon>
+)
+
 /** A warning triangle: what went wrong. */
 export const Alert = () => (
   <Icon>
