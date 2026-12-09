@@ -95,7 +95,7 @@ test('while a new run previews over a picture in its focus view, the picture’s
     const tab = mainOf(window).locator('.focus-tab')
     await expect(tab).toContainText(/种子 \d+/)
     await mainOf(window)
-      .getByRole('button', { name: /^再生成/ })
+      .getByRole('button', { name: /^重新生成/ })
       .click()
     await expect(mainOf(window).locator('.card2d-preview')).toBeVisible()
     // A new picture draws a new seed for each run, known only once it is made.

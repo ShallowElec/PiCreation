@@ -357,7 +357,7 @@ it.each<[string, RunState[], () => (page: ReturnType<typeof mount>) => Promise<u
   expect({ chooser: chooser?.['data-tip'], ran: actions.run.mock.calls }).toEqual({ chooser: '未选择运行位置', ran: [] })
 })
 
-const failed: RunState[] = [{ node: 'n1', state: 'failed', message: '显存不足' }]
+const failed: RunState[] = [{ node: 'n1', state: 'failed', kind: 'generate', message: '显存不足' }]
 it.each<[string, RunState[], Partial<ComponentProps<typeof PictureCard>>, () => (page: ReturnType<typeof mount>) => Promise<unknown>]>([
   ['its run button', [], { selected: true, solo: true }, () => (page) => page.fire('click', 'card2d-run')],
   ['Enter in its prompt', [], { selected: true, solo: true }, () => (page) => page.press('描述你想要的画面，回车生成', 'Enter')],
