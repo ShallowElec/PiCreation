@@ -103,3 +103,41 @@ test('the queue counts runs as its rows do, and a row selects its picture as the
     await app.close()
   }
 })
+
+test('移除 on a failed run takes it off the queue and the failure mark off the rail', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    // Above the empty canvas's starters, which a double-click lower down can land on and start a video instead.
+    await makePicture(window, [0.3, 0.3], '雾中灯塔')
+    await expect(runButton(window, '雾中灯塔')).toBeVisible()
+    // A copy asks for more pixels than the stand-in engine has memory for, and fails as a real engine would.
+    await window.keyboard.press('Control+c')
+    // The copy writes its text at once and again with the picture's PNG once that is read: the text is changed after both.
+    await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.has('image/png'))).toBe(true)
+    await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toContain('picreation/pictures')
+    await app.evaluate(async ({ clipboard }) => {
+      // Electron's clipboard answers with promises.
+      const copied = JSON.parse(await clipboard.readText()) as { nodes: { params: { recipe: object } }[] }
+      for (const n of copied.nodes) Object.assign(n.params.recipe, { width: 2560, height: 2560 })
+      await clipboard.writeText(JSON.stringify(copied))
+    })
+    await window.mouse.move(900, 300)
+    await window.keyboard.press('Control+v')
+    // The paste reads the clipboard first: Ctrl+Enter waits until the copy has taken over the selection.
+    const cards = window.locator('[data-node]', { hasText: '雾中灯塔' })
+    await expect(cards).toHaveCount(2)
+    await expect(cards.first()).not.toHaveClass(/\bselected\b/)
+    await window.keyboard.press('Control+Enter')
+    const queue = window.getByRole('button', { name: /^队列/ })
+    await expect(queue.locator('.mark')).toHaveText('!')
+
+    await openQueue(window)
+    const failed = window.locator('.run', { hasText: '失败' })
+    await failed.getByRole('button', { name: '移除' }).click()
+    await expect(failed).toHaveCount(0)
+    await expect(queue.locator('.mark')).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})

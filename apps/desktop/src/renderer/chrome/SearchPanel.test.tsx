@@ -1,7 +1,6 @@
 import type { Session } from '@picreation/kernel/shared/api'
 import { TEXT } from '@picreation/kernel/shared/text'
 import { expect, it, vi } from 'vitest'
-import type { Navigation } from '../canvas/navigation'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { SearchPanel } from './SearchPanel'
@@ -34,16 +33,7 @@ function page() {
 
 it('the search closes after an arrow key chose a hit, and the page stays', async () => {
   const store = page()
-  const shown = mount(
-    <SearchPanel
-      store={store}
-      navigation={{ goTo: () => undefined } as unknown as Navigation}
-      close={() => undefined}
-      label="搜索"
-      field={{ current: null }}
-      style={{}}
-    />,
-  )
+  const shown = mount(<SearchPanel store={store} close={() => undefined} label="搜索" field={{ current: null }} style={{}} />)
   await shown.type(FIELD, 'fox')
   await shown.press(FIELD, 'ArrowDown')
   shown.show(<p>画布</p>)

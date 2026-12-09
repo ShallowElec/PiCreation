@@ -1,8 +1,9 @@
 /**
  * The clusters along the canvas's top edge. At the left, the project: the way out to every project, its name, which a
- * click renames in place, and its menu; while a picture is open in its focus view, the way back to the canvas in its
- * place. At the right, the people and the money: who has the project open while someone else does, what the project has
- * spent against the budget, and the remote machines being paid for by the time, which are never hidden.
+ * click renames in place, and its menu; while the library shows, 所有项目 beside the way back, the menu still the open
+ * project's; while a picture is open in its focus view, the way back to the canvas in its place. At the right, the
+ * people and the money: who has the project open while someone else does and what the project has spent against the
+ * budget, both left out above the projects, and the remote machines being paid for by the time, which are never hidden.
  */
 import type { Cost } from '@picreation/plugin-api'
 import { useCallback, useState, type CSSProperties, type MouseEvent } from 'react'
@@ -49,6 +50,7 @@ export function ProjectCluster({
   const mayOwn = useStore(store, (s) => holds(s, 'own'))
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const theirs = project.owner && `由 ${project.owner} 共享`
+  const library = useStore(store, (s) => s.library)
   const [renaming, setRenaming] = useState(false)
   const [menu, setMenu] = useState(false)
   const close = useCallback(() => setMenu(false), [])
@@ -64,6 +66,7 @@ export function ProjectCluster({
           <icon.Back />
         </icon.IconButton>
       )}
+      {library && <h2 className="library-title">所有项目</h2>}
       {renaming ? (
         <RenameField name={project.name} label="项目名称" done={rename} />
       ) : mayOwn && !theirs ? (
@@ -138,12 +141,13 @@ function SaveDot({ store }: { store: Store }) {
 export function PeopleCluster({ store, people }: { store: Store; people: string | null }) {
   const clients = useStore(store, (s) => s.clients)
   const budget = useStore(store, (s) => s.preferences.budget)
+  const library = useStore(store, (s) => s.library)
   const spent = useProjectSpent(store)
-  const spend = spendLook(spent, budget)
+  const spend = library ? null : spendLook(spent, budget)
   // Empty, the cluster draws nothing (`.cluster:empty`).
   return (
     <div className="people-cluster cluster">
-      {people && <PresenceDots people={clients} label={people} />}
+      {people && !library && <PresenceDots people={clients} label={people} />}
       {spend && (
         <span className="spend" data-tip={spend.tip}>
           <Stat label="本项目" mono>

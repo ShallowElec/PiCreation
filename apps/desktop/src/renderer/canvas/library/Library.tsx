@@ -4,7 +4,7 @@
  * same thing, and its pictures for their island's miniature, then flies out; flying into an island opens its project,
  * whose page then loads framed as the flight ended.
  */
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ProjectDocument } from '@picreation/core'
 import { libraryThumbUrl, thumbUrl, type ProjectSummary } from '@picreation/kernel/shared/api'
 import { miniatureOf } from '@picreation/kernel/shared/miniature'
@@ -15,10 +15,11 @@ import * as icon from '../../icons'
 import { isEnter } from '../../keys'
 import { placeAt } from '../../places/places'
 import { holds, useStore, type Store } from '../../store'
-import { framing, type Camera, type Point, type Rect } from '../camera'
+import { Chip } from '../../ui/labels'
+import { framing, toScreen, toWorld, type Camera, type Point, type Rect } from '../camera'
 import type { View } from '../view'
 import { islandsOf, newIsland, onIsland, overview, spareIsland, toLibraryCamera, toProjectCamera, type Island, type Placed } from './layout'
-import { ProjectBar } from './ProjectBar'
+import { ProjectBar, projectBarSpot } from './ProjectBar'
 
 const NOWHERE: Rect = { x: 0, y: 0, w: 0, h: 0 }
 /** How long the flights out of a project and into an island take, before the motion preferences. */
@@ -46,8 +47,11 @@ export interface LibraryState {
   ghost: Placed | null
   /** Where the next project goes, which the library offers as a 新建项目 tile; null while it shows no islands. */
   spare: Placed | null
-  /** Drops a project from those opened last: one whose folder is gone, or one outside the projects folder. */
-  forget(dir: string): void
+  /**
+   * Drops a project from those opened last, one whose folder is gone or one outside the projects folder, with a toast
+   * that offers 撤销.
+   */
+  forget(p: ProjectSummary): void
   /** Lists the projects again, after one changed. */
   refresh(): void
   /** The folder of the island whose name is being edited. */
@@ -60,6 +64,8 @@ export interface LibraryState {
   share(): void
   /** The page may change the open project, which cleaning up its files does. */
   editable: boolean
+  /** The page may make a project, which is its person's own, whatever it may do to the open one. */
+  creates: boolean
   /** The camera of the project behind the library: the star field follows it, so it never jumps when they trade. */
   projectCamera(): Camera
 }
@@ -78,12 +84,15 @@ export function useLibrary(store: Store, view: View, doc: ProjectDocument, prepa
   const wanted = useStore(store, (s) => s.library)
   const project = useStore(store, (s) => s.project)
   const editable = useStore(store, (s) => holds(s, 'edit'))
+  const creates = useStore(store, (s) => holds(s, 'own'))
   /** The project's camera when the library was entered; null while the project shows. */
   const [back, setBack] = useState<Camera | null>(null)
   const [summaries, setSummaries] = useState<ProjectSummary[]>([])
   const [selected, select] = useState<string | null>(null)
   const [renaming, rename] = useState<string | null>(null)
   const [ghost, setGhost] = useState<Placed | null>(null)
+  /** The folders of projects taken off the list while their 撤销 is offered. */
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set())
 
   const islands = useMemo(() => {
     if (!back) return []
@@ -96,8 +105,11 @@ export function useLibrary(store: Store, view: View, doc: ProjectDocument, prepa
       open: true,
       ...miniatureOf(Object.values(doc.nodes)),
     }
-    return islandsOf(summaries, current)
-  }, [back, summaries, project, doc])
+    return islandsOf(
+      summaries.filter((s) => !hidden.has(s.dir)),
+      current,
+    )
+  }, [back, summaries, hidden, project, doc])
   const spare = useMemo(() => (islands.length ? spareIsland(islands) : null), [islands])
   const here = useRef<Island | null>(null)
   here.current = islands[0] ?? null
@@ -196,7 +208,21 @@ export function useLibrary(store: Store, view: View, doc: ProjectDocument, prepa
     return back && island ? toProjectCamera(view.camera, island) : view.camera
   }, [back, view])
 
-  const forget = useCallback((dir: string) => void api.forgetProject(dir).then(list, act.failed), [list])
+  const forget = useCallback(
+    (p: ProjectSummary) =>
+      act.projects.forget(
+        p,
+        (on) =>
+          setHidden((was) => {
+            const now = new Set(was)
+            if (on) now.add(p.dir)
+            else now.delete(p.dir)
+            return now
+          }),
+        list,
+      ),
+    [list],
+  )
   const share = useCallback(() => store.set({ place: placeAt('sharing') }), [store])
 
   const named = useCallback(
@@ -225,6 +251,7 @@ export function useLibrary(store: Store, view: View, doc: ProjectDocument, prepa
     named,
     share,
     editable,
+    creates,
     projectCamera,
   }
 }
@@ -235,9 +262,10 @@ const dateOf = (ms: number) => (new Date(ms).getFullYear() === new Date().getFul
 
 /**
  * Every island in library units, inside the world, so the camera moves them like pictures: each a miniature of its
- * project's largest pictures where they lie, with its name and date at a fixed size on screen under it.
+ * project's largest pictures where they lie, with its name, date and picture count at a fixed size on screen under it.
+ * The selected island's bar stays inside `room()`, a box of the window, as the selection toolbar does.
  */
-export function Library({ library, zoom }: { library: LibraryState; zoom: number }) {
+export function Library({ library, zoom, view, room }: { library: LibraryState; zoom: number; view: View; room: () => Rect }) {
   const chosen = library.islands.find((i) => i.project.dir === library.selected && !i.project.missing)
   return (
     <div className="library">
@@ -251,21 +279,43 @@ export function Library({ library, zoom }: { library: LibraryState; zoom: number
           zoom={zoom}
         />
       ))}
-      {library.spare && library.editable && <NewIsland spare={library.spare} library={library} />}
+      {library.spare && library.creates && <NewIsland spare={library.spare} library={library} />}
       {library.ghost && <div className="island ghost" style={place(library.ghost.rect)} />}
       {chosen && (
-        <div
-          className="bar-anchor"
-          style={{ transform: `translate(${chosen.rect.x}px, ${chosen.rect.y + chosen.rect.h}px) scale(var(--inv))` }}
-        >
+        <BarAnchor view={view} room={room} island={chosen.rect}>
           <ProjectBar key={chosen.project.dir} island={chosen} library={library} />
-        </div>
+        </BarAnchor>
       )}
     </div>
   )
 }
 
 const place = (r: Rect) => ({ transform: `translate(${r.x}px, ${r.y}px)`, width: r.w, height: r.h })
+
+/**
+ * Holds `children`, the bar of the island at world box `island`, at their size on screen where `projectBarSpot` puts
+ * them. In the world, as the islands are, it follows the camera by one transform for each of its moves.
+ */
+function BarAnchor({ view, room, island, children }: { view: View; room: () => Rect; island: Rect; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const place = () => {
+      const bar = ref.current?.firstElementChild
+      if (!ref.current || !(bar instanceof HTMLElement)) return
+      const cam = view.camera
+      const shown = { ...toScreen(cam, island), w: island.w * cam.z, h: island.h * cam.z }
+      const at = toWorld(cam, projectBarSpot(shown, { w: bar.offsetWidth, h: bar.offsetHeight }, room()))
+      ref.current.style.transform = `translate(${at.x}px, ${at.y}px) scale(${1 / cam.z})`
+    }
+    place()
+    return view.subscribe(place)
+  })
+  return (
+    <div ref={ref} className="bar-anchor">
+      {children}
+    </div>
+  )
+}
 
 /**
  * The visible way to what a double-click on the sky does: a tile in the place the next project takes, which makes one
@@ -351,8 +401,14 @@ function IslandCard({
           <span className="island-name">{p.name}</span>
         )}
         <span className={p.missing || p.problem ? 'bad' : 'quiet'}>{note}</span>
+        {!p.missing && !p.problem && <Chip>{p.pictures} 张</Chip>}
+        {p.owner && (
+          <span data-tip={`由 ${p.owner} 共享`}>
+            <Chip icon={<icon.People size={12} />}>共享</Chip>
+          </span>
+        )}
         {p.missing && (
-          <icon.IconButton label="从列表移除" small onClick={() => library.forget(p.dir)}>
+          <icon.IconButton label="从列表移除" small onClick={() => library.forget(p)}>
             <icon.Close size={14} />
           </icon.IconButton>
         )}

@@ -26,12 +26,18 @@ async function offCentre(window: Page, pictures: Locator[]): Promise<number> {
   return Math.hypot((left + right) / 2 - (w ?? 0) / 2, (top + bottom) / 2 - (h ?? 0) / 2)
 }
 
-/** Drags the canvas with the right button, so the camera no longer frames anything on purpose. */
+/**
+ * Drags the canvas with the right button, so the camera no longer frames anything on purpose. A drag let go of at speed
+ * throws the canvas on, which could carry the pictures out of the window, where they are not drawn: reduced motion,
+ * which throws nothing, holds while it is let go of.
+ */
 async function pan(window: Page, by: { x: number; y: number }) {
+  await window.emulateMedia({ reducedMotion: 'reduce' })
   await window.mouse.move(150, 500)
   await window.mouse.down({ button: 'right' })
   await window.mouse.move(150 + by.x, 500 + by.y, { steps: 4 })
   await window.mouse.up({ button: 'right' })
+  await window.emulateMedia({ reducedMotion: 'no-preference' })
 }
 
 test('Backspace removes the selected picture, as Delete does', async () => {

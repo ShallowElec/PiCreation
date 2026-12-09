@@ -1769,6 +1769,18 @@ input.number {
   color: var(--sr-t1);
 }
 
+/* The queue's heading, with 全部取消 at its end. */
+.queue-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.flyout .run-actions {
+  display: inline-flex;
+  gap: 10px;
+}
+
 .flyout .run {
   display: grid;
   grid-template-columns: 1fr auto auto;
@@ -4723,9 +4735,8 @@ input.island-name {
   font-size: 13px;
 }
 
-/* The selected island's bar, below its name and lined up with its card, slides out of it as a drawer would. */
+/* The selected island's bar, below its name and lined up with its card (ProjectBar.tsx), slides out of it as a drawer would. */
 .project-bar {
-  margin: 52px 0 0 -12px;
   animation: project-bar-out var(--sr-medium) var(--sr-drift) both;
 }
 

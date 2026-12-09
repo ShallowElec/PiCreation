@@ -128,12 +128,13 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const go = (section: string) => store.set({ place: placeAt(section) })
   const again = (to: Away) => store.set({ place: reopen(to, store.state.lastSection) })
   const close = () => setPanel(null)
-  // A panel or the agent's line is about the canvas, which a place slides out of view.
+  // A panel or the agent's line is about the canvas, which a place slides out of view and the library flies away from:
+  // the line there would go on changing a project no longer in sight.
   useEffect(() => {
-    if (!away) return
+    if (!away && !library) return
     setPanel(null)
     setAgentOpen(false)
-  }, [away, setAgentOpen])
+  }, [away, library, setAgentOpen])
   const openLogs = useStore(store, (s) => s.openLogs)
   useEffect(() => {
     if (!openLogs) return
@@ -390,44 +391,40 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       open={agentOpen}
       close={closeAgent}
       field={agentField}
-      covered={carded || panel !== null || imported !== null || away}
+      covered={carded || panel !== null || imported !== null || away || library}
     />
   )
   // The rail's groups, each with the line that ends it while it has something; a page that may not edit has fewer.
   const railGroups = [
-    [
-      mayEdit && !library && (
-        <icon.IconButton key="add" label={`添加 ${keyOf('add')}`} onClick={() => store.set({ openAdd: true })}>
-          <icon.Plus />
-        </icon.IconButton>
-      ),
-      ...TOOLS.map(({ tool: t, label, command, Icon }) => (
-        <button
-          key={t}
-          className={`icon-button${tool === t ? ' on' : ''}`}
-          aria-label={`${label} ${keyOf(command)}`}
-          data-tip={`${label} ${keyOf(command)}`}
-          aria-pressed={tool === t}
-          onClick={() => store.set({ tool: t })}
-        >
-          <Icon />
-        </button>
-      )),
-    ],
+    // Above the projects nothing is selected or added, and a drag always moves the sky: the tools give way to the ways to
+    // bring a project in. A picture looked into or edited on its own takes no new node either.
+    library
+      ? homes('tools').map((item, i) => rowButton(item, i, true))
+      : [
+          mayEdit && !open && !edited && (
+            <icon.IconButton key="add" label={`添加 ${keyOf('add')}`} onClick={() => store.set({ openAdd: true })}>
+              <icon.Plus />
+            </icon.IconButton>
+          ),
+          ...TOOLS.map(({ tool: t, label, command, Icon }) => (
+            <button
+              key={t}
+              className={`icon-button${tool === t ? ' on' : ''}`}
+              aria-label={`${label} ${keyOf(command)}`}
+              data-tip={`${label} ${keyOf(command)}`}
+              aria-pressed={tool === t}
+              onClick={() => store.set({ tool: t })}
+            >
+              <Icon />
+            </button>
+          )),
+        ],
     // While a picture is edited the rail's middle holds the edit tools, as an image editor's tool bar does.
     edited
       ? [<EditTools key="edit" store={store} edited={edited} />]
       : homes('find').map((item, i) =>
           item.key === 'search' && panel === 'search' ? (
-            <SearchPanel
-              key={item.key}
-              store={store}
-              navigation={navigation}
-              close={close}
-              label={item.label}
-              field={searchField}
-              style={{}}
-            />
+            <SearchPanel key={item.key} store={store} close={close} label={item.label} field={searchField} style={{}} />
           ) : (
             rowButton(item, i, true)
           ),
@@ -506,9 +503,17 @@ function QueuePanel({ store, close }: { store: Store; close: () => void }) {
   const backend = useStore(store, (s) => s.backend)
   // The canvas selects the picture once the camera is there.
   const show = (id: string) => store.set({ showNode: id })
+  const going = list.filter((r) => r.state !== 'failed')
   return (
     <Flyout close={close} size="wide">
-      <h3>队列</h3>
+      <div className="queue-head">
+        <h3>队列</h3>
+        {mayRun && going.length > 1 && (
+          <button className="link" onClick={() => void Promise.all(going.map((r) => api.cancel(r.node))).catch(act.failed)}>
+            全部取消
+          </button>
+        )}
+      </div>
       {list.length === 0 && <p className="quiet">队列为空</p>}
       {list.map((r) => {
         const p = readImage(doc.nodes[r.node])
@@ -528,12 +533,13 @@ function QueuePanel({ store, close }: { store: Store; close: () => void }) {
               {r.state !== 'failed' && r.cost && <Chip tone="warn">约 {money(r.cost)}</Chip>}
             </span>
             {/* Its action ends the row's first line, as every row's does, and the meter takes a line of its own under it. */}
-            {mayRun &&
-              (r.state === 'failed' ? (
-                <button onClick={() => void act.run(store, [r.node])}>重试</button>
-              ) : (
-                <button onClick={() => void api.cancel(r.node)}>取消</button>
-              ))}
+            {mayRun && (
+              <span className="run-actions">
+                {r.state === 'failed' && <button onClick={() => void act.run(store, [r.node])}>重试</button>}
+                {/* Cancelling a failed run forgets its failure, which takes it off the queue and its mark off the rail. */}
+                <button onClick={() => void api.cancel(r.node).catch(act.failed)}>{r.state === 'failed' ? '移除' : '取消'}</button>
+              </span>
+            )}
             {r.state === 'running' && <Meter value={r.progress} progress />}
           </div>
         )

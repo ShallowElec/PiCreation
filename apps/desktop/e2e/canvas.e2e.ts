@@ -1710,3 +1710,20 @@ test('a 2 × 2 sweep of CFG and seed lands as a frame of four pictures named by 
     await app.close()
   }
 })
+
+test('a click on a search hit selects it once the camera is there', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.15, 0.3], '海边的灯塔')
+    await makePicture(window, [0.85, 0.3], '雪山下的木屋')
+    await expect(node(window, '雪山下的木屋')).toBeVisible(TWO_RUNS)
+    await window.keyboard.press('Control+f')
+    await window.getByRole('textbox', { name: '搜索图片和文本' }).fill('灯塔')
+    await window.locator('.flyout .hit').click()
+    await expect(node(window, '海边的灯塔')).toHaveClass(/\bselected\b/)
+    await expect(node(window, '雪山下的木屋')).not.toHaveClass(/\bselected\b/)
+  } finally {
+    await app.close()
+  }
+})
