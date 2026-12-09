@@ -31,7 +31,7 @@ describe('the stand-in’s videos', () => {
   })
 
   it('refuses a video another encoder wrote', () => {
-    expect(() => decodeMp4(new Uint8Array(64))).toThrow('演示后端只能读取它自己生成的视频')
+    expect(() => decodeMp4(new Uint8Array(64))).toThrow('演示引擎只能读取它自己生成的视频')
   })
 
   it.each([

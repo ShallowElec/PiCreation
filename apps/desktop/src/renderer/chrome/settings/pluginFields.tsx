@@ -16,12 +16,23 @@ import { fieldId } from './settingsIndex'
 
 /**
  * One credential a plugin asks for. Once saved, a secret comes back only as saved, never its value; typing a new one
- * and pressing Enter replaces it. `detail` goes under its description, such as where to get one.
+ * and pressing Enter replaces it. A choice is saved as it is picked, and shows its first option until one is.
+ * `detail` goes under its description, such as where to get one.
  */
 export function CredentialRow({ c, detail, mark }: { c: CredentialInfo; detail?: ReactNode; mark?: Mark }) {
   const [draft, setDraft] = useState(c.value ?? '')
   const save = (value: string) =>
     void api.saveCredential(c.plugin, c.key, value).then(() => c.type === 'secret' && setDraft(''), act.failed)
+  if (c.type === 'choice')
+    return (
+      <Row label={c.title} note={c.description} {...(mark && { mark })}>
+        <Choice
+          value={c.value ?? c.options?.[0]?.value ?? ''}
+          options={(c.options ?? []).map((o) => ({ value: o.value, label: o.title }))}
+          onChange={save}
+        />
+      </Row>
+    )
   const changed = c.type === 'secret' ? draft !== '' : draft !== (c.value ?? '')
   // The page where the key is made, as a link: a description that spelled the address out would repeat it beside one.
   // Named as the glossary names what it gets, a site's 访问令牌 or a platform's API 密钥, as 发现 and the cards say it.

@@ -33,6 +33,8 @@ export interface EnvSpec {
   id: string
   name: string
   note?: string
+  /** About how many bytes building it downloads, as its plugin declares. */
+  bytes?: number
   /** The folder inside the plugin with pyproject.toml and uv.lock. */
   project: string
   /** The Python the lock is installed for, e.g. '3.12'. */
@@ -483,6 +485,7 @@ export class PythonEnvs {
       id: spec.id,
       name: spec.name,
       ...(spec.note ? { note: spec.note } : {}),
+      ...(spec.bytes ? { bytes: spec.bytes } : {}),
       previous: this.#usable(env, env.pointer.previous),
     }
     if (job) return { ...base, state: 'installing', progress: { fraction: job.fraction, phase: job.phase } }

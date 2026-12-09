@@ -167,7 +167,8 @@ export class MossLibrary implements Library {
         id,
         kind: 'engine',
         name: `MOSS 引擎 ${(installed?.tag ?? release?.tag ?? '').replace(/^v/i, '')}`,
-        note: variantName(variant) + (update ? `；可更新至 ${release.tag.replace(/^v/i, '')}` : ''),
+        note: variantName(variant).name,
+        tip: variantName(variant).tip + (update ? `；可更新至 ${release.tag.replace(/^v/i, '')}` : ''),
         ...(asset && (!installed || update) ? { size: asset.size } : {}),
         ...status,
         ...(update ? { state: 'update' as const } : {}),
@@ -248,7 +249,7 @@ export class MossLibrary implements Library {
       urls: [asset.url],
       file: `engines/.downloads/${asset.name}`,
       into: 'data',
-      name: `MOSS 引擎 ${release.tag.replace(/^v/i, '')}（${variantName(variant)}）`,
+      name: `MOSS 引擎 ${release.tag.replace(/^v/i, '')}（${variantName(variant).name}）`,
       size: asset.size,
       sha256: asset.sha256,
     })
