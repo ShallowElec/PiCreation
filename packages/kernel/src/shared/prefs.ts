@@ -33,6 +33,7 @@ export const preferencesSchema = z.object({
   keys: z.record(z.string().min(1), z.array(z.string().min(1)).min(1)),
   pluginsNoticed: z.boolean(),
   remoteMachines: z.boolean(),
+  modelsView: z.enum(['grid', 'list']),
 })
 
 /**
@@ -72,6 +73,7 @@ export function defaultPreferences(version: string): z.infer<typeof preferencesS
     keys: {},
     pluginsNoticed: false,
     remoteMachines: true,
+    modelsView: 'grid',
   }
 }
 

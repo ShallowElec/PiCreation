@@ -121,6 +121,12 @@ button.ui-chip[aria-pressed='true'] {
   font-variant-numeric: tabular-nums;
 }
 
+/* A badge's room in a tab with nothing to count yet: as wide as one digit's badge, and not seen. */
+.ui-count-room {
+  display: contents;
+  visibility: hidden;
+}
+
 .ui-count.ui-neutral {
   background: oklch(0.975 0.014 85 / 0.12);
   color: var(--sr-t2);

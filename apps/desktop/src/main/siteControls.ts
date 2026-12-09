@@ -1,6 +1,6 @@
 /**
  * What a model site's window offers a person besides the page, decided without Electron so each is tested on its own:
- * the menu of what a model's page installs, and the bar's navigation by key and by a typed address.
+ * the menu of what a model's page installs, the bar's navigation by key and by a typed address, and the window's title.
  */
 import type { SiteOffer } from '@picreation/kernel/shared/sites'
 import { sizeText } from '@picreation/kernel/shared/size'
@@ -92,4 +92,10 @@ export function typedAddress(text: string): string | undefined {
   const url = URL.parse(/^[a-z][a-z\d+.-]*:\/\//i.test(typed) ? typed : `https://${typed}`)
   if (!url || (url.protocol !== 'https:' && url.protocol !== 'http:') || !url.hostname.includes('.')) return undefined
   return url.href
+}
+
+/** The window's title: the page's, after the site's name unless it names the site already, as most do; the site's alone before it has one. */
+export function windowTitle(page: string, site: string): string {
+  if (!page) return site
+  return page.toLowerCase().includes(site.toLowerCase()) ? page : `${page} — ${site}`
 }

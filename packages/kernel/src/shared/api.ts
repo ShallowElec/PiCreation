@@ -252,6 +252,8 @@ export interface Preferences {
   pluginsNoticed: boolean
   /** Runs pictures on remote machines too (`machinesList` and the rest); off until they are billed as they run. */
   remoteMachines: boolean
+  /** The 模型库 shows its models as cards or as a list, as last chosen there. */
+  modelsView: 'grid' | 'list'
 }
 
 export interface AgentPreferences {

@@ -71,3 +71,17 @@ it('only the chosen tab is in the tab order, so the row is one stop for the Tab 
     'false/-1',
   ])
 })
+
+it('a tab that counts keeps a badge’s room while it has nothing to count, so the tabs after it stay where they are', () => {
+  const badges = (count?: number) =>
+    renderToStaticMarkup(
+      <Tabs
+        tabs={[{ value: 'downloads', label: '下载', room: true, ...(count ? { count } : {}) }]}
+        value="x"
+        label="模型库"
+        onChange={() => undefined}
+      />,
+    ).match(/class="ui-count ui-/g)
+  expect(badges()).toHaveLength(1)
+  expect(badges(3)).toHaveLength(1)
+})

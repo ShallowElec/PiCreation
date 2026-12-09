@@ -10,6 +10,7 @@ import { money } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { api } from '../bridge'
 import { GetKey, PLATFORM_LOOK, platformState } from '../chrome/settings/Engine'
+import { OFFERED } from '../chrome/settings/Models'
 import { bytes, timeLeft } from '../chrome/settings/primitives'
 import { Close, IconButton, Key, Trash } from '../icons'
 import { pasteText } from '../labels'
@@ -308,7 +309,7 @@ function OtherEngine({ store, b, item }: { store: Store; b: BackendSummary; item
     return (
       <span className="first-run-actions">
         <Status tone="ok">{b.name} 已装好，还需要一个模型</Status>
-        <button className="pill first-run-go" onClick={() => store.set({ place: placeAt('models') })}>
+        <button className="pill first-run-go" onClick={() => store.set({ place: OFFERED })}>
           去模型库挑选
         </button>
       </span>

@@ -35,6 +35,7 @@ import type { UpdateState } from '../shared/shell'
 import { api, client, onConnection, start } from './bridge'
 import { followGateway } from './gateway'
 import { CANVAS, type Away, type Where } from './places/places'
+import type { DraggedModel } from './canvas/incoming'
 import { shell } from './shell'
 import { toast } from './toast'
 
@@ -164,8 +165,8 @@ export interface State {
   choosingPlace: string | null
   /** The picture whose model chooser in the inspector is open, as a port its model cannot take opens it; null once closed. */
   choosingModel: string | null
-  /** The 模型库 shows its models as cards or as a list, as last chosen there. A view setting, not saved. */
-  modelsView: 'grid' | 'list'
+  /** A new picture with this model to draft in the middle of the canvas, as the 模型库's 新建图片 asks; null once drafted. */
+  draftModel: DraggedModel | null
   /**
    * What was typed on 添加机器's first step, kept when the page is left by ‹ or Escape so going back finds it, and
    * cleared by its 取消 or once the machine is added. Not saved.
@@ -310,7 +311,7 @@ export class Store {
       renameNode: null,
       tool: 'select',
       inspectorFolded: false,
-      modelsView: 'grid',
+      draftModel: null,
       machineDraft: { name: '', command: '' },
       foldedSections: FOLDED_AT_FIRST,
       choosingPlace: null,
