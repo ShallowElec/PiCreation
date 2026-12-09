@@ -2,7 +2,7 @@ import type { Preferences } from '@picreation/kernel/shared/api'
 import { Choice } from '../../canvas/controls'
 import type { Store } from '../../store'
 import { Switch } from '../../ui/inputs'
-import { MOTION_OFF } from './Motion'
+import { MotionOffSwitch } from './Motion'
 import { Group, Setting, usePreferences } from './primitives'
 
 export function CanvasInput({ store }: { store: Store }) {
@@ -35,13 +35,11 @@ export function CanvasInput({ store }: { store: Store }) {
         </Setting>
         <Setting store={store} id="depthView">
           {/* Focus is flat while nothing moves (canvas/FocusScene.tsx), so the switch says so until the speed is on again. */}
-          <Switch
-            checked={preferences.depthView && preferences.motion !== 'off'}
-            label="3D 视图"
-            disabled={preferences.motion === 'off'}
-            tip={preferences.motion === 'off' ? `${MOTION_OFF}，聚焦为平面` : undefined}
-            onChange={(depthView) => save({ depthView })}
-          />
+          {preferences.motion === 'off' ? (
+            <MotionOffSwitch label="3D 视图" then="聚焦为平面" />
+          ) : (
+            <Switch checked={preferences.depthView} label="3D 视图" onChange={(depthView) => save({ depthView })} />
+          )}
         </Setting>
       </Group>
     </>

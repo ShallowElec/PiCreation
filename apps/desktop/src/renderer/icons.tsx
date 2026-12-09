@@ -366,6 +366,14 @@ export const Eye = () => (
   </Icon>
 )
 
+/** A circle struck through: what is turned off. */
+export const Off = () => (
+  <Icon>
+    <circle cx="12" cy="12" r="8" />
+    <path d="M6.5 6.5l11 11" />
+  </Icon>
+)
+
 /** A padlock: what stays as it is, such as a key the shortcuts cannot change. */
 export const Lock = () => (
   <Icon>
