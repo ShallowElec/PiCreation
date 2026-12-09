@@ -32,14 +32,24 @@ function keep(report: ImportReport): void {
   }
 }
 
+/** The projects taken off the list whose 撤销 is still offered, each taking itself off at once when called. */
+const forgetting = new Set<() => Promise<void>>()
+
+/** Takes off the list at once every project still waiting out its 撤销: the page about to load would list them again. */
+const forgetNow = () => Promise.all([...forgetting].map((now) => now()))
+
 /** Goes to the page of the project a server answered, if it did. */
 function go(answer: Navigation | null): void {
   if (answer) location.assign(answer.navigate)
 }
 
-/** Waits for a project file being imported, keeping its report for the page that then loads anew with the project. */
-async function opened(importing: Promise<ImportReport>): Promise<void> {
-  const imported = importing.then((report) => {
+/**
+ * Imports a project file and waits for it, keeping its report for the page that then loads anew with the project. The
+ * projects still waiting out their 撤销 come off the list first, as that page would list them again.
+ */
+async function opened(importing: () => Promise<ImportReport>): Promise<void> {
+  await forgetNow()
+  const imported = importing().then((report) => {
     keep(report)
     return report
   })
@@ -51,14 +61,8 @@ async function opened(importing: Promise<ImportReport>): Promise<void> {
 /** Imports a project file, one dropped on the page or one on the kernel's machine. */
 async function importFrom(source: { file: File } | { path: string }): Promise<void> {
   const from = 'file' in source ? { upload: await uploadProject(source.file) } : source
-  await opened(api.importProject(from))
+  await opened(() => api.importProject(from))
 }
-
-/** The projects taken off the list whose 撤销 is still offered, each taking itself off at once when called. */
-const forgetting = new Set<() => Promise<void>>()
-
-/** Takes off the list at once every project still waiting out its 撤销: the page about to load would list them again. */
-const forgetNow = () => Promise.all([...forgetting].map((now) => now()))
 
 let report: ImportReport | null | undefined
 
@@ -159,7 +163,7 @@ export const projects = {
   importFile: (file: File): Promise<void> => importFrom({ file }),
 
   /** Opens the sample board the app came with as a new project. */
-  openSampleBoard: (): Promise<void> => opened(api.openSampleBoard()),
+  openSampleBoard: (): Promise<void> => opened(() => api.openSampleBoard()),
 
   /**
    * Asks for a project file on the kernel's machine and imports it; a desktop window on a server asks for one on this
@@ -170,7 +174,7 @@ export const projects = {
       const [sent] = (await serverShell.pickAndUpload(serverPath('projects/import'), '导入项目', [BUNDLE_EXTENSION])) as {
         upload: string
       }[]
-      if (sent) await opened(api.importProject({ upload: sent.upload }))
+      if (sent) await opened(() => api.importProject({ upload: sent.upload }))
       return
     }
     const path = await pickPath('file', '导入项目', [BUNDLE_EXTENSION])

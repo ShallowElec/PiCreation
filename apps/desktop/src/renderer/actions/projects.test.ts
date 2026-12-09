@@ -60,9 +60,12 @@ it('a project taken off the list comes back with 撤销, and the kernel never fo
 it.each([
   ['once its toast is gone', () => vi.advanceTimersByTimeAsync(8000)],
   ['as another project opens before then, as that page would list it again', () => projects.open('/projects/海边')],
+  ['as a project file is imported before then, which opens it', () => projects.importPicked()],
 ])('a project taken off the list is forgotten %s', async (_, then) => {
   const hidden = forgetLighthouse()
   await then()
+  expect(vi.mocked(api.forgetProject).mock.calls).toEqual([['/elsewhere/灯塔']])
+  // Once only: the toast going later does not forget it again.
   await vi.runAllTimersAsync()
   expect(hidden).toEqual([true])
   expect(vi.mocked(api.forgetProject).mock.calls).toEqual([['/elsewhere/灯塔']])
