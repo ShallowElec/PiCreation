@@ -582,7 +582,7 @@ function FocusInspector({ store, id, card, deselect }: Props & { id: string; car
           deselect={deselect}
           foot={
             mayEdit && (
-              <button className="chip quiet" title="断开文本" onClick={() => void act.disconnect(store, card.edge)}>
+              <button className="chip quiet" data-tip="断开文本" onClick={() => void act.disconnect(store, card.edge)}>
                 <Unlink />
                 断开
               </button>
@@ -685,7 +685,7 @@ function MadeWith({ store, p, result }: { store: Store; p: ImageParams; result: 
       <span
         key={key}
         className={`inspector-made${wide ? ' wide' : ''}${marked.length ? ' differs' : ''}`}
-        title={marked.map(diffLine).join('\n') || undefined}
+        data-tip={marked.map(diffLine).join('\n') || undefined}
       >
         <Stat label={label}>{value}</Stat>
       </span>

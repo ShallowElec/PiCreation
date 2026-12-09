@@ -183,9 +183,10 @@ export function CompareMenu({
           role="menuitemcheckbox"
           aria-checked={added}
           aria-label={`同时用 ${name} 生成`}
-          title={blocker ?? undefined}
-          disabled={!!blocker}
-          onClick={() => toggle({ model: m.id, tier })}
+          aria-disabled={blocker ? 'true' : undefined}
+          aria-description={blocker ?? undefined}
+          data-tip={blocker ?? undefined}
+          onClick={blocker ? undefined : () => toggle({ model: m.id, tier })}
         >
           <NameChip name={m.name} chip={pickTier(backend, { model: m.id, tier })} />
           <span className="menu-check">{added ? '✓' : '+'}</span>
@@ -220,14 +221,19 @@ export function Triggers({
             {word}
             <button
               aria-label={`从提示词移除「${word}」`}
-              title="从提示词移除"
+              data-tip="从提示词移除"
               onClick={() => setPrompt(dropTriggers(latestPrompt(), [word]))}
             >
               ×
             </button>
           </span>
         ) : (
-          <button key={word} className="trigger missing" title="加回提示词" onClick={() => setPrompt(addTriggers(latestPrompt(), [word]))}>
+          <button
+            key={word}
+            className="trigger missing"
+            data-tip="加回提示词"
+            onClick={() => setPrompt(addTriggers(latestPrompt(), [word]))}
+          >
             + {word}
           </button>
         ),
@@ -451,7 +457,7 @@ export function ReadinessChip({
     return (
       <span
         className={`readiness${'ready' in state ? ' ready' : ''}`}
-        title={'ready' in state ? '所需模型和插件均已就绪' : '插件启动中，稍后检查'}
+        data-tip={'ready' in state ? '所需模型和插件均已就绪' : '插件启动中，稍后检查'}
       >
         {'ready' in state ? '就绪' : '检查中'}
       </span>

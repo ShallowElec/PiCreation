@@ -714,7 +714,7 @@ it('an older result’s recipe in the inspector marks what it was made with diff
     }),
   )
   const marked = page.tagged('span').filter((a) => a.class?.split(' ').includes('differs'))
-  expect(marked.map((a) => a.title)).toEqual(['提示词不同', '种子：8 → 7'])
+  expect(marked.map((a) => a['data-tip'])).toEqual(['提示词不同', '种子：8 → 7'])
 })
 
 it('a picture open in its focus view has its run button on the picture, so the inspector’s foot holds none', async () => {

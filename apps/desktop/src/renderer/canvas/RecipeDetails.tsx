@@ -203,7 +203,7 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
           <span className="thumb-empty" aria-label="文本">
             <TextGlyph />
           </span>
-          <span className="input-name" title={text.text.name}>
+          <span className="input-name" data-tip={text.text.name}>
             {text.text.name}
           </span>
           <RoleTag role={PROMPT} />
@@ -220,7 +220,7 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
           <div key={edge.id} className="input-item">
             <div className="input-row">
               {still ? <img src={thumbUrl(still)} alt="" /> : <span className="thumb-empty" />}
-              <span className="input-name" title={name}>
+              <span className="input-name" data-tip={name}>
                 {name}
               </span>
               <span className="role-chip" style={hueOf(role)}>
@@ -264,7 +264,7 @@ function ShowAll({ others, all, onChange }: { others: number; all: boolean; onCh
       className="show-all"
       role="switch"
       aria-checked={all}
-      title={`另有 ${others} 个是为其他基础模型做的`}
+      data-tip={`另有 ${others} 个是为其他基础模型做的`}
       onClick={() => onChange(!all)}
     >
       显示全部

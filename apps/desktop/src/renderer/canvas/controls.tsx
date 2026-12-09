@@ -345,25 +345,30 @@ export function MenuAction({
   icon: ReactNode
   label: string
   hint?: string
-  /** Why it cannot be picked now; it still shows. */
+  /**
+   * Why it cannot be picked now; it still shows, greyed, with this as its tip. `aria-disabled`, not `disabled`, which
+   * would keep the tip, the only place that says why, from both the pointer and the keyboard.
+   */
   disabled?: string
   onPick(): void
   /** Dragging the row starts this in place of the page's own drag, which would carry only a picture of the row. */
   onDrag?: () => void
 }) {
+  const drag = disabled ? undefined : onDrag
   return (
     <button
       className="menu-item menu-action"
       role="menuitem"
-      disabled={!!disabled}
-      title={disabled}
-      onClick={onPick}
-      draggable={!!onDrag}
+      aria-disabled={disabled ? 'true' : undefined}
+      aria-description={disabled}
+      data-tip={disabled}
+      onClick={disabled ? undefined : onPick}
+      draggable={!!drag}
       onDragStart={
-        onDrag &&
+        drag &&
         ((e) => {
           e.preventDefault()
-          onDrag()
+          drag()
         })
       }
     >
@@ -387,22 +392,20 @@ export const NameChip = ({ name, chip }: { name: string; chip: string | undefine
   </span>
 )
 
-/** One choice in a chip's menu; `disabled` with `title` saying why. */
+/** One choice in a chip's menu, with `title` as its tip, read out as its description. */
 export function MenuItem({
   picked,
   onPick,
-  disabled,
   title,
   children,
 }: {
   picked: boolean
   onPick: () => void
-  disabled?: boolean
-  title?: string
+  title?: string | undefined
   children: ReactNode
 }) {
   return (
-    <button className="menu-item" role="menuitemradio" aria-checked={picked} disabled={disabled} title={title} onClick={onPick}>
+    <button className="menu-item" role="menuitemradio" aria-checked={picked} aria-description={title} data-tip={title} onClick={onPick}>
       {children}
     </button>
   )

@@ -104,7 +104,7 @@ function FrameNodeView({ node, f, box, selected, members, pulse, mayEdit }: Prop
           <span>{folded.count}</span>
         </div>
       )}
-      {selected && mayEdit && !f.collapsed && <span className="frame-resize" data-frame-resize={node.id} title="拖动调整大小" />}
+      {selected && mayEdit && !f.collapsed && <span className="frame-resize" data-frame-resize={node.id} data-tip="拖动调整大小" />}
       {pulse && <PulseRing key={pulse.n} pulse={pulse} />}
     </div>
   )
