@@ -766,6 +766,7 @@ function Spend({ store }: { store: Store }) {
           }}
         />
         <Choice
+          label="币种"
           value={currency}
           options={currencies.map((c) => ({ value: c, label: c }))}
           onChange={(c) => {

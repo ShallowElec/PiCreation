@@ -2,7 +2,7 @@
  * The small controls the recipe bar and the depth layers are made of. Each sends its value once the user is done with
  * it (leaves the field, lets go of the slider), so one edit is one undo step.
  */
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { isEnter } from '../keys'
 import { place, Popover, type Box, type Placement, type Size } from '../popover'
 import { Chip as Tag } from '../ui/labels'
@@ -148,20 +148,46 @@ export function NumberField({ value, min, max, onCommit }: { value: number; min:
   )
 }
 
-/** A row of choices, one of them picked. */
+/**
+ * A row of choices, one of them picked, named `label` where nothing beside it names it. It is one stop for Tab, on the
+ * choice picked, as a group of radio buttons is; ← and → move between its choices, and Enter or Space picks one. Only
+ * a pick changes the setting: each choice passed on the way would otherwise be a step to undo.
+ */
 export function Choice({
   value,
   options,
+  label,
   onChange,
 }: {
   value: string
   options: { value: string; label: ReactNode }[]
+  label?: string
   onChange: (v: string) => void
 }) {
+  const stop = Math.max(
+    0,
+    options.findIndex((o) => o.value === value),
+  )
+  const move = (e: KeyboardEvent<HTMLDivElement>) => {
+    const by = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
+    const buttons = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')]
+    const at = buttons.findIndex((b) => b === document.activeElement)
+    if (!by || at < 0) return
+    // The canvas would take ← and → too, to show another result of the picture selected.
+    e.stopPropagation()
+    e.preventDefault()
+    buttons[(at + by + buttons.length) % buttons.length]?.focus()
+  }
   return (
-    <div className="choice" role="radiogroup">
-      {options.map((o) => (
-        <button key={o.value} role="radio" aria-checked={o.value === value} onClick={() => o.value !== value && onChange(o.value)}>
+    <div className="choice" role="radiogroup" aria-label={label} onKeyDown={move}>
+      {options.map((o, i) => (
+        <button
+          key={o.value}
+          role="radio"
+          aria-checked={o.value === value}
+          tabIndex={i === stop ? 0 : -1}
+          onClick={() => o.value !== value && onChange(o.value)}
+        >
           {o.label}
         </button>
       ))}

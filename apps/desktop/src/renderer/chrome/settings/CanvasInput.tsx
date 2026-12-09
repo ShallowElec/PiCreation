@@ -4,6 +4,7 @@ import type { Store } from '../../store'
 import { Switch } from '../../ui/inputs'
 import { MotionOffSwitch } from './Motion'
 import { Group, Setting, usePreferences } from './primitives'
+import { SETTINGS } from './settingsIndex'
 
 export function CanvasInput({ store }: { store: Store }) {
   const [preferences, save] = usePreferences(store)
@@ -12,6 +13,7 @@ export function CanvasInput({ store }: { store: Store }) {
       <Group title="鼠标与触控板">
         <Setting store={store} id="wheel">
           <Choice
+            label={SETTINGS.wheel.label}
             value={preferences.wheel}
             options={[
               { value: 'zoom', label: '缩放画布' },
@@ -24,6 +26,7 @@ export function CanvasInput({ store }: { store: Store }) {
       <Group title="画布">
         <Setting store={store} id="minimap">
           <Choice
+            label={SETTINGS.minimap.label}
             value={preferences.minimap}
             options={[
               { value: 'auto', label: '自动' },

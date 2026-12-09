@@ -30,6 +30,7 @@ export function Motion({ store }: { store: Store }) {
       <Group title="动画">
         <Setting store={store} id="motion">
           <Choice
+            label={SETTINGS.motion.label}
             value={preferences.motion}
             options={[
               { value: 'system', label: '跟随系统' },

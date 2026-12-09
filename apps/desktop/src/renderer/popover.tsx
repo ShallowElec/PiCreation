@@ -67,6 +67,30 @@ function put(element: HTMLElement, at: Placement) {
 /** What in a menu takes the keyboard's focus. */
 const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href]'
 
+/** A menu's rows, which ↑, ↓, Home and End move between. */
+const ITEMS = '[role^="menuitem"]:not(:disabled)'
+
+/**
+ * Moves the keyboard's focus between the rows of `menu` as `key` asks, as menus do everywhere: ↑ and ↓ to the row before
+ * or after the focused one, round past either end, Home and End to the first and the last. From outside the rows, from
+ * the menu's search field or from the page behind a menu that does not take the focus as it opens, ↓ goes to the first
+ * row and ↑ to the last; any other control keeps its keys, as a slider in the menu does. Returns whether it moved, so
+ * the key does not also scroll the menu or the page.
+ */
+export function moveInMenu(menu: Element, key: string): boolean {
+  const items = [...menu.querySelectorAll<HTMLElement>(ITEMS)]
+  const focused = document.activeElement
+  const at = items.findIndex((item) => item === focused)
+  const n = items.length
+  const outside = !focused || !menu.contains(focused) || focused.matches('input[type="search"]')
+  const moves: Record<string, number> =
+    at >= 0 ? { ArrowDown: (at + 1) % n, ArrowUp: (at - 1 + n) % n, Home: 0, End: n - 1 } : outside ? { ArrowDown: 0, ArrowUp: n - 1 } : {}
+  const to = moves[key]
+  const item = to === undefined ? undefined : items[to]
+  item?.focus()
+  return !!item
+}
+
 /**
  * A menu opened from `anchor`, in the top layer at `where` the window has room for it. It follows its anchor as the
  * camera or a panel's scroll moves it, and as it grows. A press outside both, Escape, or Tab past its first or last
@@ -136,6 +160,7 @@ export function Popover({
   // anchor, whose button has the focus again before the key's own move.
   const keys = (e: KeyEvent<HTMLDivElement>) => {
     e.stopPropagation()
+    if (moveInMenu(e.currentTarget, e.key)) e.preventDefault()
     if (e.key !== 'Tab') return
     const all = [...e.currentTarget.querySelectorAll<HTMLElement>(FOCUSABLE)]
     if (document.activeElement === (e.shiftKey ? all[0] : all.at(-1))) latest.current.close()
@@ -176,9 +201,10 @@ const REST_MS = 350
 const sideOf = (element: Element): Side => (getComputedStyle(element).getPropertyValue('--tip-side').trim() === 'right' ? 'right' : 'above')
 
 /**
- * The window's one tip: the `data-tip` of the control the pointer rests on, in the top layer, inside the window. A
- * control's tip is also part of what it is read out as (shell.css), so this one is not read out again. It goes on a
- * press, a turn of the wheel or the pointer leaving, and does not show over the menu of a control that has one open.
+ * The window's one tip: the `data-tip` of the control the pointer rests on, or that the keyboard has moved the focus to,
+ * in the top layer, inside the window. A control's tip is also part of what it is read out as (shell.css), so this one
+ * is not read out again. It goes on a press, a turn of the wheel, Escape, the pointer or the focus leaving, and does
+ * not show over the menu of a control that has one open.
  */
 export function Tips() {
   const [tip, setTip] = useState<{ text: string; anchor: Box; side: Side } | null>(null)
@@ -191,17 +217,28 @@ export function Tips() {
       over = null
       setTip(null)
     }
+    const show = (element: Element) => {
+      const text = element.getAttribute('data-tip')
+      if (!text || !element.isConnected || element.getAttribute('aria-expanded') === 'true') return
+      setTip({ text, anchor: element.getBoundingClientRect(), side: sideOf(element) })
+    }
     const enter = (e: PointerEvent) => {
       const element = e.target instanceof Element ? e.target.closest('[data-tip]') : null
       if (element === over) return
       hide()
       over = element
-      if (!element) return
-      timer = setTimeout(() => {
-        const text = element.getAttribute('data-tip')
-        if (!text || !element.isConnected || element.getAttribute('aria-expanded') === 'true') return
-        setTip({ text, anchor: element.getBoundingClientRect(), side: sideOf(element) })
-      }, REST_MS)
+      if (element) timer = setTimeout(() => show(element), REST_MS)
+    }
+    // Only where the browser shows the focus, as after Tab: a click focuses its button too, and its tip waits for the
+    // pointer to rest. A greyed control's tip is the only place that says why, so the keyboard must reach it as well.
+    const focused = (e: FocusEvent) => {
+      if (!(e.target instanceof Element) || !e.target.matches(':focus-visible')) return
+      const element = e.target.closest('[data-tip]')
+      hide()
+      if (element) show(element)
+    }
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') hide()
     }
     // Off the window: no element is under it any more, so no `pointerover` comes to say so.
     const leave = (e: PointerEvent) => {
@@ -210,6 +247,10 @@ export function Tips() {
     document.addEventListener('pointerover', enter)
     document.addEventListener('pointerout', leave)
     document.addEventListener('pointerdown', hide, true)
+    document.addEventListener('focusin', focused)
+    document.addEventListener('focusout', hide)
+    // Before a menu or the canvas takes Escape for its own and stops it.
+    window.addEventListener('keydown', key, true)
     window.addEventListener('wheel', hide, { capture: true, passive: true })
     window.addEventListener('blur', hide)
     return () => {
@@ -217,6 +258,9 @@ export function Tips() {
       document.removeEventListener('pointerover', enter)
       document.removeEventListener('pointerout', leave)
       document.removeEventListener('pointerdown', hide, true)
+      document.removeEventListener('focusin', focused)
+      document.removeEventListener('focusout', hide)
+      window.removeEventListener('keydown', key, true)
       window.removeEventListener('wheel', hide, { capture: true })
       window.removeEventListener('blur', hide)
     }
