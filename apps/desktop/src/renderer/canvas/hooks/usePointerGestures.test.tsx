@@ -1,6 +1,7 @@
 import { IMAGE } from '@picreation/kernel/shared/image'
 import { act } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
+import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import type { Store } from '../../store'
 import { View } from '../view'
@@ -52,6 +53,7 @@ function canvas(query: () => string[] = () => [], tool: 'select' | 'pan' = 'sele
     wireAt: () => null,
     contextMenu: () => undefined,
     wireDropped: () => undefined,
+    portClicked: () => undefined,
     scene: { items: [], cards: [], frames: [], hidden: new Map(), index: { query }, selected: NOTHING } as unknown as Scene,
     setSelection: (ids) => said.selections.push(ids),
     setEdgeSelected: (id) => said.edges.push(id),
@@ -167,6 +169,24 @@ it('a wire let go on empty canvas asks what to add there instead of starting a p
   send('onPointerUp', 200, 0)
   expect(dropped).toEqual([[200, 'a']])
   expect(drafts).toEqual([])
+})
+
+it.each([
+  ['let go where it was pressed is a click on its port', 2, [['b', 'reference']], []],
+  ['dragged off into empty canvas takes its line away', 200, [], [['edge.disconnect', { id: 'e' }]]],
+])('a connected 参考 port pressed and %s', async (_, x, clicked, sent) => {
+  const ports: [string, string][] = []
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  execute.mockClear()
+  const { send } = canvas(() => [], 'select', {
+    doc: { nodes: {}, edges: { e: { id: 'e', from: { node: 'a', port: 'image' }, to: { node: 'b', port: 'reference' } } } },
+    portClicked: (node, role) => ports.push([node, role]),
+  })
+  send('onPointerDown', 0, 0, 0, 0, ['[data-edge-end]', 'e'])
+  send('onPointerMove', x, 0)
+  send('onPointerUp', x, 0)
+  await act(async () => undefined)
+  expect({ clicked: ports, sent: execute.mock.calls.map(([r]) => [r.command, r.args]) }).toEqual({ clicked, sent })
 })
 
 it.each([

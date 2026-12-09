@@ -883,7 +883,10 @@ body,
   overflow: hidden;
 }
 
+/* Clamped to the lines the card holds (TextCard), so long words end in an ellipsis rather than a cut line. */
 .card2d-words p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
   margin: 0;
   padding: 6px 8px;
   overflow: hidden;
@@ -1194,6 +1197,71 @@ body,
 }
 
 .port-pop-action:hover {
+  background: var(--sr-field);
+}
+
+/* Nothing on the canvas can feed the port: greyed, its tip says why. */
+.port-pop-action[aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.port-pop-action[aria-disabled='true']:hover {
+  background: var(--sr-chip);
+}
+
+/* How many lines a 参考 port has, as a count. */
+.port-pop-count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: oklch(var(--sr-line-lit) var(--hue));
+  color: var(--sr-ink);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+}
+
+/* Picking what feeds a port: what to do, along the top of the canvas, with the way out. */
+.pick-banner {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 6px 0 12px;
+  border: 1px solid var(--sr-field);
+  border-radius: 18px;
+  background: var(--sr-pop);
+  box-shadow: 0 8px 24px #000a;
+  color: var(--sr-t1);
+  font-size: 13px;
+  transform: translateX(-50%);
+  cursor: default;
+}
+
+.pick-banner > svg {
+  width: 16px;
+  height: 16px;
+  color: oklch(var(--sr-line-lit) var(--hue));
+}
+
+.pick-banner-cancel {
+  height: 26px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 13px;
+  background: var(--sr-chip);
+  color: var(--sr-t1);
+  font: inherit;
+  cursor: pointer;
+}
+
+.pick-banner-cancel:hover {
   background: var(--sr-field);
 }
 

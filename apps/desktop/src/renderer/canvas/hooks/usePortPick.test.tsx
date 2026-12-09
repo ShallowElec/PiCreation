@@ -2,10 +2,9 @@ import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, type ImageParams } from '@picreation/kernel/shared/image'
 import { act, type MouseEvent, type PointerEvent } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
-import { usePortPick } from './usePortPick'
+import { usePortPick, type Port } from './usePortPick'
 
 // The page's modules read the window and location at import; the window here also hears keys, as the hook listens on
 // it. React checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -38,10 +37,11 @@ const initPort = {
   closest: (s: string) => (s === '[data-port-in]' ? { getAttribute: () => 'init', closest: () => ({ getAttribute: () => 'p' }) } : null),
 }
 
-const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: {}, rev: 1 })
+/** What the canvas connects a picked card to the port with. */
+const connect = vi.fn<(from: string, to: Port) => void>()
 beforeEach(() => {
   keys.length = 0
-  execute.mockClear()
+  connect.mockClear()
 })
 
 /** Card `p`'s empty init port picking a picture, on a canvas holding cards `p` and `q`. */
@@ -55,7 +55,7 @@ async function picking() {
   const space = { current: false }
   let port: ReturnType<typeof usePortPick> | undefined
   function Probe() {
-    port = usePortPick(store, space, true)
+    port = usePortPick(store, space, true, connect)
     return null
   }
   mount(<Probe />)
@@ -78,9 +78,7 @@ it('a left press on another card while picking connects that card to the port', 
   expect(hook().picking).toEqual({ node: 'p', role: 'init' })
 
   expect(await press('q')).toBe(true)
-  expect(execute.mock.calls.map(([request]) => [request.command, request.args])).toEqual([
-    ['edge.connect', { from: { node: 'q', port: 'image' }, to: { node: 'p', port: 'init' } }],
-  ])
+  expect(connect.mock.calls).toEqual([['q', { node: 'p', role: 'init' }]])
   expect(hook().picking).toBeNull()
 })
 
@@ -95,7 +93,7 @@ it.each([
   store.set({ tool })
 
   expect(await press('q', button)).toBe(false)
-  expect(execute).not.toHaveBeenCalled()
+  expect(connect).not.toHaveBeenCalled()
   expect(hook().picking).toEqual({ node: 'p', role: 'init' })
 })
 

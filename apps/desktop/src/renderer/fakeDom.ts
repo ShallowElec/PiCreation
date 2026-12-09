@@ -93,9 +93,11 @@ class FakeNode {
     this.scrolledIntoView++
     return Promise.resolve()
   }
-  // Nor does anything move: an animation is over as it starts.
+  // Nor does anything move: an animation is over as it starts, and a video neither plays nor stops.
   animate = () => ({ finished: Promise.resolve(), cancel: () => undefined })
   getAnimations = () => []
+  play = () => Promise.resolve()
+  pause = () => undefined
   // The keyboard's focus goes where React or the page puts it, as on a field with `autoFocus` or a list a page focuses
   // itself, and only there: a click moves no focus. A key a test presses (`key`) goes to it.
   focus = () => {
@@ -136,9 +138,11 @@ export function mount(first: ReactNode) {
   const show = (node: ReactNode) => act(() => root.render(node))
   const under = (node: FakeNode): FakeNode[] => [node, ...node.childNodes.flatMap(under)]
   const elements = () => [...under(page), ...under(body)]
-  // An event goes to the listeners of the page or the body, whichever the element is in, where React hears it.
+  // An event goes to the listeners of the page or the body, whichever the element is in, where React hears most; one
+  // that does not bubble, as a video's, React hears on the element itself.
   const send = (event: { type: string; target: FakeNode | undefined; [more: string]: unknown }) => {
     let at = event.target ?? page
+    if (at !== page) for (const listener of at.listeners[event.type] ?? []) listener(event)
     while (at.parentNode) at = at.parentNode
     for (const listener of at.listeners[event.type] ?? []) listener(event)
   }
@@ -165,13 +169,14 @@ export function mount(first: ReactNode) {
       if (!target || !locked(target)) send({ type: 'click', target, timeStamp: 0 })
     })
   /**
-   * Sends input event `type`, a pointer's for instance, with `init` to the element of class `name`, or else the one read
-   * out by `name`, as the page would.
+   * Sends event `type`, a pointer's for instance, with `init` to the element of class `name`, or else the one read out
+   * by `name`, as the page would; `own` is what the element has by then, as a video its length once its metadata loads.
    */
-  const fire = (type: string, name: string, init: object = {}) =>
+  const fire = (type: string, name: string, init: object = {}, own: object = {}) =>
     act(async () => {
       const target =
         elements().find((n) => n.attrs.class?.split(' ').includes(name)) ?? elements().find((n) => n.attrs['aria-label'] === name)
+      if (target) Object.assign(target, own)
       send({ type, target, timeStamp: 0, ...init })
     })
   /** The field read out by `name`, or else the one with `name` as its hint, and the handlers React gave it. */

@@ -24,7 +24,7 @@ import { bounds, CARD_CHROME, intersects } from './geometry'
 import { AddPanel, ContextMenu, PANEL } from './AddPanel'
 import { masking } from './EditLayer'
 import { Ground } from './Ground'
-import type { CardActions } from './CardControls'
+import { chooseModel, type CardActions } from './CardControls'
 import type { PictureVerbs } from './cardActions'
 import { BarsLayer } from './layers/BarsLayer'
 import { FrameBar } from './FrameNode'
@@ -37,17 +37,17 @@ import { ScreenLayer } from './layers/ScreenLayer'
 import { blockState } from './minimapModel'
 import { Mount } from './Mount'
 import { cardBox, drawnBox } from './NodeCard'
-import { PortPopover, WireLabels } from './Ports'
+import { PickBanner, PortPopover, WireLabels } from './Ports'
 import { SelectionBar } from './SelectionBar'
 import { howMany, MoreMenu, PictureTools, SelectionToolbar } from './SelectionToolbar'
 import { useAdding } from './hooks/useAdding'
 import { useBringIn } from './hooks/useBringIn'
 import { useCameraBinding } from './hooks/useCameraBinding'
-import { useDraft } from './hooks/useDraft'
+import { DRAFT, useDraft, withDraft } from './hooks/useDraft'
 import { useEditing, useEditMode } from './hooks/useEditMode'
 import { useLinking } from './hooks/useLinking'
 import { useGesture, usePointerGestures } from './hooks/usePointerGestures'
-import { usePortPick } from './hooks/usePortPick'
+import { sourcesFor, usePortPick, type Port } from './hooks/usePortPick'
 import { usePositionGlide } from './hooks/usePositionGlide'
 import { useReview } from './hooks/useReview'
 import { comparableOf, NOTHING, useScene } from './hooks/useScene'
@@ -56,7 +56,7 @@ import type { Navigation } from './navigation'
 import { keyHandlers, useCanvasKeys } from './useCanvasKeys'
 import { useView, type View } from './view'
 import { useViewChannel } from './viewReport'
-import { inputPort, lines, Wires } from './wires'
+import { inputPort, lines, portName, Wires } from './wires'
 
 /** No wire flows. */
 const NO_FLOW: ReadonlySet<string> = new Set()
@@ -136,17 +136,29 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   // A page that may not edit shows no sockets, line labels or resize handles, as its gestures change nothing.
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
 
-  const { draft, draftRef, setSelection, ghost, changeDraft, cancelDraft, startDraft, finishDraft, picks, setPicks, runPicture } = useDraft(
-    {
-      store,
-      runs,
-      byId,
-      selection,
-      setSelection: setSelectionState,
-      elsewhere: !!(openNode || editing || comparing || review),
-      compare: setComparing,
-    },
-  )
+  const {
+    draft,
+    draftRef,
+    setSelection,
+    ghost,
+    changeDraft,
+    feedDraft,
+    cancelDraft,
+    startDraft,
+    finishDraft,
+    picks,
+    setPicks,
+    runPicture,
+  } = useDraft({
+    store,
+    runs,
+    byId,
+    selection,
+    setSelection: setSelectionState,
+    elsewhere: !!(openNode || editing || comparing || review),
+    compare: setComparing,
+    pulse: (id) => view.pulse(id),
+  })
 
   /** The lines as last rendered, which the glide redraws to whatever it moves. */
   const placed = usePositionGlide(view, gestureRef, { byId, frameById, cardById }, worldRef, wires.changed)
@@ -394,7 +406,14 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     },
     rootRef,
   )
-  const port = usePortPick(store, space, mayEdit)
+  // The new picture's card, not made yet, takes what is picked for a port of its own into its draft.
+  const port = usePortPick(store, space, mayEdit, (from: string, to: Port) =>
+    to.node === DRAFT ? feedDraft(from, to.role) : void act.connect(store, from, to.node, to.role),
+  )
+  // What may feed the port open or picking, told in the document with the new picture's card in it, as it has ports too.
+  const pickDoc = useMemo(() => (draft ? withDraft(doc, draft) : doc), [doc, draft])
+  const asked = port.picking ?? port.open
+  const sources = useMemo(() => asked && sourcesFor(pickDoc, asked, backend), [asked, pickDoc, backend])
   /** What picture `id` can be made to do, for its selection toolbar and its right-click menu alike. */
   const verbsOf = (id: string): PictureVerbs => ({
     variant: () => variant(id),
@@ -468,6 +487,10 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     dragOut: bring,
     contextMenu: (at, target) => plain() && adding.context(at, target),
     wireDropped: (at, from, world) => adding.add(at, { from: 'output', node: from }, world),
+    // Only a 参考 port takes another line; a click on the others' one line leaves it be.
+    portClicked: (node, role) => {
+      if (role === 'reference') port.show({ node, role })
+    },
     focus: openDepth,
   })
 
@@ -514,7 +537,14 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
           .flatMap((id) => (hidden.has(id) ? [] : ((selected.has(id) ? measured(id) : cardAt(id, rectOf(id))) ?? []))),
       selected,
       wire: edgeSelected,
-      drawing: () => (gestureRef.current?.kind === 'link' ? gestureRef.current : null),
+      // A wire let go on empty canvas stays drawn, to the panel opened where it was let go, until the panel adds what it
+      // feeds or closes.
+      drawing: () =>
+        gestureRef.current?.kind === 'link'
+          ? gestureRef.current
+          : opened?.kind === 'add' && opened.from.from === 'output'
+            ? { from: opened.from.node, at: toWorld(view.camera, opened.at), target: null, zone: 'reference' }
+            : null,
       tierOf: tiers.of,
       flowing,
     })
@@ -611,7 +641,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       )
     )
   const popped = port.open
-  const popRect = popped && byId.get(popped.node)?.rect
+  const popRect = popped && (popped.node === DRAFT ? ghost : byId.get(popped.node)?.rect)
   const openItem = openNode ? byId.get(openNode) : undefined
   // The index knows where the document has each picture; one drawn away from there while it moves (dragged, just
   // dropped, gliding back after an undo) is in reach by where it is drawn.
@@ -697,7 +727,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
                 actions={cardActions}
                 editing={editing?.node ?? null}
                 link={link}
-                picking={port.picking}
+                picking={port.picking && sources ? { node: port.picking.node, sources } : null}
                 dropping={bring.dropping}
                 quiet={quiet}
                 pulsed={pulsed}
@@ -772,27 +802,34 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
           view={view}
           rect={popRect}
           role={popped.role}
+          connected={Object.values(pickDoc.edges).filter((e) => e.to.node === popped.node && e.to.port === popped.role).length}
           // Only a role can be one the model cannot take; every model takes a description.
-          blocker={popped.role === PROMPT ? null : connectBlocker(doc, null, popped.node, popped.role, backend)}
-          add={() => {
-            port.close()
-            // A description becomes a text of its own beside the picture, which other pictures can then take too.
-            if (popped.role === PROMPT) {
-              void act.textFor(store, popped.node).then((id) => id && setSelection(new Set([id])))
-              return
-            }
-            // The panel left of the port; what it adds, left of the picture it feeds, as a picture dropped on the port lands.
-            const at = toScreen(view.camera, inputPort(popRect, popped.role))
-            const world = { x: popRect.x - 160 - act.NODE_SIZE / 2, y: popRect.y + popRect.h / 2 }
-            adding.add({ x: at.x - PANEL.w - 24, y: at.y - 24 }, { from: 'input', node: popped.node, role: popped.role }, world)
-          }}
+          blocker={popped.role === PROMPT ? null : connectBlocker(pickDoc, null, popped.node, popped.role, backend)}
+          pickWhy={sources?.size ? null : `画布上没有能连到「${portName[popped.role]}」的${popped.role === PROMPT ? '文本' : '图片'}`}
+          {...(popped.node !== DRAFT && {
+            add: () => {
+              port.close()
+              // A description becomes a text of its own beside the picture, which other pictures can then take too.
+              if (popped.role === PROMPT) {
+                void act.textFor(store, popped.node).then((id) => id && setSelection(new Set([id])))
+                return
+              }
+              // The panel left of the port; what it adds, left of the picture it feeds, as a picture dropped on the port lands.
+              const at = toScreen(view.camera, inputPort(popRect, popped.role))
+              const world = { x: popRect.x - 160 - act.NODE_SIZE / 2, y: popRect.y + popRect.h / 2 }
+              adding.add({ x: at.x - PANEL.w - 24, y: at.y - 24 }, { from: 'input', node: popped.node, role: popped.role }, world)
+            },
+            // Selected, the picture's inspector opens at its model, with the model chooser open, already selected or not.
+            changeModel: () => {
+              port.close()
+              setSelection(new Set([popped.node]))
+              chooseModel(store, popped.node)
+            },
+          })}
           pick={port.pick}
-          changeModel={() => {
-            port.close()
-            setSelection(new Set([popped.node]))
-          }}
         />
       )}
+      {port.picking && <PickBanner role={port.picking.role} cancel={port.cancel} />}
       {/* Over the clusters, which the canvas's own layer stays under. */}
       {opened &&
         createPortal(

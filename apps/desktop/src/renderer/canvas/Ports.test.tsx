@@ -26,7 +26,9 @@ it.each([
       view={new View()}
       rect={{ x: 0, y: 0, w: 320, h: 240 }}
       role="init"
+      connected={0}
       blocker={blocker}
+      pickWhy={null}
       add={() => done.push('add')}
       pick={() => done.push('pick')}
       changeModel={() => done.push('changeModel')}
@@ -37,6 +39,28 @@ it.each([
 
   await page.click(buttons.at(-1) as string)
   expect(done).toEqual([last])
+})
+
+it('with nothing on the canvas that can feed the port, 从画布选 is greyed, says why and picks nothing', async () => {
+  const done: string[] = []
+  const page = mount(
+    <PortPopover
+      view={new View()}
+      rect={{ x: 0, y: 0, w: 320, h: 240 }}
+      role="reference"
+      connected={2}
+      blocker={null}
+      pickWhy="画布上没有能连到「参考」的图片"
+      add={() => done.push('add')}
+      pick={() => done.push('pick')}
+    />,
+  )
+  await page.click('从画布选')
+  expect({
+    says: page.text().includes('已连接2'),
+    greyed: page.tagged('button').find((b) => b['data-tip'] === '画布上没有能连到「参考」的图片')?.['aria-disabled'],
+    done,
+  }).toEqual({ says: true, greyed: 'true', done: [] })
 })
 
 const SIZE = { w: 200, h: 120 }

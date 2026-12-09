@@ -303,6 +303,60 @@ test('a line dropped on empty canvas starts a new picture fed by it', async () =
   }
 })
 
+test('a line let go on empty canvas stays drawn while the add panel asks what to make, and goes with the panel', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.3, 0.3], '海')
+    const source = node(window, '海')
+    await source.hover()
+    const out = source.locator('.card2d-out')
+    await out.hover()
+    const port = await out.boundingBox()
+    if (!port) throw new Error('no output port')
+    await window.mouse.down()
+    const size = await window.evaluate(() => [innerWidth, innerHeight])
+    await window.mouse.move((size[0] ?? 0) * 0.6, (size[1] ?? 0) * 0.25, { steps: 5 })
+    await window.mouse.up()
+    const panel = window.getByRole('dialog', { name: '添加' })
+    await expect(panel).toBeVisible()
+    // The stretch of the line just out of the port, where nothing but the line is drawn on the ground.
+    const stretch = { x: port.x + port.width + 8, y: port.y - 4, w: 24, h: port.height + 8 }
+    const ground = () =>
+      window.locator('canvas.ground').evaluate((canvas: HTMLCanvasElement, r) => {
+        const box = canvas.getBoundingClientRect()
+        const k = canvas.width / box.width
+        const at = (n: number) => Math.round(n * k)
+        const data = canvas.getContext('2d')?.getImageData(at(r.x - box.left), at(r.y - box.top), at(r.w), at(r.h)).data ?? []
+        return Array.from(data).join(',')
+      }, stretch)
+    const drawn = await ground()
+    await window.keyboard.press('Escape')
+    await expect(panel).toBeHidden()
+    await expect.poll(ground).not.toBe(drawn)
+  } finally {
+    await app.close()
+  }
+})
+
+test('a click on an empty port of a new picture’s card opens its popover, whose 从画布选 feeds it the picture clicked', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.25, 0.3], '海')
+    await draftAt(window, [0.65, 0.3])
+    const card = window.locator('.draft-card')
+    await card.locator('[data-port-in="reference"]').click()
+    await window.getByRole('dialog', { name: '参考' }).getByRole('button', { name: '从画布选' }).click()
+    await expect(window.getByRole('status').filter({ hasText: '点选一张图连到「参考」' })).toBeVisible()
+    await media(window, '海').click()
+    await expect(card.locator('.port2d.connected')).toHaveText(/^参/)
+    await expect(window.locator('.pick-banner')).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
 test('Enter on the add panel’s first row starts a new picture whose description holds only what is typed next', async () => {
   const app = await launch()
   try {

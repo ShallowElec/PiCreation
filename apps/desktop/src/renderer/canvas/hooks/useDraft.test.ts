@@ -1,5 +1,6 @@
 import type { NodeRecord, Outcome } from '@picreation/core'
 import type { Session } from '@picreation/kernel/shared/api'
+import { PROMPT } from '@picreation/kernel/shared/image'
 import { TEXT } from '@picreation/kernel/shared/text'
 import { act as react, createElement, useState } from 'react'
 import { expect, it, vi } from 'vitest'
@@ -7,6 +8,7 @@ import * as act from '../../actions'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
+import { toast } from '../../toast'
 import { cardRect, intersects } from '../geometry'
 import { useDraft, type DraftState } from './useDraft'
 import { NOTHING } from './useScene'
@@ -20,6 +22,8 @@ vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('HTMLElement', class {})
 })
+
+vi.mock(import('../../toast'), async (original) => ({ ...(await original()), toast: vi.fn() }))
 
 interface Seen {
   drafting: DraftState
@@ -51,8 +55,8 @@ const storeOf = (nodes: Record<string, NodeRecord>) => {
   return new Store(session as unknown as Session, { state: 'idle' })
 }
 
-/** Mounts a canvas drafting into `store`, handing each render's draft state and selection to `see`. */
-const mountDrafting = (store: Store, see: (seen: Seen) => void) => {
+/** Mounts a canvas drafting into `store`, handing each render's draft state and selection to `see`, and its flashes to `pulse`. */
+const mountDrafting = (store: Store, see: (seen: Seen) => void, pulse: (id: string) => void = () => undefined) => {
   const Canvas = () => {
     const [selection, setSelection] = useState(NOTHING)
     const drafting = useDraft({
@@ -63,6 +67,7 @@ const mountDrafting = (store: Store, see: (seen: Seen) => void) => {
       setSelection,
       elsewhere: false,
       compare: () => undefined,
+      pulse,
     })
     see({ drafting, selection })
     return null
@@ -126,3 +131,38 @@ it.each<[string, (seen: Seen) => void, string[], boolean, Finish]>([
     expect(seen.drafting.draft !== null).toBe(drafting)
   },
 )
+
+it.each<[string, act.Draft['inputs'], string[]]>([
+  ['with nothing wired to it, goes', [], []],
+  ['fed by a picture, stays as a picture not run', [{ from: 'p', role: 'reference' }], ['node.create']],
+])('a draft with no words left by a click elsewhere, %s', async (_, inputs, sent) => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
+  execute.mockClear()
+  const store = storeOf({})
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s))
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, inputs, act.newRecipe(store)))
+  await react(() => seen.drafting.finishDraft(false))
+  expect({ sent: execute.mock.calls.map(([r]) => r.command), draft: seen.drafting.draft }).toEqual({ sent, draft: null })
+})
+
+it('a draft run while the text it takes its words from is empty says to write there, flashes the text and stays', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1, result: { id: 'a' } })
+  execute.mockClear()
+  const store = storeOf({ t: { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '文本 1', text: ' ' } } })
+  const flashed: string[] = []
+  let seen = {} as Seen
+  const page = mountDrafting(
+    store,
+    (s) => (seen = s),
+    (id) => flashed.push(id),
+  )
+  await page.settle(() => seen.drafting.startDraft({ x: 0, y: 0 }, [{ from: 't', role: PROMPT }], act.newRecipe(store, '雾')))
+  await react(() => seen.drafting.finishDraft(true))
+  expect({ told: vi.mocked(toast).mock.calls.at(-1)?.[0], flashed, sent: execute.mock.calls.length, kept: !!seen.drafting.draft }).toEqual({
+    told: '先在文本里写提示词',
+    flashed: ['t'],
+    sent: 0,
+    kept: true,
+  })
+})

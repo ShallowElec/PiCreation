@@ -26,7 +26,7 @@ type Gesture =
 
 /** Controls with clicks of their own: the canvas neither captures the pointer there nor treats a double-click as its own. */
 const UI =
-  'button, input, textarea, select, label, .bar, .draft-card, .flyout, .corner, .edge-chip, .menu, .frame-name, .minimap, .zoom-cluster, .edit-bar, .edit-tool, .compare, .review, .scrub, .inspector, .add-panel, .context-menu, .focus-card, .focus-groups'
+  'button, input, textarea, select, label, .bar, .draft-card, .flyout, .corner, .edge-chip, .menu, .frame-name, .minimap, .zoom-cluster, .edit-bar, .edit-tool, .compare, .review, .scrub, .inspector, .add-panel, .context-menu, .focus-card, .focus-groups, .port-pop, .pick-banner'
 /** How close, in screen pixels, an edge has to come to another's to snap to it. */
 const SNAP_EDGE = 8
 /** The last part of a pan drag, in ms, whose speed the canvas keeps when let go. */
@@ -128,6 +128,11 @@ interface Gestures {
   contextMenu(at: Point, target: Element): void
   /** A wire from picture `from` let go on empty canvas at screen point `at`, a new picture's place being `world`. */
   wireDropped(at: Point, from: string, world: Point): void
+  /**
+   * Connected port `role` of picture `node` pressed and let go without moving: a click on it. The canvas took the press
+   * to pick up the port's line, so the click comes to the canvas, not to the port.
+   */
+  portClicked(node: string, role: Socket): void
 }
 
 /** How far, in screen pixels, the right button may move and still be a click rather than a pan. */
@@ -432,6 +437,11 @@ export function usePointerGestures(input: Gestures) {
     if (g.kind === 'resize' && (g.size.w !== g.from.w || g.size.h !== g.from.h)) void act.setFrame(g.id, g.size)
     if (g.kind === 'link' && g.rewire) {
       const edge = doc.edges[g.rewire]
+      const at = local(e)
+      if (edge && Math.hypot(at.x - g.start.x, at.y - g.start.y) <= CLICK_SLOP) {
+        input.portClicked(edge.to.node, g.zone)
+        return
+      }
       // Let go on a picture: the line now arrives there. Pulled off into empty canvas: the line is taken away.
       if (g.target && edge && (g.target !== edge.to.node || g.zone !== edge.to.port)) void act.rewire(store, g.rewire, g.target, g.zone)
       else if (!g.target) void act.disconnect(store, g.rewire)

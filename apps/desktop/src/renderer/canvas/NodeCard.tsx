@@ -70,6 +70,7 @@ import {
 } from './RecipeBar'
 import type { NodeTypeView } from './nodeTypes'
 import { InputPorts } from './Ports'
+import { DRAFT } from './hooks/useDraft'
 import type { Pulse } from './view'
 import { readInputs } from './wires'
 
@@ -389,7 +390,12 @@ function PictureCardView(props: CardProps) {
           {p.recipe && (
             <InputPorts store={store} model={p.recipe.model} output={p.recipe.output} h={rect.h} wired={wired} takes={takes} drop={drop} />
           )}
-          <span className={`card2d-out${feeds ? ' fed' : ''}`} style={{ top: rect.h / 2 }} data-port={id} data-tip="拖出连线或新建图片">
+          <span
+            className={`card2d-out${feeds ? ' fed' : ''}`}
+            style={{ top: rect.h / 2 }}
+            data-port={id}
+            data-tip={video ? '拖出连线或新建视频' : '拖出连线或新建图片'}
+          >
             {video ? <Film /> : <Picture />}
           </span>
           {ring}
@@ -581,7 +587,7 @@ export function DraftCard({
     </Chip>
   )
   return (
-    <div className="card2d selected draft-card" data-tier="full" style={placed(rect, 'full')}>
+    <div className="card2d selected draft-card" data-node={DRAFT} data-tier="full" style={placed(rect, 'full')}>
       <TitleRow icon={video ? <Film /> : <Picture />} name={video ? '新建视频' : '新建图片'}>
         <button className="card2d-icon card2d-drop" aria-label="放弃 Esc" data-tip="放弃 Esc" onClick={cancel}>
           <Close />
@@ -656,6 +662,11 @@ function MenuGroup({ name, children }: { name: string; children: ReactNode }) {
   )
 }
 
+/** World px of a text's card that its words do not fill: its padding, 12 each side, and its words' own, 6 each side. */
+const WORDS_INSET = 36
+/** World px of a line of a text's words. */
+const WORDS_LINE = 20
+
 /**
  * The card of a text: its words, to write in while it is selected, and the port its line leaves by for the 文本 port of
  * each picture that takes them as its description. `feeds` says some picture does.
@@ -668,6 +679,8 @@ export const TextCard = memo(function TextCard({
   selected,
   feeds,
   dimmed,
+  away = false,
+  pulse = null,
 }: {
   store: Store
   id: string
@@ -677,6 +690,10 @@ export const TextCard = memo(function TextCard({
   feeds: boolean
   /** A search is open that does not find it: it steps back, as a picture does. */
   dimmed: boolean
+  /** It cannot feed the port picking what feeds it, so it steps back. */
+  away?: boolean
+  /** The flash that says "here", while it has one, as when a new picture waits on it for words. */
+  pulse?: Pulse | null
 }) {
   const node = useStore(store, (s) => s.doc.nodes[id])
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
@@ -692,7 +709,7 @@ export const TextCard = memo(function TextCard({
   const hint = '写一段提示词，连到图片的文本插口'
   return (
     <div
-      className={`node card2d text${selected ? ' selected' : ''}${dimmed ? ' dimmed' : ''}`}
+      className={`node card2d text${selected ? ' selected' : ''}${dimmed ? ' dimmed' : ''}${away ? ' away' : ''}`}
       data-node={id}
       data-tier={tier}
       style={placed(rect, tier)}
@@ -718,13 +735,28 @@ export const TextCard = memo(function TextCard({
                 onEscape={() => (document.activeElement as HTMLElement | null)?.blur()}
               />
             ) : (
-              <p className={text.text.trim() ? '' : 'none'}>{text.text.trim() || hint}</p>
+              // As many lines as the card holds, the last one ending in an ellipsis when there are more.
+              <p
+                className={text.text.trim() ? '' : 'none'}
+                style={{ WebkitLineClamp: Math.max(1, Math.floor((rect.h - WORDS_INSET) / WORDS_LINE)) }}
+              >
+                {text.text.trim() || hint}
+              </p>
             )}
           </div>
         )}
-        <span className={`card2d-out text${feeds ? ' fed' : ''}`} style={{ top: rect.h / 2 }} data-port={id} data-tip="连到图片的文本插口">
-          <TextGlyph />
-        </span>
+        {/* Too far to draw a line from, as a picture's card at that tier has no port either. */}
+        {near && (
+          <span
+            className={`card2d-out text${feeds ? ' fed' : ''}`}
+            style={{ top: rect.h / 2 }}
+            data-port={id}
+            data-tip="连到图片的文本插口"
+          >
+            <TextGlyph />
+          </span>
+        )}
+        {pulse && <PulseRing key={pulse.n} pulse={pulse} />}
       </div>
     </div>
   )

@@ -137,6 +137,15 @@ export function choosePlace(store: Store, id: string): void {
   })
 }
 
+/** Opens the model chooser of picture `id` in the inspector, unfolding the panel and its 模型 section. */
+export function chooseModel(store: Store, id: string): void {
+  store.set({
+    inspectorFolded: false,
+    foldedSections: store.state.foldedSections.filter((n) => n !== '模型'),
+    choosingModel: id,
+  })
+}
+
 /**
  * How many files and plugins picture `id`'s recipe lacks to run here (`readiness`), each in its 缺 N 项 menu; 0 when
  * it lacks none, and while a plugin starts, as a run then waits for it.
@@ -323,11 +332,24 @@ export const Value = ({ icon, children, short }: { icon?: ReactNode; children: R
   </>
 )
 
-/** A recipe's 模型 chip, on its card and in the inspector alike: its model by name, opening the model picker. */
-export function ModelChip({ store, edit, recipe }: { store: Store; edit: RecipeEdit; recipe: Recipe }) {
+/**
+ * A recipe's 模型 chip, on its card and in the inspector alike: its model by name, opening the model picker. `shown`
+ * opens and closes it from elsewhere too.
+ */
+export function ModelChip({
+  store,
+  edit,
+  recipe,
+  shown,
+}: {
+  store: Store
+  edit: RecipeEdit
+  recipe: Recipe
+  shown?: readonly [boolean, (open: boolean) => void] | undefined
+}) {
   const name = useStore(store, (s) => modelTitle(s.backend, s.models.models, recipe))
   return (
-    <Chip label={<Value icon={<Models />}>{name}</Value>} title={`模型：${name}`} wide>
+    <Chip label={<Value icon={<Models />}>{name}</Value>} title={`模型：${name}`} wide {...(shown ? { shown } : {})}>
       {(close) => <ModelChoice store={store} edit={edit} recipe={recipe} close={close} />}
     </Chip>
   )

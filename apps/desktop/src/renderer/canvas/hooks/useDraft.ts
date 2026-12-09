@@ -1,5 +1,7 @@
+import type { ProjectDocument } from '@picreation/core'
 import type { RunState } from '@picreation/kernel/shared/api'
-import { inputEdges, readImage } from '@picreation/kernel/shared/image'
+import { connectBlocker, IMAGE, inputEdges, OUT, PROMPT, readImage, type Socket } from '@picreation/kernel/shared/image'
+import { readText, TEXT_OUT } from '@picreation/kernel/shared/text'
 import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
 import * as act from '../../actions'
 import { covered } from '../../modal'
@@ -12,6 +14,28 @@ import type { Picture } from '../layers/NodesLayer'
 import { choosePlace, lacksOf, runOrFix } from '../CardControls'
 import { othersOf } from '../RecipeBar'
 import { NOTHING } from './useScene'
+
+/** The node the new picture's card stands for on the canvas, as its `data-node`, so its ports respond as a card's do. */
+export const DRAFT = 'draft'
+
+/**
+ * `doc` with the new picture being written in it as node `DRAFT`, fed by its inputs: what may connect to it is then
+ * told as for any picture (`connectBlocker`).
+ */
+export function withDraft(doc: ProjectDocument, d: act.Draft): ProjectDocument {
+  const node = {
+    id: DRAFT,
+    type: IMAGE,
+    position: d.at,
+    params: { name: '', recipe: d.recipe, results: [], current: 0, size: act.NODE_SIZE, steps: [], outputs: {} },
+  }
+  const edges = d.inputs.map(({ from, role }) => ({
+    id: `draft-${from}`,
+    from: { node: from, port: readText(doc.nodes[from]) ? TEXT_OUT : OUT },
+    to: { node: DRAFT, port: role },
+  }))
+  return { nodes: { ...doc.nodes, [DRAFT]: node }, edges: { ...doc.edges, ...Object.fromEntries(edges.map((e) => [e.id, e])) } }
+}
 
 const draftSize = (recipe: act.Draft['recipe']) => ({ w: act.NODE_SIZE, h: (act.NODE_SIZE * recipe.height) / recipe.width })
 
@@ -30,6 +54,8 @@ interface Drafting {
   elsewhere: boolean
   /** Compares pictures side by side. */
   compare(ids: string[]): void
+  /** Flashes node `id` to say "here", as a text the draft waits on for words. */
+  pulse(id: string): void
 }
 
 export interface DraftState {
@@ -45,13 +71,21 @@ export interface DraftState {
   /** Where the draft is drawn in the world; null without one. */
   ghost: Rect | null
   changeDraft(update: (d: act.Draft) => act.Draft): void
+  /**
+   * Feeds the draft from picture or text `from` in `role`, as a line into a picture's port does, or says why it cannot.
+   * A text gives it its words.
+   */
+  feedDraft(from: string, role: Socket): void
   cancelDraft(): void
   /**
    * Starts a new picture at `at`, or the nearest place there clear of the cards on the canvas, with `inputs`, from a
    * fresh recipe unless given one, feeding the picture `feeds` names once made, and selects nothing.
    */
   startDraft(at: Point, inputs?: act.Draft['inputs'], recipe?: act.Draft['recipe'], feeds?: act.Draft['feeds']): void
-  /** Makes the drafted picture. Leaving a draft with words in it keeps them as a picture not run yet; an empty one goes. */
+  /**
+   * Makes the drafted picture. Leaving a draft with words or lines in it keeps it as a picture not run yet; one with
+   * neither goes.
+   */
   finishDraft(start: boolean, others?: act.ModelPick[]): Promise<void>
   /**
    * The other models picked in a picture's bar to make its recipe with too, by picture; kept here, since the bar goes
@@ -73,7 +107,7 @@ export interface DraftState {
 }
 
 /** The new picture being written, and pictures made from one recipe with several models until they are compared. */
-export function useDraft({ store, runs, byId, selection, setSelection, elsewhere, compare }: Drafting): DraftState {
+export function useDraft({ store, runs, byId, selection, setSelection, elsewhere, compare, pulse }: Drafting): DraftState {
   const [draft, setDraftState] = useState<act.Draft | null>(null)
   const draftRef = useRef<act.Draft | null>(null)
   const setDraft = useCallback((next: act.Draft | null) => {
@@ -85,6 +119,20 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       if (draftRef.current) setDraft(update(draftRef.current))
     },
     [setDraft],
+  )
+  const feedDraft = useCallback(
+    (from: string, role: Socket) => {
+      const d = draftRef.current
+      if (!d) return
+      const { doc, backend } = store.state
+      const blocker = connectBlocker(withDraft(doc, d), from, DRAFT, role, backend)
+      if (blocker) return toast(blocker)
+      const words = readText(doc.nodes[from])?.text
+      // A port that takes one line has the new one in its place, as a picture's does.
+      const inputs = [...d.inputs.filter((i) => role === 'reference' || i.role !== role), { from, role }]
+      setDraft({ ...d, inputs, recipe: words === undefined ? d.recipe : { ...d.recipe, prompt: words } })
+    },
+    [store, setDraft],
   )
   /** The pictures a recipe is being made into with several models, until they are compared or the user moves on. */
   const [awaiting, setAwaiting] = useState<Awaiting | null>(null)
@@ -154,10 +202,21 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
       const d = draftRef.current
       if (!d) return
-      if (!d.recipe.prompt.trim()) {
-        if (start) toast('先输入提示词')
-        else setDraft(null)
-        return
+      // A text it takes its description from gives the words, as they are now; its own field is not shown.
+      const text = d.inputs.find((i) => i.role === PROMPT)?.from
+      const words = text ? (readText(store.state.doc.nodes[text])?.text ?? '') : d.recipe.prompt
+      if (!words.trim()) {
+        if (start) {
+          toast(text ? '先在文本里写提示词' : '先输入提示词')
+          if (text) pulse(text)
+          return
+        }
+        // Left with nothing wired to it, it goes; one fed or feeding stays as a picture not run, keeping its lines, which
+        // undo takes away.
+        if (!d.inputs.length && !d.feeds) {
+          setDraft(null)
+          return
+        }
       }
       setDraft(null)
       const several = start && others.length > 0
@@ -166,7 +225,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       if (id && several) await withModels(id, others, mark)
       else if (id) selectUnmoved(mark, [id])
     },
-    [store, setDraft, withModels, selectUnmoved],
+    [store, setDraft, withModels, selectUnmoved, pulse],
   )
   const startDraft = useCallback(
     (at: Point, inputs: act.Draft['inputs'] = [], recipe: act.Draft['recipe'] = act.newRecipe(store), feeds?: act.Draft['feeds']) => {
@@ -200,6 +259,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     setSelection: select,
     ghost: draft ? draftRect(draft) : null,
     changeDraft,
+    feedDraft,
     cancelDraft: () => setDraft(null),
     startDraft,
     finishDraft,

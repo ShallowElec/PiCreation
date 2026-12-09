@@ -6,7 +6,7 @@ import { modelBlocker, PROMPT, socketsFor, type Socket } from '@picreation/kerne
 import type { MediaKind } from '@picreation/plugin-api'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { useCallback, useLayoutEffect, useRef, useSyncExternalStore, type CSSProperties } from 'react'
-import { Models, Pick, Plus, Unlink } from '../icons'
+import { Link, Models, Pick, Plus, Unlink } from '../icons'
 import { useStore, type Store } from '../store'
 import { inside } from './AddPanel'
 import { toScreen, type Point, type Rect } from './camera'
@@ -102,13 +102,15 @@ export function InputPorts({
     )
     if (edges.length)
       return (
-        // Pressed, the port picks up the end of its last line, to take it to another port or off into empty canvas.
+        // Pressed, the port picks up the end of its last line, to take it to another port or off into empty canvas. A
+        // 参考 port takes more than one, so a click on it opens its popover, as an empty port's does.
         <span
           key={role}
           ref={drop?.zone === role ? aim : undefined}
           className={className}
           style={style}
           data-edge-end={edges.at(-1)}
+          data-port-in={role === 'reference' ? role : undefined}
           onPointerEnter={(e) => placeTag(e.currentTarget)}
         >
           {portName[role][0]}
@@ -147,14 +149,18 @@ export function besidePort(port: Point, size: { w: number; h: number }, room: { 
 }
 
 /**
- * What clicking empty port `role` of the card on media `rect` opens, beside it on screen: add a picture to feed it, or
- * pick one on the canvas. A port the card's model cannot take says why (`blocker`) and offers to change the model.
+ * What clicking port `role` of the card on media `rect` opens, beside it on screen: how many lines it has (`connected`),
+ * and to add a picture to feed it, or pick one on the canvas, unless nothing there can feed it (`pickWhy`). A port the
+ * card's model cannot take says why (`blocker`) and offers to change the model. A new picture's card, not made yet,
+ * has nothing to add into and its own model chip in view: it gets neither `add` nor `changeModel`.
  */
 export function PortPopover({
   view,
   rect,
   role,
+  connected,
   blocker,
+  pickWhy,
   add,
   pick,
   changeModel,
@@ -162,10 +168,12 @@ export function PortPopover({
   view: View
   rect: Rect
   role: Socket
+  connected: number
   blocker: string | null
-  add(): void
+  pickWhy: string | null
+  add?: (() => void) | undefined
   pick(): void
-  changeModel(): void
+  changeModel?: (() => void) | undefined
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const cardRef = useRef<HTMLDivElement>(null)
@@ -203,23 +211,41 @@ export function PortPopover({
         {blocker ? (
           <>
             <p className="port-pop-why">{blocker}</p>
-            <button className="port-pop-action" onClick={changeModel}>
-              <Models />
-              换模型
-            </button>
+            {changeModel && (
+              <button className="port-pop-action" onClick={changeModel}>
+                <Models />
+                换模型
+              </button>
+            )}
           </>
         ) : (
           <>
-            <p className="port-pop-empty">
-              <Unlink />
-              未连接
-            </p>
+            {connected ? (
+              <p className="port-pop-empty">
+                <Link />
+                已连接
+                <span className="port-pop-count">{connected}</span>
+              </p>
+            ) : (
+              <p className="port-pop-empty">
+                <Unlink />
+                未连接
+              </p>
+            )}
             <div className="port-pop-actions">
-              <button className="port-pop-action" onClick={add}>
-                <Plus />
-                {role === PROMPT ? '新建文本' : '添加'}
-              </button>
-              <button className="port-pop-action" onClick={pick}>
+              {add && (
+                <button className="port-pop-action" onClick={add}>
+                  <Plus />
+                  {role === PROMPT ? '新建文本' : '添加'}
+                </button>
+              )}
+              {/* Greyed rather than gone, so it says why there is nothing to pick; aria-disabled keeps its tip in reach. */}
+              <button
+                className="port-pop-action"
+                aria-disabled={pickWhy ? 'true' : undefined}
+                data-tip={pickWhy ?? undefined}
+                onClick={pickWhy ? undefined : pick}
+              >
                 <Pick />
                 从画布选
               </button>
@@ -227,6 +253,24 @@ export function PortPopover({
           </>
         )}
       </div>
+    </div>
+  )
+}
+
+/**
+ * What the canvas is doing while a port picks what feeds it, along its top: a crosshair alone says nothing, and a finger
+ * has neither the pointer's crosshair nor Escape to end it.
+ */
+export function PickBanner({ role, cancel }: { role: Socket; cancel(): void }) {
+  return (
+    <div className="pick-banner" role="status" style={{ '--hue': roleHue[role] } as CSSProperties}>
+      <Pick />
+      <span>
+        点选{role === PROMPT ? '一段文本' : '一张图'}连到「{portName[role]}」
+      </span>
+      <button className="pick-banner-cancel" onClick={cancel}>
+        取消
+      </button>
     </div>
   )
 }
