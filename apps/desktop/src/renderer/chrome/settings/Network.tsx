@@ -6,10 +6,10 @@ import type { ReactNode } from 'react'
 import type { NetSettings, UpstreamStatus } from '@picreation/kernel/shared/models'
 import * as act from '../../actions'
 import { Choice } from '../../canvas/controls'
-import { Again, IconButton } from '../../icons'
+import { Again, IconButton, Unlink } from '../../icons'
 import { isEnter } from '../../keys'
 import { useStore, type Store } from '../../store'
-import { StatusDot } from '../../ui/labels'
+import { StateBadge } from '../../ui/labels'
 import { bytes, Group, Row, Setting, useMark, type Mark } from './primitives'
 import { SETTINGS } from './settingsIndex'
 
@@ -27,12 +27,16 @@ const MIRROR_NOTES: Record<NetSettings['mirrors'], string> = {
 
 type Source = UpstreamStatus['sources'][number]
 
-/** A source's name and what was last measured of it: its speed in quiet figures, or a red dot while it cools down. */
+/**
+ * A source's name and what was last measured of it: its speed in quiet figures, or, while it cools down after a
+ * failure, the 未连接 badge with why in its tip, so a slow download is explained without opening anything.
+ */
 function sourceLabel(s: Source): ReactNode {
   if (s.down)
     return (
       <>
-        {s.name} <StatusDot tone="danger" label="暂不可用" />
+        {s.name}
+        <StateBadge state="disconnected" why={s.down} icon={<Unlink />} />
       </>
     )
   if (!s.bytesPerSecond) return s.name
@@ -43,10 +47,7 @@ function sourceLabel(s: Source): ReactNode {
   )
 }
 
-/**
- * Whether mirrors may serve, and while they may, each upstream's sources with their speeds to pick one from. A source
- * cooling down after a failure says why in its row, so a slow download is explained without opening anything.
- */
+/** Whether mirrors may serve, and while they may, each upstream's sources with their speeds to pick one from. */
 export function Mirrors({
   net,
   upstreams,
@@ -84,9 +85,8 @@ export function Mirrors({
           // Under 自动 the speeds choose, or a pick on an upstream around this one does, so the source in use is named.
           const current = u.sources.find((s) => s.id === u.current)?.name
           const auto = value === 'auto' && current ? `自动（当前：${current}）` : '自动'
-          const down = u.sources.filter((s) => s.down).map((s) => `${s.name} 暂不可用：${s.down}`)
           return (
-            <Row key={u.id} label={u.name} note={down.join('；') || undefined}>
+            <Row key={u.id} label={u.name}>
               <Choice
                 value={value}
                 options={[{ value: 'auto', label: auto }, ...u.sources.map((s) => ({ value: s.id, label: sourceLabel(s) }))]}

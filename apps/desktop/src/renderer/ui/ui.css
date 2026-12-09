@@ -220,7 +220,7 @@ button.unavailable[aria-disabled]:not(.pref-input):hover {
   display: none;
 }
 
-.unavailable .unavailable-badge svg {
+.unavailable-badge svg {
   width: 10px;
   height: 10px;
 }

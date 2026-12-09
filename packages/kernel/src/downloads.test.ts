@@ -18,6 +18,10 @@ let server: Server
 let base: string
 /** While set, every chunk after the first waits until `release`. */
 let hold = false
+/** While set, every chunk after the first sends its first half, then waits for `release` to send the rest. */
+let halfway = false
+/** The bytes of the file the server sent, over every request. */
+let sent = 0
 let held: (() => void)[] = []
 /** While set, the mirror serves other bytes than the origin, as a mirror with a stale or broken copy does. */
 let corrupt = false
@@ -34,6 +38,8 @@ const release = () => {
 beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'picreation-downloads-'))
   hold = false
+  halfway = false
+  sent = 0
   held = []
   corrupt = false
   seen = []
@@ -48,9 +54,19 @@ beforeEach(async () => {
     const respond = () => {
       response.writeHead(206, { 'content-range': `bytes ${start}-${end}/${content.length}` })
       const bytes = content.subarray(start, end + 1)
+      sent += bytes.length
       response.end(corrupt && request.url?.startsWith('/mirror/') ? Buffer.from(bytes).reverse() : bytes)
     }
-    if (hold && start > 0) held.push(respond)
+    if (halfway && start > 0) {
+      const half = Math.ceil((end + 1 - start) / 2)
+      response.writeHead(206, { 'content-range': `bytes ${start}-${end}/${content.length}` })
+      response.write(content.subarray(start, start + half))
+      sent += half
+      held.push(() => {
+        sent += end + 1 - start - half
+        response.end(content.subarray(start + half, end + 1))
+      })
+    } else if (hold && start > 0) held.push(respond)
     else respond()
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -168,6 +184,21 @@ describe('Downloads', () => {
     queue.resume(id)
     await queue.finished(id)
     expect(await readFile(join(dir, 'vae.safetensors'))).toEqual(content)
+  })
+
+  it('keeps the bytes of the chunks under way when paused, so the resumed download fetches none of them again', async () => {
+    halfway = true
+    const { queue, until } = await open()
+    const id = queue.add('test', request('model.safetensors', { sha256 }))
+    // The first chunk whole, then the first half of each of the three after it.
+    await until((list) => list[0]!.bytes === CHUNK + 3 * (CHUNK / 2))
+    queue.pause(id)
+    await until((list) => list[0]!.state === 'paused')
+    halfway = false
+    queue.resume(id)
+    await queue.finished(id)
+    expect(sent).toBe(content.length)
+    expect(await readFile(join(dir, 'model.safetensors'))).toEqual(content)
   })
 
   it('deletes what a cancelled download had, and says so to whoever waits for it', async () => {
@@ -660,6 +691,31 @@ describe('Downloads as pages see them', () => {
     expect(speeds).toHaveLength(60)
     expect([speeds[0], speeds.at(-1)]).toEqual([300, 500])
     expect(speeds.filter((s) => s > 0)).toEqual([300, 500])
+  })
+})
+
+describe('Downloads’ time left', () => {
+  it('is said only once a download has come in for a few whole seconds, at its pace over them', async () => {
+    let now = 1_000_000
+    let tell!: (p: Progress) => void
+    const download = (_: unknown, signal: AbortSignal, progress: (p: Progress) => void) => {
+      tell = progress
+      return new Promise<Served>((_, reject) => signal.addEventListener('abort', () => reject(new Error('stopped'))))
+    }
+    const events = { changed() {}, finished: async () => {}, error() {} }
+    const queue = new Downloads(join(dir, 'downloads.json'), events, { download }, { now: () => now })
+    queues.push(queue)
+    await queue.load()
+    queue.add('test', request('a'))
+    await vi.waitFor(() => expect(tell).toBeDefined())
+    const left: (number | undefined)[] = []
+    // A second connecting, with no speed yet, then 2 bytes a second.
+    for (let second = 0; second < 7; second++) {
+      tell({ bytes: 2 * (second + 1), total: content.length, ...(second > 0 ? { bytesPerSecond: 2 } : {}) })
+      left.push(queue.groups(dir)[0]!.etaSeconds)
+      now += 1000
+    }
+    expect(left).toEqual([...Array<undefined>(6), (content.length - 14) / 2])
   })
 })
 
