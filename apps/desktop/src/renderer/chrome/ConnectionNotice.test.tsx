@@ -45,3 +45,14 @@ it('a page that could not start says why and loads again on 重试', async () =>
   await page.click('重试')
   expect(reload).toHaveBeenCalledOnce()
 })
+
+it('a signed-out desktop window on a server goes back to 本机, as the revoked token it sends would refuse any sign-in there', async () => {
+  const backToLocal = vi.fn(() => Promise.resolve())
+  vi.resetModules()
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, picreationShell: { kernel: 'server', backToLocal } })
+  const [{ mount: mountOn }, { SignedOut: Gone }] = await Promise.all([import('../fakeDom'), import('./ConnectionNotice')])
+  const page = mountOn(<Gone />)
+  expect(page.links()).toEqual([])
+  await page.click('回到本机')
+  expect(backToLocal).toHaveBeenCalledOnce()
+})

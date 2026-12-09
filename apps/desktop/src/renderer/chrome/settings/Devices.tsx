@@ -7,6 +7,7 @@ import { useEffect, useState, type ComponentType } from 'react'
 import type { DeviceInfo, DeviceKind } from '@picreation/kernel/shared/gateway'
 import * as act from '../../actions'
 import { gateway, onGateway, onGatewayOpen } from '../../gateway'
+import { backToLocal } from '../../shell'
 import { Globe, IconButton, Monitor, Plugin, Trash } from '../../icons'
 import { Chip, Stat } from '../../ui/labels'
 import { PairCode } from './Remote'
@@ -32,8 +33,11 @@ export function Devices() {
   if (!devices) return null
   const remove = ({ id, current }: DeviceInfo) => {
     setRemoving(null)
-    // This page's device is signed out with it: the server's root is where it signs in again.
-    void gateway['devices.remove'](id).then(() => current && location.assign('/'), act.failed)
+    // This page's device is signed out with it: the server's root is where it signs in again, but for a desktop window,
+    // which goes back to 本机 (`SignedOut`).
+    void gateway['devices.remove'](id)
+      .then(() => current && (backToLocal ? backToLocal() : location.assign('/')))
+      .catch(act.failed)
   }
   return (
     <>

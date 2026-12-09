@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { backToLocal } from '../shell'
 
 /**
  * The page's link to its kernel when it is not whole, at the top of the page: lost while the page tries again, with
@@ -49,16 +50,27 @@ export const ProjectClosed = ({ reason }: { reason: string }) => (
 )
 
 /**
- * The page once its device was signed out, as by removing it in 我的设备. The root is where a device signs in: a
- * server's asks for an invite or a code from another device, a desktop's kernel for a pairing code.
+ * The page once its device was signed out, as by removing it in 我的设备. In a browser the root is where a device signs
+ * in: a server's asks for an invite or a code from another device, a desktop's kernel for a pairing code. A desktop
+ * window on a server goes back to 本机 instead: it sends the server's token, now revoked, with every request, so no
+ * sign-in at the server's root would let it back.
  */
-export const SignedOut = () => (
-  <PageGone reason="此设备已退出登录">
-    <a className="pill primary" href="/">
-      重新登录
-    </a>
-  </PageGone>
-)
+export function SignedOut() {
+  const back = backToLocal
+  return (
+    <PageGone reason="此设备已退出登录">
+      {back ? (
+        <button type="button" className="pill primary" onClick={() => void back()}>
+          回到本机
+        </button>
+      ) : (
+        <a className="pill primary" href="/">
+          重新登录
+        </a>
+      )}
+    </PageGone>
+  )
+}
 
 /** The page when it could not reach its kernel to start, with why: trying again is loading it again. */
 export const StartFailed = ({ reason }: { reason: string }) => (
