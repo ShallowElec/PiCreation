@@ -410,6 +410,13 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const port = usePortPick(store, space, mayEdit, (from: string, to: Port) =>
     to.node === DRAFT ? feedDraft(from, to.role) : void act.connect(store, from, to.node, to.role),
   )
+  // The new picture's ports go with it, made or dropped: their popover and picking with them.
+  const draftAsked = port.open?.node === DRAFT || port.picking?.node === DRAFT
+  useEffect(() => {
+    if (draft || !draftAsked) return
+    port.close()
+    port.cancel()
+  }, [draft, draftAsked, port])
   // What may feed the port open or picking, told in the document with the new picture's card in it, as it has ports too.
   const pickDoc = useMemo(() => (draft ? withDraft(doc, draft) : doc), [doc, draft])
   const asked = port.picking ?? port.open
@@ -477,6 +484,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     editingRef,
     draftRef,
     finishDraft,
+    pickingForDraft: () => port.picking?.node === DRAFT,
     startDraft,
     enterEdit,
     scene,

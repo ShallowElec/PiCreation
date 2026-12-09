@@ -47,6 +47,7 @@ function canvas(query: () => string[] = () => [], tool: 'select' | 'pan' = 'sele
     editingRef: { current: null },
     draftRef: { current: null },
     finishDraft: async () => undefined,
+    pickingForDraft: () => false,
     startDraft: () => undefined,
     enterEdit: () => undefined,
     focus: () => undefined,
@@ -155,6 +156,22 @@ it.each([
   send('onPointerMove', 40 + to, 10, button, 10)
   send('onPointerUp', 40 + to, 10, button, 20)
   expect(opened).toEqual(menus)
+})
+
+it.each([
+  ['picking a card for one of its ports, pans and keeps it', true, 0, { x: 60, y: 30 }],
+  ['otherwise, finishes it where the canvas is', false, 1, { x: 0, y: 0 }],
+])('a middle-button drag while a new picture is written, %s', (_, picking, finished, camera) => {
+  let finishes = 0
+  const { view, send } = canvas(() => [], 'select', {
+    draftRef: { current: {} },
+    pickingForDraft: () => picking,
+    finishDraft: async () => void finishes++,
+  })
+  send('onPointerDown', 0, 0, 1)
+  send('onPointerMove', 60, 30, 1, 10)
+  send('onPointerUp', 60, 30, 1, 20)
+  expect({ finishes, camera: { x: view.camera.x, y: view.camera.y } }).toEqual({ finishes: finished, camera })
 })
 
 it('a wire let go on empty canvas asks what to add there instead of starting a picture', () => {

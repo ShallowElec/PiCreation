@@ -110,6 +110,11 @@ interface Gestures {
   editingRef: RefObject<unknown>
   draftRef: RefObject<unknown>
   finishDraft(start: boolean): Promise<void>
+  /**
+   * A card is being picked for a port of the picture being written: a press the canvas takes then pans, as picking for
+   * any port does, and leaves that picture as it is.
+   */
+  pickingForDraft(): boolean
   startDraft(at: Point, inputs?: act.Draft['inputs'], recipe?: act.Draft['recipe']): void
   enterEdit(id: string): void
   /** Opens picture `id`'s focus view, as a double-click on its media does. */
@@ -144,7 +149,8 @@ const CLICK_SLOP = 4
  */
 export function usePointerGestures(input: Gestures) {
   const { state, store, view, doc, rootRef, local, projects, placed, space, editingRef, draftRef } = input
-  const { finishDraft, startDraft, enterEdit, focus, scene, setSelection, setEdgeSelected, landing, wireAt, dragOut } = input
+  const { finishDraft, pickingForDraft, startDraft, enterEdit, focus, scene, setSelection, setEdgeSelected, landing, wireAt, dragOut } =
+    input
   const { items, cards, frames, byId, cardById, frameById, membersOfFrame, hidden, index, selected } = scene
   const { gestureRef, track, follow, pointer } = state
   /** The fingers on the canvas, two at most, in the order they went down. */
@@ -199,7 +205,7 @@ export function usePointerGestures(input: Gestures) {
       return
     }
     if (dragOut.armDragOut(e)) return
-    if (draftRef.current) {
+    if (draftRef.current && !pickingForDraft()) {
       void finishDraft(false)
       return
     }
