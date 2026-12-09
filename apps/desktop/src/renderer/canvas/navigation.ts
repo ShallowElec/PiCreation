@@ -1,8 +1,8 @@
 /**
  * Sending the camera somewhere on purpose, and back again: fitting everything or the selection, stepping through the
  * groups in reading order, and a history of where the camera has been that Back and Forward walk, as a browser's does.
- * Keys, the ✦ 视图 panel and its saved views, questions about a picture and searches all go through here, so every
- * jump can be undone with Back.
+ * Keys, the ✦ 视图 panel and its saved views, questions about a picture, searches and the queue's rows all go through
+ * here, so every jump can be undone with Back.
  */
 import { useSyncExternalStore } from 'react'
 import { fit, MAX_ZOOM, toWorld, type Camera, type Rect, type Viewport } from './camera'
@@ -104,11 +104,17 @@ export class Navigation {
     this.#scope = scope
   }
 
-  /** Glides to show `rect` whole and, once there, makes the picture or frame `pulse` flash once. */
-  goTo(rect: Rect, o: { pulse?: string; pad?: number; maxZoom?: number } = {}): void {
+  /**
+   * Glides to show `rect` whole and, once there, calls `arrived` and makes the picture or frame `pulse` flash once;
+   * neither happens if the glide is cut short.
+   */
+  goTo(rect: Rect, o: { pulse?: string; arrived?: () => void; pad?: number; maxZoom?: number } = {}): void {
     const target = fit(rect, this.#view.viewport, o.pad ?? PAD, o.maxZoom ?? 1)
-    const pulse = o.pulse
-    this.#jump(target, pulse === undefined ? undefined : () => this.#view.pulse(pulse))
+    const { pulse, arrived } = o
+    this.#jump(target, () => {
+      arrived?.()
+      if (pulse !== undefined) this.#view.pulse(pulse)
+    })
   }
 
   /** The part of the world the window shows: what saving the view keeps. */

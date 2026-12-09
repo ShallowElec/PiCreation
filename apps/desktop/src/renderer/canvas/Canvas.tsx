@@ -17,7 +17,7 @@ import { quietSparkles } from '../sparkle'
 import { useEditSteps, useKeymap, useWhenContext } from '../registry'
 import { useNarrow } from '../narrow'
 import { holds, useStore, type Store } from '../store'
-import { fit, PERSPECTIVE, toScreen, toWorld, type Point, type Rect } from './camera'
+import { PERSPECTIVE, toScreen, toWorld, type Point, type Rect } from './camera'
 import { focusState, HISTORY } from './focus'
 import { FocusBar, FocusScene, focusKeysOf, useFocusView } from './FocusScene'
 import { bounds, CARD_CHROME, intersects } from './geometry'
@@ -414,20 +414,16 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     adding.add({ x: w / 2 - PANEL.w / 2, y: h / 2 - PANEL.h / 2 }, { from: 'canvas' }, center())
   })
 
-  // A row of the queue or a search hit asks for its picture or text: the camera flies there and, once it is, the node is
-  // selected and flashes, so the selection does not move the camera on again from wherever the flight had got to.
+  // A row of the queue or a search hit asks for its picture or text: the camera flies there, a stop Back returns from,
+  // and once it is, the node is selected and flashes, so the selection does not move the camera on again from wherever
+  // the flight had got to.
   const showAsked = useStore(store, (s) => s.showNode)
   useEffect(() => {
     if (!showAsked) return
     store.set({ showNode: null })
     const rect = byId.get(showAsked)?.rect ?? cardById.get(showAsked)?.rect
-    if (!rect) return
-    void view.fly(fit(rect, view.viewport, 200, 1.5), 320).then((arrived) => {
-      if (!arrived) return
-      setSelection(new Set([showAsked]))
-      view.pulse(showAsked)
-    })
-  }, [showAsked, store, byId, cardById, view, setSelection])
+    if (rect) navigation.goTo(rect, { pad: 200, maxZoom: 1.5, pulse: showAsked, arrived: () => setSelection(new Set([showAsked])) })
+  }, [showAsked, store, byId, cardById, navigation, setSelection])
 
   const pointerHandlers = usePointerGestures({
     state: gestureState,

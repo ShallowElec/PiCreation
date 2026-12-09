@@ -192,6 +192,18 @@ describe('camera history', () => {
     expect(view.camera.y).toBeCloseTo(camera.y)
   })
 
+  it.each([
+    ['once the camera is there', (view: ReturnType<typeof fakeView>) => view.land(), 1],
+    ['not when the user takes over on the way', (view: ReturnType<typeof fakeView>) => view.move({ x: 50, y: 50, z: 1 }), 0],
+  ])('calls back %s', async (_, then, calls) => {
+    const { view, nav } = setup({ later: true })
+    const arrived = vi.fn()
+    nav.goTo(B, { arrived })
+    then(view)
+    await Promise.resolve()
+    expect(arrived).toHaveBeenCalledTimes(calls)
+  })
+
   it('pulses the target once the camera is there', async () => {
     const { view, nav } = setup()
     nav.goTo(B, { pulse: 'b' })
