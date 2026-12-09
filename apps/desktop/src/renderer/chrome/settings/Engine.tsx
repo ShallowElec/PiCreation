@@ -20,7 +20,7 @@ import { dateTime, pasteText } from '../../labels'
 import { placeAt, type Where } from '../../places/places'
 import { Reveal } from '../Reveal'
 import { holds, useProjectSpent, useStore, type Store } from '../../store'
-import { BLOCKED, Card, Chip, CountBadge, Empty, Stat, Status, Unavailable, type Tone } from '../../ui/labels'
+import { BLOCKED, blockedTip, Card, Chip, CountBadge, Empty, Stat, Status, Unavailable, type Tone } from '../../ui/labels'
 import { Meter, SegmentedProgress } from '../../ui/meters'
 import { AddMachine } from './AddMachine'
 import { EngineRuntimes, onThisMachine, OtherRuntimes, uses } from './Components'
@@ -32,17 +32,18 @@ import { CredentialRow, PluginSettingRow } from './pluginFields'
 import { bytes, Foot, Group, Row, typedAmount, usePreferences } from './primitives'
 import { SettingsText, sectionsNamedIn, useSections } from './sections'
 
-type Look = { tone: Tone; label: string }
+type Look = { tone: Tone; label: string; tip?: string }
 
 /** Where a backend that runs on this machine stands, as its card's pill says it. */
-export type EngineState = 'ready' | 'installing' | 'absent' | 'unset' | 'failed' | 'starting'
+export type EngineState = 'ready' | 'installing' | 'absent' | 'empty' | 'unset' | 'failed' | 'starting'
 
 const ENGINE_LOOK: Record<EngineState, Look> = {
   ready: { tone: 'ok', label: '可用' },
   installing: { tone: 'info', label: '安装中' },
-  absent: { tone: 'neutral', label: '未安装' },
-  unset: { tone: 'neutral', label: '未设置' },
-  failed: { tone: 'danger', label: '不可用' },
+  absent: { tone: 'neutral', label: BLOCKED.uninstalled },
+  empty: { tone: 'neutral', label: BLOCKED.uninstalled, tip: blockedTip('uninstalled', '还没有模型') },
+  unset: { tone: 'neutral', label: BLOCKED.disconnected },
+  failed: { tone: 'danger', label: BLOCKED.stopped },
   starting: { tone: 'neutral', label: '启动中' },
 }
 
@@ -50,17 +51,23 @@ const engineBuilds = (b: Pick<BackendSummary, 'library'>): LibraryItem[] => b.li
 
 /**
  * An engine build downloading or a Python environment of its plugin being built is an install whatever else holds,
- * since its card then shows the progress. A backend that offers builds and has none on disk, or lacks an environment,
- * is not installed, which is no failure. One that has neither, such as a WebUI of the user's own that is not running,
- * is not set up: only what the app installed and does not run has failed.
+ * since its card then shows the progress. A backend that offers builds and has none on disk, or could not list any,
+ * or lacks an environment, is not installed, which is no failure. One with no library and no environment, such as a
+ * WebUI of the user's own that is not running, is not connected. What the app installed and does not run has failed,
+ * unless the backend says a model is all it lacks: one that lists none because it did not start has failed.
  */
-export function engineState(b: Pick<BackendSummary, 'ready' | 'starting' | 'library'>, envs: Pick<EnvInfo, 'state'>[] = []): EngineState {
+export function engineState(
+  b: Pick<BackendSummary, 'ready' | 'starting' | 'library' | 'noModels'>,
+  envs: Pick<EnvInfo, 'state'>[] = [],
+): EngineState {
   const builds = engineBuilds(b)
   if (builds.some((i) => i.state === 'downloading') || envs.some((e) => e.state === 'installing')) return 'installing'
   if (b.ready) return 'ready'
   if (b.starting) return 'starting'
-  if ((builds.length > 0 && builds.every((i) => i.state === 'available')) || envs.some((e) => e.state === 'absent')) return 'absent'
-  return builds.length > 0 || envs.length > 0 ? 'failed' : 'unset'
+  if (builds.every((i) => i.state === 'available') && (builds.length > 0 || b.library?.problem !== undefined)) return 'absent'
+  if (envs.some((e) => e.state === 'absent')) return 'absent'
+  if (b.library === undefined && envs.length === 0) return 'unset'
+  return b.noModels && !builds.some((i) => i.state === 'failed') ? 'empty' : 'failed'
 }
 
 /** Where a cloud platform's key stands, as its card's pill says it. */
@@ -71,7 +78,7 @@ export const PLATFORM_LOOK: Record<PlatformState, Look> = {
   invalid: { tone: 'danger', label: '密钥无效' },
   none: { tone: 'neutral', label: BLOCKED.key },
   unchecked: { tone: 'info', label: '未验证' },
-  offline: { tone: 'warn', label: BLOCKED.offline },
+  offline: { tone: 'warn', label: BLOCKED.disconnected },
 }
 
 /**
@@ -276,12 +283,18 @@ function EngineCard({
   const configurable = (plugin?.settings.length ?? 0) + (plugin?.credentials.length ?? 0) > 0
   const [open, setOpen] = useState<'logs' | 'runtimes' | 'more' | null>(wanted && configurable ? 'more' : null)
   const toggle = (part: 'logs' | 'runtimes' | 'more') => setOpen(open === part ? null : part)
+  // Why an engine of the person's own cannot be reached is news only once they set it up or ask it to connect.
+  const [connecting, setConnecting] = useState(plugin?.credentials.some((c) => c.saved) ?? false)
   const state = engineState(b, envs)
   const look = ENGINE_LOOK[state]
   const builds = engineBuilds(b)
   const installing = builds.find((i) => i.state === 'downloading')
   const failed = builds.find((i) => i.state === 'failed')
   const offered = builds.find((i) => i.recommended && i.state === 'available') ?? builds.find((i) => i.state === 'available')
+  const absentEnvs = envs.filter((e) => e.state === 'absent')
+  // What 安装 downloads: the build, which asks for its environments as it installs, or else the environments. A part
+  // whose plugin does not tell its size, such as ComfyUI's source beside its environment, is left out of the sum.
+  const download = [...(offered ? [offered.size] : []), ...absentEnvs.map((e) => e.bytes)].reduce<number>((sum, n) => sum + (n ?? 0), 0)
   const entries = useStore(store, (s) => s.contributions.entries)
   const runtimes = useStore(store, (s) => s.components).filter((c) => uses(entries, b, c))
   const components = runtimes.filter((c) => c.owner === b.plugin)
@@ -289,21 +302,24 @@ function EngineCard({
   // It installs builds it could not list, as when the releases did not come: the card says why and offers to list them
   // again. A problem of the backend's that only sends the person to this very place, as 未安装引擎 does, gives way to it;
   // any other, as an engine of the person's own that does not start, stays.
-  const unlisted = state === 'unset' && b.library?.problem !== undefined && builds.length === 0
+  const unlisted = state === 'absent' && b.library?.problem !== undefined && builds.length === 0
   const here = b.problem ? sectionsNamedIn(b.problem, sections) : []
   const sendsHere = unlisted && here.length > 0 && here.every((id) => id === 'engine')
+  const told = state === 'failed' || state === 'starting' || (state === 'unset' && connecting) || (unlisted && !sendsHere)
   return (
     <Card className={`engine-card ${state}`}>
       <header className="engine-card-head">
         <h4>{b.name}</h4>
-        <Status tone={look.tone}>{look.label}</Status>
+        <Status tone={look.tone} tip={look.tip}>
+          {look.label}
+        </Status>
       </header>
       {state === 'installing' ? (
         <Installing item={installing} envs={envs} />
       ) : state === 'absent' ? (
         offered?.note && (
           <span className="engine-chips">
-            <Chip>{offered.note}</Chip>
+            <Chip tip={offered.tip}>{offered.note}</Chip>
           </span>
         )
       ) : (
@@ -313,11 +329,12 @@ function EngineCard({
               {b.engine.version}
             </Stat>
           )}
-          {b.modelCount !== undefined && <Stat label="可运行">{b.modelCount} 个模型</Stat>}
+          {/* Only a running engine runs anything, whatever it lists. */}
+          {state === 'ready' && b.modelCount !== undefined && <Stat label="可运行">{b.modelCount} 个模型</Stat>}
           {builds.some((i) => i.active) ? <Stat label="来源">PiCreation 安装</Stat> : b.ready && <Stat label="来源">本机已有</Stat>}
         </span>
       )}
-      {(state === 'failed' || state === 'starting' || state === 'unset') && b.problem && !sendsHere && (
+      {told && b.problem && (
         <p className={state === 'failed' ? 'engine-problem bad' : 'engine-problem'}>
           <SettingsText store={store} text={failed?.problem ?? b.problem} />
         </p>
@@ -336,17 +353,33 @@ function EngineCard({
           ))}
         </span>
       )}
-      {state === 'absent' && (
+      {state === 'absent' && (offered || absentEnvs.length > 0) && (
         // A build asks for its environments as it installs; without builds to offer, the environments are the install.
         <button
-          className="engine-install"
+          className="pill primary engine-install"
           onClick={() => {
             if (offered) void act.library.download(offered.id, b.id)
-            else for (const e of envs) if (e.state === 'absent') void act.envs.install(e)
+            else for (const e of absentEnvs) void act.envs.install(e)
           }}
         >
           <span>安装</span>
-          {offered?.size !== undefined && <span className="ui-mono">{bytes(offered.size)}</span>}
+          {download > 0 && <span className="ui-mono">{bytes(download)}</span>}
+        </button>
+      )}
+      {state === 'unset' && (
+        <button
+          className="pill engine-install"
+          onClick={() => {
+            setConnecting(true)
+            if (configurable) setOpen('more')
+          }}
+        >
+          <span>连接</span>
+        </button>
+      )}
+      {state === 'empty' && (
+        <button className="pill engine-install" onClick={() => store.set({ place: placeAt('models') })}>
+          <span>打开模型库</span>
         </button>
       )}
       {unlisted && b.library?.problem && (
@@ -354,19 +387,24 @@ function EngineCard({
           <p className="engine-problem">
             <SettingsText store={store} text={b.library.problem} />
           </p>
-          <button className="engine-install" onClick={() => void act.library.refresh(b.id)}>
+          <button className="pill engine-install" onClick={() => void act.library.refresh(b.id)}>
             <span>重新获取引擎版本</span>
           </button>
         </>
       )}
       {/* Kept when not installed too: a setting, such as the address of an engine of the user's own, may be what it needs. */}
       <div className="engine-actions">
-        <IconButton label={open === 'logs' ? '收起日志' : '日志'} onClick={() => toggle('logs')}>
+        <IconButton label={open === 'logs' ? '收起日志' : '日志'} expanded={open === 'logs'} onClick={() => toggle('logs')}>
           <Log />
         </IconButton>
-        {plugin && <Reveal path={plugin.dir} label="打开文件夹" />}
+        {/* Its plugin's code is no step towards installing it, which is what a card not installed is about. */}
+        {plugin && state !== 'absent' && <Reveal path={plugin.dir} label="打开文件夹" />}
         {(envs.length > 0 || runtimes.length > 0) && (
-          <IconButton label={open === 'runtimes' ? '收起运行环境' : '运行环境'} onClick={() => toggle('runtimes')}>
+          <IconButton
+            label={open === 'runtimes' ? '收起运行环境' : '运行环境'}
+            expanded={open === 'runtimes'}
+            onClick={() => toggle('runtimes')}
+          >
             <Layers />
           </IconButton>
         )}
@@ -381,7 +419,7 @@ function EngineCard({
           </IconButton>
         )}
         {(b.library || configurable) && (
-          <IconButton label={open === 'more' ? '收起版本与设置' : '版本与设置'} onClick={() => toggle('more')}>
+          <IconButton label={open === 'more' ? '收起版本与设置' : '版本与设置'} expanded={open === 'more'} onClick={() => toggle('more')}>
             <Settings />
           </IconButton>
         )}
@@ -534,6 +572,7 @@ export function NodePacks({ library, backend }: { library: LibraryState; backend
 /** A cloud platform's card; `keyed` when the page may save its keys, which shows where they would be otherwise. */
 function PlatformCard({ store, b, plugin, keyed }: { store: Store; b: BackendSummary; plugin?: PluginInfo; keyed: boolean }) {
   const [replacing, setReplacing] = useState(false)
+  const [clearing, setClearing] = useState(false)
   const [checking, setChecking] = useState(false)
   const [hint, setHint] = useState<string | null>(null)
   const doc = useStore(store, (s) => s.doc)
@@ -573,7 +612,8 @@ function PlatformCard({ store, b, plugin, keyed }: { store: Store; b: BackendSum
           </Stat>
         )}
         {b.modelCount !== undefined && <Stat label="可运行">{b.modelCount} 个模型</Stat>}
-        <Stat label="本月花费" mono>
+        {/* Only the open project's pictures say what they cost: what other projects spent is not counted. */}
+        <Stat label="本项目本月" mono>
           {spent.length ? spent.map(money).join(' + ') : '暂无'}
         </Stat>
       </span>
@@ -604,12 +644,35 @@ function PlatformCard({ store, b, plugin, keyed }: { store: Store; b: BackendSum
             <IconButton label="更换密钥" onClick={() => setReplacing(true)}>
               <Settings />
             </IconButton>
-            <IconButton label="清除密钥" onClick={() => void api.saveCredential(secret.plugin, secret.key, '').catch(act.failed)}>
-              <Trash />
-            </IconButton>
+            {clearing ? (
+              <span className="links">
+                <button
+                  className="link bad"
+                  onClick={() => {
+                    setClearing(false)
+                    void api.saveCredential(secret.plugin, secret.key, '').catch(act.failed)
+                  }}
+                >
+                  确认清除
+                </button>
+                <button className="link quiet-link" onClick={() => setClearing(false)}>
+                  取消
+                </button>
+              </span>
+            ) : (
+              <IconButton label="清除密钥" onClick={() => setClearing(true)}>
+                <Trash />
+              </IconButton>
+            )}
           </div>
         ) : (
-          <KeyField title={secret.title} hint={secret.description} getKeyUrl={secret.getKeyUrl} save={save} />
+          <KeyField
+            title={secret.title}
+            hint={secret.description}
+            getKeyUrl={secret.getKeyUrl}
+            save={save}
+            {...(secret.saved && { cancel: () => setReplacing(false) })}
+          />
         ))}
       {keyed && others.length > 0 && (
         <div className="engine-details platform-fields">
@@ -631,18 +694,21 @@ export const GetKey = ({ href }: { href: string }) => (
 
 /**
  * Where a key is pasted: a paste is saved and checked at once, as a key is pasted far more often than typed; typed, it
- * waits for Enter. `hint` is the plugin's sentence on where to get one, and `getKeyUrl` the page where it is got.
+ * waits for Enter or 保存. `hint` is the plugin's sentence on where to get one, and `getKeyUrl` the page where it is got.
+ * Given `cancel`, it replaces a saved key, which 取消 or Escape keeps: the field takes the focus, so Escape is its own.
  */
 function KeyField({
   title,
   hint,
   getKeyUrl,
   save,
+  cancel,
 }: {
   title: string
   hint?: string | undefined
   getKeyUrl?: string | undefined
   save(value: string): void
+  cancel?: () => void
 }) {
   const [draft, setDraft] = useState('')
   const paste = (e: ClipboardEvent<HTMLInputElement>) => {
@@ -652,24 +718,42 @@ function KeyField({
     setDraft('')
     save(text)
   }
+  const typed = () => {
+    save(draft)
+    setDraft('')
+  }
   return (
     <div className="platform-key-field">
-      <input
-        type="password"
-        value={draft}
-        aria-label={title}
-        placeholder={pasteText(title)}
-        autoComplete="off"
-        spellCheck={false}
-        onChange={(e) => setDraft(e.currentTarget.value)}
-        onPaste={paste}
-        onKeyDown={(e) => {
-          if (isEnter(e) && draft.trim()) {
-            save(draft)
-            setDraft('')
-          }
-        }}
-      />
+      <span className="platform-key-row">
+        <input
+          type="password"
+          value={draft}
+          aria-label={title}
+          placeholder={pasteText(title)}
+          autoComplete="off"
+          spellCheck={false}
+          autoFocus={cancel !== undefined}
+          onChange={(e) => setDraft(e.currentTarget.value)}
+          onPaste={paste}
+          onKeyDown={(e) => {
+            if (isEnter(e) && draft.trim()) typed()
+            if (e.key !== 'Escape' || !cancel) return
+            // The key kept, not the place left: the place takes an Escape that reaches the window.
+            e.stopPropagation()
+            cancel()
+          }}
+        />
+        {draft.trim() && (
+          <button className="link" onClick={typed}>
+            保存
+          </button>
+        )}
+        {cancel && (
+          <button className="link quiet-link" onClick={cancel}>
+            取消
+          </button>
+        )}
+      </span>
       {(hint || getKeyUrl) && (
         <span className="platform-key-help">
           {hint && <small>获取方法：{hint}</small>}
@@ -733,6 +817,7 @@ function Spend({ store }: { store: Store }) {
           }}
         />
         <Choice
+          label="币种"
           value={currency}
           options={currencies.map((c) => ({ value: c, label: c }))}
           onChange={(c) => {

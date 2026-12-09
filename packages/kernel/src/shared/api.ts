@@ -70,14 +70,16 @@ export interface PluginSetting {
 export interface CredentialInfo {
   plugin: string
   key: string
-  type: 'secret' | 'text'
+  type: 'secret' | 'text' | 'choice'
   title: string
+  /** A `choice`'s options; one left alone is its first. */
+  options?: { value: string; title: string }[]
   description?: string
   optional?: boolean
   /** The provider's page where a person gets the key. */
   getKeyUrl?: string
   saved: boolean
-  /** A saved `text`. */
+  /** A saved `text` or `choice`. */
   value?: string
 }
 
@@ -120,6 +122,8 @@ export interface BackendSummary {
   cloud?: boolean
   /** Why it cannot run now, in words for the user. */
   problem?: string
+  /** Its catalog says it runs but has no model, which is all it lacks. */
+  noModels?: true
   /** It has not reported yet. */
   starting?: true
   /** The program that runs its models, when the backend tells. */
@@ -242,12 +246,17 @@ export interface Preferences {
   budget: Cost | null
   /** How the built-in agent works. */
   agent: AgentPreferences
-  /** The chords the user gave commands in place of their own, by the command's global id; a command not here keeps its keys. */
+  /**
+   * The chords the user gave commands in place of their own, by the command's global id; a command not here keeps its
+   * keys, and one with none here has no key.
+   */
   keys: Record<string, string[]>
   /** The person has read that a plugin not built in has the app's rights, which the 插件 place says until then. */
   pluginsNoticed: boolean
   /** Runs pictures on remote machines too (`machinesList` and the rest); off until they are billed as they run. */
   remoteMachines: boolean
+  /** The 模型库 shows its models as cards or as a list, as last chosen there. */
+  modelsView: 'grid' | 'list'
 }
 
 export interface AgentPreferences {
@@ -382,7 +391,10 @@ export interface ComponentInfo {
   id: ComponentId
   /** Who provides it: the app (`picreation.app`) or a plugin, by id. */
   owner: string
+  /** Of one of NVIDIA's libraries, its own name, such as cuDNN; `cuda` tells the builds of one name apart. */
   name: string
+  /** For one of NVIDIA's libraries, the CUDA major it is built for. */
+  cuda?: number
   /** What it is for, in words for the user. */
   purpose: string
   /** Under what licence the app's download of it comes, in words for the user. */
@@ -412,6 +424,8 @@ export interface EnvInfo {
   id: string
   name: string
   note?: string
+  /** About how many bytes installing it downloads, when its plugin tells. */
+  bytes?: number
   /**
    * `ready`: the plugin gets its Python. `outdated`: made from an older lock than the plugin has now and not rolled back
    * to by the user, or the Python it was made from is gone.

@@ -10,9 +10,8 @@ import { money } from '@picreation/kernel/shared/image'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
-import { Back, Check, Engine as EngineIcon, Folder, Globe, IconButton, Terminal } from '../../icons'
-import { useEscapeBack } from '../../modal'
-import { useStepIn } from '../../places/stepIn'
+import { Check, Engine as EngineIcon, Folder, Globe, Terminal } from '../../icons'
+import { useBackTo, useStepIn } from '../../places/stepIn'
 import { useStore, type State, type Store } from '../../store'
 import { Switch } from '../../ui/inputs'
 import { Card, Chip, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
@@ -46,7 +45,6 @@ export function AddMachine({ store, onDone }: { store: Store; onDone(): void }) 
   // Back to the cards where they were left, the tile that opened this page in sight. Opened from 引擎与平台's own state
   // and not by `where`, so the place does not scroll to this page's top unless told.
   const done = useStepIn(onDone, { fromTop: true })
-  useEscapeBack('add-machine', done)
   const keyProtection = useStore(store, (s) => s.machines?.keyProtection)
   const [step, setStep] = useState<Step>('connect')
   const { name, command } = useStore(store, (s) => s.machineDraft)
@@ -60,6 +58,11 @@ export function AddMachine({ store, onDone }: { store: Store; onDone(): void }) 
   const [installError, setInstallError] = useState<string | null>(null)
   const [steps, setSteps] = useState<InstallSteps>({})
   const reached = (s: Step) => ORDER.indexOf(step) >= ORDER.indexOf(s)
+  // Leaving while the install runs asks first: it goes on in the kernel, but its progress and any failure show only here.
+  const [leaving, setLeaving] = useState(false)
+  const busy = step === 'install' && installError === null
+  const leave = () => (busy ? setLeaving(true) : done())
+  useBackTo('add-machine', leave)
   // Heard from the start, as the first part may be told before the install's card is drawn.
   const draft = scan?.draft
   useEffect(
@@ -90,11 +93,19 @@ export function AddMachine({ store, onDone }: { store: Store; onDone(): void }) 
   return (
     <section className="add-machine" aria-label="添加机器">
       <header className="add-machine-head">
-        <IconButton label="返回引擎与平台" onClick={done}>
-          <Back />
-        </IconButton>
         <h3>添加机器</h3>
       </header>
+      {leaving && busy && (
+        <div className="machine-remove">
+          <p>安装还没完成。离开后它在后台继续，完成后机器出现在远程机器里，但这里不再显示进度和出错原因。</p>
+          <button className="pill danger" onClick={done}>
+            离开
+          </button>
+          <button className="pill" onClick={() => setLeaving(false)}>
+            留下
+          </button>
+        </div>
+      )}
       <div className="add-machine-steps">
         <Connect
           open={step === 'connect'}
@@ -105,7 +116,11 @@ export function AddMachine({ store, onDone }: { store: Store; onDone(): void }) 
           target={target}
           setTarget={setTarget}
           scan={scan}
-          setScan={setScan}
+          setScan={(found) => {
+            setScan(found)
+            // 检查 belongs to the machine whose keys were read; another one's is checked anew.
+            setProbe(null)
+          }}
           keychain={keyProtection === 'keychain'}
           onCancel={() => {
             discard()
@@ -116,7 +131,8 @@ export function AddMachine({ store, onDone }: { store: Store; onDone(): void }) 
             setStep('check')
           }}
         />
-        {reached('check') && scan && probe ? (
+        {/* Kept on going back to 连接, with what was typed in it, until another machine's keys are read. */}
+        {scan && probe ? (
           <Survey
             open={step === 'check'}
             draft={scan.draft}
@@ -293,7 +309,7 @@ function Connect({
         <span className="add-field-label">机器名称</span>
         <input
           value={name}
-          placeholder={target?.host ?? '比如：A6000 租用'}
+          placeholder={target?.host ?? '例如：A6000 租用'}
           maxLength={80}
           disabled={!open}
           onChange={(e) => setName(e.target.value)}
@@ -432,9 +448,9 @@ function hosts<T extends { url: string }>(urls: T[]): { host: string; urls: T[] 
 const folderOn = (mount: string) => `${mount.replace(/\/$/, '')}/picreation`
 
 /**
- * What 检查's fields ask `machineInstall` for, or null while one of them cannot be taken: a folder that is not absolute,
- * or an amount that is not a positive number. An empty amount is none; a cap belongs to a billed machine, so it needs a
- * rate.
+ * What 检查's fields ask `machineInstall` for, or why not while one of them cannot be taken: a folder that is not
+ * absolute, or an amount that is not a positive number. An empty amount is none; a cap belongs to a billed machine, so
+ * it needs a rate and is not weighed without one.
  */
 export function installOptions(form: {
   dataDir: string
@@ -443,12 +459,14 @@ export function installOptions(form: {
   currency: string
   idleMinutes: number
   idleShutdown: boolean
-}): InstallOptions | null {
+}): InstallOptions | string {
   const rate = typedAmount(form.rate)
   const cap = typedAmount(form.cap)
-  if (!form.dataDir.startsWith('/') || rate === undefined || cap === undefined) return null
+  if (!form.dataDir.startsWith('/')) return '数据文件夹要写完整路径，以 / 开头。'
+  if (rate === undefined) return '每小时费用要填正数，不计费就留空。'
   const { dataDir, idleMinutes, idleShutdown, currency } = form
   if (rate === null) return { dataDir, idleMinutes, idleShutdown }
+  if (cap === undefined) return '花费上限要填正数，不限就留空。'
   return { dataDir, idleMinutes, idleShutdown, rate: { amount: rate, currency }, ...(cap !== null && { cap: { amount: cap, currency } }) }
 }
 
@@ -567,7 +585,11 @@ function Survey({
       <Problem text={error} />
       {open && (
         <div className="add-actions">
-          <button className="pill primary" disabled={!options} onClick={() => options && onInstall(options)}>
+          <button
+            className="pill primary"
+            disabled={typeof options === 'string'}
+            onClick={() => typeof options !== 'string' && onInstall(options)}
+          >
             安装
           </button>
           <button className="pill" disabled={checking} onClick={again}>
@@ -578,6 +600,7 @@ function Survey({
           </button>
         </div>
       )}
+      {open && typeof options === 'string' && <p className="quiet">{options}</p>}
     </StepCard>
   )
 }

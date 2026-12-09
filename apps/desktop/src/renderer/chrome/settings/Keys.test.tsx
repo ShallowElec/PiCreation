@@ -21,11 +21,52 @@ const entries = (Object.keys({ commands: 0, keybindings: 0 }) as Kind[]).flatMap
   ).map(({ id, data }) => ({ plugin: APP, version: '1.0.0', enabled: true, builtIn: true, kind, id, data }) as Contribution),
 )
 
-/** The shortcuts with the app's own keys, as a page whose token holds `scopes` shows them. */
+/** The shortcuts with the app's own keys, as a page whose token holds `scopes` shows them, and the page's store. */
 function keys(scopes: string[]) {
   const session = { runs: [], contributions: { entries }, plugins: { plugins: [] }, preferences: { keys: {} }, principal: { scopes } }
-  return mount(<Keys store={new Store(session as unknown as Session, { state: 'idle' })} />)
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  return Object.assign(mount(<Keys store={store} />), { store })
 }
+
+/** The chords the user gave the app's command `id`, as saved. */
+const ownKeys = (page: ReturnType<typeof keys>, id: string) =>
+  Object.entries(page.store.state.preferences.keys).find(([command]) => command.endsWith(`.${id}`) || command === id)?.[1]
+
+it('offers 替换 for a chord another command holds, which moves the chord and leaves that command without it', async () => {
+  const page = keys(['view', 'edit', 'run', 'own'])
+  await page.click('更改「展开或收起小地图」的快捷键')
+  await page.key('n')
+  expect(page.text()).toContain('N 已用于「下一个画框」')
+  await page.click('替换')
+  expect(ownKeys(page, 'minimap')).toEqual(['N'])
+  expect(ownKeys(page, 'nextGroup')).toEqual([])
+})
+
+it('keeps a refused chord’s message once the focus leaves the recorder', async () => {
+  const page = keys(['view', 'edit', 'run', 'own'])
+  await page.click('更改「展开或收起小地图」的快捷键')
+  await page.key('n')
+  await page.fire('focusout', '为「展开或收起小地图」按下新的快捷键')
+  expect(page.text()).toContain('N 已用于「下一个画框」')
+  expect(page.said()).toContain('替换')
+})
+
+it('clears a shortcut, leaving its command without a key until 恢复默认', async () => {
+  const page = keys(['view', 'edit', 'run', 'own'])
+  await page.type('搜索快捷键', '小地图')
+  await page.click('清除「展开或收起小地图」的快捷键')
+  expect(ownKeys(page, 'minimap')).toEqual([])
+  expect(page.text()).toContain('未设置')
+  await page.click('恢复默认')
+  expect(ownKeys(page, 'minimap')).toBeUndefined()
+})
+
+it('writes a pointer gesture as words, not as key caps', async () => {
+  const page = keys(['view', 'edit', 'run'])
+  await page.type('搜索快捷键', '双击空白处')
+  expect(page.text()).toContain('双击空白处')
+  expect(page.tagged('kbd')).toEqual([])
+})
 
 it('lists a gesture that does what a command does in that command’s row, beside its key', async () => {
   const page = keys(['view', 'edit', 'run'])

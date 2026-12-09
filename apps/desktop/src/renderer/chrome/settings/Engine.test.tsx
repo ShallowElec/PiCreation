@@ -10,6 +10,7 @@ import { mount } from '../../fakeDom'
 import { placeAt } from '../../places/places'
 import { Store } from '../../store'
 import { ENGINE_LOGS, Engines, engineState, monthSpent, NodePacks, platformState, type EngineState, type PlatformState } from './Engine'
+import { bytes } from './primitives'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import.
 // React checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -36,7 +37,9 @@ it('groups the node packs under 节点包, to install or remove, without the eng
 
 const build = (state: LibraryItem['state']): LibraryState => ({ items: [{ id: 'engine:v1', kind: 'engine', name: 'v1', state }] })
 
-it.each<[string, Pick<BackendSummary, 'ready' | 'starting' | 'library'>, EngineState, EnvInfo['state'][]?]>([
+it.each<
+  [string, Pick<BackendSummary, 'ready' | 'starting' | 'library' | 'modelCount' | 'noModels' | 'problem'>, EngineState, EnvInfo['state'][]?]
+>([
   ['ready', { ready: true }, 'ready'],
   ['building its Python environment', { ready: false }, 'installing', ['installing']],
   ['lacking its Python environment', { ready: false }, 'absent', ['absent']],
@@ -44,6 +47,19 @@ it.each<[string, Pick<BackendSummary, 'ready' | 'starting' | 'library'>, EngineS
   ['offering builds with none on disk', { ready: false, library: build('available') }, 'absent'],
   ['with its build failed', { ready: false, library: build('failed') }, 'failed'],
   ['with its installed build not running', { ready: false, library: build('installed') }, 'failed'],
+  ['with its installed build lacking only a model', { ready: false, library: build('installed'), modelCount: 0, noModels: true }, 'empty'],
+  ['with its build failed and lacking a model', { ready: false, library: build('failed'), modelCount: 0, noModels: true }, 'failed'],
+  [
+    'with its installed build failing to start, so listing no model',
+    { ready: false, library: build('installed'), modelCount: 0, problem: 'ComfyUI 启动超时' },
+    'failed',
+  ],
+  ['offering builds it could not list', { ready: false, library: { items: [], problem: '引擎版本没能更新' } }, 'absent'],
+  [
+    'offering no build for this machine, only models',
+    { ready: false, library: { items: [{ id: 'model:m', kind: 'model', name: 'm', state: 'available' }] }, problem: '没有适合本机的引擎' },
+    'failed',
+  ],
   ['with its Python environment built and not running', { ready: false }, 'failed', ['ready']],
   ['not ready with nothing to install, such as a WebUI the user runs that is not running', { ready: false }, 'unset'],
   ['not reported yet', { ready: false, starting: true }, 'starting'],
@@ -211,6 +227,56 @@ it('a member’s page shows the cloud platforms only, with a key field for those
   expect([fields.includes('甲的密钥'), fields.includes('乙的密钥'), unavailable.length]).toEqual([true, false, 1])
 })
 
+it('the log leaves out PiCreation’s own notes and shows what an engine says as it says it', async () => {
+  const entries = [
+    { seq: 1, time: 0, level: 'info' as const, source: 'kernel', message: 'activated plugin acme.engine' },
+    { seq: 2, time: 0, level: 'info' as const, source: 'acme.engine', message: 'sd-server: load_backend: loaded CPU backend' },
+  ]
+  vi.spyOn(api, 'logs').mockResolvedValue({ entries, unseen: 0 })
+  vi.spyOn(api, 'markLogsSeen').mockResolvedValue(undefined)
+  const shown = place({ ready: true }, [])
+  await shown.settle()
+  expect([shown.text().includes('activated plugin'), shown.text().includes('sd-server: load_backend: loaded CPU backend')]).toEqual([
+    false,
+    true,
+  ])
+})
+
+it('an engine the person runs themselves shows 未连接 and says why it cannot connect only once asked to', async () => {
+  const shown = place({ problem: '无法连接到 WebUI', modelCount: 0 }, [
+    { key: 'url', type: 'text', title: 'WebUI 地址', optional: true, saved: false },
+  ])
+  expect([shown.text().includes('未连接'), shown.text().includes('可运行'), shown.text().includes('无法连接到 WebUI')]).toEqual([
+    true,
+    false,
+    false,
+  ])
+  await shown.click('连接')
+  expect([shown.text().includes('无法连接到 WebUI'), shown.text().includes('WebUI 地址')]).toEqual([true, true])
+})
+
+it('an installed engine with no model says so on hover and leads to the model library', async () => {
+  const store = placeStore({ problem: '没有模型', modelCount: 0, noModels: true, library: build('installed') }, [])
+  const shown = mount(<Engines store={store} />)
+  expect(shown.tagged('span').some((a) => a['data-tip'] === '未安装：还没有模型')).toBe(true)
+  await shown.click('打开模型库')
+  expect(store.state.place).toEqual(placeAt('models'))
+})
+
+it('an installed engine that fails to start shows 未启动 and why, though it lists no model', () => {
+  const text = mount(<Engines store={placeStore({ problem: 'ComfyUI 启动超时', modelCount: 0, library: build('installed') }, [])} />).text()
+  expect([text.includes('未启动'), text.includes('ComfyUI 启动超时'), text.includes('打开模型库')]).toEqual([true, true, false])
+})
+
+it.each([
+  ['of a known size', { size: 2e6 }, 3e9 + 2e6],
+  ['whose plugin does not tell its size', {}, 3e9],
+])('安装 tells what a build %s and the environment it builds download together', (_, size, total) => {
+  const store = placeStore({ library: { items: [{ id: 'engine:v1', kind: 'engine', name: 'v1', state: 'available', ...size }] } }, [])
+  store.set({ envs: [{ plugin: 'acme.engine', id: 'torch', name: '运行环境', state: 'absent', bytes: 3e9, previous: false }] })
+  expect(mount(<Engines store={store} />).text()).toContain(bytes(total))
+})
+
 it('the place holds the whole log at its foot, which has no other way to it', async () => {
   vi.spyOn(api, 'logs').mockResolvedValue({ entries: [], unseen: 0 })
   vi.spyOn(api, 'markLogsSeen').mockResolvedValue(undefined)
@@ -331,6 +397,15 @@ it('a runtime two engines use shows under each, and nowhere else', async () => {
   expect(shown.text()).not.toContain('其他运行环境')
 })
 
+it('a runtime this machine cannot run says 不支持, with why on hover, and the CUDA major it is for beside its name', async () => {
+  const shown = runtimesPlace({ 甲: ['cudnn'], 乙: [] }, [
+    { id: 'cudnn', name: 'cuDNN', cuda: 12, state: 'unavailable', problem: '没有 NVIDIA 显卡' },
+  ])
+  await shown.click('运行环境')
+  expect(shown.tagged('span').some((a) => a['data-tip'] === '不支持：没有 NVIDIA 显卡')).toBe(true)
+  expect([shown.text().includes('CUDA 12'), shown.text().includes('没有 NVIDIA 显卡')]).toEqual([true, false])
+})
+
 it('removing a runtime under one engine names the other engine that uses it before it is removed', async () => {
   const removed = vi.spyOn(api, 'componentRemove').mockResolvedValue(undefined)
   const shown = runtimesPlace({ 甲: ['shared-lib'], 乙: ['shared-lib'] }, [{ id: 'shared-lib', name: '共用库' }], 'absent')
@@ -340,4 +415,70 @@ it('removing a runtime under one engine names the other engine that uses it befo
   expect(removed).not.toHaveBeenCalled()
   await shown.click('确认删除')
   expect(removed).toHaveBeenCalledWith('shared-lib')
+})
+
+it('a shared runtime’s delete, once asked, can be called off with 取消', async () => {
+  const removed = vi.spyOn(api, 'componentRemove').mockResolvedValue(undefined)
+  const shown = runtimesPlace({ 甲: ['shared-lib'], 乙: ['shared-lib'] }, [{ id: 'shared-lib', name: '共用库' }], 'absent')
+  await shown.click('运行环境')
+  await shown.click('删除')
+  await shown.click('取消')
+  expect([shown.said().includes('删除'), shown.text().includes('也在用它')]).toEqual([true, false])
+  expect(removed).not.toHaveBeenCalled()
+})
+
+/** The place with one cloud platform whose key is saved. */
+const keyedPlatform = () =>
+  place({ cloud: true, key: { state: 'valid' } }, [{ key: 'apiKey', type: 'secret', title: 'API 密钥', saved: true }])
+
+it.each<[string, (shown: ReturnType<typeof keyedPlatform>) => Promise<void>]>([
+  ['Escape in the field', async (shown) => void (await shown.press('API 密钥', 'Escape'))],
+  ['取消', (shown) => shown.click('取消')],
+])('replacing a saved key, %s keeps the saved key', async (_, leave) => {
+  const saved = vi.spyOn(api, 'saveCredential').mockResolvedValue(undefined)
+  const shown = keyedPlatform()
+  await shown.click('更换密钥')
+  await shown.type('API 密钥', 'sk-half-typed')
+  await leave(shown)
+  expect([shown.said().includes('更换密钥'), shown.tagged('input').some((a) => a['aria-label'] === 'API 密钥')]).toEqual([true, false])
+  expect(saved).not.toHaveBeenCalled()
+})
+
+it('a typed key is saved with 保存, then checked', async () => {
+  const saved = vi.spyOn(api, 'saveCredential').mockResolvedValue(undefined)
+  const checked = vi.spyOn(api, 'checkKey').mockResolvedValue({ state: 'valid' })
+  const shown = place({ cloud: true, missing: 'API 密钥' }, [{ key: 'apiKey', type: 'secret', title: 'API 密钥', saved: false }])
+  expect(shown.said()).not.toContain('保存')
+  await shown.type('API 密钥', 'sk-typed-0123456789')
+  await shown.click('保存')
+  expect(saved).toHaveBeenCalledWith('acme.engine', 'apiKey', 'sk-typed-0123456789')
+  expect(checked).toHaveBeenCalledWith('e')
+})
+
+it('清除密钥 clears the key only once confirmed', async () => {
+  const saved = vi.spyOn(api, 'saveCredential').mockResolvedValue(undefined)
+  const shown = keyedPlatform()
+  await shown.click('清除密钥')
+  expect(saved).not.toHaveBeenCalled()
+  await shown.click('确认清除')
+  expect(saved).toHaveBeenCalledWith('acme.engine', 'apiKey', '')
+})
+
+it('an engine not installed offers 安装 as its one primary action, and no way into its plugin’s folder', () => {
+  const store = placeStore({ library: { items: [{ id: 'engine:v1', kind: 'engine', name: 'v1', state: 'available' }] } }, [])
+  const shown = mount(<Engines store={store} />)
+  // The card's next step, as the empty 云端平台 part below has its own.
+  const install = shown.tagged('button').find((a) => a.class?.split(' ').includes('engine-install'))
+  expect([install?.class?.split(' ').includes('primary'), shown.said().includes('打开文件夹')]).toEqual([true, false])
+})
+
+it('a card’s toggles read out whether what they unfold is open', async () => {
+  vi.spyOn(api, 'logs').mockResolvedValue({ entries: [], unseen: 0 })
+  vi.spyOn(api, 'markLogsSeen').mockResolvedValue(undefined)
+  const shown = place({ ready: true }, [])
+  const expanded = (label: string) => shown.tagged('button').find((a) => a['aria-label'] === label)?.['aria-expanded']
+  expect(expanded('日志')).toBe(false)
+  await shown.click('日志')
+  await shown.settle()
+  expect(expanded('收起日志')).toBe(true)
 })

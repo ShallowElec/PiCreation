@@ -14,7 +14,7 @@ import * as icon from '../icons'
 import { useKeyOf, useMenu } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { toScreen, type Rect } from './camera'
-import { cardActions, type CardAction, type PictureVerbs } from './cardActions'
+import { cardActions, lined, type CardAction, type PictureVerbs } from './cardActions'
 import { IconMenu, MenuAction } from './controls'
 import { toolbarSpot } from './geometry'
 import type { View } from './view'
@@ -74,7 +74,7 @@ export function SelectionToolbar({
   )
 }
 
-/** ⋯ with `children` and then the commands plugins place in `menu`; nothing when it would be empty. */
+/** ⋯ with `children` and then, after a line, the commands plugins place in `menu`; nothing when it would be empty. */
 export function MoreMenu({
   store,
   menu,
@@ -91,6 +91,7 @@ export function MoreMenu({
       {(close, anchor) => (
         <>
           {children?.(close, anchor)}
+          {children && entries.length > 0 && <hr />}
           {entries.map((command) => (
             <MenuAction
               key={contributionId(command)}
@@ -135,8 +136,8 @@ export function ActionRow({ action: a, close, anchor }: { action: CardAction; cl
 }
 
 /**
- * The one card selected: a picture's actions (cardActions.tsx) on the toolbar, and in ⋯ the rest, then plugins'
- * `node.bar`; a text has only what ⋯ holds, as `verbs` are a picture's.
+ * The one card selected: a picture's actions (cardActions.tsx) on the toolbar, and in ⋯ the rest in their groups, then
+ * plugins' `node.bar`; a text has only what ⋯ holds, as `verbs` are a picture's.
  */
 export function CardTools({ store, id, verbs }: { store: Store; id: string; verbs: PictureVerbs }) {
   // The actions read the card and the page's token when listed; these draw them again as either changes.
@@ -155,7 +156,12 @@ export function CardTools({ store, id, verbs }: { store: Store; id: string; verb
           <ActionButton key={a.id} action={a} />
         ))}
       <MoreMenu store={store} menu="node.bar">
-        {(close, anchor) => actions.filter((a) => !a.bar).map((a) => <ActionRow key={a.id} action={a} close={close} anchor={anchor} />)}
+        {(close, anchor) =>
+          lined(
+            actions.filter((a) => !a.bar),
+            (a) => <ActionRow key={a.id} action={a} close={close} anchor={anchor} />,
+          ).map((row, i) => (row === 'line' ? <hr key={i} /> : row))
+        }
       </MoreMenu>
     </div>
   )

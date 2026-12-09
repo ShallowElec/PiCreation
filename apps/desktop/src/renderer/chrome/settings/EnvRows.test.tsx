@@ -56,6 +56,15 @@ it('a delete waiting to be confirmed is let go when the environment changes stat
   expect(rows.said()).toEqual(['修复', '删除'])
 })
 
+it('a delete waiting to be confirmed is called off with 取消, which leaves the row as it was', async () => {
+  const removed = vi.spyOn(api, 'envRemove')
+  const rows = mounted(env('ready', false))
+  await rows.click('删除')
+  await rows.click('取消')
+  expect(rows.said()).toEqual(['修复', '删除'])
+  expect(removed).not.toHaveBeenCalled()
+})
+
 it('a delete that fails is asked to be confirmed again', async () => {
   vi.spyOn(api, 'envRemove').mockRejectedValue(new Error('环境正在使用'))
   vi.spyOn(console, 'error').mockImplementation(() => undefined)

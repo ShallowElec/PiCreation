@@ -1,7 +1,6 @@
 /**
  * 远程访问, in 通用: whether other devices may open this canvas, pairing a new one, and the devices that may. Only the shell
- * turns it on or makes a code, each after it asked natively; in a browser it says how to do both from the
- * command line on the kernel's machine.
+ * turns it on or makes a code, each after it asked natively; in a browser both show where they would be, unavailable.
  */
 import { useCallback, useEffect, useState } from 'react'
 import type { RemoteSettings, RemoteState } from '@picreation/kernel/shared/admin'
@@ -13,7 +12,7 @@ import { Choice } from '../../canvas/controls'
 import { Close, Copy, IconButton } from '../../icons'
 import { pickPath, shell } from '../../shell'
 import { toast } from '../../toast'
-import { Chip, Stat } from '../../ui/labels'
+import { Chip, Stat, Unavailable } from '../../ui/labels'
 import { copyLink } from '../ExportCard'
 import { Switch } from '../../ui/inputs'
 import { Foot, Group, PortInput, Row } from './primitives'
@@ -56,19 +55,31 @@ export function When({ principal: { lastUsedAt, expiresAt }, now }: { principal:
 }
 
 export function Remote() {
-  return shell ? <RemoteSettings security={shell.security} /> : <FromTheCommandLine />
+  return shell ? <RemoteSettings security={shell.security} /> : <InTheDesktopApp />
 }
 
-function FromTheCommandLine() {
+/**
+ * In a browser, the switch and pairing where the desktop app has them, greyed with 需桌面版: only the shell asks
+ * natively before either, which a page and a plugin's code cannot answer for the person.
+ */
+function InTheDesktopApp() {
   return (
-    <Group title="远程访问">
-      <p className="settings-text">
-        远程访问只能在运行 PiCreation 的电脑上设置：在那台电脑上打开 PiCreation，或在终端运行{' '}
-        <code>picreation-kernel pair --data &lt;数据文件夹&gt; --role editor --expires 7d</code> 生成配对码（仅查看用{' '}
-        <code>--role viewer</code>），用 <code>picreation-kernel tokens list --data &lt;数据文件夹&gt;</code> 列出已连接的设备，用{' '}
-        <code>picreation-kernel tokens revoke --data &lt;数据文件夹&gt; &lt;id&gt;</code> 撤销其中一台。
-      </p>
-    </Group>
+    <>
+      <Group title="远程访问">
+        <Row label="允许其他设备访问" note="开启后，同一网络中的设备打开访问地址，输入配对码即可进入画布。">
+          <Unavailable look="ui-switch" label="允许其他设备访问" why="在桌面应用里开启">
+            <span className="ui-switch-thumb" />
+          </Unavailable>
+        </Row>
+      </Group>
+      <Group title="连接新设备">
+        <Row label="配对码" note="5 分钟内有效，仅限一次。">
+          <Unavailable look="link" why="在桌面应用里配对">
+            生成配对码
+          </Unavailable>
+        </Row>
+      </Group>
+    </>
   )
 }
 
@@ -77,6 +88,7 @@ function RemoteSettings({ security }: { security: Security }) {
   // Counts the answers, so the port field shows the served port again after a refused or cancelled change.
   const [answers, setAnswers] = useState(0)
   const [devices, setDevices] = useState<Principal[]>([])
+  const [revoking, setRevoking] = useState<string | null>(null)
   const answered = useCallback((next: RemoteState) => {
     setState(next)
     setAnswers((n) => n + 1)
@@ -167,9 +179,26 @@ function RemoteSettings({ security }: { security: Security }) {
                   </span>
                   <When principal={d} now={Date.now()} />
                 </div>
-                <IconButton label="撤销" small onClick={() => void api.revokeDevice(d.id).then(refresh, act.failed)}>
-                  <Close size={16} />
-                </IconButton>
+                {revoking === d.id ? (
+                  <span className="links">
+                    <button
+                      className="link bad"
+                      onClick={() => {
+                        setRevoking(null)
+                        void api.revokeDevice(d.id).then(refresh, act.failed)
+                      }}
+                    >
+                      确认撤销
+                    </button>
+                    <button className="link quiet-link" onClick={() => setRevoking(null)}>
+                      取消
+                    </button>
+                  </span>
+                ) : (
+                  <IconButton label="撤销" small onClick={() => setRevoking(d.id)}>
+                    <Close size={16} />
+                  </IconButton>
+                )}
               </li>
             ))}
           </ul>

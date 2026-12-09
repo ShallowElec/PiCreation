@@ -271,7 +271,7 @@ export interface Decoded {
   frames: Uint8Array[]
 }
 
-const NOT_OURS = '演示后端只能读取它自己生成的视频'
+const NOT_OURS = '演示引擎只能读取它自己生成的视频'
 
 /** The body of the first box of `type` in `data` between `start` and `end`, or null. */
 function find(data: Uint8Array, start: number, end: number, type: string): [number, number] | null {

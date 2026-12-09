@@ -5,7 +5,7 @@ import * as act from '../../actions'
 import { IconMenu } from '../../canvas/controls'
 import { Chip, Stat, Status } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
-import { bytes } from './primitives'
+import { bytes, timeLeft } from './primitives'
 
 const LIBRARY_STATE: Record<LibraryItem['state'], string> = {
   available: '未安装',
@@ -54,7 +54,11 @@ export function LibraryRow({
         ) : (
           <small>{item.state === 'failed' ? [states.failed, item.problem].filter(Boolean).join('：') : states[item.state]}</small>
         )}
-        {item.note && <small>{item.note}</small>}
+        {item.note && (
+          <small data-tip={item.tip} aria-description={item.tip}>
+            {item.note}
+          </small>
+        )}
         {(item.size !== undefined || speed !== undefined || eta !== undefined) && (
           <span className="library-facts">
             {item.size !== undefined && (
@@ -69,7 +73,7 @@ export function LibraryRow({
             )}
             {eta !== undefined && (
               <Stat label="剩余" mono>
-                约 {Math.ceil(eta)} 秒
+                约 {timeLeft(eta)}
               </Stat>
             )}
           </span>

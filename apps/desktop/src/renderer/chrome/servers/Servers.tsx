@@ -49,16 +49,20 @@ export function useServerTrouble(store: Store): boolean {
   return trouble
 }
 
-export function ServersPlace() {
-  if (backToLocal) return <OnServer back={backToLocal} />
+export function ServersPlace({ store }: { store: Store }) {
+  if (backToLocal) return <OnServer store={store} back={backToLocal} />
   return servers ? <Places manage={servers} /> : null
 }
 
 /** This machine's own kernel, by one name: the page's sentence above says what working there means. */
 const LOCAL = { label: '本机' }
 
-/** On a server's page: the way back to 本机, as the servers and the accounts there are kept from the server. */
-function OnServer({ back }: { back: () => Promise<void> }) {
+/**
+ * On a server's page: the server the window is on, and the way back to 本机, as the servers and the accounts there are
+ * kept from the server.
+ */
+function OnServer({ store, back }: { store: Store; back: () => Promise<void> }) {
+  const server = useStore(store, (s) => s.server)
   const [moving, setMoving] = useState(false)
   const go = () => {
     setMoving(true)
@@ -75,9 +79,14 @@ function OnServer({ back }: { back: () => Promise<void> }) {
       <Group title="位置">
         <Row {...LOCAL}>
           <button className="pill" disabled={moving} onClick={go}>
-            回到本机
+            {moving ? '切换中…' : '回到本机'}
           </button>
         </Row>
+        {server && (
+          <Row label={server.name} detail={<Chip>{ROLE[server.role]}</Chip>}>
+            <Chip tone="ok">当前</Chip>
+          </Row>
+        )}
       </Group>
     </div>
   )
@@ -86,18 +95,21 @@ function OnServer({ back }: { back: () => Promise<void> }) {
 /** Moves the window to server `id`, or to 本机 with null; the buttons that move it wait while one is asked. */
 type Choose = (id: string | null) => void
 
+/** Where the window is being moved to, server `to` or 本机 (null), whose row says so; none while it stays. */
+type Moving = { to: string | null } | null
+
 function Places({ manage }: { manage: Servers }) {
   const [state, setState] = useState<ServersState | null>(null)
-  const [moving, setMoving] = useState(false)
+  const [moving, setMoving] = useState<Moving>(null)
   const refresh = useCallback(() => void manage.list().then(setState, act.failed), [manage])
   useEffect(refresh, [refresh])
   // The window is replaced when it moves; one that stays where it is reads the list again.
   const choose: Choose = (id) => {
-    setMoving(true)
+    setMoving({ to: id })
     manage
       .choose(id)
       .then(refresh, act.failed)
-      .finally(() => setMoving(false))
+      .finally(() => setMoving(null))
   }
   if (!state) return null
   return (
@@ -110,8 +122,8 @@ function Places({ manage }: { manage: Servers }) {
           {state.current === null ? (
             <Chip tone="ok">当前</Chip>
           ) : (
-            <button className="pill" disabled={moving} onClick={() => choose(null)}>
-              切换
+            <button className="pill" disabled={moving !== null} onClick={() => choose(null)}>
+              {moving?.to === null ? '切换中…' : '切换'}
             </button>
           )}
         </Row>
@@ -145,14 +157,18 @@ function ServerRow({
   manage: Servers
   refresh(): void
   choose: Choose
-  moving: boolean
+  moving: Moving
 }) {
   const [status, setStatus] = useState<ServerStatus | 'checking'>('checking')
   const [removing, setRemoving] = useState(false)
   const problem = server.problem?.kind
-  // Asked again when the list says something else went wrong, or nothing does any more.
+  // Asked as the place opens, again when the list says something else went wrong or nothing does any more, and whenever
+  // the window comes back to the front, as a server may have gone or come back meanwhile.
   useEffect(() => {
-    void manage.status(server.id).then(setStatus, act.failed)
+    const ask = () => void manage.status(server.id).then(setStatus, act.failed)
+    ask()
+    window.addEventListener('focus', ask)
+    return () => window.removeEventListener('focus', ask)
   }, [manage, server.id, problem])
   const { tone, text } = STATUS[status]
   const remove = () =>
@@ -178,8 +194,8 @@ function ServerRow({
         }
       >
         <span className="engine-actions">
-          <button className="pill" disabled={moving} onClick={() => choose(current ? null : server.id)}>
-            {current ? '断开' : '连接'}
+          <button className="pill" disabled={moving !== null} onClick={() => choose(current ? null : server.id)}>
+            {moving?.to === server.id ? '连接中…' : current ? '断开' : '连接'}
           </button>
           <IconButton label="移除" onClick={() => setRemoving(true)}>
             <Trash />
@@ -198,7 +214,7 @@ function ServerRow({
         </div>
       )}
       {server.problem && (
-        <Trouble id={server.id} problem={server.problem} current={current} manage={manage} choose={choose} moving={moving} />
+        <Trouble id={server.id} problem={server.problem} current={current} manage={manage} choose={choose} moving={moving !== null} />
       )}
     </>
   )
@@ -274,6 +290,7 @@ function AddServer({ manage, choose }: { manage: Servers; choose: Choose }) {
     <Group title="连接服务器" note="粘贴所有者发来的邀请；服务器只监听 127.0.0.1 时改用 SSH。">
       <div className="servers-add">
         <Choice
+          label="连接方式"
           value={via}
           options={[
             { value: 'network', label: '邀请链接' },

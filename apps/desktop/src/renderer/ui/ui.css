@@ -121,6 +121,12 @@ button.ui-chip[aria-pressed='true'] {
   font-variant-numeric: tabular-nums;
 }
 
+/* A badge's room in a tab with nothing to count yet: as wide as one digit's badge, and not seen. */
+.ui-count-room {
+  display: contents;
+  visibility: hidden;
+}
+
 .ui-count.ui-neutral {
   background: oklch(0.975 0.014 85 / 0.12);
   color: var(--sr-t2);
@@ -190,11 +196,6 @@ button.unavailable[aria-disabled]:not(.pref-input):hover {
   text-decoration: none;
 }
 
-.unavailable:focus-visible::after {
-  opacity: 1;
-  transform: translate(-50%, 0);
-}
-
 .unavailable-badge {
   display: inline-flex;
   align-items: center;
@@ -220,7 +221,7 @@ button.unavailable[aria-disabled]:not(.pref-input):hover {
   display: none;
 }
 
-.unavailable .unavailable-badge svg {
+.unavailable-badge svg {
   width: 10px;
   height: 10px;
 }

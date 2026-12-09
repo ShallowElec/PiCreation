@@ -7,7 +7,7 @@ import { useState } from 'react'
 import type { BackendSummary, ComponentInfo, Contribution } from '@picreation/kernel/shared/api'
 import * as act from '../../actions'
 import { useStore, type Store } from '../../store'
-import { Stat } from '../../ui/labels'
+import { BLOCKED, blockedTip, Chip, Stat, Status } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
 import { EnvRows } from './EnvRows'
 import { bytes, Foot, Group } from './primitives'
@@ -45,21 +45,27 @@ function ComponentRow({ c, others = [] }: { c: ComponentInfo; others?: string[] 
           ? `可更新至 ${c.latest}`
           : c.state === 'failed'
             ? `安装失败：${c.problem ?? ''}`
-            : c.state === 'unavailable'
-              ? `不可用：${c.problem ?? ''}`
-              : c.problem
-                ? `检查失败：${c.problem}`
-                : '未安装'
+            : c.problem
+              ? `检查失败：${c.problem}`
+              : '未安装'
   const size = c.state === 'missing' && !c.problem ? c.size : undefined
   const disk = c.state === 'installed' || c.state === 'update' ? c.disk : undefined
   const remove = () => void act.components.remove(c.id).finally(() => setRemoving(false))
   return (
     <li className={`library-item ${c.state}`}>
       <div className="library-text">
-        <span className="library-name">{c.name}</span>
+        <span className="library-name">
+          {c.name}
+          {c.cuda !== undefined && <Chip>CUDA {c.cuda}</Chip>}
+          {c.state === 'unavailable' && (
+            <Status tone="neutral" tip={blockedTip('unsupported', c.problem)}>
+              {BLOCKED.unsupported}
+            </Status>
+          )}
+        </span>
         <small>{c.purpose}</small>
         {c.licence && <small>{c.licence}</small>}
-        {downloading ? (
+        {c.state === 'unavailable' ? null : downloading ? (
           <Meter value={fraction} progress label="下载中" valueText={`${Math.round(fraction * 100)}%`} />
         ) : (
           <small className={c.state === 'failed' || (c.state === 'missing' && c.problem) ? 'bad' : ''}>{said}</small>
@@ -109,9 +115,14 @@ function ComponentRow({ c, others = [] }: { c: ComponentInfo; others?: string[] 
         )}
         {(c.state === 'installed' || c.state === 'update') &&
           (removing ? (
-            <button className="link bad" onClick={remove}>
-              确认删除
-            </button>
+            <>
+              <button className="link bad" onClick={remove}>
+                确认删除
+              </button>
+              <button className="link quiet-link" onClick={() => setRemoving(false)}>
+                取消
+              </button>
+            </>
           ) : (
             <button className="link quiet-link" onClick={() => (others.length ? setRemoving(true) : remove())}>
               删除

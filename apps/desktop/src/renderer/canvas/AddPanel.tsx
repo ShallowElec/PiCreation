@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type Keyboard
 import * as icon from '../icons'
 import { isEnter } from '../keys'
 import { holdModal } from '../modal'
+import { moveInMenu } from '../popover'
 import { useKeymap, useWhenContext } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import { Chip, Stat } from '../ui/labels'
@@ -297,7 +298,10 @@ export interface MenuEntry {
   drag?: () => void
 }
 
-/** A right-click menu at `at` on the canvas whose size is `room`: it closes as an entry is picked, or on Escape. */
+/**
+ * A right-click menu at `at` on the canvas whose size is `room`: it closes as an entry is picked, or on Escape. ↓ and ↑
+ * reach its entries from the canvas, as it opens without taking the focus.
+ */
 export function ContextMenu({
   label,
   entries,
@@ -314,7 +318,10 @@ export function ContextMenu({
   const ref = useRef<HTMLDivElement>(null)
   useDismiss(ref, close)
   useEffect(() => {
-    const key = (e: globalThis.KeyboardEvent) => e.key === 'Escape' && close()
+    const key = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') close()
+      else if (ref.current && moveInMenu(ref.current, e.key)) e.preventDefault()
+    }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   }, [close])

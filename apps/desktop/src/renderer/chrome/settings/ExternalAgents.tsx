@@ -14,9 +14,11 @@ import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
 import { Close, IconButton } from '../../icons'
 import { isEnter } from '../../keys'
+import { useEscapeBack } from '../../modal'
 import { shell } from '../../shell'
 import type { Store } from '../../store'
 import { toast } from '../../toast'
+import { Switch } from '../../ui/inputs'
 import { Chip } from '../../ui/labels'
 import { PortTaken, useLocalPort } from './LocalConnection'
 import { mcpConfig, type McpClient } from './mcpConfig'
@@ -39,11 +41,6 @@ const CURRENCIES = [
   { value: 'USD', label: 'USD' },
 ]
 
-const ALLOW = [
-  { value: 'on', label: '允许' },
-  { value: 'off', label: '不允许' },
-]
-
 /** What a token may do, a chip each: its tier, its allowance and whether its client may be asked. */
 function Grant({ principal: { scopes, limits } }: { principal: Principal }) {
   const tier = TIERS.find((t) => t.scopes.length === scopes.length && t.scopes.every((s) => scopes.includes(s)))
@@ -58,6 +55,7 @@ function Grant({ principal: { scopes, limits } }: { principal: Principal }) {
 
 export function ExternalAgents({ store }: { store: Store }) {
   const [tokens, setTokens] = useState<Principal[]>([])
+  const [revoking, setRevoking] = useState<string | null>(null)
   const refresh = useCallback(() => void api.devices().then((all) => setTokens(all.filter((p) => p.kind === 'agent')), act.failed), [])
   useEffect(refresh, [refresh])
   return (
@@ -81,9 +79,26 @@ export function ExternalAgents({ store }: { store: Store }) {
                     </span>
                     <When principal={t} now={Date.now()} />
                   </div>
-                  <IconButton label="撤销" small onClick={() => void api.revokeDevice(t.id).then(refresh, act.failed)}>
-                    <Close size={16} />
-                  </IconButton>
+                  {revoking === t.id ? (
+                    <span className="links">
+                      <button
+                        className="link bad"
+                        onClick={() => {
+                          setRevoking(null)
+                          void api.revokeDevice(t.id).then(refresh, act.failed)
+                        }}
+                      >
+                        确认撤销
+                      </button>
+                      <button className="link quiet-link" onClick={() => setRevoking(null)}>
+                        取消
+                      </button>
+                    </span>
+                  ) : (
+                    <IconButton label="撤销" small onClick={() => setRevoking(t.id)}>
+                      <Close size={16} />
+                    </IconButton>
+                  )}
                 </li>
               ))}
             </ul>
@@ -145,7 +160,11 @@ function NewToken({ store, security, made }: { store: Store; security: Shell['se
     setName('')
     setCreated({ name: name.trim(), ...answer })
   }
-  const submit = () => void create().catch(act.failed)
+  // The kernel refuses a token without a name, which would only be said after the native confirmation.
+  const named = name.trim() !== ''
+  const submit = () => {
+    if (named) void create().catch(act.failed)
+  }
 
   return (
     <Group title="新建访问令牌" note="每个 Agent 客户端用一个访问令牌，便于分别撤销。创建前会再次确认。">
@@ -177,10 +196,10 @@ function NewToken({ store, security, made }: { store: Store; security: Shell['se
         </Row>
       )}
       <Row label="客户端确认" note="PiCreation 未打开时在 Agent 客户端中确认；密钥仍只能在此输入。">
-        <Choice value={elicit ? 'on' : 'off'} options={ALLOW} onChange={(v) => setElicit(v === 'on')} />
+        <Switch checked={elicit} label="客户端确认" onChange={setElicit} />
       </Row>
       <Row label="访问令牌" note="创建后只显示一次。">
-        <button className="link" onClick={submit}>
+        <button className="link" disabled={!named} onClick={submit}>
           创建访问令牌
         </button>
       </Row>
@@ -207,6 +226,8 @@ type Client = (typeof CLIENTS)[number]
 function Created({ store, name, token, mcp, onDone }: { store: Store; name: string; token: string; mcp?: McpLaunch; onDone(): void }) {
   const [client, setClient] = useState<Client>(CLIENTS[0])
   const [local] = useLocalPort()
+  // Escape would leave the page and throw away a token shown this once, which stays valid: only 完成 leaves it.
+  useEscapeBack('token-shown', () => toast('访问令牌只显示这一次，复制后点「完成」'))
   return (
     <Group title={`「${name}」的访问令牌`} note="访问令牌只显示这一次，点完成或离开这一页后无法再查看；遗失后撤销它，再新建一个。">
       <Copyable label="访问令牌" text={token} />

@@ -31,8 +31,9 @@ test('every place opens from its icon, and every section of it from its side lis
         const list = page.locator('.place-nav-group')
         const entry = (name: string) =>
           tabbed ? page.getByRole('tab', { name, exact: true }) : list.getByRole('button', { name, exact: true })
+        // As shown: a tab's hidden badge that holds its width for a count to come is not part of its name.
         if (!sections.length) await expect(page.locator('nav')).toHaveCount(0)
-        else await expect(tabbed ? page.getByRole('tab') : list.getByRole('button')).toHaveText(sections)
+        else await expect(tabbed ? page.getByRole('tab') : list.getByRole('button')).toHaveText(sections, { useInnerText: true })
         for (const name of sections) {
           await entry(name).click()
           const shown = tabbed ? page.getByRole('tabpanel', { name }) : page.getByRole('heading', { level: 2, name, exact: true })
@@ -155,6 +156,62 @@ test('a search result chosen keeps the search and its results, so the next is on
   }
 })
 
+test('Escape after a search result was clicked empties the search and stays in settings', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await window.getByRole('button', { name: '页面' }).click()
+    await window.getByRole('button', { name: '设置', exact: true }).click()
+    const place = window.getByRole('region', { name: '设置' })
+    const field = place.getByRole('searchbox', { name: '搜索设置' })
+    await field.fill('星空')
+    await place.getByRole('list', { name: '搜索结果' }).getByRole('button').first().click()
+    await window.keyboard.press('Escape')
+    await expect(field).toHaveValue('')
+    await expect(place.getByRole('list', { name: '搜索结果' })).toHaveCount(0)
+    await expect(place.getByRole('heading', { level: 1, name: '设置' })).toBeVisible()
+    await window.keyboard.press('Escape')
+    await expect(place).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('只看已修改的 on a fresh home says every setting is at its default', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await window.getByRole('button', { name: '页面' }).click()
+    await window.getByRole('button', { name: '设置', exact: true }).click()
+    const place = window.getByRole('region', { name: '设置' })
+    await place.getByRole('button', { name: /^只看已修改的/ }).click()
+    await expect(place.getByText('所有设置都是默认值。')).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
+test('只看已修改的 shows an upstream whose download source was picked, marked 已修改', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await window.getByRole('button', { name: '页面' }).click()
+    await window.getByRole('button', { name: '设置', exact: true }).click()
+    const place = window.getByRole('region', { name: '设置' })
+    await place.locator('.place-nav-group').getByRole('button', { name: '网络', exact: true }).click()
+    const row = place.locator('.pref', { hasText: 'Hugging Face' })
+    await row.getByRole('radio', { name: /^hf-mirror/ }).click()
+    await expect(row.getByText('已修改')).toBeVisible()
+    await place.getByRole('button', { name: /^只看已修改的/ }).click()
+    await expect(place.locator('.only-modified .pref', { hasText: 'Hugging Face' })).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
 test('the switch for share links on the local network, found by search, opens the share card over the canvas', async () => {
   const app = await launch()
   try {
@@ -272,6 +329,27 @@ test('a section scrolled down slides out from where it shows when another is cho
   }
 })
 
+test('on a fresh home, the WebUI the person would run themselves shows 未连接, and says why only once asked to connect', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.getByRole('button', { name: '页面' }).click()
+    await window
+      .locator('.unfold')
+      .getByRole('button', { name: /^引擎与平台/ })
+      .click()
+    const card = window.getByRole('region', { name: '引擎与平台' }).locator('.engine-card', { hasText: 'AUTOMATIC1111' })
+    await expect(card.locator('.ui-status')).toHaveText('未连接')
+    await expect(card).not.toContainText('可运行')
+    await expect(card).not.toContainText('无法连接')
+    await card.getByRole('button', { name: '连接', exact: true }).click()
+    await expect(card.getByLabel('WebUI 地址')).toBeVisible()
+    await expect(card).toContainText('无法连接')
+  } finally {
+    await app.close()
+  }
+})
+
 test('an engine’s card opens its log, and a platform’s card takes a key once the platform does', async () => {
   const app = await launch(undefined, { PICREATION_PLUGIN_DIRS: fileURLToPath(new URL('fixtures/platforms', import.meta.url)) })
   try {
@@ -285,7 +363,7 @@ test('an engine’s card opens its log, and a platform’s card takes a key once
       .click()
     const place = window.getByRole('region', { name: '引擎与平台' })
 
-    const engine = place.locator('.engine-card', { hasText: '演示后端' })
+    const engine = place.locator('.engine-card', { hasText: '演示引擎' })
     await engine.getByRole('button', { name: '日志', exact: true }).click()
     await expect(engine.getByRole('log').locator('.log-line', { hasText: '雾中灯塔' })).toBeVisible()
 

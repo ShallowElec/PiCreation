@@ -32,15 +32,16 @@ export const covered = (): boolean => holds.length > 0
 export const ownsKeys = (name: string): boolean => (holds.findLast((h) => h.above) ?? holds.at(-1))?.name === name
 
 /**
- * While the caller is drawn, Escape is `name`'s and calls `back`: a page a step into a place, such as 添加机器 or a
- * plugin's own page, goes back one level as its ‹ does, before the place goes back to the canvas.
+ * While the caller is drawn, and `on`, Escape is `name`'s and calls `back`: a page a step into a place, such as 添加机器
+ * or a plugin's own page, goes back one level as its ‹ does, before the place goes back to the canvas.
  */
-export function useEscapeBack(name: string, back: () => void): void {
+export function useEscapeBack(name: string, back: () => void, on = true): void {
   const latest = useRef(back)
   useEffect(() => {
     latest.current = back
   })
   useEffect(() => {
+    if (!on) return
     const release = holdModal(name)
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && ownsKeys(name)) latest.current()
@@ -50,5 +51,5 @@ export function useEscapeBack(name: string, back: () => void): void {
       release()
       window.removeEventListener('keydown', key)
     }
-  }, [name])
+  }, [name, on])
 }

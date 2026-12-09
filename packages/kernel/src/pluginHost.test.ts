@@ -416,7 +416,7 @@ export function deactivate() { off = true; report(); log('deactivated') }`
     await expect.poll(() => said, { timeout: 10_000 }).toEqual([JSON.stringify(gpu)])
   })
 
-  it('answers a failed api request with its error and logs it under the plugin, not as an error, which the plugin judges', async () => {
+  it('answers a failed api request with its error, which the plugin judges, and notes it as the kernel’s, not the plugin’s', async () => {
     const lines: string[][] = []
     const source = `export async function activate(context) {
   await context.models.register({ path: 'model.safetensors' }).catch((error) => context.log('answered: ' + error.code + ' ' + error.message))
@@ -431,9 +431,9 @@ export function deactivate() { off = true; report(); log('deactivated') }`
       }),
     )
     await expect
-      .poll(() => lines.filter(([from]) => from === 'test.c'), { timeout: 10_000 })
+      .poll(() => lines.filter(([from, , line]) => from === 'test.c' || line?.includes('failed')), { timeout: 10_000 })
       .toEqual([
-        ['test.c', 'info', 'models.register failed: bad path'],
+        ['kernel', 'info', 'test.c: models.register failed: bad path'],
         ['test.c', 'info', 'answered: invalid bad path'],
       ])
   })

@@ -10,11 +10,25 @@ vi.hoisted(() => {
 })
 
 it('says the server’s disk is low only while it is', async () => {
-  const store = new Store({ runs: [] } as unknown as Session, { state: 'idle' })
+  const store = new Store({ runs: [], principal: { scopes: [] } } as unknown as Session, { state: 'idle' })
   const page = mount(<ServerStatus store={store} />)
   const disk = { free: 1e9, total: 500e9, floor: 25e9 }
   await page.settle(() => store.set({ serverDisk: { ...disk, low: true } }))
   expect(page.text()).toContain('磁盘空间不足')
   await page.settle(() => store.set({ serverDisk: { ...disk, free: 30e9, low: false } }))
   expect(page.text()).toBe('')
+})
+
+it.each([
+  ['owner', ['admin'], { place: 'members', section: 'server' }],
+  ['member', [], null],
+])('the low-disk pill tells the room left, and to the %s opens 成员 › 服务器: %j', async (_, scopes, place) => {
+  const disk = { free: 1e9, total: 500e9, floor: 25e9, low: true }
+  const store = new Store({ runs: [], principal: { scopes } } as unknown as Session, { state: 'idle' })
+  store.set({ serverDisk: disk })
+  const page = mount(<ServerStatus store={store} />)
+  const before = store.state.place
+  expect([...page.tagged('button'), ...page.tagged('span')].some((a) => a['data-tip']?.startsWith('剩余 1.0 GB'))).toBe(true)
+  await page.click('服务器磁盘空间不足')
+  expect(store.state.place).toEqual(place ?? before)
 })

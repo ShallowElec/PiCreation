@@ -5,7 +5,7 @@
  * remote machines on, a model a machine holds says where its copies are, and the bar gets selected models onto one.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type RefObject } from 'react'
-import type { BackendInfo, Contribution } from '@picreation/kernel/shared/api'
+import type { BackendInfo, BackendSummary, Contribution, EnvInfo } from '@picreation/kernel/shared/api'
 import { RESERVE, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { money } from '@picreation/kernel/shared/image'
 import {
@@ -21,10 +21,11 @@ import {
 } from '@picreation/kernel/shared/models'
 import type { LibraryItem, ModelCard, ModelKind, Price } from '@picreation/plugin-api'
 import * as act from '../../actions'
+import { within } from '../../actions/library'
 import { api } from '../../bridge'
-import { Choice, IconMenu, MenuAction } from '../../canvas/controls'
+import { Choice, Chip as MenuChip, IconMenu, MenuAction, MenuItem } from '../../canvas/controls'
 import { MODEL_TYPE, type DraggedModel } from '../../canvas/incoming'
-import { Again, Close, Download, FolderOpen, Globe, Heart, IconButton, Import, Pencil, Trash } from '../../icons'
+import { Again, Check, Close, Download, FolderOpen, Heart, IconButton, Import, Trash, Updates } from '../../icons'
 import { isEnter } from '../../keys'
 import { capabilityName, tierName } from '../../labels'
 import { holdModal, ownsKeys } from '../../modal'
@@ -32,8 +33,9 @@ import { CANVAS, placeAt, type Where } from '../../places/places'
 import { Reveal } from '../Reveal'
 import { useStore, type Store } from '../../store'
 import { SearchField, Switch } from '../../ui/inputs'
-import { Chip, CountBadge, Empty, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
+import { blockedTip, BLOCKED, Chip, CountBadge, Empty, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
+import { engineState, type EngineState } from './Engine'
 import { LibraryRow } from './libraryRow'
 import { MachineChip, RateChip, useMachines } from './Machines'
 import { ModelSiteInfo } from './ModelSiteInfo'
@@ -67,6 +69,102 @@ const STATES: Record<ModelState, { tone: Tone; label: string }> = {
   update: { tone: 'accent', label: '可更新' },
   unrecognised: { tone: 'neutral', label: '未识别' },
 }
+/** The kinds a backend lists among what it runs (`LibraryModel.runsOn`); a text encoder, say, it takes in unlisted. */
+const RUN_KINDS = new Set<ModelKind>(['model', 'video', 'lora', 'vae', 'control'])
+
+/** A backend that runs the library's files: its name, the plugin whose card installs it, and how its engine stands. */
+interface Engine {
+  id: string
+  name: string
+  plugin: string
+  state: EngineState
+}
+
+/** An engine counts once it is on disk; one being installed does not run anything yet. */
+const installed = (e: Engine) => e.state !== 'absent' && e.state !== 'unset' && e.state !== 'installing'
+
+/**
+ * The backends of this machine and of the remote machines that run files, by id, each as its engine stands. A remote
+ * machine's backend is there because its machine set the engine up, so it is installed whether it answers or not.
+ */
+export function enginesOf(backends: BackendSummary[], envs: EnvInfo[]): Names['engines'] {
+  const stateOf = (b: BackendSummary): EngineState => {
+    if (b.machine === undefined)
+      return engineState(
+        b,
+        envs.filter((e) => e.plugin === b.plugin),
+      )
+    return b.ready ? 'ready' : b.starting ? 'starting' : 'failed'
+  }
+  return new Map(backends.filter((b) => !b.cloud).map((b) => [b.id, { id: b.id, name: b.name, plugin: b.plugin, state: stateOf(b) }]))
+}
+
+interface Reach {
+  /** The installed engines that list the file. */
+  runs: Engine[]
+  /** The state the engines give it in place of the library's own. */
+  look?: { tone: Tone; label: string; tip: string }
+  /** For a file nothing installed runs, the engine that would, or `null` where no engine lists it. */
+  install?: Engine | null
+}
+
+/**
+ * How a file of this machine stands with the engines here. A backend lists the files it finds whether or not a build of
+ * its engine is installed, as sd.cpp does, so only an installed one runs it. A file no backend lists, as sd.cpp lists no
+ * LoRA, cannot be told about while some engine is installed; with none installed, nothing runs it.
+ */
+function reach(m: LibraryModel, engines: Names['engines']): Reach {
+  const listed = m.runsOn.map((id) => engines.get(id) ?? { id, name: id, plugin: '', state: 'ready' as const })
+  const runs = listed.filter(installed)
+  if (m.state !== 'ready' || !RUN_KINDS.has(m.kind)) return { runs }
+  const [first] = listed
+  if (first === undefined)
+    return [...engines.values()].some(installed)
+      ? { runs }
+      : { runs, install: null, look: { tone: 'neutral', label: BLOCKED.uninstalled, tip: blockedTip('uninstalled', '没有能用它的引擎') } }
+  if (runs.length === 0) {
+    const why = `需要${listed.map((e) => `「${e.name}」`).join('或')}引擎`
+    return { runs, install: first, look: { tone: 'neutral', label: BLOCKED.uninstalled, tip: blockedTip('uninstalled', why) } }
+  }
+  if (runs.some((e) => e.state === 'ready')) return { runs }
+  const [stopped] = runs as [Engine]
+  const why = `「${stopped.name}」${stopped.state === 'starting' ? '正在启动' : '没有运行'}`
+  return { runs, look: { tone: 'neutral', label: BLOCKED.stopped, tip: blockedTip('stopped', why) } }
+}
+
+/** How a model stands, as its card, its row and its details show it: one state, which the engines here may decide. */
+function standing(m: LibraryModel, engines: Names['engines']): { tone: Tone; label: string; tip?: string } {
+  if (m.source === 'cloud') return { tone: 'ok', label: '云端' }
+  return reach(m, engines).look ?? STATES[m.state]
+}
+
+/** A model's state as a pill, with why in its tip where the state has one. */
+function Standing({ model, engines }: { model: LibraryModel; engines: Names['engines'] }) {
+  const { tone, label, tip } = standing(model, engines)
+  return (
+    <span data-tip={tip}>
+      <Status tone={tone}>{label}</Status>
+    </span>
+  )
+}
+
+/** The orders the kernel sorts the library in; size, last used and added put the most first. */
+const SORTS: Record<ModelSearch['sort'], string> = { name: '名称', size: '大小', used: '最近使用', added: '添加时间' }
+
+/** The settings a model's card may say it works best with, by the names the parameters have in the app. */
+const SETTING_NAMES: Record<string, string> = {
+  steps: '步数',
+  cfg: 'CFG',
+  sampler: '采样器',
+  scheduler: '调度器',
+  seed: '种子',
+  width: '宽',
+  height: '高',
+  shift: '偏移',
+  denoise: '重绘幅度',
+  strength: '权重',
+}
+
 /** The states the grid shows; the unrecognised files fold into a group of their own under it. */
 const SHOWN_STATES: ModelState[] = ['ready', 'partial', 'incomplete', 'downloading', 'identifying', 'update']
 
@@ -88,9 +186,10 @@ const FACET_GROUPS: { facet: Facet; title: string; label(value: string, names: N
   { facet: 'favourite', title: '收藏', label: () => '已收藏' },
 ]
 
-/** The names of the backends and of the model families, by id, and the remote machines. */
+/** The names of the backends and of the model families, by id, the engines that run files, and the remote machines. */
 interface Names {
   backends: ReadonlyMap<string, string>
+  engines: ReadonlyMap<string, Engine>
   families: ReadonlyMap<string, string>
   machines: ReadonlyMap<string, MachineInfo>
 }
@@ -175,19 +274,34 @@ function Location({ model }: { model: LibraryModel }) {
   return <Reveal path={path} tip={tip} small icon={<FolderOpen />} />
 }
 
-/** The backends that run it, or that none does yet. */
-function RunsOn({ model, backends }: { model: LibraryModel; backends: Names['backends'] }) {
-  return model.runsOn.length ? (
-    <>
-      {model.runsOn.map((b) => (
-        <Chip key={b} tone="ok">
-          {backends.get(b) ?? b}
-        </Chip>
-      ))}
-    </>
-  ) : (
-    <Chip>暂无引擎</Chip>
-  )
+/** The platforms or the installed engines that run it, or, where nothing installed can, the way to install an engine. */
+function RunsOn({
+  model,
+  names,
+  onEngines,
+}: {
+  model: LibraryModel
+  names: Pick<Names, 'backends' | 'engines'>
+  onEngines: Pickable['onEngines']
+}) {
+  if (model.source === 'cloud')
+    return model.runsOn.map((b) => (
+      <Chip key={b} tone="ok">
+        {names.backends.get(b) ?? b}
+      </Chip>
+    ))
+  const { runs, install } = reach(model, names.engines)
+  if (install !== undefined)
+    return (
+      <button type="button" className="link" onClick={() => onEngines(install?.plugin)}>
+        {install ? `安装 ${install.name}` : '安装引擎'}
+      </button>
+    )
+  return runs.map((e) => (
+    <Chip key={e.id} tone={e.state === 'ready' ? 'ok' : 'neutral'}>
+      {e.name}
+    </Chip>
+  ))
 }
 
 /** Where its copies are once a remote machine holds one: 本机 and each machine, with how its connection stands. */
@@ -236,6 +350,8 @@ interface Pickable {
   onSelect(): void
   /** Starts dragging the model onto the canvas; absent for one that drafts nothing. */
   onDragStart?: (e: DragEvent) => void
+  /** Opens 引擎与平台, at the card of the plugin given, for a model nothing installed here runs. */
+  onEngines(plugin?: string): void
 }
 
 /** The ring that selects a card or a row, so the keyboard reaches what a click on the card does. */
@@ -259,8 +375,8 @@ const selecting = (onSelect: () => void) => (e: { target: EventTarget }) => {
 }
 
 /** One model as a card: its cover, how it stands, its name and size or price, its chips, and what runs it. */
-export function ModelTile({ model, names, selected, onSelect, onDragStart }: Pickable) {
-  const state = model.source === 'cloud' ? { tone: 'ok' as const, label: '云端' } : STATES[model.state]
+export function ModelTile({ model, names, selected, onSelect, onDragStart, onEngines }: Pickable) {
+  const picture = model.entry?.card.cover
   return (
     <div
       className={`model-cell${selected ? ' selected' : ''}`}
@@ -270,7 +386,9 @@ export function ModelTile({ model, names, selected, onSelect, onDragStart }: Pic
     >
       <div className="ui-card model-card">
         <div className="model-cover" style={{ background: cover(model.entry?.sha256 ?? model.id) }}>
-          <Status tone={state.tone}>{state.label}</Status>
+          {/* The colours stay under it: a picture that does not load, with no words to show, leaves them in sight. */}
+          {picture && <img className="model-cover-picture" src={picture} alt="" loading="lazy" draggable={false} />}
+          <Standing model={model} engines={names.engines} />
           <PickRing model={model} selected={selected} onSelect={onSelect} />
         </div>
         <div className="model-body">
@@ -286,7 +404,7 @@ export function ModelTile({ model, names, selected, onSelect, onDragStart }: Pic
             <Fill model={model} />
             {!fetchable(model) && (
               <>
-                <RunsOn model={model} backends={names.backends} />
+                <RunsOn model={model} names={names} onEngines={onEngines} />
                 <Places model={model} machines={names.machines} />
                 <Location model={model} />
               </>
@@ -299,8 +417,8 @@ export function ModelTile({ model, names, selected, onSelect, onDragStart }: Pic
 }
 
 /** One model as a row of the dense list. */
-function ModelLine({ model, names, selected, onSelect, onDragStart }: Pickable) {
-  const state = STATES[model.state]
+function ModelLine({ model, names, selected, onSelect, onDragStart, onEngines }: Pickable) {
+  const state = standing(model, names.engines)
   return (
     <div
       className={`model-line${selected ? ' selected' : ''}`}
@@ -309,13 +427,13 @@ function ModelLine({ model, names, selected, onSelect, onDragStart }: Pickable) 
       onClick={selecting(onSelect)}
     >
       <PickRing model={model} selected={selected} onSelect={onSelect} />
-      <StatusDot tone={state.tone} label={state.label} />
+      <StatusDot tone={state.tone} label={state.tip ?? state.label} />
       <span className="model-name" title={model.name}>
         {model.name}
       </span>
       <Chips model={model} families={names.families} />
       <span className="model-runs">
-        {model.state === 'partial' ? <Fill model={model} /> : <RunsOn model={model} backends={names.backends} />}
+        {model.state === 'partial' ? <Fill model={model} /> : <RunsOn model={model} names={names} onEngines={onEngines} />}
         <Places model={model} machines={names.machines} />
       </span>
       <span className="ui-mono model-size">{sizeOrPrice(model)}</span>
@@ -324,19 +442,20 @@ function ModelLine({ model, names, selected, onSelect, onDragStart }: Pickable) 
   )
 }
 
-/** The column of facets: chips with how many each would find, and the states with their dots. */
+/**
+ * The column of facets: chips with how many each would find, and the states with their dots. 未识别 is no filter, as
+ * those files are listed in a fold of their own under the results: `onUnrecognised` opens it and brings it into view.
+ */
 export function FacetColumn({
   page,
   facets,
   names,
-  unrecognised,
   onChange,
   onUnrecognised,
 }: {
   page: ModelsPage
   facets: Facets
   names: Names
-  unrecognised: boolean
   onChange(facets: Facets): void
   onUnrecognised(): void
 }) {
@@ -383,7 +502,7 @@ export function FacetColumn({
             </button>
           ))}
           {others > 0 && (
-            <button type="button" aria-expanded={unrecognised} onClick={onUnrecognised}>
+            <button type="button" onClick={onUnrecognised}>
               <StatusDot tone="neutral" />
               未识别
               <span className="model-facet-count">{others}</span>
@@ -432,9 +551,17 @@ export const familyNames = (entries: readonly Contribution[]): Names['families']
     ...entries.flatMap((e) => (e.kind === 'modelFamilies' && e.enabled ? [[e.id, e.data.name] as const] : [])),
   ])
 
-/** The names of the backends and of the families, and the remote machines while they are on. */
+/** The engines that run files, as `enginesOf` finds them in the store. */
+function useEngines(store: Store): Names['engines'] {
+  const backends = useStore(store, (s) => s.backend.backends)
+  const envs = useStore(store, (s) => s.envs)
+  return useMemo(() => enginesOf(backends, envs), [backends, envs])
+}
+
+/** The names of the backends and of the families, the engines, and the remote machines while they are on. */
 function useNames(store: Store): Names {
   const backends = useStore(store, (s) => s.backend.backends)
+  const engines = useEngines(store)
   const { entries } = useStore(store, (s) => s.contributions)
   const { machines } = useMachines(
     store,
@@ -443,10 +570,11 @@ function useNames(store: Store): Names {
   return useMemo(
     () => ({
       backends: new Map(backends.map((b) => [b.id, b.name])),
+      engines,
       families: familyNames(entries),
       machines: new Map((machines?.machines ?? []).map((m) => [m.id, m])),
     }),
-    [backends, entries, machines],
+    [backends, engines, entries, machines],
   )
 }
 
@@ -458,16 +586,20 @@ export function Models({ store }: { store: Store }) {
   const names = useNames(store)
   const [text, setText] = useState('')
   const [facets, setFacets] = useState<Facets>({})
-  const view = useStore(store, (s) => s.modelsView)
+  const [sort, setSort] = useState<ModelSearch['sort']>('name')
+  const view = useStore(store, (s) => s.preferences.modelsView)
   // Each selected model as last seen, so the bar works on the selection itself and not on the page in view.
   const [selected, setSelected] = useState<ReadonlyMap<string, LibraryModel>>(new Map())
   const [checking, setChecking] = useState(false)
   const [unrecognised, setUnrecognised] = useState(false)
+  // Counts the times 未识别 in the column was clicked, each of which brings the fold into view once it has opened.
+  const [revealed, setRevealed] = useState(0)
   const [tries, setTries] = useState(0)
   const [result, setResult] = useState<Result>(null)
   const layout = view === 'grid' ? GRID : LIST
   const listRef = useRef<HTMLDivElement>(null)
   const offeredRef = useRef<HTMLDivElement>(null)
+  const unrecognisedRef = useRef<HTMLElement>(null)
   const total = result && 'page' in result ? result.page.total : 0
   const filtered = text.trim() !== '' || Object.keys(facets).length > 0
   // Nothing in the library: the empty state offers every way in, so the grid does not hold its import card alone.
@@ -476,18 +608,41 @@ export function Models({ store }: { store: Store }) {
   const rows = useWindowRows(listRef, layout, cells)
   const offset = Math.floor((rows.first * rows.columns) / CHUNK) * CHUNK
 
+  const query = useMemo(
+    () => ({ text, facets: { ...facets, state: facets.state?.length ? facets.state : SHOWN_STATES }, sort }),
+    [text, facets, sort],
+  )
+
   // Asked again whenever the library, the backends or the downloads change, as each changes what the query finds.
   useEffect(() => {
     let current = true
-    const state = facets.state?.length ? facets.state : SHOWN_STATES
-    act.models.query({ text, facets: { ...facets, state }, offset, limit: 2 * CHUNK }).then(
+    act.models.query({ ...query, offset, limit: 2 * CHUNK }).then(
       (page) => current && setResult({ page, offset }),
       (error: unknown) => current && setResult({ error: act.reason(error) }),
     )
     return () => {
       current = false
     }
-  }, [text, facets, offset, library, backend, downloads, tries])
+  }, [query, offset, library, backend, downloads, tries])
+
+  // Every model the search finds, not only the pages the window has asked for, as many as the kernel gives at a time.
+  const selectAll = async () => {
+    const all: LibraryModel[] = []
+    try {
+      for (let page: ModelsPage | undefined; !page || (page.models.length > 0 && all.length < page.total);) {
+        page = await act.models.query({ ...query, offset: all.length, limit: 1000 })
+        all.push(...page.models)
+      }
+    } catch (error) {
+      act.failed(error)
+      return
+    }
+    setSelected(new Map(all.map((m) => [m.id, m])))
+  }
+
+  useLayoutEffect(() => {
+    if (revealed) unrecognisedRef.current?.scrollIntoView({ block: 'start' })
+  }, [revealed])
 
   // The selected models on a page that comes in are seen as they are now, a favourite turned on among them too.
   useEffect(() => {
@@ -535,6 +690,7 @@ export function Models({ store }: { store: Store }) {
     setText(place.search)
     setSelected(new Map())
   }, [place])
+  const onEngines = (plugin?: string) => store.set({ place: placeAt('engine', plugin) })
   const startDrag = (m: LibraryModel) => {
     const dragged = draggedOf(m, backend)
     if (!dragged) return undefined
@@ -568,7 +724,7 @@ export function Models({ store }: { store: Store }) {
     if (i === total) return <ImportCell key="import" view={view} />
     const m = at(i)
     if (!m) return <div key={i} className={view === 'grid' ? 'model-cell waiting' : 'model-line waiting'} />
-    const props = { model: m, names, selected: selected.has(m.id), onSelect: () => toggle(m), onDragStart: startDrag(m) }
+    const props = { model: m, names, selected: selected.has(m.id), onSelect: () => toggle(m), onDragStart: startDrag(m), onEngines }
     return view === 'grid' ? <ModelTile key={m.id} {...props} /> : <ModelLine key={m.id} {...props} />
   }
 
@@ -582,8 +738,27 @@ export function Models({ store }: { store: Store }) {
             { value: 'grid', label: '网格' },
             { value: 'list', label: '列表' },
           ]}
-          onChange={(v) => store.set({ modelsView: v as 'grid' | 'list' })}
+          onChange={(v) => act.savePreferences(store, { modelsView: v as 'grid' | 'list' })}
         />
+        <MenuChip label={SORTS[sort]} title="排序">
+          {(close) =>
+            Object.entries(SORTS).map(([value, label]) => (
+              <MenuItem
+                key={value}
+                picked={value === sort}
+                onPick={() => {
+                  close()
+                  setSort(value as ModelSearch['sort'])
+                }}
+              >
+                {label}
+              </MenuItem>
+            ))
+          }
+        </MenuChip>
+        <IconButton label="全选" disabled={total === 0} onClick={() => void selectAll()}>
+          <Check />
+        </IconButton>
         <IconButton label="导入模型文件" onClick={() => void act.models.importPaths('file')}>
           <Import />
         </IconButton>
@@ -599,7 +774,7 @@ export function Models({ store }: { store: Store }) {
               void act.sites.checkUpdates().finally(() => setChecking(false))
             }}
           >
-            <Globe />
+            <Updates />
           </IconButton>
         )}
         {library.busy && <Status tone="info">扫描中</Status>}
@@ -612,9 +787,11 @@ export function Models({ store }: { store: Store }) {
             page={page.page}
             facets={facets}
             names={names}
-            unrecognised={unrecognised}
             onChange={filter}
-            onUnrecognised={() => setUnrecognised(!unrecognised)}
+            onUnrecognised={() => {
+              setUnrecognised(true)
+              setRevealed((n) => n + 1)
+            }}
           />
         )}
         <div className="models-results">
@@ -666,6 +843,7 @@ export function Models({ store }: { store: Store }) {
           )}
           {page && (page.page.facets.state.unrecognised ?? 0) > 0 && (
             <Unrecognised
+              ref={unrecognisedRef}
               store={store}
               text={text}
               families={names.families}
@@ -684,26 +862,48 @@ export function Models({ store }: { store: Store }) {
   )
 }
 
-/** How much of the disk the library takes, in all and by kind. */
+/**
+ * How much the library takes, in all and by kind, out of the disk its downloads go to: against its own total the bar
+ * would always be full.
+ */
 function Disk({ page }: { page: ModelsPage }) {
+  const [disk, setDisk] = useState<{ total: number } | null>(null)
+  useEffect(() => {
+    let gone = false
+    void act.downloads.disk().then((d) => !gone && setDisk(d))
+    return () => {
+      gone = true
+    }
+  }, [])
   const kinds = Object.entries(page.disk.kinds) as [ModelKind, number][]
   const total = kinds.reduce((sum, [, n]) => sum + n, 0)
-  if (!total) return null
+  if (!total || !disk) return null
   const tone = (k: ModelKind): Tone => (k === 'model' ? 'accent' : k === 'video' ? 'video' : k === 'lora' ? 'info' : 'neutral')
   return (
-    <span className="models-disk">
+    <span className="models-disk" data-tip={`下载位置所在磁盘共 ${bytes(disk.total)}`}>
       <Meter
         label="占用"
         valueText={bytes(total)}
-        max={total}
+        max={disk.total}
         segments={kinds.sort(([, a], [, b]) => b - a).map(([k, n]) => ({ value: n, tone: tone(k) }))}
       />
     </span>
   )
 }
 
-/** The model files the backends offer, other than their engines' builds and node packs, which their cards hold. */
-const offeredItems = (b: BackendInfo['backends'][number]) => b.library?.items.filter((i) => i.kind !== 'engine' && i.kind !== 'node') ?? []
+/**
+ * Whether a backend can run on its machine: a build of its engine is installed there, or its plugin recommends one for
+ * that machine's GPU, which it does for none that cannot run there (MOSS's CUDA builds without an NVIDIA GPU).
+ */
+const runsThere = (b: BackendInfo['backends'][number]) =>
+  b.library?.items.some((i) => i.kind === 'engine' && (i.recommended || i.state === 'installed' || i.state === 'update')) ?? false
+
+/**
+ * The model files a backend offers, other than its engine's builds and node packs, which its card holds: none from one
+ * that cannot run on its machine, whose models nothing there could run.
+ */
+const offeredItems = (b: BackendInfo['backends'][number]) =>
+  runsThere(b) ? (b.library?.items.filter((i) => i.kind !== 'engine' && i.kind !== 'node') ?? []) : []
 
 /**
  * An empty library, and the ways in: the models the backends recommend, further down the page; a folder of models
@@ -775,45 +975,47 @@ function SelectionBar({
   onClear(): void
 }) {
   const [confirming, setConfirming] = useState(false)
-  const [files, setFiles] = useState(false)
-  const [details, setDetails] = useState(false)
-  const { updates, folders } = useStore(store, (s) => s.models)
+  const [deleteFiles, setDeleteFiles] = useState(false)
+  const { folders } = useStore(store, (s) => s.models)
   const ids = models.map((m) => m.id)
   const one = models.length === 1 ? models[0] : undefined
   // A platform's model has no file to move, read again or delete; it can only be a favourite.
-  const local = models.filter((m) => m.source !== 'cloud').map((m) => m.id)
+  const files = models.filter((m) => m.source !== 'cloud')
+  const local = files.map((m) => m.id)
+  const cloud = models.length - files.length
+  const own = folders.find((f) => f.own)?.path
+  // Deleting a model the app downloaded deletes its files anyway: the switch would change nothing.
+  const downloaded = own !== undefined && files.every((m) => m.locations.every((p) => within(p, own)))
   const favourite = models.every((m) => m.favourite)
   const into = intoFolders(folders)
   // What a machine can be given: a model the library has an entry for, which a platform's or one downloading has not.
   const movable = models.filter((m) => m.source !== 'cloud' && m.entry)
   return (
     <div className="models-selection">
-      {details && one?.entry && (
+      {one && (
         <div className="ui-card models-details">
-          <ModelSiteInfo model={one.entry} update={updates?.[one.id]} />
-          <CardFields key={one.id} id={one.id} card={one.entry.card} />
-        </div>
-      )}
-      {/* A platform's model has no file to read more of: what the platform says of it is all there is, so it shows at once. */}
-      {one?.source === 'cloud' && (
-        <div className="ui-card models-details">
-          <CloudDetails store={store} model={one} />
+          {one.source === 'cloud' ? <CloudDetails store={store} model={one} /> : <LocalDetails key={one.id} store={store} model={one} />}
         </div>
       )}
       <div className="ui-card models-selection-bar" role="toolbar" aria-label="选中的模型">
         {confirming ? (
           <>
             <span className="models-selection-text">
-              删除选中的 {local.length} 个模型？应用下载的文件会被删除，其他文件夹中的只从模型库移除。
+              {downloaded
+                ? `删除选中的 ${local.length} 个模型？文件会被删除。`
+                : `删除选中的 ${local.length} 个模型？应用下载的文件会被删除，其他文件夹中的只从模型库移除。`}
+              {cloud > 0 && `选中的 ${cloud} 个云端模型不受影响。`}
             </span>
-            <label className="models-switch">
-              <Switch checked={files} label="同时删除原文件" onChange={setFiles} />
-              同时删除原文件
-            </label>
+            {!downloaded && (
+              <label className="models-switch">
+                <Switch checked={deleteFiles} label="同时删除原文件" onChange={setDeleteFiles} />
+                同时删除原文件
+              </label>
+            )}
             <button
               className="link bad"
               onClick={() => {
-                void act.models.remove(local, files)
+                void act.models.remove(files, deleteFiles && !downloaded, own)
                 setConfirming(false)
                 onClear()
               }}
@@ -847,7 +1049,11 @@ function SelectionBar({
                       hint={f.own ? '应用下载' : f.tool}
                       onPick={() => {
                         close()
-                        void act.models.move(local, f.path)
+                        void act.models.move(
+                          files,
+                          f.path,
+                          into.map((i) => i.path),
+                        )
                       }}
                     />
                   ))
@@ -862,11 +1068,6 @@ function SelectionBar({
               <IconMenu label="下载到…" icon={<Download />} menuClass="models-menu">
                 {(close) => <DownloadTo models={movable} machines={machines} close={close} />}
               </IconMenu>
-            )}
-            {one?.entry && (
-              <IconButton label={details ? '收起资料' : '资料'} onClick={() => setDetails(!details)}>
-                <Pencil />
-              </IconButton>
             )}
             <IconButton label="删除" disabled={!local.length} onClick={() => setConfirming(true)}>
               <Trash />
@@ -1030,6 +1231,7 @@ function PlaceMenu({ places, size, close }: { places: Place[]; size?: number; cl
 
 /** The files nothing could name, folded under the grid, each with what the person says it is. */
 function Unrecognised({
+  ref,
   store,
   text,
   families,
@@ -1037,6 +1239,7 @@ function Unrecognised({
   open,
   onToggle,
 }: {
+  ref: RefObject<HTMLElement | null>
   store: Store
   text: string
   families: Names['families']
@@ -1058,7 +1261,7 @@ function Unrecognised({
     }
   }, [open, text, library])
   return (
-    <section className="models-unrecognised">
+    <section ref={ref} className="models-unrecognised">
       <button type="button" className="models-fold" aria-expanded={open} onClick={onToggle}>
         <StatusDot tone="neutral" />
         未识别的文件
@@ -1147,7 +1350,7 @@ function Folders({ store, disk, withFound }: { store: Store; disk: Record<string
                   改位置
                 </button>
               ) : (
-                <button className="link quiet-link" onClick={() => void act.models.forget(f.path)}>
+                <button className="link quiet-link" onClick={() => void act.models.forget(f)}>
                   移除
                 </button>
               )}
@@ -1212,45 +1415,108 @@ export function Offered({ store }: { store: Store }) {
   ))
 }
 
+/** 新建图片: a picture drafted with `model` in the middle of the canvas, as dragging it there does; none for one that drafts nothing. */
+function NewPicture({ store, model }: { store: Store; model: LibraryModel }) {
+  const backend = useStore(store, (s) => s.backend)
+  const dragged = draggedOf(model, backend)
+  if (!dragged) return null
+  return (
+    <button className="pill primary" onClick={() => store.set({ place: CANVAS, draftModel: dragged })}>
+      新建图片
+    </button>
+  )
+}
+
 /**
- * A platform's model: each platform it runs on with what a run costs there at each tier and about how long it takes,
- * what it can do, and the way to its first platform's card.
+ * A platform's model: each platform it runs on with what a run costs there at each tier, about how long it takes, and
+ * the way to that platform's keys and spending; what it can do; and a picture to draft with it.
  */
 function CloudDetails({ store, model }: { store: Store; model: LibraryModel }) {
   const backends = useStore(store, (s) => s.backend.backends)
   const families = familyNames(useStore(store, (s) => s.contributions).entries)
-  const platform = backends.find((b) => b.id === model.runsOn[0])
   return (
-    <div className="models-cloud">
+    <div className="models-about">
       <h3>{model.name}</h3>
-      {model.platforms?.map(({ backend, prices = [], seconds }) => (
-        <span key={backend} className="library-facts">
-          <Stat label="运行于">
-            <Chip tone="info">{backends.find((b) => b.id === backend)?.name ?? backend}</Chip>
-          </Stat>
-          {prices.length ? (
-            prices.map((p) => (
-              <Stat key={`${p.tier} ${p.per}`} label={prices.length > 1 ? `价格（${tierName(p.tier)}）` : '价格'} mono>
-                {pricePer(p)}
-              </Stat>
-            ))
-          ) : (
-            <Stat label="价格">未标价</Stat>
-          )}
-          {seconds !== undefined && (
-            <Stat label="约" mono>
-              {`${Math.max(1, Math.round(seconds))} 秒`}
+      {model.platforms?.map(({ backend, prices = [], seconds }) => {
+        const platform = backends.find((b) => b.id === backend)
+        return (
+          <span key={backend} className="library-facts">
+            <Stat label="运行于">
+              <Chip tone="info">{platform?.name ?? backend}</Chip>
             </Stat>
-          )}
-        </span>
-      ))}
+            {prices.length ? (
+              prices.map((p) => (
+                <Stat key={`${p.tier} ${p.per}`} label={prices.length > 1 ? `价格（${tierName(p.tier)}）` : '价格'} mono>
+                  {pricePer(p)}
+                </Stat>
+              ))
+            ) : (
+              <Stat label="价格">未标价</Stat>
+            )}
+            {seconds !== undefined && (
+              <Stat label="用时" mono>
+                {`约 ${Math.max(1, Math.round(seconds))} 秒`}
+              </Stat>
+            )}
+            {platform && (
+              <button className="link" onClick={() => store.set({ place: placeAt('engine', platform.plugin) })}>
+                查看「{platform.name}」的密钥和花费
+              </button>
+            )}
+          </span>
+        )
+      })}
       <Chips model={model} families={families} />
-      <p className="quiet">拖到画布上即可用它新建一张图。</p>
-      {platform && (
-        <button className="link" onClick={() => store.set({ place: placeAt('engine', platform.plugin) })}>
-          查看「{platform.name}」的密钥和花费
-        </button>
-      )}
+      <NewPicture store={store} model={model} />
+    </div>
+  )
+}
+
+/**
+ * A model file of this machine: how it stands, its size and the engines that run it, where its bytes are, what its site
+ * says of it, and a picture to draft with it; what the person wrote down of it, behind 编辑.
+ */
+function LocalDetails({ store, model }: { store: Store; model: LibraryModel }) {
+  const [editing, setEditing] = useState(false)
+  const updates = useStore(store, (s) => s.models.updates)
+  const backends = useStore(store, (s) => s.backend.backends)
+  const families = familyNames(useStore(store, (s) => s.contributions).entries)
+  const names = { backends: new Map(backends.map((b) => [b.id, b.name])), engines: useEngines(store) }
+  return (
+    <div className="models-about">
+      <span className="models-about-head">
+        <h3>{model.name}</h3>
+        <Standing model={model} engines={names.engines} />
+      </span>
+      <span className="library-facts">
+        <Stat label="大小" mono>
+          {bytes(model.size)}
+        </Stat>
+        <Stat label="运行于">
+          <span className="model-chips">
+            <RunsOn model={model} names={names} onEngines={(plugin) => store.set({ place: placeAt('engine', plugin) })} />
+          </span>
+        </Stat>
+      </span>
+      <ul className="models-files" aria-label="文件">
+        {model.locations.map((path) => (
+          <li key={path}>
+            <span className="path">{path}</span>
+            <Reveal path={path} small icon={<FolderOpen />} />
+          </li>
+        ))}
+      </ul>
+      <Chips model={model} families={families} />
+      {model.entry && <ModelSiteInfo model={model.entry} update={updates?.[model.id]} />}
+      <span className="models-about-actions">
+        <NewPicture store={store} model={model} />
+        {model.entry && (
+          <button className="pill" aria-expanded={editing} onClick={() => setEditing(!editing)}>
+            编辑
+          </button>
+        )}
+      </span>
+      {editing && model.entry && <CardFields id={model.id} card={model.entry.card} />}
     </div>
   )
 }
@@ -1291,7 +1557,7 @@ function CardFields({ id, card }: { id: string; card: ModelCard }) {
         <Row label="推荐设置">
           <span className="library-facts">
             {Object.entries(card.settings).map(([k, v]) => (
-              <Stat key={k} label={k} mono>
+              <Stat key={k} label={SETTING_NAMES[k] ?? k} mono>
                 {v}
               </Stat>
             ))}

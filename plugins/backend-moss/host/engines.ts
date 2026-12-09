@@ -32,11 +32,11 @@ export function variantOf(name: string, os: Os): string | null {
   return `${match[2]}${match[3] ?? ''}${match[4] ?? ''}`
 }
 
-/** `cu13-sm75-system-cuda` in words. */
-export function variantName(variant: string): string {
-  const arch = variant.includes('-sm75') ? '，支持 RTX 20 / GTX 16' : variant.includes('-sm70') ? '，支持 Volta / Turing' : ''
+/** `cu13-sm75-system-cuda` as a chip, `CUDA 13`, and the rest it tells as the chip's tip. */
+export function variantName(variant: string): { name: string; tip: string } {
+  const arch = variant.includes('-sm75') ? '支持 RTX 20 / GTX 16；' : variant.includes('-sm70') ? '支持 Volta / Turing；' : ''
   const runtime = variant.endsWith('-system-cuda') ? '使用本机 CUDA' : '内置 CUDA 运行库'
-  return `CUDA ${variant.slice(2, 4)}${arch}，${runtime}`
+  return { name: `CUDA ${variant.slice(2, 4)}`, tip: `${arch}${runtime}` }
 }
 
 /** Whether tag `a` is a newer version than `b` (`v2.3.0` > `v2.2.1`). */

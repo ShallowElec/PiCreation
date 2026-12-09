@@ -38,9 +38,9 @@ function pointsOf(r: GenerateRequest): SegmentPoint[] {
 /** Runs task `r.task`, one of TASKS, on the first picture in `r.media` (or `r.references`) at the request's size. */
 export async function runTask(r: GenerateRequest): Promise<Made> {
   const source = r.media?.[0] ?? r.references?.[0]
-  if (!source) throw new Error('演示后端没有收到要处理的图片')
+  if (!source) throw new Error('演示引擎没有收到要处理的图片')
   const input = await readSized(source, r.width, r.height)
-  if (!input) throw new Error('演示后端只能读取 PNG 图片')
+  if (!input) throw new Error('演示引擎只能读取 PNG 图片')
   const out = new Uint8Array(input.length)
   const points = r.task === 'segment' ? pointsOf(r) : null
   const radius = Math.min(r.width, r.height) / 8

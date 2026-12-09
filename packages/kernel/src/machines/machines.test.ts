@@ -1358,7 +1358,7 @@ it('tells pages a connected machine with its engine, GPU, disk and models', asyn
   const machine = await added(c)
   await vi.waitFor(() => expect(c.told()?.machines[0]?.state).toEqual({ state: 'connected' }), WAIT)
   const told = c.told()?.machines[0]
-  expect(told).toMatchObject({ id: machine.id, name: '机房', engines: [{ id: `fake@${machine.id}`, name: '演示后端', ready: true }] })
+  expect(told).toMatchObject({ id: machine.id, name: '机房', engines: [{ id: `fake@${machine.id}`, name: '演示引擎', ready: true }] })
   expect(told?.gpus).toEqual(expect.any(Array))
   expect(told?.disk?.size).toBeGreaterThanOrEqual(told?.disk?.free ?? Infinity)
   expect(told?.models).toEqual(expect.any(Number))

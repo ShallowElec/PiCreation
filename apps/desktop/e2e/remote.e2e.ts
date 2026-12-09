@@ -97,6 +97,7 @@ test('revoking a device signs its page out, which leads to pairing again', async
     const { card, page, context } = await pairSecondBrowser(app, browser)
     const device = card.locator('.library-item', { hasText: '测试平板' })
     await device.getByRole('button', { name: '撤销' }).click()
+    await device.getByRole('button', { name: '确认撤销' }).click()
     await expect(device).toHaveCount(0)
     await expect(page.getByRole('alert')).toHaveText(/此设备已退出登录/)
     await page.getByRole('link', { name: '重新登录' }).click()
@@ -188,9 +189,30 @@ test('an agent token made in 外部 Agent is shown once with configs that reach 
     const agent = card.locator('.library-item', { hasText: '测试 Agent' })
     await expect(agent.locator('.ui-chip', { hasText: '可编辑' })).toBeVisible()
     await agent.getByRole('button', { name: '撤销' }).click()
+    await agent.getByRole('button', { name: '确认撤销' }).click()
     await expect(agent).toHaveCount(0)
     expect(initializeOverStdio(stdio).error?.message).toContain('401')
     expect(await initializeOverHttp(http)).toBe(401)
+  } finally {
+    await app.close()
+  }
+})
+
+test('Escape on the page of a token just made keeps the token on screen, which only 完成 leaves', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    const card = await openExternalAgents(window)
+    await card.getByLabel('令牌名称').fill('测试 Agent')
+    await answerDialogs(app, 0)
+    await card.getByRole('button', { name: '创建访问令牌' }).click()
+    const token = card.locator('.pref', { hasText: '访问令牌' }).locator('.mcp-config').first()
+    await expect(token).toBeVisible()
+    await window.keyboard.press('Escape')
+    await expect(token).toBeVisible()
+    await card.getByRole('button', { name: '完成' }).click()
+    await expect(card.locator('.mcp-config')).toHaveCount(0)
   } finally {
     await app.close()
   }

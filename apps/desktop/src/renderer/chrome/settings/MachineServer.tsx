@@ -10,8 +10,10 @@ import type { Servers } from '../../../shared/shell'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
-import { Download, Globe, IconButton, Import, People } from '../../icons'
+import { Copy, Download, Globe, IconButton, Import, People } from '../../icons'
 import { servers } from '../../shell'
+import { toast } from '../../toast'
+import { Switch } from '../../ui/inputs'
 import { Chip, Stat, Status, Unavailable, type Tone } from '../../ui/labels'
 import { SegmentedProgress } from '../../ui/meters'
 import { Problem } from './Machines'
@@ -189,8 +191,11 @@ function OpenToPeople({
   const [error, setError] = useState<string | null>(null)
   const [opened, setOpened] = useState<ServerOpened | null>(null)
   const [signedIn, setSignedIn] = useState<string | null>(null)
+  // A billed machine's server shuts it down by its billing as it is now, which cannot change after: the person says so first.
+  const [accepted, setAccepted] = useState(!m.billed)
   const tls: ServerTls | null =
     mode !== 'platform' ? { mode } : /^https:\/\/\S+$/.test(publicUrl.trim()) ? { mode, publicUrl: publicUrl.trim() } : null
+  const why = !tls ? '填写以 https:// 开头的平台地址后才能开放。' : !accepted ? '确认计费设置后才能开放。' : null
   const open = (tls: ServerTls) => {
     reset()
     setBusy(true)
@@ -236,22 +241,32 @@ function OpenToPeople({
           : mode === 'platform'
             ? `平台把这个 HTTPS 地址转到机器的 ${port} 端口。`
             : '只有能用 SSH 登录这台机器的人能访问。'}
-        {!m.billed
-          ? '这台机器不计费：服务器不会让它关机。'
-          : m.idleShutdown
-            ? '计费机器：服务器按当前上限和空闲时间自动关机，开放后不可更改。'
-            : '计费机器：服务器到上限时自动关机，开放后不可更改。'}
+        {!m.billed && '这台机器不计费：服务器不会让它关机。'}
       </p>
+      {m.billed && (
+        <div className="machine-lock">
+          <p>
+            {m.idleShutdown
+              ? '服务器按现在的花费上限和空闲关机设置自动关机。开放后，这些设置不能再改。'
+              : '服务器到花费上限时自动关机。开放后，计费设置不能再改。'}
+          </p>
+          <label className="add-confirm">
+            <Switch checked={accepted} label="开放后不再更改计费设置" disabled={busy} onChange={setAccepted} />
+            开放后不再更改计费设置
+          </label>
+        </div>
+      )}
       {(busy || error) && <Progress steps={steps} order={['bundle', 'start']} />}
       <Problem text={error} />
       <div className="add-actions">
         <button className="pill" disabled={busy} onClick={onClose}>
           取消
         </button>
-        <button className="pill primary" disabled={busy || !tls} onClick={() => tls && open(tls)}>
+        <button className="pill primary" disabled={busy || !!why} onClick={() => tls && open(tls)}>
           {error ? '重试' : '开放'}
         </button>
       </div>
+      {why && <p className="quiet">{why}</p>}
     </div>
   )
 }
@@ -287,9 +302,18 @@ function Opened({ opened, signedIn, error, onClose }: SignIn & { onClose(): void
       </span>
       <Problem text={error} />
       {!signedIn && (
-        <Stat label="所有者的邀请" mono>
-          <pre className="ui-mono">{opened.invite}</pre>
-        </Stat>
+        <span className="machine-invite">
+          <Stat label="所有者的邀请" mono>
+            <pre className="ui-mono">{opened.invite}</pre>
+          </Stat>
+          <IconButton
+            label="复制邀请"
+            small
+            onClick={() => void navigator.clipboard.writeText(opened.invite).then(() => toast('已复制邀请'), act.failed)}
+          >
+            <Copy />
+          </IconButton>
+        </span>
       )}
       <div className="add-actions">
         <button className="pill" onClick={onClose}>

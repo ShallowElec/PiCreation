@@ -48,6 +48,12 @@ button:disabled {
   opacity: 0.4;
 }
 
+/* The app's links look the same whether they are buttons or anchors: an anchor's underline would set it apart. Where a
+   part underlines its links, it does so on hover. */
+a.link {
+  text-decoration: none;
+}
+
 :focus-visible {
   outline: 1.5px solid var(--sr-star);
   outline-offset: 2px;
@@ -665,6 +671,14 @@ button:disabled {
   overflow-y: auto;
 }
 
+/* A line between a menu's groups of rows (cardActions.tsx). */
+.menu hr {
+  align-self: stretch;
+  margin: 4px 0;
+  border: none;
+  border-top: 1px solid var(--sr-field);
+}
+
 .menu-item {
   display: flex;
   align-items: baseline;
@@ -870,6 +884,16 @@ button:disabled {
   display: flex;
   gap: 6px;
   margin-left: auto;
+}
+
+/* A short upright line that sets the bar's 删除 apart from what it does to keep the pictures (SelectionBar.tsx). */
+.bar-actions hr {
+  align-self: center;
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  border: none;
+  background: var(--sr-field);
 }
 
 /* Whether the recipe can run here: 就绪 stays quiet, what it lacks is warm. */
@@ -1886,10 +1910,24 @@ input.number {
   gap: 12px;
 }
 
+/* A value to give the extension and the button that copies it. */
+.extension-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.site-address-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
 .site-finder .site-address {
   box-sizing: border-box;
-  width: 100%;
-  margin-bottom: 6px;
+  flex: 1;
+  min-width: 0;
   padding: 7px 10px;
   border: 0;
   border-radius: 8px;
@@ -2076,8 +2114,11 @@ input.number {
 }
 
 .log-filters {
-  justify-content: space-between;
   gap: 12px;
+}
+
+.log-end {
+  margin-left: auto;
 }
 
 .log-list {
@@ -2155,7 +2196,7 @@ input.number {
   z-index: 90;
 }
 
-/* Over a selected card at the bottom, they show at the top instead (Corners.tsx). */
+/* Over a selected card, the Agent's receipt or a view's bar at the bottom, they show at the top instead (Corners.tsx). */
 .toasts.top {
   top: 64px;
   bottom: auto;
@@ -2174,6 +2215,8 @@ input.number {
   box-shadow: var(--sr-float);
   font-size: 12.5px;
   animation: toast-in 360ms var(--sr-drift);
+  /* Each toast takes the pointer, which stops its time while it rests there; the gaps between them do not. */
+  pointer-events: auto;
 }
 
 /* A failure's own words, under its sentence: selectable, and broken anywhere, as a path has no spaces. */
@@ -2184,17 +2227,20 @@ input.number {
   font-size: 11.5px;
   overflow-wrap: anywhere;
   user-select: text;
-  pointer-events: auto;
 }
 
-/* A toast's one action, such as 撤销: the only part of a toast that takes the pointer. */
+/* A toast's one action, such as 撤销. */
 .toasts button {
   margin-left: 12px;
-  pointer-events: auto;
 }
 
+/* At the end of the row, and 14px clear of the action before it, which its wider hit area would otherwise cover. */
 .toasts .icon-button {
   margin-left: auto;
+}
+
+.toasts p > :has(+ .icon-button) {
+  margin-right: 14px;
 }
 
 @keyframes toast-in {
@@ -2395,6 +2441,17 @@ input.number {
   height: 104px;
   padding: 12px;
   box-sizing: border-box;
+  /* Its own stacking context, so the cover picture can sit under the state and the ring and over the colours. */
+  isolation: isolate;
+}
+
+.model-cover-picture {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .model-cover .ui-status {
@@ -2534,9 +2591,12 @@ input.number {
   inset: auto;
 }
 
+/* Two lines of chips fit a row's height, which hold every platform and what a model can make, cut off only past that. */
 .model-line .model-chips,
 .model-line .model-runs {
-  flex-wrap: nowrap;
+  align-content: center;
+  gap: 4px;
+  max-height: 44px;
   overflow: hidden;
   margin: 0;
 }
@@ -2601,7 +2661,7 @@ input.number {
   align-items: center;
   gap: 8px 12px;
   padding: 8px 12px 8px 18px;
-  background: oklch(0.22 0.008 64 / 0.96);
+  background: var(--sr-pop);
   box-shadow: var(--sr-float);
 }
 
@@ -2636,29 +2696,60 @@ input.number {
   font-size: 13px;
 }
 
-.models-cloud {
+.models-about {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 12px;
 }
 
-.models-cloud h3 {
+.models-about h3 {
   margin: 0;
   font-size: 15px;
   font-weight: 500;
 }
 
+.models-about-head,
+.models-about-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.models-files {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.models-files li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.models-files .path {
+  overflow-wrap: anywhere;
+}
+
+/* Opaque, as the rows scrolling under it would show through and be read as its own. */
 .models-selection .models-details {
   max-height: 50vh;
   overflow: auto;
   padding: 16px 20px;
-  background: oklch(0.22 0.008 64 / 0.96);
+  background: var(--sr-pop);
   box-shadow: var(--sr-float);
 }
 
 .models-unrecognised {
   margin-top: 28px;
+  /* Brought into view by 未识别 in the facets: below the place's heading, which stays over the page (as .place-nav). */
+  scroll-margin-top: 124px;
 }
 
 .models-fold {
@@ -2831,6 +2922,12 @@ input.number {
   font: inherit;
 }
 
+.place-back svg {
+  width: 16px;
+  height: 16px;
+  vertical-align: -3px;
+}
+
 .place-main {
   display: grid;
   grid-template-columns: var(--nav) minmax(0, var(--measure));
@@ -2939,10 +3036,11 @@ input.number {
 }
 
 /* 只看已修改的: every section with a change, one after another, showing only the rows that differ from their default
-   and the groups that hold one. */
+   and the groups that hold one; the sections' own filters and sentences give way, not the filter's own sentence that
+   nothing differs. */
 .only-modified .pref:not([data-modified]),
 .only-modified .settings-group:not(:has(.pref[data-modified])),
-.only-modified :is(.keys-filter, .library-foot, .settings-text) {
+.only-modified .settings-page :is(.keys-filter, .provider-filter, .library-foot, .settings-text) {
   display: none;
 }
 
@@ -3304,6 +3402,9 @@ input.number {
 }
 
 .downloads-disk {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   width: 200px;
 }
 
@@ -3330,9 +3431,13 @@ input.number {
 }
 
 .download-thumb {
+  display: grid;
+  place-items: center;
   width: 64px;
   height: 64px;
   border-radius: 10px;
+  background: var(--sr-s2);
+  color: var(--sr-t3);
 }
 
 .download-main {
@@ -3675,29 +3780,20 @@ input.number {
 }
 
 .engine-install {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 44px;
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: baseline;
+  gap: 10px;
   margin-top: auto;
-  padding: 0 14px;
-  border-radius: 12px;
-  background: oklch(0.975 0.014 85 / 0.14);
-  color: var(--sr-t1);
-  font-size: 14px;
-  transition: background var(--sr-quick);
-}
-
-.engine-install:hover {
-  background: oklch(0.975 0.014 85 / 0.2);
 }
 
 .engine-install + .engine-actions {
   margin-top: 0;
 }
 
+/* The download's size, beside 安装 on the pill's own colour, a step quieter. */
 .engine-install .ui-mono {
-  color: var(--sr-t3);
+  opacity: 0.7;
   font-size: 12px;
 }
 
@@ -3713,14 +3809,6 @@ input.number {
   flex-direction: column;
   gap: 8px;
   height: 320px;
-}
-
-.engine-log select {
-  padding: 6px 10px;
-  border: 0;
-  border-radius: 8px;
-  outline: none;
-  background: var(--sr-s2);
 }
 
 .engine-log .log-head h3 {
@@ -3744,7 +3832,15 @@ input.number {
   gap: 8px;
 }
 
+.platform-key-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
 .platform-key-field input {
+  flex: 1;
+  min-width: 0;
   padding: 10px 14px;
   border: 0;
   border-radius: 12px;
@@ -3919,6 +4015,28 @@ input.number {
   color: var(--sr-t2);
   font-size: 13px;
   line-height: 1.6;
+}
+
+/* What opening a billed machine to several people fixes for good, said in the warning tone with its confirmation. */
+.machine-lock {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--sr-warn-soft);
+  color: var(--sr-warn);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.machine-lock p {
+  margin: 0;
+}
+
+.machine-invite {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
 }
 
 .machine-add {
@@ -4471,22 +4589,9 @@ input.number {
   gap: 8px;
 }
 
-/* 插件: its tabs under the place's heading, then the tab's lists. */
-.plugins-place [role='tabpanel'] > .settings-group:first-child {
+/* 插件: its tabs under the place's heading, then the tab's lists, under the search of 已安装 there. */
+.plugins-place [role='tabpanel'] > :is(.settings-group, .ui-search):first-child {
   margin-top: 20px;
-}
-
-/* A page inside 插件 goes back to the lists from its top left, above its heading. */
-.place-up {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-bottom: 18px;
-}
-
-.place-up svg {
-  width: 16px;
-  height: 16px;
 }
 
 /* A plugin's page: its name with its state and version as chips, why it does not run as it should and what can be done
@@ -4578,6 +4683,14 @@ input.number {
   align-items: center;
   justify-content: flex-end;
   gap: 6px;
+}
+
+/* What the pointer does is words, not keys: each on a line of its own, so two never read as one. */
+.key-gesture {
+  flex-basis: 100%;
+  color: var(--sr-t2);
+  font-size: 13px;
+  text-align: right;
 }
 
 .keycaps kbd {
@@ -6814,6 +6927,15 @@ button.first-run-row {
   background: var(--sr-star);
   color: oklch(0.15 0.01 60);
   box-shadow: 0 0 24px oklch(0.975 0.014 85 / 0.35);
+  transition:
+    background var(--sr-quick),
+    box-shadow var(--sr-quick);
+}
+
+/* Its own hover, as `.pill:hover` above would turn it grey: it glows brighter, as the primary icon button does. */
+.pill.primary:hover:not(:disabled, .unavailable) {
+  background: var(--sr-star);
+  box-shadow: 0 0 34px oklch(0.975 0.014 85 / 0.55);
 }
 
 /* ---- getting pictures out: the export, contact sheet and share card ---- */

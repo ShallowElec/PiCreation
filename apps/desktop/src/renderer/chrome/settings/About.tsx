@@ -5,7 +5,7 @@ import { Choice } from '../../canvas/controls'
 import type { Shell } from '../../../shared/shell'
 import { shell } from '../../shell'
 import { useStore, type Store } from '../../store'
-import { Unavailable, Stat } from '../../ui/labels'
+import { BLOCKED, blockedTip, Unavailable, Stat, Status } from '../../ui/labels'
 import { Switch } from '../../ui/inputs'
 import { Meter } from '../../ui/meters'
 import { Group, Row, Setting, usePreferences } from './primitives'
@@ -41,7 +41,7 @@ export function About({ store }: { store: Store }) {
             label="更新状态"
             note={
               updates.state === 'unsupported'
-                ? '从源代码运行时不支持自动更新。'
+                ? undefined
                 : updates.state === 'ready' && updates.rollback
                   ? '重新启动时先把项目转换成这个版本的格式，再安装；直接退出则不会回退。'
                   : '更新在后台下载；下载完成后可随时重新启动以安装，否则将在下次退出时安装。'
@@ -114,7 +114,11 @@ function UpdateStatus({ store, shell }: { store: Store; shell: Shell }) {
   )
   switch (updates.state) {
     case 'unsupported':
-      return <span className="quiet">不可用</span>
+      return (
+        <Status tone="neutral" tip={blockedTip('unsupported', '从源代码运行时不能自动更新')}>
+          {BLOCKED.unsupported}
+        </Status>
+      )
     case 'idle':
       return check
     case 'checking':

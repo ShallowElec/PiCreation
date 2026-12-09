@@ -1,14 +1,14 @@
 /**
  * The app's log, opened from the row of icons in the corner, or from an engine's card with `source` its plugin: what
- * the engines and plugins say and what the kernel notes, newest last. It follows new lines while the list is scrolled
+ * the engines and plugins say and what the kernel warns of, newest last. It follows new lines while the list is scrolled
  * to its end, and opening it marks the warnings and errors seen.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { LogEntry } from '@picreation/kernel/shared/api'
 import { api } from '../bridge'
 import * as act from '../actions'
-import { Choice } from '../canvas/controls'
-import { Copy, IconButton } from '../icons'
+import { Chip, Choice, MenuItem } from '../canvas/controls'
+import { ChevronDown, Copy, IconButton } from '../icons'
 import { MOD } from '../labels'
 import { Reveal } from './Reveal'
 import { SettingsText } from './settings/sections'
@@ -36,7 +36,8 @@ export function LogPanel({ store, source: only = '' }: { store: Store; source?: 
   const [levels, setLevels] = useState<Levels>('all')
   const [source, setSource] = useState(only)
   const list = useRef<HTMLDivElement>(null)
-  const atEnd = useRef(true)
+  // Whether the list follows new lines; scrolled up, it stays put and offers the way back down.
+  const [atEnd, setAtEnd] = useState(true)
   const stopCopyByHand = useRef<() => void>(undefined)
   useEffect(() => () => stopCopyByHand.current?.(), [])
 
@@ -67,24 +68,28 @@ export function LogPanel({ store, source: only = '' }: { store: Store; source?: 
   }, [])
 
   const nameOf = (id: string) => (id === 'kernel' ? 'PiCreation' : (plugins.find((p) => p.id === id)?.name ?? id))
+  // PiCreation's own notes, such as a plugin started, are in English for the log's file; a page shows what the engines
+  // say, and what went wrong.
+  const told = entries.filter((e) => e.source !== 'kernel' || e.level !== 'info')
   // The one it was opened for is a choice before it has said anything, so the filter shows what it is set to.
-  const sources = [...new Set([...(only ? [only] : []), ...entries.map((e) => e.source)])]
-  const shown = entries.filter((e) => shows(levels, e) && (!source || e.source === source))
+  const sources = [...new Set([...(only ? [only] : []), ...told.map((e) => e.source)])]
+  const shown = told.filter((e) => shows(levels, e) && (!source || e.source === source))
 
   useLayoutEffect(() => {
     const el = list.current
-    if (el && atEnd.current) el.scrollTop = el.scrollHeight
-  }, [shown.length, levels, source])
+    if (el && atEnd) el.scrollTop = el.scrollHeight
+  }, [shown.length, levels, source, atEnd])
 
-  const copyAll = async () => {
-    const text = entries.map((e) => `${clock(e.time)} ${e.level.toUpperCase()} [${nameOf(e.source)}] ${e.message}`).join('\n')
+  // What the list shows, by the filters set: what the person sees is what they mean to copy.
+  const copyShown = async () => {
+    const text = shown.map((e) => `${clock(e.time)} ${e.level.toUpperCase()} [${nameOf(e.source)}] ${e.message}`).join('\n')
     try {
       await navigator.clipboard.writeText(text)
-      toast(`已复制 ${entries.length} 条日志`)
+      toast(`已复制 ${shown.length} 条日志`)
     } catch {
       // A page served over plain HTTP to another machine has no clipboard access, but a copy the user starts may still
-      // fill it. The list is selected to show what Ctrl+C acts on; the copy then carries `text`, not the filtered,
-      // unlabelled lines the list renders.
+      // fill it. The list is selected to show what Ctrl+C acts on; the copy then carries `text`, not the unlabelled
+      // lines the list renders.
       const el = list.current
       const selection = getSelection()
       if (el && selection) {
@@ -104,7 +109,7 @@ export function LogPanel({ store, source: only = '' }: { store: Store; source?: 
           stopCopyByHand.current = undefined
         }
       }
-      toast(`无法写入剪贴板，请按 ${MOD}C 复制全部 ${entries.length} 条日志`, 8000)
+      toast(`无法写入剪贴板，请按 ${MOD}C 复制这 ${shown.length} 条日志`, 8000)
     }
   }
 
@@ -112,7 +117,7 @@ export function LogPanel({ store, source: only = '' }: { store: Store; source?: 
     <>
       <div className="log-head">
         <h3>引擎日志</h3>
-        <IconButton label="复制全部" small onClick={() => void copyAll()}>
+        <IconButton label={`复制 ${shown.length} 条`} small disabled={shown.length === 0} onClick={() => void copyShown()}>
           <Copy />
         </IconButton>
         {file && <Reveal path={file} label="在文件夹中显示日志" small />}
@@ -123,10 +128,10 @@ export function LogPanel({ store, source: only = '' }: { store: Store; source?: 
         role="log"
         onScroll={(e) => {
           const el = e.currentTarget
-          atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < END_SLACK
+          setAtEnd(el.scrollHeight - el.scrollTop - el.clientHeight < END_SLACK)
         }}
       >
-        {shown.length === 0 && <p className="quiet">{entries.length ? '没有符合条件的日志' : '暂无日志'}</p>}
+        {shown.length === 0 && <p className="quiet">{told.length ? '没有符合条件的日志' : '暂无日志'}</p>}
         {shown.map((e) => (
           <div key={e.seq} className={`log-line ${e.level}`}>
             <time>{clock(e.time)}</time>
@@ -143,14 +148,28 @@ export function LogPanel({ store, source: only = '' }: { store: Store; source?: 
       {/* Under the list, by the row it unfolds from: the panel grows upward, so the filters stay under the pointer. */}
       <div className="log-filters">
         <Choice value={levels} options={LEVELS} onChange={(v) => setLevels(v as Levels)} />
-        <select aria-label="来源" value={source} onChange={(e) => setSource(e.target.value)}>
-          <option value="">全部来源</option>
-          {sources.map((s) => (
-            <option key={s} value={s}>
-              {nameOf(s)}
-            </option>
-          ))}
-        </select>
+        <Chip label={source ? nameOf(source) : '全部来源'} title="来源">
+          {(close) =>
+            ['', ...sources].map((s) => (
+              <MenuItem
+                key={s}
+                picked={s === source}
+                onPick={() => {
+                  setSource(s)
+                  close()
+                }}
+              >
+                {s ? nameOf(s) : '全部来源'}
+              </MenuItem>
+            ))
+          }
+        </Chip>
+        {!atEnd && (
+          <button className="link log-end" onClick={() => setAtEnd(true)}>
+            <ChevronDown />
+            回到底部
+          </button>
+        )}
       </div>
     </>
   )

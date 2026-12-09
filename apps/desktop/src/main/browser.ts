@@ -19,7 +19,7 @@ import type { Calls } from '@picreation/kernel/shared/api'
 import { onHosts, type SiteAnswer, type SiteOffer, type SiteShellRule } from '@picreation/kernel/shared/sites'
 import { siteChannels, type SiteNote } from '../shared/site'
 import { siteBarChannels, type SiteBarState, type SiteNavigation } from '../shared/siteBar'
-import { menuOf, navKey, pickOf, typedAddress } from './siteControls'
+import { menuOf, navKey, pickOf, typedAddress, windowTitle } from './siteControls'
 import { capturedDownload, cookieHeader, listedFile, mayNavigate, mayRedirect, windowAnswer } from './siteGuard'
 
 /** The kernel calls the browser makes. */
@@ -313,7 +313,7 @@ export function siteBrowser(kernel: SiteKernel) {
     bar.webContents.on('did-finish-load', tell)
     contents.on('did-start-loading', tell)
     contents.on('did-stop-loading', tell)
-    const title = () => window.setTitle(contents.getTitle() ? `${contents.getTitle()} — ${entry.rule.name}` : entry.rule.name)
+    const title = () => window.setTitle(windowTitle(contents.getTitle(), entry.rule.name))
     contents.on('page-title-updated', title)
     // A page that does not load, such as when offline, would leave the window empty: a dialog says why and can try again.
     let failing = false

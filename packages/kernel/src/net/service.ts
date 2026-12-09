@@ -125,6 +125,12 @@ const CONFIRM_TIMEOUT = 5000
 /** The origin's entry in a status, under its UI name. */
 const ORIGIN = { id: 'origin', name: '官方' }
 
+/** A download under way, as the status names its source: its first URL's most specific upstream, and that source's id. */
+interface Using {
+  upstream: string | undefined
+  source?: string | undefined
+}
+
 /** What a process takes from a mirror: files, a package index (`--index-url`), or variables that cover every URL. */
 type Use = 'file' | 'index' | 'env'
 
@@ -143,6 +149,8 @@ export class Net {
   /** The rules last read, for a status that must answer at once. */
   #rules: MirrorRules | undefined
   #announcing = false
+  /** The downloads under way, each with its upstream and the source it comes from once one has delivered. */
+  readonly #using = new Set<Using>()
   /** Asked for while a telling was under way, so the rules it reads may already be old. */
   #again = false
 
@@ -194,17 +202,29 @@ export class Net {
         route.report(sample)
       },
     }
+    // The source 当前 names for the upstream while this runs, as the download's row names it (`Progress.source`).
+    const using: Using = { upstream: upstreamsOf(request.urls[0]!, this.#rules!)[0]?.id }
+    this.#using.add(using)
     let meter: { at: number; bytes: number } | undefined
     let bytesPerSecond: number | undefined
+    let first: number | undefined
     const received = (bytes: number, total = request.size) => {
       const now = this.#now()
-      if (!meter) meter = { at: now, bytes }
+      first ??= bytes
+      // Metered from the first byte fetched: what was on disk already is told at once, and the time to connect after
+      // it is no measure of the speed.
+      if (!meter || meter.bytes === first) meter = { at: now, bytes }
       else if (now - meter.at >= SPEED_MS) {
         bytesPerSecond = ((bytes - meter.bytes) * 1000) / (now - meter.at)
         meter = { at: now, bytes }
       }
       const at = leading()
       const via = at && candidates.get(at)?.mirror?.name
+      const source = at && (candidates.get(at)?.mirror?.id ?? ORIGIN.id)
+      if (source !== using.source) {
+        using.source = source
+        this.#announce()
+      }
       progress({
         bytes,
         ...(total !== undefined ? { total } : {}),
@@ -224,7 +244,10 @@ export class Net {
       signal,
       received,
       { ...options, route: tracked, throttle: (bytes) => this.#throttle(bytes) },
-    )
+    ).finally(() => {
+      this.#using.delete(using)
+      if (using.source) this.#announce()
+    })
     const mirror = candidates.get(served)?.mirror
     return { url: served.url, ...(mirror ? { mirror } : {}) }
   }
@@ -407,7 +430,10 @@ export class Net {
     return [...new Set(urls.filter((url) => url !== undefined).map(back))]
   }
 
-  /** Each upstream as the settings show it: the source a download starts on now, and how each source is doing. */
+  /**
+   * Each upstream as the settings show it: the source a download under way comes from, else the one a download starts
+   * on now, and how each source is doing.
+   */
   status(): UpstreamStatus[] {
     const rules = this.#rules
     if (!rules) return []
@@ -416,13 +442,18 @@ export class Net {
       return {
         id: upstream.id,
         name: upstream.name,
-        current: this.#leading(chain, rules),
+        current: this.#coming(upstream.id) ?? this.#leading(chain, rules),
         sources: [
           { ...ORIGIN, ...this.#reading(originOf(upstream)) },
           ...this.#eligible(chain, rules, 'file').map((m) => ({ id: m.id, name: m.name, ...this.#reading(m.id) })),
         ],
       }
     })
+  }
+
+  /** The source, by status id, the first download under way from `upstream` comes from, once one has delivered. */
+  #coming(upstream: string): string | undefined {
+    return [...this.#using].find((u) => u.upstream === upstream && u.source)?.source
   }
 
   /** Measures every upstream's origin and mirrors on its probe file again, as the user asks, then tells the status. */

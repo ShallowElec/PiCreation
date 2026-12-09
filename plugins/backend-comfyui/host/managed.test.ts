@@ -382,7 +382,11 @@ describe.skipIf(process.platform === 'win32')('a managed ComfyUI', () => {
     library.models = []
     const backend = backendOn(managed)
     await backend.refresh()
-    expect(backend.catalog()).toMatchObject({ ready: false, problem: expect.stringContaining('ComfyUI 里没有模型') as unknown })
+    expect(backend.catalog()).toMatchObject({
+      ready: false,
+      problem: expect.stringContaining('ComfyUI 里没有模型') as unknown,
+      noModels: true,
+    })
     library.models = [await checkpoint('turbo.safetensors')]
     await backend.refresh()
     expect(backend.catalog()).toMatchObject({ ready: true, models: [{ id: 'turbo.safetensors' }] })
@@ -400,6 +404,8 @@ describe.skipIf(process.platform === 'win32')('a managed ComfyUI', () => {
     expect(managed.state().items[0]).toMatchObject({ problem: 'ComfyUI 已退出（信号 SIGKILL）' })
     await backend.refresh()
     expect(backend.catalog()).toMatchObject({ ready: false, problem: expect.stringContaining('ComfyUI 已退出（信号 SIGKILL）') as unknown })
+    // It lists no model only because it is down, which the card must not take for an engine without models.
+    expect(backend.catalog().noModels).toBeUndefined()
     later(30_000)
     await backend.refresh()
     expect(backend.catalog().ready).toBe(true)
@@ -615,7 +621,8 @@ describe.skipIf(process.platform === 'win32')('a managed ComfyUI on the preview 
     expect(managed.state().items.find((i) => i.id === PREVIEW)).toMatchObject({
       state: 'installed',
       active: true,
-      note: `预览版 ${LATEST_TAG}：未经 PiCreation 验证`,
+      note: '预览版',
+      tip: `${LATEST_TAG} 未经 PiCreation 验证`,
     })
   })
 

@@ -56,6 +56,8 @@ const FILES: Record<string, string> = {
   'cookie.safetensors': 'weights a cookie unlocks',
   'token.safetensors': 'weights a token unlocks',
   'single.safetensors': 'the one file of its model',
+  'detail-a.safetensors': 'the first of two files',
+  'detail-b.safetensors': 'the second of two files',
   'model_index.json': JSON.stringify({ _class_name: 'StableDiffusionXLPipeline' }),
   'unet/config.json': '{}',
   'unet/diffusion_pytorch_model.safetensors': 'unet weights',
@@ -85,6 +87,10 @@ const MODELS: Record<string, unknown> = {
   7: pipeline,
   8: pipeline,
   9: model('Single', 'single.safetensors'),
+  10: {
+    ...model('Two files', 'detail-a.safetensors'),
+    files: ['detail-a', 'detail-b'].map((n) => ({ name: `${n}.safetensors`, sha: sha(FILES[`${n}.safetensors`]!) })),
+  },
 }
 /** API answers that are not a model, by model id. */
 const ODD: Record<string, (res: ServerResponse) => void> = {
@@ -215,6 +221,15 @@ describe('downloadModel', () => {
         version: 'v1',
       },
     })
+  })
+
+  it('names a file picked among several of one model after itself in the library, as the queue does', async () => {
+    const offer = await offerOf('10')
+    const picked = offer.files.find((f) => f.name === 'detail-b.safetensors')!
+    const path = join(models(), 'hub', '10', 'detail-b.safetensors')
+    const entry = listed((m) => m.path === path)
+    await kernel.downloadModel({ offer: offer.id, files: [picked.id] })
+    expect((await entry).card).toMatchObject({ name: 'detail-b.safetensors', triggerWords: ['wink'] })
   })
 
   it('queues all members of a group into its folder and lists the folder, as one model known by the identity its offer showed, once they are all there', async () => {

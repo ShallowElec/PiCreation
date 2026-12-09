@@ -165,7 +165,7 @@ export function chordOf(e: KeyEvent): string | undefined {
 }
 
 /** Whether two chords are pressed alike, however their modifiers are ordered or their letter cased. */
-function sameChord(a: string, b: string): boolean {
+export function sameChord(a: string, b: string): boolean {
   const [x, y] = [parseChord(a), parseChord(b)]
   return x.mod === y.mod && x.shift === y.shift && x.alt === y.alt && x.key.toLowerCase() === y.key.toLowerCase()
 }

@@ -9,16 +9,15 @@ import type { Kind } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { RepairLink } from '../../agent/Receipt'
 import { api } from '../../bridge'
-import { Back, Close, Code, Download, Engine, FolderOpen, Globe, IconButton, People, Trash } from '../../icons'
+import { Close, Code, Download, Engine, FolderOpen, Globe, IconButton, People, Trash } from '../../icons'
 import { dateTime } from '../../labels'
-import { useEscapeBack } from '../../modal'
 import { PLACE_NAMES, placeAt, type Where } from '../../places/places'
 import { Slide } from '../../places/Slide'
-import { useStepIn } from '../../places/stepIn'
+import { useBackTo, useStepIn } from '../../places/stepIn'
 import { Reveal } from '../Reveal'
 import { useStore, type State, type Store } from '../../store'
 import { toast } from '../../toast'
-import { Switch, Tabs } from '../../ui/inputs'
+import { SearchField, Switch, Tabs } from '../../ui/inputs'
 import { Chip, CountBadge, Stat, Status, type Tone } from '../../ui/labels'
 import { CredentialRow, PluginSettingRow, useFieldMarks } from './pluginFields'
 import { bytes, Foot, Group, Row } from './primitives'
@@ -69,6 +68,12 @@ const BAD = new Set<PluginInfo['state']>(['failed', 'crashed', 'struck', 'blocke
 
 const troubled = (p: PluginInfo) => p.repair !== undefined || BAD.has(p.state)
 
+/** Whether a row whose words are `words` is one the search `query` asks for: one of them holds it, case aside. */
+const matches = (query: string, ...words: (string | undefined)[]) => {
+  const q = query.trim().toLowerCase()
+  return !q || words.some((w) => w?.toLowerCase().includes(q))
+}
+
 /** Where an installed plugin stands, as its state pill says it. */
 function stateText(p: Pick<PluginInfo, 'state' | 'restartIn' | 'repair'>): string {
   if (p.repair) return '待修复'
@@ -83,7 +88,7 @@ function stateText(p: Pick<PluginInfo, 'state' | 'restartIn' | 'repair'>): strin
 const whyText = (p: PluginInfo): string | undefined =>
   p.repair
     ? p.repair.errors.at(-1)
-    : (p.reason ?? (p.state === 'struck' ? '插件进程多次崩溃，已停止运行。关闭后重新启用即可重试。' : undefined))
+    : (p.reason ?? (p.state === 'struck' ? '插件进程多次崩溃，已停止运行。停用后再启用即可重试。' : undefined))
 
 /**
  * The catalog as the kernel has it, asked again whenever the plugins change, since what is installed decides what it
@@ -195,19 +200,7 @@ export function PluginsPlace({ store, where, sections }: { store: Store; where: 
           </Slide>
         </div>
       )
-    if (view === agents?.id)
-      return (
-        agents.Component && (
-          <div className="plugin-page">
-            <BackLink onClick={back} />
-            <header className="settings-head">
-              <h2>{agents.name}</h2>
-              <p>{agents.intro}</p>
-            </header>
-            <agents.Component store={store} />
-          </div>
-        )
-      )
+    if (view === agents?.id) return <AgentsPage store={store} section={agents} onBack={back} />
     const shown = info.plugins.find((p) => `plugin:${p.id}` === view)
     return (
       shown && (
@@ -230,17 +223,24 @@ export function PluginsPlace({ store, where, sections }: { store: Store; where: 
 }
 
 /**
- * The way back to the lists from a page a step in, which Escape takes too before it leaves the place, to the row the
- * page was opened from.
+ * The way back to the lists from a page a step in, which the place's head and Escape take before the place goes back to
+ * the canvas, to the row the page was opened from.
  */
-function BackLink({ onClick }: { onClick(): void }) {
-  const back = useStepIn(onClick)
-  useEscapeBack('plugin-page', back)
+const useBackToList = (onBack: () => void) => useBackTo('plugin-page', useStepIn(onBack))
+
+/** 外部 Agent, a step in from 已安装's list. */
+function AgentsPage({ store, section, onBack }: { store: Store; section: SectionDef; onBack(): void }) {
+  useBackToList(onBack)
   return (
-    <button className="link place-up" onClick={back}>
-      <Back />
-      全部插件
-    </button>
+    section.Component && (
+      <div className="plugin-page">
+        <header className="settings-head">
+          <h2>{section.name}</h2>
+          <p>{section.intro}</p>
+        </header>
+        <section.Component store={store} />
+      </div>
+    )
   )
 }
 
@@ -262,6 +262,9 @@ function InstalledTab({
   agents?: SectionDef
 }) {
   const { plugins, problems, allowsUnlisted } = info
+  const [query, setQuery] = useState('')
+  const listed = plugins.filter((p) => matches(query, p.name, p.description, p.id))
+  const agentsListed = agents && matches(query, agents.name, agents.intro)
   const noticed = useStore(store, (s) => s.preferences.pluginsNoticed)
   // A server's worker installs no plugin from a path of its own, only an archive sent from here.
   const onServer = useStore(store, (s) => s.serverState !== undefined)
@@ -280,9 +283,10 @@ function InstalledTab({
           </Row>
         </Group>
       )}
+      <SearchField label="搜索插件" placeholder="名称、说明、标识" value={query} onChange={setQuery} />
       <Group>
         <ul className="library">
-          {agents && (
+          {agentsListed && (
             <li className="library-item plugin">
               <button className="plugin-open" aria-label={agents.name} onClick={() => open(placeAt(agents.id))}>
                 <span className="library-name">
@@ -293,7 +297,7 @@ function InstalledTab({
               </button>
             </li>
           )}
-          {plugins.map((p) => {
+          {listed.map((p) => {
             const why = whyText(p)
             const update = updates.get(p.id)
             return (
@@ -316,6 +320,7 @@ function InstalledTab({
             )
           })}
         </ul>
+        {query.trim() && !agentsListed && listed.length === 0 && <Row label="没有找到插件" note="换个名称或标识再试。" />}
       </Group>
       {problems.length > 0 && (
         <Group title="无法加载的插件" note="以下文件夹的结构类似插件，但无法读取其清单。">
@@ -495,9 +500,9 @@ function PluginPage({
   const credentials = card ? [] : p.credentials.filter((c) => !placed.has(c.key))
   const elsewhere = card && p.credentials.length > 0
   const why = whyText(p)
+  useBackToList(onBack)
   return (
     <div className="plugin-page">
-      <BackLink onClick={onBack} />
       <header className="plugin-page-head">
         <div className="plugin-page-title">
           <h2>{p.name}</h2>
@@ -599,14 +604,42 @@ function PluginPage({
         <Row label="位置" detail={<span className="path">{p.dir}</span>}>
           <Reveal path={p.dir} icon={<FolderOpen />} />
         </Row>
-        {!p.builtIn && (
-          <Row label="卸载" note="从这台电脑上移除这个插件。">
-            <IconButton label={`卸载「${p.name}」`} onClick={() => void api.removePlugin(p.id).catch(act.failed)}>
-              <Trash />
-            </IconButton>
-          </Row>
-        )}
+        {!p.builtIn && <Uninstall plugin={p} onRemoved={onBack} />}
       </Group>
     </div>
+  )
+}
+
+/**
+ * 卸载, which cannot be undone: it asks in its row first, saying what goes with the plugin (`PluginManager.remove`).
+ * Once it is gone, its page has nothing left to show, so `onRemoved` leads back to the list.
+ */
+function Uninstall({ plugin: p, onRemoved }: { plugin: PluginInfo; onRemoved(): void }) {
+  const [asking, setAsking] = useState(false)
+  if (!asking)
+    return (
+      <Row label="卸载" note="从这台电脑上移除这个插件。">
+        <IconButton label={`卸载「${p.name}」`} onClick={() => setAsking(true)}>
+          <Trash />
+        </IconButton>
+      </Row>
+    )
+  return (
+    <Row label="卸载" note="插件的文件夹和它的 Python 运行环境会被删除，无法撤销。">
+      <span className="links">
+        <button
+          className="link bad"
+          onClick={() => {
+            setAsking(false)
+            void api.removePlugin(p.id).then(onRemoved, act.failed)
+          }}
+        >
+          确认卸载
+        </button>
+        <button className="link quiet-link" onClick={() => setAsking(false)}>
+          取消
+        </button>
+      </span>
+    </Row>
   )
 }

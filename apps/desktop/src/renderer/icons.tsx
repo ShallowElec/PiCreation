@@ -317,6 +317,14 @@ export const Again = () => (
   </Icon>
 )
 
+/** Newer versions: an arrow rising in a ring. */
+export const Updates = () => (
+  <Icon>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M12 16.5v-9M8.5 11 12 7.5l3.5 3.5" />
+  </Icon>
+)
+
 /** A warning triangle: what went wrong. */
 export const Alert = () => (
   <Icon>
@@ -387,6 +395,14 @@ export const Off = () => (
   <Icon>
     <circle cx="12" cy="12" r="8" />
     <path d="M6.5 6.5l11 11" />
+  </Icon>
+)
+
+/** The power symbol: turn a machine off. */
+export const Power = () => (
+  <Icon>
+    <path d="M12 4v7.5" />
+    <path d="M7.4 7a7 7 0 1 0 9.2 0" />
   </Icon>
 )
 
@@ -703,6 +719,7 @@ export function IconButton({
   primary,
   small,
   pressed,
+  expanded,
   disabled,
   onClick,
   children,
@@ -712,6 +729,8 @@ export function IconButton({
   small?: boolean
   /** A switch's state: shown on and read out as pressed while true. */
   pressed?: boolean
+  /** Whether what it unfolds is open: shown on while it is, and read out as expanded or collapsed. */
+  expanded?: boolean
   /** Greyed out, with `label` saying why. */
   disabled?: boolean
   onClick(event: MouseEvent<HTMLButtonElement>): void
@@ -719,10 +738,11 @@ export function IconButton({
 }) {
   return (
     <button
-      className={`icon-button${primary ? ' primary' : ''}${small ? ' small' : ''}${pressed ? ' on' : ''}`}
+      className={`icon-button${primary ? ' primary' : ''}${small ? ' small' : ''}${pressed || expanded ? ' on' : ''}`}
       aria-label={label}
       data-tip={label}
       aria-pressed={pressed}
+      aria-expanded={expanded}
       disabled={disabled}
       onClick={onClick}
     >

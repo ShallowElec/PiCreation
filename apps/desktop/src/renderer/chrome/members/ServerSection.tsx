@@ -52,7 +52,7 @@ export function ServerSection({ store }: { store: Store }) {
             <Meter
               max={disk.total}
               label="磁盘已用"
-              valueText={`可用 ${bytes(disk.free)} / ${bytes(disk.total)}`}
+              valueText={`已用 ${bytes(disk.total - disk.free)} / 共 ${bytes(disk.total)}`}
               segments={[{ value: disk.total - disk.free, tone: disk.low ? 'danger' : 'accent' }]}
             />
           </div>
@@ -65,7 +65,7 @@ export function ServerSection({ store }: { store: Store }) {
         {typeof worker === 'object' && worker ? (
           <>
             <Setting store={store} id="gpuRate">
-              <AmountField label="每显卡小时" placeholder="免费" amount={worker.rate?.amount} suffix="元" onSave={setRate} />
+              <AmountField label="显卡费率" inRow placeholder="免费" amount={worker.rate?.amount} suffix="元/显卡小时" onSave={setRate} />
             </Setting>
             <Setting store={store} id="downloadsAnyone">
               <Switch label="免批准下载" checked={worker.anyone} onChange={setAnyone} />

@@ -120,8 +120,9 @@ function emptyQueue() {
   return { store, page: mount(<DownloadList store={store} />) }
 }
 
-it('opens 网络 in settings from its header, as how downloads reach the network lives there alone', async () => {
+it('opens 网络 in settings from a link that says so, as how downloads reach the network lives there alone', async () => {
   const { store, page } = emptyQueue()
+  expect(page.text()).toContain('网络设置')
   await page.click('网络设置')
   expect(store.state.place).toEqual({ place: 'settings', section: 'network' })
 })
@@ -151,10 +152,19 @@ it('on a server, shows a member the server’s downloads with how far each is an
   expect(page.said()).toEqual([])
 })
 
+it('the disk bar says what each part fills and how big the disk is', async () => {
+  vi.spyOn(act.downloads, 'disk').mockResolvedValue({ free: 100e9, total: 500e9 })
+  const session = { runs: [], downloads: { downloads: [download('running')] }, principal: { scopes: ['view', 'own', 'admin'] } }
+  const page = mount(<DownloadList store={new Store(session as unknown as Session, { state: 'idle' })} />)
+  await page.settle()
+  for (const word of ['已用 400.0 GB', '待下载 3.0 GB', '共 500.0 GB']) expect(page.text()).toContain(word)
+})
+
 it.each<[string, DownloadGroup[], string]>([
   ['coming in', [download('running', { bytesPerSecond: 5.6e7, source: 'hf-mirror' })], '56 MB/s'],
   ['started, before a source delivers', [download('running', { bytes: 0 })], '连接中'],
   ['all checking their bytes', [download('verifying')], '校验中'],
+  ['all paused, keeping its place above the rows', [download('paused')], '已暂停'],
   ['stalled between samples', [download('running', { source: 'hf-mirror' })], '0 KB/s'],
   ['checking one, connecting another', [download('verifying', { id: 'v' }), download('running', { id: 'c' })], '连接中'],
 ])('the speed of all downloads says what it is when %s', (_, downloads, says) => {

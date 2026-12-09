@@ -1443,7 +1443,8 @@ body,
   height: 30px;
 }
 
-.cluster .icon-button.on {
+.cluster .icon-button.on,
+.corner .unfold .icon-button.on {
   background: var(--sr-star);
   color: var(--sr-star-ink);
 }

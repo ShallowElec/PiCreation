@@ -24,7 +24,7 @@ interface Seen {
 
 /**
  * A server on its own port, so its own origin. `/file` serves the content, `/missing` answers 404, `/refused` 401,
- * `/gone` 410, `/broken` 500, `/unsized` serves it whole but answers HEAD with 405, `/busy` asks the first GET to wait 3 s, and `/go?to=<url>`
+ * `/gone` 410, `/broken` 500, `/unsized` serves it whole but answers HEAD with 405, `/whole` ignores Range, `/busy` asks the first GET to wait 3 s, and `/go?to=<url>`
  * redirects.
  */
 async function serve() {
@@ -42,6 +42,7 @@ async function serve() {
     if (url.pathname === '/gone') return response.writeHead(410).end()
     if (url.pathname === '/broken') return response.writeHead(500).end()
     if (url.pathname === '/unsized') return request.method === 'HEAD' ? response.writeHead(405).end() : response.end(content)
+    if (url.pathname === '/whole' && request.method === 'GET') return response.end(content)
     if (url.pathname === '/busy' && request.method === 'GET' && busy) {
       busy = false
       return response.writeHead(429, { 'retry-after': '3' }).end()
@@ -94,6 +95,22 @@ describe('download', () => {
     ).toEqual(['bytes=16-23', 'bytes=24-31', 'bytes=32-35'])
     expect(await readFile(target)).toEqual(content)
     await expect(stat(`${target}.part.json`)).rejects.toThrow()
+  })
+
+  it('goes on with a one-chunk file that an attempt broke off, from a server that ignores Range', async () => {
+    const mirror = await serve()
+    const target = join(dir, 'vae.safetensors')
+    const chunk = 64
+    await writeFile(`${target}.part`, Buffer.concat([content.subarray(0, 10), Buffer.alloc(content.length - 10)]))
+    await writeFile(`${target}.part.json`, JSON.stringify({ size: content.length, chunk, sha256, done: [], partial: { 0: 10 } }))
+    await download(
+      { sources: sourcesOf([`${mirror.origin}/whole`]), target, size: content.length, sha256 },
+      new AbortController().signal,
+      () => {},
+      { chunk },
+    )
+    expect(await readFile(target)).toEqual(content)
+    expect(mirror.gets('/whole')).toHaveLength(1)
   })
 
   it('asks the server for the size when it is not given', async () => {

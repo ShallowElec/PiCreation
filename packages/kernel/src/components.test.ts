@@ -158,6 +158,12 @@ describe('Components', () => {
       { state: 'missing' },
     ],
     ['no NVIDIA driver, for CUDA', machine([], {}), 'cuda-12', { state: 'unavailable' }],
+    [
+      'cuBLASLt in the loader cache with no NVIDIA driver to run it',
+      machine([], { 'ldconfig -p': '\tlibcublasLt.so.13 (libc6,x86-64) => /usr/lib/libcublasLt.so.13\n' }),
+      'cuda-13',
+      { state: 'unavailable', path: '/usr/lib' },
+    ],
     ['a driver too old for CUDA 13', machine([], driver('550.54.14')), 'cudnn-13', { state: 'unavailable' }],
     [
       'cuBLASLt under CUDA_PATH_V12_8 on Windows',
@@ -221,6 +227,15 @@ describe('Components', () => {
     Object.assign(answers, driver('580.95.05'))
     await components.detect()
     expect(components.list().find((c) => c.id === 'cuda-13')?.state).toBe('missing')
+  })
+
+  it.each([
+    ['without an NVIDIA driver', machine([], {}), undefined],
+    ['with a driver too old', machine([], driver('550.54.14')), 'https://www.nvidia.com/drivers'],
+  ])('links a CUDA library it cannot use to the driver page only with an NVIDIA driver: %s', async (_, m, link) => {
+    const components = new Components(root, fakeNet(), () => {}, appOnly, m)
+    await components.detect()
+    expect(components.list().find((c) => c.id === 'cudnn-13')?.link).toBe(link)
   })
 
   it('removes only what it downloaded', async () => {

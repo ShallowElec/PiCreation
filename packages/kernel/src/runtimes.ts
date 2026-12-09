@@ -106,6 +106,8 @@ export interface Runtime {
   dir: string
   /** Why it cannot be used on this machine at all (e.g. no NVIDIA driver, or one too old), or null when it can. */
   unusable?(): Promise<{ reason: string; link?: string } | null>
+  /** For one of NVIDIA's libraries, the CUDA major it is built for. */
+  cuda?: number
 }
 
 /** Whether version `a` is newer than `b` (`0.13.9` > `0.9.7`). */
@@ -475,13 +477,18 @@ function cuda(m: Machine, root: string, net: RuntimeNet, row: (typeof CUDA_LIBRA
   return {
     id: row.id,
     dir,
+    cuda: row.major,
     async unusable() {
       // A driver that does not answer in time cannot be used either; its message says to try again.
-      const reason = await gpu.devices().then(
-        (devices) => driverProblem(devices.find((d) => d.vendor === 'nvidia')?.driver ?? null, `${row.major}`, m.platform),
-        (error: Error) => error.message,
+      const { driver, reason } = await gpu.devices().then(
+        (devices) => {
+          const found = devices.find((d) => d.vendor === 'nvidia')?.driver ?? null
+          return { driver: found, reason: driverProblem(found, `${row.major}`, m.platform) }
+        },
+        (error: Error) => ({ driver: 'unknown', reason: error.message }),
       )
-      return reason ? { reason, link: DRIVER_PAGE } : null
+      // With no NVIDIA driver there is no NVIDIA GPU to update one for.
+      return reason ? { reason, ...(driver ? { link: DRIVER_PAGE } : {}) } : null
     },
     async system() {
       const cache = m.platform === 'linux' ? ((await m.run('ldconfig', ['-p'])) ?? (await m.run('/sbin/ldconfig', ['-p'])) ?? '') : ''

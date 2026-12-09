@@ -3,6 +3,7 @@
  * in, and below it the filter that shows only what differs from its default, with how many do.
  */
 import { useMemo, useState, type ReactNode } from 'react'
+import { useEscapeBack } from '../../modal'
 import { useStore, type Store } from '../../store'
 import { SearchField } from '../../ui/inputs'
 import { Chip, CountBadge } from '../../ui/labels'
@@ -39,17 +40,15 @@ export function Finder({
     store.set({ place: hit.where })
     if (hit.share) openShares()
   }
+  // Escape empties the search first, wherever the keys are, as after a result was clicked; only with nothing searched
+  // for does it take the window back to the canvas.
+  useEscapeBack('settings-search', () => setQuery(''), query !== '')
   return (
     <>
       <div
         className="settings-finder"
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.nativeEvent.isComposing && hits[0]) choose(hits[0])
-          // Escape empties the field first; only an empty one lets it take the window back to the canvas.
-          if (e.key === 'Escape' && query) {
-            e.stopPropagation()
-            setQuery('')
-          }
         }}
       >
         <SearchField label="搜索设置" placeholder="搜索设置" value={query} onChange={setQuery} />

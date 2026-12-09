@@ -3,7 +3,7 @@
  * is, how long it still takes, where it comes from and, for a remote machine's, which machine it goes to, and pauses,
  * resumes, cancels or retries from another source.
  * Above the rows are the speed of all of them and the disk they fill; how downloads reach the network is 网络's, in
- * settings, which an icon there opens. A page of a kernel on a server shows the server's downloads, read-only: its
+ * settings, which a link at the foot opens. A page of a kernel on a server shows the server's downloads, read-only: its
  * owner runs them, and a member's own requests above them, waiting for the owner's approval or declined.
  */
 import { useEffect, useState, type ReactNode } from 'react'
@@ -13,7 +13,7 @@ import type { ServerDownload } from '@picreation/kernel/shared/calls/worker'
 import type { DownloadGroup, DownloadPart, DownloadStage } from '@picreation/kernel/shared/models'
 import type { ModelKind } from '@picreation/plugin-api'
 import * as act from '../../actions'
-import { Again, Close, First, Globe, IconButton, Play } from '../../icons'
+import { Again, Close, Film, First, Globe, IconButton, Models as ModelIcon, Play } from '../../icons'
 import { placeAt } from '../../places/places'
 import { Reveal } from '../Reveal'
 import { holds, useStore, type Store } from '../../store'
@@ -61,13 +61,12 @@ function amount(done: number, size: number | undefined): string {
   return `${(done / scale).toFixed(digits)} / ${(size / scale).toFixed(digits)} ${unit}`
 }
 
-/** A model with no picture of its own gets the colours of its name, the same wherever it shows. */
-function thumbOf(name: string): string {
-  let hash = 0
-  for (const c of name) hash = (hash * 31 + (c.codePointAt(0) ?? 0)) >>> 0
-  const hue = hash % 360
-  return `linear-gradient(135deg, oklch(0.56 0.08 ${hue}), oklch(0.24 0.03 ${(hue + 40) % 360}))`
-}
+/** A download's picture: its kind's icon, as a download has no picture of its own, and colours alone read as one failed to load. */
+const Thumb = ({ kind }: { kind?: ModelKind | undefined }) => (
+  <span className="download-thumb" aria-hidden="true">
+    {kind === 'video' ? <Film /> : <ModelIcon />}
+  </span>
+)
 
 /** A file's words in the legend: its kind names it, unless another file shares the kind, which only its name tells apart. */
 function legendOf(part: DownloadPart, parts: DownloadPart[]): string {
@@ -124,7 +123,7 @@ export function DownloadRow({ g, machine }: { g: DownloadGroup; machine?: Machin
   return (
     <li>
       <Card className={`download ${g.state}`}>
-        <span className="download-thumb" style={{ background: thumbOf(g.name) }} aria-hidden="true" />
+        <Thumb kind={g.kind} />
         <div className="download-main">
           <div className="download-name">
             <span>{g.name}</span>
@@ -201,7 +200,13 @@ function Overview({ downloads }: { downloads: DownloadGroup[] }) {
   const waiting = downloads.filter((g) => moving(g) || g.state === 'queued' || g.state === 'paused')
   const speed = sum(under.map((g) => g.bytesPerSecond ?? 0))
   // Still at nothing, the figure says why when it can: a download stalled between samples does read 0.
-  const still = under.some(connecting) ? '连接中' : under.every((g) => g.state === 'verifying') ? '校验中' : undefined
+  const still = under.some(connecting)
+    ? '连接中'
+    : under.length === 0 && waiting.every((g) => g.state === 'paused')
+      ? '已暂停'
+      : under.length > 0 && under.every((g) => g.state === 'verifying')
+        ? '校验中'
+        : undefined
   const speeds = Array.from({ length: 60 }, (_, i) => sum(under.map((g) => g.speeds?.[i] ?? 0)))
   // A size not known yet counts as nothing more to come, which the disk shows once the server says.
   const left = sum(waiting.map((g) => Math.max(0, (g.size ?? g.bytes) - g.bytes)))
@@ -211,7 +216,8 @@ function Overview({ downloads }: { downloads: DownloadGroup[] }) {
   const paused = downloads.filter((g) => g.state === 'paused')
   return (
     <>
-      {under.length > 0 && (
+      {/* Kept while any is still to come, paused ones too, so the figures above the rows keep their place, and the rows theirs. */}
+      {waiting.length > 0 && (
         <Stat label="总速度" mono>
           <span className="downloads-speed">
             {speed > 0 ? `${bytes(speed)}/s` : (still ?? '0 KB/s')}
@@ -230,6 +236,17 @@ function Overview({ downloads }: { downloads: DownloadGroup[] }) {
               { value: Math.min(left, disk.free), tone: after >= 0 ? 'accent' : 'danger' },
             ]}
           />
+          <span className="ui-legend">
+            <span>
+              <StatusDot tone="neutral" />
+              已用 {bytes(disk.total - disk.free)}
+            </span>
+            <span>
+              <StatusDot tone={after >= 0 ? 'accent' : 'danger'} />
+              待下载 {bytes(left)}
+            </span>
+            <span>共 {bytes(disk.total)}</span>
+          </span>
         </span>
       )}
       {pausable.length > 0 ? (
@@ -282,7 +299,7 @@ function ServerDownloadRow({ d }: { d: ServerDownload }) {
   return (
     <li>
       <Card className={`download ${d.state}`}>
-        <span className="download-thumb" style={{ background: thumbOf(d.name) }} aria-hidden="true" />
+        <Thumb />
         <div className="download-main">
           <div className="download-name">
             <span>{d.name}</span>
@@ -327,7 +344,7 @@ function Requested({ server, account }: { server: ServerInfo; account: string | 
         {mine.map((r) => (
           <li key={r.id}>
             <Card className="download">
-              <span className="download-thumb" style={{ background: thumbOf(r.name) }} aria-hidden="true" />
+              <Thumb />
               <div className="download-main">
                 <div className="download-name">
                   <span>{r.name}</span>
@@ -397,12 +414,11 @@ export function DownloadList({ store }: { store: Store }) {
       {server && <ServerDownloads server={server} />}
       {/* Each download is a card of its own, so the queue sits on the page rather than in a group's card. */}
       <section className="downloads-queue" aria-label="下载队列">
-        <div className="downloads-head">
-          {listed.length > 0 && <Overview downloads={listed} />}
-          <IconButton label="网络设置" onClick={() => store.set({ place: placeAt('network') })}>
-            <Globe />
-          </IconButton>
-        </div>
+        {listed.length > 0 && (
+          <div className="downloads-head">
+            <Overview downloads={listed} />
+          </div>
+        )}
         {listed.length === 0 ? (
           <Empty title="没有下载任务" text="模型与引擎的下载在这里排队，重启后自动继续。">
             <button className="pill" onClick={() => store.set({ place: OFFERED })}>
@@ -417,6 +433,9 @@ export function DownloadList({ store }: { store: Store }) {
         )}
       </section>
       <Foot text="下载请求附带的登录凭据仅保存在本机，不写入日志，也不在界面中显示。">
+        <button className="link" onClick={() => store.set({ place: placeAt('network') })}>
+          网络设置
+        </button>
         {ended && (
           <button className="link" onClick={() => void act.downloads.clear()}>
             清除已结束

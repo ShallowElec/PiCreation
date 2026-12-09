@@ -79,9 +79,22 @@ it('each source is offered with its measured speed', () => {
   expect(offered(render({}))).toContain('hf-mirror 12 MB/s')
 })
 
-it('a source cooling down says why in its row', () => {
-  const cooling = { ...HUGGING_FACE, sources: [ORIGIN, { id: 'hf-mirror', name: 'hf-mirror', down: '连接超时' }] }
-  expect(render({}, [cooling])).toContain('hf-mirror 暂不可用：连接超时')
+it('a source cooling down is offered with the 未连接 badge, which says why on hover', () => {
+  const cooling = { ...HUGGING_FACE, sources: [ORIGIN, { id: 'hf-mirror', name: 'hf-mirror', down: '连接中断' }] }
+  const markup = render({}, [cooling])
+  expect(offered(markup)).toContain('hf-mirror未连接')
+  expect(markup).toContain('data-tip="未连接：连接中断"')
+  expect(markup).not.toContain('暂不可用')
+})
+
+it.each([
+  ['marks a row whose source was picked 已修改', { huggingface: 'hf-mirror' }, true],
+  ['leaves a row on 自动 unmarked', {}, false],
+])('in settings, 下载源 %s', (_, picks, marked) => {
+  const markup = renderToStaticMarkup(
+    <Mirrors net={{ ...NET, picks }} upstreams={[HUGGING_FACE]} mark={{ id: 'mirrors', found: false }} save={save} />,
+  )
+  expect(/data-modified="true".*Hugging Face/.test(markup)).toBe(marked)
 })
 
 it('a row on 自动 names the source a pick on the upstream around it chose', () => {

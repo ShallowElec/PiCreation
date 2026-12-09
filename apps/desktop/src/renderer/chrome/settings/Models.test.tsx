@@ -1,7 +1,7 @@
-import type { BackendInfo, Contribution, Session } from '@picreation/kernel/shared/api'
+import type { BackendInfo, BackendSummary, Contribution, Session } from '@picreation/kernel/shared/api'
 import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import type { LibraryEntry, LibraryModel, ModelsPage } from '@picreation/kernel/shared/models'
-import type { LibraryState } from '@picreation/plugin-api'
+import type { LibraryItem, LibraryState } from '@picreation/plugin-api'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
 import * as act from '../../actions'
@@ -10,13 +10,14 @@ import { mount } from '../../fakeDom'
 import { holdModal, ownsKeys } from '../../modal'
 import { Store } from '../../store'
 import { placeAt } from '../../places/places'
-import { DownloadTo, draggedOf, FacetColumn, familyNames, Models, ModelTile, OFFERED, Offered } from './Models'
+import { DownloadTo, draggedOf, enginesOf, FacetColumn, familyNames, Models, ModelTile, OFFERED, Offered } from './Models'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
 // checks the window for a focused iframe on each commit, an open menu listens to it for Escape, and `act` warns unless
-// told it runs in a test.
+// told it runs in a test. A click on a card asks whether it landed on an `Element`.
 vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
+  vi.stubGlobal('Element', class {})
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
@@ -38,8 +39,23 @@ const machine = (id: string, name: string, free = 300e9): MachineInfo => ({
 })
 const ROOM = machine('m-aaaaaaaaaa', '机房')
 
+/**
+ * A backend of this machine, named after its id, whose engine is a build it offers: on disk and running, not on disk,
+ * or on disk and not reported yet.
+ */
+const engine = (id: string, name: string, how: 'ready' | 'absent' | 'starting') =>
+  ({
+    id,
+    name,
+    plugin: `picreation.${id}`,
+    ready: how === 'ready',
+    ...(how === 'starting' && { starting: true }),
+    library: { items: [{ kind: 'engine', id: `${id}-build`, name, state: how === 'absent' ? 'available' : 'installed' }] },
+  }) as unknown as BackendSummary
+
 const NAMES = {
   backends: new Map([['comfyui', 'ComfyUI']]),
+  engines: enginesOf([engine('comfyui', 'ComfyUI', 'ready')], []),
   families: familyNames([family('flux', 'Flux'), family('sdxl', 'SDXL')]),
   machines: new Map([[ROOM.id, ROOM]]),
 }
@@ -67,7 +83,6 @@ it.each([
   ['a model lacking a part nothing offers', { state: 'partial', missing: [{ kind: 'text-encoder', offers: [] }] }, ['缺 文本编码器']],
   ['a model downloading', { state: 'downloading', progress: { bytes: 6e9, size: 24e9 } }, ['下载中', '25%']],
   ['a model with a newer version', { state: 'update' }, ['可更新']],
-  ['a model no backend runs', { runsOn: [] }, ['暂无引擎']],
   [
     'a platform’s model',
     {
@@ -84,8 +99,77 @@ it.each([
     ['非商用许可'],
   ],
 ] as [string, Partial<LibraryModel>, string[]][])('a card shows how %s stands', (_, patch, shown) => {
-  const html = renderToStaticMarkup(<ModelTile model={model(patch)} names={NAMES} selected={false} onSelect={() => undefined} />)
+  const html = renderToStaticMarkup(
+    <ModelTile model={model(patch)} names={NAMES} selected={false} onSelect={() => undefined} onEngines={() => undefined} />,
+  )
   for (const text of shown) expect(html).toContain(text)
+})
+
+const SDCPP = 'stable-diffusion.cpp'
+it.each([
+  ['the engine that lists it is installed and running', [engine('sdcpp', SDCPP, 'ready')], {}, '可用', [SDCPP]],
+  [
+    'the engine that lists it is not installed',
+    [engine('sdcpp', SDCPP, 'absent')],
+    {},
+    '未安装',
+    [`未安装：需要「${SDCPP}」引擎`, `安装 ${SDCPP}`],
+  ],
+  [
+    'the engine that lists it is installed and starting',
+    [engine('sdcpp', SDCPP, 'starting')],
+    {},
+    '未启动',
+    [`未启动：「${SDCPP}」正在启动`, SDCPP],
+  ],
+  [
+    'no engine lists it while one is installed, as sd.cpp lists no LoRA',
+    [engine('sdcpp', SDCPP, 'ready')],
+    { kind: 'lora', runsOn: [] },
+    '可用',
+    [],
+  ],
+  [
+    'no engine lists it and none is installed',
+    [engine('sdcpp', SDCPP, 'absent')],
+    { kind: 'lora', runsOn: [] },
+    '未安装',
+    ['未安装：没有能用它的引擎', '安装引擎'],
+  ],
+  ['no engine lists a text encoder, which engines take in unlisted', [], { kind: 'text-encoder', runsOn: [] }, '可用', []],
+] as [string, BackendSummary[], Partial<LibraryModel>, string, string[]][])(
+  'a model file shows one state when %s',
+  (_, backends, patch, state, shown) => {
+    const names = { ...NAMES, backends: new Map(backends.map((b) => [b.id, b.name])), engines: enginesOf(backends, []) }
+    const html = renderToStaticMarkup(
+      <ModelTile
+        model={model({ runsOn: ['sdcpp'], ...patch })}
+        names={names}
+        selected={false}
+        onSelect={() => undefined}
+        onEngines={() => undefined}
+      />,
+    )
+    expect([...html.matchAll(/ui-status[^>]*><span[^>]*><\/span>([^<]+)</g)].map((m) => m[1])).toEqual([state])
+    for (const text of shown) expect(html).toContain(text)
+    expect(html.includes('class="link"')).toBe(state === '未安装')
+  },
+)
+
+it('a model file no installed engine runs leads to the card of the engine that would', async () => {
+  const backends = [engine('sdcpp', SDCPP, 'absent')]
+  const onEngines = vi.fn()
+  const shown = mount(
+    <ModelTile
+      model={model({ runsOn: ['sdcpp'] })}
+      names={{ ...NAMES, engines: enginesOf(backends, []) }}
+      selected={false}
+      onSelect={() => undefined}
+      onEngines={onEngines}
+    />,
+  )
+  await shown.click(`安装 ${SDCPP}`)
+  expect(onEngines).toHaveBeenCalledWith('picreation.sdcpp')
 })
 
 it.each([
@@ -100,7 +184,9 @@ it.each([
   ],
   ['only on a remote machine names that machine', [{ machine: ROOM.id, present: true }], ['机房']],
 ] as [string, LibraryModel['machines'], string[]][])('a card of a model %s', (_, machines, places) => {
-  const html = renderToStaticMarkup(<ModelTile model={model({ machines })} names={NAMES} selected={false} onSelect={() => undefined} />)
+  const html = renderToStaticMarkup(
+    <ModelTile model={model({ machines })} names={NAMES} selected={false} onSelect={() => undefined} onEngines={() => undefined} />,
+  )
   for (const place of ['本机', '机房']) expect(html.includes(place)).toBe(places.includes(place))
 })
 
@@ -154,6 +240,7 @@ it('a card shows a non-commercial licence before its family and what it can make
       names={NAMES}
       selected={false}
       onSelect={() => undefined}
+      onEngines={() => undefined}
     />,
   )
   expect(html.indexOf('非商用许可')).toBeGreaterThan(-1)
@@ -189,9 +276,7 @@ it.each([
   ['asks for a state from the list of states', {}, '缺配件1', { state: ['partial'] }],
 ])('clicking a facet’s chip %s', async (_, facets, chip, asked) => {
   const onChange = vi.fn()
-  const shown = mount(
-    <FacetColumn page={PAGE} facets={facets} names={NAMES} unrecognised={false} onChange={onChange} onUnrecognised={() => undefined} />,
-  )
+  const shown = mount(<FacetColumn page={PAGE} facets={facets} names={NAMES} onChange={onChange} onUnrecognised={() => undefined} />)
   await shown.click(chip)
   expect(onChange).toHaveBeenCalledWith(asked)
 })
@@ -222,6 +307,7 @@ function storeWith(info: BackendInfo) {
     preferences: { depthView: true },
     contributions: { entries: [] },
     downloads: { downloads: [] },
+    envs: [],
     principal: { scopes: ['view', 'edit', 'run'] },
   }
   return new Store(session as unknown as Session, { state: 'idle' })
@@ -288,6 +374,17 @@ it('offers the model files of every backend, and fetches each from its own', asy
 })
 
 it.each([
+  ['installed', { state: 'installed' }, true],
+  ['recommended for its GPU, as sd.cpp’s CPU build is on any machine', { state: 'available', recommended: true }, true],
+  ['neither, as MOSS’s CUDA builds without an NVIDIA GPU', { state: 'available' }, false],
+] as [string, Partial<LibraryItem>, boolean][])('offers a backend’s models when a build of its engine is %s', (_, build, offered) => {
+  const b = backend('sdcpp', 'Stable Diffusion 1.5')
+  Object.assign(b.library.items[0]!, { active: false, ...build })
+  const shown = mount(<Offered store={offering([b])} />)
+  expect(shown.text().includes('Stable Diffusion 1.5')).toBe(offered)
+})
+
+it.each([
   ['this machine', '本机', 'comfyui'],
   ['a connected machine whose worker runs the backend', '机房', `comfyui@${ROOM.id}`],
 ])('下载 on an offered model shows where it can go, and starts it only once %s is picked', async (_, place, on) => {
@@ -331,6 +428,7 @@ it('an empty library offers each way in: the recommended models, a folder to imp
     backend: { models: [], backends: [backend('moss', 'MOSS-Image')] },
     models: { models: [], folders: [], found: [{ tool: 'ComfyUI', path: '/home/me/ComfyUI/models' }] },
     downloads: { downloads: [] },
+    envs: [],
     contributions: { entries: [] },
     preferences: { remoteMachines: false },
     principal: { scopes: ['view', 'own', 'admin'] },
@@ -354,6 +452,7 @@ it.each([
     backend: { models: [], backends: [backend('moss', 'MOSS-Image')] },
     models: { models: [model({})], folders: [], found: [] },
     downloads: { downloads: [] },
+    envs: [],
     contributions: { entries: [] },
     preferences: { remoteMachines: false },
     principal: { scopes: ['view', 'own', 'admin'] },
@@ -381,6 +480,7 @@ it('Escape on the 模型库 lets go of the selected models first, and leaves the
     backend: { models: [], backends: [] },
     models: { models: [model({})], folders: [], found: [] },
     downloads: { downloads: [] },
+    envs: [],
     contributions: { entries: [] },
     preferences: { remoteMachines: false },
     principal: { scopes: ['view', 'own', 'admin'] },
@@ -403,16 +503,20 @@ it('Escape on the 模型库 lets go of the selected models first, and leaves the
 
 it('a platform’s model with no price shows no size, as it has no file', () => {
   const html = renderToStaticMarkup(
-    <ModelTile model={model({ source: 'cloud', locations: [], size: 0 })} names={NAMES} selected={false} onSelect={() => undefined} />,
+    <ModelTile
+      model={model({ source: 'cloud', locations: [], size: 0 })}
+      names={NAMES}
+      selected={false}
+      onSelect={() => undefined}
+      onEngines={() => undefined}
+    />,
   )
   expect(html).not.toContain('KB')
 })
 
 it('names an edit step’s task among what models can make in words, not by its id', () => {
   const page = { ...PAGE, facets: { ...PAGE.facets, makes: { 'remove-background': 1, 'video-interpolate': 1 } } }
-  const shown = mount(
-    <FacetColumn page={page} facets={{}} names={NAMES} unrecognised={false} onChange={() => undefined} onUnrecognised={() => undefined} />,
-  )
+  const shown = mount(<FacetColumn page={page} facets={{}} names={NAMES} onChange={() => undefined} onUnrecognised={() => undefined} />)
   expect(shown.said()).toEqual(expect.arrayContaining(['抠图1', '补帧1']))
 })
 
@@ -424,15 +528,17 @@ const holding = (models: LibraryModel[], backends: unknown[] = []) =>
       backend: { models: [], backends },
       models: { models, folders: [], found: [] },
       downloads: { downloads: [] },
+      envs: [],
       contributions: { entries: [] },
-      preferences: { remoteMachines: false },
+      preferences: { remoteMachines: false, modelsView: 'grid' },
       principal: { scopes: ['view', 'own', 'admin'] },
     } as unknown as Session,
     { state: 'idle' },
   )
 
-it('the 模型库 opens again as the list it was left as', async () => {
+it('the 模型库 opens again as the list it was left as, which the preferences keep for the next start', async () => {
   vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [model({})], total: 1 })
+  const save = vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined as never)
   const store = holding([model({})])
   const first = mount(<Models store={store} />)
   await first.settle()
@@ -440,6 +546,7 @@ it('the 模型库 opens again as the list it was left as', async () => {
   const again = mount(<Models store={store} />)
   await again.settle()
   expect(again.tagged('div').some((d) => d.class === 'models-list')).toBe(true)
+  expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ modelsView: 'list' }))
 })
 
 it('the 模型库 opened at a model a message names searches for it', async () => {
@@ -459,7 +566,7 @@ it('an empty library keeps no column for facets beside its ways in', async () =>
   expect(shown.tagged('div').some((d) => d.class === 'models-main no-facets')).toBe(true)
 })
 
-it('selecting a platform’s model shows each platform it runs on with its price there, and the way to its platform', async () => {
+it('selecting a platform’s model shows each platform it runs on with its price there, and the way to each platform', async () => {
   const flux = model({
     id: 'cloud:flux-1-kontext-pro',
     source: 'cloud',
@@ -483,6 +590,72 @@ it('selecting a platform’s model shows each platform it runs on with its price
   await shown.settle()
   await shown.click('选择 FLUX.1 dev')
   expect(shown.text()).toMatch(/Black Forest Labs.*US\$0\.04\/张.*fal\.ai.*US\$0\.05\/张/)
+  expect(shown.said()).toContain('查看「fal.ai」的密钥和花费')
   await shown.click('查看「Black Forest Labs」的密钥和花费')
   expect(store.state.place).toEqual(placeAt('engine', 'picreation.bfl'))
+})
+
+it('sorting the 模型库 asks the kernel for the order picked', async () => {
+  const query = vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [model({})], total: 1 })
+  const shown = mount(<Models store={holding([model({})])} />)
+  await shown.settle()
+  expect(query).toHaveBeenLastCalledWith(expect.objectContaining({ sort: 'name' }))
+  await shown.click('名称')
+  await shown.click('大小')
+  expect(query).toHaveBeenLastCalledWith(expect.objectContaining({ sort: 'size' }))
+})
+
+it('全选 selects every model the search finds, past the pages the window asked for', async () => {
+  const all = Array.from({ length: 1200 }, (_, i) => model({ id: `sha256:${i}`, name: `m${i}` }))
+  vi.spyOn(api, 'queryModels').mockImplementation((s) =>
+    Promise.resolve({ ...PAGE, models: all.slice(s.offset ?? 0, (s.offset ?? 0) + (s.limit ?? 100)), total: all.length }),
+  )
+  const shown = mount(<Models store={holding([])} />)
+  await shown.settle()
+  await shown.click('全选')
+  expect(shown.text()).toContain('已选1200')
+})
+
+it('a card shows the cover set on the model’s card over its colours', () => {
+  const cover = 'https://example.com/flux.jpg'
+  const html = renderToStaticMarkup(
+    <ModelTile
+      model={model({ entry: { card: { name: 'FLUX.1 dev', cover } } as LibraryModel['entry'] })}
+      names={NAMES}
+      selected={false}
+      onSelect={() => undefined}
+      onEngines={() => undefined}
+    />,
+  )
+  expect(html).toContain(`<img class="model-cover-picture" src="${cover}"`)
+})
+
+it.each([
+  ['the app downloaded, whose files go anyway, without the switch to delete files', '/data/models/flux.safetensors', false],
+  ['in another folder, with the switch to delete its file too', '/sd/models/flux.safetensors', true],
+])('deleting a model %s says the platform’s model selected with it is left alone', async (_, path, switched) => {
+  const local = model({ id: 'sha256:a', locations: [path] })
+  const cloud = model({ id: 'cloud:x', name: 'Seedream', source: 'cloud', locations: [], size: 0 })
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [local, cloud], total: 2 })
+  const store = holding([])
+  store.set({ models: { ...store.state.models, folders: [{ path: '/data/models', own: true }] } })
+  const shown = mount(<Models store={store} />)
+  await shown.settle()
+  await shown.click('选择 FLUX.1 dev')
+  await shown.click('选择 Seedream')
+  await shown.click('删除')
+  expect(shown.text()).toContain('选中的 1 个云端模型不受影响')
+  expect(shown.said().includes('同时删除原文件')).toBe(switched)
+})
+
+it('a model’s recommended settings are named as the app names those parameters', async () => {
+  const card = { name: 'FLUX.1 dev', settings: { steps: 28, cfg: 3.5 } }
+  const flux = model({ entry: { format: 'folder', source: {}, card } as unknown as LibraryEntry })
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [flux], total: 1 })
+  const shown = mount(<Models store={holding([flux])} />)
+  await shown.settle()
+  await shown.click('选择 FLUX.1 dev')
+  await shown.click('编辑')
+  expect(shown.text()).toMatch(/步数28.*CFG3\.5/)
+  expect(shown.text()).not.toContain('steps')
 })
