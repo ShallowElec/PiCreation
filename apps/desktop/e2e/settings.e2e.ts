@@ -31,8 +31,9 @@ test('every place opens from its icon, and every section of it from its side lis
         const list = page.locator('.place-nav-group')
         const entry = (name: string) =>
           tabbed ? page.getByRole('tab', { name, exact: true }) : list.getByRole('button', { name, exact: true })
+        // As shown: a tab's hidden badge that holds its width for a count to come is not part of its name.
         if (!sections.length) await expect(page.locator('nav')).toHaveCount(0)
-        else await expect(tabbed ? page.getByRole('tab') : list.getByRole('button')).toHaveText(sections)
+        else await expect(tabbed ? page.getByRole('tab') : list.getByRole('button')).toHaveText(sections, { useInnerText: true })
         for (const name of sections) {
           await entry(name).click()
           const shown = tabbed ? page.getByRole('tabpanel', { name }) : page.getByRole('heading', { level: 2, name, exact: true })
