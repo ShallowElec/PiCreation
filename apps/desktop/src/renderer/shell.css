@@ -6231,6 +6231,15 @@ input.frame-name {
   gap: 6px;
 }
 
+/* Sets the view switches apart from the actions on the shown result. */
+.review-actions hr {
+  width: 1px;
+  height: 18px;
+  margin: 0 6px;
+  border: 0;
+  background: var(--sr-field);
+}
+
 .review-text {
   display: inline-flex;
   align-items: center;

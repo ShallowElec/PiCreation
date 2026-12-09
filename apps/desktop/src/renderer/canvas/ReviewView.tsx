@@ -11,7 +11,7 @@ import { assetUrl, thumbUrl } from '@picreation/kernel/shared/api'
 import { kindOf, shownResult, stillOf, type ImageParams } from '@picreation/kernel/shared/image'
 import { steppedWidth } from '@picreation/kernel/shared/thumbs'
 import { FocusBack } from '../chrome/TopClusters'
-import { ArrowBack, ArrowForward, Export, Grid, Heart, IconButton } from '../icons'
+import { ArrowBack, ArrowForward, Export, Grid, Heart, IconButton, LikedOnly } from '../icons'
 import { duration } from '../motion'
 import { useKeyOf } from '../registry'
 import { sparkleOutline } from '../sparkle'
@@ -376,12 +376,6 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
               <Heart filled={shownLiked} />
             </IconButton>
           )}
-          <IconButton label={`只看喜欢的 ${key('reviewLikedOnly')}`} pressed={review.likedOnly} onClick={commands.likedOnly}>
-            <Heart filled={review.likedOnly} />
-          </IconButton>
-          <IconButton label={`网格 ${key('reviewGrid')}`} pressed={review.grid} onClick={commands.grid}>
-            <Grid />
-          </IconButton>
           <TextButton
             label={exported > 1 ? `导出 ${exported} 张` : '导出这张'}
             keys={key('reviewExport')}
@@ -391,6 +385,13 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
             <Export />
           </TextButton>
           {mayEdit && <TextButton label="设为当前" keys={key('reviewPick')} primary disabled={!current} onClick={commands.pick} />}
+          <hr />
+          <IconButton label={`只看喜欢的 ${key('reviewLikedOnly')}`} pressed={review.likedOnly} onClick={commands.likedOnly}>
+            <LikedOnly filled={review.likedOnly} />
+          </IconButton>
+          <IconButton label={`网格 ${key('reviewGrid')}`} pressed={review.grid} onClick={commands.grid}>
+            <Grid />
+          </IconButton>
         </span>
         <KeyHints
           className="review-hint"

@@ -498,6 +498,14 @@ export const Heart = ({ filled }: { filled?: boolean }) => (
   </Icon>
 )
 
+/** Filter lines beside a small heart: show only the liked; filled while on. */
+export const LikedOnly = ({ filled }: { filled?: boolean }) => (
+  <Icon>
+    <path d="M3.5 7h16M3.5 12h6.5M3.5 17h4.5" />
+    <path d="M16.5 19.5s-4-2.5-4-5.5a2.2 2.2 0 0 1 4-1.3 2.2 2.2 0 0 1 4 1.3c0 3-4 5.5-4 5.5z" fill={filled ? 'currentColor' : 'none'} />
+  </Icon>
+)
+
 /** A landscape in a frame: a picture. */
 export const Picture = () => (
   <Icon>
