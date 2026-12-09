@@ -191,7 +191,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   // The focus view shows while its picture is open, flattening into the editor too; its keys, bar and inspector are
   // there only until the editor takes over.
   const looking = focus !== null && !!held?.open
-  const inFocus = looking && !editing
+  // Review opened from the view's 还有 N 张 stands in for it until it has flown back, its bar and inspector too.
+  const inFocus = looking && !editing && !review
   const { local, center } = useCameraBinding({
     view,
     rootRef,
@@ -313,17 +314,28 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const tidySelected = () => act.tidy(store.state.doc, soloFrame ? { frame: soloFrame } : selected.size ? { ids: [...selected] } : 'canvas')
 
   // The ✦ row and other menus test their `when` against what the canvas is in, as its keys do.
-  const [inDepth, inLibrary, anySelected, inEdit, inMask, inReview] = [
+  const [inDepth, inLibrary, anySelected, inEdit, inMask, inReview, inCompare] = [
     openNode !== null,
     projects.shown,
     selected.size > 0,
     editing !== null,
     !!editing && masking(readImage(doc.nodes[editing.node]), editing.step, steps),
     review !== null,
+    comparing !== null,
   ]
   useLayoutEffect(() => {
-    store.set({ focus: { depth: inDepth, library: inLibrary, selection: anySelected, edit: inEdit, mask: inMask, review: inReview } })
-  }, [store, inDepth, inLibrary, anySelected, inEdit, inMask, inReview])
+    store.set({
+      focus: {
+        depth: inDepth,
+        library: inLibrary,
+        selection: anySelected,
+        edit: inEdit,
+        mask: inMask,
+        review: inReview,
+        comparing: inCompare,
+      },
+    })
+  }, [store, inDepth, inLibrary, anySelected, inEdit, inMask, inReview, inCompare])
   // The tool rail holds the edit tools for the picture edited and its step chosen.
   const [editedNode, editedStep] = [editing?.node ?? null, editing?.step ?? null]
   useLayoutEffect(() => {
@@ -815,7 +827,10 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
         onHold={edit.holdCompare}
         exitEdit={exitEdit}
         comparing={comparing}
-        closeCompare={() => setComparing(null)}
+        closeCompare={(id) => {
+          setComparing(null)
+          if (id) openDepth(id)
+        }}
         reviewing={reviewing}
         rectOf={rectOf}
         marquee={gesture?.kind === 'marquee' ? gesture : null}

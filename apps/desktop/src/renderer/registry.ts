@@ -28,7 +28,7 @@ export interface PageContext {
  * `depth` or `library` instead of it; `downloads` while there are any; `scope.<scope>` for each scope the page's token
  * holds; `presence` while someone else is there.
  */
-export function whenContext(focus: Focus, page: PageContext): WhenContext {
+export function whenContext(focus: Omit<Focus, 'comparing'>, page: PageContext): WhenContext {
   const mode = focus.review
     ? { review: true }
     : focus.depth

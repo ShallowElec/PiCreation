@@ -7,17 +7,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { ProjectDocument } from '@picreation/core'
 import { assetUrl, thumbUrl, type Contribution } from '@picreation/kernel/shared/api'
-import {
-  currentResult,
-  freshness,
-  inputEdges,
-  readImage,
-  roleName,
-  shownResult,
-  stepChain,
-  stillOf,
-  type ImageParams,
-} from '@picreation/kernel/shared/image'
+import { currentResult, freshness, inputEdges, readImage, roleName, shownResult, stepChain, stillOf } from '@picreation/kernel/shared/image'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { readText } from '@picreation/kernel/shared/text'
 import { steppedWidth } from '@picreation/kernel/shared/thumbs'
@@ -28,11 +18,10 @@ import { PluginMount } from '../plugins/PluginMount'
 import { useWhenContext, visible } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import * as icon from '../icons'
-import { modelTitle } from '../labels'
 import { CountBadge } from '../ui/labels'
 import type { Rect } from './camera'
 import { CancelRun, choosePlace, RunGo, runOrFix, type CardActions } from './CardControls'
-import { diffChips, diffLine, diffName, differences, type DiffKind } from './differences'
+import { DiffChips } from './DiffChips'
 import type { StepKinds } from './EditLayer'
 import { Clip } from './ImageNode'
 import { RunOverlay } from './NodeCard'
@@ -169,56 +158,6 @@ export function focusKeysOf(focus: FocusView, { mayEdit, edit }: { mayEdit: bool
       else if (card?.kind === 'step') edit(focus.id, card.step)
     },
   }
-}
-
-const DIFF_ICON: Record<DiffKind, () => ReactNode> = {
-  prompt: icon.Text,
-  model: icon.Models,
-  seed: icon.Dice,
-  size: icon.Viewfinder,
-  inputs: icon.Link,
-  settings: icon.Settings,
-}
-
-/**
- * The chips on the chosen older result's corner for what it was made with differently from the current result, at most
- * three, each with its icon and name; its values then and now in the app's tip over it. Only the chosen card carries
- * them, as only it carries its number: on every card of the stack they stood over one another.
- */
-function DiffChips({ store, doc, p, index }: { store: Store; doc: ProjectDocument; p: ImageParams; index: number }) {
-  // The models' names only label the tips, so they are read as they are, not followed: the scene draws again for none.
-  const { backend, models } = store.state
-  const diffs = differences(p.results[index], p.results[p.current], {
-    model: (r) => modelTitle(backend, models.models, r),
-    node: (n) => readImage(doc.nodes[n])?.name ?? '未命名',
-  })
-  if (!diffs.length) return null
-  const chips = diffChips(diffs)
-  const named = new Set(chips.flatMap((c) => ('kind' in c ? [c.kind] : [])))
-  const tip = (shown: (kind: DiffKind) => boolean) =>
-    diffs
-      .filter((d) => shown(d.kind))
-      .map(diffLine)
-      .join('；')
-  return (
-    <span className="focus-diffs" aria-label="不同之处">
-      {chips.map((chip) => {
-        if ('more' in chip)
-          return (
-            <span key="more" className="focus-diff" data-tip={tip((k) => !named.has(k))}>
-              +{chip.more}
-            </span>
-          )
-        const Icon = DIFF_ICON[chip.kind]
-        return (
-          <span key={chip.kind} className="focus-diff" data-tip={tip((k) => k === chip.kind)}>
-            <Icon />
-            {diffName[chip.kind]}
-          </span>
-        )
-      })}
-    </span>
-  )
 }
 
 /**
@@ -503,7 +442,7 @@ export const FocusScene = memo(function FocusScene({
               {card.kind === 'result'
                 ? picked && (
                     <span className="focus-corner">
-                      <DiffChips store={store} doc={doc} p={p} index={card.index} />
+                      <DiffChips store={store} doc={doc} then={p.results[card.index]} now={p.results[p.current]} />
                       <span className="focus-tab">{tabbed}</span>
                     </span>
                   )

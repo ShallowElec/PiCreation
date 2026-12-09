@@ -68,6 +68,47 @@ test('a picture edited from its focus view names the way back, which the top lef
   }
 })
 
+test('review opened from the focus view’s 还有 N 张 hides the view’s bar and goes back to the focus view', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    // Four results a run, three runs: more older results than the view draws.
+    await draftAt(window, [0.4, 0.3])
+    await window.keyboard.type('海边')
+    const draft = window.locator('.draft-card')
+    for (let more = 0; more < 3; more++) await draft.getByRole('button', { name: '多一张' }).click()
+    await draft.getByRole('button', { name: '生成', exact: true }).click()
+    await node(window, '海边').click()
+    await window.keyboard.press('Enter')
+    await expect(window.locator('.focus-scene.open')).toHaveCount(1)
+    for (const older of ['7', '11']) {
+      await window.keyboard.press('Control+Enter')
+      await expect(window.locator('.focus-groups button', { hasText: '历史' })).toHaveText(new RegExp(`历史${older}$`), TWO_RUNS)
+    }
+    await atRest(window)
+    // It stands last in the stack of older results, which covers most of it: pressed where it shows.
+    const shows = await window.locator('.focus-card.more').evaluate((more) => {
+      const box = more.getBoundingClientRect()
+      for (let x = box.right - 1; x > box.left; x -= 2) {
+        const y = box.top + box.height / 2
+        if (document.elementFromPoint(x, y)?.closest('.focus-card.more')) return { x, y }
+      }
+      return null
+    })
+    await window.mouse.click(shows!.x, shows!.y)
+    const review = window.getByRole('dialog', { name: '浏览结果' })
+    await expect(review).toBeVisible()
+    await expect(window.getByRole('navigation', { name: '聚焦分组' })).toHaveCount(0)
+    await expect(inspectorOf(window)).toHaveCount(0)
+    await window.getByRole('button', { name: /^回到聚焦/ }).click()
+    await expect(review).toHaveCount(0)
+    await expect(window.locator('.focus-scene.open')).toHaveCount(1)
+    await expect(window.getByRole('navigation', { name: '聚焦分组' })).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
 test('a picture open in its focus view runs from its own button and shows the run on itself', async () => {
   const app = await launch(undefined, { PICREATION_MOCK_STEP_MS: '300' })
   try {

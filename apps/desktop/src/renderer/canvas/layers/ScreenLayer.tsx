@@ -67,7 +67,8 @@ export function ScreenLayer({
   onHold(held: boolean): void
   exitEdit(): void
   comparing: string[] | null
-  closeCompare(): void
+  /** Comparing is over; `focus`, the picture to open in its focus view next, if one was asked for. */
+  closeCompare(focus?: string): void
   reviewing: ReviewState
   rectOf(id: string): Rect | null
   /** Where a box being dragged to select started and is now, on screen, as last rendered. */
@@ -129,6 +130,7 @@ export function ScreenLayer({
             commands={reviewing.commands}
             from={onScreen}
             viewport={view.viewport}
+            back={depth ? '聚焦' : '画布'}
             onClosed={reviewing.closed}
           />
         )}

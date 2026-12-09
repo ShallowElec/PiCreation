@@ -1440,6 +1440,27 @@ test('selected pictures compare side by side, a like given there stays on the ca
   }
 })
 
+test('comparing has its own way back in the top left, and the tool rail is hidden until it is taken', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.3, 0.3], '甲')
+    await makePicture(window, [0.65, 0.5], '乙')
+    await expect(node(window, '乙')).toBeVisible(TWO_RUNS)
+    await window.mouse.click(120, 600)
+    await window.keyboard.press('Control+a')
+    await window.keyboard.press('c')
+    const compare = window.getByRole('dialog', { name: '对比' })
+    await expect(compare.locator('.compare-slot')).toHaveCount(2)
+    await expect(window.getByRole('navigation', { name: '工具' })).toHaveCount(0)
+    await window.getByRole('button', { name: /^回到画布/ }).click()
+    await expect(compare).toHaveCount(0)
+    await expect(window.getByRole('navigation', { name: '工具' })).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
 /** Makes picture `prompt` with four results at once, and selects it. */
 async function makeFour(window: Page, prompt: string) {
   await window.locator('.canvas').waitFor()
@@ -1468,6 +1489,23 @@ test('R reviews the results of a picture, and → → Enter makes the third one 
     await window.keyboard.press('Enter')
     await expect(review).toHaveCount(0)
     await expect(inspectorOf(window).locator('.card2d-strip button.current')).toHaveAttribute('aria-label', '第 3 张')
+  } finally {
+    await app.close()
+  }
+})
+
+test('review has its own way back in the top left, and the tool rail is hidden until it is taken', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makeFour(window, '雾中灯塔')
+    await window.keyboard.press('r')
+    const review = window.getByRole('dialog', { name: '浏览结果' })
+    await expect(review.locator('.review-label')).toContainText('1 / 4')
+    await expect(window.getByRole('navigation', { name: '工具' })).toHaveCount(0)
+    await window.getByRole('button', { name: /^回到画布/ }).click()
+    await expect(review).toHaveCount(0)
+    await expect(window.getByRole('navigation', { name: '工具' })).toBeVisible()
   } finally {
     await app.close()
   }

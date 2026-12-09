@@ -483,6 +483,14 @@ export const Tidy = () => (
   </Icon>
 )
 
+/** A ruled grid: every result at once, in rows. */
+export const Grid = () => (
+  <Icon>
+    <rect x="4" y="4" width="16" height="16" rx="2" />
+    <path d="M9.3 4v16M14.7 4v16M4 9.3h16M4 14.7h16" />
+  </Icon>
+)
+
 /** A heart: liked, filled; not, an outline. */
 export const Heart = ({ filled }: { filled?: boolean }) => (
   <Icon>
@@ -512,14 +520,6 @@ export const Compare = () => (
   <Icon>
     <rect x="3.5" y="6" width="7.5" height="12" rx="1.8" />
     <rect x="13" y="6" width="7.5" height="12" rx="1.8" />
-  </Icon>
-)
-
-/** A stack of pictures, one behind another: the results of one recipe, to review. */
-export const Stack = () => (
-  <Icon>
-    <rect x="4" y="9.5" width="16" height="10.5" rx="2" />
-    <path d="M6.5 6.5h11M9 3.8h6" />
   </Icon>
 )
 
@@ -669,6 +669,7 @@ export function IconButton({
   label,
   primary,
   small,
+  pressed,
   disabled,
   onClick,
   children,
@@ -676,6 +677,8 @@ export function IconButton({
   label: string
   primary?: boolean
   small?: boolean
+  /** A switch's state: shown on and read out as pressed while true. */
+  pressed?: boolean
   /** Greyed out, with `label` saying why. */
   disabled?: boolean
   onClick(event: MouseEvent<HTMLButtonElement>): void
@@ -683,9 +686,10 @@ export function IconButton({
 }) {
   return (
     <button
-      className={`icon-button${primary ? ' primary' : ''}${small ? ' small' : ''}`}
+      className={`icon-button${primary ? ' primary' : ''}${small ? ' small' : ''}${pressed ? ' on' : ''}`}
       aria-label={label}
       data-tip={label}
+      aria-pressed={pressed}
       disabled={disabled}
       onClick={onClick}
     >
