@@ -711,6 +711,7 @@ export function IconButton({
   primary,
   small,
   pressed,
+  expanded,
   disabled,
   onClick,
   children,
@@ -720,6 +721,8 @@ export function IconButton({
   small?: boolean
   /** A switch's state: shown on and read out as pressed while true. */
   pressed?: boolean
+  /** Whether what it unfolds is open: shown on while it is, and read out as expanded or collapsed. */
+  expanded?: boolean
   /** Greyed out, with `label` saying why. */
   disabled?: boolean
   onClick(event: MouseEvent<HTMLButtonElement>): void
@@ -727,10 +730,11 @@ export function IconButton({
 }) {
   return (
     <button
-      className={`icon-button${primary ? ' primary' : ''}${small ? ' small' : ''}${pressed ? ' on' : ''}`}
+      className={`icon-button${primary ? ' primary' : ''}${small ? ' small' : ''}${pressed || expanded ? ' on' : ''}`}
       aria-label={label}
       data-tip={label}
       aria-pressed={pressed}
+      aria-expanded={expanded}
       disabled={disabled}
       onClick={onClick}
     >

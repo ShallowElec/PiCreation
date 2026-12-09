@@ -60,9 +60,14 @@ function EnvRow({ env, plugin }: { env: EnvInfo; plugin: string | undefined }) {
         {previous && state !== 'installing' && button('回滚到上一个版本', <Undo />, act.envs.rollback)}
         {onDisk &&
           (removing ? (
-            <button className="link bad" onClick={() => void act.envs.remove(env).then(() => setRemoving(false))}>
-              确认删除
-            </button>
+            <>
+              <button className="link bad" onClick={() => void act.envs.remove(env).then(() => setRemoving(false))}>
+                确认删除
+              </button>
+              <button className="link quiet-link" onClick={() => setRemoving(false)}>
+                取消
+              </button>
+            </>
           ) : (
             button('删除', <Trash />, () => setRemoving(true))
           ))}

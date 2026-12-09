@@ -430,6 +430,29 @@ test('a catalog plugin installs with one click, says once that it has the app’
   }
 })
 
+test('卸载 asks first, saying what it deletes, and only 确认卸载 removes the plugin', async () => {
+  const home = newHome()
+  const app = await launchApp(home, await publishCatalog(home, [fixtures('catalog/stamp')]))
+  try {
+    const window = await app.firstWindow()
+    const catalog = await openPlugins(window, '插件目录')
+    await rowIn(catalog, '印章插件').getByRole('button', { name: '安装', exact: true }).click()
+    await expect(rowIn(catalog, '印章插件')).toHaveCount(0)
+    await window.getByRole('tab', { name: '已安装' }).click()
+    const tab = window.getByRole('tabpanel', { name: '已安装' })
+    await rowIn(tab, '印章插件').getByRole('button', { name: '印章插件', exact: true }).click()
+    const page = window.locator('.plugin-page')
+    await page.getByRole('button', { name: '卸载「印章插件」' }).click()
+    await expect(page.getByText('插件的文件夹和它的 Python 运行环境会被删除，无法撤销。')).toBeVisible()
+    await page.getByRole('button', { name: '取消' }).click()
+    await page.getByRole('button', { name: '卸载「印章插件」' }).click()
+    await page.getByRole('button', { name: '确认卸载' }).click()
+    await expect(rowIn(window.getByRole('tabpanel', { name: '已安装' }), '印章插件')).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
 test('a blocked plugin shows its reason', async () => {
   const home = newHome()
   const blocked = [
