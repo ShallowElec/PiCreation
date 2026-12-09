@@ -506,8 +506,10 @@ test("a picture's bar opens it to edit as a double-click does, and its edit view
     await window.locator('.timeline .chip').click()
     await window.getByRole('menuitemradio', { name: '裁剪与调整' }).click()
     await expect(window.locator('.step-panel')).toBeVisible()
-    // The bar's 运行于 chip says where the model runs; it runs nothing.
-    await expect(window.getByRole('button', { name: /^运行(?!于)/ })).toHaveCount(1)
+    // The bar's 运行于 chip says where the model runs; it runs nothing. The step panel's 运行到这一步 runs only up to
+    // its step, so one button runs the whole edit.
+    await expect(window.getByRole('button', { name: /^运行(?!于|到这一步)/ })).toHaveCount(1)
+    await expect(window.locator('.step-panel').getByRole('button', { name: '运行到这一步' })).toBeVisible()
   } finally {
     await app.close()
   }
