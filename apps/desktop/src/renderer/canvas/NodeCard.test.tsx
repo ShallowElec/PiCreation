@@ -541,6 +541,19 @@ it('⚙ on a card under the pointer selects it and unfolds the inspector, and on
   })
 })
 
+it('the one selected, on a page that may only view, opens the inspector from ⚙ but greys its 模型 chip', async () => {
+  const store = storeWith(picture(), [], ['view'])
+  store.set({ inspectorFolded: true })
+  const page = mount(soloCard(store))
+  await page.settle()
+  await page.click(page.said().find((b) => b.startsWith('参数面板')) ?? '')
+  await page.click('SDXL')
+  expect({
+    folded: store.state.inspectorFolded,
+    model: page.tagged('button').find((b) => b['data-tip'] === '模型：SDXL')?.['aria-expanded'],
+  }).toEqual({ folded: false, model: false })
+})
+
 it.each([
   [240, 3],
   [320, 5],

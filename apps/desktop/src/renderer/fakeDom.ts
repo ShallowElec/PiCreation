@@ -156,9 +156,13 @@ export function mount(first: ReactNode) {
       .filter((n) => n.nodeName === 'A')
       .map((a) => ({ name: name(a), href: a.attrs.href }))
   const text = () => page.textContent + body.textContent
+  // A browser sends no click to a control a disabled fieldset holds, as a page that may not edit greys its controls.
+  const locked = (node: FakeNode): boolean =>
+    !!node.parentNode && ((node.parentNode.nodeName === 'FIELDSET' && 'disabled' in node.parentNode.attrs) || locked(node.parentNode))
   const click = (label: string) =>
     act(async () => {
-      send({ type: 'click', target: buttons().find((b) => name(b) === label), timeStamp: 0 })
+      const target = buttons().find((b) => name(b) === label)
+      if (!target || !locked(target)) send({ type: 'click', target, timeStamp: 0 })
     })
   /**
    * Sends input event `type`, a pointer's for instance, with `init` to the element of class `name`, or else the one read
