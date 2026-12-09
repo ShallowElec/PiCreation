@@ -481,8 +481,11 @@ describe("a server's people and their projects", () => {
     ])
     const kept = JSON.parse(await readFile(join(root, 'people', owner, 'prefs.json'), 'utf8')) as Record<string, unknown>
     expect(kept).toMatchObject({ runsOn: { xl: 'comfyui' }, settings })
-    const last = (await heard(a)).filter((m) => m['type'] === 'person').at(-1)
-    expect(last).toMatchObject({ account: owner, person: { runsOn: { xl: 'comfyui' }, settings } })
+    // The gateway tells a kernel over IPC and answers the patch without waiting, so the kernel may write the second
+    // person after both answers are back.
+    await expect
+      .poll(async () => (await heard(a)).filter((m) => m['type'] === 'person').at(-1))
+      .toMatchObject({ account: owner, person: { runsOn: { xl: 'comfyui' }, settings } })
   })
 
   it('sends the person on to the project whose page they opened last, after the gateway started again', async () => {
