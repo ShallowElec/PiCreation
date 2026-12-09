@@ -6,6 +6,7 @@ import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { placeAt } from '../places/places'
 import { Store } from '../store'
+import { chooseModel } from './CardControls'
 import { FocusScene, useFocusView } from './FocusScene'
 import { Inspector, type Inspected } from './Inspector'
 import { NodesLayer, type Picture } from './layers/NodesLayer'
@@ -221,6 +222,16 @@ it('its run button opens 运行于 even with 模型 folded, unfolding it', async
   const folded = page.text().includes('运行于')
   await page.click('选择位置')
   expect([folded, page.text().includes('第一次用这个模型时问一次')]).toEqual([false, true])
+})
+
+it('换模型 on a port opens the selected picture’s model chooser, the panel and its 模型 section folded as they were', async () => {
+  const store = storeWith([picture('n1')], [], twoPlaces())
+  store.set({ inspectorFolded: true, foldedSections: ['模型'] })
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  await page.settle(() => chooseModel(store, 'n1'))
+  const models = page.tagged('button').filter((b) => b.role === 'menuitemradio')
+  expect(models.map((b) => b['aria-label'])).toEqual(['SDXL'])
 })
 
 it('the run button of a picture in its focus view opens 运行于 in the inspector, folded as it was', async () => {

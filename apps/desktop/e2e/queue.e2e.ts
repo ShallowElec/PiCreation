@@ -113,16 +113,17 @@ test('移除 on a failed run takes it off the queue and the failure mark off the
     // Above the empty canvas's starters, which a double-click lower down can land on and start a video instead.
     await makePicture(window, [0.3, 0.3], '雾中灯塔')
     await expect(runButton(window, '雾中灯塔')).toBeVisible()
-    // A copy asks for more pixels than the stand-in engine has memory for, and fails as a real engine would.
-    await window.keyboard.press('Control+c')
-    // The copy writes its text at once and again with the picture's PNG once that is read: the text is changed after both.
-    await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.has('image/png'))).toBe(true)
-    await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toContain('picreation/pictures')
+    // A copy asks for more pixels than the stand-in engine has memory for, and fails as a real engine would. 复制参数
+    // writes the clipboard once, as text: Ctrl+C writes it again with the picture's PNG whenever that is read, which
+    // could come after the change below and undo it.
+    await window.locator('.toolbar2d').getByRole('button', { name: '更多' }).click()
+    await window.getByText('复制参数', { exact: true }).click()
+    await expect(window.locator('.toasts p', { hasText: '已复制 1 张图片的参数' })).toBeVisible()
     await app.evaluate(async ({ clipboard }) => {
       // Electron's clipboard answers with promises.
-      const copied = JSON.parse(await clipboard.readText()) as { nodes: { params: { recipe: object } }[] }
-      for (const n of copied.nodes) Object.assign(n.params.recipe, { width: 2560, height: 2560 })
-      await clipboard.writeText(JSON.stringify(copied))
+      const file = JSON.parse(await clipboard.readText()) as { pictures: { recipe: object }[] }
+      for (const p of file.pictures) Object.assign(p.recipe, { width: 2560, height: 2560 })
+      await clipboard.writeText(JSON.stringify(file))
     })
     await window.mouse.move(900, 300)
     await window.keyboard.press('Control+v')

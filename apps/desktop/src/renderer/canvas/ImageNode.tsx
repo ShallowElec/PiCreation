@@ -96,7 +96,9 @@ export function Clip({
   const video = useRef<HTMLVideoElement>(null)
   const [time, setTime] = useState(0)
   const [seeking, setSeeking] = useState(false)
-  const length = result.duration ?? 0
+  // A result made without its length recorded, as a file brought in, has it from the video once its metadata loads.
+  const [loaded, setLoaded] = useState(0)
+  const length = result.duration ?? loaded
   const { poster } = result
   useEffect(() => {
     const v = video.current
@@ -131,6 +133,7 @@ export function Clip({
         preload="metadata"
         style={style}
         onTimeUpdate={(e) => !seeking && setTime(e.currentTarget.currentTime)}
+        onLoadedMetadata={(e) => Number.isFinite(e.currentTarget.duration) && setLoaded(e.currentTarget.duration)}
       />
       <span className="clip-length">{clock(length - (playing ? time : 0))}</span>
       <div

@@ -154,6 +154,8 @@ export interface State {
    * inspector's run button or from the picture's own in its focus view; null once closed.
    */
   choosingPlace: string | null
+  /** The picture whose model chooser in the inspector is open, as a port its model cannot take opens it; null once closed. */
+  choosingModel: string | null
   /** The 模型库 shows its models as cards or as a list, as last chosen there. A view setting, not saved. */
   modelsView: 'grid' | 'list'
   /**
@@ -302,6 +304,7 @@ export class Store {
       machineDraft: { name: '', command: '' },
       foldedSections: [],
       choosingPlace: null,
+      choosingModel: null,
       edited: null,
       pickTool: null,
       offerTool: null,

@@ -652,6 +652,19 @@ it.each(['compact', 'block'] as const)('a text’s card too far to read, at %s, 
   expect(page.tagged('span').some((a) => a.role === 'img' && a['aria-label'] === '文本 1')).toBe(true)
 })
 
+it.each([
+  ['full', true],
+  ['compact', true],
+  ['block', false],
+  ['dot', false],
+] as const)('a text’s card at %s draws the port to drag its line from: %s', async (tier, port) => {
+  const page = mount(
+    <TextCard store={fed()} id="t1" rect={{ x: -400, y: 0, w: 320, h: 160 }} tier={tier} selected={false} feeds dimmed={false} />,
+  )
+  await page.settle()
+  expect(page.tagged('span').some((a) => a['data-port'] === 't1')).toBe(port)
+})
+
 it('a picture’s description is not marked by the spelling checker', () => {
   const page = mount(soloCard(storeWith()))
   expect(page.tagged('textarea').map((a) => a.spellCheck)).toEqual([false])

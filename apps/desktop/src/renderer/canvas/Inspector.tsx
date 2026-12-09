@@ -399,6 +399,9 @@ function RecipeSections({
   const library = useStore(store, (s) => s.models.models)
   const { entries } = useStore(store, (s) => s.contributions)
   const plugins = useStore(store, (s) => s.plugins.plugins)
+  // The model chooser, open while a port the model cannot take asks for another model (chooseModel).
+  const modelChosen = useStore(store, (s) => s.choosingModel === id)
+  const choosingModel = [modelChosen, (open: boolean) => store.set({ choosingModel: open ? id : null })] as const
   const set = (patch: Partial<Recipe>) => void act.setRecipe(store, id, patch)
   const fit = (patch: Partial<Recipe>) => set(fitChange(recipe, patch, backend))
   const model = backend.models.find((m) => m.id === recipe.model)
@@ -443,7 +446,7 @@ function RecipeSections({
               {(close) => <OutputItems outputs={outputs} recipe={recipe} set={fit} close={close} />}
             </Chip>,
           )}
-        {field('模型', <ModelChip store={store} edit={act.pictureEdit(store, id)} recipe={recipe} />)}
+        {field('模型', <ModelChip store={store} edit={act.pictureEdit(store, id)} recipe={recipe} shown={choosingModel} />)}
         {field('运行于', <PlaceChip store={store} recipe={recipe} choosing={choosing} />)}
         {model &&
           model.tiers.length > 1 &&

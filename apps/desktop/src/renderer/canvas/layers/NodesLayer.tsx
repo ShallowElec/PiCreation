@@ -118,8 +118,8 @@ export function NodesLayer({
   /** The picture being edited on its own. */
   editing: string | null
   link: { from: string; target: string | null; zone: Socket; rewire?: string } | null
-  /** An empty port of `node` picking, on the canvas, the picture or text to feed it in `role`. */
-  picking: { node: string; role: Socket } | null
+  /** A port of `node` picking, on the canvas, the picture or text to feed it: one of `sources` (`sourcesFor`). */
+  picking: { node: string; sources: ReadonlySet<string> } | null
   dropping: Dropping | null
   /** A picture is being made on this machine's GPU: the veils stand still. */
   quiet: boolean
@@ -157,7 +157,7 @@ export function NodesLayer({
   const inputs = useMemo(() => inputsByNode(doc.edges), [doc.edges])
   const feeding = useMemo(() => new Set(Object.values(doc.edges).map((e) => e.from.node)), [doc.edges])
   // While a wire is drawn, each card lights the ports it may take it on, and one that may take it on none
-  // steps back; while a port picks its picture, so does each card that cannot feed it.
+  // steps back; while a port picks its picture, so does each card, picture or text, that cannot feed it.
   const [drawnFrom, rewired] = [link?.from, link?.rewire]
   const takes = useMemo(() => {
     if (drawnFrom === undefined) return null
@@ -165,11 +165,7 @@ export function NodesLayer({
       p.recipe ? socketsFor(p.recipe.output).filter((r) => !connectBlocker(doc, drawnFrom, id, r, backend, rewired)) : []
     return new Map(items.map(({ node, p }) => [node.id, on(node.id, p).join(' ')]))
   }, [drawnFrom, rewired, items, doc, backend])
-  const sources = useMemo(
-    () =>
-      picking && new Set(items.flatMap(({ node }) => (connectBlocker(doc, node.id, picking.node, picking.role, backend) ? [] : [node.id]))),
-    [picking, items, doc, backend],
-  )
+  const pickedAway = (id: string) => !!picking && id !== picking.node && !picking.sources.has(id)
   // This layer draws again on its own as a zoom settles; what reads the tiers follows before the page is painted.
   useLayoutEffect(() => tiers.drew())
   // Selected on its own, a picture is the one that opens in focus, where it shows its full file. Decoding that file now
@@ -233,7 +229,7 @@ export function NodesLayer({
             wired={inputs.get(id) ?? ''}
             feeds={feeding.has(id)}
             takes={takes && id !== drawnFrom ? (takes.get(id) ?? '') : null}
-            away={(!!takes && id !== drawnFrom && !takes.get(id)) || (!!sources && id !== picking?.node && !sources.has(id))}
+            away={(!!takes && id !== drawnFrom && !takes.get(id)) || pickedAway(id)}
             pulse={pulsed?.id === id ? pulsed : null}
             dimmed={found !== null && !found.has(id)}
             agent={touched.has(id)}
@@ -277,6 +273,8 @@ export function NodesLayer({
           selected={selected.has(node.id)}
           feeds={feeding.has(node.id)}
           dimmed={found !== null && !found.has(node.id)}
+          away={pickedAway(node.id)}
+          pulse={pulsed?.id === node.id ? pulsed : null}
         />
       )
     return (

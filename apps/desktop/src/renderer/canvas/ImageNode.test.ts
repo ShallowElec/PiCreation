@@ -3,7 +3,7 @@ import { IMAGE, readImage, type ImageParams } from '@picreation/kernel/shared/im
 import { act, createElement } from 'react'
 import { expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
-import { ImageNode, seeThrough } from './ImageNode'
+import { Clip, ImageNode, seeThrough } from './ImageNode'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -78,6 +78,22 @@ it('keeps showing the thumbnail it has until the next size of the picture is dec
   expect(decoding.map((d) => d.src)).toEqual([`thumbs/1024/${MADE}`])
   await act(async () => decoding[0]?.done())
   expect(page.tagged('img').map((i) => i.src)).toEqual([`thumbs/1024/${MADE}`])
+})
+
+it('a video whose result has no length shows the length its file gives once its metadata loads', async () => {
+  const page = mount(
+    createElement(Clip, {
+      result: { asset: `${'c'.repeat(64)}.mp4` },
+      name: '海浪',
+      small: false,
+      playing: false,
+      hidden: false,
+      src: String,
+    }),
+  )
+  const before = page.text()
+  await page.fire('loadedmetadata', '海浪', {}, { duration: 64.4 })
+  expect({ before, after: page.text() }).toEqual({ before: '0:00', after: '1:04' })
 })
 
 it('the picture edited shows only the state its timeline shows, with no older result behind it', () => {

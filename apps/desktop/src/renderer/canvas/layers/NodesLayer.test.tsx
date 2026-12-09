@@ -1,10 +1,12 @@
 import type { NodeRecord } from '@picreation/core'
 import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
-import { defaultRecipe, IMAGE, nodeRect, readImage } from '@picreation/kernel/shared/image'
+import { defaultRecipe, IMAGE, nodeRect, PROMPT, readImage, type Socket } from '@picreation/kernel/shared/image'
+import { TEXT } from '@picreation/kernel/shared/text'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
 import { cardRect } from '../geometry'
+import { sourcesFor } from '../hooks/usePortPick'
 import { CardTiers } from '../lod'
 import { View } from '../view'
 import { NodesLayer, type Picture } from './NodesLayer'
@@ -48,7 +50,7 @@ const STALE: NodeRecord = {
  * The nodes layer with picture `node` (`n1`) in view, edited on its own if `editing`, and after it in the document
  * `others`, pictures or nodes drawn as other cards, in view too.
  */
-function layer(node: NodeRecord = IMPORTED, editing = false, others: NodeRecord[] = []) {
+function layer(node: NodeRecord = IMPORTED, editing = false, others: NodeRecord[] = [], picking: Socket | null = null) {
   const nodes = [node, ...others]
   const pictures = nodes.flatMap((n): Picture[] => {
     const p = readImage(n)
@@ -93,7 +95,7 @@ function layer(node: NodeRecord = IMPORTED, editing = false, others: NodeRecord[
       actions={{ run: none, cancel: none, fix: none, review: none, select: none, edit: none }}
       editing={editing ? 'n1' : null}
       link={null}
-      picking={null}
+      picking={picking && { node: 'n1', sources: sourcesFor(store.state.doc, { node: 'n1', role: picking }, store.state.backend) }}
       dropping={null}
       quiet={false}
       pulsed={null}
@@ -128,6 +130,22 @@ it.each([
   const { page } = layer(ordered(IMPORTED, first), false, [ordered({ ...IMPORTED, id: 'n2' }, second), ordered(other, third)])
   await page.settle()
   expect(page.tagged('div').flatMap((d) => d['data-node'] ?? [])).toEqual(expected)
+})
+
+it.each([
+  ['a reference', 'reference', true],
+  ['its description', PROMPT, false],
+] as const)('a text card steps back while a port picking %s cannot take it', async (_, role, away) => {
+  const words: NodeRecord = { id: 't1', type: TEXT, position: { x: -400, y: 0 }, params: { name: '文本 1', text: '雪' } }
+  const { page } = layer(STALE, false, [words], role)
+  await page.settle()
+  expect(
+    page
+      .tagged('div')
+      .find((d) => d['data-node'] === 't1')
+      ?.class?.split(' ')
+      .includes('away'),
+  ).toBe(away)
 })
 
 it('a card changes its tier only once the zoom has stood still for 120 ms', async () => {
