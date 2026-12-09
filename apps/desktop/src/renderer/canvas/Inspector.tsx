@@ -326,7 +326,7 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
       {p.results.length > 0 && (
         <Section store={store} name="结果">
           <ResultsStrip id={id} p={p} mayEdit={mayEdit} review={() => actions.review(id)} />
-          <MadeStats made={p.results[p.current]?.made} />
+          <MadeStats made={p.results[p.current]?.made} seed />
         </Section>
       )}
       {recipe && own && (
@@ -635,15 +635,20 @@ function FocusInspector({ store, id, card, deselect }: Props & { id: string; car
   )
 }
 
-/** How a result was made, each a label over its value: its seed, how long it took and what it cost; or that it was imported. */
-function MadeStats({ made }: { made: Result['made'] }) {
+/**
+ * How a result was made, each a label over its value: its seed when `seed` is set, how long it took and what it cost; or
+ * that it was imported. A history card leaves the seed to its 生成参数, which marks it when it differs.
+ */
+function MadeStats({ made, seed = false }: { made: Result['made']; seed?: boolean }) {
   return (
     <div className="inspector-stats">
       {made ? (
         <>
-          <Stat label="种子" mono>
-            {made.seed}
-          </Stat>
+          {seed && (
+            <Stat label="种子" mono>
+              {made.seed}
+            </Stat>
+          )}
           {made.ms !== undefined && <Stat label="用时">{(made.ms / 1000).toFixed(1)} 秒</Stat>}
           <Stat label="花费">{made.cost ? money(made.cost) : '免费'}</Stat>
         </>

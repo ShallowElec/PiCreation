@@ -765,6 +765,24 @@ it('结果 shows how the current result was made, each a label over its value: i
   expect(['种子42', '用时8.0 秒', '花费US$0.10', '种子7'].map((stat) => page.text().includes(stat))).toEqual([true, true, true, false])
 })
 
+it('an older result’s 结果 leaves its seed to 生成参数, so the history card shows it once', () => {
+  const node = picture('n1')
+  const result = (seed: number) => ({
+    asset: `${String(seed).repeat(64)}.png`,
+    width: 4,
+    height: 3,
+    made: { recipe: made(), inputs: [], seed, ms: 3000 },
+  })
+  const page = mount(
+    inspector(storeWith([{ ...node, params: { ...node.params, results: [result(8), result(7)], current: 1 } }]), {
+      kind: 'focus',
+      id: 'n1',
+      card: { kind: 'result', index: 0, aspect: 0.75 },
+    }),
+  )
+  expect([page.text().split('种子').length - 1, page.text().includes('用时3.0 秒')]).toEqual([1, true])
+})
+
 it('the inspector’s fold and close buttons, and the tab it folds to, say what they do on hover', async () => {
   const page = mount(inspector(storeWith([picture('n1')]), { kind: 'picture', id: 'n1' }))
   await page.settle()
