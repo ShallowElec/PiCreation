@@ -1,6 +1,6 @@
 import type { NodeRecord, Outcome } from '@picreation/core'
 import type { Session } from '@picreation/kernel/shared/api'
-import { PROMPT } from '@picreation/kernel/shared/image'
+import { connectBlocker, defaultRecipe, IMAGE, PROMPT } from '@picreation/kernel/shared/image'
 import { TEXT } from '@picreation/kernel/shared/text'
 import { act as react, createElement, useState } from 'react'
 import { expect, it, vi } from 'vitest'
@@ -10,7 +10,7 @@ import { mount } from '../../fakeDom'
 import { Store } from '../../store'
 import { toast } from '../../toast'
 import { cardRect, intersects } from '../geometry'
-import { useDraft, type DraftState } from './useDraft'
+import { DRAFT, useDraft, withDraft, type DraftState } from './useDraft'
 import { NOTHING } from './useScene'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
@@ -165,4 +165,21 @@ it('a draft run while the text it takes its words from is empty says to write th
     sent: 0,
     kept: true,
   })
+})
+
+it.each<[string, string | null]>([
+  ['the picture it will feed, which would close a loop', '会连成一个圈'],
+  ['another picture', null],
+])("a draft started from a picture's empty port, for its own reference port, refuses %s", (_, refused) => {
+  const backend = { models: [{ id: 'm', capabilities: ['text-to-image', 'image-to-image'] }], samplers: [], schedulers: [], controls: [] }
+  const recipe = defaultRecipe({ model: 'm', tier: 'high', width: 64, height: 64, count: 1 }, backend as never, '灯塔')
+  const picture = (id: string): NodeRecord => ({
+    id,
+    type: IMAGE,
+    position: { x: 0, y: 0 },
+    params: { name: id, recipe, results: [], current: 0, size: 256, steps: [], outputs: {} },
+  })
+  const doc = { nodes: { x: picture('x'), y: picture('y') }, edges: {} }
+  const draft: act.Draft = { at: { x: 0, y: 0 }, recipe, inputs: [], feeds: { node: 'x', role: 'init' } }
+  expect(connectBlocker(withDraft(doc, draft), refused ? 'x' : 'y', DRAFT, 'reference')).toBe(refused)
 })

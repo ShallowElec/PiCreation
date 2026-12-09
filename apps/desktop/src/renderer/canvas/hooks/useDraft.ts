@@ -19,8 +19,8 @@ import { NOTHING } from './useScene'
 export const DRAFT = 'draft'
 
 /**
- * `doc` with the new picture being written in it as node `DRAFT`, fed by its inputs: what may connect to it is then
- * told as for any picture (`connectBlocker`).
+ * `doc` with the new picture being written in it as node `DRAFT`, fed by its inputs and feeding the picture it will
+ * feed: what may connect to it is then told as for any picture (`connectBlocker`), loops through that picture included.
  */
 export function withDraft(doc: ProjectDocument, d: act.Draft): ProjectDocument {
   const node = {
@@ -34,6 +34,7 @@ export function withDraft(doc: ProjectDocument, d: act.Draft): ProjectDocument {
     from: { node: from, port: readText(doc.nodes[from]) ? TEXT_OUT : OUT },
     to: { node: DRAFT, port: role },
   }))
+  if (d.feeds) edges.push({ id: 'draft-feeds', from: { node: DRAFT, port: OUT }, to: { node: d.feeds.node, port: d.feeds.role } })
   return { nodes: { ...doc.nodes, [DRAFT]: node }, edges: { ...doc.edges, ...Object.fromEntries(edges.map((e) => [e.id, e])) } }
 }
 
