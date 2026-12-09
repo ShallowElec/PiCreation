@@ -239,9 +239,12 @@ test('a viewer link opens the canvas read-only', async ({ page, browser }) => {
       await viewer.goto(`${origin}/?token=${personToken(home, 'viewer')}`)
       await node(viewer, '雾中灯塔').click()
       // The inspector shows the picture's settings locked; nothing on it, its card or its toolbar makes or changes it.
+      // The card keeps its run button in place, greyed with the 仅查看 badge, so the page says why it cannot run.
       const inspector = viewer.getByRole('complementary', { name: '参数面板' })
       await expect(inspector.getByRole('textbox').first()).toBeDisabled()
-      await expect(viewer.locator('.inspector, .toolbar2d, .node').getByRole('button', { name: /生成|喜欢|变体/ })).toHaveCount(0)
+      const controls = viewer.locator('.inspector, .toolbar2d, .node')
+      await expect(controls.getByRole('button', { name: /生成|喜欢|变体/, disabled: false })).toHaveCount(0)
+      await expect(node(viewer, '雾中灯塔').getByRole('button', { name: '生成', exact: true })).toHaveAttribute('aria-disabled', 'true')
       await expect(viewer.locator('.node .card2d-out')).toBeHidden()
 
       await viewer.getByRole('button', { name: '页面' }).click()
