@@ -2210,8 +2210,13 @@ input.number {
   margin-left: 12px;
 }
 
+/* At the end of the row, and 14px clear of the action before it, which its wider hit area would otherwise cover. */
 .toasts .icon-button {
   margin-left: auto;
+}
+
+.toasts p > :has(+ .icon-button) {
+  margin-right: 14px;
 }
 
 @keyframes toast-in {
