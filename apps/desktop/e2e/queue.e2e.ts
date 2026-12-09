@@ -113,6 +113,8 @@ test('移除 on a failed run takes it off the queue and the failure mark off the
     await expect(runButton(window, '雾中灯塔')).toBeVisible()
     // A copy asks for more pixels than the stand-in engine has memory for, and fails as a real engine would.
     await window.keyboard.press('Control+c')
+    // The copy writes its text at once and again with the picture's PNG once that is read: the text is changed after both.
+    await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.has('image/png'))).toBe(true)
     await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toContain('picreation/pictures')
     await app.evaluate(async ({ clipboard }) => {
       // Electron's clipboard answers with promises.
