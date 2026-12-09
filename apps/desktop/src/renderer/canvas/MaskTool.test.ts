@@ -1,13 +1,13 @@
 import type { Contribution, Session } from '@picreation/kernel/shared/api'
 import { IMAGE } from '@picreation/kernel/shared/image'
 import type { Step } from '@picreation/kernel/shared/steps'
-import { createElement } from 'react'
-import { expect, it, vi } from 'vitest'
+import { createElement, Fragment } from 'react'
+import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { EditBar, EditTool } from './EditLayer'
-import { mergeObject, polygonMask } from './MaskTool'
+import { MaskPanel, MaskTool, mergeObject, polygonMask, resizeBrush } from './MaskTool'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -135,4 +135,84 @@ it.each([
     args: { id: 'p', steps: [{ ...step, settings: { area: mask, count: 4 } }] },
     baseRev: 0,
   })
+})
+
+afterEach(() => vi.restoreAllMocks())
+
+/**
+ * A mask tool on a 4×4 picture drawn 4 px wide at the page's corner, beside its panel, and the brush strokes its canvas
+ * is told to draw: each from where to where, in which colour. The fake DOM's elements have no size and its canvases
+ * draw nothing, so this one box has a size and this one canvas tells.
+ */
+function brush() {
+  const page = mount(null)
+  vi.spyOn(Object.getPrototypeOf(document.body), 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 4, height: 4 })
+  const strokes: { from: number[]; to: number[]; colour: string }[] = []
+  const context = {
+    strokeStyle: '',
+    fillRect: none,
+    beginPath: none,
+    stroke: none,
+    moveTo: (x: number, y: number) => strokes.push({ from: [x, y], to: [], colour: context.strokeStyle }),
+    lineTo: (x: number, y: number) => void (strokes.at(-1)!.to = [x, y]),
+  }
+  const make = document.createElement
+  vi.spyOn(document, 'createElement').mockImplementation((tag: string) =>
+    Object.assign(make(tag), tag === 'canvas' ? { getContext: () => context } : {}),
+  )
+  vi.spyOn(api, 'importImage').mockResolvedValue(`${'c'.repeat(64)}.png`)
+  const panel = createElement(MaskPanel, {
+    description: undefined,
+    mask: null,
+    input: null,
+    cannotSelect: undefined,
+    inHand: true,
+    onMode: none,
+    onChange: none,
+  })
+  const tool = createElement(MaskTool, { style: {}, width: 4, height: 4, source: 'a', mask: null, onMask: none })
+  page.show(createElement(Fragment, null, panel, tool))
+  const pointer = (type: string, id: number, at: number, altKey = false) =>
+    page.fire(type, 'mask-tool', { button: 0, buttons: 1, pointerId: id, clientX: at, clientY: at, altKey })
+  /** Turns the panel's 擦除 to `on`, whatever an earlier test left it at. */
+  const erase = async (on: boolean) => {
+    const pressed = String(page.tagged('button').find((b) => b['aria-label'] === '擦除')?.['aria-pressed']) === 'true'
+    if (pressed !== on) await page.click('擦除')
+  }
+  return { page, strokes, pointer, erase }
+}
+
+it('a stroke the pointer was taken from leaves no point behind: the next press paints only where it is', async () => {
+  const { strokes, pointer } = brush()
+  await pointer('pointerdown', 1, 1)
+  await pointer('pointermove', 1, 2)
+  await pointer('pointercancel', 1, 2)
+  await pointer('pointerdown', 2, 3)
+  expect(strokes.at(-1)).toMatchObject({ from: [3, 3], to: [3, 3] })
+})
+
+it.each([
+  ['paints', false, false, '#fff'],
+  ['rubs out with 擦除 on', true, false, '#000'],
+  ['rubs out with Alt held', false, true, '#000'],
+  ['paints with 擦除 on and Alt held, which turns it the other way', true, true, '#fff'],
+])('the brush %s', async (_, on, alt, colour) => {
+  const { strokes, pointer, erase } = brush()
+  await erase(on)
+  await pointer('pointerdown', 1, 1, alt)
+  expect(strokes.at(-1)?.colour).toBe(colour)
+})
+
+it('[ and ] size the brush a step at a time, within its sizes', async () => {
+  const { page } = brush()
+  const sizes = []
+  for (const [by, times] of [
+    [-1, 30],
+    [1, 1],
+    [1, 30],
+  ] as const) {
+    await page.settle(() => Array.from({ length: times }, () => resizeBrush(by)))
+    sizes.push(/(\d+)%/.exec(page.text())?.[1])
+  }
+  expect(sizes).toEqual(['1', '2', '25'])
 })

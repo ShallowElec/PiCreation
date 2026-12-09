@@ -326,8 +326,8 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
 
   const homes = (home: Home) => row.filter((item) => homeOf(item.key) === home)
   const more = homes('more')
-  // Tidying moves the canvas's cards, which a picture edited on its own hides.
-  const tidies = mayEdit && !library && !edited
+  // Tidying moves the canvas's cards, which a picture edited on its own or in focus hides.
+  const tidies = mayEdit && !library && !edited && !open
   // With nothing in it, as while a picture is edited, the rail has no ⋯.
   const hasMore = more.length > 0 || tidies
   const lib = homes('project')[0]

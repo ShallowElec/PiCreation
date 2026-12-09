@@ -16,7 +16,7 @@ import { motionOff } from '../../motion'
 import { isNarrow } from '../../narrow'
 import { useStore, type Store } from '../../store'
 import { fitInto, toScreen, type Camera, type Rect, type Viewport } from '../camera'
-import { editable, moveStep, newStep, padOf, stepForTool, stepTool, taskBlocker, type StepKinds } from '../EditLayer'
+import { editable, masking, moveStep, newStep, padOf, railBlocker, stepForTool, stepTool, taskBlocker, type StepKinds } from '../EditLayer'
 import { besides, bounds, cardFootprint, cardRoom, clearOf, writable } from '../geometry'
 import type { NodeActions } from '../ImageNode'
 import { chooseMaskMode } from '../MaskTool'
@@ -204,15 +204,22 @@ export function useEditMode(m: EditMode) {
 
   // An edit tool of the tool rail chooses the step its tool works on, adding one where the picture has none, takes the
   // tool up, and a way to draw a mask is also the mask tool's mode. Several kinds of step could be added for it: the
-  // rail offers them, and the one picked comes back here.
+  // rail offers them, and the one picked comes back here. A tool's key asks as its button does, so it is refused where
+  // the button is disabled; only the mask tool's own 选择对象 says why, as the mask tool's footer is there to show it.
   const asked = useStore(store, (s) => s.pickTool)
   useEffect(() => {
     if (!asked) return
     store.set({ pickTool: null, offerTool: null })
     const e = editingRef.current
     const p = e && readImage(store.state.doc.nodes[e.node])
-    const to = e && p && stepForTool(p, e.step, asked.tool, steps, store.state.backend, asked.kind)
-    if (!e || !p || !to) return
+    if (!e || !p) return
+    const blocked = asked.kind === undefined && railBlocker(p, asked.tool, steps, store.state.backend)
+    if (blocked) {
+      if (asked.tool === 'object' && masking(p, e.step, steps)) chooseMaskMode('object', blocked)
+      return
+    }
+    const to = stepForTool(p, e.step, asked.tool, steps, store.state.backend, asked.kind)
+    if (!to) return
     if ('offer' in to) {
       store.set({ offerTool: asked.tool })
       return

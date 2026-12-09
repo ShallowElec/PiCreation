@@ -17,6 +17,7 @@ import { copy } from './clipboard'
 import type { BringIn } from './hooks/useBringIn'
 import { NOTHING, type Scene } from './hooks/useScene'
 import { incoming } from './incoming'
+import { resizeBrush } from './MaskTool'
 import type { LibraryState } from './library/Library'
 import { HISTORY, INPUTS } from './focus'
 import { mapShown } from './minimapModel'
@@ -221,6 +222,8 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       maskBrush: () => store.set({ pickTool: { tool: 'brush' } }),
       maskLasso: () => store.set({ pickTool: { tool: 'lasso' } }),
       maskObject: () => store.set({ pickTool: { tool: 'object' } }),
+      brushSmaller: () => resizeBrush(-1),
+      brushLarger: () => resizeBrush(1),
       remove: () => {
         if (edgeSelected) void act.disconnect(store, edgeSelected).then(() => setEdgeSelected(null))
         else if (selected.size) void act.remove([...selected])
