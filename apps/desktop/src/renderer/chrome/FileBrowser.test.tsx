@@ -49,20 +49,25 @@ it('opens the folder at a path typed in place of the trail', async () => {
   expect(page.text()).toContain('hub')
 })
 
-/** Presses `key` on the list of the folder's contents. */
-const press = (page: Awaited<ReturnType<typeof browser>>['page'], key: string) =>
-  page.fire('keydown', 'files-list', { key, preventDefault: () => undefined })
-
 it('chooses the folder ↓ moves to on the list', async () => {
   const { page, picked } = await browser()
-  await press(page, 'ArrowDown')
+  await page.key('ArrowDown')
   await page.click('选择')
   expect(await picked).toEqual(['/home/a/models'])
 })
 
 it('opens the folder ↓ moved to on Enter', async () => {
   const { page, listed } = await browser()
-  await press(page, 'ArrowDown')
-  await press(page, 'Enter')
+  await page.key('ArrowDown')
+  await page.key('Enter')
   expect(listed).toHaveBeenLastCalledWith('/home/a/models')
+})
+
+it('gives ↑/↓ back to the list once the path field is left with Escape', async () => {
+  const { page, picked } = await browser()
+  await page.click('输入路径')
+  await page.press('路径', 'Escape')
+  await page.key('ArrowDown')
+  await page.click('选择')
+  expect(await picked).toEqual(['/home/a/models'])
 })

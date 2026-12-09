@@ -81,6 +81,7 @@ function Browser({ request }: { request: Request }) {
   /** The entry ↑/↓ are on, by its place in the list; -1 before they moved. */
   const [active, setActive] = useState(-1)
   const trail = useRef<HTMLDivElement>(null)
+  const list = useRef<HTMLUListElement>(null)
   const typingNow = useRef(false)
   typingNow.current = typing !== null
 
@@ -123,6 +124,13 @@ function Browser({ request }: { request: Request }) {
     const el = trail.current
     if (el) el.scrollLeft = el.scrollWidth
   }, [folder, typing])
+
+  // ↑/↓ and Enter work on the list as the browser opens, and again once a folder opens or the path field closes: a
+  // place clicked on the left, or the field, has taken the focus. `autoFocus` would not do: React focuses only a field
+  // or a button with it.
+  useEffect(() => {
+    if (typing === null) list.current?.focus()
+  }, [at, typing])
 
   // While open, the browser owns the keyboard: Escape cancels, and nothing reaches the canvas or the place it opened from.
   useEffect(() => {
@@ -227,7 +235,7 @@ function Browser({ request }: { request: Request }) {
             aria-multiselectable={request.many}
             aria-busy={reading}
             tabIndex={0}
-            autoFocus
+            ref={list}
             onKeyDown={listKey}
           >
             {reading && <li className="files-problem">读取中…</li>}
