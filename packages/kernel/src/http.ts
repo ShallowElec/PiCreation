@@ -232,7 +232,7 @@ function pairingPage(req: IncomingMessage, res: ServerResponse, status = 200, pr
     status,
     title: '连接 PiCreation',
     heading: '输入配对码',
-    text: '在运行 PiCreation 的电脑上生成配对码，五分钟内在这里输入。',
+    text: '在运行 PiCreation 的电脑上生成配对码，5 分钟内在这里输入。',
     action: 'pair',
     device: platform(req.headers['user-agent']),
     button: '连接',

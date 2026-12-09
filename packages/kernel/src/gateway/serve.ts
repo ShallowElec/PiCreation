@@ -152,7 +152,7 @@ const CODE_WINDOW_MS = 60_000
 
 const NO_DEVICE = '还没有登录：打开服务器所有者发来的邀请链接，用邀请码登录。'
 const NO_INVITE = '这个邀请不存在、已用过或已失效：请向服务器所有者重新获取。'
-const WRONG_CODE = '邀请码不对：核对邀请里的六位数字。'
+const WRONG_CODE = '邀请码不对：核对邀请里的 6 位数字。'
 const VOIDED = '邀请码错误次数过多，邀请已失效：请向服务器所有者重新获取。'
 const TOO_MANY = '尝试次数过多：一分钟后再试。'
 const BUSY = `尝试次数过多：${SERVER_WINDOW_MS / 60_000} 分钟后再试`
@@ -456,9 +456,15 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
      * A new device of someone with an account: `POST` asks to join with a code from a signed-in device of theirs and
      * keeps the join in a cookie; `GET` with that cookie waits, asking again until a device of theirs approved or
      * rejected it, and then signs the browser in or says no. Without the cookie it is the page that takes the code.
+     * `POST ?cancel` gives the join up and forgets the cookie, back to the page that takes the code.
      */
-    async function joinRoute(req: IncomingMessage, res: ServerResponse) {
+    async function joinRoute(req: IncomingMessage, res: ServerResponse, url: URL) {
       const address = addressOf(req)
+      const [, id, secret] = JOIN.exec(cookieOf(req.headers.cookie, joinName) ?? '') ?? []
+      if (req.method === 'POST' && url.searchParams.has('cancel')) {
+        if (id !== undefined && secret !== undefined) pairing.cancel(id, secret)
+        return res.writeHead(303, { location: '/join', 'set-cookie': joinCookie(joinName, '', secure(tls)) }).end()
+      }
       if (req.method === 'POST') {
         const text = await smallBody(req)
         if (text === null) return turnAway(req, res, 'invalid', 'the body is larger than a code and a name')
@@ -477,7 +483,6 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
           .end()
       }
       const device = platform(req.headers['user-agent'])
-      const [, id, secret] = JOIN.exec(cookieOf(req.headers.cookie, joinName) ?? '') ?? []
       if (id === undefined || secret === undefined) return joinPage(res, { device })
       const claim = pairing.claim(id, secret)
       if (claim.state === 'waiting') return waitingPage(res, claim.name)
@@ -738,7 +743,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       if (!safe && origin !== own && req.headers[CLIENT_HEADER] === undefined) return turnAway(req, res, 'forbidden', FOREIGN)
       if (safe && pathname === '/hello')
         return json(res, 200, { server: true, name, version, protocol: PROTOCOL, ...(shown ? { fingerprints: shown } : {}) })
-      if (pathname === '/join' && (safe || req.method === 'POST')) return joinRoute(req, res)
+      if (pathname === '/join' && (safe || req.method === 'POST')) return joinRoute(req, res, url)
       const share = /^\/s\/([A-Za-z0-9_-]+)(?:\/|$)/.exec(pathname)?.[1]
       if (share !== undefined) return shareLinks.serve(req, res, url, share)
       if (safe && (await shareLinks.file(res, pathname))) return

@@ -49,27 +49,35 @@ const listeners = new Map<Channel, Set<(payload: never) => void>>()
 
 /**
  * How the page is joined to its kernel: `offline` while the event stream is lost and the page tries again, `paused`
- * once a server said the project's kernel has stopped, which only opening the page again starts.
+ * once a server said the project's kernel has stopped, which only opening the page again starts, and `signedOut` once
+ * the page's device was signed out, as by removing it in 我的设备, which only signing in again undoes.
  */
-export type Connection = 'online' | 'offline' | 'paused'
+export type Connection = 'online' | 'offline' | 'paused' | 'signedOut'
 const connection = new Set<(state: Connection) => void>()
 let state: Connection = 'online'
+/** Whether the page has stopped trying for good. */
+const ended = () => state === 'paused' || state === 'signedOut'
 
-/** Tells connection listeners of a change; a paused page stays paused. */
+/** Tells connection listeners of a change; a page that stopped trying stays as it is. */
 function tell(next: Connection): void {
-  if (state === next || state === 'paused') return
+  if (state === next || ended()) return
   state = next
   for (const listener of connection) listener(next)
 }
 
 /**
- * Whether a server answers that this page's project is paused. An answer that is not JSON, or none, is a server or
- * kernel not back yet, which the next try finds.
+ * Why trying again would not bring the event stream back, if it would not: a server paused the project, or the
+ * page's device is signed out. It asks a call, not `hello`, which a desktop's kernel answers anyone; `installs` only
+ * reads, and any device may make it. An answer that is not JSON, or none, is a server or kernel not back yet, which the
+ * next try finds.
  */
-const isPaused = () =>
-  fetch('hello')
-    .then(async (res) => !res.ok && ((await res.json()) as { code?: unknown }).code === PAUSED_CODE)
-    .catch(() => false)
+const stopped = (): Promise<'paused' | 'signedOut' | null> =>
+  fetch('rpc/installs', { method: 'POST', headers: { 'content-type': 'application/json', [CLIENT_HEADER]: client }, body: '[]' })
+    .then(async (res) => {
+      if (res.status === 401) return 'signedOut'
+      return !res.ok && ((await res.json()) as { code?: unknown }).code === PAUSED_CODE ? 'paused' : null
+    })
+    .catch(() => null)
 
 /** How long, in ms, to wait before the first try to reconnect, and at most between later ones. */
 const RETRY_FIRST_MS = 500
@@ -114,14 +122,27 @@ function connected(): void {
   tell('online')
 }
 
-/** The stream dropped: it is asked for again after a wait that doubles each time, unless a server paused the project. */
+/** The next try to open the stream, while one waits. */
+let retry: ReturnType<typeof setTimeout> | undefined
+
+/**
+ * The stream dropped: it is asked for again after a wait that doubles each time, unless a server paused the project or
+ * the device is signed out.
+ */
 function lost(): void {
   tell('offline')
-  void isPaused().then((paused) => {
-    if (paused) return tell('paused')
-    setTimeout(listen, wait)
+  void stopped().then((why) => {
+    if (why) return tell(why)
+    retry = setTimeout(listen, wait)
     wait = Math.min(wait * 2, RETRY_MAX_MS)
   })
+}
+
+/** Opens the stream now rather than at the next try, while one waits; a try under way is left to finish. */
+export function reconnect(): void {
+  if (retry === undefined) return
+  clearTimeout(retry)
+  listen()
 }
 
 /** Hands each event of a Server-Sent Events body, as the kernel writes them, to `heard`; settles once the body ends. */
@@ -158,10 +179,11 @@ function listenAsPost(): void {
 /**
  * The one event stream. When it drops, it is opened again after a wait that doubles each time, and connection
  * listeners hear `offline` and then, once it is back, `online`: the page may have missed events in between. A server
- * that answers the project is paused gets no more tries.
+ * that answers the project is paused, or that no longer signs the device in, gets no more tries.
  */
 function listen(): void {
-  if (state === 'paused') return
+  retry = undefined
+  if (ended()) return
   if (asPost) return listenAsPost()
   const source = new EventSource(EVENTS)
   for (const channel of CHANNELS) source.addEventListener(channel, (event) => heard(channel, (event as MessageEvent<string>).data))
@@ -273,7 +295,7 @@ export async function uploadPluginArchive(file: Blob): Promise<string> {
   return ((await upload('plugin-archive', file)) as { source: string }).source
 }
 
-/** Listens for the event stream dropping, coming back, or its project pausing. */
+/** Listens for the event stream dropping, coming back, its project pausing, or the device being signed out. */
 export function onConnection(listener: (state: Connection) => void): void {
   connection.add(listener)
 }

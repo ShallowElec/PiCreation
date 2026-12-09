@@ -9,6 +9,9 @@ import { act, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { vi } from 'vitest'
 
+/** The element `focus` was last called on. */
+const keyboard: { focused: FakeNode | null } = { focused: null }
+
 class FakeNode {
   childNodes: FakeNode[] = []
   parentNode: FakeNode | null = null
@@ -92,9 +95,11 @@ class FakeNode {
   }
   // Nor does anything move: an animation is over as it starts.
   animate = () => ({ finished: Promise.resolve(), cancel: () => undefined })
-  // Nothing has the keyboard's focus here. React focuses an element with `autoFocus` as it mounts, as a new picture's
-  // description is, and a page moves focus itself, as tabs do; a test sees only what follows.
-  focus = () => undefined
+  // The keyboard's focus goes where React or the page puts it, as on a field with `autoFocus` or a list a page focuses
+  // itself, and only there: a click moves no focus. A key a test presses (`key`) goes to it.
+  focus = () => {
+    keyboard.focused = this
+  }
   getContext = () => new Proxy({}, { get: () => () => undefined })
   toBlob(done: (blob: Blob) => void) {
     done(new Blob([], { type: 'image/png' }))
@@ -105,6 +110,7 @@ class FakeNode {
 export function mount(first: ReactNode) {
   // The body holds what opens in the window's top layer, such as a chip's menu, beside the page.
   const body = new FakeNode('BODY')
+  keyboard.focused = null
   vi.stubGlobal('document', {
     body,
     createElement: (tag: string) => new FakeNode(tag.toUpperCase()),
@@ -204,10 +210,21 @@ export function mount(first: ReactNode) {
     })
     return prevented
   }
+  /**
+   * Presses `key` on the element that has the keyboard's focus, as the page would hear it. Throws when none has, or the
+   * one that had it is gone from the page, as nothing would hear the key.
+   */
+  const key = (key: string) =>
+    act(async () => {
+      const { focused } = keyboard
+      const target = focused && elements().includes(focused) ? focused : undefined
+      if (!target) throw new Error(`Nothing has the focus to hear ${key}`)
+      send({ type: 'keydown', target, key, timeStamp: 0, preventDefault: () => undefined })
+    })
   /** Makes `change`, such as to the page's store, lets the promises the mounted parts wait on settle, and draws the result. */
   const settle = (change?: () => void) => act(async () => change?.())
   /** The attributes of each element brought into view so far, and how often it was. */
   const scrolled = () => elements().flatMap((n) => (n.scrolledIntoView ? [{ attrs: n.attrs, times: n.scrolledIntoView }] : []))
   show(first)
-  return { show, said, links, tagged, styleOf, text, click, fire, type, press, settle, scrolled }
+  return { show, said, links, tagged, styleOf, text, click, fire, type, press, key, settle, scrolled }
 }

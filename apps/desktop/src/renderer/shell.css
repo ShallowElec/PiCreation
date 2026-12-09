@@ -5675,13 +5675,39 @@ input.frame-name {
   min-width: 0;
 }
 
-/* The way down to the folder, one step per folder; a long one scrolls sideways (FileBrowser keeps its end in view). */
-.files-trail {
+/* The way down to the folder and the button that types a path instead, or the field it is typed in. */
+.files-path {
   display: flex;
   align-items: center;
+  gap: 8px;
+  min-height: 34px;
   padding: 22px 20px 8px;
+}
+
+/* One step per folder; a long way scrolls sideways (FileBrowser keeps its end in view). */
+.files-trail {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
+}
+
+.files-typed {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 10px;
+  outline: none;
+  background: oklch(0.975 0.014 85 / 0.1);
+  color: var(--sr-t1);
+  font:
+    13px ui-monospace,
+    Menlo,
+    Consolas,
+    monospace;
 }
 
 .files-trail button {
@@ -5713,8 +5739,27 @@ input.frame-name {
   transition: background var(--sr-quick);
 }
 
-.files-entry:hover {
+.files-entry:hover,
+.files-entry.active {
   background: oklch(0.975 0.014 85 / 0.035);
+}
+
+/* The row ↑/↓ are on, outlined while the list has the keyboard. */
+.files-list:focus-visible .files-entry.active {
+  box-shadow: inset 0 0 0 1px oklch(0.975 0.014 85 / 0.3);
+}
+
+.files-list:focus-visible {
+  outline: none;
+}
+
+.files-hidden {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--sr-t3);
+  font-size: 12.5px;
+  cursor: pointer;
 }
 
 .files-entry[aria-selected='true'] {
@@ -5776,8 +5821,9 @@ input.frame-name {
   font-weight: 600;
 }
 
-/* The project went from under the page: its sentence in the middle of an empty page, and the way back. */
-.project-closed {
+/* The page cannot go on (its project went, its device was signed out, it could not start): why in the middle of an
+   empty page, and the way on. */
+.page-gone {
   display: grid;
   place-content: center;
   justify-items: center;
@@ -5787,32 +5833,26 @@ input.frame-name {
   font-size: 15px;
 }
 
-/* While the connection to the kernel is lost: said quietly at the top as the page tries again. */
+/* While the connection to the kernel is lost, or the project paused: said quietly at the top, with the way on beside it. */
 .offline {
   position: fixed;
   top: 16px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 60;
-  padding: 7px 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 7px 7px 16px;
   border-radius: 12px;
   background: var(--sr-warn-soft);
   color: var(--sr-warn);
   box-shadow: var(--sr-float);
   font-size: 12.5px;
-  pointer-events: none;
   animation: toast-in 360ms var(--sr-drift);
 }
 
-/* Paused for good: the page says so until it is opened again, with the way to do that beside it. */
-.offline.paused {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  pointer-events: auto;
-}
-
-.offline.paused button {
+.offline button {
   padding: 3px 12px;
   border-radius: 999px;
   background: var(--sr-warn);

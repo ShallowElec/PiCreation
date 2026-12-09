@@ -42,7 +42,7 @@ export function invitePage(
     status,
     title: '加入 PiCreation 服务器',
     heading: '加入 PiCreation 服务器',
-    text: `这是给 ${escape(person)} 的邀请，${hours} 小时后失效。输入邀请里的六位邀请码。`,
+    text: `这是给 ${escape(person)} 的邀请，${hours} 小时后失效。输入邀请里的 6 位邀请码。`,
     device,
     button: '加入',
     note: '服务器的所有者能看到服务器上的所有文件。',
@@ -59,7 +59,7 @@ export function joinPage(
     status,
     title: '用已有账号登录',
     heading: '用已有账号登录',
-    text: '在已经登录的设备上打开「设备」，生成配对码，五分钟内在这里输入。',
+    text: '在已经登录的设备上打开「设置 › 我的设备」，生成配对码，5 分钟内在这里输入。',
     action: '/join',
     device,
     button: '请求加入',
@@ -67,13 +67,17 @@ export function joinPage(
   })
 }
 
-/** A device waiting for its person to let it in; the page asks again every 2 s. */
+/**
+ * A device waiting for its person to let it in; the page asks again every 2 s. Cancelling gives the join up, for a code
+ * typed wrong into the wrong account or a device no one is there to approve, which would otherwise wait 5 minutes.
+ */
 export function waitingPage(res: ServerResponse, device: string): void {
   sendPage(
     res,
     200,
     '等待批准',
-    `<h1>等待批准</h1><p>在已经登录的设备上批准「${escape(device)}」加入。</p>`,
+    `<h1>等待批准</h1><p>在已经登录的设备上批准「${escape(device)}」加入。</p>
+<form method="post" action="/join?cancel"><button class="quiet">取消，重新输入</button></form>`,
     'setTimeout(()=>location.reload(),2000)',
   )
 }

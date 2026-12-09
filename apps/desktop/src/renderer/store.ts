@@ -82,6 +82,8 @@ export interface State {
   online: boolean
   /** True once a server said the project's kernel has stopped: the page must be opened again. */
   paused: boolean
+  /** True once the kernel or server no longer signs the page's device in: only signing in again lets it back. */
+  signedOut: boolean
   /** The server the page's project is on, and whether the person owns it; none on a single-user kernel. */
   server?: Session['server']
   /** The devices asking to join the person's account on a server, oldest first, until answered or given up. */
@@ -269,6 +271,7 @@ export class Store {
       clients: [],
       online: true,
       paused: false,
+      signedOut: false,
       joins: [],
       serverDisk: null,
       closed: null,
@@ -449,7 +452,7 @@ export async function connect(): Promise<Store> {
   shell?.onUpdates((updates) => (store ? store.set({ updates }) : (earlyUpdates = updates)))
   onConnection((connection) => {
     const online = connection === 'online'
-    store?.set({ online, paused: connection === 'paused' })
+    store?.set({ online, paused: connection === 'paused', signedOut: connection === 'signedOut' })
     if (online) void store?.reload().catch((error: unknown) => console.error('[session] could not reload:', error))
   })
   await start()
