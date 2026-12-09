@@ -270,13 +270,23 @@ const FORMAT_OPTIONS: { value: Format; label: string }[] = [
 type ExportSettings = Omit<ExportOptions, 'pictures'>
 let lastExport: ExportSettings = { format: 'png', quality: 92, size: { kind: 'original' }, naming: NAMING.name, metadata: true }
 
+type Naming = 'name' | 'numbered' | 'custom'
+const namingOf = (pattern: string): Naming => (pattern === NAMING.name ? 'name' : pattern === NAMING.numbered ? 'numbered' : 'custom')
+
 function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
   const [o, setO] = useState(lastExport)
-  const set = (patch: Partial<ExportSettings>) => setO((now) => (lastExport = { ...now, ...patch }))
   const [state, setState] = useState<{ done: number; total: number } | ExportResult | null>(null)
+  const [started, setStarted] = useState<string | null>(null)
+  // What was saved or downloaded was made with the options before: once one changes, that note no longer describes them.
+  const set = (patch: Partial<ExportSettings>) => {
+    setO((now) => (lastExport = { ...now, ...patch }))
+    setState((now) => (now && 'files' in now ? null : now))
+    setStarted(null)
+  }
   const busy = state !== null && !('files' in state)
   const options: ExportOptions = { ...o, pictures: picks }
-  const naming = o.naming === NAMING.name ? 'name' : o.naming === NAMING.numbered ? 'numbered' : 'custom'
+  // Its own state rather than read from the pattern, so a rule typed as 自定义 stays one while it passes through 「{name}」.
+  const [naming, setNaming] = useState(() => namingOf(o.naming))
   const first = picks[0] && readImage(store.state.doc.nodes[picks[0].node])
   const moving = picks.some(({ node, result }) => {
     const p = readImage(store.state.doc.nodes[node])
@@ -301,16 +311,20 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
       stop()
     }
   }
-  // One picture downloads as its own file; several as one zip.
+  // One picture downloads as its own file; several as one zip, which the kernel takes a while to pack: a second press
+  // meanwhile would pack and download it twice.
   const alone = picks.length === 1
-  const [started, setStarted] = useState<string | null>(null)
+  const [preparing, setPreparing] = useState(false)
   const download = async () => {
+    setPreparing(true)
     try {
       const url = await api.prepareDownload(alone ? 'file' : 'zip', options)
       act.download(url)
       setStarted(decodeURIComponent(url.slice(url.lastIndexOf('/') + 1)))
     } catch (error) {
       act.failed(error)
+    } finally {
+      setPreparing(false)
     }
   }
   const downloadLabel = alone ? '下载图片' : '下载 .zip'
@@ -360,7 +374,10 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
               { value: 'numbered', label: '序号与名称' },
               { value: 'custom', label: '自定义' },
             ]}
-            onChange={(v) => set({ naming: v === 'name' ? NAMING.name : v === 'numbered' ? NAMING.numbered : '{date}-{n}-{name}' })}
+            onChange={(v) => {
+              setNaming(v as Naming)
+              set({ naming: v === 'name' ? NAMING.name : v === 'numbered' ? NAMING.numbered : '{date}-{n}-{name}' })
+            }}
           />
         </Option>
         {naming === 'custom' && (
@@ -369,7 +386,8 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
               className="deliver-input"
               aria-label="命名规则"
               defaultValue={o.naming}
-              onBlur={(e) => e.currentTarget.value.trim() && set({ naming: e.currentTarget.value.trim() })}
+              // The example follows each key; a rule cleared to nothing keeps the last one, which still names the files.
+              onChange={(e) => e.target.value.trim() && set({ naming: e.target.value.trim() })}
             />
           </Option>
         )}
@@ -410,12 +428,12 @@ function ExportPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
       <Actions>
         {/* A desktop window on a server has no folder of this computer the server could write to: it downloads. */}
         {serverShell ? (
-          <button className="deliver-primary" disabled={busy} onClick={() => void download()}>
+          <button className="deliver-primary" disabled={busy || preparing} onClick={() => void download()}>
             {downloadLabel}
           </button>
         ) : (
           <>
-            <button className="link" disabled={busy} onClick={() => void download()}>
+            <button className="link" disabled={busy || preparing} onClick={() => void download()}>
               {downloadLabel}
             </button>
             <button className="deliver-primary" disabled={busy} onClick={() => void toFolder()}>
@@ -436,12 +454,16 @@ const PREVIEW_WAIT_MS = 250
 
 function SheetPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
   const [o, setO] = useState(lastSheet)
-  const set = (patch: Partial<SheetSettings>) => setO((now) => (lastSheet = { ...now, ...patch }))
+  const [saved, setSaved] = useState<ExportResult | null>(null)
+  // As in the export pane, a saved sheet made with other options is no longer what the card shows.
+  const set = (patch: Partial<SheetSettings>) => {
+    setO((now) => (lastSheet = { ...now, ...patch }))
+    setSaved(null)
+  }
   const [title, setTitle] = useState(store.state.project.name)
   const options: SheetOptions = { ...o, columns: Math.min(o.columns, picks.length), title, pictures: picks }
   const [preview, setPreview] = useState<string | null>(null)
   const [shown, setShown] = useState<string | null>(null)
-  const [saved, setSaved] = useState<ExportResult | null>(null)
   const [busy, setBusy] = useState(false)
   const wanted = JSON.stringify(options)
 
@@ -471,12 +493,23 @@ function SheetPane({ store, picks }: { store: Store; picks: PicturePick[] }) {
 
   return (
     <>
-      <div className={`deliver-preview${shown === preview ? '' : ' loading'}`}>
+      {/* Until the first sheet has come there is nothing to dim, only an empty frame: it says the sheet is being made. */}
+      <div className={`deliver-preview${shown === preview ? '' : ' loading'}${shown ? '' : ' first'}`}>
+        {!shown && <span className="deliver-preview-wait">正在生成预览…</span>}
         {preview && <img src={preview} alt="拼图预览" onLoad={() => setShown(preview)} />}
       </div>
       <div className="deliver-body">
         <Option label="标题">
-          <input className="deliver-input" aria-label="标题" value={title} maxLength={80} onChange={(e) => setTitle(e.target.value)} />
+          <input
+            className="deliver-input"
+            aria-label="标题"
+            value={title}
+            maxLength={80}
+            onChange={(e) => {
+              setTitle(e.target.value)
+              setSaved(null)
+            }}
+          />
         </Option>
         <Option label="每行">
           <Choice
@@ -694,9 +727,14 @@ function ShareLinks({ origin }: { origin: string }) {
                   <Copy />
                 </IconButton>
                 {revoking === s.id ? (
-                  <button className="link bad" onClick={() => void api.revokeShare(s.id).catch(act.failed)}>
-                    确认撤销
-                  </button>
+                  <>
+                    <button className="link" onClick={() => setRevoking(null)}>
+                      取消
+                    </button>
+                    <button className="link bad" onClick={() => void api.revokeShare(s.id).catch(act.failed)}>
+                      确认撤销
+                    </button>
+                  </>
                 ) : (
                   <IconButton label="撤销链接" small onClick={() => setRevoking(s.id)}>
                     <Revoke />

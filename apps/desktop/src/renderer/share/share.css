@@ -231,19 +231,55 @@ body.viewing {
   color: var(--sr-t2);
 }
 
+.retry {
+  padding: 8px 22px;
+  border-radius: 999px;
+  background: oklch(0.975 0.014 85 / 0.08);
+  color: var(--sr-t1);
+  transition: background var(--sr-quick);
+}
+
+.retry:hover {
+  background: oklch(0.975 0.014 85 / 0.14);
+}
+
+/* What went wrong, at the top of the window over everything, the large view too, clear of its foot. */
+.notice {
+  position: fixed;
+  left: 50%;
+  top: 20px;
+  z-index: 20;
+  max-width: calc(100vw - 32px);
+  margin: 0;
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: var(--sr-s1);
+  box-shadow: var(--sr-float);
+  color: var(--sr-t1);
+  transform: translateX(-50%);
+}
+
+.notice:empty {
+  display: none;
+}
+
 /* One picture large, over the dimmed page. */
 .large {
   position: fixed;
   inset: 0;
   z-index: 10;
   display: grid;
-  grid-template-rows: 1fr auto;
+  /* At most the window wide, so a long name gives way rather than widening the view past the window's edge. */
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
   background: oklch(0.08 0.006 60 / 0.9);
   backdrop-filter: blur(6px);
 }
 
+/* Its one cell as large as the stage, so the picture's max-height, a share of the cell, holds it above the foot. */
 .large-stage {
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   min-height: 0;
   padding: 56px 88px 12px;
@@ -264,6 +300,38 @@ body.viewing {
   padding: 10px 24px 28px;
   color: var(--sr-t2);
   font-size: 15px;
+}
+
+.large-count {
+  flex: none;
+  color: var(--sr-t3);
+  font-variant-numeric: tabular-nums;
+}
+
+.large-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.large-download {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 6px 12px;
+  border-radius: 999px;
+  color: var(--sr-t2);
+  text-decoration: none;
+  transition:
+    background var(--sr-quick),
+    color var(--sr-quick);
+}
+
+.large-download:hover {
+  background: oklch(0.975 0.014 85 / 0.08);
+  color: var(--sr-t1);
 }
 
 .round {
@@ -315,6 +383,16 @@ body.viewing {
   .next {
     top: auto;
     bottom: 22px;
+  }
+
+  /* The arrows sit at the foot's two ends, so its line keeps clear of them and gives way in the name. */
+  .large-foot {
+    gap: 8px;
+    padding-inline: 76px;
+  }
+
+  .large-download span {
+    display: none;
   }
 }
 

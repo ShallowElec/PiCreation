@@ -10,8 +10,9 @@ import type { Shell } from '../../../shared/shell'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
-import { Close, IconButton } from '../../icons'
+import { Close, Copy, IconButton } from '../../icons'
 import { pickPath, shell } from '../../shell'
+import { toast } from '../../toast'
 import { Chip, Stat } from '../../ui/labels'
 import { copyLink } from '../ExportCard'
 import { Switch } from '../../ui/inputs'
@@ -95,8 +96,14 @@ function RemoteSettings({ security }: { security: Security }) {
     })
   const pickTls = async () => {
     const cert = await pickPath('file', '选择证书文件（PEM）', ['pem', 'crt', 'cer'])
-    const key = cert && (await pickPath('file', '选择私钥文件（PEM）', ['pem', 'key']))
-    if (cert && key) change({ tls: { cert, key } })
+    if (!cert) return
+    const key = await pickPath('file', '选择私钥文件（PEM）', ['pem', 'key'])
+    // The certificate alone was chosen in the first dialog, so leaving the second must not look as if it took.
+    if (!key) {
+      toast('没有选择私钥，证书未更改')
+      return
+    }
+    change({ tls: { cert, key } })
   }
 
   return (
@@ -249,9 +256,27 @@ function Pairing({ security, devices, refresh }: { security: Security; devices: 
         note={joined ? undefined : clock ? `${clock} 后失效` : '已过期'}
         detail={!joined && clock && <PairCode code={code} />}
       >
-        <button className="link" onClick={clear}>
-          {joined ? '连接新设备' : '重新生成'}
-        </button>
+        {joined ? (
+          <button className="link" onClick={clear}>
+            连接新设备
+          </button>
+        ) : (
+          <span className="links">
+            {clock && (
+              <IconButton
+                label="复制配对码"
+                small
+                onClick={() => void navigator.clipboard.writeText(code).then(() => toast('已复制配对码'), act.failed)}
+              >
+                <Copy />
+              </IconButton>
+            )}
+            {/* The same role and term as the code it replaces, so a new one is one press away. */}
+            <button className="link" onClick={() => void start(make).catch(act.failed)}>
+              重新生成
+            </button>
+          </span>
+        )}
       </Row>
     </Group>
   )
