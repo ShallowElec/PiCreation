@@ -281,7 +281,7 @@ export class ComfyBackend implements Backend {
     const empty = 'ComfyUI 里没有模型：请把模型放进它的 models/checkpoints，或在插件设置中添加工作流文件夹'
     return {
       ready: !this.#problem && models.length > 0,
-      ...(this.#problem ? { problem: this.#problem } : models.length ? {} : { problem: empty }),
+      ...(this.#problem ? { problem: this.#problem } : models.length ? {} : { problem: empty, noModels: true }),
       note: `使用 ${this.#base} 上的 ComfyUI 生成图片和视频。`,
       models,
       capabilities: ['text-to-image', 'image-to-image', 'inpaint'],

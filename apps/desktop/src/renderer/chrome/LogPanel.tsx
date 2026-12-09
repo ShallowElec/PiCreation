@@ -1,6 +1,6 @@
 /**
  * The app's log, opened from the row of icons in the corner, or from an engine's card with `source` its plugin: what
- * the engines and plugins say and what the kernel notes, newest last. It follows new lines while the list is scrolled
+ * the engines and plugins say and what the kernel warns of, newest last. It follows new lines while the list is scrolled
  * to its end, and opening it marks the warnings and errors seen.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -67,9 +67,12 @@ export function LogPanel({ store, source: only = '' }: { store: Store; source?: 
   }, [])
 
   const nameOf = (id: string) => (id === 'kernel' ? 'PiCreation' : (plugins.find((p) => p.id === id)?.name ?? id))
+  // PiCreation's own notes, such as a plugin started, are in English for the log's file; a page shows what the engines
+  // say, and what went wrong.
+  const told = entries.filter((e) => e.source !== 'kernel' || e.level !== 'info')
   // The one it was opened for is a choice before it has said anything, so the filter shows what it is set to.
-  const sources = [...new Set([...(only ? [only] : []), ...entries.map((e) => e.source)])]
-  const shown = entries.filter((e) => shows(levels, e) && (!source || e.source === source))
+  const sources = [...new Set([...(only ? [only] : []), ...told.map((e) => e.source)])]
+  const shown = told.filter((e) => shows(levels, e) && (!source || e.source === source))
 
   useLayoutEffect(() => {
     const el = list.current
@@ -126,7 +129,7 @@ export function LogPanel({ store, source: only = '' }: { store: Store; source?: 
           atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < END_SLACK
         }}
       >
-        {shown.length === 0 && <p className="quiet">{entries.length ? '没有符合条件的日志' : '暂无日志'}</p>}
+        {shown.length === 0 && <p className="quiet">{told.length ? '没有符合条件的日志' : '暂无日志'}</p>}
         {shown.map((e) => (
           <div key={e.seq} className={`log-line ${e.level}`}>
             <time>{clock(e.time)}</time>

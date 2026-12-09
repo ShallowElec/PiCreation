@@ -450,7 +450,7 @@ export class PluginManager {
       .filter((e) => e.plugin === plugin)
       .map(({ id: key, data: c }) => {
         const value = Object.hasOwn(saved, key) ? saved[key] : undefined
-        return { plugin, key, ...c, saved: value !== undefined, ...(c.type === 'text' && value !== undefined ? { value } : {}) }
+        return { plugin, key, ...c, saved: value !== undefined, ...(c.type !== 'secret' && value !== undefined ? { value } : {}) }
       })
   }
 
@@ -973,7 +973,10 @@ export class PluginManager {
   }
 
   async saveCredential(plugin: string, key: string, value: string, account: string): Promise<void> {
-    if (!this.#o.contributions.get('credentials', plugin, key)) throw new KernelError('not-found', `no credential ${key} in ${plugin}`)
+    const declared = this.#o.contributions.get('credentials', plugin, key)?.data
+    if (!declared) throw new KernelError('not-found', `no credential ${key} in ${plugin}`)
+    if (declared.type === 'choice' && value.trim() && !declared.options.some((o) => o.value === value.trim()))
+      throw new KernelError('invalid', `「${declared.title}」没有「${value}」这一项`)
     const vault = this.#savingTo(account, plugin)
     await vault.change((secrets) => {
       const { [key]: _replaced, ...others } = secrets[plugin] ?? {}

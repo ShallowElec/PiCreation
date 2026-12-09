@@ -327,7 +327,7 @@ test('on a plain-HTTP network address, copying the log by hand copies every line
       document.activeElement?.dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true }))
       return data.getData('text/plain')
     })
-    expect(copied).toMatch(/^\d\d:\d\d:\d\d INFO \[演示后端\] drew "雾中灯塔" at /m)
+    expect(copied).toMatch(/^\d\d:\d\d:\d\d INFO \[演示引擎\] drew "雾中灯塔" at /m)
   } finally {
     await close()
   }

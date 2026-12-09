@@ -13,8 +13,10 @@ export interface LibraryItem {
   id: string
   kind: LibraryKind
   name: string
-  /** A short remark: precision, VRAM it needs, what it is for. */
+  /** A short remark, a few words such as a precision or what it runs on, shown as a chip. */
   note?: string
+  /** What `note` is too short to say, in a sentence, shown as its tip. */
+  tip?: string
   /** Bytes, when known: the download for what is available, the files on disk for what is installed. */
   size?: number
   /**

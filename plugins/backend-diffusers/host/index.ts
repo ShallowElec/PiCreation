@@ -27,6 +27,7 @@ const SCHEDULERS = ['normal', 'karras']
  * the environment installs and every run fails for want of a GPU, so the plugin says so before anything starts.
  */
 const PLATFORM = 'Diffusers 本地引擎需要 Linux 或 Windows 上的 NVIDIA 显卡'
+const NO_MODELS = '未找到可用的模型：在「模型库」中导入 SD 1.5、SDXL 模型文件或 diffusers 文件夹'
 const unsupported = () => (process.platform === 'linux' || process.platform === 'win32' ? undefined : PLATFORM)
 
 interface Hello {
@@ -126,7 +127,7 @@ class DiffusersBackend implements Backend {
     const platform = unsupported()
     if (platform) return platform
     if (this.#unready) return this.#unready
-    if (!this.#found.models.length) return '未找到可用的模型：在「模型库」中导入 SD 1.5、SDXL 模型文件或 diffusers 文件夹'
+    if (!this.#found.models.length) return NO_MODELS
     return undefined
   }
 
@@ -135,6 +136,7 @@ class DiffusersBackend implements Backend {
     return {
       ready: !problem,
       ...(problem ? { problem } : {}),
+      ...(problem === NO_MODELS ? { noModels: true } : {}),
       note: '使用本机显卡通过 Hugging Face diffusers 生成图片和视频，也能抠图、选择物体和指令编辑。',
       models: this.#found.models,
       capabilities: CAPABILITIES,

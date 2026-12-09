@@ -367,11 +367,11 @@ export class PluginHost {
 
   /**
    * Hands a call of the plugin's to the facade, and answers the process it came from, unless that is gone by then: a
-   * restarted process numbers its requests anew, so the answer would settle another request. A failure is logged under
-   * the plugin as well; as an error only for a notification, which has nobody else to tell. A request's caller hears
-   * the failure and knows whether it is one: a plugin asking whether its environment is ready is told no while it is
-   * not installed, and nothing has gone wrong. The call it was made in counts only while the kernel still waits for
-   * that call's answer.
+   * restarted process numbers its requests anew, so the answer would settle another request. A failed notification has
+   * nobody else to tell, so it is logged under the plugin as an error. A request's caller hears the failure and knows
+   * whether it is one: a plugin asking whether its environment is ready is told no while it is not installed, and
+   * nothing has gone wrong. So that is only the kernel's own note, which the files keep and pages leave out. The call
+   * it was made in counts only while the kernel still waits for that call's answer.
    */
   #api(from: ChildProcess, { request, call, method, args }: Extract<HostMessage, { type: 'api' }>): void {
     const answer = (reply: KernelMessage) => from.connected && from.send(reply)
@@ -385,8 +385,8 @@ export class PluginHost {
       (value) => request !== undefined && answer({ type: 'reply', request, ok: true, value }),
       (error: unknown) => {
         const message = error instanceof Error ? error.message : String(error)
-        this.#events.log(this.#plugin.id, request === undefined ? 'error' : 'info', `${method} failed: ${message}`)
-        if (request === undefined) return
+        if (request === undefined) return this.#events.log(this.#plugin.id, 'error', `${method} failed: ${message}`)
+        this.#events.log('kernel', 'info', `${this.#plugin.id}: ${method} failed: ${message}`)
         answer({ type: 'reply', request, ok: false, error: message, ...(error instanceof PluginApiError ? { code: error.code } : {}) })
       },
     )

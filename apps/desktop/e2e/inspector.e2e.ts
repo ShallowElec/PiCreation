@@ -209,8 +209,8 @@ test('a model and where it runs, picked in the inspector, are the card’s too',
     await expect(where).toHaveText('第二个演示后端')
 
     await panel.locator('[data-tip="运行于：第二个演示后端"]').click()
-    await window.getByRole('menuitemradio', { name: '演示后端', exact: true }).click()
-    await expect(where).toHaveText('演示后端')
+    await window.getByRole('menuitemradio', { name: '演示引擎', exact: true }).click()
+    await expect(where).toHaveText('演示引擎')
   } finally {
     await app.close()
   }
