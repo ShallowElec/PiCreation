@@ -62,6 +62,7 @@ export function SiteLogin({ site, token }: { site: SiteShellRule; token: Credent
 
 export function SitesSection({ store }: { store: Store }) {
   const plugins = useStore(store, (s) => s.plugins.plugins)
+  const page = useStore(store, (s) => s.place.page)
   const { rules: sites, problem } = useSiteRules(store)
   if (problem)
     return (
@@ -82,7 +83,7 @@ export function SitesSection({ store }: { store: Store }) {
     )
   return (
     <>
-      <SiteFinder sites={sites} />
+      <SiteFinder sites={sites} page={page} />
       <Group title="浏览器扩展">
         <ExtensionPairing security={shell?.security} />
       </Group>

@@ -19,25 +19,33 @@ import { PortTaken, useLocalPort } from './LocalConnection'
 import { bytes, Group } from './primitives'
 import { PairCode, usePairingCode } from './Remote'
 
-/** The sites to open, and the field a model page's address is pasted into with the files the page offers. */
-export function SiteFinder({ sites }: { sites: readonly SiteShellRule[] }) {
+/**
+ * The sites to open, and the field a model page's address is pasted into with the files the page offers; opened at
+ * `page`, as a missing model's source leads here, the field holds it and its files are read at once.
+ */
+export function SiteFinder({ sites, page }: { sites: readonly SiteShellRule[]; page?: string | undefined }) {
   const [found, setFound] = useState<Found | 'looking' | null>(null)
   const [refused, setRefused] = useState<string>()
   // An answer for an address pasted before the last one would show files of a page the field no longer names.
   const asked = useRef('')
-  const look = (text: string) => {
+  const look = useCallback((text: string) => {
     const url = text.trim()
     if (!url) return
     asked.current = url
     setFound('looking')
     setRefused(undefined)
     void act.sites.look(url).then((answer) => asked.current === url && setFound(answer))
-  }
+  }, [])
+  useEffect(() => {
+    if (page !== undefined) look(page)
+  }, [page, look])
   return (
     <Group title="模型网站">
       <div className="site-finder">
         <SiteIcons sites={sites} />
         <input
+          key={page}
+          defaultValue={page}
           className="site-address"
           spellCheck={false}
           placeholder="粘贴模型页面地址"

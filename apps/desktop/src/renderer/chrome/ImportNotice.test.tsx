@@ -1,5 +1,6 @@
 import type { BackendInfo, ImportReport, Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, type Recipe } from '@picreation/kernel/shared/image'
+import type { SiteShellRule } from '@picreation/kernel/shared/sites'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
@@ -32,12 +33,20 @@ const offering = (models: string[]): BackendInfo =>
     runsOn: {},
   }) as unknown as BackendInfo
 
+const LORA = `sha256:${'b'.repeat(64)}`
+const VAE = `sha256:${'c'.repeat(64)}`
+
 const recipe = (model: string): Recipe => ({
   ...defaultRecipe({ model, tier: '', width: 512, height: 512, count: 1 }, offering([]), '灯塔'),
   model,
+  loras: [{ id: LORA, strength: 1 }],
+  vae: VAE,
 })
 
-/** The sample board's three pictures, two of them of the model this machine lacks, on a machine that runs `runs`. */
+/**
+ * The sample board's three pictures, two of them of the model this machine lacks, all with a LoRA and a VAE it lacks,
+ * on a machine that runs `runs`.
+ */
 function sample(runs: string[]) {
   const picture = (id: string, model: string) => ({
     id,
@@ -88,8 +97,48 @@ it('names each missing model on one line with one action, which puts the default
   expect(execute.mock.calls).toEqual([[{ command: 'image.setRecipes', args: { items: [swapped('a'), swapped('b')] } }]])
 })
 
-it('leads to the 模型库 for a missing model when nothing here can run a picture', async () => {
-  const page = mount(<ImportNotice store={sample([])} report={report} close={() => undefined} />)
+const HF = 'https://huggingface.co/acme/detail-lora'
+const HUGGING_FACE: SiteShellRule = {
+  id: 'hf',
+  name: 'Hugging Face',
+  home: 'https://huggingface.co/',
+  hosts: ['huggingface.co'],
+  signIn: [],
+  downloads: [],
+}
+
+/** The report of the sample board, which lacks the one model, LoRA or VAE of kind `kind`, recorded as from `sources`. */
+const lacking = (kind: 'model' | 'lora' | 'vae', sources: string[]): ImportReport => {
+  const ref = { model: SDXL, lora: LORA, vae: VAE }[kind]
+  return { ...report, models: [{ ref, name: 'Detail', kind, sources, present: false }] }
+}
+
+it.each([
+  ['a missing LoRA', 'lora', ['mine']],
+  ['a missing VAE', 'vae', ['mine']],
+  ['a missing model when nothing here can run a picture', 'model', []],
+] as const)('leads %s to 发现 at the model page it was recorded from, to download it', async (_, missing, runs) => {
+  vi.spyOn(api, 'siteRules').mockResolvedValue([HUGGING_FACE])
+  const store = sample([...runs])
+  const page = mount(<ImportNotice store={store} report={lacking(missing, [HF])} close={() => undefined} />)
   await page.settle()
-  expect(page.said()).toEqual(['关闭', '在模型库中查看'])
+  await page.click('下载')
+  expect(store.state.place).toEqual({ place: 'models', section: 'sites', page: HF })
+})
+
+it('opens a recorded address of no known site in a new tab, to download the model there', async () => {
+  vi.spyOn(api, 'siteRules').mockResolvedValue([HUGGING_FACE])
+  const elsewhere = 'https://example.com/detail.safetensors'
+  const page = mount(<ImportNotice store={sample(['mine'])} report={lacking('lora', [elsewhere])} close={() => undefined} />)
+  await page.settle()
+  expect(page.links()).toEqual([{ name: '下载', href: elsewhere }])
+})
+
+it('searches the 模型库 for a missing LoRA whose source the project does not record', async () => {
+  vi.spyOn(api, 'siteRules').mockResolvedValue([HUGGING_FACE])
+  const store = sample(['mine'])
+  const page = mount(<ImportNotice store={store} report={lacking('lora', [])} close={() => undefined} />)
+  await page.settle()
+  await page.click('在模型库中查看')
+  expect(store.state.place).toEqual({ place: 'models', section: 'models', search: 'Detail' })
 })

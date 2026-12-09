@@ -5,14 +5,17 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, expect, it, vi } from 'vitest'
 import * as act from '../../actions'
 import { api } from '../../bridge'
+import { mount } from '../../fakeDom'
 import { toast } from '../../toast'
 import type { Choice } from '../../actions/sites'
 import type { LocalPort, Shell } from '../../../shared/shell'
-import { ExtensionPairing, KernelAddress, OfferFiles, SiteIcons } from './SiteFinder'
+import { ExtensionPairing, KernelAddress, OfferFiles, SiteFinder, SiteIcons } from './SiteFinder'
 
-// The page in a browser, which has no shell: the page's modules read the window and location at import.
+// The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
+// the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
 vi.hoisted(() => {
-  vi.stubGlobal('window', {})
+  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('location', { hostname: '127.0.0.1', origin: 'http://127.0.0.1:7860' })
 })
 
@@ -103,6 +106,14 @@ it('shows the files of a pasted model page and queues the one clicked', async ()
     ?.click()
   await vi.waitFor(() => expect(toast).toHaveBeenCalledWith('已加入下载队列'))
   expect(downloadModel).toHaveBeenCalledWith({ offer: 'offer-1', files: ['f1'] })
+})
+
+it('opened at a model page, as a missing model’s source leads here, lists that page’s files at once', async () => {
+  const siteOffer = vi.spyOn(api, 'siteOffer').mockResolvedValue({ offer: OFFER })
+  const page = mount(<SiteFinder sites={SITES} page="https://civitai.com/models/4201" />)
+  await page.settle()
+  expect(siteOffer).toHaveBeenCalledWith('https://civitai.com/models/4201')
+  expect(page.text()).toContain('realisticVision_v60.safetensors')
 })
 
 it.each<[string, () => Promise<SiteStep>, string]>([
