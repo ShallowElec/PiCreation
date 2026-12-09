@@ -73,9 +73,10 @@ export function parseSshCommand(command: string): SshTarget & { note?: string } 
   const at = destination?.lastIndexOf('@') ?? -1
   if (!destination || at < 1) throw refused('缺少用户名，应该像 root@主机')
   const user = destination.slice(0, at)
-  const host = hostOf(destination.slice(at + 1))
+  const typed = destination.slice(at + 1)
+  const host = hostOf(typed)
   if (!USER.test(user)) throw refused(`用户名「${user}」无效`)
-  if (!host) throw refused('主机地址无效')
+  if (!host) throw refused(typed ? `主机地址「${typed}」无效，应为域名或 IP 地址` : '缺少主机地址，应该像 root@主机')
   return { host, port, user, ...(note ? { note } : {}) }
 }
 

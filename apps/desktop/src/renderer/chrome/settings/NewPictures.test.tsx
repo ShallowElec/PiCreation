@@ -5,9 +5,10 @@ import { mount } from '../../fakeDom'
 import { Store } from '../../store'
 import { NewPictures } from './NewPictures'
 
-// React checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
+// React checks the window for a focused iframe on each commit, an open menu listens to it, and `act` warns unless told it
+// runs in a test.
 vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
@@ -19,7 +20,8 @@ const kontext = (backend: string): BackendModel => ({
   tiers: ['high'],
   capabilities: ['text-to-image'],
 })
-const platform = (id: string, name: string) => ({ id, name, plugin: id, ready: true, cloud: true, offers: {} })
+const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
+const platform = (id: string, name: string) => ({ id, name, plugin: id, ready: true, cloud: true, offers })
 
 /** The defaults with FLUX.1 Kontext, which BFL and fal both offer, as the model of a new picture. */
 function defaults() {
@@ -31,6 +33,7 @@ function defaults() {
       runsOn: { 'flux-kontext': 'fal' },
     },
     settings: { model: 'flux-kontext', tier: 'high', width: 1024, height: 1024, count: 1 },
+    models: { models: [] },
     contributions: { entries: [] },
     preferences: {},
     principal: { scopes: ['view', 'edit', 'run', 'own', 'admin'] },
@@ -48,4 +51,30 @@ it('lists a model several platforms offer once, and where it runs as a choice of
 
 it('offers no tier to choose for a model with only one', () => {
   expect(defaults().text()).not.toContain('质量')
+})
+
+it('shows the default model on one picker, which lists only the models that can run and folds away the rest', async () => {
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ models: [], total: 0 } as unknown as Awaited<ReturnType<typeof api.queryModels>>)
+  const gpt: BackendModel = { id: 'gpt-image', name: 'GPT Image', backend: 'openai', tiers: ['high'], capabilities: ['text-to-image'] }
+  const session = {
+    runs: [],
+    document: { nodes: {}, edges: {} },
+    backend: {
+      models: [kontext('bfl'), gpt],
+      backends: [platform('bfl', 'Black Forest Labs'), { ...platform('openai', 'OpenAI'), missing: 'API 密钥' }],
+      runsOn: {},
+    },
+    settings: { model: 'flux-kontext', tier: 'high', width: 1024, height: 1024, count: 1 },
+    models: { models: [] },
+    gpu: { devices: [] },
+    contributions: { entries: [] },
+    preferences: {},
+    principal: { scopes: ['view', 'edit', 'run', 'own', 'admin'] },
+  }
+  const shown = mount(<NewPictures store={new Store(session as unknown as Session, { state: 'idle' })} />)
+  expect(shown.said()).not.toContain('GPT Image')
+  await shown.click('FLUX.1 Kontext')
+  expect(shown.said().filter((name) => name === 'FLUX.1 Kontext')).toHaveLength(2)
+  expect(shown.said()).not.toContain('GPT Image')
+  expect(shown.text()).toContain('显示不可用的 1 个')
 })

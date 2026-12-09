@@ -233,6 +233,19 @@ export const SETTINGS = {
     synonyms: ['Agent', '花费', '预算', '美元'],
     ...agent('turnCap'),
   },
+  // Not settings but what 外部 Agent is for, which a search for its tokens is after.
+  agentTokenNew: {
+    section: 'external-agents',
+    label: '新建访问令牌',
+    note: '每个 Agent 客户端用一个访问令牌，便于分别撤销。',
+    synonyms: ['MCP', 'Claude Code', 'Cursor', 'Codex', 'token'],
+  },
+  agentTokens: {
+    section: 'external-agents',
+    label: '已发出的令牌',
+    note: '外部 Agent 的访问令牌，可以随时撤销。',
+    synonyms: ['访问令牌', '撤销', 'MCP', 'token'],
+  },
   // The server's, whose defaults are the server's own, so none is marked 已修改.
   gpuRate: {
     section: 'server',

@@ -5,8 +5,13 @@ import { Switch } from '../../ui/inputs'
 import { Group, Setting, usePreferences } from './primitives'
 import { ANIMATION_IDS, SETTINGS } from './settingsIndex'
 
+/** Why the animations' own switches are greyed out: with the speed off, none of them moves, whatever they say. */
+export const MOTION_OFF = '动画速度已关闭'
+
 export function Motion({ store }: { store: Store }) {
   const [preferences, save] = usePreferences(store)
+  // Shown off rather than as set, which they go back to once the speed is on again.
+  const off = preferences.motion === 'off'
   return (
     <>
       <Group title="外观">
@@ -33,8 +38,10 @@ export function Motion({ store }: { store: Store }) {
         {ANIMATION_IDS.map((id) => (
           <Setting key={id} store={store} id={`still.${id}`}>
             <Switch
-              checked={!preferences.still.includes(id)}
+              checked={!off && !preferences.still.includes(id)}
               label={SETTINGS[`still.${id}`].label}
+              disabled={off}
+              tip={off ? MOTION_OFF : undefined}
               onChange={(on) => save({ still: on ? preferences.still.filter((x) => x !== id) : [...preferences.still, id] })}
             />
           </Setting>

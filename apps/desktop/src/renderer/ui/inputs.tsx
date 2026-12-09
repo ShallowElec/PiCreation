@@ -14,11 +14,14 @@ export const Switch = ({
   checked,
   label,
   disabled,
+  tip,
   onChange,
 }: {
   checked: boolean
   label: string
+  /** Greyed out, with `tip` saying why. */
   disabled?: boolean
+  tip?: string | undefined
   onChange(checked: boolean): void
 }) => (
   <button
@@ -27,6 +30,7 @@ export const Switch = ({
     role="switch"
     aria-checked={checked}
     aria-label={label}
+    data-tip={tip}
     disabled={disabled}
     onClick={() => onChange(!checked)}
   >

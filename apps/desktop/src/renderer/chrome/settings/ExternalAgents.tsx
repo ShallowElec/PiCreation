@@ -15,12 +15,15 @@ import { Choice } from '../../canvas/controls'
 import { Close, IconButton } from '../../icons'
 import { isEnter } from '../../keys'
 import { shell } from '../../shell'
+import type { Store } from '../../store'
 import { toast } from '../../toast'
 import { Chip } from '../../ui/labels'
 import { PortTaken, useLocalPort } from './LocalConnection'
 import { mcpConfig, type McpClient } from './mcpConfig'
 import { Group, Row, typedAmount } from './primitives'
 import { When } from './Remote'
+import { SettingsText } from './sections'
+import type { SettingId } from './settingsIndex'
 
 /** The three tiers `/mcp` knows an agent's token by, each a set of scopes. */
 const TIERS = [
@@ -53,35 +56,40 @@ function Grant({ principal: { scopes, limits } }: { principal: Principal }) {
   )
 }
 
-export function ExternalAgents() {
+export function ExternalAgents({ store }: { store: Store }) {
   const [tokens, setTokens] = useState<Principal[]>([])
   const refresh = useCallback(() => void api.devices().then((all) => setTokens(all.filter((p) => p.kind === 'agent')), act.failed), [])
   useEffect(refresh, [refresh])
   return (
     <>
-      {shell ? <NewToken security={shell.security} made={refresh} /> : <FromTheCommandLine />}
-      <Group title="访问令牌" note="撤销后，Agent 的下一次调用即被拒绝，进行中的调用也会停止。">
-        {tokens.length === 0 ? (
-          <Row label="尚无访问令牌" note="创建的访问令牌列在这里，可以随时撤销。" />
-        ) : (
-          <ul className="library">
-            {tokens.map((t) => (
-              <li key={t.id} className="library-item">
-                <div className="library-text">
-                  <span className="library-name">
-                    {t.name}
-                    <Grant principal={t} />
-                  </span>
-                  <When principal={t} now={Date.now()} />
-                </div>
-                <IconButton label="撤销" small onClick={() => void api.revokeDevice(t.id).then(refresh, act.failed)}>
-                  <Close size={16} />
-                </IconButton>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Group>
+      {/* Where the settings search leads to the making of a token and to those given out (settingsIndex.ts). */}
+      <div data-setting={'agentTokenNew' satisfies SettingId}>
+        {shell ? <NewToken store={store} security={shell.security} made={refresh} /> : <FromTheCommandLine />}
+      </div>
+      <div data-setting={'agentTokens' satisfies SettingId}>
+        <Group title="已发出的令牌" note="撤销后，Agent 的下一次调用即被拒绝，进行中的调用也会停止。">
+          {tokens.length === 0 ? (
+            <Row label="尚无访问令牌" note="创建的访问令牌列在这里，可以随时撤销。" />
+          ) : (
+            <ul className="library">
+              {tokens.map((t) => (
+                <li key={t.id} className="library-item">
+                  <div className="library-text">
+                    <span className="library-name">
+                      {t.name}
+                      <Grant principal={t} />
+                    </span>
+                    <When principal={t} now={Date.now()} />
+                  </div>
+                  <IconButton label="撤销" small onClick={() => void api.revokeDevice(t.id).then(refresh, act.failed)}>
+                    <Close size={16} />
+                  </IconButton>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Group>
+      </div>
       <Group title="技能">
         <Row label="PiCreation 技能" note="通过 MCP 连接的客户端会自动读到它；把技能装成文件的客户端，下载后放进它的技能文件夹。">
           <button className="link" onClick={() => download('skills/picreation/SKILL.md', 'SKILL.md')}>
@@ -110,7 +118,7 @@ function FromTheCommandLine() {
   )
 }
 
-function NewToken({ security, made }: { security: Shell['security']; made(): void }) {
+function NewToken({ store, security, made }: { store: Store; security: Shell['security']; made(): void }) {
   const [name, setName] = useState('')
   const [tier, setTier] = useState<Tier>(TIERS[1])
   const [amount, setAmount] = useState('')
@@ -119,7 +127,7 @@ function NewToken({ security, made }: { security: Shell['security']; made(): voi
   const [created, setCreated] = useState<{ name: string; token: string; mcp?: McpLaunch } | null>(null)
 
   // Kept in this component only, so the token is gone once the person is done or leaves the section.
-  if (created) return <Created {...created} onDone={() => setCreated(null)} />
+  if (created) return <Created store={store} {...created} onDone={() => setCreated(null)} />
 
   const create = async () => {
     const allowance = tier.value === 'run' ? typedAmount(amount) : null
@@ -196,7 +204,7 @@ const CLIENTS = [
 type Client = (typeof CLIENTS)[number]
 
 /** The token just made, shown this once, and the config that carries it for the client picked. */
-function Created({ name, token, mcp, onDone }: { name: string; token: string; mcp?: McpLaunch; onDone(): void }) {
+function Created({ store, name, token, mcp, onDone }: { store: Store; name: string; token: string; mcp?: McpLaunch; onDone(): void }) {
   const [client, setClient] = useState<Client>(CLIENTS[0])
   const [local] = useLocalPort()
   return (
@@ -204,7 +212,15 @@ function Created({ name, token, mcp, onDone }: { name: string; token: string; mc
       <Copyable label="访问令牌" text={token} />
       {mcp && (
         <>
-          <Row label="客户端" note="客户端经「设置 › 通用」中的本机端口连接，需保持 PiCreation 运行；多人共用的电脑上请用「高级」。">
+          <Row
+            label="客户端"
+            note={
+              <SettingsText
+                store={store}
+                text="客户端经「设置 › 通用」中的本机端口连接，需保持 PiCreation 运行；多人共用的电脑上请用「高级」。"
+              />
+            }
+          >
             <Choice value={client.value} options={[...CLIENTS]} onChange={(v) => setClient(CLIENTS.find((c) => c.value === v) ?? client)} />
           </Row>
           <Copyable label={client.config} note={client.note} text={mcpConfig(client.value, mcp, token)} />

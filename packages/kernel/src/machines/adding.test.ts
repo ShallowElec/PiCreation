@@ -46,6 +46,13 @@ describe('parseSshCommand', () => {
   ])('refuses %s', (_, command) => {
     expect(() => parseSshCommand(command)).toThrow()
   })
+
+  it.each([
+    ['no host', 'ssh root@', '缺少主机地址，应该像 root@主机'],
+    ['a host no address has', 'ssh root@gpu!box', '主机地址「gpu!box」无效，应为域名或 IP 地址'],
+  ])('says for %s what the host should be', (_, command, message) => {
+    expect(() => parseSshCommand(command)).toThrow(message)
+  })
 })
 
 describe('nodeRelease', () => {

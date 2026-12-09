@@ -176,6 +176,46 @@ test('the switch for share links on the local network, found by search, opens th
   }
 })
 
+test('a search for 访问令牌 finds the external agents’ tokens, and choosing one opens 外部 Agent at them', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await window.getByRole('button', { name: '页面' }).click()
+    await window.getByRole('button', { name: '设置', exact: true }).click()
+    const place = window.getByRole('region', { name: '设置' })
+    await place.getByRole('searchbox', { name: '搜索设置' }).fill('访问令牌')
+    const hits = place.getByRole('list', { name: '搜索结果' })
+    await expect(hits.getByRole('button', { name: /^新建访问令牌/ })).toBeVisible()
+    await hits.getByRole('button', { name: /^已发出的令牌/ }).click()
+    const plugins = window.getByRole('region', { name: '插件' })
+    await expect(plugins.getByRole('heading', { level: 2, name: '外部 Agent' })).toBeVisible()
+    await expect(plugins.getByRole('heading', { level: 3, name: '已发出的令牌' })).toBeInViewport()
+  } finally {
+    await app.close()
+  }
+})
+
+test('the default model is one picker showing the model new pictures get, picked in its menu', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await window.getByRole('button', { name: '页面' }).click()
+    await window.getByRole('button', { name: '设置', exact: true }).click()
+    const place = window.getByRole('region', { name: '设置' })
+    await place.locator('.place-nav-group').getByRole('button', { name: '新图片默认值', exact: true }).click()
+    const chip = place.locator('.pref[data-setting="model"]').locator('.chip')
+    await expect(chip).toHaveCount(1)
+    const shown = (await chip.textContent()) ?? ''
+    expect(shown).not.toBe('选择模型')
+    await chip.click()
+    await expect(window.getByRole('menuitemradio', { name: shown, checked: true })).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
 /** Settings opened in a window too short for a section of nine rows, so the last of them starts below the fold. */
 async function shortSettings(app: Awaited<ReturnType<typeof launch>>) {
   const window = await app.firstWindow()

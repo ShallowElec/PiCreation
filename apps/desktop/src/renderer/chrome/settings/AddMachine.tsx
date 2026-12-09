@@ -12,6 +12,7 @@ import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
 import { Back, Check, Engine as EngineIcon, Folder, Globe, IconButton, Terminal } from '../../icons'
 import { useEscapeBack } from '../../modal'
+import { useStepIn } from '../../places/stepIn'
 import { useStore, type State, type Store } from '../../store'
 import { Switch } from '../../ui/inputs'
 import { Card, Chip, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
@@ -42,7 +43,9 @@ type InstallOptions = Parameters<typeof api.machineInstall>[1]
 type InstallSteps = Partial<Record<MachineInstallStep['step'], MachineInstallStep>>
 
 export function AddMachine({ store, onDone }: { store: Store; onDone(): void }) {
-  useEscapeBack('add-machine', onDone)
+  // Back to the cards where they were left, the tile that opened this page in sight.
+  const done = useStepIn(onDone)
+  useEscapeBack('add-machine', done)
   const keyProtection = useStore(store, (s) => s.machines?.keyProtection)
   const [step, setStep] = useState<Step>('connect')
   const { name, command } = useStore(store, (s) => s.machineDraft)
@@ -86,7 +89,7 @@ export function AddMachine({ store, onDone }: { store: Store; onDone(): void }) 
   return (
     <section className="add-machine" aria-label="添加机器">
       <header className="add-machine-head">
-        <IconButton label="返回引擎与平台" onClick={onDone}>
+        <IconButton label="返回引擎与平台" onClick={done}>
           <Back />
         </IconButton>
         <h3>添加机器</h3>
@@ -105,7 +108,7 @@ export function AddMachine({ store, onDone }: { store: Store; onDone(): void }) 
           keychain={keyProtection === 'keychain'}
           onCancel={() => {
             discard()
-            onDone()
+            done()
           }}
           onTrusted={(found) => {
             setProbe(found)
@@ -132,7 +135,7 @@ export function AddMachine({ store, onDone }: { store: Store; onDone(): void }) 
             error={installError}
             onRetry={() => install(scan.draft, installing)}
             onBack={() => setStep('check')}
-            onDone={onDone}
+            onDone={done}
           />
         ) : (
           <Later n={3} title="安装" text="在这台机器上下载 Node、上传远程程序并启动，之后就能在上面生成图片。" />
@@ -368,10 +371,13 @@ function Connect({
       </div>
       {open && (
         <>
-          <label className="add-confirm">
-            <Switch checked={same} label="指纹和服务商页面上的一致" disabled={!scan} onChange={setSame} />
-            指纹和服务商页面上的一致
-          </label>
+          {/* Nothing to compare until the fingerprint has been read. */}
+          {scan && (
+            <label className="add-confirm">
+              <Switch checked={same} label="指纹和服务商页面上的一致" onChange={setSame} />
+              指纹和服务商页面上的一致
+            </label>
+          )}
           <Problem text={trustError} />
           <div className="add-actions">
             <button className="pill primary" disabled={!scan || !same || trusting} onClick={trust}>

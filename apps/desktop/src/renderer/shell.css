@@ -2869,7 +2869,7 @@ input.number {
    and the groups that hold one. */
 .only-modified .pref:not([data-modified]),
 .only-modified .settings-group:not(:has(.pref[data-modified])),
-.only-modified :is(.model-filter, .library-foot, .settings-text) {
+.only-modified :is(.keys-filter, .library-foot, .settings-text) {
   display: none;
 }
 
@@ -2889,17 +2889,21 @@ input.number {
   min-width: 0;
 }
 
-/* The view arriving lies over the one leaving, which keeps its room in the place: were the place to shrink to a shorter
-   view, its scroll would be cut back before Slide.tsx could measure where the leaving view shows. */
+/* The view arriving lies over the one leaving, both keeping their room in the place: were the place to shrink to the
+   shorter, its scroll would be cut back, before Slide.tsx could measure where the leaving view shows, or below where a
+   list gone back to was left (places/stepIn.ts). */
+.place-pages.sliding {
+  display: grid;
+}
+
 .place-pages.sliding > .place-page {
-  position: absolute;
-  inset: 0 0 auto;
+  position: relative;
+  grid-area: 1 / 1;
+  min-width: 0;
   animation: place-page-in var(--slide-ms) cubic-bezier(0.65, 0, 0.35, 1) both;
 }
 
 .place-pages.sliding > .place-page.leaving {
-  position: relative;
-  inset: auto;
   animation-name: place-page-out;
 }
 
@@ -3573,6 +3577,11 @@ input.number {
   color: var(--sr-t3);
   font-size: 13px;
   line-height: 1.6;
+}
+
+/* An error, as `.bad` says everywhere: declared before this rule, it would lose to the quiet tone above. */
+.engine-problem.bad {
+  color: var(--sr-err);
 }
 
 .engine-actions {
@@ -4470,9 +4479,30 @@ input.number {
 }
 
 /* A shortcut: the keys, each alternative as its own cap. */
+/* The shortcuts' search, where the 模型库 has its own: a step under the section's sentence, as wide as that one. */
+.keys-filter {
+  max-width: 420px;
+  margin-top: 24px;
+}
+
+/* A key that cannot be changed: its lock where another row's pencil is, as wide as that, and as quiet. */
+.key-fixed {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  color: var(--sr-t3);
+}
+
+.key-fixed svg {
+  width: 14px;
+  height: 14px;
+}
+
 .keycaps {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
   gap: 6px;
 }
@@ -6059,6 +6089,12 @@ input.frame-name {
 /* Done: the stars rise out of the window with the camera into the sky above, shrinking to its stars' size. */
 .first-run.leaving {
   transform: translate(-50%, -160vh) scale(0.2);
+}
+
+/* The share card the settings search opens on a canvas still empty comes up where the map stands: the map steps aside
+   while it shows, and comes back as it closes, as it was. */
+body:has(.deliver-card) .first-run {
+  visibility: hidden;
 }
 
 .first-run-head {

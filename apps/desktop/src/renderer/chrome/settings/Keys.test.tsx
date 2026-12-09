@@ -21,16 +21,22 @@ const entries = (Object.keys({ commands: 0, keybindings: 0 }) as Kind[]).flatMap
   ).map(({ id, data }) => ({ plugin: APP, version: '1.0.0', enabled: true, builtIn: true, kind, id, data }) as Contribution),
 )
 
+/** The shortcuts with the app's own keys, as a page whose token holds `scopes` shows them. */
+function keys(scopes: string[]) {
+  const session = { runs: [], contributions: { entries }, plugins: { plugins: [] }, preferences: { keys: {} }, principal: { scopes } }
+  return mount(<Keys store={new Store(session as unknown as Session, { state: 'idle' })} />)
+}
+
 it('lists a gesture that does what a command does in that command’s row, beside its key', async () => {
-  const session = {
-    runs: [],
-    contributions: { entries },
-    plugins: { plugins: [] },
-    preferences: { keys: {} },
-    principal: { scopes: ['view', 'edit', 'run'] },
-  }
-  const page = mount(<Keys store={new Store(session as unknown as Session, { state: 'idle' })} />)
+  const page = keys(['view', 'edit', 'run'])
   await page.type('搜索快捷键', '双击节点上的画面')
   expect(page.text()).toContain('聚焦所选图片')
   expect(page.text()).toContain('Enter')
+})
+
+it('shows the views’ keys by number as fixed, a lock with its tip where another row has its pencil', async () => {
+  const page = keys(['view', 'edit', 'run', 'own'])
+  await page.type('搜索快捷键', '跳到第 1–9 个视图')
+  expect(page.said()).not.toContain('更改「跳到第 1–9 个视图」的快捷键')
+  expect(page.tagged('span')).toContainEqual(expect.objectContaining({ 'aria-label': '固定按键', 'data-tip': '固定按键' }))
 })
