@@ -108,7 +108,8 @@ test('移除 on a failed run takes it off the queue and the failure mark off the
   const app = await launch()
   try {
     const window = await app.firstWindow()
-    await makePicture(window, [0.4, 0.4], '雾中灯塔')
+    // Above the empty canvas's starters, which a double-click lower down can land on and start a video instead.
+    await makePicture(window, [0.3, 0.3], '雾中灯塔')
     await expect(runButton(window, '雾中灯塔')).toBeVisible()
     // A copy asks for more pixels than the stand-in engine has memory for, and fails as a real engine would.
     await window.keyboard.press('Control+c')
@@ -121,6 +122,10 @@ test('移除 on a failed run takes it off the queue and the failure mark off the
     })
     await window.mouse.move(900, 300)
     await window.keyboard.press('Control+v')
+    // The paste reads the clipboard first: Ctrl+Enter waits until the copy has taken over the selection.
+    const cards = window.locator('[data-node]', { hasText: '雾中灯塔' })
+    await expect(cards).toHaveCount(2)
+    await expect(cards.first()).not.toHaveClass(/\bselected\b/)
     await window.keyboard.press('Control+Enter')
     const queue = window.getByRole('button', { name: /^队列/ })
     await expect(queue.locator('.mark')).toHaveText('!')
