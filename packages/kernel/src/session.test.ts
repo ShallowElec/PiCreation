@@ -288,7 +288,7 @@ describe('Session', () => {
     const { session, create } = await open(APP_NODE_TYPES, nowhere)
     const id = create(params())
     session.runs.start([id])
-    expect(session.runs.states()).toEqual([{ node: id, state: 'failed', message: '没有能运行「moss-image-sft」' }])
+    expect(session.runs.states()).toEqual([{ node: id, state: 'failed', kind: 'generate', message: '没有能运行「moss-image-sft」' }])
     await session.runs.settled()
     expect(generate).not.toHaveBeenCalled()
   })
