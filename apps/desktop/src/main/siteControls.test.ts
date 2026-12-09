@@ -1,6 +1,6 @@
 import type { SiteOffer } from '@picreation/kernel/shared/sites'
 import { expect, it } from 'vitest'
-import { menuOf, navKey, pickOf, typedAddress, type KeyInput } from './siteControls'
+import { menuOf, navKey, pickOf, typedAddress, windowTitle, type KeyInput } from './siteControls'
 
 const example = (index: number, prompt: string) => ({ index, picture: `https://x.example/${index}.png`, fields: { prompt }, resources: [] })
 
@@ -90,4 +90,21 @@ it.each<[string, string | undefined]>([
   ['', undefined],
 ])('reads the typed address %j as %s', (typed, url) => {
   expect(typedAddress(typed)).toBe(url)
+})
+
+it.each([
+  [
+    'a page that names the site, as its own title alone',
+    'Hugging Face – The AI community building the future.',
+    'Hugging Face – The AI community building the future.',
+  ],
+  ['a page titled with the site’s name only, as the name once', 'Hugging Face', 'Hugging Face'],
+  [
+    'a page that does not name the site, with the site after it',
+    'black-forest-labs/FLUX.1-dev',
+    'black-forest-labs/FLUX.1-dev — Hugging Face',
+  ],
+  ['a page with no title yet, as the site', '', 'Hugging Face'],
+])('titles the window of %s', (_, page, title) => {
+  expect(windowTitle(page, 'Hugging Face')).toBe(title)
 })

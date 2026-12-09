@@ -1,7 +1,7 @@
 import type { BackendInfo, Contribution, Session } from '@picreation/kernel/shared/api'
 import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import type { LibraryEntry, LibraryModel, ModelsPage } from '@picreation/kernel/shared/models'
-import type { LibraryState } from '@picreation/plugin-api'
+import type { LibraryItem, LibraryState } from '@picreation/plugin-api'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
 import * as act from '../../actions'
@@ -67,7 +67,6 @@ it.each([
   ['a model lacking a part nothing offers', { state: 'partial', missing: [{ kind: 'text-encoder', offers: [] }] }, ['缺 文本编码器']],
   ['a model downloading', { state: 'downloading', progress: { bytes: 6e9, size: 24e9 } }, ['下载中', '25%']],
   ['a model with a newer version', { state: 'update' }, ['可更新']],
-  ['a model no backend runs', { runsOn: [] }, ['暂无引擎']],
   [
     'a platform’s model',
     {
@@ -84,8 +83,23 @@ it.each([
     ['非商用许可'],
   ],
 ] as [string, Partial<LibraryModel>, string[]][])('a card shows how %s stands', (_, patch, shown) => {
-  const html = renderToStaticMarkup(<ModelTile model={model(patch)} names={NAMES} selected={false} onSelect={() => undefined} />)
+  const html = renderToStaticMarkup(
+    <ModelTile model={model(patch)} names={NAMES} selected={false} onSelect={() => undefined} onEngines={() => undefined} />,
+  )
   for (const text of shown) expect(html).toContain(text)
+})
+
+it.each([
+  ['an engine here runs it', { runsOn: ['comfyui'] }, '可用', ['ComfyUI']],
+  ['no engine here runs it', { runsOn: [] }, '未安装', ['安装引擎']],
+  ['no engine lists it, as a text encoder, which engines take in unlisted', { kind: 'text-encoder', runsOn: [] }, '可用', []],
+] as [string, Partial<LibraryModel>, string, string[]][])('a model file shows one state when %s', (_, patch, state, foot) => {
+  const html = renderToStaticMarkup(
+    <ModelTile model={model(patch)} names={NAMES} selected={false} onSelect={() => undefined} onEngines={() => undefined} />,
+  )
+  expect([...html.matchAll(/ui-status[^>]*><span[^>]*><\/span>([^<]+)</g)].map((m) => m[1])).toEqual([state])
+  for (const text of foot) expect(html).toContain(text)
+  expect(html.includes('未安装：没有能用它的引擎')).toBe(state === '未安装')
 })
 
 it.each([
@@ -100,7 +114,9 @@ it.each([
   ],
   ['only on a remote machine names that machine', [{ machine: ROOM.id, present: true }], ['机房']],
 ] as [string, LibraryModel['machines'], string[]][])('a card of a model %s', (_, machines, places) => {
-  const html = renderToStaticMarkup(<ModelTile model={model({ machines })} names={NAMES} selected={false} onSelect={() => undefined} />)
+  const html = renderToStaticMarkup(
+    <ModelTile model={model({ machines })} names={NAMES} selected={false} onSelect={() => undefined} onEngines={() => undefined} />,
+  )
   for (const place of ['本机', '机房']) expect(html.includes(place)).toBe(places.includes(place))
 })
 
@@ -154,6 +170,7 @@ it('a card shows a non-commercial licence before its family and what it can make
       names={NAMES}
       selected={false}
       onSelect={() => undefined}
+      onEngines={() => undefined}
     />,
   )
   expect(html.indexOf('非商用许可')).toBeGreaterThan(-1)
@@ -288,6 +305,17 @@ it('offers the model files of every backend, and fetches each from its own', asy
 })
 
 it.each([
+  ['installed', { state: 'installed' }, true],
+  ['recommended for its GPU, as sd.cpp’s CPU build is on any machine', { state: 'available', recommended: true }, true],
+  ['neither, as MOSS’s CUDA builds without an NVIDIA GPU', { state: 'available' }, false],
+] as [string, Partial<LibraryItem>, boolean][])('offers a backend’s models when a build of its engine is %s', (_, build, offered) => {
+  const b = backend('sdcpp', 'Stable Diffusion 1.5')
+  Object.assign(b.library.items[0]!, { active: false, ...build })
+  const shown = mount(<Offered store={offering([b])} />)
+  expect(shown.text().includes('Stable Diffusion 1.5')).toBe(offered)
+})
+
+it.each([
   ['this machine', '本机', 'comfyui'],
   ['a connected machine whose worker runs the backend', '机房', `comfyui@${ROOM.id}`],
 ])('下载 on an offered model shows where it can go, and starts it only once %s is picked', async (_, place, on) => {
@@ -403,7 +431,13 @@ it('Escape on the 模型库 lets go of the selected models first, and leaves the
 
 it('a platform’s model with no price shows no size, as it has no file', () => {
   const html = renderToStaticMarkup(
-    <ModelTile model={model({ source: 'cloud', locations: [], size: 0 })} names={NAMES} selected={false} onSelect={() => undefined} />,
+    <ModelTile
+      model={model({ source: 'cloud', locations: [], size: 0 })}
+      names={NAMES}
+      selected={false}
+      onSelect={() => undefined}
+      onEngines={() => undefined}
+    />,
   )
   expect(html).not.toContain('KB')
 })
@@ -425,14 +459,15 @@ const holding = (models: LibraryModel[], backends: unknown[] = []) =>
       models: { models, folders: [], found: [] },
       downloads: { downloads: [] },
       contributions: { entries: [] },
-      preferences: { remoteMachines: false },
+      preferences: { remoteMachines: false, modelsView: 'grid' },
       principal: { scopes: ['view', 'own', 'admin'] },
     } as unknown as Session,
     { state: 'idle' },
   )
 
-it('the 模型库 opens again as the list it was left as', async () => {
+it('the 模型库 opens again as the list it was left as, which the preferences keep for the next start', async () => {
   vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [model({})], total: 1 })
+  const save = vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined as never)
   const store = holding([model({})])
   const first = mount(<Models store={store} />)
   await first.settle()
@@ -440,6 +475,7 @@ it('the 模型库 opens again as the list it was left as', async () => {
   const again = mount(<Models store={store} />)
   await again.settle()
   expect(again.tagged('div').some((d) => d.class === 'models-list')).toBe(true)
+  expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ modelsView: 'list' }))
 })
 
 it('the 模型库 opened at a model a message names searches for it', async () => {
@@ -459,7 +495,7 @@ it('an empty library keeps no column for facets beside its ways in', async () =>
   expect(shown.tagged('div').some((d) => d.class === 'models-main no-facets')).toBe(true)
 })
 
-it('selecting a platform’s model shows each platform it runs on with its price there, and the way to its platform', async () => {
+it('selecting a platform’s model shows each platform it runs on with its price there, and the way to each platform', async () => {
   const flux = model({
     id: 'cloud:flux-1-kontext-pro',
     source: 'cloud',
@@ -483,6 +519,7 @@ it('selecting a platform’s model shows each platform it runs on with its price
   await shown.settle()
   await shown.click('选择 FLUX.1 dev')
   expect(shown.text()).toMatch(/Black Forest Labs.*US\$0\.04\/张.*fal\.ai.*US\$0\.05\/张/)
+  expect(shown.said()).toContain('查看「fal.ai」的密钥和花费')
   await shown.click('查看「Black Forest Labs」的密钥和花费')
   expect(store.state.place).toEqual(placeAt('engine', 'picreation.bfl'))
 })

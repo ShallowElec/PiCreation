@@ -17,6 +17,7 @@ import type {
   CheckResult,
   GenerateRequest,
   JobContext,
+  Library,
   Made,
   PluginContext,
   Supervised,
@@ -25,6 +26,7 @@ import { SdClient, type Job } from './client.ts'
 import { Engines, supervise, type Server } from './engine.ts'
 import { readHeader, type Header } from './header.ts'
 import { choicesFrom, wantsHeader, type Found, type Model } from './models.ts'
+import { Offers, withOffers } from './offers.ts'
 import { progressOf, SAMPLER_NAMES, SCHEDULER_NAMES, submission, type Submission } from './request.ts'
 
 const NO_ENGINE = '未安装引擎：在「引擎与平台」中安装推荐版本'
@@ -76,7 +78,8 @@ function after<T>(chain: { tail: Promise<unknown> }, work: () => Promise<T>): Pr
 
 class SdcppBackend implements Backend {
   readonly id = 'sdcpp'
-  readonly library: Engines
+  readonly library: Library
+  readonly #engines: Engines
   readonly #context: PluginContext
   readonly #listeners = new Set<() => void>()
   #found: Found = choicesFrom([])
@@ -97,13 +100,19 @@ class SdcppBackend implements Backend {
 
   constructor(context: PluginContext) {
     this.#context = context
-    this.library = new Engines(context.dataDir, {
+    this.#engines = new Engines(context.dataDir, {
       downloads: context.downloads,
       archive: context.archive,
       devices: () => context.gpu.devices(),
       engineChanged: () => this.restart(),
       log: (message, level) => context.log(message, level),
     })
+    const offers = new Offers({
+      downloads: context.downloads,
+      models: context.models,
+      log: (message, level) => context.log(message, level),
+    })
+    this.library = withOffers(this.#engines, offers)
   }
 
   /** Works out the models from the library, reading the headers of files not read before or changed since. */
@@ -171,7 +180,7 @@ class SdcppBackend implements Backend {
   /** Reads the installed builds, then starts the one in use; why either fails shows in the catalog. */
   async start(): Promise<void> {
     try {
-      await this.library.start()
+      await this.#engines.start()
     } catch (error) {
       this.#failed('引擎库无法读取', error)
       return
@@ -192,7 +201,7 @@ class SdcppBackend implements Backend {
       this.#running = null
       this.#version = undefined
       await running?.program.dispose()
-      if (!this.library.engine()) {
+      if (!this.#engines.engine()) {
         this.#say(NO_ENGINE)
         return
       }
@@ -200,7 +209,7 @@ class SdcppBackend implements Backend {
       try {
         await this.#launch([])
         if (stale()) return
-        this.#version = this.library.engine()?.tag
+        this.#version = this.#engines.engine()?.tag
         this.#say(undefined)
       } catch (error) {
         if (!stale()) this.#failed('引擎无法启动', error)
@@ -210,7 +219,7 @@ class SdcppBackend implements Backend {
 
   /** The server of the engine in use with `args`: the one that runs, or a new one in its place. */
   async #launch(args: string[]): Promise<Server> {
-    const engine = this.library.engine()
+    const engine = this.#engines.engine()
     if (!engine) throw new Error(NO_ENGINE)
     const running = this.#running
     if (running?.dir === engine.dir && running.args.join('\0') === args.join('\0')) return running.ready()
@@ -271,7 +280,7 @@ class SdcppBackend implements Backend {
   async #run(r: GenerateRequest, model: Model, { signal, progress }: JobContext): Promise<Made> {
     // Asked first, so a video whose FFmpeg cannot be had fails before it samples, not after.
     const ffmpeg = model.kind === 'video' ? await this.#context.components.need('ffmpeg') : undefined
-    const gpu = this.library.engine()?.variant !== 'cpu'
+    const gpu = this.#engines.engine()?.variant !== 'cpu'
     const seed = r.seed ?? randomInt(2 ** 31)
     const lease = gpu ? await this.#context.gpu.acquire({ bytes: model.bytes + HEADROOM[model.kind], label: model.name, signal }) : null
     let job: Submission

@@ -252,13 +252,15 @@ export function sitesRoutes({
         }),
       )
       const result: ModelDownloadResult = { queued: [], already: [] }
-      // A file picked among several of one model is named after itself: its downloads would all read as the model.
+      // A file picked among several of one model is named after itself, in the queue and in the library alike: its
+      // downloads would all read as the model.
       const single = offer.files.length + offer.groups.length > 1 ? undefined : offer.card.name
       for (const planned of plan) {
         const { file } = planned
         const source = sourceOf(rule, offer, folder ? offer.ref : file.ref)
+        const card = single !== undefined || group ? offer.card : { ...offer.card, name: file.name }
         if (planned.have) {
-          await library.register({ path: planned.have.path, card: offer.card, source })
+          await library.register({ path: planned.have.path, card, source })
           result.already.push(planned.have.id)
           continue
         }
@@ -275,7 +277,7 @@ export function sitesRoutes({
             // A file's kind says what it is within the folder; the library works out what the folder is.
             ...(file.kind && !folder ? { kind: file.kind } : {}),
             ...(offer.architecture ? { architecture: offer.architecture } : {}),
-            card: offer.card,
+            card,
             ...source,
           },
         }
