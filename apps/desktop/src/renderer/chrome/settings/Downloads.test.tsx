@@ -120,8 +120,9 @@ function emptyQueue() {
   return { store, page: mount(<DownloadList store={store} />) }
 }
 
-it('opens 网络 in settings from its header, as how downloads reach the network lives there alone', async () => {
+it('opens 网络 in settings from a link that says so, as how downloads reach the network lives there alone', async () => {
   const { store, page } = emptyQueue()
+  expect(page.text()).toContain('网络设置')
   await page.click('网络设置')
   expect(store.state.place).toEqual({ place: 'settings', section: 'network' })
 })
@@ -155,6 +156,7 @@ it.each<[string, DownloadGroup[], string]>([
   ['coming in', [download('running', { bytesPerSecond: 5.6e7, source: 'hf-mirror' })], '56 MB/s'],
   ['started, before a source delivers', [download('running', { bytes: 0 })], '连接中'],
   ['all checking their bytes', [download('verifying')], '校验中'],
+  ['all paused, keeping its place above the rows', [download('paused')], '已暂停'],
   ['stalled between samples', [download('running', { source: 'hf-mirror' })], '0 KB/s'],
   ['checking one, connecting another', [download('verifying', { id: 'v' }), download('running', { id: 'c' })], '连接中'],
 ])('the speed of all downloads says what it is when %s', (_, downloads, says) => {
