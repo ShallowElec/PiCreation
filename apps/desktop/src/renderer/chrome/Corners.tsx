@@ -103,6 +103,9 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const tool = useStore(store, (s) => s.tool)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const edited = useStore(store, (s) => s.edited)
+  // Comparing and reviewing hold the canvas's place with a way back of their own; the rail and the project would act on
+  // the canvas hidden behind them.
+  const covered = useStore(store, (s) => s.focus.comparing || s.focus.review)
   // Runs of pictures that are gone are not shown anywhere, so they are not counted either.
   const shown = [...runs.values()].filter((r) => doc.nodes[r.node])
   const active = shown.filter((r) => r.state !== 'failed').length
@@ -460,23 +463,29 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       </div>
       {!away && (
         <>
-          <nav className="rail cluster" aria-label="工具">
-            {railGroups.map((group, i) => [...group, (i < railGroups.length - 1 || hasMore) && <hr key={`end${i}`} />])}
-            {hasMore && (
-              <button
-                className={`icon-button${panel === 'more' ? ' on' : ''}`}
-                aria-label="更多"
-                data-tip="更多"
-                aria-expanded={panel === 'more'}
-                onClick={() => toggle('more')}
-              >
-                <icon.More />
-              </button>
-            )}
-            {panels}
-          </nav>
+          {!covered && (
+            <nav className="rail cluster" aria-label="工具">
+              {railGroups.map((group, i) => [...group, (i < railGroups.length - 1 || hasMore) && <hr key={`end${i}`} />])}
+              {hasMore && (
+                <button
+                  className={`icon-button${panel === 'more' ? ' on' : ''}`}
+                  aria-label="更多"
+                  data-tip="更多"
+                  aria-expanded={panel === 'more'}
+                  onClick={() => toggle('more')}
+                >
+                  <icon.More />
+                </button>
+              )}
+              {panels}
+            </nav>
+          )}
           {/* While a picture is edited, its edit view holds the way back here (EditLayer.tsx). */}
-          {open ? <FocusBack onClick={() => view.closeDepth()} /> : !edited && <ProjectCluster store={store} back={back} />}
+          {covered ? null : open ? (
+            <FocusBack onClick={() => view.closeDepth()} />
+          ) : (
+            !edited && <ProjectCluster store={store} back={back} />
+          )}
           <PeopleCluster store={store} people={homes('people')[0]?.label ?? null} />
         </>
       )}

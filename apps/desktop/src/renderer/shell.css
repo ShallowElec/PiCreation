@@ -5982,7 +5982,8 @@ input.frame-name {
 .canvas.reviewing .frame,
 .canvas.reviewing .bar-anchor,
 .canvas.reviewing .minimap,
-.canvas.reviewing .zoom-cluster {
+.canvas.reviewing .zoom-cluster,
+.canvas.reviewing .focus-scene {
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--sr-slow) var(--sr-drift);
@@ -6034,6 +6035,58 @@ input.frame-name {
 .compare.leaving .compare-label,
 .compare.leaving .compare-foot {
   opacity: 0;
+}
+
+/* Focusing a picture is the pointer's while it is over the picture, and always there where nothing hovers. */
+.compare-focus {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--sr-s2);
+  color: var(--sr-t1);
+  font-size: 12.5px;
+  opacity: 0;
+  transition: opacity var(--sr-quick);
+}
+
+.compare-focus kbd,
+.compare-zoom kbd {
+  color: var(--sr-t4);
+  font: inherit;
+  font-size: 11px;
+}
+
+.compare-item:hover .compare-focus,
+.compare-focus:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .compare-focus {
+    opacity: 1;
+  }
+}
+
+.compare-play,
+.compare-zoom {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--sr-t2);
+  font-variant-numeric: tabular-nums;
+}
+
+.compare-play input {
+  width: min(420px, 40vw);
+}
+
+.compare-zoom .pill {
+  display: inline-flex;
+  gap: 6px;
+  padding: 5px 12px;
 }
 
 .compare-foot {
@@ -6115,7 +6168,21 @@ input.frame-name {
   width: 100%;
   height: 100%;
   object-fit: contain;
+  transform-origin: 0 0;
   user-select: none;
+}
+
+/* The one result shown takes the wheel and a drag, to look closer. */
+.review:not(.grid) .review-slot {
+  cursor: grab;
+  touch-action: none;
+}
+
+/* The result its picture shows, whichever the keys are on. */
+.review-current {
+  position: absolute;
+  left: 8px;
+  top: 8px;
 }
 
 .review-liked {
@@ -6129,8 +6196,11 @@ input.frame-name {
 .review-empty {
   position: absolute;
   inset: 0;
-  display: grid;
-  place-items: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
   color: var(--sr-t3);
   font-size: 14px;
 }
@@ -6159,6 +6229,22 @@ input.frame-name {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+/* Sets the view switches apart from the actions on the shown result. */
+.review-actions hr {
+  width: 1px;
+  height: 18px;
+  margin: 0 6px;
+  border: 0;
+  background: var(--sr-field);
+}
+
+.review-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
 }
 
 .review-hint {

@@ -95,6 +95,7 @@ class FakeNode {
   }
   // Nor does anything move: an animation is over as it starts.
   animate = () => ({ finished: Promise.resolve(), cancel: () => undefined })
+  getAnimations = () => []
   // The keyboard's focus goes where React or the page puts it, as on a field with `autoFocus` or a list a page focuses
   // itself, and only there: a click moves no focus. A key a test presses (`key`) goes to it.
   focus = () => {

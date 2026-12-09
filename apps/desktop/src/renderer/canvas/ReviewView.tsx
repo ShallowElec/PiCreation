@@ -2,19 +2,23 @@
  * Reviewing a stack (review.ts): the pictures leave their places on the canvas and become one large result, while the
  * canvas steps back. In the grid the stack fans out into every result, and back into the one chosen. Escape sends it
  * back to its place. Stepping through the results slides them along a strip the way the key points, the next one in as
- * the one shown goes out. The keys are the canvas's own, in the `review` context; the buttons here run the same commands.
+ * the one shown goes out. The wheel looks closer into the one shown. The result each picture shows is marked 当前, apart
+ * from the one the keys are on. The keys are the canvas's own, in the `review` context; the buttons here run the same
+ * commands, and a page that may not edit has no like or pick.
  */
-import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { assetUrl, thumbUrl } from '@picreation/kernel/shared/api'
 import { kindOf, shownResult, stillOf, type ImageParams } from '@picreation/kernel/shared/image'
 import { steppedWidth } from '@picreation/kernel/shared/thumbs'
-import { ArrowBack, ArrowForward, Export, Eye, Heart, IconButton, Pick, Stack, Tidy } from '../icons'
+import { FocusBack } from '../chrome/TopClusters'
+import { ArrowBack, ArrowForward, Export, Grid, Heart, IconButton, LikedOnly } from '../icons'
 import { duration } from '../motion'
 import { useKeyOf } from '../registry'
 import { sparkleOutline } from '../sparkle'
 import { Chip, KeyHints } from '../ui/labels'
-import type { Store } from '../store'
+import { holds, useStore, type Store } from '../store'
 import type { Rect } from './camera'
+import { lookGestures, lookTransform, WHOLE, type Look } from './look'
 import { currentOf, keyOf, shownOf, stepStrip, type OnStrip, type Review, type ReviewItem, type Step, type Strip } from './review'
 
 const FLIGHT_MS = 420
@@ -29,6 +33,7 @@ const BOTTOM = 150
 
 /** What the review's buttons and keys do; the canvas makes them, over its review state. */
 export interface ReviewCommands {
+  close(): void
   next(): void
   previous(): void
   grid(): void
@@ -47,6 +52,8 @@ interface Props {
   /** Where each picture is on screen now, to fly from and back to. */
   from(id: string): Rect | null
   viewport: { w: number; h: number }
+  /** Where leaving goes back to: 画布, or 聚焦 when review was opened from a picture's focus view. */
+  back: string
   /** Called once the pictures are back in their places. */
   onClosed(): void
 }
@@ -88,6 +95,36 @@ function gridOf(aspects: number[], room: Rect): Rect[] {
   )
 }
 
+/** A button that says what it does, its key in its tip; `primary` for what review is for. */
+function TextButton({
+  label,
+  keys,
+  primary,
+  disabled,
+  onClick,
+  children,
+}: {
+  label: string
+  keys: string
+  primary?: boolean
+  disabled: boolean
+  onClick(): void
+  children?: ReactNode
+}) {
+  return (
+    <button
+      className={`pill review-text${primary ? ' primary' : ''}`}
+      aria-label={`${label} ${keys}`}
+      data-tip={`${label} ${keys}`}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      {children}
+      {label}
+    </button>
+  )
+}
+
 /** A faint trace of light along the flying pictures' edges until `flights` land. */
 function trace(elements: Iterable<HTMLElement>, flights: Animation[]) {
   const all = [...elements]
@@ -101,8 +138,9 @@ function trace(elements: Iterable<HTMLElement>, flights: Animation[]) {
   return Promise.allSettled(flights.map((f) => f.finished)).finally(() => cancelAnimationFrame(frame))
 }
 
-export function ReviewView({ store, review, pictures, commands, from, viewport, onClosed }: Props) {
+export function ReviewView({ store, review, pictures, commands, from, viewport, back, onClosed }: Props) {
   const key = useKeyOf(store)
+  const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const shown = shownOf(review, pictures)
   const current = currentOf(review, pictures)
   const ms = duration('glide', STEP_MS)
@@ -112,7 +150,7 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
     const made = p?.results[item.result]
     // The result the picture shows is drawn as the canvas draws it, after its edit steps.
     const r = p && made && (item.result === p.current ? shownResult(p) : made)
-    return p && made && r ? { name: p.name, r, liked: !!made.liked, seed: made.made?.seed } : null
+    return p && made && r ? { name: p.name, r, liked: !!made.liked, seed: made.made?.seed, current: item.result === p.current } : null
   }
   const laid = (item: ReviewItem): Rect => {
     const d = drawn(item)
@@ -245,9 +283,18 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
   const one = !review.grid ? entries[0] : undefined
   const place = one && places.get(one.key)
   const at = current ? shown.findIndex((i) => keyOf(i) === keyOf(current)) + 1 : 0
+  // The footer names the result the keys are on: the one shown, or in the grid the one marked.
+  const named = one ?? (current && drawn(current))
+  const exported = review.grid ? shown.length : 1
+
+  // A closer look into the result shown, which the next one shown starts without.
+  const [look, setLook] = useState<{ key: string | undefined; look: Look }>({ key: undefined, look: WHOLE })
+  const zoom = one && look.key === one.key ? look.look : WHOLE
+  const gestures = lookGestures((to) => setLook((l) => ({ key: one?.key, look: to(l.key === one?.key ? l.look : WHOLE) })))
 
   return (
     <div className={`review${review.leaving ? ' leaving' : ''}${review.grid ? ' grid' : ''}`} role="dialog" aria-label="浏览结果">
+      {!review.leaving && <FocusBack to={back} onClick={commands.close} />}
       <div ref={stripEl} className="review-strip">
         {entries.map((e, i) => {
           const rect = rects[i]!
@@ -265,13 +312,32 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
               style={style}
               aria-label={`${e.name} 第 ${e.item.result + 1} 张`}
               onClick={review.grid ? () => commands.show(e.item) : undefined}
+              {...(e === one && gestures)}
             >
               {kindOf(e.r) === 'video' && !review.grid ? (
-                <video src={assetUrl(e.r.asset)} aria-label={e.name} autoPlay muted loop playsInline />
+                <video
+                  src={assetUrl(e.r.asset)}
+                  aria-label={e.name}
+                  style={e === one ? { transform: lookTransform(zoom, rect.w, rect.h) } : undefined}
+                  autoPlay
+                  muted
+                  loop
+                  playsInline
+                />
               ) : still ? (
-                <img src={review.grid && width ? thumbUrl(still, width) : assetUrl(still)} alt={e.name} draggable={false} />
+                <img
+                  src={review.grid && width ? thumbUrl(still, width) : assetUrl(still)}
+                  alt={e.name}
+                  draggable={false}
+                  style={e === one ? { transform: lookTransform(zoom, rect.w, rect.h) } : undefined}
+                />
               ) : (
                 <span className="thumb-empty" />
+              )}
+              {e.current && (
+                <span className="review-current">
+                  <Chip tone="accent">当前</Chip>
+                </span>
               )}
               {review.grid && e.liked && (
                 <span className="review-liked" aria-label="喜欢">
@@ -282,14 +348,21 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
           )
         })}
       </div>
-      {entries.length === 0 && <p className="review-empty">还没有喜欢的结果，按 {key('reviewLikedOnly')} 显示全部</p>}
+      {entries.length === 0 && (
+        <div className="review-empty">
+          还没有喜欢的结果
+          <button className="pill" onClick={commands.likedOnly}>
+            显示全部
+          </button>
+        </div>
+      )}
       <div className="review-foot" style={place ? { top: place.y + place.h + 16 } : undefined}>
         <span className="review-label">
-          {one && <span>{one.name}</span>}
+          {named && <span>{named.name}</span>}
           <span className="quiet-inline">
             {at} / {shown.length}
           </span>
-          {one?.seed !== undefined && <Chip>种子 {one.seed}</Chip>}
+          {named?.seed !== undefined && <Chip>种子 {named.seed}</Chip>}
         </span>
         <span className="review-actions">
           <IconButton label={`上一张 ${key('reviewPrevious')}`} disabled={shown.length < 2} onClick={commands.previous}>
@@ -298,28 +371,34 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
           <IconButton label={`下一张 ${key('reviewNext')}`} disabled={shown.length < 2} onClick={commands.next}>
             <ArrowForward />
           </IconButton>
-          <IconButton label={`${shownLiked ? '取消喜欢' : '喜欢'} ${key('reviewLike')}`} disabled={!current} onClick={commands.like}>
-            <Heart filled={shownLiked} />
-          </IconButton>
-          <IconButton label={`${review.likedOnly ? '显示全部' : '只看喜欢的'} ${key('reviewLikedOnly')}`} onClick={commands.likedOnly}>
-            <Eye />
-          </IconButton>
-          <IconButton label={`${review.grid ? '单张' : '网格'} ${key('reviewGrid')}`} onClick={commands.grid}>
-            {review.grid ? <Stack /> : <Tidy />}
-          </IconButton>
-          <IconButton label={`导出显示的结果 ${key('reviewExport')}`} disabled={!current} onClick={commands.export}>
+          {mayEdit && (
+            <IconButton label={`${shownLiked ? '取消喜欢' : '喜欢'} ${key('reviewLike')}`} disabled={!current} onClick={commands.like}>
+              <Heart filled={shownLiked} />
+            </IconButton>
+          )}
+          <TextButton
+            label={exported > 1 ? `导出 ${exported} 张` : '导出这张'}
+            keys={key('reviewExport')}
+            disabled={!current}
+            onClick={commands.export}
+          >
             <Export />
+          </TextButton>
+          {mayEdit && <TextButton label="设为当前" keys={key('reviewPick')} primary disabled={!current} onClick={commands.pick} />}
+          <hr />
+          <IconButton label={`只看喜欢的 ${key('reviewLikedOnly')}`} pressed={review.likedOnly} onClick={commands.likedOnly}>
+            <LikedOnly filled={review.likedOnly} />
           </IconButton>
-          <IconButton label={`设为当前 ${key('reviewPick')}`} primary disabled={!current} onClick={commands.pick}>
-            <Pick />
+          <IconButton label={`网格 ${key('reviewGrid')}`} pressed={review.grid} onClick={commands.grid}>
+            <Grid />
           </IconButton>
         </span>
         <KeyHints
           className="review-hint"
           keys={[
             [`${key('reviewPrevious')} ${key('reviewNext')}`, '切换'],
-            [key('reviewPick'), '设为当前'],
-            [key('escape'), '返回画布'],
+            ...(mayEdit ? [[key('reviewPick'), '设为当前'] as const] : []),
+            [key('escape'), `回到${back}`],
           ]}
         />
       </div>

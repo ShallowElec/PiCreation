@@ -192,9 +192,11 @@ export interface Focus {
   mask: boolean
   /** A stack of results is being reviewed, until it has flown back. */
   review: boolean
+  /** Pictures are being compared side by side, until they have flown back. */
+  comparing: boolean
 }
 
-const NO_FOCUS: Focus = { depth: false, library: false, selection: false, edit: false, mask: false, review: false }
+const NO_FOCUS: Focus = { depth: false, library: false, selection: false, edit: false, mask: false, review: false, comparing: false }
 const NONE: ReadonlySet<string> = new Set()
 
 const runMap = (runs: RunState[]): ReadonlyMap<string, RunState> => new Map(runs.map((r) => [r.node, r]))

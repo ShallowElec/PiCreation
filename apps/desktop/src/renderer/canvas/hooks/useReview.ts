@@ -11,7 +11,7 @@ export interface ReviewState {
   review: Review | null
   reviewRef: RefObject<Review | null>
   pictures(id: string): Picture['p'] | undefined
-  commands: ReviewCommands & { open(ids: string[]): void; close(): void }
+  commands: ReviewCommands & { open(ids: string[]): void }
   /** The pictures are back in their places. */
   closed(): void
 }
