@@ -470,12 +470,13 @@ function AddStepItems({
       <MenuItem
         key={kind}
         picked={false}
+        title={reason ?? c.data.description}
         onPick={() => {
           add(c)
           close()
         }}
       >
-        <span className={reason ? 'unavailable' : undefined} title={reason ?? c.data.description}>
+        <span className={reason ? 'unavailable' : undefined}>
           <span className="role-dot" style={{ '--hue': c.data.hue } as CSSProperties} />
           {c.data.name}
         </span>
@@ -1114,7 +1115,7 @@ function VariantStrip({
             role="radio"
             aria-checked={i === shown}
             aria-label={label}
-            title={`${label} ←/→`}
+            data-tip={`${label} ←/→`}
             onClick={() => onChoose(i)}
           >
             {still ? <img src={thumbUrl(still)} alt="" draggable={false} /> : <span className="step-empty" />}

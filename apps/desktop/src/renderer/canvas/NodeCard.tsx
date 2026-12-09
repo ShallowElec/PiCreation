@@ -627,7 +627,7 @@ export function DraftCard({
                 return (
                   <div key={input.from} className="input-row menu-field">
                     {still ? <img src={thumbUrl(still)} alt="" /> : <span className="thumb-empty" />}
-                    <span className="input-name" title={name}>
+                    <span className="input-name" data-tip={name}>
                       {name}
                     </span>
                     <RoleTag role={input.role} />

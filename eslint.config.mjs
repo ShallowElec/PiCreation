@@ -164,6 +164,15 @@ export default tseslint.config(
     rules: {
       'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'error',
+      // The browser's own tooltip is not the page's tip (popover.tsx `Tips`): it shows late, unstyled and never on keyboard
+      // focus. Components such as `Chip` take a `title` prop and turn it into a `data-tip`.
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "JSXOpeningElement[name.name=/^[a-z]/] > JSXAttribute[name.name='title']",
+          message: 'Use data-tip, or Unavailable for a control that cannot be used, instead of a native title tooltip.',
+        },
+      ],
     },
   },
   {

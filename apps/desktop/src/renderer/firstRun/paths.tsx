@@ -92,7 +92,8 @@ function KeyField({ platform, credential, saved }: { platform: string; credentia
         value={draft}
         aria-label={`${platform}的${credential.title}`}
         placeholder={pasteText(credential.title)}
-        title={credential.description}
+        aria-description={credential.description}
+        data-tip={credential.description}
         autoComplete="off"
         spellCheck={false}
         disabled={saving}
@@ -635,7 +636,7 @@ function FolderRow({
   return (
     <>
       <span className="ui-stat-label">{label}</span>
-      <span className="ui-mono first-run-folder-path" title={path}>
+      <span className="ui-mono first-run-folder-path" data-tip={path}>
         {shortPath(path)}
       </span>
       <span className="first-run-folder-disk">

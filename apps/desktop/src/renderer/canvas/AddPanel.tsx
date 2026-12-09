@@ -206,7 +206,7 @@ export function AddPanel({
                 aria-selected={row === current}
                 aria-disabled={!!row.disabled}
                 aria-label={row.disabled || row.unable ? `${row.name}：${row.disabled ?? row.unable}` : row.name}
-                title={row.unable}
+                data-tip={row.unable}
                 className={`add-item tile-${row.tile}${row === current ? ' on' : ''}${row.unable ? ' unable' : ''}`}
                 onPointerMove={() => i !== active && setActive(i)}
                 onClick={() => choose(row)}
@@ -218,7 +218,7 @@ export function AddPanel({
                 {row.disabled ? (
                   <small className="add-why">{row.disabled}</small>
                 ) : where ? (
-                  <span className="add-where" title={`运行于${where.name}`}>
+                  <span className="add-where" data-tip={`运行于${where.name}`}>
                     <where.Icon />
                   </span>
                 ) : (

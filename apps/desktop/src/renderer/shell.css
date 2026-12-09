@@ -692,9 +692,15 @@ a.link {
   white-space: nowrap;
 }
 
-.menu-item:hover:not(:disabled) {
+.menu-item:hover:not(:disabled, [aria-disabled='true']) {
   background: var(--sr-s3);
   color: var(--sr-t1);
+}
+
+/* An entry that cannot be picked now: greyed as a disabled one, but its tip, which says why, still comes. */
+.menu-item[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.4;
 }
 
 .menu-item[aria-checked='true'] {
@@ -743,8 +749,8 @@ a.link {
   white-space: normal;
 }
 
-.picker-row:disabled,
-.place-pick:disabled {
+.picker-row[aria-disabled='true'],
+.place-pick[aria-disabled='true'] {
   opacity: 0.55;
 }
 

@@ -242,15 +242,18 @@ function ModelRow({
 }) {
   const { model, places, blocker, drops } = row
   const where = places.length > 1 ? `${places.length} 个位置` : placeName(info, model.backend).cloud ? '云端' : '本机'
+  // Greyed with aria-disabled, as a disabled row would keep its tip from the pointer and the keyboard.
+  const greyed = !!blocker && !picked
   return (
     <button
       className="menu-item picker-row"
       role="menuitemradio"
       aria-checked={picked}
       aria-label={model.name}
-      disabled={!!blocker && !picked}
-      title={blocker ?? undefined}
-      onClick={() => pick(model.id)}
+      aria-disabled={greyed ? 'true' : undefined}
+      aria-description={blocker ?? undefined}
+      data-tip={blocker ?? undefined}
+      onClick={greyed ? undefined : () => pick(model.id)}
     >
       {thumb ? <img className="picker-thumb" src={thumbUrl(thumb)} alt="" /> : <span className="picker-thumb thumb-empty" />}
       <span className="picker-main">
@@ -337,9 +340,10 @@ export function PlaceChooser({
               role="menuitemradio"
               aria-checked={m.backend === at}
               aria-label={where}
-              title={away ?? blocker?.reason}
-              disabled={away !== undefined}
-              onClick={() => choose(m.backend)}
+              aria-disabled={away === undefined ? undefined : 'true'}
+              aria-description={away ?? blocker?.reason}
+              data-tip={away ?? blocker?.reason}
+              onClick={away === undefined ? () => choose(m.backend) : undefined}
             >
               <span className="place-name">
                 {machine?.engines.find((e) => e.id === m.backend)?.name ?? where}

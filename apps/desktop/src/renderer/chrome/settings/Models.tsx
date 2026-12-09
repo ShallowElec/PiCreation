@@ -393,7 +393,7 @@ export function ModelTile({ model, names, selected, onSelect, onDragStart, onEng
         </div>
         <div className="model-body">
           <div className="model-title">
-            <span className="model-name" title={model.name}>
+            <span className="model-name" data-tip={model.name}>
               {model.name}
             </span>
             <span className="ui-mono model-size">{sizeOrPrice(model)}</span>
@@ -428,7 +428,7 @@ function ModelLine({ model, names, selected, onSelect, onDragStart, onEngines }:
     >
       <PickRing model={model} selected={selected} onSelect={onSelect} />
       <StatusDot tone={state.tone} label={state.tip ?? state.label} />
-      <span className="model-name" title={model.name}>
+      <span className="model-name" data-tip={model.name}>
         {model.name}
       </span>
       <Chips model={model} families={names.families} />

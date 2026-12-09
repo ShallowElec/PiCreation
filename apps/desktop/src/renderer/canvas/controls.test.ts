@@ -1,7 +1,14 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { expect, it } from 'vitest'
-import { besideBar, Choice } from './controls'
+import { expect, it, vi } from 'vitest'
+import { mount } from '../fakeDom'
+import { besideBar, Choice, MenuAction } from './controls'
+
+// React checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
+vi.hoisted(() => {
+  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+})
 
 const box = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom })
 const DESKTOP = { width: 1600, height: 900 }
@@ -96,4 +103,12 @@ it('a row of choices is one stop for Tab, on the choice picked, and is read out 
       ['标准', '-1'],
     ],
   ])
+})
+
+it('a menu action that cannot be picked now stays reachable with its reason as its tip, and a click does nothing', async () => {
+  const picked: string[] = []
+  const why = '拼图需要选中至少两张图片'
+  const page = mount(createElement(MenuAction, { icon: null, label: '拼图', disabled: why, onPick: () => picked.push('拼图') }))
+  await page.click('拼图')
+  expect({ row: page.tagged('button')[0], picked }).toMatchObject({ row: { 'aria-disabled': 'true', 'data-tip': why }, picked: [] })
 })

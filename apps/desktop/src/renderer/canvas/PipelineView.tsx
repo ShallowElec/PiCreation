@@ -26,7 +26,7 @@ function Hashed({ name, model }: { name: string; model: Model | undefined }) {
     <>
       {name}
       {model?.autov2 && (
-        <span className="flow-hash" title={`SHA-256 ${model.sha256}`}>
+        <span className="flow-hash" data-tip={`SHA-256 ${model.sha256}`}>
           {model.autov2}
         </span>
       )}

@@ -101,7 +101,7 @@ test('Ctrl+G puts the selected pictures in a frame, and Ctrl+Shift+G takes the f
     await window.keyboard.press('Control+g')
     await expect(window.locator('.frame')).toHaveCount(1)
     // The frame shows before the canvas selects it; its resize handle says it is selected.
-    await expect(window.getByTitle('拖动调整大小')).toBeVisible()
+    await expect(window.locator('.frame-resize')).toBeVisible()
     await window.keyboard.press('Control+Shift+G')
     await expect(window.locator('.frame')).toHaveCount(0)
     await expect(window.locator('.node')).toHaveCount(2)

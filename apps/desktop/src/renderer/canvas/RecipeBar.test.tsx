@@ -357,7 +357,10 @@ it.each<[string, MachineState, string, string]>([
   const connecting = vi.spyOn(api, 'machinesConnect').mockResolvedValue(undefined)
   const page = await remotely(state)
   expect(page.text()).toContain(why)
-  expect(page.tagged('button').find((b) => b['aria-label'] === '演示后端（机房）')).toHaveProperty('disabled')
+  expect(page.tagged('button').find((b) => b['aria-label'] === '演示后端（机房）')).toMatchObject({
+    'aria-disabled': 'true',
+    'data-tip': why,
+  })
   await page.click('演示后端（机房）')
   expect(runOn).not.toHaveBeenCalled()
   await page.click(connect)

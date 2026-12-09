@@ -107,7 +107,7 @@ export function GpuChips({ gpus, cuda }: { gpus: readonly { name: string; bytes:
  */
 export const Problem = ({ text }: { text: string | null | undefined }) =>
   text ? (
-    <p className="engine-problem bad machine-problem" title={text}>
+    <p className="engine-problem bad machine-problem" data-tip={text}>
       {text}
     </p>
   ) : null
