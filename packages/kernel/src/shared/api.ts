@@ -105,9 +105,11 @@ export type UpdatePolicy = 'notify' | 'auto' | 'pinned'
 /**
  * What the last look at a platform's saved key found: the platform took it (with the balance, where it tells one),
  * refused it (`reason` in words for the user), or it did not tell: it has no call that tells without spending, or the
- * call failed for another reason, such as no connection or an empty account (`reason` says which).
+ * call failed for another reason, such as no connection or an empty account (`reason` says which), `offline` when it
+ * never reached the platform, as through a proxy that does not answer.
  */
-export type KeyCheck = { state: 'valid'; balance?: Cost } | { state: 'invalid'; reason: string } | { state: 'unknown'; reason?: string }
+export type KeyCheck =
+  { state: 'valid'; balance?: Cost } | { state: 'invalid'; reason: string } | { state: 'unknown'; reason?: string; offline?: true }
 
 /** A backend the plugins declare, as the 引擎与平台 place shows it. */
 export interface BackendSummary {

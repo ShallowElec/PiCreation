@@ -1,121 +1,116 @@
 /**
- * What an imported project brought and what this machine lacks for it, shown above the ✦ on the first page of that
- * project until it is closed: its pictures, the models missing, each with where it came from, and the plugins not
- * installed. A model page of a known site lists its files to download, as the 模型库's 发现 tab does; a capture page,
- * whose files only the site's own downloads hand over, says so and offers the site's window, or in a browser the page
- * in a new tab, where the extension sends the model; only an https address of no known site opens in the browser. A
- * model known by its hash is looked up on its first source at once, and the file or folder of that hash is marked.
+ * What an imported project lacks on this machine, shown above the ✦ on the first page of that project until it is
+ * closed: one line for each model its pictures still name that this machine does not have, and each plugin not
+ * installed. A missing model's one way forward is the person's default model in its place, for every picture that
+ * names it at once and undone in one step, so the pictures run on whatever was set up, a platform or this machine; with
+ * nothing that can run, or for a LoRA or VAE, it is where the project says the model came from (SourceWay).
  */
 import type { ImportReport, NeededModel } from '@picreation/kernel/shared/api'
-import type { SiteOffer } from '@picreation/kernel/shared/sites'
-import { useEffect, useState } from 'react'
+import { fitChange, newPictureRecipe, readImage } from '@picreation/kernel/shared/image'
+import { NEED_KIND } from '@picreation/kernel/shared/readiness'
+import { onHosts } from '@picreation/kernel/shared/sites'
 import * as act from '../actions'
-import type { Choice, Found } from '../actions/sites'
 import * as icon from '../icons'
-import { shell } from '../shell'
-import { OfferFiles } from './settings/SiteFinder'
+import { placeAt } from '../places/places'
+import { useSiteRules } from '../registry'
+import { useStore, type Store } from '../store'
+import { Chip, Status } from '../ui/labels'
 
-export function ImportNotice({ report, close }: { report: ImportReport; close(): void }) {
-  const models = report.models.filter((m) => !m.present)
+export function ImportNotice({ store, report, close }: { store: Store; report: ImportReport; close(): void }) {
+  const doc = useStore(store, (s) => s.doc)
+  const recipes = Object.values(doc.nodes).flatMap((n) => readImage(n)?.recipe ?? [])
+  const asModel = new Set(recipes.map((r) => r.model))
+  // A model no picture names any more, as once it was swapped, has no line; undoing the swap brings it back.
+  const named = new Set([...asModel, ...recipes.flatMap((r) => [r.vae, ...r.loras.map((l) => l.id)])])
+  const models = report.models.filter((m) => !m.present && named.has(m.ref))
   const plugins = report.plugins.filter((p) => !p.installed)
+  const lacking = models.length + plugins.length
   return (
-    <div className="flyout wide import-notice" role="status">
+    <div className="flyout import-notice" role="status">
       <h3>
         已导入「{report.name}」
         <icon.IconButton label="关闭" small onClick={close}>
           <icon.Close size={14} />
         </icon.IconButton>
       </h3>
-      <p className="quiet">
-        {report.pictures} 张图{models.length || plugins.length ? '' : '，所需的模型和插件本机都有'}
+      <p className="import-sum">
+        <span className="quiet">{report.pictures} 张图</span>
+        {lacking > 0 ? <Status tone="warn">缺 {lacking} 项</Status> : <Status tone="ok">所需的模型和插件本机都有</Status>}
       </p>
-      {models.length > 0 && <p>缺少 {models.length} 个模型</p>}
-      {models.map((m) => (
-        <MissingModel key={m.ref} model={m} />
-      ))}
-      {plugins.length > 0 && <p>未安装的插件</p>}
-      {plugins.map((p) => (
-        <p key={p.id} className="quiet">
-          {p.id} {p.version}
-        </p>
-      ))}
+      {lacking > 0 && (
+        <ul className="import-needs">
+          {models.map((m) => (
+            <li key={m.ref}>
+              <span className="import-need-name">{m.name}</span>
+              <Chip>{m.kind === 'lora' || m.kind === 'vae' ? NEED_KIND[m.kind] : NEED_KIND.model}</Chip>
+              <ModelWay store={store} model={m} swappable={asModel.has(m.ref)} />
+            </li>
+          ))}
+          {plugins.map((p) => (
+            <li key={p.id}>
+              <span className="import-need-name ui-mono">{p.id}</span>
+              <Chip>{NEED_KIND.plugin}</Chip>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   )
 }
 
-/** The host of an address, which is all a row has room for; the address is the bundle's word, so it may be no URL. */
+/**
+ * The one way forward for a missing model: the default model in its place where pictures make with it (`swappable`),
+ * else getting the model itself.
+ */
+function ModelWay({ store, model, swappable }: { store: Store; model: NeededModel; swappable: boolean }) {
+  const backend = useStore(store, (s) => s.backend)
+  // The default as a new picture takes it: the person's own where it can run, else one that can, else none.
+  const fallback = useStore(store, (s) => newPictureRecipe(s.settings, s.backend).model)
+  if (!swappable || fallback === '') return <SourceWay store={store} model={model} />
+  const name = backend.models.find((m) => m.id === fallback)?.name ?? fallback
+  return (
+    <button className="link" data-tip={`换成「${name}」`} onClick={() => swap(store, model.ref, fallback)}>
+      换成默认模型
+    </button>
+  )
+}
+
+/** The host of an address, which is all a tip needs; the address is the bundle's word, so it may be no URL. */
 const hostOf = (url: string) => url.replace(/^[a-z]+:\/\//i, '').split('/')[0] || url
 
 /**
- * The file or folder of `offer` that is `model` by its hash: one of its own SHA-256 first, else one that is among its
- * alternates, such as the diffusers folder of a checkpoint.
+ * 下载 from the first place the project says the model came from: a known site's model page opens in the 模型库's 发现
+ * tab, which lists its files to download; any other https address opens in the browser. With no such address, the 模型库
+ * searched for it by name. Only an https address leaves the app: a javascript: one would run in this page.
  */
-function sameModel(offer: SiteOffer, model: NeededModel): Choice | undefined {
-  const own = (sha256?: string) => sha256 !== undefined && sha256 === model.sha256
-  const alternate = (sha256?: string) => sha256 !== undefined && (model.alternates ?? []).includes(`sha256:${sha256}`)
-  for (const same of [own, alternate]) {
-    const file = offer.files.find((f) => same(f.sha256))
-    if (file) return { file: file.id }
-    const group = offer.groups.find((g) => same(g.sha256))
-    if (group) return { group: group.id }
-  }
-  return undefined
-}
-
-function MissingModel({ model }: { model: NeededModel }) {
-  const [found, setFound] = useState<Found | 'looking' | null>(null)
-  const [refused, setRefused] = useState<string>()
-  const acquire = (url: string) => {
-    setFound('looking')
-    setRefused(undefined)
-    void act.sites.acquire(url).then(setFound)
-  }
-  // With a hash to tell the file by, the first source is read at once, so getting the file takes one click. An address
-  // of no known site is left for the person to open.
-  const first = model.sha256 || model.alternates?.length ? model.sources[0] : undefined
-  useEffect(() => {
-    if (first === undefined) return
-    setFound('looking')
-    void act.sites.look(first).then((f) => setFound('elsewhere' in f ? null : f))
-  }, [first])
+function SourceWay({ store, model }: { store: Store; model: NeededModel }) {
+  const { rules } = useSiteRules(store)
+  const source = model.sources[0]
+  if (source !== undefined && rules?.some((r) => onHosts(source, r.hosts)))
+    return (
+      <button className="link" data-tip={hostOf(source)} onClick={() => store.set({ place: { ...placeAt('sites'), page: source } })}>
+        下载
+      </button>
+    )
+  if (source !== undefined && /^https:\/\//i.test(source))
+    return (
+      <a className="link" href={source} target="_blank" rel="noreferrer" data-tip={hostOf(source)}>
+        下载
+      </a>
+    )
   return (
-    <div className="needed-model">
-      <span>{model.name}</span>
-      {model.sources.length === 0 && <span className="quiet">未记录来源</span>}
-      {model.sources.map((url) => (
-        <button key={url} className="link" onClick={() => acquire(url)}>
-          {hostOf(url)}
-        </button>
-      ))}
-      {found === 'looking' && <p className="quiet">正在读取模型信息…</p>}
-      {found && found !== 'looking' && <Answer found={found} model={model} refused={setRefused} />}
-      {refused && <p className="bad">{refused}</p>}
-    </div>
+    <button className="link" onClick={() => store.set({ place: { ...placeAt('models'), search: model.name } })}>
+      在模型库中查看
+    </button>
   )
 }
 
-/** What a source's address came to: the files to pick from, or why there are none, with the site to download it on. */
-function Answer({ found, model, refused }: { found: Found; model: NeededModel; refused(problem: string | undefined): void }) {
-  if ('offer' in found) {
-    const { offer } = found
-    const pick = (choice: Choice) => void act.sites.download(offer, choice).then(refused)
-    return <OfferFiles offer={offer} matched={sameModel(offer, model)} onPick={pick} />
-  }
-  const { capture } = found
-  return (
-    <>
-      <p className="bad">{found.problem}</p>
-      {capture &&
-        (shell ? (
-          <button className="link" onClick={() => act.sites.open(capture.site)}>
-            打开 {capture.site.name}
-          </button>
-        ) : (
-          // A browser has no site window; the page is on the site's hosts, so https.
-          <a className="link" href={capture.page} target="_blank" rel="noreferrer">
-            打开 {capture.site.name}
-          </a>
-        ))}
-    </>
-  )
+/** Every picture whose recipe names model `ref` made with `model` instead, fitted to it, as one step to undo. */
+function swap(store: Store, ref: string, model: string): void {
+  const { doc, backend } = store.state
+  const changes = Object.entries(doc.nodes).flatMap(([id, node]) => {
+    const recipe = readImage(node)?.recipe
+    return recipe?.model === ref ? [{ id, recipe: fitChange(recipe, { model }, backend) }] : []
+  })
+  void act.setRecipes(store, changes)
 }

@@ -95,11 +95,47 @@ test('a first run makes no picture until a platform key is pasted on the star ma
   }
 })
 
+test('a key the platform refused stays refused on the map when a later check cannot reach the platform', async () => {
+  const home = newHome()
+  mkdirSync(join(home, 'user-data'))
+  writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: PROBING }))
+  const platforms = fileURLToPath(new URL('./fixtures/platforms', import.meta.url))
+  const app = await launch(home, { PICREATION_FAKE_BACKEND: '', PICREATION_PLUGIN_DIRS: platforms })
+  try {
+    const window = await app.firstWindow()
+    const map = window.getByRole('region', { name: '开始使用' })
+    const cloud = map.getByRole('region', { name: '用云端' })
+    await cloud.getByRole('button', { name: /更多平台/ }).click()
+    await cloud.getByLabel('测试平台的API 密钥').fill('bad-0123456789')
+    await window.keyboard.press('Enter')
+    const row = cloud.locator('.first-run-platform', { hasText: '测试平台' })
+    await expect(row.getByText('密钥无效', { exact: true })).toBeVisible()
+
+    // The map says nothing can run yet, so the place's icon does not say it again.
+    await window.getByRole('button', { name: '页面' }).click()
+    const engines = window.locator('.unfold').getByRole('button', { name: /^引擎与平台/ })
+    await expect(engines).not.toHaveAccessibleName(/没有可用的引擎或平台/)
+    await engines.click()
+    const card = window.getByRole('region', { name: '引擎与平台' }).locator('.engine-card', { hasText: '测试平台' })
+    const check = card.getByRole('button', { name: '检查密钥' })
+    await check.click()
+    // Greyed while the platform is asked, as the click's render shows at once.
+    await expect(check).toBeEnabled()
+    await expect(card.getByText('密钥无效', { exact: true })).toBeVisible()
+    await expect(card.getByText('未连接')).toHaveCount(0)
+
+    await window.keyboard.press('Escape')
+    await expect(row.getByText('密钥无效', { exact: true })).toBeVisible()
+    await expect(map.getByRole('heading', { name: '怎样开始画第一张图？' })).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
 test('the first run opens the sample board as a project of its own, its pictures on the canvas with nothing to run them', async () => {
   const home = newHome()
   mkdirSync(join(home, 'user-data'))
-  // The board's model is known by its hash, so the import notice reads its Hugging Face page, which a test does not reach.
-  writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: [...PROBING, 'picreation.site-huggingface'] }))
+  writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: PROBING }))
   const app = await launch(home, { PICREATION_FAKE_BACKEND: '' })
   try {
     const window = await app.firstWindow()
@@ -244,20 +280,25 @@ test('an empty canvas that can make pictures offers 从这里开始, whose 新�
   }
 })
 
-test('打开示例项目 on the empty canvas opens the sample board, and what it lacks shows clear of the tool rail', async () => {
-  const home = newHome()
-  mkdirSync(join(home, 'user-data'))
-  // As the first run's sample board test: no model page to read.
-  writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: ['picreation.site-huggingface'] }))
-  const app = await launch(home)
+test('打开示例项目 on the empty canvas opens the sample board, and each model it lacks is one line clear of the tool rail', async () => {
+  const app = await launch()
   try {
     const window = await app.firstWindow()
     await window.getByRole('region', { name: '从这里开始' }).getByRole('button', { name: '打开示例项目' }).click()
     await expect(window.locator('.node')).toHaveCount(SAMPLE_PICTURES.length)
     await expect(window.getByText('已导入「示例项目」')).toBeVisible()
-    const notice = await window.locator('.import-notice').boundingBox()
+    const notice = window.locator('.import-notice')
+    const box = await notice.boundingBox()
     const rail = await window.getByRole('navigation', { name: '工具' }).boundingBox()
-    expect(notice && rail && notice.x >= rail.x + rail.width).toBe(true)
+    expect(box && rail && box.x >= rail.x + rail.width).toBe(true)
+    // The board's one model, by name, with one way forward: the demo backend's model in its place, in one undo step.
+    const lines = notice.locator('.import-needs li')
+    await expect(lines).toHaveCount(1)
+    await expect(lines.getByRole('button')).toHaveText(['换成默认模型'])
+    await lines.getByRole('button').click()
+    await expect(lines).toHaveCount(0)
+    await window.keyboard.press('Control+z')
+    await expect(lines).toHaveCount(1)
   } finally {
     await app.close()
   }

@@ -13,12 +13,17 @@ export interface Transport {
   wait(ms: number, signal: CancelSignal): Promise<void>
 }
 
+/**
+ * The messages for the failures every provider has. A refused key says no more than that: where the key is fixed
+ * depends on where the message shows, so the caller adds the way there, as the kernel does to a run's failure.
+ */
 export const MESSAGES = {
   refused: '未通过平台安全审核：修改提示词或输入图片后重试',
-  auth: 'API 密钥无效或无权限：在「引擎与平台」中检查',
+  auth: 'API 密钥无效或无权限',
   quota: '账户余额不足，请充值后重试',
   busy: '平台请求过多，稍后重试',
-  unreachable: '无法连接平台',
+  // Whatever the system said, which is no reader's language.
+  unreachable: '无法连接平台：检查网络或代理后重试',
 }
 
 /**
@@ -26,7 +31,12 @@ export const MESSAGES = {
  * than of the definition: no change to it fixes a refusal, an empty balance, too many requests or no connection.
  */
 export function outsideDefinition(message: string): boolean {
-  return [MESSAGES.refused, MESSAGES.quota, MESSAGES.busy].includes(message) || message.startsWith(`${MESSAGES.unreachable}：`)
+  return [MESSAGES.refused, MESSAGES.quota, MESSAGES.busy, MESSAGES.unreachable].includes(message)
+}
+
+/** Whether `message`, the error of a request a provider made, says the request never reached the platform. */
+export function unreachable(message: string): boolean {
+  return message === MESSAGES.unreachable
 }
 
 /** Whether `message`, the error of a request a provider made, says the platform refused the key it was sent. */
@@ -147,12 +157,8 @@ export async function send(
       response = await transport.fetch(request.url, { ...request.init, signal: signal as AbortSignal })
     } catch (error) {
       if (signal.aborted) throw signal.reason
-      throw new Error(
-        `${MESSAGES.unreachable}：检查网络或代理后重试（${error instanceof Error ? ((error.cause as Error | undefined)?.message ?? error.message) : String(error)}）`,
-        {
-          cause: error,
-        },
-      )
+      // What the system said, such as `connect ECONNREFUSED 127.0.0.1:9`, stays in the cause, which the plugin host logs.
+      throw new Error(MESSAGES.unreachable, { cause: error })
     }
     const answer = await answerOf(response)
     if (response.ok) return answer

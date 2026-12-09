@@ -25,7 +25,7 @@ import type {
   Progress,
   RequestDescription,
 } from '@picreation/plugin-api'
-import { outsideDefinition, refusedKey } from '@picreation/provider-kit'
+import { outsideDefinition, refusedKey, unreachable } from '@picreation/provider-kit'
 import { capabilityVerb } from '@picreation/provider-kit/verbs'
 import { OWNER } from './auth'
 import type { BackendInfo, CredentialInfo, KeyCheck, LibraryMethod, PipelineInfo, UpdatePolicy } from './shared/api'
@@ -994,7 +994,8 @@ export class Backends {
    * Asks `backend`'s platform whether it takes the key `account` saved for its plugin, through the balance call or,
    * where the platform does not tell the balance, its key check, both of which spend nothing; what it found shows with the backend on their pages until their credentials change. Only the
    * platform refusing the key makes it invalid: no connection, too many requests or an empty account say nothing of the
-   * key. The key is masked out of the reason, as a platform's answer can echo it and the reason is shown.
+   * key, so they leave a refusal of the same key standing. The key is masked out of the reason, as a platform's answer
+   * can echo it and the reason is shown.
    */
   async checkKey(backend: string, account: string): Promise<KeyCheck> {
     const declared = this.#declared.find((d) => d.id === backend)
@@ -1009,9 +1010,14 @@ export class Backends {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       const reason = masked(message, Object.values(values))
-      check = refusedKey(message) ? { state: 'invalid', reason } : { state: 'unknown', reason }
+      check = refusedKey(message)
+        ? { state: 'invalid', reason }
+        : { state: 'unknown', reason, ...(unreachable(message) ? { offline: true as const } : {}) }
     }
-    this.#person(account).keyChecks.set(backend, { of: fingerprint(values), check })
+    const of = fingerprint(values)
+    const before = this.#person(account).keyChecks.get(backend)
+    if (check.state === 'unknown' && before?.of === of && before.check.state === 'invalid') return before.check
+    this.#person(account).keyChecks.set(backend, { of, check })
     this.#emit()
     return check
   }
@@ -1619,6 +1625,8 @@ export class Backends {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       if (record && !call.signal.aborted && !outsideDefinition(message)) record(masked(message, Object.values(call.credentials)))
+      // The run's failure shows on the canvas, away from where the key is: the page links the place it names.
+      if (refusedKey(message)) throw new Error(`${message}：在「引擎与平台」中检查`, { cause: error })
       throw error
     }
   }

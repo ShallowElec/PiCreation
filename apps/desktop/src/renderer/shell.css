@@ -1674,13 +1674,6 @@ input.number {
   color: var(--sr-t1);
 }
 
-/* The file or folder whose hash a recipe names, among an offer's (ImportNotice). */
-.offer .item.matched {
-  align-items: center;
-  background: var(--sr-s3);
-  color: var(--sr-t1);
-}
-
 /* A folder spans the row, its facts under its name, as a folder's name is as long as a file's and has more to say. */
 .offer .item.group {
   flex-direction: column;
@@ -4765,16 +4758,32 @@ input.island-name {
   margin: 4px 0;
 }
 
-.needed-model {
+.import-sum {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 10px;
-  padding: 4px 0;
+  align-items: center;
+  gap: 8px;
 }
 
-.needed-model .offer {
-  flex-basis: 100%;
+.import-needs {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* One line each: the name takes what the kind and the action leave, cut short rather than wrapped. */
+.import-needs li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+}
+
+.import-need-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ---- frames: an area behind the nodes it groups, edged by one crisp line, as a card is (design §1.5) ---- */

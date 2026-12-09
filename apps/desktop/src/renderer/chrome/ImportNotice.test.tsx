@@ -1,8 +1,10 @@
-import type { ImportReport, NeededModel } from '@picreation/kernel/shared/api'
-import type { SiteOffer } from '@picreation/kernel/shared/sites'
+import type { BackendInfo, ImportReport, Session } from '@picreation/kernel/shared/api'
+import { defaultRecipe, IMAGE, type Recipe } from '@picreation/kernel/shared/image'
+import type { SiteShellRule } from '@picreation/kernel/shared/sites'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
+import { Store } from '../store'
 import { ImportNotice } from './ImportNotice'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
@@ -13,47 +15,130 @@ vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
-const CHECKPOINT = 'a'.repeat(64)
-const FOLDER = 'f'.repeat(64)
-const PAGE = 'https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0'
+const SDXL = `sha256:${'a'.repeat(64)}`
 
-/** The repo page's files: the checkpoint, another file, and the diffusers folder. */
-const OFFER: SiteOffer = {
-  id: 'offer-1',
-  site: 'huggingface',
-  page: PAGE,
-  card: { name: 'stabilityai/stable-diffusion-xl-base-1.0' },
-  files: [
-    { id: 'refiner', name: 'sd_xl_base_1.0_0.9vae.safetensors', size: 6.9e9, sha256: 'b'.repeat(64) },
-    { id: 'base', name: 'sd_xl_base_1.0.safetensors', size: 6.9e9, sha256: CHECKPOINT },
-  ],
-  groups: [{ id: 'pipeline', name: 'stable-diffusion-xl-base-1.0', files: ['model_index.json'], size: 7e9, sha256: FOLDER }],
-}
+/** This machine runs `models`, on one backend, or nothing. */
+const offering = (models: string[]): BackendInfo =>
+  ({
+    models: models.map((id) => ({ id, name: id.toUpperCase(), backend: 'local', tiers: [], capabilities: ['text-to-image'] })),
+    backends: [
+      {
+        id: 'local',
+        name: '本机',
+        plugin: 'local',
+        ready: true,
+        offers: { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] },
+      },
+    ],
+    runsOn: {},
+  }) as unknown as BackendInfo
 
-const report = (model: Partial<NeededModel>): ImportReport => ({
-  dir: '/projects/sample',
-  name: '示例项目',
-  pictures: 7,
-  models: [{ ref: `sha256:${CHECKPOINT}`, name: 'SDXL base', kind: 'model', sources: [PAGE], present: false, ...model }],
-  plugins: [],
+const LORA = `sha256:${'b'.repeat(64)}`
+const VAE = `sha256:${'c'.repeat(64)}`
+
+const recipe = (model: string): Recipe => ({
+  ...defaultRecipe({ model, tier: '', width: 512, height: 512, count: 1 }, offering([]), '灯塔'),
+  model,
+  loras: [{ id: LORA, strength: 1 }],
+  vae: VAE,
 })
 
-it.each<[string, Partial<NeededModel>, string, object]>([
-  ['the file of its own hash', { sha256: CHECKPOINT, alternates: [`sha256:${FOLDER}`] }, 'sd_xl_base_1.0.safetensors', { files: ['base'] }],
-  [
-    'the folder among its alternates when no file has its hash',
-    { sha256: 'c'.repeat(64), alternates: [`sha256:${FOLDER}`] },
-    '整个文件夹',
-    { group: 'pipeline' },
+/**
+ * The sample board's three pictures, two of them of the model this machine lacks, all with a LoRA and a VAE it lacks,
+ * on a machine that runs `runs`.
+ */
+function sample(runs: string[]) {
+  const picture = (id: string, model: string) => ({
+    id,
+    type: IMAGE,
+    position: { x: 0, y: 0 },
+    params: { name: id, recipe: recipe(model), results: [], current: 0, size: 320 },
+  })
+  const nodes = [picture('a', SDXL), picture('b', SDXL), picture('c', 'other')]
+  return new Store(
+    {
+      project: { name: '示例项目', dir: '/projects/sample' },
+      document: { nodes: Object.fromEntries(nodes.map((n) => [n.id, n])), edges: {} },
+      rev: 0,
+      runs: [],
+      backend: offering(runs),
+      settings: { model: 'mine', tier: '', width: 512, height: 512, count: 1 },
+      models: { models: [] },
+      preferences: {},
+      contributions: { entries: [] },
+      plugins: { plugins: [], problems: [] },
+      downloads: { downloads: [] },
+      principal: { scopes: ['view', 'edit', 'run'] },
+    } as unknown as Session,
+    { state: 'idle' },
+  )
+}
+
+const report: ImportReport = {
+  dir: '/projects/sample',
+  name: '示例项目',
+  pictures: 3,
+  models: [
+    { ref: SDXL, name: 'SDXL base', kind: 'model', sources: ['https://huggingface.co/stabilityai/sdxl'], present: false },
+    { ref: 'other', name: 'Other', kind: 'model', sources: [], present: true },
   ],
-])('the notice marks %s on the model page and downloads it in one click', async (_, model, row, picked) => {
-  vi.spyOn(api, 'siteOffer').mockResolvedValue({ offer: OFFER })
-  const download = vi.spyOn(api, 'downloadModel').mockResolvedValue({ queued: ['d1'], already: [] })
-  const page = mount(<ImportNotice report={report(model)} close={() => undefined} />)
+  plugins: [],
+}
+
+it('names each missing model on one line with one action, which puts the default model in its place in one step', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const page = mount(<ImportNotice store={sample(['mine'])} report={report} close={() => undefined} />)
   await page.settle()
-  const marked = page.said().filter((name) => name.includes('哈希一致'))
-  expect(marked).toHaveLength(1)
-  expect(marked[0]).toContain(row)
-  await page.click(marked[0]!)
-  expect(download).toHaveBeenCalledWith({ offer: OFFER.id, ...picked })
+  expect(page.text()).toContain('缺 1 项')
+  expect(page.text()).toContain('SDXL base')
+  expect(page.said()).toEqual(['关闭', '换成默认模型'])
+  await page.click('换成默认模型')
+  const swapped = (id: string) => ({ id, recipe: expect.objectContaining({ model: 'mine' }) })
+  expect(execute.mock.calls).toEqual([[{ command: 'image.setRecipes', args: { items: [swapped('a'), swapped('b')] } }]])
+})
+
+const HF = 'https://huggingface.co/acme/detail-lora'
+const HUGGING_FACE: SiteShellRule = {
+  id: 'hf',
+  name: 'Hugging Face',
+  home: 'https://huggingface.co/',
+  hosts: ['huggingface.co'],
+  signIn: [],
+  downloads: [],
+}
+
+/** The report of the sample board, which lacks the one model, LoRA or VAE of kind `kind`, recorded as from `sources`. */
+const lacking = (kind: 'model' | 'lora' | 'vae', sources: string[]): ImportReport => {
+  const ref = { model: SDXL, lora: LORA, vae: VAE }[kind]
+  return { ...report, models: [{ ref, name: 'Detail', kind, sources, present: false }] }
+}
+
+it.each([
+  ['a missing LoRA', 'lora', ['mine']],
+  ['a missing VAE', 'vae', ['mine']],
+  ['a missing model when nothing here can run a picture', 'model', []],
+] as const)('leads %s to 发现 at the model page it was recorded from, to download it', async (_, missing, runs) => {
+  vi.spyOn(api, 'siteRules').mockResolvedValue([HUGGING_FACE])
+  const store = sample([...runs])
+  const page = mount(<ImportNotice store={store} report={lacking(missing, [HF])} close={() => undefined} />)
+  await page.settle()
+  await page.click('下载')
+  expect(store.state.place).toEqual({ place: 'models', section: 'sites', page: HF })
+})
+
+it('opens a recorded address of no known site in a new tab, to download the model there', async () => {
+  vi.spyOn(api, 'siteRules').mockResolvedValue([HUGGING_FACE])
+  const elsewhere = 'https://example.com/detail.safetensors'
+  const page = mount(<ImportNotice store={sample(['mine'])} report={lacking('lora', [elsewhere])} close={() => undefined} />)
+  await page.settle()
+  expect(page.links()).toEqual([{ name: '下载', href: elsewhere }])
+})
+
+it('searches the 模型库 for a missing LoRA whose source the project does not record', async () => {
+  vi.spyOn(api, 'siteRules').mockResolvedValue([HUGGING_FACE])
+  const store = sample(['mine'])
+  const page = mount(<ImportNotice store={store} report={lacking('lora', [])} close={() => undefined} />)
+  await page.settle()
+  await page.click('在模型库中查看')
+  expect(store.state.place).toEqual({ place: 'models', section: 'models', search: 'Detail' })
 })

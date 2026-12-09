@@ -19,25 +19,33 @@ import { PortTaken, useLocalPort } from './LocalConnection'
 import { bytes, Group } from './primitives'
 import { PairCode, usePairingCode } from './Remote'
 
-/** The sites to open, and the field a model page's address is pasted into with the files the page offers. */
-export function SiteFinder({ sites }: { sites: readonly SiteShellRule[] }) {
+/**
+ * The sites to open, and the field a model page's address is pasted into with the files the page offers; opened at
+ * `page`, as a missing model's source leads here, the field holds it and its files are read at once.
+ */
+export function SiteFinder({ sites, page }: { sites: readonly SiteShellRule[]; page?: string | undefined }) {
   const [found, setFound] = useState<Found | 'looking' | null>(null)
   const [refused, setRefused] = useState<string>()
   // An answer for an address pasted before the last one would show files of a page the field no longer names.
   const asked = useRef('')
-  const look = (text: string) => {
+  const look = useCallback((text: string) => {
     const url = text.trim()
     if (!url) return
     asked.current = url
     setFound('looking')
     setRefused(undefined)
     void act.sites.look(url).then((answer) => asked.current === url && setFound(answer))
-  }
+  }, [])
+  useEffect(() => {
+    if (page !== undefined) look(page)
+  }, [page, look])
   return (
     <Group title="模型网站">
       <div className="site-finder">
         <SiteIcons sites={sites} />
         <input
+          key={page}
+          defaultValue={page}
           className="site-address"
           spellCheck={false}
           placeholder="粘贴模型页面地址"
@@ -184,28 +192,16 @@ const SiteGlyph = ({ site }: { site: SiteShellRule }) =>
 
 /**
  * The files of an offer to pick one from: its groups first, each a whole folder or set of parts downloaded as one
- * model, then its files. `matched`, the one whose hash a recipe names, is marked.
+ * model, then its files.
  */
-export function OfferFiles({
-  offer,
-  matched,
-  onPick,
-}: {
-  offer: SiteOffer
-  matched?: Choice | undefined
-  onPick: (choice: Choice) => void
-}) {
-  const matchedId = matched && ('group' in matched ? matched.group : matched.file)
-  const item = (id: string) => (id === matchedId ? 'item matched' : 'item')
-  const same = (id: string) => id === matchedId && <Chip tone="accent">哈希一致</Chip>
+export function OfferFiles({ offer, onPick }: { offer: SiteOffer; onPick: (choice: Choice) => void }) {
   return (
     <div className="offer">
       <p className="offer-name">{offer.card.name}</p>
       {offer.groups.map((group) => (
-        <button key={group.id} className={`${item(group.id)} group`} onClick={() => onPick({ group: group.id })}>
+        <button key={group.id} className="item group" onClick={() => onPick({ group: group.id })}>
           <span className="offer-file">{group.name}</span>
           <span className="offer-facts">
-            {same(group.id)}
             <Chip icon={<Folder />}>整个文件夹</Chip>
             <Chip>{group.files.length} 个文件</Chip>
             {group.size !== undefined && <kbd>{bytes(group.size)}</kbd>}
@@ -213,10 +209,9 @@ export function OfferFiles({
         </button>
       ))}
       {offer.files.map((file) => (
-        <button key={file.id} className={item(file.id)} onClick={() => onPick({ file: file.id })}>
+        <button key={file.id} className="item" onClick={() => onPick({ file: file.id })}>
           <span className="offer-file">{file.name}</span>
           <span className="offer-facts">
-            {same(file.id)}
             {file.have && (
               <Chip tone="ok" icon={<Check />}>
                 已入库

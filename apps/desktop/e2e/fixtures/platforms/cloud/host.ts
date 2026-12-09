@@ -1,10 +1,12 @@
 import type { PluginContext } from '@picreation/plugin-api'
 
 /**
- * A platform that answers without the network: it takes a key that starts with `good-`, with a balance, and refuses any
- * other, as a platform's balance call does.
+ * A platform that answers without the network: it takes a key that starts with `good-`, with a balance, and refuses
+ * any other the first time it is asked about it, as a platform's balance call does, in provider-kit's words. Asked
+ * again, it cannot be reached, as through a proxy that does not answer.
  */
 export function activate(context: PluginContext): void {
+  const refused = new Set<string>()
   context.backends.register({
     id: 'test-cloud',
     catalog: () => ({
@@ -21,8 +23,11 @@ export function activate(context: PluginContext): void {
     onCatalog: () => () => {},
     generate: () => Promise.reject(new Error('测试平台不生成图片')),
     balance: async (credentials) => {
-      if (!credentials['apiKey']?.startsWith('good-')) throw new Error('API 密钥无效或没有权限')
-      return { amount: 5, currency: 'USD' }
+      const key = credentials['apiKey'] ?? ''
+      if (key.startsWith('good-')) return { amount: 5, currency: 'USD' }
+      if (refused.has(key)) throw new Error('无法连接平台：检查网络或代理后重试')
+      refused.add(key)
+      throw new Error('API 密钥无效或无权限')
     },
   })
 }

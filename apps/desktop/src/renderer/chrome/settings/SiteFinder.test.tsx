@@ -5,14 +5,17 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, expect, it, vi } from 'vitest'
 import * as act from '../../actions'
 import { api } from '../../bridge'
+import { mount } from '../../fakeDom'
 import { toast } from '../../toast'
 import type { Choice } from '../../actions/sites'
 import type { LocalPort, Shell } from '../../../shared/shell'
-import { ExtensionPairing, KernelAddress, OfferFiles, SiteIcons } from './SiteFinder'
+import { ExtensionPairing, KernelAddress, OfferFiles, SiteFinder, SiteIcons } from './SiteFinder'
 
-// The page in a browser, which has no shell: the page's modules read the window and location at import.
+// The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
+// the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
 vi.hoisted(() => {
-  vi.stubGlobal('window', {})
+  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('location', { hostname: '127.0.0.1', origin: 'http://127.0.0.1:7860' })
 })
 
@@ -105,6 +108,14 @@ it('shows the files of a pasted model page and queues the one clicked', async ()
   expect(downloadModel).toHaveBeenCalledWith({ offer: 'offer-1', files: ['f1'] })
 })
 
+it('opened at a model page, as a missing model’s source leads here, lists that page’s files at once', async () => {
+  const siteOffer = vi.spyOn(api, 'siteOffer').mockResolvedValue({ offer: OFFER })
+  const page = mount(<SiteFinder sites={SITES} page="https://civitai.com/models/4201" />)
+  await page.settle()
+  expect(siteOffer).toHaveBeenCalledWith('https://civitai.com/models/4201')
+  expect(page.text()).toContain('realisticVision_v60.safetensors')
+})
+
 it.each<[string, () => Promise<SiteStep>, string]>([
   ['an address of no known site’s model page', () => Promise.resolve({ none: true }), '这个地址不是已知网站的模型页'],
   [
@@ -118,41 +129,6 @@ it.each<[string, () => Promise<SiteStep>, string]>([
   vi.spyOn(api, 'siteRules').mockResolvedValue(SITES)
   const found = await act.sites.look('https://example.com/models/1')
   expect('problem' in found && found.problem).toContain(said)
-})
-
-it.each<[string, string, () => Promise<SiteStep>, boolean, string]>([
-  ['an https address of no known site', 'https://example.com/m.safetensors', () => Promise.resolve({ none: true }), true, ''],
-  [
-    'an address of no known site that is not https',
-    'javascript:alert(1)',
-    () => Promise.resolve({ none: true }),
-    false,
-    '不是已知网站的模型页',
-  ],
-  [
-    'a capture page, downloaded in its site’s window',
-    'https://civitai.com/models/9',
-    () => Promise.resolve({ capture: { page: 'https://civitai.com/models/9' } }),
-    false,
-    '在该网站的模型页下载',
-  ],
-  [
-    'a site that failed',
-    'https://civitai.com/models/9',
-    () => Promise.reject(new KernelError('unavailable', 'Civitai 回答 503')),
-    false,
-    '503',
-  ],
-])('sends only an https address of no known site to the browser: %s', async (_, url, answer, opened, said) => {
-  const open = vi.fn()
-  vi.stubGlobal('window', { open })
-  vi.spyOn(api, 'siteOffer').mockImplementation(answer)
-  vi.spyOn(api, 'siteRules').mockResolvedValue(SITES)
-  const found = await act.sites.acquire(url)
-  expect(open).toHaveBeenCalledTimes(opened ? 1 : 0)
-  // Opened in the browser, there is nothing left to say on the page.
-  expect(found === null).toBe(opened)
-  expect(found && 'problem' in found ? found.problem : '').toContain(said)
 })
 
 it('names the site whose window downloads the model of a capture page', async () => {

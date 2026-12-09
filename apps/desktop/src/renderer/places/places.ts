@@ -19,6 +19,8 @@ export interface Where {
   setting?: string
   /** What the 模型库 searches for as it opens, as a message that names a model leads to it. */
   search?: string
+  /** A model page's address the 模型库's 发现 tab reads as it opens, as a missing model's source leads to it. */
+  page?: string
 }
 
 export const CANVAS: Where = { place: 'canvas' }

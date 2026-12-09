@@ -96,6 +96,8 @@ export interface State {
   saved: SaveState
   /** The canvas shows only liked pictures in full; the rest step back. A view setting, not saved. */
   onlyLiked: boolean
+  /** The first run's star map is on the canvas. */
+  firstRun: boolean
   /**
    * What the search in the ✦ row looks for (canvas/search.ts); the pictures it does not find step back. Empty while the
    * search is closed. A view setting, not saved.
@@ -280,6 +282,7 @@ export class Store {
       serverDisk: null,
       closed: null,
       onlyLiked: false,
+      firstRun: false,
       search: '',
       openSearch: false,
       library: false,

@@ -150,7 +150,7 @@ describe('a provider definition', () => {
   })
 
   it.each([
-    [{ status: 401, json: { error: { message: 'bad key' } } }, 'API 密钥无效或无权限：在「引擎与平台」中检查'],
+    [{ status: 401, json: { error: { message: 'bad key' } } }, 'API 密钥无效或无权限'],
     [{ status: 402, json: {} }, '账户余额不足，请充值后重试'],
     [{ status: 400, json: { error: { code: 'unsafe', message: 'no' } } }, '未通过平台安全审核：修改提示词或输入图片后重试'],
     [{ status: 400, json: { error: { message: 'width too large' } } }, '平台拒绝了请求（状态码 400）：width too large'],
@@ -160,13 +160,22 @@ describe('a provider definition', () => {
     await expect(runOn(backend, { model: 'pic' })).rejects.toThrow(message)
   })
 
+  it('a request that cannot reach the platform says so in Chinese, without what the system said', async () => {
+    // As Node's fetch fails: its own words, and the system's error as the cause.
+    const refused = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:9'), { code: 'ECONNREFUSED' })
+    const transport = { fetch: () => Promise.reject(new TypeError('fetch failed', { cause: refused })), wait: async () => {} }
+    const backend = createProvider(definition, {}, transport)
+    const failure = runOn(backend, { model: 'pic' })
+    await expect(failure).rejects.toThrow(/^无法连接平台：检查网络或代理后重试$/)
+  })
+
   it('a key check resolves once the platform answers', async () => {
     fake = await fakeProvider({ 'GET api.demo.test/v1/me': { json: { data: [] } } })
     const backend = createProvider({ ...definition, keyCheck: { url: '/me' } }, {}, fake)
     await expect(backend.checkKey!({ apiKey: 'k', region: 'world' })).resolves.toBeUndefined()
   })
 
-  const AUTH = 'API 密钥无效或无权限：在「引擎与平台」中检查'
+  const AUTH = 'API 密钥无效或无权限'
   it.each<[string, Record<string, unknown>, { status: number; json: unknown }, string]>([
     ['a 401', {}, { status: 401, json: {} }, AUTH],
     ['a 403', {}, { status: 403, json: {} }, AUTH],

@@ -49,6 +49,8 @@ interface Machine {
   downloads?: Partial<DownloadGroup>[]
   /** What the platform's backend says of itself; it lacks its key unless this says otherwise. */
   platform?: Partial<BackendSummary>
+  /** Platforms after it, of the same plugin, each lacking its key unless it says otherwise. */
+  platforms?: Partial<BackendSummary>[]
   /** The finds the library has not shared yet. */
   left?: FoundFolder[]
   /** What the model site answers for the plan's size: its bytes, why its files cannot be read, or nothing yet. */
@@ -82,6 +84,7 @@ function firstRun({
   local = [],
   downloads = [],
   platform = {},
+  platforms = [],
   left = FOUND,
   site = 7e9,
   free,
@@ -119,6 +122,7 @@ function firstRun({
       backends: [
         { id: 'local', ready: local.length > 0 },
         { id: 'cloud', ready: true, cloud: true, missing: 'API 密钥', name: '云', plugin: 'cloud', ...platform },
+        ...platforms.map((p, i) => ({ id: `cloud-${i}`, ready: true, cloud: true, missing: 'API 密钥', plugin: 'cloud', ...p })),
         { id: 'starting', ready: false },
         ...engines.map((e, i) => ({ id: `engine-${i}`, name: '小引擎', plugin: `engine-${i}`, ready: false, ...e })),
       ],
@@ -274,6 +278,34 @@ it('a key the platform refused says why and asks for another, and the map waits 
   expect(page.text()).toContain('密钥无效')
   expect(page.text()).toContain('平台说：密钥不存在')
   expect(page.text()).not.toContain('双击新建图片')
+})
+
+it('a key whose check could not reach the platform shows 未连接 with 重试, and the map does not call the cloud ready', async () => {
+  const check = vi.spyOn(api, 'checkKey').mockResolvedValue({ state: 'unknown', offline: true })
+  const reason = '无法连接平台：检查网络或代理后重试'
+  const platform = { missing: undefined, key: { state: 'unknown' as const, reason, offline: true as const } }
+  const page = mount(<FirstRun store={firstRun({ platform })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  expect(page.text()).toContain('未连接')
+  expect(page.text()).toContain(reason)
+  // The map lets the person go on, without the word for a platform that took the key.
+  expect(page.text()).toContain('双击新建图片')
+  expect(page.text()).not.toContain('已就绪')
+  await page.click('重试')
+  expect(check).toHaveBeenCalledWith('cloud')
+})
+
+it('platform rows keep their place while a key is saved on the map', async () => {
+  const store = firstRun({ platforms: [{ name: '乙台' }, { name: '丙台' }] })
+  const page = mount(<FirstRun store={store} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  const inOrder = () => page.text().indexOf('乙台') < page.text().indexOf('丙台')
+  expect(inOrder()).toBe(true)
+  const { backend } = store.state
+  const saved = backend.backends.map((b) => (b.name === '丙台' ? { ...b, missing: undefined, key: { state: 'valid' as const } } : b))
+  await page.settle(() => store.set({ backend: { ...backend, backends: saved } }))
+  expect(page.text()).toContain('密钥有效')
+  expect(inOrder()).toBe(true)
 })
 
 it('a key saved before the map showed is asked about, and the map waits for the answer before it calls the cloud ready', async () => {
