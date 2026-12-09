@@ -64,21 +64,25 @@ export function engineState(b: Pick<BackendSummary, 'ready' | 'starting' | 'libr
 }
 
 /** Where a cloud platform's key stands, as its card's pill says it. */
-export type PlatformState = 'valid' | 'invalid' | 'none' | 'unchecked'
+export type PlatformState = 'valid' | 'invalid' | 'none' | 'unchecked' | 'offline'
 
 export const PLATFORM_LOOK: Record<PlatformState, Look> = {
   valid: { tone: 'ok', label: '密钥有效' },
   invalid: { tone: 'danger', label: '密钥无效' },
   none: { tone: 'neutral', label: BLOCKED.key },
   unchecked: { tone: 'info', label: '未验证' },
+  offline: { tone: 'warn', label: BLOCKED.offline },
 }
 
-/** A platform the last check could not tell about counts as unchecked: its key is saved, nothing says it is wrong. */
+/**
+ * A platform the last check could not tell about counts as unchecked: its key is saved, nothing says it is wrong. One
+ * the check never reached is offline, which asking again may change.
+ */
 export function platformState(b: Pick<BackendSummary, 'missing' | 'key'>): PlatformState {
   if (b.missing) return 'none'
   if (b.key?.state === 'valid') return 'valid'
   if (b.key?.state === 'invalid') return 'invalid'
-  return 'unchecked'
+  return b.key?.offline ? 'offline' : 'unchecked'
 }
 
 /** The cards in the order the place shows them: by `rank`, lowest first, and as the plugins declare them at a rank. */
@@ -89,7 +93,7 @@ const ranked = (list: BackendSummary[], rank: (b: BackendSummary) => number) =>
     .map(({ b }) => b)
 
 /** A platform the person gave a key comes before one without: first those the platform took, then those it did not tell of. */
-const PLATFORM_RANK: Record<PlatformState, number> = { valid: 0, unchecked: 1, invalid: 2, none: 3 }
+const PLATFORM_RANK: Record<PlatformState, number> = { valid: 0, unchecked: 1, offline: 1, invalid: 2, none: 3 }
 
 /**
  * What the project's pictures made by `backend` cost in the calendar month of `now`. Only the open project's: what

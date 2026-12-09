@@ -117,7 +117,7 @@ function KeyField({ platform, credential, saved }: { platform: string; credentia
 /**
  * A platform: its key field while it has none, the platform refused it or the person replaces it, what the platform
  * said of the key, as the 引擎与平台 place says it, and the ways to replace or clear a saved key. A key the platform
- * could not be asked about counts, as nothing says it is wrong.
+ * could not be asked about counts, as nothing says it is wrong; one whose check never reached it can be asked again.
  */
 function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) {
   const [checking, setChecking] = useState(false)
@@ -149,6 +149,11 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
         <span className="first-run-name">{b.name}</span>
         {asking && credential && <KeyField platform={b.name} credential={credential} saved={saved} />}
         {!replacing && (state !== 'none' || checking) && <Status tone={look.tone}>{look.label}</Status>}
+        {state === 'offline' && !checking && !replacing && (
+          <button className="link" onClick={() => void check().catch(act.failed)}>
+            重试
+          </button>
+        )}
         {!asking && !checking && !b.ready && <Status tone="warn">暂时不可用</Status>}
         {b.key?.state === 'valid' && b.key.balance && (
           <Stat label="余额" mono>
@@ -180,13 +185,25 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
   )
 }
 
+/**
+ * The platforms in the order they first showed: those with a key saved first, so that one is never behind 更多平台,
+ * where its row would not ask about it. A key saved or cleared while the map is open moves no row under the pointer;
+ * the map orders them again when it opens next.
+ */
+function useSteadyOrder(all: BackendSummary[]): BackendSummary[] {
+  const [seen, setSeen] = useState<readonly string[]>([])
+  const fresh = all.filter((b) => !seen.includes(b.id))
+  const order = [...seen, ...fresh.filter((b) => !b.missing).map((b) => b.id), ...fresh.filter((b) => b.missing).map((b) => b.id)]
+  // Set while rendering, as React keeps what it derives from earlier props: it renders again at once, before painting.
+  if (fresh.length > 0) setSeen(order)
+  return order.flatMap((id) => all.find((b) => b.id === id) ?? [])
+}
+
 export function CloudPath({ store, recommended }: { store: Store; recommended: boolean }) {
   const info = useStore(store, (s) => s.backend)
   const plugins = useStore(store, (s) => s.plugins.plugins)
   const [more, setMore] = useState(false)
-  // Those with a key saved first, so that one is never behind 更多平台, where its row would not ask about it.
-  const all = imagePlatforms(info)
-  const platforms = [...all.filter((b) => !b.missing), ...all.filter((b) => b.missing)]
+  const platforms = useSteadyOrder(imagePlatforms(info))
   const shown = more ? platforms : platforms.slice(0, FIRST_PLATFORMS)
   return (
     <Path

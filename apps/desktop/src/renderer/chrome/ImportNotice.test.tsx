@@ -1,8 +1,9 @@
-import type { ImportReport, NeededModel } from '@picreation/kernel/shared/api'
-import type { SiteOffer } from '@picreation/kernel/shared/sites'
+import type { BackendInfo, ImportReport, Session } from '@picreation/kernel/shared/api'
+import { defaultRecipe, IMAGE, type Recipe } from '@picreation/kernel/shared/image'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
+import { Store } from '../store'
 import { ImportNotice } from './ImportNotice'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
@@ -13,47 +14,82 @@ vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
-const CHECKPOINT = 'a'.repeat(64)
-const FOLDER = 'f'.repeat(64)
-const PAGE = 'https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0'
+const SDXL = `sha256:${'a'.repeat(64)}`
 
-/** The repo page's files: the checkpoint, another file, and the diffusers folder. */
-const OFFER: SiteOffer = {
-  id: 'offer-1',
-  site: 'huggingface',
-  page: PAGE,
-  card: { name: 'stabilityai/stable-diffusion-xl-base-1.0' },
-  files: [
-    { id: 'refiner', name: 'sd_xl_base_1.0_0.9vae.safetensors', size: 6.9e9, sha256: 'b'.repeat(64) },
-    { id: 'base', name: 'sd_xl_base_1.0.safetensors', size: 6.9e9, sha256: CHECKPOINT },
-  ],
-  groups: [{ id: 'pipeline', name: 'stable-diffusion-xl-base-1.0', files: ['model_index.json'], size: 7e9, sha256: FOLDER }],
-}
+/** This machine runs `models`, on one backend, or nothing. */
+const offering = (models: string[]): BackendInfo =>
+  ({
+    models: models.map((id) => ({ id, name: id.toUpperCase(), backend: 'local', tiers: [], capabilities: ['text-to-image'] })),
+    backends: [
+      {
+        id: 'local',
+        name: '本机',
+        plugin: 'local',
+        ready: true,
+        offers: { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] },
+      },
+    ],
+    runsOn: {},
+  }) as unknown as BackendInfo
 
-const report = (model: Partial<NeededModel>): ImportReport => ({
-  dir: '/projects/sample',
-  name: '示例项目',
-  pictures: 7,
-  models: [{ ref: `sha256:${CHECKPOINT}`, name: 'SDXL base', kind: 'model', sources: [PAGE], present: false, ...model }],
-  plugins: [],
+const recipe = (model: string): Recipe => ({
+  ...defaultRecipe({ model, tier: '', width: 512, height: 512, count: 1 }, offering([]), '灯塔'),
+  model,
 })
 
-it.each<[string, Partial<NeededModel>, string, object]>([
-  ['the file of its own hash', { sha256: CHECKPOINT, alternates: [`sha256:${FOLDER}`] }, 'sd_xl_base_1.0.safetensors', { files: ['base'] }],
-  [
-    'the folder among its alternates when no file has its hash',
-    { sha256: 'c'.repeat(64), alternates: [`sha256:${FOLDER}`] },
-    '整个文件夹',
-    { group: 'pipeline' },
+/** The sample board's three pictures, two of them of the model this machine lacks, on a machine that runs `runs`. */
+function sample(runs: string[]) {
+  const picture = (id: string, model: string) => ({
+    id,
+    type: IMAGE,
+    position: { x: 0, y: 0 },
+    params: { name: id, recipe: recipe(model), results: [], current: 0, size: 320 },
+  })
+  const nodes = [picture('a', SDXL), picture('b', SDXL), picture('c', 'other')]
+  return new Store(
+    {
+      project: { name: '示例项目', dir: '/projects/sample' },
+      document: { nodes: Object.fromEntries(nodes.map((n) => [n.id, n])), edges: {} },
+      rev: 0,
+      runs: [],
+      backend: offering(runs),
+      settings: { model: 'mine', tier: '', width: 512, height: 512, count: 1 },
+      models: { models: [] },
+      preferences: {},
+      contributions: { entries: [] },
+      plugins: { plugins: [], problems: [] },
+      downloads: { downloads: [] },
+      principal: { scopes: ['view', 'edit', 'run'] },
+    } as unknown as Session,
+    { state: 'idle' },
+  )
+}
+
+const report: ImportReport = {
+  dir: '/projects/sample',
+  name: '示例项目',
+  pictures: 3,
+  models: [
+    { ref: SDXL, name: 'SDXL base', kind: 'model', sources: ['https://huggingface.co/stabilityai/sdxl'], present: false },
+    { ref: 'other', name: 'Other', kind: 'model', sources: [], present: true },
   ],
-])('the notice marks %s on the model page and downloads it in one click', async (_, model, row, picked) => {
-  vi.spyOn(api, 'siteOffer').mockResolvedValue({ offer: OFFER })
-  const download = vi.spyOn(api, 'downloadModel').mockResolvedValue({ queued: ['d1'], already: [] })
-  const page = mount(<ImportNotice report={report(model)} close={() => undefined} />)
+  plugins: [],
+}
+
+it('names each missing model on one line with one action, which puts the default model in its place in one step', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const page = mount(<ImportNotice store={sample(['mine'])} report={report} close={() => undefined} />)
   await page.settle()
-  const marked = page.said().filter((name) => name.includes('哈希一致'))
-  expect(marked).toHaveLength(1)
-  expect(marked[0]).toContain(row)
-  await page.click(marked[0]!)
-  expect(download).toHaveBeenCalledWith({ offer: OFFER.id, ...picked })
+  expect(page.text()).toContain('缺 1 项')
+  expect(page.text()).toContain('SDXL base')
+  expect(page.said()).toEqual(['关闭', '换成默认模型'])
+  await page.click('换成默认模型')
+  const swapped = (id: string) => ({ id, recipe: expect.objectContaining({ model: 'mine' }) })
+  expect(execute.mock.calls).toEqual([[{ command: 'image.setRecipes', args: { items: [swapped('a'), swapped('b')] } }]])
+})
+
+it('leads to the 模型库 for a missing model when nothing here can run a picture', async () => {
+  const page = mount(<ImportNotice store={sample([])} report={report} close={() => undefined} />)
+  await page.settle()
+  expect(page.said()).toEqual(['关闭', '在模型库中查看'])
 })

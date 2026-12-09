@@ -124,8 +124,8 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
         ? `${starName}：无法连接上次的服务器`
         : starName
   const toggle = (p: Panel) => setPanel((current) => (current === p ? null : p))
-  // While the backends are starting none is known to be unable to run.
-  const noBackend = useStore(store, (s) => !s.backend.starting && !anyCanRun(s.backend))
+  // While the backends are starting none is known to be unable to run; while the first-run map is up, it says so.
+  const noBackend = useStore(store, (s) => !s.backend.starting && !s.firstRun && !anyCanRun(s.backend))
   const place = useStore(store, (s) => s.place.place)
   const away = place !== 'canvas'
   const go = (section: string) => store.set({ place: placeAt(section) })
@@ -459,7 +459,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
           {homes('places').map((item, i) => rowButton(item, i))}
         </div>
         {/* It stays through clicks elsewhere, unlike a panel: what the project lacks is read while it is set right. */}
-        {!carded && !panel && !away && imported && <ImportNotice report={imported} close={() => setImported(null)} />}
+        {!carded && !panel && !away && imported && <ImportNotice store={store} report={imported} close={() => setImported(null)} />}
       </div>
       {!away && (
         <>

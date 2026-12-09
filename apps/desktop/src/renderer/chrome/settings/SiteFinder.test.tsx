@@ -120,41 +120,6 @@ it.each<[string, () => Promise<SiteStep>, string]>([
   expect('problem' in found && found.problem).toContain(said)
 })
 
-it.each<[string, string, () => Promise<SiteStep>, boolean, string]>([
-  ['an https address of no known site', 'https://example.com/m.safetensors', () => Promise.resolve({ none: true }), true, ''],
-  [
-    'an address of no known site that is not https',
-    'javascript:alert(1)',
-    () => Promise.resolve({ none: true }),
-    false,
-    '不是已知网站的模型页',
-  ],
-  [
-    'a capture page, downloaded in its site’s window',
-    'https://civitai.com/models/9',
-    () => Promise.resolve({ capture: { page: 'https://civitai.com/models/9' } }),
-    false,
-    '在该网站的模型页下载',
-  ],
-  [
-    'a site that failed',
-    'https://civitai.com/models/9',
-    () => Promise.reject(new KernelError('unavailable', 'Civitai 回答 503')),
-    false,
-    '503',
-  ],
-])('sends only an https address of no known site to the browser: %s', async (_, url, answer, opened, said) => {
-  const open = vi.fn()
-  vi.stubGlobal('window', { open })
-  vi.spyOn(api, 'siteOffer').mockImplementation(answer)
-  vi.spyOn(api, 'siteRules').mockResolvedValue(SITES)
-  const found = await act.sites.acquire(url)
-  expect(open).toHaveBeenCalledTimes(opened ? 1 : 0)
-  // Opened in the browser, there is nothing left to say on the page.
-  expect(found === null).toBe(opened)
-  expect(found && 'problem' in found ? found.problem : '').toContain(said)
-})
-
 it('names the site whose window downloads the model of a capture page', async () => {
   vi.spyOn(api, 'siteOffer').mockResolvedValue({ capture: { page: 'https://civitai.com/models/9' } })
   vi.spyOn(api, 'siteRules').mockResolvedValue(SITES)

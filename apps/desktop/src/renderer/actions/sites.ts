@@ -13,9 +13,9 @@ import { failed, reason } from './commands'
 
 /**
  * What a pasted address offers, or why it offers nothing, said for the user: on a capture page, with that page and the
- * site whose window downloads the model (`capture`); for an address of no known site's model page, `elsewhere`.
+ * site whose window downloads the model (`capture`).
  */
-export type Found = { offer: SiteOffer } | { problem: string; capture?: { site: SiteShellRule; page: string }; elsewhere?: true }
+export type Found = { offer: SiteOffer } | { problem: string; capture?: { site: SiteShellRule; page: string } }
 
 /** A file of an offer by its id, or one of its groups whole. */
 export type Choice = { file: string } | { group: string }
@@ -74,22 +74,10 @@ export const sites = {
         const site = (await api.siteRules()).find((r) => onHosts(page, r.hosts))
         return { problem: '请在该网站的模型页下载', ...(site ? { capture: { site, page } } : {}) }
       }
-      return { problem: '这个地址不是已知网站的模型页', elsewhere: true }
+      return { problem: '这个地址不是已知网站的模型页' }
     } catch (error) {
       return { problem: reason(error) }
     }
-  },
-
-  /**
-   * Gets the model at `url`, an address a project file names as where a model came from: what `look` finds there, but
-   * an https address of no known site's model page opens in the browser instead, answering null. Only such an address
-   * leaves the app: the file came from elsewhere, and a javascript: address would run in this page.
-   */
-  acquire: async (url: string): Promise<Found | null> => {
-    const found = await sites.look(url)
-    if (!('elsewhere' in found) || !/^https:\/\//i.test(url)) return found
-    window.open(url, '_blank', 'noreferrer')
-    return null
   },
 
   /**

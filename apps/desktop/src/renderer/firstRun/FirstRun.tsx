@@ -17,7 +17,7 @@ import { sparkle } from '../sparkle'
 import { holds, useStore, type Store } from '../store'
 import { CloudPath, Folders, FoundPath, LocalPath, type Lookup } from './paths'
 import { useOpenSample } from './sample'
-import { advance, CHOOSE, factsOf, type Stage } from './stage'
+import { advance, CHOOSE, cloudVerdict, factsOf, type Stage } from './stage'
 
 /** How long the stars take to drift into the sky. */
 const DRIFT_MS = 1200
@@ -33,6 +33,7 @@ export function FirstRun({ store, onFirstPicture, onDone }: { store: Store; onFi
   const [stage, setStage] = useState<Stage>(CHOOSE)
   const sample = useOpenSample()
   const { cloud, local, made } = factsOf(backend, doc)
+  const cloudReady = cloudVerdict(backend) === 'ready'
   // 推荐 goes to this machine only where a plan fits it or a model runs here already; elsewhere it can do little, and
   // the cloud is the way to take. Neither is named until the machine has been looked at, so the tag does not move.
   const known = lookup !== undefined && !(lookup instanceof Error)
@@ -69,6 +70,12 @@ export function FirstRun({ store, onFirstPicture, onDone }: { store: Store; onFi
 
   useEffect(() => setStage((s) => advance(s, { cloud, local, made })), [cloud, local, made])
 
+  // While the map is up it says what can run, which the 引擎与平台 icon then does not repeat with its mark.
+  useEffect(() => {
+    store.set({ firstRun: true })
+    return () => store.set({ firstRun: false })
+  }, [store])
+
   const leaving = stage.at === 'done'
   useEffect(() => {
     if (!leaving) return
@@ -88,7 +95,7 @@ export function FirstRun({ store, onFirstPicture, onDone }: { store: Store; onFi
         <header className="first-run-head">
           <h2>双击新建图片</h2>
           <p>
-            {stage.via === 'cloud' ? '云端平台已就绪' : '本机已就绪'}
+            {stage.via === 'local' ? '本机已就绪' : cloudReady ? '云端平台已就绪' : '密钥未验证，可以先试一张'}
             <button className="link" onClick={onFirstPicture}>
               在中间新建
             </button>

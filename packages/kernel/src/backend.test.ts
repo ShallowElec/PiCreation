@@ -589,7 +589,8 @@ describe('Backends', () => {
 
   describe('a platform key check', () => {
     /** What provider-kit throws when a platform refuses the key. */
-    const AUTH = 'API 密钥无效或无权限：在「引擎与平台」中检查'
+    const AUTH = 'API 密钥无效或无权限'
+    const OFFLINE = '无法连接平台：检查网络或代理后重试'
     const setup = (balance: () => Promise<Cost | null>, checkKey?: () => Promise<boolean>) => {
       let values: Record<string, string> = { apiKey: 'sk-first-0123456789' }
       const backends = new Backends(
@@ -612,8 +613,8 @@ describe('Backends', () => {
       ['cannot tell when the platform has no balance call', async () => null, { state: 'unknown' }],
       [
         'cannot tell when the platform cannot be reached',
-        () => Promise.reject(new Error('无法连接平台：检查网络或代理后重试（fetch failed）')),
-        { state: 'unknown', reason: '无法连接平台：检查网络或代理后重试（fetch failed）' },
+        () => Promise.reject(new Error(OFFLINE)),
+        { state: 'unknown', reason: OFFLINE, offline: true },
       ],
       [
         'cannot tell when the account is empty',
@@ -673,6 +674,17 @@ describe('Backends', () => {
       backends.info(OWNER)
       backends.info(OWNER)
       await vi.waitFor(() => expect(calls.balance).toHaveBeenCalledTimes(2))
+    })
+
+    it('keeps a refusal of the key when a later check cannot reach the platform, until the key is replaced', async () => {
+      let answer = () => Promise.reject(new Error(AUTH))
+      const { backends, replaceKey } = setup(() => answer())
+      await backends.checkKey('cloud', OWNER)
+      answer = () => Promise.reject(new Error(OFFLINE))
+      expect(await backends.checkKey('cloud', OWNER)).toEqual({ state: 'invalid', reason: AUTH })
+      expect(backends.info(OWNER).backends[0]?.key).toEqual({ state: 'invalid', reason: AUTH })
+      replaceKey('sk-second-0123456789')
+      expect(await backends.checkKey('cloud', OWNER)).toEqual({ state: 'unknown', reason: OFFLINE, offline: true })
     })
 
     it('is forgotten once the key is replaced', async () => {
@@ -1337,7 +1349,7 @@ describe('the errors of a provider an agent wrote', () => {
       ['e1', 'e2', 'HTTP 404 at https://api.pix.example/v1?key=••••'],
     ],
     ['no refusal of the content', ['e1', 'e2', REFUSED], true, undefined],
-    ['no request that found no connection', ['e1', 'e2', '无法连接平台：检查网络或代理后重试（fetch failed）'], true, undefined],
+    ['no request that found no connection', ['e1', 'e2', '无法连接平台：检查网络或代理后重试'], true, undefined],
     ['no request sent too often', ['e1', 'e2', '平台请求过多，稍后重试'], true, undefined],
     ['no account short of money', ['e1', 'e2', '账户余额不足，请充值后重试'], true, undefined],
     ['errors on either side of a refusal in a row', ['e1', REFUSED, 'e2', 'e3'], true, ['e1', 'e2', 'e3']],
@@ -1376,6 +1388,21 @@ describe('the errors of a provider an agent wrote', () => {
         .catch(() => undefined)
     }
     expect(health.failing('agent.pix', declared.version)).toEqual(failing)
+  })
+
+  it('a run whose key the platform refuses names the place where the key is fixed', async () => {
+    const backends = new Backends(
+      () => ({ fields: [], values: { apiKey: KEY } }),
+      () => {},
+      requests,
+    )
+    const calls = { generate: () => Promise.reject(new Error('API 密钥无效或无权限')) } as unknown as BackendCalls
+    backends.attach([{ id: 'pix', name: 'Pix', plugin: 'agent.pix', version: '0.1.0' }], calls)
+    backends.catalog('pix', offering)
+    const hooks = { signal: new AbortController().signal, progress: () => {}, preview: () => {}, submitted: () => {}, made: async () => {} }
+    await expect(backends.runner(files).generate(job([], { model: 'cloud:pix:m', count: 1 }), hooks)).rejects.toThrow(
+      'API 密钥无效或无权限：在「引擎与平台」中检查',
+    )
   })
 })
 

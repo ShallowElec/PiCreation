@@ -114,6 +114,7 @@ export const BLOCKED = {
   stopped: '未启动',
   off: '已停用',
   key: '需密钥',
+  offline: '未连接',
   denied: '无权限',
   owner: '仅所有者',
   viewer: '仅查看',
