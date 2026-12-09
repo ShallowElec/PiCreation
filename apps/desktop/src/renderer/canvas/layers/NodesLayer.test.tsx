@@ -90,7 +90,7 @@ function layer(node: NodeRecord = IMPORTED, editing = false, others: NodeRecord[
       near={new Set(nodes.map((n) => n.id))}
       zoom={zoom}
       settledZoom={settledZoom}
-      actions={{ run: none, cancel: none, fix: none, review: none }}
+      actions={{ run: none, cancel: none, fix: none, review: none, select: none, edit: none }}
       editing={editing ? 'n1' : null}
       link={null}
       picking={null}

@@ -111,8 +111,8 @@ function FrameNodeView({ node, f, box, selected, members, pulse }: Props) {
 export const FrameNode = memo(FrameNodeView)
 
 /**
- * The bar under a selected frame: fold or unfold it, tidy what is in it, undo the group, or run its pictures, as far as
- * the page's token allows.
+ * The bar under a selected frame: fold or unfold it, tidy what is in it, or undo the group, as far as the page's token
+ * allows; the inspector holds its run button.
  */
 export function FrameBar({
   store,
@@ -129,7 +129,6 @@ export function FrameBar({
   toolbar?: { more: ReactNode }
 }) {
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
-  const mayRun = useStore(store, (s) => holds(s, 'run'))
   const key = useKeyOf(store)
   return (
     <div className="bar selection-bar">
@@ -156,11 +155,6 @@ export function FrameBar({
           </icon.IconButton>
         )}
         {toolbar?.more}
-        {mayRun && !toolbar && members.length > 0 && (
-          <icon.IconButton label="全部生成" primary onClick={() => void act.run(store, members)}>
-            <icon.Generate />
-          </icon.IconButton>
-        )}
       </div>
     </div>
   )

@@ -442,6 +442,11 @@ body,
  * down to 96 px; 模型 and 运行于 take what is left, each at least 72. A row too tight (ControlRow) drops the button's
  * estimate, which its tip and the inspector's foot show as well, and keeps its word, which says what a click does.
  */
+/* What a page that may not edit cannot change is greyed in its own fieldset, which draws no box, so ⚙ stays usable. */
+.card2d-lock {
+  display: contents;
+}
+
 .card2d-row .chip-wrap {
   flex: 0 1 auto;
   display: flex;
@@ -580,6 +585,12 @@ body,
 .card2d-icon:hover {
   background: var(--sr-field);
   color: var(--sr-t1);
+}
+
+/* ⚙ while its picture's settings show in the inspector. */
+.card2d-icon[aria-pressed='true'] {
+  background: var(--sr-field);
+  color: var(--sr-star);
 }
 
 .card2d-icon svg {
@@ -2036,6 +2047,18 @@ body,
 
 .inspector-summary:empty {
   display: none;
+}
+
+/* What keeps the run from starting, as a chip that goes to its fix. */
+.inspector-summary button.card2d-warn {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--sr-warn-soft);
+}
+
+.inspector-summary button.card2d-warn:hover {
+  background: var(--sr-field);
 }
 
 /* Folded: a tab on the right edge with what is selected, written down the edge. */

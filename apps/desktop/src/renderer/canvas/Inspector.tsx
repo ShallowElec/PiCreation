@@ -58,6 +58,7 @@ import {
   cancelLabel,
   choosePlace,
   ModelChip,
+  modelNameOf,
   PlaceChip,
   PromptField,
   PromptFrom,
@@ -272,6 +273,7 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
   const needing = useState(false)
   const [sweeping, setSweeping] = useState(false)
   const queue = useQueuePlace(store, id)
+  const model = useStore(store, (s) => modelNameOf(s, id))
   const p = useMemo(() => readImage(node), [node])
   if (!p) return null
   const { recipe } = p
@@ -317,6 +319,7 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
             status={status}
             run={run}
             className="bar-status"
+            model={model}
             {...(mayRun ? { onFix: (i: number) => actions.fix(id, i) } : {})}
           />
         </Section>
@@ -723,7 +726,7 @@ function StepSection({ store, id, step, deselect, editStep }: Props & { id: stri
  * Several pictures: the fields of their recipes set most often to all of them at once, and the run button of them all.
  * The rest is set on each one's card.
  */
-function PicturesInspector({ store, ids, deselect }: Props & { ids: string[] }) {
+function PicturesInspector({ store, ids, deselect, actions }: Props & { ids: string[] }) {
   const doc = useStore(store, (s) => s.doc)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const mayRun = useStore(store, (s) => holds(s, 'run'))
@@ -738,7 +741,7 @@ function PicturesInspector({ store, ids, deselect }: Props & { ids: string[] }) 
       icon={<Picture />}
       name={`已选 ${ids.length} 张`}
       deselect={deselect}
-      foot={mayRun && first && <RunAll store={store} ids={ids} />}
+      foot={mayRun && first && <RunAll store={store} ids={ids} select={actions.select} />}
     >
       {first && <SharedFields store={store} first={first.recipe} recipes={recipes} locked={!mayEdit} />}
     </Panel>
@@ -840,7 +843,7 @@ function SharedFields({
 }
 
 /** A frame: its name, how many pictures it holds, and 全部生成; the toolbar's ⋯ has what plugins place in `frame.bar`. */
-function FrameInspector({ store, frame, deselect }: Props & { frame: Extract<Inspected, { kind: 'frame' }> }) {
+function FrameInspector({ store, frame, deselect, actions }: Props & { frame: Extract<Inspected, { kind: 'frame' }> }) {
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   return (
@@ -850,7 +853,7 @@ function FrameInspector({ store, frame, deselect }: Props & { frame: Extract<Ins
       name={<Rename name={frame.name} mayEdit={mayEdit} rename={(name) => void act.setFrame(frame.id, { name })} />}
       mark={<CountBadge count={frame.members.length} />}
       deselect={deselect}
-      foot={mayRun && frame.members.length > 0 && <RunAll store={store} ids={frame.members} />}
+      foot={mayRun && frame.members.length > 0 && <RunAll store={store} ids={frame.members} select={actions.select} />}
     />
   )
 }

@@ -623,7 +623,8 @@ export function runsFree(info: BackendInfo, models: readonly string[]): boolean 
 
 /** The run button's word for the picture's state, and for one that matches its result, how many a run adds. */
 export function runLabel(run: RunState | undefined, fresh: Freshness, count: number): string {
-  if (run?.state === 'failed') return '重试'
+  // A failure of the edit steps is retried on its own (Failed); this button makes the picture again.
+  if (run?.state === 'failed' && run.kind === 'generate') return '重试'
   if (fresh === 'empty') return '生成'
   if (isStale(fresh)) return '重新生成'
   return count > 1 ? `重新生成 ${count} 张` : '重新生成'
