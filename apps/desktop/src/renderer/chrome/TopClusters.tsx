@@ -12,6 +12,7 @@ import type { Presence } from '@picreation/kernel/shared/auth'
 import * as act from '../actions'
 import { VIEW_ONLY } from '../canvas/library/ProjectBar'
 import * as icon from '../icons'
+import { placeAt } from '../places/places'
 import { holds, useProjectSpent, useStore, type Store } from '../store'
 import { Stat, StatusDot, Unavailable, type Tone } from '../ui/labels'
 import { Meter } from '../ui/meters'
@@ -51,6 +52,7 @@ export function ProjectCluster({
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const theirs = project.owner && `由 ${project.owner} 共享`
   const library = useStore(store, (s) => s.library)
+  const onServer = useStore(store, (s) => s.server !== undefined)
   const [renaming, setRenaming] = useState(false)
   const [menu, setMenu] = useState(false)
   const close = useCallback(() => setMenu(false), [])
@@ -106,6 +108,22 @@ export function ProjectCluster({
               重命名
             </Item>
           )}
+          {/* Sharing the open project with the server's people, which only its owner does. */}
+          {onServer &&
+            (theirs ? (
+              <Unavailable look="item" reason="owner" why={theirs}>
+                共享给成员
+              </Unavailable>
+            ) : (
+              <Item
+                onClick={() => {
+                  close()
+                  store.set({ place: placeAt('sharing') })
+                }}
+              >
+                共享给成员
+              </Item>
+            ))}
           <Item onClick={() => void act.projects.export(listed).catch(act.failed)}>导出项目</Item>
           {/* The count of what it moves away is the library's; its toast says what went and offers 撤销. */}
           {mayEdit ? (

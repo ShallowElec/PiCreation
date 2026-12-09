@@ -141,6 +141,37 @@ it('removes a machine only once its card asked again', async () => {
   expect(removed).toHaveBeenCalledExactlyOnceWith(MACHINE.id)
 })
 
+it.each([
+  ['关机', true],
+  ['取消', false],
+])('a billed connected machine’s 关机 names the jobs it waits for, and %s shuts it down: %s', async (answer, shuts) => {
+  vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [MACHINE] })
+  vi.spyOn(api, 'machineJobs').mockResolvedValue({ running: 1, queued: 2 })
+  const shutdown = vi.spyOn(api, 'machineShutdown').mockClear().mockResolvedValue(undefined)
+  const { shown } = place()
+  await shown.settle()
+  await shown.click('关机')
+  expect(shutdown).not.toHaveBeenCalled()
+  expect(shown.text()).toContain('等 1 个运行中、2 个排队中的任务结束后关机')
+  await shown.click(answer)
+  expect(shutdown.mock.calls).toEqual(shuts ? [[MACHINE.id]] : [])
+})
+
+it.each<[MachineState['state'], string, MachineState]>([
+  ['disconnected', '连接', { state: 'disconnected' }],
+  ['stopped', '连接', { state: 'stopped' }],
+  ['failed', '重试', { state: 'failed', reason: '主机密钥变了' }],
+  ['connecting', '断开', { state: 'connecting' }],
+  ['connected', '断开', { state: 'connected' }],
+  ['lost', '断开', { state: 'lost', retries: 0, retryAt: 0 }],
+])('a %s machine’s card offers 「%s」', async (_, label, state) => {
+  vi.spyOn(api, 'machinesList').mockResolvedValue({ keyProtection: 'keychain', machines: [{ ...MACHINE, state }] })
+  const { shown } = place()
+  await shown.settle()
+  const offered = ['连接', '重试', '断开'].filter((l) => shown.said().includes(l))
+  expect(offered).toEqual([label])
+})
+
 it('shows the list the kernel tells after its own ask was refused, not the refusal', async () => {
   vi.spyOn(api, 'machinesList').mockRejectedValue(new Error('远程机器没有打开'))
   const { store, shown } = place()

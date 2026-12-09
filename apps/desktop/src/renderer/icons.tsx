@@ -390,6 +390,14 @@ export const Off = () => (
   </Icon>
 )
 
+/** The power symbol: turn a machine off. */
+export const Power = () => (
+  <Icon>
+    <path d="M12 4v7.5" />
+    <path d="M7.4 7a7 7 0 1 0 9.2 0" />
+  </Icon>
+)
+
 /** A padlock: what stays as it is, such as a key the shortcuts cannot change. */
 export const Lock = () => (
   <Icon>

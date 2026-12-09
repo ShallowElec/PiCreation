@@ -8,7 +8,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { pickleFormat, type RequestedDownload } from '@picreation/kernel/shared/calls/worker'
 import * as act from '../../actions'
 import { reason } from '../../actions/commands'
-import { Alert, Check, Close, IconButton } from '../../icons'
+import { Alert } from '../../icons'
 import { Chip, Stat } from '../../ui/labels'
 import { bytes, Foot, Group } from '../settings/primitives'
 import { onWorker } from './worker'
@@ -18,7 +18,15 @@ const EVERY_MS = 5000
 /** The host a request's first source is on, which says where the server would fetch it from. */
 const hostOf = (r: RequestedDownload) => (r.sources[0] === undefined ? undefined : URL.parse(r.sources[0])?.host)
 
-/** The format of a file people know by its extension: GGUF, SafeTensors, or one that unpickles (`pickleFormat`). */
+const KNOWN: Record<string, string> = { gguf: 'GGUF', safetensors: 'SafeTensors' }
+
+/** A file's format as people know it by its extension, which any other goes by in capitals; none without one. */
+export function fileFormat(file: string): string | null {
+  const ext = /\.([^./\\]+)$/.exec(file)?.[1]?.toLowerCase()
+  return ext === undefined ? null : (KNOWN[ext] ?? ext.toUpperCase())
+}
+
+/** A file's format, marked when it unpickles (`pickleFormat`), as loading it may run code. */
 function formatChip(file: string) {
   const pickle = pickleFormat(file)
   if (pickle)
@@ -27,7 +35,8 @@ function formatChip(file: string) {
         {pickle}
       </Chip>
     )
-  return <Chip>{file.toLowerCase().endsWith('.gguf') ? 'GGUF' : 'SafeTensors'}</Chip>
+  const format = fileFormat(file)
+  return format && <Chip>{format}</Chip>
 }
 
 export function Requests() {
@@ -73,16 +82,16 @@ export function Requests() {
                 </span>
               </div>
               <span className="links">
-                <IconButton label="拒绝" small onClick={() => after(onWorker('downloadsDecline', r.id))}>
-                  <Close size={16} />
-                </IconButton>
-                <IconButton
-                  label={r.pickle ? '批准：此格式可能含可执行代码' : '批准'}
-                  small
+                <button className="link quiet-link" onClick={() => after(onWorker('downloadsDecline', r.id))}>
+                  拒绝
+                </button>
+                <button
+                  className="link"
+                  {...(r.pickle && { 'data-tip': '此格式可能含可执行代码，批准前会再确认' })}
                   onClick={() => after(onWorker('downloadsApprove', r.id))}
                 >
-                  <Check />
-                </IconButton>
+                  批准
+                </button>
               </span>
             </li>
           )

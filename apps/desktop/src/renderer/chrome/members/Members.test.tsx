@@ -7,7 +7,8 @@ import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { gateway } from '../../gateway'
 import { Store } from '../../store'
-import { Members } from './Members'
+import { gpuTime, Members } from './Members'
+import { fileFormat } from './Requests'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { HTMLIFrameElement: class {} })
@@ -91,6 +92,38 @@ it('lists a member’s requested download with its format, who asked and where f
   await page.settle()
   expect(page.text().split('下载请求')[1]).toContain('像素CKPT请求者小红')
   expect(page.text()).toContain('hub.example')
-  await page.click('批准：此格式可能含可执行代码')
+  await page.click('批准')
   expect(calls).toHaveBeenCalledWith('downloadsApprove', ['r1'])
+})
+
+it.each([
+  [0, '0 分'],
+  [59, '不到 1 分'],
+  [3600, '1 小时'],
+])('reads %i seconds of GPU time as 「%s」', (seconds, text) => {
+  expect(gpuTime(seconds)).toBe(text)
+})
+
+it.each([
+  ['hub/flux.safetensors', 'SafeTensors'],
+  ['hub/flux-q8.GGUF', 'GGUF'],
+  ['hub/vae.onnx', 'ONNX'],
+  ['hub/weights', null],
+])('names the format of a requested %s by its extension: %s', (file, format) => {
+  expect(fileFormat(file)).toBe(format)
+})
+
+it.each([
+  ['停用', 'members.disable'],
+  ['重新邀请', 'members.reinvite'],
+] as const)('%s a member only once the row asked again', async (action, call) => {
+  vi.spyOn(gateway, 'members.list').mockResolvedValue([person(OWNER_ID, '阿明', 'owner'), person(MEMBER_ID, '小红', 'member')])
+  vi.spyOn(api, 'serverWorker').mockRejectedValue(new Error('worker away'))
+  const made = vi.spyOn(gateway, call).mockResolvedValue({ code: '123456', path: '/i/x', expiresAt: 0 } as never)
+  const page = mount(<Members store={ownerStore()} />)
+  await page.settle()
+  await page.click(action)
+  expect(made).not.toHaveBeenCalled()
+  await page.click(action)
+  expect(made).toHaveBeenCalledExactlyOnceWith(MEMBER_ID)
 })

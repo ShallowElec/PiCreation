@@ -245,6 +245,7 @@ export function IdleShutdown({
 /**
  * An amount typed in place: Enter or leaving the field saves it, an empty one as none (null), Escape puts the saved one
  * back. One that is not a positive number is not saved and marked. With `focus` it takes the keys once the page is in.
+ * In a settings row, `inRow`, the row's label names it, so its own label is read out but not shown.
  */
 export function AmountField({
   label,
@@ -254,6 +255,7 @@ export function AmountField({
   setting,
   focus,
   disabled,
+  inRow,
   onSave,
 }: {
   label: string
@@ -263,6 +265,7 @@ export function AmountField({
   setting?: string | undefined
   focus?: boolean
   disabled?: boolean
+  inRow?: boolean
   onSave(amount: number | null): void
 }) {
   const saved = amount === undefined ? '' : String(amount)
@@ -293,7 +296,7 @@ export function AmountField({
   }
   return (
     <label className={`add-input machine-amount${bad ? ' bad' : ''}`} data-setting={setting}>
-      <span className="add-field-label">{label}</span>
+      {!inRow && <span className="add-field-label">{label}</span>}
       <span className="add-input-box">
         <input
           ref={field}

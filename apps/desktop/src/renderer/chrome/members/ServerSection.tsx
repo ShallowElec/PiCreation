@@ -65,7 +65,7 @@ export function ServerSection({ store }: { store: Store }) {
         {typeof worker === 'object' && worker ? (
           <>
             <Setting store={store} id="gpuRate">
-              <AmountField label="每显卡小时" placeholder="免费" amount={worker.rate?.amount} suffix="元" onSave={setRate} />
+              <AmountField label="显卡费率" inRow placeholder="免费" amount={worker.rate?.amount} suffix="元/显卡小时" onSave={setRate} />
             </Setting>
             <Setting store={store} id="downloadsAnyone">
               <Switch label="免批准下载" checked={worker.anyone} onChange={setAnyone} />

@@ -35,8 +35,9 @@ it.each([
     { ...PLAIN, rate: { amount: 2.6, currency: 'USD' }, cap: { amount: 30, currency: 'USD' } },
   ],
   ['a cap without a rate: none, as only a billed machine has one', { cap: '30' }, PLAIN],
-  ['a folder that is not absolute: nothing to install', { dataDir: 'picreation' }, null],
-  ['a rate that is no number: nothing to install', { rate: '两块' }, null],
+  ['a folder that is not absolute: why not', { dataDir: 'picreation' }, '数据文件夹要写完整路径，以 / 开头。'],
+  ['a rate that is no number: why not', { rate: '两块' }, '每小时费用要填正数，不计费就留空。'],
+  ['a cap that is no number: why not', { rate: '2.6', cap: '三十' }, '花费上限要填正数，不限就留空。'],
 ])('install options with %s', (_, patch, options) => {
   expect(installOptions({ ...FORM, ...patch })).toEqual(options)
 })
@@ -219,13 +220,13 @@ async function installing() {
   }) as typeof api.on)
   let finish = (_: MachineInfo) => undefined as void
   const install = vi.spyOn(api, 'machineInstall').mockReturnValue(new Promise((resolve) => (finish = resolve)))
-  const { shown, trust } = adding()
+  const { shown, trust, done } = adding()
   await shown.type('比如：A6000 租用', '机房')
   await trust('hunter2')
   await shown.click('安装')
   const tell = (part: Omit<MachineInstallStep, 'draft'>) => shown.settle(() => heard.forEach((h) => h({ draft: DRAFT, ...part })))
   const progress = () => Number(shown.tagged('span').find((s) => s.role === 'progressbar')?.['aria-valuenow'])
-  return { shown, install, tell, progress, finish: (machine: MachineInfo) => finish(machine) }
+  return { shown, install, tell, progress, done, finish: (machine: MachineInfo) => finish(machine) }
 }
 
 it('installs with idle shutdown on after the minutes shown, as 检查 shows it switched on unless turned off', async () => {
@@ -268,4 +269,29 @@ it('fills the bundle’s part by the bytes sent, with their speed and the time l
   // Node done, three quarters of the bundle sent, the start not begun: (1 + 0.75 + 0) / 3.
   expect(progress()).toBe(58)
   for (const told of ['npmmirror.com', '6 MB', '1 MB/s', '2 秒']) expect(shown.text()).toContain(told)
+})
+
+it('keeps what was typed in 检查 on going back to 连接 and trusting the machine again', async () => {
+  const install = vi.spyOn(api, 'machineInstall').mockReturnValue(new Promise(() => undefined))
+  const { shown, trust } = adding()
+  await trust('hunter2')
+  await shown.type('不计费', '2.6')
+  await shown.click('返回')
+  await shown.click('信任并连接')
+  await shown.click('安装')
+  expect(install).toHaveBeenCalledWith(DRAFT, expect.objectContaining({ rate: { amount: 2.6, currency: 'CNY' } }))
+})
+
+it('asks before Escape leaves an install under way, and leaves only once told to', async () => {
+  const place = holdModal('place')
+  try {
+    const { shown, done } = await installing()
+    await shown.settle(() => [...keys].forEach((listener) => listener({ key: 'Escape' })))
+    expect(done).not.toHaveBeenCalled()
+    expect(shown.text()).toContain('安装还没完成')
+    await shown.click('离开')
+    expect(done).toHaveBeenCalledOnce()
+  } finally {
+    place()
+  }
 })
