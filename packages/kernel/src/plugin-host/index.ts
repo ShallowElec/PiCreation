@@ -88,17 +88,45 @@ function detailsOf(error: unknown): { code?: string; fixes?: unknown[] } {
   return { ...(typeof code === 'string' ? { code } : {}), ...(Array.isArray(fixes) ? { fixes } : {}) }
 }
 /**
- * What lies under a plugin's error, outermost first: the system's own words under the plugin's, such as `fetch failed`
+ * What lies under a plugin's error, outermost first: the system's own errors under the plugin's, such as `fetch failed`
  * and then `connect ECONNREFUSED 127.0.0.1:9` under 无法连接平台, which only the log keeps.
  */
-function causesOf(error: unknown): string[] {
-  const said: string[] = []
+function causesOf(error: unknown): unknown[] {
+  const under: unknown[] = []
   // A cycle of causes is possible; five is deeper than any library nests them.
-  for (let at = error instanceof Error ? error.cause : undefined; at !== undefined && said.length < 5;) {
-    said.push(messageOf(at))
+  for (let at = error instanceof Error ? error.cause : undefined; at !== undefined && under.length < 5;) {
+    under.push(at)
     at = at instanceof Error ? at.cause : undefined
   }
-  return said
+  return under
+}
+
+/** The system's codes for a connection that could not be made, Node's and its fetch's (undici's), in a few words. */
+const CONNECTION_WORDS: ReadonlyMap<string, string> = new Map([
+  ['ECONNREFUSED', '无法连接'],
+  ['EHOSTUNREACH', '无法连接'],
+  ['ENETUNREACH', '无法连接'],
+  ['ECONNRESET', '连接中断'],
+  ['ENOTFOUND', '找不到服务器'],
+  ['EAI_AGAIN', '找不到服务器'],
+  ['ETIMEDOUT', '连接超时'],
+  ['UND_ERR_CONNECT_TIMEOUT', '连接超时'],
+])
+/** Node's and OpenSSL's codes for a certificate that is not trusted or a TLS handshake that failed. */
+const TLS_FAILED = /CERT|SIGNATURE|^ERR_(?:TLS|SSL)_/
+
+/**
+ * The first of `causes` that is a connection the system could not make, by its code and the words for it: the log says
+ * these in Chinese, where the system's own sentence, such as `fetch failed`, would tell a person nothing more.
+ */
+function connectionFailure(causes: unknown[]): { code: string; words: string } | undefined {
+  for (const cause of causes) {
+    const code = cause instanceof Error ? (cause as Error & { code?: unknown }).code : undefined
+    if (typeof code !== 'string') continue
+    const words = CONNECTION_WORDS.get(code) ?? (TLS_FAILED.test(code) ? '安全连接失败' : undefined)
+    if (words) return { code, words }
+  }
+  return undefined
 }
 const unsupported = (target: string, method: string) => new Error(`${target} 不支持 ${method}`)
 
@@ -108,16 +136,23 @@ const unsupported = (target: string, method: string) => new Error(`${target} 不
  */
 const SHOWN_FAILURES: ReadonlySet<string> = new Set(['checkKey', 'balance'])
 
-/** A backend's calls as the log names them; another target's by its own name and the method's. */
-const BACKEND_CALLS: Readonly<Record<string, string>> = {
-  checkKey: '检查密钥',
-  balance: '查询余额',
-  check: '检查参数',
-  describe: '读取请求',
-  generate: '生成',
-  resume: '继续生成',
+/** A backend's calls as the log names them, with the backend's name, as a plugin may have several. */
+const BACKEND_CALLS: ReadonlyMap<string, (name: string) => string> = new Map([
+  ['checkKey', (name: string) => `检查「${name}」的密钥`],
+  ['balance', (name: string) => `查询「${name}」的余额`],
+  ['check', (name: string) => `检查「${name}」的参数`],
+  ['describe', (name: string) => `读取「${name}」的请求`],
+  ['generate', (name: string) => `「${name}」生成`],
+  ['resume', (name: string) => `「${name}」继续生成`],
+])
+/** The names of the plugin's backends, by target, once the kernel said which they are (`init`). */
+let backendNames: ReadonlyMap<string, string> = new Map()
+/** A call as the log names it: a backend's in words, another target's by its own name and the method's. */
+function callWords(target: string, method: string): string {
+  const name = backendNames.get(target)
+  const words = BACKEND_CALLS.get(method)
+  return name !== undefined && words ? words(name) : `${target} 的 ${method} `
 }
-const callWords = (target: string, method: string) => (target.startsWith('backend:') && BACKEND_CALLS[method]) || `${target} 的 ${method} `
 
 /** The `call` of a facade call made now: the invoke being answered, if any. */
 const during = () => {
@@ -483,7 +518,7 @@ function contextFor(plugin: HostedPlugin): PluginContext {
     },
     backends: {
       register: (backend) => {
-        if (!plugin.backends.includes(backend.id)) throw new Error(`backend ${backend.id} is not declared in the manifest`)
+        if (!plugin.backends.some((b) => b.id === backend.id)) throw new Error(`backend ${backend.id} is not declared in the manifest`)
         const target = `backend:${backend.id}`
         if (targets.has(target)) throw new Error(`backend ${backend.id} is already registered`)
         targets.set(target, backendTarget(target, backend))
@@ -563,7 +598,9 @@ async function invoke({ call, target, method, args }: Extract<KernelMessage, { t
     const causes = causesOf(error)
     if (causes.length > 0) {
       const level = target.startsWith('backend:') && SHOWN_FAILURES.has(method) ? 'info' : 'warn'
-      send({ type: 'log', level, message: `${callWords(target, method)}失败：${messageOf(error)}（${causes.join(': ')}）` })
+      const failure = connectionFailure(causes)
+      const said = failure ? `${failure.words}（${failure.code}）` : `${messageOf(error)}（${causes.map(messageOf).join(': ')}）`
+      send({ type: 'log', level, message: `${callWords(target, method)}失败：${said}` })
     }
     send({ type: 'result', call, ok: false, error: messageOf(error), ...detailsOf(error) })
   } finally {
@@ -599,12 +636,17 @@ async function deactivate(): Promise<never> {
 }
 
 function init(plugin: HostedPlugin, shared: SharedState): void {
+  backendNames = new Map(plugin.backends.map((b) => [`backend:${b.id}`, b.name]))
   for (const topic of Object.keys(shared) as (keyof SharedState)[]) receive(topic, shared[topic])
   send({ type: 'status', state: 'activating' })
   activatePlugin(plugin.entry, contextFor(plugin), ACTIVATE_TIMEOUT_MS).then(
     (module) => {
       activated = module
-      send({ type: 'status', state: 'activated', unregistered: plugin.backends.filter((id) => !targets.has(`backend:${id}`)) })
+      send({
+        type: 'status',
+        state: 'activated',
+        unregistered: plugin.backends.flatMap((b) => (targets.has(`backend:${b.id}`) ? [] : [b.id])),
+      })
     },
     (error: unknown) => send({ type: 'status', state: 'failed', reason: messageOf(error) }),
   )

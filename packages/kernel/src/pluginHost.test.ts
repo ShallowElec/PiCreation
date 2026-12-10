@@ -95,7 +95,7 @@ describe('PluginHost', () => {
     const noted = () => expect.poll(() => note, { timeout: 10_000 })
     const host = await start(NOTES, events({ api: reports((_, catalog) => (note = catalog.note)) }), {
       credentials: { url: 'http://a' },
-      backends: ['b'],
+      backends: [{ id: 'b', name: 'B' }],
     })
     await noted().toBe('http://a')
     host.credentials({})
@@ -107,7 +107,7 @@ describe('PluginHost', () => {
   it('reports its backends as not ready when it fails to activate, so nothing waits for them to start', async () => {
     const seen: [string, unknown][] = []
     await start("export function activate() { throw new Error('boom') }", events({ catalog: (b, c) => seen.push([b, c?.problem]) }), {
-      backends: ['b'],
+      backends: [{ id: 'b', name: 'B' }],
     })
     await expect.poll(() => seen, { timeout: 10_000 }).toEqual([['b', '插件启动失败']])
   })
@@ -182,7 +182,7 @@ export function deactivate() { off = true; report(); log('deactivated') }`
         api: reports((_, catalog) => catalogs.push(catalog)),
         log: (from, _, line) => (said ||= from === 'test.c' && line === 'deactivated'),
       }),
-      { backends: ['b'] },
+      { backends: [{ id: 'b', name: 'B' }] },
     )
     await expect.poll(() => catalogs.length, { timeout: 10_000 }).toBeGreaterThan(0)
     await host.stop()
@@ -195,20 +195,20 @@ export function deactivate() { off = true; report(); log('deactivated') }`
     /**
      * Backend `b`: its check answers with the request's prompt; its generate hands the job over, reports halfway, and
      * finishes, unless the prompt is `wait`, then it waits to be cancelled and logs that it was, or `oom`, then it fails
-     * out of memory with a fix and something that is none, or `offline`, then it fails as a fetch does with no connection.
-     * Its key check fails as such a fetch does too.
+     * out of memory with a fix and something that is none, or `offline`, then it fails as a fetch does whose connection
+     * broke off in a way the system gives no code for. Its key check fails as a fetch does that nothing answers.
      */
-    const BACKEND = `const offline = () =>
-  new Error('无法连接平台', { cause: new TypeError('fetch failed', { cause: new Error('connect ECONNREFUSED 127.0.0.1:9') }) })
+    const BACKEND = `const offline = (under) => new Error('无法连接平台', { cause: new TypeError('fetch failed', { cause: under }) })
+const refused = () => offline(Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:9'), { code: 'ECONNREFUSED' }))
 export function activate(context) {
   context.backends.register({
     id: 'b',
     catalog: () => ({ ready: true, models: [], capabilities: [], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }),
     onCatalog: () => () => {},
     check: async (request) => ({ ok: true, prompt: request.prompt }),
-    checkKey: () => Promise.reject(offline()),
+    checkKey: () => Promise.reject(refused()),
     generate: (request, job) => request.prompt === 'offline'
-      ? Promise.reject(offline())
+      ? Promise.reject(offline(new Error('other side closed')))
       : request.prompt === 'oom'
       ? Promise.reject(Object.assign(new Error('显存不足'), {
           code: 'out_of_memory',
@@ -223,7 +223,7 @@ export function activate(context) {
   })
 }`
     async function active(on: HostEvents = events()): Promise<PluginHost> {
-      const host = await start(BACKEND, on, { backends: ['b'] })
+      const host = await start(BACKEND, on, { backends: [{ id: 'b', name: '火山方舟' }] })
       await expect.poll(() => host.status().state, { timeout: 10_000 }).toBe('active')
       return host
     }
@@ -260,16 +260,17 @@ export function activate(context) {
     })
 
     it.each([
-      ['generate', 'warn', [{ prompt: 'offline' }, {}], '生成'],
-      // The platform's card shows what the check found, so it is no new problem to count.
-      ['checkKey', 'info', [{}], '检查密钥'],
+      ['generate', 'warn', [{ prompt: 'offline' }, {}], '「火山方舟」生成失败：无法连接平台（fetch failed: other side closed）'],
+      // The platform's card shows what the check found, so it is no new problem to count. A connection the system
+      // names by its code is said in words, with only the code kept.
+      ['checkKey', 'info', [{}], '检查「火山方舟」的密钥失败：无法连接（ECONNREFUSED）'],
     ])(
-      'rejects %s with the plugin’s message and writes what the system said under it to the log at %s',
-      async (method, level, args, words) => {
+      'rejects %s with the plugin’s message and writes what lay under it to the log at %s, naming the backend',
+      async (method, level, args, line) => {
         const lines: string[] = []
         const host = await active(events({ log: (from, level, line) => lines.push(`${from} ${level} ${line}`) }))
         await expect(host.invoke('backend:b', method, args)).rejects.toThrow(/^无法连接平台$/)
-        expect(lines).toContainEqual(`test.c ${level} ${words}失败：无法连接平台（fetch failed: connect ECONNREFUSED 127.0.0.1:9）`)
+        expect(lines).toContainEqual(`test.c ${level} ${line}`)
       },
     )
 

@@ -179,17 +179,21 @@ it.each<[string, Partial<CredentialInfo>, { name: string; href: string }[]]>([
   expect(shown.links()).toEqual(links)
 })
 
-it('a pasted key is saved, then checked', async () => {
+it('a pasted key is saved, and the card shows the check the kernel then makes, asking the platform no second time', async () => {
   const saved = vi.spyOn(api, 'saveCredential').mockResolvedValue(undefined)
   const checked = vi.spyOn(api, 'checkKey').mockResolvedValue({ state: 'valid', balance: { amount: 1, currency: 'USD' } })
-  const shown = place({ cloud: true, missing: 'API 密钥' }, [{ key: 'apiKey', type: 'secret', title: 'API 密钥', saved: false }])
+  const store = placeStore({ cloud: true, missing: 'API 密钥' }, [{ key: 'apiKey', type: 'secret', title: 'API 密钥', saved: false }])
+  const shown = mount(<Engines store={store} />)
   const preventDefault = vi.fn()
   await shown.fire('paste', 'API 密钥', { clipboardData: { getData: () => 'sk-pasted-0123456789' }, preventDefault })
-  await shown.settle()
+  const { backend } = store.state
+  await shown.settle(() =>
+    store.set({ backend: { ...backend, backends: backend.backends.map((b) => ({ ...b, missing: undefined, checking: true })) } }),
+  )
   expect(preventDefault).toHaveBeenCalled()
   expect(saved).toHaveBeenCalledWith('acme.engine', 'apiKey', 'sk-pasted-0123456789')
-  expect(checked).toHaveBeenCalledWith('e')
-  expect(saved.mock.invocationCallOrder[0]).toBeLessThan(checked.mock.invocationCallOrder[0]!)
+  expect(shown.text()).toContain('检查中')
+  expect(checked).not.toHaveBeenCalled()
 })
 
 it('a member’s page shows the cloud platforms only, with a key field for those that are theirs to key', () => {
@@ -329,6 +333,20 @@ it('a platform with a key comes before one without, whichever its plugin declare
   expect([at('有效平台') < at('未验证平台'), at('未验证平台') < at('无密钥平台')]).toEqual([true, true])
 })
 
+it('the platform cards keep their places while a key is saved on the second', async () => {
+  const store = placeStore({}, [])
+  const platform = (id: string) => ({ id, name: id, plugin: id, ready: true, cloud: true, offers: {}, missing: 'API 密钥' })
+  const backend = { models: [], runsOn: {}, backends: [platform('甲平台'), platform('乙平台')] } as unknown as Store['state']['backend']
+  store.set({ backend })
+  const shown = mount(<Engines store={store} />)
+  const inOrder = () => shown.text().indexOf('甲平台') < shown.text().indexOf('乙平台')
+  expect(inOrder()).toBe(true)
+  const saved = backend.backends.map((b) => (b.id === '乙平台' ? { ...b, missing: undefined, key: { state: 'valid' as const } } : b))
+  await shown.settle(() => store.set({ backend: { ...backend, backends: saved } }))
+  expect(shown.text()).toContain('密钥有效')
+  expect(inOrder()).toBe(true)
+})
+
 it('a log line that names where to fix it leads there', async () => {
   const message = '未安装运行环境：请在「设置 › 运行环境」中安装「Diffusers 运行环境」'
   vi.spyOn(api, 'logs').mockResolvedValue({ entries: [{ seq: 1, time: 0, level: 'warn', source: 'kernel', message }], unseen: 0 })
@@ -445,15 +463,13 @@ it.each<[string, (shown: ReturnType<typeof keyedPlatform>) => Promise<void>]>([
   expect(saved).not.toHaveBeenCalled()
 })
 
-it('a typed key is saved with 保存, then checked', async () => {
+it('a typed key is saved with 保存', async () => {
   const saved = vi.spyOn(api, 'saveCredential').mockResolvedValue(undefined)
-  const checked = vi.spyOn(api, 'checkKey').mockResolvedValue({ state: 'valid' })
   const shown = place({ cloud: true, missing: 'API 密钥' }, [{ key: 'apiKey', type: 'secret', title: 'API 密钥', saved: false }])
   expect(shown.said()).not.toContain('保存')
   await shown.type('API 密钥', 'sk-typed-0123456789')
   await shown.click('保存')
   expect(saved).toHaveBeenCalledWith('acme.engine', 'apiKey', 'sk-typed-0123456789')
-  expect(checked).toHaveBeenCalledWith('e')
 })
 
 it('清除密钥 clears the key only once confirmed', async () => {
