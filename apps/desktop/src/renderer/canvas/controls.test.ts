@@ -2,7 +2,8 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
 import { mount } from '../fakeDom'
-import { besideBar, Choice, MenuAction } from './controls'
+import { Chip as Tag } from '../ui/labels'
+import { besideBar, Chip, Choice, MenuAction, MenuItem } from './controls'
 
 // React checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
 vi.hoisted(() => {
@@ -111,4 +112,18 @@ it('a menu action that cannot be picked now stays reachable with its reason as i
   const page = mount(createElement(MenuAction, { icon: null, label: '拼图', disabled: why, onPick: () => picked.push('拼图') }))
   await page.click('拼图')
   expect({ row: page.tagged('button')[0], picked }).toMatchObject({ row: { 'aria-disabled': 'true', 'data-tip': why }, picked: [] })
+})
+
+it('a chip that opens a menu ends in ⌄, and a static one has none', () => {
+  const menu = renderToStaticMarkup(createElement(Chip, { label: '标准', children: () => null }))
+  const still = renderToStaticMarkup(createElement(Tag, null, '标准'))
+  expect([menu.includes('chip-chevron"><svg'), still.includes('<svg')]).toEqual([true, false])
+})
+
+it.each([
+  ['the picked one shows', true],
+  ['another shows no', false],
+])('of a menu’s choices, %s ✓', (_, picked) => {
+  const html = renderToStaticMarkup(createElement(MenuItem, { picked, onPick: () => undefined, children: '大小' }))
+  expect(html.includes('<span class="menu-check" aria-hidden="true">✓</span>')).toBe(picked)
 })

@@ -140,8 +140,33 @@ it('says which result matched and where', () => {
   const [seed] = search('seed:41', { doc: DOC, models: MODELS, now: NOW })
   expect(seed).toMatchObject({ node: 'lighthouse', result: 0, why: ['种子：41'] })
   const [text] = search('dawn model:flux', { doc: DOC, models: MODELS, now: NOW })
-  expect(text?.why).toEqual(['提示词：…st at dawn', '模型：FLUX.1 Dev'])
+  expect(text?.why).toEqual(['提示词：misty forest at dawn', '模型：FLUX.1 Dev'])
   // Named by its description, it says the description, not the name the list shows anyway.
   const [named] = search('mountain', { doc: DOC, models: MODELS, now: NOW })
   expect(named?.why).toEqual(['提示词：mountain'])
+})
+
+const LONG =
+  'a quiet harbour town with fishing boats moored along the stone quay, under a cinematic golden light that spills over wet cobblestones and slate roofs'
+const LONG_CJK =
+  '清晨的港口小镇，渔船停泊在石砌码头边，金色的电影感光线洒在潮湿的鹅卵石街道和青石板屋顶上，远处的灯塔在薄雾中若隐若现，海鸥在桅杆之间盘旋，整个画面安静而温暖，带着淡淡的怀旧气息，像一张褪了色的老照片，又像一段被海风吹散的旧梦'
+
+it.each([
+  ['a short text whole', 'light', 'cinematic, golden light', 'cinematic, golden light'],
+  [
+    'words round the match in a long text, cut between words',
+    'golden',
+    LONG,
+    '…quay, under a cinematic golden light that spills over wet cobblestones…',
+  ],
+  // NFKC, which the search reads texts in, makes the full-width comma a plain one.
+  [
+    'characters round the match in a long Chinese text',
+    '灯塔',
+    LONG_CJK,
+    '…感光线洒在潮湿的鹅卵石街道和青石板屋顶上,远处的灯塔在薄雾中若隐若现,海鸥在桅杆之间盘旋,整个画面安静而温暖,带着淡淡的怀旧气息,像…',
+  ],
+])('a hit shows %s', (_, query, prompt, why) => {
+  const doc = { nodes: { p: picture('p', recipe(prompt), []) }, edges: {} }
+  expect(search(query, { doc, models: [], now: NOW })[0]?.why).toEqual([`提示词：${why}`])
 })

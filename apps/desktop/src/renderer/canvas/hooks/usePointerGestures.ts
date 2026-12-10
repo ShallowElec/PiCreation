@@ -123,6 +123,8 @@ interface Gestures {
   setSelection(ids: ReadonlySet<string>): void
   setEdgeSelected(id: string | null): void
   landing: Sockets['landing']
+  /** Connects a line from picture or text `from` into port `role` of `to`, the picture being written included. */
+  connect(from: string, to: string, role: Socket): void
   /** The wire under screen point `at`, which no element stands for; null when none is. */
   wireAt(at: Point): string | null
   dragOut: Pick<BringIn, 'armDragOut' | 'releaseDragSource'>
@@ -207,7 +209,9 @@ export function usePointerGestures(input: Gestures) {
       return
     }
     if (dragOut.armDragOut(e)) return
-    if (draftRef.current && !pickingForDraft()) {
+    const port = target.closest('[data-port]')?.getAttribute('data-port')
+    // A press on a port starts a line, which may end on the picture being written: that picture stays to take it.
+    if (draftRef.current && !pickingForDraft() && !(port && e.button === 0)) {
       void finishDraft(false)
       return
     }
@@ -246,7 +250,6 @@ export function usePointerGestures(input: Gestures) {
       })
       return
     }
-    const port = target.closest('[data-port]')?.getAttribute('data-port')
     if (editable && port) {
       track({ kind: 'link', from: port, start: at, at: toWorld(view.camera, at), target: null, zone: 'reference' })
       return
@@ -455,7 +458,7 @@ export function usePointerGestures(input: Gestures) {
       else if (!g.target) void act.disconnect(store, g.rewire)
     } else if (g.kind === 'link') {
       const at = local(e)
-      if (g.target) void act.connect(store, g.from, g.target, g.zone)
+      if (g.target) input.connect(g.from, g.target, g.zone)
       else if (Math.hypot(at.x - g.start.x, at.y - g.start.y) > 24) {
         // Let go on empty canvas: a new picture there, its ports where the line ends, fed by this one.
         const world = toWorld(view.camera, at)

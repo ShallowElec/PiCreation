@@ -3,6 +3,7 @@
  * it (leaves the field, lets go of the slider), so one edit is one undo step.
  */
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { ChevronDown } from '../icons'
 import { isEnter } from '../keys'
 import { place, Popover, type Box, type Placement, type Size } from '../popover'
 import { Chip as Tag } from '../ui/labels'
@@ -226,8 +227,9 @@ export function besideBar(chip: Box, bar: Box, menu: Size, screen: Size): Placem
 }
 
 /**
- * A chip that shows a setting and opens a small menu to change it, below it, or above when there is more room there.
- * The menu closes on a pick, a click elsewhere or Escape. `title` shows as the app's tip and is read out as its
+ * A chip that shows a setting and opens a small menu to change it, below it, or above when there is more room there;
+ * its ⌄ says it opens one, which a static chip (`ui/labels`) has not. The menu closes on a pick, a click elsewhere or
+ * Escape. `title` shows as the app's tip and is read out as its
  * description; `name` names a chip whose label is an icon. `warn` marks a setting that keeps the recipe from running;
  * `wide` gives the menu room for rows of details, and opens it where it covers none of the bar's rows (`besideBar`).
  * `menuClass` styles a menu that needs more than the others: it opens in the top layer, away from the chip's styles.
@@ -271,6 +273,9 @@ export function Chip({
         onClick={() => setOpen(!open)}
       >
         {label}
+        <span className="chip-chevron">
+          <ChevronDown />
+        </span>
       </button>
       {open && (
         <Popover
@@ -392,7 +397,7 @@ export const NameChip = ({ name, chip }: { name: string; chip: string | undefine
   </span>
 )
 
-/** One choice in a chip's menu, with `title` as its tip, read out as its description. */
+/** One choice in a chip's menu, with `title` as its tip, read out as its description, and ✓ on the one picked. */
 export function MenuItem({
   picked,
   onPick,
@@ -407,6 +412,11 @@ export function MenuItem({
   return (
     <button className="menu-item" role="menuitemradio" aria-checked={picked} aria-description={title} data-tip={title} onClick={onPick}>
       {children}
+      {picked && (
+        <span className="menu-check" aria-hidden="true">
+          ✓
+        </span>
+      )}
     </button>
   )
 }

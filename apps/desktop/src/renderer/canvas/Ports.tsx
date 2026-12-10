@@ -6,7 +6,7 @@ import { modelBlocker, PROMPT, socketsFor, type Socket } from '@picreation/kerne
 import type { MediaKind } from '@picreation/plugin-api'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { useCallback, useLayoutEffect, useRef, useSyncExternalStore, type CSSProperties } from 'react'
-import { Link, Models, Pick, Plus, Unlink } from '../icons'
+import { Crosshair, Link, Models, Plus, Unlink } from '../icons'
 import { useStore, type Store } from '../store'
 import { inside } from './AddPanel'
 import { toScreen, type Point, type Rect } from './camera'
@@ -246,7 +246,7 @@ export function PortPopover({
                 data-tip={pickWhy ?? undefined}
                 onClick={pickWhy ? undefined : pick}
               >
-                <Pick />
+                <Crosshair />
                 从画布选
               </button>
             </div>
@@ -264,7 +264,7 @@ export function PortPopover({
 export function PickBanner({ role, cancel }: { role: Socket; cancel(): void }) {
   return (
     <div className="pick-banner" role="status" style={{ '--hue': roleHue[role] } as CSSProperties}>
-      <Pick />
+      <Crosshair />
       <span>
         点选{role === PROMPT ? '一段文本' : '一张图'}连到「{portName[role]}」
       </span>

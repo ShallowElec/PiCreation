@@ -28,7 +28,6 @@ import { api } from '../bridge'
 import {
   Again,
   Alert,
-  ChevronDown,
   Generate,
   Globe,
   Heart,
@@ -322,13 +321,13 @@ export function PlaceChoice({ store, model, tier, close }: { store: Store; model
 
 /**
  * A chip's value, cut short with an ellipsis rather than wrapped, after its icon and, on 模型 and 运行于, before the
- * chevron; the short ones go without, as the design draws them, which leaves them their value's room.
+ * chip's chevron; the short ones go without (canvas2d.css), as the design draws them, which leaves them their value's
+ * room.
  */
 export const Value = ({ icon, children, short }: { icon?: ReactNode; children: ReactNode; short?: boolean }) => (
   <>
     {icon}
-    <span className="card2d-value">{children}</span>
-    {!short && <ChevronDown />}
+    <span className={short ? 'card2d-value short' : 'card2d-value'}>{children}</span>
   </>
 )
 
