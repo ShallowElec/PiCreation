@@ -38,6 +38,11 @@ export interface LibraryState {
   refreshed?: string
   /** Why the last refresh failed; the list shown is then the last one kept. */
   problem?: string
+  /**
+   * Why no engine build listed runs on this machine, in a few words such as 需要 NVIDIA 显卡; the app then offers no
+   * install, and still lists the builds.
+   */
+  unsupported?: string
 }
 
 export interface Library {

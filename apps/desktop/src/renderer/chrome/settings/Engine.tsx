@@ -7,7 +7,7 @@
  */
 import { useCallback, useState, type ClipboardEvent } from 'react'
 import type { ProjectDocument } from '@picreation/core'
-import type { BackendSummary, EnvInfo, GpuState, PluginInfo, UpdatePolicy } from '@picreation/kernel/shared/api'
+import type { BackendSummary, ComponentInfo, EnvInfo, GpuState, PluginInfo, UpdatePolicy } from '@picreation/kernel/shared/api'
 import { gb } from '@picreation/kernel/shared/gpu'
 import { money, readImage, sumCosts } from '@picreation/kernel/shared/image'
 import type { Cost, LibraryItem, LibraryState } from '@picreation/plugin-api'
@@ -263,6 +263,45 @@ const UPDATE_CHOICES: { value: UpdatePolicy; label: string }[] = [
 
 const ENV_TONE: Record<EnvInfo['state'], Tone> = { ready: 'ok', installing: 'info', outdated: 'warn', failed: 'danger', absent: 'neutral' }
 
+/** What a runtime not installed needs, in its chip's tip: 「未安装：需下载 51 MB」, when its size is known. */
+const toDownload = (size: number | undefined) => blockedTip('uninstalled', size ? `需下载 ${bytes(size)}` : undefined)
+
+/** How a Python environment on an engine's card stands, in its chip's tip, as its tone alone does not say it. */
+function envTip(e: EnvInfo): string {
+  switch (e.state) {
+    case 'ready':
+      return '已就绪'
+    case 'absent':
+      return toDownload(e.bytes)
+    case 'installing':
+      return '安装中'
+    case 'outdated':
+      return '可更新'
+    case 'failed':
+      return e.problem ? `安装失败：${e.problem}` : '安装失败'
+  }
+}
+
+/** How a shared runtime on an engine's card stands, in its chip's tip: ready with what it takes on disk, or what it needs. */
+function componentTip(c: ComponentInfo): string {
+  switch (c.state) {
+    case 'system':
+      return '已就绪：本机已安装'
+    case 'installed':
+      return c.disk ? `已就绪：占用 ${bytes(c.disk)}` : '已就绪'
+    case 'update':
+      return `可更新至 ${c.latest}`
+    case 'missing':
+      return toDownload(c.size)
+    case 'downloading':
+      return '下载中'
+    case 'failed':
+      return c.problem ? `安装失败：${c.problem}` : '安装失败'
+    case 'unavailable':
+      return blockedTip('unsupported', c.problem)
+  }
+}
+
 /**
  * A backend that runs on this machine: where it stands, what it runs on, and what to do with it. Opened for its plugin
  * (`wanted`), as from 插件 to fill in where its engine runs, its settings show unfolded.
@@ -292,6 +331,8 @@ function EngineCard({
   const failed = builds.find((i) => i.state === 'failed')
   const offered = builds.find((i) => i.recommended && i.state === 'available') ?? builds.find((i) => i.state === 'available')
   const absentEnvs = envs.filter((e) => e.state === 'absent')
+  // The plugin found that no build of its engine runs on this machine, such as one without an NVIDIA GPU.
+  const unsupported = b.library?.unsupported
   // What 安装 downloads: the build, which asks for its environments as it installs, or else the environments. A part
   // whose plugin does not tell its size, such as ComfyUI's source beside its environment, is left out of the sum.
   const download = [...(offered ? [offered.size] : []), ...absentEnvs.map((e) => e.bytes)].reduce<number>((sum, n) => sum + (n ?? 0), 0)
@@ -317,6 +358,8 @@ function EngineCard({
       {state === 'installing' ? (
         <Installing item={installing} envs={envs} />
       ) : state === 'absent' ? (
+        // A build that does not fit is not one to name as what 安装 would fetch.
+        !unsupported &&
         offered?.note && (
           <span className="engine-chips">
             <Chip tip={offered.tip}>{offered.note}</Chip>
@@ -342,18 +385,24 @@ function EngineCard({
       {(envs.length > 0 || components.length > 0) && (
         <span className="engine-chips">
           {envs.map((e) => (
-            <Chip key={e.id} tone={ENV_TONE[e.state]}>
+            <Chip key={e.id} tone={ENV_TONE[e.state]} tip={envTip(e)}>
               {e.name}
             </Chip>
           ))}
           {components.map((c) => (
-            <Chip key={c.id} tone={c.state === 'failed' || c.state === 'unavailable' ? 'danger' : 'neutral'}>
+            <Chip key={c.id} tone={c.state === 'failed' || c.state === 'unavailable' ? 'danger' : 'neutral'} tip={componentTip(c)}>
               {c.version ? `${c.name} ${c.version}` : c.name}
             </Chip>
           ))}
         </span>
       )}
-      {state === 'absent' && (offered || absentEnvs.length > 0) && (
+      {state === 'absent' && unsupported && (
+        // Greyed where 安装 would be, so the card still says what it lacks; 版本与设置 still lists every build.
+        <Unavailable look="pill primary engine-install" reason="unsupported" why={unsupported}>
+          安装
+        </Unavailable>
+      )}
+      {state === 'absent' && !unsupported && (offered || absentEnvs.length > 0) && (
         // A build asks for its environments as it installs; without builds to offer, the environments are the install.
         <button
           className="pill primary engine-install"

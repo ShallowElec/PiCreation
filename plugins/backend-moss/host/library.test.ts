@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import type { DownloadInfo, DownloadRequest } from '@picreation/plugin-api'
+import type { DownloadInfo, DownloadRequest, GpuDevice } from '@picreation/plugin-api'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MossLibrary, type LibraryHooks } from './library.ts'
 
@@ -65,10 +65,10 @@ beforeEach(async () => {
 afterEach(() => rm(dir, { recursive: true, force: true }))
 
 /**
- * A started library over `dir`, offline, with the files `present` in its model folder and the queue's downloads `list`;
- * `queued` collects the requests it queues, `cancelled` the downloads it calls off.
+ * A started library over `dir`, offline, with the files `present` in its model folder, the queue's downloads `list` and
+ * the machine's GPUs `devices`; `queued` collects the requests it queues, `cancelled` the downloads it calls off.
  */
-async function started(present: string[] = [], list: Partial<DownloadInfo>[] = []) {
+async function started(present: string[] = [], list: Partial<DownloadInfo>[] = [], devices: GpuDevice[] = []) {
   const models = join(dir, 'models')
   for (const file of present) {
     await mkdir(dirname(join(models, file)), { recursive: true })
@@ -84,7 +84,7 @@ async function started(present: string[] = [], list: Partial<DownloadInfo>[] = [
       enqueue: (request: DownloadRequest) => (queued.push(request), Promise.resolve(`d${queued.length}`)),
     },
     models: { dir: models, onChange: () => () => {} },
-    gpu: { devices: () => Promise.resolve([]) },
+    gpu: { devices: () => Promise.resolve(devices) },
     net: { fetch: () => Promise.reject(new Error('offline')) },
     log: () => {},
   } as unknown as LibraryHooks
@@ -173,6 +173,23 @@ describe('the moss library', () => {
     await library.refresh()
     expect(library.state().problem).toBe('模型列表更新失败，引擎版本列表更新失败，显示的是上次保存的')
     expect(levels.filter((l) => l !== 'info')).toEqual([])
+  })
+
+  it.each<[string, GpuDevice[], string]>([
+    ['without an NVIDIA GPU', [], '需要 NVIDIA 显卡'],
+    [
+      'whose NVIDIA GPU is older than any build runs on',
+      [{ index: 0, name: 'GTX 1080', vendor: 'nvidia', totalBytes: 8e9, driver: '580.95.05', computeCapability: '6.1' }],
+      '需要较新的 NVIDIA 显卡和驱动',
+    ],
+    [
+      'whose NVIDIA driver is too old to report the compute capability',
+      [{ index: 0, name: 'GTX 780', vendor: 'nvidia', totalBytes: 3e9, driver: '470.256.02' }],
+      '需要较新的 NVIDIA 显卡和驱动',
+    ],
+  ])('says no engine build runs on a machine %s, so the app offers none to install', async (_, devices, why) => {
+    const { library } = await started([], [], devices)
+    await vi.waitFor(() => expect(library.state().unsupported).toBe(why))
   })
 
   it('puts each download of an item in a group of its own, as cancelling one deletes what its group finished', async () => {

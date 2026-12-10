@@ -102,6 +102,23 @@ function causesOf(error: unknown): string[] {
 }
 const unsupported = (target: string, method: string) => new Error(`${target} 不支持 ${method}`)
 
+/**
+ * A backend's methods whose failure the page shows where the person acted, as a platform card shows what its key check
+ * and balance found: their lines are notes, which the count of new problems in the log leaves out.
+ */
+const SHOWN_FAILURES: ReadonlySet<string> = new Set(['checkKey', 'balance'])
+
+/** A backend's calls as the log names them; another target's by its own name and the method's. */
+const BACKEND_CALLS: Readonly<Record<string, string>> = {
+  checkKey: '检查密钥',
+  balance: '查询余额',
+  check: '检查参数',
+  describe: '读取请求',
+  generate: '生成',
+  resume: '继续生成',
+}
+const callWords = (target: string, method: string) => (target.startsWith('backend:') && BACKEND_CALLS[method]) || `${target} 的 ${method} `
+
 /** The `call` of a facade call made now: the invoke being answered, if any. */
 const during = () => {
   const call = answering.getStore()
@@ -544,8 +561,10 @@ async function invoke({ call, target, method, args }: Extract<KernelMessage, { t
   } catch (error) {
     // The result carries only the message, which is for the person; the system's words under it are for the log.
     const causes = causesOf(error)
-    if (causes.length > 0)
-      send({ type: 'log', level: 'warn', message: `${target} ${method} failed: ${messageOf(error)} (${causes.join(': ')})` })
+    if (causes.length > 0) {
+      const level = target.startsWith('backend:') && SHOWN_FAILURES.has(method) ? 'info' : 'warn'
+      send({ type: 'log', level, message: `${callWords(target, method)}失败：${messageOf(error)}（${causes.join(': ')}）` })
+    }
     send({ type: 'result', call, ok: false, error: messageOf(error), ...detailsOf(error) })
   } finally {
     calls.delete(call)

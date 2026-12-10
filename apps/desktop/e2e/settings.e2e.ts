@@ -380,3 +380,29 @@ test('an engine’s card opens its log, and a platform’s card takes a key once
     await app.close()
   }
 })
+
+test('a platform that cannot be reached keeps its card in the grid with 未连接, over nothing else on the page', async () => {
+  const app = await launch(undefined, { PICREATION_PLUGIN_DIRS: fileURLToPath(new URL('fixtures/platforms', import.meta.url)) })
+  try {
+    const window = await app.firstWindow()
+    await window.getByRole('button', { name: '页面' }).click()
+    await window
+      .locator('.unfold')
+      .getByRole('button', { name: /^引擎与平台/ })
+      .click()
+    const place = window.getByRole('region', { name: '引擎与平台' })
+    const platform = place.locator('.engine-card', { hasText: '测试平台' })
+    const key = platform.getByLabel('API 密钥')
+    await key.fill('offline-0123456789')
+    await key.press('Enter')
+    await expect(platform.locator('.ui-status')).toHaveText('未连接')
+    await expect(platform).toHaveCSS('position', 'static')
+    const card = await platform.boundingBox()
+    const grid = await place.locator('.engine-grid', { has: window.locator('.engine-card', { hasText: '测试平台' }) }).boundingBox()
+    expect(card && grid && card.y >= grid.y && card.y + card.height <= grid.y + grid.height + 1).toBe(true)
+    // An engine's button stays the one a click lands on.
+    await place.locator('.engine-card', { hasText: '演示引擎' }).getByRole('button', { name: '日志', exact: true }).click({ timeout: 5000 })
+  } finally {
+    await app.close()
+  }
+})

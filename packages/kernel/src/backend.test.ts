@@ -637,6 +637,16 @@ describe('Backends', () => {
       expect(await backends.checkKey('cloud', OWNER)).toEqual(check)
     })
 
+    it('asks the platform once for checks of one key made at the same time, as a page that saved it and the kernel do', async () => {
+      const { backends, calls } = setup(
+        async () => null,
+        () => Promise.reject(new Error(OFFLINE)),
+      )
+      const checks = await Promise.all([backends.checkKey('cloud', OWNER), backends.checkKey('cloud', OWNER)])
+      expect(calls.checkKey).toHaveBeenCalledTimes(1)
+      expect(checks).toEqual([checks[0], checks[0]])
+    })
+
     // A key with characters an address encodes, so the masked forms differ from the key as typed.
     const KEY = 'sk-first/0123+456789'
     it.each([
