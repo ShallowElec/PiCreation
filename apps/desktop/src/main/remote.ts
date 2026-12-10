@@ -105,7 +105,8 @@ export function security(admin: Admin, window: () => BrowserWindow | null, appIm
     const now = await admin('lanShare.get')
     if (change.enabled && !now.enabled) {
       const detail = [
-        `同一网络中的设备可以通过这台电脑的 ${now.port} 端口打开分享链接。打开链接的人只能看到链接里的图片并标记喜欢，无法访问画布和项目的其他内容。`,
+        // No port: the stored one may be taken, and the listener then opens on the next free one, which the card shows.
+        '同一网络中的设备可以通过局域网打开分享链接。打开链接的人只能看到链接里的图片并标记喜欢，无法访问画布和项目的其他内容。',
         '连接未加密，同一网络中的其他人可能看到分享的图片。撤销链接或关闭此项后立即失效。',
       ].join('\n\n')
       if (!(await confirm('允许局域网打开分享链接？', detail, '开启'))) return now

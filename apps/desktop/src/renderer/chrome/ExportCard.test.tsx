@@ -37,6 +37,13 @@ async function shareCard({ shell, owner, nodes = {} }: { shell?: object; owner?:
   vi.stubGlobal('DOMRect', class {})
   vi.stubGlobal('requestAnimationFrame', () => 0)
   vi.stubGlobal('cancelAnimationFrame', nothing)
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe = nothing
+      disconnect = nothing
+    },
+  )
   vi.stubGlobal('navigator', { platform: 'Linux', clipboard: { writeText } })
   const [{ DeliveryHost, openShares }, { Finder }, { Store }, { api }, { mount }] = await Promise.all([
     import('./ExportCard'),
@@ -139,14 +146,16 @@ it.each([
   expect(page.text()).toContain('撤销后链接立即失效')
 })
 
+/** Picture `id`, named `name`, imported. */
+const picture = (id: string, name: string) => ({
+  id,
+  type: IMAGE,
+  position: { x: 0, y: 0 },
+  params: { name, recipe: null, results: [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 3 }], current: 0, size: 320 },
+})
+
 it('the settings search opens the share card for the picture selected on the canvas, as ⋯ › 分享链接 does', async () => {
-  const picture = {
-    id: 'a',
-    type: IMAGE,
-    position: { x: 0, y: 0 },
-    params: { name: '灯塔', recipe: null, results: [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 3 }], current: 0, size: 320 },
-  }
-  const { page, store } = await shareCard({ nodes: { a: picture } })
+  const { page, store } = await shareCard({ nodes: { a: picture('a', '灯塔') } })
   store.set({ selected: new Set(['a']) })
   await page.type('搜索设置', '分享')
   await page.click('分享链接导出')
@@ -189,4 +198,28 @@ it('says the sheet preview failed when it could not be made, rather than that it
     vi.useRealTimers()
   }
   expect([card.page.text().includes('预览生成失败'), card.page.text().includes('正在生成预览')]).toEqual([true, false])
+})
+
+it.each([
+  ['one picture by its name', [{ node: 'a' }], '灯塔'],
+  ['several by their project’s', [{ node: 'a' }, { node: 'b' }], '海边'],
+])('titles the link to %s', async (_, picks, title) => {
+  const { page, store } = await shareCard({ nodes: { a: picture('a', '灯塔'), b: picture('b', '港口') } })
+  const { openDelivery } = await import('./ExportCard')
+  await page.settle(() => openDelivery(store, 'share', { picks }))
+  const create = vi.spyOn((await import('../bridge')).api, 'createShare').mockReturnValue(new Promise(() => undefined))
+  await page.click('创建链接')
+  expect(create).toHaveBeenCalledWith(picks, title)
+})
+
+it.each([
+  ['beside an inspector at the right', { x: 1220, y: 0, w: 380, h: 1000 }, { x: 1300, y: 500, w: 32, h: 32 }],
+  ['above a sheet along the bottom', { x: 0, y: 700, w: 1600, h: 300 }, { x: 800, y: 960, w: 0, h: 0 }],
+])('places a card clear of the inspector: %s', async (_, panel, from) => {
+  const { placeCard } = await import('./ExportCard')
+  const { intersects } = await import('@picreation/kernel/shared/layout')
+  const size = { w: 510, h: 480 }
+  const { at } = placeCard(from, size, { w: 1600, h: 1000 }, panel, 16)
+  const top = 'top' in at ? at.top : 1000 - at.bottom - size.h
+  expect(intersects({ x: at.left, y: top, ...size }, panel)).toBe(false)
 })

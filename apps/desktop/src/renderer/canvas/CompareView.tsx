@@ -223,24 +223,27 @@ export function CompareView({ store, ids, from, viewport, onClose }: Props) {
               )}
             </div>
             <div className="compare-label" style={{ left: rect.x, top: rect.y + rect.h + 14, width: rect.w }}>
-              <span>{s.name}</span>
-              {s.model && (
-                <Chip icon={<Models />} tip={s.model}>
-                  <span className="compare-model">{s.model}</span>
-                </Chip>
-              )}
-              {s.tier && <Chip>{s.tier}</Chip>}
-              {s.by && <Chip icon={s.by.machine ? <Machine /> : s.by.cloud ? <Globe /> : <Monitor />}>{s.by.name}</Chip>}
-              {i > 0 && <DiffChips store={store} doc={doc} then={s.made} now={shown[0]?.made} />}
-              {mayEdit && (
-                <IconButton small label={s.liked ? '取消喜欢 L' : '喜欢 L'} onClick={() => void act.like(store, [s.id], !s.liked)}>
-                  <Heart filled={s.liked} />
-                </IconButton>
-              )}
-              <button className="compare-focus" onClick={() => close(s.id)}>
-                聚焦
-                <kbd>↵</kbd>
-              </button>
+              <div className="compare-line">
+                <span className="compare-name">{s.name}</span>
+                {s.model && (
+                  <Chip icon={<Models />} tip={s.model}>
+                    <span className="compare-model">{s.model}</span>
+                  </Chip>
+                )}
+                {s.tier && <Chip>{s.tier}</Chip>}
+                {s.by && <Chip icon={s.by.machine ? <Machine /> : s.by.cloud ? <Globe /> : <Monitor />}>{s.by.name}</Chip>}
+                {mayEdit && (
+                  <IconButton small label={s.liked ? '取消喜欢 L' : '喜欢 L'} onClick={() => void act.like(store, [s.id], !s.liked)}>
+                    <Heart filled={s.liked} />
+                  </IconButton>
+                )}
+                <button className="compare-focus" onClick={() => close(s.id)}>
+                  聚焦
+                  <kbd>↵</kbd>
+                </button>
+              </div>
+              {/* The first's row is empty, and there, so every caption's facts and differences sit at one height. */}
+              <div className="compare-diffs">{i > 0 && <DiffChips store={store} doc={doc} then={s.made} now={shown[0]?.made} />}</div>
             </div>
           </div>
         )

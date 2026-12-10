@@ -139,9 +139,16 @@ it.each<[string, string, string, NodeJS.Platform, boolean, string | null]>([
   ['not loopback', 'lo', '127.0.0.1', 'linux', false, null],
   ['not IPv6 where only IPv4 is served', 'wlan0', '2001:db8::5', 'linux', false, null],
   ['not a link-local IPv6 address', 'wlan0', 'fe80::1', 'linux', true, null],
+  ['not the benchmark range a proxy’s TUN takes', 'Meta', '198.18.0.1', 'linux', false, null],
+  ['not the top of the benchmark range', 'utun5', '198.19.255.1', 'darwin', false, null],
 ])('lists the addresses others reach, named by network: %s', (_, name, address, platform, ipv6, network) => {
   const table = { [name]: [info(address, name === 'lo')] }
   expect(networkAddresses(table, ipv6, platform)).toEqual(network ? [{ address, network }] : [])
+})
+
+it.each(['Meta', 'Clash', 'utun3', 'wg0'])('lists a tunnel’s address after the network’s: %s', (tunnel) => {
+  const table = { [tunnel]: [info('172.19.0.1')], en0: [info('192.168.1.10')] }
+  expect(networkAddresses(table, false, 'darwin').map((a) => a.address)).toEqual(['192.168.1.10', '172.19.0.1'])
 })
 
 it('refuses a port it cannot listen on and keeps serving the old one', async () => {

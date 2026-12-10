@@ -62,7 +62,7 @@ export interface ExportMeta {
   recipe: ExportRecipe | null
   /** The seed it was made with, which the recipe leaves open when it draws a new one each run. */
   seed?: number
-  /** The model's name as the backend gives it. */
+  /** The model's name as the app shows it: as a backend, the model library or the recipe names it. */
   modelName?: string
   /** The settings of the edit steps it went through, as in a recipe file. */
   edits: unknown[]

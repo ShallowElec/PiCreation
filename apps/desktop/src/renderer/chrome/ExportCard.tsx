@@ -24,7 +24,9 @@ import { thumbUrl } from '@picreation/kernel/shared/api'
 import { kindOf, readImage } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { api } from '../bridge'
+import type { Rect } from '../canvas/camera'
 import { Choice, NumberField, Slider } from '../canvas/controls'
+import { clearOfPanel } from '../canvas/geometry'
 import { CancelButton, Copy, Heart, IconButton, Revoke } from '../icons'
 import { dateTime } from '../labels'
 import { holdModal, ownsKeys } from '../modal'
@@ -114,6 +116,31 @@ const EDGE = 16
 
 const TITLES: Record<DeliveryKind, string> = { export: '导出图片', sheet: '拼图', share: '分享链接' }
 
+/** Where a card goes: `left`, its top or its bottom (from the window's bottom edge), and how tall it may grow. */
+export type Placement = { left: number; maxHeight: number } & ({ top: number } | { bottom: number })
+
+/**
+ * Where a card of `size` goes for button `from` in a `view` window, `side` px in from its sides: within the room left
+ * clear of the inspector `panel`, if one is open, beside the button, above it when there is room (growing upwards),
+ * else below. `room` is that room, which the card keeps to as it grows.
+ */
+export function placeCard(
+  from: Rect,
+  size: { w: number; h: number },
+  view: { w: number; h: number },
+  panel: Rect | null,
+  side: number,
+): { at: Placement; room: Rect } {
+  const room = clearOfPanel(view, { left: side, top: EDGE, right: side, bottom: EDGE, gap: GAP }, panel)
+  const left = Math.max(room.x, Math.min(from.x + from.w / 2 - size.w / 2, room.x + room.w - size.w))
+  const floor = room.y + room.h
+  // A button under the room, as the bottom of the window is under a sheet, has the card rest on the room's floor.
+  const above = Math.min(from.y - GAP, floor)
+  if (above - size.h >= room.y) return { at: { left, bottom: view.h - above, maxHeight: above - room.y }, room }
+  const top = Math.max(room.y, Math.min(from.y + from.h + GAP, floor - size.h))
+  return { at: { left, top, maxHeight: floor - top }, room }
+}
+
 function DeliveryCard({ store, request, onClose }: { store: Store; request: Request; onClose(): void }) {
   const card = useRef<HTMLDivElement>(null)
   const scrim = useRef<HTMLDivElement>(null)
@@ -134,26 +161,33 @@ function DeliveryCard({ store, request, onClose }: { store: Store; request: Requ
   }
   useEffect(() => () => cancelAnimationFrame(shedding.current), [])
 
-  // Placed beside the button, above it when there is room (growing upwards), else below; then unfolded out of it.
+  // The room the card was placed in, clear of the inspector, which it keeps to as it grows.
+  const room = useRef<Rect | null>(null)
+
+  // Placed beside the button, clear of the inspector, above it when there is room (growing upwards), else below; then
+  // unfolded out of it.
   useLayoutEffect(() => {
     const el = card.current
     if (!el) return
     const from = request.from ?? new DOMRect(innerWidth / 2, innerHeight - 40, 0, 0)
     const { width, height } = el.getBoundingClientRect()
-    // A phone's card is as wide as the screen (shell.css), edge to edge.
-    const side = isNarrow() ? 0 : EDGE
-    const left = Math.min(Math.max(side, from.x + from.width / 2 - width / 2), innerWidth - width - side)
+    // The inspector, open or folded to its tab; the canvas under the card is the only one on the page.
+    const panel = document.querySelectorAll<HTMLElement>('.inspector, .inspector-tab')[0]?.getBoundingClientRect()
+    const placed = placeCard(
+      { x: from.x, y: from.y, w: from.width, h: from.height },
+      { w: width, h: height },
+      { w: innerWidth, h: innerHeight },
+      panel ? { x: panel.x, y: panel.y, w: panel.width, h: panel.height } : null,
+      // A phone's card is as wide as the screen (shell.css), edge to edge.
+      isNarrow() ? 0 : EDGE,
+    )
+    room.current = placed.room
     // Kept to the room it is placed in, so what shows once loaded, as the share card's links, scrolls inside the card
     // rather than past the window's edge.
-    if (from.top - GAP - height >= EDGE) {
-      el.style.bottom = `${innerHeight - from.top + GAP}px`
-      el.style.maxHeight = `${from.top - GAP - EDGE}px`
-    } else {
-      const top = Math.min(from.bottom + GAP, innerHeight - height - EDGE)
-      el.style.top = `${top}px`
-      el.style.maxHeight = `${innerHeight - top - EDGE}px`
-    }
-    el.style.left = `${left}px`
+    if ('top' in placed.at) el.style.top = `${placed.at.top}px`
+    else el.style.bottom = `${placed.at.bottom}px`
+    el.style.maxHeight = `${placed.at.maxHeight}px`
+    el.style.left = `${placed.at.left}px`
     const box = el.getBoundingClientRect()
     const folded = {
       transform: `translate(${from.x + from.width / 2 - box.x - box.width / 2}px, ${from.y + from.height / 2 - box.y - box.height / 2}px) scale(0.05)`,
@@ -170,12 +204,31 @@ function DeliveryCard({ store, request, onClose }: { store: Store; request: Requ
   // at its top from then on, it grows downward.
   const pin = () => {
     const el = card.current
-    if (!el?.style.bottom) return
+    if (!el?.style.bottom || !room.current) return
     const top = innerHeight - parseFloat(el.style.bottom) - el.offsetHeight
     el.style.bottom = ''
     el.style.top = `${top}px`
-    el.style.maxHeight = `${innerHeight - top - EDGE}px`
+    el.style.maxHeight = `${room.current.y + room.current.h - top}px`
   }
+
+  // Held at its top, a card that grows past the room's floor, as the export card under 自定义 its 命名规则, moves up
+  // as far as the room allows, so it shows whole rather than scrolling within itself.
+  useEffect(() => {
+    const el = card.current
+    if (!el) return
+    const watch = new ResizeObserver(() => {
+      const r = room.current
+      if (!el.style.top || !r) return
+      const top = parseFloat(el.style.top)
+      const raised = Math.max(r.y, Math.min(top, r.y + r.h - el.scrollHeight))
+      if (raised === top) return
+      el.style.top = `${raised}px`
+      el.style.maxHeight = `${r.y + r.h - raised}px`
+    })
+    // The card's own size stops at its height limit; what it holds keeps growing.
+    for (const part of el.children) watch.observe(part)
+    return () => watch.disconnect()
+  }, [])
 
   const fold = () => {
     if (closing) return
@@ -610,7 +663,10 @@ export async function copyLink(url: string, field?: HTMLInputElement | null): Pr
  */
 function SharePane({ store, picks }: { store: Store; picks: PicturePick[] }) {
   const owner = useStore(store, (s) => s.project.owner)
-  const [title, setTitle] = useState(store.state.project.name)
+  // One picture's link is about that picture: it is titled by it, as several pictures' by their project.
+  const [title, setTitle] = useState(
+    () => (picks.length === 1 && picks[0] && readImage(store.state.doc.nodes[picks[0].node])?.name) || store.state.project.name,
+  )
   const [share, setShare] = useState<ShareInfo | null>(null)
   const [busy, setBusy] = useState(false)
   const link = useRef<HTMLInputElement>(null)
@@ -752,11 +808,11 @@ function ShareLinks({ origin }: { origin: string }) {
                 </IconButton>
                 {revoking === s.id ? (
                   <>
-                    <button className="link" onClick={() => setRevoking(null)}>
-                      取消
-                    </button>
                     <button className="link bad" onClick={() => void api.revokeShare(s.id).catch(act.failed)}>
                       确认撤销
+                    </button>
+                    <button className="link quiet-link" onClick={() => setRevoking(null)}>
+                      取消
                     </button>
                   </>
                 ) : (

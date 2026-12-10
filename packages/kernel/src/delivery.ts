@@ -42,7 +42,7 @@ export interface Picture {
   /** How it was made; null for an imported picture. */
   recipe: Recipe | null
   seed?: number
-  /** The model's name as the backend gives it, when it knows the model. */
+  /** The model's name as people read it (`modelTitle`); none for an imported picture. */
   modelName?: string
   /** The edit steps it went through, without the files their settings name. */
   edits: StepCallRecord[]
@@ -62,7 +62,7 @@ export async function resolvePictures(
   doc: ProjectDocument,
   picks: PicturePick[],
   assetPath: (asset: string) => string | null,
-  models: { id: string; name: string }[],
+  modelName: (recipe: Recipe) => string,
   files: (kind: string) => readonly string[],
 ): Promise<Picture[]> {
   const found: Picture[] = []
@@ -80,7 +80,6 @@ export async function resolvePictures(
     )
     if (!there) throw new Error(`「${p.name}」的图片文件不在项目文件夹里`)
     const recipe = result?.made?.recipe ?? p.recipe
-    const modelName = recipe && models.find((m) => m.id === recipe.model)?.name
     const poster = 'poster' in file && file.poster ? assetPath(file.poster) : null
     // What it shows went through the steps that are on, up to the first one out of date; a candidate went through none.
     const edits: StepCallRecord[] = []
@@ -100,7 +99,7 @@ export async function resolvePictures(
       height: file.height,
       recipe,
       ...(result?.made ? { seed: result.made.seed } : {}),
-      ...(modelName ? { modelName } : {}),
+      ...(recipe ? { modelName: modelName(recipe) } : {}),
       edits,
       ...(result?.made?.provenance ? { provenance: result.made.provenance } : {}),
     })
@@ -259,7 +258,7 @@ const APART = '\u3000'
 const sheetLine = (p: Picture) =>
   p.recipe
     ? [
-        p.modelName ?? p.recipe.model,
+        p.modelName,
         p.kind === 'image' ? `${p.recipe.steps} 步` : `${p.kind === 'video' ? '视频' : '声音'} ${Math.round(p.duration ?? 0)} 秒`,
         p.seed === undefined ? '' : `种子 ${p.seed}`,
       ]

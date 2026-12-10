@@ -11,7 +11,7 @@ import { assetUrl, thumbUrl } from '@picreation/kernel/shared/api'
 import { kindOf, shownResult, stillOf, type ImageParams } from '@picreation/kernel/shared/image'
 import { steppedWidth } from '@picreation/kernel/shared/thumbs'
 import { FocusBack } from '../chrome/TopClusters'
-import { ArrowBack, ArrowForward, Export, Grid, Heart, IconButton, LikedOnly } from '../icons'
+import { ArrowBack, ArrowForward, Check, Export, Grid, Heart, IconButton, LikedOnly } from '../icons'
 import { duration } from '../motion'
 import { useKeyOf } from '../registry'
 import { sparkleOutline } from '../sparkle'
@@ -280,6 +280,9 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
   }, [review.leaving])
 
   const shownLiked = !!(current && pictures(current.node)?.results[current.result]?.liked)
+  const picks = pickable(review, pictures)
+  // The result its picture already shows is a state to read, not a button that does nothing.
+  const isCurrent = !!current && pictures(current.node)?.current === current.result
   const one = !review.grid ? entries[0] : undefined
   const at = current ? shown.findIndex((i) => keyOf(i) === keyOf(current)) + 1 : 0
   // The footer names the result the keys are on: the one shown, or in the grid the one marked.
@@ -384,9 +387,12 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
           >
             <Export />
           </TextButton>
-          {mayEdit && (
-            <TextButton label="设为当前" keys={key('reviewPick')} primary disabled={!pickable(review, pictures)} onClick={commands.pick} />
-          )}
+          {mayEdit &&
+            (isCurrent ? (
+              <Chip icon={<Check />}>当前</Chip>
+            ) : (
+              <TextButton label="设为当前" keys={key('reviewPick')} primary disabled={!picks} onClick={commands.pick} />
+            ))}
           <hr />
           <IconButton label={`只看喜欢的 ${key('reviewLikedOnly')}`} pressed={review.likedOnly} onClick={commands.likedOnly}>
             <LikedOnly filled={review.likedOnly} />
@@ -399,7 +405,7 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
           className="review-hint"
           keys={[
             [`${key('reviewPrevious')} ${key('reviewNext')}`, '切换'],
-            ...(mayEdit ? [[key('reviewPick'), '设为当前'] as const] : []),
+            ...(mayEdit && picks ? [[key('reviewPick'), '设为当前'] as const] : []),
             [key('escape'), `回到${back}`],
           ]}
         />
