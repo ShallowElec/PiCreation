@@ -5569,11 +5569,15 @@ input.frame-name {
   gap: 16px;
 }
 
-/* What a run of the step makes, who runs it and what it costs, each under its name. */
+/*
+ * What a run of the step makes, who runs it and what it costs, each under its name. A row of them tall even before the
+ * step's check says them, so what is below does not move as they come in.
+ */
 .step-facts {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 18px;
+  min-height: 40px;
 }
 
 .step-body .quiet {
@@ -5593,14 +5597,48 @@ input.frame-name {
   font-size: 12.5px;
 }
 
+/* A row of chips, such as an extension's presets. */
+.step-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* A field's name with a chip at its end, such as a crop's 比例 and 重置. */
+.step-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* A chip on a row of its own, such as a trim's 重置, is as wide as its word. */
+.step-body > .chip {
+  align-self: flex-start;
+}
+
 .pad-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px 14px;
 }
 
+/* A number and its unit after it. Only the unit is quiet: the number inherits the wrapper's colour and size. */
+.step-unit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.step-unit-suffix {
+  color: var(--sr-t3);
+  font-size: 12px;
+}
+
 .pad-grid input.number {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   box-sizing: border-box;
 }
 
@@ -5637,6 +5675,11 @@ input.frame-name {
 .step-foot .chip[aria-disabled='true'] {
   opacity: 0.45;
   cursor: default;
+}
+
+/* A run on the step, in its status's place: how far it has got, before its stop button. */
+.step-foot .ui-meter {
+  flex: 1;
 }
 
 /* The tools, on the picture in world units. */
@@ -5910,20 +5953,21 @@ input.frame-name {
   transform: translate(-50%, calc(-100% - 10px));
 }
 
+/* A border's readout, moved in by `--pull-x` and `--pull-y` (EditLayer.tsx `pullInside`) where it would leave the room. */
 .edit-value.left {
-  transform: translate(calc(-100% - 12px), -50%);
+  transform: translate(calc(-100% - 12px + var(--pull-x, 0px)), calc(-50% + var(--pull-y, 0px)));
 }
 
 .edit-value.right {
-  transform: translate(12px, -50%);
+  transform: translate(calc(12px + var(--pull-x, 0px)), calc(-50% + var(--pull-y, 0px)));
 }
 
 .edit-value.top {
-  transform: translate(-50%, calc(-100% - 12px));
+  transform: translate(calc(-50% + var(--pull-x, 0px)), calc(-100% - 12px + var(--pull-y, 0px)));
 }
 
 .edit-value.bottom {
-  transform: translate(-50%, 12px);
+  transform: translate(calc(-50% + var(--pull-x, 0px)), calc(12px + var(--pull-y, 0px)));
 }
 
 .edit-value.trim {
@@ -6388,27 +6432,45 @@ p.offline button {
 }
 
 /*
- * Every line as tall as its buttons, so the first lines of all the captions, which start at one top, read as one row
- * whether a caption's heart sits on its first line or wraps below.
+ * Two rows under each picture's left edge: its name and facts on one line, then what differs from the first. Both rows
+ * are as tall as their buttons in every caption, the first's empty second row too, so all the captions line up.
  */
 .compare-label {
   position: absolute;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 6px 10px;
+  flex-direction: column;
+  gap: 6px;
   line-height: 26px;
   font-size: 13.5px;
   color: var(--sr-t2);
   transition: opacity var(--sr-medium);
 }
 
-/* A long model name is cut to the caption's width; its tip has it whole. */
+.compare-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.compare-diffs {
+  display: flex;
+  align-items: center;
+  min-height: 26px;
+}
+
+/* A long name or model name is cut to the caption's width; the model's tip has it whole. */
+.compare-name,
 .compare-label .ui-chip {
   flex-shrink: 1;
   min-width: 0;
   max-width: 100%;
+}
+
+.compare-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .compare-model {
@@ -7312,12 +7374,20 @@ button.first-run-row {
   align-self: flex-start;
 }
 
+/*
+ * Held at the foot of the card while what is above it scrolls, so its buttons never scroll away; over the card's bottom
+ * padding, in the card's colour, so nothing scrolls by under them.
+ */
 .deliver-actions {
+  position: sticky;
+  bottom: -18px;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 20px;
-  padding-top: 16px;
+  margin-bottom: -18px;
+  padding: 16px 0 18px;
+  background: var(--panel);
 }
 
 .deliver-card .link {
@@ -7402,6 +7472,10 @@ button.first-run-row {
 
 .deliver-card .link.bad {
   color: var(--sr-err);
+}
+
+.deliver-card .link.quiet-link {
+  color: var(--sr-t3);
 }
 
 /* A share link's pictures small in a row, each with the likes it got. */

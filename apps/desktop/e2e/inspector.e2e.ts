@@ -175,7 +175,7 @@ test('an edit step’s model menu opens whole beside the step’s settings, and 
     await window.keyboard.press('e')
     await window.locator('.timeline .chip').click()
     await window.getByRole('menuitemradio', { name: '指令编辑' }).click()
-    await window.locator('[data-tip="模型：自动"]').click()
+    await window.locator('[data-tip^="模型：自动"]').click()
     await expect(window.locator('.menu')).toBeVisible()
     expect(await drawnWhole(window)).toBe(true)
     const row = window.locator('.menu .picker-row[aria-label]:not([aria-disabled])').first()

@@ -6,7 +6,7 @@
  * overlay tool its one tool-bound field picks works on the picture itself: the area to redraw (MaskTool.tsx), the edges
  * to drag out, the part to keep.
  */
-import { Fragment, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { stepKind, type MediaKind } from '@picreation/plugin-api'
 import { capabilityVerb, thumbUrl, type BackendInfo, type Contribution, type RunState } from '@picreation/kernel/shared/api'
 import { currentResult, kindOf, money, readImage, shownResult, stillOf, type ImageParams } from '@picreation/kernel/shared/image'
@@ -15,13 +15,15 @@ import * as act from '../actions'
 import { reason } from '../actions/commands'
 import { api } from '../bridge'
 import { FocusBack } from '../chrome/TopClusters'
-import { Back, BeforeAfter, CancelButton, ChevronDown, Eye, IconButton, Models, Off, RunButton, Trash } from '../icons'
+import { Back, BeforeAfter, CancelButton, ChevronDown, Eye, IconButton, Models, Off, RunButton, Stop, Trash } from '../icons'
 import { motionOff } from '../motion'
 import { useEditSteps } from '../registry'
 import { useStore, type RailTool, type Store } from '../store'
 import { Switch } from '../ui/inputs'
 import { BLOCKED, Chip as Badge, Stat } from '../ui/labels'
+import { Meter } from '../ui/meters'
 import type { Rect } from './camera'
+import { cancelLabel } from './CardControls'
 import { Chip, MenuItem } from './controls'
 import { CropFrame, type Crop } from './CropTool'
 import { MissingStep } from './MissingNode'
@@ -419,6 +421,7 @@ function StepOf({ store, id, p, step }: { store: Store; id: string; p: ImagePara
       kind={kinds.get(link.step.kind)}
       link={link}
       runTo={runTo(links, checks, step, run)}
+      running={runningStep(links, run) === step ? run : undefined}
       media={mediaOf(p)}
       check={checks.get(step)}
       problem={problem}
@@ -426,7 +429,7 @@ function StepOf({ store, id, p, step }: { store: Store; id: string; p: ImagePara
       cannotSelect={taskBlocker('segment', backend)}
       failed={failed?.step === step ? failed.message : undefined}
       onChange={(patch) =>
-        setSteps(
+        act.setSteps(
           store,
           id,
           p.steps.map((s) => (s.id === step ? { ...s, ...patch } : s)),
@@ -726,7 +729,7 @@ function Timeline({
     onStep(created.id)
   }
   const change = (sid: string, patch: Partial<Step>) =>
-    setSteps(
+    act.setSteps(
       store,
       id,
       p.steps.map((s) => (s.id === sid ? { ...s, ...patch } : s)),
@@ -839,6 +842,7 @@ function Timeline({
           kind={kinds.get(chosen.step.kind)}
           link={chosen}
           runTo={runTo(links, checks, chosen.step.id, run)}
+          running={running === chosen.step.id ? run : undefined}
           media={media}
           check={checks.get(chosen.step.id)}
           problem={problem}
@@ -874,7 +878,7 @@ function Timeline({
               onDragStart={startDrag(i)}
               shift={cardShift(drag, i)}
               lifted={drag?.from === i && !drag.dropped}
-              onToggle={() => change(l.step.id, { on: !l.step.on })}
+              onToggle={() => void change(l.step.id, { on: !l.step.on })}
               onMove={(by) => move(l.step.id, by)}
               onRemove={() => remove(l.step.id)}
               first={i === 0}
@@ -988,6 +992,23 @@ function StepCard({
   )
 }
 
+/**
+ * Runs picture `id`'s steps up to step `step`, as 运行到这一步 does, once `sending` is in: the change last sent from the
+ * panel, such as the text of a field the press on the button took the focus from, which the run has to read. Greyed
+ * (`blocked`) as the page last checked the steps, they are checked again first, as that change may be what they lacked.
+ */
+async function runUpTo(store: Store, id: string, step: string, blocked: boolean, sending: Promise<void>): Promise<void> {
+  await sending
+  if (blocked) {
+    await store.caughtUp()
+    const checks = new Map((await api.checkSteps(id)).map((c) => [c.id, c]))
+    const p = readImage(store.state.doc.nodes[id])
+    const now = p && runTo(frames(p).links, checks, step, store.state.runs.get(id))
+    if (!now || now.blocked !== undefined) return
+  }
+  await act.runSteps(id, step)
+}
+
 /** The chosen step's settings, above the timeline, with what it would make, who runs it and what that costs. */
 function StepPanel({
   store,
@@ -995,6 +1016,7 @@ function StepPanel({
   kind,
   link,
   runTo,
+  running,
   media,
   check,
   problem,
@@ -1010,6 +1032,8 @@ function StepPanel({
   link: Link & { in?: Frame | undefined }
   /** Why 运行到这一步 cannot run, when it is offered (`runTo`). */
   runTo: { blocked?: string } | undefined
+  /** The picture's run, while it is on this step. */
+  running: RunState | undefined
   /** What the picture is, and so what each of its steps reads. */
   media: 'image' | 'video'
   check: StepCheck | undefined
@@ -1019,11 +1043,15 @@ function StepPanel({
   cannotSelect: string | undefined
   /** Why the picture's run failed on this step, while that is still so (`failedStep`). */
   failed: string | undefined
-  onChange(patch: Partial<Step>): void
+  /** Sends the change; resolves once the kernel has answered. */
+  onChange(patch: Partial<Step>): Promise<void>
   onRemove(): void
 }) {
   const step = link.step
   const blocker = check?.blocker ?? problem
+  const sending = useRef<Promise<void>>(Promise.resolve())
+  // The model field's chooser names the model the step runs on, so the facts do not name it again.
+  const chooser = !!kind && Object.values(kind.data.settings).some((f) => f.type === 'model')
   // What the mask tool is doing on the picture, such as looking for an object, comes before the step's own status.
   const selecting = useMaskTool().status
   const tool = kind && Object.values(kind.data.settings).some((f) => f.type === 'mask') ? selecting : null
@@ -1064,27 +1092,32 @@ function StepPanel({
             check={check}
             models={models}
             cannotSelect={cannotSelect}
-            onChange={(patch) => onChange({ version: kind.data.version, settings: { ...settings, ...patch } as Step['settings'] })}
+            onChange={(patch) => {
+              sending.current = onChange({ version: kind.data.version, settings: { ...settings, ...patch } as Step['settings'] })
+            }}
           />
         ) : (
           <MissingStep store={store} plugin={pluginOf(step.kind)} onRemove={onRemove} />
         )}
-        {(check?.output || !!check?.runs?.length || !!check?.costs.length) && (
+        {/* There before the check says what goes in it, as a row's room, so the foot does not move as it comes in. */}
+        {kind && (
           <div className="step-facts">
-            {check.output && (
+            {check?.output && (
               <Stat label="输出" mono>
                 {check.output.width}×{check.output.height}
               </Stat>
             )}
-            {check.runs?.map((r) => (
+            {check?.runs?.map((r) => (
               <Fragment key={`${r.model}\n${r.backend}`}>
-                <Stat label="模型">
-                  <Badge icon={<Models />}>{r.model}</Badge>
-                </Stat>
+                {!chooser && (
+                  <Stat label="模型">
+                    <Badge icon={<Models />}>{r.model}</Badge>
+                  </Stat>
+                )}
                 <Stat label="运行于">{r.backend}</Stat>
               </Fragment>
             ))}
-            {check.costs.length > 0 && (
+            {!!check?.costs.length && (
               <Stat label="花费" mono>
                 {check.costs.map(money).join(' + ')}
               </Stat>
@@ -1094,19 +1127,34 @@ function StepPanel({
         {check?.note && <p className="quiet">{check.note}</p>}
       </div>
       <div className="step-foot">
-        <span className={`bar-status${(tool ? tool.bad : failed || blocker) ? ' bad' : ''}`}>
-          {tool?.text ?? failed ?? blocker ?? stepWord(link)}
-        </span>
+        {running ? (
+          <>
+            <Meter
+              progress
+              label={running.state === 'running' ? (running.phase ?? '生成中') : '排队中'}
+              value={running.state === 'running' ? running.progress : 0}
+              valueText={running.state === 'running' ? `${Math.round(running.progress * 100)}%` : undefined}
+            />
+            <IconButton small label={cancelLabel(running)} onClick={() => void api.cancel(id)}>
+              <Stop />
+            </IconButton>
+          </>
+        ) : (
+          <span className={`bar-status${(tool ? tool.bad : failed || blocker) ? ' bad' : ''}`}>
+            {tool?.text ?? failed ?? blocker ?? stepWord(link)}
+          </span>
+        )}
         {/*
          * The timeline's run button runs every step that waits; this one stops after this step, as a cloud step costs.
-         * Greyed with aria-disabled, as disabled would keep its tip, which says what to set, from the pointer.
+         * Greyed with aria-disabled, as disabled would keep its tip, which says what to set, from the pointer; and as a
+         * click on it may itself send what it lacked (runUpTo).
          */}
         {runTo && (
           <button
             className="chip"
             aria-disabled={runTo.blocked === undefined ? undefined : 'true'}
             {...(runTo.blocked === undefined ? {} : { 'data-tip': runTo.blocked })}
-            onClick={runTo.blocked === undefined ? () => void act.runSteps(id, step.id) : undefined}
+            onClick={() => void runUpTo(store, id, step.id, runTo.blocked !== undefined, sending.current).catch(act.failed)}
           >
             运行到这一步
           </button>
@@ -1256,6 +1304,40 @@ const padValueAt = (side: keyof Sides, out: number): CSSProperties =>
     bottom: { left: '50%', top: `calc(100% + ${out}px)` },
   })[side]
 
+/** A box on screen, in px, by its edges, as `getBoundingClientRect` gives it. */
+interface Edges {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
+/** How near, in px, a readout comes to the edge of the room it is kept in. */
+const READOUT_GAP = 8
+
+/**
+ * How far, in px, a readout drawn at `box` moves to stay inside `room`, `READOUT_GAP` in from its edges: one wider or
+ * taller than the room keeps its left or top edge in.
+ */
+export function pullInside(box: Edges, room: Edges): { x: number; y: number } {
+  const along = (from: number, to: number, min: number, max: number) => {
+    const back = Math.min(0, max - READOUT_GAP - to)
+    return Math.max(back, min + READOUT_GAP - from)
+  }
+  return { x: along(box.left, box.right, room.left, room.right), y: along(box.top, box.bottom, room.top, room.bottom) }
+}
+
+/**
+ * The room on screen a readout over the edited picture stays in: the window, left of the panel the step's settings are
+ * in (the inspector, or the panel over the timeline), and above the timeline.
+ */
+function readoutRoom(): Edges {
+  const panel = document.querySelector('.step-panel')
+  const cover = (panel?.closest('.inspector') ?? panel)?.getBoundingClientRect()
+  const timeline = document.querySelector('.timeline')?.getBoundingClientRect()
+  return { left: 0, top: 0, right: cover?.left ?? innerWidth, bottom: timeline?.top ?? innerHeight }
+}
+
 /** The edges to extend: drag a side out; the area added shows as a frame around the picture, its size beside the handle dragged. */
 function PadHandles({
   style,
@@ -1274,6 +1356,17 @@ function PadHandles({
   useEffect(() => setPad(value), [value])
   /** The side being dragged, whose border reads out beside its handle meanwhile. */
   const [dragged, setDragged] = useState<keyof Sides | null>(null)
+  const readout = useRef<HTMLSpanElement>(null)
+  // A side dragged out under the step's settings or past the window would take its readout out of sight with it.
+  useLayoutEffect(() => {
+    const el = readout.current
+    if (!el) return
+    el.style.setProperty('--pull-x', '0px')
+    el.style.setProperty('--pull-y', '0px')
+    const pull = pullInside(el.getBoundingClientRect(), readoutRoom())
+    el.style.setProperty('--pull-x', `${pull.x}px`)
+    el.style.setProperty('--pull-y', `${pull.y}px`)
+  }, [dragged, pad])
   // World units per picture pixel: the handles move in world units, the pad is kept in pixels.
   const k = rect.w / frame.width
   const drag = (side: keyof Sides) => (e: React.PointerEvent) => {
@@ -1314,7 +1407,7 @@ function PadHandles({
         <span key={side} className={`pad-handle ${side}`} style={{ [side]: outer[side] }} onPointerDown={drag(side)} />
       ))}
       {dragged && (
-        <span className={`edit-value ${dragged}`} style={padValueAt(dragged, pad[dragged] * k)}>
+        <span ref={readout} className={`edit-value ${dragged}`} style={padValueAt(dragged, pad[dragged] * k)}>
           +{pad[dragged]} px
         </span>
       )}

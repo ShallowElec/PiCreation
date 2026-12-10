@@ -192,8 +192,13 @@ test('in the export card, an option that adds a line leaves the control just pre
     const before = (await jpeg.boundingBox())?.y ?? NaN
     await jpeg.click()
     await expect(card.getByText('质量', { exact: true })).toBeVisible()
-    // Within a pixel: the card is held where it is drawn, by its height in whole pixels.
-    expect(Math.abs(((await jpeg.boundingBox())?.y ?? NaN) - before)).toBeLessThan(1)
+    // Within a pixel: the card is held where it is drawn, by its height in whole pixels. A card the line takes past the
+    // window's floor rises only as far as it must to show whole, its foot 16 px above the window's edge.
+    if (Math.abs(((await jpeg.boundingBox())?.y ?? NaN) - before) >= 1) {
+      const shown = await card.boundingBox()
+      const floor = (await page.evaluate(() => innerHeight)) - 16
+      expect((shown?.y ?? NaN) + (shown?.height ?? NaN)).toBeCloseTo(floor, 0)
+    }
   } finally {
     await close()
   }

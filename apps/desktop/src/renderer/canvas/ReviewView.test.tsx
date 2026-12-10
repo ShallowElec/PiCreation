@@ -73,7 +73,8 @@ it.each([
   ['a page that may edit', ['view', 'edit', 'run'], true],
   ['a page that may only view', ['view'], false],
 ])('review offers liking and picking the result shown only to %s', (_, scopes, offered) => {
-  const said = reviewing(opened, scopes).said()
+  // On a result its picture does not show yet, where there is something to pick.
+  const said = reviewing(next(opened, pictures), scopes).said()
   expect(said.some((name) => name.startsWith('喜欢'))).toBe(offered)
   expect(said.some((name) => name.startsWith('设为当前'))).toBe(offered)
 })
@@ -89,11 +90,12 @@ it.each([
 })
 
 it.each([
-  ['the result its picture already shows', opened, true],
-  ['another result', next(opened, pictures), false],
-])('设为当前 is greyed on %s', (_, review, greyed) => {
-  const pick = reviewing(review)
-    .tagged('button')
-    .find((attrs) => attrs['aria-label']?.startsWith('设为当前'))
-  expect(pick && 'disabled' in pick).toBe(greyed)
+  ['the result its picture already shows', opened, false],
+  ['another result', next(opened, pictures), true],
+])('设为当前 is offered, as a button and its key, only on %s', (_, review, offered) => {
+  const page = reviewing(review)
+  const pick = page.tagged('button').find((attrs) => attrs['aria-label']?.startsWith('设为当前'))
+  expect(!!pick && !('disabled' in pick)).toBe(offered)
+  // The text of the hint under the buttons, not of the state 当前 that stands in for the button.
+  expect(page.text().includes('设为当前')).toBe(offered)
 })

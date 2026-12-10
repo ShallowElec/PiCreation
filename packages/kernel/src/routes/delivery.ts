@@ -7,6 +7,7 @@ import { jailed, ownersOnly } from '../jail'
 import type { KernelParts } from '../parts'
 import type { deliveryCalls } from '../shared/calls/delivery'
 import { day, extensionOf, type PicturePick } from '../shared/delivery'
+import { modelTitle } from '../shared/models'
 import { KernelError, type Handlers } from '../shared/rpc'
 
 export interface Download {
@@ -46,7 +47,7 @@ export class PreparedDownloads {
 }
 
 export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads): Handlers<typeof deliveryCalls> {
-  const { current, backends, shares, emit, formats, steps } = parts
+  const { current, backends, library, shares, emit, formats, steps } = parts
   const embed = formats.embed.bind(formats)
 
   /** The pictures picked, resolved in the open project. */
@@ -57,7 +58,7 @@ export function deliveryRoutes(parts: KernelParts, prepared: PreparedDownloads):
       picks,
       (a) => s.project.assetPath(a),
       // Which models there are is the same for everyone; whose choices order them does not matter here.
-      backends.info(OWNER).models,
+      (recipe) => modelTitle(backends.info(OWNER).models, library.list(), recipe),
       (kind) => steps.files(kind),
     )
     if (found.length === 0) throw new KernelError('refused', '所选图片都还没有结果')

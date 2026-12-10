@@ -83,6 +83,8 @@ export function StepSettings({
   cannotSelect: string | undefined
   onChange(patch: Settings): void
 }) {
+  // The models the check says the step runs on, which 自动 resolves to.
+  const resolved = [...new Set(check?.runs?.map((r) => r.model))].join('、')
   const form = (
     <StepForm
       store={store}
@@ -90,6 +92,7 @@ export function StepSettings({
       settings={settings}
       input={input}
       models={models}
+      resolved={resolved}
       cannotSelect={cannotSelect}
       onChange={onChange}
     />
@@ -120,6 +123,7 @@ function StepForm({
   settings,
   input,
   models,
+  resolved,
   cannotSelect,
   onChange,
 }: {
@@ -129,6 +133,8 @@ function StepForm({
   /** Null while the step before has not made its output yet. */
   input: StepInputSize | null
   models: Offered
+  /** The model, or models, the step runs on as its check says; empty while not known. */
+  resolved: string
   cannotSelect: string | undefined
   onChange(patch: Settings): void
 }) {
@@ -144,6 +150,7 @@ function StepForm({
           value={settings[key]}
           input={input}
           models={models}
+          resolved={resolved}
           cannotSelect={cannotSelect}
           inHand={inHand}
           onChange={(value) => onChange({ [key]: value })}
@@ -159,6 +166,7 @@ function StepField({
   value,
   input,
   models,
+  resolved,
   cannotSelect,
   inHand,
   onChange,
@@ -168,6 +176,7 @@ function StepField({
   value: unknown
   input: StepInputSize | null
   models: Offered
+  resolved: string
   cannotSelect: string | undefined
   inHand: boolean
   onChange(value: unknown): void
@@ -198,13 +207,15 @@ function StepField({
       // With one model able to run it, or none, and that one or 自动 kept, there is nothing to choose; a model kept that
       // is no longer offered keeps the menu, to go to the one that can run it or back to 自动.
       const fixed = able.length <= 1 && (id === '' || id === able[0]?.model.id)
+      // 自动 says the model it comes to only on hover, the one place the panel names it.
+      const tip = id === '' && resolved ? `${f.title}：自动（${resolved}）` : `${f.title}：${name}`
       return (
         <>
           <Field label={f.title}>
             {fixed ? (
               <Badge icon={<Models />}>{id ? name : (able[0]?.model.name ?? name)}</Badge>
             ) : (
-              <Chip label={name} title={`${f.title}：${name}`} wide>
+              <Chip label={name} title={tip} wide>
                 {(close) => <TaskModelChoice store={store} task={f.task} model={id} pick={onChange} close={close} />}
               </Chip>
             )}
@@ -239,10 +250,14 @@ function StepField({
       return (
         <>
           {f.description && <p className="quiet">{f.description}</p>}
-          <Field label="比例">
+          {/* 重置 at the end of the ratios' name, where it has room beside them in any panel. */}
+          <div className="field">
+            <span className="step-field-head">
+              <span className="label">比例</span>
+              <Reset disabled={value === null || value === undefined} onClick={() => onChange(null)} />
+            </span>
             <CropRatios crop={(value as Crop | null) ?? null} input={input} onChange={onChange} />
-          </Field>
-          <Reset disabled={value === null || value === undefined} onClick={() => onChange(null)} />
+          </div>
         </>
       )
     case 'trim': {
@@ -270,7 +285,7 @@ function StepField({
  * stays, greyed, with nothing to put back, so the panel does not shift as it comes and goes.
  */
 const Reset = ({ disabled, onClick }: { disabled: boolean; onClick(): void }) => (
-  <button className="link" disabled={disabled} onClick={onClick}>
+  <button className="chip" disabled={disabled} onClick={onClick}>
     重置
   </button>
 )
@@ -368,19 +383,22 @@ function PadField({
       <div className="pad-grid">
         {(['left', 'top', 'right', 'bottom'] as const).map((side) => (
           <Field key={side} label={{ left: '左', top: '上', right: '右', bottom: '下' }[side]}>
-            <NumberField value={pad[side]} min={0} max={2048} onCommit={(v) => set({ [side]: v })} />
+            <span className="step-unit">
+              <NumberField value={pad[side]} min={0} max={2048} onCommit={(v) => set({ [side]: v })} />
+              <span className="step-unit-suffix">px</span>
+            </span>
           </Field>
         ))}
       </div>
-      <span className="links">
+      <span className="step-row">
         <button
-          className="link"
+          className="chip"
           onClick={() => set({ left: Math.round(w / 4), right: Math.round(w / 4), top: Math.round(h / 4), bottom: Math.round(h / 4) })}
         >
           四周各扩展 1/4
         </button>
         <button
-          className="link"
+          className="chip"
           disabled={wide <= 0}
           {...(wide <= 0 ? { 'data-tip': '图片已是 16:9 或更宽' } : {})}
           onClick={() => set({ left: wide, right: wide, top: 0, bottom: 0 })}

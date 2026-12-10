@@ -3,8 +3,8 @@ import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import sharp from 'sharp'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import sharp, { type Sharp } from 'sharp'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createKernel, type Kernel } from './kernel'
 import type { BackendInfo, RunState } from './shared/api'
 import { NAMING, type ExportOptions } from './shared/delivery'
@@ -209,6 +209,25 @@ describe('contact sheets', () => {
     expect(tall.width).toBeLessThan(400)
     expect(tall.height).toBeGreaterThan(600)
     expect((await sheet(3, 400)).width).toBeGreaterThan(1200)
+  })
+
+  it('names a model missing from the library as the recipe does, never by its hash', async () => {
+    const sha256 = 'e'.repeat(64)
+    const made = { ...recipe('a', 3), model: `sha256:${sha256}`, refs: [{ kind: 'model' as const, name: 'Juggernaut XL', sha256 }] }
+    const id = await picture('灯塔', made)
+    // The captions are drawn from an SVG laid over the sheet: what it says is what the picture shows.
+    const composite = vi.spyOn(sharp.prototype as Sharp, 'composite')
+    try {
+      await kernel.saveSheet(
+        { pictures: [{ node: id }], title: '', columns: 1, tile: 400, background: 'white', format: 'png' },
+        await folder(),
+      )
+      const svg = composite.mock.calls.flatMap(([layers]) => layers ?? []).map((l) => String(l.input))
+      expect(svg.join('')).toContain('Juggernaut XL')
+      expect(svg.join('')).not.toContain('sha256:')
+    } finally {
+      composite.mockRestore()
+    }
   })
 
   it('refuses a sheet larger than an image file can hold', async () => {
