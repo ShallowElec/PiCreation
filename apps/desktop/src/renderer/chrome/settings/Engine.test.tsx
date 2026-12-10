@@ -8,6 +8,7 @@ import { expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { placeAt } from '../../places/places'
+import shellCss from '../../shell.css?raw'
 import { Store } from '../../store'
 import { ENGINE_LOGS, Engines, engineState, monthSpent, NodePacks, platformState, type EngineState, type PlatformState } from './Engine'
 import { bytes } from './primitives'
@@ -470,6 +471,45 @@ it('an engine not installed offers 安装 as its one primary action, and no way 
   // The card's next step, as the empty 云端平台 part below has its own.
   const install = shown.tagged('button').find((a) => a.class?.split(' ').includes('engine-install'))
   expect([install?.class?.split(' ').includes('primary'), shown.said().includes('打开文件夹')]).toEqual([true, false])
+})
+
+it('an engine no build of which runs on this machine greys 安装 in place with 不支持 and why, and still lists its builds', async () => {
+  const items: LibraryItem[] = [{ id: 'engine:v1', kind: 'engine', name: 'v1', state: 'available', size: 51e6 }]
+  const shown = place({ library: { items, unsupported: '需要 NVIDIA 显卡' } }, [])
+  const install = shown.tagged('button').find((a) => a.class?.split(' ').includes('engine-install'))
+  expect([install?.['aria-disabled'], install?.['data-tip']]).toEqual(['true', '不支持：需要 NVIDIA 显卡'])
+  await shown.click('版本与设置')
+  // Read out with its count of the builds not shown.
+  await shown.click('显示全部1')
+  expect(shown.text()).toContain('v1')
+})
+
+it.each<[string, Partial<EnvInfo>, Partial<ComponentInfo>, string[]]>([
+  ['ready, with what it takes on disk', { state: 'ready' }, { state: 'installed', disk: 2e9 }, ['已就绪', `已就绪：占用 ${bytes(2e9)}`]],
+  [
+    'not installed, with what installing it downloads',
+    { state: 'absent', bytes: 3e9 },
+    { state: 'missing', size: 51e6 },
+    [`未安装：需下载 ${bytes(3e9)}`, `未安装：需下载 ${bytes(51e6)}`],
+  ],
+])('an engine’s runtimes say on hover whether they are %s', (_, env, component, tips) => {
+  const store = placeStore({ ready: true }, [])
+  store.set({
+    envs: [{ plugin: 'acme.engine', id: 'torch', name: '运行环境', state: 'ready', previous: false, ...env }],
+    components: [{ id: 'lib', owner: 'acme.engine', name: '库', purpose: '用途', state: 'installed', ...component }],
+  })
+  const shown = mount(<Engines store={store} />)
+  const said = shown.tagged('span').map((a) => a['data-tip'])
+  for (const tip of tips) expect(said).toContain(tip)
+})
+
+it('a platform card that cannot reach its platform is styled by no bare .offline rule, as the connection notice floats over the page', () => {
+  // The card carries its state, 'offline', as a class: a rule for that class alone would lift the card out of its grid.
+  const selectors = (shellCss.replace(/\/\*[\s\S]*?\*\//g, '').match(/[^{}]+(?=\{)/g) ?? []).flatMap((s) => s.split(','))
+  const named = selectors.map((s) => s.trim()).filter((s) => /\.offline\b/.test(s))
+  expect(named.filter((s) => /(^|[\s>+~])\.offline(?![\w.#[-])/.test(s))).toEqual([])
+  // The notice's own line still has its rules.
+  expect(named).toContain('p.offline')
 })
 
 it('a card’s toggles read out whether what they unfold is open', async () => {

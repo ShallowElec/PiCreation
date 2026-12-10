@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest'
 import type { LocalPort } from '../../../shared/shell'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
+import { PlaceBackContext } from '../../places/stepIn'
 import { Store } from '../../store'
 import { ConfigPort, ExternalAgents } from './ExternalAgents'
 
@@ -16,13 +17,25 @@ const createToken = vi.hoisted(() => {
   return vi.fn()
 })
 // The desktop app's window, whose shell makes tokens after its native confirmation.
-vi.mock(import('../../shell'), async (original) => ({ ...(await original()), shell: { security: { createToken } } as never }))
+vi.mock(import('../../shell'), async (original) => ({
+  ...(await original()),
+  shell: { security: { createToken }, localPort: () => new Promise(() => undefined) } as never,
+}))
+const toasted = vi.hoisted(() => vi.fn())
+vi.mock(import('../../toast'), async (original) => ({ ...(await original()), toast: toasted }))
 
-/** 外部 Agent in the desktop app, with no token given out yet. */
-async function section() {
+/**
+ * 外部 Agent in the desktop app, with no token given out yet, a step into its place, whose head's 返回 is the last of
+ * `backs` the page gave it.
+ */
+async function section(backs: (() => void)[] = []) {
   vi.spyOn(api, 'devices').mockResolvedValue([])
   const session = { document: { nodes: {}, edges: {} }, runs: [], plugins: { plugins: [] }, preferences: {}, principal: { scopes: [] } }
-  const shown = mount(<ExternalAgents store={new Store(session as unknown as Session, { state: 'idle' })} />)
+  const shown = mount(
+    <PlaceBackContext value={(go) => (backs.push(go), () => undefined)}>
+      <ExternalAgents store={new Store(session as unknown as Session, { state: 'idle' })} />
+    </PlaceBackContext>,
+  )
   await shown.settle()
   return shown
 }
@@ -39,6 +52,17 @@ it('a token is not asked for until it has a name', async () => {
   await shown.type('令牌名称', 'Claude Code')
   await shown.click('创建访问令牌')
   expect(createToken).toHaveBeenCalledWith(expect.objectContaining({ name: 'Claude Code' }))
+})
+
+it('the place’s 返回 on a token just made keeps the token on screen and says to copy it before 完成', async () => {
+  createToken.mockResolvedValue({ token: 'pc-shown-once' })
+  const backs: (() => void)[] = []
+  const shown = await section(backs)
+  await shown.type('令牌名称', 'Claude Code')
+  await shown.click('创建访问令牌')
+  await shown.settle(() => backs.at(-1)?.())
+  expect(toasted).toHaveBeenCalledWith('访问令牌只显示这一次，复制后点「完成」')
+  expect(shown.text()).toContain('pc-shown-once')
 })
 
 it.each<[string, LocalPort | null, boolean]>([

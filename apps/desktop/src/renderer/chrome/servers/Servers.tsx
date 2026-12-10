@@ -5,7 +5,7 @@
  * instead of over the network: its host keys are compared and the app's key installed as for a machine, through this
  * machine's kernel, which then keeps the tunnel.
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { HostKeyInfo, SshTarget } from '@picreation/kernel/shared/calls/machines'
 import type { ServerAdded, ServerProblem, Servers, ServerStatus, ServersState, ServerView } from '../../../shared/shell'
 import * as act from '../../actions'
@@ -241,7 +241,7 @@ function Trouble({
 }) {
   const [typed, setTyped] = useState('')
   if (problem.kind === 'unreachable') return <Problem text={`无法连接：${problem.message}`} />
-  if (problem.kind === 'protocol') return <Problem text={problem.message} />
+  if (problem.kind === 'protocol' || problem.kind === 'signed-out') return <Problem text={problem.message} />
   const trust = () =>
     void manage
       .trust(id, typed)
@@ -275,11 +275,34 @@ function Trouble({
             断开
           </button>
         )}
-        <button className="pill primary" disabled={moving || typed.trim().toUpperCase() !== problem.presented.slice(0, 4)} onClick={trust}>
+        <Go
+          why={typed.trim().toUpperCase() === problem.presented.slice(0, 4) ? undefined : '先输入新指纹的第一组'}
+          busy={moving}
+          onClick={trust}
+        >
           信任新证书
-        </button>
+        </Go>
       </div>
     </div>
+  )
+}
+
+/**
+ * A form's step on. While `why` says what the form still needs, it stays where it is, greyed, with that as its tip:
+ * `disabled` would keep the tip from the pointer and the keyboard. While the step runs, `busy`, it takes no click.
+ */
+function Go({ why, busy, onClick, children }: { why: string | undefined; busy: boolean; onClick(): void; children: ReactNode }) {
+  return (
+    <button
+      className="pill primary"
+      disabled={busy}
+      aria-disabled={why ? 'true' : undefined}
+      aria-description={why}
+      data-tip={why}
+      onClick={why ? undefined : onClick}
+    >
+      {children}
+    </button>
   )
 }
 
@@ -432,13 +455,17 @@ function AddSshServer({ manage, choose }: { manage: Servers; choose: Choose }) {
       <Problem text={error} />
       <div className="add-actions">
         {scan ? (
-          <button className="pill primary" disabled={!same || !text.trim() || busy} onClick={() => connect(scan)}>
+          <Go
+            why={!same ? '先核对主机指纹，一致再打开上面的开关' : !text.trim() ? '先粘贴所有者发来的邀请' : undefined}
+            busy={busy}
+            onClick={() => connect(scan)}
+          >
             {busy ? '正在连接…' : '信任并连接'}
-          </button>
+          </Go>
         ) : (
-          <button className="pill primary" disabled={!target || busy} onClick={() => target && read(target)}>
+          <Go why={target ? undefined : (parseError ?? '先填写 SSH 登录命令')} busy={busy} onClick={() => target && read(target)}>
             {busy ? '正在读取…' : '读取主机指纹'}
-          </button>
+          </Go>
         )}
       </div>
     </div>
@@ -503,13 +530,13 @@ function AddNetworkServer({ manage, choose }: { manage: Servers; choose: Choose 
       <Problem text={error} />
       <div className="add-actions">
         {asked?.state === 'trust' ? (
-          <button className="pill primary" disabled={!same || busy} onClick={() => add(asked.presented)}>
+          <Go why={same ? undefined : '先向所有者核对指纹，一致再打开上面的开关'} busy={busy} onClick={() => add(asked.presented)}>
             {busy ? '正在连接…' : '信任并连接'}
-          </button>
+          </Go>
         ) : (
-          <button className="pill primary" disabled={!text.trim() || busy} onClick={() => add()}>
+          <Go why={text.trim() ? undefined : '先粘贴所有者发来的邀请'} busy={busy} onClick={() => add()}>
             {busy ? '正在连接…' : '连接'}
-          </button>
+          </Go>
         )}
       </div>
     </div>

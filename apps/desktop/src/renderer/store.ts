@@ -112,12 +112,20 @@ export interface State {
   place: Where
   /** The section each place showed last, which its icon opens it at again. */
   lastSection: Partial<Record<Away, string>>
+  /**
+   * What the settings' search looks for (chrome/settings/Finder.tsx), kept while a result shows in another place so
+   * going back finds the search and its results as they were; emptied once the window is back on the canvas, by
+   * whatever way, so settings open next at their sections. Not saved.
+   */
+  settingsQuery: string
   /** The plugins the page is installing from the plugin catalog, until the kernel answers; see `installFromCatalog`. */
   installing: ReadonlySet<string>
   /** The log to open from elsewhere on the page, such as a part of the canvas that failed; false once open. */
   openLogs: boolean
   /** What the canvas is in, as the canvas last drew; a `when` is tested against it (registry.ts `whenContext`). */
   focus: Focus
+  /** The cards selected on the canvas, as it last drew, for what opens away from it, such as the share card a search opens. */
+  selected: ReadonlySet<string>
   /** The built-in agent's providers, turns and receipts; null until the kernel has told, and for a token that may not edit. */
   agent: AgentState | null
   /** The pictures the agent has written to while a turn of it runs, which wear its contour; empty once none runs. */
@@ -295,9 +303,11 @@ export class Store {
       library: false,
       place: CANVAS,
       lastSection: {},
+      settingsQuery: '',
       installing: new Set(),
       openLogs: false,
       focus: NO_FOCUS,
+      selected: NONE,
       agent: null,
       agentTouched: NONE,
       agentPrompts: [],
@@ -335,6 +345,7 @@ export class Store {
     this.#state = { ...this.#state, ...patch }
     // A turn's contour lasts as long as some turn runs: the broadcasts do not say which turn wrote.
     if (patch.agent && patch.agent.running.length === 0) this.#state.agentTouched = NONE
+    if (patch.place?.place === 'canvas') this.#state.settingsQuery = ''
     for (const listener of this.#listeners) listener()
   }
 

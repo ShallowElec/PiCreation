@@ -10,7 +10,8 @@ import { mount } from '../../fakeDom'
 import { holdModal, ownsKeys } from '../../modal'
 import { Store } from '../../store'
 import { placeAt } from '../../places/places'
-import { DownloadTo, draggedOf, enginesOf, FacetColumn, familyNames, Models, ModelTile, OFFERED, Offered } from './Models'
+import type { PlatformState } from './Engine'
+import { DownloadTo, draggedOf, enginesOf, FacetColumn, familyNames, ModelLine, Models, ModelTile, OFFERED, Offered } from './Models'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
 // checks the window for a focused iframe on each commit, an open menu listens to it for Escape, and `act` warns unless
@@ -56,6 +57,7 @@ const engine = (id: string, name: string, how: 'ready' | 'absent' | 'starting') 
 const NAMES = {
   backends: new Map([['comfyui', 'ComfyUI']]),
   engines: enginesOf([engine('comfyui', 'ComfyUI', 'ready')], []),
+  platforms: new Map(),
   families: familyNames([family('flux', 'Flux'), family('sdxl', 'SDXL')]),
   machines: new Map([[ROOM.id, ROOM]]),
 }
@@ -123,6 +125,13 @@ it.each([
     [`未启动：「${SDCPP}」正在启动`, SDCPP],
   ],
   [
+    'the engine that lists a file lacking a part is not installed',
+    [engine('sdcpp', SDCPP, 'absent')],
+    { state: 'partial', missing: [VAE] },
+    '未安装',
+    [`安装 ${SDCPP}`],
+  ],
+  [
     'no engine lists it while one is installed, as sd.cpp lists no LoRA',
     [engine('sdcpp', SDCPP, 'ready')],
     { kind: 'lora', runsOn: [] },
@@ -171,6 +180,50 @@ it('a model file no installed engine runs leads to the card of the engine that w
   await shown.click(`安装 ${SDCPP}`)
   expect(onEngines).toHaveBeenCalledWith('picreation.sdcpp')
 })
+
+it('a file lacking a part that no installed engine runs offers the engine and not the part, as a card and as a row', async () => {
+  const names = { ...NAMES, engines: enginesOf([engine('sdcpp', SDCPP, 'absent')], []) }
+  const props = {
+    model: model({ state: 'partial', missing: [VAE], runsOn: ['sdcpp'] }),
+    names,
+    selected: false,
+    onSelect: () => undefined,
+    onEngines: () => undefined,
+  }
+  for (const shown of [mount(<ModelTile {...props} />), mount(<ModelLine {...props} />)]) {
+    expect(shown.said()).toContain(`安装 ${SDCPP}`)
+    expect(shown.text()).not.toContain('补全')
+  }
+})
+
+const PLATFORMS = new Map([
+  ['bfl', 'Black Forest Labs'],
+  ['fal', 'fal.ai'],
+])
+it.each([
+  ['its key was refused', { bfl: 'invalid' }, '需密钥', '需密钥：「Black Forest Labs」的密钥无效'],
+  ['no key was given', { bfl: 'none' }, '需密钥', '需密钥：「Black Forest Labs」未填写密钥'],
+  ['the last check reached no platform', { bfl: 'offline' }, '未连接', '未连接：无法连接「Black Forest Labs」'],
+  ['one platform has no key and another was not reached', { bfl: 'none', fal: 'offline' }, '未连接', '未连接：无法连接「fal.ai」'],
+  ['one platform refused the key and another took it', { bfl: 'invalid', fal: 'valid' }, '云端', undefined],
+  ['its key was not checked yet', { bfl: 'unchecked' }, '云端', undefined],
+] as [string, Record<string, PlatformState>, string, string | undefined][])(
+  'a platform’s model shows one state when %s',
+  (_, states, label, tip) => {
+    const names = { ...NAMES, backends: PLATFORMS, platforms: new Map(Object.entries(states)) }
+    const html = renderToStaticMarkup(
+      <ModelTile
+        model={model({ source: 'cloud', locations: [], size: 0, runsOn: Object.keys(states) })}
+        names={names}
+        selected={false}
+        onSelect={() => undefined}
+        onEngines={() => undefined}
+      />,
+    )
+    expect([...html.matchAll(/ui-status[^>]*><span[^>]*><\/span>([^<]+)</g)].map((m) => m[1])).toEqual([label])
+    expect(html.includes(`data-tip="${tip}"`)).toBe(tip !== undefined)
+  },
+)
 
 it.each([
   ['only here names no place', [{ machine: null, present: true }], []],
@@ -530,7 +583,7 @@ const holding = (models: LibraryModel[], backends: unknown[] = []) =>
       downloads: { downloads: [] },
       envs: [],
       contributions: { entries: [] },
-      preferences: { remoteMachines: false, modelsView: 'grid' },
+      preferences: { remoteMachines: false, modelsView: 'grid', modelsSort: 'name' },
       principal: { scopes: ['view', 'own', 'admin'] },
     } as unknown as Session,
     { state: 'idle' },
@@ -603,6 +656,46 @@ it('sorting the 模型库 asks the kernel for the order picked', async () => {
   await shown.click('名称')
   await shown.click('大小')
   expect(query).toHaveBeenLastCalledWith(expect.objectContaining({ sort: 'size' }))
+})
+
+it('the 模型库 keeps the order picked when it opens again, which the preferences keep for the next start', async () => {
+  const query = vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [model({})], total: 1 })
+  const save = vi.spyOn(api, 'savePreferences').mockResolvedValue(undefined as never)
+  const store = holding([model({})])
+  const first = mount(<Models store={store} />)
+  await first.settle()
+  await first.click('名称')
+  await first.click('大小')
+  query.mockClear()
+  const again = mount(<Models store={store} />)
+  await again.settle()
+  expect(query).toHaveBeenLastCalledWith(expect.objectContaining({ sort: 'size' }))
+  expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ modelsSort: 'size' }))
+})
+
+it('a selection of platforms’ models alone greys what the bar does to files in place, saying why', async () => {
+  const flux = model({ id: 'cloud:flux', source: 'cloud', locations: [], size: 0, runsOn: [] })
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [flux], total: 1 })
+  const shown = mount(<Models store={holding([])} />)
+  await shown.settle()
+  await shown.click('选择 FLUX.1 dev')
+  const bar = shown.tagged('button').filter((b) => ['重新读取资料', '移动到文件夹', '删除'].includes(b['aria-label'] ?? ''))
+  expect(bar.map((b) => [b['aria-disabled'], b['data-tip']])).toEqual(Array(3).fill(['true', '不支持：云端模型不在本机']))
+  await shown.click('删除')
+  expect(shown.said()).not.toContain('确认删除')
+})
+
+it('a file no engine here runs offers 新建图片 greyed in place, saying which engine it needs', async () => {
+  const partial = model({ state: 'partial', missing: [VAE], runsOn: ['sdcpp'] })
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [partial], total: 1 })
+  const store = holding([], [engine('sdcpp', SDCPP, 'absent')])
+  const shown = mount(<Models store={store} />)
+  await shown.settle()
+  await shown.click('选择 FLUX.1 dev')
+  const button = shown.tagged('button').find((b) => b['aria-label'] === '新建图片')
+  expect([button?.['aria-disabled'], button?.['data-tip']]).toEqual(['true', `未安装：需要「${SDCPP}」引擎`])
+  await shown.click('新建图片')
+  expect(store.state.draftModel).toBeNull()
 })
 
 it('全选 selects every model the search finds, past the pages the window asked for', async () => {

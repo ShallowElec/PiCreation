@@ -1,5 +1,5 @@
 import type { Settings } from '@picreation/kernel/shared/api'
-import { canMake, defaultRecipe, placeOf, placesOf } from '@picreation/kernel/shared/image'
+import { defaultRecipe, placeOf, placesOf } from '@picreation/kernel/shared/image'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Chip as Picker, Choice } from '../../canvas/controls'
@@ -26,16 +26,30 @@ export function NewPictures({ store }: { store: Store }) {
   const gpu = useStore(store, (s) => s.gpu)
   const save = (patch: Partial<Settings>) => act.saveSettings(store, patch)
   const model = backend.models.find((m) => m.id === settings.model)
-  // What a new picture starts from, whose model is the default's, or the first offered while that one is not.
-  const recipe = defaultRecipe(settings, backend)
-  const pictures = backend.models.some((m) => canMake(backend, m.id, 'image'))
+  const rows = recipeRows(backend, defaultRecipe(settings, backend), [])
+  // The default's model while it is offered, with why it cannot run where it cannot. Else, as on the canvas
+  // (`newPictureRecipe`), the first the picker offers that can run now, and none while none can, rather than one that
+  // would fail, such as a file no engine here runs.
+  const shown = rows.find((r) => r.model.id === settings.model) ?? rows.find((r) => !r.blocker)
+  const recipe = { ...defaultRecipe(settings, backend), model: shown?.model.id ?? '' }
   const places = model ? placesOf(backend, model.id) : []
   const at = model && placeOf(backend, model.id)
   const where = backend.backends.find((b) => b.id === at)
   return (
     <Group title="默认参数">
-      <Setting store={store} id="model">
-        {pictures ? (
+      <Setting
+        store={store}
+        id="model"
+        detail={
+          // No model to start from: the one step that gives one is setting up an engine or a platform's key.
+          !shown && (
+            <button className="link" onClick={() => store.set({ place: placeAt('engine') })}>
+              去引擎与平台
+            </button>
+          )
+        }
+      >
+        {rows.length > 0 ? (
           // The canvas's own picker: the model a new picture gets in sight, the ones that cannot run folded away, and a
           // search for a library of many.
           <Picker label={modelTitle(backend, library, recipe)} title="新图片的模型">
@@ -46,7 +60,7 @@ export function NewPictures({ store }: { store: Store }) {
                 info={backend}
                 library={library}
                 gpu={gpu}
-                listed={recipeRows(backend, recipe, [])}
+                listed={rows}
                 picked={recipe.model}
                 tier={settings.tier}
                 pick={(id) => {

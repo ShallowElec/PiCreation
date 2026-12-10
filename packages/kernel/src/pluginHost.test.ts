@@ -196,15 +196,19 @@ export function deactivate() { off = true; report(); log('deactivated') }`
      * Backend `b`: its check answers with the request's prompt; its generate hands the job over, reports halfway, and
      * finishes, unless the prompt is `wait`, then it waits to be cancelled and logs that it was, or `oom`, then it fails
      * out of memory with a fix and something that is none, or `offline`, then it fails as a fetch does with no connection.
+     * Its key check fails as such a fetch does too.
      */
-    const BACKEND = `export function activate(context) {
+    const BACKEND = `const offline = () =>
+  new Error('无法连接平台', { cause: new TypeError('fetch failed', { cause: new Error('connect ECONNREFUSED 127.0.0.1:9') }) })
+export function activate(context) {
   context.backends.register({
     id: 'b',
     catalog: () => ({ ready: true, models: [], capabilities: [], vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }),
     onCatalog: () => () => {},
     check: async (request) => ({ ok: true, prompt: request.prompt }),
+    checkKey: () => Promise.reject(offline()),
     generate: (request, job) => request.prompt === 'offline'
-      ? Promise.reject(new Error('无法连接平台', { cause: new TypeError('fetch failed', { cause: new Error('connect ECONNREFUSED 127.0.0.1:9') }) }))
+      ? Promise.reject(offline())
       : request.prompt === 'oom'
       ? Promise.reject(Object.assign(new Error('显存不足'), {
           code: 'out_of_memory',
@@ -255,12 +259,19 @@ export function deactivate() { off = true; report(); log('deactivated') }`
       })
     })
 
-    it('rejects with the plugin’s message and writes what the system said under it to the log', async () => {
-      const lines: string[] = []
-      const host = await active(events({ log: (from, level, line) => lines.push(`${from} ${level} ${line}`) }))
-      await expect(host.invoke('backend:b', 'generate', [{ prompt: 'offline' }, {}])).rejects.toThrow(/^无法连接平台$/)
-      expect(lines).toContainEqual('test.c warn backend:b generate failed: 无法连接平台 (fetch failed: connect ECONNREFUSED 127.0.0.1:9)')
-    })
+    it.each([
+      ['generate', 'warn', [{ prompt: 'offline' }, {}], '生成'],
+      // The platform's card shows what the check found, so it is no new problem to count.
+      ['checkKey', 'info', [{}], '检查密钥'],
+    ])(
+      'rejects %s with the plugin’s message and writes what the system said under it to the log at %s',
+      async (method, level, args, words) => {
+        const lines: string[] = []
+        const host = await active(events({ log: (from, level, line) => lines.push(`${from} ${level} ${line}`) }))
+        await expect(host.invoke('backend:b', method, args)).rejects.toThrow(/^无法连接平台$/)
+        expect(lines).toContainEqual(`test.c ${level} ${words}失败：无法连接平台（fetch failed: connect ECONNREFUSED 127.0.0.1:9）`)
+      },
+    )
 
     it('passes progress of kind submitted and progress to the caller', async () => {
       const host = await active()

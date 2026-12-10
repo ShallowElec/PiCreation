@@ -77,11 +77,12 @@ export function openDelivery(
 }
 
 /**
- * Opens the share card with no picture to share, at the links given out and the switch for the local network, as the
- * settings search leads to them.
+ * Opens the share card, as the settings search leads to it: for the pictures selected on the canvas, as ⋯ › 分享链接
+ * opens it, else at the links given out and the switch for the local network alone.
  */
-export function openShares(): void {
-  show({ kind: 'share', picks: [], liked: false, from: null })
+export function openShares(store: Store): void {
+  const { doc, selected } = store.state
+  show({ kind: 'share', picks: selectionPicks(doc, [...selected]), liked: false, from: null })
 }
 
 function show(opening: Omit<Request, 'key'>) {

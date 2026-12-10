@@ -54,7 +54,7 @@ it.each<[string, DownloadGroup, string | undefined, string[], string[]]>([
     download('running', { bytesPerSecond: 5.6e7, etaSeconds: 130, source: 'hf-mirror' }),
     undefined,
     ['暂停', '取消'],
-    ['1.0 / 4.0 GB', '2 分 10 秒', '56 MB/s', 'hf-mirror'],
+    ['1.00 / 4.00 GB', '2 分 10 秒', '56 MB/s', 'hf-mirror'],
   ],
   ['started, before a source delivers: connecting', download('running', { bytes: 0 }), '连接中', ['暂停', '取消'], []],
   ['first in line: no moving it up', download('queued', { position: 1 }), '排队中', ['暂停', '取消'], []],
@@ -81,6 +81,18 @@ it.each<[string, DownloadGroup, string | undefined, string[], string[]]>([
   expect(row.status).toBe(status)
   expect(row.buttons).toEqual(buttons)
   for (const word of words) expect(row.text).toContain(word)
+})
+
+it('counts the first tens of megabytes of a download of a few gigabytes up from nothing', () => {
+  expect(said(download('running', { bytes: 30e6, size: 1.8e9 })).text).toContain('0.03 / 1.80 GB')
+})
+
+it.each([
+  ['connecting', download('running', { bytes: 0 })],
+  ['waiting in line', download('queued', { position: 2 })],
+])('a download %s keeps the places of its time left and speed, so its row does not jump once they come', (_, g) => {
+  const { text } = said(g)
+  for (const figure of ['剩余 — ', '速度 — ']) expect(text.replace(/\s+/g, ' ')).toContain(figure)
 })
 
 it.each([1, 3])('shows a download %i in line by its place as a badge beside its status', (position) => {
@@ -127,6 +139,12 @@ it('opens 网络 in settings from a link that says so, as how downloads reach th
   expect(store.state.place).toEqual({ place: 'settings', section: 'network' })
 })
 
+it('offers no 清除已结束 when the only download was cancelled, which the list does not show', () => {
+  const session = { runs: [], downloads: { downloads: [download('cancelled')] }, principal: { scopes: ['view', 'own', 'admin'] } }
+  const page = mount(<DownloadList store={new Store(session as unknown as Session, { state: 'idle' })} />)
+  expect([page.text().includes('没有下载任务'), page.said().includes('清除已结束')]).toEqual([true, false])
+})
+
 it('with nothing downloading, says what the tab is for and leads to the recommended models', async () => {
   const { store, page } = emptyQueue()
   expect(page.text()).toContain('没有下载任务')
@@ -148,7 +166,7 @@ it('on a server, shows a member the server’s downloads with how far each is an
   }
   const session = { runs: [], downloads: { downloads: [] }, principal: { scopes: ['view', 'own'] }, serverState: server }
   const page = mount(<DownloadList store={new Store(session as unknown as Session, { state: 'idle' })} />)
-  for (const word of ['flux.safetensors', '1.0 / 4.0 GB', '甲']) expect(page.text()).toContain(word)
+  for (const word of ['flux.safetensors', '1.00 / 4.00 GB', '甲']) expect(page.text()).toContain(word)
   expect(page.said()).toEqual([])
 })
 

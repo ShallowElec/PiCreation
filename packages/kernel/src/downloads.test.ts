@@ -104,10 +104,11 @@ const mirrorRules = () =>
   ])
 
 /**
- * A queue kept in `dir`, through the mirrors `settings` choose (none by default), and a way to wait until its list says
- * something; `served` collects who served each finished download, `deleted` each done file a cancel deleted.
+ * A queue kept in `dir`, through the mirrors `settings` choose (none by default), that keeps the folder `kept` however
+ * empty, and a way to wait until its list says something; `served` collects who served each finished download,
+ * `deleted` each done file a cancel deleted.
  */
-async function open(settings: MirrorSettings = { mirrors: 'off', picks: {} }) {
+async function open(settings: MirrorSettings = { mirrors: 'off', picks: {} }, kept?: string) {
   const waits: { test(list: DownloadInfo[]): boolean; resolve(): void }[] = []
   const served: (Served | undefined)[] = []
   const deleted: string[] = []
@@ -130,6 +131,7 @@ async function open(settings: MirrorSettings = { mirrors: 'off', picks: {} }) {
         served.push(by)
       },
       deleted: (file) => deleted.push(file),
+      kept: (folder) => folder === kept,
       error: (message) => {
         throw new Error(message)
       },
@@ -498,6 +500,17 @@ describe('Downloads as pages see them', () => {
     await vi.waitFor(() => expect(queue.list().map((d) => d.state)).toEqual(['cancelled', 'cancelled', 'cancelled']))
     expect(await readdir(dir)).not.toContain('repo')
     expect(deleted.sort()).toEqual([join(dir, 'repo/model_index.json'), join(dir, 'repo/vae/config.json')])
+  })
+
+  it('keeps the folder downloads go to when cancelling the first download into it, which made it', async () => {
+    const root = join(dir, 'models')
+    const { queue, until } = await open(undefined, root)
+    hold = true
+    const id = queue.add('test', { ...request('models/repo/model.safetensors'), group: M })
+    await until((list) => list.some((d) => d.id === id && d.bytes >= CHUNK))
+    await queue.cancel(id)
+    await vi.waitFor(() => expect(queue.list().map((d) => d.state)).toEqual(['cancelled']))
+    expect(await readdir(root)).toEqual([])
   })
 
   it('leaves a folder a cancelled download did not make, with what else is in it', async () => {

@@ -359,6 +359,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       },
     })
   }, [store, inDepth, inLibrary, anySelected, inEdit, inMask, inReview, inCompare])
+  useLayoutEffect(() => store.set({ selected }), [store, selected])
   // The tool rail holds the edit tools for the picture edited and its step chosen.
   const [editedNode, editedStep] = [editing?.node ?? null, editing?.step ?? null]
   useLayoutEffect(() => {

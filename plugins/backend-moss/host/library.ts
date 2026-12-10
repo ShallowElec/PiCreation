@@ -62,6 +62,8 @@ export class MossLibrary implements Library {
   #present = new Set<string>()
   #engines: { dir: string; tag: string; variant: string }[] = []
   #recommended: string | null = null
+  /** Why no build runs on this machine, once its GPUs are known and none fits. */
+  #unsupported: string | undefined
   /** Engines being unpacked and tested after their download. */
   readonly #installing = new Set<string>()
   /** Why an install failed after its download, or why a download could not be asked for. */
@@ -88,7 +90,15 @@ export class MossLibrary implements Library {
     this.#hooks.models.onChange(() => void this.#check().then(() => this.#changed()))
     void this.#hooks.gpu.devices().then(
       (devices) => {
-        this.#recommended = recommend(machineOf(this.#os, devices))
+        const machine = machineOf(this.#os, devices)
+        this.#recommended = recommend(machine)
+        // From the devices, not machine.gpu: an NVIDIA card on a driver too old to report its compute capability has no
+        // machine.gpu, yet the person has the hardware and needs a newer driver or card.
+        this.#unsupported = this.#recommended
+          ? undefined
+          : devices.some((d) => d.vendor === 'nvidia')
+            ? '需要较新的 NVIDIA 显卡和驱动'
+            : '需要 NVIDIA 显卡'
         this.#changed()
       },
       // Without an answer from the driver no build is marked as recommended; every build is still listed.
@@ -109,6 +119,7 @@ export class MossLibrary implements Library {
       items: [...this.#engineItems(), ...this.#catalog.items.filter((i) => !i.hidden).map((i) => this.#modelItem(i))],
       ...(this.#saved.refreshed ? { refreshed: this.#saved.refreshed } : {}),
       ...(this.#problem ? { problem: this.#problem } : {}),
+      ...(this.#unsupported ? { unsupported: this.#unsupported } : {}),
     }
   }
 

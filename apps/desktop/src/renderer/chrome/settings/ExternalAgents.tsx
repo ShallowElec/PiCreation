@@ -14,7 +14,8 @@ import { api } from '../../bridge'
 import { Choice } from '../../canvas/controls'
 import { Close, IconButton } from '../../icons'
 import { isEnter } from '../../keys'
-import { useEscapeBack } from '../../modal'
+import { useStay } from '../../modal'
+import { useBackTo } from '../../places/stepIn'
 import { shell } from '../../shell'
 import type { Store } from '../../store'
 import { toast } from '../../toast'
@@ -226,8 +227,11 @@ type Client = (typeof CLIENTS)[number]
 function Created({ store, name, token, mcp, onDone }: { store: Store; name: string; token: string; mcp?: McpLaunch; onDone(): void }) {
   const [client, setClient] = useState<Client>(CLIENTS[0])
   const [local] = useLocalPort()
-  // Escape would leave the page and throw away a token shown this once, which stays valid: only 完成 leaves it.
-  useEscapeBack('token-shown', () => toast('访问令牌只显示这一次，复制后点「完成」'))
+  // Leaving would throw away a token shown this once, which stays valid: only 完成 leaves it, not Escape, the place's
+  // 返回 or the ✦ row.
+  const keep = () => toast('访问令牌只显示这一次，复制后点「完成」')
+  useBackTo('token-shown', keep)
+  useStay(keep)
   return (
     <Group title={`「${name}」的访问令牌`} note="访问令牌只显示这一次，点完成或离开这一页后无法再查看；遗失后撤销它，再新建一个。">
       <Copyable label="访问令牌" text={token} />

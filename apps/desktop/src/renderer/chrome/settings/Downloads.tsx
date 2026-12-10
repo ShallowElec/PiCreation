@@ -54,10 +54,13 @@ const moving = (g: DownloadGroup) => g.state === 'running' || g.state === 'verif
 const connecting = (g: DownloadGroup) => g.state === 'running' && !g.source && !g.bytesPerSecond
 const kindName = (kind: ModelKind | undefined) => (kind ? KINDS[kind] : undefined)
 
-/** Bytes so far out of the whole, both in the whole's unit, so they read as one figure: 15.1 / 22.4 GB. */
+/**
+ * Bytes so far out of the whole, both in the whole's unit, so they read as one figure: 15.1 / 22.4 GB. Under 10 GB it
+ * takes two decimals, so the first tens of megabytes of a few gigabytes count up rather than stay at 0.0.
+ */
 function amount(done: number, size: number | undefined): string {
   if (size === undefined) return bytes(done)
-  const [unit, scale, digits] = size >= 1e9 ? ['GB', 1e9, 1] : size >= 1e6 ? ['MB', 1e6, 0] : ['KB', 1e3, 0]
+  const [unit, scale, digits] = size >= 10e9 ? ['GB', 1e9, 1] : size >= 1e9 ? ['GB', 1e9, 2] : size >= 1e6 ? ['MB', 1e6, 0] : ['KB', 1e3, 0]
   return `${(done / scale).toFixed(digits)} / ${(size / scale).toFixed(digits)} ${unit}`
 }
 
@@ -91,6 +94,8 @@ export function DownloadRow({ g, machine }: { g: DownloadGroup; machine?: Machin
   const { tone, label } = connecting(g) ? { tone: 'info' as const, label: '连接中' } : STATES[g.state]
   const kind = kindName(g.kind)
   const ended = g.state === 'done' || g.state === 'cancelled'
+  // One to come keeps the places of its figures from the start, 「—」 until known, so the row does not jump as they come.
+  const coming = moving(g) || g.state === 'queued'
   const actions: ReactNode[] = []
   const button = (name: string, glyph: ReactNode, run: () => unknown) => (
     <IconButton key={name} label={name} onClick={() => void run()}>
@@ -157,14 +162,14 @@ export function DownloadRow({ g, machine }: { g: DownloadGroup; machine?: Machin
               </Stat>
             )
           )}
-          {moving(g) && g.etaSeconds !== undefined && (
+          {coming && (
             <Stat label="剩余" mono>
-              约 {timeLeft(g.etaSeconds)}
+              {moving(g) && g.etaSeconds !== undefined ? `约 ${timeLeft(g.etaSeconds)}` : '—'}
             </Stat>
           )}
-          {moving(g) && g.bytesPerSecond !== undefined && (
+          {coming && (
             <Stat label="速度" mono>
-              {bytes(g.bytesPerSecond)}/s
+              {moving(g) && g.bytesPerSecond !== undefined ? `${bytes(g.bytesPerSecond)}/s` : '—'}
             </Stat>
           )}
           {g.source && (
@@ -396,7 +401,8 @@ export function DownloadList({ store }: { store: Store }) {
     .filter((g) => g.state !== 'done')
     .sort((a, b) => RANK[a.state] - RANK[b.state] || (a.position ?? 0) - (b.position ?? 0))
   const done = listed.filter((g) => g.state === 'done')
-  const ended = downloads.some((g) => g.state === 'done' || g.state === 'failed' || g.state === 'cancelled')
+  // Cancelled ones are cleared too, but are not listed, so alone they offer nothing to clear.
+  const ended = listed.some((g) => g.state === 'done' || g.state === 'failed')
   const machines =
     useMachines(
       store,

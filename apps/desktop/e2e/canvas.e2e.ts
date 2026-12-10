@@ -48,7 +48,9 @@ test('a first run with nothing installed makes no picture, and a new picture say
   const app = await launch(home, { PICREATION_FAKE_BACKEND: '' })
   try {
     const window = await app.firstWindow()
-    await draftAt(window, [0.3, 0.8])
+    // Below the star map, which may reach down to 60px above the window's bottom: on it, a double-click can land on a
+    // key field, which takes it.
+    await draftAt(window, [0.5, 0.95])
     const card = window.locator('.draft-card')
     // Waits out the plugins starting, while which a picture asked for waits for its backend. The run button says what
     // it lacks, and at length where to get it.
