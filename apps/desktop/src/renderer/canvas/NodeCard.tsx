@@ -815,7 +815,7 @@ export const TextCard = memo(function TextCard({
                 value={text.text}
                 placeholder={hint}
                 autoFocus={writing}
-                onCommit={(words) => void act.setText(id, words)}
+                onCommit={(words) => void act.setText(store, id, words)}
                 onEscape={() => (document.activeElement as HTMLElement | null)?.blur()}
               />
             ) : (

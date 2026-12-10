@@ -200,13 +200,13 @@ export function recipeStop(state: Reads, recipe: Recipe, made?: Provenance): Pla
 }
 
 /**
- * Whether picture `id` has no words to be made from: its prompt as last written (`latestPrompt`, which a field left a
- * moment ago has sent but the document may not show yet), or the text it takes them from, is blank. The kernel refuses
- * such a run (`runBlocker` of the document), so it is stopped before it is queued to fail.
+ * Whether picture `id` has no words to be made from: its prompt, or the text it takes them from, as last written
+ * (`latestPrompt`, `latestText`: a field left a moment ago has sent them but the document may not show them yet), is
+ * blank. The kernel refuses such a run (`runBlocker` of the document), so it is stopped before it is queued to fail.
  */
 function wordless(store: Store, id: string): boolean {
   const source = promptSource(store.state.doc, id)
-  return !(source ? source.text.text : act.latestPrompt(store, id)).trim()
+  return !(source ? act.latestText(store, source.edge.from.node) : act.latestPrompt(store, id)).trim()
 }
 
 /** What keeps a picture from running here: where it runs, what it lacks, or that it has no words to be made from. */

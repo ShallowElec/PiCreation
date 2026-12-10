@@ -723,6 +723,32 @@ it('a text’s card shows its words, and sends what is written in it once the ca
   })
 })
 
+it('a picture runs on the words just written in the text it takes them from, before the document shows them', async () => {
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  actions.run.mockClear()
+  actions.askPrompt.mockClear()
+  const store = storeWith()
+  store.set({
+    doc: {
+      nodes: { n1: picture(), t2: { ...words, id: 't2', params: { name: '文本 2', text: '' } } },
+      edges: { e2: { id: 'e2', from: { node: 't2', port: 'text' }, to: { node: 'n1', port: 'prompt' } } },
+    },
+  })
+  const both = (writing: boolean) => (
+    <>
+      <TextCard store={store} id="t2" rect={{ x: -400, y: 0, w: 320, h: 160 }} tier="full" selected={writing} feeds dimmed={false} />
+      {soloCard(store, { wired: 'prompt:e2' })}
+    </>
+  )
+  const page = mount(both(true))
+  await page.settle()
+  await page.type('写一段提示词，连到图片的文本插口', '雨中灯塔')
+  await page.settle(() => page.show(both(false)))
+  await page.fire('click', 'card2d-run')
+  await page.settle()
+  expect({ ran: actions.run.mock.calls, asked: actions.askPrompt.mock.calls }).toEqual({ ran: [['n1']], asked: [] })
+})
+
 it.each(['compact', 'block'] as const)('a text’s card too far to read, at %s, shows what it is in place of its words', async (tier) => {
   const page = mount(
     <TextCard store={fed()} id="t1" rect={{ x: -400, y: 0, w: 320, h: 160 }} tier={tier} selected={false} feeds dimmed={false} />,

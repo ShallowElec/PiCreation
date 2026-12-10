@@ -223,7 +223,7 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       if (!d) return
       // A text it takes its description from gives the words, as they are now; its own field is not shown.
       const text = d.inputs.find((i) => i.role === PROMPT)?.from
-      const words = text ? (readText(store.state.doc.nodes[text])?.text ?? '') : d.recipe.prompt
+      const words = text ? act.latestText(store, text) : d.recipe.prompt
       if (!words.trim()) {
         if (start) {
           toast(text ? '先在文本里写提示词' : '先输入提示词')

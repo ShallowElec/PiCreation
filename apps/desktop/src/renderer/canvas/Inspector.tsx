@@ -597,7 +597,7 @@ function FocusInspector({ store, id, card, deselect }: Props & { id: string; car
           }
         >
           <Section store={store} name="文本" locked={!mayEdit}>
-            <Text value={text.text} placeholder="写一段提示词" onCommit={(words) => void act.setText(card.from, words)} />
+            <Text value={text.text} placeholder="写一段提示词" onCommit={(words) => void act.setText(store, card.from, words)} />
           </Section>
         </Panel>
       )
