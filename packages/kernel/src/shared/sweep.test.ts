@@ -28,8 +28,15 @@ const recipe: Recipe = {
 
 const catalog: Offering = {
   models: [
-    { id: 'xl', name: 'XL', tiers: ['high'], family: 'sdxl', capabilities: ['text-to-image', 'control'], backend: 'local' },
-    { id: 'flux', name: 'Flux', tiers: ['high'], family: 'flux', capabilities: ['text-to-image'], backend: 'local' },
+    {
+      id: 'xl',
+      name: 'XL',
+      tiers: ['reference', 'high', 'turbo'],
+      family: 'sdxl',
+      capabilities: ['text-to-image', 'control'],
+      backend: 'local',
+    },
+    { id: 'flux', name: 'Flux', tiers: ['reference', 'high', 'low'], family: 'flux', capabilities: ['text-to-image'], backend: 'local' },
     {
       id: 'turbo',
       name: 'Turbo',
@@ -128,6 +135,38 @@ describe('sweep', () => {
         { name: 'Flux', row: 0, col: 1, has: { model: 'flux', loras: [], refs: [] } },
       ],
     ],
+    [
+      'a model axis and a 质量 axis make each model at each level, at the tier the model names that level by',
+      [
+        {
+          kind: 'model',
+          values: [
+            { model: 'xl', tier: 'high', name: 'XL' },
+            { model: 'flux', tier: 'high', name: 'Flux' },
+          ],
+        },
+        { kind: 'quality', values: ['极速', '高', '最高'] },
+      ],
+      [
+        { name: 'XL 极速', row: 0, col: 0, has: { model: 'xl', tier: 'turbo' } },
+        { name: 'Flux 极速', row: 0, col: 1, has: { model: 'flux', tier: 'low' } },
+        { name: 'XL 高', row: 1, col: 0, has: { model: 'xl', tier: 'high' } },
+        { name: 'Flux 高', row: 1, col: 1, has: { model: 'flux', tier: 'high' } },
+        { name: 'XL 最高', row: 2, col: 0, has: { model: 'xl', tier: 'reference' } },
+        { name: 'Flux 最高', row: 2, col: 1, has: { model: 'flux', tier: 'reference' } },
+      ],
+    ],
+    [
+      'a 质量 axis across keeps its level on the model a model axis down picks',
+      [
+        { kind: 'quality', values: ['极速', '最高'] },
+        { kind: 'model', values: [{ model: 'flux', tier: 'high', name: 'Flux' }] },
+      ],
+      [
+        { name: '极速 Flux', row: 0, col: 0, has: { model: 'flux', tier: 'low' } },
+        { name: '最高 Flux', row: 0, col: 1, has: { model: 'flux', tier: 'reference' } },
+      ],
+    ],
   ])('%s', (_, axes, expected) => {
     const base = axes[0]?.kind === 'model' ? { ...recipe, loras: [{ id: 'detail', strength: 1 }], refs: [xlRef] } : recipe
     const got = cells(axes, base)
@@ -209,6 +248,20 @@ describe('sweep', () => {
         { kind: 'sampler', values: ['euler', 'dpmpp_2m'] },
       ],
       'Turbo 没有采样器「dpmpp_2m」',
+    ],
+    [
+      'a 质量 one model of a model axis does not have',
+      [
+        {
+          kind: 'model',
+          values: [
+            { model: 'xl', tier: 'high', name: 'XL' },
+            { model: 'turbo', tier: 'high', name: 'Turbo' },
+          ],
+        },
+        { kind: 'quality', values: ['高', '最高'] },
+      ],
+      'Turbo 没有质量「最高」',
     ],
   ])('refuses %s', (_, axes, reason, base = {}) => {
     expect(sweep({ ...recipe, ...base }, axes, catalog, ['control'])).toEqual({ refused: reason })

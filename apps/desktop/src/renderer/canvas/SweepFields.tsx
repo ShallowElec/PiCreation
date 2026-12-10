@@ -4,7 +4,7 @@
  */
 import { useState, type ReactNode } from 'react'
 import type { BackendInfo } from '@picreation/kernel/shared/api'
-import { canMake, fitChange, money, offersFor, type Recipe, type Role } from '@picreation/kernel/shared/image'
+import { canMake, fitChange, levelOf, money, offersFor, QUALITY_LEVELS, type Recipe, type Role } from '@picreation/kernel/shared/image'
 import {
   axisName,
   estimateSweep,
@@ -16,13 +16,14 @@ import {
   type Cell,
 } from '@picreation/kernel/shared/sweep'
 import type * as act from '../actions'
-import { loraName, modelName, pickTier } from '../labels'
+import { Off } from '../icons'
+import { loraName, modelName, modelTitle, pickTier } from '../labels'
 import type { Store } from '../store'
-import { Chip as Tag } from '../ui/labels'
+import { blockedTip, Chip as Tag, StateBadge } from '../ui/labels'
 import { Chip, MenuItem, NameChip } from './controls'
 import { useCheck, type ModelCheck } from './hooks/useCheck'
 
-const KINDS: AxisKind[] = ['cfg', 'seed', 'steps', 'model', 'lora', 'prompt', 'sampler']
+const KINDS: AxisKind[] = ['cfg', 'seed', 'steps', 'model', 'quality', 'lora', 'prompt', 'sampler']
 
 const PLACEHOLDER: Record<AxisKind, string> = {
   seed: '1, 2, 3 或 随机 4',
@@ -32,6 +33,7 @@ const PLACEHOLDER: Record<AxisKind, string> = {
   lora: '权重：0.4, 0.7, 1',
   prompt: '换成：蓝, 绿',
   sampler: '',
+  quality: '',
 }
 
 /** An axis as it is being written: the fields of every kind are kept, so switching kinds back and forth loses nothing. */
@@ -40,7 +42,7 @@ interface Draft {
   text: string
   search: string
   lora: string
-  /** The models or samplers picked; null until changed, for the kind's own defaults. */
+  /** The models, samplers or 质量 levels picked; null until changed, for the kind's own defaults. */
   picks: string[] | null
 }
 
@@ -49,32 +51,57 @@ const empty = (kind: AxisKind | null): Draft => ({ kind, text: '', search: '', l
 /** The 质量 a model axis makes model `model`'s cells at: the recipe's own where the model has it, as fitting keeps it. */
 const tierFor = (recipe: Recipe, model: string, backend: BackendInfo) => fitChange(recipe, { model }, backend).tier
 
+type Listed = 'model' | 'sampler' | 'quality'
+
+/** The models a grid is made with: those of its model axis, `other`, where it has one, else the recipe's own. */
+const modelsOf = (other: Draft, recipe: Recipe) => (other.kind === 'model' ? (other.picks ?? [recipe.model]) : [recipe.model])
+
 /**
- * What a model or sampler axis can pick from, and what it starts with: the recipe's own model or sampler, so a model
- * axis adds another model, perhaps a paid one, only when it is picked. A model is listed once, as the 模型库 lists
- * it, however many places offer it, with the 质量 its cells are made at as a chip of its own.
+ * What a model, sampler or 质量 axis can pick from, and what it starts with: the recipe's own model, sampler or
+ * level, so a model axis adds another model, perhaps a paid one, only when it is picked. A model is listed once, as
+ * the 模型库 lists it, however many places offer it, with the 质量 its cells are made at as a chip of its own, unless
+ * the grid's `other` axis sets the 质量. A level that one of the grid's models cannot run where it runs says why
+ * (`blocked`): a model's tiers are those of the place it runs on.
  */
 function options(
-  kind: 'model' | 'sampler',
+  kind: Listed,
   recipe: Recipe,
   backend: BackendInfo,
-): { all: { key: string; label: ReactNode }[]; picked: string[] } {
+  other: Draft,
+): { all: { key: string; label: ReactNode; blocked?: string }[]; picked: string[] } {
   if (kind === 'sampler') {
     const all = offersFor(backend, recipe.model).samplers.map((s) => ({ key: s, label: s }))
     return { all, picked: [recipe.sampler] }
   }
+  if (kind === 'quality') {
+    const models = modelsOf(other, recipe)
+    const all = QUALITY_LEVELS.map(({ name }) => {
+      const lacking = models.filter((model) => !backend.models.find((m) => m.id === model)?.tiers.some((t) => levelOf(t) === name))
+      const names = lacking.map((model) => modelTitle(backend, [], { model, refs: recipe.refs }))
+      return { key: name, label: name, ...(names.length && { blocked: `${names.join('、')} 没有这个质量` }) }
+    })
+    const own = levelOf(recipe.tier)
+    return { all, picked: own ? [own] : [] }
+  }
   const models = backend.models.filter(
     (m, i, every) => every.findIndex((o) => o.id === m.id) === i && canMake(backend, m.id, recipe.output),
   )
+  const tiered = other.kind !== 'quality'
   const all = models.map((m) => ({
     key: m.id,
-    label: <NameChip name={m.name} chip={pickTier(backend, { model: m.id, tier: tierFor(recipe, m.id, backend) })} />,
+    label: <NameChip name={m.name} chip={tiered ? pickTier(backend, { model: m.id, tier: tierFor(recipe, m.id, backend) }) : undefined} />,
   }))
   return { all, picked: [recipe.model] }
 }
 
-/** The axis a draft says, or why it says none. */
-function toAxis(draft: Draft & { kind: AxisKind }, recipe: Recipe, backend: BackendInfo, random: () => number): Axis | string {
+/** The axis a draft says, beside the grid's `other` axis, or why it says none. */
+function toAxis(
+  draft: Draft & { kind: AxisKind },
+  other: Draft,
+  recipe: Recipe,
+  backend: BackendInfo,
+  random: () => number,
+): Axis | string {
   const { kind, text } = draft
   switch (kind) {
     case 'seed':
@@ -93,22 +120,26 @@ function toAxis(draft: Draft & { kind: AxisKind }, recipe: Recipe, backend: Back
     case 'prompt':
       return { kind, search: draft.search.trim(), values: parseWords(text) }
     case 'model': {
-      const picks = draft.picks ?? options(kind, recipe, backend).picked
+      const picks = draft.picks ?? options(kind, recipe, backend, other).picked
+      // Beside a 质量 axis a cell's name takes its level from that axis, so the model's own would say it twice.
+      const named = other.kind === 'quality' ? modelTitle : modelName
       const values = picks.map((model) => {
         const tier = tierFor(recipe, model, backend)
-        return { model, tier, name: modelName(backend, [], { model, tier, refs: recipe.refs }) }
+        return { model, tier, name: named(backend, [], { model, tier, refs: recipe.refs }) }
       })
       return { kind, values }
     }
     case 'sampler':
-      return { kind, values: draft.picks ?? options(kind, recipe, backend).picked }
+    case 'quality':
+      return { kind, values: draft.picks ?? options(kind, recipe, backend, other).picked }
   }
 }
 
-/** One axis: its kind, then its values in the form the kind takes. */
+/** One axis: its kind, then its values in the form the kind takes, which may hang on the grid's `other` axis. */
 function AxisFields({
   label,
   draft,
+  other,
   optional,
   recipe,
   backend,
@@ -116,6 +147,7 @@ function AxisFields({
 }: {
   label: string
   draft: Draft
+  other: Draft
   optional: boolean
   recipe: Recipe
   backend: BackendInfo
@@ -125,8 +157,8 @@ function AxisFields({
   const set = (patch: Partial<Draft>) => change({ ...draft, ...patch })
   const loras = offersFor(backend, recipe.model).loras
   const lora = draft.lora || recipe.loras[0]?.id || loras[0]?.id || ''
-  const listed = kind === 'model' || kind === 'sampler' ? kind : null
-  const picking = listed && options(listed, recipe, backend)
+  const listed = kind === 'model' || kind === 'sampler' || kind === 'quality' ? kind : null
+  const picking = listed && options(listed, recipe, backend, other)
   const picks = draft.picks ?? picking?.picked ?? []
   return (
     <div className="sweep-axis">
@@ -177,18 +209,28 @@ function AxisFields({
       {listed && picking && (
         <Chip label={`${picks.length} 个${axisName[listed]}`} title={`${label}的${axisName[listed]}`}>
           {() =>
-            picking.all.map((o) => (
-              <button
-                key={o.key}
-                className="menu-item"
-                role="menuitemcheckbox"
-                aria-checked={picks.includes(o.key)}
-                onClick={() => set({ picks: picks.includes(o.key) ? picks.filter((p) => p !== o.key) : [...picks, o.key] })}
-              >
-                {o.label}
-                <span className="menu-check">{picks.includes(o.key) ? '✓' : '+'}</span>
-              </button>
-            ))
+            picking.all.map((o) => {
+              const picked = picks.includes(o.key)
+              // One already picked can still be taken out; aria-disabled keeps the tip of why in reach.
+              const greyed = !!o.blocked && !picked
+              const why = o.blocked && blockedTip('unsupported', o.blocked)
+              return (
+                <button
+                  key={o.key}
+                  className="menu-item"
+                  role="menuitemcheckbox"
+                  aria-checked={picked}
+                  aria-disabled={greyed ? 'true' : undefined}
+                  aria-description={why || undefined}
+                  data-tip={why || undefined}
+                  onClick={greyed ? undefined : () => set({ picks: picked ? picks.filter((p) => p !== o.key) : [...picks, o.key] })}
+                >
+                  {o.label}
+                  {o.blocked && <StateBadge state="unsupported" why={o.blocked} icon={<Off />} />}
+                  <span className="menu-check">{picked ? '✓' : '+'}</span>
+                </button>
+              )
+            })
           }
         </Chip>
       )}
@@ -235,8 +277,8 @@ export function SweepFields({
   const status = 'refused' in plan ? { facts: [], notes: plan.refused, bad: true } : summary(plan, recipe, checks)
   return (
     <div className="sweep">
-      <AxisFields label="横轴" draft={drafts[0]} optional={false} recipe={recipe} backend={backend} change={change(0)} />
-      <AxisFields label="纵轴" draft={drafts[1]} optional recipe={recipe} backend={backend} change={change(1)} />
+      <AxisFields label="横轴" draft={drafts[0]} other={drafts[1]} optional={false} recipe={recipe} backend={backend} change={change(0)} />
+      <AxisFields label="纵轴" draft={drafts[1]} other={drafts[0]} optional recipe={recipe} backend={backend} change={change(1)} />
       <div className="sweep-foot">
         <span className={`bar-status${status.bad ? ' bad' : ''}`}>
           {status.facts.map((fact) => (
@@ -255,11 +297,12 @@ export function SweepFields({
 type Plan = { refused: string } | { cells: Cell[]; skipped: string[]; title: string }
 
 /** The grid the drafts make, with its title, or why they make none. */
-function planOf(drafts: Draft[], recipe: Recipe, backend: BackendInfo, roles: readonly Role[], random: () => number): Plan {
+function planOf(drafts: [Draft, Draft], recipe: Recipe, backend: BackendInfo, roles: readonly Role[], random: () => number): Plan {
   const axes: Axis[] = []
-  for (const draft of drafts) {
+  const pairs: [Draft, Draft][] = [drafts, [drafts[1], drafts[0]]]
+  for (const [draft, other] of pairs) {
     if (!draft.kind) continue
-    const axis = toAxis({ ...draft, kind: draft.kind }, recipe, backend, random)
+    const axis = toAxis({ ...draft, kind: draft.kind }, other, recipe, backend, random)
     if (typeof axis === 'string') return { refused: axis }
     axes.push(axis)
   }
