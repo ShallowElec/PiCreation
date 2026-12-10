@@ -11,7 +11,7 @@ import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { placeAt } from '../places/places'
 import { DraftCard, PictureCard } from './NodeCard'
-import { statusOf } from './RecipeBar'
+import { shapeOf, statusOf, TierItems } from './RecipeBar'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test. An open menu listens
@@ -584,4 +584,38 @@ it.each([
   ['makes shows how far it has got', '采样', { text: '采样', bad: false, progress: 0.08 }],
 ])('a run under way that %s', (_, phase, line) => {
   expect(statusOf({ node: 'n1', state: 'running', progress: 0.08, phase }, 'fresh')).toEqual(line)
+})
+
+it('a new picture whose row has no room for 比例 keeps ⚙, its only menu, and sets 比例 there', async () => {
+  const store = firstRun()
+  const info = reported(true)
+  store.set({ backend: { ...info, models: info.models.map((m) => (m.id === 'sketch' ? { ...m, tiers: ['low', 'high'] } : m)) } })
+  const { page, seen } = drafting(store)
+  await page.settle()
+  expect(page.tagged('button').some((b) => b['data-tip']?.startsWith('尺寸'))).toBe(false)
+  await page.click(SETTINGS)
+  await page.click('16:91344×768')
+  expect(seen.draft?.recipe).toMatchObject({ width: 1344, height: 768 })
+})
+
+it.each([
+  [1344, 768, '16:9'],
+  [1024, 1024, '1:1'],
+  [1000, 300, '10:3'],
+])('a %i×%i picture is called %s', (width, height, shape) => {
+  expect(shapeOf(width, height)).toBe(shape)
+})
+
+it('the 质量 menu of a model with 极速, 高 and 最高 lists every level in order, 标准 greyed as 不支持', () => {
+  const sketch = { ...model('sketch', 'local'), tiers: ['reference', 'high', 'low'] }
+  const offers = { models: [], samplers: [], schedulers: [], controls: [] }
+  const recipe = defaultRecipe({ model: 'sketch', tier: 'high', width: 1024, height: 1024, count: 1 }, offers as never, '灯塔')
+  const page = mount(<TierItems model={sketch as never} recipe={recipe} set={() => undefined} close={() => undefined} />)
+  expect(page.tagged('button').map((b) => [b['aria-disabled'] ?? null, b['data-tip'] ?? null])).toEqual([
+    [null, null],
+    ['true', '不支持：sketch 没有这个质量'],
+    [null, null],
+    [null, null],
+  ])
+  expect(page.text()).toBe('极速标准不支持高✓最高')
 })

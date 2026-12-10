@@ -401,7 +401,7 @@ test('重新生成 on a sample picture opens what it lacks, whose 换成默认�
   }
 })
 
-test('the sample’s 9:7 picture at 100% keeps 重新生成 whole on its run button once its estimate arrives', async () => {
+test('the sample’s 9:7 picture at 100% keeps 重新生成 and every chip but 模型 whole, each with ⌄, once its estimate arrives', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -421,6 +421,21 @@ test('the sample’s 9:7 picture at 100% keeps 重新生成 whole on its run but
     await expect(word).toHaveText(/^重新生成/)
     const { scrollWidth, clientWidth } = await word.evaluate((e) => ({ scrollWidth: e.scrollWidth, clientWidth: e.clientWidth }))
     expect(scrollWidth).toBeLessThanOrEqual(clientWidth)
+    // Every chip the row keeps reads whole and shows ⌄, but 模型, whose long name is the one cut where room runs out.
+    const chips = await card.locator('.card2d-row .chip:has(> .card2d-value)').evaluateAll((all) =>
+      all.map((chip) => {
+        const value = chip.querySelector('.card2d-value')
+        const chevron = chip.querySelector('.chip-chevron')
+        return {
+          tip: chip.getAttribute('data-tip'),
+          whole: !!value && value.scrollWidth <= value.clientWidth,
+          chevron: !!chevron && getComputedStyle(chevron).display !== 'none',
+        }
+      }),
+    )
+    const kept = chips.filter((c) => !c.tip?.startsWith('模型：'))
+    expect(kept.length).toBeGreaterThan(0)
+    expect(kept).toEqual(kept.map((c) => ({ ...c, whole: true, chevron: true })))
   } finally {
     await app.close()
   }

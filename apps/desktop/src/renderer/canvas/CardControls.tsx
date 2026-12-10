@@ -79,16 +79,6 @@ export interface CardActions extends NodeActions {
   askPrompt(id: string): void
 }
 
-/**
- * The width, in world px, each part of the control row reads well at: the stepper, 模型 and 运行于 at the least they
- * shrink to, 质量, 比例 or 时长, and ⚙; the run button's is what its words take (`runWidth`). The row is one row only on a
- * card that holds them all, gaps and padding included; on a narrower one 模型 and 运行于 take the first row of two. A row
- * too narrow for the run button's estimate drops it, which its tooltip and the inspector's foot still say, and closes
- * its gaps to TIGHT, which keeps ⚙ on a card of the default width (NODE_SIZE): a new picture is always that wide, and
- * its ⚙ menu is the only way to its settings. Only on a narrower card does ⚙ go next, whose panel the I key still
- * opens, before the row squeezes 质量 and 比例 past reading.
- */
-const READS = { count: 68, model: 72, place: 72, tier: 40, shape: 48, more: 26 }
 /** The gap between two parts of the row, and in a tight row (canvas2d.css), and the card's padding on both sides of it. */
 const GAP = 6
 const TIGHT = 4
@@ -115,6 +105,16 @@ export interface RunText {
 const textWidth = (text: string, size: number): number =>
   [...text].reduce((w, c) => w + size * (c === ' ' ? 0.3 : /[\u2e80-\uffef]/.test(c) ? 1 : 0.6), 0)
 
+/**
+ * The world px of the parts of the control row that take the same room whatever they say: the 数量 stepper; ⚙, a
+ * made picture's button or a new picture's menu chip; and the least 模型 and 运行于 shrink to, cutting their names
+ * (canvas2d.css). Every other part is measured by its words.
+ */
+const PART = { count: 68, more: 26, menu: 32, shared: 72 }
+
+/** The world px a chip of the row takes: its padding, `text` at 12 px, and ⌄ with the gap before it (canvas2d.css). */
+const chipWidth = (text: string): number => 18 + textWidth(text, 12) + 19
+
 /** The run button's least width, its icon, and its padding and gaps in a row and in a tight one (canvas2d.css). */
 const GO = { least: 96, icon: 15, pad: 22, gap: 6, tightPad: 16, tightGap: 4 }
 
@@ -124,6 +124,27 @@ function runWidth(t: RunText, tight = false): number {
   const estimate = !tight && t.estimate ? gap + textWidth(t.estimate, 12) : 0
   const badge = t.badge ? gap + 16 + textWidth(t.badge, 12) : 0
   return Math.max(GO.least, (tight ? GO.tightPad : GO.pad) + GO.icon + gap + textWidth(t.word, 13) + estimate + badge)
+}
+
+/**
+ * What a row too narrow for all its parts gives up, in turn, so that the run button's word is never cut: the button's
+ * estimate, which its tip and the inspector's foot still say, as its gaps close (tight); then ⚙, whose panel the I key
+ * still opens; then 比例 or 时长, then 质量, which the inspector holds. From ⚙ on (BARE), a row of two also moves the run
+ * button's 缺 N 项 to the first row.
+ */
+const GIVING = [
+  { tight: false, gear: true, shape: true, tier: true },
+  { tight: true, gear: true, shape: true, tier: true },
+  { tight: true, gear: false, shape: true, tier: true },
+  { tight: true, gear: false, shape: false, tier: true },
+  { tight: true, gear: false, shape: false, tier: false },
+]
+const BARE = 2
+
+/** Which of 比例 (or a video's 时长) and 质量 a row left out, for a ⚙ menu that is the only other way to them. */
+export interface LeftOut {
+  shape: boolean
+  tier: boolean
 }
 
 /** The most results the strip shows, the newest; 全部 reviews them all. */
@@ -469,15 +490,11 @@ export function PlaceChoice({
   )
 }
 
-/**
- * A chip's value, cut short with an ellipsis rather than wrapped, after its icon and, on 模型 and 运行于, before the
- * chip's chevron; the short ones go without (canvas2d.css), as the design draws them, which leaves them their value's
- * room.
- */
-export const Value = ({ icon, children, short }: { icon?: ReactNode; children: ReactNode; short?: boolean }) => (
+/** A chip's value, cut short with an ellipsis rather than wrapped, after its icon and before the chip's ⌄. */
+export const Value = ({ icon, children }: { icon?: ReactNode; children: ReactNode }) => (
   <>
     {icon}
-    <span className={short ? 'card2d-value short' : 'card2d-value'}>{children}</span>
+    <span className="card2d-value">{children}</span>
   </>
 )
 
@@ -587,9 +604,10 @@ export function PanelButton({ store, id, solo, select }: { store: Store; id: str
 
 /**
  * The control row: 张数, 模型, 运行于, 档位 (for a model that has tiers), 比例 or, for a video, 时长, `settings`, and
- * `run` at the end, which says `runText`. On a card too narrow for all of them in one row (READS) it is two: 模型 and
- * 运行于, then the rest. `choosing` opens and closes the 运行于 chooser, which a run that must first be told where opens.
- * `locked`, on a page that may not edit, greys all but `settings`.
+ * `run` at the end, which says `runText`. On a card too narrow for all of them in one row, each part measured by what
+ * it says, it is two: 模型 and 运行于, then the rest. A row too narrow still gives up parts in the order GIVING says.
+ * `choosing` opens and closes the 运行于 chooser, which a run that must first be told where opens. `locked`, on a page
+ * that may not edit, greys all but `settings`.
  */
 export function ControlRow({
   store,
@@ -597,6 +615,7 @@ export function ControlRow({
   recipe,
   w,
   run,
+  apart,
   choosing,
   settings,
   locked = false,
@@ -607,11 +626,16 @@ export function ControlRow({
   recipe: Recipe
   w: number
   run?: ReactNode
+  /** `run` with its 缺 N 项 apart from it, for a bare row of two, which puts `lacks` in the first row. */
+  apart?: { lacks: ReactNode; run: ReactNode } | undefined
   /** What `run` shows; without it, the longest word a run button says of the recipe. */
   runText?: RunText
   choosing?: readonly [boolean, (open: boolean) => void]
-  /** ⚙: a made picture's opens the inspector (PanelButton); a new picture not made yet has none, and holds its settings in a menu. */
-  settings: ReactNode
+  /**
+   * ⚙: a made picture's opens the inspector (PanelButton), which holds what the row leaves out. A new picture not made
+   * yet has none, so its settings are a menu of what the row left out too, which the row never leaves out itself.
+   */
+  settings: ReactNode | ((left: LeftOut) => ReactNode)
   locked?: boolean
 }) {
   const backend = useStore(store, (s) => s.backend)
@@ -638,18 +662,20 @@ export function ControlRow({
       </button>
     </span>
   )
-  const tier = tiered && (
-    <Chip label={<Value short>{tierName(recipe.tier)}</Value>} title={`质量：${tierName(recipe.tier)}`}>
+  const tierWord = tierName(recipe.tier)
+  const tier = (
+    <Chip label={<Value>{tierWord}</Value>} title={`质量：${tierWord}`}>
       {(close) => <TierItems model={model} recipe={recipe} set={set} close={close} />}
     </Chip>
   )
   // A video's length takes its shape's place on the card; ⚙ still changes its shape.
+  const shapeWord = video ? `${recipe.duration} 秒` : shapeOf(recipe.width, recipe.height)
   const shape = video ? (
-    <Chip label={<Value short>{`${recipe.duration} 秒`}</Value>} title={`视频时长 ${recipe.duration} 秒`}>
+    <Chip label={<Value>{shapeWord}</Value>} title={`视频时长 ${recipe.duration} 秒`}>
       {(close) => <DurationItems model={model} recipe={recipe} set={set} close={close} />}
     </Chip>
   ) : (
-    <Chip label={<Value short>{shapeOf(recipe.width, recipe.height)}</Value>} title={`尺寸 ${recipe.width} × ${recipe.height}`}>
+    <Chip label={<Value>{shapeWord}</Value>} title={`尺寸 ${recipe.width} × ${recipe.height}`}>
       {(close) => <SizeItems model={model} recipe={recipe} set={set} close={close} />}
     </Chip>
   )
@@ -666,44 +692,56 @@ export function ControlRow({
   // so a card keeps its rows as it is selected or left, and whether its estimate arrives or not.
   const longest: RunText = { word: runLabel(undefined, 'fresh', recipe.count), estimate: null }
   const shown = runText ?? longest
-  const first = [READS.model, placed && READS.place]
-  const rest = [READS.count, tiered && READS.tier, READS.shape, READS.more]
-  // What the shown button leaves room for in a row of `parts`: all of it, all but its estimate (tight), or not ⚙ (bare).
-  const roomFor = (parts: (number | false)[]) =>
-    fits([...parts, runWidth(shown)], w) ? 'full' : fits([...parts, runWidth(shown, true)], w, TIGHT) ? 'tight' : 'bare'
+  const first = [PART.shared, placed && PART.shared]
+  const tierWidth = tiered && chipWidth(tierWord)
+  const shapeWidth = chipWidth(shapeWord)
+  const menu = typeof settings === 'function'
+  const gearWidth = menu ? PART.menu : PART.more
   // The first row is laid out apart from the rest, so the second never borrows its leftover width.
-  if (fits([...first, ...rest, runWidth(longest)], w)) {
-    const room = roomFor([...first, ...rest])
-    return (
-      <div className={room === 'full' ? 'card2d-row' : 'card2d-row tight'}>
-        {lock(
-          <>
-            {count}
-            {shared}
-            {tier}
-            {shape}
-          </>,
-        )}
-        {room !== 'bare' && settings}
-        {lock(run)}
-      </div>
-    )
-  }
-  const room = roomFor(rest)
+  const one = fits([...first, PART.count, tierWidth, shapeWidth, gearWidth, runWidth(longest)], w)
+  const ways = GIVING.map((g, i) => ({ ...g, gear: g.gear || menu, apart: !one && !!apart && i >= BARE }))
+  const room =
+    ways.find((g) =>
+      fits(
+        [
+          ...(one ? first : []),
+          PART.count,
+          g.tier && tierWidth,
+          g.shape && shapeWidth,
+          g.gear && gearWidth,
+          runWidth(g.apart ? { ...shown, badge: undefined } : shown, g.tight),
+        ],
+        w,
+        g.tight ? TIGHT : GAP,
+      ),
+    ) ?? ways[ways.length - 1]!
+  const gear = room.gear && (menu ? settings({ shape: !room.shape, tier: tiered && !room.tier }) : settings)
+  const row = (
+    <div className={room.tight ? 'card2d-row tight' : 'card2d-row'}>
+      {lock(
+        <>
+          {count}
+          {one && shared}
+          {tiered && room.tier && tier}
+          {room.shape && shape}
+        </>,
+      )}
+      {gear}
+      {lock(room.apart ? apart?.run : run)}
+    </div>
+  )
+  if (one) return row
   return (
     <>
-      <div className="card2d-row">{lock(shared)}</div>
-      <div className={room === 'full' ? 'card2d-row' : 'card2d-row tight'}>
+      <div className="card2d-row">
         {lock(
           <>
-            {count}
-            {tier}
-            {shape}
+            {shared}
+            {room.apart && apart?.lacks}
           </>,
         )}
-        {room !== 'bare' && settings}
-        {lock(run)}
       </div>
+      {row}
     </>
   )
 }
@@ -755,6 +793,14 @@ export function SoloControls({
       recipe={recipe}
       w={w}
       run={<RunButton store={store} id={id} run={run} go={go} needing={needing} said={said} />}
+      apart={
+        said.needs
+          ? {
+              lacks: <LacksMenu store={store} id={id} recipe={recipe} made={made} shown={needing} />,
+              run: <RunButton store={store} id={id} run={run} go={go} needing={needing} said={said} lacksApart />,
+            }
+          : undefined
+      }
       runText={said.text}
       choosing={choosing}
       settings={<PanelButton store={store} id={id} solo select={select} />}
@@ -1037,7 +1083,7 @@ function useRunGo(
   return { ...check, label, estimate, text }
 }
 
-/** RunGo's button, from what `said` of it (`useRunGo`). */
+/** RunGo's button, from what `said` of it (`useRunGo`); `lacksApart`, without its 缺 N 项, which a bare row shows apart. */
 function RunButton({
   store,
   id,
@@ -1045,6 +1091,7 @@ function RunButton({
   go,
   needing,
   said,
+  lacksApart = false,
 }: {
   store: Store
   id: string
@@ -1052,6 +1099,7 @@ function RunButton({
   go(): void
   needing?: readonly [boolean, (open: boolean) => void] | undefined
   said: ReturnType<typeof useRunGo>
+  lacksApart?: boolean
 }) {
   const { blocked, needs, refusal, estimated, label, estimate } = said
   const own = useState(false)
@@ -1068,7 +1116,7 @@ function RunButton({
         {estimate && <span className="card2d-estimate">{estimate}</span>}
         {(blocked || refusal) && <span className="card2d-warn">{blocked ? blocked.label : '无法生成'}</span>}
       </button>
-      {needs && (
+      {needs && !lacksApart && (
         <ReadinessChip
           store={store}
           state={needs}

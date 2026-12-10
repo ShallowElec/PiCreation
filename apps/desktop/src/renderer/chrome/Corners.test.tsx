@@ -1,5 +1,5 @@
 import type { Receipt } from '@picreation/kernel/shared/agent'
-import type { ImportReport, Session } from '@picreation/kernel/shared/api'
+import type { ImportReport, RunState, Session } from '@picreation/kernel/shared/api'
 import { APP_COMMANDS, APP_MENUS } from '@picreation/kernel/shared/appContributions'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
@@ -77,10 +77,8 @@ it.each([
   ).toBe(offered)
 })
 
-it.each([
-  [4, '×4'],
-  [1, null],
-])('a queue row of a run that makes %i says how many with a badge: %s', async (count, badge) => {
+/** The canvas with picture 灯塔 of a recipe that makes `count`, and its run `run`; `then` sets its store before it shows. */
+function queued(count: number, run: RunState, then?: (store: Store) => void) {
   const recipe = defaultRecipe(
     { model: 'm', tier: '', width: 512, height: 512, count },
     { models: [], samplers: [], schedulers: [], controls: [] } as never,
@@ -88,19 +86,49 @@ it.each([
   )
   const params = { name: '灯塔', recipe, results: [], current: 0, size: 320, steps: [], outputs: {} }
   const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
-  const page = rail('canvas', {
-    document: { nodes: { n1: { id: 'n1', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} },
-    runs: [{ node: 'n1', state: 'running', progress: 0.5 }],
-    // The star row with its 队列 alone, as the kernel's index lists it.
-    contributions: {
-      entries: [
-        { ...app, kind: 'commands', id: 'queue', data: APP_COMMANDS.find((c) => c.id === 'queue') },
-        { ...app, kind: 'menus', id: '0', data: { menu: 'star.row', command: 'queue', order: 10 } },
-      ],
+  return rail(
+    'canvas',
+    {
+      document: { nodes: { n1: { id: 'n1', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} },
+      runs: [run],
+      // The star row with its 队列 alone, as the kernel's index lists it.
+      contributions: {
+        entries: [
+          { ...app, kind: 'commands', id: 'queue', data: APP_COMMANDS.find((c) => c.id === 'queue') },
+          { ...app, kind: 'menus', id: '0', data: { menu: 'star.row', command: 'queue', order: 10 } },
+        ],
+      },
     },
-  })
+    then,
+  )
+}
+
+it.each([
+  [4, '×4'],
+  [1, null],
+])('a queue row of a run that makes %i says how many with a badge: %s', async (count, badge) => {
+  const page = queued(count, { node: 'n1', state: 'running', progress: 0.5 })
   await page.click('队列：1 项生成中')
   expect(/×\d+/.exec(page.text())?.[0] ?? null).toBe(badge)
+})
+
+it('the queue closes once its last run has left it', async () => {
+  let store: Store | undefined
+  const page = queued(1, { node: 'n1', state: 'running', progress: 0.5 }, (s) => (store = s))
+  await page.click('队列：1 项生成中')
+  await page.settle(() => store?.set({ runs: new Map() }))
+  expect(page.text()).not.toContain('队列为空')
+})
+
+it('a failed run’s queue row offers 重试 and 移除 as icon buttons, each named by its tip', async () => {
+  const page = queued(1, { node: 'n1', state: 'failed', kind: 'generate', message: '显存不足' })
+  await page.click('队列：1 项失败')
+  const row = page.tagged('button').filter((b) => b['aria-label'] === '重试' || b['aria-label'] === '移除')
+  expect(row.map((b) => [b['aria-label'], b['data-tip']])).toEqual([
+    ['重试', '重试'],
+    ['移除', '移除'],
+  ])
+  expect(page.text()).not.toMatch(/重试|移除/)
 })
 
 /** The page was loaded by importing the sample board, which lacks one model. */

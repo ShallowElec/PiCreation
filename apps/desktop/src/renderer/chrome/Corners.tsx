@@ -524,6 +524,12 @@ function QueuePanel({ store, close }: { store: Store; close: () => void }) {
   // The canvas selects the picture once the camera is there.
   const show = (id: string) => store.set({ showNode: id })
   const going = list.filter((r) => r.state !== 'failed')
+  // A queue that empties while it shows has nothing left to show, so it closes; one opened empty says it is.
+  const had = useRef(list.length > 0)
+  useEffect(() => {
+    if (list.length > 0) had.current = true
+    else if (had.current) close()
+  }, [list.length, close])
   return (
     <Flyout close={close} size="wide">
       <div className="queue-head">
@@ -557,9 +563,19 @@ function QueuePanel({ store, close }: { store: Store; close: () => void }) {
             {/* Its action ends the row's first line, as every row's does, and the meter takes a line of its own under it. */}
             {mayRun && (
               <span className="run-actions">
-                {r.state === 'failed' && <button onClick={() => void act.run(store, [r.node])}>重试</button>}
+                {r.state === 'failed' && (
+                  <icon.IconButton label="重试" small onClick={() => void act.run(store, [r.node])}>
+                    <icon.Again />
+                  </icon.IconButton>
+                )}
                 {/* Cancelling a failed run forgets its failure, which takes it off the queue and its mark off the rail. */}
-                <button onClick={() => void api.cancel(r.node).catch(act.failed)}>{r.state === 'failed' ? '移除' : '取消'}</button>
+                <icon.IconButton
+                  label={r.state === 'failed' ? '移除' : '取消'}
+                  small
+                  onClick={() => void api.cancel(r.node).catch(act.failed)}
+                >
+                  {r.state === 'failed' ? <icon.Close size={16} /> : <icon.Stop />}
+                </icon.IconButton>
               </span>
             )}
             {r.state === 'running' && !waiting(r) && <Meter value={r.progress} progress />}

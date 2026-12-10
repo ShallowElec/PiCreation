@@ -11,9 +11,11 @@ import {
   canMake,
   type Freshness,
   isStale,
+  levelOf,
   modelBlocker,
   money,
   placeOf,
+  QUALITY_LEVELS,
   readImage,
   sumCosts,
   type Recipe,
@@ -37,25 +39,48 @@ import { type ModelCheck } from './hooks/useCheck'
 import { CatalogInstall } from './MissingNode'
 import { placeName, runBlocker } from './ModelPicker'
 
+/** The sizes offered for a model that does not say which it takes; 16:9 is SDXL's bucket, 1344×768, as platforms declare it. */
 const SIZES = [
-  { label: '1:1', width: 1024, height: 1024 },
-  { label: '4:3', width: 1024, height: 768 },
-  { label: '3:4', width: 768, height: 1024 },
-  { label: '16:9', width: 1344, height: 768 },
-  { label: '9:16', width: 768, height: 1344 },
+  { width: 1024, height: 1024 },
+  { width: 1024, height: 768 },
+  { width: 768, height: 1024 },
+  { width: 1344, height: 768 },
+  { width: 768, height: 1344 },
 ]
 
 /** Lengths and frame rates offered for a video model that does not say which it takes. */
 const DURATIONS = [3, 5, 8, 10]
 const FRAME_RATES = [12, 24, 30]
 
+/**
+ * The shapes a size is called by: a model's sizes are rounded to multiples of 8 or 64, so one is near its shape
+ * rather than on it, as 1344×768 is 7:4 and is 16:9 to whoever picks it.
+ */
+const RATIOS: readonly (readonly [number, number])[] = [
+  [1, 1],
+  [4, 3],
+  [3, 4],
+  [3, 2],
+  [2, 3],
+  [16, 9],
+  [9, 16],
+  [21, 9],
+]
+/** How far off a size may be from a shape and still be called by it. */
+const NEAR = 0.02
+
 const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a)
-/** A size's shape, e.g. 16:9. */
-export const shapeOf = (width: number, height: number) => `${width / gcd(width, height)}:${height / gcd(width, height)}`
+/** A size's shape, e.g. 16:9: the nearest of RATIOS within NEAR, else its own, reduced. */
+export function shapeOf(width: number, height: number): string {
+  const off = ([w, h]: readonly [number, number]) => Math.abs((width * h) / (height * w) - 1)
+  const near = RATIOS.reduce((a, b) => (off(b) < off(a) ? b : a))
+  if (off(near) <= NEAR) return near.join(':')
+  return `${width / gcd(width, height)}:${height / gcd(width, height)}`
+}
 
 /** The sizes `model` takes, by their shape, or the usual ones when it does not say. */
 const sizesOf = (model: BackendModel | undefined) =>
-  model?.limits?.sizes?.map((s) => ({ label: shapeOf(s.width, s.height), ...s })) ?? SIZES
+  (model?.limits?.sizes ?? SIZES).map((s) => ({ label: shapeOf(s.width, s.height), ...s }))
 
 /** What the size chip says: the recipe's shape among the sizes its model takes, or its size in px when none is it. */
 export function sizeLabel(model: BackendModel | undefined, recipe: Recipe): string {
@@ -73,9 +98,14 @@ interface ItemsProps {
   close(): void
 }
 
-/** The 档位 chip's menu: each tier of the model, with its price where the backend gives one. */
+/**
+ * The 质量 chip's menu: every level of QUALITY_LEVELS, lowest first, as a grid's 质量 axis lists them, each at the
+ * model's tier of it with its price where the backend gives one, and greyed as 不支持 where the model has none; then any
+ * tier of the model that is no level, by its own name.
+ */
 export function TierItems({ model, recipe, mixed, set, close }: ItemsProps) {
-  return model?.tiers.map((tier) => {
+  if (!model) return null
+  const item = (tier: string) => {
     const cost = model.prices?.find((p) => p.tier === tier)
     return (
       <MenuItem
@@ -90,14 +120,28 @@ export function TierItems({ model, recipe, mixed, set, close }: ItemsProps) {
         {cost && <span className="quiet-inline">{priceText(cost)}</span>}
       </MenuItem>
     )
-  })
+  }
+  return [
+    ...QUALITY_LEVELS.map(({ name }) => {
+      const tier = model.tiers.find((t) => levelOf(t) === name)
+      return tier !== undefined ? (
+        item(tier)
+      ) : (
+        <MenuItem key={name} picked={false} onPick={() => undefined} unsupported={`${model.name} 没有这个质量`}>
+          {name}
+        </MenuItem>
+      )
+    }),
+    ...model.tiers.filter((t) => levelOf(t) === undefined).map(item),
+  ]
 }
 
 /** The size chip's menu: each size the model takes, by its shape and its px. */
 export function SizeItems({ model, recipe, mixed, set, close }: ItemsProps) {
+  // Keyed by size: two sizes near one shape, such as 1344×768 and 1280×720, are called by the same.
   return sizesOf(model).map((s) => (
     <MenuItem
-      key={s.label}
+      key={`${s.width}×${s.height}`}
       picked={!mixed && s.width === recipe.width && s.height === recipe.height}
       onPick={() => {
         set({ width: s.width, height: s.height })
