@@ -25,47 +25,71 @@ import {
 import { entryOf, type LibraryEntry } from '@picreation/kernel/shared/models'
 import * as act from '../actions'
 import { api } from '../bridge'
+import { engineState, platformState } from '../chrome/settings/Engine'
 import { awayReason, MachineChip, RateChip, useMachines } from '../chrome/settings/Machines'
 import { Again, IconButton, Link } from '../icons'
-import { capabilityTags, familyName, priceText, runSeconds } from '../labels'
+import { capabilityTags, familyName, modelTitle, priceText, runSeconds } from '../labels'
 import type { Store } from '../store'
 import { SearchField } from '../ui/inputs'
-import { blockedTip, Chip, Stat } from '../ui/labels'
+import { BLOCKED, blockedTip, Chip, Stat } from '../ui/labels'
 import { Meter } from '../ui/meters'
 
 /**
- * Why a run cannot go now, as its tip says it (`blockedTip` where a state of the app's set names it), and what fixes it:
- * a credential to fill in, an engine to set up, or another backend.
+ * Why a run cannot go now, as its tip says it (`blockedTip` where a state of the app's set names it), what a blocked run
+ * button says in its estimate's place (`label`), and what fixes it: a credential to fill in, an engine or platform to
+ * set up, or another backend.
  */
 export interface PlaceBlocker {
   reason: string
+  label: string
   fix: 'choose' | 'key' | 'engine'
   /** The plugin whose credential or engine it is. */
   plugin?: string
 }
 
-/** Why `model` cannot run on `backend` now, or null when it can. */
+const CHOOSE = '选择位置'
+
+/**
+ * Why `model` cannot run on `backend` now, or null when it can. A key the platform refused blocks it as a missing key
+ * does, since a run there would fail the same way. A platform the last check did not reach does not: the kernel asks
+ * only once a session, and the network may be back, so a run tries (`unreached` says so where it is chosen), as
+ * `runnableModels` counts it. An engine that is not ready is 未安装 until its build is on disk, which only installing
+ * changes, and 未启动 after.
+ */
 function placeBlocker(info: BackendInfo, model: string, backend: string): PlaceBlocker | null {
   const b = info.backends.find((x) => x.id === backend)
-  if (!b) return { reason: `找不到「${backend}」：在「运行于」中换一个`, fix: 'choose' }
-  if (b.missing) return { reason: blockedTip('key', `「${b.name}」未填写${b.missing}`), fix: 'key', plugin: b.plugin }
-  if (!b.ready) return { reason: blockedTip('stopped', `「${b.name}」未就绪`), fix: 'engine', plugin: b.plugin }
+  if (!b) return { reason: `找不到「${backend}」：在「运行于」中换一个`, label: CHOOSE, fix: 'choose' }
+  const { plugin } = b
+  const key = platformState(b)
+  if (key === 'none') return { reason: blockedTip('key', `「${b.name}」未填写${b.missing}`), label: BLOCKED.key, fix: 'key', plugin }
+  if (key === 'invalid') return { reason: blockedTip('key', '密钥无效'), label: BLOCKED.key, fix: 'key', plugin }
+  if (!b.ready) {
+    return engineState(b) === 'absent'
+      ? { reason: blockedTip('uninstalled', `安装「${b.name}」后才能生成`), label: BLOCKED.uninstalled, fix: 'engine', plugin }
+      : { reason: blockedTip('stopped', `「${b.name}」未就绪`), label: BLOCKED.stopped, fix: 'engine', plugin }
+  }
   if (!info.models.some((m) => m.id === model && m.backend === backend)) {
-    return { reason: `「${b.name}」没有这个模型：在「运行于」中换一个`, fix: 'choose' }
+    return { reason: `「${b.name}」没有这个模型：在「运行于」中换一个`, label: CHOOSE, fix: 'choose' }
   }
   return null
+}
+
+/** What a place says of a platform the last check of its key did not reach, which a run still tries; undefined otherwise. */
+function unreached(info: BackendInfo, backend: string): string | undefined {
+  const b = info.backends.find((x) => x.id === backend)
+  return b && platformState(b) === 'offline' ? blockedTip('disconnected', `上次检查连不上「${b.name}」`) : undefined
 }
 
 /**
  * Why a recipe of `model` cannot run now for where it runs: no backend chosen while several offer it, or only a billed
  * one does (`resolvePlace`), or the chosen one cannot run it. Null when it can, and when no backend offers the model,
- * which the recipe's readiness explains.
+ * which the recipe's readiness explains: a place once chosen for it gives nothing to choose among.
  */
 export function runBlocker(info: BackendInfo, model: string): PlaceBlocker | null {
-  if (!model || info.starting) return null
+  if (!model || info.starting || !placesOf(info, model).length) return null
   const at = placeOf(info, model)
   if (at !== undefined) return placeBlocker(info, model, at)
-  return placesOf(info, model).length ? { reason: '未选择运行位置', fix: 'choose' } : null
+  return { reason: '未选择运行位置', label: CHOOSE, fix: 'choose' }
 }
 
 /** Whether `model` asks where it runs before it is used: it is offered, but where it runs is not settled (`placeOf`). */
@@ -287,6 +311,7 @@ export function PlaceChooser({
   library,
   gpu,
   model,
+  refs = [],
   tier,
   ask,
   choose,
@@ -298,6 +323,8 @@ export function PlaceChooser({
   library: LibraryEntry[]
   gpu: GpuState
   model: string
+  /** The recipe's own record of its models, which names one no backend and no library entry here does. */
+  refs?: Recipe['refs']
   tier: string
   /** The first time: the chooser says it asks once. */
   ask: boolean
@@ -307,7 +334,7 @@ export function PlaceChooser({
   const results = Object.values(doc.nodes).flatMap((node) => readImage(node)?.results ?? [])
   const at = placeOf(info, model)
   const entries = placesOf(info, model).flatMap((p) => info.models.find((m) => m.id === model && m.backend === p) ?? [])
-  const name = entries[0]?.name ?? model
+  const name = modelTitle(info, library, { model, refs })
   const seconds = new Map(entries.map((m) => [m.backend, runSeconds(m, results)]))
   const timed = entries.filter((m) => seconds.get(m.backend) !== undefined && !placeBlocker(info, model, m.backend))
   const fastest =
@@ -325,7 +352,8 @@ export function PlaceChooser({
         const machine = id === undefined ? undefined : machines?.machines.find((x) => x.id === id)
         const away = machine && machine.state.state !== 'connected' ? awayReason(machine) : undefined
         const blocker = placeBlocker(info, model, m.backend)
-        const why = away ?? (blocker && blocker.fix !== 'key' ? blocker.reason : undefined)
+        const why = away ?? (blocker && blocker.fix !== 'key' ? blocker.reason : unreached(info, m.backend))
+        const tip = away ?? blocker?.reason ?? unreached(info, m.backend)
         const price = m.prices?.find((p) => p.tier === tier) ?? m.prices?.[0]
         // A machine's rate is its chip; one not heard of yet may have one.
         const cost = price ? priceText(price) : cloud ? '未标价' : id === undefined || (machine && !machine.rate) ? '免费' : undefined
@@ -341,8 +369,8 @@ export function PlaceChooser({
               aria-checked={m.backend === at}
               aria-label={where}
               aria-disabled={away === undefined ? undefined : 'true'}
-              aria-description={away ?? blocker?.reason}
-              data-tip={away ?? blocker?.reason}
+              aria-description={tip}
+              data-tip={tip}
               onClick={away === undefined ? () => choose(m.backend) : undefined}
             >
               <span className="place-name">

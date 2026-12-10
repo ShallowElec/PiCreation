@@ -933,6 +933,13 @@ a.link {
   text-decoration: underline;
 }
 
+/* A way greyed out here, and beside it the one way that makes it work. */
+.need-ways {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
 input.rename {
   background: var(--sr-s2);
   border: 0;

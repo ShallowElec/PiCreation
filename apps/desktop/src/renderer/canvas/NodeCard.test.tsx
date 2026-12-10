@@ -46,7 +46,7 @@ const picture = (params: Partial<ImageParams> = {}) => ({
 /** What model `m` can do: make a picture, from references and over another, but follow no layout. */
 const backend = {
   models: [{ id: 'm', name: 'SDXL', backend: 'b', tiers: [''], capabilities: ['text-to-image', 'image-to-image', 'references'] }],
-  backends: [{ id: 'b', name: '本机', ready: true, offers: { controls: [] } }],
+  backends: [{ id: 'b', name: '本机', ready: true, offers: { controls: [], loras: [], vaes: [], samplers: [], schedulers: [] } }],
   runsOn: {},
 }
 
@@ -57,6 +57,7 @@ const storeWith = (node = picture(), runs: RunState[] = [], scopes: Scope[] = ['
       rev: 0,
       runs,
       backend: info,
+      settings: { model: '', tier: '', width: 1024, height: 1024, count: 1 },
       principal: { scopes },
       contributions: { entries: [] },
       models: { models: [] },

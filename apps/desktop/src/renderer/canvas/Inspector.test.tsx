@@ -541,20 +541,38 @@ it('what several pictures lack is listed once, and 使用本机文件 puts it in
   const page = mount(inspector(lacking(), { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
   await page.settle()
   await page.click('缺 1 项')
+  const swaps = page.said().includes('换成默认模型')
   await page.click('使用本机文件')
-  expect(execute.mock.calls).toEqual([
-    [
-      {
-        command: 'image.setRecipes',
-        args: {
-          items: [
-            { id: 'a', recipe: { model: 'm', refs: [] } },
-            { id: 'b', recipe: { model: 'm', refs: [] } },
-          ],
+  expect({ swaps, sent: execute.mock.calls }).toEqual({
+    swaps: false,
+    sent: [
+      [
+        {
+          command: 'image.setRecipes',
+          args: {
+            items: [
+              { id: 'a', recipe: { model: 'm', refs: [] } },
+              { id: 'b', recipe: { model: 'm', refs: [] } },
+            ],
+          },
         },
-      },
+      ],
     ],
-  ])
+  })
+})
+
+it('a model nothing here offers, which several pictures lack, is listed once, and 换成默认模型 puts the default model into all of them in one step', async () => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const gone = made({ model: 'old', refs: [{ kind: 'model', name: '旧模型' }] })
+  const page = mount(
+    inspector(storeWith([picture('a', gone), picture('b', gone)], [], offered), { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }),
+  )
+  await page.settle()
+  await page.click('缺 1 项')
+  await page.click('换成默认模型')
+  const swapped = (id: string) => ({ id, recipe: expect.objectContaining({ model: 'm' }) })
+  expect(execute.mock.calls).toEqual([[{ command: 'image.setRecipes', args: { items: [swapped('a'), swapped('b')] } }]])
 })
 
 it('an older result chosen in a picture’s focus view is made the current one again by 设为当前', async () => {

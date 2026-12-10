@@ -4,6 +4,7 @@ import type { SiteShellRule } from '@picreation/kernel/shared/sites'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { mount } from '../fakeDom'
+import { placeAt } from '../places/places'
 import { Store } from '../store'
 import { ImportNotice } from './ImportNotice'
 
@@ -114,16 +115,25 @@ const lacking = (kind: 'model' | 'lora' | 'vae', sources: string[]): ImportRepor
 }
 
 it.each([
-  ['a missing LoRA', 'lora', ['mine']],
-  ['a missing VAE', 'vae', ['mine']],
-  ['a missing model when nothing here can run a picture', 'model', []],
-] as const)('leads %s to 发现 at the model page it was recorded from, to download it', async (_, missing, runs) => {
+  ['a missing LoRA', 'lora'],
+  ['a missing VAE', 'vae'],
+] as const)('leads %s to 发现 at the model page it was recorded from, to download it', async (_, missing) => {
   vi.spyOn(api, 'siteRules').mockResolvedValue([HUGGING_FACE])
-  const store = sample([...runs])
+  const store = sample(['mine'])
   const page = mount(<ImportNotice store={store} report={lacking(missing, [HF])} close={() => undefined} />)
   await page.settle()
   await page.click('下载')
   expect(store.state.place).toEqual({ place: 'models', section: 'sites', page: HF })
+})
+
+it('greys 换成默认模型 as 未安装 when nothing here can run a picture, and leads to the 引擎与平台 instead of a download', async () => {
+  vi.spyOn(api, 'siteRules').mockResolvedValue([HUGGING_FACE])
+  const store = sample([])
+  const page = mount(<ImportNotice store={store} report={lacking('model', [HF])} close={() => undefined} />)
+  await page.settle()
+  const said = page.said()
+  await page.click('去引擎与平台')
+  expect({ said, place: store.state.place }).toEqual({ said: ['关闭', '换成默认模型未安装', '去引擎与平台'], place: placeAt('engine') })
 })
 
 it('opens a recorded address of no known site in a new tab, to download the model there', async () => {
