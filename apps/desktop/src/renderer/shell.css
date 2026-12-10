@@ -3661,14 +3661,14 @@ input.number {
   color: var(--sr-warn);
 }
 
-/* Over the Agent page's providers: the search that narrows them. */
+/* Over the Agent page's providers, inside their card: the search that narrows them, lined up with the rows under it. */
 .provider-filter {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px 24px;
-  margin-top: 28px;
+  padding: 10px 22px 4px;
 }
 
 .place .pref-input,
@@ -4400,13 +4400,16 @@ input.number {
   gap: 8px;
 }
 
-.add-actions .pill.primary {
-  flex: 1;
-}
-
-.add-actions .pill:disabled {
+/* Each as wide as its words: a full-width bar outweighs the form above it, the more so greyed. */
+.add-actions .pill:is(:disabled, [aria-disabled='true']) {
   opacity: 0.45;
   box-shadow: none;
+}
+
+/* One greyed until the form has what it needs does not glow under the pointer, which only finds its tip. */
+.add-actions .pill.primary[aria-disabled='true']:hover {
+  box-shadow: none;
+  cursor: default;
 }
 
 .add-disk {
@@ -6953,6 +6956,15 @@ button.first-run-row {
   text-decoration: underline;
 }
 
+/* 确认清除 in the colour of what it undoes, and its 取消 as quiet as the row's other words. */
+.first-run .link.bad {
+  color: var(--sr-err);
+}
+
+.first-run .link.quiet-link {
+  color: var(--sr-t3);
+}
+
 .first-run-foot {
   display: flex;
   flex-wrap: wrap;
@@ -6982,6 +6994,13 @@ button.first-run-row {
   font-size: 12.5px;
   text-align: center;
   color: var(--sr-t4);
+  /* No word left alone on a last line, as a sentence a little wider than the card would leave one. */
+  text-wrap: pretty;
+}
+
+/* Under a platform's row, a line tall even while it says nothing: the map would shift as a reason came and went. */
+.first-run-reason {
+  min-height: 1lh;
 }
 
 .first-run-note.error {

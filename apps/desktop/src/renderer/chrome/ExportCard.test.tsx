@@ -1,6 +1,7 @@
 import type { LanShareState } from '@picreation/kernel/shared/admin'
 import type { Session } from '@picreation/kernel/shared/api'
 import type { ShareInfo } from '@picreation/kernel/shared/delivery'
+import { IMAGE } from '@picreation/kernel/shared/image'
 import { expect, it, vi } from 'vitest'
 
 // The page reads the location at import: the desktop app's window and a browser on this machine reach the kernel at its
@@ -20,7 +21,7 @@ const SWITCH = '允许局域网打开分享链接'
  * The share card over the canvas with one link given out, opened as the settings search opens it, in the desktop app's
  * window with `shell`, else in a browser's page; `owner` names the person who shared the project, on a server.
  */
-async function shareCard({ shell, owner }: { shell?: object; owner?: string } = {}) {
+async function shareCard({ shell, owner, nodes = {} }: { shell?: object; owner?: string; nodes?: object } = {}) {
   vi.resetModules()
   // The card listens on the window for Escape and places itself in the window's size; the address chip's menu too.
   const nothing = () => undefined
@@ -49,7 +50,7 @@ async function shareCard({ shell, owner }: { shell?: object; owner?: string } = 
   vi.spyOn(api, 'on').mockReturnValue(() => undefined)
   const session = {
     runs: [],
-    document: { nodes: {}, edges: {} },
+    document: { nodes, edges: {} },
     project: { name: '海边', dir: '', ...(owner ? { owner } : {}) },
     preferences: {},
     principal: { scopes: ['view', 'own'] },
@@ -74,7 +75,7 @@ async function shareCard({ shell, owner }: { shell?: object; owner?: string } = 
 /** The share card, opened. */
 async function opened(options?: Parameters<typeof shareCard>[0]) {
   const card = await shareCard(options)
-  await card.page.settle(card.openShares)
+  await card.page.settle(() => card.openShares(card.store))
   return card
 }
 
@@ -136,6 +137,20 @@ it.each([
   await page.click(hit)
   expect(store.state.place).toEqual({ place: 'canvas' })
   expect(page.text()).toContain('撤销后链接立即失效')
+})
+
+it('the settings search opens the share card for the picture selected on the canvas, as ⋯ › 分享链接 does', async () => {
+  const picture = {
+    id: 'a',
+    type: IMAGE,
+    position: { x: 0, y: 0 },
+    params: { name: '灯塔', recipe: null, results: [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 3 }], current: 0, size: 320 },
+  }
+  const { page, store } = await shareCard({ nodes: { a: picture } })
+  store.set({ selected: new Set(['a']) })
+  await page.type('搜索设置', '分享')
+  await page.click('分享链接导出')
+  expect(page.said()).toContain('创建链接')
 })
 
 /** The export card over the canvas for two pictures, in a browser's page. */

@@ -69,8 +69,21 @@ function imagePlatforms(info: BackendInfo): BackendInfo['backends'] {
   })
 }
 
-/** A field for a platform's key: pasting one saves it, as does Enter, and `saved` then asks the platform about it. */
-function KeyField({ platform, credential, saved }: { platform: string; credential: CredentialInfo; saved(): Promise<unknown> }) {
+/**
+ * A field for a platform's key: pasting one saves it, as does Enter, and `saved` then asks the platform about it. Given
+ * `cancel`, it replaces a saved key: it takes the focus, and Escape keeps the key, before the place hears it.
+ */
+function KeyField({
+  platform,
+  credential,
+  saved,
+  cancel,
+}: {
+  platform: string
+  credential: CredentialInfo
+  saved(): Promise<unknown>
+  cancel?: () => void
+}) {
   const [draft, setDraft] = useState('')
   const [saving, setSaving] = useState(false)
   const save = (value: string) => {
@@ -93,9 +106,9 @@ function KeyField({ platform, credential, saved }: { platform: string; credentia
         aria-label={`${platform}的${credential.title}`}
         placeholder={pasteText(credential.title)}
         aria-description={credential.description}
-        data-tip={credential.description}
         autoComplete="off"
         spellCheck={false}
+        autoFocus={cancel !== undefined}
         disabled={saving}
         onChange={(e) => setDraft(e.currentTarget.value)}
         onPaste={(e) => {
@@ -105,7 +118,12 @@ function KeyField({ platform, credential, saved }: { platform: string; credentia
           setDraft(pasted)
           save(pasted)
         }}
-        onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && save(draft)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing) save(draft)
+          if (e.key !== 'Escape' || !cancel) return
+          e.stopPropagation()
+          cancel()
+        }}
       />
       {draft.trim() && !saving && (
         <button className="link" onClick={() => save(draft)}>
@@ -118,12 +136,18 @@ function KeyField({ platform, credential, saved }: { platform: string; credentia
 
 /**
  * A platform: its key field while it has none, the platform refused it or the person replaces it, what the platform
- * said of the key, as the 引擎与平台 place says it, and the ways to replace or clear a saved key. A key the platform
- * could not be asked about counts, as nothing says it is wrong; one whose check never reached it can be asked again.
+ * said of the key, as the 引擎与平台 place says it, and the ways to replace or clear a saved key, clearing once it is
+ * confirmed. A key the platform could not be asked about counts, as nothing says it is wrong; one whose check never
+ * reached it can be asked again.
+ *
+ * Under the row one line says what the platform said of the key, else, while the row asks for one, where to get it.
+ * The line is there however the key stands, so a reason that comes or goes moves nothing: the map stands in the middle
+ * of the window, and a line more would shift all of it.
  */
 function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) {
   const [checking, setChecking] = useState(false)
   const [replacing, setReplacing] = useState(false)
+  const [clearing, setClearing] = useState(false)
   const state = platformState(b)
   const look = checking ? { tone: 'info' as const, label: '正在检查' } : PLATFORM_LOOK[state]
   // The key asked for is the one the kernel names as missing; a platform may also take optional fields.
@@ -145,11 +169,15 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
   }
   const asking = state === 'none' || state === 'invalid' || replacing
   const reason = b.key && 'reason' in b.key ? b.key.reason : undefined
+  // While a key is typed in again, the line says where to get one rather than what was wrong with the last.
+  const said = !!reason && !replacing
   return (
     <li className="first-run-platform">
       <span className="first-run-row">
         <span className="first-run-name">{b.name}</span>
-        {asking && credential && <KeyField platform={b.name} credential={credential} saved={saved} />}
+        {asking && credential && (
+          <KeyField platform={b.name} credential={credential} saved={saved} {...(replacing && { cancel: () => setReplacing(false) })} />
+        )}
         {!replacing && (state !== 'none' || checking) && <Status tone={look.tone}>{look.label}</Status>}
         {state === 'offline' && !checking && !replacing && (
           <button className="link" onClick={() => void check().catch(act.failed)}>
@@ -165,24 +193,49 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
         <span className="first-run-row-end">
           {credential && state !== 'none' && (
             <>
-              <IconButton label={replacing ? '取消' : '更换密钥'} onClick={() => setReplacing(!replacing)}>
-                {replacing ? <Close size={16} /> : <Key />}
-              </IconButton>
               <IconButton
-                label="清除密钥"
+                label={replacing ? '取消' : '更换密钥'}
                 onClick={() => {
-                  setReplacing(false)
-                  void api.saveCredential(credential.plugin, credential.key, '').catch(act.failed)
+                  setClearing(false)
+                  setReplacing(!replacing)
                 }}
               >
-                <Trash />
+                {replacing ? <Close size={16} /> : <Key />}
               </IconButton>
+              {clearing ? (
+                <>
+                  <button
+                    className="link bad"
+                    onClick={() => {
+                      setClearing(false)
+                      void api.saveCredential(credential.plugin, credential.key, '').catch(act.failed)
+                    }}
+                  >
+                    确认清除
+                  </button>
+                  <button className="link quiet-link" onClick={() => setClearing(false)}>
+                    取消
+                  </button>
+                </>
+              ) : (
+                <IconButton
+                  label="清除密钥"
+                  onClick={() => {
+                    setReplacing(false)
+                    setClearing(true)
+                  }}
+                >
+                  <Trash />
+                </IconButton>
+              )}
             </>
           )}
           {credential?.getKeyUrl && <GetKey href={credential.getKeyUrl} />}
         </span>
       </span>
-      {reason && !replacing && <p className={b.key?.state === 'invalid' ? 'first-run-note error' : 'first-run-note'}>{reason}</p>}
+      <p className={`first-run-note first-run-reason${said && b.key?.state === 'invalid' ? ' error' : ''}`}>
+        {said ? reason : asking && credential?.description}
+      </p>
     </li>
   )
 }
