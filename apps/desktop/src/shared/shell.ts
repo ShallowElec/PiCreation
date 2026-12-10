@@ -54,13 +54,14 @@ type AgentTokenRequest = Omit<TokenRequest, 'kind' | 'ttlMs'> & { kind: 'agent';
 export const SHELL_VERSION = 1
 
 /**
- * Why the window is on 本机 although a server was chosen: its certificate changed, it could not be reached, or it speaks
- * another protocol than this app, `message` saying which of the two is older.
+ * Why the window is on 本机 although a server was chosen: its certificate changed, it could not be reached, it speaks
+ * another protocol than this app, `message` saying which of the two is older, or it no longer signs this desktop in.
  */
 export type ServerProblem =
   | { kind: 'certificate'; pinned: string; presented: string }
   | { kind: 'unreachable'; message: string }
   | { kind: 'protocol'; message: string }
+  | { kind: 'signed-out'; message: string }
 
 /** A server this desktop is signed in to, as the 服务器 place lists it. */
 export interface ServerView {

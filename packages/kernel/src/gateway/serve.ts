@@ -152,6 +152,7 @@ const CODE_WINDOW_MS = 60_000
 
 const NO_DEVICE = '还没有登录：打开服务器所有者发来的邀请链接，用邀请码登录。'
 const REMOVED = '在已经登录的设备上生成配对码，即可重新配对。'
+const REMOVED_DESKTOP = '重新打开 PiCreation，在本机的「服务器」里移除这台服务器，再用新的邀请连接。'
 const NO_INVITE = '这个邀请不存在、已用过或已失效：请向服务器所有者重新获取。'
 const WRONG_CODE = '邀请码不对：核对邀请里的 6 位数字。'
 const VOIDED = '邀请码错误次数过多，邀请已失效：请向服务器所有者重新获取。'
@@ -389,20 +390,24 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       })
     }
 
+    /** The device token a program's request carries, a desktop window's too. */
+    const bearerOf = (req: IncomingMessage): string | undefined => req.headers.authorization?.match(/^Bearer (.+)$/)?.[1]
     /** The device token `req` carries, if any: a program's as a bearer, a browser's in its cookie. */
     const tokenOf = (req: IncomingMessage): string | undefined =>
       // A token is all base64url, written into the cookie as it is.
-      req.headers.authorization?.match(/^Bearer (.+)$/)?.[1] ?? cookieOf(req.headers.cookie, cookieName)
+      bearerOf(req) ?? cookieOf(req.headers.cookie, cookieName)
 
     /**
      * Turns away a request no device signs in, `link` the way on for one that never had a device. One still carrying a
      * token had a device the server signed out since, removed by its person or the owner: an invite would not be what
-     * it needs, but pairing again from a device of theirs that is still signed in.
+     * it needs, but pairing again from a device of theirs that is still signed in. A desktop window cannot pair again,
+     * as its token goes with every request ahead of any cookie: the desktop removes the server and is invited again.
      */
-    const notSignedIn = (req: IncomingMessage, res: ServerResponse, link?: { href: string; text: string }) =>
-      tokenOf(req) === undefined
-        ? turnAway(req, res, 'unauthorized', NO_DEVICE, link)
-        : turnAway(req, res, 'unauthorized', REMOVED, { href: '/join', text: '重新配对' }, '此设备已被移除')
+    const notSignedIn = (req: IncomingMessage, res: ServerResponse, link?: { href: string; text: string }) => {
+      if (tokenOf(req) === undefined) return turnAway(req, res, 'unauthorized', NO_DEVICE, link)
+      if (bearerOf(req) !== undefined) return turnAway(req, res, 'unauthorized', REMOVED_DESKTOP, undefined, '此设备已被移除')
+      turnAway(req, res, 'unauthorized', REMOVED, { href: '/join', text: '重新配对' }, '此设备已被移除')
+    }
 
     /**
      * The signed-in device that made `req`, and its account; null without one, for a disabled account's, and for a
