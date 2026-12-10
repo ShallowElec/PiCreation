@@ -2852,9 +2852,16 @@ input.number {
   scroll-margin-top: 124px;
 }
 
-/* Where 可下载 starts, brought to the top by 浏览推荐模型, below the place's heading as the fold above is. */
+/*
+ * 可下载, brought to the top by 浏览推荐模型, below the place's heading as the fold above is. At least the rest of the
+ * window tall, or the page, ending under a short list, could not scroll it that far.
+ */
 .models-offered {
   scroll-margin-top: 124px;
+}
+
+.models-offered:not(:empty) {
+  min-height: calc(100cqh - 124px);
 }
 
 .models-fold {
@@ -2952,6 +2959,8 @@ input.number {
 .place {
   position: absolute;
   inset: 0 0 calc(20px + var(--corner-height, 44px) + 20px);
+  /* Its height, which its inset sets, is what a stretch of a page fills (cqh), as .models-offered. */
+  container-type: size;
   translate: 100% 0;
   overflow: auto;
   overscroll-behavior: contain;

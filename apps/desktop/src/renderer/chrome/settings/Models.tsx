@@ -878,9 +878,10 @@ export function Models({ store }: { store: Store }) {
             />
           )}
           <Folders store={store} disk={page?.page.disk.folders} withFound={!empty} />
-          {/* Where the recommended models start, which the place brings to the middle of the window. */}
-          <div ref={offeredRef} className="models-offered" data-setting={OFFERED.setting} />
-          <Offered store={store} />
+          {/* The recommended models, which 浏览推荐模型 brings to the top of the window. */}
+          <div ref={offeredRef} className="models-offered" data-setting={OFFERED.setting}>
+            <Offered store={store} />
+          </div>
         </div>
       </div>
     </div>
