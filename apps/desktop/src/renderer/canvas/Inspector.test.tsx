@@ -535,26 +535,15 @@ it('a failed run’s 状态 sends the person to the 模型库 searched for the p
   expect(store.state.place).toEqual({ ...placeAt('models'), search: 'SDXL' })
 })
 
-it('what several pictures lack is listed once, and 使用本机文件 puts it into all of them in one step', async () => {
+it('a model several pictures lack is listed once, and 换成默认模型 puts the default model into all of them in one step', async () => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
   const page = mount(inspector(lacking(), { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
   await page.settle()
   await page.click('缺 1 项')
-  await page.click('使用本机文件')
-  expect(execute.mock.calls).toEqual([
-    [
-      {
-        command: 'image.setRecipes',
-        args: {
-          items: [
-            { id: 'a', recipe: { model: 'm', refs: [] } },
-            { id: 'b', recipe: { model: 'm', refs: [] } },
-          ],
-        },
-      },
-    ],
-  ])
+  await page.click('换成默认模型')
+  const swapped = (id: string) => ({ id, recipe: expect.objectContaining({ model: 'm' }) })
+  expect(execute.mock.calls).toEqual([[{ command: 'image.setRecipes', args: { items: [swapped('a'), swapped('b')] } }]])
 })
 
 it('an older result chosen in a picture’s focus view is made the current one again by 设为当前', async () => {

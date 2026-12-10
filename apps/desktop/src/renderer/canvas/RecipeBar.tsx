@@ -5,7 +5,7 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import type { Cost, ModelRef } from '@picreation/plugin-api'
-import { Fragment, useState } from 'react'
+import { useState } from 'react'
 import type { BackendInfo, BackendModel, RunState } from '@picreation/kernel/shared/api'
 import {
   canMake,
@@ -25,16 +25,16 @@ import { NEED_KIND, type Need, type Readiness } from '@picreation/kernel/shared/
 import { addTriggers, dropTriggers, hasTrigger } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
 import { api } from '../bridge'
-import { useMachines } from '../chrome/settings/Machines'
 import { PLUGIN_STATE } from '../chrome/settings/Plugins'
+import { Engine } from '../icons'
 import { modelName, pickTier, priceText, runSeconds, tierName } from '../labels'
 import { placeAt } from '../places/places'
 import { holds, useStore, type State, type Store } from '../store'
-import { Stat, Unavailable } from '../ui/labels'
+import { blockedTip, Stat, StateBadge, Unavailable } from '../ui/labels'
 import { Chip, MenuItem, NameChip, NumberField } from './controls'
 import { type ModelCheck } from './hooks/useCheck'
 import { CatalogInstall } from './MissingNode'
-import { placeName, runBlocker } from './ModelPicker'
+import { runBlocker } from './ModelPicker'
 
 const SIZES = [
   { label: '1:1', width: 1024, height: 1024 },
@@ -351,23 +351,46 @@ const needName = (need: Need) => `${NEED_KIND[need.kind]} ${need.kind === 'plugi
 const shortHash = (ref: ModelRef) => ref.autov2 ?? (ref.sha256 ? autoV2(ref.sha256) : undefined)
 
 /**
- * One thing a recipe lacks, with what gets it: a file a backend here offers taken into the recipe, one only a site may
- * have found by its hash and queued or, with no hash, looked for on the sites in the 模型库's 发现, the plugin installed
- * from the catalog, turned back on or allowed to run, or the model run on a remote machine that holds it. What came of a lookup shows in the row, as the menu stays open.
+ * The one way forward for a model pictures `ids` lack: the default model in their recipes in its place, named in the
+ * tip, as one step to undo (`act.swapModel`). With no model that can run it stays where it would be, greyed with 未安装,
+ * beside the way to the 引擎与平台, where one is set up. Never a download of the model itself, which may be gigabytes for
+ * a picture that runs on whatever was set up.
  */
-function NeedRow({ store, need, onUse }: { store: Store; need: Need; onUse: () => void }) {
+export function SwapModel({ store, ids }: { store: Store; ids: readonly string[] }) {
+  const fallback = useStore(store, act.fallbackModel)
+  const name = useStore(store, (s) => s.backend.models.find((m) => m.id === fallback)?.name ?? fallback)
+  if (fallback !== '')
+    return (
+      <button className="link" data-tip={`换成「${name}」`} onClick={() => void act.swapModel(store, ids)}>
+        换成默认模型
+      </button>
+    )
+  const why = '还没有能生成的模型'
+  const tip = blockedTip('uninstalled', why)
+  return (
+    <span className="need-ways">
+      <button type="button" className="link unavailable" aria-disabled="true" aria-description={tip} data-tip={tip}>
+        换成默认模型
+        <StateBadge state="uninstalled" why={why} icon={<Engine />} />
+      </button>
+      <button className="link" onClick={() => store.set({ place: placeAt('engine') })}>
+        去引擎与平台
+      </button>
+    </span>
+  )
+}
+
+/**
+ * One thing recipes lack, with what gets it: a model, the default model in its place in `pictures`, those that lack it
+ * (SwapModel); a LoRA or VAE a backend here offers taken into the recipe, or one only a site may have found by its hash
+ * and queued or, with no hash, looked for on the sites in the 模型库's 发现; the plugin installed from the catalog,
+ * turned back on or allowed to run. What came of a lookup shows in the row, as the menu stays open.
+ */
+function NeedRow({ store, need, pictures, onUse }: { store: Store; need: Need; pictures: readonly string[]; onUse: () => void }) {
   const [note, setNote] = useState<string | null>(null)
-  const backend = useStore(store, (s) => s.backend)
   const mayAdmin = useStore(store, (s) => holds(s, 'admin'))
   // On a server a member asks its owner for a model's download, which starts once approved.
   const mayAsk = useStore(store, (s) => s.serverState !== undefined && holds(s, 'own'))
-  const remote = need.kind !== 'plugin' && need.here === 'remote' ? need.machines : []
-  const { machines } = useMachines(store, remote.length > 0)
-  /** A remote place by its machine's name, or by its backend's where that machine has two that offer the model. */
-  const placeOn = (machine: string, place: string) => {
-    const m = machines?.machines.find((x) => x.id === machine)
-    return m && remote.filter((r) => r.machine === machine).length === 1 ? m.name : placeName(backend, place).name
-  }
   const hash = need.kind === 'plugin' ? undefined : shortHash(need.ref)
   const get = async (ref: ModelRef) => {
     setNote('查找中…')
@@ -399,20 +422,10 @@ function NeedRow({ store, need, onUse }: { store: Store; need: Need; onUse: () =
       ) : (
         quiet(PLUGIN_STATE[need.state])
       )
+    ) : need.kind === 'model' ? (
+      <SwapModel store={store} ids={pictures} />
     ) : need.here === 'offered' ? (
       link('使用本机文件', onUse)
-    ) : need.here === 'remote' ? (
-      <>
-        {need.machines.map(({ machine, backend: place }) => (
-          <Fragment key={place}>
-            {link(`改到 ${placeOn(machine, place)} 上运行`, () => {
-              onUse()
-              void api.runOn(need.model, place).catch(act.failed)
-            })}
-          </Fragment>
-        ))}
-        {hash && downloadLink(need.ref)}
-      </>
     ) : need.here === 'library' ? (
       quiet('本机已有，引擎未加载')
     ) : hash ? (
@@ -438,17 +451,19 @@ const needKey = (need: Need, i: number) => `${i}:${needName(need)}:${need.kind =
 
 /**
  * Whether the recipe can run here: 就绪, 检查中 while a plugin starts, or how many things it lacks, each in its menu
- * with what gets it, which `shown` opens from elsewhere too, as a run button that cannot run does. Nothing when the
- * recipe names no model, which the bar's status already explains.
+ * with what gets it, which `shown` opens from elsewhere too, as a run button that cannot run does; `pictures` are those
+ * of the pictures shown that lack a need. Nothing when the recipe names no model, which the bar's status already explains.
  */
 export function ReadinessChip({
   store,
   state,
+  pictures,
   onUse,
   shown,
 }: {
   store: Store
   state: Readiness
+  pictures(need: Need): readonly string[]
   onUse: () => void
   shown?: readonly [boolean, (open: boolean) => void]
 }) {
@@ -466,7 +481,9 @@ export function ReadinessChip({
   return (
     <span className="readiness">
       <Chip label={`缺 ${state.needs.length} 项`} title="缺少的模型和插件" {...(shown ? { shown } : {})}>
-        {() => state.needs.map((need, i) => <NeedRow key={needKey(need, i)} store={store} need={need} onUse={onUse} />)}
+        {() =>
+          state.needs.map((need, i) => <NeedRow key={needKey(need, i)} store={store} need={need} pictures={pictures(need)} onUse={onUse} />)
+        }
       </Chip>
     </span>
   )

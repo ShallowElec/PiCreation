@@ -125,9 +125,6 @@ function estimateTip(e: Estimated | null): string {
   return parts.length ? `，预计${parts.join('，')}` : ''
 }
 
-/** What a blocked run's button says in place of its estimate, by what fixes it: the state, or where it runs to choose. */
-const BLOCKED_SAYS: Record<PlaceBlocker['fix'], string> = { choose: '选择位置', key: BLOCKED.key, engine: BLOCKED.stopped }
-
 /** Opens picture `id`'s 运行于 chooser in the inspector: the panel unfolds if folded, and its 模型 section with it. */
 export function choosePlace(store: Store, id: string): void {
   store.set({
@@ -306,13 +303,26 @@ export function TaskModelChoice({
   return <ModelMenu {...reads} listed={taskRows(reads.info, task)} picked={model} auto tier="" pick={pick} close={close} />
 }
 
-/** The 运行于 chip's menu of `model`, with what a run at `tier` costs at each place. */
-export function PlaceChoice({ store, model, tier, close }: { store: Store; model: string; tier: string; close(): void }) {
+/** The 运行于 chip's menu of `model`, named as `refs` record it where nothing here does, with what a run at `tier` costs at each place. */
+export function PlaceChoice({
+  store,
+  model,
+  refs,
+  tier,
+  close,
+}: {
+  store: Store
+  model: string
+  refs?: Recipe['refs']
+  tier: string
+  close(): void
+}) {
   const reads = useMenuReads(store, close)
   return (
     <PlaceChooser
       {...reads}
       model={model}
+      {...(refs && { refs })}
       tier={tier}
       ask={placeOf(reads.info, model) === undefined}
       choose={(b) => void api.runOn(model, b).then(close, act.failed)}
@@ -382,7 +392,7 @@ export function PlaceChip({
       wide
       {...(choosing ? { shown: choosing } : {})}
     >
-      {(close) => <PlaceChoice store={store} model={recipe.model} tier={recipe.tier} close={close} />}
+      {(close) => <PlaceChoice store={store} model={recipe.model} refs={recipe.refs} tier={recipe.tier} close={close} />}
     </Chip>
   )
 }
@@ -625,7 +635,13 @@ export function LacksMenu({
   const needs = useLacks(store, recipe, made)
   return (
     needs && (
-      <ReadinessChip store={store} state={needs} shown={shown} onUse={() => void (needs.fill && act.setRecipe(store, id, needs.fill))} />
+      <ReadinessChip
+        store={store}
+        state={needs}
+        shown={shown}
+        pictures={() => [id]}
+        onUse={() => void (needs.fill && act.setRecipe(store, id, needs.fill))}
+      />
     )
   )
 }
@@ -661,7 +677,7 @@ export function RunSummary({
           data-tip={blocked.reason}
           onClick={() => openFix(store, blocked, { choose: () => choosePlace(store, id), lacking: () => needing[1](true) })}
         >
-          {BLOCKED_SAYS[blocked.fix]}
+          {blocked.label}
         </button>
       ) : (
         refusal && (
@@ -676,6 +692,7 @@ export function RunSummary({
           store={store}
           state={needs}
           shown={needing}
+          pictures={() => [id]}
           onUse={() => void (needs.fill && act.setRecipe(store, id, needs.fill))}
         />
       )}
@@ -700,7 +717,7 @@ function BudgetLeft({ store }: { store: Store }) {
 /**
  * The run button of several pictures selected, or of a frame's, in the inspector's foot as the one picture's is: 全部生成,
  * and above it what running them all takes and costs, what is left of the budget, and what any of them lacks, each file
- * or plugin once, which 用这个 puts into every picture that lacks it. Only those that can run here are run, which the
+ * or plugin once, whose way forward is taken in every picture that lacks it. Only those that can run here are run, which the
  * button counts (生成 M/N 张); with none that can, it is greyed and goes to the first one's fix (`runAll`).
  */
 export function RunAll({ store, ids, select }: { store: Store; ids: string[]; select(id: string): void }) {
@@ -739,7 +756,13 @@ export function RunAll({ store, ids, select }: { store: Store; ids: string[]; se
       <span className="inspector-summary">
         <Estimate estimate={estimated} free={free} />
         {needs.length > 0 && (
-          <ReadinessChip store={store} state={{ needs }} shown={needing} onUse={() => void act.setRecipes(store, fills)} />
+          <ReadinessChip
+            store={store}
+            state={{ needs }}
+            shown={needing}
+            pictures={(need) => lacking.filter((l) => l.needs.some((n) => JSON.stringify(n) === JSON.stringify(need))).map((l) => l.id)}
+            onUse={() => void act.setRecipes(store, fills)}
+          />
         )}
         <BudgetLeft store={store} />
       </span>
@@ -804,40 +827,37 @@ export function RunGo({
         {/* A blocked run does not run, so its button says only what it goes to fix. */}
         {!blocked && <span className="card2d-value">{label}</span>}
         {estimate && <span className="card2d-estimate">{estimate}</span>}
-        {(blocked || refusal) && <span className="card2d-warn">{blocked ? BLOCKED_SAYS[blocked.fix] : '无法生成'}</span>}
+        {(blocked || refusal) && <span className="card2d-warn">{blocked ? blocked.label : '无法生成'}</span>}
       </button>
       {needs && (
-        <ReadinessChip store={store} state={needs} shown={shown} onUse={() => void (needs.fill && act.setRecipe(store, id, needs.fill))} />
+        <ReadinessChip
+          store={store}
+          state={needs}
+          shown={shown}
+          pictures={() => [id]}
+          onUse={() => void (needs.fill && act.setRecipe(store, id, needs.fill))}
+        />
       )}
     </span>
   )
 }
 
 /**
- * Why a new picture cannot be made, what its run button says instead of its estimate, which names the way forward
- * rather than what is missing, and where that is.
- */
-interface DraftBlocker extends PlaceBlocker {
-  label: string
-}
-
-/**
  * What keeps a new picture of `recipe` from being made: no model that can run anywhere, which the engines and platforms
  * fix, or where its model runs. None while the backends are starting: a picture asked for then waits for its backend.
  */
-export function draftBlocker(info: BackendInfo, recipe: Recipe): DraftBlocker | null {
+export function draftBlocker(info: BackendInfo, recipe: Recipe): PlaceBlocker | null {
   if (info.starting) return null
   if (!runnableModels(info).length)
     return { reason: blockedTip('uninstalled', '没有能运行的模型'), label: BLOCKED.uninstalled, fix: 'engine' }
-  const blocked = runBlocker(info, recipe.model)
-  return blocked && { ...blocked, label: BLOCKED_SAYS[blocked.fix] }
+  return runBlocker(info, recipe.model)
 }
 
 /**
  * The run button of a new picture not made yet: 生成 with what a run of `recipe` is declared to take and cost, or, while
  * `blocked`, what fixes it in the estimate's place. `go` makes it, or goes to the fix.
  */
-export function DraftGo({ store, recipe, blocked, go }: { store: Store; recipe: Recipe; blocked: DraftBlocker | null; go(): void }) {
+export function DraftGo({ store, recipe, blocked, go }: { store: Store; recipe: Recipe; blocked: PlaceBlocker | null; go(): void }) {
   const backend = useStore(store, (s) => s.backend)
   const doc = useStore(store, (s) => s.doc)
   const estimated = blocked ? null : declared(backend, doc, recipe)

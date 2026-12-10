@@ -388,9 +388,10 @@ const HELD = 'c'.repeat(64)
 
 /**
  * Picture `n`, whose recipe names a model by its hash that only remote machine 机房 holds, offered there by a backend
- * for each of `engines`, with its card's list of what it lacks open, on a page whose token holds `scopes`.
+ * for each of `engines`, with its card's list of what it lacks open, on a page whose token holds `scopes`, beside a
+ * backend `local` that runs `sketch` when `ready`.
  */
-async function heldRemotely(engines: string[], scopes: Scope[] = ['view', 'edit', 'run']) {
+async function heldRemotely(engines: string[], scopes: Scope[] = ['view', 'edit', 'run', 'own', 'admin'], ready = true) {
   const store = firstRun()
   const machine: MachineInfo = {
     id: ROOM,
@@ -401,7 +402,7 @@ async function heldRemotely(engines: string[], scopes: Scope[] = ['view', 'edit'
     engines: engines.map((e) => ({ id: `${e}@${ROOM}`, name: e, ready: true })),
     models: 1,
   }
-  const info = reported(true)
+  const info = reported(ready)
   const backend = {
     ...info,
     models: [...info.models, ...engines.map((e) => ({ ...model(`sha256:${HELD}`, `${e}@${ROOM}`), sha256: HELD }))],
@@ -456,72 +457,35 @@ async function heldRemotely(engines: string[], scopes: Scope[] = ['view', 'edit'
   )
   await page.settle()
   await page.click('缺 1 项')
-  return page
+  return { page, store }
 }
 
-it.each<[string, string[], string[]]>([
-  ['by the machine’s name where one backend there offers it', ['gpu'], ['改到 机房 上运行']],
-  ['by each backend’s name where two on that machine offer it', ['gpu', 'cpu'], ['改到 gpu（机房） 上运行', '改到 cpu（机房） 上运行']],
-])('a picture whose model only a remote machine holds offers to run there %s, and runs there once chosen', async (_, engines, offers) => {
-  const runOn = vi.spyOn(api, 'runOn').mockResolvedValue(undefined)
-  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
-  const page = await heldRemotely(engines)
-  expect(page.said().filter((s) => s.startsWith('改到'))).toEqual(offers)
-  await page.click(offers.at(-1)!)
-  expect(runOn).toHaveBeenCalledExactlyOnceWith(`sha256:${HELD}`, `${engines.at(-1)}@${ROOM}`)
+/** The ways a missing model once offered, none of which a missing model offers now. */
+const GONE = ['下载', '请求下载', '使用本机文件', '在模型库查找']
+
+it.each<[string, string[]]>([
+  ['only a remote machine holds', ['gpu']],
+  ['only a site may have, by its hash', []],
+])('a picture whose model %s offers only 换成默认模型, which puts the default model in its recipe in one step', async (_, engines) => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const { page } = await heldRemotely(engines)
+  expect(page.said().filter((s) => GONE.includes(s) || s.startsWith('改到'))).toEqual([])
+  await page.click('换成默认模型')
+  const swapped = { id: 'n', recipe: expect.objectContaining({ model: 'sketch' }) }
+  expect(execute.mock.calls).toEqual([[{ command: 'image.setRecipes', args: { items: [swapped] } }]])
 })
 
-it.each<[string, Scope[], string | undefined, number]>([
-  ['looks the model up on its sites for a page that may administer the machine', ['view', 'edit', 'run', 'own', 'admin'], undefined, 1],
-  ['is marked as the owner’s, and fetches nothing, for a page that may not', ['view', 'edit', 'run', 'own'], '仅所有者', 0],
-])('a missing model’s 下载 %s', async (_, scopes, tip, lookups) => {
-  const lookupModel = vi.spyOn(api, 'lookupModel').mockResolvedValue(null)
-  const page = await heldRemotely(['gpu'], scopes)
-  expect(page.tagged('button').find((b) => b['data-tip'] === '仅所有者')?.['data-tip']).toBe(tip)
-  await page.click('下载')
-  expect(lookupModel).toHaveBeenCalledTimes(lookups)
-})
-
-it('a missing model with no hash to look it up by leads to the 模型库’s 发现 tab', async () => {
-  const store = firstRun()
-  const backend = reported(true)
-  const recipe = { ...defaultRecipe({ model: '', tier: 'high', width: 1024, height: 1024, count: 1 }, backend), model: 'gone' }
-  const params = {
-    name: '海',
-    recipe: { ...recipe, refs: [{ kind: 'model' as const, name: '旧模型' }] },
-    results: [],
-    current: 0,
-    size: 320,
-  }
-  store.set({
-    backend,
-    doc: { nodes: { n: { id: 'n', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} },
-    principal: { ...store.state.principal, scopes: ['view', 'edit', 'run', 'own', 'admin'] },
+it('a picture whose model is missing where no model can run greys 换成默认模型 as 未安装 and leads to the 引擎与平台', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const { page, store } = await heldRemotely([], undefined, false)
+  const greyed = page.tagged('button').some((b) => b['aria-disabled'] === 'true' && b['data-tip'] === '未安装：还没有能生成的模型')
+  const gone = page.said().filter((s) => GONE.includes(s))
+  await page.click('换成默认模型未安装')
+  await page.click('去引擎与平台')
+  expect({ greyed, gone, sent: execute.mock.calls, place: store.state.place }).toEqual({
+    greyed: true,
+    gone: [],
+    sent: [],
+    place: placeAt('engine'),
   })
-  const none = () => undefined
-  const page = mount(
-    <PictureCard
-      store={store}
-      id="n"
-      rect={{ x: 0, y: 0, w: 320, h: 320 }}
-      tier="full"
-      thumb={256}
-      selected
-      solo
-      freshness="empty"
-      drop={null}
-      wired=""
-      feeds={false}
-      takes={null}
-      away={false}
-      pulse={null}
-      dimmed={false}
-      agent={false}
-      actions={{ run: none, cancel: none, fix: none, review: none, select: none, edit: none }}
-    />,
-  )
-  await page.settle()
-  await page.click('缺 1 项')
-  await page.click('在模型库查找')
-  expect(store.state.place).toEqual({ place: 'models', section: 'sites' })
 })

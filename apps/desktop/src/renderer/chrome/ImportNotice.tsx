@@ -2,14 +2,14 @@
  * What an imported project lacks on this machine, shown above the ✦ on the first page of that project until it is
  * closed: one line for each model its pictures still name that this machine does not have, and each plugin not
  * installed. A missing model's one way forward is the person's default model in its place, for every picture that
- * names it at once and undone in one step, so the pictures run on whatever was set up, a platform or this machine; with
- * nothing that can run, or for a LoRA or VAE, it is where the project says the model came from (SourceWay).
+ * names it at once and undone in one step (SwapModel), as the 缺 N 项 menu of a card offers it; for a LoRA or VAE, it is
+ * where the project says the file came from (SourceWay).
  */
 import type { ImportReport, NeededModel } from '@picreation/kernel/shared/api'
-import { fitChange, newPictureRecipe, readImage } from '@picreation/kernel/shared/image'
+import { readImage } from '@picreation/kernel/shared/image'
 import { NEED_KIND } from '@picreation/kernel/shared/readiness'
 import { onHosts } from '@picreation/kernel/shared/sites'
-import * as act from '../actions'
+import { SwapModel } from '../canvas/RecipeBar'
 import * as icon from '../icons'
 import { placeAt } from '../places/places'
 import { useSiteRules } from '../registry'
@@ -18,7 +18,12 @@ import { Chip, Status } from '../ui/labels'
 
 export function ImportNotice({ store, report, close }: { store: Store; report: ImportReport; close(): void }) {
   const doc = useStore(store, (s) => s.doc)
-  const recipes = Object.values(doc.nodes).flatMap((n) => readImage(n)?.recipe ?? [])
+  const pictures = Object.values(doc.nodes).flatMap((n) => {
+    const recipe = readImage(n)?.recipe
+    return recipe ? [{ id: n.id, recipe }] : []
+  })
+  const recipes = pictures.map((p) => p.recipe)
+  const naming = (ref: string) => pictures.filter((p) => p.recipe.model === ref).map((p) => p.id)
   const asModel = new Set(recipes.map((r) => r.model))
   // A model no picture names any more, as once it was swapped, has no line; undoing the swap brings it back.
   const named = new Set([...asModel, ...recipes.flatMap((r) => [r.vae, ...r.loras.map((l) => l.id)])])
@@ -43,7 +48,7 @@ export function ImportNotice({ store, report, close }: { store: Store; report: I
             <li key={m.ref}>
               <span className="import-need-name">{m.name}</span>
               <Chip>{m.kind === 'lora' || m.kind === 'vae' ? NEED_KIND[m.kind] : NEED_KIND.model}</Chip>
-              <ModelWay store={store} model={m} swappable={asModel.has(m.ref)} />
+              {asModel.has(m.ref) ? <SwapModel store={store} ids={naming(m.ref)} /> : <SourceWay store={store} model={m} />}
             </li>
           ))}
           {plugins.map((p) => (
@@ -55,23 +60,6 @@ export function ImportNotice({ store, report, close }: { store: Store; report: I
         </ul>
       )}
     </div>
-  )
-}
-
-/**
- * The one way forward for a missing model: the default model in its place where pictures make with it (`swappable`),
- * else getting the model itself.
- */
-function ModelWay({ store, model, swappable }: { store: Store; model: NeededModel; swappable: boolean }) {
-  const backend = useStore(store, (s) => s.backend)
-  // The default as a new picture takes it: the person's own where it can run, else one that can, else none.
-  const fallback = useStore(store, (s) => newPictureRecipe(s.settings, s.backend).model)
-  if (!swappable || fallback === '') return <SourceWay store={store} model={model} />
-  const name = backend.models.find((m) => m.id === fallback)?.name ?? fallback
-  return (
-    <button className="link" data-tip={`换成「${name}」`} onClick={() => swap(store, model.ref, fallback)}>
-      换成默认模型
-    </button>
   )
 }
 
@@ -103,14 +91,4 @@ function SourceWay({ store, model }: { store: Store; model: NeededModel }) {
       在模型库中查看
     </button>
   )
-}
-
-/** Every picture whose recipe names model `ref` made with `model` instead, fitted to it, as one step to undo. */
-function swap(store: Store, ref: string, model: string): void {
-  const { doc, backend } = store.state
-  const changes = Object.entries(doc.nodes).flatMap(([id, node]) => {
-    const recipe = readImage(node)?.recipe
-    return recipe?.model === ref ? [{ id, recipe: fitChange(recipe, { model }, backend) }] : []
-  })
-  void act.setRecipes(store, changes)
 }
