@@ -10,9 +10,10 @@ import { createKernel, type Kernel } from './kernel'
 import { Ledger } from './ledger'
 import { Session } from './session'
 import type { BackendInfo, EnvInfo } from './shared/api'
-import { defaultRecipe, fitRecipe, IMAGE, newPictureRecipe, readImage, type ImageParams } from './shared/image'
+import { defaultRecipe, fitRecipe, IMAGE, readImage, type ImageParams } from './shared/image'
 import type { FoundFolder, LibraryEntry } from './shared/models'
 import { defaultSettings } from './shared/prefs'
+import { newPictureRecipe } from './shared/standing'
 
 afterEach(() => {
   vi.restoreAllMocks()

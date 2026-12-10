@@ -1,7 +1,7 @@
 import { emptyDocument, type ProjectDocument } from '@picreation/core'
 import { describe, expect, it } from 'vitest'
 import type { BackendCatalog } from '@picreation/plugin-api'
-import type { BackendInfo, KeyCheck } from './api'
+import type { BackendInfo } from './api'
 import {
   anyCanRun,
   connectBlocker,
@@ -12,7 +12,6 @@ import {
   modelBlocker,
   money,
   nameFromPrompt,
-  newPictureRecipe,
   offersFor,
   OUT,
   pastBudget,
@@ -336,53 +335,6 @@ describe('anyCanRun', () => {
     ['no backend that is ready and has its credentials', [b('moss', false), b('cloud', true, 'API 密钥')], false],
   ])('says some backend can run with %s', (_, backends, can) => {
     expect(anyCanRun({ backends } as unknown as Pick<BackendInfo, 'backends'>)).toBe(can)
-  })
-})
-
-describe('newPictureRecipe', () => {
-  const model = (id: string, backend: string) => ({ id, name: id, backend, tiers: [], capabilities: ['text-to-image' as const] })
-  const backend = (id: string, ready: boolean, missing?: string, key?: KeyCheck) => ({
-    id,
-    name: id,
-    plugin: id,
-    ready,
-    ...(missing ? { missing } : {}),
-    ...(key ? { key } : {}),
-  })
-  /** `local` runs, `cloud` lacks its key and `starting` is not ready, each with two models but `local`. */
-  const info = (...backends: ReturnType<typeof backend>[]) =>
-    ({
-      id: 'local',
-      capabilities: [],
-      ...nothingOffered,
-      models: [model('sketch', 'local'), model('cloud-a', 'cloud'), model('slow-a', 'starting'), model('paint', 'local')],
-      backends: backends.map((b) => ({ ...b, offers: nothingOffered })),
-    }) as unknown as BackendInfo
-  /** Before the active backend has reported: it offers nothing yet. */
-  const starting = { ...info(backend('local', false)), models: [], starting: true } as BackendInfo
-  const all = info(backend('local', true), backend('cloud', true, 'API 密钥'), backend('starting', false))
-  const settings = (model: string) => ({ model, tier: '', width: 1024, height: 768, count: 1 })
-
-  it.each([
-    ['the user’s default when it can run', all, 'paint', 'paint'],
-    ['the first that can run when the default’s platform has no key', all, 'cloud-a', 'sketch'],
-    ['the first that can run when the default’s backend is not ready', all, 'slow-a', 'sketch'],
-    [
-      'the first that can run when the default’s platform refused its key',
-      info(backend('local', true), backend('cloud', true, undefined, { state: 'invalid', reason: 'API 密钥无效' })),
-      'cloud-a',
-      'sketch',
-    ],
-    ['the first that can run when the default is offered by none', all, 'gone', 'sketch'],
-    [
-      'none when no model can run, rather than the default',
-      info(backend('cloud', true, 'API 密钥'), backend('starting', false)),
-      'slow-a',
-      '',
-    ],
-    ['the user’s default while the backends are starting, as the run waits for them', starting, 'paint', 'paint'],
-  ])('starts on %s', (_, offered, chosen, picked) => {
-    expect(newPictureRecipe(settings(chosen), offered).model).toBe(picked)
   })
 })
 

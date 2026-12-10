@@ -787,6 +787,36 @@ a.link {
   object-fit: cover;
 }
 
+/* 自动, and a model with no picture made yet: a glyph in the picture's place. */
+.picker-thumb.thumb-empty {
+  display: grid;
+  place-items: center;
+  color: var(--sr-t3);
+}
+
+.picker-thumb.thumb-empty svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* A model that cannot run, beside the one way to fix it. */
+.picker-fix {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.picker-fix .picker-row {
+  flex: 1;
+  min-width: 0;
+}
+
+.picker-fix .link {
+  flex: none;
+  margin-right: 8px;
+  font-size: 12px;
+}
+
 .picker-main {
   flex: 1;
   min-width: 0;

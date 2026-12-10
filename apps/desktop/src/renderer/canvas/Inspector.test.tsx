@@ -1024,7 +1024,7 @@ it('参数网格’s model menu greys a model whose platform has no key, says �
     .flatMap((b) => (b.role === 'menuitemcheckbox' ? [[String(b['aria-checked']), b['aria-disabled'] ?? '', b['data-tip'] ?? '']] : []))
   expect(rows).toEqual([
     ['true', '', ''],
-    ['false', 'true', '需密钥：「Black Forest Labs」未填写API 密钥'],
+    ['false', 'true', '需密钥：「Black Forest Labs」未填写密钥'],
   ])
 })
 
