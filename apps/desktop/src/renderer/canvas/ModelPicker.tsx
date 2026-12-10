@@ -9,7 +9,7 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import { useEffect, useState, type KeyboardEvent } from 'react'
-import { thumbUrl, type BackendInfo, type BackendModel, type GpuState } from '@picreation/kernel/shared/api'
+import { thumbUrl, type BackendInfo, type BackendModel, type BackendSummary, type GpuState } from '@picreation/kernel/shared/api'
 import { gb } from '@picreation/kernel/shared/gpu'
 import {
   canMake,
@@ -60,9 +60,8 @@ function placeBlocker(info: BackendInfo, model: string, backend: string): PlaceB
   const b = info.backends.find((x) => x.id === backend)
   if (!b) return { reason: `找不到「${backend}」：在「运行于」中换一个`, label: CHOOSE, fix: 'choose' }
   const { plugin } = b
-  const key = platformState(b)
-  if (key === 'none') return { reason: blockedTip('key', `「${b.name}」未填写${b.missing}`), label: BLOCKED.key, fix: 'key', plugin }
-  if (key === 'invalid') return { reason: blockedTip('key', '密钥无效'), label: BLOCKED.key, fix: 'key', plugin }
+  const want = keyWant(b)
+  if (want) return { reason: blockedTip('key', want), label: BLOCKED.key, fix: 'key', plugin }
   if (!b.ready) {
     return engineState(b) === 'absent'
       ? { reason: blockedTip('uninstalled', `安装「${b.name}」后才能生成`), label: BLOCKED.uninstalled, fix: 'engine', plugin }
@@ -72,6 +71,21 @@ function placeBlocker(info: BackendInfo, model: string, backend: string): PlaceB
     return { reason: `「${b.name}」没有这个模型：在「运行于」中换一个`, label: CHOOSE, fix: 'choose' }
   }
   return null
+}
+
+/** Why platform `b` wants a key before it runs anything: it has none, or the platform refused it; undefined otherwise. */
+function keyWant(b: BackendSummary): string | undefined {
+  const key = platformState(b)
+  return key === 'none' ? `「${b.name}」未填写${b.missing}` : key === 'invalid' ? '密钥无效' : undefined
+}
+
+/** Why `model` wants a key wherever it is offered, as on a platform alone that has none; undefined where one place runs it without. */
+export function keyWanted(info: BackendInfo, model: string): string | undefined {
+  const wants = placesOf(info, model).map((id) => {
+    const b = info.backends.find((x) => x.id === id)
+    return b && keyWant(b)
+  })
+  return wants.length && wants.every(Boolean) ? wants[0] : undefined
 }
 
 /** What a place says of a platform the last check of its key did not reach, which a run still tries; undefined otherwise. */
@@ -386,8 +400,8 @@ export function PlaceChooser({
               <span className="place-stats">
                 {cost && <Stat label="花费">{cost}</Stat>}
                 {s !== undefined && (
-                  <Stat label="约" mono>
-                    {`${Math.max(1, Math.round(s))} 秒`}
+                  <Stat label="预计用时" mono>
+                    {`约 ${Math.max(1, Math.round(s))} 秒`}
                   </Stat>
                 )}
                 {!cloud && size !== undefined && vram !== undefined && (

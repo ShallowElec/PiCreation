@@ -1,4 +1,7 @@
 import type { Session } from '@picreation/kernel/shared/api'
+import { APP_COMMANDS } from '@picreation/kernel/shared/appContributions'
+import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
+import { APP } from '@picreation/kernel/shared/nodeTypes'
 import { expect, it, vi } from 'vitest'
 import { Navigation } from '../canvas/navigation'
 import { View, type Open } from '../canvas/view'
@@ -23,8 +26,11 @@ vi.hoisted(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
-/** A page that may change its project, on the canvas, with picture `n1` looked into or edited, or neither. */
-function rail(at: 'canvas' | 'focus' | 'edit') {
+/**
+ * A page that may change its project, on the canvas, with picture `n1` looked into or edited, or neither; `more`
+ * puts its own in the session, such as a document and its runs.
+ */
+function rail(at: 'canvas' | 'focus' | 'edit', more: object = {}) {
   const session = {
     document: { nodes: {}, edges: {} },
     history: {},
@@ -40,6 +46,7 @@ function rail(at: 'canvas' | 'focus' | 'edit') {
     project: { name: '海边灯塔', dir: '/projects/lighthouse' },
     llmSpent: [],
     principal: { scopes: ['view', 'edit', 'run', 'own'] },
+    ...more,
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   const view = new View()
@@ -58,4 +65,30 @@ it.each([
       .said()
       .some((name) => name.startsWith('添加')),
   ).toBe(offered)
+})
+
+it.each([
+  [4, '×4'],
+  [1, null],
+])('a queue row of a run that makes %i says how many with a badge: %s', async (count, badge) => {
+  const recipe = defaultRecipe(
+    { model: 'm', tier: '', width: 512, height: 512, count },
+    { models: [], samplers: [], schedulers: [], controls: [] } as never,
+    '灯塔',
+  )
+  const params = { name: '灯塔', recipe, results: [], current: 0, size: 320, steps: [], outputs: {} }
+  const app = { plugin: APP, version: '1.0.0', enabled: true, builtIn: true }
+  const page = rail('canvas', {
+    document: { nodes: { n1: { id: 'n1', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} },
+    runs: [{ node: 'n1', state: 'running', progress: 0.5 }],
+    // The star row with its 队列 alone, as the kernel's index lists it.
+    contributions: {
+      entries: [
+        { ...app, kind: 'commands', id: 'queue', data: APP_COMMANDS.find((c) => c.id === 'queue') },
+        { ...app, kind: 'menus', id: '0', data: { menu: 'star.row', command: 'queue', order: 10 } },
+      ],
+    },
+  })
+  await page.click('队列：1 项生成中')
+  expect(/×\d+/.exec(page.text())?.[0] ?? null).toBe(badge)
 })

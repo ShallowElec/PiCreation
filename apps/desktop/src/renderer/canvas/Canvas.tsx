@@ -25,7 +25,7 @@ import { bounds, CARD_CHROME, clearOfPanel, intersects } from './geometry'
 import { AddPanel, ContextMenu, PANEL } from './AddPanel'
 import { masking } from './EditLayer'
 import { Ground } from './Ground'
-import { chooseModel, type CardActions } from './CardControls'
+import { chooseModel, recipeStop, type CardActions } from './CardControls'
 import type { PictureVerbs } from './cardActions'
 import { BarsLayer } from './layers/BarsLayer'
 import { FrameBar } from './FrameNode'
@@ -315,11 +315,13 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
 
   /** Makes a sweep grid beside picture `id`, then glides to it with its frame selected, whose bar runs it again. */
   const sweep = (id: string, cells: Cell[], title: string) =>
-    void act.createSweep(store, id, cells, title).then((made) => {
-      if (!made) return
-      setSelection(new Set([made.frame]))
-      navigation.goTo(made.box)
-    })
+    void act
+      .createSweep(store, id, cells, title, (r) => !recipeStop(store.state, r))
+      .then((made) => {
+        if (!made) return
+        setSelection(new Set([made.frame]))
+        navigation.goTo(made.box)
+      })
 
   const compareSelected = () => {
     if (scene.comparable.length >= 2) setComparing(scene.comparable)

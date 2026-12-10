@@ -3,6 +3,7 @@ import { defaultRecipe, IMAGE, type ImageParams, type Recipe } from '@picreation
 import { TEXT } from '@picreation/kernel/shared/text'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
+import { recipeStop } from '../canvas/CardControls'
 import { Store } from '../store'
 import { createPicture, createSweep, runWithModels } from './image'
 
@@ -85,13 +86,49 @@ it('a sweep of a picture a text describes keeps the text on the cells whose desc
     rev: 1,
     runs: [],
     backend,
+    models: { models: [] },
+    plugins: { plugins: [], problems: [] },
   }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   vi.spyOn(api, 'run').mockResolvedValue({})
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { ids: ['f', 'c0', 'c1'] }, rev: 1 })
 
   const cell = (col: number, prompt: string) => ({ row: 0, col, name: prompt, recipe: { ...recipe, prompt } })
-  await createSweep(store, 'p', [cell(0, '雾中灯塔'), cell(1, '雪中灯塔')], '描述')
+  await createSweep(store, 'p', [cell(0, '雾中灯塔'), cell(1, '雪中灯塔')], '描述', () => true)
   const { edges } = execute.mock.calls.at(-1)?.[0].args as { edges: { to: string; port: string }[] }
   expect(edges).toEqual([{ from: 't', to: 'cell-0', port: 'prompt', fromPort: 'text' }])
+})
+
+it('a sweep adds every cell but starts, and weighs against the budget, only those that can run here', async () => {
+  // Model `k` runs on a platform with no key, where the kernel would fail its cell.
+  const keyless = {
+    ...backend,
+    models: [...backend.models, { ...model('k'), backend: 'cloud' }],
+    runsOn: { k: 'cloud' },
+    backends: [...backend.backends, { id: 'cloud', name: '云', plugin: 'q', ready: true, cloud: true, missing: 'API 密钥', offers }],
+  } as unknown as BackendInfo
+  const recipe = defaultRecipe({ model: 'a', tier: 'high', width: 64, height: 64, count: 1 }, keyless, '灯塔')
+  const params: ImageParams = { name: '灯塔', recipe, results: [], current: 0, size: 256, steps: [], outputs: {} }
+  const session = {
+    document: { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} },
+    rev: 1,
+    runs: [],
+    backend: keyless,
+    models: { models: [] },
+    plugins: { plugins: [], problems: [] },
+  }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const run = vi.spyOn(api, 'run').mockResolvedValue({ grant: 'g' })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { ids: ['f', 'c0', 'c1'] }, rev: 1 })
+
+  const cell = (col: number, model: string) => ({ row: 0, col, name: model, recipe: { ...recipe, model } })
+  await createSweep(store, 'p', [cell(0, 'a'), cell(1, 'k')], '模型', (r) => !recipeStop(store.state, r))
+  const { nodes } = execute.mock.calls.at(-1)?.[0].args as { nodes: { key: string }[] }
+  expect({ added: nodes.map((n) => n.key), runs: run.mock.calls }).toEqual({
+    added: ['frame', 'cell-0', 'cell-1'],
+    runs: [
+      [[], { planned: [{ on: 'p', recipe: { ...recipe, model: 'a' } }] }],
+      [['c0'], { grant: 'g' }],
+    ],
+  })
 })
