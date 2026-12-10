@@ -124,6 +124,8 @@ export interface QueueEvents {
   deleted?(file: string): void
   /** Why nothing can go to `file` now, as the user reads it, which fails its download before anything is fetched. */
   blocked?(file: string): Promise<string | undefined>
+  /** Whether `folder` stays even when a cancel leaves it empty, as the folder downloads go to, which the app lists. */
+  kept?(folder: string): boolean
   /** The queue could not be saved, or a stopped download's part file deleted. */
   error(message: string): void
 }
@@ -591,6 +593,7 @@ export class Downloads {
     const top = tops.sort((a, b) => a.length - b.length)[0]
     if (top === undefined) return
     for (let folder = dirname(item.file); folder === top || folder.startsWith(top + sep); folder = dirname(folder)) {
+      if (this.#events.kept?.(folder)) return
       try {
         await rmdir(folder)
       } catch (error) {

@@ -654,6 +654,8 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
         idle?.activity()
         serverNews?.changed()
       },
+      // The folder downloads go to is listed as the library's, and the first download into a new one made it.
+      kept: (folder): boolean => folder === resolve(library.dir),
       finished: async ({ file, urls, sha256, model, folder }, served) => {
         // One queued before the person moved downloads elsewhere finishes where it was queued for.
         if (!library.takesDownload(file)) return

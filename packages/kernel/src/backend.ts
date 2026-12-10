@@ -441,6 +441,8 @@ export class Backends {
   readonly #libraries = new Map<string, LibraryState>()
   /** The engine builds an `auto` policy has started updating, by backend and item, so each is started once. */
   readonly #autoUpdated = new Set<string>()
+  /** The key checks under way, by account, backend and key (`checkKey`). */
+  readonly #checking = new Map<string, Promise<KeyCheck>>()
   /** Each person's choices and key checks, by account, read from `#runsOn` when they are first needed. */
   readonly #people = new Map<string, Person>()
   #runsOn: RunsOnStore = { get: () => ({}), save: async () => undefined }
@@ -998,13 +1000,24 @@ export class Backends {
    * where the platform does not tell the balance, its key check, both of which spend nothing; what it found shows with the backend on their pages until their credentials change. Only the
    * platform refusing the key makes it invalid: no connection, too many requests or an empty account say nothing of the
    * key, so they leave a refusal of the same key standing. The key is masked out of the reason, as a platform's answer
-   * can echo it and the reason is shown.
+   * can echo it and the reason is shown. Asked again about the same key while a check of it is under way, as a page that
+   * saved it, the kernel's own first ask and the first-run map do at once, it answers with that check.
    */
   async checkKey(backend: string, account: string): Promise<KeyCheck> {
     const declared = this.#declared.find((d) => d.id === backend)
     if (!declared || !this.#reachable(backend)) throw new Error(`找不到运行位置「${backend}」：在「运行于」中重选`)
     const { values, missing } = this.#credentialsOf(declared, account)
     if (missing) throw new Error(`先填写${missing}`)
+    const of = fingerprint(values)
+    const key = `${account}\n${backend}\n${of}`
+    const running = this.#checking.get(key)
+    if (running) return running
+    const check = this.#checkKey(backend, account, values, of).finally(() => this.#checking.delete(key))
+    this.#checking.set(key, check)
+    return check
+  }
+
+  async #checkKey(backend: string, account: string, values: Credentials, of: string): Promise<KeyCheck> {
     let check: KeyCheck
     try {
       const balance = await this.#calls.balance(backend, values)
@@ -1017,7 +1030,6 @@ export class Backends {
         ? { state: 'invalid', reason }
         : { state: 'unknown', reason, ...(unreachable(message) ? { offline: true as const } : {}) }
     }
-    const of = fingerprint(values)
     const before = this.#person(account).keyChecks.get(backend)
     if (check.state === 'unknown' && before?.of === of && before.check.state === 'invalid') return before.check
     this.#person(account).keyChecks.set(backend, { of, check })

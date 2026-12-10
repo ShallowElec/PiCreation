@@ -373,7 +373,7 @@ export class Managed implements Library {
         kind: 'engine',
         name: `ComfyUI ${version(tag)}`,
         ...(tag === RELEASE.tag
-          ? { note: '已验证', tip: '由 PiCreation 安装并运行，模型与模型库共用' }
+          ? { note: '已验证', tip: 'PiCreation 测试过的版本' }
           : tag === offered || this.#previews.releases[tag]
             ? { note: '预览版', tip: `${tag} 未经 PiCreation 验证` }
             : { note: `${older(tag, RELEASE.tag) ? '先前' : '较新'}的版本`, tip: '使用它即换回这个版本' }),

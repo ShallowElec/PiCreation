@@ -6198,8 +6198,11 @@ input.frame-name {
   font-size: 15px;
 }
 
-/* While the connection to the kernel is lost, or the project paused: said quietly at the top, with the way on beside it. */
-.offline {
+/*
+ * While the connection to the kernel is lost, or the project paused: said quietly at the top, with the way on beside it.
+ * Only the notice's line: a platform card that cannot reach its platform has the class `offline` too, and stays in its grid.
+ */
+p.offline {
   position: fixed;
   top: 16px;
   left: 50%;
@@ -6217,7 +6220,7 @@ input.frame-name {
   animation: toast-in 360ms var(--sr-drift);
 }
 
-.offline button {
+p.offline button {
   padding: 3px 12px;
   border-radius: 999px;
   background: var(--sr-warn);
