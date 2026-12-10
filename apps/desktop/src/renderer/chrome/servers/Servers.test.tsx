@@ -30,10 +30,22 @@ it('通过 SSH reads the host keys only of a command the kernel can read, and sa
   const reading = () => shown.tagged('button').find((b) => b.class === 'pill primary')
   await shown.type('ssh -p 22 root@主机', 'ssh root@')
   expect(shown.text()).toContain('缺少用户名，应该像 root@主机')
-  expect(reading()).toHaveProperty('disabled')
+  expect(reading()).toMatchObject({ 'aria-disabled': 'true', 'data-tip': '缺少用户名，应该像 root@主机' })
   await shown.type('ssh -p 22 root@主机', 'ssh root@gpu.example.com')
   expect(shown.text()).not.toContain('缺少用户名')
-  expect(reading()).not.toHaveProperty('disabled')
+  expect(reading()).not.toHaveProperty('aria-disabled')
+})
+
+it('读取主机指纹 waits for an SSH command greyed in place, saying what it needs, and reads nothing when pressed', async () => {
+  const scan = vi.spyOn(api, 'machineScan')
+  const shown = mount(<ServersPlace store={store} />)
+  await shown.settle()
+  await shown.click('通过 SSH')
+  const reading = shown.tagged('button').find((b) => b.class === 'pill primary')
+  expect(reading).toMatchObject({ 'aria-disabled': 'true', 'data-tip': '先填写 SSH 登录命令' })
+  expect(reading).not.toHaveProperty('disabled')
+  await shown.click('读取主机指纹')
+  expect(scan).not.toHaveBeenCalled()
 })
 
 it('names 本机 once, with 当前 while the window is on it', async () => {

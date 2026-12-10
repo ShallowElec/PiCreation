@@ -21,6 +21,11 @@ export interface Where {
   search?: string
   /** A model page's address the 模型库's 发现 tab reads as it opens, as a missing model's source leads to it. */
   page?: string
+  /**
+   * Where 返回 and Escape go instead of the canvas or the place's list, as a settings search's result in another place
+   * goes back to the search; going on from the page drops it.
+   */
+  from?: Where
 }
 
 export const CANVAS: Where = { place: 'canvas' }

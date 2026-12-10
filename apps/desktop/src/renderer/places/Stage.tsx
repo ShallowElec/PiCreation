@@ -124,7 +124,7 @@ export function Stage({ store, view, children }: { store: Store; view: View; chi
     // Last, as the event bubbles out: an open menu or a field in the place that takes Escape for itself has it first,
     // and so do the file browser opened from a place and a question, which hold the keys over it.
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && ownsKeys('place')) store.set({ place: CANVAS })
+      if (e.key === 'Escape' && ownsKeys('place')) store.set({ place: store.state.place.from ?? CANVAS })
     }
     window.addEventListener('keydown', key)
     return () => {
@@ -159,13 +159,14 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
   const { list, current } = sectionsAt(where, sections)
   const root = useRef<HTMLElement>(null)
   const [modified, setModified] = useState(false)
-  // The way back a page a step in gave the head; the last to take it keeps it, as the page leaving slides out after the
-  // next one came in.
-  const [up, setUp] = useState<{ go(): void } | null>(null)
+  // The ways back pages a step in gave the head; the last taken is the head's, as the page leaving slides out after the
+  // next one came in, and one released gives it back to the one before, as a token page shown on 外部 Agent's does.
+  const [ups, setUps] = useState<readonly { go(): void }[]>([])
+  const up = ups.at(-1)
   const takeBack = useCallback((go: () => void) => {
     const taken = { go }
-    setUp(taken)
-    return () => setUp((now) => (now === taken ? null : now))
+    setUps((now) => [...now, taken])
+    return () => setUps((now) => now.filter((u) => u !== taken))
   }, [])
   // The place drawn last: a page a step in that opens as the window moves here from another place has no list of this
   // one to go back to, and lands at the list's top.
@@ -260,8 +261,8 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
                   onChange={(section) => store.set({ place: { place, section } })}
                 />
               )}
-              {up ? (
-                <button className="place-back" aria-label="返回" onClick={up.go}>
+              {up || where.from ? (
+                <button className="place-back" aria-label="返回" onClick={up?.go ?? (() => store.set({ place: where.from ?? CANVAS }))}>
                   <Back /> 返回 <kbd>Esc</kbd>
                 </button>
               ) : (

@@ -165,7 +165,8 @@ export function PluginsPlace({ store, where, sections }: { store: Store; where: 
   const at = sections.find((s) => s.id === where.section)
   const wanted = info.plugins.find((p) => p.id === (where.plugin ?? at?.plugin))
   const agents = sections.find((s) => s.id === 'external-agents')
-  const back = () => store.set({ place: placeAt('plugins') })
+  // A page a settings search opened goes back to the search, not to a list it was never opened from.
+  const back = () => store.set({ place: where.from ?? placeAt('plugins') })
   const view = wanted ? `plugin:${wanted.id}` : at?.id === 'external-agents' ? at.id : 'list'
   const tab = at?.id === 'catalog' ? 'catalog' : 'plugins'
   const draw = (view: string) => {

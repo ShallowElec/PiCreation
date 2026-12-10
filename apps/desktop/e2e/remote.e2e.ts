@@ -198,7 +198,7 @@ test('an agent token made in 外部 Agent is shown once with configs that reach 
   }
 })
 
-test('Escape on the page of a token just made keeps the token on screen, which only 完成 leaves', async () => {
+test('Escape, the place’s 返回 and the ✦ row keep the page of a token just made on screen, which only 完成 leaves', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -211,8 +211,15 @@ test('Escape on the page of a token just made keeps the token on screen, which o
     await expect(token).toBeVisible()
     await window.keyboard.press('Escape')
     await expect(token).toBeVisible()
+    await card.locator('.place-back').click()
+    await expect(token).toBeVisible()
+    await window.locator('.unfold').getByRole('button', { name: '设置', exact: true }).click()
+    await expect(token).toBeVisible()
     await card.getByRole('button', { name: '完成' }).click()
     await expect(card.locator('.mcp-config')).toHaveCount(0)
+    // Done with, the page gives the head back to 外部 Agent's own way back, to the plugins' list.
+    await card.locator('.place-back').click()
+    await expect(card.getByRole('tab', { name: /^已安装/ })).toBeVisible()
   } finally {
     await app.close()
   }
