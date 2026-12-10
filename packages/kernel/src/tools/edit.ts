@@ -10,7 +10,7 @@ import { IN_ENGLISH } from '@picreation/plugin-api/issues'
 import { z } from 'zod'
 import { OWNER } from '../auth'
 import type { Contribution } from '../shared/api'
-import { FRAME, frameAround, readFrame } from '../shared/frame'
+import { FRAME, readFrame } from '../shared/frame'
 import {
   cardRects,
   connectBlocker,
@@ -36,7 +36,7 @@ import { aligned, besides, bounds, distributed, NODE_SIZE, placeAround, type Ali
 import { KernelError } from '../shared/rpc'
 import type { Step } from '../shared/steps'
 import { nextTextName, readText, TEXT, TEXT_BOX, TEXT_OUT, type TextParams } from '../shared/text'
-import { tidyMoves } from '../shared/tidy'
+import { frameAroundCards, tidyMoves } from '../shared/tidy'
 import type { Views } from '../views'
 import { handle } from './handles'
 import type { Confirm, ToolContext, ToolDef, ToolResult } from './registry'
@@ -731,8 +731,8 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       if (align) moveTo(aligned(rects(), align), `aligned ${align}`)
       if (distribute) moveTo(distributed(rects(), distribute === 'horizontal' ? 'x' : 'y'), `spaced out ${distribute}ly`)
       if (frame) {
-        const around = frameAround(
-          rects().map((r) => r.rect),
+        const around = frameAroundCards(
+          items.flatMap((id) => ctx.session.bus.document.nodes[id] ?? []),
           frame,
         )!
         const { id } = write(ctx, 'node.create', { type: FRAME, ...around }, items) as { id: string }
