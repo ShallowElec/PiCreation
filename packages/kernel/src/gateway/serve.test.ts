@@ -779,6 +779,33 @@ describe("a server's members and their devices", () => {
     expect(token === undefined ? [] : [(await get(url, '/', `picreation=${token}`)).status]).toEqual(statuses)
   })
 
+  it.each([
+    ['a browser whose device the owner removed is told so, and pairs again', 'cookie', '此设备已被移除', ['/join', '重新配对']],
+    [
+      'a desktop window whose device the owner removed is told so, offered no pairing, which it cannot do',
+      'bearer',
+      '此设备已被移除',
+      undefined,
+    ],
+    ['a browser that never signed in needs an invite', undefined, '需要邀请', ['/join', '我已有账号']],
+  ])('a page at / without a device: %s', async (_, carried, title, link) => {
+    const { url, cookie: owner } = await signedInOwner()
+    let cookie = ''
+    if (carried) {
+      cookie = await member(url, owner, '小红')
+      const [device] = (await callGateway(url, cookie, 'devices.list')).body as { id: string }[]
+      await callGateway(url, owner, 'members.removeDevice', device!.id)
+    }
+    const bearer = carried === 'bearer' && { authorization: `Bearer ${cookie.split('=')[1]}` }
+    const page = await get(url, '/', bearer ? '' : cookie, { ...PAGE, ...bearer })
+    const html = await page.text()
+    expect([page.status, /<h1>(.*?)<\/h1>/.exec(html)?.[1], /<a href="([^"]*)"[^>]*>(.*?)<\/a>/.exec(html)?.slice(1)]).toEqual([
+      401,
+      title,
+      link,
+    ])
+  })
+
   it('gives a waiting join up on 取消, forgetting its cookie and back at the page that takes the code', async () => {
     const { url, cookie } = await signedInOwner()
     const { waiting } = await joining(url, cookie)

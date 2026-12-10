@@ -28,7 +28,7 @@ function App({ store }: { store: Store }) {
   const server = useStore(store, (s) => s.server !== undefined)
   const closed = useStore(store, (s) => s.closed)
   const signedOut = useStore(store, (s) => s.signedOut)
-  if (signedOut) return <SignedOut />
+  if (signedOut) return <SignedOut server={server} />
   if (closed !== null) return <ProjectClosed reason={closed} />
   return (
     <OnServer value={server}>

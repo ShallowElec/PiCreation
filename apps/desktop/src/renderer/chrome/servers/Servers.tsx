@@ -241,7 +241,7 @@ function Trouble({
 }) {
   const [typed, setTyped] = useState('')
   if (problem.kind === 'unreachable') return <Problem text={`无法连接：${problem.message}`} />
-  if (problem.kind === 'protocol') return <Problem text={problem.message} />
+  if (problem.kind === 'protocol' || problem.kind === 'signed-out') return <Problem text={problem.message} />
   const trust = () =>
     void manage
       .trust(id, typed)

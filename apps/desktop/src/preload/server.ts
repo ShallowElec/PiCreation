@@ -1,6 +1,6 @@
 /**
  * The shell for a window on a server: the clipboard, uploads and drags of the server's own pictures, the user's browser
- * for an https address, and the way back to 本机, as fixed calls. A server's page is not the user's own code, so it
+ * for an https address, and the way back to 本机, signing out of the server or not, as fixed calls. A server's page is not the user's own code, so it
  * gets nothing else of the desktop (`main/senders.ts` refuses the rest to its origin as well).
  */
 import { contextBridge, ipcRenderer } from 'electron'
@@ -16,6 +16,7 @@ const channels = {
   prefetch: 'server:prefetch',
   dragOutFetched: 'server:drag-out',
   backToLocal: 'server:back-to-local',
+  signOut: 'server:sign-out',
 } as const satisfies Partial<typeof shellChannels>
 const version = 1 satisfies typeof SHELL_VERSION
 
@@ -30,6 +31,7 @@ const shell: ServerShell = {
   prefetch: (path, name) => ipcRenderer.invoke(channels.prefetch, path, name),
   dragOut: (path) => ipcRenderer.invoke(channels.dragOutFetched, path),
   backToLocal: () => ipcRenderer.invoke(channels.backToLocal),
+  signOut: () => ipcRenderer.invoke(channels.signOut),
 }
 
 contextBridge.exposeInMainWorld('picreationShell', shell)

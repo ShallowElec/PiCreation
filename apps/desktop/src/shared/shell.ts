@@ -54,13 +54,14 @@ type AgentTokenRequest = Omit<TokenRequest, 'kind' | 'ttlMs'> & { kind: 'agent';
 export const SHELL_VERSION = 1
 
 /**
- * Why the window is on 本机 although a server was chosen: its certificate changed, it could not be reached, or it speaks
- * another protocol than this app, `message` saying which of the two is older.
+ * Why the window is on 本机 although a server was chosen: its certificate changed, it could not be reached, it speaks
+ * another protocol than this app, `message` saying which of the two is older, or it no longer signs this desktop in.
  */
 export type ServerProblem =
   | { kind: 'certificate'; pinned: string; presented: string }
   | { kind: 'unreachable'; message: string }
   | { kind: 'protocol'; message: string }
+  | { kind: 'signed-out'; message: string }
 
 /** A server this desktop is signed in to, as the 服务器 place lists it. */
 export interface ServerView {
@@ -150,10 +151,15 @@ export interface ServerShell {
   /** Drags the picture `prefetch` fetched out of the window; called as `Shell.dragOut` is. */
   dragOut(path: string): Promise<void>
   /**
-   * Moves the window back to 本机, which the next start opens too. It is all a server's page reaches of the servers:
-   * which others there are, and who the user is on them, is none of its business.
+   * Moves the window back to 本机, which the next start opens too. With `signOut`, it is all a server's page reaches of
+   * the servers: which others there are, and who the user is on them, is none of its business.
    */
   backToLocal(): Promise<void>
+  /**
+   * Signs this desktop out at the server the window shows and forgets the server, as 移除 in the 服务器 place does, and
+   * moves the window back to 本机. Kept in the list, the server would hold a token it has revoked, which signs in nowhere.
+   */
+  signOut(): Promise<void>
 }
 
 export interface Shell {
@@ -260,4 +266,5 @@ export const shellChannels = {
   prefetch: 'server:prefetch',
   dragOutFetched: 'server:drag-out',
   backToLocal: 'server:back-to-local',
+  signOut: 'server:sign-out',
 } as const

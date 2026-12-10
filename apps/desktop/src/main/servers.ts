@@ -208,17 +208,29 @@ export class Servers {
 
   /**
    * Gets server `entry` ready to show: its tunnel, its session, and its `/hello` read through it; answers the entry as
-   * it is now. One that speaks another protocol than this app is refused, keeping why, rather than shown to fail in
-   * ways the person cannot act on.
+   * it is now. One that speaks another protocol than this app, or no longer signs this desktop in, is refused, keeping
+   * why, rather than shown to fail in ways the person cannot act on: a page turned away for a revoked token offers
+   * pairing again, which a desktop cannot do, as the token goes with every request.
    */
   open(entry: ServerEntry): Promise<ServerEntry> {
     return this.#reach(entry, async (at) => {
       const hello = await answer<{ protocol?: number }>(await this.#fetch(at, '/hello', { signal: AbortSignal.timeout(HELLO_MS) }))
-      const problem = protocolProblem(hello.protocol, PROTOCOL)
+      const problem = protocolProblem(hello.protocol, PROTOCOL) ?? (await this.#signedOut(at))
       if (!problem) return at
       this.problems.set(entry.id, problem)
       throw new Error(problem.message)
     })
+  }
+
+  /** Why server `entry` will not show this desktop's page: it signed this desktop out, its device removed or its account disabled. */
+  async #signedOut(entry: ServerEntry): Promise<Extract<ServerProblem, { kind: 'signed-out' }> | null> {
+    const res = await this.#fetch(entry, '/gateway/rpc/devices.list', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '[]',
+      signal: AbortSignal.timeout(HELLO_MS),
+    })
+    return res.status === 401 ? { kind: 'signed-out', message: '这台电脑已在服务器上登出：移除这台服务器，再用新的邀请连接。' } : null
   }
 
   async status(id: string): Promise<ServerStatus> {
@@ -232,7 +244,8 @@ export class Servers {
       if (hello) {
         const problem = protocolProblem(hello.protocol, PROTOCOL)
         if (problem) this.problems.set(id, problem)
-        else this.problems.delete(id)
+        // Answering `/hello` does not sign the desktop in again: only connecting asks that (`open`).
+        else if (this.problems.get(id)?.kind !== 'signed-out') this.problems.delete(id)
       }
       return hello ? 'online' : 'offline'
     } catch (error) {
@@ -315,7 +328,10 @@ export class Servers {
     return members.filter((m) => m.online && m.id !== entry.account.id).map((m) => m.name)
   }
 
-  /** Signs this desktop out at server `id`, then forgets the server and its session; false when the server was not told. */
+  /**
+   * Signs this desktop out at server `id`, then forgets the server and its session; false when the server was not told.
+   * One that no longer signs the desktop in has signed it out already.
+   */
   async remove(id: string): Promise<boolean> {
     const entry = this.list.get(id)
     if (!entry) return true
@@ -327,7 +343,7 @@ export class Servers {
         signal: AbortSignal.timeout(HELLO_MS),
       })
     const told = await this.#reach(entry, signOut).then(
-      (res) => res.ok,
+      (res) => res.ok || res.status === 401,
       (error: unknown) => {
         console.error(`[servers] could not sign out at ${entry.url}: ${message(error)}`)
         return false
