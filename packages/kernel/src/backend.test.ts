@@ -688,6 +688,22 @@ describe('Backends', () => {
       await vi.waitFor(() => expect(calls.balance).toHaveBeenCalledTimes(2))
     })
 
+    it('asks again on its own about a key put back after another was saved', async () => {
+      let answer = (): Promise<Cost | null> => Promise.reject(new Error(AUTH))
+      const { backends, calls, replaceKey } = setup(() => answer())
+      backends.catalog('cloud', READY)
+      await vi.waitFor(() => expect(backends.info(OWNER).backends[0]?.key).toEqual({ state: 'invalid', reason: AUTH }))
+      answer = async () => ({ amount: 1, currency: 'USD' })
+      replaceKey('sk-second-0123456789')
+      backends.info(OWNER)
+      await vi.waitFor(() => expect(backends.info(OWNER).backends[0]?.key).toMatchObject({ state: 'valid' }))
+      answer = () => Promise.reject(new Error(AUTH))
+      replaceKey('sk-first-0123456789')
+      backends.info(OWNER)
+      await vi.waitFor(() => expect(backends.info(OWNER).backends[0]?.key).toEqual({ state: 'invalid', reason: AUTH }))
+      expect(calls.balance).toHaveBeenCalledTimes(3)
+    })
+
     it('asks once about a key just saved, and says the check is under way until the summary it tells has what it found', async () => {
       let answer = (_took: boolean) => {}
       const { backends, calls, told, replaceKey } = setup(
