@@ -92,7 +92,13 @@ export class MossLibrary implements Library {
       (devices) => {
         const machine = machineOf(this.#os, devices)
         this.#recommended = recommend(machine)
-        this.#unsupported = this.#recommended ? undefined : machine.gpu ? '需要较新的 NVIDIA 显卡和驱动' : '需要 NVIDIA 显卡'
+        // From the devices, not machine.gpu: an NVIDIA card on a driver too old to report its compute capability has no
+        // machine.gpu, yet the person has the hardware and needs a newer driver or card.
+        this.#unsupported = this.#recommended
+          ? undefined
+          : devices.some((d) => d.vendor === 'nvidia')
+            ? '需要较新的 NVIDIA 显卡和驱动'
+            : '需要 NVIDIA 显卡'
         this.#changed()
       },
       // Without an answer from the driver no build is marked as recommended; every build is still listed.

@@ -182,6 +182,11 @@ describe('the moss library', () => {
       [{ index: 0, name: 'GTX 1080', vendor: 'nvidia', totalBytes: 8e9, driver: '580.95.05', computeCapability: '6.1' }],
       '需要较新的 NVIDIA 显卡和驱动',
     ],
+    [
+      'whose NVIDIA driver is too old to report the compute capability',
+      [{ index: 0, name: 'GTX 780', vendor: 'nvidia', totalBytes: 3e9, driver: '470.256.02' }],
+      '需要较新的 NVIDIA 显卡和驱动',
+    ],
   ])('says no engine build runs on a machine %s, so the app offers none to install', async (_, devices, why) => {
     const { library } = await started([], [], devices)
     await vi.waitFor(() => expect(library.state().unsupported).toBe(why))
