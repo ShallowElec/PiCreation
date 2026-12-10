@@ -2,8 +2,9 @@
  * The canvas's one add panel (addRows.ts says what it lists), and the menus a right-click on a card or a wire opens.
  * Both sit over the canvas at the point they opened from, kept inside the window, and hold the keys while they show.
  */
-import { newPictureRecipe, type Role } from '@picreation/kernel/shared/image'
+import type { Role } from '@picreation/kernel/shared/image'
 import { roleHue } from '@picreation/kernel/shared/roles'
+import { newPictureRecipe } from '@picreation/kernel/shared/standing'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import * as icon from '../icons'
 import { isEnter } from '../keys'
@@ -87,6 +88,7 @@ export function AddPanel({
 }) {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
+  const envs = useStore(store, (s) => s.envs)
   const { entries } = useStore(store, (s) => s.contributions)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
   const recent = useStore(store, (s) => s.recentAdds)
@@ -100,8 +102,8 @@ export function AddPanel({
   const [now] = useState(() => Date.now())
   const model = useStore(store, (s) => newPictureRecipe(s.settings, s.backend).model)
   const rows = useMemo(
-    () => addRows({ from, mayEdit, doc, backend, entries, context, keymap, solo, canEdit, query, role, model, now, pasteBlocked }),
-    [from, mayEdit, doc, backend, entries, context, keymap, solo, canEdit, query, role, model, now, pasteBlocked],
+    () => addRows({ from, mayEdit, doc, backend, envs, entries, context, keymap, solo, canEdit, query, role, model, now, pasteBlocked }),
+    [from, mayEdit, doc, backend, envs, entries, context, keymap, solo, canEdit, query, role, model, now, pasteBlocked],
   )
   const shown = shownRows(rows, category, query, recent)
   const current = shown[Math.min(active, shown.length - 1)]?.row

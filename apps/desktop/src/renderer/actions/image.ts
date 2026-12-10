@@ -11,7 +11,6 @@ import {
   IMAGE,
   inputEdges,
   nameFromPrompt,
-  newPictureRecipe,
   PROMPT,
   promptSource,
   readImage,
@@ -24,6 +23,7 @@ import {
 import { FRAME, frameBox, readFrame } from '@picreation/kernel/shared/frame'
 import { NODE_SIZE, pictureFootprint } from '@picreation/kernel/shared/layout'
 import { frameAroundCards } from '@picreation/kernel/shared/tidy'
+import { newPictureRecipe } from '@picreation/kernel/shared/standing'
 import { applyRefs } from '@picreation/kernel/shared/refs'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import { api } from '../bridge'

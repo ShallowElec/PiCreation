@@ -787,6 +787,36 @@ a.link {
   object-fit: cover;
 }
 
+/* 自动, and a model with no picture made yet: a glyph in the picture's place. */
+.picker-thumb.thumb-empty {
+  display: grid;
+  place-items: center;
+  color: var(--sr-t3);
+}
+
+.picker-thumb.thumb-empty svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* A model that cannot run, beside the one way to fix it. */
+.picker-fix {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.picker-fix .picker-row {
+  flex: 1;
+  min-width: 0;
+}
+
+.picker-fix .link {
+  flex: none;
+  margin-right: 8px;
+  font-size: 12px;
+}
+
 .picker-main {
   flex: 1;
   min-width: 0;
@@ -1567,6 +1597,23 @@ input.number {
   animation: receipt-rise var(--sr-medium) var(--sr-drift) both;
 }
 
+/* What a provider answered a failed request, often a line of JSON: kept to a few lines, broken anywhere, readable. */
+.flyout .receipt-detail {
+  max-height: 7.5em;
+  margin: 0 0 8px;
+  overflow: auto;
+  color: var(--sr-t3);
+  font:
+    12px/1.5 ui-monospace,
+    'JetBrains Mono',
+    'Cascadia Mono',
+    Menlo,
+    Consolas,
+    monospace;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 .receipt-entries li {
   display: flex;
   justify-content: space-between;
@@ -1979,6 +2026,19 @@ input.number {
   padding: 14px 16px;
   gap: 10px;
   user-select: text;
+}
+
+/* Asked in a page under the row it is about (`AskCard`'s `only`), as part of the page: in its flow, inset as a row's
+   words are, on a quiet surface rather than floating over it. It outranks the narrow window's rule for the corner's. */
+.flyout.ask.inline {
+  position: static;
+  z-index: auto;
+  width: auto;
+  max-height: none;
+  margin: 0 22px 16px;
+  background: oklch(0.975 0.014 85 / 0.04);
+  backdrop-filter: none;
+  box-shadow: none;
 }
 
 .flyout.ask h3 {
@@ -2597,9 +2657,10 @@ input.number {
   font-size: 13px;
 }
 
+/* The state's column holds a dot, or the pill of a state that keeps a model from running, whose dot lines up with it. */
 .model-line {
   display: grid;
-  grid-template-columns: 22px 8px minmax(0, 1.4fr) minmax(0, 1.6fr) minmax(0, 1fr) 10em 26px;
+  grid-template-columns: 22px 66px minmax(0, 1.4fr) minmax(0, 1.6fr) minmax(0, 1fr) 10em 26px;
   align-items: center;
   gap: 14px;
   box-sizing: border-box;
@@ -2618,6 +2679,10 @@ input.number {
   inset: auto;
 }
 
+.model-line > .ui-dot {
+  margin-left: 8px;
+}
+
 /* Two lines of chips fit a row's height, which hold every platform and what a model can make, cut off only past that. */
 .model-line .model-chips,
 .model-line .model-runs {
@@ -2626,6 +2691,14 @@ input.number {
   max-height: 44px;
   overflow: hidden;
   margin: 0;
+}
+
+/* An engine's name too long for the column ends in an ellipsis; the link's tip has it whole. */
+.model-line .model-runs .link {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .model-line .model-size {
@@ -2779,6 +2852,18 @@ input.number {
   scroll-margin-top: 124px;
 }
 
+/*
+ * 可下载, brought to the top by 浏览推荐模型, below the place's heading as the fold above is. At least the rest of the
+ * window tall, or the page, ending under a short list, could not scroll it that far.
+ */
+.models-offered {
+  scroll-margin-top: 124px;
+}
+
+.models-offered:not(:empty) {
+  min-height: calc(100cqh - 124px);
+}
+
 .models-fold {
   display: inline-flex;
   align-items: center;
@@ -2874,6 +2959,8 @@ input.number {
 .place {
   position: absolute;
   inset: 0 0 calc(20px + var(--corner-height, 44px) + 20px);
+  /* Its height, which its inset sets, is what a stretch of a page fills (cqh), as .models-offered. */
+  container-type: size;
   translate: 100% 0;
   overflow: auto;
   overscroll-behavior: contain;
@@ -3060,6 +3147,12 @@ input.number {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+
+/* The reset beside 已修改 is taller than the name's line; it overhangs the line, so a row keeps its height as a setting
+   changes and changes back. */
+.pref-name .icon-button.small {
+  margin-block: -3px;
 }
 
 /* 只看已修改的: every section with a change, one after another, showing only the rows that differ from their default
@@ -3262,6 +3355,12 @@ input.number {
   gap: 28px;
 }
 
+/* A mirror's sources take a line of their own under its name, on every row alike: their speeds and states would wrap
+   some rows and not others. */
+.pref.mirror .pref-label {
+  flex-basis: 100%;
+}
+
 .pref-control {
   flex: 0 1 auto;
   display: flex;
@@ -3372,8 +3471,9 @@ input.number {
   line-height: 1.5;
 }
 
+/* Only the state of a failed row: its note says what the item is, and red would read as part of the error. */
 .library-text small.bad,
-.library-item.failed small {
+.library-item.failed .library-state {
   color: var(--sr-err);
 }
 
@@ -3830,18 +3930,24 @@ input.number {
   grid-column: 1 / -1;
 }
 
-/* The engine's own log, unfolded in its card: tall enough to read a run, short enough to keep the card in view. */
+/* The engine's own log, unfolded in its card: as tall as its lines up to enough to read a run, short enough to keep the
+   card in view, so the filters under a short list stay by it. */
 .engine-log {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  height: 320px;
+  max-height: 320px;
 }
 
 .engine-log .log-head h3 {
   flex: 1;
   margin: 0;
   font-size: 13px;
+}
+
+/* A platform's own fields, such as BFL's region, line up with its key row above them, in the card's own inset. */
+.platform-fields .pref {
+  padding-inline: 0;
 }
 
 .engine-details .settings-group:first-child {
@@ -4508,6 +4614,19 @@ input.number {
     Consolas,
     monospace;
   overflow-wrap: anywhere;
+}
+
+/* A value to copy on the token page, with 复制 beside it, centred on it. */
+.copyable {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.copyable .mcp-config {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
 }
 
 /* A client config to copy, as the client's file has it: monospace, its lines kept, a long path wrapped anywhere. */
@@ -6898,6 +7017,14 @@ body:has(.deliver-card) .first-run {
   margin-left: auto;
 }
 
+/* 清除密钥 and the 确认清除 and 取消 it turns into take the same room, so 更换密钥 beside them does not move. */
+.first-run-clear {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: calc(6em + 10px);
+}
+
 button.first-run-row {
   width: 100%;
   font: inherit;
@@ -7072,8 +7199,11 @@ button.first-run-row {
   font-size: 12.5px;
   text-align: center;
   color: var(--sr-t4);
-  /* No word left alone on a last line, as a sentence a little wider than the card would leave one. */
-  text-wrap: pretty;
+  /*
+   * Lines of even length, so a sentence a little wider than the card leaves no word alone on its last line: Chromium's
+   * pretty leaves a two-character one in Chinese, which has no spaces to weigh.
+   */
+  text-wrap: balance;
 }
 
 /* Under a platform's row, a line tall even while it says nothing: the map would shift as a reason came and went. */
@@ -7713,7 +7843,7 @@ button.first-run-row {
 
   /* A list row keeps its name, its state and its size. */
   .model-line {
-    grid-template-columns: 22px 8px minmax(0, 1fr) 5em;
+    grid-template-columns: 22px 66px minmax(0, 1fr) 5em;
   }
 
   .model-line :is(.model-chips, .model-runs, .icon-button) {

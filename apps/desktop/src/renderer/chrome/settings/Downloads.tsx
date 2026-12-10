@@ -235,7 +235,7 @@ function Overview({ downloads }: { downloads: DownloadGroup[] }) {
           <Meter
             max={disk.total}
             label="磁盘"
-            valueText={after >= 0 ? `下载后剩余 ${bytes(after)}` : `空间不足 ${bytes(-after)}`}
+            valueText={left === 0 ? `剩余 ${bytes(disk.free)}` : after >= 0 ? `下载后剩余 ${bytes(after)}` : `空间不足 ${bytes(-after)}`}
             segments={[
               { value: disk.total - disk.free, tone: 'neutral' },
               { value: Math.min(left, disk.free), tone: after >= 0 ? 'accent' : 'danger' },
@@ -246,10 +246,13 @@ function Overview({ downloads }: { downloads: DownloadGroup[] }) {
               <StatusDot tone="neutral" />
               已用 {bytes(disk.total - disk.free)}
             </span>
-            <span>
-              <StatusDot tone={after >= 0 ? 'accent' : 'danger'} />
-              待下载 {bytes(left)}
-            </span>
+            {/* None with nothing to come, such as only a failed download waiting for a retry: 0 would read as 1 KB. */}
+            {left > 0 && (
+              <span>
+                <StatusDot tone={after >= 0 ? 'accent' : 'danger'} />
+                待下载 {bytes(left)}
+              </span>
+            )}
             <span>共 {bytes(disk.total)}</span>
           </span>
         </span>

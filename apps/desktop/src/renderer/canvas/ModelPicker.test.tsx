@@ -1,10 +1,11 @@
-import type { BackendInfo, BackendSummary, Session } from '@picreation/kernel/shared/api'
+import type { BackendInfo, BackendSummary, EnvInfo, Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import { expect, it, vi } from 'vitest'
+import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { runOrFix } from './CardControls'
-import { PlaceChooser, runBlocker } from './ModelPicker'
+import { ModelMenu, PlaceChooser, recipeRows, runBlocker } from './ModelPicker'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -26,11 +27,12 @@ const offeredBy = (b: Partial<BackendSummary>): BackendInfo =>
 
 const build = (state: 'available' | 'installed') => ({ items: [{ id: 'e', kind: 'engine', name: 'E', state }] })
 
-/** A page of a project holding `nodes`, on backends `backend`. */
-const storeOf = (backend: BackendInfo, nodes: object = {}) =>
+/** A page of a project holding `nodes`, on backends `backend`, with the Python environments `envs`. */
+const storeOf = (backend: BackendInfo, nodes: object = {}, envs: EnvInfo[] = []) =>
   new Store(
     {
       document: { nodes, edges: {} },
+      envs,
       rev: 0,
       runs: [],
       backend,
@@ -109,4 +111,50 @@ it('running a picture whose model nothing here offers opens what it lacks, thoug
   const actions = { run: () => went.push('run'), askPrompt: () => went.push('prompt') }
   runOrFix(store, 'n', actions, { choose: () => went.push('choose'), lacking: () => went.push('lacking') })
   expect(went).toEqual(['lacking'])
+})
+
+/** The 模型 menu of a new picture on `info`, with `picked` its model, on a page whose Python environments are `envs`. */
+function modelMenu(info: BackendInfo, picked: string, envs: EnvInfo[] = []) {
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ models: [], total: 0 } as unknown as Awaited<ReturnType<typeof api.queryModels>>)
+  const recipe = defaultRecipe({ model: picked, tier: '', width: 512, height: 512, count: 1 }, info)
+  return mount(
+    <ModelMenu
+      store={storeOf(info, {}, envs)}
+      doc={{ nodes: {}, edges: {} }}
+      info={info}
+      library={[]}
+      gpu={{ devices: [], holders: [], others: [], pressure: 'ok' }}
+      listed={recipeRows(info, recipe, [])}
+      picked={picked}
+      tier=""
+      pick={() => undefined}
+      close={() => undefined}
+      onKeys={() => undefined}
+    />,
+  )
+}
+
+it('a model that cannot run shows its state as a badge, and why only in its tip', () => {
+  const page = modelMenu(offeredBy({ ready: false }), 'm', [
+    { plugin: 'p', id: 'python', name: 'Python', state: 'absent', previous: false },
+  ])
+  const badge = page.tagged('span').find((a) => a.class === 'unavailable-badge')
+  expect({ tip: badge?.['data-tip'], said: page.text().includes('需要「引擎」') }).toEqual({ tip: '未安装：需要「引擎」', said: false })
+})
+
+it('the model picked, and it alone, carries ✓', () => {
+  const info = offeredBy({})
+  const second = { id: 'n', name: 'Nimbus', backend: 'b', tiers: [''], capabilities: ['text-to-image'] }
+  const text = modelMenu({ ...info, models: [...info.models, second] }, 'n').text()
+  expect({ checks: text.split('✓').length - 1, after: text.indexOf('✓') > text.indexOf('Nimbus') }).toEqual({ checks: 1, after: true })
+})
+
+it('a model on a platform the last check did not reach stays a choice, and says 未连接 where it says 云端', () => {
+  const page = modelMenu(offeredBy({ cloud: true, key: { state: 'unknown', offline: true } }), '')
+  const row = page.tagged('button').find((a) => a['aria-label'] === 'M')
+  expect({ greyed: row?.['aria-disabled'], says: page.text().includes('未连接'), cloud: page.text().includes('云端') }).toEqual({
+    greyed: undefined,
+    says: true,
+    cloud: false,
+  })
 })

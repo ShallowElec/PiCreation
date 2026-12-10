@@ -12,8 +12,8 @@ export interface HostedPlugin {
   dataDir: string
   settings: Record<string, unknown>
   credentials: Credentials
-  /** The backend ids its manifest declares; it may register only these. */
-  backends: string[]
+  /** The backends its manifest declares, by id and the name people know them by; it may register only these. */
+  backends: { id: string; name: string }[]
   /** The edit step ids its manifest declares; it may register only these. */
   editSteps: string[]
   /** The exporter ids its manifest declares; it may register only these. */

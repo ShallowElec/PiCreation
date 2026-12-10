@@ -347,6 +347,35 @@ describe('AgentService', () => {
     expect(Object.keys(session.bus.document.nodes)).toEqual(['node-1'])
   })
 
+  it.each([
+    [
+      'a key refused, naming the provider and the settings where the key is changed',
+      'OpenAI API error (401): {"message":"Incorrect API key provided: sk-test-*****0000.","type":"invalid_request_error"}',
+      '「Faux」拒绝了 API 密钥：在「设置 › Agent」更换密钥',
+    ],
+    [
+      'no connection, in the words of a platform’s',
+      'Connection error.: connect ECONNREFUSED 127.0.0.1:9 (ECONNREFUSED)',
+      '无法连接平台：检查网络或代理后重试',
+    ],
+  ])('a failed request ends the turn in words of what refused it, what the provider said kept for 明细: %s', async (_, said, message) => {
+    const models = fauxAgentModels([fauxAssistantMessage('', { stopReason: 'error', errorMessage: said })])
+    const { agent, receipt } = await setup({ models })
+    const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
+    expect(await receipt(turn)).toMatchObject({ outcome: 'error', message, detail: said })
+  })
+
+  it('a key refused on a turn marks its provider 密钥无效 until the person logs in again', async () => {
+    const refusal = fauxAssistantMessage('', { stopReason: 'error', errorMessage: 'OpenAI API error (401): {}' })
+    const models: AgentModels = { ...fauxAgentModels([refusal]), login: async () => undefined }
+    const { agent, receipt } = await setup({ models })
+    const refused = async () => (await agent.state(OWNER)).providers.map((p) => p.refused)
+    await receipt((await agent.prompt(PROMPT, { client: 'tab' })).turn)
+    expect(await refused()).toEqual([true])
+    await agent.login('faux', 'api_key', { client: 'tab' })
+    expect(await refused()).toEqual([undefined])
+  })
+
   it.each<[string, FauxResponseStep[], boolean]>([
     ['one that only deleted a node, which it counts nowhere, wrote', [calls(['remove', { id: 'node-1' }])], true],
     ['one that only looked wrote nothing', [calls(['canvas_view', {}])], false],

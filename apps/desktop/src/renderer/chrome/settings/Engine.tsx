@@ -10,6 +10,7 @@ import type { ProjectDocument } from '@picreation/core'
 import type { BackendSummary, ComponentInfo, EnvInfo, GpuState, PluginInfo, UpdatePolicy } from '@picreation/kernel/shared/api'
 import { gb } from '@picreation/kernel/shared/gpu'
 import { money, readImage, sumCosts } from '@picreation/kernel/shared/image'
+import { engineBuilds, engineState, platformState, type EngineState, type PlatformState } from '@picreation/kernel/shared/standing'
 import type { Cost, LibraryItem, LibraryState } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { api } from '../../bridge'
@@ -32,10 +33,10 @@ import { CredentialRow, PluginSettingRow } from './pluginFields'
 import { bytes, Foot, Group, Row, typedAmount, usePreferences } from './primitives'
 import { SettingsText, sectionsNamedIn, useSections } from './sections'
 
-type Look = { tone: Tone; label: string; tip?: string }
+// The model library, the first-run keys and their tests import these from this page.
+export { engineState, platformState, type EngineState, type PlatformState }
 
-/** Where a backend that runs on this machine stands, as its card's pill says it. */
-export type EngineState = 'ready' | 'installing' | 'absent' | 'empty' | 'unset' | 'failed' | 'starting'
+type Look = { tone: Tone; label: string; tip?: string }
 
 const ENGINE_LOOK: Record<EngineState, Look> = {
   ready: { tone: 'ok', label: '可用' },
@@ -47,49 +48,12 @@ const ENGINE_LOOK: Record<EngineState, Look> = {
   starting: { tone: 'neutral', label: '启动中' },
 }
 
-const engineBuilds = (b: Pick<BackendSummary, 'library'>): LibraryItem[] => b.library?.items.filter((i) => i.kind === 'engine') ?? []
-
-/**
- * An engine build downloading or a Python environment of its plugin being built is an install whatever else holds,
- * since its card then shows the progress. A backend that offers builds and has none on disk, or could not list any,
- * or lacks an environment, is not installed, which is no failure. One with no library and no environment, such as a
- * WebUI of the user's own that is not running, is not connected. What the app installed and does not run has failed,
- * unless the backend says a model is all it lacks: one that lists none because it did not start has failed.
- */
-export function engineState(
-  b: Pick<BackendSummary, 'ready' | 'starting' | 'library' | 'noModels'>,
-  envs: Pick<EnvInfo, 'state'>[] = [],
-): EngineState {
-  const builds = engineBuilds(b)
-  if (builds.some((i) => i.state === 'downloading') || envs.some((e) => e.state === 'installing')) return 'installing'
-  if (b.ready) return 'ready'
-  if (b.starting) return 'starting'
-  if (builds.every((i) => i.state === 'available') && (builds.length > 0 || b.library?.problem !== undefined)) return 'absent'
-  if (envs.some((e) => e.state === 'absent')) return 'absent'
-  if (b.library === undefined && envs.length === 0) return 'unset'
-  return b.noModels && !builds.some((i) => i.state === 'failed') ? 'empty' : 'failed'
-}
-
-/** Where a cloud platform's key stands, as its card's pill says it. */
-export type PlatformState = 'valid' | 'invalid' | 'none' | 'unchecked' | 'offline'
-
 export const PLATFORM_LOOK: Record<PlatformState, Look> = {
   valid: { tone: 'ok', label: '密钥有效' },
   invalid: { tone: 'danger', label: '密钥无效' },
   none: { tone: 'neutral', label: BLOCKED.key },
   unchecked: { tone: 'info', label: '未验证' },
   offline: { tone: 'warn', label: BLOCKED.disconnected },
-}
-
-/**
- * A platform the last check could not tell about counts as unchecked: its key is saved, nothing says it is wrong. One
- * the check never reached is offline, which asking again may change.
- */
-export function platformState(b: Pick<BackendSummary, 'missing' | 'key'>): PlatformState {
-  if (b.missing) return 'none'
-  if (b.key?.state === 'valid') return 'valid'
-  if (b.key?.state === 'invalid') return 'invalid'
-  return b.key?.offline ? 'offline' : 'unchecked'
 }
 
 /** The cards in the order the place shows them: by `rank`, lowest first, and as the plugins declare them at a rank. */
@@ -101,6 +65,19 @@ const ranked = (list: BackendSummary[], rank: (b: BackendSummary) => number) =>
 
 /** A platform the person gave a key comes before one without: first those the platform took, then those it did not tell of. */
 const PLATFORM_RANK: Record<PlatformState, number> = { valid: 0, unchecked: 1, offline: 1, invalid: 2, none: 3 }
+
+/**
+ * Platforms in the order they first showed, those with a key saved first, so that a key saved, checked or cleared
+ * while the page is open moves no card or row under the pointer; the page orders them again when it opens next.
+ */
+export function useSteadyOrder(all: BackendSummary[]): BackendSummary[] {
+  const [seen, setSeen] = useState<readonly string[]>([])
+  const fresh = all.filter((b) => !seen.includes(b.id))
+  const order = [...seen, ...fresh.filter((b) => !b.missing).map((b) => b.id), ...fresh.filter((b) => b.missing).map((b) => b.id)]
+  // Set while rendering, as React keeps what it derives from earlier props: it renders again at once, before painting.
+  if (fresh.length > 0) setSeen(order)
+  return order.flatMap((id) => all.find((b) => b.id === id) ?? [])
+}
 
 /**
  * What the project's pictures made by `backend` cost in the calendar month of `now`. Only the open project's: what
@@ -142,9 +119,11 @@ export function Engines({ store }: { store: Store }) {
   const [adding, setAdding] = useState(false)
   // A machine's backends show on its own card, not as this machine's engines.
   const local = ranked(backend.backends.filter(onThisMachine), (b) => (b.ready ? 0 : 1))
-  const cloud = ranked(
-    backend.backends.filter((b) => b.cloud),
-    (b) => PLATFORM_RANK[platformState(b)],
+  const cloud = useSteadyOrder(
+    ranked(
+      backend.backends.filter((b) => b.cloud),
+      (b) => PLATFORM_RANK[platformState(b)],
+    ),
   )
   const pluginOf = (b: BackendSummary) => plugins.find((p) => p.id === b.plugin)
   // A plugin turned off, or with a backend that is not in the cloud, is the machine's, whose keys need `admin`, as the
@@ -626,7 +605,7 @@ function PlatformCard({ store, b, plugin, keyed }: { store: Store; b: BackendSum
   const [hint, setHint] = useState<string | null>(null)
   const doc = useStore(store, (s) => s.doc)
   const state = platformState(b)
-  const look = checking ? { tone: 'info' as const, label: '检查中' } : PLATFORM_LOOK[state]
+  const look = checking || b.checking ? { tone: 'info' as const, label: '检查中' } : PLATFORM_LOOK[state]
   const secret = plugin?.credentials.find((c) => c.type === 'secret')
   const others = plugin?.credentials.filter((c) => c !== secret) ?? []
   const spent = monthSpent(doc, b.id, new Date())
@@ -637,15 +616,13 @@ function PlatformCard({ store, b, plugin, keyed }: { store: Store; b: BackendSum
       .catch(act.failed)
       .finally(() => setChecking(false))
   }
+  // The kernel asks the platform about a key once it is saved, and the card shows that check (`b.checking`).
   const save = (value: string) => {
     if (!plugin || !secret || !value.trim()) return
     setHint(null)
     void api
       .saveCredential(plugin.id, secret.key, value)
-      .then(() => {
-        setReplacing(false)
-        return check()
-      })
+      .then(() => setReplacing(false))
       .catch(act.failed)
   }
   return (
@@ -687,7 +664,7 @@ function PlatformCard({ store, b, plugin, keyed }: { store: Store; b: BackendSum
                 <Eye />
               </IconButton>
             )}
-            <IconButton label="检查密钥" disabled={checking} onClick={() => void check()}>
+            <IconButton label="检查密钥" disabled={checking || b.checking} onClick={() => void check()}>
               <Again />
             </IconButton>
             <IconButton label="更换密钥" onClick={() => setReplacing(true)}>

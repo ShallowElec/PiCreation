@@ -197,6 +197,28 @@ describe('BuiltInAgent', () => {
     expect(events.at(-1)).toEqual({ type: 'error', turn: 'turn-1', message: 'overloaded' })
   })
 
+  it.each<[string, string, string | undefined]>([
+    [
+      'a key refused in pi’s words',
+      'OpenAI API error (401): {"message":"Incorrect API key provided: sk-test-*****0000.","type":"invalid_request_error"}',
+      'key',
+    ],
+    ['a key refused in the SDK’s words', '403 {"type":"error","error":{"type":"permission_error"}}', 'key'],
+    ['an empty balance', '402: {"error":"payment required"}', 'quota'],
+    ['OpenAI’s empty balance, which it sends as too many requests', 'OpenAI API error (429): {"code":"insufficient_quota"}', 'quota'],
+    ['too many requests', '429: {"error":"rate limited"}', 'busy'],
+    ['no connection', 'Connection error.: connect ECONNREFUSED 127.0.0.1:9 (ECONNREFUSED)', 'unreachable'],
+    ['an unknown name', 'fetch failed: getaddrinfo ENOTFOUND api.openai.com', 'unreachable'],
+    ['a failure it cannot tell', 'OpenAI API error (500): {"message":"The server had an error"}', undefined],
+  ])('tells what refused a failed request from %s, keeping what the provider said', async (_, errorMessage, failure) => {
+    const { agent } = setup([fauxAssistantMessage([fauxText('')], { stopReason: 'error', errorMessage })])
+
+    const summary = await agent.prompt('找出夜景', turn(1))
+
+    expect(summary.error).toBe(errorMessage)
+    expect(summary.failure).toBe(failure)
+  })
+
   it('leaves a message steered into a failed turn out of the next turn', async () => {
     const requests: Message[][] = []
     const failing: FauxResponseStep = () => {

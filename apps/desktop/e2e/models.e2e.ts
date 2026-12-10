@@ -206,6 +206,33 @@ test('新建图片 in a platform’s model’s details drafts a picture with tha
   }
 })
 
+test('a platform that refused its key keeps its models in the 模型库, which say 需密钥 and lead back to the key', async () => {
+  const app = await launch(undefined, { PICREATION_PLUGIN_DIRS: fileURLToPath(new URL('fixtures/platforms', import.meta.url)) })
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await window.getByRole('button', { name: '页面' }).click()
+    await window
+      .locator('.unfold')
+      .getByRole('button', { name: /^引擎与平台/ })
+      .click()
+    const engines = window.getByRole('region', { name: '引擎与平台' })
+    const platform = engines.locator('.engine-card', { hasText: '测试平台' })
+    const key = platform.getByLabel('API 密钥')
+    await key.fill('bad-0123456789')
+    await key.press('Enter')
+    await expect(platform.getByText('密钥无效', { exact: true })).toBeVisible()
+    await window.keyboard.press('Escape')
+    await window.getByRole('button', { name: '模型库', exact: true }).click()
+    const card = window.getByRole('region', { name: '模型库' }).locator('.model-cell', { hasText: '云端图片' })
+    await expect(card.locator('.ui-status')).toHaveText('需密钥')
+    await card.getByRole('button', { name: '更换密钥' }).click()
+    await expect(engines).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
 test('浏览推荐模型 in an empty 下载 tab slides to the 模型 tab and brings the recommended models into view', async () => {
   // Enough models that the recommended ones, under them, start below the window.
   const folder = join(newHome(), 'many-loras')
@@ -230,6 +257,9 @@ test('浏览推荐模型 in an empty 下载 tab slides to the 模型 tab and bri
     await place.getByRole('button', { name: '浏览推荐模型' }).click()
     await expect(place.getByRole('tab', { name: '模型' })).toHaveAttribute('aria-selected', 'true')
     await expect(offered).toBeInViewport()
+    // At the top, under the heading (its scroll margin), not in the middle with the models under it out of sight.
+    const top = async () => (await offered.boundingBox())!.y - (await place.boundingBox())!.y
+    await expect.poll(top).toBeLessThan(130)
   } finally {
     await app.close()
   }

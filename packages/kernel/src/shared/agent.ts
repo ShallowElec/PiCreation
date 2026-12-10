@@ -24,6 +24,8 @@ export interface AgentProvider {
   latest: string | null
   /** What a login under way is doing, in words for the person; absent while none is. */
   login?: string
+  /** The provider refused the login's key or token on a turn; set until the person logs in again. */
+  refused?: boolean
 }
 
 /** A turn of the built-in agent under way. */
@@ -85,6 +87,8 @@ export interface Receipt {
   reply: string
   /** Why it stopped, in words for the person, when it did not end by itself. */
   message?: string
+  /** What the model's provider said of a failed request, as it said it, for 明细. */
+  detail?: string
   entries: ReceiptEntry[]
   total: Cost[]
   counts: ReceiptCounts

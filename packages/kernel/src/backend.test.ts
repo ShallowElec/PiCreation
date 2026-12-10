@@ -14,7 +14,7 @@ import type {
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createProvider } from '@picreation/provider-kit'
 import { OWNER } from './auth'
-import type { KeyCheck, UpdatePolicy } from './shared/api'
+import type { BackendInfo, KeyCheck, UpdatePolicy } from './shared/api'
 import { OWNER as OWNER_ACCOUNT } from './shared/calls/worker'
 import { placesOf, type Input, type Recipe } from './shared/image'
 import type { Bitmap, Codec } from './edits'
@@ -591,16 +591,29 @@ describe('Backends', () => {
     /** What provider-kit throws when a platform refuses the key. */
     const AUTH = 'API 密钥无效或无权限'
     const OFFLINE = '无法连接平台：检查网络或代理后重试'
+    /** Backends with one platform, `cloud`, whose summaries as the kernel tells them are in `told`. */
     const setup = (balance: () => Promise<Cost | null>, checkKey?: () => Promise<boolean>) => {
       let values: Record<string, string> = { apiKey: 'sk-first-0123456789' }
+      const told: BackendInfo[] = []
       const backends = new Backends(
         () => ({ fields: [], values }),
-        () => undefined,
+        (info) => told.push(info),
         requests,
       )
       const calls = { balance: vi.fn(balance), ...(checkKey ? { checkKey: vi.fn(checkKey) } : {}) }
       backends.attach([{ id: 'cloud', name: '云端', plugin: 'p', version: '1.0.0' }], calls as unknown as BackendCalls)
-      return { backends, calls, replaceKey: (apiKey: string) => (values = { apiKey }) }
+      return { backends, calls, told, replaceKey: (apiKey: string) => (values = { apiKey }) }
+    }
+    const READY: BackendCatalog = {
+      ready: true,
+      cloud: true,
+      models: [],
+      capabilities: [],
+      vaes: [],
+      loras: [],
+      samplers: [],
+      schedulers: [],
+      controls: [],
     }
 
     it.each<[string, () => Promise<Cost | null>, KeyCheck]>([
@@ -665,18 +678,7 @@ describe('Backends', () => {
 
     it('asks about a saved key on its own once its platform is ready, as after a restart, and only once for each key', async () => {
       const { backends, calls, replaceKey } = setup(() => Promise.reject(new Error(AUTH)))
-      const ready = {
-        ready: true,
-        cloud: true,
-        models: [],
-        capabilities: [],
-        vaes: [],
-        loras: [],
-        samplers: [],
-        schedulers: [],
-        controls: [],
-      }
-      backends.catalog('cloud', ready as BackendCatalog)
+      backends.catalog('cloud', READY)
       backends.info(OWNER)
       await vi.waitFor(() => expect(backends.info(OWNER).backends[0]?.key).toEqual({ state: 'invalid', reason: AUTH }))
       expect(calls.balance).toHaveBeenCalledTimes(1)
@@ -684,6 +686,44 @@ describe('Backends', () => {
       backends.info(OWNER)
       backends.info(OWNER)
       await vi.waitFor(() => expect(calls.balance).toHaveBeenCalledTimes(2))
+    })
+
+    it('asks again on its own about a key put back after another was saved', async () => {
+      let answer = (): Promise<Cost | null> => Promise.reject(new Error(AUTH))
+      const { backends, calls, replaceKey } = setup(() => answer())
+      backends.catalog('cloud', READY)
+      await vi.waitFor(() => expect(backends.info(OWNER).backends[0]?.key).toEqual({ state: 'invalid', reason: AUTH }))
+      answer = async () => ({ amount: 1, currency: 'USD' })
+      replaceKey('sk-second-0123456789')
+      backends.info(OWNER)
+      await vi.waitFor(() => expect(backends.info(OWNER).backends[0]?.key).toMatchObject({ state: 'valid' }))
+      answer = () => Promise.reject(new Error(AUTH))
+      replaceKey('sk-first-0123456789')
+      backends.info(OWNER)
+      await vi.waitFor(() => expect(backends.info(OWNER).backends[0]?.key).toEqual({ state: 'invalid', reason: AUTH }))
+      expect(calls.balance).toHaveBeenCalledTimes(3)
+    })
+
+    it('asks once about a key just saved, and says the check is under way until the summary it tells has what it found', async () => {
+      let answer = (_took: boolean) => {}
+      const { backends, calls, told, replaceKey } = setup(
+        async () => null,
+        () => new Promise<boolean>((resolve) => (answer = resolve)),
+      )
+      backends.catalog('cloud', READY)
+      await vi.waitFor(() => expect(calls.checkKey).toHaveBeenCalledTimes(1))
+      answer(true)
+      await vi.waitFor(() => expect(told.at(-1)?.backends[0]?.key).toEqual({ state: 'valid' }))
+      // The save, then the refresh it makes and the page's own read of the summary.
+      replaceKey('sk-second-0123456789')
+      backends.refresh()
+      expect(backends.info(OWNER).backends[0]).toMatchObject({ checking: true })
+      await vi.waitFor(() => expect(calls.checkKey).toHaveBeenCalledTimes(2))
+      answer(true)
+      await vi.waitFor(() => expect(told.at(-1)?.backends[0]?.key).toEqual({ state: 'valid' }))
+      expect(told.at(-1)?.backends[0]?.checking).toBeUndefined()
+      backends.info(OWNER)
+      expect(calls.checkKey).toHaveBeenCalledTimes(2)
     })
 
     it('keeps a refusal of the key when a later check cannot reach the platform, until the key is replaced', async () => {

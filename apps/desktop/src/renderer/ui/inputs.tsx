@@ -55,11 +55,9 @@ export const SearchField = ({
 export interface Tab {
   value: string
   label: string
-  /** A badge after the label. */
+  /** A badge on the tab's corner. */
   count?: number
   countTone?: 'neutral' | 'accent' | 'danger'
-  /** Keeps a badge's room while there is no count, so a tab that counts does not push the others aside as it starts to. */
-  room?: boolean
 }
 
 /**
@@ -100,15 +98,7 @@ export function Tabs({
           onClick={() => t.value !== value && onChange(t.value)}
         >
           {t.label}
-          {t.count !== undefined ? (
-            <CountBadge count={t.count} tone={t.countTone} />
-          ) : (
-            t.room && (
-              <span className="ui-count-room" aria-hidden="true">
-                <CountBadge count={0} />
-              </span>
-            )
-          )}
+          {t.count !== undefined && <CountBadge count={t.count} tone={t.countTone} />}
         </button>
       ))}
     </div>

@@ -11,7 +11,7 @@ import { holdModal, ownsKeys } from '../../modal'
 import { Store } from '../../store'
 import { placeAt } from '../../places/places'
 import type { PlatformState } from './Engine'
-import { DownloadTo, draggedOf, enginesOf, FacetColumn, familyNames, ModelLine, Models, ModelTile, OFFERED, Offered } from './Models'
+import { DownloadTo, draggedOf, FacetColumn, familyNames, ModelLine, Models, ModelTile, OFFERED, Offered } from './Models'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
 // checks the window for a focused iframe on each commit, an open menu listens to it for Escape, and `act` warns unless
@@ -56,11 +56,18 @@ const engine = (id: string, name: string, how: 'ready' | 'absent' | 'starting') 
 
 const NAMES = {
   backends: new Map([['comfyui', 'ComfyUI']]),
-  engines: enginesOf([engine('comfyui', 'ComfyUI', 'ready')], []),
-  platforms: new Map(),
+  info: { backends: [engine('comfyui', 'ComfyUI', 'ready')] },
+  envs: [],
   families: familyNames([family('flux', 'Flux'), family('sdxl', 'SDXL')]),
   machines: new Map([[ROOM.id, ROOM]]),
 }
+
+/** The names with `backends` in place of ComfyUI. */
+const namesOf = (backends: BackendSummary[]) => ({
+  ...NAMES,
+  backends: new Map(backends.map((b) => [b.id, b.name])),
+  info: { backends },
+})
 
 const model = (patch: Partial<LibraryModel>): LibraryModel => ({
   id: 'm',
@@ -149,7 +156,7 @@ it.each([
 ] as [string, BackendSummary[], Partial<LibraryModel>, string, string[]][])(
   'a model file shows one state when %s',
   (_, backends, patch, state, shown) => {
-    const names = { ...NAMES, backends: new Map(backends.map((b) => [b.id, b.name])), engines: enginesOf(backends, []) }
+    const names = namesOf(backends)
     const html = renderToStaticMarkup(
       <ModelTile
         model={model({ runsOn: ['sdcpp'], ...patch })}
@@ -171,7 +178,7 @@ it('a model file no installed engine runs leads to the card of the engine that w
   const shown = mount(
     <ModelTile
       model={model({ runsOn: ['sdcpp'] })}
-      names={{ ...NAMES, engines: enginesOf(backends, []) }}
+      names={namesOf(backends)}
       selected={false}
       onSelect={() => undefined}
       onEngines={onEngines}
@@ -182,7 +189,7 @@ it('a model file no installed engine runs leads to the card of the engine that w
 })
 
 it('a file lacking a part that no installed engine runs offers the engine and not the part, as a card and as a row', async () => {
-  const names = { ...NAMES, engines: enginesOf([engine('sdcpp', SDCPP, 'absent')], []) }
+  const names = namesOf([engine('sdcpp', SDCPP, 'absent')])
   const props = {
     model: model({ state: 'partial', missing: [VAE], runsOn: ['sdcpp'] }),
     names,
@@ -200,17 +207,36 @@ const PLATFORMS = new Map([
   ['bfl', 'Black Forest Labs'],
   ['fal', 'fal.ai'],
 ])
+/** Platform `id`, of those above, whose key stands at `state`. */
+const platform = (id: string, state: PlatformState): BackendSummary => ({
+  id,
+  name: PLATFORMS.get(id) ?? id,
+  plugin: `picreation.${id}`,
+  ready: true,
+  cloud: true,
+  offers: { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] },
+  ...(state === 'none' ? { missing: 'API 密钥' } : {}),
+  ...(state === 'valid' ? { key: { state: 'valid' } } : {}),
+  ...(state === 'invalid' ? { key: { state: 'invalid', reason: '401' } } : {}),
+  ...(state === 'offline' ? { key: { state: 'unknown', offline: true } } : {}),
+})
 it.each([
-  ['its key was refused', { bfl: 'invalid' }, '需密钥', '需密钥：「Black Forest Labs」的密钥无效'],
-  ['no key was given', { bfl: 'none' }, '需密钥', '需密钥：「Black Forest Labs」未填写密钥'],
-  ['the last check reached no platform', { bfl: 'offline' }, '未连接', '未连接：无法连接「Black Forest Labs」'],
-  ['one platform has no key and another was not reached', { bfl: 'none', fal: 'offline' }, '未连接', '未连接：无法连接「fal.ai」'],
-  ['one platform refused the key and another took it', { bfl: 'invalid', fal: 'valid' }, '云端', undefined],
-  ['its key was not checked yet', { bfl: 'unchecked' }, '云端', undefined],
-] as [string, Record<string, PlatformState>, string, string | undefined][])(
-  'a platform’s model shows one state when %s',
-  (_, states, label, tip) => {
-    const names = { ...NAMES, backends: PLATFORMS, platforms: new Map(Object.entries(states)) }
+  ['its key was refused', { bfl: 'invalid' }, '需密钥', '需密钥：「Black Forest Labs」的密钥无效', '更换密钥'],
+  ['no key was given', { bfl: 'none' }, '需密钥', '需密钥：「Black Forest Labs」未填写密钥', '填写密钥'],
+  ['the last check reached no platform', { bfl: 'offline' }, '未连接', '未连接：上次检查连不上「Black Forest Labs」', '重试'],
+  [
+    'one platform has no key and another was not reached',
+    { bfl: 'none', fal: 'offline' },
+    '未连接',
+    '未连接：上次检查连不上「fal.ai」',
+    '重试',
+  ],
+  ['one platform refused the key and another took it', { bfl: 'invalid', fal: 'valid' }, '云端', undefined, 'fal.ai'],
+  ['its key was not checked yet', { bfl: 'unchecked' }, '云端', undefined, 'Black Forest Labs'],
+] as [string, Record<string, PlatformState>, string, string | undefined, string][])(
+  'a platform’s model shows one state and the way on when %s',
+  (_, states, label, tip, way) => {
+    const names = { ...namesOf(Object.entries(states).map(([id, state]) => platform(id, state))), backends: PLATFORMS }
     const html = renderToStaticMarkup(
       <ModelTile
         model={model({ source: 'cloud', locations: [], size: 0, runsOn: Object.keys(states) })}
@@ -222,6 +248,7 @@ it.each([
     )
     expect([...html.matchAll(/ui-status[^>]*><span[^>]*><\/span>([^<]+)</g)].map((m) => m[1])).toEqual([label])
     expect(html.includes(`data-tip="${tip}"`)).toBe(tip !== undefined)
+    expect(html).toContain(`>${way}<`)
   },
 )
 
@@ -685,17 +712,39 @@ it('a selection of platforms’ models alone greys what the bar does to files in
   expect(shown.said()).not.toContain('确认删除')
 })
 
-it('a file no engine here runs offers 新建图片 greyed in place, saying which engine it needs', async () => {
-  const partial = model({ state: 'partial', missing: [VAE], runsOn: ['sdcpp'] })
-  vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [partial], total: 1 })
-  const store = holding([], [engine('sdcpp', SDCPP, 'absent')])
+it.each([
+  [
+    'a file no engine here runs, saying which engine it needs',
+    model({ state: 'partial', missing: [VAE], runsOn: ['sdcpp'] }),
+    engine('sdcpp', SDCPP, 'absent'),
+    `未安装：需要「${SDCPP}」引擎`,
+  ],
+  [
+    'a platform’s model the last check of its platform did not reach, saying so',
+    model({ id: 'cloud:flux', source: 'cloud', locations: [], size: 0, runsOn: ['bfl'] }),
+    platform('bfl', 'offline'),
+    '未连接：上次检查连不上「Black Forest Labs」',
+  ],
+] as [string, LibraryModel, BackendSummary, string][])('the details of %s grey 新建图片 in place', async (_, picked, backend, tip) => {
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [picked], total: 1 })
+  const store = holding([], [backend])
   const shown = mount(<Models store={store} />)
   await shown.settle()
   await shown.click('选择 FLUX.1 dev')
   const button = shown.tagged('button').find((b) => b['aria-label'] === '新建图片')
-  expect([button?.['aria-disabled'], button?.['data-tip']]).toEqual(['true', `未安装：需要「${SDCPP}」引擎`])
+  expect([button?.['aria-disabled'], button?.['data-tip']]).toEqual(['true', tip])
   await shown.click('新建图片')
   expect(store.state.draftModel).toBeNull()
+})
+
+it('重试 on a platform’s model the last check did not reach asks that platform again', async () => {
+  const check = vi.spyOn(api, 'checkKey').mockResolvedValue(undefined as never)
+  const flux = model({ id: 'cloud:flux', source: 'cloud', locations: [], size: 0, runsOn: ['bfl', 'fal'] })
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ ...PAGE, models: [flux], total: 1 })
+  const shown = mount(<Models store={holding([], [platform('bfl', 'offline'), platform('fal', 'none')])} />)
+  await shown.settle()
+  await shown.click('重试')
+  expect(check).toHaveBeenCalledExactlyOnceWith('bfl')
 })
 
 it('全选 selects every model the search finds, past the pages the window asked for', async () => {

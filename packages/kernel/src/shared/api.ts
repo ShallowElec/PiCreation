@@ -138,6 +138,8 @@ export interface BackendSummary {
   missing?: string
   /** What the last check of its plugin's saved credentials found; absent once they changed since, or before any. */
   key?: KeyCheck
+  /** A check of the credentials saved now is under way, such as the kernel's own ask about a key just saved. */
+  checking?: true
   /** What it offers to go with its own models, which a recipe of one of them picks from (`offersFor`). */
   offers: Offers
   /** The remote machine it runs on, by id; absent for one on the kernel's machine. */

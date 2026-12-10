@@ -251,14 +251,17 @@ it.each([
   expect(page.text().includes('下载在后台进行')).toBe(said)
 })
 
-it('a pasted key is saved and then checked with the platform', async () => {
+it('a pasted key is saved, and the map leaves asking the platform about it to the kernel', async () => {
   const save = vi.spyOn(api, 'saveCredential').mockResolvedValue(undefined)
   const check = vi.spyOn(api, 'checkKey').mockResolvedValue({ state: 'unknown' })
-  const page = mount(<FirstRun store={firstRun()} onFirstPicture={none} onDone={none} />)
+  const store = firstRun()
+  const page = mount(<FirstRun store={store} onFirstPicture={none} onDone={none} />)
   await page.settle()
   await page.fire('paste', '云的API 密钥', { clipboardData: { getData: () => 'sk-1' }, preventDefault: none })
+  const { backend } = store.state
+  await page.settle(() => store.set({ backend: { ...backend, backends: backend.backends.map((b) => ({ ...b, missing: undefined })) } }))
   expect(save).toHaveBeenCalledWith('cloud', 'apiKey', 'sk-1')
-  expect(check).toHaveBeenCalledWith('cloud')
+  expect(check).not.toHaveBeenCalled()
 })
 
 it.each([
@@ -311,11 +314,11 @@ it('platform rows keep their place while a key is saved on the map', async () =>
   expect(inOrder()).toBe(true)
 })
 
-it('a key saved before the map showed is asked about, and the map waits for the answer before it calls the cloud ready', async () => {
-  const check = vi.spyOn(api, 'checkKey').mockReturnValue(new Promise(() => {}))
-  const page = mount(<FirstRun store={firstRun({ platform: { missing: undefined } })} onFirstPicture={none} onDone={none} />)
+it('a key the kernel is asking about shows 正在检查, and the map waits for the answer before it calls the cloud ready', async () => {
+  const page = mount(
+    <FirstRun store={firstRun({ platform: { missing: undefined, checking: true } })} onFirstPicture={none} onDone={none} />,
+  )
   await page.settle()
-  expect(check).toHaveBeenCalledWith('cloud')
   expect(page.text()).toContain('正在检查')
   expect(page.text()).not.toContain('双击新建图片')
 })
@@ -372,16 +375,36 @@ function focusedFields(): string[] {
   return focused
 }
 
-it('更换密钥 puts the keys in the new key’s field, and Escape there keeps the saved key', async () => {
+it('更换密钥 puts the keys in the new key’s field, and Escape in the row keeps the saved key', async () => {
   const platform = { missing: undefined, key: { state: 'valid' as const } }
   const page = mount(<FirstRun store={firstRun({ platform })} onFirstPicture={none} onDone={none} />)
   await page.settle()
   const focused = focusedFields()
   await page.click('更换密钥')
   expect(focused).toEqual(['云的API 密钥'])
-  await page.press('云的API 密钥', 'Escape')
+  // On the field's 取消: a key sent to a field goes through React's handling of old browsers' typing, which the fake DOM
+  // lacks, and the row hears Escape from either.
+  await page.fire('keydown', '取消', { key: 'Escape' })
   expect(page.said()).toContain('更换密钥')
   expect(page.text()).toContain('密钥有效')
+})
+
+it('on a key the platform refused, 更换密钥 takes the keys to the open field, and Escape on the row’s 取消 closes it', async () => {
+  const store = firstRun({ platform: { missing: undefined, key: { state: 'unknown' } } })
+  const page = mount(<FirstRun store={store} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  const focused = focusedFields()
+  // The platform refuses the key, which opens the field for another before 更换密钥 is pressed.
+  const { backend } = store.state
+  const refused = { state: 'invalid' as const, reason: '平台说：密钥不存在' }
+  await page.settle(() => store.set({ backend: { ...backend, backends: backend.backends.map((b) => ({ ...b, key: refused })) } }))
+  expect(focused).toEqual([])
+  await page.click('更换密钥')
+  expect(focused).toEqual(['云的API 密钥'])
+  expect(page.text()).not.toContain('平台说：密钥不存在')
+  await page.fire('keydown', '取消', { key: 'Escape' })
+  expect(page.said()).toContain('更换密钥')
+  expect(page.text()).toContain('平台说：密钥不存在')
 })
 
 it('says under a platform’s key field where to get a key, in the line its reasons take, which stays as they come and go', async () => {

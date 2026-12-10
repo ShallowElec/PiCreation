@@ -109,10 +109,11 @@ import {
   type Session as SessionInfo,
   type Settings,
 } from './shared/api'
-import { isPictureAsset, newPictureRecipe, runnableModels } from './shared/image'
+import { isPictureAsset, runnableModels } from './shared/image'
 import { statusProblem } from './shared/http'
 import type { DownloadsState, NetSettings } from './shared/models'
 import { onHosts } from './shared/sites'
+import { newPictureRecipe } from './shared/standing'
 import { DEFAULT_NET, defaultPreferences, defaultSettings, renamedSettings } from './shared/prefs'
 import { KernelError, type CallContext, type Handlers } from './shared/rpc'
 import type { ThumbWidth } from './shared/thumbs'
