@@ -540,11 +540,14 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const flowing = quiet || motionOff() ? NO_FLOW : running
   // The wires are hidden in depth, editing one picture, comparing, reviewing and in the library.
   const wiresShown = !openNode && !editing && !comparing && !review && !projects.shown
+  // A line drawn onto the new picture's card snaps to its port as onto any picture's: the card is where `landing` and
+  // the draft's own lines have it.
+  const wireRectOf = (id: string) => (id === DRAFT ? ghost : rectOf(id))
   useLayoutEffect(() => {
     wires.set({
       lines: wiresShown ? edges : [],
-      rectOf,
-      boxOf: (id) => drawnAs(id, rectOf(id), true),
+      rectOf: wireRectOf,
+      boxOf: (id) => drawnAs(id, wireRectOf(id), true),
       // A card draws its title and prompt round its media, a picture its control row too, and a selected one more, which
       // is measured; only cards whose media is near enough for that to reach `area` are looked at.
       cardsIn: (area) =>
