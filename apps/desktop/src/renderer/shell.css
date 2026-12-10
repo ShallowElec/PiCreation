@@ -6430,27 +6430,45 @@ p.offline button {
 }
 
 /*
- * Every line as tall as its buttons, so the first lines of all the captions, which start at one top, read as one row
- * whether a caption's heart sits on its first line or wraps below.
+ * Two rows under each picture's left edge: its name and facts on one line, then what differs from the first. Both rows
+ * are as tall as their buttons in every caption, the first's empty second row too, so all the captions line up.
  */
 .compare-label {
   position: absolute;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 6px 10px;
+  flex-direction: column;
+  gap: 6px;
   line-height: 26px;
   font-size: 13.5px;
   color: var(--sr-t2);
   transition: opacity var(--sr-medium);
 }
 
-/* A long model name is cut to the caption's width; its tip has it whole. */
+.compare-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.compare-diffs {
+  display: flex;
+  align-items: center;
+  min-height: 26px;
+}
+
+/* A long name or model name is cut to the caption's width; the model's tip has it whole. */
+.compare-name,
 .compare-label .ui-chip {
   flex-shrink: 1;
   min-width: 0;
   max-width: 100%;
+}
+
+.compare-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .compare-model {
@@ -7354,12 +7372,20 @@ button.first-run-row {
   align-self: flex-start;
 }
 
+/*
+ * Held at the foot of the card while what is above it scrolls, so its buttons never scroll away; over the card's bottom
+ * padding, in the card's colour, so nothing scrolls by under them.
+ */
 .deliver-actions {
+  position: sticky;
+  bottom: -18px;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 20px;
-  padding-top: 16px;
+  margin-bottom: -18px;
+  padding: 16px 0 18px;
+  background: var(--panel);
 }
 
 .deliver-card .link {
@@ -7444,6 +7470,10 @@ button.first-run-row {
 
 .deliver-card .link.bad {
   color: var(--sr-err);
+}
+
+.deliver-card .link.quiet-link {
+  color: var(--sr-t3);
 }
 
 /* A share link's pictures small in a row, each with the likes it got. */

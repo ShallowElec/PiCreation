@@ -91,6 +91,13 @@ it('does not ask before closing share links to the local network', async () => {
   expect(made).toEqual([['lanShare.set', { enabled: false }]])
 })
 
+it('names no port before opening share links to the local network, since a taken one moves to the next', async () => {
+  ask.mockResolvedValue(CANCEL)
+  await calls(OFF).access.setLanShare(true)
+  expect(shown(0)).toContain('通过局域网打开分享链接')
+  expect(shown(0)).not.toMatch(/\d/)
+})
+
 it('applies the settings the open confirmation describes, and a change made meanwhile waits to be asked about', async () => {
   let answer: (a: typeof ALLOW) => void = () => undefined
   ask.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve))).mockResolvedValue(CANCEL)

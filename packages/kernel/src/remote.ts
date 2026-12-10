@@ -43,18 +43,36 @@ export const LAN_SHARE: RemoteSettings = { enabled: false, host: '0.0.0.0', port
  */
 const VIRTUAL = /^(docker|br-|veth(?!ernet)|virbr|vmnet|vboxnet|lxcbr|lxdbr|podman|cni|vethernet \((wsl|default switch)|virtualbox|vmware)/i
 
+/** The tunnels of VPNs, by the names their interfaces get. */
+const VPN = /^(wg|tun|tap|utun|ppp|zt)/i
+
+/**
+ * Interfaces a device beside this machine does not reach it through: a VPN's, and the TUN device of a proxy such as
+ * Clash or its Meta core (mihomo), which takes the traffic of the whole machine. They are listed after the others.
+ */
+const TUNNEL = new RegExp(`${VPN.source}|^(meta|clash|mihomo)`, 'i')
+
 /** Networks by the names Linux, Windows and macOS give their interfaces; Linux's predictable en* names are below. */
 const NETWORKS: [RegExp, string][] = [
   [/^tailscale/i, 'Tailscale'],
   [/^(wl|wi-?fi|wireless)/i, 'Wi-Fi'],
   [/^(eth|以太网)/i, '以太网'],
-  [/^(wg|tun|tap|utun|ppp|zt)/i, 'VPN'],
+  [VPN, 'VPN'],
 ]
 
 /** Tailscale's addresses, 100.64.0.0/10 and fd7a:115c:a1e0::/48, whatever its interface is called (utun on a Mac). */
 function tailscale(address: string): boolean {
   const [a, b] = address.split('.').map(Number)
   return (a === 100 && b !== undefined && b >= 64 && b < 128) || address.toLowerCase().startsWith('fd7a:115c:a1e0:')
+}
+
+/**
+ * 198.18.0.0/15, set aside for benchmarks, where TUN proxies put their own address: no device on the network has a
+ * route to it.
+ */
+function benchmark(address: string): boolean {
+  const [a, b] = address.split('.').map(Number)
+  return a === 198 && (b === 18 || b === 19)
 }
 
 /** An address of this machine another device can open it at, and the network it is on, in words. */
@@ -65,8 +83,8 @@ export interface NetworkAddress {
 
 /**
  * The addresses in `table`, as `networkInterfaces()` gives it, that another device on a network can reach: not
- * loopback, not on a virtual bridge, IPv4 alone unless `ipv6`, and no link-local IPv6, which needs its interface named,
- * which a browser's address bar does not take. Each is named by its network, else by its interface: a Mac calls Wi-Fi
+ * loopback, not on a virtual bridge, not in the benchmark range, IPv4 alone unless `ipv6`, and no link-local IPv6,
+ * which needs its interface named, which a browser's address bar does not take. Tunnels come last. Each is named by its network, else by its interface: a Mac calls Wi-Fi
  * and Ethernet alike en0, en1, so there those keep that name.
  */
 export function networkAddresses(
@@ -74,12 +92,14 @@ export function networkAddresses(
   ipv6: boolean,
   platform: NodeJS.Platform = process.platform,
 ): NetworkAddress[] {
-  return Object.entries(table).flatMap(([name, addresses = []]) => {
+  const interfaces = Object.entries(table)
+  const tunnel = ([name]: [string, unknown]) => TUNNEL.test(name)
+  return [...interfaces.filter((i) => !tunnel(i)), ...interfaces.filter(tunnel)].flatMap(([name, addresses = []]) => {
     if (VIRTUAL.test(name)) return []
     const known = NETWORKS.find(([pattern]) => pattern.test(name))?.[1]
     const named = known ?? (platform !== 'darwin' && name.startsWith('en') ? '以太网' : name)
     return addresses
-      .filter((a) => !a.internal && (ipv6 || a.family === 'IPv4') && !a.address.toLowerCase().startsWith('fe80:'))
+      .filter((a) => !a.internal && (ipv6 || a.family === 'IPv4') && !a.address.toLowerCase().startsWith('fe80:') && !benchmark(a.address))
       .map((a) => ({ address: a.address, network: tailscale(a.address) ? 'Tailscale' : named }))
   })
 }
