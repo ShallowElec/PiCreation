@@ -65,7 +65,7 @@ async function focused(doc: ProjectDocument, choice?: FocusChoice) {
   }
   const page = mount(<Probe doc={doc} />)
   if (choice) await page.settle(() => shown().choose(choice))
-  return { store, shown, show: (next: ProjectDocument, open = true) => page.show(<Probe doc={next} open={open} />) }
+  return { store, shown, show: (next: ProjectDocument, open = true) => page.show(<Probe doc={next} open={open} />), settle: page.settle }
 }
 
 it.each([
@@ -107,4 +107,11 @@ it.each([
   } as unknown as Parameters<typeof keyHandlers>[0])
   handlers.focusUse({ preventDefault: () => undefined } as unknown as KeyboardEvent)
   expect({ commands: execute.mock.calls.map(([sent]) => sent), edited: edit.mock.calls }).toEqual({ commands, edited })
+})
+
+it('a card chosen in a focus view gives way to the picture as a run asks for the picture’s prompt', async () => {
+  const { store, shown, settle } = await focused(docOf(4, 3), { group: 1, card: 0 })
+  const chosen = shown().choice
+  await settle(() => store.set({ writePrompt: 'p' }))
+  expect({ chosen, now: shown().choice }).toEqual({ chosen: { group: 1, card: 0 }, now: null })
 })

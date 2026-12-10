@@ -100,6 +100,11 @@ export function useFocusView({
   useEffect(() => {
     if (!shown) setChosen({ id: '', key: null })
   }, [shown])
+  // A run with no prompt asks for it in the picture's own inspector (`writePrompt`), which a card chosen stands in for.
+  const asking = useStore(store, (s) => id !== null && s.writePrompt === id)
+  useEffect(() => {
+    if (asking) setChosen({ id: '', key: null })
+  }, [asking])
   const groups = useMemo(() => (id ? focusGroups(doc, id, cards) : []), [doc, id, cards])
   // `rect` is a new object on every render of the canvas; its values are what count.
   const placed = rect !== null

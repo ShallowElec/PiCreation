@@ -194,6 +194,9 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
       return
     }
     pulse(id)
+    // The inspector shows the field only for the picture alone selected; a card's button or the keys may ask for one that
+    // is not, and the ask would wait for it to be selected some time later.
+    select(new Set([id]))
     store.set({
       inspectorFolded: false,
       foldedSections: store.state.foldedSections.filter((n) => n !== '提示词'),
