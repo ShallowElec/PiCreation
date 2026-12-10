@@ -433,6 +433,11 @@ async function heldRemotely(engines: string[], scopes: Scope[] = ['view', 'edit'
     doc: { nodes: { n: { id: 'n', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} },
     principal: { ...store.state.principal, scopes },
   })
+  return { page: await lacksOpen(store), store }
+}
+
+/** Picture `n`'s card on `store`'s page, with its list of what it lacks open. */
+async function lacksOpen(store: Store) {
   const none = () => undefined
   const page = mount(
     <PictureCard
@@ -457,10 +462,10 @@ async function heldRemotely(engines: string[], scopes: Scope[] = ['view', 'edit'
   )
   await page.settle()
   await page.click('缺 1 项')
-  return { page, store }
+  return page
 }
 
-/** The ways a missing model once offered, none of which a missing model offers now. */
+/** The ways a model nothing here offers once had, none of which it has now. */
 const GONE = ['下载', '请求下载', '使用本机文件', '在模型库查找']
 
 it.each<[string, string[]]>([
@@ -488,4 +493,52 @@ it('a picture whose model is missing where no model can run greys 换成默认�
     sent: [],
     place: placeAt('engine'),
   })
+})
+
+/**
+ * Picture `n` of `sketch`, which runs here, with a LoRA nothing here offers, hashed when `sha256` is given, and its
+ * list of what it lacks open, on a page whose token holds `scopes`, of a server's kernel when `server`.
+ */
+async function loraLacking(scopes: Scope[], sha256?: string, server = false) {
+  const store = firstRun()
+  const backend = reported(true)
+  const recipe = {
+    ...defaultRecipe({ model: 'sketch', tier: 'high', width: 1024, height: 1024, count: 1 }, backend),
+    refs: [{ kind: 'lora' as const, name: '旧 LoRA', ...(sha256 ? { sha256 } : {}) }],
+  }
+  store.set({
+    backend,
+    doc: {
+      nodes: { n: { id: 'n', type: IMAGE, position: { x: 0, y: 0 }, params: { name: '海', recipe, results: [], current: 0, size: 320 } } },
+      edges: {},
+    },
+    principal: { ...store.state.principal, scopes },
+    ...(server ? { serverState: { online: true, view: null } } : {}),
+  })
+  return { page: await lacksOpen(store), store }
+}
+
+it.each<[string, Scope[], boolean, string, string | undefined, number]>([
+  [
+    'looks it up on the sites for a page that may administer the machine',
+    ['view', 'edit', 'run', 'own', 'admin'],
+    false,
+    '下载',
+    undefined,
+    1,
+  ],
+  ['is marked as the owner’s, and fetches nothing, for a page that may not', ['view', 'edit', 'run', 'own'], false, '下载', '仅所有者', 0],
+  ['asks the owner of a server, looking it up there, for a member’s page', ['view', 'edit', 'run', 'own'], true, '请求下载', undefined, 1],
+])('a missing LoRA’s download %s', async (_, scopes, server, label, tip, lookups) => {
+  const lookupModel = vi.spyOn(api, 'lookupModel').mockResolvedValue(null)
+  const { page } = await loraLacking(scopes, HELD, server)
+  expect(page.tagged('button').find((b) => b['data-tip'] === '仅所有者')?.['data-tip']).toBe(tip)
+  await page.click(label)
+  expect(lookupModel).toHaveBeenCalledTimes(lookups)
+})
+
+it('a missing LoRA with no hash to look it up by leads to the 模型库’s 发现 tab', async () => {
+  const { page, store } = await loraLacking(['view', 'edit', 'run', 'own', 'admin'])
+  await page.click('在模型库查找')
+  expect(store.state.place).toEqual({ place: 'models', section: 'sites' })
 })
