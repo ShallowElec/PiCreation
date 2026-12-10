@@ -3,14 +3,14 @@
  * its miniature, and the trash a project in the projects folder goes to before it is gone for good.
  */
 import { createHash } from 'node:crypto'
-import { readdir, readFile, rename, stat } from 'node:fs/promises'
+import { lstat, readdir, readFile, rename, rm, rmdir, stat } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { OWNER } from './auth'
 import { migrate, type RawProject } from './formats'
 import { refuseInUse } from './lock'
 import type { GatewayLink } from './gatewayLink'
 import type { PersonStore } from './person'
-import { Project } from './project'
+import { parseProjectFile, Project } from './project'
 import type { ProjectSummary } from './shared/api'
 import { TRASH_BATCH } from './shared/calls/project'
 import { ASSET_ID, isPictureAsset } from './shared/image'
@@ -23,6 +23,8 @@ const FILE = 'project.json'
 const ASSETS = 'assets'
 /** In the projects folder; the dot keeps it out of the listing. */
 const TRASH = '.trash'
+/** The folders a new project's folder holds, which an empty one holds empty: its assets and their trash. */
+const EMPTY_FOLDERS = [ASSETS, 'trash']
 const RECENT_LIMIT = 50
 
 /** Why a project outside the projects folder is not trashed, here and at a server's gateway. */
@@ -312,6 +314,38 @@ export class Projects {
       )
     }
     return { batch }
+  }
+
+  /**
+   * Deletes the project in `dir` outright, not to the trash, while it holds nothing: no cards, and in its folder only
+   * its project.json and empty `assets/` and `trash/` folders. Anything else is kept as it is: the open project, one
+   * outside the projects folder, one a server's gateway indexes, and any file nobody can say is worth nothing. Only the
+   * entries just looked at are removed, one by one and never recursively, so a file that turns up meanwhile, or a link
+   * to a folder elsewhere, stops it rather than going too.
+   */
+  async removeEmpty(dir: string, account: string): Promise<void> {
+    const at = resolve(dir)
+    if (this.isOpen(at) || this.#o.gateway || !this.#inProjectsFolder(at)) return
+    if (!(await lstat(at)).isDirectory()) return
+    await refuseInUse(at)
+    const entries = await readdir(at, { withFileTypes: true })
+    const empty = async (name: string) => (await readdir(join(at, name))).length === 0
+    for (const e of entries) {
+      const plain = e.name === FILE ? e.isFile() : EMPTY_FOLDERS.includes(e.name) && e.isDirectory() && (await empty(e.name))
+      if (!plain) return
+    }
+    if (!entries.some((e) => e.name === FILE)) return
+    const { document } = parseProjectFile(JSON.parse(await readFile(join(at, FILE), 'utf8')) as RawProject)
+    if (Object.keys(document.nodes).length > 0) return
+    await rm(join(at, FILE))
+    for (const e of entries) if (e.name !== FILE) await rmdir(join(at, e.name))
+    await rmdir(at)
+    const recent = this.#recent(account)
+    if (recent.includes(at))
+      await this.#saveRecent(
+        account,
+        recent.filter((d) => d !== at),
+      )
   }
 
   /** Moves a trashed project back into the projects folder, under a free name when its own was taken since. */

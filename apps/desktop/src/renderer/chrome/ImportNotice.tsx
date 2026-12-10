@@ -1,17 +1,19 @@
 /**
  * What an imported project lacks on this machine, shown above the ✦ on the first page of that project: one line for
- * each model its pictures still name that this machine does not have, and each plugin not installed. A missing model's
- * one way forward is the person's default model in its place, for every picture that names it at once and undone in
- * one step (SwapModel), as the 缺 N 项 menu of a card offers it; for a LoRA or VAE, it is where the project says the file
+ * each model its pictures still name that this machine does not have, and each plugin not installed. A model only remote
+ * machines hold runs on one of them; one nothing offers has one way forward, the person's default model in its place,
+ * for every picture that names it at once and undone in one step (ModelLine), as the 缺 N 项 menu of a card offers
+ * them; for a LoRA or VAE, it is where the project says the file
  * came from (SourceWay). It stays until closed while a line offers a way forward, and with none left it closes by itself
  * once it has been read. It folds away while it would cover the card selected or the Agent's receipt.
  */
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { ImportReport, NeededModel } from '@picreation/kernel/shared/api'
-import { readImage } from '@picreation/kernel/shared/image'
-import { NEED_KIND } from '@picreation/kernel/shared/readiness'
+import { readImage, type Provenance, type Recipe } from '@picreation/kernel/shared/image'
+import { NEED_KIND, readiness } from '@picreation/kernel/shared/readiness'
 import { onHosts } from '@picreation/kernel/shared/sites'
-import { SwapModel } from '../canvas/RecipeBar'
+import * as act from '../actions'
+import { ModelWays, SwapModel } from '../canvas/RecipeBar'
 import type { View } from '../canvas/view'
 import * as icon from '../icons'
 import { placeAt } from '../places/places'
@@ -32,11 +34,10 @@ const UNDER_NOTICE = '.node.selected, .draft-card, .flyout.receipt'
 export function ImportNotice({ store, view, report, close }: { store: Store; view: View; report: ImportReport; close(): void }) {
   const doc = useStore(store, (s) => s.doc)
   const pictures = Object.values(doc.nodes).flatMap((n) => {
-    const recipe = readImage(n)?.recipe
-    return recipe ? [{ id: n.id, recipe }] : []
+    const p = readImage(n)
+    return p?.recipe ? [{ id: n.id, recipe: p.recipe, made: p.results[p.current]?.made?.provenance }] : []
   })
   const recipes = pictures.map((p) => p.recipe)
-  const naming = (ref: string) => pictures.filter((p) => p.recipe.model === ref).map((p) => p.id)
   const asModel = new Set(recipes.map((r) => r.model))
   // A model no picture names any more, as once it was swapped, has no line; undoing the swap brings it back.
   const named = new Set([...asModel, ...recipes.flatMap((r) => [r.vae, ...r.loras.map((l) => l.id)])])
@@ -77,7 +78,11 @@ export function ImportNotice({ store, view, report, close }: { store: Store; vie
             <li key={m.ref}>
               <span className="import-need-name">{m.name}</span>
               <Chip>{m.kind === 'lora' || m.kind === 'vae' ? NEED_KIND[m.kind] : NEED_KIND.model}</Chip>
-              {asModel.has(m.ref) ? <SwapModel store={store} ids={naming(m.ref)} /> : <SourceWay store={store} model={m} />}
+              {asModel.has(m.ref) ? (
+                <ModelLine store={store} pictures={pictures.filter((p) => p.recipe.model === m.ref)} />
+              ) : (
+                <SourceWay store={store} model={m} />
+              )}
             </li>
           ))}
           {plugins.map((p) => (
@@ -90,6 +95,25 @@ export function ImportNotice({ store, view, report, close }: { store: Store; vie
       )}
     </div>
   )
+}
+
+/**
+ * The ways forward for the model `pictures` name, as their cards' 缺 N 项 menus offer them (ModelWays): a remote
+ * machine that holds it, taken into every one of them, or the default model in its place.
+ */
+function ModelLine({ store, pictures }: { store: Store; pictures: { id: string; recipe: Recipe; made: Provenance | undefined }[] }) {
+  const backend = useStore(store, (s) => s.backend)
+  const library = useStore(store, (s) => s.models.models)
+  const plugins = useStore(store, (s) => s.plugins.plugins)
+  const lacking = pictures.flatMap((p) => {
+    const ready = readiness(p.recipe, backend, library, plugins, p.made)
+    return ready && 'needs' in ready ? [{ ...p, ...ready }] : []
+  })
+  const need = lacking.flatMap((l) => l.needs).find((n) => n.kind === 'model')
+  const ids = pictures.map((p) => p.id)
+  if (!need) return <SwapModel store={store} ids={ids} />
+  const fills = lacking.flatMap(({ id, recipe, fill }) => (fill ? [{ id, recipe: { ...recipe, ...fill } }] : []))
+  return <ModelWays store={store} need={need} pictures={ids} onUse={() => void act.setRecipes(store, fills)} />
 }
 
 /**

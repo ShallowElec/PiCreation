@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -274,7 +274,7 @@ describe('the sample board', () => {
   })
 
   it.each<[string, (app: Kernel) => Promise<unknown>, boolean]>([
-    ['the empty project the app started in goes to the trash', async () => undefined, false],
+    ['the empty project the app started in is deleted, not trashed', async () => undefined, false],
     [
       'a project with a picture stays',
       (app) =>
@@ -289,6 +289,11 @@ describe('the sample board', () => {
       true,
     ],
     ['an empty project once renamed stays', (app) => app.renameProject('海边'), true],
+    [
+      'an empty project with a file in its folder stays',
+      async (app) => writeFile(join((await app.session()).project.dir, 'assets', 'note.txt'), '草稿'),
+      true,
+    ],
   ])('opened from a project: %s', async (_, before, kept) => {
     const app = await createKernel({
       dataDir: join(dir, 'app'),
@@ -298,17 +303,23 @@ describe('the sample board', () => {
       sampleBoard: await bundleOf(entries()),
     })
     try {
+      const started = (await app.session()).project.dir
       await before(app)
       await app.openSampleBoard()
       const listed = (await app.listProjects()).map((p) => p.dir)
+      const there = await stat(started).then(
+        () => true,
+        () => false,
+      )
       // The trash folder is made by the first project moved there.
       const trashed = await readdir(join(appProjects(), '.trash')).then(
         (batches) => batches.length,
         () => 0,
       )
-      expect({ listed, trashed }).toEqual({
-        listed: kept ? [join(appProjects(), '带来的'), join(appProjects(), '未命名项目')] : [join(appProjects(), '带来的')],
-        trashed: kept ? 0 : 1,
+      expect({ listed, there, trashed }).toEqual({
+        listed: kept ? [join(appProjects(), '带来的'), started] : [join(appProjects(), '带来的')],
+        there: kept,
+        trashed: 0,
       })
     } finally {
       await app.close()

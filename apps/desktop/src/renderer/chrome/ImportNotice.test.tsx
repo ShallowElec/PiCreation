@@ -1,4 +1,5 @@
 import type { BackendInfo, ImportReport, Session } from '@picreation/kernel/shared/api'
+import type { MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { defaultRecipe, IMAGE, type Recipe } from '@picreation/kernel/shared/image'
 import type { SiteShellRule } from '@picreation/kernel/shared/sites'
 import { expect, it, vi } from 'vitest'
@@ -105,6 +106,59 @@ it('names each missing model on one line with one action, which puts the default
   await page.click('换成默认模型')
   const swapped = (id: string) => ({ id, recipe: expect.objectContaining({ model: 'mine' }) })
   expect(execute.mock.calls).toEqual([[{ command: 'image.setRecipes', args: { items: [swapped('a'), swapped('b')] } }]])
+})
+
+const ROOM = 'm-aaaaaaaaaa'
+
+/** The sample board on a machine that runs `mine`, beside remote machine 机房, which alone holds SDXL base. */
+function heldRemotely() {
+  const store = sample(['mine'])
+  const here = store.state.backend
+  const remote = `gpu@${ROOM}`
+  const machine: MachineInfo = {
+    id: ROOM,
+    name: '机房',
+    transport: { kind: 'direct', url: 'http://127.0.0.1:9' },
+    billed: false,
+    state: { state: 'connected' },
+    engines: [{ id: remote, name: 'gpu', ready: true }],
+    models: 1,
+  }
+  const nodes = Object.fromEntries(
+    Object.values(store.state.doc.nodes).map((n) => {
+      const r = n.params['recipe'] as Recipe
+      const refs = r.model === SDXL ? [{ kind: 'model' as const, name: 'SDXL base' }] : []
+      return [n.id, { ...n, params: { ...n.params, recipe: { ...r, refs } } }]
+    }),
+  )
+  store.set({
+    backend: {
+      ...here,
+      models: [...here.models, { id: 'sdxl-base', name: 'SDXL base', backend: remote, tiers: [], capabilities: ['text-to-image'] }],
+      backends: [...here.backends, { ...here.backends[0]!, id: remote, name: 'gpu（机房）', machine: ROOM }],
+    },
+    machines: { keyProtection: 'keychain', machines: [machine] },
+    doc: { ...store.state.doc, nodes },
+  })
+  return store
+}
+
+it('offers to run a model only a remote machine holds there before 换成默认模型, taking it into each picture that names it', async () => {
+  const execute = vi
+    .spyOn(api, 'execute')
+    .mockClear()
+    .mockResolvedValue({ ok: true, rev: 1 } as never)
+  const runOn = vi.spyOn(api, 'runOn').mockResolvedValue(undefined)
+  const page = mount(<ImportNotice view={new View()} store={heldRemotely()} report={report} close={() => undefined} />)
+  await page.settle()
+  const said = page.said()
+  await page.click('改到 机房 运行')
+  const taken = (id: string) => ({ id, recipe: expect.objectContaining({ model: 'sdxl-base' }) })
+  expect({ said, sent: execute.mock.calls, ran: runOn.mock.calls }).toEqual({
+    said: ['关闭', '改到 机房 运行', '换成默认模型'],
+    sent: [[{ command: 'image.setRecipes', args: { items: [taken('a'), taken('b')] } }]],
+    ran: [['sdxl-base', `gpu@${ROOM}`]],
+  })
 })
 
 const HF = 'https://huggingface.co/acme/detail-lora'

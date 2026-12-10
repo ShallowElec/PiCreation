@@ -947,7 +947,7 @@ a.link {
   text-decoration: underline;
 }
 
-/* A way greyed out here, and beside it the one way that makes it work. */
+/* Several ways side by side: the remote machines a model runs on, or a way greyed out beside the one that makes it work. */
 .need-ways {
   display: inline-flex;
   align-items: baseline;
