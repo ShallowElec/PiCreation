@@ -619,12 +619,12 @@ function FocusInspector({ store, id, card, deselect }: Props & { id: string; car
       foot={
         mayEdit && (
           <>
-            <button className="inspector-use" onClick={() => void act.setCurrent(id, card.index)}>
+            <button className="inspector-use primary" onClick={() => void act.setCurrent(id, card.index)}>
               <Pick />
               设为当前
             </button>
             {made && (
-              <button className="chip quiet" onClick={() => void act.setRecipe(store, id, made.recipe)}>
+              <button className="inspector-use" onClick={() => void act.setRecipe(store, id, made.recipe)}>
                 <Copy />
                 套用参数
               </button>
@@ -692,7 +692,8 @@ function MadeWith({ store, p, result }: { store: Store; p: ImageParams; result: 
     )
   }
   const at = made.provenance?.backend.id
-  const sampling = ['sampler', 'scheduler', 'steps', 'cfg'] as const
+  const sampling = ['sampler', 'scheduler', 'vae', 'steps', 'cfg'] as const
+  const samplingName = { sampler: '采样器', scheduler: '调度器', vae: 'VAE', steps: '步数', cfg: 'CFG' }
   // The settings without a row of their own say what differs in a row each, with their value then.
   const others = diffs.filter((d) => d.kind === 'settings' && !(sampling as readonly string[]).includes(d.field))
   return (
@@ -703,7 +704,7 @@ function MadeWith({ store, p, result }: { store: Store; p: ImageParams; result: 
         {row('at', '运行于', [], at ? placeName(backend, at).name : '未记录')}
         {row('size', '尺寸', ['size'], `${recipe.width} × ${recipe.height}`)}
         {row('seed', '种子', ['seed'], made.seed)}
-        {sampling.map((f) => row(f, { sampler: '采样器', scheduler: '调度器', steps: '步数', cfg: 'CFG' }[f], [f], recipe[f]))}
+        {sampling.map((f) => row(f, samplingName[f], [f], f === 'vae' ? recipe.vae || '模型自带' : recipe[f]))}
         {made.inputs.map((i) => row(`input ${i.node} ${i.role}`, roleName[i.role], [`input ${i.node}`], nodeName(i.node)))}
         {others.map((d) => row(d.field, d.label, [d.field], d.values?.then))}
       </div>

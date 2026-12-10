@@ -717,6 +717,28 @@ it('an older result’s recipe in the inspector marks what it was made with diff
   expect(marked.map((a) => a['data-tip'])).toEqual(['提示词不同', '种子：8 → 7'])
 })
 
+it.each([
+  ['the same as the current one’s', 'vae-ft-mse', []],
+  ['marked where it differs from the current one’s', '', ['VAE：vae-ft-mse → 模型自带']],
+])('an older result’s VAE reads as a value under its label, %s', (_, now, marks) => {
+  const node = picture('n1')
+  const result = (vae: string, at: string) => ({
+    asset: `${at.repeat(64)}.png`,
+    width: 4,
+    height: 3,
+    made: { recipe: made({ vae }), inputs: [], seed: 7 },
+  })
+  const page = mount(
+    inspector(storeWith([{ ...node, params: { ...node.params, results: [result('vae-ft-mse', 'c'), result(now, 'd')], current: 1 } }]), {
+      kind: 'focus',
+      id: 'n1',
+      card: { kind: 'result', index: 0, aspect: 0.75 },
+    }),
+  )
+  const marked = page.tagged('span').filter((a) => a.class?.split(' ').includes('differs'))
+  expect([page.text().includes('VAEvae-ft-mse'), marked.map((a) => a['data-tip'])]).toEqual([true, marks])
+})
+
 it('a picture open in its focus view has its run button on the picture, so the inspector’s foot holds none', async () => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 8 })
   const store = storeWith([picture('n1')], [], offered)

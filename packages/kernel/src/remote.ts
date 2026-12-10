@@ -2,8 +2,9 @@
  * Serving the kernel to a network: `<data>/remote.json` says whether, and on which address. The listener the kernel
  * was started with, on loopback for a shell, never changes; turning remote access on adds a second listener with the
  * same handler, so turning it on, moving it or turning it off never restarts the kernel or drops the shell's page.
- * Only the admin channel changes the file. Share links on the local network are served the same way, from
- * `<data>/lan-share.json`, by a listener that serves them alone (`LAN_SHARE`).
+ * Only the admin channel changes the file, and the listener when it opens on another port than the file says. Share
+ * links on the local network are served the same way, from `<data>/lan-share.json`, by a listener that serves them
+ * alone (`LAN_SHARE`).
  */
 import { readFile } from 'node:fs/promises'
 import { networkInterfaces, type NetworkInterfaceInfo } from 'node:os'
@@ -13,6 +14,8 @@ import { remoteSettingsSchema, type RemoteSettings, type RemoteState, type TlsFi
 import { KernelError } from './shared/rpc'
 
 export interface Listener {
+  /** The port it listens on, which may be above the one asked for when that one was taken. */
+  port: number
   /** Stops listening and ends the connections it has open, event streams too. */
   close(): Promise<void>
 }
@@ -25,8 +28,9 @@ const DEFAULT: RemoteSettings = { enabled: false, host: '0.0.0.0', port: 47600, 
 
 /**
  * Share links on the local network: off until the owner turns them on, then every IPv4 address of this machine, on a
- * port of their own that stays the same, so a link given out keeps working across restarts. No HTTPS: a certificate
- * names a host, and a person shares from whatever network they are on.
+ * port of their own. Where it is taken, as by another copy of the app, the listener takes the next free one, as the
+ * kernel's own port does, and that port is kept from then on, so a link given out keeps working across restarts. No
+ * HTTPS: a certificate names a host, and a person shares from whatever network they are on.
  */
 export const LAN_SHARE: RemoteSettings = { enabled: false, host: '0.0.0.0', port: 47630, tls: null }
 
@@ -132,7 +136,11 @@ export class Remote {
     const parsed = remoteSettingsSchema.safeParse(raw)
     if (!parsed.success) throw new Error(`${this.#file} is not remote access settings: ${z.prettifyError(parsed.error)}`)
     this.#settings = parsed.data
-    if (parsed.data.enabled) await this.#open(parsed.data)
+    if (!parsed.data.enabled) return
+    const port = await this.#open(parsed.data)
+    if (port === parsed.data.port) return
+    this.#settings = { ...parsed.data, port }
+    await this.#save()
   }
 
   /** The settings as served: `enabled` only while the listener is open, so one that failed to open shows as off. */
@@ -148,24 +156,27 @@ export class Remote {
   set(change: Partial<RemoteSettings>): Promise<RemoteState> {
     const run = async () => {
       const previous = this.#settings
-      const next = { ...previous, ...change }
+      let next = { ...previous, ...change }
       const open = this.#listener !== null
       const moved = next.host !== previous.host || next.port !== previous.port
       const secured = next.tls?.cert !== previous.tls?.cert || next.tls?.key !== previous.tls?.key
       if (moved || secured || next.enabled !== open) {
         await this.close()
         try {
-          if (next.enabled) await this.#open(next)
+          if (next.enabled) next = { ...next, port: await this.#open(next) }
         } catch (error) {
           // The old address is served again, so what is served stays what the file says.
           if (open) await this.#open(previous)
           if (error instanceof KernelError) throw error
+          // Node's own words name the system call, which tells the owner nothing they can act on.
+          if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE')
+            throw new KernelError('refused', `端口 ${next.port} 已被占用：先关闭占用它的程序，再试一次`)
           const why = error instanceof Error ? error.message : String(error)
           throw new KernelError('refused', `无法在 ${next.host}:${next.port} 上提供访问：${why}`)
         }
       }
       this.#settings = next
-      await writeAtomic(this.#file, JSON.stringify(next, null, 2), 0o600)
+      await this.#save()
       return this.get()
     }
     const changed = this.#changing.then(run, run)
@@ -180,8 +191,14 @@ export class Remote {
     await listener?.close()
   }
 
-  async #open({ host, port, tls }: RemoteSettings): Promise<void> {
+  /** Opens the listener, and gives the port it listens on. */
+  async #open({ host, port, tls }: RemoteSettings): Promise<number> {
     if (!this.#listen) throw new KernelError('unavailable', '当前版本不能对网络提供访问')
     this.#listener = await this.#listen(host, port, tls)
+    return this.#listener.port
+  }
+
+  #save(): Promise<void> {
+    return writeAtomic(this.#file, JSON.stringify(this.#settings, null, 2), 0o600)
   }
 }

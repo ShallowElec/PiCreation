@@ -46,3 +46,29 @@ test('the export card fits its width, with nothing to scroll sideways', async ()
     await app.close()
   }
 })
+
+for (const [width, height] of [
+  [1600, 1000],
+  [1024, 640],
+] as const)
+  test(`at ${width}×${height} the share card stays inside the window once a link is made`, async () => {
+    const app = await launch()
+    try {
+      await app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0]?.setContentSize(w, h), [width, height] as const)
+      const window = await app.firstWindow()
+      await makePicture(window, [0.5, 0.4], '雾中灯塔')
+      const picture = node(window, '雾中灯塔')
+      await expect(picture.locator('.card2d-state')).toHaveCount(0)
+      await picture.locator('.card2d-title').click()
+      await window.locator('.toolbar2d').getByRole('button', { name: '更多' }).click()
+      await window.getByRole('menuitem', { name: '分享链接' }).click()
+      const card = window.getByRole('dialog', { name: '分享链接' })
+      await card.getByRole('button', { name: '创建链接' }).click()
+      await expect(card.getByRole('textbox', { name: '分享链接' })).toBeVisible()
+      // Measured once the card has unfolded, which it does by a transform.
+      await expect.poll(() => card.evaluate((el) => el.getAnimations().every((a) => a.playState === 'finished'))).toBe(true)
+      expect(await card.evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight)).toBe(true)
+    } finally {
+      await app.close()
+    }
+  })

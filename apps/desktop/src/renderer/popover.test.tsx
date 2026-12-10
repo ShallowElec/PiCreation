@@ -73,6 +73,25 @@ it('Escape takes away the tip the keyboard brought up', async () => {
   expect([shown, page.text()]).toEqual(['需桌面版：在桌面应用里打开', ''])
 })
 
+it.each([
+  ['leaves the page', { isConnected: false }],
+  ['moves', { getBoundingClientRect: () => ({ left: 100, top: 460, right: 140, bottom: 484 }) }],
+])('a tip goes once its control %s, as when its view lays itself out again', async (_, change) => {
+  const frames: FrameRequestCallback[] = []
+  vi.stubGlobal('requestAnimationFrame', (next: FrameRequestCallback) => frames.push(next))
+  vi.stubGlobal('cancelAnimationFrame', () => undefined)
+  const page = mount(<Tips />)
+  const anchor = control('重新生成 2 张 Ctrl+Enter', true)
+  Object.assign(anchor, { closest: () => anchor })
+  await page.tell('focusin', { target: anchor })
+  const shown = page.text()
+  await page.settle(() => frames.shift()?.(0))
+  const still = page.text()
+  Object.assign(anchor, change)
+  await page.settle(() => frames.shift()?.(0))
+  expect([shown, still, page.text()]).toEqual(['重新生成 2 张 Ctrl+Enter', '重新生成 2 张 Ctrl+Enter', ''])
+})
+
 /** A menu of `rows`, the `at`th of them focused (-1: none, as before the menu has the focus), and the row focused after. */
 function menu(rows: number, at: number) {
   const focused: { row?: number } = {}

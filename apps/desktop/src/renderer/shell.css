@@ -6313,6 +6313,10 @@ input.frame-name {
   user-select: none;
 }
 
+/*
+ * Every line as tall as its buttons, so the first lines of all the captions, which start at one top, read as one row
+ * whether a caption's heart sits on its first line or wraps below.
+ */
 .compare-label {
   position: absolute;
   display: flex;
@@ -6320,9 +6324,23 @@ input.frame-name {
   align-items: center;
   justify-content: center;
   gap: 6px 10px;
+  line-height: 26px;
   font-size: 13.5px;
   color: var(--sr-t2);
   transition: opacity var(--sr-medium);
+}
+
+/* A long model name is cut to the caption's width; its tip has it whole. */
+.compare-label .ui-chip {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.compare-model {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .compare.leaving .compare-label,
@@ -6958,11 +6976,13 @@ button.first-run-row {
   background: oklch(0.08 0.006 60 / 0.3);
 }
 
+/* Border-box, so the height ExportCard.tsx keeps it to, the room beside its button, includes its padding. */
 .deliver-card {
   position: fixed;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  width: min(470px, calc(100vw - 32px));
+  width: min(510px, calc(100vw - 32px));
   max-height: calc(100vh - 32px);
   overflow: auto;
   padding: 22px 20px 18px;
@@ -7140,8 +7160,10 @@ button.first-run-row {
 }
 
 /* The sheet as it will be, on a darker field so a white sheet still reads as a page. */
+/* One cell no larger than the frame, which the picture fills at its own shape. */
 .deliver-preview {
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   height: 250px;
   margin-bottom: 10px;
@@ -7151,11 +7173,12 @@ button.first-run-row {
   overflow: hidden;
 }
 
+/* The shadow follows the picture, not the box it is fitted in. */
 .deliver-preview img {
-  max-width: 100%;
-  max-height: 100%;
-  border-radius: 4px;
-  box-shadow: 0 12px 34px oklch(0.04 0.006 60 / 0.6);
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 12px 24px oklch(0.04 0.006 60 / 0.6));
   transition: opacity var(--sr-medium);
 }
 
