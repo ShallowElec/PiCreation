@@ -9,6 +9,7 @@ import type { Contribution } from '@picreation/kernel/shared/api'
 import { inputEdges, promptSource, readImage, shownResult, type Role } from '@picreation/kernel/shared/image'
 import { TEXT_BOX } from '@picreation/kernel/shared/text'
 import { fitInto, MAX_ZOOM, MIN_ZOOM, tiltedPoint, toScreen, type Camera, type Point, type Rect, type Viewport } from './camera'
+import { inspectorRest } from './geometry'
 
 /** One card of a group: what it stands for and its shape, height over width. */
 export type FocusCard = { aspect: number } & (
@@ -252,10 +253,17 @@ const PICTURE_SHARE = { w: 0.45, h: 0.55 }
 
 /**
  * The part of the window the focus view fits into: clear of the tool rail at the left, the clusters along the top, the
- * group bar along the bottom and, while it shows, the inspector at the right, so no card sits under any of them.
+ * group bar along the bottom and, while it shows, the inspector where it rests: at the right, or in a narrow window a
+ * sheet along the bottom, above which the group bar then stands (canvas2d.css). So no card sits under any of them.
  */
-function focusArea({ w, h }: Viewport, inspector: boolean): Rect {
-  const side = { left: 88, right: inspector ? 368 : 88, top: 72, bottom: 80 }
+function focusArea(viewport: Viewport, inspector: boolean): Rect {
+  const { w, h } = viewport
+  const side = { left: 88, right: 88, top: 72, bottom: 80 }
+  if (inspector) {
+    const panel = inspectorRest(viewport)
+    if (panel.x > 0) side.right = w - panel.x + 32
+    else side.bottom = h - panel.y + side.bottom
+  }
   return { x: side.left, y: side.top, w: Math.max(1, w - side.left - side.right), h: Math.max(1, h - side.top - side.bottom) }
 }
 

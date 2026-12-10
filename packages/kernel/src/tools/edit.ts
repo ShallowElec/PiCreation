@@ -459,7 +459,8 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
 
   /**
    * Where new pictures of `sizes` go: beside the pictures `beside` in turn, each clear of those placed before it; else
-   * around the middle of the view of the caller's page, or of the page used last; with no page, beside all there is.
+   * around the middle of the free part of the view of the caller's page, or of the page used last, clear of what floats
+   * over it; with no page, beside all there is.
    */
   function place(ctx: ToolContext, sizes: { w: number; h: number }[], beside: string[] | undefined) {
     const doc = ctx.session.bus.document
@@ -467,7 +468,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
     const near = beside?.map((id) => nodeRect(doc.nodes[id]!, pictureOf(ctx, id)))
     const page = (ctx.client === undefined ? undefined : views.of(ctx.client)) ?? views.active()
     if (page && !near) {
-      const { x, y, width, height } = page.view.viewport
+      const { x, y, width, height } = page.view.free ?? page.view.viewport
       return placeAround(sizes, { x: x + width / 2, y: y + height / 2 }, taken, { x, y, w: width, h: height })
     }
     const source = bounds(near ?? taken)

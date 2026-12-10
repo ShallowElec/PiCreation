@@ -430,7 +430,7 @@ body,
   opacity: 1;
 }
 
-/* The one card selected: its prompt to write in, up to four lines before it scrolls. */
+/* A prompt to write in, up to four lines before it scrolls; on a picture's card, one line (below). */
 .card2d-field {
   box-sizing: border-box;
   display: block;
@@ -456,6 +456,14 @@ body,
 
 .card2d-field:focus {
   box-shadow: inset 0 0 0 1px var(--sr-line-hi);
+}
+
+/*
+ * The prompt of the one picture selected scrolls past one line, so selecting a card grows it only by the control row,
+ * which placing and tidying keep free below it (CONTROL_ROW in shared/layout.ts); the inspector has the whole prompt.
+ */
+.node.card2d .card2d-line .card2d-field {
+  max-height: 32px;
 }
 
 /* The controls: chips 26 tall and 6 apart that cut their value short rather than wrap; never more than two rows. */
@@ -2906,6 +2914,22 @@ body,
   /* Editing shows no sheet, so the bar lifts only when one is there. */
   .canvas:has(> .inspector) .edit-bar {
     bottom: 45%;
+  }
+
+  /*
+   * A focus view's groups stand above the sheet, as the view's picture and run button are fitted above them (focus.ts
+   * `focusArea`); the Agent's line keeps above them as it does without a sheet.
+   */
+  .canvas:has(> .inspector) .focus-groups {
+    bottom: calc(45% + 16px);
+  }
+
+  #root:has(.canvas > .inspector):has(.focus-groups) .agent-dock {
+    bottom: calc(45% + 68px);
+  }
+
+  #root:has(.canvas > .inspector):has(.focus-hint) .agent-dock {
+    bottom: calc(45% + 120px);
   }
 
   /* ⌄: the chevron points at the edge the sheet folds to. */

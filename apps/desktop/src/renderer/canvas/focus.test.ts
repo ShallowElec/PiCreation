@@ -191,6 +191,13 @@ describe('focusCamera', () => {
     })
   })
 
+  it('fits the whole view above the inspector’s sheet and the groups standing on it in a window 860 px wide', () => {
+    const camera = focusCamera(flat, centre, { w: 860, h: 640 }, true, false)
+    const [top, bottom] = [bounds.y, bounds.y + bounds.h].map((y) => toScreen(camera, { x: bounds.x, y }).y) as [number, number]
+    // The sheet takes the bottom 45 %, from 352 px down; the groups, 40 px tall, stand 16 px above it.
+    expect({ top: top >= 60, bottom: bottom <= 352 - 16 - 40 }).toEqual({ top: true, bottom: true })
+  })
+
   it.each([false, true])('shows a picture with nothing around it at under half the room’s width, tilted: %s', (tilted) => {
     const alone = focusLayout(rect, focusGroups(docOf([picture('p', 1)]), 'p', []), tilted)
     const camera = focusCamera(alone, centre, viewport, true, tilted)
