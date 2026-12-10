@@ -7697,7 +7697,7 @@ button.first-run-row {
 
   /* A list row keeps its name, its state and its size. */
   .model-line {
-    grid-template-columns: 22px 8px minmax(0, 1fr) 5em;
+    grid-template-columns: 22px 66px minmax(0, 1fr) 5em;
   }
 
   .model-line :is(.model-chips, .model-runs, .icon-button) {
