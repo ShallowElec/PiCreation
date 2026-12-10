@@ -172,6 +172,7 @@ export function SearchPanel({
                   )}
                   <b>{p?.name ?? text?.name}</b>
                   <span className="hit-why">
+                    {hit.match && <span className="hit-match">{hit.match}</span>}
                     {hit.why.map((why) => (
                       <Chip key={why}>{why}</Chip>
                     ))}

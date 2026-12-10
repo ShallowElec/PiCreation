@@ -129,6 +129,7 @@ const backward: [string, Rect, number][] = [
   ['from a card far above and right of it', { x: 900, y: -700, w: 320, h: 240 }, 190],
   ['from a card far below and right of it', { x: 900, y: 600, w: 320, h: 240 }, 190],
   ['from a card under it in its column', { x: 400, y: 400, w: 320, h: 240 }, 40],
+  ['from a card above it whose output stands over the card it feeds', { x: 150, y: -400, w: 320, h: 240 }, 190],
 ]
 
 it.each(backward)('a wire running back, %s, passes clear of both cards', (_, from, below) => {
@@ -156,6 +157,14 @@ it('a wire running back from a card that reaches left past the port it feeds kee
   })
   const { wire } = backFrom(from)
   expect(pointsOf(wire).filter((p) => ports.some((r) => inside(p, r)))).toEqual([])
+})
+
+it('a wire running forward goes round a card on the straight way between its ends', () => {
+  const from = { x: -800, y: 0, w: 320, h: 240 }
+  const between = drawnOf({ x: -200, y: 0, w: 320, h: 240 })
+  const ends = [drawnOf(from), drawnOf(b.rect)]
+  const wire = wireBetween(from, b.rect, 'reference', { ends: () => [ends[0]!, ends[1]!], cardsIn: () => [...ends, between] })
+  expect(pointsOf(wire).filter((p) => [between, ...ends].some((r) => inside(p, r)))).toEqual([])
 })
 
 it('a wire running forward runs as an S, without measuring the cards', () => {

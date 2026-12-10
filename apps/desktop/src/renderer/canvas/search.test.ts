@@ -110,9 +110,9 @@ it('finds a picture not made yet by the words of the text that gives it its desc
   const edge = { id: 'e', from: { node: 'note', port: TEXT_OUT }, to: { node: 'fed', port: PROMPT } }
   const doc = { nodes: { ...DOC.nodes, note, fed }, edges: { e: edge } }
   const hits = search('snow', { doc, models: MODELS, now: NOW })
-  expect(hits.map((h) => [h.node, h.why]).sort()).toEqual([
-    ['fed', ['提示词：misty snow at dusk']],
-    ['note', ['提示词：misty snow at dusk']],
+  expect(hits.map((h) => [h.node, h.match]).sort()).toEqual([
+    ['fed', '提示词：misty snow at dusk'],
+    ['note', '提示词：misty snow at dusk'],
   ])
 })
 
@@ -140,10 +140,10 @@ it('says which result matched and where', () => {
   const [seed] = search('seed:41', { doc: DOC, models: MODELS, now: NOW })
   expect(seed).toMatchObject({ node: 'lighthouse', result: 0, why: ['种子：41'] })
   const [text] = search('dawn model:flux', { doc: DOC, models: MODELS, now: NOW })
-  expect(text?.why).toEqual(['提示词：misty forest at dawn', '模型：FLUX.1 Dev'])
+  expect([text?.match, text?.why]).toEqual(['提示词：misty forest at dawn', ['模型：FLUX.1 Dev']])
   // Named by its description, it says the description, not the name the list shows anyway.
   const [named] = search('mountain', { doc: DOC, models: MODELS, now: NOW })
-  expect(named?.why).toEqual(['提示词：mountain'])
+  expect(named?.match).toBe('提示词：mountain')
 })
 
 const LONG =
@@ -154,19 +154,20 @@ const LONG_CJK =
 it.each([
   ['a short text whole', 'light', 'cinematic, golden light', 'cinematic, golden light'],
   [
-    'words round the match in a long text, cut between words',
-    'golden',
-    LONG,
-    '…quay, under a cinematic golden light that spills over wet cobblestones…',
+    'no more than about 20 characters after the match',
+    'cozy',
+    'a cozy reading nook by a rainy window, warm lamp light',
+    'a cozy reading nook by a…',
   ],
+  ['words round the match in a long text, cut between words', 'golden', LONG, '…quay, under a cinematic golden light that spills…'],
   // NFKC, which the search reads texts in, makes the full-width comma a plain one.
   [
     'characters round the match in a long Chinese text',
     '灯塔',
     LONG_CJK,
-    '…感光线洒在潮湿的鹅卵石街道和青石板屋顶上,远处的灯塔在薄雾中若隐若现,海鸥在桅杆之间盘旋,整个画面安静而温暖,带着淡淡的怀旧气息,像…',
+    '…感光线洒在潮湿的鹅卵石街道和青石板屋顶上,远处的灯塔在薄雾中若隐若现,海鸥在桅杆之间盘旋,整…',
   ],
 ])('a hit shows %s', (_, query, prompt, why) => {
   const doc = { nodes: { p: picture('p', recipe(prompt), []) }, edges: {} }
-  expect(search(query, { doc, models: [], now: NOW })[0]?.why).toEqual([`提示词：${why}`])
+  expect(search(query, { doc, models: [], now: NOW })[0]?.match).toBe(`提示词：${why}`)
 })

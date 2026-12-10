@@ -15,7 +15,9 @@ export interface Hit {
   /** The result that matched best; absent when it was the picture's own recipe. */
   result?: number
   score: number
-  /** Each way it matched, as the list of hits shows them, one chip each: `提示词：…海边的灯塔…`, `种子：41`. */
+  /** The words it was found by in their field, as the hit's line of text shows them: `提示词：…海边的灯塔…`. */
+  match?: string
+  /** Each filter it met, as the list of hits shows them, one chip each: `种子：41`. */
   why: string[]
 }
 
@@ -143,11 +145,12 @@ function grade(text: string, word: string): { score: number; at: number } {
   return { score: 1, at: first }
 }
 
-/** A text this long or shorter fits a hit's row whole. */
-const WHOLE = 70
-/** How much of a longer text a hit shows before its match and after it, in characters, before cutting at a word. */
+/**
+ * How much of a text a hit shows before its match and after it, in characters, before cutting at a word: the match
+ * stays near the start of the hit's one line, where the line's own ellipsis does not reach it.
+ */
 const BEFORE = 24
-const AFTER = 40
+const AFTER = 20
 
 /** Scripts written without spaces between words, which a snippet may cut after any character of. */
 const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u
@@ -159,11 +162,10 @@ function apart(a: string, b: string): boolean {
 }
 
 /**
- * The match and the words either side of it, so the hit says what it was found by; a short text whole. A cut falls in
- * front of a word's first character and after a word's last, never inside a word or on the comma or space between two.
+ * The match and the words either side of it, so the hit says what it was found by. A cut falls in front of a word's
+ * first character and after a word's last, never inside a word or on the comma or space between two.
  */
 function snippet(text: string, at: number, length: number): string {
-  if (text.length <= WHOLE) return text
   const char = (i: number) => text[i] ?? ''
   let from = Math.max(0, at - BEFORE)
   if (from > 0) while (from < at && !(apart(char(from - 1), char(from)) && WORD.test(char(from)))) from++
@@ -190,8 +192,9 @@ function meet(
   facet: Facet,
   query: ReturnType<typeof parse>,
   modelName: (id: string) => string,
-): { score: number; why: string[] } | null {
+): { score: number; match?: string; why: string[] } | null {
   const why: string[] = []
+  let match: string | undefined
   let score = 0
   for (const [i, word] of query.words.entries()) {
     let best: { score: number; at: number; label: string; text: string } | null = null
@@ -202,7 +205,7 @@ function meet(
     }
     if (!best) return null
     score += best.score
-    if (i === 0) why.push(`${best.label}：${snippet(best.text, best.at, word.length)}`)
+    if (i === 0) match = `${best.label}：${snippet(best.text, best.at, word.length)}`
   }
   for (const f of query.filters) {
     if (f.kind === 'liked') {
@@ -221,7 +224,7 @@ function meet(
       why.push(`日期：${when(at)}`)
     }
   }
-  return { score, why }
+  return { score, match, why }
 }
 
 /**
@@ -246,14 +249,14 @@ export function search(
     if (!p) continue
     // Of equally good matches, the result the picture shows, then the newest.
     const rank = (f: Facet, score: number) => [score, f.result === p.current ? 1 : 0, f.at ?? -1] as const
-    let best: { facet: Facet; score: number; why: string[] } | null = null
+    let best: { facet: Facet; score: number; match?: string; why: string[] } | null = null
     for (const facet of facets(ctx.doc, node.id, p)) {
       const met = meet(p.name, facet, parsed, modelName)
       if (met && (!best || ahead(rank(facet, met.score), rank(best.facet, best.score)))) best = { facet, ...met }
     }
     if (!best) continue
-    const { facet, score, why } = best
-    found.push({ hit: { node: node.id, ...(facet.result === undefined ? {} : { result: facet.result }), score, why }, at: facet.at ?? -1 })
+    const { facet, ...why } = best
+    found.push({ hit: { node: node.id, ...(facet.result === undefined ? {} : { result: facet.result }), ...why }, at: facet.at ?? -1 })
   }
   return found.sort((a, b) => b.hit.score - a.hit.score || b.at - a.at).map((f) => f.hit)
 }

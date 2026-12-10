@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { lodOf, tierOf, type Lod, type Tier } from './lod'
+import { CardTiers, lodOf, tierOf, type Lod, type Tier } from './lod'
 
 describe('lodOf', () => {
   it.each<[number, boolean, Lod]>([
@@ -21,35 +21,51 @@ describe('lodOf', () => {
 })
 
 describe('tierOf', () => {
-  it.each<[number, Tier]>([
-    [1200, 'full'],
-    [220, 'full'],
-    [219.9, 'compact'],
-    [110, 'compact'],
-    [109.9, 'block'],
-    [36, 'block'],
-    [35.9, 'dot'],
-    [0, 'dot'],
-  ])('draws a card %f px wide on screen, at first, at the %s tier', (width, tier) => {
-    expect(tierOf(width)).toBe(tier)
+  it.each<[number, Tier, Tier]>([
+    [1200, 'full', 'full'],
+    [110, 'full', 'full'],
+    [110, 'compact', 'compact'],
+    [109.9, 'full', 'block'],
+    [36, 'full', 'block'],
+    [35.9, 'full', 'dot'],
+    [0, 'full', 'dot'],
+  ])('draws a card %f px wide on screen, while the zoom draws text %s, at first, at the %s tier', (width, text, tier) => {
+    expect(tierOf(width, text)).toBe(tier)
   })
 
   it.each<[string, number, Tier, Tier]>([
-    ['stays full just below its bound', 199, 'full', 'full'],
-    ['drops from full once a tenth below its bound', 197, 'full', 'compact'],
-    ['stays compact just above the bound over it', 241, 'compact', 'compact'],
-    ['rises from compact once a tenth above that bound', 243, 'compact', 'full'],
-    ['stays a block just below its bound', 33, 'block', 'block'],
+    ['stays compact just below the bound under it', 100, 'compact', 'compact'],
+    ['drops from compact once a tenth below that bound', 98, 'compact', 'block'],
+    ['drops from full once a tenth below the same bound', 98, 'full', 'block'],
+    ['stays a block just above its bound', 120, 'block', 'block'],
     ['goes straight to the tier of its width when the zoom jumps', 20, 'full', 'dot'],
   ])('a card that was drawn at one tier %s', (_, width, previous, tier) => {
-    expect(tierOf(width, previous)).toBe(tier)
+    expect(tierOf(width, 'compact', previous)).toBe(tier)
   })
 
   it.each<[number, Tier]>([
-    [300, 'full'],
+    [300, 'compact'],
     [60, 'compact'],
     [5, 'compact'],
   ])('a held card %f px wide is never drawn below compact', (width, tier) => {
-    expect(tierOf(width, undefined, true)).toBe(tier)
+    expect(tierOf(width, 'compact', undefined, true)).toBe(tier)
+  })
+})
+
+describe('CardTiers', () => {
+  it.each([1, 0.8, 0.5])('draws a narrow card at zoom %f at the tier of a wide one beside it', (zoom) => {
+    const tiers = new CardTiers()
+    expect(tiers.draw('narrow', 240, zoom, false)).toBe(tiers.draw('wide', 640, zoom, false))
+  })
+
+  it.each<[string, number[], Tier]>([
+    ['in full from about 70%', [0.7], 'full'],
+    ['compact below that', [0.68], 'compact'],
+    ['still in full just under that, zoomed out from 100%', [1, 0.63], 'full'],
+    ['compact once a tenth under it', [1, 0.61], 'compact'],
+    ['still compact just over it, zoomed in from 50%', [0.5, 0.75], 'compact'],
+  ])('draws text %s', (_, zooms, tier) => {
+    const tiers = new CardTiers()
+    expect(zooms.map((z) => tiers.draw('card', 640, z, false)).at(-1)).toBe(tier)
   })
 })
