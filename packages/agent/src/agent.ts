@@ -50,6 +50,32 @@ export type AgentRunEvent =
   | { type: 'error'; turn: string; message: string }
   | { type: 'aborted'; turn: string }
 
+/**
+ * What refused a model request, as far as pi's error text tells: the provider refused the login's key or token (401,
+ * 403), the account has no money left (402, or OpenAI's `insufficient_quota`), too many requests (429), or the request
+ * never reached the provider.
+ */
+type TurnFailure = 'key' | 'quota' | 'busy' | 'unreachable'
+
+/**
+ * pi hands a failed request over as text only, written by its own format (`OpenAI API error (401): {…}`, `429: {…}`)
+ * or the provider SDK's (`401 Incorrect API key…`), so the status is read back out of the first line. A request that
+ * never got an answer names the system's code, which pi adds from the error's causes.
+ */
+const STATUS = /^(?:[^\n]*?\((\d{3})\):|(\d{3})\b)/
+const OFFLINE =
+  /\b(?:ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|EHOSTUNREACH|ENETUNREACH|UND_ERR_CONNECT_TIMEOUT)\b|^Connection error/
+
+function failureOf(message: string): TurnFailure | undefined {
+  const found = STATUS.exec(message)
+  const status = Number(found?.[1] ?? found?.[2])
+  if (status === 401 || status === 403) return 'key'
+  if (status === 402 || message.includes('insufficient_quota')) return 'quota'
+  if (status === 429) return 'busy'
+  if (!found && OFFLINE.test(message)) return 'unreachable'
+  return undefined
+}
+
 export interface TurnSummary {
   turn: string
   /** The model's last reply. */
@@ -57,8 +83,13 @@ export interface TurnSummary {
   /** The tool calls in the order they ran. */
   tools: { name: string; label: string; isError: boolean }[]
   aborted: boolean
-  /** Why the model's request failed. A failed tool is not an error of the turn: the model sees it and goes on. */
+  /**
+   * Why the model's request failed, as the provider said. A failed tool is not an error of the turn: the model sees it
+   * and goes on.
+   */
   error?: string
+  /** What refused the request, when its error tells. */
+  failure?: TurnFailure
 }
 
 export interface BuiltInAgentOptions {
@@ -204,6 +235,8 @@ export class BuiltInAgent {
       this.#o.onEvent({ type: 'aborted', turn })
     } else if (last.stopReason === 'error') {
       summary.error = last.errorMessage ?? 'the model request failed'
+      const failure = failureOf(summary.error)
+      if (failure) summary.failure = failure
       this.#o.onEvent({ type: 'error', turn, message: summary.error })
     } else {
       this.#o.onEvent({ type: 'done', turn, text: summary.text })

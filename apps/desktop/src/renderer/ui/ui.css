@@ -121,12 +121,6 @@ button.ui-chip[aria-pressed='true'] {
   font-variant-numeric: tabular-nums;
 }
 
-/* A badge's room in a tab with nothing to count yet: as wide as one digit's badge, and not seen. */
-.ui-count-room {
-  display: contents;
-  visibility: hidden;
-}
-
 .ui-count.ui-neutral {
   background: oklch(0.975 0.014 85 / 0.12);
   color: var(--sr-t2);
@@ -194,6 +188,13 @@ button.unavailable[aria-disabled]:not(.pref-input):hover {
   background: none;
   color: var(--sr-t4);
   text-decoration: none;
+}
+
+/* A primary pill that cannot be used does not call for the click: no star fill or glow, at rest as under the pointer. */
+button.unavailable[aria-disabled].pill.primary,
+button.unavailable[aria-disabled].pill.primary:hover {
+  background: var(--sr-s2);
+  box-shadow: none;
 }
 
 .unavailable-badge {
@@ -429,6 +430,7 @@ button.unavailable[aria-disabled]:not(.pref-input):hover {
 }
 
 .ui-tabs > button {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -448,6 +450,14 @@ button.unavailable[aria-disabled]:not(.pref-input):hover {
 .ui-tabs > button[aria-selected='true'] {
   background: oklch(0.975 0.014 85 / 0.12);
   color: var(--sr-t1);
+}
+
+/* A tab's count is a superscript on its corner, taking no room: the tab's name stays centred in its pill, and a count
+   that comes or goes moves no tab. */
+.ui-tabs > button > .ui-count {
+  position: absolute;
+  top: -6px;
+  right: -6px;
 }
 
 :root[data-motion='off'] :is(.ui-chip, .ui-meter-fill, .ui-ring-fill, .ui-switch, .ui-switch-thumb, .ui-search, .ui-tabs > button) {

@@ -1,8 +1,12 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, expect, it } from 'vitest'
-import { HostKeyChanged, parseKnownHosts, pinHostKeys, pinnedHostKeys, repinHostKeys } from './hostKeys'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { run } from './command'
+import { HostKeyChanged, parseKnownHosts, pinHostKeys, pinnedHostKeys, repinHostKeys, scanHostKeys } from './hostKeys'
+
+// ssh-keyscan as it answers an address nothing listens on, as each test says it does.
+vi.mock(import('./command'), async (original) => ({ ...(await original()), run: vi.fn() }))
 
 // Keys made with ssh-keygen; the fingerprints are what `ssh-keygen -lf` printed for them.
 const ED = 'AAAAC3NzaC1lZDI1NTE5AAAAIC7LzNKjZhu5IdqpIxy/vhH07nB20ub+WPcO9k6NdxiJ'
@@ -26,6 +30,16 @@ it.each([
   ['nothing but banners', '# h:22 SSH-2.0-OpenSSH_9.6\n\n', []],
 ])('reads the keys of keyscan output with %s', (_name, output, keys) => {
   expect(parseKnownHosts(output)).toEqual(keys)
+})
+
+it.each([
+  ['timed out', 'write (192.0.2.1): Connection timed out'],
+  ['refused', "connect (`192.0.2.1'): Connection refused"],
+  ['no route', "connect (`192.0.2.1'): No route to host"],
+  ['an unknown name', 'getaddrinfo 192.0.2.1: Name or service not known'],
+])('a host that cannot be reached (%s) is one sentence naming it and its port, however often keyscan said why', async (_, line) => {
+  vi.mocked(run).mockResolvedValue({ code: 1, stdout: '', stderr: `${line}\n`.repeat(6) })
+  await expect(scanHostKeys('192.0.2.1', 2222)).rejects.toThrow(/^连不上 192\.0\.2\.1:2222：检查地址和端口$/)
 })
 
 let dir: string

@@ -1597,6 +1597,23 @@ input.number {
   animation: receipt-rise var(--sr-medium) var(--sr-drift) both;
 }
 
+/* What a provider answered a failed request, often a line of JSON: kept to a few lines, broken anywhere, readable. */
+.flyout .receipt-detail {
+  max-height: 7.5em;
+  margin: 0 0 8px;
+  overflow: auto;
+  color: var(--sr-t3);
+  font:
+    12px/1.5 ui-monospace,
+    'JetBrains Mono',
+    'Cascadia Mono',
+    Menlo,
+    Consolas,
+    monospace;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 .receipt-entries li {
   display: flex;
   justify-content: space-between;
@@ -2009,6 +2026,19 @@ input.number {
   padding: 14px 16px;
   gap: 10px;
   user-select: text;
+}
+
+/* Asked in a page under the row it is about (`AskCard`'s `only`), as part of the page: in its flow, inset as a row's
+   words are, on a quiet surface rather than floating over it. It outranks the narrow window's rule for the corner's. */
+.flyout.ask.inline {
+  position: static;
+  z-index: auto;
+  width: auto;
+  max-height: none;
+  margin: 0 22px 16px;
+  background: oklch(0.975 0.014 85 / 0.04);
+  backdrop-filter: none;
+  box-shadow: none;
 }
 
 .flyout.ask h3 {
@@ -3110,6 +3140,12 @@ input.number {
   gap: 8px;
 }
 
+/* The reset beside 已修改 is taller than the name's line; it overhangs the line, so a row keeps its height as a setting
+   changes and changes back. */
+.pref-name .icon-button.small {
+  margin-block: -3px;
+}
+
 /* 只看已修改的: every section with a change, one after another, showing only the rows that differ from their default
    and the groups that hold one; the sections' own filters and sentences give way, not the filter's own sentence that
    nothing differs. */
@@ -3308,6 +3344,12 @@ input.number {
 .pref-detail .versions {
   display: flex;
   gap: 28px;
+}
+
+/* A mirror's sources take a line of their own under its name, on every row alike: their speeds and states would wrap
+   some rows and not others. */
+.pref.mirror .pref-label {
+  flex-basis: 100%;
 }
 
 .pref-control {
@@ -3879,18 +3921,24 @@ input.number {
   grid-column: 1 / -1;
 }
 
-/* The engine's own log, unfolded in its card: tall enough to read a run, short enough to keep the card in view. */
+/* The engine's own log, unfolded in its card: as tall as its lines up to enough to read a run, short enough to keep the
+   card in view, so the filters under a short list stay by it. */
 .engine-log {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  height: 320px;
+  max-height: 320px;
 }
 
 .engine-log .log-head h3 {
   flex: 1;
   margin: 0;
   font-size: 13px;
+}
+
+/* A platform's own fields, such as BFL's region, line up with its key row above them, in the card's own inset. */
+.platform-fields .pref {
+  padding-inline: 0;
 }
 
 .engine-details .settings-group:first-child {
@@ -4557,6 +4605,19 @@ input.number {
     Consolas,
     monospace;
   overflow-wrap: anywhere;
+}
+
+/* A value to copy on the token page, with 复制 beside it, centred on it. */
+.copyable {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.copyable .mcp-config {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
 }
 
 /* A client config to copy, as the client's file has it: monospace, its lines kept, a long path wrapped anywhere. */

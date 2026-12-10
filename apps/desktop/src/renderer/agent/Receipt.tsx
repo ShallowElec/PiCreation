@@ -2,8 +2,8 @@
  * A turn's receipt, above the prompt line: how the turn ended and what it spent, how many pictures it made and
  * changed, the model's last reply, 撤销这一轮 when it changed anything, the way on from how it ended (调整上限 for one
  * that reached its cap, 重试 for one that failed), and 明细, which unfolds the turn's actions upward as the ledger has
- * them, each with what it was done to and what it cost. Below the turn's line, each provider plugin an agent wrote that
- * needs repair, with 让 Agent 修复.
+ * them, each with what it was done to and what it cost, and what the model's provider said of a failed request. Below
+ * the turn's line, each provider plugin an agent wrote that needs repair, with 让 Agent 修复.
  */
 import { useState } from 'react'
 import type { Receipt, ReceiptEntry } from '@picreation/kernel/shared/agent'
@@ -11,6 +11,7 @@ import { readImage } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { client } from '../bridge'
 import * as icon from '../icons'
+import { SettingsText } from '../chrome/settings/sections'
 import { placeAt } from '../places/places'
 import { holds, useStore, type Store } from '../store'
 import { Chip, CountBadge, Status, type Tone } from '../ui/labels'
@@ -82,7 +83,8 @@ export function ReceiptCard({
   const counts = receiptCounts(receipt.counts)
   return (
     <div className="flyout receipt" role="status" aria-label="Agent 这一轮的结果">
-      {details && (
+      {details && receipt.detail && <p className="receipt-detail">{receipt.detail}</p>}
+      {details && receipt.entries.length > 0 && (
         <ul className="receipt-entries">
           {receipt.entries.map((e, i) => (
             <li key={i}>
@@ -107,7 +109,12 @@ export function ReceiptCard({
           </Chip>
         ))}
       </p>
-      {receipt.message && <p className="quiet">{receipt.message}</p>}
+      {/* A failure names where it is fixed, such as 「设置 › Agent」 for a key refused, which leads there. */}
+      {receipt.message && (
+        <p className="quiet">
+          <SettingsText store={store} text={receipt.message} />
+        </p>
+      )}
       {receipt.reply && <p className="receipt-reply">{receipt.reply}</p>}
       {failing.map((p) => (
         <p key={p.id} className="receipt-line bad">
@@ -130,7 +137,7 @@ export function ReceiptCard({
             重试
           </button>
         )}
-        {receipt.entries.length > 0 && (
+        {(receipt.entries.length > 0 || receipt.detail) && (
           <button className="link" aria-expanded={details} onClick={() => setDetails(!details)}>
             明细
           </button>

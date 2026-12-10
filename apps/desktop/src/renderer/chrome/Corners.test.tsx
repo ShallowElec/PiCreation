@@ -1,5 +1,6 @@
 import type { Receipt } from '@picreation/kernel/shared/agent'
 import type { ImportReport, Session } from '@picreation/kernel/shared/api'
+import type { PendingAsk } from '@picreation/kernel/shared/ask'
 import { APP_COMMANDS, APP_MENUS } from '@picreation/kernel/shared/appContributions'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
@@ -8,6 +9,7 @@ import { importedReport } from '../actions'
 import { Navigation } from '../canvas/navigation'
 import { View, type Open } from '../canvas/view'
 import { mount } from '../fakeDom'
+import { useClaimAsks } from '../ask/AskCard'
 import { useStay } from '../modal'
 import { placeAt } from '../places/places'
 import { Store } from '../store'
@@ -20,6 +22,8 @@ vi.hoisted(() => {
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('navigator', { platform: 'Linux' })
   vi.stubGlobal('sessionStorage', { getItem: () => null, setItem: () => undefined, removeItem: () => undefined })
+  // A question's card asks whether the focus is in a field as it opens.
+  vi.stubGlobal('HTMLElement', class {})
   for (const watcher of ['ResizeObserver', 'MutationObserver'])
     vi.stubGlobal(
       watcher,
@@ -197,4 +201,28 @@ it('a ✦ icon does not take the window from a page that keeps it, such as a tok
   await page.click('设置')
   expect(store.state.place).toEqual(at)
   expect(refused).toHaveBeenCalledOnce()
+})
+
+it.each([
+  ['leaves a question a page claimed to that page, as the Agent page asks a login under its row', true, false],
+  ['asks a question no page claimed', false, true],
+])('the corner %s', (_, claiming, shown) => {
+  const login: PendingAsk = {
+    id: 'a1',
+    title: '登录 OpenAI',
+    accept: '继续',
+    origin: { kind: 'login', label: '登录 OpenAI', provider: 'openai' },
+    at: 0,
+    expiresAt: Number.MAX_SAFE_INTEGER,
+  }
+  const claim = (ask: PendingAsk) => ask.origin.provider === 'openai'
+  function Claims() {
+    useClaimAsks(claim)
+    return null
+  }
+  // Claimed by a page drawn beside the corner, which lets it go once the corner was looked at.
+  const claimed = claiming ? mount(<Claims />) : null
+  const text = rail('canvas', { asks: [login] }).text()
+  void claimed?.show(null)
+  expect(text.includes('登录 OpenAI')).toBe(shown)
 })

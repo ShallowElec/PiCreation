@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest'
 import type { Contribution, Session } from '@picreation/kernel/shared/api'
 import { ROLES } from '@picreation/kernel/shared/auth'
 import { mount } from '../../fakeDom'
+import { useStay } from '../../modal'
 import { CANVAS, placeAt, sectionsAt, type Where } from '../../places/places'
 import { Store } from '../../store'
 import { GROUPS, groupsOf, SECTIONS, sectionsOf, SettingsText } from './sections'
@@ -132,4 +133,19 @@ it.each([
 
 it('a member’s page on a server shows its downloads too, which every page there may see', () => {
   expect(sectionsOf([], [...ROLES.member], { server: true, worker: true }).map((s) => s.id)).toContain('downloads')
+})
+
+it('a link in the words of a page that keeps the window, such as a token shown once, leaves the place as it is', async () => {
+  const session = { runs: [], contributions: { entries: [] }, principal: { scopes: ['view', 'own', 'admin'] } }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const at = placeAt('external-agents')
+  store.set({ place: at })
+  const refused = vi.fn()
+  function Keeps() {
+    useStay(refused)
+    return <SettingsText store={store} text="客户端经「设置 › 通用」中的本机端口连接" />
+  }
+  const page = mount(<Keeps />)
+  await page.click('设置 › 通用')
+  expect([store.state.place, refused.mock.calls.length]).toEqual([at, 1])
 })

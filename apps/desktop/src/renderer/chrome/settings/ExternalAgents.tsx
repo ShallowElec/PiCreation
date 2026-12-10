@@ -279,10 +279,17 @@ export function ConfigPort({ local }: { local: LocalPort | null }) {
 function Copyable({ label, note, text }: { label: string; note?: string; text: string }) {
   const copy = () => void navigator.clipboard.writeText(text).then(() => toast(`已复制 ${label}`), act.failed)
   return (
-    <Row label={label} note={note} detail={<pre className="mcp-config">{text}</pre>}>
-      <button className="link" onClick={copy}>
-        复制
-      </button>
-    </Row>
+    <Row
+      label={label}
+      note={note}
+      detail={
+        <div className="copyable">
+          <pre className="mcp-config">{text}</pre>
+          <button className="link" onClick={copy}>
+            复制
+          </button>
+        </div>
+      }
+    />
   )
 }

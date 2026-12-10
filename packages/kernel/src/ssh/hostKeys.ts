@@ -32,12 +32,33 @@ export function parseKnownHosts(text: string): HostKey[] {
     .map(([, type = '', key = '']) => ({ type, key, fingerprint: fingerprint(Buffer.from(key, 'base64')) }))
 }
 
+/**
+ * Nothing answered on the port: the address or the port is wrong, the machine is off or a firewall drops the
+ * connection. ssh-keyscan prints why once per key type it tries, so the same line comes several times.
+ */
+export class HostUnreachable extends Error {
+  constructor(host: string, port: number) {
+    super(`连不上 ${host.includes(':') ? `[${host}]` : host}:${port}：检查地址和端口`)
+    this.name = 'HostUnreachable'
+  }
+}
+
+/**
+ * What ssh-keyscan prints when no connection came about, by its own words and the system's: a timeout, a refusal, no
+ * route, a name not found, or a connection cut before any key, such as by a proxy that resolves every name. A run
+ * that printed nothing and found no key timed out too.
+ */
+const UNREACHABLE =
+  /timed out|refused|No route to host|Network is unreachable|not known|name resolution|getaddrinfo|Connection closed|Connection reset/i
+
 /** The keys `host` offers on `port`, read without logging in. */
 export async function scanHostKeys(host: string, port: number): Promise<HostKey[]> {
   const ran = await run('ssh-keyscan', ['-T', '15', '-p', String(port), '--', host])
   const keys = parseKnownHosts(ran.stdout)
-  if (!keys.length) throw new Error(`${host} port ${port} offered no host key${ran.stderr.trim() ? `: ${ran.stderr.trim()}` : ''}`)
-  return keys
+  if (keys.length) return keys
+  const said = [...new Set(ran.stderr.split('\n').map((line) => line.trim()))].filter(Boolean)
+  if (said.every((line) => UNREACHABLE.test(line))) throw new HostUnreachable(host, port)
+  throw new Error(`${host} port ${port} offered no host key: ${said.join('; ')}`)
 }
 
 /** The keys pinned in `file`; none when it does not exist yet. */

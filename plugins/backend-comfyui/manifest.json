@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "picreation.comfyui",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "license": "Apache-2.0",
   "name": "ComfyUI",
   "description": "用 ComfyUI 生成：连接已在运行的 ComfyUI，或由 PiCreation 安装并运行一份。",
@@ -26,10 +26,10 @@
       "channel": {
         "type": "choice",
         "title": "ComfyUI 版本",
-        "description": "预览版跟随 ComfyUI 最新发布，按它自己的依赖派生运行环境，PyTorch 不变。切换后在「引擎与平台」中安装，换下的版本会保留。",
+        "description": "稳定版是 PiCreation 验证过的版本；预览版跟随 ComfyUI 最新发布，新模型最先支持，按它自己的依赖派生运行环境，PyTorch 不变。切换后在「引擎与平台」中安装，换下的版本会保留。",
         "options": [
-          { "value": "stable", "title": "稳定版（PiCreation 验证过的版本）" },
-          { "value": "preview", "title": "预览版（最新发布，新模型最先支持）" }
+          { "value": "stable", "title": "稳定版" },
+          { "value": "preview", "title": "预览版" }
         ]
       },
       "nodeSources": {

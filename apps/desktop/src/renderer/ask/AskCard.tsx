@@ -4,9 +4,10 @@
  * oldest question for this tab first, and folds back into it once answered here or anywhere else. While it is open
  * the canvas's keys rest; Enter says yes to an ordinary question, only a click says yes to something that cannot be
  * taken back, and Escape says no. A question about a picture first brings it into view and makes it flash, so it is
- * answered knowing which.
+ * answered knowing which. A page may claim questions about what it shows, as the Agent page a login's under its
+ * provider's row, and ask them there instead (`only`).
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { AskField, AskReply, PendingAsk } from '@picreation/kernel/shared/ask'
 import { readImage } from '@picreation/kernel/shared/image'
 import { KernelError } from '@picreation/kernel/shared/rpc'
@@ -39,27 +40,73 @@ import {
 
 const UNFOLD = { duration: 300, easing: 'cubic-bezier(.22,.8,.24,1)' }
 
-/** `onShown` hears whether the card is on screen, which it is not while a question waits if drawing it failed. */
-export function AskCard({ store, navigation, onShown }: { store: Store; navigation: Navigation; onShown(shown: boolean): void }) {
+/** The questions the pages drawn now ask beside what they are about, which the corner leaves to them. */
+const claims = new Set<(ask: PendingAsk) => boolean>()
+const heard = new Set<() => void>()
+let claimed = 0
+const hear = (changed: () => void) => {
+  heard.add(changed)
+  return () => void heard.delete(changed)
+}
+const tell = () => {
+  claimed++
+  for (const changed of heard) changed()
+}
+
+/**
+ * While the caller is drawn, the questions `claim` matches are its own to ask, with an `AskCard` of `only` beside what
+ * they are about, and the corner leaves them out. Claimed in the layout phase, before a question that arrives with the
+ * page is painted in the corner; `claim` is kept as first given.
+ */
+export function useClaimAsks(claim: (ask: PendingAsk) => boolean): void {
+  useLayoutEffect(() => {
+    claims.add(claim)
+    tell()
+    return () => {
+      claims.delete(claim)
+      tell()
+    }
+  }, [claim])
+}
+
+/**
+ * In the corner by default, the questions no page claimed; with `only`, those it matches, asked where the caller draws
+ * the card, as part of its page. `onShown` hears whether the card is on screen, which it is not while a question waits
+ * if drawing it failed.
+ */
+export function AskCard({
+  store,
+  navigation,
+  onShown,
+  only,
+}: {
+  store: Store
+  navigation?: Navigation
+  onShown?: (shown: boolean) => void
+  only?: (ask: PendingAsk) => boolean
+}) {
   const asks = useStore(store, (s) => s.asks)
   const joins = useStore(store, (s) => s.joins)
   const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set())
-  const shown = visibleAsks(pageAsks(asks, joins), client, answered)
+  useSyncExternalStore(hear, () => claimed)
+  const mine = only ?? ((a: PendingAsk) => ![...claims].some((claim) => claim(a)))
+  const shown = visibleAsks(pageAsks(asks, joins), client, answered).filter(mine)
   const ask = shown[0]
   // The question last shown stays while the card folds away, after it left the list.
   const [held, setHeld] = useState<PendingAsk | null>(null)
   if (ask && ask.id !== held?.id) setHeld(ask)
   const gone = useCallback(() => setHeld(null), [])
-  const current = ask ?? held
+  // One a page claimed meanwhile is asked there, so it does not fold away here.
+  const current = ask ?? (held && mine(held) ? held : null)
   const showing = current !== null
   const subject = ask?.origin.node
   useEffect(() => {
     const node = subject ? store.state.doc.nodes[subject] : undefined
     const p = readImage(node)
-    if (subject && node && p) navigation.goTo(nodeRect(node, p), { pulse: subject })
+    if (subject && node && p) navigation?.goTo(nodeRect(node, p), { pulse: subject })
   }, [subject, store, navigation])
   useEffect(() => {
-    if (!showing) return
+    if (!showing || !onShown) return
     onShown(true)
     return () => onShown(false)
   }, [showing, onShown])
@@ -69,6 +116,7 @@ export function AskCard({ store, navigation, onShown }: { store: Store; navigati
       key={current.id}
       ask={current}
       waiting={shown.length}
+      inline={only !== undefined}
       closing={!ask}
       onAnswered={(id) => setAnswered((a) => new Set(a).add(id))}
       onGone={gone}
@@ -79,6 +127,7 @@ export function AskCard({ store, navigation, onShown }: { store: Store; navigati
 function Card({
   ask,
   waiting,
+  inline,
   closing,
   onAnswered,
   onGone,
@@ -86,6 +135,8 @@ function Card({
   ask: PendingAsk
   /** The questions waiting for this tab, this one included. */
   waiting: number
+  /** Asked in a page, which it neither unfolds from the star into nor folds back. */
+  inline: boolean
   closing: boolean
   onAnswered(id: string): void
   onGone(): void
@@ -105,14 +156,16 @@ function Card({
   useLayoutEffect(() => {
     const el = card.current
     if (!el) return
-    const box = el.getBoundingClientRect()
-    const star = { x: 46, y: innerHeight - 42 }
-    const folded = { transform: `translate(${star.x - box.x - box.width / 2}px, ${star.y - box.y - box.height / 2}px) scale(0.05)` }
-    unfolding.current = el.animate([folded, { transform: 'none' }], {
-      ...UNFOLD,
-      duration: duration('unfold', UNFOLD.duration),
-      fill: 'both',
-    })
+    if (!inline) {
+      const box = el.getBoundingClientRect()
+      const star = { x: 46, y: innerHeight - 42 }
+      const folded = { transform: `translate(${star.x - box.x - box.width / 2}px, ${star.y - box.y - box.height / 2}px) scale(0.05)` }
+      unfolding.current = el.animate([folded, { transform: 'none' }], {
+        ...UNFOLD,
+        duration: duration('unfold', UNFOLD.duration),
+        fill: 'both',
+      })
+    }
     // The safe answer has the focus, so a key pressed without reading gives it; a question to fill in starts at its first
     // field. Someone typing elsewhere keeps their field, or the rest of what they type, and its Enter, would answer.
     const before = document.activeElement
@@ -122,7 +175,7 @@ function Card({
     return () => {
       if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true })
     }
-  }, [ask.danger])
+  }, [ask.danger, inline])
 
   useLayoutEffect(() => {
     if (!closing) return
@@ -184,7 +237,7 @@ function Card({
 
   const left = secondsLeft(ask, now)
   return (
-    <div ref={card} className="flyout ask" role="alertdialog" aria-label={ask.title} inert={closing}>
+    <div ref={card} className={inline ? 'flyout ask inline' : 'flyout ask'} role="alertdialog" aria-label={ask.title} inert={closing}>
       <header className="ask-head">
         <span className="quiet">{ask.origin.label}</span>
         {waiting > 1 && (
