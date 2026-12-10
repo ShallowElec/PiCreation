@@ -334,7 +334,68 @@ it('a saved key can be replaced or cleared on the map, and the platform’s key 
   await page.press('云的API 密钥', 'Enter')
   expect(save).toHaveBeenCalledWith('cloud', 'apiKey', 'sk-2')
   await page.click('清除密钥')
+  await page.click('确认清除')
   expect(save).toHaveBeenLastCalledWith('cloud', 'apiKey', '')
+})
+
+it('a key on the map is cleared only once 确认清除 is pressed, and 取消 keeps it', async () => {
+  const save = vi.spyOn(api, 'saveCredential').mockResolvedValue(undefined)
+  const platform = { missing: undefined, key: { state: 'valid' as const } }
+  const page = mount(<FirstRun store={firstRun({ platform })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  await page.click('清除密钥')
+  expect(save).not.toHaveBeenCalled()
+  await page.click('取消')
+  expect(page.said()).toContain('清除密钥')
+  expect(save).not.toHaveBeenCalled()
+})
+
+/**
+ * The names of the fields the page focuses from now on. The fake DOM keeps the focus, but a key sent to a field there
+ * goes through React's handling of old browsers' typing, which it lacks, so a test presses keys on a field's handler.
+ */
+function focusedFields(): string[] {
+  const focused: string[] = []
+  const { createElement } = document
+  vi.stubGlobal('document', {
+    ...document,
+    createElement: (tag: string) => {
+      const element = createElement.call(document, tag) as unknown as { attrs: Record<string, string>; focus(): void }
+      const focus = element.focus
+      element.focus = () => {
+        focused.push(element.attrs['aria-label'] ?? '')
+        focus()
+      }
+      return element
+    },
+  })
+  return focused
+}
+
+it('更换密钥 puts the keys in the new key’s field, and Escape there keeps the saved key', async () => {
+  const platform = { missing: undefined, key: { state: 'valid' as const } }
+  const page = mount(<FirstRun store={firstRun({ platform })} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  const focused = focusedFields()
+  await page.click('更换密钥')
+  expect(focused).toEqual(['云的API 密钥'])
+  await page.press('云的API 密钥', 'Escape')
+  expect(page.said()).toContain('更换密钥')
+  expect(page.text()).toContain('密钥有效')
+})
+
+it('says under a platform’s key field where to get a key, in the line its reasons take, which stays as they come and go', async () => {
+  const description = '在云的控制台创建。'
+  const store = firstRun({ platform: { missing: undefined, key: { state: 'invalid', reason: '平台说：密钥不存在' } } })
+  const credentials = store.state.plugins.plugins[0]!.credentials.map((c) => ({ ...c, description }))
+  store.set({ plugins: { ...store.state.plugins, plugins: [{ ...store.state.plugins.plugins[0]!, credentials }] } })
+  const page = mount(<FirstRun store={store} onFirstPicture={none} onDone={none} />)
+  await page.settle()
+  const lines = () => page.tagged('p').filter((p) => p.class?.includes('first-run-reason')).length
+  expect([page.text().includes('平台说：密钥不存在'), lines()]).toEqual([true, 1])
+  await page.click('更换密钥')
+  expect([page.text().includes(description), lines()]).toEqual([true, 1])
+  expect(page.tagged('input').some((i) => i['data-tip'])).toBe(false)
 })
 
 it.each([

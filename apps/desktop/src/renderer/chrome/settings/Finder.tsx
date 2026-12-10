@@ -2,7 +2,7 @@
  * Above the settings' section list: the search across every place, whose results replace the list while it is typed
  * in, and below it the filter that shows only what differs from its default, with how many do.
  */
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, type ReactNode } from 'react'
 import { useEscapeBack } from '../../modal'
 import { useStore, type Store } from '../../store'
 import { SearchField } from '../../ui/inputs'
@@ -30,22 +30,47 @@ export function Finder({
   /** The section list, shown while nothing is searched for. */
   children: ReactNode
 }) {
-  const [query, setQuery] = useState('')
+  const query = useStore(store, (s) => s.settingsQuery)
+  const setQuery = (settingsQuery: string) => store.set({ settingsQuery })
   const state = useStore(store, (s) => s)
   const hits = useMemo(() => search(query, state, sections), [query, state, sections])
   const count = useStore(store, (s) => modifiedCount(s, own))
-  // The search stays, so the next result is one click away; Escape empties it.
+  const finder = useRef<HTMLDivElement>(null)
+  // The search stays, so the next result is one click away; Escape empties it. A result in another place goes back to
+  // it, as the window comes from here.
   const choose = (hit: Hit) => {
     onModified(false)
-    store.set({ place: hit.where })
-    if (hit.share) openShares()
+    const { place } = store.state
+    store.set({ place: hit.where.place === 'settings' || hit.where.place === 'canvas' ? hit.where : { ...hit.where, from: place } })
+    if (hit.share) openShares(store)
   }
   // Escape empties the search first, wherever the keys are, as after a result was clicked; only with nothing searched
   // for does it take the window back to the canvas.
   useEscapeBack('settings-search', () => setQuery(''), query !== '')
+  // The place takes the keys as it arrives, so the arrows and Space scroll it (places/Stage.tsx): a letter typed then
+  // is the start of a search, as in a system's settings.
+  useEffect(() => {
+    const typed = (e: KeyboardEvent) => {
+      const on = e.target as HTMLElement | null
+      if (on?.dataset?.place !== 'settings' || e.key.length !== 1 || e.key === ' ' || e.ctrlKey || e.metaKey || e.altKey) return
+      e.preventDefault()
+      store.set({ settingsQuery: store.state.settingsQuery + e.key })
+      finder.current?.querySelector('input')?.focus()
+    }
+    window.addEventListener('keydown', typed)
+    return () => window.removeEventListener('keydown', typed)
+  }, [store])
+  // Back on the canvas the search is over: settings open next at their sections.
+  useEffect(
+    () => () => {
+      if (store.state.place.place === 'canvas') store.set({ settingsQuery: '' })
+    },
+    [store],
+  )
   return (
     <>
       <div
+        ref={finder}
         className="settings-finder"
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.nativeEvent.isComposing && hits[0]) choose(hits[0])

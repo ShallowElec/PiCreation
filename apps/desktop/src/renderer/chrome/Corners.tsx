@@ -27,6 +27,7 @@ import { toWorld } from '../canvas/camera'
 import { Mount } from '../canvas/Mount'
 import { type Navigation } from '../canvas/navigation'
 import { useView, type View } from '../canvas/view'
+import { stayed } from '../modal'
 import { CANVAS, PLACE_NAMES, placeAt, reopen, type Away } from '../places/places'
 import { backToLocal, servers, shell } from '../shell'
 import * as icon from '../icons'
@@ -344,6 +345,8 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       disabled={item.disabled}
       tabIndex={shown ? undefined : -1}
       onClick={(e) => {
+        // A page that shows something once, such as a token just made, keeps the window until it is done with.
+        if (stayed()) return
         if (away && !PLACE_ITEMS.has(item.key)) store.set({ place: CANVAS })
         item.onClick?.(e)
       }}
