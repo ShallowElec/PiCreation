@@ -224,47 +224,61 @@ describe('sweep', () => {
     ['an axis with no values, its Latin name spaced from the Chinese', [{ kind: 'cfg', values: [] }], 'CFG 还没有值'],
     ['a search word the description does not have', [{ kind: 'prompt', search: '绿', values: ['蓝'] }], '提示词里没有「绿」'],
     [
-      'a LoRA its model does not take',
-      [{ kind: 'lora', id: 'detail', name: 'Detail', values: [1] }],
-      'Detail 不适用于这个模型',
-      { model: 'flux' },
-    ],
-    [
       'a model axis with no model left',
       [{ kind: 'model', values: [{ model: 'flux', tier: 'high', name: 'Flux' }] }],
       '没有能用的模型：Flux：当前模型没有可用的 ControlNet',
     ],
-    ['steps past what its model takes', [{ kind: 'steps', values: [20, 40] }], '「40 步」超出 Turbo 的上限 30', { model: 'turbo' }],
-    [
-      "a sampler one model's backend does not offer",
-      [
-        {
-          kind: 'model',
-          values: [
-            { model: 'xl', tier: 'high', name: 'XL' },
-            { model: 'turbo', tier: 'high', name: 'Turbo' },
-          ],
-        },
-        { kind: 'sampler', values: ['euler', 'dpmpp_2m'] },
-      ],
-      'Turbo 没有采样器「dpmpp_2m」',
-    ],
-    [
-      'a 质量 one model of a model axis does not have',
-      [
-        {
-          kind: 'model',
-          values: [
-            { model: 'xl', tier: 'high', name: 'XL' },
-            { model: 'turbo', tier: 'high', name: 'Turbo' },
-          ],
-        },
-        { kind: 'quality', values: ['高', '最高'] },
-      ],
-      'Turbo 没有质量「最高」',
-    ],
   ])('refuses %s', (_, axes, reason, base = {}) => {
     expect(sweep({ ...recipe, ...base }, axes, catalog, ['control'])).toEqual({ refused: reason })
+  })
+
+  const xlAndTurbo: Axis = {
+    kind: 'model',
+    values: [
+      { model: 'xl', tier: 'high', name: 'XL' },
+      { model: 'turbo', tier: 'high', name: 'Turbo' },
+    ],
+  }
+
+  it.each<[string, Axis[], [string, string | undefined][], Partial<Recipe>?]>([
+    [
+      'a 质量 one model of a model axis does not have',
+      [xlAndTurbo, { kind: 'quality', values: ['高', '最高'] }],
+      [
+        ['XL 高', undefined],
+        ['Turbo 高', undefined],
+        ['XL 最高', undefined],
+        ['Turbo 最高', 'Turbo 没有质量「最高」'],
+      ],
+    ],
+    [
+      "a sampler one model's backend does not offer",
+      [xlAndTurbo, { kind: 'sampler', values: ['euler', 'dpmpp_2m'] }],
+      [
+        ['XL euler', undefined],
+        ['Turbo euler', undefined],
+        ['XL dpmpp_2m', undefined],
+        ['Turbo dpmpp_2m', 'Turbo 没有采样器「dpmpp_2m」'],
+      ],
+    ],
+    [
+      'steps past what its model takes',
+      [{ kind: 'steps', values: [20, 40] }],
+      [
+        ['20 步', undefined],
+        ['40 步', '「40 步」超出 Turbo 的上限 30'],
+      ],
+      { model: 'turbo' },
+    ],
+    [
+      'a LoRA its model does not take',
+      [{ kind: 'lora', id: 'detail', name: 'Detail', values: [1] }],
+      [['Detail 1', 'Detail 不适用于这个模型']],
+      { model: 'flux' },
+    ],
+  ])('keeps a cell its model cannot make as it is named, blocked with why: %s', (_, axes, expected, base = {}) => {
+    const result = sweep({ ...recipe, ...base }, axes, catalog, ['control'], () => 0.5)
+    expect('cells' in result && result.cells.map((c) => [c.name, c.blocked])).toEqual(expected)
   })
 })
 

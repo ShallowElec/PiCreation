@@ -1,5 +1,6 @@
 import type { BackendInfo, Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, type ImageParams, type Recipe } from '@picreation/kernel/shared/image'
+import { pictureFootprint } from '@picreation/kernel/shared/layout'
 import { TEXT } from '@picreation/kernel/shared/text'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
@@ -131,4 +132,58 @@ it('a sweep adds every cell but starts, and weighs against the budget, only thos
       [['c0'], { grant: 'g' }],
     ],
   })
+})
+
+/** A store holding picture `p` of `recipe`, 256 wide at the origin, caught up with the kernel. */
+const sweepStore = (recipe: Recipe) => {
+  const params: ImageParams = { name: '灯塔', recipe, results: [], current: 0, size: 256, steps: [], outputs: {} }
+  const session = {
+    document: { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} },
+    rev: 1,
+    runs: [],
+    backend,
+    models: { models: [] },
+    plugins: { plugins: [], problems: [] },
+  }
+  return new Store(session as unknown as Session, { state: 'idle' })
+}
+
+/** The nodes a sweep of a 2 × 2 grid of square pictures hands the kernel, the frame first; cell (1, 1) `blocked` if given. */
+async function sweep2x2(blocked?: string) {
+  const recipe = defaultRecipe({ model: 'a', tier: 'high', width: 64, height: 64, count: 1 }, backend, '灯塔')
+  const run = vi.spyOn(api, 'run').mockResolvedValue({ grant: 'g' })
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { ids: ['f', 'c0', 'c1', 'c2', 'c3'] }, rev: 1 })
+  const cells = [0, 1].flatMap((row) =>
+    [0, 1].map((col) => ({ row, col, name: `${row}${col}`, recipe, ...(blocked && row === 1 && col === 1 && { blocked }) })),
+  )
+  await createSweep(sweepStore(recipe), 'p', cells, '网格', () => true)
+  const { nodes } = execute.mock.calls.at(-1)?.[0].args as {
+    nodes: { position: { x: number; y: number }; params: { w: number; h: number } }[]
+  }
+  return { nodes, run }
+}
+
+it('a sweep’s cells lie a card’s whole footprint apart, and its frame holds every footprint', async () => {
+  const [frame, ...pictures] = (await sweep2x2()).nodes
+  const feet = pictures.map(({ position }) => pictureFootprint({ ...position, w: 256, h: 256 }))
+  const [first, right, below] = feet
+  const box = frame && { ...frame.position, ...frame.params }
+  const inside = (f: { x: number; y: number; w: number; h: number }) =>
+    !!box && f.x >= box.x && f.y >= box.y && f.x + f.w <= box.x + box.w && f.y + f.h <= box.y + box.h
+  expect({
+    across: !!first && !!right && right.x - first.x > first.w,
+    down: !!first && !!below && below.y - first.y > first.h,
+    framed: feet.every(inside),
+  }).toEqual({ across: true, down: true, framed: true })
+})
+
+it('a sweep makes no picture of a blocked cell, so nothing can run it, and keeps its place in the frame', async () => {
+  const [whole] = (await sweep2x2()).nodes
+  const { nodes, run } = await sweep2x2('b 没有质量「最高」')
+  const [frame, ...pictures] = nodes
+  expect({
+    cells: pictures.length,
+    started: run.mock.calls.at(-1)?.[0],
+    frame: frame && { ...frame.position, ...frame.params },
+  }).toEqual({ cells: 3, started: ['c0', 'c1', 'c2'], frame: whole && { ...whole.position, ...whole.params } })
 })
