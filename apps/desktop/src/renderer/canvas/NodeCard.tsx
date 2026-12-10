@@ -593,13 +593,14 @@ export function DraftCard({
   const video = recipe.output === 'video'
   const model = backend.models.find((m) => m.id === recipe.model)
   const setPrompt = (prompt: string) => edit.set({ prompt })
+  const comparing = others.length > 0 ? `对比 ${others.length}` : undefined
   // A draft has no inspector, so what its row leaves out (`left`) is set in this menu.
   const settings = (left: LeftOut) => (
     <Chip
       label={
         <>
           <Settings />
-          {others.length > 0 && <span className="card2d-value">对比 {others.length}</span>}
+          {comparing && <span className="card2d-value">{comparing}</span>}
         </>
       }
       name={others.length ? undefined : '更多设置'}
@@ -738,6 +739,7 @@ export function DraftCard({
                 runText={draftText(backend, doc, recipe, blocked)}
                 choosing={choosing}
                 settings={settings}
+                settingsText={comparing}
               />
             </div>
           </div>

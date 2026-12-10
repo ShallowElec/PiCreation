@@ -75,13 +75,25 @@ function drafting(
   {
     recipe,
     inputs = [],
+    also,
     create = () => undefined,
     cancel = () => undefined,
-  }: { recipe?: act.Draft['recipe']; inputs?: act.Draft['inputs']; create?: () => void; cancel?: () => void } = {},
+  }: {
+    recipe?: act.Draft['recipe']
+    inputs?: act.Draft['inputs']
+    also?: act.ModelPick[]
+    create?: () => void
+    cancel?: () => void
+  } = {},
 ) {
   const seen = { draft: null as act.Draft | null, change: (_: (d: act.Draft) => act.Draft) => undefined as void }
   const Drafting = () => {
-    const [draft, setDraft] = useState<act.Draft>(() => ({ at: { x: 0, y: 0 }, recipe: recipe ?? act.newRecipe(store), inputs }))
+    const [draft, setDraft] = useState<act.Draft>(() => ({
+      at: { x: 0, y: 0 },
+      recipe: recipe ?? act.newRecipe(store),
+      inputs,
+      ...(also && { also }),
+    }))
     seen.draft = draft
     seen.change = setDraft
     return <DraftCard store={store} draft={draft} rect={{ x: 0, y: 0, w: 320, h: 320 }} change={setDraft} create={create} cancel={cancel} />
@@ -596,6 +608,22 @@ it('a new picture whose row has no room for 比例 keeps ⚙, its only menu, and
   await page.click(SETTINGS)
   await page.click('16:91344×768')
   expect(seen.draft?.recipe).toMatchObject({ width: 1344, height: 768 })
+})
+
+it.each<[string, boolean, act.ModelPick[]]>([
+  ['alone', true, []],
+  ['compared with another model', false, [{ model: 'other', tier: 'high' }]],
+])('a new picture 320 px wide of a 1:1 model at 最高 %s keeps 质量 on its row only where ⚙ leaves room: %s', async (_, kept, also) => {
+  const store = firstRun()
+  const info = reported(true)
+  const tiered = info.models.map((m) => (m.id === 'sketch' ? { ...m, tiers: ['low', 'high', 'reference'] } : m))
+  store.set({ backend: { ...info, models: [...tiered, model('other', 'local')] } })
+  const recipe = { ...act.newRecipe(store), model: 'sketch', tier: 'reference', width: 1024, height: 1024 }
+  const { page } = drafting(store, { recipe, also })
+  await page.settle()
+  const row = page.tagged('button').some((b) => b['data-tip'] === '质量：最高')
+  await page.click(also.length ? `对比 ${also.length}` : SETTINGS)
+  expect({ row, menu: page.text().includes('质量') }).toEqual({ row: kept, menu: !kept })
 })
 
 it.each([

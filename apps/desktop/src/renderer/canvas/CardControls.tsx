@@ -107,13 +107,15 @@ const textWidth = (text: string, size: number): number =>
 
 /**
  * The world px of the parts of the control row that take the same room whatever they say: the 数量 stepper; ⚙, a
- * made picture's button or a new picture's menu chip; and the least 模型 and 运行于 shrink to, cutting their names
- * (canvas2d.css). Every other part is measured by its words.
+ * made picture's button or a new picture's menu chip while it shows its icon alone; and the least 模型 and 运行于
+ * shrink to, cutting their names (canvas2d.css). Every other part is measured by its words.
  */
 const PART = { count: 68, more: 26, menu: 32, shared: 72 }
 
 /** The world px a chip of the row takes: its padding, `text` at 12 px, and ⌄ with the gap before it (canvas2d.css). */
 const chipWidth = (text: string): number => 18 + textWidth(text, 12) + 19
+/** The world px of an icon in a chip with the gap after it, which a chip that says words beside its icon adds. */
+const ICON = 19
 
 /** The run button's least width, its icon, and its padding and gaps in a row and in a tight one (canvas2d.css). */
 const GO = { least: 96, icon: 15, pad: 22, gap: 6, tightPad: 16, tightGap: 4 }
@@ -618,6 +620,7 @@ export function ControlRow({
   apart,
   choosing,
   settings,
+  settingsText,
   locked = false,
   runText,
 }: {
@@ -636,6 +639,8 @@ export function ControlRow({
    * yet has none, so its settings are a menu of what the row left out too, which the row never leaves out itself.
    */
   settings: ReactNode | ((left: LeftOut) => ReactNode)
+  /** What ⚙ says beside its icon, as a new picture's 对比 N, which widens it by its words and ⌄. */
+  settingsText?: string | undefined
   locked?: boolean
 }) {
   const backend = useStore(store, (s) => s.backend)
@@ -696,7 +701,7 @@ export function ControlRow({
   const tierWidth = tiered && chipWidth(tierWord)
   const shapeWidth = chipWidth(shapeWord)
   const menu = typeof settings === 'function'
-  const gearWidth = menu ? PART.menu : PART.more
+  const gearWidth = settingsText ? ICON + chipWidth(settingsText) : menu ? PART.menu : PART.more
   // The first row is laid out apart from the rest, so the second never borrows its leftover width.
   const one = fits([...first, PART.count, tierWidth, shapeWidth, gearWidth, runWidth(longest)], w)
   const ways = GIVING.map((g, i) => ({ ...g, gear: g.gear || menu, apart: !one && !!apart && i >= BARE }))
