@@ -4,7 +4,7 @@ import { DEFAULT_NET, defaultPreferences, defaultSettings } from '@picreation/ke
 import { expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
-import { sectionsAt } from '../../places/places'
+import { CANVAS, sectionsAt } from '../../places/places'
 import { Store } from '../../store'
 import { Finder } from './Finder'
 import { PluginsPlace } from './Plugins'
@@ -87,4 +87,17 @@ it('Escape on a page a search result opened in another place goes back to the se
   expect(store.state.place.place).toBe('settings')
   page.show(finder())
   expect(page.said()).toContain('外部 Agent插件')
+})
+
+it('settings opened again after the canvas, by way of another place, show their sections and not the last search', async () => {
+  const { page, store, finder } = settings()
+  await page.type('搜索设置', '外部')
+  // The ✦ row opens another place with no way back to settings, and from there Escape goes to the canvas.
+  store.set({ place: { place: 'models' } })
+  page.show(<p>模型库</p>)
+  store.set({ place: CANVAS })
+  store.set({ place: { place: 'settings' } })
+  page.show(finder())
+  await page.settle()
+  expect(page.text()).toContain('分区列表')
 })

@@ -114,7 +114,8 @@ export interface State {
   lastSection: Partial<Record<Away, string>>
   /**
    * What the settings' search looks for (chrome/settings/Finder.tsx), kept while a result shows in another place so
-   * going back finds the search and its results as they were. Not saved.
+   * going back finds the search and its results as they were; emptied once the window is back on the canvas, by
+   * whatever way, so settings open next at their sections. Not saved.
    */
   settingsQuery: string
   /** The plugins the page is installing from the plugin catalog, until the kernel answers; see `installFromCatalog`. */
@@ -344,6 +345,7 @@ export class Store {
     this.#state = { ...this.#state, ...patch }
     // A turn's contour lasts as long as some turn runs: the broadcasts do not say which turn wrote.
     if (patch.agent && patch.agent.running.length === 0) this.#state.agentTouched = NONE
+    if (patch.place?.place === 'canvas') this.#state.settingsQuery = ''
     for (const listener of this.#listeners) listener()
   }
 

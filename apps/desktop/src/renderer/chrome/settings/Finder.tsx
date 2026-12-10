@@ -60,13 +60,6 @@ export function Finder({
     window.addEventListener('keydown', typed)
     return () => window.removeEventListener('keydown', typed)
   }, [store])
-  // Back on the canvas the search is over: settings open next at their sections.
-  useEffect(
-    () => () => {
-      if (store.state.place.place === 'canvas') store.set({ settingsQuery: '' })
-    },
-    [store],
-  )
   return (
     <>
       <div
