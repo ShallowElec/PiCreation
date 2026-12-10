@@ -8,7 +8,7 @@ import { sep } from 'node:path'
 import type { Capability, Choice, LibraryState, ModelKind } from '@picreation/plugin-api'
 import type { Part } from './classify'
 import type { About } from './modelLibrary'
-import type { BackendInfo } from './shared/api'
+import type { BackendInfo, EnvInfo } from './shared/api'
 import {
   FACETS,
   type Facet,
@@ -24,6 +24,7 @@ import {
   pathsOf,
   type LibraryEntry,
 } from './shared/models'
+import { modelStanding, type Standing } from './shared/standing'
 
 /** What the 模型库 is made from: the library, the backends, the downloads under way and the sites' newer versions. */
 export interface Holdings {
@@ -171,8 +172,8 @@ export function libraryModels(h: Holdings): LibraryModel[] {
   return [...local, ...coming, ...cloud]
 }
 
-/** A model's values for a facet: what its chips count it under. */
-function valuesOf(m: LibraryModel, facet: Facet): string[] {
+/** A model's values for a facet: what its chips count it under, its state as it `stands`. */
+function valuesOf(m: LibraryModel, facet: Facet, stands: Standing): string[] {
   switch (facet) {
     case 'kind':
       return [m.kind]
@@ -185,7 +186,7 @@ function valuesOf(m: LibraryModel, facet: Facet): string[] {
     case 'source':
       return [m.source]
     case 'state':
-      return [m.state]
+      return [stands]
     case 'licence':
       return m.entry?.card.licence ? [m.entry.card.licence] : []
     case 'favourite':
@@ -203,15 +204,24 @@ const SORTS: Record<ModelSearch['sort'], (a: LibraryModel, b: LibraryModel) => n
 /**
  * The page of `models` that `query` asks for, how many match in all, and the count of every facet value. A facet's
  * counts leave out what is asked of that facet itself, so its other chips say what choosing them instead would give.
+ * A model's state is how it stands with the backends of `info` and the Python environments `envs`, as its card says it.
  * Disk use is of the whole library, whatever is asked.
  */
-export function queryModels(models: LibraryModel[], query: ModelSearch, folders: ModelFolder[]): ModelsPage {
+export function queryModels(
+  models: LibraryModel[],
+  query: ModelSearch,
+  folders: ModelFolder[],
+  info: Pick<BackendInfo, 'backends'>,
+  envs: readonly Pick<EnvInfo, 'plugin' | 'state'>[],
+): ModelsPage {
+  const stands = new Map(models.map((m) => [m, modelStanding(m, info, envs).state]))
+  const values = (m: LibraryModel, facet: Facet) => valuesOf(m, facet, stands.get(m) ?? m.state)
   const words = query.text.toLocaleLowerCase().split(/\s+/).filter(Boolean)
   const text = (m: LibraryModel) =>
     [m.name, ...(m.entry?.card.triggerWords ?? []), m.entry?.card.notes ?? ''].join('\n').toLocaleLowerCase()
   const found = words.length ? models.filter((m) => words.every((w) => text(m).includes(w))) : models
   const asked = FACETS.filter((f) => query.facets[f]?.length)
-  const passes = (m: LibraryModel, facet: Facet) => valuesOf(m, facet).some((v) => query.facets[facet]!.includes(v))
+  const passes = (m: LibraryModel, facet: Facet) => values(m, facet).some((v) => query.facets[facet]!.includes(v))
   const matching = found.filter((m) => asked.every((f) => passes(m, f)))
 
   const facets = Object.fromEntries(
@@ -219,7 +229,7 @@ export function queryModels(models: LibraryModel[], query: ModelSearch, folders:
       const counts: Record<string, number> = {}
       for (const m of found) {
         if (!asked.every((f) => f === facet || passes(m, f))) continue
-        for (const value of valuesOf(m, facet)) counts[value] = (counts[value] ?? 0) + 1
+        for (const value of values(m, facet)) counts[value] = (counts[value] ?? 0) + 1
       }
       return [facet, counts]
     }),

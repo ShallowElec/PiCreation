@@ -328,11 +328,11 @@ export interface MissingPart {
 }
 
 /**
- * The platforms' models the 模型库 lists: those of each platform the person has a key for that it did not refuse,
- * which have no file.
+ * The platforms' models the 模型库 lists: those of each platform the person has a key for, which have no file. One the
+ * platform refused stays, so its models say 需密钥 where the key is to be changed rather than leave the library.
  */
 export function listedCloudModels(info: Pick<BackendInfo, 'backends' | 'models'>): BackendModel[] {
-  const keyed = new Set(info.backends.filter((b) => b.cloud && b.ready && !b.missing && b.key?.state !== 'invalid').map((b) => b.id))
+  const keyed = new Set(info.backends.filter((b) => b.cloud && b.ready && !b.missing).map((b) => b.id))
   return info.models.filter((m) => m.file === undefined && keyed.has(m.backend))
 }
 

@@ -5,7 +5,7 @@
  * 「·」, and never restyle them locally.
  */
 import { createContext, useContext, type ReactNode } from 'react'
-import { Download, Eye, Machine, Monitor, Off, People } from '../icons'
+import { Download, Engine, Eye, Key, Machine, Monitor, Off, People, Unlink } from '../icons'
 
 /** The meaning a label's colour carries. `accent` is the star's own light: what is chosen or the app's own. */
 export type Tone = 'neutral' | 'ok' | 'warn' | 'danger' | 'info' | 'video' | 'accent'
@@ -149,9 +149,12 @@ export const StateBadge = ({ state, why, icon }: { state: Blocked; why: string; 
  * `admin`, it changes the machine, and the page's token may not; `server`, in a desktop window on a server, what it
  * acts on is on the server and not on this computer; `owner`, it is another person's project shared with this one;
  * `viewer`, that project is shared to be looked at only; `off`, a setting it hangs on is turned off, which `why` names;
- * `unsupported`, this machine cannot run it, and `uninstalled`, what it needs is not installed, each saying why in `why`.
+ * `unsupported`, this machine cannot run it, `uninstalled`, what it needs is not installed, `stopped`, that is not
+ * running, `key`, a platform it needs has no key it takes, and `disconnected`, that platform was not reached, each
+ * saying why in `why`.
  */
-export type UnavailableReason = 'desktop' | 'admin' | 'server' | 'owner' | 'viewer' | 'off' | 'unsupported' | 'uninstalled'
+export type UnavailableReason =
+  'desktop' | 'admin' | 'server' | 'owner' | 'viewer' | 'off' | 'unsupported' | 'uninstalled' | 'stopped' | 'key' | 'disconnected'
 
 /**
  * Whether the page is on a server (`session().server`), whose machine its administrator manages; elsewhere the machine
@@ -172,6 +175,9 @@ const UNAVAILABLE: Record<
   off: { marked: () => ({ state: 'off' }), Badge: Off },
   unsupported: { marked: () => ({ state: 'unsupported' }), Badge: Machine },
   uninstalled: { marked: () => ({ state: 'uninstalled' }), Badge: Download },
+  stopped: { marked: () => ({ state: 'stopped' }), Badge: Engine },
+  key: { marked: () => ({ state: 'key' }), Badge: Key },
+  disconnected: { marked: () => ({ state: 'disconnected' }), Badge: Unlink },
 }
 
 /**

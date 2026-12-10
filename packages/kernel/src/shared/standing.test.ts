@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { BackendInfo, BackendSummary, EnvInfo, KeyCheck } from './api'
-import { newPictureRecipe, placeBlocker, unreached } from './standing'
+import type { LibraryModel } from './models'
+import { modelStanding, newPictureRecipe, placeBlocker, unreached } from './standing'
 
 const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
 
@@ -28,6 +29,38 @@ it.each<[string, Partial<BackendSummary>, Pick<EnvInfo, 'plugin' | 'state'>[], s
 ])('a model on %s stands as its engine or platform does', (_, backend, envs, state, away) => {
   const info = offeredBy(backend)
   expect({ state: placeBlocker(info, envs, 'm', 'b')?.state, away: !!unreached(info, 'b') }).toEqual({ state, away })
+})
+
+it('a file no installed engine runs offers first the engine with a build recommended for this machine, as without NVIDIA', () => {
+  const engine = (id: string, name: string, recommended: boolean): BackendSummary => ({
+    id,
+    name,
+    plugin: id,
+    ready: false,
+    offers,
+    library: { items: [{ id: `${id}-build`, kind: 'engine', name, state: 'available', ...(recommended ? { recommended } : {}) }] },
+  })
+  const lora: LibraryModel = {
+    id: 'sha256:aa',
+    name: 'tiny-lora',
+    kind: 'lora',
+    state: 'ready',
+    source: 'imported',
+    locations: ['/models/tiny-lora.safetensors'],
+    machines: [{ machine: null, present: true }],
+    size: 10,
+    runsOn: ['diffusers', 'sdcpp'],
+    capabilities: [],
+    favourite: false,
+  }
+  // Diffusers builds a Python environment, which no build of its own is recommended over.
+  const info = { backends: [engine('diffusers', 'Diffusers 本地引擎', false), engine('sdcpp', 'stable-diffusion.cpp', true)] }
+  const { state, why, at } = modelStanding(lora, info, [{ plugin: 'diffusers', state: 'absent' }])
+  expect({ state, why, at: at?.id }).toEqual({
+    state: 'uninstalled',
+    why: '需要「stable-diffusion.cpp」或「Diffusers 本地引擎」引擎',
+    at: 'sdcpp',
+  })
 })
 
 describe('newPictureRecipe', () => {
