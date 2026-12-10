@@ -4,7 +4,7 @@
  * it is, the seed included, so the grid shows what the axes change and nothing else.
  */
 import type { CheckResult, Cost } from '@picreation/plugin-api'
-import { canMake, fitChange, modelBlocker, recipeSchema, sumCosts, type Offering, type Recipe, type Role } from './image'
+import { canMake, fitChange, levelOf, modelBlocker, recipeSchema, sumCosts, type Offering, type Recipe, type Role } from './image'
 
 /** What an axis changes from cell to cell. */
 export type Axis =
@@ -16,6 +16,8 @@ export type Axis =
   /** Every `search` in the description replaced by each value in turn, as A1111's Prompt S/R does. */
   | { kind: 'prompt'; search: string; values: string[] }
   | { kind: 'sampler'; values: string[] }
+  /** 质量 levels by name (QUALITY_LEVELS), each cell at its model's tier of that level. */
+  | { kind: 'quality'; values: string[] }
 
 export type AxisKind = Axis['kind']
 
@@ -28,6 +30,7 @@ export const axisName: Record<AxisKind, string> = {
   lora: 'LoRA',
   prompt: '提示词',
   sampler: '采样器',
+  quality: '质量',
 }
 
 export interface Cell {
@@ -102,12 +105,13 @@ function valueName(axis: Axis, i: number): string {
       return `${axis.name} ${axis.values[i]}`
     case 'prompt':
     case 'sampler':
+    case 'quality':
       return axis.values[i] ?? ''
   }
 }
 
-/** `recipe` with the `i`th value of `axis`. */
-function apply(recipe: Recipe, axis: Axis, i: number): Recipe {
+/** `recipe` with the `i`th value of `axis`, its model's tiers looked up in `catalog`. */
+function apply(recipe: Recipe, axis: Axis, i: number, catalog: Offering): Recipe {
   switch (axis.kind) {
     case 'seed':
     case 'cfg':
@@ -126,6 +130,10 @@ function apply(recipe: Recipe, axis: Axis, i: number): Recipe {
       return { ...recipe, prompt: recipe.prompt.split(axis.search).join(axis.values[i] ?? '') }
     case 'sampler':
       return { ...recipe, sampler: axis.values[i] ?? recipe.sampler }
+    case 'quality': {
+      const tier = catalog.models.find((m) => m.id === recipe.model)?.tiers.find((t) => levelOf(t) === axis.values[i])
+      return tier ? { ...recipe, tier } : recipe
+    }
   }
 }
 
@@ -156,6 +164,8 @@ function unfit(fitted: Recipe, axis: Axis, i: number, catalog: Offering): string
       return fitted.sampler === axis.values[i] ? null : `${name} 没有采样器「${axis.values[i]}」`
     case 'lora':
       return fitted.loras.some((l) => l.id === axis.id) ? null : `${axis.name} 不适用于这个模型`
+    case 'quality':
+      return levelOf(fitted.tier) === axis.values[i] ? null : `${name} 没有质量「${axis.values[i]}」`
     case 'seed':
     case 'cfg':
     case 'model':
@@ -203,9 +213,11 @@ export function sweep(recipe: Recipe, axes: Axis[], catalog: Offering, roles: re
   for (let row = 0; row < rows; row++) {
     for (let col = 0; col < cols; col++) {
       const placed = kept.map((axis, n) => ({ axis, i: n === 0 ? col : row }))
+      // A 质量 is a tier of the cell's model, so it goes on after a model axis has set that model, whichever runs across.
+      const order = [...placed].sort((a, b) => Number(a.axis.kind === 'quality') - Number(b.axis.kind === 'quality'))
       const fitted = fitChange(
         base,
-        placed.reduce((r, { axis, i }) => apply(r, axis, i), base),
+        order.reduce((r, { axis, i }) => apply(r, axis, i, catalog), base),
         catalog,
       )
       for (const { axis, i } of placed) {

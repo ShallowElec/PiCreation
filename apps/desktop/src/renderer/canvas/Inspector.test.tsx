@@ -860,6 +860,32 @@ it('参数网格’s model menu lists each model once, however many places offer
   })
 })
 
+it('参数网格’s 质量 axis greys the levels the picture’s model does not have, says why, and a click does not add one', async () => {
+  const info = {
+    models: [{ id: 'base', name: 'MOSS-Image Base', tiers: ['reference', 'high'], capabilities: ['text-to-image'], backend: 'a' }],
+    backends: [{ id: 'a', name: '本机', ready: true, offers }],
+    runsOn: {},
+  } as unknown as BackendInfo
+  const recipe = made({ model: 'base', tier: 'high' })
+  const store = storeWith([picture('n1', recipe)], [], info)
+  const page = mount(<SweepFields store={store} id="n1" recipe={recipe} backend={info} roles={[]} create={none} />)
+  await page.settle()
+  await page.click('CFG')
+  await page.click('质量')
+  await page.click('1 个质量')
+  await page.click('极速不支持+')
+  const rows = page
+    .tagged('button')
+    .flatMap((b) => (b.role === 'menuitemcheckbox' ? [[String(b['aria-checked']), b['aria-disabled'] ?? '', b['data-tip'] ?? '']] : []))
+  const why = '不支持：MOSS-Image Base 没有这个质量'
+  expect(rows).toEqual([
+    ['false', 'true', why],
+    ['false', 'true', why],
+    ['true', '', ''],
+    ['false', '', ''],
+  ])
+})
+
 /** Model `m` of backend 本机, which offers it the LoRAs `loras`. */
 const offering = (loras: { id: string; name: string }[]) =>
   ({ ...three, backends: [{ id: 'a', name: '本机', ready: true, offers: { ...offers, loras } }] }) as unknown as BackendInfo
