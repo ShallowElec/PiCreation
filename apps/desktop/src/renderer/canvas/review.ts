@@ -158,10 +158,16 @@ export function like(r: Review, stacks: Stacks): { item: ReviewItem; liked: bool
   return r.leaving || !item ? null : { item, liked: !liked(stacks, item) }
 }
 
+/** The shown result when picking it would change something: not once flying back, nor the one its picture shows. */
+export function pickable(r: Review, stacks: Stacks): ReviewItem | null {
+  const item = currentOf(r, stacks)
+  return r.leaving || !item || stacks(item.node)?.current === item.result ? null : item
+}
+
 /** The shown result to make its picture's current one, and review flying back. */
 export function pick(r: Review, stacks: Stacks): { item: ReviewItem; review: Review } | null {
-  const item = currentOf(r, stacks)
-  return r.leaving || !item ? null : { item, review: leave(r) }
+  const item = pickable(r, stacks)
+  return item && { item, review: leave(r) }
 }
 
 export const leave = (r: Review): Review => ({ ...r, leaving: true })
