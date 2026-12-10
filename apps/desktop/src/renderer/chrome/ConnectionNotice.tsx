@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { backToLocal } from '../shell'
+import { signOut } from '../shell'
 
 /**
  * The page's link to its kernel when it is not whole, at the top of the page: lost while the page tries again, with
@@ -50,24 +50,33 @@ export const ProjectClosed = ({ reason }: { reason: string }) => (
 )
 
 /**
- * The page once its device was signed out, as by removing it in 我的设备. In a browser the root is where a device signs
- * in: a server's asks for an invite or a code from another device, a desktop's kernel for a pairing code. A desktop
- * window on a server goes back to 本机 instead: it sends the server's token, now revoked, with every request, so no
- * sign-in at the server's root would let it back.
+ * The page once its device was signed out, as by removing it in 我的设备 or the owner removing it in 成员. A browser on
+ * a server (`server`) pairs again at the gateway's join page, from a device of the person's still signed in; one on a
+ * desktop's kernel signs in at the root, which asks for a pairing code. A desktop window on a server goes back to 本机
+ * instead, forgetting the server as 移除 does: it sends the server's token, now revoked, with every request, so no
+ * sign-in at the server would let it back, and kept in 服务器 the server would only show this again.
  */
-export function SignedOut() {
-  const back = backToLocal
-  return (
-    <PageGone reason="此设备已退出登录">
-      {back ? (
-        <button type="button" className="pill primary" onClick={() => void back()}>
+export function SignedOut({ server }: { server: boolean }) {
+  const leave = signOut
+  if (leave)
+    return (
+      <PageGone reason="此设备已被移除">
+        <button type="button" className="pill primary" onClick={() => void leave()}>
           回到本机
         </button>
-      ) : (
-        <a className="pill primary" href="/">
-          重新登录
-        </a>
-      )}
+      </PageGone>
+    )
+  return server ? (
+    <PageGone reason="此设备已被移除">
+      <a className="pill primary" href="/join">
+        重新配对
+      </a>
+    </PageGone>
+  ) : (
+    <PageGone reason="此设备已退出登录">
+      <a className="pill primary" href="/">
+        重新登录
+      </a>
     </PageGone>
   )
 }

@@ -29,6 +29,9 @@ export const servers: Servers | undefined = shell?.servers
 /** In a desktop window on a server, the way back to 本机: all of the servers that window reaches. */
 export const backToLocal = serverShell?.backToLocal
 
+/** In a desktop window on a server, signing this desktop out there, which also forgets the server and goes back to 本机. */
+export const signOut = serverShell?.signOut
+
 /**
  * Asks for a file or a folder on the kernel's machine; null when the user cancels. `machine` is for a field of the
  * machine's, not the person's own, which on a server is on the machine its worker runs on (`FileBrowser`).

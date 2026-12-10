@@ -151,6 +151,7 @@ const CODE_TRIES = 10
 const CODE_WINDOW_MS = 60_000
 
 const NO_DEVICE = '还没有登录：打开服务器所有者发来的邀请链接，用邀请码登录。'
+const REMOVED = '在已经登录的设备上生成配对码，即可重新配对。'
 const NO_INVITE = '这个邀请不存在、已用过或已失效：请向服务器所有者重新获取。'
 const WRONG_CODE = '邀请码不对：核对邀请里的 6 位数字。'
 const VOIDED = '邀请码错误次数过多，邀请已失效：请向服务器所有者重新获取。'
@@ -388,14 +389,27 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       })
     }
 
+    /** The device token `req` carries, if any: a program's as a bearer, a browser's in its cookie. */
+    const tokenOf = (req: IncomingMessage): string | undefined =>
+      // A token is all base64url, written into the cookie as it is.
+      req.headers.authorization?.match(/^Bearer (.+)$/)?.[1] ?? cookieOf(req.headers.cookie, cookieName)
+
+    /**
+     * Turns away a request no device signs in, `link` the way on for one that never had a device. One still carrying a
+     * token had a device the server signed out since, removed by its person or the owner: an invite would not be what
+     * it needs, but pairing again from a device of theirs that is still signed in.
+     */
+    const notSignedIn = (req: IncomingMessage, res: ServerResponse, link?: { href: string; text: string }) =>
+      tokenOf(req) === undefined
+        ? turnAway(req, res, 'unauthorized', NO_DEVICE, link)
+        : turnAway(req, res, 'unauthorized', REMOVED, { href: '/join', text: '重新配对' }, '此设备已被移除')
+
     /**
      * The signed-in device that made `req`, and its account; null without one, for a disabled account's, and for a
      * browser extension's, whose token reaches its sites calls alone (`sitesCall`).
      */
     const signedIn = (req: IncomingMessage): Caller | null => {
-      const bearer = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1]
-      // A token is all base64url, written into the cookie as it is.
-      const token = bearer ?? cookieOf(req.headers.cookie, cookieName)
+      const token = tokenOf(req)
       const device = token === undefined ? null : devices.verify(token, addressOf(req))
       const account = device && accounts.get(device.account)
       return device && device.kind !== 'extension' && account && !account.disabled ? { device, account } : null
@@ -757,13 +771,13 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       }
       if (safe && pathname === '/') {
         const who = signedIn(req)
-        if (!who) return turnAway(req, res, 'unauthorized', NO_DEVICE, { href: '/join', text: '我已有账号' })
+        if (!who) return notSignedIn(req, res, { href: '/join', text: '我已有账号' })
         return home(res, who.account)
       }
       const call = /^\/gateway\/rpc\/([^/]+)$/.exec(pathname)?.[1]
       if ((call !== undefined && req.method === 'POST') || (safe && pathname === '/gateway/events')) {
         const who = signedIn(req)
-        if (!who) return turnAway(req, res, 'unauthorized', NO_DEVICE)
+        if (!who) return notSignedIn(req, res)
         if (call !== undefined) return gatewayCall(call, req, res, who, handlers)
         track(res, who.device.id)
         return streams.open(res, who)
@@ -771,13 +785,13 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       const [, upload, part] = /^\/uploads\/([0-9a-f]{32})(?:\/(\d{1,2}))?$/.exec(pathname) ?? []
       if (upload !== undefined) {
         const who = signedIn(req)
-        if (!who) return turnAway(req, res, 'unauthorized', NO_DEVICE)
+        if (!who) return notSignedIn(req, res)
         return uploadPart(req, res, url, who, upload, part)
       }
       const [, project, rest] = /^\/p\/([0-9a-f]{16})(\/.*)?$/.exec(pathname) ?? []
       if (project !== undefined) {
         const who = signedIn(req)
-        if (!who) return turnAway(req, res, 'unauthorized', NO_DEVICE)
+        if (!who) return notSignedIn(req, res)
         return toProject(req, res, url, project, rest ?? '', who)
       }
       turnAway(req, res, 'not-found', '没有这个页面')

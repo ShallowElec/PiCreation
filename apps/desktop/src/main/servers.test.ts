@@ -217,3 +217,18 @@ it('tells why once the tunnel of the server the window shows closes for good', a
     vi.useRealTimers()
   }
 })
+
+it.each([
+  ['told', { '/gateway/rpc/devices.remove': 'null' }, true],
+  ['not reached', {}, false],
+])(
+  'signing out of the server the window was on, after it left, forgets the server and closes its tunnel, the server %s',
+  async (_, served, told) => {
+    const { servers, id, open } = await sshServer()
+    await servers.choose(id)
+    await servers.choose(null)
+    net.served = served
+    expect(await servers.remove(id)).toBe(told)
+    expect([servers.list.get(id), servers.list.current, [...open]]).toEqual([undefined, undefined, []])
+  },
+)

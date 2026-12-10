@@ -150,10 +150,15 @@ export interface ServerShell {
   /** Drags the picture `prefetch` fetched out of the window; called as `Shell.dragOut` is. */
   dragOut(path: string): Promise<void>
   /**
-   * Moves the window back to 本机, which the next start opens too. It is all a server's page reaches of the servers:
-   * which others there are, and who the user is on them, is none of its business.
+   * Moves the window back to 本机, which the next start opens too. With `signOut`, it is all a server's page reaches of
+   * the servers: which others there are, and who the user is on them, is none of its business.
    */
   backToLocal(): Promise<void>
+  /**
+   * Signs this desktop out at the server the window shows and forgets the server, as 移除 in the 服务器 place does, and
+   * moves the window back to 本机. Kept in the list, the server would hold a token it has revoked, which signs in nowhere.
+   */
+  signOut(): Promise<void>
 }
 
 export interface Shell {
@@ -260,4 +265,5 @@ export const shellChannels = {
   prefetch: 'server:prefetch',
   dragOutFetched: 'server:drag-out',
   backToLocal: 'server:back-to-local',
+  signOut: 'server:sign-out',
 } as const

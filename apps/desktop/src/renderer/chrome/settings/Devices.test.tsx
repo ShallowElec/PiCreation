@@ -81,10 +81,10 @@ it('shows a device signed out while the stream was down once it reopens', async 
   expect(page.text()).not.toContain('平板')
 })
 
-it('removing this page’s own device in a desktop window on a server goes back to 本机, not to the server’s root', async () => {
-  const backToLocal = vi.fn(() => Promise.resolve())
+it('removing this page’s own device in a desktop window on a server signs out through the shell, which also forgets the server, and only there', async () => {
+  const signOut = vi.fn(() => Promise.resolve())
   vi.resetModules()
-  vi.stubGlobal('window', { HTMLIFrameElement: class {}, picreationShell: { kernel: 'server', backToLocal } })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, picreationShell: { kernel: 'server', signOut } })
   const [{ mount: mountOn }, { gateway: on }, { Devices: Listed }] = await Promise.all([
     import('../../fakeDom'),
     import('../../gateway'),
@@ -92,12 +92,11 @@ it('removing this page’s own device in a desktop window on a server goes back 
   ])
   vi.mocked(location.assign).mockClear()
   vi.spyOn(on, 'devices.list').mockResolvedValue([device('d1', '笔记本', { current: true, kind: 'desktop' })])
-  vi.spyOn(on, 'devices.remove').mockResolvedValue(undefined)
+  const remove = vi.spyOn(on, 'devices.remove').mockResolvedValue(undefined)
   const page = mountOn(<Listed />)
   await page.settle()
   await page.click('移除')
   await page.click('确认移除')
   await page.settle()
-  expect(backToLocal).toHaveBeenCalledOnce()
-  expect(location.assign).not.toHaveBeenCalled()
+  expect([signOut.mock.calls.length, remove.mock.calls.length, vi.mocked(location.assign).mock.calls.length]).toEqual([1, 0, 0])
 })
