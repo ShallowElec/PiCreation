@@ -393,8 +393,8 @@ const othersIn = (cells: Cell[], recipe: Recipe): act.ModelPick[] =>
  * until each cell's model has its check, rather than a figure that leaves some out), each a fact of its own; how many
  * models cannot run here (`stop`) or are refused by their check, and cells their model cannot make as named
  * (`blocked`), as 缺 N 项 with each one's reason in its tip; and in a line, whose cells cannot be made and which values
- * it leaves out. It is bad only when none of them can run: a grid that some can run is still worth making whole, its
- * shape the comparison, its other cells left to run once fixed.
+ * it leaves out. It is bad only when none of them can run: a grid that some can run is still worth making, its shape
+ * the comparison, a cell its model cannot make an empty place in it, and one that cannot run here left to run once fixed.
  */
 function summary(
   { cells, skipped }: { cells: Cell[]; skipped: string[] },

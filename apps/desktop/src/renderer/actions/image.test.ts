@@ -177,7 +177,13 @@ it('a sweep’s cells lie a card’s whole footprint apart, and its frame holds 
   }).toEqual({ across: true, down: true, framed: true })
 })
 
-it('a sweep adds a blocked cell where its grid puts it, but starts only the others', async () => {
+it('a sweep makes no picture of a blocked cell, so nothing can run it, and keeps its place in the frame', async () => {
+  const [whole] = (await sweep2x2()).nodes
   const { nodes, run } = await sweep2x2('b 没有质量「最高」')
-  expect({ cells: nodes.length - 1, started: run.mock.calls.at(-1)?.[0] }).toEqual({ cells: 4, started: ['c0', 'c1', 'c2'] })
+  const [frame, ...pictures] = nodes
+  expect({
+    cells: pictures.length,
+    started: run.mock.calls.at(-1)?.[0],
+    frame: frame && { ...frame.position, ...frame.params },
+  }).toEqual({ cells: 3, started: ['c0', 'c1', 'c2'], frame: whole && { ...whole.position, ...whole.params } })
 })
