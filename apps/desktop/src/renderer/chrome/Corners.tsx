@@ -25,6 +25,7 @@ import { visibleAsks } from '../ask/asks'
 import { AskCard } from '../ask/AskCard'
 import { toWorld } from '../canvas/camera'
 import { Mount } from '../canvas/Mount'
+import { waiting } from '../canvas/RecipeBar'
 import { type Navigation } from '../canvas/navigation'
 import { useView, type View } from '../canvas/view'
 import { CANVAS, PLACE_NAMES, placeAt, reopen, type Away } from '../places/places'
@@ -526,18 +527,20 @@ function QueuePanel({ store, close }: { store: Store; close: () => void }) {
       {list.length === 0 && <p className="quiet">队列为空</p>}
       {list.map((r) => {
         const p = readImage(doc.nodes[r.node])
+        const count = p?.recipe?.count ?? 1
         const text =
-          r.state === 'running'
-            ? `${r.phase ?? '生成中'} ${Math.round(r.progress * 100)}%`
-            : r.state === 'queued'
-              ? '排队中'
-              : `失败：${r.message}`
+          r.state === 'failed'
+            ? `失败：${r.message}`
+            : r.state === 'running' && !waiting(r)
+              ? `${r.phase ?? '生成中'} ${Math.round(r.progress * 100)}%`
+              : '排队中'
         return (
           <div key={r.node} className="run">
             <button className="link" onClick={() => show(r.node)}>
               {p?.name ?? '?'}
             </button>
             <span className={r.state === 'failed' ? 'run-state bad' : 'run-state quiet'}>
+              {count > 1 && <Chip tip={`数量 ${count}`}>×{count}</Chip>}
               {text}
               {r.state !== 'failed' && r.cost && <Chip tone="warn">约 {money(r.cost)}</Chip>}
             </span>
@@ -549,7 +552,7 @@ function QueuePanel({ store, close }: { store: Store; close: () => void }) {
                 <button onClick={() => void api.cancel(r.node).catch(act.failed)}>{r.state === 'failed' ? '移除' : '取消'}</button>
               </span>
             )}
-            {r.state === 'running' && <Meter value={r.progress} progress />}
+            {r.state === 'running' && !waiting(r) && <Meter value={r.progress} progress />}
           </div>
         )
       })}

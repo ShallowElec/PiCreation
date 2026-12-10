@@ -313,20 +313,62 @@ it.each<[string, Scope[], string[]]>([
 })
 
 it.each([
-  [300, [''], ['card2d-row', 'card2d-row tight']],
-  [320, [''], ['card2d-row', 'card2d-row']],
-  [459, [''], ['card2d-row', 'card2d-row']],
-  [460, [''], ['card2d-row']],
-  [320, ['fast', 'high'], ['card2d-row', 'card2d-row tight']],
-  [350, ['fast', 'high'], ['card2d-row', 'card2d-row']],
-  [505, ['fast', 'high'], ['card2d-row', 'card2d-row']],
-  [506, ['fast', 'high'], ['card2d-row']],
+  [273, [''], ['card2d-row', 'card2d-row tight']],
+  [280, [''], ['card2d-row', 'card2d-row']],
+  [435, [''], ['card2d-row', 'card2d-row']],
+  [436, [''], ['card2d-row']],
+  [325, ['fast', 'high'], ['card2d-row', 'card2d-row tight']],
+  [326, ['fast', 'high'], ['card2d-row', 'card2d-row']],
+  [481, ['fast', 'high'], ['card2d-row', 'card2d-row']],
+  [482, ['fast', 'high'], ['card2d-row']],
 ])('a card %i px wide, of a model with tiers %j, lays its controls out in the rows %j', async (w, tiers, rows) => {
   const info = { ...backend, models: [{ ...backend.models[0], tiers }] }
   const page = mount(soloCard(storeWith(picture({ size: w }), [], undefined, info), { rect: { x: 0, y: 0, w, h: 240 } }))
   await page.settle()
   expect(page.tagged('div').flatMap((a) => (a.class?.startsWith('card2d-row') ? [a.class] : []))).toEqual(rows)
 })
+
+it.each([
+  [240, 'card2d-row tight', false],
+  [300, 'card2d-row tight', true],
+  [320, 'card2d-row tight', true],
+  [400, 'card2d-row', true],
+])(
+  'a card %i px wide whose run button says 重新生成 2 张 and an estimate keeps the estimate only where both fit: %s, ⚙ %s',
+  async (w, row, gear) => {
+    vi.useFakeTimers()
+    vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 20 })
+    const page = mount(soloCard(storeWith(picture({ size: w, recipe: { ...recipe, count: 2 } })), { rect: { x: 0, y: 0, w, h: 240 } }))
+    await page.settle(() => vi.advanceTimersByTime(400))
+    vi.useRealTimers()
+    const rows = page.tagged('div').flatMap((a) => (a.class?.startsWith('card2d-row') ? [a.class] : []))
+    expect({
+      estimate: page.text().includes('约 40 秒'),
+      row: rows.at(-1),
+      gear: page.said().some((b) => b.startsWith('参数面板')),
+    }).toEqual({
+      estimate: true,
+      row,
+      gear,
+    })
+  },
+)
+
+it.each([
+  [380, ['card2d-row tight'], false],
+  [400, ['card2d-row tight'], true],
+  [420, ['card2d-row'], true],
+])(
+  'a card %i px wide, in one row, that lacks its model fits 缺 1 项 by closing the row, then by leaving out ⚙: %j, ⚙ %s',
+  async (w, rows, gear) => {
+    const page = mount(soloCard(storeWith(picture({ size: w, recipe: { ...recipe, model: 'gone' } })), { rect: { x: 0, y: 0, w, h: 240 } }))
+    await page.settle()
+    expect({
+      rows: page.tagged('div').flatMap((a) => (a.class?.startsWith('card2d-row') ? [a.class] : [])),
+      gear: page.said().some((b) => b.startsWith('参数面板')),
+    }).toEqual({ rows, gear })
+  },
+)
 
 it('a card’s controls show their tips in the app’s style, none in the browser’s', async () => {
   const page = mount(soloCard(storeWith()))

@@ -225,10 +225,18 @@ const SWEEP_GAP = 40
 
 /**
  * Makes a sweep of picture `id`: a frame named `title` beside it, holding a picture for each cell at its row and
- * column, each with the source's inputs, added as one undo step and started. The budget weighs all the cells before any
- * is added, so a sweep declined adds nothing. Returns the frame and its box, or null when nothing was made.
+ * column, each with the source's inputs, added as one undo step. Only the cells whose recipe `runs` here start, as the
+ * canvas tells (`recipeStop`): the kernel would fail the others, and each keeps its card's way to what it lacks instead.
+ * The budget weighs those before any cell is added, so a sweep declined adds nothing. Returns the frame and its box, or
+ * null when nothing was made.
  */
-export async function createSweep(store: Store, id: string, cells: Cell[], title: string): Promise<{ frame: string; box: Rect } | null> {
+export async function createSweep(
+  store: Store,
+  id: string,
+  cells: Cell[],
+  title: string,
+  runs: (recipe: Recipe) => boolean,
+): Promise<{ frame: string; box: Rect } | null> {
   await store.caughtUp()
   const { doc } = store.state
   const node = doc.nodes[id]
@@ -247,7 +255,10 @@ export async function createSweep(store: Store, id: string, cells: Cell[], title
     return f ? [frameBox(n, f)] : []
   })
   const at = besides(nodeRect(node, p), { w, h }, [...allRects(store), ...frames])
-  const granted = await started([], { planned: cells.map((c) => ({ on: id, recipe: c.recipe })) })
+  // Told before the cells are added, so that the budget weighs only what starts.
+  const going = cells.map((c) => runs(c.recipe))
+  const planned = cells.filter((_, i) => going[i]).map((c) => ({ on: id, recipe: c.recipe }))
+  const granted = planned.length ? await started([], { planned }) : {}
   if (!granted) return null
   const frame: FrameParams = { name: title, w, h, collapsed: false }
   const pictures = cells.map((c, i) => {
@@ -270,6 +281,7 @@ export async function createSweep(store: Store, id: string, cells: Cell[], title
   if (!outcome.ok) return null
   const [made, ...ids] = (outcome.result as { ids: string[] }).ids
   if (!made) return null
-  await started(ids, granted.grant ? { grant: granted.grant } : undefined)
+  const starts = ids.filter((_, i) => going[i])
+  if (starts.length) await started(starts, granted.grant ? { grant: granted.grant } : undefined)
   return { frame: made, box: { ...at, w, h } }
 }

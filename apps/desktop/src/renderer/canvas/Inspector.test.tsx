@@ -274,7 +274,8 @@ it('the run button of a picture in its focus view opens 运行于 in the inspect
 })
 
 it('folding the inspector leaves a tab on the edge, and the card’s ⚙ opens it again', async () => {
-  const { page } = selectedCard()
+  // A model offered here, so no 缺 1 项 beside the run button takes the room of ⚙.
+  const { page } = selectedCard(offered)
   await page.settle()
   await page.click(page.said().find((b) => b.startsWith('收起参数面板')) ?? '')
   const folded = { panel: page.tagged('aside').length, tab: page.said().some((b) => b.startsWith('展开参数面板')) }
@@ -490,6 +491,20 @@ it.each<[string, () => Store, string, { ran: string[]; menu: boolean; chosen: st
     chosen: store.state.choosingPlace,
     selected: select.mock.calls,
   }).toEqual(outcome)
+})
+
+it.each([
+  ['videos in 段', 'video', '生成 1/7 段'],
+  ['pictures and videos together in 项', 'image', '生成 1/7 项'],
+] as const)('全部生成 counts %s', async (_, others, label) => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  // One video that can run, and six that lack their model.
+  const gone = made({ model: 'old', output: others, refs: [{ kind: 'model', name: 'SDXL' }] })
+  const ids = ['v', 'a', 'b', 'c', 'd', 'e', 'f']
+  const store = storeWith([picture('v', made({ output: 'video' })), ...ids.slice(1).map((id) => picture(id, gone))], [], offered)
+  const page = mount(inspector(store, { kind: 'pictures', ids, label: '已选 7 张' }))
+  await page.settle()
+  expect(page.said()).toContain(label)
 })
 
 it.each<[string, BackendInfo, string, (store: Store) => unknown, unknown]>([
@@ -904,6 +919,36 @@ it('参数网格’s 质量 axis greys the levels the picture’s model does not
   ])
 })
 
+it('参数网格’s model menu greys a model whose platform has no key, says 需密钥, and a click does not add it', async () => {
+  const info = {
+    models: [
+      { id: 'm', name: 'SDXL', tiers: [''], capabilities: ['text-to-image'], backend: 'a' },
+      { id: 'pro', name: 'FLUX.2 [pro]', tiers: [''], capabilities: ['text-to-image'], backend: 'bfl' },
+    ],
+    backends: [
+      { id: 'a', name: '本机', ready: true, offers },
+      { id: 'bfl', name: 'Black Forest Labs', ready: true, cloud: true, missing: 'API 密钥', offers },
+    ],
+    runsOn: {},
+  } as unknown as BackendInfo
+  const recipe = made()
+  const page = mount(
+    <SweepFields store={storeWith([picture('n1', recipe)], [], info)} id="n1" recipe={recipe} backend={info} roles={[]} create={none} />,
+  )
+  await page.settle()
+  await page.click('CFG')
+  await page.click('模型')
+  await page.click('1 个模型')
+  await page.click(page.said().find((name) => name.startsWith('FLUX.2 [pro]')) ?? '')
+  const rows = page
+    .tagged('button')
+    .flatMap((b) => (b.role === 'menuitemcheckbox' ? [[String(b['aria-checked']), b['aria-disabled'] ?? '', b['data-tip'] ?? '']] : []))
+  expect(rows).toEqual([
+    ['true', '', ''],
+    ['false', 'true', '需密钥：「Black Forest Labs」未填写API 密钥'],
+  ])
+})
+
 /** Model `m` of backend 本机, which offers it the LoRAs `loras`. */
 const offering = (loras: { id: string; name: string }[]) =>
   ({ ...three, backends: [{ id: 'a', name: '本机', ready: true, offers: { ...offers, loras } }] }) as unknown as BackendInfo
@@ -1013,7 +1058,7 @@ it.each([
   await page.click('Flux+')
   await page.settle(() => vi.advanceTimersByTime(400))
   const grid = page.tagged('button').find((b) => b.class === 'chip' && !('aria-expanded' in b) && 'disabled' in b)
-  expect({ made: grid === undefined, says: page.text().includes('1 张无法生成') }).toEqual(outcome)
+  expect({ made: grid === undefined, says: page.text().includes('缺 1 项') }).toEqual(outcome)
 })
 
 it('a sweep of a video counts its cells in 段', async () => {
