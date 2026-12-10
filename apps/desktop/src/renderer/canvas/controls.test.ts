@@ -123,12 +123,11 @@ it('a chip that opens a menu ends in ⌄, and a static one has none', () => {
 it('of a menu’s choices, the picked one shows ✓ in a column the others keep empty, so their details line up', () => {
   const row = (picked: boolean) =>
     renderToStaticMarkup(
-      createElement(
-        MenuItem,
-        { picked, onPick: () => undefined },
-        '方形',
-        createElement('span', { className: 'quiet-inline' }, '1024×1024'),
-      ),
+      createElement(MenuItem, {
+        picked,
+        onPick: () => undefined,
+        children: ['方形', createElement('span', { key: 'size', className: 'quiet-inline' }, '1024×1024')],
+      }),
     )
   const picked = row(true)
   expect({
