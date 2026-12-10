@@ -283,16 +283,18 @@ export function useEditMode(m: EditMode) {
     if ((running || !editingNow) && store.state.tool === 'edit') store.set({ tool: 'select' })
   }, [store, running, editingNow])
 
-  // While a step that extends the picture's edges is chosen, the camera keeps the picture and its new border in sight:
-  // it glides back as the border grows, and in again when the step is left. A picture shown at another shape, as a
-  // crop's result is, is framed again, so it stays in the middle. Entering edit mode frames the picture itself
+  // While a step that extends the picture's edges is chosen with its tool in hand, the picture shows its input and the
+  // camera keeps the new border around it in sight: it glides back as the border grows, and in again when the step is
+  // left or its tool put down, when the picture shows the result, which has the border in it. A picture shown at another
+  // shape, as a crop's result is, is framed again, so it stays in the middle. Entering edit mode frames the picture itself
   // (enterEdit), so only a later change moves the camera; held up to compare, the picture flicks to its other side in
   // place, so the camera stays.
+  const inHand = useStore(store, (s) => s.tool === 'edit')
   const framed = useRef<string | null>(null)
   useEffect(() => {
     if (editing?.held) return
     const item = editing ? byId.get(editing.node) : undefined
-    const pad = editing && item ? padOf(item.p, editing.step, steps) : null
+    const pad = editing && item && inHand ? padOf(item.p, editing.step, steps) : null
     const border = pad && Object.values(pad).some((v) => v > 0) ? pad : null
     const key = editing ? JSON.stringify([editing.node, border, item?.rect.h ?? null]) : null
     const last = framed.current
@@ -302,7 +304,7 @@ export function useEditMode(m: EditMode) {
     const k = item.rect.w / item.frame.width
     const around = border && { left: border.left * k, top: border.top * k, right: border.right * k, bottom: border.bottom * k }
     view.glide(fitInto(item.rect, editArea(view.viewport), around ?? undefined), 420)
-  }, [editing, byId, steps, view])
+  }, [editing, byId, steps, view, inHand])
 
   /** A new picture beside `id`, with `id` as its reference. */
   const drawFrom = useCallback(
