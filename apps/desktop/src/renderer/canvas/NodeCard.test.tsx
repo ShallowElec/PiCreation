@@ -354,6 +354,22 @@ it.each([
   },
 )
 
+it.each([
+  [380, ['card2d-row tight'], false],
+  [400, ['card2d-row tight'], true],
+  [420, ['card2d-row'], true],
+])(
+  'a card %i px wide, in one row, that lacks its model fits 缺 1 项 by closing the row, then by leaving out ⚙: %j, ⚙ %s',
+  async (w, rows, gear) => {
+    const page = mount(soloCard(storeWith(picture({ size: w, recipe: { ...recipe, model: 'gone' } })), { rect: { x: 0, y: 0, w, h: 240 } }))
+    await page.settle()
+    expect({
+      rows: page.tagged('div').flatMap((a) => (a.class?.startsWith('card2d-row') ? [a.class] : [])),
+      gear: page.said().some((b) => b.startsWith('参数面板')),
+    }).toEqual({ rows, gear })
+  },
+)
+
 it('a card’s controls show their tips in the app’s style, none in the browser’s', async () => {
   const page = mount(soloCard(storeWith()))
   await page.settle()

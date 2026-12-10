@@ -549,10 +549,14 @@ export function ControlRow({
   const shown = runText ?? longest
   const first = [READS.model, placed && READS.place]
   const rest = [READS.count, tiered && READS.tier, READS.shape, READS.more]
+  // What the shown button leaves room for in a row of `parts`: all of it, all but its estimate (tight), or not ⚙ (bare).
+  const roomFor = (parts: (number | false)[]) =>
+    fits([...parts, runWidth(shown)], w) ? 'full' : fits([...parts, runWidth(shown, true)], w, TIGHT) ? 'tight' : 'bare'
   // The first row is laid out apart from the rest, so the second never borrows its leftover width.
-  if (fits([...first, ...rest, runWidth(longest)], w))
+  if (fits([...first, ...rest, runWidth(longest)], w)) {
+    const room = roomFor([...first, ...rest])
     return (
-      <div className={fits([...first, ...rest, runWidth(shown)], w) ? 'card2d-row' : 'card2d-row tight'}>
+      <div className={room === 'full' ? 'card2d-row' : 'card2d-row tight'}>
         {lock(
           <>
             {count}
@@ -561,11 +565,12 @@ export function ControlRow({
             {shape}
           </>,
         )}
-        {settings}
+        {room !== 'bare' && settings}
         {lock(run)}
       </div>
     )
-  const room = fits([...rest, runWidth(shown)], w) ? 'full' : fits([...rest, runWidth(shown, true)], w, TIGHT) ? 'tight' : 'bare'
+  }
+  const room = roomFor(rest)
   return (
     <>
       <div className="card2d-row">{lock(shared)}</div>
