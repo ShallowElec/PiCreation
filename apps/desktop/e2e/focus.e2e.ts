@@ -299,3 +299,45 @@ test('a video open in its focus view pauses and plays again from its own button'
     await app.close()
   }
 })
+
+/** Picture 海边, edited on its own with steps of kinds `kinds` added in that order, the last chosen. */
+async function editedWith(window: Page, kinds: string[]) {
+  await makePicture(window, [0.4, 0.3], '海边')
+  const picture = node(window, '海边')
+  await expect(picture.locator('.card2d-state')).toHaveCount(0)
+  await picture.locator('.card2d-title > svg').dblclick()
+  for (const name of kinds) {
+    await window.locator('.timeline .chip').click()
+    await window.getByRole('menuitemradio', { name }).click()
+  }
+}
+
+test('运行到这一步 on an unset 指令编辑 after a crop is greyed, saying what to set, though the crop alone could run', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await editedWith(window, ['裁剪与调整', '指令编辑'])
+    const runTo = inspectorOf(window).getByRole('button', { name: '运行到这一步' })
+    await expect(runTo).toHaveAttribute('aria-disabled', 'true')
+    await expect(runTo).toHaveAttribute('data-tip', /^待设置：/)
+  } finally {
+    await app.close()
+  }
+})
+
+test('in a 1024×640 window the chosen step’s status and 运行到这一步 stay inside the inspector, whose settings scroll', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1024, 640))
+    await expect.poll(() => window.evaluate(() => innerHeight)).toBe(640)
+    await editedWith(window, ['扩图'])
+    const panel = inspectorOf(window)
+    const foot = panel.locator('.step-foot')
+    await expect(foot.getByRole('button', { name: '运行到这一步' })).toBeVisible()
+    const [outer, inner] = [(await panel.boundingBox())!, (await foot.boundingBox())!]
+    expect(inner.y >= outer.y && inner.y + inner.height <= outer.y + outer.height).toBe(true)
+  } finally {
+    await app.close()
+  }
+})

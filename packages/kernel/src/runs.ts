@@ -7,7 +7,7 @@ import type { Cost } from '@picreation/plugin-api'
 import { z } from 'zod'
 import type { RunProgress as Progress } from './backend'
 import type { Fix } from './gpu/fixes'
-import type { RunKind, RunState } from './shared/api'
+import type { FailedStep, RunKind, RunState } from './shared/api'
 import type { Account } from './shared/calls/worker'
 import { KernelError } from './shared/rpc'
 
@@ -17,14 +17,19 @@ import { KernelError } from './shared/rpc'
  */
 export type Run = (signal: AbortSignal, progress: (progress: Progress) => void, preview: (png: Uint8Array) => void) => Promise<void>
 
-/** A run's failure with what the kernel can do about it (gpu/fixes.ts); the queue offers the fixes with the message. */
+/**
+ * A run's failure with what the kernel can do about it (gpu/fixes.ts), and for a run of edit steps, the step it stopped
+ * on; the queue offers the fixes with the message, and names the step.
+ */
 export class RunFailure extends Error {
   override name = 'RunFailure'
   readonly fixes: Fix[]
+  readonly step: FailedStep | undefined
 
-  constructor(message: string, fixes: Fix[]) {
+  constructor(message: string, fixes: Fix[], step?: FailedStep) {
     super(message)
     this.fixes = fixes
+    this.step = step
   }
 }
 
@@ -92,7 +97,7 @@ interface Running {
 export class RunQueue {
   readonly #hooks: RunHooks
   readonly #waiting: Job[] = []
-  readonly #failed = new Map<string, { kind: RunKind; message: string; seq: number; fixes: Fix[] }>()
+  readonly #failed = new Map<string, { kind: RunKind; message: string; seq: number; fixes: Fix[]; step?: FailedStep }>()
   /** The newest run queued for each node, kept once it ends. */
   readonly #latest = new Map<string, number>()
   readonly #listeners = new Set<() => void>()
@@ -120,8 +125,15 @@ export class RunQueue {
       })
     }
     for (const job of this.#waiting) states.push({ node: job.node, state: 'queued', ...(job.cost ? { cost: job.cost.cost } : {}) })
-    for (const [node, { kind, message, fixes }] of this.#failed)
-      states.push({ node, state: 'failed', kind, message, ...(fixes.length ? { fixes: fixes.map(shownFix) } : {}) })
+    for (const [node, { kind, message, fixes, step }] of this.#failed)
+      states.push({
+        node,
+        state: 'failed',
+        kind,
+        message,
+        ...(fixes.length ? { fixes: fixes.map(shownFix) } : {}),
+        ...(step ? { step } : {}),
+      })
     return states
   }
 
@@ -262,6 +274,7 @@ export class RunQueue {
             message: error instanceof Error ? error.message : String(error),
             seq: job.seq,
             fixes: error instanceof RunFailure ? error.fixes : [],
+            ...(error instanceof RunFailure && error.step ? { step: error.step } : {}),
           })
       })
       .finally(() => {

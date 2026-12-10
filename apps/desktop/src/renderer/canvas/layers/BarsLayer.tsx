@@ -37,9 +37,9 @@ export function BarsLayer({
       {draft && ghost && (
         <DraftCard store={store} draft={draft} rect={ghost} change={changeDraft} create={finishDraft} cancel={cancelDraft} />
       )}
-      {/* Only while in hand; held up to compare, the picture shows without it. */}
-      {editing && edited && editing.inHand && !editing.held && (
-        <EditTool store={store} id={editing.node} step={editing.step} rect={edited.rect} frame={edited.frame} />
+      {/* Held up to compare, the picture shows without it. */}
+      {editing && edited && !editing.held && (
+        <EditTool store={store} id={editing.node} step={editing.step} rect={edited.rect} frame={edited.frame} inHand={editing.inHand} />
       )}
       <Guides gestures={gestures} />
     </>

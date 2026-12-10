@@ -1,10 +1,12 @@
 import type { Contribution, Session } from '@picreation/kernel/shared/api'
+import type { Step } from '@picreation/kernel/shared/steps'
 import { IMAGE, nodeRect, readImage } from '@picreation/kernel/shared/image'
 import { act, useRef } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
+import { toScreen } from '../camera'
 import type { Picture } from '../layers/NodesLayer'
 import type { StepKinds } from '../EditLayer'
 import { focusState } from '../focus'
@@ -38,19 +40,20 @@ beforeEach(() => {
 })
 afterEach(() => vi.restoreAllMocks())
 
-const node = {
+const picture = {
   id: 'p',
   type: IMAGE,
   position: { x: 400, y: 300 },
   params: { name: '灯塔', recipe: null, results: [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 3 }], current: 0, size: 320 },
 }
 
-/** Picture `p` on the canvas, with the canvas's camera somewhere of its own; what its edit mode does. */
-function canvas(steps: StepKinds = new Map(), selected: { root: HTMLDivElement } | null = null) {
+/** Picture `p`, with edit steps `edits`, on the canvas, with the canvas's camera somewhere of its own; what its edit mode does. */
+function canvas(steps: StepKinds = new Map(), selected: { root: HTMLDivElement } | null = null, edits: Step[] = []) {
+  const node = { ...picture, params: { ...picture.params, steps: edits } }
   const p = readImage(node)
   if (!p) throw new Error('not a picture')
   const item: Picture = { node, p, rect: nodeRect(node, p), frame: undefined }
-  const items = new Map([['p', item]])
+  let items = new Map([['p', item]])
   const store = new Store(
     {
       runs: [],
@@ -85,14 +88,20 @@ function canvas(steps: StepKinds = new Map(), selected: { root: HTMLDivElement }
     })
     return null
   }
-  mount(<Probe />)
+  const page = mount(<Probe />)
   const modes = () => {
     if (!edit.current) throw new Error('not mounted')
     return edit.current
   }
   /** The focus view the canvas holds now, with `p` selected on its own. */
   const held = () => focusState(view.open?.node ?? null, state.current?.editing ?? null, 'p')
-  return { store, view, modes, held, editing: () => state.current?.editing ?? null }
+  /** The picture shown `h` high, as the result of a step that changes its shape is. */
+  const reshape = (h: number) => {
+    const frame = { asset: `${'b'.repeat(64)}.png`, width: 400, height: Math.round((400 * h) / item.rect.w) }
+    items = new Map([['p', { ...item, rect: { ...item.rect, h }, frame }]])
+    page.show(<Probe />)
+  }
+  return { store, view, modes, held, reshape, item, editing: () => state.current?.editing ?? null }
 }
 
 it.each([
@@ -219,4 +228,38 @@ it.each([
   const before = view.camera.x
   frames(21)
   expect(view.camera.x - before).toBe(dx)
+})
+
+it('a picture the editor shows at another shape, as a crop makes it, is framed again in the middle of the window', () => {
+  const { view, modes, reshape, item } = canvas()
+  act(() => void modes().enterEdit('p'))
+  frames(20)
+  const middle = () => toScreen(view.camera, { x: item.rect.x + item.rect.w / 2, y: item.rect.y + item.rect.h })
+  const entered = toScreen(view.camera, { x: item.rect.x + item.rect.w / 2, y: item.rect.y + item.rect.h / 2 })
+  reshape(item.rect.h * 2)
+  frames(20)
+  const reshaped = middle()
+  expect({ x: Math.round(reshaped.x), y: Math.round(reshaped.y) }).toEqual({ x: Math.round(entered.x), y: Math.round(entered.y) })
+})
+
+it('a picture padded on one side, shown as its result with the pad tool down, is framed again in the middle with no room for the border', () => {
+  const pad = {
+    plugin: 'test.steps',
+    id: 'pad',
+    enabled: true,
+    data: { version: 1, media: ['image'], needs: [], defaults: {}, settings: { pad: { type: 'pad' } } },
+  }
+  const step = { id: 's', on: true, kind: 'test.steps:pad', version: 1, settings: { pad: { left: 200, top: 0, right: 0, bottom: 0 } } }
+  const { store, view, modes, reshape, item } = canvas(new Map([['test.steps:pad', pad as unknown as Contribution<'editSteps'>]]), null, [
+    step,
+  ])
+  act(() => void modes().enterEdit('p', 's'))
+  act(() => store.set({ tool: 'select' }))
+  frames(20)
+  const middle = (h: number) => toScreen(view.camera, { x: item.rect.x + item.rect.w / 2, y: item.rect.y + h / 2 })
+  const down = middle(item.rect.h)
+  reshape(item.rect.h * 0.6)
+  frames(20)
+  const result = middle(item.rect.h * 0.6)
+  expect({ x: Math.round(result.x), y: Math.round(result.y) }).toEqual({ x: Math.round(down.x), y: Math.round(down.y) })
 })

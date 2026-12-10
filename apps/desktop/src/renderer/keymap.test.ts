@@ -124,6 +124,8 @@ describe('matchKey', () => {
     ['Mod+D', press('d', MOD)],
     ['Shift+T', press('T', { shiftKey: true })],
     ['Mod+A', press('a', MOD)],
+    // It would show the whole canvas, the edited picture a speck in it with nothing to bring it back.
+    ['Shift+1', pressing('Shift+1')],
   ])('runs no canvas command on the picture being edited: %s', (_, event) => {
     expect(matchKey(event, on('canvas', 'selection', 'edit'), APP_KEYS)).toBeUndefined()
   })

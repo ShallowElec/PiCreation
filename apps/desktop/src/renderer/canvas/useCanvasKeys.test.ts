@@ -1,13 +1,18 @@
 import type { Session } from '@picreation/kernel/shared/api'
+import { APP } from '@picreation/kernel/shared/nodeTypes'
+import { createElement } from 'react'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
+import { mount } from '../fakeDom'
 import { Store } from '../store'
-import { keyHandlers } from './useCanvasKeys'
+import { keyHandlers, useCanvasKeys, type CanvasKeys } from './useCanvasKeys'
 
-// The page's modules read the window and location at import.
+// The page's modules read the window and location at import. The window hears the keys the canvas listens for. React
+// checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
 vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { HTMLIFrameElement: class {} }))
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
 /** What the canvas's tool keys do, pressed with tool `from` picked. */
@@ -94,4 +99,31 @@ it('a paste the shell makes for a menu’s 粘贴 lands where the menu was, and 
     { x: 40, y: 50 },
     { x: 0, y: 0 },
   ])
+})
+
+it('Escape in the editor puts the edit tool in hand down first, and only the next one leaves the editor', () => {
+  const store = new Store({ runs: [], preferences: {} } as unknown as Session, { state: 'idle' })
+  store.set({ tool: 'edit' })
+  const exitEdit = vi.fn()
+  const keys = {
+    ...keyHandlers({ store, scene: {} } as unknown as Parameters<typeof keyHandlers>[0]),
+    keymap: [{ command: 'escape', plugin: APP, keys: ['Escape'], when: 'canvas', label: '退出或取消选择' }],
+    context: { canvas: true, edit: true },
+    editing: true,
+    exitEdit,
+  } as unknown as CanvasKeys
+  function Keys() {
+    useCanvasKeys(keys, { current: null })
+    return null
+  }
+  mount(createElement(Keys))
+  const modifiers = { metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, isComposing: false }
+  const escape = () => window.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Escape', code: 'Escape', ...modifiers }))
+  escape()
+  const first = { tool: store.state.tool, left: exitEdit.mock.calls.length }
+  escape()
+  expect({ first, second: { tool: store.state.tool, left: exitEdit.mock.calls.length } }).toEqual({
+    first: { tool: 'select', left: 0 },
+    second: { tool: 'select', left: 1 },
+  })
 })

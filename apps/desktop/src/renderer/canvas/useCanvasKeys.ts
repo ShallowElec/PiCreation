@@ -46,6 +46,8 @@ export interface CanvasKeys {
   /** Runs a plugin's command by its global id. */
   runCommand(id: string): void
   cancelDraft(): void
+  /** Puts the edit tool in hand down, as a step's tool is a level of its own inside the editor; false when none was. */
+  dropTool(): boolean
   exitEdit(): void
   closeReview(): void
   closeDepth(): void
@@ -80,8 +82,9 @@ export function useCanvasKeys(keys: CanvasKeys, root: RefObject<HTMLElement | nu
         // Leaves the innermost thing the canvas is in.
         if (k.reviewing) k.closeReview()
         else if (k.drafting) k.cancelDraft()
-        else if (k.editing) k.exitEdit()
-        else if (k.depth) k.closeDepth()
+        else if (k.editing) {
+          if (!k.dropTool()) k.exitEdit()
+        } else if (k.depth) k.closeDepth()
         else if (k.library) k.leaveLibrary()
         else if (!k.closeLine()) k.deselect()
         return
@@ -180,7 +183,7 @@ interface KeyTargets {
   bring: Pick<BringIn, 'bringIn' | 'busyElsewhere'>
 }
 
-type KeyHandler = 'handlers' | 'runCommand' | 'closeDepth' | 'leaveLibrary' | 'closeLine' | 'deselect' | 'copy' | 'paste'
+type KeyHandler = 'handlers' | 'runCommand' | 'dropTool' | 'closeDepth' | 'leaveLibrary' | 'closeLine' | 'deselect' | 'copy' | 'paste'
 
 /** What each key command does on the canvas, and what copy, cut and paste do there. */
 export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
@@ -317,6 +320,11 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       },
     },
     runCommand: act.runPluginCommand,
+    dropTool: () => {
+      if (store.state.tool !== 'edit') return false
+      store.set({ tool: 'select' })
+      return true
+    },
     closeDepth: () => view.closeDepth(),
     leaveLibrary: () => store.set({ library: false }),
     closeLine: () => {

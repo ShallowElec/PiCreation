@@ -2017,11 +2017,12 @@ body,
 }
 
 /*
- * The edit timeline centres in the room left of the inspector, which would otherwise cover its end and its add chip.
- * In the editor it keeps that room while the inspector comes and goes with the step chosen, so choosing 原图 never moves it.
+ * The edit timeline keeps clear of the inspector, which would otherwise cover its end and its add chip (shell.css
+ * `.edit-bar`). In the editor it keeps that room while the inspector comes and goes with the step chosen, so choosing
+ * 原图 never moves it.
  */
 .canvas:is(.editing, :has(> .inspector)) .edit-bar {
-  right: 352px;
+  --edit-room: 352px;
 }
 
 .inspector-head {
@@ -2648,13 +2649,33 @@ body,
   rotate: 180deg;
 }
 
-/* A step's panel from the editor, in the inspector: its section is its frame, and the inspector's header its name. */
+/*
+ * A step's panel from the editor, in the inspector: its section is its frame, and the inspector's header its name. Its
+ * fields line up with the section's own, and the inspector scrolls it: its foot stays at the inspector's bottom
+ * meanwhile, and the scrollbar keeps its room, so the rows of choices do not wrap as it comes and goes.
+ */
 .inspector .step-panel {
+  --step-inline: 0px;
   position: static;
   width: auto;
   max-height: none;
   background: none;
   box-shadow: none;
+}
+
+.inspector .step-body {
+  overflow: visible;
+}
+
+.inspector .step-foot {
+  position: sticky;
+  bottom: -16px;
+  padding-bottom: 16px;
+  background: var(--sr-chrome);
+}
+
+.inspector-body:has(.step-panel) {
+  scrollbar-gutter: stable;
 }
 
 .inspector .step-panel h3 {
@@ -2795,7 +2816,7 @@ body,
   }
 
   .canvas:is(.editing, :has(> .inspector)) .edit-bar {
-    right: 0;
+    --edit-room: 110px;
   }
 
   /* Editing shows no sheet, so the bar lifts only when one is there. */

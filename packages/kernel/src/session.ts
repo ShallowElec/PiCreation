@@ -45,7 +45,7 @@ import type { Spend } from './spend'
 import type { NodeTypes } from './nodeTypes'
 import type { Project } from './project'
 import type { Account } from './shared/calls/worker'
-import { originAccount, RunQueue, type Run, type RunOrigin } from './runs'
+import { originAccount, RunFailure, RunQueue, type Run, type RunOrigin } from './runs'
 import { accountOf, actorOf, isPerson } from './auth'
 import { readiness } from './shared/readiness'
 import { KernelError } from './shared/rpc'
@@ -687,7 +687,8 @@ export class Session {
   /**
    * Runs the steps that are out of date, up to the one `runSteps` named if any, each reading the output of the one
    * before, and stores each output as it is made, so a later step that fails or is cancelled keeps the earlier ones. The
-   * steps are taken as they are now.
+   * steps are taken as they are now. A failure names the step it stopped on, the picture that step read and its call, so
+   * pages stop showing it as failed once any of those changes.
    */
   #stepsRun(node: string, origin: RunOrigin | undefined): Run | string {
     const p = readImage(this.bus.document.nodes[node])
@@ -702,33 +703,46 @@ export class Session {
     // An output records the step as the picture keeps it, so a step whose settings its plugin migrated to run stays current.
     const saved = new Map(steps.map((s) => [s.id, s]))
     return async (signal, progress) => {
-      await this.#backends.steps.run(
-        { ...this.#stepJob(node, p, input, steps), input },
-        {
-          signal,
-          progress,
-          // Only a single-user session runs steps nobody named, as the kernel's own calls do; those are the owner's.
-          origin: origin ?? { actor: 'user' },
-          weighed,
-          store: async (step, made, from, spent) => {
-            // A step the engine made spent its cost, even one whose output comes too late to be kept.
-            this.#charge(origin, this.#backends.steps.contribution(step.kind)?.name ?? step.kind, node, spent)
-            const kept = saved.get(step.id)
-            if (!kept) throw new Error(`没有要运行的这一步：${step.id}`)
-            const output = await this.#storeOutput(made, {
-              input: from,
-              // As the picture names its models now, which may have changed while it ran (`renameModels`).
-              step: { ...callOf(kept), settings: this.#renamedSettings(kept.kind, kept.settings) },
-              ...(spent[0] ? { cost: spent[0] } : {}),
-              at: Date.now(),
-            })
-            const now = readImage(this.bus.document.nodes[node])
-            if (signal.aborted || this.#closed || !now) throw new Error('这次编辑已取消')
-            this.#system(node, { outputs: { ...now.outputs, [step.id]: output } })
-            return stepInput(output) ?? input
+      // The step a failure stops on: the first not stored yet, reading what the one before it made.
+      let at = 0
+      let read = input.asset
+      try {
+        await this.#backends.steps.run(
+          { ...this.#stepJob(node, p, input, steps), input },
+          {
+            signal,
+            progress,
+            // Only a single-user session runs steps nobody named, as the kernel's own calls do; those are the owner's.
+            origin: origin ?? { actor: 'user' },
+            weighed,
+            store: async (step, made, from, spent) => {
+              // A step the engine made spent its cost, even one whose output comes too late to be kept.
+              this.#charge(origin, this.#backends.steps.contribution(step.kind)?.name ?? step.kind, node, spent)
+              const kept = saved.get(step.id)
+              if (!kept) throw new Error(`没有要运行的这一步：${step.id}`)
+              const output = await this.#storeOutput(made, {
+                input: from,
+                // As the picture names its models now, which may have changed while it ran (`renameModels`).
+                step: { ...callOf(kept), settings: this.#renamedSettings(kept.kind, kept.settings) },
+                ...(spent[0] ? { cost: spent[0] } : {}),
+                at: Date.now(),
+              })
+              const now = readImage(this.bus.document.nodes[node])
+              if (signal.aborted || this.#closed || !now) throw new Error('这次编辑已取消')
+              this.#system(node, { outputs: { ...now.outputs, [step.id]: output } })
+              const next = stepInput(output) ?? input
+              at++
+              read = next.asset
+              return next
+            },
           },
-        },
-      )
+        )
+      } catch (error) {
+        const failed = steps[at]
+        if (!failed) throw error
+        const message = error instanceof Error ? error.message : String(error)
+        throw new RunFailure(message, error instanceof RunFailure ? error.fixes : [], { id: failed.id, input: read, call: callOf(failed) })
+      }
     }
   }
 

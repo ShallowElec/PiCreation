@@ -56,7 +56,7 @@ it.each([
     'a brush stroke’s mask',
     async (store: Store, picture: string) => {
       const frame = { asset: picture, width: 4, height: 4 }
-      const page = mount(createElement(EditTool, { store, id: 'p', step: 's', rect: { x: 0, y: 0, w: 4, h: 4 }, frame }))
+      const page = mount(createElement(EditTool, { store, id: 'p', step: 's', rect: { x: 0, y: 0, w: 4, h: 4 }, frame, inHand: true }))
       await page.fire('pointerdown', 'mask-tool', { button: 0, buttons: 1, pointerId: 1 })
       await page.fire('pointerup', 'mask-tool', { button: 0, pointerId: 1 })
       return page
@@ -225,4 +225,26 @@ it('[ and ] size the brush a step at a time, within its sizes', async () => {
     sizes.push(/(\d+)%/.exec(page.text())?.[1])
   }
   expect(sizes).toEqual(['1', '2', '25'])
+})
+
+it('a mask step whose tool is put down still shows its mask, faintly, and offers nothing to draw with', () => {
+  const mask = `${'b'.repeat(64)}.png`
+  const step = { id: 's', on: true, kind: 'test.steps:x', version: 1, settings: { area: mask } }
+  const picture = { asset: `${'a'.repeat(64)}.png`, width: 4, height: 4 }
+  const params = { name: 'p', recipe: null, results: [picture], current: 0, size: 260, steps: [step] }
+  const document = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
+  const session = { document, rev: 0, runs: [], backend: { models: [], backends: [] } }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const data = { name: 'x', hue: 0, version: 1, media: ['image'], needs: [], defaults: {}, settings: { area: { type: 'mask', title: '' } } }
+  const kind = { kind: 'editSteps', plugin: 'test.steps', id: 'x', enabled: true, data }
+  store.set({ contributions: { entries: [kind as unknown as Contribution] } })
+  const rect = { x: 0, y: 0, w: 4, h: 4 }
+  const page = mount(createElement(EditTool, { store, id: 'p', step: 's', rect, frame: picture, inHand: false }))
+  expect({
+    tint: page
+      .tagged('img')
+      .find((i) => i.class === 'edit-tool mask-tint')
+      ?.src?.includes(mask),
+    tool: page.tagged('div').some((d) => d.class?.includes('mask-tool')),
+  }).toEqual({ tint: true, tool: false })
 })
