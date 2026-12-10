@@ -359,8 +359,9 @@ function PadField({
   const w = input?.width ?? 1024
   const h = input?.height ?? 1024
   const set = (patch: Partial<Sides>) => onChange({ ...pad, ...patch })
-  // As wide as 16:9 at the picture's height; a picture that wide already has nothing to add.
-  const wide = Math.round(((h * 16) / 9 - w) / 2)
+  // As wide as 16:9 at the picture's height. A picture within 2% of that already is 16:9, as its size chip calls it
+  // (shapeOf): 1344×768, the app's own 16:9, would otherwise gain 11 px a side.
+  const wide = w / h >= (0.98 * 16) / 9 ? 0 : Math.round(((h * 16) / 9 - w) / 2)
   return (
     <>
       {description && <p className="quiet">{description}</p>}

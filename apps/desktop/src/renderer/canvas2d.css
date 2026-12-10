@@ -473,9 +473,9 @@ body,
 }
 
 /*
- * Every chip gives up width with an ellipsis rather than wrap or spill out of the card, the run button's word first,
- * down to 96 px; 模型 and 运行于 take what is left, each at least 72. A row too tight (ControlRow) drops the button's
- * estimate, which its tip and the inspector's foot show as well, and keeps its word, which says what a click does.
+ * A row too tight for all its parts leaves some out (ControlRow, GIVING), the run button's estimate first, and never
+ * cuts the button's word, which says what a click does; 模型 and 运行于 take what is left, each at least 72. Where the
+ * row is still too tight, a chip gives up width with an ellipsis rather than wrap or spill out of the card.
  */
 /* What a page that may not edit cannot change is greyed in its own fieldset, which draws no box, so ⚙ stays usable. */
 .card2d-lock {
@@ -551,10 +551,10 @@ body,
 }
 
 /*
- * On a card only 模型 and 运行于 show ⌄, as the design draws its row: the short chips, ⚙ and 缺 N 项 on the run button keep
- * the room the row is laid out for (CardControls). The edit timeline's round ＋ has room for its sign alone.
+ * On a card every chip with a value shows ⌄, which the row measures (CardControls); ⚙, an icon, and 缺 N 项, a badge
+ * on the run button, go without. The edit timeline's round ＋ has room for its sign alone.
  */
-.card2d .chip:not(:has(> .card2d-value:not(.short))) > .chip-chevron,
+.card2d .chip:not(:has(> .card2d-value)) > .chip-chevron,
 .timeline > .chip-wrap > .chip > .chip-chevron {
   display: none;
 }
@@ -580,6 +580,12 @@ body,
 .card2d-shared > .chip-wrap {
   flex: 1 1 auto;
   min-width: 72px;
+}
+
+/* 运行于, most often a short name, keeps it whole up to half of what they share: 模型 is cut first. */
+.card2d-shared > .chip-wrap + .chip-wrap {
+  flex: 0 0 auto;
+  max-width: 50%;
 }
 
 .card2d-shared .chip {
@@ -665,8 +671,9 @@ body,
  * The one run button, at the row's end: the star light, with the estimate dimmer inside it, or in its place a warn
  * chip of what keeps the recipe from running. A run blocked by where it runs is greyed; its click goes to the fix.
  */
+/* It never shrinks: the row has made room for its word (ControlRow), and a chip gives way first. */
 .card2d-go {
-  flex: 0 10 auto;
+  flex: none;
   min-width: 96px;
   margin-left: auto;
   display: inline-flex;
