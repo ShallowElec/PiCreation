@@ -325,6 +325,24 @@ test('运行到这一步 on an unset 指令编辑 after a crop is greyed, saying
   }
 })
 
+test('an instruction typed into 指令编辑 runs from the one click on 运行到这一步 that leaves its field, without Tab', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await editedWith(window, ['指令编辑'])
+    const panel = inspectorOf(window)
+    await panel.getByPlaceholder('例如：把天空换成黄昏').fill('把天空换成黄昏')
+    // Still greyed, as the instruction is only in its field: a person's click lands on it as it is, without waiting.
+    const runTo = panel.getByRole('button', { name: '运行到这一步' })
+    await expect(runTo).toHaveAttribute('aria-disabled', 'true')
+    const box = (await runTo.boundingBox())!
+    await window.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    await expect(panel.locator('.bar-status')).toHaveText('已是最新')
+  } finally {
+    await app.close()
+  }
+})
+
 test('in a 1024×640 window the chosen step’s status and 运行到这一步 stay inside the inspector, whose settings scroll', async () => {
   const app = await launch()
   try {

@@ -87,6 +87,22 @@ it('a step’s model is one chip, whose menu lists each model that can do the st
   expect(onChange).toHaveBeenCalledWith({ model: 'birefnet' })
 })
 
+it('a step’s 自动 model names the model its check says it runs on in its tip', () => {
+  const page = mount(
+    <StepSettings
+      store={store()}
+      step={cutOut}
+      settings={{ model: '' }}
+      input={null}
+      check={{ id: 's', costs: [], runs: [{ model: 'RMBG', backend: '本机' }] }}
+      models={offering}
+      cannotSelect={undefined}
+      onChange={() => undefined}
+    />,
+  )
+  expect(page.tagged('button').find((b) => b.class === 'chip')?.['data-tip']).toBe('模型：自动（RMBG）')
+})
+
 it('where a step’s model runs is a chip of its own, whose menu tells the kernel the place chosen', async () => {
   const runOn = vi.spyOn(api, 'runOn').mockResolvedValue(undefined)
   const page = mount(settings())
@@ -158,7 +174,7 @@ it.each([
   expect(
     page
       .tagged('button')
-      .filter((b) => b.class === 'link')
+      .filter((b) => b.class === 'chip')
       .map((b) => 'disabled' in b),
   ).toEqual([disabled])
 })

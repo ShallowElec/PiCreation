@@ -2698,8 +2698,28 @@ body,
 /*
  * A step's panel from the editor, in the inspector: its section is its frame, and the inspector's header its name. Its
  * fields line up with the section's own, and the inspector scrolls it: its foot stays at the inspector's bottom
- * meanwhile, and the scrollbar keeps its room, so the rows of choices do not wrap as it comes and goes.
+ * meanwhile, and the scrollbar keeps its room, so the rows of choices do not wrap as it comes and goes. The inspector
+ * is as tall as it can be while it holds one, and the panel fills it, so its foot, and 运行到这一步 in it, stand at the
+ * bottom whatever the settings above take: a field left by a click on that button does not move it from under the
+ * pointer as what the field changed comes in.
  */
+@media (min-width: 900px) {
+  .inspector:has(.step-panel) {
+    height: 100%;
+  }
+}
+
+.inspector-section:has(.step-panel) {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.inspector-fields:has(> .step-panel),
+.inspector .step-panel {
+  flex: 1 0 auto;
+}
+
 .inspector .step-panel {
   --step-inline: 0px;
   position: static;
@@ -2710,12 +2730,14 @@ body,
 }
 
 .inspector .step-body {
+  flex: none;
   overflow: visible;
 }
 
 .inspector .step-foot {
   position: sticky;
   bottom: -16px;
+  margin-top: auto;
   padding-bottom: 16px;
   background: var(--sr-chrome);
 }

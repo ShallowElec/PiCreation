@@ -16,6 +16,7 @@ import {
   editShown,
   failedStep,
   letGo,
+  pullInside,
   railBlocker,
   stepChecksKey,
   stepForTool,
@@ -316,9 +317,9 @@ it.each([
 
 /**
  * The edit timeline of a picture with a step out of date for each of `checks`, which say what its check does, of a kind
- * with no tool, and with the picture's run `runs`; with step `chosen` chosen.
+ * with no tool and with fields `fields`, and with the picture's run `runs`; with step `chosen` chosen.
  */
-async function timeline(checks: StepCheck[], runs: RunState[], chosen: string | null = null) {
+async function timeline(checks: StepCheck[], runs: RunState[], chosen: string | null = null, fields: Record<string, unknown> = {}) {
   vi.useFakeTimers()
   const steps = checks.map((c) => ({ id: c.id, on: true, kind: 'test.steps:x', version: 1, settings: {} }) as Step)
   const results = [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 4 }]
@@ -326,7 +327,7 @@ async function timeline(checks: StepCheck[], runs: RunState[], chosen: string | 
   const document = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
   const session = { document, rev: 0, runs, backend: { models: [], backends: [] } }
   const store = new Store(session as unknown as Session, { state: 'idle' })
-  const data = { name: '指令编辑', hue: 0, version: 1, media: ['image'], needs: [], defaults: {}, settings: {} }
+  const data = { name: '指令编辑', hue: 0, version: 1, media: ['image'], needs: [], defaults: {}, settings: fields }
   const kind = { kind: 'editSteps', plugin: 'test.steps', id: 'x', enabled: true, data }
   store.set({ contributions: { entries: [kind as unknown as Contribution] } })
   vi.spyOn(api, 'checkSteps').mockResolvedValue(checks)
@@ -382,6 +383,43 @@ it('运行到这一步 is greyed, saying what to set, while a step up to it cann
   await page.click('运行到这一步')
   const button = page.tagged('button').find((b) => b.class === 'chip' && b['aria-disabled'] === 'true')
   expect({ tip: button?.['data-tip'], ran: runSteps.mock.calls.length }).toEqual({ tip: '待设置：还没有填写指令', ran: 0 })
+})
+
+it('a click on a greyed 运行到这一步 runs the steps once they are checked again and the change the click sent was what they lacked', async () => {
+  const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  const page = await timeline([{ id: 's', blocker: '还没有填写指令', costs: [] }], [], 's')
+  // The click took the focus from the instruction, which reached the kernel before the page checked the steps again.
+  vi.spyOn(api, 'checkSteps').mockResolvedValue([{ id: 's', costs: [] }])
+  await page.click('运行到这一步')
+  await page.settle()
+  expect(runSteps.mock.calls).toEqual([['p', 's']])
+})
+
+it('a step’s panel keeps the room of what its check says before it says it, so its foot does not move as that comes in', async () => {
+  const page = await timeline([{ id: 's', costs: [] }], [], 's')
+  expect(page.tagged('div').some((d) => d.class === 'step-facts')).toBe(true)
+})
+
+it('a step’s panel shows a run on the step in its foot, how far it has got and a button that stops it', async () => {
+  const cancel = vi.spyOn(api, 'cancel').mockResolvedValue(undefined)
+  const page = await timeline([{ id: 's', costs: [] }], [{ node: 'p', state: 'running', progress: 0.4 }], 's')
+  const bar = page.tagged('span').find((s) => s.role === 'progressbar')
+  await page.click('停止生成')
+  expect({ done: bar?.['aria-valuenow'], stopped: cancel.mock.calls }).toEqual({ done: 40, stopped: [['p']] })
+})
+
+it('a step with a model field names 模型 once in its panel, at the field, not again among what its check says', async () => {
+  const page = await timeline([{ id: 's', costs: [], runs: [{ model: 'MOSS', backend: '演示引擎' }] }], [], 's', {
+    model: { type: 'model', title: '模型', task: 'instruct-edit' },
+  })
+  expect(page.text().split('模型').length - 1).toBe(1)
+})
+
+it('a border’s readout dragged out under the step’s settings moves left of them', () => {
+  const panel = { left: 1264, top: 0, right: 1600, bottom: 1000 }
+  const readout = { left: 1300, top: 400, right: 1370, bottom: 420 }
+  const { x, y } = pullInside(readout, { left: 0, top: 0, right: panel.left, bottom: 850 })
+  expect({ right: readout.right + x <= panel.left, y }).toEqual({ right: true, y: 0 })
 })
 
 it('a step that never ran says 未运行 in its panel, as on its card', async () => {

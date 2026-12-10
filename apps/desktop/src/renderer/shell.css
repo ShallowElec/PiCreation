@@ -5567,11 +5567,15 @@ input.frame-name {
   gap: 16px;
 }
 
-/* What a run of the step makes, who runs it and what it costs, each under its name. */
+/*
+ * What a run of the step makes, who runs it and what it costs, each under its name. A row of them tall even before the
+ * step's check says them, so what is below does not move as they come in.
+ */
 .step-facts {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 18px;
+  min-height: 40px;
 }
 
 .step-body .quiet {
@@ -5591,14 +5595,45 @@ input.frame-name {
   font-size: 12.5px;
 }
 
+/* A row of chips, such as an extension's presets. */
+.step-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* A field's name with a chip at its end, such as a crop's 比例 and 重置. */
+.step-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* A chip on a row of its own, such as a trim's 重置, is as wide as its word. */
+.step-body > .chip {
+  align-self: flex-start;
+}
+
 .pad-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px 14px;
 }
 
+/* A number and its unit after it. */
+.step-unit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--sr-t3);
+  font-size: 12px;
+}
+
 .pad-grid input.number {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   box-sizing: border-box;
 }
 
@@ -5635,6 +5670,11 @@ input.frame-name {
 .step-foot .chip[aria-disabled='true'] {
   opacity: 0.45;
   cursor: default;
+}
+
+/* A run on the step, in its status's place: how far it has got, before its stop button. */
+.step-foot .ui-meter {
+  flex: 1;
 }
 
 /* The tools, on the picture in world units. */
@@ -5908,20 +5948,21 @@ input.frame-name {
   transform: translate(-50%, calc(-100% - 10px));
 }
 
+/* A border's readout, moved in by `--pull-x` and `--pull-y` (EditLayer.tsx `pullInside`) where it would leave the room. */
 .edit-value.left {
-  transform: translate(calc(-100% - 12px), -50%);
+  transform: translate(calc(-100% - 12px + var(--pull-x, 0px)), calc(-50% + var(--pull-y, 0px)));
 }
 
 .edit-value.right {
-  transform: translate(12px, -50%);
+  transform: translate(calc(12px + var(--pull-x, 0px)), calc(-50% + var(--pull-y, 0px)));
 }
 
 .edit-value.top {
-  transform: translate(-50%, calc(-100% - 12px));
+  transform: translate(calc(-50% + var(--pull-x, 0px)), calc(-100% - 12px + var(--pull-y, 0px)));
 }
 
 .edit-value.bottom {
-  transform: translate(-50%, 12px);
+  transform: translate(calc(-50% + var(--pull-x, 0px)), calc(12px + var(--pull-y, 0px)));
 }
 
 .edit-value.trim {
