@@ -437,6 +437,12 @@ function handleShellRequests(): void {
       startDrag(event.sender, file, file)
     },
     backToLocal: () => choose(null),
+    signOut: async () => {
+      const { id } = shownServer()
+      // The window leaves first: signing out ends the page's session, which would show it signed out until it moved.
+      await choose(null)
+      await servers.remove(id)
+    },
   })
 }
 

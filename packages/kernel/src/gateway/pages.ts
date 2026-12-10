@@ -109,8 +109,8 @@ export const json = (res: ServerResponse, status: number, value: unknown) =>
   res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(value))
 
 /**
- * Turns a request away: a person in a browser reads why on a page, with `link` as a way on, and a program gets
- * `{ error, code }`.
+ * Turns a request away: a person in a browser reads why on a page headed `title`, with `link` as a way on, and a
+ * program gets `{ error, code }`.
  */
 export function turnAway(
   req: IncomingMessage,
@@ -118,8 +118,10 @@ export function turnAway(
   code: ErrorCode | 'unauthorized' | 'busy' | typeof PAUSED_CODE,
   text: string,
   link?: { href: string; text: string },
+  title?: string,
 ): void {
   const status = code === 'unauthorized' ? 401 : code === 'busy' ? 429 : code === PAUSED_CODE ? 503 : STATUS[code]
-  if (req.headers.accept?.includes('text/html')) return noticePage(res, status, status === 401 ? '需要邀请' : '无法继续', text, link)
+  if (req.headers.accept?.includes('text/html'))
+    return noticePage(res, status, title ?? (status === 401 ? '需要邀请' : '无法继续'), text, link)
   json(res, status, { error: text, code: code === 'unauthorized' ? 'forbidden' : code === 'busy' ? 'refused' : code })
 }

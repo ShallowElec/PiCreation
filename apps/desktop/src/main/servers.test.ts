@@ -6,9 +6,9 @@ import { PROTOCOL } from '@picreation/kernel/shared/api'
 import { Servers, type Tunnels } from './servers'
 
 // A server's session refuses its certificate as the network service does once a refusal is kept: without asking again;
-// a test that needs the server to answer serves `served` instead.
+// a test that needs the server to answer serves `served` instead, a body or a status turning the request away.
 const net = vi.hoisted(() => ({
-  served: undefined as Record<string, string> | undefined,
+  served: undefined as Record<string, string | number> | undefined,
   /** What the session last answered a page asking for permission. */
   permits: undefined as ((contents: unknown, permission: string, answer: (granted: boolean) => void) => void) | undefined,
   /** What the session tells a page asking whether it has a permission. */
@@ -28,7 +28,8 @@ vi.mock('electron', () => ({
       webRequest: { onBeforeSendHeaders: () => undefined },
       fetch: (url: string) => {
         const body = net.served?.[new URL(url).pathname]
-        return body === undefined ? Promise.reject(new Error('net::ERR_CERT_AUTHORITY_INVALID')) : Promise.resolve(new Response(body))
+        if (body === undefined) return Promise.reject(new Error('net::ERR_CERT_AUTHORITY_INVALID'))
+        return Promise.resolve(typeof body === 'number' ? new Response('{}', { status: body }) : new Response(body))
       },
     }),
   },
@@ -67,7 +68,7 @@ async function sshServer(port?: number) {
   const servers = await serversIn(fake.tunnels)
   const ssh = { alias: 'm-abcdefghij', host: 'gpu.example', port: 22, user: 'root', remote: 8443 }
   const { id } = await servers.list.add({ url: 'http://127.0.0.1:5000', name: 'GPU', account, ssh }, TOKEN)
-  net.served = { '/hello': JSON.stringify({ server: true, protocol: PROTOCOL }) }
+  net.served = { '/hello': JSON.stringify({ server: true, protocol: PROTOCOL }), '/gateway/rpc/devices.list': '[]' }
   return { servers, id, open: fake.open, closed: fake.closed }
 }
 
@@ -199,6 +200,23 @@ it('moves a server reached over SSH to the port its tunnel opened on', async () 
   expect(servers.list.get(id)?.url).toBe('http://127.0.0.1:5001')
 })
 
+it.each([
+  ['shows a server that still signs this desktop in', '[]', undefined],
+  ['keeps the window off a server that signed this desktop out, and 服务器 says so after reading its status', 401, 'signed-out'],
+])('%s', async (_, devices, problem) => {
+  const { servers, id } = await sshServer()
+  net.served = { ...net.served, '/gateway/rpc/devices.list': devices }
+  await servers.choose(id)
+
+  const shown = await servers.open(servers.list.get(id)!).then(
+    () => true,
+    () => false,
+  )
+  expect(await servers.status(id)).toBe('online')
+
+  expect([shown, servers.list.view(servers.problems).servers[0]?.problem?.kind]).toEqual([problem === undefined, problem])
+})
+
 it('tells why once the tunnel of the server the window shows closes for good', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout'] })
   try {
@@ -217,3 +235,19 @@ it('tells why once the tunnel of the server the window shows closes for good', a
     vi.useRealTimers()
   }
 })
+
+it.each([
+  ['told', { '/gateway/rpc/devices.remove': 'null' }, true],
+  ['which had signed it out already', { '/gateway/rpc/devices.remove': 401 }, true],
+  ['not reached', {}, false],
+])(
+  'signing out of the server the window was on, after it left, forgets the server and closes its tunnel, the server %s',
+  async (_, served, told) => {
+    const { servers, id, open } = await sshServer()
+    await servers.choose(id)
+    await servers.choose(null)
+    net.served = served
+    expect(await servers.remove(id)).toBe(told)
+    expect([servers.list.get(id), servers.list.current, [...open]]).toEqual([undefined, undefined, []])
+  },
+)

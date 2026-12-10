@@ -25,16 +25,27 @@ it('offers a lost connection to be tried again at once', async () => {
 
 it.each([
   [
-    'a project gone from under its page says who did what',
+    'a project gone from under its page says who did what, and leads to the server’s root, not into the project',
     <ProjectClosed reason="阿明 删除了这个项目" />,
     '阿明 删除了这个项目',
-    '回到我的项目',
+    { name: '回到我的项目', href: '/' },
   ],
-  ['a signed-out device says so', <SignedOut />, '此设备已退出登录', '重新登录'],
-])('%s and leads to the server’s root, not into the project', (_, notice, reason, way) => {
+  [
+    'a signed-out device on a desktop’s kernel says so, and leads to the root, which asks for a pairing code',
+    <SignedOut server={false} />,
+    '此设备已退出登录',
+    { name: '重新登录', href: '/' },
+  ],
+  [
+    'a removed device on a server says so, and leads to pairing again, not to the root, which would ask for an invite',
+    <SignedOut server />,
+    '此设备已被移除',
+    { name: '重新配对', href: '/join' },
+  ],
+])('%s', (_, notice, reason, way) => {
   const page = mount(notice)
   expect(page.text()).toContain(reason)
-  expect(page.links()).toEqual([{ name: way, href: '/' }])
+  expect(page.links()).toEqual([way])
 })
 
 it('a page that could not start says why and loads again on 重试', async () => {
@@ -46,13 +57,13 @@ it('a page that could not start says why and loads again on 重试', async () =>
   expect(reload).toHaveBeenCalledOnce()
 })
 
-it('a signed-out desktop window on a server goes back to 本机, as the revoked token it sends would refuse any sign-in there', async () => {
-  const backToLocal = vi.fn(() => Promise.resolve())
+it('a removed desktop window on a server goes back to 本机 forgetting the server, as the revoked token it sends would refuse any sign-in there', async () => {
+  const signOut = vi.fn(() => Promise.resolve())
   vi.resetModules()
-  vi.stubGlobal('window', { HTMLIFrameElement: class {}, picreationShell: { kernel: 'server', backToLocal } })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, picreationShell: { kernel: 'server', signOut } })
   const [{ mount: mountOn }, { SignedOut: Gone }] = await Promise.all([import('../fakeDom'), import('./ConnectionNotice')])
-  const page = mountOn(<Gone />)
+  const page = mountOn(<Gone server />)
   expect(page.links()).toEqual([])
   await page.click('回到本机')
-  expect(backToLocal).toHaveBeenCalledOnce()
+  expect(signOut).toHaveBeenCalledOnce()
 })
