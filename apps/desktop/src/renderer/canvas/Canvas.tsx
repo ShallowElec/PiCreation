@@ -21,7 +21,7 @@ import { holds, useStore, type Store } from '../store'
 import { PERSPECTIVE, toScreen, toWorld, type Point, type Rect } from './camera'
 import { focusState, HISTORY } from './focus'
 import { FocusBar, FocusScene, focusKeysOf, useFocusView } from './FocusScene'
-import { asDrawn, bounds, CARD_CHROME, clearOfPanel, intersects } from './geometry'
+import { asDrawn, bounds, CARD_CHROME, clearOfPanel, freeOf, intersects, TOOLBAR_EDGE } from './geometry'
 import { AddPanel, ContextMenu, PANEL } from './AddPanel'
 import { masking } from './EditLayer'
 import { Ground } from './Ground'
@@ -65,10 +65,11 @@ const NO_FLOW: ReadonlySet<string> = new Set()
 const FIRST_PROMPT = '黄昏时分海边的灯塔，温暖的光线'
 /** World px past its media that a card's title row, at its tallest (compact), and its prompt reach. */
 const CARD_REACH = 2 * CARD_CHROME.top
-/** World px under its media that a selected card reaches, at most: its prompt at its tallest and two rows of controls. */
+/**
+ * World px under its media that a card reaches, at most: its prompt, two rows of controls and, selected, the strip of
+ * its results, or a failure's reason. Only which cards are measured depends on it, so it errs long.
+ */
 const SELECTED_REACH = 200
-/** Screen px the selection toolbar keeps off the window's edges, which the tool rail and the top and bottom bars hold. */
-const TOOLBAR_EDGE = { left: 64, top: 56, right: 8, bottom: 56, gap: 8 }
 /** Zoom `z` rounded to half steps, so what follows it changes only every half step, not on every frame of a zoom. */
 const halfStep = (z: number) => 2 ** (Math.round(Math.log2(z) * 2) / 2)
 
@@ -307,6 +308,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     },
     covered: () =>
       projectsRef.current.shown ? 'library' : view.open || editingRef.current || draftRef.current || reviewRef.current ? 'scene' : null,
+    free: () => freeArea(),
   })
   const pulsed = useView(view, (v) => v.pulsed)
   const hits = useSearchHits(store)
@@ -586,17 +588,22 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const cardOf = (id: string) => cardAt(id, restOf(id))
   // The toolbar goes below a card whose top has no room, so it measures the card's control row, which a selected one shows.
   const drawnOf = (id: string) => drawnAt(id, restOf(id))
-  // The minimap and the zoom pill hold the bottom-right corner, over the canvas: the toolbar keeps off them as off a card.
-  const cornerChrome = (): Rect[] => {
+  // What floats over the canvas along the bottom, on screen: the minimap and the zoom pill in the bottom-right corner,
+  // and the Agent's line and its receipt while they show (an empty dock has no size).
+  const floating = (): Rect[] => {
     const root = rootRef.current
     if (!root) return []
     const at = root.getBoundingClientRect()
-    return [...root.querySelectorAll('.minimap.open .minimap-map, .zoom-cluster')].map((el) => {
-      const r = el.getBoundingClientRect()
-      const corner = toWorld(view.camera, { x: r.left - at.left, y: r.top - at.top })
-      return { ...corner, w: r.width / view.camera.z, h: r.height / view.camera.z }
-    })
+    return [
+      ...root.querySelectorAll('.minimap.open .minimap-map, .zoom-cluster'),
+      ...document.querySelectorAll('.agent-dock, .agent-dock .flyout.receipt'),
+    ]
+      .map((el) => el.getBoundingClientRect())
+      .filter((r) => r.width > 0 && r.height > 0)
+      .map((r) => ({ x: r.left - at.left, y: r.top - at.top, w: r.width, h: r.height }))
   }
+  // The toolbar keeps off them as off a card.
+  const cornerChrome = (): Rect[] => floating().map((r) => ({ ...toWorld(view.camera, r), w: r.w / view.camera.z, h: r.h / view.camera.z }))
   // The cards the toolbar could cover near world box `near`, as drawn, whose media the index has, which what they draw
   // round it reaches past; and the chrome in the corner.
   const othersNear = (near: Rect) =>
@@ -609,12 +616,14 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       })
       .flatMap((id) => (selected.has(id) || hidden.has(id) ? [] : (drawnAs(id, restOf(id), true) ?? [])))
       .concat(cornerChrome())
-  // The toolbar stays in reach: right of the tool rail, under the top bar, above the bottom one and clear of the inspector.
+  // The toolbar stays in reach: right of the tool rail, under the top bar, in the window and clear of the inspector.
   const toolbarRoom = (): Rect => {
     const panel = rootRef.current?.querySelector<HTMLElement>(':scope > .inspector')
     const rests = panel && { x: panel.offsetLeft, y: panel.offsetTop, w: panel.offsetWidth, h: panel.offsetHeight }
     return clearOfPanel(view.viewport, TOOLBAR_EDGE, rests ?? null)
   }
+  // The window less all that floats over it, where an agent's pictures go (viewReport).
+  const freeArea = (): Rect => freeOf(toolbarRoom(), floating())
   const focusCard = inFocus && focus.choice ? focus.groups[focus.choice.group]?.cards[focus.choice.card] : undefined
   // The step chosen in the editor has its settings in the inspector, as in the focus view; a narrow window's inspector
   // is a sheet that would cover the timeline, so there they stay over it.

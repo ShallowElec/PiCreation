@@ -59,10 +59,9 @@ export const cardFootprint = (r: Rect): Rect => ({
 /**
  * World px a picture's control row adds under its card past `CARD_CHROME.bottom`: the gap above it and up to two rows
  * of chips, 66 px, rounded up. The row shows while the card is hovered or selected, so tidying, a frame round pictures,
- * the toolbar and the wires keep it free, and a hovered card covers nothing below it. A picture selected alone draws
- * more, which is not kept free: its prompt grown into a field of up to four lines, the strip of its results, a failure.
- * That reaches up to 200 px under its media against the 120 kept free, over the card below in a tidied column or a
- * frame's edge, and is drawn above them (`.node.card2d.selected` in canvas2d.css).
+ * a new card's place, the toolbar and the wires keep it free, and a hovered or selected card covers nothing below it. A
+ * picture selected alone grows no further but by the strip of its results: its prompt field scrolls past what the
+ * row leaves it (`.node.card2d .card2d-line .card2d-field` in canvas2d.css), and the inspector has the whole of it.
  */
 export const CONTROL_ROW = 80
 
@@ -72,22 +71,24 @@ export const pictureFootprint = (r: Rect): Rect => {
   return { ...box, h: box.h + CONTROL_ROW }
 }
 
+/** The size of the box (`pictureFootprint`) a picture of size `s` takes. */
 const grown = (s: { w: number; h: number }) => ({
   w: s.w + CARD_CHROME.left + CARD_CHROME.right,
-  h: s.h + CARD_CHROME.top + CARD_CHROME.bottom,
+  h: s.h + CARD_CHROME.top + CARD_CHROME.bottom + CONTROL_ROW,
 })
 /** The node box's top-left corner in a card whose chrome starts at `p`. */
 const inner = (p: Point): Point => ({ x: p.x + CARD_CHROME.left, y: p.y + CARD_CHROME.top })
 
 /**
  * Where a new picture of `size` goes beside `source`: right of it, below, below right, left, then above, the first
- * place where its card comes no nearer than a gap to any other's, chrome and all. Variants grow next to what they came
- * from, so kinship shows as nearness instead of as another line.
+ * place where its card comes no nearer than a gap to any other's, chrome and control row and all (`pictureFootprint`),
+ * so the row neither shows on hover or selection comes over the other. Variants grow next to what they came from, so
+ * kinship shows as nearness instead of as another line.
  */
 export function besides(source: Rect, size: { w: number; h: number }, others: Rect[], gap = 40): { x: number; y: number } {
-  const from = cardFootprint(source)
+  const from = pictureFootprint(source)
   const card = grown(size)
-  const taken = others.map(cardFootprint)
+  const taken = others.map(pictureFootprint)
   const below = from.y + from.h + gap
   const candidates = [
     { x: from.x + from.w + gap, y: from.y },
@@ -107,12 +108,12 @@ export function besides(source: Rect, size: { w: number; h: number }, others: Re
 /**
  * Where pictures of `sizes`, brought in together, go around `at`: in rows of up to ⌈√n⌉ (one row for up to three),
  * each row centred, the block centred on `at`, or moved the least it can to where its cards come no nearer than a gap
- * to the card of any picture in `others`, chrome and all. A place inside `view` wins over a nearer one outside it, so
- * what comes in is seen arriving. Returns each picture's top-left corner, in order.
+ * to the card of any picture in `others`, chrome and control row and all (`pictureFootprint`). A place inside `view`
+ * wins over a nearer one outside it, so what comes in is seen arriving. Returns each picture's top-left corner, in order.
  */
 export function placeAround(given: { w: number; h: number }[], at: Point, others: Rect[], view?: Rect, gap = 40): Point[] {
   const sizes = given.map(grown)
-  const taken = others.map(cardFootprint)
+  const taken = others.map(pictureFootprint)
   const columns = sizes.length <= 3 ? sizes.length : Math.ceil(Math.sqrt(sizes.length))
   const rows = Array.from({ length: Math.ceil(sizes.length / columns) }, (_, i) => sizes.slice(i * columns, (i + 1) * columns))
   const rowWidth = (row: typeof sizes) => row.reduce((sum, s) => sum + s.w, 0) + gap * (row.length - 1)
@@ -130,7 +131,10 @@ export function placeAround(given: { w: number; h: number }[], at: Point, others
   }
   const block = { w: width, h: Math.max(0, y - gap) }
   // The chrome is not even round a card: shifting by half the difference keeps one card's node box centred on `at`.
-  const middle = { x: at.x + (CARD_CHROME.right - CARD_CHROME.left) / 2, y: at.y + (CARD_CHROME.bottom - CARD_CHROME.top) / 2 }
+  const middle = {
+    x: at.x + (CARD_CHROME.right - CARD_CHROME.left) / 2,
+    y: at.y + (CARD_CHROME.bottom + CONTROL_ROW - CARD_CHROME.top) / 2,
+  }
   const start = { x: middle.x - block.w / 2, y: middle.y - block.h / 2 }
   const free = (p: Point) => taken.every((o) => !intersects({ x: p.x - gap, y: p.y - gap, w: block.w + 2 * gap, h: block.h + 2 * gap }, o))
   const seen = (p: Point) =>
