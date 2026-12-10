@@ -32,7 +32,7 @@ import {
   type Recipe,
   type Socket,
 } from '../shared/image'
-import { aligned, besides, bounds, distributed, NODE_SIZE, placeAround, type Alignment } from '../shared/layout'
+import { aligned, besides, bounds, distributed, NODE_SIZE, pictureFootprint, placeAround, type Alignment } from '../shared/layout'
 import { KernelError } from '../shared/rpc'
 import type { Step } from '../shared/steps'
 import { nextTextName, readText, TEXT, TEXT_BOX, TEXT_OUT, type TextParams } from '../shared/text'
@@ -732,7 +732,7 @@ export function editTools(options: EditToolsOptions): ToolDef[] {
       if (distribute) moveTo(distributed(rects(), distribute === 'horizontal' ? 'x' : 'y'), `spaced out ${distribute}ly`)
       if (frame) {
         const around = frameAround(
-          rects().map((r) => r.rect),
+          rects().map((r) => pictureFootprint(r.rect)),
           frame,
         )!
         const { id } = write(ctx, 'node.create', { type: FRAME, ...around }, items) as { id: string }

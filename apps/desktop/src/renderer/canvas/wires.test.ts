@@ -14,6 +14,7 @@ import {
   wireCurve,
   wireMiddle,
   Wires,
+  type Path,
   type PortTarget,
   type WireState,
 } from './wires'
@@ -103,34 +104,65 @@ it.each([
   expect(wireCurve(a, end)).toEqual([a, { x: a.x + bend, y: a.y }, { x: end.x - bend, y: end.y }, end])
 })
 
-/** The points of curve `c`, cut into 48 pieces, between its ends. */
-const pointsOf = (c: readonly { x: number; y: number }[]) =>
-  Array.from({ length: 47 }, (_, i) => {
-    const t = (i + 1) / 48
-    const k = [(1 - t) ** 3, 3 * (1 - t) ** 2 * t, 3 * (1 - t) * t ** 2, t ** 3]
-    return { x: k.reduce((s, w, j) => s + w * c[j]!.x, 0), y: k.reduce((s, w, j) => s + w * c[j]!.y, 0) }
-  })
+/** The points of each curve of wire `c`, cut into 48 pieces. */
+const pointsOf = (c: Path) =>
+  c.flatMap((curve) =>
+    Array.from({ length: 49 }, (_, i) => {
+      const t = i / 48
+      const k = [(1 - t) ** 3, 3 * (1 - t) ** 2 * t, 3 * (1 - t) * t ** 2, t ** 3]
+      return { x: k.reduce((s, w, j) => s + w * curve[j]!.x, 0), y: k.reduce((s, w, j) => s + w * curve[j]!.y, 0) }
+    }),
+  )
 const inside = (p: { x: number; y: number }, r: Rect) => p.x > r.x && p.x < r.x + r.w && p.y > r.y && p.y < r.y + r.h
 /** What a card on media `r` draws: its title row above, and `below` px under it, its prompt or its control row. */
 const drawnOf = (r: Rect, below = 40): Rect => ({ x: r.x, y: r.y - 28, w: r.w, h: r.h + 28 + below })
 const high = { x: 0, y: 0, w: 320, h: 240 }
+/** A wire running back from `from` into `b`'s reference port, routed round the cards at its ends and `others`. */
+const backFrom = (from: Rect, below = 40, others: Rect[] = []) => {
+  const ends = [drawnOf(from), drawnOf(b.rect, below)] as const
+  return { ends, wire: wireBetween(from, b.rect, 'reference', { ends: () => ends, cardsIn: () => others }) }
+}
 
-it.each<[string, Rect, number]>([
+const backward: [string, Rect, number][] = [
   ['beside it, under the control row of the card it feeds', { x: 900, y: 40, w: 320, h: 240 }, 190],
   ['from a card below and right of it', { x: 500, y: 420, w: 320, h: 240 }, 40],
   ['from a card far above and right of it', { x: 900, y: -700, w: 320, h: 240 }, 190],
   ['from a card far below and right of it', { x: 900, y: 600, w: 320, h: 240 }, 190],
-])('a wire running back, %s, passes clear of both cards', (_, from, below) => {
-  const around = [drawnOf(from), drawnOf(b.rect, below)] as const
-  const crossed = pointsOf(wireBetween(from, b.rect, 'reference', () => around)).filter((p) => around.some((r) => inside(p, r)))
-  expect(crossed).toEqual([])
+  ['from a card under it in its column', { x: 400, y: 400, w: 320, h: 240 }, 40],
+]
+
+it.each(backward)('a wire running back, %s, passes clear of both cards', (_, from, below) => {
+  const { ends, wire } = backFrom(from, below)
+  expect(pointsOf(wire).filter((p) => ends.some((r) => inside(p, r)))).toEqual([])
+})
+
+it.each(backward)('a wire running back, %s, dips no more than 60 px under the lower card', (_, from, below) => {
+  const { ends, wire } = backFrom(from, below)
+  const lowest = Math.max(...pointsOf(wire).map((p) => p.y))
+  expect(lowest).toBeLessThanOrEqual(Math.max(...ends.map((r) => r.y + r.h)) + 60)
+})
+
+it('a wire running back goes round a card that stands between its ends', () => {
+  const between = { x: 760, y: 340, w: 100, h: 120 }
+  const { wire } = backFrom({ x: 900, y: 40, w: 320, h: 240 }, 40, [between])
+  expect(pointsOf(wire).filter((p) => inside(p, between))).toEqual([])
+})
+
+it('a wire running back from a card that reaches left past the port it feeds keeps off that card’s own ports', () => {
+  const from = { x: 340, y: 400, w: 320, h: 240 }
+  const ports = (['reference', 'init', 'control', 'prompt'] as const).map((role) => {
+    const p = inputPort(from, role)
+    return { x: p.x - 12, y: p.y - 12, w: 24, h: 24 }
+  })
+  const { wire } = backFrom(from)
+  expect(pointsOf(wire).filter((p) => ports.some((r) => inside(p, r)))).toEqual([])
 })
 
 it('a wire running forward runs as an S, without measuring the cards', () => {
   const from = { x: -500, y: 40, w: 320, h: 240 }
-  const around = vi.fn(() => [from, b.rect] as const)
-  expect([wireBetween(from, b.rect, 'reference', around), around.mock.calls.length]).toEqual([
-    wireCurve(outputPort(from), inputPort(b.rect, 'reference')),
+  const ends = vi.fn(() => [from, b.rect] as const)
+  expect([wireBetween(from, b.rect, 'reference', { ends, cardsIn: () => [] }), ends.mock.calls.length]).toEqual([
+    [wireCurve(outputPort(from), inputPort(b.rect, 'reference'))],
     0,
   ])
 })
@@ -210,7 +242,7 @@ it('paints the wire being drawn dashed until it snaps to a port, then lit in tha
 })
 
 it.each<[string, { x: number; y: number }, string | null]>([
-  ['on its middle', wireMiddle(wireCurve(outputPort(rects.a as Rect), inputPort(b.rect, 'reference'))), 'e1'],
+  ['on its middle', wireMiddle([wireCurve(outputPort(rects.a as Rect), inputPort(b.rect, 'reference'))]), 'e1'],
   ['7 px off its start', { x: outputPort(rects.a as Rect).x, y: outputPort(rects.a as Rect).y + 7 }, 'e1'],
   ['10 px off its start', { x: outputPort(rects.a as Rect).x, y: outputPort(rects.a as Rect).y + 10 }, null],
   ['on a draft’s wire, which cannot be picked', outputPort(rects.c as Rect), null],
@@ -220,7 +252,7 @@ it.each<[string, { x: number; y: number }, string | null]>([
 })
 
 it('labels the wire hovered only while the card it feeds is drawn in full, and the one selected at any tier', () => {
-  const hoverE1 = (w: Wires) => w.hover(wireMiddle(wireCurve(outputPort(rects.a as Rect), inputPort(b.rect, 'reference'))))
+  const hoverE1 = (w: Wires) => w.hover(wireMiddle([wireCurve(outputPort(rects.a as Rect), inputPort(b.rect, 'reference'))]))
   const { wires } = painted([line('e1', 'a', 'reference'), line('e2', 'c', 'control')], { wire: 'e2' })
   hoverE1(wires)
   const far = painted([line('e1', 'a', 'reference'), line('e2', 'c', 'control')], { wire: 'e2', tierOf: () => 'compact' })
@@ -232,7 +264,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-const e1Middle = wireMiddle(wireCurve(outputPort(rects.a as Rect), inputPort(b.rect, 'reference')))
+const e1Middle = wireMiddle([wireCurve(outputPort(rects.a as Rect), inputPort(b.rect, 'reference'))])
 
 it.each<[string, { x: number; y: number }, boolean, string, number]>([
   ['a wire the camera moves away from under a still pointer loses its label', e1Middle, false, '', 1],
@@ -269,7 +301,7 @@ it.each<[string, Rect, Rect, Rect[]]>([
   ['off the cards at its ends, so not on the title of a card just below the other', high, { x: 100, y: 348, w: 320, h: 240 }, []],
 ])('puts a wire’s label %s', (_, from, to, others) => {
   const cards = [from, to, ...others].map((r) => drawnOf(r))
-  const curve = wireCurve(outputPort(from), inputPort(to, 'control'))
+  const curve = [wireCurve(outputPort(from), inputPort(to, 'control'))]
   const pad = { x: 40, y: 12 }
   const spot = labelSpot(curve, cards, pad)
   const label = { x: spot.x - pad.x, y: spot.y - pad.y, w: 2 * pad.x, h: 2 * pad.y }

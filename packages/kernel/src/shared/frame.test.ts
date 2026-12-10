@@ -1,6 +1,7 @@
 import type { NodeRecord, ProjectDocument } from '@picreation/core'
 import { describe, expect, it } from 'vitest'
-import { FRAME, membersOf, type Box } from './frame'
+import { FRAME, frameAround, membersOf, type Box } from './frame'
+import { CARD_CHROME, CONTROL_ROW, pictureFootprint } from './layout'
 
 const frame = (id: string, x: number, y: number): NodeRecord => ({
   id,
@@ -24,5 +25,15 @@ describe('membersOf', () => {
   it('leaves out a frame that lies inside another', () => {
     const doc = docOf(frame('f', 0, 0), frame('inner', 100, 100))
     expect(membersOf(doc, 'f', sized)).toEqual([])
+  })
+})
+
+describe('frameAround', () => {
+  it('leaves as much room under a picture showing its control row as above its title', () => {
+    const media = { x: 100, y: 100, w: 320, h: 240 }
+    const { position, params } = frameAround([pictureFootprint(media)], '画框 1')!
+    const above = media.y - CARD_CHROME.top - position.y
+    const below = position.y + params.h - (media.y + media.h + CARD_CHROME.bottom + CONTROL_ROW)
+    expect(below).toBe(above)
   })
 })

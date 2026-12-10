@@ -55,6 +55,20 @@ export const cardFootprint = (r: Rect): Rect => ({
   w: r.w + CARD_CHROME.left + CARD_CHROME.right,
   h: r.h + CARD_CHROME.top + CARD_CHROME.bottom,
 })
+
+/**
+ * World px a picture's control row adds under its card past `CARD_CHROME.bottom`: up to two rows of chips, the gaps
+ * round them and its prompt grown into a field. It shows only while the card is hovered or selected, so tidying, a
+ * frame round pictures, the toolbar and the wires keep it free, and a card showing it covers nothing beside it.
+ */
+export const CONTROL_ROW = 80
+
+/** The box a picture's card takes with its control row showing, around node box `r`. */
+export const pictureFootprint = (r: Rect): Rect => {
+  const box = cardFootprint(r)
+  return { ...box, h: box.h + CONTROL_ROW }
+}
+
 const grown = (s: { w: number; h: number }) => ({
   w: s.w + CARD_CHROME.left + CARD_CHROME.right,
   h: s.h + CARD_CHROME.top + CARD_CHROME.bottom,
