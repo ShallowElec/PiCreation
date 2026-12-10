@@ -121,8 +121,10 @@ export type Placement = { left: number; maxHeight: number } & ({ top: number } |
 
 /**
  * Where a card of `size` goes for button `from` in a `view` window, `side` px in from its sides: within the room left
- * clear of the inspector `panel`, if one is open, beside the button, above it when there is room (growing upwards),
- * else below. `room` is that room, which the card keeps to as it grows.
+ * of the inspector `panel`, if one stands at the side, beside the button, above it when there is room (growing
+ * upwards), else below. `room` is that room, which the card keeps to as it grows. A sheet along the bottom, as a narrow
+ * window's inspector is, the card covers: it is modal over it, and above the sheet a card that fits the window would
+ * scroll, in 322 of an 860×640 window's 640 px.
  */
 export function placeCard(
   from: Rect,
@@ -131,11 +133,13 @@ export function placeCard(
   panel: Rect | null,
   side: number,
 ): { at: Placement; room: Rect } {
-  const room = clearOfPanel(view, { left: side, top: EDGE, right: side, bottom: EDGE, gap: GAP }, panel)
+  const edges = { left: side, top: EDGE, right: side, bottom: EDGE, gap: GAP }
+  const whole = clearOfPanel(view, edges, null)
+  const beside = clearOfPanel(view, edges, panel)
+  const room = beside.w < whole.w ? beside : whole
   const left = Math.max(room.x, Math.min(from.x + from.w / 2 - size.w / 2, room.x + room.w - size.w))
   const floor = room.y + room.h
-  // A button under the room, as the bottom of the window is under a sheet, has the card rest on the room's floor.
-  const above = Math.min(from.y - GAP, floor)
+  const above = from.y - GAP
   if (above - size.h >= room.y) return { at: { left, bottom: view.h - above, maxHeight: above - room.y }, room }
   const top = Math.max(room.y, Math.min(from.y + from.h + GAP, floor - size.h))
   return { at: { left, top, maxHeight: floor - top }, room }
@@ -171,13 +175,14 @@ function DeliveryCard({ store, request, onClose }: { store: Store; request: Requ
     if (!el) return
     const from = request.from ?? new DOMRect(innerWidth / 2, innerHeight - 40, 0, 0)
     const { width, height } = el.getBoundingClientRect()
-    // The inspector, open or folded to its tab; the canvas under the card is the only one on the page.
-    const panel = document.querySelectorAll<HTMLElement>('.inspector, .inspector-tab')[0]?.getBoundingClientRect()
+    // The inspector, open or folded to its tab, where it rests: its offsets in the canvas, which fills the window, leave
+    // out its own slide in and the canvas's slide home, as when the settings search opens the card from another place.
+    const panel = document.querySelectorAll<HTMLElement>('.canvas > :is(.inspector, .inspector-tab)')[0]
     const placed = placeCard(
       { x: from.x, y: from.y, w: from.width, h: from.height },
       { w: width, h: height },
       { w: innerWidth, h: innerHeight },
-      panel ? { x: panel.x, y: panel.y, w: panel.width, h: panel.height } : null,
+      panel ? { x: panel.offsetLeft, y: panel.offsetTop, w: panel.offsetWidth, h: panel.offsetHeight } : null,
       // A phone's card is as wide as the screen (shell.css), edge to edge.
       isNarrow() ? 0 : EDGE,
     )

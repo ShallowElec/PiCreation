@@ -34,7 +34,14 @@ async function shareCard({ shell, owner, nodes = {} }: { shell?: object; owner?:
   const writeText = vi.fn((_text: string) => Promise.resolve())
   vi.stubGlobal('innerWidth', 1600)
   vi.stubGlobal('innerHeight', 1000)
-  vi.stubGlobal('DOMRect', class {})
+  vi.stubGlobal(
+    'DOMRect',
+    class {
+      constructor(x = 0, y = 0, width = 0, height = 0) {
+        Object.assign(this, { x, y, width, height })
+      }
+    },
+  )
   vi.stubGlobal('requestAnimationFrame', () => 0)
   vi.stubGlobal('cancelAnimationFrame', nothing)
   vi.stubGlobal(
@@ -212,14 +219,35 @@ it.each([
   expect(create).toHaveBeenCalledWith(picks, title)
 })
 
-it.each([
-  ['beside an inspector at the right', { x: 1220, y: 0, w: 380, h: 1000 }, { x: 1300, y: 500, w: 32, h: 32 }],
-  ['above a sheet along the bottom', { x: 0, y: 700, w: 1600, h: 300 }, { x: 800, y: 960, w: 0, h: 0 }],
-])('places a card clear of the inspector: %s', async (_, panel, from) => {
+it('places a card clear of an inspector at the right', async () => {
   const { placeCard } = await import('./ExportCard')
   const { intersects } = await import('@picreation/kernel/shared/layout')
+  const panel = { x: 1220, y: 0, w: 380, h: 1000 }
   const size = { w: 510, h: 480 }
-  const { at } = placeCard(from, size, { w: 1600, h: 1000 }, panel, 16)
+  const { at } = placeCard({ x: 1300, y: 500, w: 32, h: 32 }, size, { w: 1600, h: 1000 }, panel, 16)
   const top = 'top' in at ? at.top : 1000 - at.bottom - size.h
   expect(intersects({ x: at.left, y: top, ...size }, panel)).toBe(false)
+})
+
+it('covers a sheet along the bottom of a short window rather than shrink a card that fits the window above it', async () => {
+  const { placeCard } = await import('./ExportCard')
+  const sheet = { x: 0, y: 352, w: 860, h: 288 }
+  const { at } = placeCard({ x: 430, y: 600, w: 0, h: 0 }, { w: 510, h: 500 }, { w: 860, h: 640 }, sheet, 16)
+  expect(at.maxHeight).toBeGreaterThanOrEqual(500)
+})
+
+it('keeps the share card clear of where the inspector rests while the canvas still slides home', async () => {
+  const card = await shareCard({ nodes: { a: picture('a', '灯塔') } })
+  card.store.set({ selected: new Set(['a']) })
+  // The settings search sends the canvas home as it opens the card: the inspector is drawn a window's width to the left.
+  const inspector = {
+    getBoundingClientRect: () => ({ x: -380, y: 60, width: 380, height: 880 }),
+    offsetLeft: 1220,
+    offsetTop: 60,
+    offsetWidth: 380,
+    offsetHeight: 880,
+  }
+  document.querySelectorAll = ((selector: string) => (selector.includes('inspector') ? [inspector] : [])) as never
+  await card.page.settle(() => card.openShares(card.store))
+  expect(parseFloat(String(card.page.styleOf('deliver-card')?.maxHeight))).toBeGreaterThan(480)
 })
