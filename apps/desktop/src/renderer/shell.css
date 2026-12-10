@@ -2627,9 +2627,10 @@ input.number {
   font-size: 13px;
 }
 
+/* The state's column holds a dot, or the pill of a state that keeps a model from running, whose dot lines up with it. */
 .model-line {
   display: grid;
-  grid-template-columns: 22px 8px minmax(0, 1.4fr) minmax(0, 1.6fr) minmax(0, 1fr) 10em 26px;
+  grid-template-columns: 22px 66px minmax(0, 1.4fr) minmax(0, 1.6fr) minmax(0, 1fr) 10em 26px;
   align-items: center;
   gap: 14px;
   box-sizing: border-box;
@@ -2648,6 +2649,10 @@ input.number {
   inset: auto;
 }
 
+.model-line > .ui-dot {
+  margin-left: 8px;
+}
+
 /* Two lines of chips fit a row's height, which hold every platform and what a model can make, cut off only past that. */
 .model-line .model-chips,
 .model-line .model-runs {
@@ -2656,6 +2661,14 @@ input.number {
   max-height: 44px;
   overflow: hidden;
   margin: 0;
+}
+
+/* An engine's name too long for the column ends in an ellipsis; the link's tip has it whole. */
+.model-line .model-runs .link {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .model-line .model-size {
@@ -2806,6 +2819,11 @@ input.number {
 .models-unrecognised {
   margin-top: 28px;
   /* Brought into view by 未识别 in the facets: below the place's heading, which stays over the page (as .place-nav). */
+  scroll-margin-top: 124px;
+}
+
+/* Where 可下载 starts, brought to the top by 浏览推荐模型, below the place's heading as the fold above is. */
+.models-offered {
   scroll-margin-top: 124px;
 }
 
@@ -3402,8 +3420,9 @@ input.number {
   line-height: 1.5;
 }
 
+/* Only the state of a failed row: its note says what the item is, and red would read as part of the error. */
 .library-text small.bad,
-.library-item.failed small {
+.library-item.failed .library-state {
   color: var(--sr-err);
 }
 
@@ -7754,7 +7773,7 @@ button.first-run-row {
 
   /* A list row keeps its name, its state and its size. */
   .model-line {
-    grid-template-columns: 22px 8px minmax(0, 1fr) 5em;
+    grid-template-columns: 22px 66px minmax(0, 1fr) 5em;
   }
 
   .model-line :is(.model-chips, .model-runs, .icon-button) {

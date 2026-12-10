@@ -5,9 +5,10 @@
  * model a new picture starts from. A blocked state is one of the app's set (the renderer's `BLOCKED` words), with a
  * clause of why.
  */
-import type { LibraryItem } from '@picreation/plugin-api'
+import type { LibraryItem, ModelKind } from '@picreation/plugin-api'
 import type { BackendInfo, BackendSummary, EnvInfo } from './api'
-import { defaultRecipe, placeOf, placesOf, runnableModels, type Recipe } from './image'
+import { canMake, defaultRecipe, placeOf, placesOf, runnableModels, type Recipe } from './image'
+import type { LibraryModel, ModelState } from './models'
 
 /** Where a backend that runs on this machine stands, as its card's pill says it. */
 export type EngineState = 'ready' | 'installing' | 'absent' | 'empty' | 'unset' | 'failed' | 'starting'
@@ -144,4 +145,102 @@ export function newPictureRecipe(settings: Parameters<typeof defaultRecipe>[0], 
   const models = [...runnable.filter((m) => !modelUnreached(info, m.id)), ...runnable.filter((m) => modelUnreached(info, m.id))]
   const model = info.starting || models.some((m) => m.id === settings.model) ? settings.model : ''
   return defaultRecipe({ ...settings, model }, { ...info, models }, prompt)
+}
+
+/** A blocker that is a state of the app's set, which a word and its tip can say. */
+type Stated = Blocker & { state: Exclude<Blocker['state'], 'elsewhere'> }
+
+/**
+ * Why no model that makes videos can run now, as a key its platform refused: the first such model's blocker; null while
+ * one can, or where none blocks with a state of the app's set, as where no model makes videos at all.
+ */
+export function videoBlocker(info: BackendInfo, envs: readonly Pick<EnvInfo, 'plugin' | 'state'>[]): Stated | null {
+  if (runnableModels(info).some((m) => canMake(info, m.id, 'video'))) return null
+  const makers = new Set(info.models.filter((m) => canMake(info, m.id, 'video')).map((m) => m.id))
+  return [...makers].map((id) => placesBlocker(info, envs, id)).find((b): b is Stated => b !== null && b.state !== 'elsewhere') ?? null
+}
+
+/**
+ * What the 模型库's 状态 filter counts a model under, as its card says it: why it cannot run here, a state of the app's
+ * set, or else the library's own state.
+ */
+export type Standing = ModelState | 'uninstalled' | 'stopped' | 'key' | 'disconnected'
+
+/**
+ * How a model of the 模型库 stands with the backends: its state, why where it cannot run, the backends that run it, and
+ * `at`, the one it waits on: the engine to install for a file nothing installed runs (none where no engine lists it),
+ * or the platform whose key to give or to ask about again.
+ */
+export interface ModelStanding {
+  state: Standing
+  why?: string
+  runs: Pick<BackendSummary, 'id' | 'name' | 'ready' | 'starting'>[]
+  at?: BackendSummary
+}
+
+type Envs = readonly Pick<EnvInfo, 'plugin' | 'state'>[]
+
+/** The kinds a backend lists among what it runs (`LibraryModel.runsOn`); a text encoder, say, it takes in unlisted. */
+const RUN_KINDS = new Set<ModelKind>(['model', 'video', 'lora', 'vae', 'control'])
+
+/**
+ * The states of a file whole on disk, which an engine would run once installed: one lacking a part as well, as the
+ * engine is the first thing it needs, and one with a newer version on its site.
+ */
+const ON_DISK = new Set<ModelState>(['ready', 'partial', 'update'])
+
+const envsOf = (b: Pick<BackendSummary, 'plugin'>, envs: Envs) => envs.filter((e) => e.plugin === b.plugin)
+
+/**
+ * Whether `b` runs the files it lists: a platform does, and an engine once it is on disk. One on a remote machine is
+ * there because its machine set the engine up, so it is installed whether it answers or not.
+ */
+const runsListed = (b: BackendSummary, envs: Envs) => !!b.cloud || b.machine !== undefined || installed(engineState(b, envsOf(b, envs)))
+
+/**
+ * Whether `b` recommends a build of its engine for this machine, as 引擎与平台 and the first-run map offer it. One whose
+ * plugin builds a Python environment is left out, as on the map: that plugin may recommend its release whatever the
+ * machine.
+ */
+const recommends = (b: BackendSummary, envs: Envs) => envsOf(b, envs).length === 0 && engineBuilds(b).some((i) => i.recommended)
+
+/** A platform's model: blocked only while no platform that offers it has a key that is good or not checked yet. */
+function platformStanding(m: LibraryModel, info: Pick<BackendInfo, 'backends'>): ModelStanding {
+  const platforms = info.backends.filter((b) => b.cloud && m.runsOn.includes(b.id))
+  const own = { state: m.state, runs: platforms }
+  if (!platforms.length || platforms.some((b) => ['valid', 'unchecked'].includes(platformState(b)))) return own
+  const away = platforms.find((b) => platformState(b) === 'offline')
+  if (away) return { ...own, state: 'disconnected', why: unreached(info, away.id), at: away }
+  // Each platform lacks a key or refused it: the first one's is the key to give.
+  const [first] = platforms as [BackendSummary]
+  return { ...own, state: 'key', why: keyReason(first), at: first }
+}
+
+/**
+ * How model `m` of the 模型库 stands, as its card, its row, its details and the 状态 filter show it; `envs` are the
+ * Python environments of this machine's plugins. A platform's model stands as its platforms' keys do. A backend lists
+ * the files it finds whether or not a build of its engine is installed, as sd.cpp does, so only an installed one runs
+ * a file. A file no backend lists, as sd.cpp lists no LoRA, cannot be told about while some engine is installed; with
+ * none installed, nothing runs it.
+ */
+export function modelStanding(m: LibraryModel, info: Pick<BackendInfo, 'backends'>, envs: Envs): ModelStanding {
+  if (m.source === 'cloud') return platformStanding(m, info)
+  const listed = m.runsOn.map((id) => info.backends.find((b) => b.id === id) ?? id)
+  // A backend the page has not heard of yet runs what the kernel says it lists.
+  const runs = listed.flatMap((b) => (typeof b === 'string' ? [{ id: b, name: b, ready: true }] : runsListed(b, envs) ? [b] : []))
+  const own = { state: m.state, runs }
+  if (!ON_DISK.has(m.state) || !RUN_KINDS.has(m.kind)) return own
+  if (listed.length === 0)
+    return info.backends.some((b) => !b.cloud && runsListed(b, envs)) ? own : { ...own, state: 'uninstalled', why: '没有能用它的引擎' }
+  if (runs.length === 0) {
+    // None runs it, so each one listed is a backend the page knows; the one recommended for this machine comes first.
+    const engines = listed as BackendSummary[]
+    const offered = [...engines.filter((b) => recommends(b, envs)), ...engines.filter((b) => !recommends(b, envs))]
+    const [at] = offered as [BackendSummary]
+    return { ...own, state: 'uninstalled', why: `需要${offered.map((b) => `「${b.name}」`).join('或')}引擎`, at }
+  }
+  // A missing part or a newer version says more of a file whose engine is only not running.
+  if (m.state !== 'ready' || runs.some((b) => b.ready)) return own
+  const [stopped] = runs as [ModelStanding['runs'][number]]
+  return { ...own, state: 'stopped', why: `「${stopped.name}」${stopped.starting ? '正在启动' : '没有运行'}` }
 }

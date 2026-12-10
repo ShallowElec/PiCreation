@@ -86,6 +86,7 @@ function rows(
     mayEdit: o.mayEdit ?? true,
     doc: o.doc ?? doc,
     backend: o.backend ?? backend,
+    envs: [],
     entries,
     context: { canvas: true, 'scope.edit': true },
     keymap: keymapOf(entries),
@@ -125,6 +126,19 @@ it('a right-click on empty canvas puts 粘贴 and 全选 at the top', () => {
 
 it('a page that cannot read the clipboard shows 粘贴 as unavailable and says why', () => {
   expect(rows({ from: 'canvas', menu: true }, { pasteBlocked: '按 Ctrl+V 粘贴' })[0]?.disabled).toBe('按 Ctrl+V 粘贴')
+})
+
+it.each([
+  ['its platform refused the key', { cloud: true, key: { state: 'invalid', reason: '401' } }, '需密钥：「火山方舟」的密钥无效'],
+  ['no model makes videos', null, '未安装：没有能生成视频的模型'],
+] as const)('新建视频 says why it cannot be added when the only model that makes videos cannot run as %s', (_, ark, why) => {
+  const seedance = { id: 'seedance', name: 'Seedance', backend: 'ark', tiers: [], capabilities: ['text-to-video'] }
+  const info = {
+    models: ark ? [seedance] : [],
+    backends: [{ id: 'ark', name: '火山方舟', plugin: 'ark', ready: true, offers: offered, ...ark }],
+    runsOn: {},
+  } as unknown as BackendInfo
+  expect(rows({ from: 'canvas' }, { backend: info }).find((r) => r.name === '新建视频')?.disabled).toBe(why)
 })
 
 it('lists no model that makes neither pictures nor videos, such as one that only segments for an edit step', () => {

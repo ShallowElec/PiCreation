@@ -1,7 +1,7 @@
 import { existsSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, parse, relative, resolve, sep } from 'node:path'
-import { OWNER } from '../auth'
+import { accountOf, OWNER } from '../auth'
 import { jailed } from '../jail'
 import { libraryModels, queryModels } from '../modelQuery'
 import type { KernelParts } from '../parts'
@@ -73,7 +73,7 @@ const inHidden = (dir: string, home: string) =>
     }),
   )
 
-export function modelsRoutes({ library, backends, queue, updates, plugins, dataDir }: KernelParts): Handlers<typeof modelsCalls> {
+export function modelsRoutes({ library, backends, queue, updates, plugins, envs, dataDir }: KernelParts): Handlers<typeof modelsCalls> {
   const models = () =>
     libraryModels({
       entries: library.state().models,
@@ -85,7 +85,9 @@ export function modelsRoutes({ library, backends, queue, updates, plugins, dataD
       updates: updates.current(),
     })
   return {
-    queryModels: (query) => queryModels(models(), query, library.state().folders),
+    // A model stands as the person's own keys do, as on the cards their page draws.
+    queryModels: (query, ctx) =>
+      queryModels(models(), query, library.state().folders, backends.info(accountOf(ctx.principal)), envs.list()),
     importModels: async (paths, ctx) => library.import(await Promise.all(paths.map((path) => jailed(ctx.principal, path)))),
     forgetModels: (path) => library.forget(path),
     removeModels: (ids, options) => library.remove(ids, options?.files === true),

@@ -1,8 +1,8 @@
 import type { ModelEntry } from '@picreation/plugin-api'
 import { describe, expect, it } from 'vitest'
-import { libraryModels, type Holdings } from './modelQuery'
+import { libraryModels, queryModels, type Holdings } from './modelQuery'
 import type { BackendInfo, BackendModel } from './shared/api'
-import type { LibraryEntry, LibraryModel } from './shared/models'
+import { modelQuerySchema, type LibraryEntry, type LibraryModel } from './shared/models'
 
 const lora: ModelEntry = {
   id: 'sha256:aa',
@@ -55,11 +55,12 @@ const holdings: Holdings = {
 }
 
 describe('libraryModels', () => {
-  it('lists a newer version, a download under way and the models of platforms with a key they took, each in its state', () => {
+  it('lists a newer version, a download under way and the models of platforms with a key, one refused too, each in its state', () => {
     expect(libraryModels(holdings).map(({ id, state, kind, source }) => ({ id, state, kind, source }))).toEqual([
       { id: 'sha256:aa', state: 'update', kind: 'lora', source: 'downloaded' },
       { id: 'download:/data/models/new.safetensors', state: 'downloading', kind: 'lora', source: 'downloaded' },
       { id: 'cloud:keyed:clip-maker', state: 'ready', kind: 'video', source: 'cloud' },
+      { id: 'cloud:refused:third-maker', state: 'ready', kind: 'video', source: 'cloud' },
     ])
   })
 
@@ -123,5 +124,33 @@ describe('libraryModels', () => {
     const comfy = { ...backend('comfy'), offers: { ...backend('comfy').offers, loras: [{ ...named, name: 'Film' }] } }
     const offering: Holdings = { ...holdings, info: { ...holdings.info, models: [], backends: [comfy] }, incoming: [], updates: {} }
     expect(libraryModels(offering).find((m) => m.id === lora.id)?.runsOn).toEqual(['comfy'])
+  })
+})
+
+describe('queryModels', () => {
+  it('counts each model under the state its card says, as a platform not reached or an engine not installed', () => {
+    const ark = { ...backend('ark'), key: { state: 'unknown' as const, offline: true as const } }
+    const build = { id: 'cpu', kind: 'engine' as const, name: 'CPU', state: 'available' as const }
+    const sdcpp = { ...backend('sdcpp'), cloud: false, ready: false, library: { items: [build] } }
+    const listed = (patch: Partial<LibraryModel>): LibraryModel => ({
+      id: 'm',
+      name: 'M',
+      kind: 'model',
+      state: 'ready',
+      source: 'cloud',
+      locations: [],
+      machines: [],
+      size: 0,
+      runsOn: ['ark'],
+      capabilities: ['text-to-image'],
+      favourite: false,
+      ...patch,
+    })
+    const models = [
+      ...['a', 'b', 'c', 'd'].map((id) => listed({ id: `cloud:ark:${id}` })),
+      listed({ id: lora.id, kind: 'lora', state: 'partial', source: 'imported', runsOn: ['sdcpp'] }),
+    ]
+    const page = queryModels(models, modelQuerySchema.parse({}), [], { backends: [ark, sdcpp] }, [])
+    expect(page.facets.state).toEqual({ disconnected: 4, uninstalled: 1 })
   })
 })

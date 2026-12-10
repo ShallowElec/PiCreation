@@ -7,7 +7,7 @@
 import type { ReactNode } from 'react'
 import { assetUrl } from '@picreation/kernel/shared/api'
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
-import { kindOf, readImage, shownResult, videoModel, type ImageParams } from '@picreation/kernel/shared/image'
+import { kindOf, readImage, shownResult, type ImageParams } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { openDelivery } from '../chrome/ExportCard'
 import * as icon from '../icons'
@@ -15,7 +15,7 @@ import { MOD } from '../labels'
 import { canDragOut, dragOut, shell } from '../shell'
 import { holds, type Store } from '../store'
 import { toast } from '../toast'
-import { NO_VIDEO } from '../ui/labels'
+import { videoBlocked } from './addRows'
 import { copy } from './clipboard'
 
 /** How the hidden drag out is held: with ⌥ on a Mac, as the shortcuts page says, else with Alt. */
@@ -105,6 +105,7 @@ export function cardActions(
   const liked = !!result?.liked
   const shown = p && shownResult(p)
   const copied = copy(doc, ids, project.dir)
+  const noVideo = videoBlocked(store.state.backend, store.state.envs)
   // 导出 says what it hands out: 视频 or 图片 when they are all one kind, neither for some of each.
   const videos = pictures.filter((id) => {
     const q = readImage(doc.nodes[id])
@@ -167,7 +168,7 @@ export function cardActions(
             label: '以此新建视频',
             group: 'make',
             icon: <icon.Plus />,
-            ...(videoModel(store.state.backend) ? {} : { disabled: NO_VIDEO }),
+            ...(noVideo ? { disabled: noVideo } : {}),
             run: one.verbs.draw,
           }
         : { id: 'draw', label: '以此新建图片', group: 'make', icon: <icon.Plus />, run: one.verbs.draw }),
