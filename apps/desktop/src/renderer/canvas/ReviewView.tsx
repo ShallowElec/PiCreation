@@ -19,7 +19,7 @@ import { Chip, KeyHints } from '../ui/labels'
 import { holds, useStore, type Store } from '../store'
 import type { Rect } from './camera'
 import { lookGestures, lookTransform, WHOLE, type Look } from './look'
-import { currentOf, keyOf, shownOf, stepStrip, type OnStrip, type Review, type ReviewItem, type Step, type Strip } from './review'
+import { currentOf, keyOf, pickable, shownOf, stepStrip, type OnStrip, type Review, type ReviewItem, type Step, type Strip } from './review'
 
 const FLIGHT_MS = 420
 /** Shorter than a flight, so going through many results by key is not slowed. */
@@ -281,7 +281,6 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
 
   const shownLiked = !!(current && pictures(current.node)?.results[current.result]?.liked)
   const one = !review.grid ? entries[0] : undefined
-  const place = one && places.get(one.key)
   const at = current ? shown.findIndex((i) => keyOf(i) === keyOf(current)) + 1 : 0
   // The footer names the result the keys are on: the one shown, or in the grid the one marked.
   const named = one ?? (current && drawn(current))
@@ -356,7 +355,8 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
           </button>
         </div>
       )}
-      <div className="review-foot" style={place ? { top: place.y + place.h + 16 } : undefined}>
+      {/* At the foot of the room, not of the result shown, so the buttons stay put as results of other shapes come. */}
+      <div className="review-foot">
         <span className="review-label">
           {named && <span>{named.name}</span>}
           <span className="quiet-inline">
@@ -384,7 +384,9 @@ export function ReviewView({ store, review, pictures, commands, from, viewport, 
           >
             <Export />
           </TextButton>
-          {mayEdit && <TextButton label="设为当前" keys={key('reviewPick')} primary disabled={!current} onClick={commands.pick} />}
+          {mayEdit && (
+            <TextButton label="设为当前" keys={key('reviewPick')} primary disabled={!pickable(review, pictures)} onClick={commands.pick} />
+          )}
           <hr />
           <IconButton label={`只看喜欢的 ${key('reviewLikedOnly')}`} pressed={review.likedOnly} onClick={commands.likedOnly}>
             <LikedOnly filled={review.likedOnly} />

@@ -11,7 +11,7 @@ import type { RunState, SaveState } from './shared/api'
 import { VIEW } from './shared/savedView'
 import { TEXT } from './shared/text'
 import { freshness, IMAGE, projectCost, readImage, shownResult, stepChain, type ImageParams, type Offering } from './shared/image'
-import type { Step } from './shared/steps'
+import { callOf, type Step } from './shared/steps'
 import type { StepHooks, StepInput, StepJob } from './editSteps'
 import type { SessionBackends } from './session'
 import { APP_NODE_TYPES } from './appManifest'
@@ -1194,6 +1194,14 @@ describe('Session', () => {
       await run()
       expect(runs()).toEqual([expect.objectContaining({ state: 'failed', message: expect.stringContaining('尚未涂抹需要重绘的区域') })])
       expect(Object.keys(image()?.outputs ?? {})).toEqual(['a'])
+    })
+
+    it('names on a failed run the step it stopped on, the picture that step read and its call as it ran', async () => {
+      const blocked = step('b', BLOCKED)
+      const { run, runs, image } = await edited([step('a'), blocked])
+      await run()
+      const read = image()?.outputs['a']?.asset
+      expect(runs()).toEqual([expect.objectContaining({ state: 'failed', step: { id: 'b', input: read, call: callOf(blocked) } })])
     })
 
     it('runs a video’s steps on the video and shows the video a step makes, with its length, rate and poster', async () => {

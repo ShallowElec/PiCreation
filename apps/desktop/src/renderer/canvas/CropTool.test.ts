@@ -24,8 +24,16 @@ it.each([
   expect(rounded(dragCrop(from, handle, dx, dy, 2, ratio))).toEqual(to)
 })
 
-it('a ratio chosen makes the largest crop of it the picture holds, around the crop’s middle', () => {
-  expect(rounded(fitRatio(crop(0.6, 0, 0.4, 1), 1, 2)!)).toEqual(crop(0.5, 0, 0.5, 1))
+it.each([
+  ['the crop there is, about its middle', crop(0.6, 0, 0.4, 1), crop(0.6, 0.1, 0.4, 0.8)],
+  ['the whole picture, with no crop', null, crop(0.25, 0, 0.5, 1)],
+])('a ratio chosen makes the largest crop of it inside %s', (_, from, to) => {
+  expect(rounded(fitRatio(from, 1, 2)!)).toEqual(to)
+})
+
+it('a ratio the crop already has keeps the crop', () => {
+  const square = crop(0.2, 0.1, 0.5, 0.5)
+  expect(fitRatio(square, 1, 1)).toBe(square)
 })
 
 const kept = crop(0.1, 0.1, 0.5, 0.5)

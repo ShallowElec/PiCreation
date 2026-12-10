@@ -10,7 +10,7 @@ import { Fragment, useEffect, useRef, useState, type CSSProperties } from 'react
 import { stepKind, type MediaKind } from '@picreation/plugin-api'
 import { capabilityVerb, thumbUrl, type BackendInfo, type Contribution, type RunState } from '@picreation/kernel/shared/api'
 import { currentResult, kindOf, money, readImage, shownResult, stillOf, type ImageParams } from '@picreation/kernel/shared/image'
-import { chain, staleSteps, staleUpTo, type Link, type Output, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
+import { callOf, chain, staleSteps, staleUpTo, type Link, type Output, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import * as act from '../actions'
 import { reason } from '../actions/commands'
 import { api } from '../bridge'
@@ -25,7 +25,7 @@ import type { Rect } from './camera'
 import { Chip, MenuItem } from './controls'
 import { CropFrame, type Crop } from './CropTool'
 import { MissingStep } from './MissingNode'
-import { MaskTool, useMaskTool } from './MaskTool'
+import { MaskTint, MaskTool, useMaskTool } from './MaskTool'
 import { StepSettings, type Sides } from './StepForm'
 import { TrimBar, type Trim } from './TrimBar'
 
@@ -410,6 +410,7 @@ function StepOf({ store, id, p, step }: { store: Store; id: string; p: ImagePara
   const { checks, problem } = useStepChecks(store, id, p, kinds)
   const { links } = frames(p)
   const link = links.find((l) => l.step.id === step)
+  const failed = failedStep(links, run)
   if (!link) return null
   return (
     <StepPanel
@@ -423,7 +424,7 @@ function StepOf({ store, id, p, step }: { store: Store; id: string; p: ImagePara
       problem={problem}
       models={backend}
       cannotSelect={taskBlocker('segment', backend)}
-      run={run}
+      failed={failed?.step === step ? failed.message : undefined}
       onChange={(patch) =>
         setSteps(
           store,
@@ -500,8 +501,11 @@ function stepBadge(
   if (failed !== undefined) return { text: '失败', tone: 'danger' }
   if (link.fresh) return null
   if (blocker) return { text: '待设置', tone: 'warn' }
-  return link.output ? { text: '待更新', tone: 'warn' } : { text: '未运行', tone: 'neutral' }
+  return { text: stepWord(link), tone: link.output ? 'warn' : 'neutral' }
 }
+
+/** Step `link`'s state in one word, the same on its card and in its panel: whether it is on, current, and ran before. */
+const stepWord = (link: Link): string => (!link.step.on ? '已停用' : link.fresh ? '已是最新' : link.output ? '待更新' : '未运行')
 
 /**
  * Picture `id`'s edit steps in the inspector, in order, each with what it made, its name and its state, to turn on or
@@ -594,12 +598,24 @@ const runningStep = (links: Link[], run: RunState | undefined): string | undefin
 
 /**
  * The step picture's failed run `run` stopped at, and why: the first not current, as those before it were stored as
- * they were made. Undefined while the picture's last run did not fail on its steps, as when a generation failed.
+ * they were made. Undefined while the picture's last run did not fail on its steps, as when a generation failed, and
+ * once that step reads another picture or has other settings than it failed with (`RunState.step`): it is then waiting
+ * to run again, not failed.
  */
-const failedStep = (links: Link[], run: RunState | undefined): { step: string; message: string } | undefined => {
+export function failedStep(links: Link[], run: RunState | undefined): { step: string; message: string } | undefined {
   if (run?.state !== 'failed' || run.kind !== 'steps') return undefined
-  const step = staleSteps(links)[0]?.step.id
-  return step ? { step, message: run.message } : undefined
+  const link = staleSteps(links)[0]
+  if (!link) return undefined
+  const on = run.step
+  const changed =
+    on !== undefined && (on.id !== link.step.id || on.input !== link.input || JSON.stringify(on.call) !== JSON.stringify(callOf(link.step)))
+  return changed ? undefined : { step: link.step.id, message: run.message }
+}
+
+/** Why the first of steps `links` that cannot run yet (`checks`) cannot, as a run's button says it; undefined when all can. */
+function blockedBy(links: readonly Link[], checks: ReadonlyMap<string, StepCheck>): string | undefined {
+  const blocker = links.map((l) => checks.get(l.step.id)?.blocker).find((b) => b !== undefined)
+  return blocker === undefined ? undefined : `待设置：${blocker}`
 }
 
 /**
@@ -609,18 +625,19 @@ const failedStep = (links: Link[], run: RunState | undefined): { step: string; m
 function runnableSteps(stale: readonly Link[], checks: ReadonlyMap<string, StepCheck>): { count: number; blocked?: string } {
   const first = stale.findIndex((l) => checks.get(l.step.id)?.blocker)
   if (first < 0) return { count: stale.length }
-  const blocker = checks.get(stale[first]!.step.id)?.blocker
-  return first > 0 ? { count: first } : { count: 0, blocked: `待设置：${blocker}` }
+  return first > 0 ? { count: first } : { count: 0, blocked: blockedBy(stale, checks)! }
 }
 
 /**
- * What 运行到这一步 on step `step` runs, as `runnableSteps` says: the steps out of date up to it. Undefined while it is
- * current or off, when there is nothing to run up to, or while run `run` is under way.
+ * Whether 运行到这一步 on step `step` is offered, and why it cannot run (`blocked`): it promises that step's result, so a
+ * step up to it that cannot run yet blocks it, though a run would get as far as the steps before that one. Undefined
+ * while the step is current or off, or while run `run` is under way.
  */
 function runTo(links: Link[], checks: ReadonlyMap<string, StepCheck>, step: string, run: RunState | undefined) {
   const link = links.find((l) => l.step.id === step)
   if (!link || link.fresh || !link.step.on || isBusy(run)) return undefined
-  return runnableSteps(staleUpTo(links, step), checks)
+  const blocked = blockedBy(staleUpTo(links, step), checks)
+  return blocked === undefined ? {} : { blocked }
 }
 
 /** The order of a picture's steps, as one string. */
@@ -827,7 +844,7 @@ function Timeline({
           problem={problem}
           models={backend}
           cannotSelect={taskBlocker('segment', backend)}
-          run={run}
+          failed={failed?.step === chosen.step.id ? failed.message : undefined}
           onChange={(patch) => change(chosen.step.id, patch)}
           onRemove={() => remove(chosen.step.id)}
         />
@@ -865,11 +882,14 @@ function Timeline({
             />
           ))}
         </div>
-        {/* Beside the steps it compares, always in sight, whatever the step's settings scroll to. */}
-        {chosen && comparable(chosen) && <HoldButton onHold={onHold} />}
         <Chip label="＋" title="添加步骤">
           {(close) => <AddStepItems offered={offered} unable={unable} add={add} close={close} />}
         </Chip>
+        {/*
+         * Beside the steps it compares, always in sight, whatever the step's settings scroll to. After ＋, where the run
+         * button was before the run that made what it compares, so neither ＋ nor it moves under the pointer.
+         */}
+        {chosen && comparable(chosen) && <HoldButton onHold={onHold} />}
         {stale.length > 0 &&
           (busy ? (
             <CancelButton onClick={() => void api.cancel(id)} />
@@ -980,7 +1000,7 @@ function StepPanel({
   problem,
   models,
   cannotSelect,
-  run,
+  failed,
   onChange,
   onRemove,
 }: {
@@ -988,8 +1008,8 @@ function StepPanel({
   id: string
   kind: Contribution<'editSteps'> | undefined
   link: Link & { in?: Frame | undefined }
-  /** What 运行到这一步 runs, when it is offered (`runTo`). */
-  runTo: { count: number; blocked?: string } | undefined
+  /** Why 运行到这一步 cannot run, when it is offered (`runTo`). */
+  runTo: { blocked?: string } | undefined
   /** What the picture is, and so what each of its steps reads. */
   media: 'image' | 'video'
   check: StepCheck | undefined
@@ -997,13 +1017,13 @@ function StepPanel({
   models: Pick<BackendInfo, 'models' | 'runsOn' | 'backends'>
   /** Why no backend can select an object now, when none can. */
   cannotSelect: string | undefined
-  run: RunState | undefined
+  /** Why the picture's run failed on this step, while that is still so (`failedStep`). */
+  failed: string | undefined
   onChange(patch: Partial<Step>): void
   onRemove(): void
 }) {
   const step = link.step
   const blocker = check?.blocker ?? problem
-  const failed = run?.state === 'failed' ? run.message : null
   // What the mask tool is doing on the picture, such as looking for an object, comes before the step's own status.
   const selecting = useMaskTool().status
   const tool = kind && Object.values(kind.data.settings).some((f) => f.type === 'mask') ? selecting : null
@@ -1075,15 +1095,18 @@ function StepPanel({
       </div>
       <div className="step-foot">
         <span className={`bar-status${(tool ? tool.bad : failed || blocker) ? ' bad' : ''}`}>
-          {tool?.text ?? failed ?? blocker ?? (link.fresh ? '已是最新' : step.on ? '待更新' : '已停用')}
+          {tool?.text ?? failed ?? blocker ?? stepWord(link)}
         </span>
-        {/* The timeline's run button runs every step that waits; this one stops after this step, as a cloud step costs. */}
+        {/*
+         * The timeline's run button runs every step that waits; this one stops after this step, as a cloud step costs.
+         * Greyed with aria-disabled, as disabled would keep its tip, which says what to set, from the pointer.
+         */}
         {runTo && (
           <button
             className="chip"
-            disabled={runTo.blocked !== undefined}
+            aria-disabled={runTo.blocked === undefined ? undefined : 'true'}
             {...(runTo.blocked === undefined ? {} : { 'data-tip': runTo.blocked })}
-            onClick={() => void act.runSteps(id, step.id)}
+            onClick={runTo.blocked === undefined ? () => void act.runSteps(id, step.id) : undefined}
           >
             运行到这一步
           </button>
@@ -1156,7 +1179,8 @@ function HoldButton({ onHold }: { onHold(held: boolean): void }) {
 
 /**
  * The chosen step's tool, on the picture itself, in world units over its box `rect`: the one its kind's tool-bound
- * field picks. `frame` is the picture the tool works on.
+ * field picks, while it is in hand (`inHand`). `frame` is the picture the tool works on. Put down, a mask still shows,
+ * faintly, so the area the step redraws stays in sight.
  */
 export function EditTool({
   store,
@@ -1164,12 +1188,14 @@ export function EditTool({
   step,
   rect,
   frame,
+  inHand,
 }: {
   store: Store
   id: string
   step: string | null
   rect: Rect
   frame: Frame | undefined
+  inHand: boolean
 }) {
   const doc = useStore(store, (s) => s.doc)
   const kinds = useEditSteps(store)
@@ -1187,6 +1213,7 @@ export function EditTool({
       p.steps.map((x) => (x.id === s.id ? { ...x, settings: { ...x.settings, [tool.key]: v } as Step['settings'] } : x)),
     )
   const style = { transform: `translate(${rect.x}px, ${rect.y}px)`, width: rect.w, height: rect.h } as CSSProperties
+  if (!inHand) return tool.type === 'mask' && typeof value === 'string' ? <MaskTint style={style} mask={value} /> : null
   switch (tool.type) {
     case 'mask':
       return (

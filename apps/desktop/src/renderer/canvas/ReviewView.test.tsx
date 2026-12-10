@@ -87,3 +87,13 @@ it.each([
     .filter((attrs) => attrs.class === 'review-current')
   expect(badges).toHaveLength(marks)
 })
+
+it.each([
+  ['the result its picture already shows', opened, true],
+  ['another result', next(opened, pictures), false],
+])('设为当前 is greyed on %s', (_, review, greyed) => {
+  const pick = reviewing(review)
+    .tagged('button')
+    .find((attrs) => attrs['aria-label']?.startsWith('设为当前'))
+  expect(pick && 'disabled' in pick).toBe(greyed)
+})

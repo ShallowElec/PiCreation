@@ -21,7 +21,7 @@ import type { ObjectPoint } from '@picreation/kernel/shared/calls/document'
 import * as act from '../actions'
 import { reason } from '../actions/commands'
 import { api } from '../bridge'
-import { Eraser, Lasso, ObjectSelect, Pencil } from '../icons'
+import { Eraser, IconButton, Invert, Lasso, ObjectSelect, Pencil, Trash } from '../icons'
 import { chordText } from '../keymap'
 import { Field, Slider } from './controls'
 
@@ -464,28 +464,35 @@ export function MaskPanel({
         </button>
       </div>
       {mode === 'brush' && <BrushSize />}
-      <span className="links">
-        {mask !== null && (
-          <button className="link" onClick={() => onChange(null)}>
-            清除
-          </button>
-        )}
-        {input && (
-          <button
-            className="link"
-            onClick={() =>
-              void invert(mask, input.width, input.height)
-                .then((m) => m && latest.current(m))
-                .catch(act.failed)
-            }
-          >
-            反选
-          </button>
-        )}
-      </span>
+      {/* Greyed rather than gone, so the panel does not shift as there comes to be something to act on. */}
+      <div className="mask-modes" role="group" aria-label="整个选区">
+        <IconButton label="清除选区" disabled={mask === null} onClick={() => onChange(null)}>
+          <Trash />
+        </IconButton>
+        <IconButton
+          label="反选"
+          disabled={!input}
+          onClick={() =>
+            input &&
+            void invert(mask, input.width, input.height)
+              .then((m) => m && latest.current(m))
+              .catch(act.failed)
+          }
+        >
+          <Invert />
+        </IconButton>
+      </div>
     </>
   )
 }
+
+/**
+ * A step's mask `mask` over the picture in world units over its box (`style`), faint and in the step's colour as the
+ * tool's own is, while the tool is put down: it shows what the step redraws, and takes no pointer.
+ */
+export const MaskTint = ({ style, mask }: { style: CSSProperties; mask: string }) => (
+  <img className="edit-tool mask-tint" style={style} src={assetUrl(mask)} alt="" draggable={false} />
+)
 
 function BrushSize() {
   const { size } = useMaskTool()

@@ -2017,11 +2017,12 @@ body,
 }
 
 /*
- * The edit timeline centres in the room left of the inspector, which would otherwise cover its end and its add chip.
- * In the editor it keeps that room while the inspector comes and goes with the step chosen, so choosing 原图 never moves it.
+ * The edit timeline keeps clear of the inspector, which would otherwise cover its end and its add chip (shell.css
+ * `.edit-bar`). In the editor it keeps that room while the inspector comes and goes with the step chosen, so choosing
+ * 原图 never moves it.
  */
 .canvas:is(.editing, :has(> .inspector)) .edit-bar {
-  right: 352px;
+  --edit-room: 352px;
 }
 
 .inspector-head {
@@ -2241,14 +2242,29 @@ body,
   flex: none;
 }
 
+/* An older result's two actions, one height and one icon gap: 设为当前 the bright one, 套用参数 beside it. */
 .inspector-use {
-  flex: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
   height: 36px;
+  padding: 0 14px;
   border-radius: 999px;
+  background: var(--sr-s2);
+  color: var(--sr-t2);
+  transition:
+    background var(--sr-quick),
+    color var(--sr-quick);
+}
+
+.inspector-use:not(.primary):hover {
+  background: var(--sr-s3);
+  color: var(--sr-t1);
+}
+
+.inspector-use.primary {
+  flex: 1;
   background: var(--sr-star);
   color: var(--sr-ink);
   font-weight: 600;
@@ -2555,12 +2571,12 @@ body,
   grid-column: 1 / -1;
 }
 
+/* A whole rounded tint: a bar down one side, cut by the corners, reads as an outline left unfinished. */
 .inspector-made.differs {
-  margin: -3px -6px;
-  padding: 3px 6px;
-  border-radius: 6px;
+  margin: -4px -8px;
+  padding: 4px 8px;
+  border-radius: 8px;
   background: color-mix(in oklch, var(--sr-star) 14%, transparent);
-  box-shadow: inset 2px 0 var(--sr-star);
 }
 
 /* A picture's edit steps, one row each: what it made and its name, which open it, then its state and its controls. */
@@ -2633,13 +2649,33 @@ body,
   rotate: 180deg;
 }
 
-/* A step's panel from the editor, in the inspector: its section is its frame, and the inspector's header its name. */
+/*
+ * A step's panel from the editor, in the inspector: its section is its frame, and the inspector's header its name. Its
+ * fields line up with the section's own, and the inspector scrolls it: its foot stays at the inspector's bottom
+ * meanwhile, and the scrollbar keeps its room, so the rows of choices do not wrap as it comes and goes.
+ */
 .inspector .step-panel {
+  --step-inline: 0px;
   position: static;
   width: auto;
   max-height: none;
   background: none;
   box-shadow: none;
+}
+
+.inspector .step-body {
+  overflow: visible;
+}
+
+.inspector .step-foot {
+  position: sticky;
+  bottom: -16px;
+  padding-bottom: 16px;
+  background: var(--sr-chrome);
+}
+
+.inspector-body:has(.step-panel) {
+  scrollbar-gutter: stable;
 }
 
 .inspector .step-panel h3 {
@@ -2780,7 +2816,7 @@ body,
   }
 
   .canvas:is(.editing, :has(> .inspector)) .edit-bar {
-    right: 0;
+    --edit-room: 110px;
   }
 
   /* Editing shows no sheet, so the bar lifts only when one is there. */

@@ -5207,8 +5207,27 @@ input.frame-name {
 .edit-bar {
   position: absolute;
   inset: 0;
+  display: flex;
+  align-items: flex-end;
+  padding-bottom: 20px;
   pointer-events: none;
   animation: edit-rise var(--sr-slow) var(--sr-drift) both;
+}
+
+/*
+ * The room the timeline keeps on each side, which it shares out evenly while it fits, so it stays under the middle of
+ * the window, as the edited picture does, whatever is beside it. The right keeps `--edit-room`, which the inspector
+ * beside the editor widens (canvas2d.css); a long timeline then grows leftward.
+ */
+.edit-bar::before,
+.edit-bar::after {
+  content: '';
+  flex: 1 1 0;
+  min-width: 110px;
+}
+
+.edit-bar::after {
+  min-width: var(--edit-room, 110px);
 }
 
 .edit-bar > * {
@@ -5228,11 +5247,9 @@ input.frame-name {
 
 /* The steps, left to right along the bottom: what the picture was made as, then each edit. It is as wide as they are. */
 .timeline {
-  position: absolute;
-  left: 50%;
-  bottom: 20px;
-  translate: -50% 0;
-  max-width: calc(100% - 220px);
+  position: relative;
+  flex: 0 1 auto;
+  min-width: 0;
   height: 116px;
   display: flex;
   align-items: center;
@@ -5439,6 +5456,8 @@ input.frame-name {
 
 /* The chosen step's settings: beside the picture, above the timeline, in the step's colour. */
 .step-panel {
+  /* One inline padding for its body and its foot, so their contents line up. */
+  --step-inline: 24px;
   position: absolute;
   right: 24px;
   bottom: 156px;
@@ -5516,7 +5535,9 @@ input.frame-name {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 12px 24px 6px;
+  /* The scrollbar coming and going would narrow the body, and its rows of choices would wrap. */
+  scrollbar-gutter: stable;
+  padding: 12px var(--step-inline) 6px;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -5577,12 +5598,19 @@ input.frame-name {
   color: var(--sr-t4);
 }
 
+/* Its status and 运行到这一步 stay at the panel's bottom while the body above scrolls. */
 .step-foot {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 24px 20px;
+  padding: 12px var(--step-inline) 20px;
+}
+
+.step-foot .chip[aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: default;
 }
 
 /* The tools, on the picture in world units. */
@@ -5607,6 +5635,15 @@ input.frame-name {
   width: 100%;
   height: 100%;
   opacity: 0.55;
+  mix-blend-mode: screen;
+  filter: sepia(1) hue-rotate(250deg) saturate(3);
+  border-radius: calc(10px * min(1, var(--inv) * 2));
+}
+
+/* The mask with its tool put down: the same tint, faint, so the picture under it reads as it is. */
+.mask-tint {
+  pointer-events: none;
+  opacity: 0.22;
   mix-blend-mode: screen;
   filter: sepia(1) hue-rotate(250deg) saturate(3);
   border-radius: calc(10px * min(1, var(--inv) * 2));
@@ -5868,12 +5905,20 @@ input.frame-name {
   transform: translate(-50%, calc(-100% - 8px));
 }
 
-/* Which side of the step the picture shows while held up to compare, over its top. */
+/* Which side of the step the picture shows while held up to compare, over its top, readable over any picture. */
 .edit-held {
   position: absolute;
   top: 72px;
   left: 50%;
   translate: -50% 0;
+}
+
+.edit-held .ui-chip {
+  padding: 4px 14px;
+  background: var(--panel);
+  color: var(--sr-t1);
+  font-size: 13px;
+  box-shadow: var(--sr-float);
 }
 
 /* The trim range on the video's scrubber: only the handles and the play button take the pointer, so the scrubber still seeks. */
@@ -6313,6 +6358,10 @@ input.frame-name {
   user-select: none;
 }
 
+/*
+ * Every line as tall as its buttons, so the first lines of all the captions, which start at one top, read as one row
+ * whether a caption's heart sits on its first line or wraps below.
+ */
 .compare-label {
   position: absolute;
   display: flex;
@@ -6320,9 +6369,23 @@ input.frame-name {
   align-items: center;
   justify-content: center;
   gap: 6px 10px;
+  line-height: 26px;
   font-size: 13.5px;
   color: var(--sr-t2);
   transition: opacity var(--sr-medium);
+}
+
+/* A long model name is cut to the caption's width; its tip has it whole. */
+.compare-label .ui-chip {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.compare-model {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .compare.leaving .compare-label,
@@ -6958,11 +7021,13 @@ button.first-run-row {
   background: oklch(0.08 0.006 60 / 0.3);
 }
 
+/* Border-box, so the height ExportCard.tsx keeps it to, the room beside its button, includes its padding. */
 .deliver-card {
   position: fixed;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  width: min(470px, calc(100vw - 32px));
+  width: min(510px, calc(100vw - 32px));
   max-height: calc(100vh - 32px);
   overflow: auto;
   padding: 22px 20px 18px;
@@ -7140,8 +7205,10 @@ button.first-run-row {
 }
 
 /* The sheet as it will be, on a darker field so a white sheet still reads as a page. */
+/* One cell no larger than the frame, which the picture fills at its own shape. */
 .deliver-preview {
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   height: 250px;
   margin-bottom: 10px;
@@ -7151,11 +7218,12 @@ button.first-run-row {
   overflow: hidden;
 }
 
+/* The shadow follows the picture, not the box it is fitted in. */
 .deliver-preview img {
-  max-width: 100%;
-  max-height: 100%;
-  border-radius: 4px;
-  box-shadow: 0 12px 34px oklch(0.04 0.006 60 / 0.6);
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 12px 24px oklch(0.04 0.006 60 / 0.6));
   transition: opacity var(--sr-medium);
 }
 

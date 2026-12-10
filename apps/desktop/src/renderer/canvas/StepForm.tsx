@@ -242,7 +242,7 @@ function StepField({
           <Field label="比例">
             <CropRatios crop={(value as Crop | null) ?? null} input={input} onChange={onChange} />
           </Field>
-          {value !== null && value !== undefined && <Reset onClick={() => onChange(null)} />}
+          <Reset disabled={value === null || value === undefined} onClick={() => onChange(null)} />
         </>
       )
     case 'trim': {
@@ -258,16 +258,19 @@ function StepField({
               </span>
             </Field>
           )}
-          {value !== null && value !== undefined && <Reset onClick={() => onChange(null)} />}
+          <Reset disabled={value === null || value === undefined} onClick={() => onChange(null)} />
         </>
       )
     }
   }
 }
 
-/** Puts an overlay tool's field back as its step starts: one word for the crop, the extension and the trim alike. */
-const Reset = ({ onClick }: { onClick(): void }) => (
-  <button className="link" onClick={onClick}>
+/**
+ * Puts an overlay tool's field back as its step starts: one word for the crop, the extension and the trim alike. It
+ * stays, greyed, with nothing to put back, so the panel does not shift as it comes and goes.
+ */
+const Reset = ({ disabled, onClick }: { disabled: boolean; onClick(): void }) => (
+  <button className="link" disabled={disabled} onClick={onClick}>
     重置
   </button>
 )
@@ -383,9 +386,10 @@ function PadField({
         >
           扩展为 16:9
         </button>
-        {[pad.left, pad.top, pad.right, pad.bottom].some((v) => v > 0) && (
-          <Reset onClick={() => set({ left: 0, right: 0, top: 0, bottom: 0 })} />
-        )}
+        <Reset
+          disabled={[pad.left, pad.top, pad.right, pad.bottom].every((v) => v === 0)}
+          onClick={() => set({ left: 0, right: 0, top: 0, bottom: 0 })}
+        />
       </span>
     </>
   )

@@ -21,6 +21,9 @@ const EPSILON = 1e-6
 
 const WHOLE: Crop = { x: 0, y: 0, w: 1, h: 1 }
 
+/** How far, as a share, a crop's ratio may be from one and still have it: a crop dragged held to a ratio, rounded. */
+const RATIO_TOLERANCE = 1e-3
+
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 
 /**
@@ -127,17 +130,18 @@ export function draggedCrop(
 }
 
 /**
- * The largest crop of `ratio` (width over height, in pixels) a picture `aspect` wide for each unit high holds, around the
- * middle of crop `c` (of the whole picture when there is none) as far as the picture lets it, as a change to `c` that
- * `settle` leaves.
+ * Crop `c` (the whole picture when there is none) of a picture `aspect` wide for each unit high, held to `ratio` (width
+ * over height, in pixels), as a change to `c` that `settle` leaves: `c` itself when it has that ratio already, else the
+ * largest crop of it that `c` holds, about its middle, so choosing a ratio never brings back what was cropped away.
  */
 export function fitRatio(c: Crop | null, ratio: number, aspect: number): Crop | null {
   const { x, y, w, h } = c ?? WHOLE
-  const width = Math.min(aspect, ratio)
+  // In the units the ratio is in: the picture's height is 1, its width `aspect`.
+  const [boxW, boxH] = [w * aspect, h]
+  if (Math.abs(boxW / boxH / ratio - 1) < RATIO_TOLERANCE) return c
+  const width = Math.min(boxW, boxH * ratio)
   const height = width / ratio
-  const left = clamp((x + w / 2) * aspect - width / 2, 0, aspect - width)
-  const top = clamp(y + h / 2 - height / 2, 0, 1 - height)
-  return settle(c, { x: left / aspect, y: top, w: width / aspect, h: height })
+  return settle(c, { x: x + (w - width / aspect) / 2, y: y + (h - height) / 2, w: width / aspect, h: height })
 }
 
 /**

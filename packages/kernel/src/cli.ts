@@ -367,10 +367,11 @@ try {
     ...(worker || clientOf
       ? {}
       : {
-          listen: (served: Kernel, host: string, port: number, remoteTls: TlsFiles | null, sharesOnly: boolean) =>
+          listen: (served: Kernel, host: string, port: number, remoteTls: TlsFiles | null, sharesOnly: boolean, nextFree: boolean) =>
             serve(served, {
               host,
               port,
+              nextFree,
               sharesOnly,
               ...(remoteTls ? { tls: remoteTls } : {}),
               ...(values.web ? { webRoot: resolve(values.web) } : {}),

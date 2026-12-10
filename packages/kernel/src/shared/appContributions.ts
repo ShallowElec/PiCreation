@@ -114,7 +114,7 @@ const bind = <C extends AppCommand>(command: C, keys: string[], when: string) =>
  * canvas's pictures says `!edit`: there it would act on the picture being edited, or on others hidden behind it.
  */
 export const APP_KEYBINDINGS = [
-  bind('fitAll', ['Shift+1'], 'canvas'),
+  bind('fitAll', ['Shift+1'], 'canvas && !edit'),
   bind('fitSelection', ['Shift+2'], 'canvas && !edit'),
   bind('zoomReset', ['Mod+0'], 'canvas'),
   bind('zoomIn', ['Mod++', 'Mod+='], 'canvas'),
