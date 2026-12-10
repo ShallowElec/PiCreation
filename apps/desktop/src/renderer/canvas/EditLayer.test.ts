@@ -389,9 +389,21 @@ it('a step that never ran says 未运行 in its panel, as on its card', async ()
   expect(page.text().match(/未运行|待更新/g)).toEqual(['未运行', '未运行'])
 })
 
-it('a step’s failure goes once its settings differ from those it failed with', () => {
-  const run: RunState = { node: 'p', state: 'failed', kind: 'steps', message: '还没有填写指令' }
-  const links = (instruction: string) =>
-    chain(`${'a'.repeat(64)}.png`, [{ id: 's', on: true, kind: 'test.steps:x', version: 1, settings: { instruction } }], {})
-  expect([failedStep(links(''), run)?.step, failedStep(links('换成夜景'), run)]).toEqual(['s', undefined])
+it.each([
+  ['stays on the step while it reads the same picture with the same settings', 'a', '', 's'],
+  ['goes once the step’s settings differ from those it failed with', 'a', '换成夜景', undefined],
+  ['goes once the step reads another picture', 'b', '', undefined],
+])('a step’s failure %s, as each new list of runs brings it again', (_, picture, instruction, shown) => {
+  const asset = (c: string) => `${c.repeat(64)}.png`
+  const step = (instruction: string): Step => ({ id: 's', on: true, kind: 'test.steps:x', version: 1, settings: { instruction } })
+  // As the kernel sends it: the step, the picture it read and its call as it ran, in a new object every time.
+  const run = (): RunState => ({
+    node: 'p',
+    state: 'failed',
+    kind: 'steps',
+    message: '插件出错',
+    step: { id: 's', input: asset('a'), call: callOf(step('')) },
+  })
+  expect(failedStep(chain(asset('a'), [step('')], {}), run())?.step).toBe('s')
+  expect(failedStep(chain(asset(picture), [step(instruction)], {}), run())?.step).toBe(shown)
 })

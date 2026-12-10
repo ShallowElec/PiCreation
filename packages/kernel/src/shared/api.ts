@@ -44,7 +44,7 @@ import type { ExportProgress, ShareInfo } from './delivery'
 import type { Input, Provenance, Recipe } from './image'
 import type { DownloadsState, ModelsState } from './models'
 import type { CallTable, ClientCalls } from './rpc'
-import type { Step } from './steps'
+import type { Step, StepCallRecord } from './steps'
 import type { ThumbWidth } from './thumbs'
 import type { ViewCommand } from './view'
 
@@ -165,6 +165,17 @@ export interface BackendInfo {
 /** Making a picture from its recipe, or running its edit steps. */
 export type RunKind = 'generate' | 'steps'
 
+/**
+ * The edit step a run of a picture's steps stopped on: its id, the picture it read and its call as it ran. A page shows
+ * the failure on the step only while it still reads that picture with that call; once either changes, it is waiting to
+ * run again, not failed.
+ */
+export interface FailedStep {
+  id: string
+  input: string
+  call: StepCallRecord
+}
+
 export type RunState =
   /** `cost` is about what a priced run will cost, and once it has made something, what it has spent so far. */
   | { node: string; state: 'queued'; cost?: Cost }
@@ -187,9 +198,17 @@ export type RunState =
   /**
    * `kind` is what the run that failed did, so a generation's failure is never put on an edit step. `fixes` are what
    * the kernel can do about the failure, each `applyFix(node, index)` away, then the run goes again; one with a
-   * `machine` is the person's to do on that machine's card, which the page opens instead.
+   * `machine` is the person's to do on that machine's card, which the page opens instead. `step` is the edit step a
+   * run of steps stopped on; none when it stopped before reaching one, such as on a picture with nothing to edit.
    */
-  | { node: string; state: 'failed'; kind: RunKind; message: string; fixes?: { label: string; machine?: string }[] }
+  | {
+      node: string
+      state: 'failed'
+      kind: RunKind
+      message: string
+      fixes?: { label: string; machine?: string }[]
+      step?: FailedStep
+    }
 
 /**
  * What a picture would run as now, to read and copy: the request its backend would be sent for its first picture, with

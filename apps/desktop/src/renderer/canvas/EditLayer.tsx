@@ -597,23 +597,19 @@ const runningStep = (links: Link[], run: RunState | undefined): string | undefin
   isBusy(run) ? staleSteps(links)[0]?.step.id : undefined
 
 /**
- * The step and settings each failed run of a picture's steps stopped on, as first seen. The kernel keeps a failure until
- * the next run, but it is about those settings: once they change, the step is waiting to run again, not failed.
- */
-const failedOn = new WeakMap<RunState, string>()
-
-/**
  * The step picture's failed run `run` stopped at, and why: the first not current, as those before it were stored as
  * they were made. Undefined while the picture's last run did not fail on its steps, as when a generation failed, and
- * once that step's settings differ from those it failed with.
+ * once that step reads another picture or has other settings than it failed with (`RunState.step`): it is then waiting
+ * to run again, not failed.
  */
 export function failedStep(links: Link[], run: RunState | undefined): { step: string; message: string } | undefined {
   if (run?.state !== 'failed' || run.kind !== 'steps') return undefined
   const link = staleSteps(links)[0]
   if (!link) return undefined
-  const on = JSON.stringify([link.step.id, callOf(link.step)])
-  if (!failedOn.has(run)) failedOn.set(run, on)
-  return failedOn.get(run) === on ? { step: link.step.id, message: run.message } : undefined
+  const on = run.step
+  const changed =
+    on !== undefined && (on.id !== link.step.id || on.input !== link.input || JSON.stringify(on.call) !== JSON.stringify(callOf(link.step)))
+  return changed ? undefined : { step: link.step.id, message: run.message }
 }
 
 /** Why the first of steps `links` that cannot run yet (`checks`) cannot, as a run's button says it; undefined when all can. */
