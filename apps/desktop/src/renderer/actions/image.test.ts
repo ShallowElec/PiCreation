@@ -3,6 +3,7 @@ import { defaultRecipe, IMAGE, type ImageParams, type Recipe } from '@picreation
 import { TEXT } from '@picreation/kernel/shared/text'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
+import { recipeStop } from '../canvas/CardControls'
 import { Store } from '../store'
 import { createPicture, createSweep, runWithModels } from './image'
 
@@ -93,7 +94,7 @@ it('a sweep of a picture a text describes keeps the text on the cells whose desc
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { ids: ['f', 'c0', 'c1'] }, rev: 1 })
 
   const cell = (col: number, prompt: string) => ({ row: 0, col, name: prompt, recipe: { ...recipe, prompt } })
-  await createSweep(store, 'p', [cell(0, '雾中灯塔'), cell(1, '雪中灯塔')], '描述')
+  await createSweep(store, 'p', [cell(0, '雾中灯塔'), cell(1, '雪中灯塔')], '描述', () => true)
   const { edges } = execute.mock.calls.at(-1)?.[0].args as { edges: { to: string; port: string }[] }
   expect(edges).toEqual([{ from: 't', to: 'cell-0', port: 'prompt', fromPort: 'text' }])
 })
@@ -121,7 +122,7 @@ it('a sweep adds every cell but starts, and weighs against the budget, only thos
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { ids: ['f', 'c0', 'c1'] }, rev: 1 })
 
   const cell = (col: number, model: string) => ({ row: 0, col, name: model, recipe: { ...recipe, model } })
-  await createSweep(store, 'p', [cell(0, 'a'), cell(1, 'k')], '模型')
+  await createSweep(store, 'p', [cell(0, 'a'), cell(1, 'k')], '模型', (r) => !recipeStop(store.state, r))
   const { nodes } = execute.mock.calls.at(-1)?.[0].args as { nodes: { key: string }[] }
   expect({ added: nodes.map((n) => n.key), runs: run.mock.calls }).toEqual({
     added: ['frame', 'cell-0', 'cell-1'],
