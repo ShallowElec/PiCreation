@@ -52,7 +52,9 @@ export function LibraryRow({
         {downloading && !pack ? (
           <Meter value={fraction} progress label={states.downloading} valueText={`${Math.round(fraction * 100)}%`} />
         ) : (
-          <small>{item.state === 'failed' ? [states.failed, item.problem].filter(Boolean).join('：') : states[item.state]}</small>
+          <small className="library-state">
+            {item.state === 'failed' ? [states.failed, item.problem].filter(Boolean).join('：') : states[item.state]}
+          </small>
         )}
         {item.note && (
           <small data-tip={item.tip} aria-description={item.tip}>

@@ -5,7 +5,7 @@
  * remote machines on, a model a machine holds says where its copies are, and the bar gets selected models onto one.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode, type RefObject } from 'react'
-import type { BackendInfo, BackendSummary, Contribution, EnvInfo } from '@picreation/kernel/shared/api'
+import type { BackendInfo, Contribution, EnvInfo } from '@picreation/kernel/shared/api'
 import { RESERVE, type MachineInfo } from '@picreation/kernel/shared/calls/machines'
 import { money } from '@picreation/kernel/shared/image'
 import {
@@ -19,6 +19,7 @@ import {
   type ModelsPage,
   sourceOf,
 } from '@picreation/kernel/shared/models'
+import { modelStanding, platformState, unreached, type ModelStanding, type Standing } from '@picreation/kernel/shared/standing'
 import type { LibraryItem, ModelCard, ModelKind, Price } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { within } from '../../actions/library'
@@ -35,7 +36,6 @@ import { useStore, type Store } from '../../store'
 import { SearchField, Switch } from '../../ui/inputs'
 import { blockedTip, BLOCKED, Chip, CountBadge, Empty, Stat, Status, StatusDot, Unavailable, type Tone } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
-import { engineState, platformState, type EngineState, type PlatformState } from './Engine'
 import { LibraryRow } from './libraryRow'
 import { MachineChip, RateChip, useMachines } from './Machines'
 import { ModelSiteInfo } from './ModelSiteInfo'
@@ -69,117 +69,37 @@ const STATES: Record<ModelState, { tone: Tone; label: string }> = {
   update: { tone: 'accent', label: '可更新' },
   unrecognised: { tone: 'neutral', label: '未识别' },
 }
-/** The kinds a backend lists among what it runs (`LibraryModel.runsOn`); a text encoder, say, it takes in unlisted. */
-const RUN_KINDS = new Set<ModelKind>(['model', 'video', 'lora', 'vae', 'control'])
+
+/** The states that keep a model from running here, each a word of the app's set; a platform not reached is a warning. */
+const BLOCKED_TONES: Record<Extract<Standing, keyof typeof BLOCKED>, Tone> = {
+  uninstalled: 'neutral',
+  stopped: 'neutral',
+  key: 'neutral',
+  disconnected: 'warn',
+}
+type Blocked = keyof typeof BLOCKED_TONES
+const isBlocked = (state: Standing): state is Blocked => state in BLOCKED_TONES
+
+/** A state's dot and word, in the 状态 filter as on the cards. */
+const stateLook = (state: Standing): { tone: Tone; label: string } =>
+  isBlocked(state) ? { tone: BLOCKED_TONES[state], label: BLOCKED[state] } : STATES[state]
 
 /**
- * The states of a file whole on disk, which an engine would run once installed: one lacking a part as well, as the engine
- * is the first thing it needs, and one with a newer version on its site.
+ * How a model stands (`modelStanding`), as its card, its row and its details show it: a platform's model that can run
+ * says 云端, and a blocked one says why in its tip.
  */
-const ON_DISK = new Set<ModelState>(['ready', 'partial', 'update'])
-
-/** A backend that runs the library's files: its name, the plugin whose card installs it, and how its engine stands. */
-interface Engine {
-  id: string
-  name: string
-  plugin: string
-  state: EngineState
-}
-
-/** An engine counts once it is on disk; one being installed does not run anything yet. */
-const installed = (e: Engine) => e.state !== 'absent' && e.state !== 'unset' && e.state !== 'installing'
-
-/**
- * The backends of this machine and of the remote machines that run files, by id, each as its engine stands. A remote
- * machine's backend is there because its machine set the engine up, so it is installed whether it answers or not.
- */
-export function enginesOf(backends: BackendSummary[], envs: EnvInfo[]): Names['engines'] {
-  const stateOf = (b: BackendSummary): EngineState => {
-    if (b.machine === undefined)
-      return engineState(
-        b,
-        envs.filter((e) => e.plugin === b.plugin),
-      )
-    return b.ready ? 'ready' : b.starting ? 'starting' : 'failed'
-  }
-  return new Map(backends.filter((b) => !b.cloud).map((b) => [b.id, { id: b.id, name: b.name, plugin: b.plugin, state: stateOf(b) }]))
-}
-
-interface Reach {
-  /** The installed engines that list the file. */
-  runs: Engine[]
-  /** The state the engines give it in place of the library's own, and why. */
-  blocked?: { state: 'uninstalled' | 'stopped'; why: string }
-  /** For a file nothing installed runs, the engine that would, or `null` where no engine lists it. */
-  install?: Engine | null
-}
-
-/**
- * How a file of this machine stands with the engines here. A backend lists the files it finds whether or not a build of
- * its engine is installed, as sd.cpp does, so only an installed one runs it. A file no backend lists, as sd.cpp lists no
- * LoRA, cannot be told about while some engine is installed; with none installed, nothing runs it.
- */
-function reach(m: LibraryModel, engines: Names['engines']): Reach {
-  const listed = m.runsOn.map((id) => engines.get(id) ?? { id, name: id, plugin: '', state: 'ready' as const })
-  const runs = listed.filter(installed)
-  if (m.source === 'cloud' || !ON_DISK.has(m.state) || !RUN_KINDS.has(m.kind)) return { runs }
-  const [first] = listed
-  if (first === undefined)
-    return [...engines.values()].some(installed)
-      ? { runs }
-      : { runs, install: null, blocked: { state: 'uninstalled', why: '没有能用它的引擎' } }
-  if (runs.length === 0)
-    return { runs, install: first, blocked: { state: 'uninstalled', why: `需要${listed.map((e) => `「${e.name}」`).join('或')}引擎` } }
-  // A missing part or a newer version says more of a file whose engine is only not running.
-  if (m.state !== 'ready' || runs.some((e) => e.state === 'ready')) return { runs }
-  const [stopped] = runs as [Engine]
-  return { runs, blocked: { state: 'stopped', why: `「${stopped.name}」${stopped.state === 'starting' ? '正在启动' : '没有运行'}` } }
-}
-
-/**
- * Why a platform's model cannot run on any of its platforms: each lacks a key it takes, or the last check reached it
- * not at all, which asking again may change. Null while one has a key that is good or not checked yet.
- */
-function platformBlocked(
-  m: LibraryModel,
-  { backends, platforms }: Pick<Names, 'backends' | 'platforms'>,
-): { state: 'key' | 'disconnected'; why: string } | null {
-  const states = m.runsOn.flatMap((id) => {
-    const state = platforms.get(id)
-    return state ? [{ name: `「${backends.get(id) ?? id}」`, state }] : []
-  })
-  if (!states.length || states.some(({ state }) => state === 'valid' || state === 'unchecked')) return null
-  const offline = states.find(({ state }) => state === 'offline')
-  if (offline) return { state: 'disconnected', why: `无法连接${offline.name}` }
-  const [{ name, state }] = states as [(typeof states)[number]]
-  return { state: 'key', why: state === 'invalid' ? `${name}的密钥无效` : `${name}未填写密钥` }
-}
-
-/**
- * How a model stands, as its card, its row and its details show it: one state, which the engines here decide for a
- * file, and its platforms' keys for a platform's model.
- */
-function standing(m: LibraryModel, names: StandingNames): { tone: Tone; label: string; tip?: string } {
-  if (m.source === 'cloud') {
-    const blocked = platformBlocked(m, names)
-    if (!blocked) return { tone: 'ok', label: '云端' }
-    return {
-      tone: blocked.state === 'key' ? 'neutral' : 'warn',
-      label: BLOCKED[blocked.state],
-      tip: blockedTip(blocked.state, blocked.why),
-    }
-  }
-  const { blocked } = reach(m, names.engines)
-  return blocked ? { tone: 'neutral', label: BLOCKED[blocked.state], tip: blockedTip(blocked.state, blocked.why) } : STATES[m.state]
+function look(m: LibraryModel, { state, why }: ModelStanding): { tone: Tone; label: string; tip?: string } {
+  if (isBlocked(state)) return { ...stateLook(state), tip: blockedTip(state, why) }
+  return m.source === 'cloud' ? { tone: 'ok', label: '云端' } : STATES[state]
 }
 
 /** A model's state as a pill, with why in its tip where the state has one. */
-function Standing({ model, names }: { model: LibraryModel; names: StandingNames }) {
-  const { tone, label, tip } = standing(model, names)
+function Standing({ model, standing }: { model: LibraryModel; standing: ModelStanding }) {
+  const { tone, label, tip } = look(model, standing)
   return (
-    <span data-tip={tip}>
-      <Status tone={tone}>{label}</Status>
-    </span>
+    <Status tone={tone} tip={tip}>
+      {label}
+    </Status>
   )
 }
 
@@ -201,7 +121,18 @@ const SETTING_NAMES: Record<string, string> = {
 }
 
 /** The states the grid shows; the unrecognised files fold into a group of their own under it. */
-const SHOWN_STATES: ModelState[] = ['ready', 'partial', 'incomplete', 'downloading', 'identifying', 'update']
+const SHOWN_STATES: Standing[] = [
+  'ready',
+  'partial',
+  'incomplete',
+  'downloading',
+  'identifying',
+  'update',
+  'uninstalled',
+  'stopped',
+  'key',
+  'disconnected',
+]
 
 const PARTS = { vae: 'VAE', 'text-encoder': '文本编码器' }
 
@@ -222,18 +153,16 @@ const FACET_GROUPS: { facet: Facet; title: string; label(value: string, names: N
 ]
 
 /**
- * The names of the backends and of the model families, by id, the engines that run files, where each platform's key
- * stands, and the remote machines.
+ * The names of the backends and of the model families, by id, and the remote machines; and what a model's state is told
+ * from (`modelStanding`): the backends, and the Python environments of this machine's plugins.
  */
 interface Names {
   backends: ReadonlyMap<string, string>
-  engines: ReadonlyMap<string, Engine>
-  platforms: ReadonlyMap<string, PlatformState>
   families: ReadonlyMap<string, string>
   machines: ReadonlyMap<string, MachineInfo>
+  info: Pick<BackendInfo, 'backends'>
+  envs: readonly EnvInfo[]
 }
-/** What a model's state is told from. */
-type StandingNames = Pick<Names, 'backends' | 'engines' | 'platforms'>
 type Facets = ModelSearch['facets']
 
 /** The cards' and the list's rows: each one's height with the gap under it, and a card's narrowest width. */
@@ -315,32 +244,71 @@ function Location({ model }: { model: LibraryModel }) {
   return <Reveal path={path} tip={tip} small icon={<FolderOpen />} />
 }
 
-/** The platforms or the installed engines that run it, or, where nothing installed can, the way to install an engine. */
+/**
+ * The one way on for a platform's model that none of its platforms can run: to the platform's key, to give or change
+ * it, or asking the platforms the last check did not reach again.
+ */
+function PlatformFix({
+  model,
+  standing: { state, at },
+  info,
+  onEngines,
+}: {
+  model: LibraryModel
+  standing: ModelStanding
+  info: Names['info']
+  onEngines: Pickable['onEngines']
+}) {
+  if (state === 'disconnected') {
+    const retry = () => void Promise.all(model.runsOn.filter((id) => unreached(info, id)).map((id) => api.checkKey(id))).catch(act.failed)
+    return (
+      <button type="button" className="link" onClick={retry}>
+        重试
+      </button>
+    )
+  }
+  if (state !== 'key' || !at) return null
+  return (
+    <button type="button" className="link" onClick={() => onEngines(at.plugin)}>
+      {platformState(at) === 'invalid' ? '更换密钥' : '填写密钥'}
+    </button>
+  )
+}
+
+/**
+ * The platforms or the installed engines that run it; where nothing installed can, the way to install an engine, its
+ * whole name in the tip where the row cuts it short; and for a platform's model none can run, the way on.
+ */
 function RunsOn({
   model,
+  standing,
   names,
   onEngines,
 }: {
   model: LibraryModel
-  names: Pick<Names, 'backends' | 'engines'>
+  standing: ModelStanding
+  names: Pick<Names, 'backends' | 'info'>
   onEngines: Pickable['onEngines']
 }) {
-  if (model.source === 'cloud')
-    return model.runsOn.map((b) => (
-      <Chip key={b} tone="ok">
-        {names.backends.get(b) ?? b}
-      </Chip>
-    ))
-  const { runs, install } = reach(model, names.engines)
-  if (install !== undefined)
+  const { state, at, runs } = standing
+  if (state === 'uninstalled') {
+    const label = at ? `安装 ${at.name}` : '安装引擎'
     return (
-      <button type="button" className="link" onClick={() => onEngines(install?.plugin)}>
-        {install ? `安装 ${install.name}` : '安装引擎'}
+      <button type="button" className="link" data-tip={label} onClick={() => onEngines(at?.plugin)}>
+        {label}
       </button>
     )
-  return runs.map((e) => (
-    <Chip key={e.id} tone={e.state === 'ready' ? 'ok' : 'neutral'}>
-      {e.name}
+  }
+  if (model.source !== 'cloud')
+    return runs.map((b) => (
+      <Chip key={b.id} tone={b.ready ? 'ok' : 'neutral'}>
+        {b.name}
+      </Chip>
+    ))
+  if (isBlocked(state)) return <PlatformFix model={model} standing={standing} info={names.info} onEngines={onEngines} />
+  return model.runsOn.map((b) => (
+    <Chip key={b} tone="ok">
+      {names.backends.get(b) ?? b}
     </Chip>
   ))
 }
@@ -366,8 +334,7 @@ const fetchable = (model: LibraryModel) => model.missing?.[0]?.offers[0] !== und
  * Whether the model's one action is the part it lacks: not while no engine here runs it, as the engine comes first and
  * the part does nothing without one.
  */
-const filling = (model: LibraryModel, engines: Names['engines']) =>
-  model.missing?.[0] !== undefined && reach(model, engines).install === undefined
+const filling = (model: LibraryModel, standing: ModelStanding) => model.missing?.[0] !== undefined && standing.state !== 'uninstalled'
 
 /** For a model that lacks a part: the one download that fetches it, or, where none is known, what it lacks. */
 function Fill({ model }: { model: LibraryModel }) {
@@ -425,7 +392,8 @@ const selecting = (onSelect: () => void) => (e: { target: EventTarget }) => {
 /** One model as a card: its cover, how it stands, its name and size or price, its chips, and what runs it. */
 export function ModelTile({ model, names, selected, onSelect, onDragStart, onEngines }: Pickable) {
   const picture = model.entry?.card.cover
-  const fill = filling(model, names.engines)
+  const standing = modelStanding(model, names.info, names.envs)
+  const fill = filling(model, standing)
   return (
     <div
       className={`model-cell${selected ? ' selected' : ''}`}
@@ -437,7 +405,7 @@ export function ModelTile({ model, names, selected, onSelect, onDragStart, onEng
         <div className="model-cover" style={{ background: cover(model.entry?.sha256 ?? model.id) }}>
           {/* The colours stay under it: a picture that does not load, with no words to show, leaves them in sight. */}
           {picture && <img className="model-cover-picture" src={picture} alt="" loading="lazy" draggable={false} />}
-          <Standing model={model} names={names} />
+          <Standing model={model} standing={standing} />
           <PickRing model={model} selected={selected} onSelect={onSelect} />
         </div>
         <div className="model-body">
@@ -453,7 +421,7 @@ export function ModelTile({ model, names, selected, onSelect, onDragStart, onEng
             {fill && <Fill model={model} />}
             {!(fill && fetchable(model)) && (
               <>
-                <RunsOn model={model} names={names} onEngines={onEngines} />
+                <RunsOn model={model} standing={standing} names={names} onEngines={onEngines} />
                 <Places model={model} machines={names.machines} />
                 <Location model={model} />
               </>
@@ -465,9 +433,10 @@ export function ModelTile({ model, names, selected, onSelect, onDragStart, onEng
   )
 }
 
-/** One model as a row of the dense list. */
+/** One model as a row of the dense list: its state a dot, or the word where it cannot run, which a dot would not say. */
 export function ModelLine({ model, names, selected, onSelect, onDragStart, onEngines }: Pickable) {
-  const state = standing(model, names)
+  const standing = modelStanding(model, names.info, names.envs)
+  const { tone, label } = look(model, standing)
   return (
     <div
       className={`model-line${selected ? ' selected' : ''}`}
@@ -476,13 +445,17 @@ export function ModelLine({ model, names, selected, onSelect, onDragStart, onEng
       onClick={selecting(onSelect)}
     >
       <PickRing model={model} selected={selected} onSelect={onSelect} />
-      <StatusDot tone={state.tone} label={state.tip ?? state.label} />
+      {isBlocked(standing.state) ? <Standing model={model} standing={standing} /> : <StatusDot tone={tone} label={label} />}
       <span className="model-name" data-tip={model.name}>
         {model.name}
       </span>
       <Chips model={model} families={names.families} />
       <span className="model-runs">
-        {filling(model, names.engines) ? <Fill model={model} /> : <RunsOn model={model} names={names} onEngines={onEngines} />}
+        {filling(model, standing) ? (
+          <Fill model={model} />
+        ) : (
+          <RunsOn model={model} standing={standing} names={names} onEngines={onEngines} />
+        )}
         <Places model={model} machines={names.machines} />
       </span>
       <span className="ui-mono model-size">{sizeOrPrice(model)}</span>
@@ -545,8 +518,8 @@ export function FacetColumn({
               aria-pressed={asked('state', value)}
               onClick={() => onChange(toggled(facets, 'state', value))}
             >
-              <StatusDot tone={STATES[value as ModelState].tone} />
-              {STATES[value as ModelState].label}
+              <StatusDot tone={stateLook(value as Standing).tone} />
+              {stateLook(value as Standing).label}
               <span className="model-facet-count">{count}</span>
             </button>
           ))}
@@ -593,6 +566,14 @@ function useWindowRows(ref: RefObject<HTMLDivElement | null>, layout: Layout, ce
 
 type Result = { page: ModelsPage; offset: number } | { error: string } | null
 
+/**
+ * Brings `el` to the top of the window, under the place's heading (its `scroll-margin`). 可下载 starts at a mark of no
+ * height, which the middle of the window would leave at its foot, with the models under it out of sight.
+ */
+const toTop = (el: HTMLElement | null) => {
+  el?.scrollIntoView({ block: 'start' })
+}
+
 /** The families' names by id: the text encoders the library itself names, and the families the plugins turned on contribute. */
 export const familyNames = (entries: readonly Contribution[]): Names['families'] =>
   new Map([
@@ -600,21 +581,10 @@ export const familyNames = (entries: readonly Contribution[]): Names['families']
     ...entries.flatMap((e) => (e.kind === 'modelFamilies' && e.enabled ? [[e.id, e.data.name] as const] : [])),
   ])
 
-/** Where each platform's key stands, by the platform's id. */
-const platformsOf = (backends: BackendSummary[]): Names['platforms'] =>
-  new Map(backends.filter((b) => b.cloud).map((b) => [b.id, platformState(b)]))
-
-/** The engines that run files, as `enginesOf` finds them in the store. */
-function useEngines(store: Store): Names['engines'] {
-  const backends = useStore(store, (s) => s.backend.backends)
-  const envs = useStore(store, (s) => s.envs)
-  return useMemo(() => enginesOf(backends, envs), [backends, envs])
-}
-
-/** The names of the backends and of the families, the engines, and the remote machines while they are on. */
+/** The names of the backends and of the families, the remote machines while they are on, the backends and the envs. */
 function useNames(store: Store): Names {
   const backends = useStore(store, (s) => s.backend.backends)
-  const engines = useEngines(store)
+  const envs = useStore(store, (s) => s.envs)
   const { entries } = useStore(store, (s) => s.contributions)
   const { machines } = useMachines(
     store,
@@ -623,12 +593,12 @@ function useNames(store: Store): Names {
   return useMemo(
     () => ({
       backends: new Map(backends.map((b) => [b.id, b.name])),
-      engines,
-      platforms: platformsOf(backends),
       families: familyNames(entries),
       machines: new Map((machines?.machines ?? []).map((m) => [m.id, m])),
+      info: { backends },
+      envs,
     }),
-    [backends, engines, entries, machines],
+    [backends, envs, entries, machines],
   )
 }
 
@@ -667,7 +637,9 @@ export function Models({ store }: { store: Store }) {
     [text, facets, sort],
   )
 
-  // Asked again whenever the library, the backends or the downloads change, as each changes what the query finds.
+  // Asked again whenever the library, the backends, their Python environments or the downloads change, as each changes
+  // what the query finds or the states it counts.
+  const { envs } = names
   useEffect(() => {
     let current = true
     act.models.query({ ...query, offset, limit: 2 * CHUNK }).then(
@@ -677,7 +649,7 @@ export function Models({ store }: { store: Store }) {
     return () => {
       current = false
     }
-  }, [query, offset, library, backend, downloads, tries])
+  }, [query, offset, library, backend, envs, downloads, tries])
 
   // Every model the search finds, not only the pages the window has asked for, as many as the kernel gives at a time.
   const selectAll = async () => {
@@ -757,15 +729,14 @@ export function Models({ store }: { store: Store }) {
     }
   }
 
-  // A place asked for at 可下载 brings it to the middle as it opens, before the library's first page has given the grid
-  // its height; so it is brought there again once the page is in, and not after, as the person may have scrolled. A
-  // page still sliding in is left to the place, which moves on to 可下载 once it has landed (places/Stage.tsx).
+  // A place asked for at 可下载 brings it into view as it opens, before the library's first page has given the grid its
+  // height; so it is brought there again once the page is in, and not after, as the person may have scrolled. A page
+  // still sliding in is left to the place, which moves on to 可下载 once it has landed (places/Stage.tsx).
   const loaded = result !== null
   useLayoutEffect(() => {
     const asked = store.state.place
     const sliding = offeredRef.current?.closest('.place-pages.sliding')
-    if (loaded && !sliding && asked.place === OFFERED.place && asked.setting === OFFERED.setting)
-      offeredRef.current?.scrollIntoView({ block: 'center' })
+    if (loaded && !sliding && asked.place === OFFERED.place && asked.setting === OFFERED.setting) toTop(offeredRef.current)
   }, [loaded, store])
 
   const page = result && 'page' in result ? result : null
@@ -858,7 +829,7 @@ export function Models({ store }: { store: Store }) {
               </button>
             </p>
           )}
-          {empty && <EmptyLibrary store={store} onOffered={() => offeredRef.current?.scrollIntoView({ block: 'center' })} />}
+          {empty && <EmptyLibrary store={store} onOffered={() => toTop(offeredRef.current)} />}
           {page && total === 0 && filtered && (
             <p className="models-note">
               没有符合条件的模型。
@@ -908,7 +879,7 @@ export function Models({ store }: { store: Store }) {
           )}
           <Folders store={store} disk={page?.page.disk.folders} withFound={!empty} />
           {/* Where the recommended models start, which the place brings to the middle of the window. */}
-          <div ref={offeredRef} data-setting={OFFERED.setting} />
+          <div ref={offeredRef} className="models-offered" data-setting={OFFERED.setting} />
           <Offered store={store} />
         </div>
       </div>
@@ -1215,14 +1186,12 @@ function OfferedTo({
     pick: () => void act.library.download(item.id, backend),
   }
   // Each machine's own library says what downloading there fetches, as it may hold some of what the model needs.
-  const sizes = [size]
   const remote = machines.flatMap((m): Place[] => {
     const there = `${backend}@${m.id}`
     if (m.state.state !== 'connected' || !m.engines.some((e) => e.id === there)) return []
     const theirs = backends.find((b) => b.id === there)?.library?.items.find((i) => i.id === item.id)
     const state = theirs?.state
     const held = state === 'downloading' ? '下载中' : state === 'installed' || state === 'update' ? '已存在' : undefined
-    if (!held) sizes.push(theirs?.size ?? size)
     return [
       {
         id: m.id,
@@ -1234,8 +1203,7 @@ function OfferedTo({
       },
     ]
   })
-  const same = item.size !== undefined && sizes.every((s) => s === item.size)
-  return <PlaceMenu places={[here, ...remote]} {...(same ? { size: item.size } : {})} close={close} />
+  return <PlaceMenu places={[here, ...remote]} close={close} />
 }
 
 /**
@@ -1261,16 +1229,13 @@ const MachineChips = ({ m }: { m: MachineInfo }) => (
 )
 
 /**
- * The 下载到 menu, with `size`, what is downloaded, when it is the same wherever it goes. A place with too little room
- * left cannot be picked, as the download would fail on a full disk.
+ * The 下载到 menu, of the places alone: what is downloaded is the row's 大小. A place with too little room left cannot
+ * be picked, as the download would fail on a full disk.
  */
-function PlaceMenu({ places, size, close }: { places: Place[]; size?: number; close(): void }) {
+function PlaceMenu({ places, close }: { places: Place[]; close(): void }) {
   return (
     <>
-      <div className="menu-head">
-        下载到
-        {size !== undefined && <Chip>{bytes(size)}</Chip>}
-      </div>
+      <div className="menu-head">下载到</div>
       {places.map((p) => {
         const why = p.held ?? (p.after !== undefined && p.after < 0 ? `空间不足 ${bytes(-p.after)}` : p.away)
         return (
@@ -1490,17 +1455,15 @@ export function Offered({ store }: { store: Store }) {
 
 /**
  * 新建图片: a picture drafted with `model` in the middle of the canvas, as dragging it there does; none for one that drafts
- * nothing. A file no engine here runs is greyed in place, saying so, as its picture could not run.
+ * nothing. A model that cannot run here is greyed in place with its state, as on its card, as its picture could not run.
  */
-function NewPicture({ store, model }: { store: Store; model: LibraryModel }) {
+function NewPicture({ store, model, standing }: { store: Store; model: LibraryModel; standing: ModelStanding }) {
   const backend = useStore(store, (s) => s.backend)
-  const engines = useEngines(store)
   const dragged = draggedOf(model, backend)
   if (!dragged) return null
-  const { install, blocked } = reach(model, engines)
-  if (install !== undefined && blocked)
+  if (isBlocked(standing.state))
     return (
-      <Unavailable look="pill primary" reason="uninstalled" why={blocked.why}>
+      <Unavailable look="pill primary" reason={standing.state} {...(standing.why ? { why: standing.why } : {})}>
         新建图片
       </Unavailable>
     )
@@ -1512,15 +1475,27 @@ function NewPicture({ store, model }: { store: Store; model: LibraryModel }) {
 }
 
 /**
- * A platform's model: each platform it runs on with what a run costs there at each tier, about how long it takes, and
- * the way to that platform's keys and spending; what it can do; and a picture to draft with it.
+ * A platform's model: how it stands, with the way on where none of its platforms can run it; each platform it runs on
+ * with what a run costs there at each tier, about how long it takes, and the way to that platform's keys and spending;
+ * what it can do; and a picture to draft with it.
  */
 function CloudDetails({ store, model }: { store: Store; model: LibraryModel }) {
   const backends = useStore(store, (s) => s.backend.backends)
   const families = familyNames(useStore(store, (s) => s.contributions).entries)
+  // A platform's model stands by its platforms' keys alone: no Python environment of this machine comes into it.
+  const standing = modelStanding(model, { backends }, [])
   return (
     <div className="models-about">
-      <h3>{model.name}</h3>
+      <span className="models-about-head">
+        <h3>{model.name}</h3>
+        <Standing model={model} standing={standing} />
+        <PlatformFix
+          model={model}
+          standing={standing}
+          info={{ backends }}
+          onEngines={(plugin) => store.set({ place: placeAt('engine', plugin) })}
+        />
+      </span>
       {model.platforms?.map(({ backend, prices = [], seconds }) => {
         const platform = backends.find((b) => b.id === backend)
         return (
@@ -1551,7 +1526,7 @@ function CloudDetails({ store, model }: { store: Store; model: LibraryModel }) {
         )
       })}
       <Chips model={model} families={families} />
-      <NewPicture store={store} model={model} />
+      <NewPicture store={store} model={model} standing={standing} />
     </div>
   )
 }
@@ -1564,17 +1539,15 @@ function LocalDetails({ store, model }: { store: Store; model: LibraryModel }) {
   const [editing, setEditing] = useState(false)
   const updates = useStore(store, (s) => s.models.updates)
   const backends = useStore(store, (s) => s.backend.backends)
+  const envs = useStore(store, (s) => s.envs)
   const families = familyNames(useStore(store, (s) => s.contributions).entries)
-  const names = {
-    backends: new Map(backends.map((b) => [b.id, b.name])),
-    engines: useEngines(store),
-    platforms: new Map<string, PlatformState>(),
-  }
+  const names = { backends: new Map(backends.map((b) => [b.id, b.name])), info: { backends } }
+  const standing = modelStanding(model, names.info, envs)
   return (
     <div className="models-about">
       <span className="models-about-head">
         <h3>{model.name}</h3>
-        <Standing model={model} names={names} />
+        <Standing model={model} standing={standing} />
       </span>
       <span className="library-facts">
         <Stat label="大小" mono>
@@ -1582,7 +1555,12 @@ function LocalDetails({ store, model }: { store: Store; model: LibraryModel }) {
         </Stat>
         <Stat label="运行于">
           <span className="model-chips">
-            <RunsOn model={model} names={names} onEngines={(plugin) => store.set({ place: placeAt('engine', plugin) })} />
+            <RunsOn
+              model={model}
+              standing={standing}
+              names={names}
+              onEngines={(plugin) => store.set({ place: placeAt('engine', plugin) })}
+            />
           </span>
         </Stat>
       </span>
@@ -1597,7 +1575,7 @@ function LocalDetails({ store, model }: { store: Store; model: LibraryModel }) {
       <Chips model={model} families={families} />
       {model.entry && <ModelSiteInfo model={model.entry} update={updates?.[model.id]} />}
       <span className="models-about-actions">
-        <NewPicture store={store} model={model} />
+        <NewPicture store={store} model={model} standing={standing} />
         {model.entry && (
           <button className="pill" aria-expanded={editing} onClick={() => setEditing(!editing)}>
             编辑

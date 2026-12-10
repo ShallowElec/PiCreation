@@ -6,7 +6,7 @@
  */
 import type { ProjectDocument } from '@picreation/core'
 import { stepKind, when, type MediaKind, type WhenContext } from '@picreation/plugin-api'
-import { thumbUrl, type BackendInfo, type BackendModel, type Contribution } from '@picreation/kernel/shared/api'
+import { thumbUrl, type BackendInfo, type BackendModel, type Contribution, type EnvInfo } from '@picreation/kernel/shared/api'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
 import {
   canMake,
@@ -24,11 +24,12 @@ import {
   type Role,
 } from '@picreation/kernel/shared/image'
 import { APP, typeOf } from '@picreation/kernel/shared/nodeTypes'
+import { videoBlocker } from '@picreation/kernel/shared/standing'
 import { capabilityTags, priceText, runSeconds } from '../labels'
 import { chordText, type KeyBinding } from '../keymap'
 import { availability } from './EditLayer'
 import { search } from './search'
-import { NO_VIDEO } from '../ui/labels'
+import { blockedTip, NO_VIDEO } from '../ui/labels'
 
 /** Where the panel opened, which decides what it lists. */
 export type AddFrom =
@@ -106,6 +107,8 @@ export interface AddSources {
   mayEdit: boolean
   doc: ProjectDocument
   backend: BackendInfo
+  /** The Python environments of this machine's plugins, which say whether an engine is installed. */
+  envs: readonly EnvInfo[]
   /** The contributions index. */
   entries: readonly Contribution[]
   context: WhenContext
@@ -125,7 +128,7 @@ export interface AddSources {
 }
 
 /** What the rows of the models a new node starts with read: the models there are and the runs the project made. */
-type Project = Pick<AddSources, 'backend' | 'doc'>
+type Project = Pick<AddSources, 'backend' | 'doc' | 'envs'>
 
 const TEXT_TO_IMAGE = '从提示词生成图片'
 
@@ -213,16 +216,27 @@ function topRows(s: AddSources): AddRow[] {
   return s.mayEdit ? [paste, all] : [all]
 }
 
+/**
+ * Why a new video cannot be started, from the add panel or from a video's menu alike: why the first model that makes
+ * videos cannot run, as a key its platform refused, or that none does; undefined while one can.
+ */
+export function videoBlocked(info: BackendInfo, envs: readonly EnvInfo[]): string | undefined {
+  if (videoModel(info)) return undefined
+  const blocker = videoBlocker(info, envs)
+  return blocker ? blockedTip(blocker.state, blocker.why) : NO_VIDEO
+}
+
 /** A new video, with a model that makes videos; it says why it cannot be added while none can run. */
 function videoRow(s: Project): AddRow {
   const video = videoModel(s.backend)
+  const blocked = videoBlocked(s.backend, s.envs)
   return {
     key: 'node:video',
     section: 'nodes',
     name: '新建视频',
     tile: 'video',
     category: 'video',
-    ...(video ? {} : { disabled: NO_VIDEO }),
+    ...(blocked ? { disabled: blocked } : {}),
     action: { do: 'picture', output: 'video', ...(video ? { model: video } : {}) },
     about: startsWith(s, video, '从提示词或图片生成视频'),
   }
