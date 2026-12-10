@@ -1,4 +1,4 @@
-import { expect } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
 import { launch, makePicture, stillCamera, test } from './app'
 
 /** The built-in agent on a scripted model, as pictures run on the fake backend: each prompt adds one picture it describes. */
@@ -28,6 +28,50 @@ test('a prompt to the agent shows a receipt, and undoing its turn takes back the
 
     await line.press('Escape')
     await expect(line).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
+/** Whether the agent's receipt is under the import notice while that shows, and under the minimap. */
+const underReceipt = (window: Page) =>
+  window.evaluate(() => {
+    const box = (selector: string) => document.querySelector(selector)?.getBoundingClientRect()
+    const receipt = box('.flyout.receipt')
+    const meets = (r: DOMRect | undefined) =>
+      !!receipt && !!r && r.left < receipt.right && receipt.left < r.right && r.top < receipt.bottom && receipt.top < r.bottom
+    const notice = document.querySelector('.import-notice')
+    const shows = !!notice && getComputedStyle(notice).visibility === 'visible'
+    return { notice: shows && meets(box('.import-notice')), minimap: meets(box('.minimap-map')) }
+  })
+
+test('a prompt on the sample board just opened shows its receipt, which neither the import notice nor the minimap covers', async () => {
+  const app = await launch(undefined, FAKE_AGENT)
+  try {
+    const window = await app.firstWindow()
+    const resize = async (w: number, h: number) => {
+      await app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0]?.setContentSize(w!, h!), [w, h])
+      await expect.poll(() => window.evaluate(() => [innerWidth, innerHeight])).toEqual([w, h])
+    }
+    await resize(1024, 640)
+    await window.getByRole('region', { name: '从这里开始' }).getByRole('button', { name: '打开示例项目' }).click()
+    await expect(window.getByText('已导入「示例项目」')).toBeVisible()
+    await window.getByRole('button', { name: /^展开小地图/ }).click()
+    await expect(window.locator('.minimap-map')).toBeVisible()
+    await window.keyboard.press('/')
+    const line = window.getByRole('textbox', { name: '让 Agent 做' })
+    await expect(line).toBeFocused()
+    await line.fill('雾中灯塔')
+    await line.press('Enter')
+    const receipt = window.getByRole('status', { name: 'Agent 这一轮的结果' })
+    await expect(receipt.getByRole('button', { name: '撤销这一轮' })).toBeVisible()
+    await expect.poll(() => underReceipt(window)).toEqual({ notice: false, minimap: false })
+    // In this window the two meet, and the notice folds away until the receipt is clear of it.
+    const notice = window.locator('.import-notice')
+    await expect(notice).toBeHidden()
+    await resize(1600, 900)
+    await expect.poll(() => underReceipt(window)).toEqual({ notice: false, minimap: false })
+    await expect(notice).toBeVisible()
   } finally {
     await app.close()
   }

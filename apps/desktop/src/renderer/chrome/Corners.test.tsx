@@ -1,8 +1,10 @@
-import type { Session } from '@picreation/kernel/shared/api'
+import type { Receipt } from '@picreation/kernel/shared/agent'
+import type { ImportReport, Session } from '@picreation/kernel/shared/api'
 import { APP_COMMANDS } from '@picreation/kernel/shared/appContributions'
 import { defaultRecipe, IMAGE } from '@picreation/kernel/shared/image'
 import { APP } from '@picreation/kernel/shared/nodeTypes'
-import { expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
+import { importedReport } from '../actions'
 import { Navigation } from '../canvas/navigation'
 import { View, type Open } from '../canvas/view'
 import { mount } from '../fakeDom'
@@ -16,21 +18,26 @@ vi.hoisted(() => {
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('navigator', { platform: 'Linux' })
   vi.stubGlobal('sessionStorage', { getItem: () => null, setItem: () => undefined, removeItem: () => undefined })
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe() {}
-      disconnect() {}
-    },
-  )
+  for (const watcher of ['ResizeObserver', 'MutationObserver'])
+    vi.stubGlobal(
+      watcher,
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    )
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
 })
 
+// The page loads with no import behind it unless a test says it does.
+vi.mock(import('../actions'), async (original) => ({ ...(await original()), importedReport: vi.fn(() => null) }))
+afterEach(() => vi.mocked(importedReport).mockReturnValue(null))
+
 /**
  * A page that may change its project, on the canvas, with picture `n1` looked into or edited, or neither; `more`
- * puts its own in the session, such as a document and its runs.
+ * puts its own in the session, such as a document and its runs, and `then` sets its store before the page shows.
  */
-function rail(at: 'canvas' | 'focus' | 'edit', more: object = {}) {
+function rail(at: 'canvas' | 'focus' | 'edit', more: object = {}, then: (store: Store) => void = () => undefined) {
   const session = {
     document: { nodes: {}, edges: {} },
     history: {},
@@ -52,6 +59,7 @@ function rail(at: 'canvas' | 'focus' | 'edit', more: object = {}) {
   const view = new View()
   if (at === 'focus') view.setOpen({ node: 'n1', depth: 1 } as Open)
   if (at === 'edit') store.set({ edited: { node: 'n1', step: null } })
+  then(store)
   return mount(<Corners store={store} view={view} navigation={new Navigation(view)} />)
 }
 
@@ -91,4 +99,51 @@ it.each([
   })
   await page.click('队列：1 项生成中')
   expect(/×\d+/.exec(page.text())?.[0] ?? null).toBe(badge)
+})
+
+/** The page was loaded by importing the sample board, which lacks one model. */
+function imported() {
+  const report: ImportReport = {
+    dir: '/projects/sample',
+    name: '示例项目',
+    pictures: 0,
+    models: [{ ref: 'sdxl', name: 'SDXL base', kind: 'model', sources: [], present: false }],
+    plugins: [],
+  }
+  vi.mocked(importedReport).mockReturnValue(report)
+}
+
+it('a page just imported shows the Agent’s receipt for the turn last asked, beside what the project lacks', () => {
+  imported()
+  const receipt: Receipt = {
+    turn: 't1',
+    label: 'Agent：画一只猫',
+    at: 0,
+    outcome: 'done',
+    reply: '',
+    entries: [],
+    total: [],
+    counts: { created: 1, changed: 0, generated: 0 },
+    wrote: true,
+  }
+  const page = rail('canvas', {}, (store) =>
+    store.set({
+      agent: { providers: [{ loggedIn: 'api_key' }], running: [], receipts: [receipt] } as never,
+      agentPrompts: [{ turn: 't1', text: '画一只猫' }],
+      agentLine: true,
+    }),
+  )
+  expect([page.text().includes('已导入「示例项目」'), page.said().includes('撤销这一轮')]).toEqual([true, true])
+})
+
+it.each([
+  ['shows on the canvas', 'canvas', {}, true],
+  ['hides while a picture is looked into', 'focus', {}, false],
+  ['hides while a picture is edited', 'edit', {}, false],
+  ['hides while pictures are compared', 'canvas', { comparing: true }, false],
+  ['hides while results are reviewed', 'canvas', { review: true }, false],
+] as const)('what an imported project lacks %s', (_, at, focus, shown) => {
+  imported()
+  const page = rail(at, {}, (store) => store.set({ focus: { ...store.state.focus, ...focus } }))
+  expect(page.text().includes('已导入「示例项目」')).toBe(shown)
 })

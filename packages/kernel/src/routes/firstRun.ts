@@ -9,12 +9,16 @@ import type { sitesCalls } from '../shared/calls/sites'
 import type { StarterPlan } from '../shared/firstRun'
 import type { SiteFileGroup } from '../shared/sites'
 import { KernelError, type CallContext, type Handlers } from '../shared/rpc'
+import { NEW_PROJECT } from '../workspace'
 
 type SiteHandlers = Pick<Handlers<typeof sitesCalls>, 'siteOffer' | 'downloadModel'>
 type BundleHandlers = Pick<Handlers<typeof bundleCalls>, 'importProject'>
 type Plan = Contribution<'starterPlans'>
 
 const planId = (plan: Plan) => `${plan.plugin}/${plan.id}`
+
+/** A name `newProject` gives, `未命名项目` or `未命名项目 2`…, which renaming the project replaces. */
+const UNTITLED = new RegExp(`^${NEW_PROJECT}( \\d+)?$`)
 
 export function firstRunRoutes(
   {
@@ -26,10 +30,13 @@ export function firstRunRoutes(
     logs,
     persons,
     workspace,
+    projects,
+    current,
     sampleBoard,
-  }: Pick<KernelParts, 'library' | 'contributions' | 'logs'> & {
+  }: Pick<KernelParts, 'library' | 'contributions' | 'logs' | 'current'> & {
     persons: Pick<KernelParts['persons'], 'get'>
     workspace: Pick<KernelParts['workspace'], 'projects'>
+    projects: Pick<KernelParts['projects'], 'isOpen' | 'trash'>
     gpuMonitor: Pick<KernelParts['gpuMonitor'], 'devices'>
     envs: Pick<KernelParts['envs'], 'info' | 'install'>
     network: Pick<KernelParts['network'], 'upstreamOf'>
@@ -129,8 +136,19 @@ export function firstRunRoutes(
 
     async openSampleBoard(ctx) {
       if (sampleBoard === undefined) throw new KernelError('unavailable', '这个版本没有附带示例项目')
+      // A project made only to start in, still empty and never named, would stay in the library as one more to tell
+      // apart from the sample; it goes to the trash, which keeps it 30 days.
+      const { project, bus } = current()
+      const left = UNTITLED.test(project.name) && Object.keys(bus.document.nodes).length === 0 ? project.dir : null
       // Unpacked as any project file is, into a folder of its own that never lands on one already there.
-      return calls.importProject({ path: sampleBoard }, ctx)
+      const report = await calls.importProject({ path: sampleBoard }, ctx)
+      // On a server the sample opens in a page of its own, and this kernel keeps the empty project open.
+      if (left !== null && !projects.isOpen(left))
+        // The sample is open by now, which a project left behind does not undo.
+        await projects
+          .trash(left, accountOf(ctx.principal))
+          .catch((error: unknown) => logs.add('kernel', 'warn', `could not trash the empty project ${left}: ${String(error)}`))
+      return report
     },
   }
 }

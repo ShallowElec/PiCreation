@@ -1,22 +1,35 @@
 /**
- * What an imported project lacks on this machine, shown above the ✦ on the first page of that project until it is
- * closed: one line for each model its pictures still name that this machine does not have, and each plugin not
- * installed. A missing model's one way forward is the person's default model in its place, for every picture that
- * names it at once and undone in one step (SwapModel), as the 缺 N 项 menu of a card offers it; for a LoRA or VAE, it is
- * where the project says the file came from (SourceWay).
+ * What an imported project lacks on this machine, shown above the ✦ on the first page of that project: one line for
+ * each model its pictures still name that this machine does not have, and each plugin not installed. A missing model's
+ * one way forward is the person's default model in its place, for every picture that names it at once and undone in
+ * one step (SwapModel), as the 缺 N 项 menu of a card offers it; for a LoRA or VAE, it is where the project says the file
+ * came from (SourceWay). It stays until closed while a line offers a way forward, and with none left it closes by itself
+ * once it has been read. It folds away while it would cover the card selected or the Agent's receipt.
  */
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { ImportReport, NeededModel } from '@picreation/kernel/shared/api'
 import { readImage } from '@picreation/kernel/shared/image'
 import { NEED_KIND } from '@picreation/kernel/shared/readiness'
 import { onHosts } from '@picreation/kernel/shared/sites'
 import { SwapModel } from '../canvas/RecipeBar'
+import type { View } from '../canvas/view'
 import * as icon from '../icons'
 import { placeAt } from '../places/places'
 import { useSiteRules } from '../registry'
 import { useStore, type Store } from '../store'
 import { Chip, Status } from '../ui/labels'
+import { overlapsAny } from './overlap'
 
-export function ImportNotice({ store, report, close }: { store: Store; report: ImportReport; close(): void }) {
+/** How long a notice with no way forward left stays while the pointer is off it: time enough to read its few lines. */
+export const READ_MS = 12_000
+
+/**
+ * What the notice must not hide where it opens, beside the ✦: the card selected or being drafted, which is what the
+ * person works on, and the Agent's receipt, which is read as its turn ends.
+ */
+const UNDER_NOTICE = '.node.selected, .draft-card, .flyout.receipt'
+
+export function ImportNotice({ store, view, report, close }: { store: Store; view: View; report: ImportReport; close(): void }) {
   const doc = useStore(store, (s) => s.doc)
   const pictures = Object.values(doc.nodes).flatMap((n) => {
     const recipe = readImage(n)?.recipe
@@ -30,8 +43,24 @@ export function ImportNotice({ store, report, close }: { store: Store; report: I
   const models = report.models.filter((m) => !m.present && named.has(m.ref))
   const plugins = report.plugins.filter((p) => !p.installed)
   const lacking = models.length + plugins.length
+  // Each model's line offers a way forward; a plugin's offers none.
+  const offers = models.length > 0
+  const [hovered, setHovered] = useState(false)
+  useEffect(() => {
+    if (offers || hovered) return
+    const later = setTimeout(close, READ_MS)
+    return () => clearTimeout(later)
+  }, [offers, hovered, close])
+  const notice = useRef<HTMLDivElement>(null)
+  useYielding(notice, view)
   return (
-    <div className="flyout import-notice" role="status">
+    <div
+      ref={notice}
+      className="flyout import-notice"
+      role="status"
+      onPointerEnter={() => setHovered(true)}
+      onPointerLeave={() => setHovered(false)}
+    >
       <h3>
         已导入「{report.name}」
         <icon.IconButton label="关闭" small onClick={close}>
@@ -61,6 +90,35 @@ export function ImportNotice({ store, report, close }: { store: Store; report: I
       )}
     </div>
   )
+}
+
+/**
+ * Folds the notice while it covers what it must not hide, measured once a frame at most, after anything on the page
+ * changes class or comes or goes (a card selected, a receipt shown), the camera moves the cards, or the window resizes.
+ */
+function useYielding(notice: RefObject<HTMLElement | null>, view: View): void {
+  useEffect(() => {
+    let frame = 0
+    const measure = () => {
+      frame = 0
+      const el = notice.current
+      if (el) el.classList.toggle('folded', overlapsAny(el, UNDER_NOTICE))
+    }
+    const later = () => {
+      if (frame === 0) frame = requestAnimationFrame(measure)
+    }
+    later()
+    const changes = new MutationObserver(later)
+    changes.observe(document.body, { subtree: true, childList: true, attributeFilter: ['class'] })
+    const moves = view.subscribe(later)
+    window.addEventListener('resize', later)
+    return () => {
+      cancelAnimationFrame(frame)
+      changes.disconnect()
+      moves()
+      window.removeEventListener('resize', later)
+    }
+  }, [notice, view])
 }
 
 /** The host of an address, which is all a tip needs; the address is the bundle's word, so it may be no URL. */

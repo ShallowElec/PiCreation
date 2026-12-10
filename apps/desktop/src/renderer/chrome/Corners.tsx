@@ -44,6 +44,7 @@ import { DeliveryHost, openDelivery } from './ExportCard'
 import { Flyout } from './Flyout'
 import { homeOf, type Home } from './homes'
 import { ImportNotice } from './ImportNotice'
+import { overlapsAny } from './overlap'
 import { SearchPanel } from './SearchPanel'
 import { useServerTrouble } from './servers/Servers'
 import { ENGINE_LOGS } from './settings/Engine'
@@ -94,6 +95,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const agentOpen = useStore(store, (s) => s.agentLine)
   const setAgentOpen = useCallback((open: boolean) => store.set({ agentLine: open }), [store])
   const [imported, setImported] = useState(act.importedReport)
+  const closeImported = useCallback(() => setImported(null), [])
   const runs = useStore(store, (s) => s.runs)
   const onlyLiked = useStore(store, (s) => s.onlyLiked)
   const library = useStore(store, (s) => s.library)
@@ -395,7 +397,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
       open={agentOpen}
       close={closeAgent}
       field={agentField}
-      covered={carded || panel !== null || imported !== null || away || library}
+      covered={carded || panel !== null || away || library}
     />
   )
   // The rail's groups, each with the line that ends it while it has something; a page that may not edit has fewer.
@@ -459,8 +461,13 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
         <div className={`unfold${unfolded ? ' shown' : ''}`} aria-hidden={!unfolded}>
           {homes('places').map((item, i) => rowButton(item, i))}
         </div>
-        {/* It stays through clicks elsewhere, unlike a panel: what the project lacks is read while it is set right. */}
-        {!carded && !panel && !away && imported && <ImportNotice store={store} report={imported} close={() => setImported(null)} />}
+        {/*
+          It stays through clicks elsewhere, unlike a panel: what the project lacks is read while it is set right. It is
+          about the canvas, so a picture looked into, edited, compared or reviewed hides it until the canvas is back.
+        */}
+        {!carded && !panel && !away && !library && !open && !edited && !covered && imported && (
+          <ImportNotice store={store} view={view} report={imported} close={closeImported} />
+        )}
       </div>
       {!away && (
         <>
@@ -585,12 +592,7 @@ function Toasts({ store }: { store: Store }) {
     const el = ref.current
     if (!el) return
     el.classList.remove('top')
-    const at = el.getBoundingClientRect()
-    const over = [...document.querySelectorAll(UNDER_TOASTS)].some((card) => {
-      const r = card.getBoundingClientRect()
-      return at.left < r.right && r.left < at.right && at.top < r.bottom && r.top < at.bottom
-    })
-    el.classList.toggle('top', over)
+    el.classList.toggle('top', overlapsAny(el, UNDER_TOASTS))
   }, [toasts])
   return (
     <div ref={ref} className="toasts" role="status">
