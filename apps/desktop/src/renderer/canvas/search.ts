@@ -129,21 +129,46 @@ const FIELDS = [
   ['反向提示词', 'negative'],
 ] as const
 
+/** A letter or digit: what words are made of. */
+const WORD = /[\p{L}\p{N}]/u
+
 /** How well `word` is in `text`: 3 at its start, 2 as a word of its own, 1 inside one, 0 not at all. */
 function grade(text: string, word: string): { score: number; at: number } {
   const first = text.indexOf(word)
   if (first <= 0) return { score: first === 0 ? 3 : 0, at: first }
   // A word of its own begins after something that is not a letter or digit; Chinese, written without spaces, rarely does.
   for (let at = first; at !== -1; at = text.indexOf(word, at + 1)) {
-    if (!/[\p{L}\p{N}]/u.test(text[at - 1] ?? '')) return { score: 2, at }
+    if (!WORD.test(text[at - 1] ?? '')) return { score: 2, at }
   }
   return { score: 1, at: first }
 }
 
-/** A few characters either side of a match, so the hit says what it was found by. */
+/** A text this long or shorter fits a hit's row whole. */
+const WHOLE = 70
+/** How much of a longer text a hit shows before its match and after it, in characters, before cutting at a word. */
+const BEFORE = 24
+const AFTER = 40
+
+/** Scripts written without spaces between words, which a snippet may cut after any character of. */
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u
+
+/** Whether characters `a` and `b` are not of one word, nor halves of one character. */
+function apart(a: string, b: string): boolean {
+  if (/[\uD800-\uDBFF]/.test(a)) return false
+  return !WORD.test(a) || !WORD.test(b) || UNSPACED.test(a) || UNSPACED.test(b)
+}
+
+/**
+ * The match and the words either side of it, so the hit says what it was found by; a short text whole. A cut falls in
+ * front of a word's first character and after a word's last, never inside a word or on the comma or space between two.
+ */
 function snippet(text: string, at: number, length: number): string {
-  const from = Math.max(0, at - 6)
-  const to = Math.min(text.length, at + length + 10)
+  if (text.length <= WHOLE) return text
+  const char = (i: number) => text[i] ?? ''
+  let from = Math.max(0, at - BEFORE)
+  if (from > 0) while (from < at && !(apart(char(from - 1), char(from)) && WORD.test(char(from)))) from++
+  let to = Math.min(text.length, at + length + AFTER)
+  if (to < text.length) while (to > at + length && !(apart(char(to - 1), char(to)) && WORD.test(char(to - 1)))) to--
   return `${from > 0 ? '…' : ''}${text.slice(from, to)}${to < text.length ? '…' : ''}`
 }
 

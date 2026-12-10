@@ -8,7 +8,6 @@ import { useEffect, useState, type ReactNode } from 'react'
 import type { LanShareState } from '@picreation/kernel/shared/admin'
 import * as act from '../actions'
 import { Chip, MenuItem } from '../canvas/controls'
-import { ChevronDown } from '../icons'
 import { serverShell, shell } from '../shell'
 import { Switch } from '../ui/inputs'
 import { Unavailable } from '../ui/labels'
@@ -95,7 +94,7 @@ export function LanShareOptions({ lan, Line }: { lan: LanShare; Line: Line }) {
       </Line>
       {urls.length > 1 && lan.address && (
         <Line label="地址" note="这台电脑在几个网络中，选择对方所在网络的地址。">
-          <Chip label={<Address lan={lan} url={lan.address} chevron />} title="链接使用的地址">
+          <Chip label={<Address lan={lan} url={lan.address} />} title="链接使用的地址">
             {(close) =>
               urls.map((url) => (
                 <MenuItem
@@ -121,14 +120,13 @@ export function LanShareOptions({ lan, Line }: { lan: LanShare; Line: Line }) {
  * One of the addresses links can be made on: the network it is on, as the kernel names it (Wi-Fi, 以太网, Tailscale…),
  * then the host and port a link starts with.
  */
-function Address({ lan, url, chevron }: { lan: LanShare; url: string; chevron?: boolean }) {
+function Address({ lan, url }: { lan: LanShare; url: string }) {
   const { host } = new URL(url)
   const network = lan.state?.networks[url]
   return (
     <>
       {network ?? host}
       {network && <span className="quiet-inline">{host}</span>}
-      {chevron && <ChevronDown />}
     </>
   )
 }

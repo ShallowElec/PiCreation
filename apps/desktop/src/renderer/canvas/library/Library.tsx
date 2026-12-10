@@ -46,7 +46,7 @@ export interface LibraryState {
   /** The island of the project being made. */
   ghost: Placed | null
   /** Where the next project goes, which the library offers as a 新建项目 tile; null while it shows no islands. */
-  spare: Placed | null
+  spare: Rect | null
   /**
    * Drops a project from those opened last, one whose folder is gone or one outside the projects folder, with a toast
    * that offers 撤销.
@@ -322,12 +322,12 @@ function BarAnchor({ view, room, island, children }: { view: View; room: () => R
  * there. It stays, disabled, while the project is made, so the second click of a double-click lands on it, not on the
  * sky, which would make a second project.
  */
-function NewIsland({ spare, library }: { spare: Placed; library: LibraryState }) {
-  const { x, y, w, h } = spare.rect
+function NewIsland({ spare, library }: { spare: Rect; library: LibraryState }) {
+  const { x, y, w, h } = spare
   return (
     <button
       className="island new-island"
-      style={place(spare.rect)}
+      style={place(spare)}
       disabled={library.ghost !== null}
       onClick={() => library.create({ x: x + w / 2, y: y + h / 2 })}
     >
@@ -401,7 +401,8 @@ function IslandCard({
           <span className="island-name">{p.name}</span>
         )}
         <span className={p.missing || p.problem ? 'bad' : 'quiet'}>{note}</span>
-        {!p.missing && !p.problem && <Chip>{p.pictures} 张</Chip>}
+        {/* Selected, the bar under it says how many. */}
+        {!p.missing && !p.problem && !selected && <Chip>{p.pictures} 张</Chip>}
         {p.owner && (
           <span data-tip={`由 ${p.owner} 共享`}>
             <Chip icon={<icon.People size={12} />}>共享</Chip>

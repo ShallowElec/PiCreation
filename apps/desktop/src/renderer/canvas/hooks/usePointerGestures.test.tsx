@@ -59,6 +59,7 @@ function canvas(query: () => string[] = () => [], tool: 'select' | 'pan' = 'sele
     setSelection: (ids) => said.selections.push(ids),
     setEdgeSelected: (id) => said.edges.push(id),
     landing: () => ({ target: null, zone: 'reference' }),
+    connect: () => undefined,
     dragOut: { armDragOut: () => false, releaseDragSource: () => undefined },
     ...more,
   }
@@ -172,6 +173,36 @@ it.each([
   send('onPointerMove', 60, 30, 1, 10)
   send('onPointerUp', 60, 30, 1, 20)
   expect({ finishes, camera: { x: view.camera.x, y: view.camera.y } }).toEqual({ finishes: finished, camera })
+})
+
+it('a line drawn from a port while a new picture is written keeps that picture and lands on its port', () => {
+  let finishes = 0
+  const linked: [string, string, string][] = []
+  const { send } = canvas(() => [], 'select', {
+    draftRef: { current: {} },
+    finishDraft: async () => void finishes++,
+    landing: () => ({ target: 'draft', zone: 'reference' }),
+    connect: (from, to, role) => linked.push([from, to, role]),
+  })
+  send('onPointerDown', 0, 0, 0, 0, ['[data-port]', 'a'])
+  send('onPointerMove', 200, 0)
+  send('onPointerUp', 200, 0)
+  expect({ finishes, linked }).toEqual({ finishes: 0, linked: [['a', 'draft', 'reference']] })
+})
+
+it('a line let go on empty canvas while a new picture is written finishes that picture before asking what to add', async () => {
+  const said: string[] = []
+  const { send } = canvas(() => [], 'select', {
+    draftRef: { current: {} },
+    finishDraft: async () => void said.push('finished'),
+    startDraft: () => said.push('started'),
+    wireDropped: () => said.push('asked'),
+  })
+  send('onPointerDown', 0, 0, 0, 0, ['[data-port]', 'a'])
+  send('onPointerMove', 200, 0)
+  send('onPointerUp', 200, 0)
+  await act(async () => undefined)
+  expect(said).toEqual(['finished', 'asked'])
 })
 
 it('a wire let go on empty canvas asks what to add there instead of starting a picture', () => {

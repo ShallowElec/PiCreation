@@ -7,7 +7,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
-import { connectBlocker, PROMPT, readImage, runnableModels } from '@picreation/kernel/shared/image'
+import { connectBlocker, PROMPT, readImage, runnableModels, type Socket } from '@picreation/kernel/shared/image'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import * as act from '../actions'
 import { useSearchHits } from '../chrome/SearchPanel'
@@ -261,7 +261,10 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
 
   useWheel({ view, store, rootRef, focusStep, projectsRef, local })
 
-  const { landing, socketUnder } = useLinking({ view, doc, backend, items, hidden })
+  // What may feed the port open or picking, or take a line, told in the document with the new picture's card in it, as
+  // it has ports too.
+  const pickDoc = useMemo(() => (draft ? withDraft(doc, draft) : doc), [doc, draft])
+  const { landing, socketUnder } = useLinking({ view, doc, backend, items, hidden, draft: ghost && { rect: ghost, doc: pickDoc } })
 
   const bring = useBringIn({
     store,
@@ -407,10 +410,10 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     },
     rootRef,
   )
-  // The new picture's card, not made yet, takes what is picked for a port of its own into its draft.
-  const port = usePortPick(store, space, mayEdit, (from: string, to: Port) =>
-    to.node === DRAFT ? feedDraft(from, to.role) : void act.connect(store, from, to.node, to.role),
-  )
+  // The new picture's card, not made yet, takes what is linked or picked for a port of its own into its draft.
+  const connect = (from: string, to: string, role: Socket) =>
+    to === DRAFT ? feedDraft(from, role) : void act.connect(store, from, to, role)
+  const port = usePortPick(store, space, mayEdit, (from: string, to: Port) => connect(from, to.node, to.role))
   // The new picture's ports go with it, made or dropped: their popover and picking with them.
   const draftAsked = port.open?.node === DRAFT || port.picking?.node === DRAFT
   useEffect(() => {
@@ -418,8 +421,6 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     port.close()
     port.cancel()
   }, [draft, draftAsked, port])
-  // What may feed the port open or picking, told in the document with the new picture's card in it, as it has ports too.
-  const pickDoc = useMemo(() => (draft ? withDraft(doc, draft) : doc), [doc, draft])
   const asked = port.picking ?? port.open
   const sources = useMemo(() => asked && sourcesFor(pickDoc, asked, backend), [asked, pickDoc, backend])
   /** What picture `id` can be made to do, for its selection toolbar and its right-click menu alike. */
@@ -499,6 +500,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     setSelection,
     setEdgeSelected,
     landing,
+    connect,
     wireAt: (at) => wires.at(at),
     dragOut: bring,
     contextMenu: (at, target) => plain() && adding.context(at, target),
@@ -540,11 +542,14 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   const flowing = quiet || motionOff() ? NO_FLOW : running
   // The wires are hidden in depth, editing one picture, comparing, reviewing and in the library.
   const wiresShown = !openNode && !editing && !comparing && !review && !projects.shown
+  // A line drawn onto the new picture's card snaps to its port as onto any picture's: the card is where `landing` and
+  // the draft's own lines have it.
+  const wireRectOf = (id: string) => (id === DRAFT ? ghost : rectOf(id))
   useLayoutEffect(() => {
     wires.set({
       lines: wiresShown ? edges : [],
-      rectOf,
-      boxOf: (id) => drawnAs(id, rectOf(id), true),
+      rectOf: wireRectOf,
+      boxOf: (id) => drawnAs(id, wireRectOf(id), true),
       // A card draws its title and prompt round its media, a picture its control row too, and a selected one more, which
       // is measured; only cards whose media is near enough for that to reach `area` are looked at.
       cardsIn: (area) =>

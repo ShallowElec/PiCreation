@@ -1,11 +1,12 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { BackendInfo } from '@picreation/kernel/shared/api'
 import { connectBlocker, PROMPT, readImage, rolesFor, socketsFor, type Role, type Socket } from '@picreation/kernel/shared/image'
-import { toWorld, type Point } from '../camera'
+import { toWorld, type Point, type Rect } from '../camera'
 import { socketAt } from '../geometry'
 import type { Picture } from '../layers/NodesLayer'
 import type { View } from '../view'
 import { landOn } from '../wires'
+import { DRAFT } from './useDraft'
 
 /** How far, in screen pixels, a picture's left edge takes a picture dropped or pasted there as an input. */
 const SOCKET_REACH = 96
@@ -17,6 +18,11 @@ interface Linking {
   items: readonly Picture[]
   /** Pictures inside a folded frame, which take nothing dropped on them. */
   hidden: ReadonlyMap<string, string>
+  /**
+   * The card of the picture being written, whose ports take lines as a picture's do, and the document with it in it
+   * (`withDraft`), which tells what may feed it; null without one.
+   */
+  draft: { rect: Rect; doc: ProjectDocument } | null
 }
 
 export interface Sockets {
@@ -33,7 +39,7 @@ export interface Sockets {
 }
 
 /** Which picture, and which of its input sockets, a line or a drop lands on. */
-export function useLinking({ view, doc, backend, items, hidden }: Linking): Sockets {
+export function useLinking({ view, doc, backend, items, hidden, draft }: Linking): Sockets {
   /** The input sockets a picture shows, by what it makes. */
   const socketsOf = (id: string) => rolesFor(readImage(doc.nodes[id])?.recipe?.output ?? 'image')
 
@@ -44,7 +50,10 @@ export function useLinking({ view, doc, backend, items, hidden }: Linking): Sock
     const cards = items
       .filter(({ node }) => node.id !== from && !hidden.has(node.id))
       .map(({ node, p, rect }) => ({ id: node.id, rect, ports: p.recipe ? socketsFor(p.recipe.output) : [] }))
-    return landOn(world, view.camera.z, cards, target, (id, role) => !connectBlocker(doc, from, id, role, backend, rewire))
+    const written = draft && readImage(draft.doc.nodes[DRAFT])?.recipe
+    if (draft && written) cards.push({ id: DRAFT, rect: draft.rect, ports: socketsFor(written.output) })
+    const into = draft?.doc ?? doc
+    return landOn(world, view.camera.z, cards, target, (id, role) => !connectBlocker(into, from, id, role, backend, rewire))
   }
 
   const socketUnder = (world: Point): { node: string; zone: Role } | null => {

@@ -518,6 +518,28 @@ test('a click on an empty port of a new picture’s card opens its popover, whos
   }
 })
 
+test('a line drawn from a picture into an empty new picture’s 参 port feeds it, and the new picture stays', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.25, 0.3], '海')
+    await draftAt(window, [0.65, 0.3])
+    const card = window.locator('.draft-card')
+    const target = await card.locator('[data-port-in="reference"]').boundingBox()
+    if (!target) throw new Error('no 参 port on the new picture')
+    const source = node(window, '海')
+    await source.hover()
+    await source.locator('.card2d-out').hover()
+    await window.mouse.down()
+    await window.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 8 })
+    await window.mouse.up()
+    await expect(card.locator('.port2d.connected')).toHaveText(/^参/)
+    await expect(window.getByRole('dialog', { name: '添加' })).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
 test('Enter on the add panel’s first row starts a new picture whose description holds only what is typed next', async () => {
   const app = await launch()
   try {

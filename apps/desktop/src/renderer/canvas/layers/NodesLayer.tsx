@@ -174,7 +174,8 @@ export function NodesLayer({
       p.recipe ? socketsFor(p.recipe.output).filter((r) => !connectBlocker(doc, drawnFrom, id, r, backend, rewired)) : []
     return new Map(items.map(({ node, p }) => [node.id, on(node.id, p).join(' ')]))
   }, [drawnFrom, rewired, items, doc, backend])
-  const pickedAway = (id: string) => !!picking && id !== picking.node && !picking.sources.has(id)
+  // The card a port picks for steps back too: it cannot feed itself.
+  const pickedAway = (id: string) => !!picking && !picking.sources.has(id)
   // This layer draws again on its own as a zoom settles; what reads the tiers follows before the page is painted.
   useLayoutEffect(() => tiers.drew())
   // Selected on its own, a picture is the one that opens in focus, where it shows its full file. Decoding that file now

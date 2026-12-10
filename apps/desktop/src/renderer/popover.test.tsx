@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { mount } from './fakeDom'
-import { moveInMenu, place, Tips, type Placement, type Side } from './popover'
+import { anchorOf, moveInMenu, place, Tips, type Placement, type Side } from './popover'
 
 // React checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test. The tips
 // hear Escape on the window, and tell a focused control by its class.
@@ -13,7 +13,8 @@ const { onWindow } = vi.hoisted(() => {
   })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('Element', class {})
-  vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '' }))
+  // An element says its tips go beside it where it is marked `beside`, as the rail and all in it do.
+  vi.stubGlobal('getComputedStyle', (element: { beside?: boolean }) => ({ getPropertyValue: () => (element.beside ? 'right' : '') }))
   return { onWindow }
 })
 
@@ -44,6 +45,20 @@ it.each<[string, ReturnType<typeof box>, Side, 'start' | 'center', Placement]>([
   ['beside a button at the window’s foot, moved up into it', box(12, 860, 52, 890), 'right', 'center', { x: 58, top: 592, height: 300 }],
 ])('a menu or a tip goes %s', (_, anchor, side, align, at) => {
   expect(place(anchor, MENU, SCREEN, side, align, 6)).toEqual(at)
+})
+
+it.each([
+  ['clears the whole rail when its buttons stand in two columns', 12, 46, 86],
+  ['clears its own right edge where that reaches past the rail, as the search field’s × does', 130, 160, 160],
+])('a tip beside a rail’s button %s', (_, left, right, clear) => {
+  const rect = (l: number, r: number) => () => ({ left: l, top: 400, right: r, bottom: 434 })
+  const rail = { beside: true, getBoundingClientRect: rect(8, 86), parentElement: { getBoundingClientRect: rect(0, 1600) } }
+  const button = {
+    beside: true,
+    getBoundingClientRect: rect(left, right),
+    parentElement: { beside: true, getBoundingClientRect: rect(left, right), parentElement: rail },
+  }
+  expect(anchorOf(button as unknown as Element, 'right')).toEqual({ left, top: 400, right: clear, bottom: 434 })
 })
 
 /** A control on the page with tip `tip`, focused by the keyboard (`visible`) or by a click. */
