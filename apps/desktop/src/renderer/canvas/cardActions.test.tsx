@@ -193,3 +193,18 @@ it('the right-click menu of a picture sets 删除 and the plugins’ entries apa
   const before = (label: string) => menu[menu.findIndex((e) => e !== 'line' && e.label === label) - 1]
   expect([before('删除'), before('水平翻转')]).toEqual(['line', 'line'])
 })
+
+it.each([
+  ['one video says 视频', ['v'], ['以此新建视频', '导出视频']],
+  ['a video and a picture together say neither', ['v', 'p'], ['导出']],
+])('the right-click menu of %s', async (_, selected, labels) => {
+  const store = page(['view', 'edit', 'run'], true)
+  const p = store.state.doc.nodes.p!
+  const params = p.params as { results: object[] }
+  const clip = { asset: `${'b'.repeat(64)}.mp4`, kind: 'video', width: 4, height: 3 }
+  const v = { ...p, id: 'v', position: { x: 400, y: 0 }, params: { ...params, results: [clip] } }
+  store.set({ doc: { ...store.state.doc, nodes: { p, v } } })
+  const menu = await menuOf(store, selected, { several: { compare: none, group: none } })
+  const said = menu.flatMap((e) => (e === 'line' ? [] : [e.label]))
+  expect(said.filter((label) => /^(以此新建|导出(图片|视频)?$)/.test(label))).toEqual(labels)
+})

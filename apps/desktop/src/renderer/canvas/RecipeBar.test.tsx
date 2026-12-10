@@ -11,6 +11,7 @@ import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { placeAt } from '../places/places'
 import { DraftCard, PictureCard } from './NodeCard'
+import { statusOf } from './RecipeBar'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
 // the window for a focused iframe on each commit, and `act` warns unless told it runs in a test. An open menu listens
@@ -541,4 +542,11 @@ it('a missing LoRA with no hash to look it up by leads to the 模型库’s 发�
   const { page, store } = await loraLacking(['view', 'edit', 'run', 'own', 'admin'])
   await page.click('在模型库查找')
   expect(store.state.place).toEqual({ place: 'models', section: 'sites' })
+})
+
+it.each([
+  ['waits, as a platform that queues it says, shows no share done', '排队中', { text: '排队中', bad: false }],
+  ['makes shows how far it has got', '采样', { text: '采样', bad: false, progress: 0.08 }],
+])('a run under way that %s', (_, phase, line) => {
+  expect(statusOf({ node: 'n1', state: 'running', progress: 0.08, phase }, 'fresh')).toEqual(line)
 })

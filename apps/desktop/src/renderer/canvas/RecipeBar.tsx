@@ -504,8 +504,17 @@ export interface StatusLine {
   queue?: QueuePlace
 }
 
+/**
+ * Whether `run` waits rather than makes: in the app's queue, or handed to a platform that queues it, which says so in
+ * the phase the plugin API documents (`Progress.phase`). A waiting run shows no share done and no time left, since
+ * the share is the app's estimate from the model's usual time, which has not started.
+ */
+export const waiting = (run: RunState | undefined): boolean =>
+  run?.state === 'queued' || (run?.state === 'running' && run.phase === '排队中')
+
 /** What a run's state, where it waits and the picture's freshness say, or null when there is nothing to say. */
 export function statusOf(run: RunState | undefined, fresh: Freshness, queue?: QueuePlace | null): StatusLine | null {
+  if (run?.state === 'running' && waiting(run)) return { text: '排队中', bad: false, ...(run.cost && { cost: run.cost }) }
   if (run?.state === 'running') {
     const eta = run.etaSeconds !== undefined && run.etaSeconds >= 1 ? { eta: Math.ceil(run.etaSeconds) } : {}
     return { text: run.phase ?? '生成中', bad: false, progress: run.progress, ...eta, ...(run.cost && { cost: run.cost }) }

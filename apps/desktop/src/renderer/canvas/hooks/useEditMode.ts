@@ -1,4 +1,4 @@
-import { readImage } from '@picreation/kernel/shared/image'
+import { fitChange, readImage } from '@picreation/kernel/shared/image'
 import {
   useCallback,
   useEffect,
@@ -16,6 +16,7 @@ import { motionOff } from '../../motion'
 import { isNarrow, isSheet } from '../../narrow'
 import { useStore, type Store } from '../../store'
 import { fitInto, toScreen, type Camera, type Rect, type Viewport } from '../camera'
+import { isVideo } from '../cardActions'
 import { editable, masking, moveStep, newStep, padOf, railBlocker, stepForTool, stepTool, taskBlocker, type StepKinds } from '../EditLayer'
 import { besides, bounds, cardFootprint, cardRoom, clearOf, writable } from '../geometry'
 import type { NodeActions } from '../ImageNode'
@@ -287,12 +288,13 @@ export function useEditMode(m: EditMode) {
     view.glide(fitInto(item.rect, editArea(view.viewport), around ?? undefined), 420)
   }, [editing, byId, steps, view])
 
-  /** A new picture beside `id`, with `id` as its reference. */
+  /** A new picture beside `id`, with `id` as its reference; a video, as its menu says, where `id` is one. */
   const drawFrom = useCallback(
     (id: string) => {
       const item = byId.get(id)
       if (!item) return
-      const recipe = act.newRecipe(store)
+      const fresh = act.newRecipe(store)
+      const recipe = isVideo(item.p) ? fitChange(fresh, { output: 'video' }, store.state.backend) : fresh
       const size = { w: act.NODE_SIZE, h: (act.NODE_SIZE * recipe.height) / recipe.width }
       const at = besides(
         item.rect,

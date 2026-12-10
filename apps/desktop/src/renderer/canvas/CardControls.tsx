@@ -4,6 +4,7 @@
  * button, only for the one selected; and a failed run's reason with what fixes it, always. Each part reads the backend
  * and the project itself, and only while it is mounted, so the cards nobody is working on read neither.
  */
+import type { ProjectDocument } from '@picreation/core'
 import { thumbUrl, type BackendInfo, type RunState } from '@picreation/kernel/shared/api'
 import {
   fitChange,
@@ -79,14 +80,14 @@ export interface CardActions extends NodeActions {
 
 /**
  * The width, in world px, each part of the control row reads well at: the stepper, 模型 and 运行于 at the least they
- * shrink to, 档位, 比例 or 时长, ⚙, and the run button with its word and estimate, or with its word only. The row is one
- * row only on a card that holds them all, gaps and padding included; on a narrower one 模型 and 运行于 take the first
- * row of two. A second row too narrow drops the run button's estimate, which its tooltip still says, and closes its gaps
- * to TIGHT, which keeps ⚙ on a card of the default width (NODE_SIZE): a new picture is always that wide, and its ⚙ menu
- * is the only way to its settings. Only on a narrower card does ⚙ go next, whose panel the I key still opens, before the
- * row squeezes 质量 and 比例 past reading.
+ * shrink to, 质量, 比例 or 时长, and ⚙; the run button's is what its words take (`runWidth`). The row is one row only on a
+ * card that holds them all, gaps and padding included; on a narrower one 模型 and 运行于 take the first row of two. A row
+ * too narrow for the run button's estimate drops it, which its tooltip and the inspector's foot still say, and closes
+ * its gaps to TIGHT, which keeps ⚙ on a card of the default width (NODE_SIZE): a new picture is always that wide, and
+ * its ⚙ menu is the only way to its settings. Only on a narrower card does ⚙ go next, whose panel the I key still
+ * opens, before the row squeezes 质量 and 比例 past reading.
  */
-const READS = { count: 68, model: 72, place: 72, tier: 40, shape: 48, more: 26, run: 120, word: 96 }
+const READS = { count: 68, model: 72, place: 72, tier: 40, shape: 48, more: 26 }
 /** The gap between two parts of the row, and in a tight row (canvas2d.css), and the card's padding on both sides of it. */
 const GAP = 6
 const TIGHT = 4
@@ -96,6 +97,34 @@ const fits = (widths: (number | false)[], w: number, gap = GAP) => {
   const shown = widths.filter((n) => n !== false)
   return shown.reduce((a, b) => a + b, 0) + gap * (shown.length - 1) + PAD <= w
 }
+/**
+ * What a run button shows, for the room it takes: its word, or in its place what keeps the run from going; the
+ * estimate after it, which a tight row hides; and a badge beside it, such as 缺 N 项 or 无法生成.
+ */
+export interface RunText {
+  word: string
+  estimate: string | null
+  badge?: string
+}
+
+/**
+ * About how wide `text` sets at `size` px: a Chinese character a square, a space under a third, a figure or letter 0.6
+ * of it (the button sets figures of one width). Rather over than under, so that what is said to fit does.
+ */
+const textWidth = (text: string, size: number): number =>
+  [...text].reduce((w, c) => w + size * (c === ' ' ? 0.3 : /[\u2e80-\uffef]/.test(c) ? 1 : 0.6), 0)
+
+/** The run button's least width, its icon, and its padding and gaps in a row and in a tight one (canvas2d.css). */
+const GO = { least: 96, icon: 15, pad: 22, gap: 6, tightPad: 16, tightGap: 4 }
+
+/** The world px run button `t` takes: with its estimate, or `tight`, without it and closer, as a tight row sets it. */
+function runWidth(t: RunText, tight = false): number {
+  const gap = tight ? GO.tightGap : GO.gap
+  const estimate = !tight && t.estimate ? gap + textWidth(t.estimate, 12) : 0
+  const badge = t.badge ? gap + 16 + textWidth(t.badge, 12) : 0
+  return Math.max(GO.least, (tight ? GO.tightPad : GO.pad) + GO.icon + gap + textWidth(t.word, 13) + estimate + badge)
+}
+
 /** The most results the strip shows, the newest; 全部 reviews them all. */
 const STRIP = 8
 /**
@@ -143,21 +172,36 @@ export function chooseModel(store: Store, id: string): void {
   })
 }
 
+/** What of the store tells whether a recipe can run here. */
+type Reads = Pick<State, 'backend' | 'models' | 'plugins'>
+
 /**
- * How many files and plugins picture `id`'s recipe lacks to run here (`readiness`), each in its 缺 N 项 menu; 0 when
- * it lacks none, and while a plugin starts, as a run then waits for it.
+ * How many files and plugins `recipe` lacks to run here (`readiness`), its current result made as `made` says, each in
+ * its 缺 N 项 menu; 0 when it lacks none, and while a plugin starts, as a run then waits for it.
  */
-export function lacksOf(state: State, id: string): number {
-  const p = readImage(state.doc.nodes[id])
-  if (!p?.recipe) return 0
-  const ready = readiness(p.recipe, state.backend, state.models.models, state.plugins.plugins, p.results[p.current]?.made?.provenance)
+function lacking(state: Reads, recipe: Recipe, made: Provenance | undefined): number {
+  const ready = readiness(recipe, state.backend, state.models.models, state.plugins.plugins, made)
   return ready && 'needs' in ready ? ready.needs.length : 0
 }
 
-/** What keeps picture `id` from running here: where it runs, or the files and plugins it lacks; null when nothing does. */
+/** How many files and plugins picture `id`'s recipe lacks to run here (`lacking`); 0 for an imported picture. */
+export function lacksOf(state: State, id: string): number {
+  const p = readImage(state.doc.nodes[id])
+  return p?.recipe ? lacking(state, p.recipe, p.results[p.current]?.made?.provenance) : 0
+}
+
+/**
+ * What keeps `recipe`, whose current result `made` made, from running here: where it runs, or the files and plugins it
+ * lacks; null when nothing does. A recipe not in the project yet, such as a cell of a grid about to be added, has none.
+ */
+export function recipeStop(state: Reads, recipe: Recipe, made?: Provenance): PlaceBlocker | 'lacking' | null {
+  return runBlocker(state.backend, recipe.model) || (lacking(state, recipe, made) ? 'lacking' : null)
+}
+
+/** What keeps picture `id` from running here (`recipeStop`); null when nothing does or it has no recipe. */
 function stopOf(state: State, id: string): PlaceBlocker | 'lacking' | null {
-  const recipe = readImage(state.doc.nodes[id])?.recipe
-  return (recipe && runBlocker(state.backend, recipe.model)) || (lacksOf(state, id) ? 'lacking' : null)
+  const p = readImage(state.doc.nodes[id])
+  return p?.recipe ? recipeStop(state, p.recipe, p.results[p.current]?.made?.provenance) : null
 }
 
 /**
@@ -424,9 +468,9 @@ export function PanelButton({ store, id, solo, select }: { store: Store; id: str
 
 /**
  * The control row: 张数, 模型, 运行于, 档位 (for a model that has tiers), 比例 or, for a video, 时长, `settings`, and
- * `run` at the end. On a card too narrow for all of them in one row (READS) it is two: 模型 and 运行于, then the rest.
- * `choosing` opens and closes the 运行于 chooser, which a run that must first be told where opens. `locked`, on a page
- * that may not edit, greys all but `settings`.
+ * `run` at the end, which says `runText`. On a card too narrow for all of them in one row (READS) it is two: 模型 and
+ * 运行于, then the rest. `choosing` opens and closes the 运行于 chooser, which a run that must first be told where opens.
+ * `locked`, on a page that may not edit, greys all but `settings`.
  */
 export function ControlRow({
   store,
@@ -437,12 +481,15 @@ export function ControlRow({
   choosing,
   settings,
   locked = false,
+  runText,
 }: {
   store: Store
   edit: RecipeEdit
   recipe: Recipe
   w: number
   run?: ReactNode
+  /** What `run` shows; without it, the longest word a run button says of the recipe. */
+  runText?: RunText
   choosing?: readonly [boolean, (open: boolean) => void]
   /** ⚙: a made picture's opens the inspector (PanelButton); a new picture not made yet has none, and holds its settings in a menu. */
   settings: ReactNode
@@ -496,13 +543,16 @@ export function ControlRow({
     ) : (
       parts
     )
-  // The run button counts whether it shows or not, so a card keeps its rows as it is selected or left.
-  const rest = [READS.count, tiered && READS.tier, READS.shape, READS.more, READS.run]
-  const word = [READS.count, tiered && READS.tier, READS.shape, READS.more, READS.word]
+  // The rows count the longest word the run button says of the recipe, without an estimate, whether it shows or not,
+  // so a card keeps its rows as it is selected or left, and whether its estimate arrives or not.
+  const longest: RunText = { word: runLabel(undefined, 'fresh', recipe.count), estimate: null }
+  const shown = runText ?? longest
+  const first = [READS.model, placed && READS.place]
+  const rest = [READS.count, tiered && READS.tier, READS.shape, READS.more]
   // The first row is laid out apart from the rest, so the second never borrows its leftover width.
-  if (fits([READS.model, placed && READS.place, ...rest], w))
+  if (fits([...first, ...rest, runWidth(longest)], w))
     return (
-      <div className="card2d-row">
+      <div className={fits([...first, ...rest, runWidth(shown)], w) ? 'card2d-row' : 'card2d-row tight'}>
         {lock(
           <>
             {count}
@@ -515,7 +565,7 @@ export function ControlRow({
         {lock(run)}
       </div>
     )
-  const room = fits(rest, w) ? 'full' : fits(word, w, TIGHT) ? 'tight' : 'bare'
+  const room = fits([...rest, runWidth(shown)], w) ? 'full' : fits([...rest, runWidth(shown, true)], w, TIGHT) ? 'tight' : 'bare'
   return (
     <>
       <div className="card2d-row">{lock(shared)}</div>
@@ -572,16 +622,16 @@ export function SoloControls({
     backend,
     inputEdges(doc, id).map((e) => e.role),
   )
-  const button = (
-    <RunGo store={store} id={id} recipe={recipe} made={made} run={run} freshness={freshness} others={others} go={go} needing={needing} />
-  )
+  // Worked out here once, for the button and for the room the row gives it.
+  const said = useRunGo(store, id, recipe, made, run, freshness, others)
   return (
     <ControlRow
       store={store}
       edit={act.pictureEdit(store, id)}
       recipe={recipe}
       w={w}
-      run={button}
+      run={<RunButton store={store} id={id} run={run} go={go} needing={needing} said={said} />}
+      runText={said.text}
       choosing={choosing}
       settings={<PanelButton store={store} id={id} solo select={select} />}
       locked={locked}
@@ -714,11 +764,17 @@ function BudgetLeft({ store }: { store: Store }) {
   )
 }
 
+/** What pictures `ids` are counted in: 段 for videos, 张 for pictures, and 项 for some of each. */
+function unitOf(doc: ProjectDocument, ids: readonly string[]): string {
+  const videos = ids.filter((id) => readImage(doc.nodes[id])?.recipe?.output === 'video').length
+  return !videos ? '张' : videos === ids.length ? '段' : '项'
+}
+
 /**
  * The run button of several pictures selected, or of a frame's, in the inspector's foot as the one picture's is: 全部生成,
  * and above it what running them all takes and costs, what is left of the budget, and what any of them lacks, each file
  * or plugin once, whose way forward is taken in every picture that lacks it. Only those that can run here are run, which the
- * button counts (生成 M/N 张); with none that can, it is greyed and goes to the first one's fix (`runAll`).
+ * button counts (生成 M/N 张, 段 or 项); with none that can, it is greyed and goes to the first one's fix (`runAll`).
  */
 export function RunAll({ store, ids, select }: { store: Store; ids: string[]; select(id: string): void }) {
   const doc = useStore(store, (s) => s.doc)
@@ -741,7 +797,8 @@ export function RunAll({ store, ids, select }: { store: Store; ids: string[]; se
     backend,
     runnable.flatMap((id) => readImage(doc.nodes[id])?.recipe?.model ?? []),
   )
-  const label = runnable.length && blocked.length ? `生成 ${runnable.length}/${runnable.length + blocked.length} 张` : '全部生成'
+  const unit = unitOf(doc, [...runnable, ...blocked])
+  const label = runnable.length && blocked.length ? `生成 ${runnable.length}/${runnable.length + blocked.length} ${unit}` : '全部生成'
   // With none that can run, the tip says what keeps the first from running, which a click goes to fix.
   const first = runnable.length ? undefined : blocked[0]
   const stop = first === undefined ? null : stopOf(store.state, first)
@@ -750,7 +807,7 @@ export function RunAll({ store, ids, select }: { store: Store; ids: string[]; se
       ? stop === 'lacking'
         ? `缺 ${lacksOf(store.state, first)} 项：补齐后才能生成`
         : stop.reason
-      : `${label}${blocked.length ? `，跳过 ${blocked.length} 张无法生成的` : ''} ${key('run')}`
+      : `${label}${blocked.length ? `，跳过 ${blocked.length} ${unit}无法生成的` : ''} ${key('run')}`
   return (
     <>
       <span className="inspector-summary">
@@ -811,12 +868,50 @@ export function RunGo({
   /** Whether the 缺 N 项 menu is open and how to open it, for a card whose Enter and 重试 open it too. */
   needing?: readonly [boolean, (open: boolean) => void] | undefined
 }) {
-  const { blocked, needs, refusal, estimated } = useRunCheck(store, id, recipe, made, others)
+  const said = useRunGo(store, id, recipe, made, run, freshness, others)
+  return <RunButton store={store} id={id} run={run} go={go} needing={needing} said={said} />
+}
+
+/** What RunGo's button says of picture `id`, and what it goes by: its word, its estimate and what keeps it from running. */
+function useRunGo(
+  store: Store,
+  id: string,
+  recipe: Recipe,
+  made: Provenance | undefined,
+  run: RunState | undefined,
+  freshness: Freshness,
+  others: ModelPick[],
+) {
+  const check = useRunCheck(store, id, recipe, made, others)
+  const { blocked, needs, refusal, estimated } = check
+  const label = runLabel(run, freshness, recipe.count)
+  const estimate = estimateText(estimated)
+  const badge = needs ? `缺 ${needs.needs.length} 项` : refusal ? '无法生成' : undefined
+  // A blocked run does not run, so its button says only what it goes to fix.
+  const text: RunText = blocked ? { word: blocked.label, estimate: null } : { word: label, estimate, ...(badge && { badge }) }
+  return { ...check, label, estimate, text }
+}
+
+/** RunGo's button, from what `said` of it (`useRunGo`). */
+function RunButton({
+  store,
+  id,
+  run,
+  go,
+  needing,
+  said,
+}: {
+  store: Store
+  id: string
+  run: RunState | undefined
+  go(): void
+  needing?: readonly [boolean, (open: boolean) => void] | undefined
+  said: ReturnType<typeof useRunGo>
+}) {
+  const { blocked, needs, refusal, estimated, label, estimate } = said
   const own = useState(false)
   const shown = needing ?? own
   const key = useKeyOf(store)
-  const estimate = estimateText(estimated)
-  const label = runLabel(run, freshness, recipe.count)
   const busy = run?.state === 'running' || run?.state === 'queued'
   const lacking = needs && `缺 ${needs.needs.length} 项：补齐后才能生成`
   const tip = blocked?.reason ?? lacking ?? refusal ?? `${label}${estimateTip(estimated)} ${key('run')}`
@@ -824,7 +919,6 @@ export function RunGo({
     <span className={`card2d-go${blocked || needs ? ' blocked' : ''}`}>
       <button className="card2d-run" aria-description={tip} data-tip={tip} onClick={needs ? () => shown[1](true) : go}>
         {label === '生成' ? <Generate /> : <Again />}
-        {/* A blocked run does not run, so its button says only what it goes to fix. */}
         {!blocked && <span className="card2d-value">{label}</span>}
         {estimate && <span className="card2d-estimate">{estimate}</span>}
         {(blocked || refusal) && <span className="card2d-warn">{blocked ? blocked.label : '无法生成'}</span>}
@@ -851,6 +945,11 @@ export function draftBlocker(info: BackendInfo, recipe: Recipe): PlaceBlocker | 
   if (!runnableModels(info).length)
     return { reason: blockedTip('uninstalled', '没有能运行的模型'), label: BLOCKED.uninstalled, fix: 'engine' }
   return runBlocker(info, recipe.model)
+}
+
+/** What DraftGo's button shows: 生成 with what a run of `recipe` is declared to take and cost, or what fixes `blocked`. */
+export function draftText(info: BackendInfo, doc: ProjectDocument, recipe: Recipe, blocked: PlaceBlocker | null): RunText {
+  return blocked ? { word: blocked.label, estimate: null } : { word: '生成', estimate: estimateText(declared(info, doc, recipe)) }
 }
 
 /**

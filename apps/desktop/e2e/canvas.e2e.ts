@@ -399,6 +399,31 @@ test('重新生成 on a sample picture opens what it lacks, whose 换成默认�
   }
 })
 
+test('the sample’s 9:7 picture at 100% keeps 重新生成 whole on its run button once its estimate arrives', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.getByRole('region', { name: '从这里开始' }).getByRole('button', { name: '打开示例项目' }).click()
+    const notice = window.locator('.import-notice')
+    await notice.locator('.import-needs li').getByRole('button', { name: '换成默认模型' }).click()
+    await notice.getByRole('button', { name: '关闭' }).click()
+    await stillCamera(window)
+    const card = node(window, '雨夜小巷')
+    await card.locator('.card2d-media').click()
+    await window.keyboard.press('Control+0')
+    await stillCamera(window)
+    const run = card.locator('button.card2d-run')
+    // The estimate is in the tip once the backend has answered, which is when the row makes room for it or not.
+    await expect(run).toHaveAttribute('data-tip', /预计/)
+    const word = run.locator('.card2d-value')
+    await expect(word).toHaveText(/^重新生成/)
+    const { scrollWidth, clientWidth } = await word.evaluate((e) => ({ scrollWidth: e.scrollWidth, clientWidth: e.clientWidth }))
+    expect(scrollWidth).toBeLessThanOrEqual(clientWidth)
+  } finally {
+    await app.close()
+  }
+})
+
 test('A then Enter starts a new picture with nothing written in its description', async () => {
   const app = await launch()
   try {
