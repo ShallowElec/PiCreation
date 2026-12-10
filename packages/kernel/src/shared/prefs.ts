@@ -4,7 +4,7 @@
  */
 import { z } from 'zod'
 import type { Settings, UpdatePolicy } from './api'
-import type { CurrentIds } from './models'
+import { modelQuerySchema, type CurrentIds } from './models'
 
 export const settingsSchema = z.object({
   model: z.string(),
@@ -35,6 +35,7 @@ export const preferencesSchema = z.object({
   pluginsNoticed: z.boolean(),
   remoteMachines: z.boolean(),
   modelsView: z.enum(['grid', 'list']),
+  modelsSort: modelQuerySchema.shape.sort.unwrap(),
 })
 
 /**
@@ -75,6 +76,7 @@ export function defaultPreferences(version: string): z.infer<typeof preferencesS
     pluginsNoticed: false,
     remoteMachines: true,
     modelsView: 'grid',
+    modelsSort: 'name',
   }
 }
 

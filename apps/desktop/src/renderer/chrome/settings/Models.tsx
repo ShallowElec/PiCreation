@@ -33,9 +33,9 @@ import { CANVAS, placeAt, type Where } from '../../places/places'
 import { Reveal } from '../Reveal'
 import { useStore, type Store } from '../../store'
 import { SearchField, Switch } from '../../ui/inputs'
-import { blockedTip, BLOCKED, Chip, CountBadge, Empty, Stat, Status, StatusDot, type Tone } from '../../ui/labels'
+import { blockedTip, BLOCKED, Chip, CountBadge, Empty, Stat, Status, StatusDot, Unavailable, type Tone } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
-import { engineState, type EngineState } from './Engine'
+import { engineState, platformState, type EngineState, type PlatformState } from './Engine'
 import { LibraryRow } from './libraryRow'
 import { MachineChip, RateChip, useMachines } from './Machines'
 import { ModelSiteInfo } from './ModelSiteInfo'
@@ -72,6 +72,12 @@ const STATES: Record<ModelState, { tone: Tone; label: string }> = {
 /** The kinds a backend lists among what it runs (`LibraryModel.runsOn`); a text encoder, say, it takes in unlisted. */
 const RUN_KINDS = new Set<ModelKind>(['model', 'video', 'lora', 'vae', 'control'])
 
+/**
+ * The states of a file whole on disk, which an engine would run once installed: one lacking a part as well, as the engine
+ * is the first thing it needs, and one with a newer version on its site.
+ */
+const ON_DISK = new Set<ModelState>(['ready', 'partial', 'update'])
+
 /** A backend that runs the library's files: its name, the plugin whose card installs it, and how its engine stands. */
 interface Engine {
   id: string
@@ -102,8 +108,8 @@ export function enginesOf(backends: BackendSummary[], envs: EnvInfo[]): Names['e
 interface Reach {
   /** The installed engines that list the file. */
   runs: Engine[]
-  /** The state the engines give it in place of the library's own. */
-  look?: { tone: Tone; label: string; tip: string }
+  /** The state the engines give it in place of the library's own, and why. */
+  blocked?: { state: 'uninstalled' | 'stopped'; why: string }
   /** For a file nothing installed runs, the engine that would, or `null` where no engine lists it. */
   install?: Engine | null
 }
@@ -116,31 +122,60 @@ interface Reach {
 function reach(m: LibraryModel, engines: Names['engines']): Reach {
   const listed = m.runsOn.map((id) => engines.get(id) ?? { id, name: id, plugin: '', state: 'ready' as const })
   const runs = listed.filter(installed)
-  if (m.state !== 'ready' || !RUN_KINDS.has(m.kind)) return { runs }
+  if (m.source === 'cloud' || !ON_DISK.has(m.state) || !RUN_KINDS.has(m.kind)) return { runs }
   const [first] = listed
   if (first === undefined)
     return [...engines.values()].some(installed)
       ? { runs }
-      : { runs, install: null, look: { tone: 'neutral', label: BLOCKED.uninstalled, tip: blockedTip('uninstalled', '没有能用它的引擎') } }
-  if (runs.length === 0) {
-    const why = `需要${listed.map((e) => `「${e.name}」`).join('或')}引擎`
-    return { runs, install: first, look: { tone: 'neutral', label: BLOCKED.uninstalled, tip: blockedTip('uninstalled', why) } }
-  }
-  if (runs.some((e) => e.state === 'ready')) return { runs }
+      : { runs, install: null, blocked: { state: 'uninstalled', why: '没有能用它的引擎' } }
+  if (runs.length === 0)
+    return { runs, install: first, blocked: { state: 'uninstalled', why: `需要${listed.map((e) => `「${e.name}」`).join('或')}引擎` } }
+  // A missing part or a newer version says more of a file whose engine is only not running.
+  if (m.state !== 'ready' || runs.some((e) => e.state === 'ready')) return { runs }
   const [stopped] = runs as [Engine]
-  const why = `「${stopped.name}」${stopped.state === 'starting' ? '正在启动' : '没有运行'}`
-  return { runs, look: { tone: 'neutral', label: BLOCKED.stopped, tip: blockedTip('stopped', why) } }
+  return { runs, blocked: { state: 'stopped', why: `「${stopped.name}」${stopped.state === 'starting' ? '正在启动' : '没有运行'}` } }
 }
 
-/** How a model stands, as its card, its row and its details show it: one state, which the engines here may decide. */
-function standing(m: LibraryModel, engines: Names['engines']): { tone: Tone; label: string; tip?: string } {
-  if (m.source === 'cloud') return { tone: 'ok', label: '云端' }
-  return reach(m, engines).look ?? STATES[m.state]
+/**
+ * Why a platform's model cannot run on any of its platforms: each lacks a key it takes, or the last check reached it
+ * not at all, which asking again may change. Null while one has a key that is good or not checked yet.
+ */
+function platformBlocked(
+  m: LibraryModel,
+  { backends, platforms }: Pick<Names, 'backends' | 'platforms'>,
+): { state: 'key' | 'disconnected'; why: string } | null {
+  const states = m.runsOn.flatMap((id) => {
+    const state = platforms.get(id)
+    return state ? [{ name: `「${backends.get(id) ?? id}」`, state }] : []
+  })
+  if (!states.length || states.some(({ state }) => state === 'valid' || state === 'unchecked')) return null
+  const offline = states.find(({ state }) => state === 'offline')
+  if (offline) return { state: 'disconnected', why: `无法连接${offline.name}` }
+  const [{ name, state }] = states as [(typeof states)[number]]
+  return { state: 'key', why: state === 'invalid' ? `${name}的密钥无效` : `${name}未填写密钥` }
+}
+
+/**
+ * How a model stands, as its card, its row and its details show it: one state, which the engines here decide for a
+ * file, and its platforms' keys for a platform's model.
+ */
+function standing(m: LibraryModel, names: StandingNames): { tone: Tone; label: string; tip?: string } {
+  if (m.source === 'cloud') {
+    const blocked = platformBlocked(m, names)
+    if (!blocked) return { tone: 'ok', label: '云端' }
+    return {
+      tone: blocked.state === 'key' ? 'neutral' : 'warn',
+      label: BLOCKED[blocked.state],
+      tip: blockedTip(blocked.state, blocked.why),
+    }
+  }
+  const { blocked } = reach(m, names.engines)
+  return blocked ? { tone: 'neutral', label: BLOCKED[blocked.state], tip: blockedTip(blocked.state, blocked.why) } : STATES[m.state]
 }
 
 /** A model's state as a pill, with why in its tip where the state has one. */
-function Standing({ model, engines }: { model: LibraryModel; engines: Names['engines'] }) {
-  const { tone, label, tip } = standing(model, engines)
+function Standing({ model, names }: { model: LibraryModel; names: StandingNames }) {
+  const { tone, label, tip } = standing(model, names)
   return (
     <span data-tip={tip}>
       <Status tone={tone}>{label}</Status>
@@ -186,13 +221,19 @@ const FACET_GROUPS: { facet: Facet; title: string; label(value: string, names: N
   { facet: 'favourite', title: '收藏', label: () => '已收藏' },
 ]
 
-/** The names of the backends and of the model families, by id, the engines that run files, and the remote machines. */
+/**
+ * The names of the backends and of the model families, by id, the engines that run files, where each platform's key
+ * stands, and the remote machines.
+ */
 interface Names {
   backends: ReadonlyMap<string, string>
   engines: ReadonlyMap<string, Engine>
+  platforms: ReadonlyMap<string, PlatformState>
   families: ReadonlyMap<string, string>
   machines: ReadonlyMap<string, MachineInfo>
 }
+/** What a model's state is told from. */
+type StandingNames = Pick<Names, 'backends' | 'engines' | 'platforms'>
 type Facets = ModelSearch['facets']
 
 /** The cards' and the list's rows: each one's height with the gap under it, and a card's narrowest width. */
@@ -321,6 +362,13 @@ function Places({ model, machines }: { model: LibraryModel; machines: Names['mac
 /** A part the model lacks that a backend's library offers to download. */
 const fetchable = (model: LibraryModel) => model.missing?.[0]?.offers[0] !== undefined
 
+/**
+ * Whether the model's one action is the part it lacks: not while no engine here runs it, as the engine comes first and
+ * the part does nothing without one.
+ */
+const filling = (model: LibraryModel, engines: Names['engines']) =>
+  model.missing?.[0] !== undefined && reach(model, engines).install === undefined
+
 /** For a model that lacks a part: the one download that fetches it, or, where none is known, what it lacks. */
 function Fill({ model }: { model: LibraryModel }) {
   const part = model.missing?.[0]
@@ -377,6 +425,7 @@ const selecting = (onSelect: () => void) => (e: { target: EventTarget }) => {
 /** One model as a card: its cover, how it stands, its name and size or price, its chips, and what runs it. */
 export function ModelTile({ model, names, selected, onSelect, onDragStart, onEngines }: Pickable) {
   const picture = model.entry?.card.cover
+  const fill = filling(model, names.engines)
   return (
     <div
       className={`model-cell${selected ? ' selected' : ''}`}
@@ -388,7 +437,7 @@ export function ModelTile({ model, names, selected, onSelect, onDragStart, onEng
         <div className="model-cover" style={{ background: cover(model.entry?.sha256 ?? model.id) }}>
           {/* The colours stay under it: a picture that does not load, with no words to show, leaves them in sight. */}
           {picture && <img className="model-cover-picture" src={picture} alt="" loading="lazy" draggable={false} />}
-          <Standing model={model} engines={names.engines} />
+          <Standing model={model} names={names} />
           <PickRing model={model} selected={selected} onSelect={onSelect} />
         </div>
         <div className="model-body">
@@ -401,8 +450,8 @@ export function ModelTile({ model, names, selected, onSelect, onDragStart, onEng
           <Progress model={model} />
           <Chips model={model} families={names.families} />
           <span className="model-runs">
-            <Fill model={model} />
-            {!fetchable(model) && (
+            {fill && <Fill model={model} />}
+            {!(fill && fetchable(model)) && (
               <>
                 <RunsOn model={model} names={names} onEngines={onEngines} />
                 <Places model={model} machines={names.machines} />
@@ -417,8 +466,8 @@ export function ModelTile({ model, names, selected, onSelect, onDragStart, onEng
 }
 
 /** One model as a row of the dense list. */
-function ModelLine({ model, names, selected, onSelect, onDragStart, onEngines }: Pickable) {
-  const state = standing(model, names.engines)
+export function ModelLine({ model, names, selected, onSelect, onDragStart, onEngines }: Pickable) {
+  const state = standing(model, names)
   return (
     <div
       className={`model-line${selected ? ' selected' : ''}`}
@@ -433,7 +482,7 @@ function ModelLine({ model, names, selected, onSelect, onDragStart, onEngines }:
       </span>
       <Chips model={model} families={names.families} />
       <span className="model-runs">
-        {model.state === 'partial' ? <Fill model={model} /> : <RunsOn model={model} names={names} onEngines={onEngines} />}
+        {filling(model, names.engines) ? <Fill model={model} /> : <RunsOn model={model} names={names} onEngines={onEngines} />}
         <Places model={model} machines={names.machines} />
       </span>
       <span className="ui-mono model-size">{sizeOrPrice(model)}</span>
@@ -551,6 +600,10 @@ export const familyNames = (entries: readonly Contribution[]): Names['families']
     ...entries.flatMap((e) => (e.kind === 'modelFamilies' && e.enabled ? [[e.id, e.data.name] as const] : [])),
   ])
 
+/** Where each platform's key stands, by the platform's id. */
+const platformsOf = (backends: BackendSummary[]): Names['platforms'] =>
+  new Map(backends.filter((b) => b.cloud).map((b) => [b.id, platformState(b)]))
+
 /** The engines that run files, as `enginesOf` finds them in the store. */
 function useEngines(store: Store): Names['engines'] {
   const backends = useStore(store, (s) => s.backend.backends)
@@ -571,6 +624,7 @@ function useNames(store: Store): Names {
     () => ({
       backends: new Map(backends.map((b) => [b.id, b.name])),
       engines,
+      platforms: platformsOf(backends),
       families: familyNames(entries),
       machines: new Map((machines?.machines ?? []).map((m) => [m.id, m])),
     }),
@@ -586,7 +640,7 @@ export function Models({ store }: { store: Store }) {
   const names = useNames(store)
   const [text, setText] = useState('')
   const [facets, setFacets] = useState<Facets>({})
-  const [sort, setSort] = useState<ModelSearch['sort']>('name')
+  const sort = useStore(store, (s) => s.preferences.modelsSort)
   const view = useStore(store, (s) => s.preferences.modelsView)
   // Each selected model as last seen, so the bar works on the selection itself and not on the page in view.
   const [selected, setSelected] = useState<ReadonlyMap<string, LibraryModel>>(new Map())
@@ -748,7 +802,7 @@ export function Models({ store }: { store: Store }) {
                 picked={value === sort}
                 onPick={() => {
                   close()
-                  setSort(value as ModelSearch['sort'])
+                  act.savePreferences(store, { modelsSort: value as ModelSearch['sort'] })
                 }}
               >
                 {label}
@@ -953,6 +1007,9 @@ const ImportCell = ({ view }: { view: 'grid' | 'list' }) => (
   </button>
 )
 
+/** Why what the bar does to files cannot be done to a selection of platforms' models alone. */
+const NOT_HERE = '云端模型不在本机'
+
 /** The library's folders a model can be moved into: not one missing, nor a file imported on its own. */
 const intoFolders = (folders: ModelFolder[]) =>
   folders.filter((f) => !f.problem && !Object.hasOwn(MODEL_FORMATS, /\.[^./\\]+$/.exec(f.path)?.[0].toLowerCase() ?? ''))
@@ -1035,10 +1092,20 @@ function SelectionBar({
             <IconButton label={favourite ? '取消收藏' : '收藏'} onClick={() => void act.models.favourite(ids, !favourite).then(onChanged)}>
               <Heart filled={favourite} />
             </IconButton>
-            <IconButton label="重新读取资料" disabled={!local.length} onClick={() => void act.models.refresh(local)}>
-              <Again />
-            </IconButton>
-            {local.length && into.length ? (
+            {local.length ? (
+              <IconButton label="重新读取资料" onClick={() => void act.models.refresh(local)}>
+                <Again />
+              </IconButton>
+            ) : (
+              <Unavailable look="icon-button" reason="unsupported" label="重新读取资料" why={NOT_HERE}>
+                <Again />
+              </Unavailable>
+            )}
+            {!local.length ? (
+              <Unavailable look="icon-button" reason="unsupported" label="移动到文件夹" why={NOT_HERE}>
+                <FolderOpen />
+              </Unavailable>
+            ) : into.length ? (
               <IconMenu label="移动到文件夹" icon={<FolderOpen />} menuClass="models-menu">
                 {(close) =>
                   into.map((f) => (
@@ -1069,9 +1136,15 @@ function SelectionBar({
                 {(close) => <DownloadTo models={movable} machines={machines} close={close} />}
               </IconMenu>
             )}
-            <IconButton label="删除" disabled={!local.length} onClick={() => setConfirming(true)}>
-              <Trash />
-            </IconButton>
+            {local.length ? (
+              <IconButton label="删除" onClick={() => setConfirming(true)}>
+                <Trash />
+              </IconButton>
+            ) : (
+              <Unavailable look="icon-button" reason="unsupported" label="删除" why={NOT_HERE}>
+                <Trash />
+              </Unavailable>
+            )}
             <IconButton label="取消选择" onClick={onClear}>
               <Close />
             </IconButton>
@@ -1415,11 +1488,22 @@ export function Offered({ store }: { store: Store }) {
   ))
 }
 
-/** 新建图片: a picture drafted with `model` in the middle of the canvas, as dragging it there does; none for one that drafts nothing. */
+/**
+ * 新建图片: a picture drafted with `model` in the middle of the canvas, as dragging it there does; none for one that drafts
+ * nothing. A file no engine here runs is greyed in place, saying so, as its picture could not run.
+ */
 function NewPicture({ store, model }: { store: Store; model: LibraryModel }) {
   const backend = useStore(store, (s) => s.backend)
+  const engines = useEngines(store)
   const dragged = draggedOf(model, backend)
   if (!dragged) return null
+  const { install, blocked } = reach(model, engines)
+  if (install !== undefined && blocked)
+    return (
+      <Unavailable look="pill primary" reason="uninstalled" why={blocked.why}>
+        新建图片
+      </Unavailable>
+    )
   return (
     <button className="pill primary" onClick={() => store.set({ place: CANVAS, draftModel: dragged })}>
       新建图片
@@ -1481,12 +1565,16 @@ function LocalDetails({ store, model }: { store: Store; model: LibraryModel }) {
   const updates = useStore(store, (s) => s.models.updates)
   const backends = useStore(store, (s) => s.backend.backends)
   const families = familyNames(useStore(store, (s) => s.contributions).entries)
-  const names = { backends: new Map(backends.map((b) => [b.id, b.name])), engines: useEngines(store) }
+  const names = {
+    backends: new Map(backends.map((b) => [b.id, b.name])),
+    engines: useEngines(store),
+    platforms: new Map<string, PlatformState>(),
+  }
   return (
     <div className="models-about">
       <span className="models-about-head">
         <h3>{model.name}</h3>
-        <Standing model={model} engines={names.engines} />
+        <Standing model={model} names={names} />
       </span>
       <span className="library-facts">
         <Stat label="大小" mono>

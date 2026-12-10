@@ -141,6 +141,43 @@ test('a model file selected in the 模型库 shows where it is and its size at o
   }
 })
 
+test('a LoRA imported while no engine is installed says 未安装 in its details, where 新建图片 is greyed', async () => {
+  const home = newHome()
+  const folder = join(home, 'my-models')
+  safetensors(join(folder, 'film-grain.safetensors'), ['lora_unet_input_blocks_1_1_proj_in.lora_down.weight'])
+  // As on a machine that has set up no engine yet: without the demo engine, which counts as installed, and without the
+  // engines' plugins, which would find a ComfyUI or A1111 running on the machine the test runs on.
+  mkdirSync(join(home, 'user-data'))
+  const engines = [
+    'picreation.a1111',
+    'picreation.backend-diffusers',
+    'picreation.backend-moss',
+    'picreation.backend-sdcpp',
+    'picreation.comfyui',
+  ]
+  writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: engines }))
+  const app = await launch(home, { PICREATION_FAKE_BACKEND: '' })
+  try {
+    await app.evaluate(({ dialog }, path) => {
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [path] })) as unknown as typeof dialog.showOpenDialog
+    }, folder)
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await window.getByRole('button', { name: '页面' }).click()
+    await window.getByRole('button', { name: '模型库', exact: true }).click()
+    const place = window.getByRole('region', { name: '模型库' })
+    await place.getByRole('button', { name: '导入文件夹', exact: true }).click()
+    await place.getByRole('checkbox', { name: '选择 film-grain' }).click()
+    const details = place.locator('.models-details')
+    await expect(details.locator('.models-about-head')).toContainText('未安装')
+    const draft = details.getByRole('button', { name: '新建图片' })
+    await expect(draft).toHaveAttribute('aria-disabled', 'true')
+    await expect(draft).toHaveAttribute('data-tip', /^未安装：/)
+  } finally {
+    await app.close()
+  }
+})
+
 test('新建图片 in a platform’s model’s details drafts a picture with that model on the canvas', async () => {
   const app = await launch(undefined, { PICREATION_PLUGIN_DIRS: fileURLToPath(new URL('fixtures/platforms', import.meta.url)) })
   try {

@@ -78,3 +78,26 @@ it('shows the default model on one picker, which lists only the models that can 
   expect(shown.said()).not.toContain('GPT Image')
   expect(shown.text()).toContain('显示不可用的 1 个')
 })
+
+const tiny: BackendModel = { id: 'tiny', name: 'tiny-model', backend: 'diffusers', tiers: [], capabilities: ['text-to-image'] }
+const engine = { id: 'diffusers', name: 'Diffusers', plugin: 'diffusers', ready: false, offers }
+
+it.each([
+  ['the first that can run, past one whose engine is not ready', [tiny, kontext('bfl')], 'FLUX.1 Kontext'],
+  ['nothing while none can run, with the way to set one up', [tiny], '选择模型'],
+])('with no default model chosen, a new picture starts from %s', (_, models, title) => {
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ models: [], total: 0 } as unknown as Awaited<ReturnType<typeof api.queryModels>>)
+  const session = {
+    runs: [],
+    backend: { models, backends: [engine, platform('bfl', 'Black Forest Labs')], runsOn: {} },
+    settings: { model: '', tier: '', width: 1024, height: 1024, count: 1 },
+    models: { models: [] },
+    contributions: { entries: [] },
+    preferences: {},
+    principal: { scopes: ['view', 'edit', 'run', 'own', 'admin'] },
+  }
+  const shown = mount(<NewPictures store={new Store(session as unknown as Session, { state: 'idle' })} />)
+  expect(shown.said()).toContain(title)
+  expect(shown.said()).not.toContain('tiny-model')
+  expect(shown.said().includes('去引擎与平台')).toBe(title === '选择模型')
+})
