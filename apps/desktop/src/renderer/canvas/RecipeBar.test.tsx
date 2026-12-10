@@ -480,11 +480,18 @@ it.each<[string, string[], string[]]>([
   'a picture whose model only a remote machine holds offers to run there %s before 换成默认模型, and runs there once chosen',
   async (_, engines, offers) => {
     const runOn = vi.spyOn(api, 'runOn').mockClear().mockResolvedValue(undefined)
-    vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+    const execute = vi
+      .spyOn(api, 'execute')
+      .mockClear()
+      .mockResolvedValue({ ok: true, rev: 1 } as never)
     const { page } = await heldRemotely(engines)
     expect(page.said().filter((s) => GONE.includes(s) || s.startsWith('改到') || s === '换成默认模型')).toEqual(offers)
     await page.click(offers.at(-2)!)
     expect(runOn).toHaveBeenCalledExactlyOnceWith(`sha256:${HELD}`, `${engines.at(-1)}@${ROOM}`)
+    expect(execute).toHaveBeenCalledExactlyOnceWith({
+      command: 'image.setRecipe',
+      args: { id: 'n', recipe: expect.objectContaining({ model: `sha256:${HELD}` }) },
+    })
   },
 )
 

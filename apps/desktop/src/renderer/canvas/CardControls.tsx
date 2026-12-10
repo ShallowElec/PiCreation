@@ -775,6 +775,22 @@ function unitOf(doc: ProjectDocument, ids: readonly string[]): string {
 }
 
 /**
+ * What `pictures` lack to run here (`readiness`), each with its needs, and the fill of each that has one, as the recipe
+ * change that takes it. The reads draw the caller again as the models, plugins or backend change.
+ */
+export function useLacking(store: Store, pictures: { id: string; recipe: Recipe; made: Provenance | undefined }[]) {
+  const backend = useStore(store, (s) => s.backend)
+  const library = useStore(store, (s) => s.models.models)
+  const plugins = useStore(store, (s) => s.plugins.plugins)
+  const lacking = pictures.flatMap((p) => {
+    const ready = readiness(p.recipe, backend, library, plugins, p.made)
+    return ready && 'needs' in ready ? [{ ...p, ...ready }] : []
+  })
+  const fills = lacking.flatMap(({ id, recipe, fill }) => (fill ? [{ id, recipe: { ...recipe, ...fill } }] : []))
+  return { lacking, fills }
+}
+
+/**
  * The run button of several pictures selected, or of a frame's, in the inspector's foot as the one picture's is: 全部生成,
  * and above it what running them all takes and costs, what is left of the budget, and what any of them lacks, each file
  * or plugin once, whose way forward is taken in every picture that lacks it. Only those that can run here are run, which the
@@ -783,20 +799,19 @@ function unitOf(doc: ProjectDocument, ids: readonly string[]): string {
 export function RunAll({ store, ids, select }: { store: Store; ids: string[]; select(id: string): void }) {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
-  const library = useStore(store, (s) => s.models.models)
-  const plugins = useStore(store, (s) => s.plugins.plugins)
   // `runnableOf` reads the store as it is; the reads above draw the button again as what it reads changes.
   const { runnable, blocked } = runnableOf(store.state, ids)
   const estimated = useEstimate(store, runnable)
   const needing = useState(false)
   const key = useKeyOf(store)
-  const lacking = ids.flatMap((id) => {
-    const p = readImage(doc.nodes[id])
-    const ready = p?.recipe && readiness(p.recipe, backend, library, plugins, p.results[p.current]?.made?.provenance)
-    return p?.recipe && ready && 'needs' in ready ? [{ id, recipe: p.recipe, ...ready }] : []
-  })
+  const { lacking, fills } = useLacking(
+    store,
+    ids.flatMap((id) => {
+      const p = readImage(doc.nodes[id])
+      return p?.recipe ? [{ id, recipe: p.recipe, made: p.results[p.current]?.made?.provenance }] : []
+    }),
+  )
   const needs = [...new Map(lacking.flatMap((l) => l.needs).map((n) => [JSON.stringify(n), n])).values()]
-  const fills = lacking.flatMap(({ id, recipe, fill }) => (fill ? [{ id, recipe: { ...recipe, ...fill } }] : []))
   const free = runsFree(
     backend,
     runnable.flatMap((id) => readImage(doc.nodes[id])?.recipe?.model ?? []),

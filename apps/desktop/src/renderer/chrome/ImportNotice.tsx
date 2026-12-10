@@ -10,9 +10,10 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { ImportReport, NeededModel } from '@picreation/kernel/shared/api'
 import { readImage, type Provenance, type Recipe } from '@picreation/kernel/shared/image'
-import { NEED_KIND, readiness } from '@picreation/kernel/shared/readiness'
+import { NEED_KIND } from '@picreation/kernel/shared/readiness'
 import { onHosts } from '@picreation/kernel/shared/sites'
 import * as act from '../actions'
+import { useLacking } from '../canvas/CardControls'
 import { ModelWays, SwapModel } from '../canvas/RecipeBar'
 import type { View } from '../canvas/view'
 import * as icon from '../icons'
@@ -102,17 +103,10 @@ export function ImportNotice({ store, view, report, close }: { store: Store; vie
  * machine that holds it, taken into every one of them, or the default model in its place.
  */
 function ModelLine({ store, pictures }: { store: Store; pictures: { id: string; recipe: Recipe; made: Provenance | undefined }[] }) {
-  const backend = useStore(store, (s) => s.backend)
-  const library = useStore(store, (s) => s.models.models)
-  const plugins = useStore(store, (s) => s.plugins.plugins)
-  const lacking = pictures.flatMap((p) => {
-    const ready = readiness(p.recipe, backend, library, plugins, p.made)
-    return ready && 'needs' in ready ? [{ ...p, ...ready }] : []
-  })
+  const { lacking, fills } = useLacking(store, pictures)
   const need = lacking.flatMap((l) => l.needs).find((n) => n.kind === 'model')
   const ids = pictures.map((p) => p.id)
   if (!need) return <SwapModel store={store} ids={ids} />
-  const fills = lacking.flatMap(({ id, recipe, fill }) => (fill ? [{ id, recipe: { ...recipe, ...fill } }] : []))
   return <ModelWays store={store} need={need} pictures={ids} onUse={() => void act.setRecipes(store, fills)} />
 }
 

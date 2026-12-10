@@ -10,7 +10,7 @@ import { migrate, type RawProject } from './formats'
 import { refuseInUse } from './lock'
 import type { GatewayLink } from './gatewayLink'
 import type { PersonStore } from './person'
-import { parseProjectFile, Project } from './project'
+import { ASSETS, EMPTY_FOLDERS, parseProjectFile, Project } from './project'
 import type { ProjectSummary } from './shared/api'
 import { TRASH_BATCH } from './shared/calls/project'
 import { ASSET_ID, isPictureAsset } from './shared/image'
@@ -20,11 +20,8 @@ import { emptyTrash, newBatch } from './trash'
 import type { Workspace } from './workspace'
 
 const FILE = 'project.json'
-const ASSETS = 'assets'
 /** In the projects folder; the dot keeps it out of the listing. */
 const TRASH = '.trash'
-/** The folders a new project's folder holds, which an empty one holds empty: its assets and their trash. */
-const EMPTY_FOLDERS = [ASSETS, 'trash']
 const RECENT_LIMIT = 50
 
 /** Why a project outside the projects folder is not trashed, here and at a server's gateway. */
@@ -337,8 +334,10 @@ export class Projects {
     if (!entries.some((e) => e.name === FILE)) return
     const { document } = parseProjectFile(JSON.parse(await readFile(join(at, FILE), 'utf8')) as RawProject)
     if (Object.keys(document.nodes).length > 0) return
-    await rm(join(at, FILE))
+    // project.json goes last and no delete is recursive: a file that lands in a folder meanwhile stops the delete with
+    // the project still whole, rather than leaving a folder that has dropped out of the listing.
     for (const e of entries) if (e.name !== FILE) await rmdir(join(at, e.name))
+    await rm(join(at, FILE))
     await rmdir(at)
     const recent = this.#recent(account)
     if (recent.includes(at))
