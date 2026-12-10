@@ -49,10 +49,31 @@ it.each<[string, string, Partial<BackendSummary>]>([
   ['an engine whose build is not installed', '未安装', { ready: false, library: build('available') } as Partial<BackendSummary>],
   ['an engine installed but not running', '未启动', { ready: false, library: build('installed') } as Partial<BackendSummary>],
   ['a platform that refused its key', '需密钥', { cloud: true, key: { state: 'invalid', reason: '401' } }],
-  ['a platform the last check did not reach', '未连接', { cloud: true, key: { state: 'unknown', offline: true } }],
 ])('a model on %s cannot run, and says %s', (_, label, backend) => {
   const blocked = runBlocker(offeredBy(backend), 'm')
   expect({ label: blocked?.label, said: blocked?.reason.startsWith(`${label}：`) }).toEqual({ label, said: true })
+})
+
+it('a model on a platform the last check did not reach still runs, and its place says 未连接 where it is chosen', () => {
+  const info = offeredBy({ cloud: true, key: { state: 'unknown', offline: true } })
+  const page = mount(
+    <PlaceChooser
+      store={storeOf(info)}
+      info={info}
+      doc={{ nodes: {}, edges: {} }}
+      library={[]}
+      gpu={{ devices: [], holders: [], others: [], pressure: 'ok' }}
+      model="m"
+      tier=""
+      ask
+      choose={() => undefined}
+      onKeys={() => undefined}
+    />,
+  )
+  expect({ blocked: runBlocker(info, 'm'), said: page.text().includes('未连接：上次检查连不上「引擎」') }).toEqual({
+    blocked: null,
+    said: true,
+  })
 })
 
 const HASH = 'd'.repeat(64)

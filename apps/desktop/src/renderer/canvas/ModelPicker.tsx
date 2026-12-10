@@ -50,9 +50,11 @@ export interface PlaceBlocker {
 const CHOOSE = '选择位置'
 
 /**
- * Why `model` cannot run on `backend` now, or null when it can. A key the platform refused, or a platform the last check
- * did not reach, blocks it as a missing key does, since a run there would fail the same way. An engine that is not
- * ready is 未安装 until its build is on disk, which only installing changes, and 未启动 after.
+ * Why `model` cannot run on `backend` now, or null when it can. A key the platform refused blocks it as a missing key
+ * does, since a run there would fail the same way. A platform the last check did not reach does not: the kernel asks
+ * only once a session, and the network may be back, so a run tries (`unreached` says so where it is chosen), as
+ * `runnableModels` counts it. An engine that is not ready is 未安装 until its build is on disk, which only installing
+ * changes, and 未启动 after.
  */
 function placeBlocker(info: BackendInfo, model: string, backend: string): PlaceBlocker | null {
   const b = info.backends.find((x) => x.id === backend)
@@ -61,10 +63,6 @@ function placeBlocker(info: BackendInfo, model: string, backend: string): PlaceB
   const key = platformState(b)
   if (key === 'none') return { reason: blockedTip('key', `「${b.name}」未填写${b.missing}`), label: BLOCKED.key, fix: 'key', plugin }
   if (key === 'invalid') return { reason: blockedTip('key', '密钥无效'), label: BLOCKED.key, fix: 'key', plugin }
-  if (key === 'offline') {
-    const why = `连不上「${b.name}」，检查网络或代理`
-    return { reason: blockedTip('disconnected', why), label: BLOCKED.disconnected, fix: 'engine', plugin }
-  }
   if (!b.ready) {
     return engineState(b) === 'absent'
       ? { reason: blockedTip('uninstalled', `安装「${b.name}」后才能生成`), label: BLOCKED.uninstalled, fix: 'engine', plugin }
@@ -74,6 +72,12 @@ function placeBlocker(info: BackendInfo, model: string, backend: string): PlaceB
     return { reason: `「${b.name}」没有这个模型：在「运行于」中换一个`, label: CHOOSE, fix: 'choose' }
   }
   return null
+}
+
+/** What a place says of a platform the last check of its key did not reach, which a run still tries; undefined otherwise. */
+function unreached(info: BackendInfo, backend: string): string | undefined {
+  const b = info.backends.find((x) => x.id === backend)
+  return b && platformState(b) === 'offline' ? blockedTip('disconnected', `上次检查连不上「${b.name}」`) : undefined
 }
 
 /**
@@ -348,7 +352,8 @@ export function PlaceChooser({
         const machine = id === undefined ? undefined : machines?.machines.find((x) => x.id === id)
         const away = machine && machine.state.state !== 'connected' ? awayReason(machine) : undefined
         const blocker = placeBlocker(info, model, m.backend)
-        const why = away ?? (blocker && blocker.fix !== 'key' ? blocker.reason : undefined)
+        const why = away ?? (blocker && blocker.fix !== 'key' ? blocker.reason : unreached(info, m.backend))
+        const tip = away ?? blocker?.reason ?? unreached(info, m.backend)
         const price = m.prices?.find((p) => p.tier === tier) ?? m.prices?.[0]
         // A machine's rate is its chip; one not heard of yet may have one.
         const cost = price ? priceText(price) : cloud ? '未标价' : id === undefined || (machine && !machine.rate) ? '免费' : undefined
@@ -364,8 +369,8 @@ export function PlaceChooser({
               aria-checked={m.backend === at}
               aria-label={where}
               aria-disabled={away === undefined ? undefined : 'true'}
-              aria-description={away ?? blocker?.reason}
-              data-tip={away ?? blocker?.reason}
+              aria-description={tip}
+              data-tip={tip}
               onClick={away === undefined ? () => choose(m.backend) : undefined}
             >
               <span className="place-name">
