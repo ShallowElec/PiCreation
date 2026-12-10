@@ -29,13 +29,30 @@ import { api } from '../bridge'
 import type { Rect } from '../canvas/camera'
 import type { DraggedModel } from '../canvas/incoming'
 import { besides, nodeRect } from '../canvas/geometry'
-import type { Store } from '../store'
-import { connect, createdId, failed, send, setRecipe } from './commands'
+import type { State, Store } from '../store'
+import { connect, createdId, failed, send, setRecipe, setRecipes } from './commands'
 
 export { NODE_SIZE }
 
 /** The recipe a new picture starts from, with the user's defaults and a model that can run now, if any can. */
 export const newRecipe = (store: Store, prompt = ''): Recipe => newPictureRecipe(store.state.settings, store.state.backend, prompt)
+
+/**
+ * The model a picture whose own is missing here takes instead: the one a new picture gets, the person's default where
+ * it can run, else one that can, so it runs on whatever was set up, a platform or this machine; empty when none can.
+ */
+export const fallbackModel = (state: Pick<State, 'settings' | 'backend'>): string => newPictureRecipe(state.settings, state.backend).model
+
+/** Pictures `ids` made with the fallback model instead, each fitted to it, as one step to undo. */
+export function swapModel(store: Store, ids: readonly string[]): Promise<void> {
+  const { doc, backend } = store.state
+  const model = fallbackModel(store.state)
+  const changes = ids.flatMap((id) => {
+    const recipe = readImage(doc.nodes[id])?.recipe
+    return recipe ? [{ id, recipe: fitChange(recipe, { model }, backend) }] : []
+  })
+  return setRecipes(store, changes)
+}
 
 /**
  * The recipe a picture drafted from a model dragged out of the 模型库 starts from: with that model, or the default

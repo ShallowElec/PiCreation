@@ -143,8 +143,8 @@ test('a picture brought in whose model no site was asked about says what it lack
     const chip = node(window, 'lighthouse').locator('.readiness .chip')
     await expect(chip).toHaveText('缺 1 项')
     await chip.click()
-    await expect(window.locator('.need-row')).toContainText(['模型 dreamshaper_8下载'])
-    await expect(window.locator('.need-row [data-tip]')).toHaveAttribute('data-tip', 'AutoV2 0123456789')
+    await expect(window.locator('.need-row')).toContainText(['模型 dreamshaper_8换成默认模型'])
+    await expect(window.locator('.need-row > span[data-tip]')).toHaveAttribute('data-tip', 'AutoV2 0123456789')
   } finally {
     await app.close()
   }
@@ -158,7 +158,7 @@ test('the run button of a picture that lacks its model opens what it lacks, and 
     const card = node(window, 'lighthouse')
     await expect(card.locator('.readiness .chip')).toHaveText('缺 1 项')
     await card.locator('.card2d-run').click()
-    await expect(window.locator('.need-row')).toContainText(['模型 dreamshaper_8下载'])
+    await expect(window.locator('.need-row')).toContainText(['模型 dreamshaper_8换成默认模型'])
     await expect(card).not.toHaveClass(/\b(queued|running|failed)\b/)
     await expect(card.locator('.card2d-state')).toHaveCount(0)
   } finally {

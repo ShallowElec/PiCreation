@@ -17,6 +17,8 @@ const inspectorOf = (window: Page) => window.getByRole('complementary', { name: 
 
 /** The pictures of the sample board the app comes with (resources/sample-board.picreation). */
 const SAMPLE_PICTURES = ['海边灯塔', '水彩灯塔', '夜晚灯塔', '雪地红狐', '雨夜小巷', '白瓷花瓶']
+/** The model every picture of the sample board names, which no backend of a test offers. */
+const SAMPLE_MODEL = 'stabilityai/stable-diffusion-xl-base-1.0'
 
 test('makes a picture where the user double-clicks, and still has it after a restart', async () => {
   const home = newHome()
@@ -367,6 +369,31 @@ test('打开示例项目 on the empty canvas opens the sample board, and each mo
     await expect(lines).toHaveCount(0)
     await window.keyboard.press('Control+z')
     await expect(lines).toHaveCount(1)
+  } finally {
+    await app.close()
+  }
+})
+
+test('重新生成 on a sample picture opens what it lacks, whose 换成默认模型 lets it run, and one undo brings its model back', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.getByRole('region', { name: '从这里开始' }).getByRole('button', { name: '打开示例项目' }).click()
+    await window.locator('.import-notice').getByRole('button', { name: '关闭' }).click()
+    await stillCamera(window)
+    const card = node(window, SAMPLE_PICTURES[0] ?? '')
+    await card.locator('.card2d-media').click()
+    // The board opens zoomed out, where a card has no room for its control row: its run button is the inspector's.
+    const foot = inspectorOf(window).locator('.inspector-foot')
+    const run = foot.locator('button.card2d-run')
+    await run.click()
+    await window.locator('.need-row').getByRole('button', { name: '换成默认模型' }).click()
+    await expect(foot.locator('.readiness .chip')).toHaveCount(0)
+    await run.click()
+    // The button gives way to the run under way, which the undo of the swap leaves going.
+    await expect(run).toHaveCount(0)
+    await window.keyboard.press('Control+z')
+    await expect(inspectorOf(window).getByRole('button', { name: SAMPLE_MODEL })).toBeVisible()
   } finally {
     await app.close()
   }
