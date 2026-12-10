@@ -2819,6 +2819,24 @@ body,
     display: none;
   }
 
+  /*
+   * The search's field and what it finds open beside the whole rail, as its tips do (popover.tsx), not over a second
+   * column: placed from the rail, and level with the search's icon, where the search, a flex box, puts what it holds.
+   */
+  #root:has(.canvas > :is(.inspector, .inspector-tab)) .rail .search {
+    position: static;
+  }
+
+  #root:has(.canvas > :is(.inspector, .inspector-tab)) .rail :is(.search-box, .search .flyout) {
+    top: auto;
+    left: calc(100% + 8px);
+    align-self: flex-start;
+  }
+
+  #root:has(.canvas > :is(.inspector, .inspector-tab)) .rail .search .flyout {
+    margin-top: 44px;
+  }
+
   #root:has(.canvas > .inspector) .rail {
     --rail-foot: calc(45% + 16px + var(--corner-height, 44px) + 8px);
   }
