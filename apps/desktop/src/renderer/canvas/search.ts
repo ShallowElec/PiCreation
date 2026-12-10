@@ -146,14 +146,20 @@ function grade(text: string, word: string): { score: number; at: number } {
 }
 
 /**
- * How much of a text a hit shows before its match and after it, in characters, before cutting at a word: the match
- * stays near the start of the hit's one line, where the line's own ellipsis does not reach it.
+ * How much of a text a hit shows before its match and after it, in columns, before cutting at a word: the match
+ * stays near the start of the hit's one line, where the line's own ellipsis does not reach it. Counting columns
+ * rather than characters keeps that true of Chinese, whose characters are twice as wide as Latin letters.
  */
 const BEFORE = 24
 const AFTER = 20
 
 /** Scripts written without spaces between words, which a snippet may cut after any character of. */
 const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u
+
+/** Characters that take two columns: East Asian scripts and their punctuation. */
+const WIDE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uffef]/u
+
+const columns = (c: string) => (WIDE.test(c) ? 2 : 1)
 
 /** Whether characters `a` and `b` are not of one word, nor halves of one character. */
 function apart(a: string, b: string): boolean {
@@ -167,9 +173,11 @@ function apart(a: string, b: string): boolean {
  */
 function snippet(text: string, at: number, length: number): string {
   const char = (i: number) => text[i] ?? ''
-  let from = Math.max(0, at - BEFORE)
+  let from = at
+  for (let room = BEFORE; from > 0 && columns(char(from - 1)) <= room; from--) room -= columns(char(from - 1))
   if (from > 0) while (from < at && !(apart(char(from - 1), char(from)) && WORD.test(char(from)))) from++
-  let to = Math.min(text.length, at + length + AFTER)
+  let to = at + length
+  for (let room = AFTER; to < text.length && columns(char(to)) <= room; to++) room -= columns(char(to))
   if (to < text.length) while (to > at + length && !(apart(char(to - 1), char(to)) && WORD.test(char(to - 1)))) to--
   return `${from > 0 ? '…' : ''}${text.slice(from, to)}${to < text.length ? '…' : ''}`
 }

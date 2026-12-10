@@ -160,12 +160,13 @@ it.each([
     'a cozy reading nook by a…',
   ],
   ['words round the match in a long text, cut between words', 'golden', LONG, '…quay, under a cinematic golden light that spills…'],
-  // NFKC, which the search reads texts in, makes the full-width comma a plain one.
+  // A Chinese character is two columns wide, so the match is as near the line's start as in English and the line's
+  // ellipsis does not hide it. NFKC, which the search reads texts in, makes the full-width comma a plain one.
   [
-    'characters round the match in a long Chinese text',
+    'characters round the match in a long Chinese text, counted by width',
     '灯塔',
     LONG_CJK,
-    '…感光线洒在潮湿的鹅卵石街道和青石板屋顶上,远处的灯塔在薄雾中若隐若现,海鸥在桅杆之间盘旋,整…',
+    '…道和青石板屋顶上,远处的灯塔在薄雾中若隐若现,海…',
   ],
 ])('a hit shows %s', (_, query, prompt, why) => {
   const doc = { nodes: { p: picture('p', recipe(prompt), []) }, edges: {} }
