@@ -183,6 +183,20 @@ export const RECIPE_TITLES = {
 } satisfies FieldTitles & Record<keyof Recipe, FieldTitles[string]>
 
 /**
+ * The four 质量 levels, lowest first, each with the tier ids backends name it by. Backends name one level differently
+ * (a platform's turbo is an engine's low), so a level, not a tier id, is what is the same across models.
+ */
+export const QUALITY_LEVELS: readonly { name: string; tiers: readonly string[] }[] = [
+  { name: '极速', tiers: ['low', 'turbo'] },
+  { name: '标准', tiers: ['medium', 'standard'] },
+  { name: '高', tiers: ['high'] },
+  { name: '最高', tiers: ['reference'] },
+]
+
+/** The 质量 level tier `tier` is, by its name, or undefined for a tier id no level has. */
+export const levelOf = (tier: string): string | undefined => QUALITY_LEVELS.find((l) => l.tiers.includes(tier))?.name
+
+/**
  * A picture in the project's assets/ folder: the SHA-256 of its bytes and its format. Checked here too, so an id from a
  * damaged project file can never become a path outside that folder.
  */
@@ -533,6 +547,9 @@ const canRun = (b: Pick<BackendSummary, 'ready' | 'missing' | 'key'>): boolean =
 /** The models of `info` that can run now: the backend that runs each can. */
 export const runnableModels = <M extends { backend: string }>(info: { models: M[] } & Pick<BackendInfo, 'backends'>): M[] =>
   info.models.filter((m) => info.backends.some((b) => b.id === m.backend && canRun(b)))
+
+/** The model a new video starts with, wherever one is started: the first that makes videos and can run now; undefined when none can. */
+export const videoModel = (info: BackendInfo): string | undefined => runnableModels(info).find((m) => canMake(info, m.id, 'video'))?.id
 
 /** Whether any backend can run now, a platform with its key as much as an engine on this machine. */
 export const anyCanRun = (info: Pick<BackendInfo, 'backends'>): boolean => info.backends.some(canRun)

@@ -273,6 +273,48 @@ describe('the sample board', () => {
     }
   })
 
+  it.each<[string, (app: Kernel) => Promise<unknown>, boolean]>([
+    ['the empty project the app started in goes to the trash', async () => undefined, false],
+    [
+      'a project with a picture stays',
+      (app) =>
+        app.execute({
+          command: 'node.create',
+          args: {
+            type: IMAGE,
+            position: { x: 0, y: 0 },
+            params: { name: '图', recipe: recipe('灯塔'), current: 0, size: 200, steps: [], outputs: {}, results: [] },
+          },
+        }),
+      true,
+    ],
+    ['an empty project once renamed stays', (app) => app.renameProject('海边'), true],
+  ])('opened from a project: %s', async (_, before, kept) => {
+    const app = await createKernel({
+      dataDir: join(dir, 'app'),
+      projectsDir: appProjects(),
+      version: '1.2.3',
+      fakeBackend: true,
+      sampleBoard: await bundleOf(entries()),
+    })
+    try {
+      await before(app)
+      await app.openSampleBoard()
+      const listed = (await app.listProjects()).map((p) => p.dir)
+      // The trash folder is made by the first project moved there.
+      const trashed = await readdir(join(appProjects(), '.trash')).then(
+        (batches) => batches.length,
+        () => 0,
+      )
+      expect({ listed, trashed }).toEqual({
+        listed: kept ? [join(appProjects(), '带来的'), join(appProjects(), '未命名项目')] : [join(appProjects(), '带来的')],
+        trashed: kept ? 0 : 1,
+      })
+    } finally {
+      await app.close()
+    }
+  })
+
   it('cannot be opened when the app came without one', async () => {
     await expect(kernel.openSampleBoard()).rejects.toMatchObject({ code: 'unavailable' })
   })

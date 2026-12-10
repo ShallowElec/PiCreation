@@ -17,6 +17,8 @@ const inspectorOf = (window: Page) => window.getByRole('complementary', { name: 
 
 /** The pictures of the sample board the app comes with (resources/sample-board.picreation). */
 const SAMPLE_PICTURES = ['海边灯塔', '水彩灯塔', '夜晚灯塔', '雪地红狐', '雨夜小巷', '白瓷花瓶']
+/** The model every picture of the sample board names, which no backend of a test offers. */
+const SAMPLE_MODEL = 'stabilityai/stable-diffusion-xl-base-1.0'
 
 test('makes a picture where the user double-clicks, and still has it after a restart', async () => {
   const home = newHome()
@@ -367,6 +369,56 @@ test('打开示例项目 on the empty canvas opens the sample board, and each mo
     await expect(lines).toHaveCount(0)
     await window.keyboard.press('Control+z')
     await expect(lines).toHaveCount(1)
+  } finally {
+    await app.close()
+  }
+})
+
+test('重新生成 on a sample picture opens what it lacks, whose 换成默认模型 lets it run, and one undo brings its model back', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.getByRole('region', { name: '从这里开始' }).getByRole('button', { name: '打开示例项目' }).click()
+    await window.locator('.import-notice').getByRole('button', { name: '关闭' }).click()
+    await stillCamera(window)
+    const card = node(window, SAMPLE_PICTURES[0] ?? '')
+    await card.locator('.card2d-media').click()
+    // The board opens zoomed out, where a card has no room for its control row: its run button is the inspector's.
+    const foot = inspectorOf(window).locator('.inspector-foot')
+    const run = foot.locator('button.card2d-run')
+    await run.click()
+    await window.locator('.need-row').getByRole('button', { name: '换成默认模型' }).click()
+    await expect(foot.locator('.readiness .chip')).toHaveCount(0)
+    await run.click()
+    // The button gives way to the run under way, which the undo of the swap leaves going.
+    await expect(run).toHaveCount(0)
+    await window.keyboard.press('Control+z')
+    await expect(inspectorOf(window).getByRole('button', { name: SAMPLE_MODEL })).toBeVisible()
+  } finally {
+    await app.close()
+  }
+})
+
+test('the sample’s 9:7 picture at 100% keeps 重新生成 whole on its run button once its estimate arrives', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.getByRole('region', { name: '从这里开始' }).getByRole('button', { name: '打开示例项目' }).click()
+    const notice = window.locator('.import-notice')
+    await notice.locator('.import-needs li').getByRole('button', { name: '换成默认模型' }).click()
+    await notice.getByRole('button', { name: '关闭' }).click()
+    await stillCamera(window)
+    const card = node(window, '雨夜小巷')
+    await card.locator('.card2d-media').click()
+    await window.keyboard.press('Control+0')
+    await stillCamera(window)
+    const run = card.locator('button.card2d-run')
+    // The estimate is in the tip once the backend has answered, which is when the row makes room for it or not.
+    await expect(run).toHaveAttribute('data-tip', /预计/)
+    const word = run.locator('.card2d-value')
+    await expect(word).toHaveText(/^重新生成/)
+    const { scrollWidth, clientWidth } = await word.evaluate((e) => ({ scrollWidth: e.scrollWidth, clientWidth: e.clientWidth }))
+    expect(scrollWidth).toBeLessThanOrEqual(clientWidth)
   } finally {
     await app.close()
   }
@@ -2022,6 +2074,32 @@ test('a 2 × 2 sweep of CFG and seed lands as a frame of four pictures named by 
     // Runs go one at a time, so the last of four lands after about four fake runs.
     for (const name of ['CFG 3 种子 1', 'CFG 5 种子 1', 'CFG 3 种子 2', 'CFG 5 种子 2'])
       await expect(node(window, name)).toBeVisible({ timeout: 20_000 })
+  } finally {
+    await app.close()
+  }
+})
+
+test('a sweep of one model at two 质量 levels lands as two pictures named by their level', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.3, 0.3], '海边的灯塔')
+    await expect(node(window, '海边的灯塔')).toBeVisible()
+    const bar = inspectorOf(window)
+    await bar.getByRole('button', { name: '对比与网格', exact: true }).click()
+    await bar.getByRole('button', { name: '参数网格', exact: true }).click()
+    await bar.locator('[data-tip="横轴参数"]').click()
+    await window.getByRole('menuitemradio', { name: '模型' }).click()
+    await bar.locator('[data-tip="纵轴参数"]').click()
+    await window.getByRole('menuitemradio', { name: '质量' }).click()
+    await bar.locator('[data-tip="纵轴的质量"]').click()
+    await window.getByRole('menuitemcheckbox', { name: /^最高/ }).click()
+    await window.keyboard.press('Escape')
+    await expect(bar.locator('.sweep-foot')).toContainText('1 × 2 = 2 张')
+    await bar.getByRole('button', { name: '生成网格' }).click()
+
+    await expect(window.locator('.frame .frame-name')).toHaveText('参数网格：模型 × 质量')
+    for (const name of ['MOSS-Image SFT 高', 'MOSS-Image SFT 最高']) await expect(node(window, name)).toBeVisible(TWO_RUNS)
   } finally {
     await app.close()
   }

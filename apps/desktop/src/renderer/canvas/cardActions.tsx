@@ -7,7 +7,7 @@
 import type { ReactNode } from 'react'
 import { assetUrl } from '@picreation/kernel/shared/api'
 import type { AppCommand } from '@picreation/kernel/shared/appContributions'
-import { readImage, shownResult } from '@picreation/kernel/shared/image'
+import { kindOf, readImage, shownResult, videoModel, type ImageParams } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { openDelivery } from '../chrome/ExportCard'
 import * as icon from '../icons'
@@ -15,10 +15,17 @@ import { MOD } from '../labels'
 import { canDragOut, dragOut, shell } from '../shell'
 import { holds, type Store } from '../store'
 import { toast } from '../toast'
+import { NO_VIDEO } from '../ui/labels'
 import { copy } from './clipboard'
 
 /** How the hidden drag out is held: with ⌥ on a Mac, as the shortcuts page says, else with Alt. */
 const ALT = navigator.platform.startsWith('Mac') ? '⌥' : 'Alt'
+
+/** Whether picture `p` is a video: what it shows moves, or, with nothing made yet, its recipe makes one. */
+export function isVideo(p: ImageParams): boolean {
+  const shown = shownResult(p)
+  return shown ? kindOf(shown) === 'video' : p.recipe?.output === 'video'
+}
 
 /** What the one picture selected can be made to do that the canvas knows how. */
 export interface PictureVerbs {
@@ -27,7 +34,7 @@ export interface PictureVerbs {
   focus?: () => void
   /** Opens it to edit; absent when no step can. */
   edit?: () => void
-  /** Starts a new picture from it. */
+  /** Starts a new picture from it, a video from a video with the model a new video starts with (`videoModel`). */
   draw(): void
 }
 
@@ -72,8 +79,8 @@ function toClipboard(store: Store, copied: NonNullable<ReturnType<typeof copy>>)
 
 /**
  * The actions on the cards of `ids`, in order, as far as the page's token allows: those of the one picture, with
- * `verbs`, first and on the toolbar, then 以此新建图片; for several cards, with `several`, 对比 of their pictures and 编组
- * of them all; then 复制, 复制参数, what the selection bar's 导出 holds for the pictures among them (导出图片, 拼图,
+ * `verbs`, first and on the toolbar, then 以此新建图片 (or 视频); for several cards, with `several`, 对比 of their pictures
+ * and 编组 of them all; then 复制, 复制参数, what the selection bar's 导出 holds for the pictures among them (导出图片, 拼图,
  * 分享链接, 导出参数), 下载 (in a browser) or 拖出到其他应用 (in the desktop app), 置于顶层, 置于底层 and 删除, which
  * take every card, texts as much as pictures, as the keys do.
  */
@@ -98,6 +105,12 @@ export function cardActions(
   const liked = !!result?.liked
   const shown = p && shownResult(p)
   const copied = copy(doc, ids, project.dir)
+  // 导出 says what it hands out: 视频 or 图片 when they are all one kind, neither for some of each.
+  const videos = pictures.filter((id) => {
+    const q = readImage(doc.nodes[id])
+    return q && isVideo(q)
+  }).length
+  const exported = !videos ? '导出图片' : videos === pictures.length ? '导出视频' : '导出'
   const all: (CardAction | false | null | undefined)[] = [
     compared && { id: 'compare', label: '对比', group: 'make', icon: <icon.Compare />, hint: key('compare'), run: compared.compare },
     many && mayEdit && { id: 'group', label: '编组', group: 'make', icon: <icon.Frame />, hint: key('group'), run: many.group },
@@ -146,7 +159,18 @@ export function cardActions(
         bar: true,
         run: one.verbs.edit,
       },
-    one && mayEdit && { id: 'draw', label: '以此新建图片', group: 'make', icon: <icon.Plus />, run: one.verbs.draw },
+    one &&
+      mayEdit &&
+      (isVideo(one.p)
+        ? {
+            id: 'draw',
+            label: '以此新建视频',
+            group: 'make',
+            icon: <icon.Plus />,
+            ...(videoModel(store.state.backend) ? {} : { disabled: NO_VIDEO }),
+            run: one.verbs.draw,
+          }
+        : { id: 'draw', label: '以此新建图片', group: 'make', icon: <icon.Plus />, run: one.verbs.draw }),
     {
       id: 'copy',
       label: '复制',
@@ -165,7 +189,7 @@ export function cardActions(
     },
     delivered && {
       id: 'export',
-      label: '导出图片',
+      label: exported,
       group: 'export',
       icon: <icon.Export />,
       hint: key('export'),

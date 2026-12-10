@@ -40,6 +40,7 @@ import {
   ControlRow,
   DraftGo,
   draftBlocker,
+  draftText,
   Failed,
   LacksMenu,
   lacksOf,
@@ -70,6 +71,7 @@ import {
   startsInText,
   Triggers,
   useQueuePlace,
+  waiting,
 } from './RecipeBar'
 import type { NodeTypeView } from './nodeTypes'
 import { InputPorts } from './Ports'
@@ -184,7 +186,8 @@ function CardName({ store, id, name }: { store: Store; id: string; name: string 
 
 /** What a run is doing, or where it waits, on the media's corner; nothing while no run is under way or failed. */
 function RunBadge({ run, queue }: { run: RunState | undefined; queue: QueuePlace | null }) {
-  if (run?.state === 'queued')
+  // One a platform queues is under way in the app's queue, so it has no place in it.
+  if (waiting(run))
     return (
       <span className="card2d-state">
         排队中
@@ -223,7 +226,7 @@ export function RunOverlay({ store, id, run }: { store: Store; id: string; run: 
       <RunBadge run={run} queue={queue} />
       {(run?.state === 'running' || run?.state === 'queued') && (
         <span className="card2d-progress">
-          <i style={{ width: `${run.state === 'running' ? Math.round(run.progress * 100) : 0}%` }} />
+          <i style={{ width: `${run.state === 'running' && !waiting(run) ? Math.round(run.progress * 100) : 0}%` }} />
         </span>
       )}
     </>
@@ -706,6 +709,7 @@ export function DraftCard({
                 recipe={recipe}
                 w={rect.w}
                 run={<DraftGo store={store} recipe={recipe} blocked={blocked} go={go} />}
+                runText={draftText(backend, doc, recipe, blocked)}
                 choosing={choosing}
                 settings={settings}
               />

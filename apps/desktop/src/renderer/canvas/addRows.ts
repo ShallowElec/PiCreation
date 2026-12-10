@@ -19,6 +19,7 @@ import {
   rolesFor,
   runnableModels,
   stillOf,
+  videoModel,
   type ImageParams,
   type Role,
 } from '@picreation/kernel/shared/image'
@@ -27,7 +28,7 @@ import { capabilityTags, priceText, runSeconds } from '../labels'
 import { chordText, type KeyBinding } from '../keymap'
 import { availability } from './EditLayer'
 import { search } from './search'
-import { blockedTip } from '../ui/labels'
+import { NO_VIDEO } from '../ui/labels'
 
 /** Where the panel opened, which decides what it lists. */
 export type AddFrom =
@@ -212,9 +213,6 @@ function topRows(s: AddSources): AddRow[] {
   return s.mayEdit ? [paste, all] : [all]
 }
 
-/** A model that makes videos, which a new video starts with; undefined when none can run now. */
-const videoModel = (backend: BackendInfo): string | undefined => runnableModels(backend).find((m) => canMake(backend, m.id, 'video'))?.id
-
 /** A new video, with a model that makes videos; it says why it cannot be added while none can run. */
 function videoRow(s: Project): AddRow {
   const video = videoModel(s.backend)
@@ -224,7 +222,7 @@ function videoRow(s: Project): AddRow {
     name: '新建视频',
     tile: 'video',
     category: 'video',
-    ...(video ? {} : { disabled: blockedTip('uninstalled', '没有能生成视频的模型') }),
+    ...(video ? {} : { disabled: NO_VIDEO }),
     action: { do: 'picture', output: 'video', ...(video ? { model: video } : {}) },
     about: startsWith(s, video, '从提示词或图片生成视频'),
   }
