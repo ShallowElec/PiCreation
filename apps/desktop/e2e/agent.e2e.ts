@@ -84,7 +84,8 @@ test('what the agent adds to the sample board lands with its control row clear o
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1600, 1000))
     await expect.poll(() => window.evaluate(() => [innerWidth, innerHeight])).toEqual([1600, 1000])
     await window.getByRole('region', { name: '从这里开始' }).getByRole('button', { name: '打开示例项目' }).click()
-    await expect(window.getByText('已导入「示例项目」')).toBeVisible()
+    // Opening the board reloads the page, which a CI runner takes 5 to 6 s to draw this big (as its first load).
+    await expect(window.getByText('已导入「示例项目」')).toBeVisible({ timeout: 15_000 })
     await stillCamera(window)
     await window.keyboard.press('/')
     const line = window.getByRole('textbox', { name: '让 Agent 做' })
