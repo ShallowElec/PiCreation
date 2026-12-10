@@ -397,7 +397,10 @@ export const NameChip = ({ name, chip }: { name: string; chip: string | undefine
   </span>
 )
 
-/** One choice in a chip's menu, with `title` as its tip, read out as its description, and ✓ on the one picked. */
+/**
+ * One choice in a chip's menu, with `title` as its tip, read out as its description, and ✓ on the one picked, in a column
+ * every choice keeps so that the details of all line up.
+ */
 export function MenuItem({
   picked,
   onPick,
@@ -411,12 +414,10 @@ export function MenuItem({
 }) {
   return (
     <button className="menu-item" role="menuitemradio" aria-checked={picked} aria-description={title} data-tip={title} onClick={onPick}>
-      {children}
-      {picked && (
-        <span className="menu-check" aria-hidden="true">
-          ✓
-        </span>
-      )}
+      <span className="menu-choice">{children}</span>
+      <span className="menu-check" aria-hidden="true">
+        {picked && '✓'}
+      </span>
     </button>
   )
 }

@@ -120,10 +120,22 @@ it('a chip that opens a menu ends in ⌄, and a static one has none', () => {
   expect([menu.includes('chip-chevron"><svg'), still.includes('<svg')]).toEqual([true, false])
 })
 
-it.each([
-  ['the picked one shows', true],
-  ['another shows no', false],
-])('of a menu’s choices, %s ✓', (_, picked) => {
-  const html = renderToStaticMarkup(createElement(MenuItem, { picked, onPick: () => undefined, children: '大小' }))
-  expect(html.includes('<span class="menu-check" aria-hidden="true">✓</span>')).toBe(picked)
+it('of a menu’s choices, the picked one shows ✓ in a column the others keep empty, so their details line up', () => {
+  const row = (picked: boolean) =>
+    renderToStaticMarkup(
+      createElement(
+        MenuItem,
+        { picked, onPick: () => undefined },
+        '方形',
+        createElement('span', { className: 'quiet-inline' }, '1024×1024'),
+      ),
+    )
+  const picked = row(true)
+  expect({
+    check: picked.includes('<span class="menu-check" aria-hidden="true">✓</span>'),
+    same: picked.replace('true', 'false').replace('✓', ''),
+  }).toEqual({
+    check: true,
+    same: row(false),
+  })
 })

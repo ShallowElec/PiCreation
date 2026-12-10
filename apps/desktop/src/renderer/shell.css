@@ -717,8 +717,22 @@ a.link {
   width: min(380px, calc(100vw - 32px));
 }
 
-/* The toggle of a model in the 对比 menu: + to add it to the run, ✓ once added. */
+/* A choice's name and its detail, apart as a menu row's are, before the column of its ✓. */
+.menu-choice {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 0;
+}
+
+/* The ✓ of the picked choice, or the toggle of a model in the 对比 menu: + to add it to the run, ✓ once added. Its
+   column is as wide on every row, so the details before it line up. */
 .menu-check {
+  flex: none;
+  width: 1em;
+  text-align: center;
   color: var(--sr-t4);
 }
 
