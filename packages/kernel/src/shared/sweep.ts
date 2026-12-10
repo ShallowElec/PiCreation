@@ -39,6 +39,11 @@ export interface Cell {
   name: string
   row: number
   col: number
+  /**
+   * Why the cell cannot be what its name says, such as 「Turbo 没有质量「最高」」: its model would change a value of its
+   * axes (`unfit`). Its recipe is then fitted all the same, so it is not to be run as it stands.
+   */
+  blocked?: string
 }
 
 /** A sweep's cells, and the models a model axis left out with why; or why there is no sweep. */
@@ -178,7 +183,8 @@ function unfit(fitted: Recipe, axis: Axis, i: number, catalog: Offering): string
 /**
  * The cells of `recipe` swept over `axes`, each fitted to its model in `catalog`, for a picture taking inputs in
  * `roles`. A model axis leaves out the models that cannot make the recipe's output or take those inputs, and says
- * which; a value its cell's model would change, so the cell would not be what its name says, refuses the sweep. A
+ * which. A cell whose model would change one of its values, so it would not be what its name says, is still a cell, its
+ * place in the grid kept, but `blocked` with why: one model lacking one 质量 leaves the rest of a grid worth making. A
  * recipe that draws a new seed each run gets one seed for all its cells unless a seed axis sets them.
  */
 export function sweep(recipe: Recipe, axes: Axis[], catalog: Offering, roles: readonly Role[], random: () => number = Math.random): Sweep {
@@ -220,11 +226,9 @@ export function sweep(recipe: Recipe, axes: Axis[], catalog: Offering, roles: re
         order.reduce((r, { axis, i }) => apply(r, axis, i, catalog), base),
         catalog,
       )
-      for (const { axis, i } of placed) {
-        const reason = unfit(fitted, axis, i, catalog)
-        if (reason) return { refused: reason }
-      }
-      cells.push({ recipe: fitted, name: placed.map(({ axis, i }) => valueName(axis, i)).join(' '), row, col })
+      const blocked = placed.map(({ axis, i }) => unfit(fitted, axis, i, catalog)).find((reason) => reason !== null)
+      const name = placed.map(({ axis, i }) => valueName(axis, i)).join(' ')
+      cells.push({ recipe: fitted, name, row, col, ...(blocked && { blocked }) })
     }
   }
   return { cells, skipped }

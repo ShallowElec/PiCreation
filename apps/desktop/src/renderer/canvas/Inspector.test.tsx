@@ -989,10 +989,10 @@ it('参数网格’s 质量 axis greys the levels the picture’s model does not
   const rows = page
     .tagged('button')
     .flatMap((b) => (b.role === 'menuitemcheckbox' ? [[String(b['aria-checked']), b['aria-disabled'] ?? '', b['data-tip'] ?? '']] : []))
-  const why = '不支持：MOSS-Image Base 没有这个质量'
+  const why = (level: string) => `不支持：MOSS-Image Base 没有质量「${level}」`
   expect(rows).toEqual([
-    ['false', 'true', why],
-    ['false', 'true', why],
+    ['false', 'true', why('极速')],
+    ['false', 'true', why('标准')],
     ['true', '', ''],
     ['false', '', ''],
   ])
@@ -1148,4 +1148,84 @@ it('a sweep of a video counts its cells in 段', async () => {
   await page.settle()
   await page.type('横轴的值', '3, 5')
   expect(page.text()).toContain('2 段')
+})
+
+/** The 生成网格 button's attributes: the chip that opens no menu. */
+const gridButton = (page: ReturnType<typeof mount>) => page.tagged('button').find((b) => b.class === 'chip' && !('aria-expanded' in b))
+
+it('a fresh CFG axis waits for its values without an error, 生成网格 off until then', async () => {
+  const recipe = made()
+  const page = mount(
+    <SweepFields store={storeWith([picture('n1', recipe)])} id="n1" recipe={recipe} backend={backend} roles={[]} create={none} />,
+  )
+  await page.settle()
+  expect({ said: page.text().includes('还没有值'), off: gridButton(page) && 'disabled' in gridButton(page)! }).toEqual({
+    said: false,
+    off: true,
+  })
+})
+
+it('a sweep counts each cell at the picture’s 数量', async () => {
+  const recipe = made({ count: 3 })
+  const page = mount(
+    <SweepFields store={storeWith([picture('n1', recipe)])} id="n1" recipe={recipe} backend={backend} roles={[]} create={none} />,
+  )
+  await page.settle()
+  await page.type('横轴的值', '3, 5')
+  expect(page.text()).toContain('2 × 1 × 3 = 6 张')
+})
+
+/** Base has 质量 最高 and 高, Half only 高, Lite only 极速. */
+const leveled = {
+  models: [
+    { ...textToImage, id: 'base', name: 'Base', tiers: ['reference', 'high'] },
+    { ...textToImage, id: 'half', name: 'Half', tiers: ['high'] },
+    { ...textToImage, id: 'lite', name: 'Lite', tiers: ['turbo'] },
+  ],
+  backends: [{ id: 'a', name: '本机', ready: true, offers }],
+  runsOn: {},
+} as unknown as BackendInfo
+
+/** 参数网格 of a Base picture at 高 with models across and 质量 down, 最高 picked too, its model menu open. */
+async function modelByQuality() {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 5 })
+  const recipe = made({ model: 'base', tier: 'high' })
+  const page = mount(
+    <SweepFields
+      store={storeWith([picture('n1', recipe)], [], leveled)}
+      id="n1"
+      recipe={recipe}
+      backend={leveled}
+      roles={[]}
+      create={none}
+    />,
+  )
+  await page.settle()
+  await page.click('CFG')
+  await page.click('模型')
+  await page.click('无')
+  await page.click('质量')
+  await page.click('1 个质量')
+  await page.click('最高+')
+  await page.click('1 个模型')
+  return page
+}
+
+it('参数网格’s model menu greys only a model with none of the 质量 levels picked, and says why', async () => {
+  const page = await modelByQuality()
+  const greyed = page.tagged('button').flatMap((b) => (b['aria-disabled'] && /Half|Lite/.test(b['data-tip'] ?? '') ? [b['data-tip']] : []))
+  expect({ said: page.said().filter((name) => /^(Half|Lite)/.test(name)), greyed }).toEqual({
+    said: ['Half+', 'Lite不支持+'],
+    greyed: ['不支持：Lite 没有质量「高」；Lite 没有质量「最高」'],
+  })
+})
+
+it('a grid with a cell its model cannot make as named keeps the rest, names the pair and can still be made', async () => {
+  const page = await modelByQuality()
+  await page.click('Half+')
+  await page.settle(() => vi.advanceTimersByTime(400))
+  expect({
+    facts: ['2 × 2 = 4 张', '缺 1 项', '「Half 最高」的 1 张无法生成'].filter((fact) => page.text().includes(fact)).length,
+    on: !('disabled' in (gridButton(page) ?? {})),
+  }).toEqual({ facts: 3, on: true })
 })

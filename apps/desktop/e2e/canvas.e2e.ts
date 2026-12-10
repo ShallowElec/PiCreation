@@ -2159,6 +2159,26 @@ test('a 2 × 2 sweep of CFG and seed lands as a frame of four pictures named by 
     // Runs go one at a time, so the last of four lands after about four fake runs.
     for (const name of ['CFG 3 种子 1', 'CFG 5 种子 1', 'CFG 3 种子 2', 'CFG 5 种子 2'])
       await expect(node(window, name)).toBeVisible({ timeout: 20_000 })
+    // Each cell's title is its own to click while a neighbour is hovered: clear of the ports of the card beside it and of
+    // the control row of the card above it.
+    const titleHits = (name: string) =>
+      node(window, name)
+        .locator('.card2d-title')
+        .evaluate((el) => {
+          const r = el.getBoundingClientRect()
+          return !!el.closest('.node')?.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+        })
+    const hits = []
+    for (const [hovered, name] of [
+      ['CFG 5 种子 1', 'CFG 3 种子 1'],
+      ['CFG 3 种子 1', 'CFG 5 种子 1'],
+      ['CFG 3 种子 1', 'CFG 3 种子 2'],
+      ['CFG 5 种子 1', 'CFG 5 种子 2'],
+    ] as const) {
+      await node(window, hovered).hover()
+      hits.push(await titleHits(name))
+    }
+    expect(hits).toEqual([true, true, true, true])
   } finally {
     await app.close()
   }
