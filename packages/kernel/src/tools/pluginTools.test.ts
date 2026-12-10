@@ -440,7 +440,7 @@ describe('a plugin tool through the plugin host', () => {
         dataDir: dir,
         settings: {},
         credentials: {},
-        backends: ['fake'],
+        backends: [{ id: 'fake', name: 'Fake' }],
         editSteps: [],
         exporters: [],
         importers: [],

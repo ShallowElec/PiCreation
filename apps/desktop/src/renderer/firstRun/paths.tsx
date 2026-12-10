@@ -2,14 +2,14 @@
  * The first run's three ways to start, each a card under its star: a platform with a key pasted, a plan that
  * downloads an engine and a model fitted to this GPU, and what other tools left on this machine, shared in place.
  */
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import type { BackendInfo, BackendSummary, CredentialInfo, EnvInfo, PluginInfo } from '@picreation/kernel/shared/api'
 import type { LibraryItem } from '@picreation/plugin-api'
 import type { FirstRunInfo, StarterPlan } from '@picreation/kernel/shared/firstRun'
 import { money } from '@picreation/kernel/shared/image'
 import * as act from '../actions'
 import { api } from '../bridge'
-import { GetKey, PLATFORM_LOOK, platformState } from '../chrome/settings/Engine'
+import { GetKey, PLATFORM_LOOK, platformState, useSteadyOrder } from '../chrome/settings/Engine'
 import { OFFERED } from '../chrome/settings/Models'
 import { bytes, timeLeft } from '../chrome/settings/primitives'
 import { Close, IconButton, Key, Trash } from '../icons'
@@ -70,19 +70,19 @@ function imagePlatforms(info: BackendInfo): BackendInfo['backends'] {
 }
 
 /**
- * A field for a platform's key: pasting one saves it, as does Enter, and `saved` then asks the platform about it. Given
- * `cancel`, it replaces a saved key: it takes the focus, and Escape keeps the key, before the place hears it.
+ * A field for a platform's key: pasting one saves it, as does Enter, then `saved` is called; the kernel asks the
+ * platform about a key once it is saved. `field` is the input, which the row focuses to replace a saved key.
  */
 function KeyField({
   platform,
   credential,
   saved,
-  cancel,
+  field,
 }: {
   platform: string
   credential: CredentialInfo
-  saved(): Promise<unknown>
-  cancel?: () => void
+  saved(): void
+  field: Ref<HTMLInputElement>
 }) {
   const [draft, setDraft] = useState('')
   const [saving, setSaving] = useState(false)
@@ -93,7 +93,7 @@ function KeyField({
       .saveCredential(credential.plugin, credential.key, value.trim())
       .then(() => {
         setDraft('')
-        return saved()
+        saved()
       })
       .catch(act.failed)
       .finally(() => setSaving(false))
@@ -101,6 +101,7 @@ function KeyField({
   return (
     <span className="first-run-key">
       <input
+        ref={field}
         type={credential.type === 'secret' ? 'password' : 'text'}
         value={draft}
         aria-label={`${platform}的${credential.title}`}
@@ -108,7 +109,6 @@ function KeyField({
         aria-description={credential.description}
         autoComplete="off"
         spellCheck={false}
-        autoFocus={cancel !== undefined}
         disabled={saving}
         onChange={(e) => setDraft(e.currentTarget.value)}
         onPaste={(e) => {
@@ -120,9 +120,6 @@ function KeyField({
         }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.nativeEvent.isComposing) save(draft)
-          if (e.key !== 'Escape' || !cancel) return
-          e.stopPropagation()
-          cancel()
         }}
       />
       {draft.trim() && !saving && (
@@ -148,43 +145,47 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
   const [checking, setChecking] = useState(false)
   const [replacing, setReplacing] = useState(false)
   const [clearing, setClearing] = useState(false)
+  const field = useRef<HTMLInputElement>(null)
   const state = platformState(b)
-  const look = checking ? { tone: 'info' as const, label: '正在检查' } : PLATFORM_LOOK[state]
+  // The kernel asks about a saved key on its own, one saved in an earlier run or just now, and the row shows that check;
+  // the map counts a platform only once it was asked.
+  const asked = checking || b.checking === true
+  const look = asked ? { tone: 'info' as const, label: '正在检查' } : PLATFORM_LOOK[state]
   // The key asked for is the one the kernel names as missing; a platform may also take optional fields.
   const credential = plugin?.credentials.find((c) => c.title === b.missing) ?? plugin?.credentials.find((c) => c.type === 'secret')
-  const id = b.id
-  const check = useCallback(() => {
+  const check = () => {
     setChecking(true)
-    return api.checkKey(id).finally(() => setChecking(false))
-  }, [id])
-  // A key saved before the map showed, as one saved in an earlier run, is asked about here: the map counts a platform
-  // only once it was.
-  const unasked = state === 'unchecked' && !b.key
-  useEffect(() => {
-    if (unasked) check().catch(act.failed)
-  }, [unasked, check])
-  const saved = () => {
-    setReplacing(false)
-    return check()
+    return api.checkKey(b.id).finally(() => setChecking(false))
   }
+  // 更换密钥 opens the field, or takes the person to it where it is open already, as for a key the platform refused.
+  useEffect(() => {
+    if (replacing) field.current?.focus()
+  }, [replacing])
   const asking = state === 'none' || state === 'invalid' || replacing
   const reason = b.key && 'reason' in b.key ? b.key.reason : undefined
   // While a key is typed in again, the line says where to get one rather than what was wrong with the last.
   const said = !!reason && !replacing
   return (
-    <li className="first-run-platform">
+    <li
+      className="first-run-platform"
+      // Escape anywhere in the row, as on its 取消, keeps the saved key, before the place hears it.
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || (!replacing && !clearing)) return
+        e.stopPropagation()
+        setReplacing(false)
+        setClearing(false)
+      }}
+    >
       <span className="first-run-row">
         <span className="first-run-name">{b.name}</span>
-        {asking && credential && (
-          <KeyField platform={b.name} credential={credential} saved={saved} {...(replacing && { cancel: () => setReplacing(false) })} />
-        )}
-        {!replacing && (state !== 'none' || checking) && <Status tone={look.tone}>{look.label}</Status>}
-        {state === 'offline' && !checking && !replacing && (
+        {asking && credential && <KeyField platform={b.name} credential={credential} saved={() => setReplacing(false)} field={field} />}
+        {!replacing && (state !== 'none' || asked) && <Status tone={look.tone}>{look.label}</Status>}
+        {state === 'offline' && !asked && !replacing && (
           <button className="link" onClick={() => void check().catch(act.failed)}>
             重试
           </button>
         )}
-        {!asking && !checking && !b.ready && <Status tone="warn">{BLOCKED.stopped}</Status>}
+        {!asking && !asked && !b.ready && <Status tone="warn">{BLOCKED.stopped}</Status>}
         {b.key?.state === 'valid' && b.key.balance && (
           <Stat label="余额" mono>
             {money(b.key.balance)}
@@ -202,32 +203,34 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
               >
                 {replacing ? <Close size={16} /> : <Key />}
               </IconButton>
-              {clearing ? (
-                <>
-                  <button
-                    className="link bad"
+              <span className="first-run-clear">
+                {clearing ? (
+                  <>
+                    <button
+                      className="link bad"
+                      onClick={() => {
+                        setClearing(false)
+                        void api.saveCredential(credential.plugin, credential.key, '').catch(act.failed)
+                      }}
+                    >
+                      确认清除
+                    </button>
+                    <button className="link quiet-link" onClick={() => setClearing(false)}>
+                      取消
+                    </button>
+                  </>
+                ) : (
+                  <IconButton
+                    label="清除密钥"
                     onClick={() => {
-                      setClearing(false)
-                      void api.saveCredential(credential.plugin, credential.key, '').catch(act.failed)
+                      setReplacing(false)
+                      setClearing(true)
                     }}
                   >
-                    确认清除
-                  </button>
-                  <button className="link quiet-link" onClick={() => setClearing(false)}>
-                    取消
-                  </button>
-                </>
-              ) : (
-                <IconButton
-                  label="清除密钥"
-                  onClick={() => {
-                    setReplacing(false)
-                    setClearing(true)
-                  }}
-                >
-                  <Trash />
-                </IconButton>
-              )}
+                    <Trash />
+                  </IconButton>
+                )}
+              </span>
             </>
           )}
           {credential?.getKeyUrl && <GetKey href={credential.getKeyUrl} />}
@@ -238,20 +241,6 @@ function PlatformRow({ b, plugin }: { b: BackendSummary; plugin?: PluginInfo }) 
       </p>
     </li>
   )
-}
-
-/**
- * The platforms in the order they first showed: those with a key saved first, so that one is never behind 更多平台,
- * where its row would not ask about it. A key saved or cleared while the map is open moves no row under the pointer;
- * the map orders them again when it opens next.
- */
-function useSteadyOrder(all: BackendSummary[]): BackendSummary[] {
-  const [seen, setSeen] = useState<readonly string[]>([])
-  const fresh = all.filter((b) => !seen.includes(b.id))
-  const order = [...seen, ...fresh.filter((b) => !b.missing).map((b) => b.id), ...fresh.filter((b) => b.missing).map((b) => b.id)]
-  // Set while rendering, as React keeps what it derives from earlier props: it renders again at once, before painting.
-  if (fresh.length > 0) setSeen(order)
-  return order.flatMap((id) => all.find((b) => b.id === id) ?? [])
 }
 
 export function CloudPath({ store, recommended }: { store: Store; recommended: boolean }) {

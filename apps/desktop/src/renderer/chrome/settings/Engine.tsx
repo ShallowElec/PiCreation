@@ -103,6 +103,19 @@ const ranked = (list: BackendSummary[], rank: (b: BackendSummary) => number) =>
 const PLATFORM_RANK: Record<PlatformState, number> = { valid: 0, unchecked: 1, offline: 1, invalid: 2, none: 3 }
 
 /**
+ * Platforms in the order they first showed, those with a key saved first, so that a key saved, checked or cleared
+ * while the page is open moves no card or row under the pointer; the page orders them again when it opens next.
+ */
+export function useSteadyOrder(all: BackendSummary[]): BackendSummary[] {
+  const [seen, setSeen] = useState<readonly string[]>([])
+  const fresh = all.filter((b) => !seen.includes(b.id))
+  const order = [...seen, ...fresh.filter((b) => !b.missing).map((b) => b.id), ...fresh.filter((b) => b.missing).map((b) => b.id)]
+  // Set while rendering, as React keeps what it derives from earlier props: it renders again at once, before painting.
+  if (fresh.length > 0) setSeen(order)
+  return order.flatMap((id) => all.find((b) => b.id === id) ?? [])
+}
+
+/**
  * What the project's pictures made by `backend` cost in the calendar month of `now`. Only the open project's: what
  * other projects spent is not where the page can read it.
  */
@@ -142,9 +155,11 @@ export function Engines({ store }: { store: Store }) {
   const [adding, setAdding] = useState(false)
   // A machine's backends show on its own card, not as this machine's engines.
   const local = ranked(backend.backends.filter(onThisMachine), (b) => (b.ready ? 0 : 1))
-  const cloud = ranked(
-    backend.backends.filter((b) => b.cloud),
-    (b) => PLATFORM_RANK[platformState(b)],
+  const cloud = useSteadyOrder(
+    ranked(
+      backend.backends.filter((b) => b.cloud),
+      (b) => PLATFORM_RANK[platformState(b)],
+    ),
   )
   const pluginOf = (b: BackendSummary) => plugins.find((p) => p.id === b.plugin)
   // A plugin turned off, or with a backend that is not in the cloud, is the machine's, whose keys need `admin`, as the
@@ -626,7 +641,7 @@ function PlatformCard({ store, b, plugin, keyed }: { store: Store; b: BackendSum
   const [hint, setHint] = useState<string | null>(null)
   const doc = useStore(store, (s) => s.doc)
   const state = platformState(b)
-  const look = checking ? { tone: 'info' as const, label: '检查中' } : PLATFORM_LOOK[state]
+  const look = checking || b.checking ? { tone: 'info' as const, label: '检查中' } : PLATFORM_LOOK[state]
   const secret = plugin?.credentials.find((c) => c.type === 'secret')
   const others = plugin?.credentials.filter((c) => c !== secret) ?? []
   const spent = monthSpent(doc, b.id, new Date())
@@ -637,15 +652,13 @@ function PlatformCard({ store, b, plugin, keyed }: { store: Store; b: BackendSum
       .catch(act.failed)
       .finally(() => setChecking(false))
   }
+  // The kernel asks the platform about a key once it is saved, and the card shows that check (`b.checking`).
   const save = (value: string) => {
     if (!plugin || !secret || !value.trim()) return
     setHint(null)
     void api
       .saveCredential(plugin.id, secret.key, value)
-      .then(() => {
-        setReplacing(false)
-        return check()
-      })
+      .then(() => setReplacing(false))
       .catch(act.failed)
   }
   return (
@@ -687,7 +700,7 @@ function PlatformCard({ store, b, plugin, keyed }: { store: Store; b: BackendSum
                 <Eye />
               </IconButton>
             )}
-            <IconButton label="检查密钥" disabled={checking} onClick={() => void check()}>
+            <IconButton label="检查密钥" disabled={checking || b.checking} onClick={() => void check()}>
               <Again />
             </IconButton>
             <IconButton label="更换密钥" onClick={() => setReplacing(true)}>

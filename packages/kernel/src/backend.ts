@@ -912,6 +912,9 @@ export class Backends {
           checked?.of !== fingerprint(values)
         )
           this.#askOnce(d.id, account, person, values)
+        const who = account ?? this.#unnamed
+        // After the ask above, so the summary that started a check already says so.
+        const checking = who !== undefined && this.#checking.has(checkingKey(who, d.id, fingerprint(values)))
         return {
           id: d.id,
           name: d.name,
@@ -930,6 +933,7 @@ export class Backends {
           ...(update !== 'notify' ? { update } : {}),
           ...(missing ? { missing } : {}),
           ...(key ? { key } : {}),
+          ...(checking ? { checking: true as const } : {}),
           offers: { vaes, loras, samplers, schedulers, controls },
         }
       }),
@@ -1009,10 +1013,14 @@ export class Backends {
     const { values, missing } = this.#credentialsOf(declared, account)
     if (missing) throw new Error(`先填写${missing}`)
     const of = fingerprint(values)
-    const key = `${account}\n${backend}\n${of}`
+    const key = checkingKey(account, backend, of)
     const running = this.#checking.get(key)
     if (running) return running
-    const check = this.#checkKey(backend, account, values, of).finally(() => this.#checking.delete(key))
+    // Told once the check is no longer under way, so the pages that showed it under way see what it found.
+    const check = this.#checkKey(backend, account, values, of).finally(() => {
+      this.#checking.delete(key)
+      this.#emit()
+    })
     this.#checking.set(key, check)
     return check
   }
@@ -1033,7 +1041,6 @@ export class Backends {
     const before = this.#person(account).keyChecks.get(backend)
     if (check.state === 'unknown' && before?.of === of && before.check.state === 'invalid') return before.check
     this.#person(account).keyChecks.set(backend, { of, check })
-    this.#emit()
     return check
   }
 
@@ -1651,6 +1658,9 @@ export class Backends {
     this.#changed(this.info(OWNER))
   }
 }
+
+/** A key check under way in `#checking`, by account, backend and the fingerprint of the key. */
+const checkingKey = (account: string, backend: string, of: string) => `${account}\n${backend}\n${of}`
 
 /** Tells sets of credentials apart without keeping them: a key check holds on to this, not to the key. */
 const fingerprint = (values: Credentials): string =>

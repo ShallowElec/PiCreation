@@ -6834,6 +6834,14 @@ body:has(.deliver-card) .first-run {
   margin-left: auto;
 }
 
+/* 清除密钥 and the 确认清除 and 取消 it turns into take the same room, so 更换密钥 beside them does not move. */
+.first-run-clear {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: calc(6em + 10px);
+}
+
 button.first-run-row {
   width: 100%;
   font: inherit;
@@ -7008,8 +7016,11 @@ button.first-run-row {
   font-size: 12.5px;
   text-align: center;
   color: var(--sr-t4);
-  /* No word left alone on a last line, as a sentence a little wider than the card would leave one. */
-  text-wrap: pretty;
+  /*
+   * Lines of even length, so a sentence a little wider than the card leaves no word alone on its last line: Chromium's
+   * pretty leaves a two-character one in Chinese, which has no spaces to weigh.
+   */
+  text-wrap: balance;
 }
 
 /* Under a platform's row, a line tall even while it says nothing: the map would shift as a reason came and went. */
