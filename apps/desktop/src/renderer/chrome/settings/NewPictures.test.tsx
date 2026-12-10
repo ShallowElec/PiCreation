@@ -89,6 +89,7 @@ it.each([
   vi.spyOn(api, 'queryModels').mockResolvedValue({ models: [], total: 0 } as unknown as Awaited<ReturnType<typeof api.queryModels>>)
   const session = {
     runs: [],
+    envs: [],
     backend: { models, backends: [engine, platform('bfl', 'Black Forest Labs')], runsOn: {} },
     settings: { model: '', tier: '', width: 1024, height: 1024, count: 1 },
     models: { models: [] },
@@ -100,4 +101,22 @@ it.each([
   expect(shown.said()).toContain(title)
   expect(shown.said()).not.toContain('tiny-model')
   expect(shown.said().includes('去引擎与平台')).toBe(title === '选择模型')
+})
+
+it('with no default model chosen, a new picture starts from one that runs here before one whose platform was not reached', () => {
+  vi.spyOn(api, 'queryModels').mockResolvedValue({ models: [], total: 0 } as unknown as Awaited<ReturnType<typeof api.queryModels>>)
+  const local = { ...engine, ready: true }
+  const away = { ...platform('bfl', 'Black Forest Labs'), key: { state: 'unknown', offline: true } }
+  const session = {
+    runs: [],
+    envs: [],
+    backend: { models: [kontext('bfl'), tiny], backends: [away, local], runsOn: {} },
+    settings: { model: '', tier: '', width: 1024, height: 1024, count: 1 },
+    models: { models: [] },
+    contributions: { entries: [] },
+    preferences: {},
+    principal: { scopes: ['view', 'edit', 'run', 'own', 'admin'] },
+  }
+  const shown = mount(<NewPictures store={new Store(session as unknown as Session, { state: 'idle' })} />)
+  expect(shown.said()).toContain('tiny-model')
 })

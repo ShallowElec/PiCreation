@@ -1,9 +1,10 @@
 import type { Settings } from '@picreation/kernel/shared/api'
 import { defaultRecipe, placeOf, placesOf } from '@picreation/kernel/shared/image'
+import { modelUnreached } from '@picreation/kernel/shared/standing'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Chip as Picker, Choice } from '../../canvas/controls'
-import { ModelMenu, recipeRows } from '../../canvas/ModelPicker'
+import { ModelMenu, recipeRows, rowBlocker } from '../../canvas/ModelPicker'
 import { modelTitle, needsText, tierName } from '../../labels'
 import { placeAt } from '../../places/places'
 import { useStore, type Store } from '../../store'
@@ -24,13 +25,15 @@ export function NewPictures({ store }: { store: Store }) {
   const doc = useStore(store, (s) => s.doc)
   const library = useStore(store, (s) => s.models.models)
   const gpu = useStore(store, (s) => s.gpu)
+  const envs = useStore(store, (s) => s.envs)
   const save = (patch: Partial<Settings>) => act.saveSettings(store, patch)
   const model = backend.models.find((m) => m.id === settings.model)
   const rows = recipeRows(backend, defaultRecipe(settings, backend), [])
-  // The default's model while it is offered, with why it cannot run where it cannot. Else, as on the canvas
-  // (`newPictureRecipe`), the first the picker offers that can run now, and none while none can, rather than one that
-  // would fail, such as a file no engine here runs.
-  const shown = rows.find((r) => r.model.id === settings.model) ?? rows.find((r) => !r.blocker)
+  // The default's model while it is offered, with why it cannot run where it cannot. Else the first the picker offers
+  // that can run now, one whose platform the last check reached before one it did not, and none while none can,
+  // rather than one that would fail, such as a file no engine here runs.
+  const runs = rows.filter((r) => !rowBlocker(backend, envs, r))
+  const shown = rows.find((r) => r.model.id === settings.model) ?? runs.find((r) => !modelUnreached(backend, r.model.id)) ?? runs[0]
   const recipe = { ...defaultRecipe(settings, backend), model: shown?.model.id ?? '' }
   const places = model ? placesOf(backend, model.id) : []
   const at = model && placeOf(backend, model.id)

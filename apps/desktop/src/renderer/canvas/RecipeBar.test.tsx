@@ -53,6 +53,7 @@ function firstRun() {
     document: { nodes: {}, edges: {} },
     rev: 0,
     runs: [],
+    envs: [],
     backend: starting,
     settings: { model: '', tier: '', width: 1024, height: 1024, count: 1 },
     models: { models: [] },
@@ -251,7 +252,7 @@ it('a new picture whose model is kept on a backend that cannot run it is not mad
   const info = reported(true)
   const pinned = { ...info, runsOn: { sketch: 'cloud' }, models: [...info.models, model('sketch', 'cloud')] } as unknown as BackendInfo
   await page.settle(() => store.set({ backend: pinned }))
-  const reason = '需密钥：「云端」未填写API 密钥'
+  const reason = '需密钥：「云端」未填写密钥'
   expect(page.said()).toContain(reason)
   expect(page.text()).toContain('需密钥')
   await page.click(reason)
