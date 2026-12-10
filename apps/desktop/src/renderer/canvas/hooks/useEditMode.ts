@@ -1,4 +1,4 @@
-import { fitChange, readImage } from '@picreation/kernel/shared/image'
+import { fitChange, readImage, videoModel } from '@picreation/kernel/shared/image'
 import {
   useCallback,
   useEffect,
@@ -288,13 +288,19 @@ export function useEditMode(m: EditMode) {
     view.glide(fitInto(item.rect, editArea(view.viewport), around ?? undefined), 420)
   }, [editing, byId, steps, view])
 
-  /** A new picture beside `id`, with `id` as its reference; a video, as its menu says, where `id` is one. */
+  /**
+   * A new picture beside `id`, with `id` as its reference; where `id` is a video, as its menu says, a video with the
+   * model the add panel's 新建视频 starts with, and nothing while none can run, as that menu entry is greyed then.
+   */
   const drawFrom = useCallback(
     (id: string) => {
       const item = byId.get(id)
       if (!item) return
       const fresh = act.newRecipe(store)
-      const recipe = isVideo(item.p) ? fitChange(fresh, { output: 'video' }, store.state.backend) : fresh
+      const { backend } = store.state
+      const video = isVideo(item.p) && videoModel(backend)
+      if (video === undefined) return
+      const recipe = video ? fitChange(fresh, { model: video, output: 'video' }, backend) : fresh
       const size = { w: act.NODE_SIZE, h: (act.NODE_SIZE * recipe.height) / recipe.width }
       const at = besides(
         item.rect,

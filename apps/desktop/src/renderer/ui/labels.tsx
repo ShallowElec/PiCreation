@@ -130,6 +130,9 @@ type Blocked = keyof typeof BLOCKED
 /** A blocked state's tip: its word, then why after a colon when there is a why, 「需桌面版：浏览器无法打开本机文件夹」. */
 export const blockedTip = (state: Blocked, why?: string): string => (why ? `${BLOCKED[state]}：${why}` : BLOCKED[state])
 
+/** Why a new video cannot be started, from the add panel or from a video's menu alike: no model that makes one can run. */
+export const NO_VIDEO = blockedTip('uninstalled', '没有能生成视频的模型')
+
 /**
  * A state of the set on something that is no control of its own, such as an option to pick: its icon and word, with
  * the tip of the word and why.

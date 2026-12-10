@@ -208,3 +208,21 @@ it.each([
   const said = menu.flatMap((e) => (e === 'line' ? [] : [e.label]))
   expect(said.filter((label) => /^(以此新建|导出(图片|视频)?$)/.test(label))).toEqual(labels)
 })
+
+const clipModel = {
+  models: [{ id: 'clip', name: 'Clip', backend: 'local', tiers: [], capabilities: ['text-to-video'] }],
+  backends: [{ id: 'local', name: '本机', plugin: 'p', ready: true, offers: {} }],
+  runsOn: {},
+}
+
+it.each([
+  ['can run offers it', clipModel, undefined],
+  ['cannot run greys it, as the add panel’s 新建视频 is', backend, '未安装：没有能生成视频的模型'],
+])('以此新建视频 on a video while a model that makes videos %s', async (_, info, disabled) => {
+  const store = page(['view', 'edit', 'run'], true)
+  const p = store.state.doc.nodes.p!
+  const params = p.params as { results: object[] }
+  const clip = { asset: `${'b'.repeat(64)}.mp4`, kind: 'video', width: 4, height: 3 }
+  store.set({ backend: info as never, doc: { ...store.state.doc, nodes: { p: { ...p, params: { ...params, results: [clip] } } } } })
+  expect(entry(await menuOf(store, ['p']), '以此新建视频')?.disabled).toBe(disabled)
+})

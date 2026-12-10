@@ -548,6 +548,9 @@ const canRun = (b: Pick<BackendSummary, 'ready' | 'missing' | 'key'>): boolean =
 export const runnableModels = <M extends { backend: string }>(info: { models: M[] } & Pick<BackendInfo, 'backends'>): M[] =>
   info.models.filter((m) => info.backends.some((b) => b.id === m.backend && canRun(b)))
 
+/** The model a new video starts with, wherever one is started: the first that makes videos and can run now; undefined when none can. */
+export const videoModel = (info: BackendInfo): string | undefined => runnableModels(info).find((m) => canMake(info, m.id, 'video'))?.id
+
 /** Whether any backend can run now, a platform with its key as much as an engine on this machine. */
 export const anyCanRun = (info: Pick<BackendInfo, 'backends'>): boolean => info.backends.some(canRun)
 
