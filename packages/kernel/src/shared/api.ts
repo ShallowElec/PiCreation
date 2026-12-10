@@ -42,7 +42,7 @@ import { sitesCalls } from './calls/sites'
 import { viewCalls } from './calls/view'
 import type { ExportProgress, ShareInfo } from './delivery'
 import type { Input, Provenance, Recipe } from './image'
-import type { DownloadsState, ModelsState } from './models'
+import type { DownloadsState, ModelSearch, ModelsState } from './models'
 import type { CallTable, ClientCalls } from './rpc'
 import type { Step } from './steps'
 import type { ThumbWidth } from './thumbs'
@@ -257,6 +257,8 @@ export interface Preferences {
   remoteMachines: boolean
   /** The 模型库 shows its models as cards or as a list, as last chosen there. */
   modelsView: 'grid' | 'list'
+  /** The order the 模型库 lists its models in, as last chosen there. */
+  modelsSort: ModelSearch['sort']
 }
 
 export interface AgentPreferences {
