@@ -36,6 +36,12 @@ export function engineState(
   return b.noModels && !builds.some((i) => i.state === 'failed') ? 'empty' : 'failed'
 }
 
+/**
+ * Whether an engine in `state` is on disk, as the model library counts it: one being installed runs nothing yet, and
+ * one with nothing of its own to install, such as a WebUI of the user's own that is not running, is not there either.
+ */
+const installed = (state: EngineState): boolean => state !== 'absent' && state !== 'unset' && state !== 'installing'
+
 /** Where a cloud platform's key stands, as its card's pill says it. */
 export type PlatformState = 'valid' | 'invalid' | 'none' | 'unchecked' | 'offline'
 
@@ -70,8 +76,8 @@ export function keyReason(b: Pick<BackendSummary, 'name' | 'missing' | 'key'>): 
  * Why `model` cannot run on `backend` now, or null when it can; `envs` are the Python environments of this machine's
  * plugins. A key the platform lacks or refused blocks it, since a run there would fail. A platform the last check did
  * not reach does not (`unreached`): the kernel asks only once a session, and the network may be back, so a run tries.
- * An engine of this machine that is not ready is 未安装 until its build and environments are on disk, which only
- * installing changes, and 未启动 after. One on a remote machine was set up there, so it is only not running.
+ * An engine of this machine that is not ready is 未安装 until it is `installed`, and 未启动 after. One on a remote
+ * machine was set up there, so it is only not running.
  */
 export function placeBlocker(
   info: BackendInfo,
@@ -92,7 +98,7 @@ export function placeBlocker(
             envs.filter((e) => e.plugin === plugin),
           )
         : 'failed'
-    if (state === 'absent' || state === 'installing') {
+    if (!installed(state)) {
       return { state: 'uninstalled', why: state === 'installing' ? `「${b.name}」正在安装` : `需要「${b.name}」`, plugin }
     }
     return { state: 'stopped', why: `「${b.name}」${state === 'starting' ? '正在启动' : '没有运行'}`, plugin }

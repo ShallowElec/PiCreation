@@ -17,6 +17,7 @@ it.each<[string, Partial<BackendSummary>, Pick<EnvInfo, 'plugin' | 'state'>[], s
   ['an engine whose Python environment is not installed', { ready: false }, [env('absent')], 'uninstalled', false],
   ['an engine installed on its Python environment and not running', { ready: false }, [env('ready')], 'stopped', false],
   [
+    'an engine with nothing of its own to install, such as a WebUI of the user’s own, not running',
     { ready: false },
     [],
     'uninstalled',
