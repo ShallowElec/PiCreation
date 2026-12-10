@@ -1,11 +1,10 @@
 /** How the backend's words are shown. */
 import type { Capability, Choice, KnownCapability, Price } from '@picreation/plugin-api'
 import type { BackendInfo, BackendModel, Offers } from '@picreation/kernel/shared/api'
-import { money, sameFamily, type Recipe, type Result } from '@picreation/kernel/shared/image'
+import { levelOf, money, sameFamily, type Recipe, type Result } from '@picreation/kernel/shared/image'
 import { modelTitle as titleOf, type LibraryEntry } from '@picreation/kernel/shared/models'
 
-const tiers: Record<string, string> = { reference: '最高', high: '高', medium: '标准', low: '极速', turbo: '极速', standard: '标准' }
-export const tierName = (tier: string): string => tiers[tier] ?? tier
+export const tierName = (tier: string): string => levelOf(tier) ?? tier
 
 /** The 质量 a pick of a model is at, as its chip says it; none for a model with one tier, or one no backend offers. */
 export function pickTier(backend: Pick<BackendInfo, 'models'>, pick: Pick<Recipe, 'model' | 'tier'>): string | undefined {

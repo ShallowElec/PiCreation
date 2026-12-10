@@ -2027,6 +2027,32 @@ test('a 2 × 2 sweep of CFG and seed lands as a frame of four pictures named by 
   }
 })
 
+test('a sweep of one model at two 质量 levels lands as two pictures named by their level', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.3, 0.3], '海边的灯塔')
+    await expect(node(window, '海边的灯塔')).toBeVisible()
+    const bar = inspectorOf(window)
+    await bar.getByRole('button', { name: '对比与网格', exact: true }).click()
+    await bar.getByRole('button', { name: '参数网格', exact: true }).click()
+    await bar.locator('[data-tip="横轴参数"]').click()
+    await window.getByRole('menuitemradio', { name: '模型' }).click()
+    await bar.locator('[data-tip="纵轴参数"]').click()
+    await window.getByRole('menuitemradio', { name: '质量' }).click()
+    await bar.locator('[data-tip="纵轴的质量"]').click()
+    await window.getByRole('menuitemcheckbox', { name: /^最高/ }).click()
+    await window.keyboard.press('Escape')
+    await expect(bar.locator('.sweep-foot')).toContainText('1 × 2 = 2 张')
+    await bar.getByRole('button', { name: '生成网格' }).click()
+
+    await expect(window.locator('.frame .frame-name')).toHaveText('参数网格：模型 × 质量')
+    for (const name of ['MOSS-Image SFT 高', 'MOSS-Image SFT 最高']) await expect(node(window, name)).toBeVisible(TWO_RUNS)
+  } finally {
+    await app.close()
+  }
+})
+
 test('a click on a search hit selects it once the camera is there', async () => {
   const app = await launch()
   try {
