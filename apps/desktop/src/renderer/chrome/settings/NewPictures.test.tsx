@@ -1,5 +1,6 @@
 import type { BackendModel, Session } from '@picreation/kernel/shared/api'
 import { expect, it, vi } from 'vitest'
+import { newRecipe } from '../../actions'
 import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
@@ -103,7 +104,7 @@ it.each([
   expect(shown.said().includes('去引擎与平台')).toBe(title === '选择模型')
 })
 
-it('with no default model chosen, a new picture starts from one that runs here before one whose platform was not reached', () => {
+it('with no default model chosen, shows the model a new picture on the canvas starts from: one that runs here before one whose platform was not reached', () => {
   vi.spyOn(api, 'queryModels').mockResolvedValue({ models: [], total: 0 } as unknown as Awaited<ReturnType<typeof api.queryModels>>)
   const local = { ...engine, ready: true }
   const away = { ...platform('bfl', 'Black Forest Labs'), key: { state: 'unknown', offline: true } }
@@ -117,6 +118,7 @@ it('with no default model chosen, a new picture starts from one that runs here b
     preferences: {},
     principal: { scopes: ['view', 'edit', 'run', 'own', 'admin'] },
   }
-  const shown = mount(<NewPictures store={new Store(session as unknown as Session, { state: 'idle' })} />)
-  expect(shown.said()).toContain('tiny-model')
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  const shown = mount(<NewPictures store={store} />)
+  expect({ settings: shown.said().includes('tiny-model'), canvas: newRecipe(store).model }).toEqual({ settings: true, canvas: 'tiny' })
 })

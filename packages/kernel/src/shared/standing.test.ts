@@ -1,6 +1,6 @@
-import { expect, it } from 'vitest'
-import type { BackendInfo, BackendSummary, EnvInfo } from './api'
-import { placeBlocker, unreached } from './standing'
+import { describe, expect, it } from 'vitest'
+import type { BackendInfo, BackendSummary, EnvInfo, KeyCheck } from './api'
+import { newPictureRecipe, placeBlocker, unreached } from './standing'
 
 const offers = { vaes: [], loras: [], samplers: [], schedulers: [], controls: [] }
 
@@ -16,9 +16,72 @@ const env = (state: EnvInfo['state']) => ({ plugin: 'p', state })
 it.each<[string, Partial<BackendSummary>, Pick<EnvInfo, 'plugin' | 'state'>[], string | undefined, boolean]>([
   ['an engine whose Python environment is not installed', { ready: false }, [env('absent')], 'uninstalled', false],
   ['an engine installed on its Python environment and not running', { ready: false }, [env('ready')], 'stopped', false],
+  [
+    { ready: false },
+    [],
+    'uninstalled',
+    false,
+  ],
   ['a platform that refused its key', { cloud: true, key: { state: 'invalid', reason: '401' } }, [], 'key', false],
   ['a platform the last check did not reach', { cloud: true, key: { state: 'unknown', offline: true } }, [], undefined, true],
 ])('a model on %s stands as its engine or platform does', (_, backend, envs, state, away) => {
   const info = offeredBy(backend)
   expect({ state: placeBlocker(info, envs, 'm', 'b')?.state, away: !!unreached(info, 'b') }).toEqual({ state, away })
+})
+
+describe('newPictureRecipe', () => {
+  const model = (id: string, backend: string) => ({ id, name: id, backend, tiers: [], capabilities: ['text-to-image' as const] })
+  const backend = (id: string, ready: boolean, missing?: string, key?: KeyCheck) => ({
+    id,
+    name: id,
+    plugin: id,
+    ready,
+    ...(missing ? { missing } : {}),
+    ...(key ? { key } : {}),
+  })
+  /** `local` runs, `cloud` lacks its key and `starting` is not ready, each with two models but `local`. */
+  const info = (...backends: ReturnType<typeof backend>[]) =>
+    ({
+      id: 'local',
+      capabilities: [],
+      ...offers,
+      models: [model('sketch', 'local'), model('cloud-a', 'cloud'), model('slow-a', 'starting'), model('paint', 'local')],
+      runsOn: {},
+      backends: backends.map((b) => ({ ...b, offers })),
+    }) as unknown as BackendInfo
+  /** Before the active backend has reported: it offers nothing yet. */
+  const starting = { ...info(backend('local', false)), models: [], starting: true } as BackendInfo
+  const all = info(backend('local', true), backend('cloud', true, 'API 密钥'), backend('starting', false))
+  const settings = (model: string) => ({ model, tier: '', width: 1024, height: 768, count: 1 })
+
+  it.each([
+    ['the user’s default when it can run', all, 'paint', 'paint'],
+    ['the first that can run when the default’s platform has no key', all, 'cloud-a', 'sketch'],
+    ['the first that can run when the default’s backend is not ready', all, 'slow-a', 'sketch'],
+    [
+      'the first that can run when the default’s platform refused its key',
+      info(backend('local', true), backend('cloud', true, undefined, { state: 'invalid', reason: 'API 密钥无效' })),
+      'cloud-a',
+      'sketch',
+    ],
+    ['the first that can run when the default is offered by none', all, 'gone', 'sketch'],
+    [
+      'none when no model can run, rather than the default',
+      info(backend('cloud', true, 'API 密钥'), backend('starting', false)),
+      'slow-a',
+      '',
+    ],
+    ['the user’s default while the backends are starting, as the run waits for them', starting, 'paint', 'paint'],
+    [
+      'one that runs here before the first, whose platform the last check did not reach',
+      {
+        ...info(backend('local', true), backend('cloud', true, undefined, { state: 'unknown', offline: true })),
+        models: [model('cloud-a', 'cloud'), model('sketch', 'local')],
+      },
+      '',
+      'sketch',
+    ],
+  ])('starts on %s', (_, offered, chosen, picked) => {
+    expect(newPictureRecipe(settings(chosen), offered).model).toBe(picked)
+  })
 })

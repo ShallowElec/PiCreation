@@ -1,12 +1,13 @@
 /**
  * How the backends stand for running a model: an engine of this machine by its builds and its plugin's Python
  * environments, a platform by its key and whether the last check of that key reached it. The model picker, the model
- * library and the engine cards read them from here, so a model reads the same wherever it is shown. A blocked state is
- * one of the app's set (the renderer's `BLOCKED` words), with a clause of why.
+ * library and the engine cards read them from here, so a model reads the same wherever it is shown, and so does the
+ * model a new picture starts from. A blocked state is one of the app's set (the renderer's `BLOCKED` words), with a
+ * clause of why.
  */
 import type { LibraryItem } from '@picreation/plugin-api'
 import type { BackendInfo, BackendSummary, EnvInfo } from './api'
-import { placeOf, placesOf } from './image'
+import { defaultRecipe, placeOf, placesOf, runnableModels, type Recipe } from './image'
 
 /** Where a backend that runs on this machine stands, as its card's pill says it. */
 export type EngineState = 'ready' | 'installing' | 'absent' | 'empty' | 'unset' | 'failed' | 'starting'
@@ -124,4 +125,17 @@ export function modelUnreached(info: BackendInfo, model: string): string | undef
   const at = placeOf(info, model)
   const whys = (at === undefined ? placesOf(info, model) : [at]).map((p) => unreached(info, p))
   return whys.length && whys.every(Boolean) ? whys[0] : undefined
+}
+
+/**
+ * The recipe a new picture starts from: `defaultRecipe` over only the models that can run now, so the user's default
+ * gives way to one that can, and the model is empty when none can rather than one that would fail or a stand-in's.
+ * Of those, one whose platform the last check reached comes before one it did not, which a run still tries. While
+ * the backends are starting none is known to run yet, and the default stays, as the run waits for its backend.
+ */
+export function newPictureRecipe(settings: Parameters<typeof defaultRecipe>[0], info: BackendInfo, prompt = ''): Recipe {
+  const runnable = runnableModels(info)
+  const models = [...runnable.filter((m) => !modelUnreached(info, m.id)), ...runnable.filter((m) => modelUnreached(info, m.id))]
+  const model = info.starting || models.some((m) => m.id === settings.model) ? settings.model : ''
+  return defaultRecipe({ ...settings, model }, { ...info, models }, prompt)
 }

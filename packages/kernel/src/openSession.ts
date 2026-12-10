@@ -8,7 +8,8 @@ import { LEDGER, Ledger } from './ledger'
 import type { KernelParts } from './parts'
 import { Project } from './project'
 import { Session } from './session'
-import { newPictureRecipe, readImage } from './shared/image'
+import { readImage } from './shared/image'
+import { newPictureRecipe } from './shared/standing'
 
 /**
  * Opens the project in `dir` and the runs kept from its last time, and returns how to start it as a session wired to

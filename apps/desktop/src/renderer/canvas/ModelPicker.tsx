@@ -130,7 +130,7 @@ interface RowBlocker {
  * backend that offers it cannot run it (`placesBlocker`); null when it can. `envs` tell an engine not installed from
  * one not running.
  */
-export function rowBlocker(info: BackendInfo, envs: readonly EnvInfo[], row: Row): RowBlocker | null {
+function rowBlocker(info: BackendInfo, envs: readonly EnvInfo[], row: Row): RowBlocker | null {
   if (row.refused) return { state: 'unsupported', why: row.refused }
   const b = placesBlocker(info, envs, row.model.id)
   return b && { ...b, state: b.state === 'elsewhere' ? 'unsupported' : b.state }

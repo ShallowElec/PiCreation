@@ -2,8 +2,9 @@
  * The canvas's one add panel (addRows.ts says what it lists), and the menus a right-click on a card or a wire opens.
  * Both sit over the canvas at the point they opened from, kept inside the window, and hold the keys while they show.
  */
-import { newPictureRecipe, type Role } from '@picreation/kernel/shared/image'
+import type { Role } from '@picreation/kernel/shared/image'
 import { roleHue } from '@picreation/kernel/shared/roles'
+import { newPictureRecipe } from '@picreation/kernel/shared/standing'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import * as icon from '../icons'
 import { isEnter } from '../keys'
