@@ -237,3 +237,26 @@ it.each([
   }
   expect(close.mock.calls.length > 0).toBe(closed)
 })
+
+it('an import notice closes once read after its last missing model is swapped from under the pointer, which never leaves it', async () => {
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  const close = vi.fn()
+  const store = sample(['mine'])
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const page = mount(<ImportNotice view={new View()} store={store} report={report} close={close} />)
+    await page.settle()
+    // The page says where the pointer is: off the notice once the line it was on is gone.
+    await page.fire('pointerover', 'import-notice', {}, { matches: () => false })
+    await page.click('换成默认模型')
+    const swapped = Object.values(store.state.doc.nodes).map((n) => {
+      const r = n.params['recipe'] as Recipe
+      return [n.id, { ...n, params: { ...n.params, recipe: { ...r, model: 'mine' } } }]
+    })
+    await page.settle(() => store.set({ doc: { ...store.state.doc, nodes: Object.fromEntries(swapped) } }))
+    await page.settle(() => vi.advanceTimersByTime(READ_MS))
+  } finally {
+    vi.useRealTimers()
+  }
+  expect(close).toHaveBeenCalled()
+})

@@ -355,14 +355,22 @@ const shortHash = (ref: ModelRef) => ref.autov2 ?? (ref.sha256 ? autoV2(ref.sha2
  * The one way forward for a model pictures `ids` lack: the default model in their recipes in its place, named in the
  * tip, as one step to undo (`act.swapModel`). With no model that can run it stays where it would be, greyed with 未安装,
  * beside the way to the 引擎与平台, where one is set up. Never a download of the model itself, which may be gigabytes for
- * a picture that runs on whatever was set up.
+ * a picture that runs on whatever was set up. Each way first closes the menu it is in (`close`), which would otherwise
+ * stay over the place it leads to, or open again by itself once an undo brings the need back.
  */
-export function SwapModel({ store, ids }: { store: Store; ids: readonly string[] }) {
+export function SwapModel({ store, ids, close = () => undefined }: { store: Store; ids: readonly string[]; close?: () => void }) {
   const fallback = useStore(store, act.fallbackModel)
   const name = useStore(store, (s) => s.backend.models.find((m) => m.id === fallback)?.name ?? fallback)
   if (fallback !== '')
     return (
-      <button className="link" data-tip={`换成「${name}」`} onClick={() => void act.swapModel(store, ids)}>
+      <button
+        className="link"
+        data-tip={`换成「${name}」`}
+        onClick={() => {
+          close()
+          void act.swapModel(store, ids)
+        }}
+      >
         换成默认模型
       </button>
     )
@@ -374,7 +382,13 @@ export function SwapModel({ store, ids }: { store: Store; ids: readonly string[]
         换成默认模型
         <StateBadge state="uninstalled" why={why} icon={<Engine />} />
       </button>
-      <button className="link" onClick={() => store.set({ place: placeAt('engine') })}>
+      <button
+        className="link"
+        onClick={() => {
+          close()
+          store.set({ place: placeAt('engine') })
+        }}
+      >
         去引擎与平台
       </button>
     </span>
@@ -384,13 +398,26 @@ export function SwapModel({ store, ids }: { store: Store; ids: readonly string[]
 /**
  * The ways forward for a model `pictures` lack. One only remote machines hold is not missing: it runs on one of them,
  * each offered by its machine's name (the recipe takes the model as those machines name it, `onUse`, and runs it
- * there), before the default model in its place. One nothing offers has only the default model (SwapModel).
+ * there), before the default model in its place. One nothing offers has only the default model (SwapModel). Each way
+ * closes the menu it is in first, as SwapModel's do.
  */
-export function ModelWays({ store, need, pictures, onUse }: { store: Store; need: Need; pictures: readonly string[]; onUse(): void }) {
+export function ModelWays({
+  store,
+  need,
+  pictures,
+  onUse,
+  close = () => undefined,
+}: {
+  store: Store
+  need: Need
+  pictures: readonly string[]
+  onUse(): void
+  close?: () => void
+}) {
   const backend = useStore(store, (s) => s.backend)
   const remote = need.kind !== 'plugin' && need.here === 'remote' ? need : null
   const { machines } = useMachines(store, remote !== null)
-  if (!remote) return <SwapModel store={store} ids={pictures} />
+  if (!remote) return <SwapModel store={store} ids={pictures} close={close} />
   /** A remote place by its machine's name, or by its backend's where that machine has two that offer the model. */
   const placeOn = (machine: string, place: string) => {
     const m = machines?.machines.find((x) => x.id === machine)
@@ -403,6 +430,7 @@ export function ModelWays({ store, need, pictures, onUse }: { store: Store; need
           key={place}
           className="link"
           onClick={() => {
+            close()
             onUse()
             void api.runOn(remote.model, place).catch(act.failed)
           }}
@@ -410,7 +438,7 @@ export function ModelWays({ store, need, pictures, onUse }: { store: Store; need
           改到 {placeOn(machine, place)} 运行
         </button>
       ))}
-      <SwapModel store={store} ids={pictures} />
+      <SwapModel store={store} ids={pictures} close={close} />
     </span>
   )
 }
@@ -422,7 +450,20 @@ export function ModelWays({ store, need, pictures, onUse }: { store: Store; need
  * the plugin installed from the catalog, turned back on or allowed to run. What came of a lookup shows in the row, as
  * the menu stays open.
  */
-function NeedRow({ store, need, pictures, onUse }: { store: Store; need: Need; pictures: readonly string[]; onUse: () => void }) {
+function NeedRow({
+  store,
+  need,
+  pictures,
+  onUse,
+  close,
+}: {
+  store: Store
+  need: Need
+  pictures: readonly string[]
+  onUse: () => void
+  /** Closes the menu the row is in, which a model's ways do before they act (ModelWays). */
+  close: () => void
+}) {
   const [note, setNote] = useState<string | null>(null)
   const mayAdmin = useStore(store, (s) => holds(s, 'admin'))
   // On a server a member asks its owner for a model's download, which starts once approved.
@@ -461,7 +502,7 @@ function NeedRow({ store, need, pictures, onUse }: { store: Store; need: Need; p
     ) : need.here === 'offered' ? (
       link('使用本机文件', onUse)
     ) : need.kind === 'model' ? (
-      <ModelWays store={store} need={need} pictures={pictures} onUse={onUse} />
+      <ModelWays store={store} need={need} pictures={pictures} onUse={onUse} close={close} />
     ) : need.here === 'library' ? (
       quiet('本机已有，引擎未加载')
     ) : hash ? (
@@ -517,8 +558,10 @@ export function ReadinessChip({
   return (
     <span className="readiness">
       <Chip label={`缺 ${state.needs.length} 项`} title="缺少的模型和插件" {...(shown ? { shown } : {})}>
-        {() =>
-          state.needs.map((need, i) => <NeedRow key={needKey(need, i)} store={store} need={need} pictures={pictures(need)} onUse={onUse} />)
+        {(close) =>
+          state.needs.map((need, i) => (
+            <NeedRow key={needKey(need, i)} store={store} need={need} pictures={pictures(need)} onUse={onUse} close={close} />
+          ))
         }
       </Chip>
     </span>

@@ -69,7 +69,7 @@ const storeWith = (node = picture(), runs: RunState[] = [], scopes: Scope[] = ['
   )
 
 /** What the canvas does when a card asks it to run, cancel, fix or review a picture. */
-const actions = { run: vi.fn(), cancel: vi.fn(), fix: vi.fn(), review: vi.fn(), select: vi.fn(), edit: vi.fn() }
+const actions = { run: vi.fn(), cancel: vi.fn(), fix: vi.fn(), review: vi.fn(), select: vi.fn(), edit: vi.fn(), askPrompt: vi.fn() }
 
 const card = (store: Store, props: Partial<ComponentProps<typeof PictureCard>> = {}) => (
   <PictureCard
@@ -430,6 +430,32 @@ it.each<[string, RunState[], Partial<ComponentProps<typeof PictureCard>>, () => 
   await page.settle()
   const menu = page.tagged('button').find((b) => String(b['aria-expanded']) === 'true')
   expect({ menu: menu?.['data-tip'], ran: actions.run.mock.calls }).toEqual({ menu: '缺少的模型和插件', ran: [] })
+})
+
+it.each<[string, () => (page: ReturnType<typeof mount>) => Promise<unknown>]>([
+  ['its run button', () => (page) => page.fire('click', 'card2d-run')],
+  ['Enter in its prompt', () => (page) => page.press('描述你想要的画面，回车生成', 'Enter')],
+])('a picture with no prompt asks for one from %s and queues no run', async (_, how) => {
+  actions.run.mockClear()
+  actions.askPrompt.mockClear()
+  const page = mount(soloCard(storeWith(picture({ recipe: { ...recipe, prompt: ' ' } }))))
+  await page.settle()
+  await how()(page)
+  await page.settle()
+  expect({ asked: actions.askPrompt.mock.calls, ran: actions.run.mock.calls }).toEqual({ asked: [['n1']], ran: [] })
+})
+
+it.each<[string, string, { warned: boolean; tip: string }]>([
+  ['with no prompt is no refusal: it asks for one once pressed', ' ', { warned: false, tip: '重新生成' }],
+  ['a backend refuses says 无法生成, and why in its tip', '海边的灯塔', { warned: true, tip: '无法生成：输入「海」还没有图片' }],
+])('the run button of a picture %s', async (_, prompt, said) => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: false, reason: '输入「海」还没有图片' })
+  const page = mount(soloCard(storeWith(picture({ recipe: { ...recipe, prompt } }))))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  const run = page.tagged('button').find((a) => a.class === 'card2d-run')
+  expect({ warned: page.text().includes('无法生成'), tip: String(run?.['data-tip']).split(' ')[0] }).toEqual(said)
 })
 
 it.each<[string, RunState[], boolean]>([

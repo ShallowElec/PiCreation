@@ -43,7 +43,6 @@ import {
   draftText,
   Failed,
   LacksMenu,
-  lacksOf,
   LikeButton,
   PanelButton,
   PromptField,
@@ -51,6 +50,7 @@ import {
   ResultsStrip,
   runOrFix,
   SoloControls,
+  useNeeding,
   type CardActions,
 } from './CardControls'
 import { Chip, Text } from './controls'
@@ -307,15 +307,13 @@ function PictureCardView(props: CardProps) {
   const [hovered, setHovered] = useState(false)
   // The 运行于 chooser, open while a run of a model not yet told where it runs asks first.
   const choosing = useState(false)
-  // The 缺 N 项 menu, open while a run of a recipe that lacks a file or plugin shows what gets it instead.
-  const needing = useState(false)
+  // The 缺 N 项 menu, open while a run of a recipe that lacks a file or plugin shows what gets it instead. The card's run
+  // button is the selection's only one while it is selected alone and drawn in full, out of its focus view, which shows
+  // its own over the card; only then does the run key open the menu here.
+  const covered = useStore(store, (s) => s.focus.depth)
+  const needing = useNeeding(store, [id], solo && tier === 'full' && !covered)
   // Open, it keeps the card's controls shown, as 重试 opens it on a card that shows no run button too, until nothing lacks.
-  const lacking = useStore(store, (s) => needing[0] && lacksOf(s, id) > 0)
-  const [needs, setNeeding] = needing
-  // A menu left open as the last need was met would open again by itself once the recipe lacks something else.
-  useEffect(() => {
-    if (needs && !lacking) setNeeding(false)
-  }, [needs, lacking, setNeeding])
+  const lacking = needing[0]
   // A text that gives the picture its description shows in place of its own, which stays under it.
   const from = readInputs(wired).get(PROMPT)?.[0]
   const fromText = useStore(store, (s) => (from ? s.doc.edges[from]?.from.node : undefined))

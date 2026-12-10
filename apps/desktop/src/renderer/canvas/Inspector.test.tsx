@@ -8,12 +8,13 @@ import { mount } from '../fakeDom'
 import { placeAt } from '../places/places'
 import { keepFolds, Store } from '../store'
 import { chooseModel } from './CardControls'
-import { FocusScene, useFocusView } from './FocusScene'
+import { FocusBar, FocusScene, useFocusView } from './FocusScene'
 import { Inspector, type Inspected } from './Inspector'
 import { NodesLayer, type Picture } from './layers/NodesLayer'
 import { CardTiers } from './lod'
 import { CardTools } from './SelectionToolbar'
 import { SweepFields } from './SweepFields'
+import { keyHandlers } from './useCanvasKeys'
 import { View } from './view'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
@@ -79,7 +80,7 @@ const storeWith = (nodes: ReturnType<typeof picture>[], entries: Contribution[] 
   )
 
 const none = () => undefined
-const actions = { run: none, cancel: none, fix: none, review: none, select: none, edit: none }
+const actions = { run: none, cancel: none, fix: none, review: none, select: none, edit: none, askPrompt: none }
 const inspector = (store: Store, inspected: Inspected, tiers = new CardTiers()) => (
   <Inspector store={store} inspected={inspected} tiers={tiers} actions={actions} picks={{}} setPicks={none} sweep={none} deselect={none} />
 )
@@ -273,6 +274,78 @@ it('the run button of a picture in its focus view opens 运行于 in the inspect
   expect(page.text().includes('第一次用这个模型时问一次')).toBe(true)
 })
 
+it('a failed picture in its focus view says why under it, beside 重试, in place of the hint of what fills the view', async () => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const store = storeWith([picture('n1')], [], offered)
+  store.set({ runs: new Map([['n1', { node: 'n1', state: 'failed', kind: 'generate', message: '显存不足' }]]) })
+  const view = new View()
+  view.setViewport({ w: 1600, h: 1000 })
+  function Focused() {
+    const doc = store.state.doc
+    const focus = useFocusView({ store, view, doc, id: 'n1', rect: { x: 0, y: 0, w: 420, h: 315 }, inspector: true, shown: true })
+    return (
+      focus && (
+        <>
+          <FocusScene {...{ store, doc, focus, actions }} open leaving={false} kinds={new Map()} more={none} also={undefined} />
+          <FocusBar store={store} focus={focus} />
+        </>
+      )
+    )
+  }
+  const page = mount(<Focused />)
+  await page.settle()
+  expect({
+    why: page.tagged('span').find((a) => a.class === 'focus-reason-text')?.['data-tip'],
+    retry: page.said().filter((b) => b.startsWith('重试')).length,
+    hint: page.tagged('p').some((a) => a.class === 'focus-hint'),
+  }).toEqual({ why: '显存不足', retry: 1, hint: false })
+})
+
+it('a 缺 1 项 menu left open as its need is met stays closed once an undo brings the need back', async () => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const gone = picture('n1', made({ model: 'old', refs: [{ kind: 'model', name: 'SDXL' }] }))
+  const store = storeWith([gone], [], offered)
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  await page.click('缺 1 项')
+  const doc = store.state.doc
+  await page.settle(() => store.set({ doc: { ...doc, nodes: { n1: picture('n1') } } }))
+  await page.settle(() => store.set({ doc }))
+  expect(page.tagged('button').some((b) => String(b['aria-expanded']) === 'true' && b['data-tip'] === '缺少的模型和插件')).toBe(false)
+})
+
+it('the run key on several pictures that each lack a model opens what they lack in the inspector, unfolded', async () => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const store = lacking()
+  const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
+  await page.settle()
+  const { handlers } = keyHandlers({
+    store,
+    scene: { selected: new Set(['a', 'b']), solo: null },
+    setSelection: none,
+    askPrompt: none,
+  } as unknown as Parameters<typeof keyHandlers>[0])
+  await page.settle(() => handlers.run({ preventDefault: none } as unknown as KeyboardEvent))
+  const menu = page.tagged('button').some((b) => String(b['aria-expanded']) === 'true' && b['data-tip'] === '缺少的模型和插件')
+  expect({ menu, folded: store.state.inspectorFolded }).toEqual({ menu: true, folded: false })
+})
+
+it('运行于 of a model nothing here can run is greyed as 未安装, opens no chooser, and leads to the 引擎与平台', async () => {
+  const store = storeWith([picture('n1')])
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  await page.click('选择位置未安装')
+  const chooser = page.text().includes('第一次用这个模型时问一次')
+  await page.click('去引擎与平台')
+  expect({ chooser, place: store.state.place }).toEqual({ chooser: false, place: placeAt('engine') })
+})
+
+it('a video with no inputs says to wire pictures into the video', async () => {
+  const page = mount(inspector(storeWith([picture('n1', made({ output: 'video' }))]), { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  expect(page.text()).toContain('从其他图片的输出点连线到这段视频。')
+})
+
 it('folding the inspector leaves a tab on the edge, and the card’s ⚙ opens it again', async () => {
   // A model offered here, so no 缺 1 项 beside the run button takes the room of ⚙.
   const { page } = selectedCard(offered)
@@ -459,6 +532,12 @@ it.each<[string, () => Store, string, { ran: string[]; menu: boolean; chosen: st
   [
     'the ones that can run, counted on the button',
     () => storeWith([picture('a'), picture('b', made({ model: 'old', refs: [{ kind: 'model', name: 'SDXL' }] }))], [], offered),
+    '生成 1/2 张',
+    { ran: ['a'], menu: false, chosen: null, selected: [] },
+  ],
+  [
+    'the ones with a prompt, counted on the button',
+    () => storeWith([picture('a'), picture('b', made({ prompt: '' }))], [], offered),
     '生成 1/2 张',
     { ran: ['a'], menu: false, chosen: null, selected: [] },
   ],

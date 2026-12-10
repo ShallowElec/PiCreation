@@ -1,6 +1,6 @@
 import type { ProjectDocument } from '@picreation/core'
 import type { RunState } from '@picreation/kernel/shared/api'
-import { connectBlocker, IMAGE, inputEdges, OUT, PROMPT, readImage, type Socket } from '@picreation/kernel/shared/image'
+import { connectBlocker, IMAGE, inputEdges, OUT, PROMPT, promptSource, readImage, type Socket } from '@picreation/kernel/shared/image'
 import { readText, TEXT_OUT } from '@picreation/kernel/shared/text'
 import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from 'react'
 import * as act from '../../actions'
@@ -11,7 +11,7 @@ import { settle, type Awaiting } from '../awaiting'
 import type { Point, Rect } from '../camera'
 import { clearSpot } from '../geometry'
 import type { Picture } from '../layers/NodesLayer'
-import { choosePlace, lacksOf, runOrFix } from '../CardControls'
+import { askNeeds, choosePlace, runOrFix } from '../CardControls'
 import { othersOf } from '../RecipeBar'
 import { NOTHING } from './useScene'
 
@@ -105,6 +105,11 @@ export interface DraftState {
    * says so.
    */
   runPicture(id: string): void
+  /**
+   * Asks for the words picture `id`, which has none, is made from, as a new picture's 生成 does: says so, and the text it
+   * takes them from flashes, or its card does and the inspector's prompt field, unfolded, takes the keys.
+   */
+  askPrompt(id: string): void
 }
 
 /** The new picture being written, and pictures made from one recipe with several models until they are compared. */
@@ -181,12 +186,25 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     if (others.length) void runModels(id, others)
     else void act.run(store, [id])
   }
+  const askPrompt = (id: string) => {
+    const text = promptSource(store.state.doc, id)?.edge.from.node
+    toast(text ? '先在文本里写提示词' : '先输入提示词')
+    if (text !== undefined) {
+      pulse(text)
+      return
+    }
+    pulse(id)
+    store.set({
+      inspectorFolded: false,
+      foldedSections: store.state.foldedSections.filter((n) => n !== '提示词'),
+      writePrompt: id,
+    })
+  }
   const runPicture = (id: string) => {
     const state = runs.get(id)?.state
     if (state === 'queued' || state === 'running') return toast(state === 'queued' ? '已在排队' : '正在生成')
-    // The keys open no menu, so what the picture lacks is said; its run button's 缺 N 项 holds what gets each.
-    const lacking = () => toast(`缺 ${lacksOf(store.state, id)} 项：补齐后才能生成`)
-    runOrFix(store, id, { run: start }, { choose: () => choosePlace(store, id), lacking })
+    // Reached by the keys, as a card's run button stops before it: what it lacks opens in the menu its click opens.
+    runOrFix(store, id, { run: start, askPrompt }, { choose: () => choosePlace(store, id), lacking: () => askNeeds(store, id) })
   }
   // A deleted picture's picks go with it.
   useEffect(
@@ -268,5 +286,6 @@ export function useDraft({ store, runs, byId, selection, setSelection, elsewhere
     setPicks,
     runModels,
     runPicture,
+    askPrompt,
   }
 }

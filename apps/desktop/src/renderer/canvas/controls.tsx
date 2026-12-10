@@ -35,12 +35,14 @@ function useCommitOnLeave<T>(draft: T, value: T, onCommit: (v: T) => void): void
 
 /**
  * Text that grows with what is written and sends it when the user leaves it. With `onSubmit`, Enter submits (after
- * sending) and Shift+Enter starts a new line.
+ * sending) and Shift+Enter starts a new line. It takes the keys as it mounts with `autoFocus`, and each time `focus`
+ * turns true once mounted.
  */
 export function Text({
   value,
   placeholder,
   autoFocus,
+  focus,
   className,
   onCommit,
   onSubmit,
@@ -49,6 +51,7 @@ export function Text({
   value: string
   placeholder?: string
   autoFocus?: boolean
+  focus?: boolean
   className?: string
   onCommit: (v: string) => void
   onSubmit?: (v: string) => void
@@ -57,6 +60,9 @@ export function Text({
   const [draft, setDraft] = useState(value)
   const ref = useRef<HTMLTextAreaElement>(null)
   useEffect(() => setDraft(value), [value])
+  useEffect(() => {
+    if (focus) ref.current?.focus()
+  }, [focus])
   useCommitOnLeave(draft, value, onCommit)
   useEffect(() => {
     const el = ref.current

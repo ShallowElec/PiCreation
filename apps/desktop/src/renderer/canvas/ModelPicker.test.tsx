@@ -106,6 +106,7 @@ it('running a picture whose model nothing here offers opens what it lacks, thoug
   const params = { name: '海', recipe, results: [], current: 0, size: 320 }
   const store = storeOf(info, { n: { id: 'n', type: IMAGE, position: { x: 0, y: 0 }, params } })
   const went: string[] = []
-  runOrFix(store, 'n', { run: () => went.push('run') }, { choose: () => went.push('choose'), lacking: () => went.push('lacking') })
+  const actions = { run: () => went.push('run'), askPrompt: () => went.push('prompt') }
+  runOrFix(store, 'n', actions, { choose: () => went.push('choose'), lacking: () => went.push('lacking') })
   expect(went).toEqual(['lacking'])
 })

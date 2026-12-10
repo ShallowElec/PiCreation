@@ -542,6 +542,35 @@ test('a line drawn from a picture into an empty new picture’s 参 port feeds i
   }
 })
 
+test('生成 on a picture kept with a 参考 and no prompt queues nothing and asks for a prompt in the inspector', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.25, 0.3], '海')
+    await draftAt(window, [0.65, 0.3])
+    const card = window.locator('.draft-card')
+    const target = await card.locator('[data-port-in="reference"]').boundingBox()
+    if (!target) throw new Error('no 参 port on the new picture')
+    const source = node(window, '海')
+    await source.hover()
+    await source.locator('.card2d-out').hover()
+    await window.mouse.down()
+    await window.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 8 })
+    await window.mouse.up()
+    await expect(card.locator('.port2d.connected')).toHaveText(/^参/)
+    // A click on empty canvas keeps the new picture, fed as it is, unmade and selected.
+    await window.mouse.click(120, 600)
+    const kept = window.locator('.node.selected')
+    await expect(kept).toHaveCount(1)
+    await kept.locator('.card2d-run').click()
+    await expect(window.locator('.toasts p', { hasText: '先输入提示词' })).toBeVisible()
+    await expect(inspectorOf(window).getByPlaceholder('描述你想要的画面，回车生成')).toBeFocused()
+    await expect(kept).not.toHaveClass(/\b(queued|running|failed)\b/)
+  } finally {
+    await app.close()
+  }
+})
+
 test('Enter on the add panel’s first row starts a new picture whose description holds only what is typed next', async () => {
   const app = await launch()
   try {

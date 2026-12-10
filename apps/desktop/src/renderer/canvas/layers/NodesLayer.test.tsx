@@ -100,7 +100,7 @@ function layer(
       near={new Set(nodes.map((n) => n.id))}
       zoom={zoom}
       settledZoom={settledZoom}
-      actions={{ run: none, cancel: none, fix: none, review: none, select: none, edit: none }}
+      actions={{ run: none, cancel: none, fix: none, review: none, select: none, edit: none, askPrompt: none }}
       editing={editing ? 'n1' : null}
       link={null}
       picking={picking && { node: 'n1', sources: sourcesFor(store.state.doc, { node: 'n1', role: picking }, store.state.backend) }}

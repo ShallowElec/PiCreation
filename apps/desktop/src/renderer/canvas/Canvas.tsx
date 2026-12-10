@@ -150,6 +150,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     picks,
     setPicks,
     runPicture,
+    askPrompt,
   } = useDraft({
     store,
     runs,
@@ -234,7 +235,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
   // A card's run button runs as ⌘↵ does, with the models picked in its bar too, its strip reviews, its ⚙ selects it and
   // its failed steps' 编辑 opens the editor; these change with every render, the cards' actions must not, or every card
   // would draw again.
-  const targets = { run: runPicture, review: reviewing.commands.open, select: setSelection, edit: enterEdit }
+  const targets = { run: runPicture, review: reviewing.commands.open, select: setSelection, edit: enterEdit, askPrompt }
   const cardTargets = useRef(targets)
   cardTargets.current = targets
   const cardActions = useMemo<CardActions>(
@@ -244,6 +245,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       review: (id) => cardTargets.current.review([id]),
       select: (id) => cardTargets.current.select(new Set([id])),
       edit: (id) => void cardTargets.current.edit(id),
+      askPrompt: (id) => cardTargets.current.askPrompt(id),
     }),
     [actions],
   )
@@ -378,6 +380,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     setSelection,
     focus: focusKeys,
     runPicture,
+    askPrompt,
     openDepth,
     edit: enterEdit,
     variant,
@@ -802,7 +805,7 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
       </div>
       {wiresShown && <WireLabels store={store} wires={wires} tiers={tiers} select={setEdgeSelected} />}
       {toolbar}
-      {inFocus && <FocusBar focus={focus} />}
+      {inFocus && <FocusBar store={store} focus={focus} />}
       {inspected && (
         <Inspector
           store={store}
