@@ -48,12 +48,19 @@ export function ImportNotice({ store, view, report, close }: { store: Store; vie
   // Each model's line offers a way forward; a plugin's offers none.
   const offers = models.length > 0
   const [hovered, setHovered] = useState(false)
+  const notice = useRef<HTMLDivElement>(null)
+  // The line whose way forward was the last one goes from under the pointer as it is taken, so no pointer event says the
+  // pointer left: as the last offer goes, the page is asked whether the pointer is still on the notice.
+  const offered = useRef(offers)
+  useEffect(() => {
+    if (offered.current && !offers) setHovered(notice.current?.matches(':hover') ?? false)
+    offered.current = offers
+  }, [offers])
   useEffect(() => {
     if (offers || hovered) return
     const later = setTimeout(close, READ_MS)
     return () => clearTimeout(later)
   }, [offers, hovered, close])
-  const notice = useRef<HTMLDivElement>(null)
   useYielding(notice, view)
   return (
     <div
@@ -77,7 +84,9 @@ export function ImportNotice({ store, view, report, close }: { store: Store; vie
         <ul className="import-needs">
           {models.map((m) => (
             <li key={m.ref}>
-              <span className="import-need-name">{m.name}</span>
+              <span className="import-need-name" data-tip={m.name}>
+                {m.name}
+              </span>
               <Chip>{m.kind === 'lora' || m.kind === 'vae' ? NEED_KIND[m.kind] : NEED_KIND.model}</Chip>
               {asModel.has(m.ref) ? (
                 <ModelLine store={store} pictures={pictures.filter((p) => p.recipe.model === m.ref)} />
@@ -88,7 +97,9 @@ export function ImportNotice({ store, view, report, close }: { store: Store; vie
           ))}
           {plugins.map((p) => (
             <li key={p.id}>
-              <span className="import-need-name ui-mono">{p.id}</span>
+              <span className="import-need-name ui-mono" data-tip={p.id}>
+                {p.id}
+              </span>
               <Chip>{NEED_KIND.plugin}</Chip>
             </li>
           ))}

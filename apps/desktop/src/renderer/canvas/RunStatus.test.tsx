@@ -72,6 +72,7 @@ const actions = {
   review: none,
   select: none,
   edit: none,
+  askPrompt: none,
 }
 
 /** What each place says of the failure: the card's state badge says 失败 above the reason. */

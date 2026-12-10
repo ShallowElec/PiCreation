@@ -10,9 +10,8 @@ import { isPressable, isTyping } from '../keys'
 import { matchKey, type KeyBinding } from '../keymap'
 import { covered } from '../modal'
 import type { Store } from '../store'
-import { toast } from '../toast'
 import { toScreen, toWorld, zoomAt, type Point } from './camera'
-import { lacksOf, runAll } from './CardControls'
+import { askNeeds, runAll } from './CardControls'
 import { copy } from './clipboard'
 import type { BringIn } from './hooks/useBringIn'
 import { NOTHING, type Scene } from './hooks/useScene'
@@ -159,6 +158,8 @@ interface KeyTargets {
    */
   focus: { group(i: number): void; step(by: -1 | 1, start: number): void; use(): void } | null
   runPicture(id: string): void
+  /** Asks for the words picture `id`, which has none, is made from (`CardActions.askPrompt`). */
+  askPrompt(id: string): void
   openDepth(id: string): void
   /** Opens picture `id` to edit; false when no step can edit it. */
   edit(id: string): boolean
@@ -237,11 +238,12 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       },
       run: () => {
         if (solo) t.runPicture(solo)
-        // The keys open no menu, so what the first picture lacks is said, as for the one selected.
+        // As a click on 全部生成 does: what the first lacks opens in its menu, and its words are asked for.
         else
           runAll(store, [...selected], {
             select: (id) => setSelection(new Set([id])),
-            lacking: (id) => toast(`缺 ${lacksOf(store.state, id)} 项：补齐后才能生成`),
+            lacking: (id) => askNeeds(store, id),
+            prompt: (id) => t.askPrompt(id),
           })
       },
       openDepth: () => solo && t.openDepth(solo),

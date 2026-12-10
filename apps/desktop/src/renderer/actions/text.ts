@@ -1,6 +1,6 @@
 /** Texts on the canvas: descriptions written once, which pictures take at their 文本 port. */
 import { cardRects, nodeRect, PROMPT, readImage } from '@picreation/kernel/shared/image'
-import { nextTextName, TEXT, TEXT_BOX, TEXT_OUT, type TextParams } from '@picreation/kernel/shared/text'
+import { nextTextName, readText, TEXT, TEXT_BOX, TEXT_OUT, type TextParams } from '@picreation/kernel/shared/text'
 import { clearSpot } from '../canvas/geometry'
 import type { Store } from '../store'
 import { createdId, latestPrompt, send } from './commands'
@@ -31,4 +31,16 @@ export async function textFor(store: Store, id: string): Promise<string | null> 
   return outcome.ok ? ((outcome.result as { ids: string[] }).ids[0] ?? null) : null
 }
 
-export const setText = (id: string, text: string) => send('node.setParams', { id, params: { text } })
+/** The words each text was last sent with, until the page's copy of the document shows them, as `sentPrompts` keeps. */
+const sentTexts = new Map<string, string>()
+
+/** Text `id`'s words as last written: a run that takes them, asked for as its field is left, reads them from here. */
+export const latestText = (store: Store, id: string): string => sentTexts.get(id) ?? readText(store.state.doc.nodes[id])?.text ?? ''
+
+export async function setText(store: Store, id: string, text: string): Promise<void> {
+  sentTexts.set(id, text)
+  await send('node.setParams', { id, params: { text } })
+  void store.caughtUp().then(() => {
+    if (sentTexts.get(id) === text) sentTexts.delete(id)
+  })
+}

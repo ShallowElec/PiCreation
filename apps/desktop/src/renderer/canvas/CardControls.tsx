@@ -12,6 +12,7 @@ import {
   money,
   placeOf,
   placesOf,
+  promptSource,
   readImage,
   runnableModels,
   stillOf,
@@ -22,7 +23,7 @@ import {
 } from '@picreation/kernel/shared/image'
 import { readiness } from '@picreation/kernel/shared/readiness'
 import { readText } from '@picreation/kernel/shared/text'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import * as act from '../actions'
 import type { ModelPick, RecipeEdit } from '../actions'
 import { api } from '../bridge'
@@ -46,7 +47,7 @@ import { modelTitle, tierName } from '../labels'
 import { placeAt } from '../places/places'
 import { useKeyOf } from '../registry'
 import { useProjectSpent, useStore, type State, type Store } from '../store'
-import { BLOCKED, blockedTip, Stat } from '../ui/labels'
+import { BLOCKED, blockedTip, Stat, Unavailable } from '../ui/labels'
 import { Chip, Text } from './controls'
 import { useCheck, useEstimate } from './hooks/useCheck'
 import type { NodeActions } from './ImageNode'
@@ -69,12 +70,13 @@ import { RunStatus } from './RunStatus'
 
 /**
  * What a card does that the canvas knows how: run a picture as its run button does, review its results, select it
- * alone, and open it in the editor.
+ * alone, open it in the editor, and ask for the words a picture with none is made from, as a draft does.
  */
 export interface CardActions extends NodeActions {
   review(id: string): void
   select(id: string): void
   edit(id: string): void
+  askPrompt(id: string): void
 }
 
 /**
@@ -184,7 +186,7 @@ function lacking(state: Reads, recipe: Recipe, made: Provenance | undefined): nu
 }
 
 /** How many files and plugins picture `id`'s recipe lacks to run here (`lacking`); 0 for an imported picture. */
-export function lacksOf(state: State, id: string): number {
+function lacksOf(state: State, id: string): number {
   const p = readImage(state.doc.nodes[id])
   return p?.recipe ? lacking(state, p.recipe, p.results[p.current]?.made?.provenance) : 0
 }
@@ -197,29 +199,65 @@ export function recipeStop(state: Reads, recipe: Recipe, made?: Provenance): Pla
   return runBlocker(state.backend, recipe.model) || (lacking(state, recipe, made) ? 'lacking' : null)
 }
 
-/** What keeps picture `id` from running here (`recipeStop`); null when nothing does or it has no recipe. */
-function stopOf(state: State, id: string): PlaceBlocker | 'lacking' | null {
-  const p = readImage(state.doc.nodes[id])
-  return p?.recipe ? recipeStop(state, p.recipe, p.results[p.current]?.made?.provenance) : null
+/**
+ * Whether picture `id` has no words to be made from: its prompt, or the text it takes them from, as last written
+ * (`latestPrompt`, `latestText`: a field left a moment ago has sent them but the document may not show them yet), is
+ * blank. The kernel refuses such a run (`runBlocker` of the document), so it is stopped before it is queued to fail.
+ */
+function wordless(store: Store, id: string): boolean {
+  const source = promptSource(store.state.doc, id)
+  return !(source ? act.latestText(store, source.edge.from.node) : act.latestPrompt(store, id)).trim()
+}
+
+/** What keeps a picture from running here: where it runs, what it lacks, or that it has no words to be made from. */
+type Stop = PlaceBlocker | 'lacking' | 'prompt'
+
+/**
+ * What keeps picture `id` from running here (`recipeStop`), then whether it has no words (`wordless`), which its run
+ * button does not show as a stop, so a click on it asks for them; null when nothing does or it has no recipe.
+ */
+function stopOf(store: Store, id: string): Stop | null {
+  const p = readImage(store.state.doc.nodes[id])
+  if (!p?.recipe) return null
+  return recipeStop(store.state, p.recipe, p.results[p.current]?.made?.provenance) ?? (wordless(store, id) ? 'prompt' : null)
+}
+
+/** How a stop is fixed where it shows: the 运行于 chooser opened, the 缺 N 项 menu opened, the words asked for. */
+interface Fix {
+  choose(): void
+  lacking(): void
+  prompt(): void
 }
 
 /**
  * Goes to what fixes `stop`: where it runs to the 运行于 chooser, which `choose` opens, or the settings of the platform
- * or engine; what it lacks to its 缺 N 项 menu, which `lacking` opens.
+ * or engine; what it lacks to its 缺 N 项 menu, which `lacking` opens; no words to where they are written (`prompt`).
  */
-function openFix(store: Store, stop: PlaceBlocker | 'lacking', fix: { choose(): void; lacking(): void }): void {
+function openFix(store: Store, stop: Stop, fix: Fix): void {
   if (stop === 'lacking') fix.lacking()
-  else if (stop.fix === 'choose') fix.choose()
+  else if (stop === 'prompt') fix.prompt()
+  else openPlaceFix(store, stop, fix.choose)
+}
+
+/** Goes to what fixes where a run goes: the 运行于 chooser, which `choose` opens, or the settings of the platform or engine. */
+function openPlaceFix(store: Store, stop: PlaceBlocker, choose: () => void): void {
+  if (stop.fix === 'choose') choose()
   else store.set({ place: placeAt('engine', stop.plugin) })
 }
 
 /**
  * What every way a card runs its picture does, its run button, Enter in its prompt and 重试 alike: it runs, or, while
- * something keeps the picture from running, goes to what fixes that (`openFix`) and never starts a run.
+ * something keeps the picture from running, goes to what fixes that (`openFix`) and never starts a run. A picture with
+ * no words is asked for them (`askPrompt`) as a new picture is, so nothing is queued to fail.
  */
-export function runOrFix(store: Store, id: string, actions: Pick<CardActions, 'run'>, fix: { choose(): void; lacking(): void }): void {
-  const stop = stopOf(store.state, id)
-  if (stop) openFix(store, stop, fix)
+export function runOrFix(
+  store: Store,
+  id: string,
+  actions: Pick<CardActions, 'run' | 'askPrompt'>,
+  fix: { choose(): void; lacking(): void },
+): void {
+  const stop = stopOf(store, id)
+  if (stop) openFix(store, stop, { ...fix, prompt: () => actions.askPrompt(id) })
   else actions.run(id)
 }
 
@@ -227,25 +265,29 @@ export function runOrFix(store: Store, id: string, actions: Pick<CardActions, 'r
  * Of pictures `ids`, those a run starts and those something keeps from running here, in order; an imported picture,
  * with nothing to make, is in neither.
  */
-function runnableOf(state: State, ids: readonly string[]): { runnable: string[]; blocked: string[] } {
-  const made = ids.filter((id) => readImage(state.doc.nodes[id])?.recipe)
-  const blocked = made.filter((id) => stopOf(state, id))
+function runnableOf(store: Store, ids: readonly string[]): { runnable: string[]; blocked: string[] } {
+  const made = ids.filter((id) => readImage(store.state.doc.nodes[id])?.recipe)
+  const blocked = made.filter((id) => stopOf(store, id))
   return { runnable: made.filter((id) => !blocked.includes(id)), blocked }
 }
 
 /**
  * Runs those of pictures `ids` that can run, and only those: the kernel would refuse the others anyway, each as a
  * failed run. With none that can, it goes to the first one's fix as its own run button does, selecting it (`select`)
- * where that is its 运行于 chooser, which only the inspector of one picture holds.
+ * where that is its 运行于 chooser, which only the inspector of one picture holds, or its words (`prompt`).
  */
-export function runAll(store: Store, ids: readonly string[], fix: { select(id: string): void; lacking(id: string): void }): void {
-  const { runnable, blocked } = runnableOf(store.state, ids)
+export function runAll(
+  store: Store,
+  ids: readonly string[],
+  fix: { select(id: string): void; lacking(id: string): void; prompt(id: string): void },
+): void {
+  const { runnable, blocked } = runnableOf(store, ids)
   if (runnable.length) {
     void act.run(store, runnable)
     return
   }
   const first = blocked[0]
-  const stop = first === undefined ? null : stopOf(store.state, first)
+  const stop = first === undefined ? null : stopOf(store, first)
   if (first === undefined || !stop) return
   openFix(store, stop, {
     choose: () => {
@@ -253,7 +295,41 @@ export function runAll(store: Store, ids: readonly string[], fix: { select(id: s
       choosePlace(store, first)
     },
     lacking: () => fix.lacking(first),
+    prompt: () => {
+      fix.select(first)
+      fix.prompt(first)
+    },
   })
+}
+
+/**
+ * Opens the 缺 N 项 menu of picture `id`'s run button, as the run key asks where a click on it would: on whichever of its
+ * run buttons shows (`useNeeding`). The inspector unfolds, as for 运行于, since its foot holds the button while the card
+ * is drawn smaller, and the one of several pictures selected.
+ */
+export function askNeeds(store: Store, id: string): void {
+  store.set({ inspectorFolded: false, needsAsked: id })
+}
+
+/**
+ * Whether the 缺 N 项 menu of the run button of pictures `ids` (one, or several selected) is open, and how to open or
+ * close it. `holds` says this is the run button the selection shows, which alone opens as the run key asks
+ * (`askNeeds`); every one hears the ask, so none is left over for a button shown later. The menu closes once nothing
+ * lacks, so undoing what met the last need does not open it again by itself.
+ */
+export function useNeeding(store: Store, ids: readonly string[], holds: boolean): readonly [boolean, (open: boolean) => void] {
+  const [open, setOpen] = useState(false)
+  const asked = useStore(store, (s) => s.needsAsked !== null && ids.includes(s.needsAsked))
+  const lacks = useStore(store, (s) => open && ids.some((id) => lacksOf(s, id) > 0))
+  useEffect(() => {
+    if (!asked) return
+    store.set({ needsAsked: null })
+    if (holds) setOpen(true)
+  }, [asked, holds, store])
+  useEffect(() => {
+    if (open && !lacks) setOpen(false)
+  }, [open, lacks])
+  return [lacks, setOpen]
 }
 
 /** The name of picture `id`'s model as the 模型库 shows it, for a message that sends the person there. */
@@ -262,12 +338,32 @@ export const modelNameOf = (state: State, id: string): string | undefined => {
   return recipe ? modelTitle(state.backend, state.models.models, recipe) : undefined
 }
 
-/** The prompt of the one picture selected, to edit: Enter makes it, Shift+Enter breaks the line, Esc leaves the field. */
-export function PromptField({ store, id, recipe, run }: { store: Store; id: string; recipe: Recipe; run?: () => void }) {
+/**
+ * The prompt of the one picture selected, to edit: Enter makes it, Shift+Enter breaks the line, Esc leaves the field.
+ * With `asked`, the inspector's, it takes the keys as a run with no prompt asks (`writePrompt`).
+ */
+export function PromptField({
+  store,
+  id,
+  recipe,
+  run,
+  asked,
+}: {
+  store: Store
+  id: string
+  recipe: Recipe
+  run?: () => void
+  asked?: boolean
+}) {
+  const asking = useStore(store, (s) => !!asked && s.writePrompt === id)
+  useEffect(() => {
+    if (asking) store.set({ writePrompt: null })
+  }, [asking, store])
   return (
     <Text
       className="card2d-field"
       value={recipe.prompt}
+      focus={asking}
       placeholder="描述你想要的画面，回车生成"
       onCommit={(prompt) => void act.setRecipe(store, id, { prompt })}
       onSubmit={(prompt) => void act.setRecipe(store, id, { prompt }).then(run)}
@@ -441,6 +537,30 @@ export function PlaceChip({
 }
 
 /**
+ * Whether `model` has a place to run: one is chosen, or a backend offers it. With none, its 运行于 has nothing to choose
+ * from, which a card shows by leaving the chip out and the inspector by NoPlace.
+ */
+export const hasPlace = (backend: BackendInfo, model: string): boolean =>
+  placeOf(backend, model) !== undefined || placesOf(backend, model).length > 0
+
+/**
+ * The inspector's 运行于 of a model that has no place to run (`hasPlace`): greyed where its chip would be, as 未安装,
+ * beside the one way to a place, 去引擎与平台, as the 缺 N 项 menu offers it; a chooser with nothing in it never opens.
+ */
+export function NoPlace({ store }: { store: Store }) {
+  return (
+    <span className="need-ways">
+      <Unavailable look="chip" reason="uninstalled" why="没有能运行这个模型的引擎或平台">
+        <Value icon={<Monitor />}>选择位置</Value>
+      </Unavailable>
+      <button className="link" onClick={() => store.set({ place: placeAt('engine') })}>
+        去引擎与平台
+      </button>
+    </span>
+  )
+}
+
+/**
  * ⚙ of picture `id`'s card: opens its settings in the inspector, selecting it alone first (`solo` says it is), and
  * folds them again, pressed while they show. A page that may not edit reads them there too, so it is never locked.
  */
@@ -499,7 +619,7 @@ export function ControlRow({
   const { set } = edit
   const video = recipe.output === 'video'
   const unit = video ? '段' : '张'
-  const placed = placeOf(backend, recipe.model) !== undefined || placesOf(backend, recipe.model).length > 0
+  const placed = hasPlace(backend, recipe.model)
   const tiered = !!model && model.tiers.length > 1
   const shared = (
     <span className="card2d-shared">
@@ -645,19 +765,23 @@ export function SoloControls({
 
 /**
  * What keeps picture `id`'s recipe from running, else what running it takes and costs with its own model and `others`:
- * where it runs, the files and plugins it lacks, or a backend's refusal. Its readiness is worked out here and its run
- * checked with the backends, so only what is mounted for the selection reads them.
+ * where it runs, the files and plugins it lacks, or a backend's refusal, as 「无法生成：why」. Its readiness is worked
+ * out here and its run checked with the backends, so only what is mounted for the selection reads them. A picture with
+ * no words is refused by the backends too, but is no refusal here: its run button asks for them (`runOrFix`).
  */
 function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance | undefined, others: ModelPick[]) {
   const backend = useStore(store, (s) => s.backend)
   const check = useCheck(store, id, others)
   const blocked = runBlocker(backend, recipe.model)
   const lacks = useLacks(store, recipe, made)
+  const silent = useStore(store, () => wordless(store, id))
   const needs = blocked ? null : lacks
-  const refusal = check?.find((c) => !c.result.ok)?.result.reason
+  const why = silent ? undefined : check?.find((c) => !c.result.ok)?.result.reason
+  const refusal = why === undefined ? undefined : `无法生成：${why}`
   // Until the backends answer there is no estimate at all: a part of one, the cost a place is known to charge without
   // the time its check tells, would read as the whole.
-  return { blocked, needs, refusal, estimated: blocked || needs || refusal || !check ? null : checked(check, recipe.count) }
+  const estimated = blocked || needs || silent || refusal || !check ? null : checked(check, recipe.count)
+  return { blocked, needs, refusal, estimated }
 }
 
 /** The files and plugins `recipe` lacks to run here (`readiness`), with the fill that takes those offered; null for none. */
@@ -729,7 +853,7 @@ export function RunSummary({
         <button
           className="card2d-warn"
           data-tip={blocked.reason}
-          onClick={() => openFix(store, blocked, { choose: () => choosePlace(store, id), lacking: () => needing[1](true) })}
+          onClick={() => openPlaceFix(store, blocked, () => choosePlace(store, id))}
         >
           {blocked.label}
         </button>
@@ -796,13 +920,13 @@ export function useLacking(store: Store, pictures: { id: string; recipe: Recipe;
  * or plugin once, whose way forward is taken in every picture that lacks it. Only those that can run here are run, which the
  * button counts (生成 M/N 张, 段 or 项); with none that can, it is greyed and goes to the first one's fix (`runAll`).
  */
-export function RunAll({ store, ids, select }: { store: Store; ids: string[]; select(id: string): void }) {
+export function RunAll({ store, ids, actions }: { store: Store; ids: string[]; actions: Pick<CardActions, 'select' | 'askPrompt'> }) {
   const doc = useStore(store, (s) => s.doc)
   const backend = useStore(store, (s) => s.backend)
   // `runnableOf` reads the store as it is; the reads above draw the button again as what it reads changes.
-  const { runnable, blocked } = runnableOf(store.state, ids)
+  const { runnable, blocked } = runnableOf(store, ids)
   const estimated = useEstimate(store, runnable)
-  const needing = useState(false)
+  const needing = useNeeding(store, ids, true)
   const key = useKeyOf(store)
   const { lacking, fills } = useLacking(
     store,
@@ -820,12 +944,14 @@ export function RunAll({ store, ids, select }: { store: Store; ids: string[]; se
   const label = runnable.length && blocked.length ? `生成 ${runnable.length}/${runnable.length + blocked.length} ${unit}` : '全部生成'
   // With none that can run, the tip says what keeps the first from running, which a click goes to fix.
   const first = runnable.length ? undefined : blocked[0]
-  const stop = first === undefined ? null : stopOf(store.state, first)
+  const stop = first === undefined ? null : stopOf(store, first)
   const tip =
     first !== undefined && stop
       ? stop === 'lacking'
         ? `缺 ${lacksOf(store.state, first)} 项：补齐后才能生成`
-        : stop.reason
+        : stop === 'prompt'
+          ? '先输入提示词'
+          : stop.reason
       : `${label}${blocked.length ? `，跳过 ${blocked.length} ${unit}无法生成的` : ''} ${key('run')}`
   return (
     <>
@@ -847,7 +973,7 @@ export function RunAll({ store, ids, select }: { store: Store; ids: string[]; se
           className="card2d-run"
           aria-description={tip}
           data-tip={tip}
-          onClick={() => runAll(store, ids, { select, lacking: () => needing[1](true) })}
+          onClick={() => runAll(store, ids, { select: actions.select, lacking: () => needing[1](true), prompt: actions.askPrompt })}
         >
           <Generate />
           <span className="card2d-value">{label}</span>

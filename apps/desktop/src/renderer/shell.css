@@ -4920,7 +4920,7 @@ input.island-name {
   list-style: none;
 }
 
-/* One line each: the name takes what the kind and the action leave, cut short rather than wrapped. */
+/* One row each: the name takes what the kind and the action leave, in two lines at most, its tip saying it whole. */
 .import-needs li {
   display: flex;
   align-items: center;
@@ -4931,9 +4931,11 @@ input.island-name {
 .import-need-name {
   flex: 1;
   min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 /* ---- frames: an area behind the nodes it groups, edged by one crisp line, as a card is (design §1.5) ---- */

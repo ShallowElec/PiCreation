@@ -458,7 +458,7 @@ async function lacksOpen(store: Store) {
       pulse={null}
       dimmed={false}
       agent={false}
-      actions={{ run: none, cancel: none, fix: none, review: none, select: none, edit: none }}
+      actions={{ run: none, cancel: none, fix: none, review: none, select: none, edit: none, askPrompt: none }}
     />,
   )
   await page.settle()
@@ -517,6 +517,18 @@ it('a picture whose model is missing where no model can run greys 换成默认�
     sent: [],
     place: placeAt('engine'),
   })
+})
+
+it.each<[string, string[], boolean]>([
+  ['换成默认模型', [], true],
+  ['去引擎与平台', [], false],
+  ['改到 机房 运行', ['gpu'], true],
+])('%s in a card’s 缺 1 项 menu closes the menu as it acts', async (way, engines, ready) => {
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  vi.spyOn(api, 'runOn').mockResolvedValue(undefined)
+  const { page } = await heldRemotely(engines, undefined, ready)
+  await page.click(way)
+  expect(page.tagged('button').some((b) => String(b['aria-expanded']) === 'true')).toBe(false)
 })
 
 /**

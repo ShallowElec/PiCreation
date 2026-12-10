@@ -69,7 +69,7 @@ const storeWith = (node = picture(), runs: RunState[] = [], scopes: Scope[] = ['
   )
 
 /** What the canvas does when a card asks it to run, cancel, fix or review a picture. */
-const actions = { run: vi.fn(), cancel: vi.fn(), fix: vi.fn(), review: vi.fn(), select: vi.fn(), edit: vi.fn() }
+const actions = { run: vi.fn(), cancel: vi.fn(), fix: vi.fn(), review: vi.fn(), select: vi.fn(), edit: vi.fn(), askPrompt: vi.fn() }
 
 const card = (store: Store, props: Partial<ComponentProps<typeof PictureCard>> = {}) => (
   <PictureCard
@@ -432,6 +432,32 @@ it.each<[string, RunState[], Partial<ComponentProps<typeof PictureCard>>, () => 
   expect({ menu: menu?.['data-tip'], ran: actions.run.mock.calls }).toEqual({ menu: '缺少的模型和插件', ran: [] })
 })
 
+it.each<[string, () => (page: ReturnType<typeof mount>) => Promise<unknown>]>([
+  ['its run button', () => (page) => page.fire('click', 'card2d-run')],
+  ['Enter in its prompt', () => (page) => page.press('描述你想要的画面，回车生成', 'Enter')],
+])('a picture with no prompt asks for one from %s and queues no run', async (_, how) => {
+  actions.run.mockClear()
+  actions.askPrompt.mockClear()
+  const page = mount(soloCard(storeWith(picture({ recipe: { ...recipe, prompt: ' ' } }))))
+  await page.settle()
+  await how()(page)
+  await page.settle()
+  expect({ asked: actions.askPrompt.mock.calls, ran: actions.run.mock.calls }).toEqual({ asked: [['n1']], ran: [] })
+})
+
+it.each<[string, string, { warned: boolean; tip: string }]>([
+  ['with no prompt is no refusal: it asks for one once pressed', ' ', { warned: false, tip: '重新生成' }],
+  ['a backend refuses says 无法生成, and why in its tip', '海边的灯塔', { warned: true, tip: '无法生成：输入「海」还没有图片' }],
+])('the run button of a picture %s', async (_, prompt, said) => {
+  vi.useFakeTimers()
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: false, reason: '输入「海」还没有图片' })
+  const page = mount(soloCard(storeWith(picture({ recipe: { ...recipe, prompt } }))))
+  await page.settle(() => vi.advanceTimersByTime(400))
+  vi.useRealTimers()
+  const run = page.tagged('button').find((a) => a.class === 'card2d-run')
+  expect({ warned: page.text().includes('无法生成'), tip: String(run?.['data-tip']).split(' ')[0] }).toEqual(said)
+})
+
 it.each<[string, RunState[], boolean]>([
   ['not made yet shows its empty picture', [], true],
   ['waiting shows its place in the queue there instead', [{ node: 'n1', state: 'queued' }], false],
@@ -695,6 +721,32 @@ it('a text’s card shows its words, and sends what is written in it once the ca
     shown: true,
     sent: { command: 'node.setParams', args: { id: 't1', params: { text: '雨中灯塔' } } },
   })
+})
+
+it('a picture runs on the words just written in the text it takes them from, before the document shows them', async () => {
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  actions.run.mockClear()
+  actions.askPrompt.mockClear()
+  const store = storeWith()
+  store.set({
+    doc: {
+      nodes: { n1: picture(), t2: { ...words, id: 't2', params: { name: '文本 2', text: '' } } },
+      edges: { e2: { id: 'e2', from: { node: 't2', port: 'text' }, to: { node: 'n1', port: 'prompt' } } },
+    },
+  })
+  const both = (writing: boolean) => (
+    <>
+      <TextCard store={store} id="t2" rect={{ x: -400, y: 0, w: 320, h: 160 }} tier="full" selected={writing} feeds dimmed={false} />
+      {soloCard(store, { wired: 'prompt:e2' })}
+    </>
+  )
+  const page = mount(both(true))
+  await page.settle()
+  await page.type('写一段提示词，连到图片的文本插口', '雨中灯塔')
+  await page.settle(() => page.show(both(false)))
+  await page.fire('click', 'card2d-run')
+  await page.settle()
+  expect({ ran: actions.run.mock.calls, asked: actions.askPrompt.mock.calls }).toEqual({ ran: [['n1']], asked: [] })
 })
 
 it.each(['compact', 'block'] as const)('a text’s card too far to read, at %s, shows what it is in place of its words', async (tier) => {

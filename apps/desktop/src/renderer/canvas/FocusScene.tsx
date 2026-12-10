@@ -6,7 +6,7 @@
  */
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type { ProjectDocument } from '@picreation/core'
-import { assetUrl, thumbUrl, type Contribution } from '@picreation/kernel/shared/api'
+import { assetUrl, thumbUrl, type Contribution, type RunState } from '@picreation/kernel/shared/api'
 import { currentResult, freshness, inputEdges, readImage, roleName, shownResult, stepChain, stillOf } from '@picreation/kernel/shared/image'
 import { roleHue } from '@picreation/kernel/shared/roles'
 import { readText } from '@picreation/kernel/shared/text'
@@ -20,7 +20,7 @@ import { holds, useStore, type Store } from '../store'
 import * as icon from '../icons'
 import { CountBadge } from '../ui/labels'
 import type { Rect } from './camera'
-import { CancelRun, choosePlace, RunGo, runOrFix, type CardActions } from './CardControls'
+import { CancelRun, choosePlace, RunGo, runOrFix, useNeeding, type CardActions } from './CardControls'
 import { DiffChips } from './DiffChips'
 import type { StepKinds } from './EditLayer'
 import { Clip } from './ImageNode'
@@ -100,6 +100,11 @@ export function useFocusView({
   useEffect(() => {
     if (!shown) setChosen({ id: '', key: null })
   }, [shown])
+  // A run with no prompt asks for it in the picture's own inspector (`writePrompt`), which a card chosen stands in for.
+  const asking = useStore(store, (s) => id !== null && s.writePrompt === id)
+  useEffect(() => {
+    if (asking) setChosen({ id: '', key: null })
+  }, [asking])
   const groups = useMemo(() => (id ? focusGroups(doc, id, cards) : []), [doc, id, cards])
   // `rect` is a new object on every render of the canvas; its values are what count.
   const placed = rect !== null
@@ -164,41 +169,69 @@ export function focusKeysOf(focus: FocusView, { mayEdit, edit }: { mayEdit: bool
  * The run button of picture `id` in its focus view, under the picture as on its card, and the only one of the view: the
  * inspector's foot says only what a run takes. In its place, a run that waits or is under way is cancelled by a button
  * that says so, as the view has the room. A run that waits on where it runs opens the inspector's 运行于 chooser, as the
- * inspector's own button did; one that lacks a file or plugin opens its 缺 N 项 menu.
+ * inspector's own button did; one that lacks a file or plugin opens its 缺 N 项 menu, as the run key does while the view
+ * is `open`. A failed run says why above it (FocusFailed).
  */
 function FocusRun({
   store,
   doc,
   id,
+  open,
   actions,
   also,
 }: {
   store: Store
   doc: ProjectDocument
   id: string
+  open: boolean
   actions: CardActions
   also: ModelPick[] | undefined
 }) {
   const run = useStore(store, (s) => s.runs.get(id))
   const mayRun = useStore(store, (s) => holds(s, 'run'))
   const backend = useStore(store, (s) => s.backend)
-  const needing = useState(false)
+  const needing = useNeeding(store, [id], open)
   const p = readImage(doc.nodes[id])
-  if (!p?.recipe || !mayRun) return null
+  const failed = run?.state === 'failed' && <FocusFailed id={id} run={run} mayRun={mayRun} />
+  if (!p?.recipe || !mayRun) return failed || null
   if (run?.state === 'running' || run?.state === 'queued') return <CancelRun id={id} run={run} actions={actions} worded />
   const roles = inputEdges(doc, id).map((e) => e.role)
   return (
-    <RunGo
-      store={store}
-      id={id}
-      recipe={p.recipe}
-      made={p.results[p.current]?.made?.provenance}
-      run={run}
-      freshness={freshness(doc, id)}
-      others={othersOf(also, p.recipe, backend, roles)}
-      go={() => runOrFix(store, id, actions, { choose: () => choosePlace(store, id), lacking: () => needing[1](true) })}
-      needing={needing}
-    />
+    <>
+      {failed}
+      <RunGo
+        store={store}
+        id={id}
+        recipe={p.recipe}
+        made={p.results[p.current]?.made?.provenance}
+        run={run}
+        freshness={freshness(doc, id)}
+        others={othersOf(also, p.recipe, backend, roles)}
+        go={() => runOrFix(store, id, actions, { choose: () => choosePlace(store, id), lacking: () => needing[1](true) })}
+        needing={needing}
+      />
+    </>
+  )
+}
+
+/**
+ * Why picture `id`'s run failed, in one line under its picture in the focus view, the whole of it in the tip; the
+ * inspector's 状态 says it at length. A failed generation's 重试 is the run button under it (runLabel); a failure of the
+ * edit steps is retried here, by running the steps alone, on a page that may run.
+ */
+function FocusFailed({ id, run, mayRun }: { id: string; run: Extract<RunState, { state: 'failed' }>; mayRun: boolean }) {
+  return (
+    <span className="focus-reason">
+      <icon.Alert />
+      <span className="focus-reason-text" data-tip={run.message}>
+        {run.message}
+      </span>
+      {run.kind === 'steps' && mayRun && (
+        <button className="chip" onClick={() => void act.runSteps(id)}>
+          重试
+        </button>
+      )}
+    </span>
   )
 }
 
@@ -400,7 +433,7 @@ export const FocusScene = memo(function FocusScene({
           {seed !== undefined && <span className="focus-value">种子 {seed}</span>}
         </span>
         <div className="focus-run">
-          <FocusRun store={store} doc={doc} id={id} actions={actions} also={also} />
+          <FocusRun store={store} doc={doc} id={id} open={open} actions={actions} also={also} />
         </div>
         {!choice && open && ring('main')}
       </div>
@@ -467,14 +500,16 @@ export const FocusScene = memo(function FocusScene({
 
 /**
  * The bar along the bottom of the focus view: a group per button, its key, its name and how many it holds; over it,
- * while every group is empty, what fills them.
+ * while every group is empty, what fills them, in one sentence. Not after a failed run, whose reason under the picture
+ * is what to read then.
  */
-export function FocusBar({ focus }: { focus: FocusView }) {
+export function FocusBar({ store, focus }: { store: Store; focus: FocusView }) {
   const { groups, choice, choose } = focus
+  const failed = useStore(store, (s) => s.runs.get(focus.id)?.state === 'failed')
   return (
     <nav className="focus-groups cluster" aria-label="聚焦分组">
-      {groups.every((g) => !g.cards.length) && (
-        <p className="focus-hint">把别的图连到这张图上，它们会排在左边；再生成一次，旧的结果排在后面；按 E 加编辑步骤，它们排在下面。</p>
+      {!failed && groups.every((g) => !g.cards.length) && (
+        <p className="focus-hint">把别的图连进来、再生成一次或按 E 加编辑步骤，它们会排在这张图周围。</p>
       )}
       {groups.map((g, i) => (
         <button
