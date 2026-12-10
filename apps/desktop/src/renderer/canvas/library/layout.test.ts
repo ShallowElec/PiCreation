@@ -18,6 +18,8 @@ const project = (dir: string, extra: Partial<ProjectSummary> = {}): ProjectSumma
 })
 
 const middle = (r: { x: number; y: number; w: number; h: number }) => ({ x: r.x + r.w / 2, y: r.y + r.h / 2 })
+/** The middle of an island's bottom edge, which its name hangs under. */
+const foot = (r: { x: number; y: number; w: number; h: number }) => ({ x: r.x + r.w / 2, y: r.y + r.h })
 
 describe('islandsOf', () => {
   it('places the current project at the origin and the others by last opened', () => {
@@ -35,10 +37,18 @@ describe('islandsOf', () => {
     // Its island has the shape of the box round its pictures.
     expect(open!.rect.w / open!.rect.h).toBeCloseTo(800 / 1600)
     expect(others.map((i) => i.project.dir)).toEqual(['/opened-first', '/opened-second', '/never-opened-new', '/never-opened-old'])
-    const distances = others.map((i) => Math.hypot(middle(i.rect).x, middle(i.rect).y))
+    const home = foot(open!.rect)
+    const distances = others.map((i) => Math.hypot(foot(i.rect).x - home.x, foot(i.rect).y - home.y))
     expect(distances).toEqual([...distances].sort((a, b) => a - b))
     // No two islands share a place.
-    expect(new Set(others.map((i) => `${middle(i.rect).x},${middle(i.rect).y}`)).size).toBe(others.length)
+    expect(new Set(others.map((i) => `${foot(i.rect).x},${foot(i.rect).y}`)).size).toBe(others.length)
+  })
+
+  it('stands a 4:3 island, a square one and the new project’s tile beside them on one line, so their names line up', () => {
+    const current = project('/open', { open: true, bounds: { x: 0, y: 0, w: 1200, h: 900 } })
+    const islands = islandsOf([project('/square', { bounds: { x: 0, y: 0, w: 400, h: 400 } })], current)
+    const feet = [...islands.map((i) => i.rect), spareIsland(islands)].map((r) => foot(r).y)
+    expect([feet.length, new Set(feet).size]).toEqual([3, 1])
   })
 })
 

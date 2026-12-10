@@ -43,13 +43,22 @@ export function lodOf(screenWidth: number, held = false): Lod {
  */
 export type Tier = 'full' | 'compact' | 'block' | 'dot'
 
-/** The on-screen width, in CSS pixels, from which a card is drawn at each tier, largest first. */
-const TIER_FROM: readonly (readonly [Tier, number])[] = [
-  ['full', 220],
+/**
+ * The on-screen width, in CSS pixels, from which a card is drawn at each tier, largest first. A card's own width picks
+ * whether it shows its text at all, as a block or a dot cannot; whether that text is drawn in full or compact follows
+ * the zoom alone, as a card of REFERENCE world px would be drawn, so one zoom draws every card's title at one size.
+ */
+const SIZE_FROM: readonly (readonly [Tier, number])[] = [
   ['compact', 110],
   ['block', 36],
   ['dot', 0],
 ]
+const TEXT_FROM: readonly (readonly [Tier, number])[] = [
+  ['full', 220],
+  ['compact', 0],
+]
+/** World px of the card the zoom picks the text tier for: a square picture's width. */
+const REFERENCE = 320
 
 /**
  * How far past a bound, as a share of it, a card's width must go before the card leaves the tier it is in, so a zoom
@@ -57,19 +66,24 @@ const TIER_FROM: readonly (readonly [Tier, number])[] = [
  */
 const SLACK = 0.1
 
+/** The tier of `bounds` that `width` falls in, having been at `previous`, which it keeps until SLACK past its bounds. */
+function band(bounds: readonly (readonly [Tier, number])[], width: number, previous: Tier | undefined): Tier {
+  const at = bounds.findIndex(([tier]) => tier === previous)
+  const from = bounds[at]?.[1] ?? Infinity
+  const upTo = bounds[at - 1]?.[1] ?? Infinity
+  return previous !== undefined && width >= from * (1 - SLACK) && width < upTo * (1 + SLACK)
+    ? previous
+    : (bounds.find(([, least]) => width >= least)?.[0] ?? 'dot')
+}
+
 /**
- * The tier a card `screenWidth` CSS pixels wide is drawn at, having been at `previous`. A `held` card (selected, being
- * dragged, or the target of a line or file being dropped) is being worked on, so it never drops below `compact`.
+ * The tier a card `screenWidth` CSS pixels wide is drawn at, having been at `previous`, while the zoom draws text at
+ * tier `text`. A `held` card (selected, being dragged, or the target of a line or file being dropped) is being worked
+ * on, so it never drops below `compact`.
  */
-export function tierOf(screenWidth: number, previous?: Tier, held = false): Tier {
-  const at = TIER_FROM.findIndex(([tier]) => tier === previous)
-  const from = TIER_FROM[at]?.[1] ?? Infinity
-  const upTo = TIER_FROM[at - 1]?.[1] ?? Infinity
-  const tier =
-    previous !== undefined && screenWidth >= from * (1 - SLACK) && screenWidth < upTo * (1 + SLACK)
-      ? previous
-      : (TIER_FROM.find(([, least]) => screenWidth >= least)?.[0] ?? 'dot')
-  return held && (tier === 'block' || tier === 'dot') ? 'compact' : tier
+export function tierOf(screenWidth: number, text: Tier, previous?: Tier, held = false): Tier {
+  const size = band(SIZE_FROM, screenWidth, previous === 'full' ? 'compact' : previous)
+  return size === 'compact' || held ? text : size
 }
 
 /**
@@ -79,10 +93,13 @@ export function tierOf(screenWidth: number, previous?: Tier, held = false): Tier
 export class CardTiers {
   private readonly drawn = new Map<string, Tier>()
   private readonly listeners = new Set<() => void>()
+  /** The tier the zoom draws text at, kept for all cards at once, so no card's past holds it apart from the others. */
+  private text: Tier | undefined
 
-  /** The tier card `id`, `screenWidth` CSS px wide on screen, is drawn at now (`tierOf`). */
-  draw(id: string, screenWidth: number, held: boolean): Tier {
-    const tier = tierOf(screenWidth, this.drawn.get(id), held)
+  /** The tier card `id`, `width` world px wide, is drawn at now at `zoom` (`tierOf`). */
+  draw(id: string, width: number, zoom: number, held: boolean): Tier {
+    this.text = band(TEXT_FROM, REFERENCE * zoom, this.text)
+    const tier = tierOf(width * zoom, this.text, this.drawn.get(id), held)
     this.drawn.set(id, tier)
     return tier
   }

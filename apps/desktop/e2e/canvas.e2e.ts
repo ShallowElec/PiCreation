@@ -2241,3 +2241,17 @@ test('a click on a search hit selects it once the camera is there', async () => 
     await app.close()
   }
 })
+
+test('a search hit for a long description fits the panel, with no sideways scroll', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.5, 0.3], 'a cozy reading nook by a rainy window, warm lamp light, soft film grain')
+    await window.keyboard.press('Control+f')
+    await window.getByRole('textbox', { name: '搜索图片和文本' }).fill('light')
+    await expect(window.locator('.flyout .hit-match')).toHaveCount(1)
+    expect(await window.locator('.flyout').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
+  } finally {
+    await app.close()
+  }
+})

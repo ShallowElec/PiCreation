@@ -1,9 +1,11 @@
 /**
  * Where the library puts each project, and how its camera relates to a project's. The library is the sky above the
  * open project: each project is an island, a card the shape of the box around its pictures, all of one size so the
- * grid reads at a glance. The open project's island stands at the origin and the others round it, those opened last
- * nearest. A project's pictures map onto its island by one scale and shift, so a camera over the project and a camera
- * over the library can show the same thing, and the canvas swaps one for the other without anything moving.
+ * grid reads at a glance. Each island stands on the foot of its cell of the grid, so the names under a row of islands
+ * line up whatever their shapes. The open project's island is in the cell at the origin and the others round it,
+ * those opened last nearest. A project's pictures map onto its island by one scale and shift, so a camera over the
+ * project and a camera over the library can show the same thing, and the canvas swaps one for the other without
+ * anything moving.
  */
 import type { ProjectSummary } from '@picreation/kernel/shared/api'
 import type { Camera, Point, Rect } from '../camera'
@@ -44,6 +46,15 @@ function placed(bounds: Rect, at: Point): Placed {
 /** The place of a project about to be made at `at`, as its island will be while it has no pictures. */
 export const newIsland = (at: Point): Placed => placed(EMPTY, at)
 
+/** The top of an island `h` high on the foot of the cell whose middle is at `y`. */
+const onFoot = (y: number, h: number): number => y + ISLAND / 2 - h
+
+/** The place of an island whose project's pictures fill `bounds`, in the cell whose middle is `at`, on its foot. */
+function inCell(bounds: Rect, at: Point): Placed {
+  const { rect, content } = placed(bounds, at)
+  return { rect: { ...rect, y: onFoot(at.y, rect.h) }, content }
+}
+
 /**
  * The places round the origin, nearest first: by distance, then those level with it before those above or below, so
  * the first neighbours sit beside the open project on a screen wider than tall.
@@ -67,23 +78,23 @@ export function islandsOf(summaries: readonly ProjectSummary[], current: Project
     .sort((a, b) => (a.opened ?? Infinity) - (b.opened ?? Infinity) || b.modified - a.modified)
   const places = cells(others.length)
   return [
-    { project: current, ...placed(current.bounds, { x: 0, y: 0 }) },
+    { project: current, ...inCell(current.bounds, { x: 0, y: 0 }) },
     ...others.map((project, i) => {
       const cell = places[i] ?? { x: 0, y: 0 }
-      return { project, ...placed(project.bounds, { x: cell.x * PITCH, y: cell.y * PITCH }) }
+      return { project, ...inCell(project.bounds, { x: cell.x * PITCH, y: cell.y * PITCH }) }
     }),
   ]
 }
 
 /**
  * The place after the last of `islands`, laid out by `islandsOf`, where the library offers to make a new project: as
- * large as the open project's island, so the tile and the island beside it line up, their names on one line.
+ * large as the open project's island, and on the foot of its cell as the islands are, so their names are on one line.
  */
 export function spareIsland(islands: readonly Island[]): Rect {
   const others = islands.length - 1
   const cell = cells(others + 1)[others] ?? { x: 0, y: 0 }
   const { w, h } = islands[0]?.rect ?? newIsland({ x: 0, y: 0 }).rect
-  return { x: cell.x * PITCH - w / 2, y: cell.y * PITCH - h / 2, w, h }
+  return { x: cell.x * PITCH - w / 2, y: onFoot(cell.y * PITCH, h), w, h }
 }
 
 /**

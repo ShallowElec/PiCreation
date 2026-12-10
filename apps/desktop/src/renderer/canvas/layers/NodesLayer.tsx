@@ -210,7 +210,7 @@ export function NodesLayer({
     const rect = box ?? rectOf(id)
     if (!rect) return null
     if (editing !== id) {
-      const tier = tiers.draw(id, rect.w * settled, busyHere || zonesOn === id)
+      const tier = tiers.draw(id, rect.w, settled, busyHere || zonesOn === id)
       return (
         <NodeBoundary
           key={id}
@@ -280,7 +280,7 @@ export function NodesLayer({
           store={store}
           id={node.id}
           rect={rect}
-          tier={tiers.draw(node.id, rect.w * settled, selected.has(node.id))}
+          tier={tiers.draw(node.id, rect.w, settled, selected.has(node.id))}
           selected={selected.has(node.id)}
           feeds={feeding.has(node.id)}
           dimmed={found !== null && !found.has(node.id)}
@@ -296,7 +296,7 @@ export function NodesLayer({
           store={store}
           id={node.id}
           rect={rect}
-          tier={tiers.draw(node.id, rect.w * settled, selected.has(node.id))}
+          tier={tiers.draw(node.id, rect.w, settled, selected.has(node.id))}
           selected={selected.has(node.id)}
           view={resolveNodeType(node.type, declared, plugins)}
         />
