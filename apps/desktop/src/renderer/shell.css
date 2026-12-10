@@ -1691,8 +1691,19 @@ input.number {
 .flyout .hit-why {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 4px;
   max-width: 100%;
+}
+
+/* The words a hit was found by: one line that ends in an ellipsis inside the panel, the filters' chips after it. */
+.flyout .hit-match {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--sr-t3);
 }
 
 .icon-button .mark {

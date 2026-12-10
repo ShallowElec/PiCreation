@@ -10,11 +10,11 @@ export {
   besides,
   bounds,
   CARD_CHROME,
-  cardFootprint,
   cardRect,
   distributed,
   intersects,
   orderGroups,
+  pictureFootprint,
   placeAround,
   type Alignment,
 } from '@picreation/kernel/shared/layout'
@@ -67,18 +67,26 @@ export function clearOf(card: Rect, room: Rect, cover: Rect | null, gap: number)
 /**
  * Where the selection toolbar, `size` on screen, goes for a selection drawn at `box` on screen: centred `gap` above it,
  * or `gap` below it when above leaves `room` or covers one of `others`, the other cards on screen, and below does
- * neither. Either way it is kept inside `room`, over the selection if it must, so its actions are always in reach.
- * Returns its top-left corner.
+ * neither. When both do, it goes to whichever covers none of `others`, above if both cover one. Either way it is kept
+ * inside `room`, over the selection if it must, so its actions are always in reach. Returns its top-left corner.
  */
 export function toolbarSpot(box: Rect, size: { w: number; h: number }, room: Rect, others: Rect[], gap: number): Point {
   const x = box.x + box.w / 2 - size.w / 2
   const above = { x, y: box.y - gap - size.h }
   const below = { x, y: box.y + box.h + gap }
-  const fits = (p: Point) => p.y >= room.y && p.y + size.h <= room.y + room.h && !others.some((o) => intersects({ ...p, ...size }, o))
-  const at = fits(above) || !fits(below) ? above : below
+  const clear = (p: Point) => !others.some((o) => intersects({ ...p, ...size }, o))
+  const fits = (p: Point) => p.y >= room.y && p.y + size.h <= room.y + room.h && clear(p)
+  // Pushed into the room, a toolbar out of it covers at most the selection, which beats covering another card.
+  const at = fits(above) ? above : fits(below) ? below : clear(above) || !clear(below) ? above : below
   const within = (v: number, from: number, to: number) => Math.max(from, Math.min(v, to))
   return { x: within(at.x, room.x, room.x + room.w - size.w), y: within(at.y, room.y, room.y + room.h - size.h) }
 }
+
+/**
+ * Screen px the selection toolbar keeps off the window's edges: the tool rail at the left and the bars along the top.
+ * The bottom has no bar; what stands there (the zoom pill, the minimap, the Agent's line) is kept off where it is.
+ */
+export const TOOLBAR_EDGE = { left: 64, top: 56, right: 8, bottom: 8, gap: 8 }
 
 /**
  * The room in a `view` window `edge` px inside its sides and `edge.gap` px clear of the inspector `panel` where it rests:
@@ -95,6 +103,36 @@ export function clearOfPanel(
   const left = { ...whole, w: panel.x - edge.gap - edge.left }
   const above = { ...whole, h: panel.y - edge.gap - edge.top }
   return Math.max(left.w, 0) * left.h >= Math.max(above.h, 0) * above.w ? left : above
+}
+
+/**
+ * The part of `room` clear of each of `covers`, things floating over the canvas: for each that reaches into it, the
+ * largest of what is left of, right of, above and below it.
+ */
+export function freeOf(room: Rect, covers: readonly Rect[]): Rect {
+  return covers.reduce((r, c) => {
+    if (!intersects(r, c)) return r
+    const sides = [
+      { ...r, w: c.x - r.x },
+      { ...r, x: c.x + c.w, w: r.x + r.w - (c.x + c.w) },
+      { ...r, h: c.y - r.y },
+      { ...r, y: c.y + c.h, h: r.y + r.h - (c.y + c.h) },
+    ]
+    return sides.reduce((best, s) => (Math.max(s.w, 0) * Math.max(s.h, 0) > best.w * best.h ? s : best), { ...r, w: 0, h: 0 })
+  }, room)
+}
+
+/** The window width, in px, below which the inspector is a sheet along the bottom (`isSheet` in narrow.ts). */
+const SHEET_BELOW = 900
+
+/**
+ * Where the inspector rests in a `view` window, as canvas2d.css places it: 320 px wide, 60 px from the top and 16 from
+ * the right and bottom, or below SHEET_BELOW a sheet over the bottom 45%. For what must keep clear of it before it is
+ * drawn, as a new picture's card that becomes a selected one, or where only the window's size is at hand.
+ */
+export function inspectorRest(view: { w: number; h: number }): Rect {
+  if (view.w < SHEET_BELOW) return { x: 0, y: view.h * 0.55, w: view.w, h: view.h * 0.45 }
+  return { x: view.w - 16 - 320, y: 60, w: 320, h: view.h - 76 }
 }
 
 /** The least height, in px, worth bringing a card to above a phone's sheet: less would shrink it to a speck. */

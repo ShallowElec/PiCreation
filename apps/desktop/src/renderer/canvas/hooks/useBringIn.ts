@@ -86,12 +86,19 @@ export function useBringIn(b: Bring): BringIn {
     local,
   } = b
 
-  /** The part of the world in the window, short of its edges and of the room a bar takes under a picture. */
-  const inView = useCallback((): Rect => {
-    const { camera: c, viewport: v } = view
-    const top = toWorld(c, { x: IN_VIEW.side, y: IN_VIEW.top })
-    return { ...top, w: (v.w - 2 * IN_VIEW.side) / c.z, h: (v.h - IN_VIEW.top - IN_VIEW.bottom) / c.z }
-  }, [view])
+  /**
+   * The part of the world in the window, short of its edges and of the room a bar takes under a picture. Where new
+   * pictures go (`placing`), their cards are measured with that bar (`pictureFootprint`), so only the edge is kept.
+   */
+  const inView = useCallback(
+    (placing = false): Rect => {
+      const { camera: c, viewport: v } = view
+      const top = toWorld(c, { x: IN_VIEW.side, y: IN_VIEW.top })
+      const bottom = placing ? IN_VIEW.side : IN_VIEW.bottom
+      return { ...top, w: (v.w - 2 * IN_VIEW.side) / c.z, h: (v.h - IN_VIEW.top - bottom) / c.z }
+    },
+    [view],
+  )
 
   const busyElsewhere = () => !!(view.open || editingRef.current || comparingRef.current || draftRef.current || projectsRef.current.shown)
 
@@ -166,7 +173,7 @@ export function useBringIn(b: Bring): BringIn {
     else if (what.kind === 'project') void act.projects.importFile(what.file).catch(act.failed)
     else if (what.kind === 'recipes') void arrive(act.pasteRecipes(store, what.text, at))
     else if (what.kind === 'pictures') {
-      void arrive(act.importPictures(store, what.sources, into ? { into: into.node, role: into.zone } : { at }, inView()))
+      void arrive(act.importPictures(store, what.sources, into ? { into: into.node, role: into.zone } : { at }, inView(true)))
     } else if (what.kind === 'model') draft(at, act.modelRecipe(store, what.model))
     else draft(at, act.newRecipe(store, what.text))
   }
@@ -202,7 +209,7 @@ export function useBringIn(b: Bring): BringIn {
     // The sizes are not known until the pictures are read; most pictures are wider than tall.
     const size = { w: act.NODE_SIZE, h: act.NODE_SIZE * 0.75 }
     const sizes = Array.from({ length: Math.min(count, 24) }, () => size)
-    const places = act.placeIncoming(store, sizes, into ? { into: into.node, role: into.zone } : { at: world }, inView())
+    const places = act.placeIncoming(store, sizes, into ? { into: into.node, role: into.zone } : { at: world }, inView(true))
     const next = { rects: places.map((p) => ({ ...p, ...size })), into }
     if (JSON.stringify(next) !== JSON.stringify(dropping)) setDropping(next)
   }

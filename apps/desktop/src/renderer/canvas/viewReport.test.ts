@@ -69,9 +69,11 @@ describe('reportOf', () => {
   const view = { camera: { x: -200, y: -100, z: 2 }, viewport: { w: 1000, h: 800 }, open: { node: 'a', depth: 1, swing: FOCUS_SWING } }
   const focus = { depth: false, library: false, selection: true, edit: false, mask: false, review: false, comparing: false }
 
-  it('reports the part of the world in the window, in world units', () => {
-    expect(reportOf({ online: true, focus }, view, new Set(['a']), true)).toEqual({
+  it('reports the part of the world in the window and the part of it nothing floats over, in world units', () => {
+    const free = { x: 64, y: 56, w: 800, h: 600 }
+    expect(reportOf({ online: true, focus }, view, free, new Set(['a']), true)).toEqual({
       viewport: { x: 100, y: 50, width: 500, height: 400, zoom: 2 },
+      free: { x: 132, y: 78, width: 400, height: 300 },
       selection: ['a'],
       open: 'a',
       focused: true,
@@ -82,7 +84,7 @@ describe('reportOf', () => {
     ['offline', { online: false, focus }],
     ['in the library, whose camera is not the project’s', { online: true, focus: { ...focus, library: true } }],
   ])('reports nothing while %s', (_, state) => {
-    expect(reportOf(state, view, new Set(['a']), true)).toBeNull()
+    expect(reportOf(state, view, null, new Set(['a']), true)).toBeNull()
   })
 })
 

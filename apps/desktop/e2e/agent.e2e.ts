@@ -77,6 +77,35 @@ test('a prompt on the sample board just opened shows its receipt, which neither 
   }
 })
 
+test('what the agent adds to the sample board lands with its control row clear of the zoom pill', async () => {
+  const app = await launch(undefined, FAKE_AGENT)
+  try {
+    const window = await app.firstWindow()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1600, 1000))
+    await expect.poll(() => window.evaluate(() => [innerWidth, innerHeight])).toEqual([1600, 1000])
+    await window.getByRole('region', { name: '从这里开始' }).getByRole('button', { name: '打开示例项目' }).click()
+    // Opening the board reloads the page, which a CI runner takes 5 to 6 s to draw this big (as its first load).
+    await expect(window.getByText('已导入「示例项目」')).toBeVisible({ timeout: 15_000 })
+    await stillCamera(window)
+    await window.keyboard.press('/')
+    const line = window.getByRole('textbox', { name: '让 Agent 做' })
+    await line.fill('画一只猫')
+    await line.press('Enter')
+    await expect(window.getByRole('status', { name: 'Agent 这一轮的结果' })).toContainText('已完成')
+    await stillCamera(window)
+    const made = window.locator('.node', { hasText: '画一只猫' })
+    await made.locator('.card2d-media').hover()
+    await expect(made.locator('.card2d-controls')).toBeVisible()
+    const [card, pill] = [await made.locator('.card2d-stack').boundingBox(), await window.locator('.zoom-cluster').boundingBox()]
+    if (!card || !pill) throw new Error('no card or no zoom pill')
+    const meets =
+      card.x < pill.x + pill.width && pill.x < card.x + card.width && card.y < pill.y + pill.height && pill.y < card.y + card.height
+    expect(meets).toBe(false)
+  } finally {
+    await app.close()
+  }
+})
+
 test('what the agent made is in sight and clear of its receipt, and Escape on the canvas folds the line', async () => {
   const app = await launch(undefined, FAKE_AGENT)
   try {

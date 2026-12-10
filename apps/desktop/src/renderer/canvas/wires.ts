@@ -123,7 +123,7 @@ export function wireCurve(a: Point, b: Point): Curve {
   return [a, { x: a.x + d, y: a.y }, { x: b.x - d, y: b.y }, b]
 }
 
-/** What a wire running back is routed round: what the cards at its ends draw now, and the cards that reach into `area`. */
+/** What a wire is routed round: what the cards at its ends draw now, and the cards that reach into `area`. */
 export interface Around {
   ends(): readonly [Rect, Rect]
   cardsIn(area: Rect): readonly Rect[]
@@ -131,42 +131,83 @@ export interface Around {
 
 /**
  * The wire from the output of the card whose media is `from` to its port for `role` on the card whose media is `to`.
- * One that runs back, into a port left of where it leaves, is a short U: out by BEND, down to UNDER below the lower of
- * the two cards, across and up into the port, its corners rounded. As an S it ran behind the card it feeds, and a loop
- * that dropped as far as the cards stood apart left the window. Each leg moves on past a card in its way, by DETOUR at
- * most; the U's sides are measured with the ports hanging out of the cards, so it never runs over one, the source's own
- * included. Measuring what the cards draw costs a look at the page, so only a wire that runs back asks for it.
+ *
+ * One that runs forward is an S, unless the S would cross a card on its way: then it runs out of its output, over or
+ * under the cards in its way, whichever turns less, and into its port, its corners rounded.
+ *
+ * One that runs back, into a port left of where it leaves, turns the same way: out by BEND, across and in by BEND. It
+ * crosses through the gap between its two cards where one stands wholly above the other, and else under the lower of
+ * the two, a short U. As an S it ran behind the card it feeds, a loop that dropped as far as the cards stood apart left
+ * the window, and a U under a card below ran through that card. Measuring what the cards draw costs a look at the page,
+ * so only a wire that runs back asks for its ends.
  */
 export function wireBetween(from: Rect, to: Rect, role: Socket, around: Around): Path {
   const [a, b] = [outputPort(from), inputPort(to, role)]
-  if (b.x >= a.x) return [wireCurve(a, b)]
+  if (b.x >= a.x) {
+    const s = wireCurve(a, b)
+    // The cards at the ends hold the ports the S starts and ends at; those it may run past are the others.
+    const inWay = around
+      .cardsIn(curveBox([s]))
+      .map(withPorts)
+      .filter((r) => !holds(r, a) && !holds(r, b) && crosses(s, r))
+    if (!inWay.length) return [s]
+    const over = Math.min(...inWay.map((r) => r.y)) - UNDER
+    const under = Math.max(...inWay.map((r) => r.y + r.h)) + UNDER
+    const turn = (level: number) => Math.abs(a.y - level) + Math.abs(b.y - level)
+    const down = turn(under) < turn(over)
+    return route(a, b, down ? under : over, down, [], around)
+  }
   const [source, target] = around.ends()
-  const floor = Math.max(source.y + source.h, target.y + target.h) + UNDER
-  let [right, bottom, left] = [a.x + BEND, floor, b.x - BEND]
-  const top = Math.min(a.y, b.y)
-  const reach = { x: left - DETOUR, y: top, w: right - left + 2 * DETOUR, h: floor + DETOUR - top }
-  const boxes = [source, target, ...around.cardsIn(reach)].map(withPorts)
+  const [upper, lower] = source.y <= target.y ? [source, target] : [target, source]
+  const gap = lower.y - (upper.y + upper.h)
+  // Crossing in the middle of the gap keeps the wire CLEAR of both cards, so a narrower gap is gone under instead.
+  const level = gap > 2 * CLEAR ? upper.y + upper.h + gap / 2 : lower.y + lower.h + UNDER
+  return route(a, b, level, true, [source, target], around)
+}
+
+/**
+ * The wire from output port `a` to input port `b` that leaves level, turns to cross at `level`, and arrives level: out
+ * by BEND, across and in by BEND. Each leg moves on past a card in its way, the crossing `down` or up, by DETOUR at
+ * most, and past one of `ends` by as far as it takes, so a wire never runs through a card it joins. The legs are
+ * measured with the ports hanging out of the cards, so the wire never runs over one, the source's own included.
+ */
+function route(a: Point, b: Point, level: number, down: boolean, ends: readonly Rect[], around: Around): Path {
+  let [right, across, left] = [a.x + BEND, level, b.x - BEND]
+  const [top, bottom] = [Math.min(a.y, b.y, level), Math.max(a.y, b.y, level)]
+  const reach = { x: Math.min(left, right) - DETOUR, y: top - DETOUR, w: Math.abs(right - left) + 2 * DETOUR, h: bottom - top + 2 * DETOUR }
+  const boxes = [...ends, ...around.cardsIn(reach)].map(withPorts)
+  const near = (moved: number, from: number, i: number) => i < ends.length || Math.abs(moved - from) <= DETOUR
   // Moving one leg on lengthens the others, which may then meet a card, so they are checked again until none moves.
   for (let round = 0; round < ROUTES; round++) {
     let moved = false
-    for (const r of boxes) {
+    for (const [i, r] of boxes.entries()) {
       // A card across the level a side turns off at stays crossed: going round it would take the stub through it.
-      if (meets(r, [right, right], [a.y, bottom]) && !meets(r, [right, right], [a.y, a.y]) && r.x + r.w + UNDER <= a.x + BEND + DETOUR) {
+      if (meets(r, [right, right], [a.y, across]) && !meets(r, [right, right], [a.y, a.y]) && near(r.x + r.w + UNDER, a.x + BEND, i)) {
         right = r.x + r.w + UNDER
         moved = true
       }
-      if (meets(r, [left, left], [b.y, bottom]) && !meets(r, [left, left], [b.y, b.y]) && r.x - UNDER >= b.x - BEND - DETOUR) {
+      if (meets(r, [left, left], [b.y, across]) && !meets(r, [left, left], [b.y, b.y]) && near(r.x - UNDER, b.x - BEND, i)) {
         left = r.x - UNDER
         moved = true
       }
-      if (meets(r, [left, right], [bottom, bottom]) && r.y + r.h + UNDER <= floor + DETOUR) {
-        bottom = r.y + r.h + UNDER
+      const past = down ? r.y + r.h + UNDER : r.y - UNDER
+      if (meets(r, [left, right], [across, across]) && near(past, level, i)) {
+        across = past
         moved = true
       }
     }
     if (!moved) break
   }
-  return rounded([a, { x: right, y: a.y }, { x: right, y: bottom }, { x: left, y: bottom }, { x: left, y: b.y }, b])
+  return rounded([a, { x: right, y: a.y }, { x: right, y: across }, { x: left, y: across }, { x: left, y: b.y }, b])
+}
+
+/** Whether point `p` lies in box `r`. */
+const holds = (r: Rect, p: Point): boolean => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h
+
+/** Whether curve `c` comes within CLEAR of box `r`, at any of the points it is cut into. */
+function crosses(c: Curve, r: Rect): boolean {
+  const near = { x: r.x - CLEAR, y: r.y - CLEAR, w: r.w + 2 * CLEAR, h: r.h + 2 * CLEAR }
+  return Array.from({ length: PIECES + 1 }, (_, i) => along(c, i / PIECES)).some((p) => holds(near, p))
 }
 
 /** Card box `r` with the ports that hang out of either side of it. */

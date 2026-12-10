@@ -11,10 +11,14 @@ import {
   clearOfPanel,
   clearSpot,
   distributed,
+  freeOf,
+  inspectorRest,
   intersects,
+  pictureFootprint,
   placeAround,
   snap,
   socketAt,
+  TOOLBAR_EDGE,
   toolbarSpot,
   writable,
 } from './geometry'
@@ -67,8 +71,22 @@ describe('toolbarSpot', () => {
     ['below the selection when above would leave the window', { ...card, y: 60 }, [], { x: 560, y: 372 }],
     ['inside the window when the selection runs off its side', { ...card, x: 1500 }, [], { x: 1384, y: 352 }],
     ['at the window’s top, over the selection, when below does not fit either', { x: 500, y: 40, w: 320, h: 900 }, [], { x: 560, y: 56 }],
+    // Below leaves the room by 6 px: pushed into it, the toolbar comes over the selection's edge, not the card above.
+    [
+      'below the selection, inside the window, when above covers a card and below does not fit',
+      { ...card, y: 120, h: 790 },
+      [{ x: 500, y: 0, w: 320, h: 110 }],
+      { x: 560, y: 908 },
+    ],
   ])('puts the toolbar %s', (_, box, others, at) => {
     expect(toolbarSpot(box, size, room, others, 12)).toEqual(at)
+  })
+
+  it('puts the toolbar below a selection 70 px above the window’s foot when above covers a card', () => {
+    // 70 px free below the selection in a 1600 × 1000 window, the inspector away.
+    const free = clearOfPanel({ w: 1600, h: 1000 }, TOOLBAR_EDGE, null)
+    const box = { x: 500, y: 400, w: 320, h: 530 }
+    expect(toolbarSpot(box, size, free, [{ x: 500, y: 200, w: 320, h: 180 }], 12)).toEqual({ x: 560, y: 942 })
   })
 })
 
@@ -83,6 +101,20 @@ describe('clearOfPanel', () => {
     expect(room.w).toBeGreaterThan(0)
     expect(room.h).toBeGreaterThan(0)
     expect(intersects(room, panel)).toBe(false)
+  })
+})
+
+describe('freeOf', () => {
+  it('leaves the room clear of the zoom pill, the minimap and the Agent’s line along the bottom of a 1600 × 1000 window', () => {
+    const room = clearOfPanel({ w: 1600, h: 1000 }, TOOLBAR_EDGE, null)
+    const floating = [
+      { x: 1450, y: 944, w: 134, h: 40 },
+      { x: 1384, y: 790, w: 200, h: 140 },
+      { x: 512, y: 940, w: 576, h: 44 },
+    ]
+    const free = freeOf(room, floating)
+    expect(floating.filter((f) => intersects(free, f))).toEqual([])
+    expect(free.w * free.h).toBeGreaterThan(0.7 * room.w * room.h)
   })
 })
 
@@ -114,6 +146,19 @@ describe('writable', () => {
     ['out until all of it fits, and into the room', { x: 100, y: 100, w: 1280, h: 1912 }, { x: 0, y: 0, z: 4 }, { x: 370, y: 10, z: 2 }],
   ])('brings a new picture’s card %s', (_, card, cam, to) => {
     expect(writable(card, cam, room, null, 16)).toEqual(to)
+  })
+
+  it.each([
+    ['beside it', { w: 1600, h: 1000 }, { x: 1150, y: 300, w: 320, h: 420 }],
+    ['above its sheet', { w: 860, h: 640 }, { x: 300, y: 300, w: 320, h: 300 }],
+  ])('brings a new picture’s card clear of where the inspector will rest, %s, so selecting it once made moves nothing', (_, view, card) => {
+    const inspector = inspectorRest(view)
+    const sheetTop = inspector.x === 0 ? inspector.y - 16 : null
+    const room = cardRoom(view, { left: 72, top: 60, right: 24 }, 64, sheetTop)
+    const to = writable(card, { x: 0, y: 0, z: 1 }, room, inspector, 16)
+    const made = { x: card.x * to.z + to.x, y: card.y * to.z + to.y, w: card.w * to.z, h: card.h * to.z }
+    const moved = clearOf(made, room, inspector, 16)
+    expect(Math.hypot(moved.x, moved.y)).toBeLessThan(1)
   })
 
   it('keeps a zoom under the least when the card is whole in sight, and only the least raises it', () => {
@@ -152,7 +197,8 @@ describe('besides', () => {
   })
 
   it('goes below when the right is taken', () => {
-    expect(besides(source, size, [source, { x: 240, y: 0, w: 200, h: 150 }])).toEqual({ x: 0, y: 258 })
+    // Below the source's control row, which hovering or selecting it shows.
+    expect(besides(source, size, [source, { x: 240, y: 0, w: 200, h: 150 }])).toEqual({ x: 0, y: 338 })
   })
 
   it('keeps going right when every place around is taken', () => {
@@ -185,9 +231,18 @@ describe('placeAround', () => {
     const taken = { x: -150, y: -150, w: 300, h: 300 }
     const placed = placeAround(sizes, { x: 0, y: 0 }, [taken])
     expect(placed.every((p, i) => !intersects({ ...p, ...sizes[i]! }, taken))).toBe(true)
-    // Nine gaps up or down keep the cards' title and description a gap clear of it; sideways would take more.
-    expect(Math.abs(Math.min(...placed.map((p) => p.y)) - -100)).toBe(360)
+    // Eleven gaps up or down keep the cards' title, description and control row a gap clear of it; sideways would take more.
+    expect(Math.abs(Math.min(...placed.map((p) => p.y)) - -100)).toBe(440)
     expect(placed[0]?.x).toBe(-392)
+  })
+
+  it.each([
+    ['above', { x: -160, y: 200, w: 320, h: 240 }],
+    ['below', { x: -160, y: -500, w: 320, h: 240 }],
+  ])('keeps a new card and its control row clear of the card and control row of a neighbour %s', (_, neighbour) => {
+    const size = { w: 320, h: 240 }
+    const [at] = placeAround([size], { x: 0, y: 0 }, [neighbour])
+    expect(intersects(pictureFootprint({ ...at!, ...size }), pictureFootprint(neighbour))).toBe(false)
   })
 
   it('takes a place inside the view over a nearer one outside it', () => {
@@ -204,9 +259,9 @@ describe('clearSpot', () => {
   it.each<[string, Rect[], { x: number; y: number }]>([
     ['where it was asked for on an empty canvas', [], { x: 0, y: 0 }],
     ['where it was asked for when its ports keep a gap from another card', [{ x: 252, y: -120, w: 320, h: 240 }], { x: 0, y: 0 }],
-    ['clear of the card it would cover, the shortest way out: up', [{ x: -160, y: -120, w: 320, h: 240 }], { x: 0, y: -360 }],
+    ['clear of the card it would cover, the shortest way out: up', [{ x: -160, y: -120, w: 320, h: 240 }], { x: 0, y: -440 }],
     ['right of the picture its wire came from, which it would overlap', [{ x: -400, y: -120, w: 320, h: 240 }], { x: 200, y: 0 }],
-    ['down from a card a gap above, whose description its title would cover', [{ x: -160, y: -400, w: 320, h: 240 }], { x: 0, y: 80 }],
+    ['down from a card a gap above, whose control row its title would cover', [{ x: -160, y: -400, w: 320, h: 240 }], { x: 0, y: 160 }],
   ])('goes %s', (_, others, middle) => {
     expect(clearSpot({ x: 0, y: 0 }, size, others)).toEqual(middle)
   })
