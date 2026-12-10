@@ -1,5 +1,6 @@
 import type { Settings } from '@picreation/kernel/shared/api'
 import { defaultRecipe, placeOf, placesOf } from '@picreation/kernel/shared/image'
+import { newPictureRecipe } from '@picreation/kernel/shared/standing'
 import * as act from '../../actions'
 import { api } from '../../bridge'
 import { Chip as Picker, Choice } from '../../canvas/controls'
@@ -27,10 +28,10 @@ export function NewPictures({ store }: { store: Store }) {
   const save = (patch: Partial<Settings>) => act.saveSettings(store, patch)
   const model = backend.models.find((m) => m.id === settings.model)
   const rows = recipeRows(backend, defaultRecipe(settings, backend), [])
-  // The default's model while it is offered, with why it cannot run where it cannot. Else, as on the canvas
-  // (`newPictureRecipe`), the first the picker offers that can run now, and none while none can, rather than one that
-  // would fail, such as a file no engine here runs.
-  const shown = rows.find((r) => r.model.id === settings.model) ?? rows.find((r) => !r.blocker)
+  // The default's model while it is offered, with why it cannot run where it cannot. Else the one a new picture on the
+  // canvas starts from (`newPictureRecipe`), and none while none can run.
+  const fallback = newPictureRecipe(settings, backend).model
+  const shown = rows.find((r) => r.model.id === settings.model) ?? rows.find((r) => r.model.id === fallback)
   const recipe = { ...defaultRecipe(settings, backend), model: shown?.model.id ?? '' }
   const places = model ? placesOf(backend, model.id) : []
   const at = model && placeOf(backend, model.id)

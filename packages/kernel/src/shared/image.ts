@@ -593,17 +593,6 @@ export const placeOf = (info: Pick<BackendInfo, 'models' | 'runsOn' | 'backends'
 }
 
 /**
- * The recipe a new picture starts from: `defaultRecipe` over only the models that can run now, so the user's default
- * gives way to one that can, and the model is empty when none can rather than one that would fail or a stand-in's.
- * While the backends are starting none is known to run yet, and the default stays, as the run waits for its backend.
- */
-export function newPictureRecipe(settings: Parameters<typeof defaultRecipe>[0], info: BackendInfo, prompt = ''): Recipe {
-  const models = runnableModels(info)
-  const model = info.starting || models.some((m) => m.id === settings.model) ? settings.model : ''
-  return defaultRecipe({ ...settings, model }, { ...info, models }, prompt)
-}
-
-/**
  * Whether a LoRA, VAE or adapter made for base-model family `made` goes with a model of `family`. A family is compared
  * only when both sides know theirs, so a backend that tells none keeps every choice.
  */

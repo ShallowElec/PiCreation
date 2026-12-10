@@ -10,6 +10,7 @@ import type { ProjectDocument } from '@picreation/core'
 import type { BackendSummary, ComponentInfo, EnvInfo, GpuState, PluginInfo, UpdatePolicy } from '@picreation/kernel/shared/api'
 import { gb } from '@picreation/kernel/shared/gpu'
 import { money, readImage, sumCosts } from '@picreation/kernel/shared/image'
+import { engineBuilds, engineState, platformState, type EngineState, type PlatformState } from '@picreation/kernel/shared/standing'
 import type { Cost, LibraryItem, LibraryState } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { api } from '../../bridge'
@@ -32,10 +33,10 @@ import { CredentialRow, PluginSettingRow } from './pluginFields'
 import { bytes, Foot, Group, Row, typedAmount, usePreferences } from './primitives'
 import { SettingsText, sectionsNamedIn, useSections } from './sections'
 
-type Look = { tone: Tone; label: string; tip?: string }
+// The model library, the first-run keys and their tests import these from this page.
+export { engineState, platformState, type EngineState, type PlatformState }
 
-/** Where a backend that runs on this machine stands, as its card's pill says it. */
-export type EngineState = 'ready' | 'installing' | 'absent' | 'empty' | 'unset' | 'failed' | 'starting'
+type Look = { tone: Tone; label: string; tip?: string }
 
 const ENGINE_LOOK: Record<EngineState, Look> = {
   ready: { tone: 'ok', label: '可用' },
@@ -47,49 +48,12 @@ const ENGINE_LOOK: Record<EngineState, Look> = {
   starting: { tone: 'neutral', label: '启动中' },
 }
 
-const engineBuilds = (b: Pick<BackendSummary, 'library'>): LibraryItem[] => b.library?.items.filter((i) => i.kind === 'engine') ?? []
-
-/**
- * An engine build downloading or a Python environment of its plugin being built is an install whatever else holds,
- * since its card then shows the progress. A backend that offers builds and has none on disk, or could not list any,
- * or lacks an environment, is not installed, which is no failure. One with no library and no environment, such as a
- * WebUI of the user's own that is not running, is not connected. What the app installed and does not run has failed,
- * unless the backend says a model is all it lacks: one that lists none because it did not start has failed.
- */
-export function engineState(
-  b: Pick<BackendSummary, 'ready' | 'starting' | 'library' | 'noModels'>,
-  envs: Pick<EnvInfo, 'state'>[] = [],
-): EngineState {
-  const builds = engineBuilds(b)
-  if (builds.some((i) => i.state === 'downloading') || envs.some((e) => e.state === 'installing')) return 'installing'
-  if (b.ready) return 'ready'
-  if (b.starting) return 'starting'
-  if (builds.every((i) => i.state === 'available') && (builds.length > 0 || b.library?.problem !== undefined)) return 'absent'
-  if (envs.some((e) => e.state === 'absent')) return 'absent'
-  if (b.library === undefined && envs.length === 0) return 'unset'
-  return b.noModels && !builds.some((i) => i.state === 'failed') ? 'empty' : 'failed'
-}
-
-/** Where a cloud platform's key stands, as its card's pill says it. */
-export type PlatformState = 'valid' | 'invalid' | 'none' | 'unchecked' | 'offline'
-
 export const PLATFORM_LOOK: Record<PlatformState, Look> = {
   valid: { tone: 'ok', label: '密钥有效' },
   invalid: { tone: 'danger', label: '密钥无效' },
   none: { tone: 'neutral', label: BLOCKED.key },
   unchecked: { tone: 'info', label: '未验证' },
   offline: { tone: 'warn', label: BLOCKED.disconnected },
-}
-
-/**
- * A platform the last check could not tell about counts as unchecked: its key is saved, nothing says it is wrong. One
- * the check never reached is offline, which asking again may change.
- */
-export function platformState(b: Pick<BackendSummary, 'missing' | 'key'>): PlatformState {
-  if (b.missing) return 'none'
-  if (b.key?.state === 'valid') return 'valid'
-  if (b.key?.state === 'invalid') return 'invalid'
-  return b.key?.offline ? 'offline' : 'unchecked'
 }
 
 /** The cards in the order the place shows them: by `rank`, lowest first, and as the plugins declare them at a rank. */
