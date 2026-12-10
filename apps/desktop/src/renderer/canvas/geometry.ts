@@ -12,7 +12,6 @@ export {
   CARD_CHROME,
   cardFootprint,
   cardRect,
-  pictureFootprint,
   distributed,
   intersects,
   orderGroups,

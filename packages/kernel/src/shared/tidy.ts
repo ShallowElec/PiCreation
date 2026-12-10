@@ -4,7 +4,7 @@
  * The page (⇧T) and the agents' `arrange` tool both tidy by it, so either moves the same pictures to the same places.
  */
 import type { NodeRecord, Position as Point, ProjectDocument } from '@picreation/core'
-import { membersOf, readFrame, type Box as Rect } from './frame'
+import { frameAround, membersOf, readFrame, type Box as Rect } from './frame'
 import { nodeRect, readImage } from './image'
 import { bounds, CARD_CHROME, cardFootprint, cardRect, orderGroups, pictureFootprint } from './layout'
 import { VIEW } from './savedView'
@@ -119,6 +119,26 @@ const drawn = (node: NodeRecord): Rect | null => {
 }
 
 /**
+ * The box node `node`'s card takes on the canvas, all it draws included: its title and ports, and a picture's control
+ * row. Null for a frame or a saved view, which draw no card.
+ */
+function footprintOf(node: NodeRecord): Rect | null {
+  const rect = drawn(node)
+  return rect && (readImage(node) ? pictureFootprint(rect) : cardFootprint(rect))
+}
+
+/**
+ * A new frame named `name` around the cards of `nodes`, as grouping them makes one: the same margin round all each card
+ * draws, above its title as below a picture's control row, so a card showing its row stays inside. Frames and saved
+ * views among `nodes` are left out; null when that leaves none.
+ */
+export const frameAroundCards = (nodes: readonly NodeRecord[], name: string) =>
+  frameAround(
+    nodes.flatMap((n) => footprintOf(n) ?? []),
+    name,
+  )
+
+/**
  * A frame's full area, folded or not: it decides the frame's members, so a folded frame laid out as its small card
  * would have what is put beside it land in that area and join the group.
  */
@@ -201,9 +221,9 @@ function arrange(
     if (!node || carrier.has(id)) return []
     const area = areaOf(doc, id)
     if (area) return [{ id, rect: area }]
-    const rect = drawn(node)
+    const rect = footprintOf(node)
     if (rect) cards.add(id)
-    return rect ? [{ id, rect: readImage(node) ? pictureFootprint(rect) : cardFootprint(rect) }] : []
+    return rect ? [{ id, rect }] : []
   })
   const lift = (id: string) => carrier.get(id) ?? id
   const edges = Object.values(doc.edges).map((e) => ({ from: lift(e.from.node), to: lift(e.to.node) }))

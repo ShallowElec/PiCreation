@@ -15,7 +15,8 @@ import { Session, type SessionBackends } from '../session'
 import type { Contribution } from '../shared/api'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import { FRAME } from '../shared/frame'
-import { defaultRecipe, IMAGE, OUT, PROMPT, readImage, runRecipe, type Offering } from '../shared/image'
+import { defaultRecipe, IMAGE, nodeRect, OUT, PROMPT, readImage, runRecipe, type Offering } from '../shared/image'
+import { CARD_CHROME, CONTROL_ROW } from '../shared/layout'
 import { readText, TEXT, TEXT_OUT } from '../shared/text'
 import { tidyMoves, type TidyTarget } from '../shared/tidy'
 import type { ClientView, ViewCommand } from '../shared/view'
@@ -626,6 +627,25 @@ describe('edit tools', () => {
     const result = await call('arrange', { items: ['f1'], tidy: true })
     expect({ isError: result.isError, lookAgain: result.text.includes('Look at it again') }).toEqual({ isError: true, lookAgain: true })
     expect(doc().nodes).toBe(before.nodes)
+  })
+
+  it('frames a picture with the same margin round all its card draws, its title above and its control row below', async () => {
+    const { call } = await setup()
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    await call('arrange', { items: ['p1'], frame: '海边' })
+    const nodes = Object.values(doc().nodes)
+    const framed = nodes.find((n) => n.type === FRAME)!
+    const { w, h } = framed.params as { w: number; h: number }
+    const shown = nodes.find((n) => n.type === IMAGE)!
+    const media = nodeRect(shown, readImage(shown)!)
+    const { x, y } = framed.position
+    const margins = [
+      media.y - CARD_CHROME.top - y,
+      x + w - (media.x + media.w + CARD_CHROME.right),
+      y + h - (media.y + media.h + CARD_CHROME.bottom + CONTROL_ROW),
+      media.x - CARD_CHROME.left - x,
+    ]
+    expect(margins).toEqual(margins.map(() => 40))
   })
 
   it('says a line was added when its strength is then refused', async () => {

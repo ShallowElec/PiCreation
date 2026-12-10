@@ -21,7 +21,7 @@ import { holds, useStore, type Store } from '../store'
 import { PERSPECTIVE, toScreen, toWorld, type Point, type Rect } from './camera'
 import { focusState, HISTORY } from './focus'
 import { FocusBar, FocusScene, focusKeysOf, useFocusView } from './FocusScene'
-import { asDrawn, bounds, CARD_CHROME, cardFootprint, clearOfPanel, intersects, pictureFootprint } from './geometry'
+import { asDrawn, bounds, CARD_CHROME, clearOfPanel, intersects } from './geometry'
 import { AddPanel, ContextMenu, PANEL } from './AddPanel'
 import { masking } from './EditLayer'
 import { Ground } from './Ground'
@@ -325,18 +325,8 @@ export function Canvas({ store, view, navigation }: { store: Store; view: View; 
     if (scene.comparable.length >= 2) setComparing(scene.comparable)
   }
 
-  /**
-   * Puts the selected cards, texts as much as pictures, in a new frame around all they draw, a picture's control row
-   * included, so a card selected or running stays inside it; and selects it.
-   */
-  const groupSelected = () => {
-    const rects = [...selected].flatMap((i) => {
-      const picture = byId.get(i)?.rect
-      const card = cardById.get(i)?.rect
-      return picture ? [pictureFootprint(picture)] : card ? [cardFootprint(card)] : []
-    })
-    if (rects.length) void act.group(store, rects).then((frame) => frame && setSelection(new Set([frame])))
-  }
+  /** Puts the selected cards, texts as much as pictures, in a new frame around all they draw (`frameAround`), and selects it. */
+  const groupSelected = () => void act.group(store, selected).then((frame) => frame && setSelection(new Set([frame])))
 
   /** Tidies the selection: the one frame selected, or the pictures and frames selected, or else everything. */
   const tidySelected = () => act.tidy(store.state.doc, soloFrame ? { frame: soloFrame } : selected.size ? { ids: [...selected] } : 'canvas')

@@ -38,11 +38,7 @@ export function frameBox(node: NodeRecord, f: FrameParams): Box {
   return { x: node.position.x, y: node.position.y, ...(f.collapsed ? COLLAPSED : { w: f.w, h: f.h }) }
 }
 
-/**
- * A new frame named `name` around `boxes`, with an even margin, as grouping pictures makes one; null for no boxes. Give
- * the boxes the cards take (`cardFootprint`, a picture's `pictureFootprint`), so the margin is the same above a title
- * as below a control row, and a card showing its row stays inside.
- */
+/** A new frame named `name` around world boxes `boxes`, with a margin; null for no boxes. Round cards, `frameAroundCards`. */
 export function frameAround(boxes: Box[], name: string): { position: Position; params: FrameParams } | null {
   const box = bounds(boxes)
   if (!box) return null

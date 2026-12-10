@@ -154,7 +154,7 @@ export function useAdding(a: Adding) {
     } else if (action.do === 'frame') {
       // As big as a picture, with room round it, for pictures to be put in.
       const square = { x: world.x - act.NODE_SIZE / 2, y: world.y - act.NODE_SIZE / 2, w: act.NODE_SIZE, h: act.NODE_SIZE }
-      void act.group(store, [square]).then((frame) => frame && setSelection(new Set([frame])))
+      void act.frameOver(store, square).then((frame) => frame && setSelection(new Set([frame])))
     } else if (action.do === 'text') {
       void act.createText(store, world).then((id) => {
         if (!id) return
