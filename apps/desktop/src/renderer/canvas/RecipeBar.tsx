@@ -25,6 +25,7 @@ import { NEED_KIND, type Need, type Readiness } from '@picreation/kernel/shared/
 import { addTriggers, dropTriggers, hasTrigger } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
 import { api } from '../bridge'
+import { useMachines } from '../chrome/settings/Machines'
 import { PLUGIN_STATE } from '../chrome/settings/Plugins'
 import { Engine } from '../icons'
 import { modelName, pickTier, priceText, runSeconds, tierName } from '../labels'
@@ -34,7 +35,7 @@ import { blockedTip, Stat, StateBadge, Unavailable } from '../ui/labels'
 import { Chip, MenuItem, NameChip, NumberField } from './controls'
 import { type ModelCheck } from './hooks/useCheck'
 import { CatalogInstall } from './MissingNode'
-import { runBlocker } from './ModelPicker'
+import { placeName, runBlocker } from './ModelPicker'
 
 const SIZES = [
   { label: '1:1', width: 1024, height: 1024 },
@@ -381,9 +382,43 @@ export function SwapModel({ store, ids }: { store: Store; ids: readonly string[]
 }
 
 /**
+ * The ways forward for a model `pictures` lack. One only remote machines hold is not missing: it runs on one of them,
+ * each offered by its machine's name (the recipe takes the model as those machines name it, `onUse`, and runs it
+ * there), before the default model in its place. One nothing offers has only the default model (SwapModel).
+ */
+export function ModelWays({ store, need, pictures, onUse }: { store: Store; need: Need; pictures: readonly string[]; onUse(): void }) {
+  const backend = useStore(store, (s) => s.backend)
+  const remote = need.kind !== 'plugin' && need.here === 'remote' ? need : null
+  const { machines } = useMachines(store, remote !== null)
+  if (!remote) return <SwapModel store={store} ids={pictures} />
+  /** A remote place by its machine's name, or by its backend's where that machine has two that offer the model. */
+  const placeOn = (machine: string, place: string) => {
+    const m = machines?.machines.find((x) => x.id === machine)
+    return m && remote.machines.filter((r) => r.machine === machine).length === 1 ? m.name : placeName(backend, place).name
+  }
+  return (
+    <span className="need-ways">
+      {remote.machines.map(({ machine, backend: place }) => (
+        <button
+          key={place}
+          className="link"
+          onClick={() => {
+            onUse()
+            void api.runOn(remote.model, place).catch(act.failed)
+          }}
+        >
+          改到 {placeOn(machine, place)} 运行
+        </button>
+      ))}
+      <SwapModel store={store} ids={pictures} />
+    </span>
+  )
+}
+
+/**
  * One thing recipes lack, with what gets it: a file a backend here offers, the very one the recipe names, taken into it;
- * a model nothing here offers, the default model in its place in `pictures`, those that lack it (SwapModel); a LoRA or
- * VAE only a site may have found by its hash and queued or, with no hash, looked for on the sites in the 模型库's 发现;
+ * a model nothing here offers, a remote machine that holds it or the default model in its place in `pictures`, those
+ * that lack it (ModelWays); a LoRA or VAE only a site may have found by its hash and queued or, with no hash, looked for on the sites in the 模型库's 发现;
  * the plugin installed from the catalog, turned back on or allowed to run. What came of a lookup shows in the row, as
  * the menu stays open.
  */
@@ -426,7 +461,7 @@ function NeedRow({ store, need, pictures, onUse }: { store: Store; need: Need; p
     ) : need.here === 'offered' ? (
       link('使用本机文件', onUse)
     ) : need.kind === 'model' ? (
-      <SwapModel store={store} ids={pictures} />
+      <ModelWays store={store} need={need} pictures={pictures} onUse={onUse} />
     ) : need.here === 'library' ? (
       quiet('本机已有，引擎未加载')
     ) : hash ? (

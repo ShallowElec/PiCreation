@@ -18,8 +18,10 @@ import { emptyTrash, newBatch } from './trash'
 
 /** The file in a project's folder that makes it one. */
 export const PROJECT_FILE = 'project.json'
-const ASSETS = 'assets'
+/** The folders a new project's folder holds, which an empty one holds empty: its assets and their trash. */
+export const ASSETS = 'assets'
 const TRASH = 'trash'
+export const EMPTY_FOLDERS = [ASSETS, TRASH]
 
 const point = z.object({ x: z.number(), y: z.number() })
 const port = z.object({ node: z.string(), port: z.string() })

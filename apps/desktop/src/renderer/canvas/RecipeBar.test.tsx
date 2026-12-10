@@ -469,12 +469,35 @@ async function lacksOpen(store: Store) {
 /** The ways a model nothing here offers once had, none of which it has now. */
 const GONE = ['下载', '请求下载', '使用本机文件', '在模型库查找']
 
-it.each<[string, string[]]>([
-  ['only a remote machine holds', ['gpu']],
-  ['only a site may have, by its hash', []],
-])('a picture whose model %s offers only 换成默认模型, which puts the default model in its recipe in one step', async (_, engines) => {
+it.each<[string, string[], string[]]>([
+  ['by the machine’s name where one backend there offers it', ['gpu'], ['改到 机房 运行', '换成默认模型']],
+  [
+    'by each backend’s name where two on that machine offer it',
+    ['gpu', 'cpu'],
+    ['改到 gpu（机房） 运行', '改到 cpu（机房） 运行', '换成默认模型'],
+  ],
+])(
+  'a picture whose model only a remote machine holds offers to run there %s before 换成默认模型, and runs there once chosen',
+  async (_, engines, offers) => {
+    const runOn = vi.spyOn(api, 'runOn').mockClear().mockResolvedValue(undefined)
+    const execute = vi
+      .spyOn(api, 'execute')
+      .mockClear()
+      .mockResolvedValue({ ok: true, rev: 1 } as never)
+    const { page } = await heldRemotely(engines)
+    expect(page.said().filter((s) => GONE.includes(s) || s.startsWith('改到') || s === '换成默认模型')).toEqual(offers)
+    await page.click(offers.at(-2)!)
+    expect(runOn).toHaveBeenCalledExactlyOnceWith(`sha256:${HELD}`, `${engines.at(-1)}@${ROOM}`)
+    expect(execute).toHaveBeenCalledExactlyOnceWith({
+      command: 'image.setRecipe',
+      args: { id: 'n', recipe: expect.objectContaining({ model: `sha256:${HELD}` }) },
+    })
+  },
+)
+
+it('a picture whose model only a site may have offers only 换成默认模型, which puts the default model in its recipe in one step', async () => {
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
-  const { page } = await heldRemotely(engines)
+  const { page } = await heldRemotely([])
   expect(page.said().filter((s) => GONE.includes(s) || s.startsWith('改到'))).toEqual([])
   await page.click('换成默认模型')
   const swapped = { id: 'n', recipe: expect.objectContaining({ model: 'sketch' }) }

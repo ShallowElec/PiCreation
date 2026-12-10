@@ -90,7 +90,7 @@ function serve({
       network: { upstreamOf: async () => 'huggingface' },
       persons: { get: () => ({ projects }) },
       workspace: { projects: '/no/such/workspace' },
-      projects: { isOpen: () => false, trash: vi.fn() },
+      projects: { isOpen: () => false, removeEmpty: vi.fn() },
       current: vi.fn(),
       sampleBoard,
     },
