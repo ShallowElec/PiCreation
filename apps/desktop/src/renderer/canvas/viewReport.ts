@@ -14,10 +14,14 @@ import type { View } from './view'
 /** The least time between two reports: an agent reads the view once a turn, not once a frame. */
 export const REPORT_GAP_MS = 500
 
-/** What the page reports: the part of the world in the window, in world units, and what is selected and open. */
+/**
+ * What the page reports: the part of the world in the window and of it the part `free` on screen, in world units, and
+ * what is selected and open.
+ */
 function clientView(
   camera: Camera,
   viewport: Viewport,
+  free: Rect | null,
   selection: Iterable<string>,
   open: string | undefined,
   focused: boolean,
@@ -25,6 +29,7 @@ function clientView(
   const { x, y, z } = camera
   return {
     viewport: { x: -x / z, y: -y / z, width: viewport.w / z, height: viewport.h / z, zoom: z },
+    ...(free && { free: { x: (free.x - x) / z, y: (free.y - y) / z, width: free.w / z, height: free.h / z } }),
     selection: [...selection],
     ...(open !== undefined && { open }),
     focused,
@@ -32,17 +37,19 @@ function clientView(
 }
 
 /**
- * What the page reports now, or null when it has nothing to report: offline, the kernel keeps no view of a page without
- * a stream; in the library, the camera is the library's, so its rect matches nothing in the project.
+ * What the page reports now, with `free` the part of the window, in screen px, nothing floats over; or null when it has
+ * nothing to report: offline, the kernel keeps no view of a page without a stream; in the library, the camera is the
+ * library's, so its rect matches nothing in the project.
  */
 export function reportOf(
   state: Pick<State, 'online' | 'focus'>,
   view: Pick<View, 'camera' | 'viewport' | 'open'>,
+  free: Rect | null,
   selection: Iterable<string>,
   focused: boolean,
 ): ClientView | null {
   if (!state.online || state.focus.library) return null
-  return clientView(view.camera, view.viewport, selection, view.open?.node, focused)
+  return clientView(view.camera, view.viewport, free, selection, view.open?.node, focused)
 }
 
 /** What a view command acts on. */
@@ -127,19 +134,23 @@ interface Options extends Omit<CommandTargets, 'goTo'> {
   view: View
   navigation: Navigation
   selected: ReadonlySet<string>
+  /** The part of the window, in screen px, that nothing floats over now. */
+  free(): Rect | null
 }
 
 /**
- * Reports this tab's view when the camera settles, the selection changes, the window gains or loses the focus, the
- * connection comes back and the canvas is back from the library, and acts on the kernel's view commands for this tab. A
- * page that may not edit does neither: both need `edit`.
+ * Reports this tab's view when the camera settles, the selection changes, the Agent's line opens or closes, the window
+ * gains or loses the focus, the connection comes back and the canvas is back from the library, and acts on the kernel's
+ * view commands for this tab. A page that may not edit does neither: both need `edit`.
  */
-export function useViewChannel({ store, view, navigation, selected, rectOf, compare, covered }: Options): void {
+export function useViewChannel({ store, view, navigation, selected, rectOf, compare, covered, free }: Options): void {
   const may = useStore(store, (s) => s.principal.scopes.includes('edit'))
   const online = useStore(store, (s) => s.online)
   const library = useStore(store, (s) => s.focus.library)
-  const latest = useRef({ selected, rectOf, compare, covered })
-  latest.current = { selected, rectOf, compare, covered }
+  // The line takes room at the bottom of the window, which what the agent then adds keeps out of.
+  const agentLine = useStore(store, (s) => s.agentLine)
+  const latest = useRef({ selected, rectOf, compare, covered, free })
+  latest.current = { selected, rectOf, compare, covered, free }
   const reporting = useRef<Reporter | null>(null)
 
   useEffect(() => {
@@ -147,7 +158,7 @@ export function useViewChannel({ store, view, navigation, selected, rectOf, comp
     let focused = document.hasFocus()
     const report = reporter(() => {
       // The stream coming back and the flight back from the library report again.
-      const shown = reportOf(store.state, view, latest.current.selected, focused)
+      const shown = reportOf(store.state, view, latest.current.free(), latest.current.selected, focused)
       if (!shown) return
       api.reportView(shown).catch((error: unknown) => console.error('[view] could not report:', error))
     })
@@ -171,7 +182,7 @@ export function useViewChannel({ store, view, navigation, selected, rectOf, comp
 
   useEffect(() => {
     if (online && !library) reporting.current?.changed()
-  }, [selected, online, library])
+  }, [selected, online, library, agentLine])
 
   useEffect(() => {
     if (!may) return

@@ -16,7 +16,7 @@ import type { Contribution } from '../shared/api'
 import type { AskAnswer, AskRequest } from '../shared/ask'
 import { FRAME } from '../shared/frame'
 import { defaultRecipe, IMAGE, nodeRect, OUT, PROMPT, readImage, runRecipe, type Offering } from '../shared/image'
-import { CARD_CHROME, CONTROL_ROW } from '../shared/layout'
+import { CARD_CHROME, CONTROL_ROW, pictureFootprint } from '../shared/layout'
 import { readText, TEXT, TEXT_OUT } from '../shared/text'
 import { tidyMoves, type TidyTarget } from '../shared/tidy'
 import type { ClientView, ViewCommand } from '../shared/view'
@@ -268,6 +268,18 @@ describe('edit tools', () => {
     const [a, b] = pictureIds().map((id) => doc().nodes[id]!.position)
     for (const p of [a!, b!]) expect(p.x >= 5000 && p.x + 260 <= 6600 && p.y >= 3000 && p.y + 260 <= 3900).toBe(true)
     expect(Math.abs(a!.x - b!.x) >= 260 || Math.abs(a!.y - b!.y) >= 260).toBe(true)
+  })
+
+  it('places a new picture, its card and control row and all, inside the part of the view nothing floats over', async () => {
+    const { call, views } = await setup()
+    // Right of it the inspector, below it the zoom pill and the Agent's line.
+    const free = { x: 64, y: 56, width: 600, height: 700 }
+    views.report('tab', { ...view(0, 0), free })
+    await call('create_pictures', { pictures: [{ prompt: '灯塔' }] })
+    const made = doc().nodes[pictureIds()[0]!]!
+    const card = pictureFootprint(nodeRect(made, readImage(made)!))
+    const inside = card.x >= free.x && card.y >= free.y && card.x + card.w <= free.x + free.width && card.y + card.h <= free.y + free.height
+    expect(inside).toBe(true)
   })
 
   it('places a new picture clear of a text in the middle of the view, as the page places one', async () => {

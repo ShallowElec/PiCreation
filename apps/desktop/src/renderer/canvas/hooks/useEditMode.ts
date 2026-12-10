@@ -30,7 +30,7 @@ import {
   taskBlocker,
   type StepKinds,
 } from '../EditLayer'
-import { besides, bounds, cardFootprint, cardRoom, clearOf, writable } from '../geometry'
+import { besides, bounds, cardRoom, clearOf, freeOf, inspectorRest, pictureFootprint, writable } from '../geometry'
 import type { NodeActions } from '../ImageNode'
 import { chooseMaskMode } from '../MaskTool'
 import type { Picture } from '../layers/NodesLayer'
@@ -54,10 +54,13 @@ const INSPECTOR_GAP = 16
  * The room a card is brought within on canvas `root`, and the inspector it stays clear of where it rests, not where its
  * slide in has it now: offsets leave its animation out. The minimap holds the bottom-right corner: the room ends above
  * it. A narrow window's inspector, folded or not, is a sheet along the bottom (canvas2d.css), and the room ends above it.
+ * A new picture's card has no inspector, but once made it is the picture selected, which has one unless it is folded
+ * (`coming`): the card keeps clear of where that will rest, so the camera does not move again as it is made.
  */
-function restingRoom(root: HTMLElement, view: View): { room: Rect; cover: Rect | null; sheet: boolean } {
+function restingRoom(root: HTMLElement, view: View, coming = false): { room: Rect; cover: Rect | null; sheet: boolean } {
   const panel = root.querySelector<HTMLElement>(':scope > :is(.inspector, .inspector-tab)')
-  const cover = panel && { x: panel.offsetLeft, y: panel.offsetTop, w: panel.offsetWidth, h: panel.offsetHeight }
+  const measured = panel && { x: panel.offsetLeft, y: panel.offsetTop, w: panel.offsetWidth, h: panel.offsetHeight }
+  const cover = measured ?? (coming ? inspectorRest(view.viewport) : null)
   const floor = Math.max(CARD_ROOM.bottom, view.insets.bottomRight.h + 12)
   const sheet = isSheet() && cover !== null
   return { room: cardRoom(view.viewport, CARD_ROOM, floor, sheet && cover ? cover.y - INSPECTOR_GAP : null), cover, sheet }
@@ -363,7 +366,7 @@ export function useEditMode(m: EditMode) {
         w: Math.max(...parts.map((r) => r.right)) - left,
         h: Math.max(...parts.map((r) => r.bottom)) - top,
       }
-      const { room, cover, sheet } = restingRoom(root, view)
+      const { room, cover, sheet } = restingRoom(root, view, drafting && !store.state.inspectorFolded)
       const cam = view.camera
       // A new picture's card is written in, so it also comes near enough to read; a selected one keeps the zoom it has,
       // except in a narrow window, where one too big for the room above the sheet shrinks to fit it.
@@ -375,11 +378,11 @@ export function useEditMode(m: EditMode) {
       if (next.x !== cam.x || next.y !== cam.y || next.z !== cam.z) view.glide(next, 240)
     })
     return () => cancelAnimationFrame(frame)
-  }, [solo, drafting, byId, still, view, rootRef])
+  }, [solo, drafting, byId, still, view, rootRef, store])
 
-  // What a turn of the agent made, which its prompt line asks to see as the turn ends: all of it, titles, prompts and
-  // ports included, comes where a selected card is brought, clear of the inspector beside it and of the receipt and the
-  // line (`clear`, on the page), zoomed out as far as it needs to fit, and the camera does not move when it is in sight.
+  // What a turn of the agent made, which its prompt line asks to see as the turn ends: all of it, titles, prompts, control
+  // rows and ports included, as the kernel placed it, comes where a selected card is brought, clear of the inspector
+  // beside it and of the receipt and the line (`clear`, on the page), zoomed out as far as it needs to fit, and the camera does not move when it is in sight.
   const sightAsked = useStore(store, (s) => s.bringIntoSight)
   useEffect(() => {
     if (!sightAsked) return
@@ -388,7 +391,7 @@ export function useEditMode(m: EditMode) {
     const box = bounds(
       sightAsked.ids.flatMap((id) => {
         const picture = byId.get(id)
-        return picture ? [cardFootprint(picture.rect)] : []
+        return picture ? [pictureFootprint(picture.rect)] : []
       }),
     )
     if (!root || !box) return
@@ -398,7 +401,13 @@ export function useEditMode(m: EditMode) {
     const { clear } = sightAsked
     const cam = view.camera
     const shown = { ...toScreen(cam, box), w: box.w * cam.z, h: box.h * cam.z }
-    const next = writable(shown, cam, beside, clear && { ...clear, x: clear.x - at.left, y: clear.y - at.top }, INSPECTOR_GAP, 0)
+    // Fitted into the largest part of the room clear of the receipt and the line, not only moved off them: with their
+    // control rows, the cards may not fit above them at the zoom they have in a short window. A receipt and line that
+    // leave no such part are kept off only as far as the room allows.
+    const g = INSPECTOR_GAP
+    const line = clear && { x: clear.x - at.left, y: clear.y - at.top, w: clear.w, h: clear.h }
+    const free = line && freeOf(beside, [{ x: line.x - g, y: line.y - g, w: line.w + 2 * g, h: line.h + 2 * g }])
+    const next = free && free.w > 0 && free.h > 0 ? writable(shown, cam, free, null, g, 0) : writable(shown, cam, beside, line, g, 0)
     if (next.x !== cam.x || next.y !== cam.y || next.z !== cam.z) view.glide(next, 360)
   }, [sightAsked, store, rootRef, byId, view])
 
