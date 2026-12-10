@@ -381,10 +381,11 @@ export function SwapModel({ store, ids }: { store: Store; ids: readonly string[]
 }
 
 /**
- * One thing recipes lack, with what gets it: a model, the default model in its place in `pictures`, those that lack it
- * (SwapModel); a LoRA or VAE a backend here offers taken into the recipe, or one only a site may have found by its hash
- * and queued or, with no hash, looked for on the sites in the 模型库's 发现; the plugin installed from the catalog,
- * turned back on or allowed to run. What came of a lookup shows in the row, as the menu stays open.
+ * One thing recipes lack, with what gets it: a file a backend here offers, the very one the recipe names, taken into it;
+ * a model nothing here offers, the default model in its place in `pictures`, those that lack it (SwapModel); a LoRA or
+ * VAE only a site may have found by its hash and queued or, with no hash, looked for on the sites in the 模型库's 发现;
+ * the plugin installed from the catalog, turned back on or allowed to run. What came of a lookup shows in the row, as
+ * the menu stays open.
  */
 function NeedRow({ store, need, pictures, onUse }: { store: Store; need: Need; pictures: readonly string[]; onUse: () => void }) {
   const [note, setNote] = useState<string | null>(null)
@@ -422,10 +423,10 @@ function NeedRow({ store, need, pictures, onUse }: { store: Store; need: Need; p
       ) : (
         quiet(PLUGIN_STATE[need.state])
       )
-    ) : need.kind === 'model' ? (
-      <SwapModel store={store} ids={pictures} />
     ) : need.here === 'offered' ? (
       link('使用本机文件', onUse)
+    ) : need.kind === 'model' ? (
+      <SwapModel store={store} ids={pictures} />
     ) : need.here === 'library' ? (
       quiet('本机已有，引擎未加载')
     ) : hash ? (
