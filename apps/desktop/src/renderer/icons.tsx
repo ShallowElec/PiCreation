@@ -447,6 +447,14 @@ export const Eraser = () => (
   </Icon>
 )
 
+/** A disc half filled: what is selected and what is not swap places. */
+export const Invert = () => (
+  <Icon>
+    <circle cx="12" cy="12" r="7.5" />
+    <path d="M12 4.5a7.5 7.5 0 0 0 0 15z" fill="currentColor" />
+  </Icon>
+)
+
 /** A pointer on a dashed outline: click an object to select it. */
 export const ObjectSelect = () => (
   <Icon>

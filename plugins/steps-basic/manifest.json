@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "picreation.steps-basic",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "license": "Apache-2.0",
   "name": "基础编辑",
   "description": "基础编辑步骤：裁剪与调整、局部重绘、扩图和放大。",
@@ -19,7 +19,7 @@
         "version": 1,
         "media": ["image"],
         "settings": {
-          "crop": { "type": "crop", "title": "裁剪", "description": "在图片上拖出需要保留的区域；未框选时不裁剪。" },
+          "crop": { "type": "crop", "title": "裁剪", "description": "拖动框或边上的手柄选择保留的区域；不改动则不裁剪。" },
           "rotate": {
             "type": "choice",
             "title": "旋转",

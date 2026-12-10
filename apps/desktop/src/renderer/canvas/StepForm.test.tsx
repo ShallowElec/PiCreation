@@ -132,3 +132,33 @@ it.each([
   await page.click('扩展为 16:9')
   expect(onChange.mock.calls).toEqual(changes)
 })
+
+it.each([
+  ['greyed with no crop', null, true],
+  ['ready with one', { x: 0.1, y: 0.1, w: 0.5, h: 0.5 }, false],
+])('a crop’s 重置 is always there, so the panel does not shift: %s', (_, crop, disabled) => {
+  const adjust = {
+    plugin: 'p',
+    kind: 'editSteps',
+    id: 'adjust',
+    data: { name: '裁剪与调整', version: 1, settings: { crop: { type: 'crop', title: '裁剪' } } },
+  } as unknown as Contribution<'editSteps'>
+  const page = mount(
+    <StepSettings
+      store={store()}
+      step={adjust}
+      settings={{ crop }}
+      input={{ width: 1024, height: 1024, kind: 'image' }}
+      check={undefined}
+      models={offering}
+      cannotSelect={undefined}
+      onChange={() => undefined}
+    />,
+  )
+  expect(
+    page
+      .tagged('button')
+      .filter((b) => b.class === 'link')
+      .map((b) => 'disabled' in b),
+  ).toEqual([disabled])
+})

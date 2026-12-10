@@ -1,6 +1,6 @@
 import type { BackendInfo, Contribution, RunState, Session } from '@picreation/kernel/shared/api'
 import { defaultRecipe, IMAGE, readImage, type ImageParams } from '@picreation/kernel/shared/image'
-import { callOf, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
+import { callOf, chain, type Step, type StepCheck } from '@picreation/kernel/shared/steps'
 import { createElement } from 'react'
 import { expect, it, vi } from 'vitest'
 import { api } from '../bridge'
@@ -14,6 +14,7 @@ import {
   editable,
   editFrame,
   editShown,
+  failedStep,
   letGo,
   railBlocker,
   stepChecksKey,
@@ -314,27 +315,27 @@ it.each([
 })
 
 /**
- * The edit timeline of a picture with one step out of date, of a kind with no tool, as its check `check` says and with
- * the picture's run `runs`; with that step chosen when `chosen`.
+ * The edit timeline of a picture with a step out of date for each of `checks`, which say what its check does, of a kind
+ * with no tool, and with the picture's run `runs`; with step `chosen` chosen.
  */
-async function timeline(check: StepCheck, runs: RunState[], chosen = false) {
+async function timeline(checks: StepCheck[], runs: RunState[], chosen: string | null = null) {
   vi.useFakeTimers()
-  const step = { id: 's', on: true, kind: 'test.steps:x', version: 1, settings: {} } as Step
+  const steps = checks.map((c) => ({ id: c.id, on: true, kind: 'test.steps:x', version: 1, settings: {} }) as Step)
   const results = [{ asset: `${'a'.repeat(64)}.png`, width: 4, height: 4 }]
-  const params = { name: 'p', recipe: null, results, current: 0, size: 260, steps: [step] }
+  const params = { name: 'p', recipe: null, results, current: 0, size: 260, steps }
   const document = { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }
   const session = { document, rev: 0, runs, backend: { models: [], backends: [] } }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   const data = { name: '指令编辑', hue: 0, version: 1, media: ['image'], needs: [], defaults: {}, settings: {} }
   const kind = { kind: 'editSteps', plugin: 'test.steps', id: 'x', enabled: true, data }
   store.set({ contributions: { entries: [kind as unknown as Contribution] } })
-  vi.spyOn(api, 'checkSteps').mockResolvedValue([check])
+  vi.spyOn(api, 'checkSteps').mockResolvedValue(checks)
   const none = () => undefined
   const page = mount(
     createElement(EditBar, {
       store,
       id: 'p',
-      step: chosen ? 's' : null,
+      step: chosen,
       held: false,
       settings: true,
       back: '聚焦',
@@ -349,7 +350,7 @@ async function timeline(check: StepCheck, runs: RunState[], chosen = false) {
 }
 
 it('a step that cannot run yet greys the run button, which says what the step lacks', async () => {
-  const page = await timeline({ id: 's', blocker: '还没有填写指令', costs: [] }, [])
+  const page = await timeline([{ id: 's', blocker: '还没有填写指令', costs: [] }], [])
   expect(page.said().filter((name) => name.startsWith('运行') || name.startsWith('待设置'))).toEqual(['待设置：还没有填写指令'])
 })
 
@@ -357,13 +358,40 @@ it.each([
   ['a steps run that failed shows the failure on the step it stopped at', 'steps', '失败：显存不足'],
   ['a generation that failed leaves the step cards without a failure', 'generate', undefined],
 ] as const)('%s', async (_, kind, tip) => {
-  const page = await timeline({ id: 's', costs: [] }, [{ node: 'p', state: 'failed', kind, message: '显存不足' }])
+  const page = await timeline([{ id: 's', costs: [] }], [{ node: 'p', state: 'failed', kind, message: '显存不足' }])
   expect(page.tagged('span').find((a) => a.class === 'step-state bad')?.['data-tip']).toBe(tip)
 })
 
 it('运行到这一步 in a chosen step’s settings runs the steps only up to that step', async () => {
   const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
-  const page = await timeline({ id: 's', costs: [] }, [], true)
+  const page = await timeline([{ id: 's', costs: [] }], [], 's')
   await page.click('运行到这一步')
   expect(runSteps).toHaveBeenCalledWith('p', 's')
+})
+
+it('运行到这一步 is greyed, saying what to set, while a step up to it cannot run, though one before it can', async () => {
+  const runSteps = vi.spyOn(api, 'runSteps').mockResolvedValue(undefined)
+  const page = await timeline(
+    [
+      { id: 'crop', costs: [] },
+      { id: 's', blocker: '还没有填写指令', costs: [] },
+    ],
+    [],
+    's',
+  )
+  await page.click('运行到这一步')
+  const button = page.tagged('button').find((b) => b.class === 'chip' && b['aria-disabled'] === 'true')
+  expect({ tip: button?.['data-tip'], ran: runSteps.mock.calls.length }).toEqual({ tip: '待设置：还没有填写指令', ran: 0 })
+})
+
+it('a step that never ran says 未运行 in its panel, as on its card', async () => {
+  const page = await timeline([{ id: 's', costs: [] }], [], 's')
+  expect(page.text().match(/未运行|待更新/g)).toEqual(['未运行', '未运行'])
+})
+
+it('a step’s failure goes once its settings differ from those it failed with', () => {
+  const run: RunState = { node: 'p', state: 'failed', kind: 'steps', message: '还没有填写指令' }
+  const links = (instruction: string) =>
+    chain(`${'a'.repeat(64)}.png`, [{ id: 's', on: true, kind: 'test.steps:x', version: 1, settings: { instruction } }], {})
+  expect([failedStep(links(''), run)?.step, failedStep(links('换成夜景'), run)]).toEqual(['s', undefined])
 })

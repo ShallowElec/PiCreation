@@ -16,7 +16,19 @@ import { motionOff } from '../../motion'
 import { isNarrow, isSheet } from '../../narrow'
 import { useStore, type Store } from '../../store'
 import { fitInto, toScreen, type Camera, type Rect, type Viewport } from '../camera'
-import { editable, masking, moveStep, newStep, padOf, railBlocker, stepForTool, stepTool, taskBlocker, type StepKinds } from '../EditLayer'
+import {
+  editable,
+  editShown,
+  masking,
+  moveStep,
+  newStep,
+  padOf,
+  railBlocker,
+  stepForTool,
+  stepTool,
+  taskBlocker,
+  type StepKinds,
+} from '../EditLayer'
 import { besides, bounds, cardFootprint, cardRoom, clearOf, writable } from '../geometry'
 import type { NodeActions } from '../ImageNode'
 import { chooseMaskMode } from '../MaskTool'
@@ -152,7 +164,9 @@ export function useEditMode(m: EditMode) {
     (id: string, step: string | null = null) => {
       const item = itemsRef.current.get(id)
       if (!item || !editable(item.p, steps)) return false
-      const target = fitInto(item.rect, editArea(view.viewport))
+      // The picture as the editor shows it at `step`, whose shape its steps may have changed.
+      const shown = editShown(item.p, { step, held: false, inHand: false }, steps, item.rect)?.rect ?? item.rect
+      const target = fitInto(shown, editArea(view.viewport))
       const focused = view.open?.node === id
       setSelection(new Set([id]))
       // The camera behind the focus view is the canvas's as it was before; that is where leaving both goes back to.
@@ -270,14 +284,17 @@ export function useEditMode(m: EditMode) {
   }, [store, running, editingNow])
 
   // While a step that extends the picture's edges is chosen, the camera keeps the picture and its new border in sight:
-  // it glides back as the border grows, and in again when the step is left. Entering edit mode frames the picture
-  // itself (enterEdit), so only a later change of border moves the camera.
+  // it glides back as the border grows, and in again when the step is left. A picture shown at another shape, as a
+  // crop's result is, is framed again, so it stays in the middle. Entering edit mode frames the picture itself
+  // (enterEdit), so only a later change moves the camera; held up to compare, the picture flicks to its other side in
+  // place, so the camera stays.
   const framed = useRef<string | null>(null)
   useEffect(() => {
+    if (editing?.held) return
     const item = editing ? byId.get(editing.node) : undefined
     const pad = editing && item ? padOf(item.p, editing.step, steps) : null
     const border = pad && Object.values(pad).some((v) => v > 0) ? pad : null
-    const key = editing ? JSON.stringify([editing.node, border]) : null
+    const key = editing ? JSON.stringify([editing.node, border, item?.rect.h ?? null]) : null
     const last = framed.current
     framed.current = key
     if (key === null || last === null || last === key || !item?.frame) return
