@@ -412,8 +412,11 @@ interface Person {
   choices: Record<string, string>
   /** By backend, with a fingerprint of the credentials it checked. */
   keyChecks: Map<string, { of: string; check: KeyCheck }>
-  /** The keys the kernel asked about on its own, as `<backend> <fingerprint>`, so that each is asked once. */
-  asked: Set<string>
+  /**
+   * By backend, the fingerprint of the key the kernel last asked about on its own, so that a key is asked once while it
+   * stays: a key put back after another was saved is asked about again, as `keyChecks` holds only the other's check.
+   */
+  asked: Map<string, string>
 }
 
 /** How a backend's models, or its LoRAs, are named: by the id recipes name each by, and the other way. */
@@ -573,10 +576,10 @@ export class Backends {
    */
   #person(account: string | undefined): Person {
     const who = account ?? this.#unnamed
-    if (who === undefined) return { choices: {}, keyChecks: new Map(), asked: new Set() }
+    if (who === undefined) return { choices: {}, keyChecks: new Map(), asked: new Map() }
     const known = this.#people.get(who)
     if (known) return known
-    const person: Person = { choices: this.#runsOn.get(who), keyChecks: new Map(), asked: new Set() }
+    const person: Person = { choices: this.#runsOn.get(who), keyChecks: new Map(), asked: new Map() }
     this.#people.set(who, person)
     this.#rekeyPerson(who, person)
     return person
@@ -912,6 +915,9 @@ export class Backends {
           checked?.of !== fingerprint(values)
         )
           this.#askOnce(d.id, account, person, values)
+        const who = account ?? this.#unnamed
+        // After the ask above, so the summary that started a check already says so.
+        const checking = who !== undefined && this.#checking.has(checkingKey(who, d.id, fingerprint(values)))
         return {
           id: d.id,
           name: d.name,
@@ -930,6 +936,7 @@ export class Backends {
           ...(update !== 'notify' ? { update } : {}),
           ...(missing ? { missing } : {}),
           ...(key ? { key } : {}),
+          ...(checking ? { checking: true as const } : {}),
           offers: { vaes, loras, samplers, schedulers, controls },
         }
       }),
@@ -1009,10 +1016,14 @@ export class Backends {
     const { values, missing } = this.#credentialsOf(declared, account)
     if (missing) throw new Error(`先填写${missing}`)
     const of = fingerprint(values)
-    const key = `${account}\n${backend}\n${of}`
+    const key = checkingKey(account, backend, of)
     const running = this.#checking.get(key)
     if (running) return running
-    const check = this.#checkKey(backend, account, values, of).finally(() => this.#checking.delete(key))
+    // Told once the check is no longer under way, so the pages that showed it under way see what it found.
+    const check = this.#checkKey(backend, account, values, of).finally(() => {
+      this.#checking.delete(key)
+      this.#emit()
+    })
     this.#checking.set(key, check)
     return check
   }
@@ -1033,20 +1044,19 @@ export class Backends {
     const before = this.#person(account).keyChecks.get(backend)
     if (check.state === 'unknown' && before?.of === of && before.check.state === 'invalid') return before.check
     this.#person(account).keyChecks.set(backend, { of, check })
-    this.#emit()
     return check
   }
 
   /**
-   * Asks `backend`'s platform about the key `account` saved, once for each key, when nobody has since the kernel started:
-   * a check lives only as long as the kernel, and a key the platform refuses must not count as one it takes after a
-   * restart until someone asks. One that names no account is no one's, and is not asked about.
+   * Asks `backend`'s platform about the key `account` saved, once each time it becomes the saved key, when no check of it
+   * is held: a check lives only as long as the kernel, and a key the platform refuses must not count as one it takes
+   * after a restart, or after it is put back, until someone asks. One that names no account is no one's, and is not asked about.
    */
   #askOnce(backend: string, account: string | undefined, person: Person, values: Credentials): void {
     const who = account ?? this.#unnamed
-    const key = `${backend} ${fingerprint(values)}`
-    if (who === undefined || person.asked.has(key)) return
-    person.asked.add(key)
+    const of = fingerprint(values)
+    if (who === undefined || person.asked.get(backend) === of) return
+    person.asked.set(backend, of)
     this.checkKey(backend, who).catch((error: unknown) =>
       console.warn(`[backends] could not ask ${backend} about its key: ${String(error)}`),
     )
@@ -1651,6 +1661,9 @@ export class Backends {
     this.#changed(this.info(OWNER))
   }
 }
+
+/** A key check under way in `#checking`, by account, backend and the fingerprint of the key. */
+const checkingKey = (account: string, backend: string, of: string) => `${account}\n${backend}\n${of}`
 
 /** Tells sets of credentials apart without keeping them: a key check holds on to this, not to the key. */
 const fingerprint = (values: Credentials): string =>

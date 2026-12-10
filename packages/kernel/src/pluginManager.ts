@@ -657,7 +657,7 @@ export class PluginManager {
         dataDir: join(dataDir, 'plugins', id),
         settings: this.#setOf(id) ?? {},
         credentials: this.#pushed(id),
-        backends: this.#declared.filter((b) => b.plugin === id).map((b) => b.id),
+        backends: this.#declared.filter((b) => b.plugin === id).map((b) => ({ id: b.id, name: b.name })),
         editSteps: contributions
           .list('editSteps', { enabled: true })
           .filter((s) => s.plugin === id)

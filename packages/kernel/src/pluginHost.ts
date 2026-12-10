@@ -327,13 +327,13 @@ export class PluginHost {
           // A backend not registered by now may never report; saying so ends the wait for it, and registering it later
           // reports over this. Only the plugin's own count, as its process says what it likes.
           const unregistered: unknown = message.unregistered
-          const silent = Array.isArray(unregistered) ? this.#plugin.backends.filter((b) => unregistered.includes(b)) : []
-          for (const backend of silent) this.#events.catalog(backend, nothing('插件没有提供这个引擎'))
+          const silent = Array.isArray(unregistered) ? this.#plugin.backends.filter((b) => unregistered.includes(b.id)) : []
+          for (const backend of silent) this.#events.catalog(backend.id, nothing('插件没有提供这个引擎'))
           this.#setStatus({ state: 'active' })
         } else {
           this.#events.log('kernel', 'error', `plugin ${id} failed to activate: ${message.reason}`)
           // Its backends will not start; saying so ends the wait for them.
-          for (const backend of this.#plugin.backends) this.#events.catalog(backend, nothing('插件启动失败'))
+          for (const backend of this.#plugin.backends) this.#events.catalog(backend.id, nothing('插件启动失败'))
           this.#setStatus({ state: 'failed', reason: message.reason })
         }
         break
@@ -402,9 +402,9 @@ export class PluginHost {
   #drop(error: Error): void {
     for (const pending of this.#pending.values()) pending.reject(error)
     this.#pending.clear()
-    for (const backend of this.#plugin.backends) {
-      this.#events.catalog(backend, null)
-      this.#events.library(backend, null)
+    for (const { id } of this.#plugin.backends) {
+      this.#events.catalog(id, null)
+      this.#events.library(id, null)
     }
   }
 
