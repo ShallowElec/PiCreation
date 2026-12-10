@@ -384,7 +384,7 @@ function PadField({
           <Field key={side} label={{ left: '左', top: '上', right: '右', bottom: '下' }[side]}>
             <span className="step-unit">
               <NumberField value={pad[side]} min={0} max={2048} onCommit={(v) => set({ [side]: v })} />
-              px
+              <span className="step-unit-suffix">px</span>
             </span>
           </Field>
         ))}

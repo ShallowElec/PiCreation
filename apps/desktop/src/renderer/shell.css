@@ -5622,11 +5622,14 @@ input.frame-name {
   gap: 10px 14px;
 }
 
-/* A number and its unit after it. */
+/* A number and its unit after it. Only the unit is quiet: the number inherits the wrapper's colour and size. */
 .step-unit {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.step-unit-suffix {
   color: var(--sr-t3);
   font-size: 12px;
 }
