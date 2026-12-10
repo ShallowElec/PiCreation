@@ -109,6 +109,7 @@ it('a step kept on a model no longer offered can still pick the one model that c
 it.each([
   ['widens a square picture by the same on each side', 1024, 1024, [[{ pad: { left: 398, right: 398, top: 0, bottom: 0 } }]]],
   ['does nothing to a picture 16:9 already', 1920, 1080, []],
+  ['does nothing to the app’s own 16:9 size, 1344×768', 1344, 768, []],
 ])('扩展为 16:9 %s', async (_, width, height, changes) => {
   const outpaint = {
     plugin: 'p',

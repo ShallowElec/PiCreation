@@ -36,7 +36,7 @@ export function firstRunRoutes(
   }: Pick<KernelParts, 'library' | 'contributions' | 'logs' | 'current'> & {
     persons: Pick<KernelParts['persons'], 'get'>
     workspace: Pick<KernelParts['workspace'], 'projects'>
-    projects: Pick<KernelParts['projects'], 'isOpen' | 'trash'>
+    projects: Pick<KernelParts['projects'], 'isOpen' | 'removeEmpty'>
     gpuMonitor: Pick<KernelParts['gpuMonitor'], 'devices'>
     envs: Pick<KernelParts['envs'], 'info' | 'install'>
     network: Pick<KernelParts['network'], 'upstreamOf'>
@@ -137,7 +137,7 @@ export function firstRunRoutes(
     async openSampleBoard(ctx) {
       if (sampleBoard === undefined) throw new KernelError('unavailable', '这个版本没有附带示例项目')
       // A project made only to start in, still empty and never named, would stay in the library as one more to tell
-      // apart from the sample; it goes to the trash, which keeps it 30 days.
+      // apart from the sample, and in the trash as one more to bring back by mistake; with nothing in it, it goes.
       const { project, bus } = current()
       const left = UNTITLED.test(project.name) && Object.keys(bus.document.nodes).length === 0 ? project.dir : null
       // Unpacked as any project file is, into a folder of its own that never lands on one already there.
@@ -146,8 +146,8 @@ export function firstRunRoutes(
       if (left !== null && !projects.isOpen(left))
         // The sample is open by now, which a project left behind does not undo.
         await projects
-          .trash(left, accountOf(ctx.principal))
-          .catch((error: unknown) => logs.add('kernel', 'warn', `could not trash the empty project ${left}: ${String(error)}`))
+          .removeEmpty(left, accountOf(ctx.principal))
+          .catch((error: unknown) => logs.add('kernel', 'warn', `could not delete the empty project ${left}: ${String(error)}`))
       return report
     },
   }

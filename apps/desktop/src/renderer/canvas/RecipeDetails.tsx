@@ -11,6 +11,7 @@ import {
   currentResult,
   inputEdges,
   offersFor,
+  outputName,
   PROMPT,
   promptSource,
   readImage,
@@ -194,7 +195,10 @@ export function useDetailBodies(store: Store, id: string): { bodies: ReactNode[]
       {inputs.length === 0 && !text && (
         <div className="inspector-empty">
           <b>没有输入</b>
-          <span>从其他图片的输出点连线到这张图。</span>
+          <span>
+            从其他图片的输出点连线到这{recipe.output === 'image' ? '张' : '段'}
+            {outputName[recipe.output]}。
+          </span>
         </div>
       )}
       {/* The text it takes its description from is one of its inputs, as its focus view shows it. */}

@@ -21,8 +21,9 @@ import {
   type Role,
   type Socket,
 } from '@picreation/kernel/shared/image'
-import { FRAME, frameBox, readFrame, type FrameParams } from '@picreation/kernel/shared/frame'
-import { NODE_SIZE } from '@picreation/kernel/shared/layout'
+import { FRAME, frameBox, readFrame } from '@picreation/kernel/shared/frame'
+import { NODE_SIZE, pictureFootprint } from '@picreation/kernel/shared/layout'
+import { frameAroundCards } from '@picreation/kernel/shared/tidy'
 import { applyRefs } from '@picreation/kernel/shared/refs'
 import type { Cell } from '@picreation/kernel/shared/sweep'
 import { api } from '../bridge'
@@ -220,14 +221,16 @@ export async function runWithModels(store: Store, id: string, others: ModelPick[
   return (await started(ids, first.grant ? { grant: first.grant } : undefined)) ? [id, ...ids] : []
 }
 
-/** The room between a sweep's cells, and around them inside its frame, in world units. */
+/** The room between the cards of a sweep's cells, all each draws included (`pictureFootprint`), in world units. */
 const SWEEP_GAP = 40
 
 /**
  * Makes a sweep of picture `id`: a frame named `title` beside it, holding a picture for each cell at its row and
- * column, each with the source's inputs, added as one undo step. Only the cells whose recipe `runs` here start, as the
- * canvas tells (`recipeStop`): the kernel would fail the others, and each keeps its card's way to what it lacks instead.
- * The budget weighs those before any cell is added, so a sweep declined adds nothing. Returns the frame and its box, or
+ * column, each with the source's inputs, added as one undo step. A `blocked` cell gets no picture, its place in the
+ * frame left empty: its fitted recipe would make another cell's picture under its name, and a card holding it would
+ * run as any other, by its own button or its frame's. Only the cells whose recipe `runs` here start, as the canvas
+ * tells (`recipeStop`): the kernel would fail the others, and each keeps its card's way to what it lacks instead. The
+ * budget weighs those before any cell is added, so a sweep declined adds nothing. Returns the frame and its box, or
  * null when nothing was made.
  */
 export async function createSweep(
@@ -245,30 +248,41 @@ export async function createSweep(
   // One cell size for the grid, as tall as the tallest picture, so its rows and columns line up whatever the shapes.
   const heightOf = (r: Recipe) => (p.size * r.height) / r.width
   const cellH = Math.max(...cells.map((c) => heightOf(c.recipe)))
-  const cols = Math.max(...cells.map((c) => c.col)) + 1
-  const rows = Math.max(...cells.map((c) => c.row)) + 1
-  const w = cols * p.size + (cols + 1) * SWEEP_GAP
-  const h = rows * cellH + (rows + 1) * SWEEP_GAP
+  // Cells are pitched by all a card draws, its title, ports and control row, so none lands on its neighbour's.
+  const footprint = pictureFootprint({ x: 0, y: 0, w: p.size, h: cellH })
+  const placed = cells.map((c, i) => {
+    const params: ImageParams = { name: c.name, recipe: c.recipe, results: [], current: 0, size: p.size, from: id, steps: [], outputs: {} }
+    const position = {
+      x: c.col * (footprint.w + SWEEP_GAP),
+      y: c.row * (footprint.h + SWEEP_GAP) + (cellH - heightOf(c.recipe)) / 2,
+    }
+    return { id: `cell-${i}`, type: IMAGE, position, params, cell: c }
+  })
+  // Laid out from the origin first, so the frame's size is known before it is placed beside the source; framed with
+  // the blocked cells' places too, so the grid keeps its shape.
+  const around = frameAroundCards(placed, title)
+  if (!around) return null
+  const { w, h } = around.params
   // Clear of frames too: a picture whose middle fell inside another frame would belong to both.
   const frames = Object.values(doc.nodes).flatMap((n) => {
     const f = readFrame(n)
     return f ? [frameBox(n, f)] : []
   })
   const at = besides(nodeRect(node, p), { w, h }, [...allRects(store), ...frames])
+  const shift = { x: at.x - around.position.x, y: at.y - around.position.y }
+  const made = placed.filter(({ cell }) => !cell.blocked)
+  if (!made.length) return null
   // Told before the cells are added, so that the budget weighs only what starts.
-  const going = cells.map((c) => runs(c.recipe))
-  const planned = cells.filter((_, i) => going[i]).map((c) => ({ on: id, recipe: c.recipe }))
+  const going = made.map(({ cell }) => runs(cell.recipe))
+  const planned = made.filter((_, i) => going[i]).map(({ cell }) => ({ on: id, recipe: cell.recipe }))
   const granted = planned.length ? await started([], { planned }) : {}
   if (!granted) return null
-  const frame: FrameParams = { name: title, w, h, collapsed: false }
-  const pictures = cells.map((c, i) => {
-    const params: ImageParams = { name: c.name, recipe: c.recipe, results: [], current: 0, size: p.size, from: id, steps: [], outputs: {} }
-    const position = {
-      x: at.x + SWEEP_GAP + c.col * (p.size + SWEEP_GAP),
-      y: at.y + SWEEP_GAP + c.row * (cellH + SWEEP_GAP) + (cellH - heightOf(c.recipe)) / 2,
-    }
-    return { key: `cell-${i}`, type: IMAGE, position, params }
-  })
+  const pictures = made.map(({ id: key, type, position, params }) => ({
+    key,
+    type,
+    position: { x: position.x + shift.x, y: position.y + shift.y },
+    params,
+  }))
   const inputs = Object.values(doc.edges).filter((e) => e.to.node === id)
   // A cell whose description the sweep changed holds it as its own, which the source's text would take the place of.
   const text = promptSource(doc, id)?.text.text
@@ -277,11 +291,14 @@ export async function createSweep(
       .filter((e) => e.to.port !== PROMPT || params.recipe?.prompt === text)
       .map((e) => ({ from: e.from.node, to: key, port: e.to.port, fromPort: e.from.port })),
   )
-  const outcome = await send('canvas.paste', { nodes: [{ key: 'frame', type: FRAME, position: at, params: frame }, ...pictures], edges })
+  const outcome = await send('canvas.paste', {
+    nodes: [{ key: 'frame', type: FRAME, position: at, params: around.params }, ...pictures],
+    edges,
+  })
   if (!outcome.ok) return null
-  const [made, ...ids] = (outcome.result as { ids: string[] }).ids
-  if (!made) return null
+  const [frame, ...ids] = (outcome.result as { ids: string[] }).ids
+  if (!frame) return null
   const starts = ids.filter((_, i) => going[i])
   if (starts.length) await started(starts, granted.grant ? { grant: granted.grant } : undefined)
-  return { frame: made, box: { ...at, w, h } }
+  return { frame, box: { ...at, w, h } }
 }

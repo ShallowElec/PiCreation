@@ -32,7 +32,7 @@ import { RenameField } from '../chrome/ViewMenu'
 import { placeAt } from '../places/places'
 import { PluginMount } from '../plugins/PluginMount'
 import { holds, useStore, type Store } from '../store'
-import { CountBadge, Unavailable } from '../ui/labels'
+import { Unavailable } from '../ui/labels'
 import type { Rect } from './camera'
 import type { Draft, ModelPick } from '../actions'
 import {
@@ -43,7 +43,6 @@ import {
   draftText,
   Failed,
   LacksMenu,
-  lacksOf,
   LikeButton,
   PanelButton,
   PromptField,
@@ -51,7 +50,9 @@ import {
   ResultsStrip,
   runOrFix,
   SoloControls,
+  useNeeding,
   type CardActions,
+  type LeftOut,
 } from './CardControls'
 import { Chip, Text } from './controls'
 import { RoleTag } from './EdgeChip'
@@ -60,6 +61,7 @@ import type { Tier } from './lod'
 import { MissingWhy } from './MissingNode'
 import {
   CompareMenu,
+  DurationItems,
   FpsItems,
   othersOf,
   OutputItems,
@@ -69,6 +71,7 @@ import {
   SizeItems,
   staleWhy,
   startsInText,
+  TierItems,
   Triggers,
   useQueuePlace,
   waiting,
@@ -184,14 +187,22 @@ function CardName({ store, id, name }: { store: Store; id: string; name: string 
   )
 }
 
-/** What a run is doing, or where it waits, on the media's corner; nothing while no run is under way or failed. */
-function RunBadge({ run, queue }: { run: RunState | undefined; queue: QueuePlace | null }) {
+/**
+ * What a run is doing, or where it waits, on the media's corner; nothing while no run is under way or failed. Its
+ * place in the queue is words, 第 2 位, as a round badge would read as a count, such as the ×N of a run that makes
+ * `count` pictures, which a run under way shows beside what it is doing.
+ */
+function RunBadge({ run, queue, count }: { run: RunState | undefined; queue: QueuePlace | null; count: number }) {
   // One a platform queues is under way in the app's queue, so it has no place in it.
   if (waiting(run))
     return (
       <span className="card2d-state">
         排队中
-        {queue && <CountBadge count={queue.position} />}
+        {queue && (
+          <span className="card2d-eta" data-tip={`排队位置：${queue.position}`}>
+            第 {queue.position} 位
+          </span>
+        )}
         {queue?.startsIn !== undefined && <span className="card2d-eta">{startsInText(queue.startsIn)}开始</span>}
       </span>
     )
@@ -206,6 +217,11 @@ function RunBadge({ run, queue }: { run: RunState | undefined; queue: QueuePlace
   return (
     <span className="card2d-state running">
       {run.phase ?? '生成中'}
+      {count > 1 && (
+        <span className="card2d-eta" data-tip={`数量 ${count}`}>
+          ×{count}
+        </span>
+      )}
       <b>{Math.round(run.progress * 100)}%</b>
       {eta !== null && <span className="card2d-eta">约 {eta} 秒</span>}
     </span>
@@ -218,12 +234,13 @@ function RunBadge({ run, queue }: { run: RunState | undefined; queue: QueuePlace
  */
 export function RunOverlay({ store, id, run }: { store: Store; id: string; run: RunState | undefined }) {
   const queue = useQueuePlace(store, id)
+  const count = useStore(store, (s) => readImage(s.doc.nodes[id])?.recipe?.count ?? 1)
   return (
     <>
       {run?.state === 'running' && run.preview && (
         <img className="card2d-preview" src={previewUrl(id, run.preview)} alt="" draggable={false} />
       )}
-      <RunBadge run={run} queue={queue} />
+      <RunBadge run={run} queue={queue} count={count} />
       {(run?.state === 'running' || run?.state === 'queued') && (
         <span className="card2d-progress">
           <i style={{ width: `${run.state === 'running' && !waiting(run) ? Math.round(run.progress * 100) : 0}%` }} />
@@ -307,15 +324,13 @@ function PictureCardView(props: CardProps) {
   const [hovered, setHovered] = useState(false)
   // The 运行于 chooser, open while a run of a model not yet told where it runs asks first.
   const choosing = useState(false)
-  // The 缺 N 项 menu, open while a run of a recipe that lacks a file or plugin shows what gets it instead.
-  const needing = useState(false)
+  // The 缺 N 项 menu, open while a run of a recipe that lacks a file or plugin shows what gets it instead. The card's run
+  // button is the selection's only one while it is selected alone and drawn in full, out of its focus view, which shows
+  // its own over the card; only then does the run key open the menu here.
+  const covered = useStore(store, (s) => s.focus.depth)
+  const needing = useNeeding(store, [id], solo && tier === 'full' && !covered)
   // Open, it keeps the card's controls shown, as 重试 opens it on a card that shows no run button too, until nothing lacks.
-  const lacking = useStore(store, (s) => needing[0] && lacksOf(s, id) > 0)
-  const [needs, setNeeding] = needing
-  // A menu left open as the last need was met would open again by itself once the recipe lacks something else.
-  useEffect(() => {
-    if (needs && !lacking) setNeeding(false)
-  }, [needs, lacking, setNeeding])
+  const lacking = needing[0]
   // A text that gives the picture its description shows in place of its own, which stays under it.
   const from = readInputs(wired).get(PROMPT)?.[0]
   const fromText = useStore(store, (s) => (from ? s.doc.edges[from]?.from.node : undefined))
@@ -578,12 +593,14 @@ export function DraftCard({
   const video = recipe.output === 'video'
   const model = backend.models.find((m) => m.id === recipe.model)
   const setPrompt = (prompt: string) => edit.set({ prompt })
-  const settings = (
+  const comparing = others.length > 0 ? `对比 ${others.length}` : undefined
+  // A draft has no inspector, so what its row leaves out (`left`) is set in this menu.
+  const settings = (left: LeftOut) => (
     <Chip
       label={
         <>
           <Settings />
-          {others.length > 0 && <span className="card2d-value">对比 {others.length}</span>}
+          {comparing && <span className="card2d-value">{comparing}</span>}
         </>
       }
       name={others.length ? undefined : '更多设置'}
@@ -596,8 +613,18 @@ export function DraftCard({
               <OutputItems outputs={outputs} recipe={recipe} set={(patch) => edit.set(fitChange(recipe, patch, backend))} close={close} />
             </MenuGroup>
           )}
-          {/* On the card a video's length takes its shape's place, so its shape is set here. */}
-          {video && (
+          {left.tier && (
+            <MenuGroup name="质量">
+              <TierItems model={model} recipe={recipe} set={edit.set} close={close} />
+            </MenuGroup>
+          )}
+          {video && left.shape && (
+            <MenuGroup name="时长">
+              <DurationItems model={model} recipe={recipe} set={edit.set} close={close} />
+            </MenuGroup>
+          )}
+          {/* On the card a video's length takes its shape's place, as a narrow row leaves it out, so it is set here. */}
+          {(video || left.shape) && (
             <MenuGroup name="比例">
               <SizeItems model={model} recipe={recipe} set={edit.set} close={close} />
             </MenuGroup>
@@ -712,6 +739,7 @@ export function DraftCard({
                 runText={draftText(backend, doc, recipe, blocked)}
                 choosing={choosing}
                 settings={settings}
+                settingsText={comparing}
               />
             </div>
           </div>
@@ -817,7 +845,7 @@ export const TextCard = memo(function TextCard({
                 value={text.text}
                 placeholder={hint}
                 autoFocus={writing}
-                onCommit={(words) => void act.setText(id, words)}
+                onCommit={(words) => void act.setText(store, id, words)}
                 onEscape={() => (document.activeElement as HTMLElement | null)?.blur()}
               />
             ) : (

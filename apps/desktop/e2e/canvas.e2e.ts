@@ -401,7 +401,7 @@ test('重新生成 on a sample picture opens what it lacks, whose 换成默认�
   }
 })
 
-test('the sample’s 9:7 picture at 100% keeps 重新生成 whole on its run button once its estimate arrives', async () => {
+test('the sample’s 9:7 picture at 100% keeps 重新生成 and every chip but 模型 whole, each with ⌄, once its estimate arrives', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()
@@ -421,6 +421,21 @@ test('the sample’s 9:7 picture at 100% keeps 重新生成 whole on its run but
     await expect(word).toHaveText(/^重新生成/)
     const { scrollWidth, clientWidth } = await word.evaluate((e) => ({ scrollWidth: e.scrollWidth, clientWidth: e.clientWidth }))
     expect(scrollWidth).toBeLessThanOrEqual(clientWidth)
+    // Every chip the row keeps reads whole and shows ⌄, but 模型, whose long name is the one cut where room runs out.
+    const chips = await card.locator('.card2d-row .chip:has(> .card2d-value)').evaluateAll((all) =>
+      all.map((chip) => {
+        const value = chip.querySelector('.card2d-value')
+        const chevron = chip.querySelector('.chip-chevron')
+        return {
+          tip: chip.getAttribute('data-tip'),
+          whole: !!value && value.scrollWidth <= value.clientWidth,
+          chevron: !!chevron && getComputedStyle(chevron).display !== 'none',
+        }
+      }),
+    )
+    const kept = chips.filter((c) => !c.tip?.startsWith('模型：'))
+    expect(kept.length).toBeGreaterThan(0)
+    expect(kept).toEqual(kept.map((c) => ({ ...c, whole: true, chevron: true })))
   } finally {
     await app.close()
   }
@@ -537,6 +552,35 @@ test('a line drawn from a picture into an empty new picture’s 参 port feeds i
     await window.mouse.up()
     await expect(card.locator('.port2d.connected')).toHaveText(/^参/)
     await expect(window.getByRole('dialog', { name: '添加' })).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
+test('生成 on a picture kept with a 参考 and no prompt queues nothing and asks for a prompt in the inspector', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.25, 0.3], '海')
+    await draftAt(window, [0.65, 0.3])
+    const card = window.locator('.draft-card')
+    const target = await card.locator('[data-port-in="reference"]').boundingBox()
+    if (!target) throw new Error('no 参 port on the new picture')
+    const source = node(window, '海')
+    await source.hover()
+    await source.locator('.card2d-out').hover()
+    await window.mouse.down()
+    await window.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 8 })
+    await window.mouse.up()
+    await expect(card.locator('.port2d.connected')).toHaveText(/^参/)
+    // A click on empty canvas keeps the new picture, fed as it is, unmade and selected.
+    await window.mouse.click(120, 600)
+    const kept = window.locator('.node.selected')
+    await expect(kept).toHaveCount(1)
+    await kept.locator('.card2d-run').click()
+    await expect(window.locator('.toasts p', { hasText: '先输入提示词' })).toBeVisible()
+    await expect(inspectorOf(window).getByPlaceholder('描述你想要的画面，回车生成')).toBeFocused()
+    await expect(kept).not.toHaveClass(/\b(queued|running|failed)\b/)
   } finally {
     await app.close()
   }
@@ -2130,6 +2174,26 @@ test('a 2 × 2 sweep of CFG and seed lands as a frame of four pictures named by 
     // Runs go one at a time, so the last of four lands after about four fake runs.
     for (const name of ['CFG 3 种子 1', 'CFG 5 种子 1', 'CFG 3 种子 2', 'CFG 5 种子 2'])
       await expect(node(window, name)).toBeVisible({ timeout: 20_000 })
+    // Each cell's title is its own to click while a neighbour is hovered: clear of the ports of the card beside it and of
+    // the control row of the card above it.
+    const titleHits = (name: string) =>
+      node(window, name)
+        .locator('.card2d-title')
+        .evaluate((el) => {
+          const r = el.getBoundingClientRect()
+          return !!el.closest('.node')?.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+        })
+    const hits = []
+    for (const [hovered, name] of [
+      ['CFG 5 种子 1', 'CFG 3 种子 1'],
+      ['CFG 3 种子 1', 'CFG 5 种子 1'],
+      ['CFG 3 种子 1', 'CFG 3 种子 2'],
+      ['CFG 5 种子 1', 'CFG 5 种子 2'],
+    ] as const) {
+      await node(window, hovered).hover()
+      hits.push(await titleHits(name))
+    }
+    expect(hits).toEqual([true, true, true, true])
   } finally {
     await app.close()
   }

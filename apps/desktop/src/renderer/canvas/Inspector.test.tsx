@@ -8,12 +8,13 @@ import { mount } from '../fakeDom'
 import { placeAt } from '../places/places'
 import { keepFolds, Store } from '../store'
 import { chooseModel } from './CardControls'
-import { FocusScene, useFocusView } from './FocusScene'
+import { FocusBar, FocusScene, useFocusView } from './FocusScene'
 import { Inspector, type Inspected } from './Inspector'
 import { NodesLayer, type Picture } from './layers/NodesLayer'
 import { CardTiers } from './lod'
 import { CardTools } from './SelectionToolbar'
 import { SweepFields } from './SweepFields'
+import { keyHandlers } from './useCanvasKeys'
 import { View } from './view'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import. React
@@ -79,7 +80,7 @@ const storeWith = (nodes: ReturnType<typeof picture>[], entries: Contribution[] 
   )
 
 const none = () => undefined
-const actions = { run: none, cancel: none, fix: none, review: none, select: none, edit: none }
+const actions = { run: none, cancel: none, fix: none, review: none, select: none, edit: none, askPrompt: none }
 const inspector = (store: Store, inspected: Inspected, tiers = new CardTiers()) => (
   <Inspector store={store} inspected={inspected} tiers={tiers} actions={actions} picks={{}} setPicks={none} sweep={none} deselect={none} />
 )
@@ -273,6 +274,78 @@ it('the run button of a picture in its focus view opens 运行于 in the inspect
   expect(page.text().includes('第一次用这个模型时问一次')).toBe(true)
 })
 
+it('a failed picture in its focus view says why under it, beside 重试, in place of the hint of what fills the view', async () => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const store = storeWith([picture('n1')], [], offered)
+  store.set({ runs: new Map([['n1', { node: 'n1', state: 'failed', kind: 'generate', message: '显存不足' }]]) })
+  const view = new View()
+  view.setViewport({ w: 1600, h: 1000 })
+  function Focused() {
+    const doc = store.state.doc
+    const focus = useFocusView({ store, view, doc, id: 'n1', rect: { x: 0, y: 0, w: 420, h: 315 }, inspector: true, shown: true })
+    return (
+      focus && (
+        <>
+          <FocusScene {...{ store, doc, focus, actions }} open leaving={false} kinds={new Map()} more={none} also={undefined} />
+          <FocusBar store={store} focus={focus} />
+        </>
+      )
+    )
+  }
+  const page = mount(<Focused />)
+  await page.settle()
+  expect({
+    why: page.tagged('span').find((a) => a.class === 'focus-reason-text')?.['data-tip'],
+    retry: page.said().filter((b) => b.startsWith('重试')).length,
+    hint: page.tagged('p').some((a) => a.class === 'focus-hint'),
+  }).toEqual({ why: '显存不足', retry: 1, hint: false })
+})
+
+it('a 缺 1 项 menu left open as its need is met stays closed once an undo brings the need back', async () => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const gone = picture('n1', made({ model: 'old', refs: [{ kind: 'model', name: 'SDXL' }] }))
+  const store = storeWith([gone], [], offered)
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  await page.click('缺 1 项')
+  const doc = store.state.doc
+  await page.settle(() => store.set({ doc: { ...doc, nodes: { n1: picture('n1') } } }))
+  await page.settle(() => store.set({ doc }))
+  expect(page.tagged('button').some((b) => String(b['aria-expanded']) === 'true' && b['data-tip'] === '缺少的模型和插件')).toBe(false)
+})
+
+it('the run key on several pictures that each lack a model opens what they lack in the inspector, unfolded', async () => {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const store = lacking()
+  const page = mount(inspector(store, { kind: 'pictures', ids: ['a', 'b'], label: '已选 2 张' }))
+  await page.settle()
+  const { handlers } = keyHandlers({
+    store,
+    scene: { selected: new Set(['a', 'b']), solo: null },
+    setSelection: none,
+    askPrompt: none,
+  } as unknown as Parameters<typeof keyHandlers>[0])
+  await page.settle(() => handlers.run({ preventDefault: none } as unknown as KeyboardEvent))
+  const menu = page.tagged('button').some((b) => String(b['aria-expanded']) === 'true' && b['data-tip'] === '缺少的模型和插件')
+  expect({ menu, folded: store.state.inspectorFolded }).toEqual({ menu: true, folded: false })
+})
+
+it('运行于 of a model nothing here can run is greyed as 未安装, opens no chooser, and leads to the 引擎与平台', async () => {
+  const store = storeWith([picture('n1')])
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  await page.click('选择位置未安装')
+  const chooser = page.text().includes('第一次用这个模型时问一次')
+  await page.click('去引擎与平台')
+  expect({ chooser, place: store.state.place }).toEqual({ chooser: false, place: placeAt('engine') })
+})
+
+it('a video with no inputs says to wire pictures into the video', async () => {
+  const page = mount(inspector(storeWith([picture('n1', made({ output: 'video' }))]), { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  expect(page.text()).toContain('从其他图片的输出点连线到这段视频。')
+})
+
 it('folding the inspector leaves a tab on the edge, and the card’s ⚙ opens it again', async () => {
   // A model offered here, so no 缺 1 项 beside the run button takes the room of ⚙.
   const { page } = selectedCard(offered)
@@ -459,6 +532,12 @@ it.each<[string, () => Store, string, { ran: string[]; menu: boolean; chosen: st
   [
     'the ones that can run, counted on the button',
     () => storeWith([picture('a'), picture('b', made({ model: 'old', refs: [{ kind: 'model', name: 'SDXL' }] }))], [], offered),
+    '生成 1/2 张',
+    { ran: ['a'], menu: false, chosen: null, selected: [] },
+  ],
+  [
+    'the ones with a prompt, counted on the button',
+    () => storeWith([picture('a'), picture('b', made({ prompt: '' }))], [], offered),
     '生成 1/2 张',
     { ran: ['a'], menu: false, chosen: null, selected: [] },
   ],
@@ -910,10 +989,10 @@ it('参数网格’s 质量 axis greys the levels the picture’s model does not
   const rows = page
     .tagged('button')
     .flatMap((b) => (b.role === 'menuitemcheckbox' ? [[String(b['aria-checked']), b['aria-disabled'] ?? '', b['data-tip'] ?? '']] : []))
-  const why = '不支持：MOSS-Image Base 没有这个质量'
+  const why = (level: string) => `不支持：MOSS-Image Base 没有质量「${level}」`
   expect(rows).toEqual([
-    ['false', 'true', why],
-    ['false', 'true', why],
+    ['false', 'true', why('极速')],
+    ['false', 'true', why('标准')],
     ['true', '', ''],
     ['false', '', ''],
   ])
@@ -1069,4 +1148,84 @@ it('a sweep of a video counts its cells in 段', async () => {
   await page.settle()
   await page.type('横轴的值', '3, 5')
   expect(page.text()).toContain('2 段')
+})
+
+/** The 生成网格 button's attributes: the chip that opens no menu. */
+const gridButton = (page: ReturnType<typeof mount>) => page.tagged('button').find((b) => b.class === 'chip' && !('aria-expanded' in b))
+
+it('a fresh CFG axis waits for its values without an error, 生成网格 off until then', async () => {
+  const recipe = made()
+  const page = mount(
+    <SweepFields store={storeWith([picture('n1', recipe)])} id="n1" recipe={recipe} backend={backend} roles={[]} create={none} />,
+  )
+  await page.settle()
+  expect({ said: page.text().includes('还没有值'), off: gridButton(page) && 'disabled' in gridButton(page)! }).toEqual({
+    said: false,
+    off: true,
+  })
+})
+
+it('a sweep counts each cell at the picture’s 数量', async () => {
+  const recipe = made({ count: 3 })
+  const page = mount(
+    <SweepFields store={storeWith([picture('n1', recipe)])} id="n1" recipe={recipe} backend={backend} roles={[]} create={none} />,
+  )
+  await page.settle()
+  await page.type('横轴的值', '3, 5')
+  expect(page.text()).toContain('2 × 1 × 3 = 6 张')
+})
+
+/** Base has 质量 最高 and 高, Half only 高, Lite only 极速. */
+const leveled = {
+  models: [
+    { ...textToImage, id: 'base', name: 'Base', tiers: ['reference', 'high'] },
+    { ...textToImage, id: 'half', name: 'Half', tiers: ['high'] },
+    { ...textToImage, id: 'lite', name: 'Lite', tiers: ['turbo'] },
+  ],
+  backends: [{ id: 'a', name: '本机', ready: true, offers }],
+  runsOn: {},
+} as unknown as BackendInfo
+
+/** 参数网格 of a Base picture at 高 with models across and 质量 down, 最高 picked too, its model menu open. */
+async function modelByQuality() {
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true, seconds: 5 })
+  const recipe = made({ model: 'base', tier: 'high' })
+  const page = mount(
+    <SweepFields
+      store={storeWith([picture('n1', recipe)], [], leveled)}
+      id="n1"
+      recipe={recipe}
+      backend={leveled}
+      roles={[]}
+      create={none}
+    />,
+  )
+  await page.settle()
+  await page.click('CFG')
+  await page.click('模型')
+  await page.click('无')
+  await page.click('质量')
+  await page.click('1 个质量')
+  await page.click('最高+')
+  await page.click('1 个模型')
+  return page
+}
+
+it('参数网格’s model menu greys only a model with none of the 质量 levels picked, and says why', async () => {
+  const page = await modelByQuality()
+  const greyed = page.tagged('button').flatMap((b) => (b['aria-disabled'] && /Half|Lite/.test(b['data-tip'] ?? '') ? [b['data-tip']] : []))
+  expect({ said: page.said().filter((name) => /^(Half|Lite)/.test(name)), greyed }).toEqual({
+    said: ['Half+', 'Lite不支持+'],
+    greyed: ['不支持：Lite 没有质量「高」；Lite 没有质量「最高」'],
+  })
+})
+
+it('a grid with a cell its model cannot make as named keeps the rest, names the pair and can still be made', async () => {
+  const page = await modelByQuality()
+  await page.click('Half+')
+  await page.settle(() => vi.advanceTimersByTime(400))
+  expect({
+    facts: ['2 × 2 = 4 张', '缺 1 项', '「Half 最高」的 1 张无法生成'].filter((fact) => page.text().includes(fact)).length,
+    on: !('disabled' in (gridButton(page) ?? {})),
+  }).toEqual({ facts: 3, on: true })
 })

@@ -24,7 +24,7 @@ test('cancelling a queued picture leaves the running one going', async () => {
     await expect(window.locator('.bar-status')).toHaveText('排队中')
     const waiting = window.locator('[data-node]', { hasText: '海边的小屋' }).locator('.card2d-state')
     await expect(waiting).toContainText('排队中')
-    await expect(waiting.locator('.ui-count')).toHaveText('2')
+    await expect(waiting).toContainText('第 2 位')
 
     await openQueue(window)
     await expect(line(window, '海边的小屋')).toContainText('排队中')
@@ -76,8 +76,9 @@ test('cancelling the running picture stops it', async () => {
 
     await openQueue(window)
     await line(window, '雾中灯塔').getByRole('button', { name: '取消' }).click()
-    // A running picture leaves the queue only once the backend has stopped and answered.
-    await expect(window.getByText('队列为空')).toBeVisible()
+    // A running picture leaves the queue only once the backend has stopped and answered; the emptied queue closes.
+    await expect(line(window, '雾中灯塔')).toHaveCount(0)
+    await expect(window.locator('.queue-head')).toHaveCount(0)
     await expect(runButton(window, '雾中灯塔')).toHaveText(/^生成/)
   } finally {
     await app.close()

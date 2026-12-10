@@ -183,3 +183,20 @@ it.each<[string, string | null]>([
   const draft: act.Draft = { at: { x: 0, y: 0 }, recipe, inputs: [], feeds: { node: 'x', role: 'init' } }
   expect(connectBlocker(withDraft(doc, draft), refused ? 'x' : 'y', DRAFT, 'reference')).toBe(refused)
 })
+
+it('asking for the prompt of a picture not selected, as its card’s 重试 does, selects it alone for its field to take the keys', async () => {
+  const backend = { models: [], samplers: [], schedulers: [], controls: [] }
+  const recipe = defaultRecipe({ model: 'm', tier: '', width: 64, height: 64, count: 1 }, backend as never, '')
+  const picture = (id: string): NodeRecord => ({
+    id,
+    type: IMAGE,
+    position: { x: 0, y: 0 },
+    params: { name: id, recipe, results: [], current: 0, size: 256, steps: [], outputs: {} },
+  })
+  const store = storeOf({ a: picture('a'), b: picture('b') })
+  let seen = {} as Seen
+  const page = mountDrafting(store, (s) => (seen = s))
+  await page.settle(() => another(seen))
+  await page.settle(() => seen.drafting.askPrompt('a'))
+  expect({ selected: [...seen.selection], asked: store.state.writePrompt }).toEqual({ selected: ['a'], asked: 'a' })
+})

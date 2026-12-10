@@ -57,8 +57,10 @@ import { CountBadge, Stat } from '../ui/labels'
 import {
   cancelLabel,
   choosePlace,
+  hasPlace,
   ModelChip,
   modelNameOf,
+  NoPlace,
   PlaceChip,
   PromptField,
   PromptFrom,
@@ -67,6 +69,7 @@ import {
   RunGo,
   runOrFix,
   RunSummary,
+  useNeeding,
   Value,
   type CardActions,
 } from './CardControls'
@@ -272,8 +275,9 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
   // The 运行于 chooser, open while a run of a model not yet told where it runs asks first.
   const chosen = useStore(store, (s) => s.choosingPlace === id)
   const choosing = [chosen, (open: boolean) => store.set({ choosingPlace: open ? id : null })] as const
-  // The foot's 缺 N 项 menu, which a run of the description's Enter opens while the recipe lacks something.
-  const needing = useState(false)
+  // The foot's 缺 N 项 menu, which a run of the description's Enter opens while the recipe lacks something, and the run key
+  // while the foot holds the picture's run button.
+  const needing = useNeeding(store, [id], !(tier === 'full' || focused))
   const [sweeping, setSweeping] = useState(false)
   const queue = useQueuePlace(store, id)
   const model = useStore(store, (s) => modelNameOf(s, id))
@@ -424,7 +428,7 @@ function RecipeSections({
           <PromptFrom store={store} from={from.from.node} {...(locked ? {} : { unlink: () => void act.disconnect(store, from.id) })} />
         ) : (
           <>
-            <PromptField store={store} id={id} recipe={recipe} {...(go ? { run: go } : {})} />
+            <PromptField store={store} id={id} recipe={recipe} asked {...(go ? { run: go } : {})} />
             <Triggers
               words={recipeTriggers(offers.loras, library, recipe.loras)}
               prompt={recipe.prompt}
@@ -452,7 +456,10 @@ function RecipeSections({
             </Chip>,
           )}
         {field('模型', <ModelChip store={store} edit={act.pictureEdit(store, id)} recipe={recipe} shown={choosingModel} />)}
-        {field('运行于', <PlaceChip store={store} recipe={recipe} choosing={choosing} />)}
+        {field(
+          '运行于',
+          hasPlace(backend, recipe.model) ? <PlaceChip store={store} recipe={recipe} choosing={choosing} /> : <NoPlace store={store} />,
+        )}
         {model &&
           model.tiers.length > 1 &&
           field(
@@ -590,7 +597,7 @@ function FocusInspector({ store, id, card, deselect }: Props & { id: string; car
           }
         >
           <Section store={store} name="文本" locked={!mayEdit}>
-            <Text value={text.text} placeholder="写一段提示词" onCommit={(words) => void act.setText(card.from, words)} />
+            <Text value={text.text} placeholder="写一段提示词" onCommit={(words) => void act.setText(store, card.from, words)} />
           </Section>
         </Panel>
       )
@@ -770,7 +777,7 @@ function PicturesInspector({ store, ids, label, deselect, actions }: Props & { i
       icon={<Picture />}
       name={label}
       deselect={deselect}
-      foot={mayRun && first && <RunAll store={store} ids={ids} select={actions.select} />}
+      foot={mayRun && first && <RunAll store={store} ids={ids} actions={actions} />}
     >
       {first && <SharedFields store={store} first={first.recipe} recipes={recipes} locked={!mayEdit} />}
     </Panel>
@@ -882,7 +889,7 @@ function FrameInspector({ store, frame, deselect, actions }: Props & { frame: Ex
       name={<Rename name={frame.name} mayEdit={mayEdit} rename={(name) => void act.setFrame(frame.id, { name })} />}
       mark={<CountBadge count={frame.members.length} />}
       deselect={deselect}
-      foot={mayRun && frame.members.length > 0 && <RunAll store={store} ids={frame.members} select={actions.select} />}
+      foot={mayRun && frame.members.length > 0 && <RunAll store={store} ids={frame.members} actions={actions} />}
     />
   )
 }

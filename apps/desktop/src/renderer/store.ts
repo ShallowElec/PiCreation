@@ -173,6 +173,13 @@ export interface State {
   choosingPlace: string | null
   /** The picture whose model chooser in the inspector is open, as a port its model cannot take opens it; null once closed. */
   choosingModel: string | null
+  /**
+   * The picture whose run button's 缺 N 项 menu the run key asks to open, as a click on that button would; null once the
+   * picture's run buttons have heard it (CardControls.tsx `useNeeding`).
+   */
+  needsAsked: string | null
+  /** The picture whose prompt field in the inspector is to take the keys, as a run with no prompt asks; null once it has. */
+  writePrompt: string | null
   /** A new picture with this model to draft in the middle of the canvas, as the 模型库's 新建图片 asks; null once drafted. */
   draftModel: DraggedModel | null
   /**
@@ -326,6 +333,8 @@ export class Store {
       foldedSections: FOLDED_AT_FIRST,
       choosingPlace: null,
       choosingModel: null,
+      needsAsked: null,
+      writePrompt: null,
       edited: null,
       pickTool: null,
       offerTool: null,

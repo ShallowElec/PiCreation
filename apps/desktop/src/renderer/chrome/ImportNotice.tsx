@@ -1,17 +1,20 @@
 /**
  * What an imported project lacks on this machine, shown above the ✦ on the first page of that project: one line for
- * each model its pictures still name that this machine does not have, and each plugin not installed. A missing model's
- * one way forward is the person's default model in its place, for every picture that names it at once and undone in
- * one step (SwapModel), as the 缺 N 项 menu of a card offers it; for a LoRA or VAE, it is where the project says the file
+ * each model its pictures still name that this machine does not have, and each plugin not installed. A model only remote
+ * machines hold runs on one of them; one nothing offers has one way forward, the person's default model in its place,
+ * for every picture that names it at once and undone in one step (ModelLine), as the 缺 N 项 menu of a card offers
+ * them; for a LoRA or VAE, it is where the project says the file
  * came from (SourceWay). It stays until closed while a line offers a way forward, and with none left it closes by itself
  * once it has been read. It folds away while it would cover the card selected or the Agent's receipt.
  */
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { ImportReport, NeededModel } from '@picreation/kernel/shared/api'
-import { readImage } from '@picreation/kernel/shared/image'
+import { readImage, type Provenance, type Recipe } from '@picreation/kernel/shared/image'
 import { NEED_KIND } from '@picreation/kernel/shared/readiness'
 import { onHosts } from '@picreation/kernel/shared/sites'
-import { SwapModel } from '../canvas/RecipeBar'
+import * as act from '../actions'
+import { useLacking } from '../canvas/CardControls'
+import { ModelWays, SwapModel } from '../canvas/RecipeBar'
 import type { View } from '../canvas/view'
 import * as icon from '../icons'
 import { placeAt } from '../places/places'
@@ -32,11 +35,10 @@ const UNDER_NOTICE = '.node.selected, .draft-card, .flyout.receipt'
 export function ImportNotice({ store, view, report, close }: { store: Store; view: View; report: ImportReport; close(): void }) {
   const doc = useStore(store, (s) => s.doc)
   const pictures = Object.values(doc.nodes).flatMap((n) => {
-    const recipe = readImage(n)?.recipe
-    return recipe ? [{ id: n.id, recipe }] : []
+    const p = readImage(n)
+    return p?.recipe ? [{ id: n.id, recipe: p.recipe, made: p.results[p.current]?.made?.provenance }] : []
   })
   const recipes = pictures.map((p) => p.recipe)
-  const naming = (ref: string) => pictures.filter((p) => p.recipe.model === ref).map((p) => p.id)
   const asModel = new Set(recipes.map((r) => r.model))
   // A model no picture names any more, as once it was swapped, has no line; undoing the swap brings it back.
   const named = new Set([...asModel, ...recipes.flatMap((r) => [r.vae, ...r.loras.map((l) => l.id)])])
@@ -46,12 +48,19 @@ export function ImportNotice({ store, view, report, close }: { store: Store; vie
   // Each model's line offers a way forward; a plugin's offers none.
   const offers = models.length > 0
   const [hovered, setHovered] = useState(false)
+  const notice = useRef<HTMLDivElement>(null)
+  // The line whose way forward was the last one goes from under the pointer as it is taken, so no pointer event says the
+  // pointer left: as the last offer goes, the page is asked whether the pointer is still on the notice.
+  const offered = useRef(offers)
+  useEffect(() => {
+    if (offered.current && !offers) setHovered(notice.current?.matches(':hover') ?? false)
+    offered.current = offers
+  }, [offers])
   useEffect(() => {
     if (offers || hovered) return
     const later = setTimeout(close, READ_MS)
     return () => clearTimeout(later)
   }, [offers, hovered, close])
-  const notice = useRef<HTMLDivElement>(null)
   useYielding(notice, view)
   return (
     <div
@@ -75,14 +84,22 @@ export function ImportNotice({ store, view, report, close }: { store: Store; vie
         <ul className="import-needs">
           {models.map((m) => (
             <li key={m.ref}>
-              <span className="import-need-name">{m.name}</span>
+              <span className="import-need-name" data-tip={m.name}>
+                {m.name}
+              </span>
               <Chip>{m.kind === 'lora' || m.kind === 'vae' ? NEED_KIND[m.kind] : NEED_KIND.model}</Chip>
-              {asModel.has(m.ref) ? <SwapModel store={store} ids={naming(m.ref)} /> : <SourceWay store={store} model={m} />}
+              {asModel.has(m.ref) ? (
+                <ModelLine store={store} pictures={pictures.filter((p) => p.recipe.model === m.ref)} />
+              ) : (
+                <SourceWay store={store} model={m} />
+              )}
             </li>
           ))}
           {plugins.map((p) => (
             <li key={p.id}>
-              <span className="import-need-name ui-mono">{p.id}</span>
+              <span className="import-need-name ui-mono" data-tip={p.id}>
+                {p.id}
+              </span>
               <Chip>{NEED_KIND.plugin}</Chip>
             </li>
           ))}
@@ -90,6 +107,18 @@ export function ImportNotice({ store, view, report, close }: { store: Store; vie
       )}
     </div>
   )
+}
+
+/**
+ * The ways forward for the model `pictures` name, as their cards' 缺 N 项 menus offer them (ModelWays): a remote
+ * machine that holds it, taken into every one of them, or the default model in its place.
+ */
+function ModelLine({ store, pictures }: { store: Store; pictures: { id: string; recipe: Recipe; made: Provenance | undefined }[] }) {
+  const { lacking, fills } = useLacking(store, pictures)
+  const need = lacking.flatMap((l) => l.needs).find((n) => n.kind === 'model')
+  const ids = pictures.map((p) => p.id)
+  if (!need) return <SwapModel store={store} ids={ids} />
+  return <ModelWays store={store} need={need} pictures={ids} onUse={() => void act.setRecipes(store, fills)} />
 }
 
 /**

@@ -3,10 +3,10 @@
  * it (leaves the field, lets go of the slider), so one edit is one undo step.
  */
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { ChevronDown } from '../icons'
+import { ChevronDown, Off } from '../icons'
 import { isEnter } from '../keys'
 import { place, Popover, type Box, type Placement, type Size } from '../popover'
-import { Chip as Tag } from '../ui/labels'
+import { blockedTip, Chip as Tag, StateBadge } from '../ui/labels'
 
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -35,12 +35,14 @@ function useCommitOnLeave<T>(draft: T, value: T, onCommit: (v: T) => void): void
 
 /**
  * Text that grows with what is written and sends it when the user leaves it. With `onSubmit`, Enter submits (after
- * sending) and Shift+Enter starts a new line.
+ * sending) and Shift+Enter starts a new line. It takes the keys as it mounts with `autoFocus`, and each time `focus`
+ * turns true once mounted.
  */
 export function Text({
   value,
   placeholder,
   autoFocus,
+  focus,
   className,
   onCommit,
   onSubmit,
@@ -49,6 +51,7 @@ export function Text({
   value: string
   placeholder?: string
   autoFocus?: boolean
+  focus?: boolean
   className?: string
   onCommit: (v: string) => void
   onSubmit?: (v: string) => void
@@ -57,6 +60,9 @@ export function Text({
   const [draft, setDraft] = useState(value)
   const ref = useRef<HTMLTextAreaElement>(null)
   useEffect(() => setDraft(value), [value])
+  useEffect(() => {
+    if (focus) ref.current?.focus()
+  }, [focus])
   useCommitOnLeave(draft, value, onCommit)
   useEffect(() => {
     const el = ref.current
@@ -399,22 +405,35 @@ export const NameChip = ({ name, chip }: { name: string; chip: string | undefine
 
 /**
  * One choice in a chip's menu, with `title` as its tip, read out as its description, and ✓ on the one picked, in a column
- * every choice keeps so that the details of all line up.
+ * every choice keeps so that the details of all line up. `unsupported` says why what it sets cannot be taken: the choice
+ * shows greyed, as 不支持 with that as its tip, so a menu lists the same choices whatever it is for.
  */
 export function MenuItem({
   picked,
   onPick,
   title,
+  unsupported,
   children,
 }: {
   picked: boolean
   onPick: () => void
   title?: string | undefined
+  unsupported?: string
   children: ReactNode
 }) {
+  const tip = unsupported === undefined ? title : blockedTip('unsupported', unsupported)
   return (
-    <button className="menu-item" role="menuitemradio" aria-checked={picked} aria-description={title} data-tip={title} onClick={onPick}>
+    <button
+      className="menu-item"
+      role="menuitemradio"
+      aria-checked={picked}
+      aria-disabled={unsupported === undefined ? undefined : 'true'}
+      aria-description={tip}
+      data-tip={tip}
+      onClick={unsupported === undefined ? onPick : undefined}
+    >
       <span className="menu-choice">{children}</span>
+      {unsupported !== undefined && <StateBadge state="unsupported" why={unsupported} icon={<Off />} />}
       <span className="menu-check" aria-hidden="true">
         {picked && '✓'}
       </span>

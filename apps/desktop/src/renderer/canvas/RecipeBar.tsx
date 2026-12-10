@@ -11,9 +11,11 @@ import {
   canMake,
   type Freshness,
   isStale,
+  levelOf,
   modelBlocker,
   money,
   placeOf,
+  QUALITY_LEVELS,
   readImage,
   sumCosts,
   type Recipe,
@@ -25,6 +27,7 @@ import { NEED_KIND, type Need, type Readiness } from '@picreation/kernel/shared/
 import { addTriggers, dropTriggers, hasTrigger } from '@picreation/kernel/shared/triggers'
 import * as act from '../actions'
 import { api } from '../bridge'
+import { useMachines } from '../chrome/settings/Machines'
 import { PLUGIN_STATE } from '../chrome/settings/Plugins'
 import { Engine } from '../icons'
 import { modelName, pickTier, priceText, runSeconds, tierName } from '../labels'
@@ -34,27 +37,50 @@ import { blockedTip, Stat, StateBadge, Unavailable } from '../ui/labels'
 import { Chip, MenuItem, NameChip, NumberField } from './controls'
 import { type ModelCheck } from './hooks/useCheck'
 import { CatalogInstall } from './MissingNode'
-import { runBlocker } from './ModelPicker'
+import { placeName, runBlocker } from './ModelPicker'
 
+/** The sizes offered for a model that does not say which it takes; 16:9 is SDXL's bucket, 1344×768, as platforms declare it. */
 const SIZES = [
-  { label: '1:1', width: 1024, height: 1024 },
-  { label: '4:3', width: 1024, height: 768 },
-  { label: '3:4', width: 768, height: 1024 },
-  { label: '16:9', width: 1344, height: 768 },
-  { label: '9:16', width: 768, height: 1344 },
+  { width: 1024, height: 1024 },
+  { width: 1024, height: 768 },
+  { width: 768, height: 1024 },
+  { width: 1344, height: 768 },
+  { width: 768, height: 1344 },
 ]
 
 /** Lengths and frame rates offered for a video model that does not say which it takes. */
 const DURATIONS = [3, 5, 8, 10]
 const FRAME_RATES = [12, 24, 30]
 
+/**
+ * The shapes a size is called by: a model's sizes are rounded to multiples of 8 or 64, so one is near its shape
+ * rather than on it, as 1344×768 is 7:4 and is 16:9 to whoever picks it.
+ */
+const RATIOS: readonly (readonly [number, number])[] = [
+  [1, 1],
+  [4, 3],
+  [3, 4],
+  [3, 2],
+  [2, 3],
+  [16, 9],
+  [9, 16],
+  [21, 9],
+]
+/** How far off a size may be from a shape and still be called by it. */
+const NEAR = 0.02
+
 const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a)
-/** A size's shape, e.g. 16:9. */
-export const shapeOf = (width: number, height: number) => `${width / gcd(width, height)}:${height / gcd(width, height)}`
+/** A size's shape, e.g. 16:9: the nearest of RATIOS within NEAR, else its own, reduced. */
+export function shapeOf(width: number, height: number): string {
+  const off = ([w, h]: readonly [number, number]) => Math.abs((width * h) / (height * w) - 1)
+  const near = RATIOS.reduce((a, b) => (off(b) < off(a) ? b : a))
+  if (off(near) <= NEAR) return near.join(':')
+  return `${width / gcd(width, height)}:${height / gcd(width, height)}`
+}
 
 /** The sizes `model` takes, by their shape, or the usual ones when it does not say. */
 const sizesOf = (model: BackendModel | undefined) =>
-  model?.limits?.sizes?.map((s) => ({ label: shapeOf(s.width, s.height), ...s })) ?? SIZES
+  (model?.limits?.sizes ?? SIZES).map((s) => ({ label: shapeOf(s.width, s.height), ...s }))
 
 /** What the size chip says: the recipe's shape among the sizes its model takes, or its size in px when none is it. */
 export function sizeLabel(model: BackendModel | undefined, recipe: Recipe): string {
@@ -72,9 +98,14 @@ interface ItemsProps {
   close(): void
 }
 
-/** The 档位 chip's menu: each tier of the model, with its price where the backend gives one. */
+/**
+ * The 质量 chip's menu: every level of QUALITY_LEVELS, lowest first, as a grid's 质量 axis lists them, each at the
+ * model's tier of it with its price where the backend gives one, and greyed as 不支持 where the model has none; then any
+ * tier of the model that is no level, by its own name.
+ */
 export function TierItems({ model, recipe, mixed, set, close }: ItemsProps) {
-  return model?.tiers.map((tier) => {
+  if (!model) return null
+  const item = (tier: string) => {
     const cost = model.prices?.find((p) => p.tier === tier)
     return (
       <MenuItem
@@ -89,14 +120,28 @@ export function TierItems({ model, recipe, mixed, set, close }: ItemsProps) {
         {cost && <span className="quiet-inline">{priceText(cost)}</span>}
       </MenuItem>
     )
-  })
+  }
+  return [
+    ...QUALITY_LEVELS.map(({ name }) => {
+      const tier = model.tiers.find((t) => levelOf(t) === name)
+      return tier !== undefined ? (
+        item(tier)
+      ) : (
+        <MenuItem key={name} picked={false} onPick={() => undefined} unsupported={`${model.name} 没有这个质量`}>
+          {name}
+        </MenuItem>
+      )
+    }),
+    ...model.tiers.filter((t) => levelOf(t) === undefined).map(item),
+  ]
 }
 
 /** The size chip's menu: each size the model takes, by its shape and its px. */
 export function SizeItems({ model, recipe, mixed, set, close }: ItemsProps) {
+  // Keyed by size: two sizes near one shape, such as 1344×768 and 1280×720, are called by the same.
   return sizesOf(model).map((s) => (
     <MenuItem
-      key={s.label}
+      key={`${s.width}×${s.height}`}
       picked={!mixed && s.width === recipe.width && s.height === recipe.height}
       onPick={() => {
         set({ width: s.width, height: s.height })
@@ -354,14 +399,22 @@ const shortHash = (ref: ModelRef) => ref.autov2 ?? (ref.sha256 ? autoV2(ref.sha2
  * The one way forward for a model pictures `ids` lack: the default model in their recipes in its place, named in the
  * tip, as one step to undo (`act.swapModel`). With no model that can run it stays where it would be, greyed with 未安装,
  * beside the way to the 引擎与平台, where one is set up. Never a download of the model itself, which may be gigabytes for
- * a picture that runs on whatever was set up.
+ * a picture that runs on whatever was set up. Each way first closes the menu it is in (`close`), which would otherwise
+ * stay over the place it leads to, or open again by itself once an undo brings the need back.
  */
-export function SwapModel({ store, ids }: { store: Store; ids: readonly string[] }) {
+export function SwapModel({ store, ids, close = () => undefined }: { store: Store; ids: readonly string[]; close?: () => void }) {
   const fallback = useStore(store, act.fallbackModel)
   const name = useStore(store, (s) => s.backend.models.find((m) => m.id === fallback)?.name ?? fallback)
   if (fallback !== '')
     return (
-      <button className="link" data-tip={`换成「${name}」`} onClick={() => void act.swapModel(store, ids)}>
+      <button
+        className="link"
+        data-tip={`换成「${name}」`}
+        onClick={() => {
+          close()
+          void act.swapModel(store, ids)
+        }}
+      >
         换成默认模型
       </button>
     )
@@ -373,7 +426,13 @@ export function SwapModel({ store, ids }: { store: Store; ids: readonly string[]
         换成默认模型
         <StateBadge state="uninstalled" why={why} icon={<Engine />} />
       </button>
-      <button className="link" onClick={() => store.set({ place: placeAt('engine') })}>
+      <button
+        className="link"
+        onClick={() => {
+          close()
+          store.set({ place: placeAt('engine') })
+        }}
+      >
         去引擎与平台
       </button>
     </span>
@@ -381,13 +440,74 @@ export function SwapModel({ store, ids }: { store: Store; ids: readonly string[]
 }
 
 /**
+ * The ways forward for a model `pictures` lack. One only remote machines hold is not missing: it runs on one of them,
+ * each offered by its machine's name (the recipe takes the model as those machines name it, `onUse`, and runs it
+ * there), before the default model in its place. One nothing offers has only the default model (SwapModel). Each way
+ * closes the menu it is in first, as SwapModel's do.
+ */
+export function ModelWays({
+  store,
+  need,
+  pictures,
+  onUse,
+  close = () => undefined,
+}: {
+  store: Store
+  need: Need
+  pictures: readonly string[]
+  onUse(): void
+  close?: () => void
+}) {
+  const backend = useStore(store, (s) => s.backend)
+  const remote = need.kind !== 'plugin' && need.here === 'remote' ? need : null
+  const { machines } = useMachines(store, remote !== null)
+  if (!remote) return <SwapModel store={store} ids={pictures} close={close} />
+  /** A remote place by its machine's name, or by its backend's where that machine has two that offer the model. */
+  const placeOn = (machine: string, place: string) => {
+    const m = machines?.machines.find((x) => x.id === machine)
+    return m && remote.machines.filter((r) => r.machine === machine).length === 1 ? m.name : placeName(backend, place).name
+  }
+  return (
+    <span className="need-ways">
+      {remote.machines.map(({ machine, backend: place }) => (
+        <button
+          key={place}
+          className="link"
+          onClick={() => {
+            close()
+            onUse()
+            void api.runOn(remote.model, place).catch(act.failed)
+          }}
+        >
+          改到 {placeOn(machine, place)} 运行
+        </button>
+      ))}
+      <SwapModel store={store} ids={pictures} close={close} />
+    </span>
+  )
+}
+
+/**
  * One thing recipes lack, with what gets it: a file a backend here offers, the very one the recipe names, taken into it;
- * a model nothing here offers, the default model in its place in `pictures`, those that lack it (SwapModel); a LoRA or
- * VAE only a site may have found by its hash and queued or, with no hash, looked for on the sites in the 模型库's 发现;
+ * a model nothing here offers, a remote machine that holds it or the default model in its place in `pictures`, those
+ * that lack it (ModelWays); a LoRA or VAE only a site may have found by its hash and queued or, with no hash, looked for on the sites in the 模型库's 发现;
  * the plugin installed from the catalog, turned back on or allowed to run. What came of a lookup shows in the row, as
  * the menu stays open.
  */
-function NeedRow({ store, need, pictures, onUse }: { store: Store; need: Need; pictures: readonly string[]; onUse: () => void }) {
+function NeedRow({
+  store,
+  need,
+  pictures,
+  onUse,
+  close,
+}: {
+  store: Store
+  need: Need
+  pictures: readonly string[]
+  onUse: () => void
+  /** Closes the menu the row is in, which a model's ways do before they act (ModelWays). */
+  close: () => void
+}) {
   const [note, setNote] = useState<string | null>(null)
   const mayAdmin = useStore(store, (s) => holds(s, 'admin'))
   // On a server a member asks its owner for a model's download, which starts once approved.
@@ -426,7 +546,7 @@ function NeedRow({ store, need, pictures, onUse }: { store: Store; need: Need; p
     ) : need.here === 'offered' ? (
       link('使用本机文件', onUse)
     ) : need.kind === 'model' ? (
-      <SwapModel store={store} ids={pictures} />
+      <ModelWays store={store} need={need} pictures={pictures} onUse={onUse} close={close} />
     ) : need.here === 'library' ? (
       quiet('本机已有，引擎未加载')
     ) : hash ? (
@@ -482,8 +602,10 @@ export function ReadinessChip({
   return (
     <span className="readiness">
       <Chip label={`缺 ${state.needs.length} 项`} title="缺少的模型和插件" {...(shown ? { shown } : {})}>
-        {() =>
-          state.needs.map((need, i) => <NeedRow key={needKey(need, i)} store={store} need={need} pictures={pictures(need)} onUse={onUse} />)
+        {(close) =>
+          state.needs.map((need, i) => (
+            <NeedRow key={needKey(need, i)} store={store} need={need} pictures={pictures(need)} onUse={onUse} close={close} />
+          ))
         }
       </Chip>
     </span>
