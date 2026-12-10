@@ -10,6 +10,7 @@ import type { LibraryState } from '../library/Library'
 import { isDoubleTap, press, TOUCH_SLOP, type Stamp } from '../touch'
 import type { View } from '../view'
 import type { BringIn } from './useBringIn'
+import { DRAFT } from './useDraft'
 import type { Sockets } from './useLinking'
 import type { PositionGlide } from './usePositionGlide'
 import { NOTHING, type Scene } from './useScene'
@@ -458,17 +459,24 @@ export function usePointerGestures(input: Gestures) {
       else if (!g.target) void act.disconnect(store, g.rewire)
     } else if (g.kind === 'link') {
       const at = local(e)
-      if (g.target) input.connect(g.from, g.target, g.zone)
-      else if (Math.hypot(at.x - g.start.x, at.y - g.start.y) > 24) {
-        // Let go on empty canvas: a new picture there, its ports where the line ends, fed by this one.
-        const world = toWorld(view.camera, at)
-        const middle = { x: world.x + act.NODE_SIZE / 2 + 8 / view.camera.z, y: world.y }
-        const text = readText(doc.nodes[g.from])
-        // A text feeds pictures only, so its line makes a new picture's card at once, the text as its description;
-        // a picture's asks in the add panel what to make.
-        if (text) startDraft(middle, [{ from: g.from, role: PROMPT }], { ...act.newRecipe(store), prompt: text.text })
-        else input.wireDropped(at, g.from, middle)
+      const land = () => {
+        if (g.target) input.connect(g.from, g.target, g.zone)
+        else if (Math.hypot(at.x - g.start.x, at.y - g.start.y) > 24) {
+          // Let go on empty canvas: a new picture there, its ports where the line ends, fed by this one.
+          const world = toWorld(view.camera, at)
+          const middle = { x: world.x + act.NODE_SIZE / 2 + 8 / view.camera.z, y: world.y }
+          const text = readText(doc.nodes[g.from])
+          // A text feeds pictures only, so its line makes a new picture's card at once, the text as its description;
+          // a picture's asks in the add panel what to make.
+          if (text) startDraft(middle, [{ from: g.from, role: PROMPT }], { ...act.newRecipe(store), prompt: text.text })
+          else input.wireDropped(at, g.from, middle)
+        }
       }
+      // The picture being written stayed only for a line that might end on it. One that ends elsewhere leaves it as any
+      // press away from it does, first: a new picture's card started here would otherwise replace it, and what was
+      // typed into it, with nothing for undo to bring back.
+      if (draftRef.current && g.target !== DRAFT) void finishDraft(false).then(land)
+      else land()
     }
   }
 

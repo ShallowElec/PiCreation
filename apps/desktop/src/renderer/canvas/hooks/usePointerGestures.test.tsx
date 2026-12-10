@@ -190,6 +190,21 @@ it('a line drawn from a port while a new picture is written keeps that picture a
   expect({ finishes, linked }).toEqual({ finishes: 0, linked: [['a', 'draft', 'reference']] })
 })
 
+it('a line let go on empty canvas while a new picture is written finishes that picture before asking what to add', async () => {
+  const said: string[] = []
+  const { send } = canvas(() => [], 'select', {
+    draftRef: { current: {} },
+    finishDraft: async () => void said.push('finished'),
+    startDraft: () => said.push('started'),
+    wireDropped: () => said.push('asked'),
+  })
+  send('onPointerDown', 0, 0, 0, 0, ['[data-port]', 'a'])
+  send('onPointerMove', 200, 0)
+  send('onPointerUp', 200, 0)
+  await act(async () => undefined)
+  expect(said).toEqual(['finished', 'asked'])
+})
+
 it('a wire let go on empty canvas asks what to add there instead of starting a picture', () => {
   const dropped: [number, string][] = []
   const drafts: unknown[] = []
