@@ -226,9 +226,10 @@ interface CommonOptions {
   /**
    * Opens a listener that serves `kernel` to a network on `host` and `port`, over HTTPS with `tls`, when remote access
    * is turned on, or its share links alone (`sharesOnly`) when share links on the local network are; `serve` does it.
-   * Without it neither can be turned on.
+   * With `nextFree`, a taken port is no failure: it listens on the next free one above it. Without it neither can be
+   * turned on.
    */
-  listen?(kernel: Kernel, host: string, port: number, tls: TlsFiles | null, sharesOnly: boolean): Promise<Listener>
+  listen?(kernel: Kernel, host: string, port: number, tls: TlsFiles | null, sharesOnly: boolean, nextFree: boolean): Promise<Listener>
   /**
    * How an external agent's MCP client reaches this kernel once it is served, which an agent's token is made with so
    * the settings can show configs that work as copied; asked for only by a call of the admin channel.
@@ -1041,11 +1042,16 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
   principals.onRevoke((id) => mcp.revoke(id))
   const { listen } = options
   // Called only once `kernel` below exists: at the end of this function, or by a call of the admin channel.
-  const remote = new Remote(join(dataDir, 'remote.json'), base, listen && ((host, port, tls) => listen(kernel, host, port, tls, false)))
+  // Remote access stays on the port the owner set; share links have no port to set, so they move off a taken one.
+  const remote = new Remote(
+    join(dataDir, 'remote.json'),
+    base,
+    listen && ((host, port, tls) => listen(kernel, host, port, tls, false, false)),
+  )
   const lanShare = new Remote(
     join(dataDir, 'lan-share.json'),
     base,
-    listen && ((host, port, tls) => listen(kernel, host, port, tls, true)),
+    listen && ((host, port, tls) => listen(kernel, host, port, tls, true, true)),
     LAN_SHARE,
   )
   const prepared = new PreparedDownloads(base)

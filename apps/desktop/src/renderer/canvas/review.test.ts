@@ -179,7 +179,11 @@ describe('pick', () => {
   })
 
   it('picks nothing once flying back', () => {
-    expect(pick(leave(opened(FOUR)), FOUR)).toBeNull()
+    expect(pick(leave(next(opened(FOUR), FOUR)), FOUR)).toBeNull()
+  })
+
+  it('picks nothing on the result its picture already shows', () => {
+    expect(pick(opened(FOUR), FOUR)).toBeNull()
   })
 })
 

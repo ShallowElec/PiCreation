@@ -72,16 +72,17 @@ it('opens a listener of share links alone on every address at its own port on la
     projectsDir: join(dir, 'projects'),
     version: '1.0.0',
     token,
-    // Where it was asked to listen is recorded; it listens on a free port of the loopback, so tests run side by side.
-    listen: async (served, host, port, tls, sharesOnly) => {
-      opened.push([host, port, tls, sharesOnly])
+    // Where it was asked to listen is recorded; it listens on a free port of the loopback, so tests run side by side, and
+    // says it listens where it was asked to, as it would on every address.
+    listen: async (served, host, port, tls, sharesOnly, nextFree) => {
+      opened.push([host, port, tls, sharesOnly, nextFree])
       lan = await serve(served, { host: '127.0.0.1', port: 0, sharesOnly })
-      return lan
+      return { port, close: () => lan!.close() }
     },
   })
   try {
     const on = (await kernel.admin('lanShare.set', [{ enabled: true }])) as LanShareState
-    expect([opened, on.enabled, on.port]).toEqual([[['0.0.0.0', 47630, null, true]], true, 47630])
+    expect([opened, on.enabled, on.port]).toEqual([[['0.0.0.0', 47630, null, true, true]], true, 47630])
     const at = `http://127.0.0.1:${lan!.port}`
     expect((await fetch(`${at}/hello`)).status).toBe(404)
 
@@ -158,6 +159,33 @@ it('refuses a port it cannot listen on and keeps serving the old one', async () 
     taken.close()
     await kernel.close()
   }
+})
+
+/** A listener that says it opened on the port above the one asked for, as one that found it taken does. */
+const movingUp = () => vi.fn((_host: string, port: number) => Promise.resolve({ port: port + 1, close: () => Promise.resolve() }))
+
+it('serves share links on the port the listener moved to, and asks for that port again after a restart', async () => {
+  const file = join(dir, 'lan-share.json')
+  const first = new Remote(file, '/', movingUp(), { enabled: false, host: '127.0.0.1', port: 47630, tls: null })
+  const on = await first.set({ enabled: true })
+  expect([on.port, on.urls]).toEqual([47631, ['http://127.0.0.1:47631/']])
+
+  const listen = movingUp()
+  await new Remote(file, '/', listen).start()
+  expect(listen.mock.calls[0]?.[1]).toBe(47631)
+})
+
+it('says which port is taken in words, not in the system call’s', async () => {
+  const taken = Object.assign(new Error('listen EADDRINUSE: address already in use 0.0.0.0:47630'), { code: 'EADDRINUSE' })
+  const remote = new Remote(join(dir, 'lan-share.json'), '/', () => Promise.reject(taken), {
+    enabled: false,
+    host: '0.0.0.0',
+    port: 47630,
+    tls: null,
+  })
+  const refused: unknown = await remote.set({ enabled: true }).catch((error: unknown) => error)
+  const said = refused instanceof Error ? refused.message : ''
+  expect([said.includes('47630'), said.includes('listen'), remote.get().enabled]).toEqual([true, false, false])
 })
 
 it.each([
