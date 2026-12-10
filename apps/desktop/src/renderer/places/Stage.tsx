@@ -190,12 +190,17 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
   }, [])
   // The place arrives at the setting a search chose, and on a page already shown glides to it. A section that slides
   // in comes from its top, as the camera moves down or up the place; it glides on to the setting once it has landed,
-  // since a page still on its way would put the setting a window's height from where it ends up.
+  // since a page still on its way would put the setting a window's height from where it ends up. A setting given a
+  // scroll margin starts a stretch of the page, such as the models' 可下载, and goes to the top, under the heading.
   const arrived = useRef(false)
   const reveal = () => {
     const found = where.setting && root.current?.querySelector(`[data-setting="${CSS.escape(where.setting)}"]`)
-    if (found) found.scrollIntoView({ block: 'center', behavior: arrived.current && duration('place', 1) ? 'smooth' : 'instant' })
-    return !!found
+    if (!found) return false
+    found.scrollIntoView({
+      block: parseFloat(getComputedStyle(found).scrollMarginTop) > 0 ? 'start' : 'center',
+      behavior: arrived.current && duration('place', 1) ? 'smooth' : 'instant',
+    })
+    return true
   }
   useLayoutEffect(() => {
     if (root.current?.querySelector('.place-pages.sliding') || !reveal()) root.current?.scrollTo({ top: 0 })

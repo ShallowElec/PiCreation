@@ -257,6 +257,9 @@ test('浏览推荐模型 in an empty 下载 tab slides to the 模型 tab and bri
     await place.getByRole('button', { name: '浏览推荐模型' }).click()
     await expect(place.getByRole('tab', { name: '模型' })).toHaveAttribute('aria-selected', 'true')
     await expect(offered).toBeInViewport()
+    // At the top, under the heading (its scroll margin), not in the middle with the models under it out of sight.
+    const top = async () => (await offered.boundingBox())!.y - (await place.boundingBox())!.y
+    await expect.poll(top).toBeLessThan(130)
   } finally {
     await app.close()
   }
