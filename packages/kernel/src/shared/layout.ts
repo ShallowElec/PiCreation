@@ -55,6 +55,23 @@ export const cardFootprint = (r: Rect): Rect => ({
   w: r.w + CARD_CHROME.left + CARD_CHROME.right,
   h: r.h + CARD_CHROME.top + CARD_CHROME.bottom,
 })
+
+/**
+ * World px a picture's control row adds under its card past `CARD_CHROME.bottom`: the gap above it and up to two rows
+ * of chips, 66 px, rounded up. The row shows while the card is hovered or selected, so tidying, a frame round pictures,
+ * the toolbar and the wires keep it free, and a hovered card covers nothing below it. A picture selected alone draws
+ * more, which is not kept free: its prompt grown into a field of up to four lines, the strip of its results, a failure.
+ * That reaches up to 200 px under its media against the 120 kept free, over the card below in a tidied column or a
+ * frame's edge, and is drawn above them (`.node.card2d.selected` in canvas2d.css).
+ */
+export const CONTROL_ROW = 80
+
+/** The box a picture's card takes with its control row showing, around node box `r`. */
+export const pictureFootprint = (r: Rect): Rect => {
+  const box = cardFootprint(r)
+  return { ...box, h: box.h + CONTROL_ROW }
+}
+
 const grown = (s: { w: number; h: number }) => ({
   w: s.w + CARD_CHROME.left + CARD_CHROME.right,
   h: s.h + CARD_CHROME.top + CARD_CHROME.bottom,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ProjectSummary } from '@picreation/kernel/shared/api'
 import { toScreen } from '../camera'
-import { islandsOf, onIsland, toLibraryCamera, toProjectCamera } from './layout'
+import { islandsOf, onIsland, spareIsland, toLibraryCamera, toProjectCamera } from './layout'
 
 const project = (dir: string, extra: Partial<ProjectSummary> = {}): ProjectSummary => ({
   key: dir,
@@ -39,6 +39,17 @@ describe('islandsOf', () => {
     expect(distances).toEqual([...distances].sort((a, b) => a - b))
     // No two islands share a place.
     expect(new Set(others.map((i) => `${middle(i.rect).x},${middle(i.rect).y}`)).size).toBe(others.length)
+  })
+})
+
+describe('spareIsland', () => {
+  it('is the size of the open project’s island and level with it, so their names line up', () => {
+    const current = project('/open', { open: true, bounds: { x: 0, y: 0, w: 2400, h: 900 } })
+    const [open] = islandsOf([current], current)
+    const spare = spareIsland([open!])
+    const { w, h, y } = open!.rect
+    expect({ w: spare.w, h: spare.h, y: spare.y }).toEqual({ w, h, y })
+    expect(spare.x + spare.w <= open!.rect.x || spare.x >= open!.rect.x + w).toBe(true)
   })
 })
 

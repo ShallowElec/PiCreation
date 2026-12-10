@@ -1,6 +1,6 @@
 /** Where pictures sit on the canvas and how edges run between them. */
 import { socketsFor, type Role, type Socket } from '@picreation/kernel/shared/image'
-import { intersects, placeAround } from '@picreation/kernel/shared/layout'
+import { CONTROL_ROW, intersects, placeAround } from '@picreation/kernel/shared/layout'
 import type { Camera, Point, Rect } from './camera'
 
 // The kernel lays out a project's miniature in the library by the same boxes, and agents' pictures by the same rules.
@@ -27,6 +27,16 @@ export function clearSpot(at: Point, size: { w: number; h: number }, others: Rec
   const [corner] = placeAround([size], at, others)
   return corner ? { x: corner.x + size.w / 2, y: corner.y + size.h / 2 } : at
 }
+
+/**
+ * The box a card takes at most: `rest`, its `cardBox`, grown to `drawn` px high, all it shows now as measured on the
+ * page, and for a picture drawn in full (`row`) to its control row, which hovering it shows. The wires and the selection
+ * toolbar keep clear of it, so a row that appears later comes up over neither.
+ */
+export const asDrawn = (rest: Rect, drawn: number | null, row: boolean): Rect => ({
+  ...rest,
+  h: Math.max(rest.h + (row ? CONTROL_ROW : 0), drawn ?? 0),
+})
 
 /** How far a span from `at`, `size` long, moves to lie within `from`–`to`; one longer than that keeps its start in. */
 const into = (at: number, size: number, from: number, to: number): number =>

@@ -536,6 +536,29 @@ body,
   color: inherit;
 }
 
+/* ⌄ at a chip's end: it opens a menu. */
+.chip-chevron {
+  display: inline-flex;
+  flex: none;
+  margin-inline-start: 4px;
+  vertical-align: -3px;
+}
+
+/* Where a chip lays its parts out with a gap, the gap spaces ⌄ too. */
+:is(.card2d-row, .edge-chip > .chip-wrap, .deliver-control) .chip > .chip-chevron,
+.inspector-fields .chip:has(> .card2d-value) > .chip-chevron {
+  margin-inline-start: 0;
+}
+
+/*
+ * On a card only 模型 and 运行于 show ⌄, as the design draws its row: the short chips, ⚙ and 缺 N 项 on the run button keep
+ * the room the row is laid out for (CardControls). The edit timeline's round ＋ has room for its sign alone.
+ */
+.card2d .chip:not(:has(> .card2d-value:not(.short))) > .chip-chevron,
+.timeline > .chip-wrap > .chip > .chip-chevron {
+  display: none;
+}
+
 .card2d-value {
   min-width: 0;
   overflow: hidden;
@@ -1132,6 +1155,11 @@ body,
 .canvas.picking,
 .canvas.picking .node {
   cursor: crosshair;
+}
+
+/* A new picture's card feeds nothing, itself least, so it steps back as the cards that cannot feed the port do. */
+.canvas.picking .draft-card {
+  opacity: 0.45;
 }
 
 /*
@@ -2820,13 +2848,51 @@ body,
     animation-name: inspector-up;
   }
 
-  /* The rail, which is outside the canvas and over it, centres in the room above the sheet, and ✦ stands above it. */
-  #root:has(.canvas > .inspector) .rail {
-    bottom: 45%;
-  }
-
+  /* ✦ and the Agent's line stand above the sheet. */
   #root:has(.canvas > .inspector) :is(.corner, .agent-dock) {
     bottom: calc(45% + 16px);
+  }
+
+  /*
+   * The rail, which is outside the canvas and over it, centres in the room between the project bar and ✦. Where that
+   * room is shorter than the rail, as above an open sheet, its buttons go on in a second column, as a design tool's
+   * tool bar does in a short window, rather than run under the project bar or over ✦.
+   */
+  #root:has(.canvas > :is(.inspector, .inspector-tab)) .rail {
+    top: 58px;
+    bottom: var(--rail-foot);
+    display: grid;
+    grid-auto-flow: column;
+    grid-template-rows: repeat(auto-fit, 34px);
+    grid-auto-columns: 34px;
+    width: auto;
+    max-height: calc(100% - 58px - var(--rail-foot));
+  }
+
+  #root:has(.canvas > :is(.inspector, .inspector-tab)) .rail hr {
+    display: none;
+  }
+
+  /*
+   * The search's field and what it finds open beside the whole rail, as its tips do (popover.tsx), not over a second
+   * column: placed from the rail, and level with the search's icon, where the search, a flex box, puts what it holds.
+   */
+  #root:has(.canvas > :is(.inspector, .inspector-tab)) .rail .search {
+    position: static;
+  }
+
+  #root:has(.canvas > :is(.inspector, .inspector-tab)) .rail :is(.search-box, .search .flyout) {
+    top: auto;
+    left: calc(100% + 8px);
+    align-self: flex-start;
+  }
+
+  #root:has(.canvas > :is(.inspector, .inspector-tab)) .rail .search .flyout {
+    margin-top: 44px;
+  }
+
+  #root:has(.canvas > .inspector) .rail {
+    --rail-foot: calc(45% + 16px + var(--corner-height, 44px) + 8px);
   }
 
   .canvas:has(> .inspector) :is(.minimap, .zoom-cluster) {
@@ -2862,8 +2928,31 @@ body,
     writing-mode: horizontal-tb;
   }
 
+  /* A long name gives way to ⌃. */
+  .inspector-tab > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /*
+   * ⌃ at the strip's end: the sheet unfolds upwards from it. The chevron is the icons' (icons.tsx), turned up; it is
+   * ::before, moved last, since the tip's words take ::after.
+   */
+  .inspector-tab::before {
+    content: '';
+    order: 1;
+    flex: none;
+    width: 14px;
+    height: 14px;
+    margin-left: auto;
+    background: currentColor;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 14 5-5 5 5'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+  }
+
   #root:has(.canvas > .inspector-tab) .rail {
-    bottom: 40px;
+    --rail-foot: calc(56px + var(--corner-height, 44px) + 8px);
   }
 
   #root:has(.canvas > .inspector-tab) :is(.corner, .agent-dock) {

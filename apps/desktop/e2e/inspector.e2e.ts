@@ -34,6 +34,36 @@ test('in a window narrower than 900 px the inspector is a sheet along the bottom
   }
 })
 
+test('in an 800 × 640 page with the sheet open, the rail fits between the project bar and ✦, which stays in sight', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await app.evaluate(({ BrowserWindow }) => {
+      const [main] = BrowserWindow.getAllWindows()
+      main?.setMinimumSize(1, 1)
+      main?.setContentSize(800, 640)
+    })
+    await expect.poll(() => window.evaluate(() => innerWidth)).toBe(800)
+    await makePicture(window, [0.5, 0.2], '雾中灯塔')
+    const sheet = window.getByRole('complementary', { name: '参数面板' })
+    await expect.poll(async () => (await sheet.boundingBox())?.y).toBeCloseTo(640 * 0.55, 0)
+    const box = (selector: string) => window.locator(selector).boundingBox()
+    const [rail, bar, star, panel] = await Promise.all([box('.rail'), box('.project-cluster'), box('.corner .star'), sheet.boundingBox()])
+    if (!rail || !bar || !star || !panel) throw new Error('the rail, the project bar, ✦ or the sheet is missing')
+    expect(rail.y).toBeGreaterThanOrEqual(bar.y + bar.height)
+    expect(rail.y + rail.height).toBeLessThanOrEqual(star.y)
+    expect(star.y + star.height).toBeLessThanOrEqual(panel.y)
+    // ✦ is what the pointer reaches there, not the rail or the sheet over it.
+    const hit = await window.evaluate((at) => !!document.elementFromPoint(at.x, at.y)?.closest('.star'), {
+      x: star.x + star.width / 2,
+      y: star.y + star.height / 2,
+    })
+    expect(hit).toBe(true)
+  } finally {
+    await app.close()
+  }
+})
+
 /**
  * Whether the menu open in the window lies wholly inside it and is what the pointer would hit at each of its corners
  * (just inside its rounded ones), so that nothing, a panel or a card, draws over any part of it.

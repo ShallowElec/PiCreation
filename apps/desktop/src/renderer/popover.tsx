@@ -201,6 +201,19 @@ const REST_MS = 350
 const sideOf = (element: Element): Side => (getComputedStyle(element).getPropertyValue('--tip-side').trim() === 'right' ? 'right' : 'above')
 
 /**
+ * What a tip of control `element` on `side` keeps clear of. Beside it, that is also the rest of the box that puts its
+ * tips there, as far right as it reaches: the rail, however many columns its buttons stand in, so a tip covers none of
+ * them.
+ */
+export function anchorOf(element: Element, side: Side): Box {
+  const { left, top, right, bottom } = element.getBoundingClientRect()
+  if (side !== 'right') return { left, top, right, bottom }
+  let outer = element
+  for (let up = element.parentElement; up && sideOf(up) === 'right'; up = up.parentElement) outer = up
+  return { left, top, right: Math.max(right, outer.getBoundingClientRect().right), bottom }
+}
+
+/**
  * The window's one tip: the `data-tip` of the control the pointer rests on, or that the keyboard has moved the focus to,
  * in the top layer, inside the window. A control's tip is also part of what it is read out as (shell.css), so this one
  * is not read out again. It goes on a press, a turn of the wheel, Escape, the pointer or the focus leaving, and when
@@ -221,7 +234,8 @@ export function Tips() {
     const show = (element: Element) => {
       const text = element.getAttribute('data-tip')
       if (!text || !element.isConnected || element.getAttribute('aria-expanded') === 'true') return
-      setTip({ text, anchor: element.getBoundingClientRect(), side: sideOf(element), element })
+      const side = sideOf(element)
+      setTip({ text, anchor: anchorOf(element, side), side, element })
     }
     const enter = (e: PointerEvent) => {
       const element = e.target instanceof Element ? e.target.closest('[data-tip]') : null

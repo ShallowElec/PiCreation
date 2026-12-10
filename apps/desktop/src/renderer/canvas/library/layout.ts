@@ -75,11 +75,15 @@ export function islandsOf(summaries: readonly ProjectSummary[], current: Project
   ]
 }
 
-/** The place after the last of `islands`, laid out by `islandsOf`, where the library offers to make a new project. */
-export function spareIsland(islands: readonly Island[]): Placed {
+/**
+ * The place after the last of `islands`, laid out by `islandsOf`, where the library offers to make a new project: as
+ * large as the open project's island, so the tile and the island beside it line up, their names on one line.
+ */
+export function spareIsland(islands: readonly Island[]): Rect {
   const others = islands.length - 1
   const cell = cells(others + 1)[others] ?? { x: 0, y: 0 }
-  return newIsland({ x: cell.x * PITCH, y: cell.y * PITCH })
+  const { w, h } = islands[0]?.rect ?? newIsland({ x: 0, y: 0 }).rect
+  return { x: cell.x * PITCH - w / 2, y: cell.y * PITCH - h / 2, w, h }
 }
 
 /**

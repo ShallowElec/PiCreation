@@ -156,6 +156,18 @@ it.each([
   ).toBe(away)
 })
 
+it('the card a port picks for steps back while it picks, as it cannot feed itself', async () => {
+  const { page } = layer(IMPORTED, false, [], 'reference')
+  await page.settle()
+  expect(
+    page
+      .tagged('div')
+      .find((d) => d['data-node'] === 'n1')
+      ?.class?.split(' ')
+      .includes('away'),
+  ).toBe(true)
+})
+
 it('a card changes its tier only once the zoom has stood still for 120 ms', async () => {
   const { page, view, tier } = layer()
   await page.settle()

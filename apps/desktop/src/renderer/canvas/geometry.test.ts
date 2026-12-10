@@ -4,6 +4,7 @@ import { toScreen, toWorld } from './camera'
 import type { Rect } from './camera'
 import {
   aligned,
+  asDrawn,
   besides,
   cardRoom,
   clearOf,
@@ -49,6 +50,20 @@ describe('toolbarSpot', () => {
   it.each<[string, Rect, Rect[], { x: number; y: number }]>([
     ['centred above the selection when there is room', card, [], { x: 560, y: 352 }],
     ['below the selection when above would cover the card there', card, [{ x: 500, y: 60, w: 320, h: 320 }], { x: 560, y: 712 }],
+    // A picture above, at rest 200–320, whose control row would reach under the toolbar when hovered.
+    [
+      'below the selection when above would cover the control row of the picture there',
+      card,
+      [asDrawn({ x: 500, y: 200, w: 320, h: 120 }, null, true)],
+      { x: 560, y: 712 },
+    ],
+    // A text above, at rest 200–320, that draws down to 380 now, as measured.
+    [
+      'below the selection when above would cover what the card there draws now',
+      card,
+      [asDrawn({ x: 500, y: 200, w: 320, h: 120 }, 180, false)],
+      { x: 560, y: 712 },
+    ],
     ['below the selection when above would leave the window', { ...card, y: 60 }, [], { x: 560, y: 372 }],
     ['inside the window when the selection runs off its side', { ...card, x: 1500 }, [], { x: 1384, y: 352 }],
     ['at the window’s top, over the selection, when below does not fit either', { x: 500, y: 40, w: 320, h: 900 }, [], { x: 560, y: 56 }],

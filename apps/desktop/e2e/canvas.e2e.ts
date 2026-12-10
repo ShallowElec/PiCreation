@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { expect, type Page, type Route } from '@playwright/test'
+import { expect, type Locator, type Page, type Route } from '@playwright/test'
 import { cameraOf, draftAt, hoverWire, launch, makePicture, media, newHome, node, stillCamera, test, TWO_RUNS } from './app'
 
 /** The backends that look for an engine on this machine or ask the network, which a first run in a test turns off. */
@@ -518,6 +518,28 @@ test('a click on an empty port of a new picture’s card opens its popover, whos
   }
 })
 
+test('a line drawn from a picture into an empty new picture’s 参 port feeds it, and the new picture stays', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.25, 0.3], '海')
+    await draftAt(window, [0.65, 0.3])
+    const card = window.locator('.draft-card')
+    const target = await card.locator('[data-port-in="reference"]').boundingBox()
+    if (!target) throw new Error('no 参 port on the new picture')
+    const source = node(window, '海')
+    await source.hover()
+    await source.locator('.card2d-out').hover()
+    await window.mouse.down()
+    await window.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 8 })
+    await window.mouse.up()
+    await expect(card.locator('.port2d.connected')).toHaveText(/^参/)
+    await expect(window.getByRole('dialog', { name: '添加' })).toHaveCount(0)
+  } finally {
+    await app.close()
+  }
+})
+
 test('Enter on the add panel’s first row starts a new picture whose description holds only what is typed next', async () => {
   const app = await launch()
   try {
@@ -582,6 +604,38 @@ test("dragging a line's end to another socket changes what it does, and one undo
     await window.keyboard.press('Control+z')
     await hoverWire(window, source, target)
     await expect(window.locator('.edge-chip')).toHaveText('参考')
+  } finally {
+    await app.close()
+  }
+})
+
+test("tidying two wired pictures leaves room on the wire between them for its label, off both of the wire's ports", async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makePicture(window, [0.15, 0.3], '参考')
+    await makePicture(window, [0.6, 0.3], '成图')
+    const source = node(window, '参考')
+    const target = node(window, '成图')
+    await expect(target).toBeVisible(TWO_RUNS)
+    const box = await media(window, '成图').boundingBox()
+    if (!box) throw new Error('the picture has no box')
+    await source.hover()
+    await source.locator('.card2d-out').hover()
+    await window.mouse.down()
+    await window.mouse.move(box.x + 10, box.y + box.height / 6, { steps: 8 })
+    await window.mouse.up()
+    await window.mouse.click(120, 200)
+    await window.keyboard.press('Shift+T')
+    await hoverWire(window, source, target)
+    await expect(window.locator('.edge-chip')).toBeVisible()
+    // What is on top at each port's centre: the port itself, not the label lying over it.
+    const onTop = (port: Locator) =>
+      port.evaluate((el) => {
+        const r = el.getBoundingClientRect()
+        return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+      })
+    expect([await onTop(source.locator('.card2d-out')), await onTop(target.locator('[data-edge-end]'))]).toEqual([true, true])
   } finally {
     await app.close()
   }

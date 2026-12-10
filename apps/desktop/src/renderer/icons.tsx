@@ -595,6 +595,14 @@ export const Pick = () => (
   </Icon>
 )
 
+/** A crosshair: aim at something on the canvas to pick it. */
+export const Crosshair = () => (
+  <Icon>
+    <circle cx="12" cy="12" r="7" />
+    <path d="M12 2.5v5M12 16.5v5M2.5 12h5M16.5 12h5" />
+  </Icon>
+)
+
 /** Before and after: one picture split down the middle, one half as it was. */
 export const BeforeAfter = () => (
   <Icon>

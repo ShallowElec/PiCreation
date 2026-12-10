@@ -74,15 +74,23 @@ const PORT_GAP = 32
 const PORT_SNAP = 48
 /** Screen px within which the pointer is on a wire. */
 const WIRE_HIT = 8
-/** World px a wire's control points stand off its ends, at least: a short wire still leaves and arrives level. */
+/**
+ * World px a wire's control points stand off its ends, at least: a short wire still leaves and arrives level. A wire
+ * running back goes as far out of its output, and into its port, before it turns.
+ */
 const BEND = 60
-/** World px a wire running back passes under the cards it joins, all they draw now included; and the more it drops by each time it still runs behind one. */
+/** World px a wire running back passes under the lower of the cards it joins, and off any other card it goes round. */
 const UNDER = 40
-/** How many times a wire running back drops by UNDER more to get clear of the cards it joins. */
-const DIPS = 8
-/** Points along a wire running back at which it is checked clear of the cards it joins, and world px it keeps off them. */
-const CHECKS = 64
+/**
+ * World px a wire running back may go farther than that to get round a card in its way, down or out to either side, at
+ * most: past it, a card it cannot get round is crossed, which beats a loop off the window.
+ */
+const DETOUR = 200
+/** World px a wire keeps off the cards it passes, and the radius of the corners of one running back. */
 const CLEAR = 8
+const ROUND = 20
+/** How many times a wire running back is moved on past a card in its way, at most. */
+const ROUTES = 8
 /** Straight pieces a wire is cut into to find the pointer's distance from it. */
 const PIECES = 24
 /** Screen px between the dots that travel along a wire into a running card, and the ms each takes to move that far. */
@@ -104,8 +112,10 @@ export const inputPort = (rect: Rect, role: Socket): Point => ({
 /** The centre of a card's output port, on media `rect`: right of it, level with its middle. */
 export const outputPort = (rect: Rect): Point => ({ x: rect.x + rect.w + PORT_OUT, y: rect.y + rect.h / 2 })
 
-/** A wire's start, its two control points and its end. */
-export type Curve = readonly [Point, Point, Point, Point]
+/** A piece of a wire: its start, its two control points and its end. */
+type Curve = readonly [Point, Point, Point, Point]
+/** A wire: one curve, or a wire running back, the pieces of its U one after another. */
+export type Path = readonly Curve[]
 
 /** A wire from `a` to `b`: an S that leaves and arrives level, bending more the farther apart its ends stand. */
 export function wireCurve(a: Point, b: Point): Curve {
@@ -113,44 +123,87 @@ export function wireCurve(a: Point, b: Point): Curve {
   return [a, { x: a.x + d, y: a.y }, { x: b.x - d, y: b.y }, b]
 }
 
-/**
- * The wire from the output of the card whose media is `from` to its port for `role` on the card whose media is `to`.
- * One that runs back, into a port left of where it leaves, loops under both cards, as low as it must to pass clear of
- * what each draws now, `around` (title, prompt or control row): as an S it ran behind the card it feeds, its control
- * row and its title, and only its two ends showed. Measuring what the cards draw costs a look at the page, so only a
- * wire that runs back asks for it.
- */
-export function wireBetween(from: Rect, to: Rect, role: Socket, around: () => readonly [Rect, Rect]): Curve {
-  const [a, b] = [outputPort(from), inputPort(to, role)]
-  if (b.x >= a.x) return wireCurve(a, b)
-  const boxes = around()
-  const lowest = Math.max(...boxes.map((r) => r.y + r.h)) + UNDER
-  // Each dip drops the loop's middle by UNDER more, to `lowest` and below, and stands its control points off the ends
-  // by as much more, so it reaches past the cards' outer sides before it rises. They start at half an S's, so the loop
-  // stays near the cards. Both control points drop by the same amount, and the curve's middle by three quarters of it.
-  const loop = (dip: number): Curve => {
-    const d = Math.max(BEND, (a.x - b.x) * 0.25) + dip * UNDER
-    const drop = ((lowest + dip * UNDER - (a.y + b.y) / 2) * 4) / 3
-    return [a, { x: a.x + d, y: a.y + drop }, { x: b.x - d, y: b.y + drop }, b]
-  }
-  for (let dip = 0; dip <= DIPS; dip++) {
-    const curve = loop(dip)
-    if (!crosses(curve, boxes)) return curve
-  }
-  // Cards that overlap leave no way round them; the shallowest loop is then the one that shows most.
-  return loop(0)
+/** What a wire running back is routed round: what the cards at its ends draw now, and the cards that reach into `area`. */
+export interface Around {
+  ends(): readonly [Rect, Rect]
+  cardsIn(area: Rect): readonly Rect[]
 }
 
 /**
- * Whether curve `c` runs through any of `boxes` between its ends, or within CLEAR of one: it is checked at points
- * along it, and the margin keeps it from cutting a box's corner between two of them.
+ * The wire from the output of the card whose media is `from` to its port for `role` on the card whose media is `to`.
+ * One that runs back, into a port left of where it leaves, is a short U: out by BEND, down to UNDER below the lower of
+ * the two cards, across and up into the port, its corners rounded. As an S it ran behind the card it feeds, and a loop
+ * that dropped as far as the cards stood apart left the window. Each leg moves on past a card in its way, by DETOUR at
+ * most; the U's sides are measured with the ports hanging out of the cards, so it never runs over one, the source's own
+ * included. Measuring what the cards draw costs a look at the page, so only a wire that runs back asks for it.
  */
-function crosses(c: Curve, boxes: readonly Rect[]): boolean {
-  for (let i = 1; i < CHECKS; i++) {
-    const p = along(c, i / CHECKS)
-    if (boxes.some((r) => p.x > r.x - CLEAR && p.x < r.x + r.w + CLEAR && p.y > r.y - CLEAR && p.y < r.y + r.h + CLEAR)) return true
+export function wireBetween(from: Rect, to: Rect, role: Socket, around: Around): Path {
+  const [a, b] = [outputPort(from), inputPort(to, role)]
+  if (b.x >= a.x) return [wireCurve(a, b)]
+  const [source, target] = around.ends()
+  const floor = Math.max(source.y + source.h, target.y + target.h) + UNDER
+  let [right, bottom, left] = [a.x + BEND, floor, b.x - BEND]
+  const top = Math.min(a.y, b.y)
+  const reach = { x: left - DETOUR, y: top, w: right - left + 2 * DETOUR, h: floor + DETOUR - top }
+  const boxes = [source, target, ...around.cardsIn(reach)].map(withPorts)
+  // Moving one leg on lengthens the others, which may then meet a card, so they are checked again until none moves.
+  for (let round = 0; round < ROUTES; round++) {
+    let moved = false
+    for (const r of boxes) {
+      // A card across the level a side turns off at stays crossed: going round it would take the stub through it.
+      if (meets(r, [right, right], [a.y, bottom]) && !meets(r, [right, right], [a.y, a.y]) && r.x + r.w + UNDER <= a.x + BEND + DETOUR) {
+        right = r.x + r.w + UNDER
+        moved = true
+      }
+      if (meets(r, [left, left], [b.y, bottom]) && !meets(r, [left, left], [b.y, b.y]) && r.x - UNDER >= b.x - BEND - DETOUR) {
+        left = r.x - UNDER
+        moved = true
+      }
+      if (meets(r, [left, right], [bottom, bottom]) && r.y + r.h + UNDER <= floor + DETOUR) {
+        bottom = r.y + r.h + UNDER
+        moved = true
+      }
+    }
+    if (!moved) break
   }
-  return false
+  return rounded([a, { x: right, y: a.y }, { x: right, y: bottom }, { x: left, y: bottom }, { x: left, y: b.y }, b])
+}
+
+/** Card box `r` with the ports that hang out of either side of it. */
+const withPorts = (r: Rect): Rect => ({ ...r, x: r.x - CARD_CHROME.left, w: r.w + CARD_CHROME.left + CARD_CHROME.right })
+
+/** Whether the straight leg over `xs` and `ys` comes within CLEAR of box `r`. */
+const meets = (r: Rect, xs: readonly [number, number], ys: readonly [number, number]): boolean =>
+  Math.max(...xs) > r.x - CLEAR &&
+  Math.min(...xs) < r.x + r.w + CLEAR &&
+  Math.max(...ys) > r.y - CLEAR &&
+  Math.min(...ys) < r.y + r.h + CLEAR
+
+/** The point `d` px from `p` towards `q`. */
+function toward(p: Point, q: Point, d: number): Point {
+  const k = d / (Math.hypot(q.x - p.x, q.y - p.y) || 1)
+  return { x: p.x + (q.x - p.x) * k, y: p.y + (q.y - p.y) * k }
+}
+
+/** The straight lines between `points`, their corners rounded to ROUND, or less where a leg is short. */
+function rounded(points: readonly Point[]): Path {
+  const line = (p: Point, q: Point): Curve[] => {
+    const third = Math.hypot(q.x - p.x, q.y - p.y) / 3
+    return third ? [[p, toward(p, q, third), toward(q, p, third), q]] : []
+  }
+  // The control points of a quarter circle stand this far along its tangents, as a share of its radius.
+  const KAPPA = 0.5523
+  const path: Curve[] = []
+  let at = points[0]!
+  for (let i = 1; i < points.length - 1; i++) {
+    const [p, c, n] = [points[i - 1]!, points[i]!, points[i + 1]!]
+    const r = Math.min(ROUND, Math.hypot(c.x - p.x, c.y - p.y) / 2, Math.hypot(n.x - c.x, n.y - c.y) / 2)
+    const [enter, leave] = [toward(c, p, r), toward(c, n, r)]
+    path.push(...line(at, enter), [enter, toward(enter, c, KAPPA * r), toward(leave, c, KAPPA * r), leave])
+    at = leave
+  }
+  path.push(...line(at, points.at(-1)!))
+  return path
 }
 
 /** The point at `t` (0–1) along curve `c`. */
@@ -160,41 +213,61 @@ function along(c: Curve, t: number): Point {
   return { x: k0 * c[0].x + k1 * c[1].x + k2 * c[2].x + k3 * c[3].x, y: k0 * c[0].y + k1 * c[1].y + k2 * c[2].y + k3 * c[3].y }
 }
 
-export const wireMiddle = (c: Curve): Point => along(c, 0.5)
+/** About how long curve `c` is: halfway between its chord and the line through its control points. */
+function lengthOf(c: Curve): number {
+  const d = (p: Point, q: Point) => Math.hypot(q.x - p.x, q.y - p.y)
+  return (d(c[0], c[3]) + d(c[0], c[1]) + d(c[1], c[2]) + d(c[2], c[3])) / 2
+}
+
+/** The point `t` (0–1) of the way along path `p`, by length. */
+function pointOn(p: Path, t: number): Point {
+  const lengths = p.map(lengthOf)
+  let left = t * lengths.reduce((sum, l) => sum + l, 0)
+  for (const [i, c] of p.entries()) {
+    const l = lengths[i]!
+    if (left <= l || i === p.length - 1) return along(c, l ? Math.min(1, left / l) : 0)
+    left -= l
+  }
+  return p[0]![0]
+}
+
+export const wireMiddle = (p: Path): Point => pointOn(p, 0.5)
 
 /** Where along a wire its label may sit: from its middle out to a fifth of the way from either end, nearest first. */
 const LABEL_AT = [0.5, ...Array.from({ length: 15 }, (_, i) => [0.48 - i * 0.02, 0.52 + i * 0.02]).flat()]
 
 /**
- * Where on curve `c` its label, `pad` world px out from its middle each way, goes: the point nearest the middle where it
+ * Where on wire `c` its label, `pad` world px out from its middle each way, goes: the point nearest the middle where it
  * covers none of `cards`, the boxes the cards near it draw, with their ports hanging out of either side, so it sits on a
  * stretch of the wire that shows (wires run under the cards) and never on a title or a control; else the middle.
  */
-export function labelSpot(c: Curve, cards: readonly Rect[], pad: { x: number; y: number }): Point {
-  const boxes = cards.map((r) => ({ ...r, x: r.x - CARD_CHROME.left, w: r.w + CARD_CHROME.left + CARD_CHROME.right }))
+export function labelSpot(c: Path, cards: readonly Rect[], pad: { x: number; y: number }): Point {
+  const boxes = cards.map(withPorts)
   const clear = (p: Point) => !boxes.some((b) => intersects({ x: p.x - pad.x, y: p.y - pad.y, w: 2 * pad.x, h: 2 * pad.y }, b))
-  return LABEL_AT.map((t) => along(c, t)).find(clear) ?? wireMiddle(c)
+  return LABEL_AT.map((t) => pointOn(c, t)).find(clear) ?? wireMiddle(c)
 }
 
-/** A box the curve lies within: it never leaves the box round its ends and control points. */
-function curveBox(c: Curve): Rect {
-  const xs = c.map((p) => p.x)
-  const ys = c.map((p) => p.y)
+/** A box the wire lies within: it never leaves the box round its ends and control points. */
+function curveBox(c: Path): Rect {
+  const xs = c.flatMap((piece) => piece.map((p) => p.x))
+  const ys = c.flatMap((piece) => piece.map((p) => p.y))
   const [x, y] = [Math.min(...xs), Math.min(...ys)]
   return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y }
 }
 
-/** How far `p` is from curve `c`, along the straight pieces it is cut into. */
-function distanceTo(c: Curve, p: Point): number {
+/** How far `p` is from wire `c`, along the straight pieces each of its curves is cut into. */
+function distanceTo(c: Path, p: Point): number {
   let best = Infinity
-  let a = c[0]
-  for (let i = 1; i <= PIECES; i++) {
-    const b = along(c, i / PIECES)
-    const dx = b.x - a.x
-    const dy = b.y - a.y
-    const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)))
-    best = Math.min(best, Math.hypot(a.x + t * dx - p.x, a.y + t * dy - p.y))
-    a = b
+  for (const curve of c) {
+    let a = curve[0]
+    for (let i = 1; i <= PIECES; i++) {
+      const b = along(curve, i / PIECES)
+      const dx = b.x - a.x
+      const dy = b.y - a.y
+      const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)))
+      best = Math.min(best, Math.hypot(a.x + t * dx - p.x, a.y + t * dy - p.y))
+      a = b
+    }
   }
   return best
 }
@@ -345,7 +418,7 @@ export class Wires {
   }
 
   /** The document's wires and the draft's, each between its ends as drawn now. */
-  private drawn(): { line: Line; curve: Curve }[] {
+  private drawn(): { line: Line; curve: Path }[] {
     const { lines, rectOf } = this.state
     return lines.map((line) => {
       const a = rectOf(line.ends[0]) ?? line.a
@@ -354,9 +427,12 @@ export class Wires {
     })
   }
 
-  /** What the cards at a wire's ends, `from` on `a` and `to` (none for the draft's) on `b`, draw now. */
-  private around(from: string, a: Rect, to: string | null, b: Rect): () => readonly [Rect, Rect] {
-    return () => [this.state.boxOf(from) ?? a, (to !== null && this.state.boxOf(to)) || b]
+  /** What a wire between `from` on `a` and `to` (none for the draft's) on `b` routes round, as the cards draw now. */
+  private around(from: string, a: Rect, to: string | null, b: Rect): Around {
+    return {
+      ends: () => [this.state.boxOf(from) ?? a, (to !== null && this.state.boxOf(to)) || b],
+      cardsIn: (area) => this.state.cardsIn(area),
+    }
   }
 
   private lit(line: Line): boolean {
@@ -380,10 +456,10 @@ export class Wires {
     const corner = toWorld(camera, { x: 0, y: 0 })
     const seen = { ...corner, w: ctx.canvas.width / ratio / z, h: ctx.canvas.height / ratio / z }
     ctx.lineCap = 'round'
-    const stroke = (c: Curve, colour: string, px: number, dash: number[] = [], offset = 0) => {
+    const stroke = (path: Path, colour: string, px: number, dash: number[] = [], offset = 0) => {
       ctx.beginPath()
-      ctx.moveTo(c[0].x, c[0].y)
-      ctx.bezierCurveTo(c[1].x, c[1].y, c[2].x, c[2].y, c[3].x, c[3].y)
+      ctx.moveTo(path[0]![0].x, path[0]![0].y)
+      for (const c of path) ctx.bezierCurveTo(c[1].x, c[1].y, c[2].x, c[2].y, c[3].x, c[3].y)
       ctx.strokeStyle = colour
       ctx.lineWidth = px / z
       ctx.setLineDash(dash.map((d) => d / z))
@@ -405,7 +481,7 @@ export class Wires {
       const target = drawing.target && this.state.rectOf(drawing.target)
       const curve = target
         ? wireBetween(from, target, drawing.zone, this.around(drawing.from, from, drawing.target, target))
-        : wireCurve(outputPort(from), drawing.at)
+        : [wireCurve(outputPort(from), drawing.at)]
       if (target) stroke(curve, `oklch(${tokens.lit} ${roleHue[drawing.zone]})`, 2.5)
       else stroke(curve, tokens.free, 1.5, [6, 5])
     }

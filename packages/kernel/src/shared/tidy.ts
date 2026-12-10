@@ -4,13 +4,18 @@
  * The page (⇧T) and the agents' `arrange` tool both tidy by it, so either moves the same pictures to the same places.
  */
 import type { NodeRecord, Position as Point, ProjectDocument } from '@picreation/core'
-import { membersOf, readFrame, type Box as Rect } from './frame'
+import { frameAround, membersOf, readFrame, type Box as Rect } from './frame'
 import { nodeRect, readImage } from './image'
-import { bounds, CARD_CHROME, cardFootprint, cardRect, orderGroups } from './layout'
+import { bounds, CARD_CHROME, cardFootprint, cardRect, orderGroups, pictureFootprint } from './layout'
 import { VIEW } from './savedView'
 
 /** The space between tidied pieces, in world units: between cards, past their titles and ports (`cardFootprint`). */
 const GAP = 24
+/**
+ * The space between two columns joined by lines: room on the wires between them for a wire's mid-label, about 90 px
+ * wide, with the ports at either end left clear to click.
+ */
+const LINKED_GAP = 120
 /** The margin inside a frame: what a new frame leaves around its pictures (`frameAround`). */
 const PAD = 40
 
@@ -54,10 +59,10 @@ function blockOf(group: { id: string; rect: Rect }[], links: { from: string; to:
       places.push({ id, x, y })
       y += rect.h + GAP
     }
-    x += Math.max(...column.map((i) => i.rect.w)) + GAP
+    x += Math.max(...column.map((i) => i.rect.w)) + LINKED_GAP
     h = Math.max(h, y - GAP)
   }
-  return { ...bounds(group.map((i) => i.rect))!, size: { w: x - GAP, h }, places }
+  return { ...bounds(group.map((i) => i.rect))!, size: { w: x - LINKED_GAP, h }, places }
 }
 
 /**
@@ -112,6 +117,26 @@ const drawn = (node: NodeRecord): Rect | null => {
   const p = readImage(node)
   return p ? nodeRect(node, p) : cardRect(node)
 }
+
+/**
+ * The box node `node`'s card takes on the canvas, all it draws included: its title and ports, and a picture's control
+ * row. Null for a frame or a saved view, which draw no card.
+ */
+function footprintOf(node: NodeRecord): Rect | null {
+  const rect = drawn(node)
+  return rect && (readImage(node) ? pictureFootprint(rect) : cardFootprint(rect))
+}
+
+/**
+ * A new frame named `name` around the cards of `nodes`, as grouping them makes one: the same margin round all each card
+ * draws, above its title as below a picture's control row, so a card showing its row stays inside. Frames and saved
+ * views among `nodes` are left out; null when that leaves none.
+ */
+export const frameAroundCards = (nodes: readonly NodeRecord[], name: string) =>
+  frameAround(
+    nodes.flatMap((n) => footprintOf(n) ?? []),
+    name,
+  )
 
 /**
  * A frame's full area, folded or not: it decides the frame's members, so a folded frame laid out as its small card
@@ -188,17 +213,17 @@ function arrange(
     const inner = frames.filter((o) => nests(o.area, area))
     for (const m of [...membersOf(doc, id, drawn), ...inner.map((o) => o.id)]) if (!carrier.has(m)) carrier.set(m, id)
   }
-  // A card is laid out by all it draws, its title above and its ports either side, so none of them meets another's; a
-  // frame draws within its area.
+  // A card is laid out by all it draws, its title above and its ports either side, and a picture's by its control row
+  // too, so none of them meets another's, even with the row showing; a frame draws within its area.
   const cards = new Set<string>()
   const pieces = ids.flatMap((id) => {
     const node = doc.nodes[id]
     if (!node || carrier.has(id)) return []
     const area = areaOf(doc, id)
     if (area) return [{ id, rect: area }]
-    const rect = drawn(node)
+    const rect = footprintOf(node)
     if (rect) cards.add(id)
-    return rect ? [{ id, rect: cardFootprint(rect) }] : []
+    return rect ? [{ id, rect }] : []
   })
   const lift = (id: string) => carrier.get(id) ?? id
   const edges = Object.values(doc.edges).map((e) => ({ from: lift(e.from.node), to: lift(e.to.node) }))
