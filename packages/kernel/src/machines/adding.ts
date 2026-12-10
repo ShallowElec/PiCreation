@@ -11,7 +11,7 @@ import type { HostKeyInfo, MachineInfo, MachineInstallStep, MachineProbe, SshTar
 import { KernelError } from '../shared/rpc'
 import { authorize, install, probe, start, sshRemote, type Probe } from '../ssh/bootstrap'
 import { ssh, SshError } from '../ssh/command'
-import { pinHostKeys, scanHostKeys, type HostKey } from '../ssh/hostKeys'
+import { HostUnreachable, pinHostKeys, scanHostKeys, type HostKey } from '../ssh/hostKeys'
 import { checkCap } from './billing'
 import type { Bundle } from './bundle'
 import { newMachineId, type Machines } from './machines'
@@ -229,6 +229,8 @@ export class MachineDrafts {
     try {
       keys = await scanHostKeys(target.host, target.port)
     } catch (error) {
+      // Its sentence already says what to check.
+      if (error instanceof HostUnreachable) throw new KernelError('unavailable', error.message)
       throw new KernelError('unavailable', `读不到这台机器的主机密钥：${message(error)}`)
     }
     const id = newMachineId()

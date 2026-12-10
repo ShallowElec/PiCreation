@@ -5,9 +5,10 @@
  * Ask. `@picreation/agent` holds no policy; everything a turn may do is decided here, by the dispatcher and by the bus.
  */
 import { readFile } from 'node:fs/promises'
-import { BuiltInAgent, createAgentModels, type AgentModels, type AgentSecrets, type ToolHost } from '@picreation/agent'
+import { BuiltInAgent, createAgentModels, type AgentModels, type AgentSecrets, type ToolHost, type TurnSummary } from '@picreation/agent'
 import type { Actor, Change, ProjectDocument } from '@picreation/core'
 import { loginProviderSchema, type Cost, type LoginProvider } from '@picreation/plugin-api'
+import { MESSAGES } from '@picreation/provider-kit'
 import type { Ask } from './ask'
 import type { Contributions } from './contributions'
 import { accountOf, OWNER, refusal } from './auth'
@@ -53,6 +54,18 @@ const NOT_LOGGED_IN: Record<Exclude<AskAnswer['action'], 'accept'>, string> = {
 }
 /** The one field of a login question. */
 const FIELD = 'value'
+
+/**
+ * A failed model request in words for the person: what refused it and where to fix it, with the wording a cloud
+ * platform's failures have; the provider's own text goes to 明细. `name` is the provider's, `oauth` whether its login is
+ * an account rather than a key.
+ */
+function failedText({ failure }: Pick<TurnSummary, 'failure'>, name: string, oauth: boolean): string {
+  if (failure === 'key')
+    return oauth ? `「${name}」拒绝了登录：在「设置 › Agent」重新登录` : `「${name}」拒绝了 API 密钥：在「设置 › Agent」更换密钥`
+  if (failure) return MESSAGES[failure]
+  return `「${name}」没有完成这次请求：稍后重试，原文见明细`
+}
 
 export interface AgentServiceOptions {
   /** The open project's session; null while none is open. */
@@ -119,6 +132,8 @@ type Ended = Omit<Receipt, 'entries' | 'total' | 'counts'> & { counts: Omit<Rece
 interface Person {
   models: AgentModels
   logins: Map<string, string>
+  /** The providers that refused the login on a turn since it was made, until it is made again or ended. */
+  refused: Set<string>
   shown?: AgentState
 }
 
@@ -286,7 +301,7 @@ export class AgentService {
   #person(account: string): Person {
     const known = this.#people.get(account)
     if (known) return known
-    const person: Person = { models: this.#make(this.#providers, this.#o.secrets(account)), logins: new Map() }
+    const person: Person = { models: this.#make(this.#providers, this.#o.secrets(account)), logins: new Map(), refused: new Set() }
     this.#people.set(account, person)
     return person
   }
@@ -358,13 +373,13 @@ export class AgentService {
   async login(id: string, type: 'api_key' | 'oauth', caller: CallContext = {}): Promise<void> {
     const { client } = caller
     const account = accountOf(caller.principal)
-    const { models, logins } = this.#person(account)
+    const { models, logins, refused } = this.#person(account)
     const provider = (await models.status()).find((p) => p.id === id)
     if (!provider) throw new KernelError('not-found', `没有登录方式 ${id}`)
     if (logins.has(id)) throw new KernelError('conflict', `正在登录 ${provider.name}`)
     const stop = new AbortController()
     const notes: AskDetail[] = []
-    const origin: AskOrigin = { kind: 'login', label: `登录 ${provider.name}` }
+    const origin: AskOrigin = { kind: 'login', label: `登录 ${provider.name}`, provider: id }
     let ended: Exclude<AskAnswer['action'], 'accept'> | undefined
     const interaction: Interaction = {
       signal: stop.signal,
@@ -404,6 +419,7 @@ export class AgentService {
     this.#changed()
     try {
       await models.login(id, type, interaction)
+      refused.delete(id)
     } catch (error) {
       if (ended !== undefined) throw new KernelError('refused', NOT_LOGGED_IN[ended])
       throw error
@@ -415,18 +431,23 @@ export class AgentService {
 
   /** Logs `account` out of provider `id`. */
   async logout(id: string, account: string): Promise<void> {
-    const { models } = this.#person(account)
+    const { models, refused } = this.#person(account)
     if (!(await models.status()).some((p) => p.id === id)) throw new KernelError('not-found', `没有登录方式 ${id}`)
     await models.logout(id)
+    refused.delete(id)
     this.#changed()
   }
 
   /** The agent as `account` has it: their logins, and their turns running and ended in the open project. */
   async state(account: string): Promise<AgentState> {
-    const { models, logins } = this.#person(account)
+    const { models, logins, refused } = this.#person(account)
     const providers = (await models.status()).map((p) => {
       const login = logins.get(p.id)
-      return login === undefined ? p : { ...p, login }
+      return {
+        ...p,
+        ...(login === undefined ? {} : { login }),
+        ...(p.loggedIn !== null && refused.has(p.id) ? { refused: true } : {}),
+      }
     })
     const session = this.#o.open()
     if (!session) return { providers, running: [], receipts: [] }
@@ -541,7 +562,7 @@ export class AgentService {
 
   async #run(running: Running, text: string, choice: Choice): Promise<void> {
     const { turn, session, conversation } = running
-    let ended: Pick<Ended, 'outcome' | 'reply' | 'message'>
+    let ended: Pick<Ended, 'outcome' | 'reply' | 'message' | 'detail'>
     const stopped = (reply: string): Pick<Ended, 'outcome' | 'reply' | 'message'> =>
       running.capped ? { outcome: 'capped', reply, message: CAPPED } : { outcome: 'aborted', reply }
     try {
@@ -554,7 +575,7 @@ export class AgentService {
           ...choice,
           viewNote,
         })
-        if (summary.error !== undefined) ended = { outcome: 'error', reply: summary.text, message: summary.error }
+        if (summary.error !== undefined) ended = await this.#failed(running.account, choice.provider, summary)
         else ended = summary.aborted ? stopped(summary.text) : { outcome: 'done', reply: summary.text }
       }
     } catch (error) {
@@ -580,6 +601,18 @@ export class AgentService {
     }
     this.#ended.set(session, [receipt, ...(this.#ended.get(session) ?? [])].slice(0, RECEIPTS))
     this.#changed()
+  }
+
+  /**
+   * How a turn whose model request failed ends: in words for the person, with what the provider said kept for 明细. A
+   * login refused marks the provider's row until the person logs in again.
+   */
+  async #failed(account: string, id: string, summary: TurnSummary): Promise<Pick<Ended, 'outcome' | 'reply' | 'message' | 'detail'>> {
+    const person = this.#person(account)
+    const provider = (await person.models.status()).find((p) => p.id === id)
+    if (summary.failure === 'key') person.refused.add(id)
+    const message = failedText(summary, provider?.name ?? id, provider?.loggedIn === 'oauth')
+    return { outcome: 'error', reply: summary.text, message, ...(summary.error ? { detail: summary.error } : {}) }
   }
 
   /**

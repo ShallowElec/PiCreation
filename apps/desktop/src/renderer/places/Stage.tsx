@@ -260,7 +260,7 @@ function PlacePage({ store, where, place, inert }: { store: Store; where: Where;
                   label={name}
                   tabs={list.map((s, i) => {
                     const count = Number(counts[i])
-                    return { value: s.id, label: s.name, room: !!s.count, ...(count > 0 ? { count, countTone: s.countTone } : {}) }
+                    return { value: s.id, label: s.name, ...(count > 0 ? { count, countTone: s.countTone } : {}) }
                   })}
                   value={current?.id ?? ''}
                   onChange={(section) => store.set({ place: { place, section } })}

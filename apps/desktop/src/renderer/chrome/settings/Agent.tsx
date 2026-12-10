@@ -1,12 +1,15 @@
 /**
  * The built-in agent: the providers it logs in with, which one and which model it uses, how hard it thinks, and what a
  * turn's model calls may cost. The providers come from the kernel on the `agent` channel, so a login made here, in
- * another window or by the CLI shows at once.
+ * another window or by the CLI shows at once. A login's questions are asked under its provider's row, where it was
+ * started, rather than in the corner.
  */
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import type { AgentProvider, AgentState } from '@picreation/kernel/shared/agent'
 import type { AgentPreferences } from '@picreation/kernel/shared/api'
+import type { PendingAsk } from '@picreation/kernel/shared/ask'
 import * as act from '../../actions'
+import { AskCard, useClaimAsks } from '../../ask/AskCard'
 import { api } from '../../bridge'
 import { Chip, Choice, MenuItem } from '../../canvas/controls'
 import { isEnter } from '../../keys'
@@ -17,39 +20,47 @@ import { Group, Row, Setting, typedAmount, usePreferences } from './primitives'
 
 /**
  * Where a provider's login stands: what a login under way is doing, or whether the person is logged in and, beside it
- * as a label of its own, with what.
+ * as a label of its own, with what; `refused` when the provider refused that login on a turn.
  */
-export function loginState(p: AgentProvider): { text: string; method?: string } {
+export function loginState(p: AgentProvider): { text: string; method?: string; refused?: true } {
   if (p.login !== undefined) return { text: p.login }
-  if (p.loggedIn === 'api_key') return { text: '已登录', method: 'API 密钥' }
-  if (p.loggedIn === 'oauth') return { text: '已登录', method: '账号' }
+  if (p.loggedIn === 'api_key')
+    return p.refused ? { text: '密钥无效', method: 'API 密钥', refused: true } : { text: '已登录', method: 'API 密钥' }
+  if (p.loggedIn === 'oauth') return p.refused ? { text: '登录已失效', method: '账号', refused: true } : { text: '已登录', method: '账号' }
   return { text: '未登录' }
 }
 
-/** Where a provider's login stands, as a state with its dot: logged in, under way, or not. */
+/** Where a provider's login stands, as a state with its dot: logged in, refused, under way, or not. */
 function LoginState({ p }: { p: AgentProvider }) {
-  const { text, method } = loginState(p)
+  const { text, method, refused } = loginState(p)
   return (
     <>
-      <Status tone={method ? 'ok' : p.login !== undefined ? 'info' : 'neutral'}>{text}</Status>
+      <Status tone={refused ? 'danger' : method ? 'ok' : p.login !== undefined ? 'info' : 'neutral'}>{text}</Status>
       {method && <Tag>{method}</Tag>}
     </>
   )
 }
 
-/** The login buttons of a provider, one per method it offers, each naming its method, so the list shows how each logs in. */
+/**
+ * The login buttons of a provider, one per method it offers, each naming its method, so the list shows how each logs in.
+ * A login the provider refused is made again: its key changed, its account logged in anew.
+ */
 export function loginButtons(p: AgentProvider): { type: AgentProvider['auth'][number]; label: string }[] {
-  return p.auth.map((type) => ({ type, label: type === 'api_key' ? 'API 密钥登录' : '账号登录' }))
+  const again = p.refused && p.loggedIn !== null
+  return p.auth.map((type) => ({
+    type,
+    label: type === 'api_key' ? (again ? '更换密钥' : 'API 密钥登录') : again ? '重新登录' : '账号登录',
+  }))
 }
 
 /**
  * The providers the list shows for `query`, matched in name or id: those logged in first, as they are the ones in use,
- * then the rest, each part by name.
+ * then the rest, each part by name. One logging in stays, as its questions are asked under its row.
  */
 export function listedProviders(providers: readonly AgentProvider[], query: string): AgentProvider[] {
   const words = query.trim().toLowerCase()
   return providers
-    .filter((p) => !words || p.name.toLowerCase().includes(words) || p.id.includes(words))
+    .filter((p) => !words || p.login !== undefined || p.name.toLowerCase().includes(words) || p.id.includes(words))
     .toSorted((a, b) => Number(b.loggedIn !== null) - Number(a.loggedIn !== null) || a.name.localeCompare(b.name))
 }
 
@@ -142,7 +153,11 @@ function TurnCap({ store, cap, save }: { store: Store; cap: AgentPreferences['tu
   )
 }
 
+/** A question of a login to a provider, which this page asks under that provider's row. */
+const providerLogin = (ask: PendingAsk) => ask.origin.kind === 'login' && ask.origin.provider !== undefined
+
 export function Agent({ store }: { store: Store }) {
+  useClaimAsks(providerLogin)
   const [preferences, save] = usePreferences(store)
   const prefs = preferences.agent
   const saveAgent = (patch: Partial<AgentPreferences>) => save({ agent: { ...prefs, ...patch } })
@@ -177,24 +192,27 @@ export function Agent({ store }: { store: Store }) {
             </div>
             {listed.length === 0 && <Row label={`没有找到「${query.trim()}」`} note="换个名称再搜，或清空搜索查看全部提供商。" />}
             {listed.map((p) => (
-              <Row key={p.id} label={p.name}>
-                <span className="links">
-                  {p.billing === 'plan' && <Tag>套餐</Tag>}
-                  <LoginState p={p} />
-                  {p.login === undefined &&
-                    (p.loggedIn !== null ? (
-                      <button className="link quiet-link" onClick={() => void api.agentLogout(p.id).catch(act.failed)}>
-                        退出
-                      </button>
-                    ) : (
+              <Fragment key={p.id}>
+                <Row label={p.name}>
+                  <span className="links">
+                    {p.billing === 'plan' && <Tag>套餐</Tag>}
+                    <LoginState p={p} />
+                    {p.login === undefined &&
+                      (p.loggedIn === null || p.refused) &&
                       loginButtons(p).map((b) => (
                         <button key={b.type} className="link" onClick={() => void api.agentLogin(p.id, b.type).catch(act.failed)}>
                           {b.label}
                         </button>
-                      ))
-                    ))}
-                </span>
-              </Row>
+                      ))}
+                    {p.login === undefined && p.loggedIn !== null && (
+                      <button className="link quiet-link" onClick={() => void api.agentLogout(p.id).catch(act.failed)}>
+                        退出
+                      </button>
+                    )}
+                  </span>
+                </Row>
+                {p.login !== undefined && <AskCard store={store} only={(ask) => providerLogin(ask) && ask.origin.provider === p.id} />}
+              </Fragment>
             ))}
           </>
         )}

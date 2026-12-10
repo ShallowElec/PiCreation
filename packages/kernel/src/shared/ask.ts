@@ -20,11 +20,15 @@ export type AskDetail =
   | { type: 'image'; asset: string }
   | { type: 'diff'; before: string; after: string }
 
-/** Who asks and why, in words for the user; `node` is the picture the question is about. */
+/**
+ * Who asks and why, in words for the user; `node` is the picture the question is about, `provider` the Agent's login
+ * provider a login's question is for, which the Agent page asks under that provider's row.
+ */
 export interface AskOrigin {
   kind: 'budget' | 'agent' | 'plan' | 'undo' | 'delete' | 'login' | 'plugin' | 'provider' | 'external' | 'machine'
   label: string
   node?: string
+  provider?: string
 }
 
 export interface AskRequest {

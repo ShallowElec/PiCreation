@@ -36,6 +36,19 @@ it('通过 SSH reads the host keys only of a command the kernel can read, and sa
   expect(reading()).not.toHaveProperty('aria-disabled')
 })
 
+it('editing the SSH command clears why reading its host keys failed', async () => {
+  vi.spyOn(api, 'machineParse').mockResolvedValue({ host: '192.0.2.1', port: 2222, user: 'root' })
+  vi.spyOn(api, 'machineScan').mockRejectedValue(new Error('连不上 192.0.2.1:2222：检查地址和端口'))
+  const shown = mount(<ServersPlace store={store} />)
+  await shown.settle()
+  await shown.click('通过 SSH')
+  await shown.type('ssh -p 22 root@主机', 'ssh -p 2222 root@192.0.2.1')
+  await shown.click('读取主机指纹')
+  expect(shown.text()).toContain('连不上 192.0.2.1:2222')
+  await shown.type('ssh -p 22 root@主机', 'ssh -p 22 root@192.0.2.1')
+  expect(shown.text()).not.toContain('连不上')
+})
+
 it('读取主机指纹 waits for an SSH command greyed in place, saying what it needs, and reads nothing when pressed', async () => {
   const scan = vi.spyOn(api, 'machineScan')
   const shown = mount(<ServersPlace store={store} />)

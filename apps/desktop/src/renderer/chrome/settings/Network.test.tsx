@@ -97,7 +97,7 @@ it.each([
   expect(/data-modified="true".*Hugging Face/.test(markup)).toBe(marked)
 })
 
-it('a row on 自动 names the source a pick on the upstream around it chose', () => {
+it('a row on 自动 names in its tip the source a pick on the upstream around it chose', () => {
   const ghProxy = { id: 'gh-proxy', name: 'gh-proxy' }
   const github: UpstreamStatus = { id: 'github', name: 'GitHub', current: 'gh-proxy', sources: [ORIGIN, ghProxy] }
   const python: UpstreamStatus = {
@@ -106,11 +106,11 @@ it('a row on 自动 names the source a pick on the upstream around it chose', ()
     current: 'gh-proxy',
     sources: [ORIGIN, { id: 'npmmirror', name: 'npmmirror' }, ghProxy],
   }
-  render({ picks: { github: 'gh-proxy' } }, [github, python])
+  const markup = render({ picks: { github: 'gh-proxy' } }, [github, python])
   const row = vi
     .mocked(Choice)
     .mock.calls.map(([p]) => p)
     .find((p) => p.options.some((o) => o.value === 'npmmirror'))
   expect(row?.value).toBe('auto')
-  expect(row?.options[0]?.label).toBe('自动（当前：gh-proxy）')
+  expect(markup).toContain('<span data-tip="当前：gh-proxy">自动</span>')
 })

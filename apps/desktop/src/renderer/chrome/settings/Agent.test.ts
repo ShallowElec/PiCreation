@@ -1,5 +1,6 @@
 import type { AgentProvider, AgentState } from '@picreation/kernel/shared/agent'
 import type { AgentPreferences, Session } from '@picreation/kernel/shared/api'
+import type { PendingAsk } from '@picreation/kernel/shared/ask'
 import { createElement } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { api } from '../../bridge'
@@ -10,11 +11,13 @@ import { typedAmount } from './primitives'
 
 // The page's modules read its window and location at import, which unit tests do not have: this is the page in a
 // browser on the kernel's machine. React checks the window for a focused iframe on each commit, and `act` warns unless
-// told it runs in a test.
+// told it runs in a test. A question's card listens on the window for its keys.
 vi.hoisted(() => {
-  vi.stubGlobal('window', { HTMLIFrameElement: class {} })
+  vi.stubGlobal('window', { HTMLIFrameElement: class {}, addEventListener: () => undefined, removeEventListener: () => undefined })
   vi.stubGlobal('location', { hostname: '127.0.0.1' })
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  // A question's card asks whether the focus is in a field as it opens.
+  vi.stubGlobal('HTMLElement', class {})
 })
 
 const provider = (id: string, o: Partial<AgentProvider> = {}): AgentProvider => ({
@@ -41,19 +44,23 @@ describe('loginState', () => {
     ['logged in with a key', { loggedIn: 'api_key' }, { text: '已登录', method: 'API 密钥' }],
     ['logged in with an account', { loggedIn: 'oauth' }, { text: '已登录', method: '账号' }],
     ['logging in again over an old login', { loggedIn: 'oauth', login: '等待登录' }, { text: '等待登录' }],
+    ['whose key it refused on a turn', { loggedIn: 'api_key', refused: true }, { text: '密钥无效', method: 'API 密钥', refused: true }],
+    [
+      'whose account login it refused on a turn',
+      { loggedIn: 'oauth', refused: true },
+      { text: '登录已失效', method: '账号', refused: true },
+    ],
   ])('tells a provider %s', (_, o, state) => {
     expect(loginState(provider('p', o))).toEqual(state)
   })
 })
 
-it.each<[AgentProvider['auth'], string[]]>([
-  [['oauth'], ['账号登录']],
-  [
-    ['api_key', 'oauth'],
-    ['API 密钥登录', '账号登录'],
-  ],
-])('names each login button of a provider offering %j by its method', (auth, labels) => {
-  expect(loginButtons(provider('p', { auth })).map((b) => b.label)).toEqual(labels)
+it.each<[AgentProvider['auth'], Partial<AgentProvider>, string[]]>([
+  [['oauth'], {}, ['账号登录']],
+  [['api_key', 'oauth'], {}, ['API 密钥登录', '账号登录']],
+  [['api_key', 'oauth'], { loggedIn: 'api_key', refused: true }, ['更换密钥', '重新登录']],
+])('names each login button of a provider offering %j by its method, or as making again a login it refused (%j)', (auth, o, labels) => {
+  expect(loginButtons(provider('p', { auth, ...o })).map((b) => b.label)).toEqual(labels)
 })
 
 describe('listedProviders', () => {
@@ -70,6 +77,11 @@ describe('listedProviders', () => {
     ['those whose id matches', 'zai', ['zai']],
   ])('shows %s', (_, query, ids) => {
     expect(listedProviders(providers, query).map((p) => p.id)).toEqual(ids)
+  })
+
+  it('keeps a provider logging in whatever the query, as its questions are asked under its row', () => {
+    const logging = providers.map((p) => (p.id === 'deepseek' ? { ...p, login: '等待登录' } : p))
+    expect(listedProviders(logging, 'zai').map((p) => p.id)).toEqual(['deepseek', 'zai'])
   })
 })
 
@@ -145,4 +157,22 @@ it('refuses a per-turn cap of 0 where it was typed, and keeps the cap in force',
     { amount: 1, currency: 'USD' },
     [],
   ])
+})
+
+it('asks a login’s question under the row of the provider it is for', async () => {
+  const openai = provider('openai', { name: 'OpenAI', login: '等待登录' })
+  vi.spyOn(api, 'agentState').mockResolvedValue({ providers: [provider('anthropic'), openai], running: [], receipts: [] })
+  vi.spyOn(api, 'on').mockReturnValue(() => undefined)
+  const login: PendingAsk = {
+    id: 'a1',
+    title: '登录 OpenAI',
+    accept: '继续',
+    origin: { kind: 'login', label: '登录 OpenAI', provider: 'openai' },
+    at: 0,
+    expiresAt: Number.MAX_SAFE_INTEGER,
+  }
+  const session = { runs: [], asks: [login], app: { version: '1.0.0' }, preferences: { agent: prefs() } }
+  const page = mount(createElement(Agent, { store: new Store(session as unknown as Session, { state: 'idle' }) }))
+  await page.settle()
+  expect(page.text()).toMatch(/anthropic.*OpenAI等待登录登录 OpenAI.*继续/)
 })

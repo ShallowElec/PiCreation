@@ -376,6 +376,8 @@ function AddSshServer({ manage, choose }: { manage: Servers; choose: Choose }) {
     setScan(null)
     setTarget(null)
     setParseError(null)
+    // What the last reading said is about the command as it was.
+    setError(null)
     const at = ++typed.current
     if (!text.trim()) return
     api.machineParse(text).then(
