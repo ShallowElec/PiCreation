@@ -287,7 +287,7 @@ it('a failed picture in its focus view says why under it, beside 重试, in plac
       focus && (
         <>
           <FocusScene {...{ store, doc, focus, actions }} open leaving={false} kinds={new Map()} more={none} also={undefined} />
-          <FocusBar store={store} focus={focus} />
+          <FocusBar store={store} focus={focus} edit={undefined} />
         </>
       )
     )
