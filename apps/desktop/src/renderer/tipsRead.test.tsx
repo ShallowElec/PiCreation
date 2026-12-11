@@ -9,6 +9,7 @@ import { Problem } from './chrome/settings/Machines'
 import { ModelLine, ModelTile } from './chrome/settings/Models'
 import { ProjectCluster } from './chrome/TopClusters'
 import { mount } from './fakeDom'
+import { Folders } from './firstRun/paths'
 import { Store } from './store'
 
 // The page in a browser, which has no shell: the page's modules read the window and location at import. React checks
@@ -34,6 +35,7 @@ const store = () =>
       runs: [],
       document: { nodes: { t: { id: 't', type: TEXT, position: { x: 0, y: 0 }, params: { name: '海景', text: '一座灯塔' } } }, edges: {} },
       project: { name: '灯塔', dir: '/projects/lighthouse' },
+      app: { projects: '/data/picreation/projects' },
       plugins: { plugins: [], problems: [] },
       contributions: { entries: [] },
       preferences: {},
@@ -83,6 +85,11 @@ it.each([
     'a plugin an imported project lacks',
     () => mount(<ImportNotice store={store()} view={new View()} report={report} close={() => undefined} />),
     'import-need-name',
+  ],
+  [
+    'the folder projects go in',
+    () => mount(<Folders store={store()} lookup={undefined} movedModels={() => undefined} movedProjects={() => undefined} />),
+    'first-run-folder-path',
   ],
 ])('%s has its tip as its description, so it is read once', (_, shown, name) => {
   const page = shown()
