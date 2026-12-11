@@ -133,7 +133,8 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
   const place = useStore(store, (s) => s.place.place)
   const away = place !== 'canvas'
   const go = (section: string) => store.set({ place: placeAt(section) })
-  const again = (to: Away) => store.set({ place: reopen(to, store.state.lastSection) })
+  // The 模型库's tab is saved too, so the first visit after a restart opens where the last one left it.
+  const again = (to: Away) => store.set({ place: reopen(to, { models: store.state.preferences.modelsTab, ...store.state.lastSection }) })
   const close = () => setPanel(null)
   // A panel or the agent's line is about the canvas, which a place slides out of view and the library flies away from:
   // the line there would go on changing a project no longer in sight.
