@@ -29,15 +29,16 @@ import kernelPackage from '@picreation/kernel/package.json' with { type: 'json' 
 import type { Calls, Install } from '@picreation/kernel/shared/api'
 import type { MachinesState } from '@picreation/kernel/shared/calls/machines'
 import { cleanName } from '@picreation/kernel/shared/delivery'
+import { GATEWAY_CALLS } from '@picreation/kernel/shared/gateway'
 import { ASSET_ID } from '@picreation/kernel/shared/image'
-import { shellChannels, type LocalPort, type UpdatePreferences } from '../shared/shell'
+import { shellChannels, type AgentTokenRequest, type LocalPort, type UpdatePreferences } from '../shared/shell'
 import { siteBrowser } from './browser'
 import { LocalKernel } from './localKernel'
 import { readLocalPort, saveLocalPort } from './localPort'
 import { pasteOnGesture, watchGestures } from './pasteGate'
 import { trackSessions } from './proxy'
 import { busyDialog, mayQuit, QUIT_CHOICES, quitDialog, QuitQuestion } from './quitGuard'
-import { ownAppImage, security, type AdminCalls } from './remote'
+import { agentTokenRequest, confirmAgentToken, ownAppImage, security, type AdminCalls } from './remote'
 import { AppWindow } from './appWindow'
 import { serve, type Shown } from './senders'
 import { startMark, type StartMark } from './startMark'
@@ -442,6 +443,13 @@ function handleShellRequests(): void {
       // The window leaves first: signing out ends the page's session, which would show it signed out until it moved.
       await choose(null)
       await servers.remove(id)
+    },
+    createServerToken: async (_event, asked: AgentTokenRequest) => {
+      const entry = shownServer()
+      // Checked as the server checks it before the user is asked, so the user never allows one the server then refuses.
+      const request = agentTokenRequest(GATEWAY_CALLS['agentTokens.create'], asked)
+      if (!(await confirmAgentToken(theWindow.window, request, entry.name))) return null
+      return servers.agentToken(entry, request)
     },
   })
 }

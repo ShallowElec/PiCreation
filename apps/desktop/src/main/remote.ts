@@ -6,10 +6,11 @@
  * it before anything is asked, so the user never allows one the kernel then refuses.
  */
 import { dialog, type BrowserWindow, type MessageBoxOptions } from 'electron'
-import { ADMIN_CALLS, remoteSettingsSchema, type RemoteSettings } from '@picreation/kernel/shared/admin'
+import { ADMIN_CALLS, remoteSettingsSchema, type RemoteSettings, type TokenRequest } from '@picreation/kernel/shared/admin'
 import { ROLES, type Scope } from '@picreation/kernel/shared/auth'
+import type { GATEWAY_CALLS } from '@picreation/kernel/shared/gateway'
 import { call, parseArgs, type ClientCalls } from '@picreation/kernel/shared/rpc'
-import type { PairRequest, Shell } from '../shared/shell'
+import type { AgentTokenRequest, PairRequest, Shell } from '../shared/shell'
 
 export type AdminCalls = ClientCalls<typeof ADMIN_CALLS>
 
@@ -61,6 +62,50 @@ function widens(now: RemoteSettings, next: RemoteSettings): boolean {
 const where = ({ host, port }: RemoteSettings) =>
   host === '0.0.0.0' || host === '::' ? `这台电脑所有网络地址的 ${port} 端口` : `${host} 的 ${port} 端口`
 
+/** Asks `message` natively in `parent`; the button that goes ahead says what it does, `action`, so it reads without the question. */
+async function confirmIn(parent: BrowserWindow | null, message: string, detail: string, action: string): Promise<boolean> {
+  const box: MessageBoxOptions = { type: 'warning', message, detail, buttons: [action, '取消'], defaultId: 1, cancelId: 1, noLink: true }
+  const { response } = parent ? await dialog.showMessageBox(parent, box) : await dialog.showMessageBox(box)
+  return response === 0
+}
+
+/**
+ * Agent token `request`, lasting `ttlDays`, checked as `made` checks it where it is made, before anything is asked: the
+ * kernel's `tokens.create`, or a server's `agentTokens.create`.
+ */
+export function agentTokenRequest(
+  made: (typeof ADMIN_CALLS)['tokens.create'] | (typeof GATEWAY_CALLS)['agentTokens.create'],
+  { ttlDays, ...rest }: AgentTokenRequest,
+): TokenRequest {
+  const [request] = parseArgs(made, [{ ...rest, kind: 'agent', ttlMs: ttlMs(ttlDays) }])
+  if (request.name.length > NAME_MAX || UNPRINTABLE.test(request.name)) {
+    throw new Error(`访问令牌的名称最多 ${NAME_MAX} 个字符，且不能含换行或控制字符`)
+  }
+  return request
+}
+
+/**
+ * Asks natively in `parent` whether to make agent token `request`, naming every grant it holds; `server`, the name of
+ * the server it is made on, for one that reaches the person's own projects there and spends as them.
+ */
+export function confirmAgentToken(parent: BrowserWindow | null, request: TokenRequest, server?: string): Promise<boolean> {
+  const allowance = request.limits?.allowance
+  const days = request.ttlMs === null ? null : request.ttlMs / DAY_MS
+  // With no allowance the kernel asks before every spend, so none is the narrowest grant, not an unlimited one.
+  const spending = allowance ? `花费上限为 ${allowance.amount} ${allowance.currency}。` : '每次花钱都会先问你。'
+  const detail = [
+    `名称：${request.name}`,
+    ...(server === undefined ? [] : [`只能操作你在服务器「${server}」上自己的项目，花费记在你的账号上。`]),
+    `持有访问令牌的程序可以${allowed(request.scopes)}，${lasting(days)}。${request.scopes.includes('run') ? spending : ''}`,
+    // Every grant is in the dialog, or page code could add this one to a request that reads the same without it.
+    ...(request.limits?.elicit
+      ? ['没有打开 PiCreation 的页面时，要你确认的事（比如删除和超出额度的花费）改由持有访问令牌的客户端在它自己的界面里确认。']
+      : []),
+    '访问令牌只显示这一次。',
+  ].join('\n\n')
+  return confirmIn(parent, '创建 Agent 访问令牌？', detail, '创建')
+}
+
 /**
  * The AppImage this app runs from, if any. An AppImage's runtime sets APPIMAGE and APPDIR, and every process started from
  * it inherits them, so they are this app's only while its own executable is inside APPDIR: run from a terminal in
@@ -77,13 +122,7 @@ export function ownAppImage(env: Record<string, string | undefined>, execPath: s
  * file are inside a mount whose path changes at every launch.
  */
 export function security(admin: Admin, window: () => BrowserWindow | null, appImage?: string): Shell['security'] {
-  /** Asks `message`; the button that goes ahead says what it does, `action`, so it reads without the question. */
-  const confirm = async (message: string, detail: string, action: string) => {
-    const box: MessageBoxOptions = { type: 'warning', message, detail, buttons: [action, '取消'], defaultId: 1, cancelId: 1, noLink: true }
-    const parent = window()
-    const { response } = parent ? await dialog.showMessageBox(parent, box) : await dialog.showMessageBox(box)
-    return response === 0
-  }
+  const confirm = (message: string, detail: string, action: string) => confirmIn(window(), message, detail, action)
 
   const setRemote = async (change: Partial<RemoteSettings>) => {
     const now = await admin('remote.get')
@@ -135,24 +174,9 @@ export function security(admin: Admin, window: () => BrowserWindow | null, appIm
       if (!(await confirm('允许一台新设备连接？', detail, '生成配对码'))) return null
       return admin('pair.start', request)
     },
-    async createToken({ ttlDays, ...rest }) {
-      const [request] = parseArgs(ADMIN_CALLS['tokens.create'], [{ ...rest, kind: 'agent', ttlMs: ttlMs(ttlDays) }])
-      if (request.name.length > NAME_MAX || UNPRINTABLE.test(request.name)) {
-        throw new Error(`访问令牌的名称最多 ${NAME_MAX} 个字符，且不能含换行或控制字符`)
-      }
-      const allowance = request.limits?.allowance
-      // With no allowance the kernel asks before every spend, so none is the narrowest grant, not an unlimited one.
-      const spending = allowance ? `花费上限为 ${allowance.amount} ${allowance.currency}。` : '每次花钱都会先问你。'
-      const detail = [
-        `名称：${request.name}`,
-        `持有访问令牌的程序可以${allowed(request.scopes)}，${lasting(ttlDays)}。${request.scopes.includes('run') ? spending : ''}`,
-        // Every grant is in the dialog, or page code could add this one to a request that reads the same without it.
-        ...(request.limits?.elicit
-          ? ['没有打开 PiCreation 的页面时，要你确认的事（比如删除和超出额度的花费）改由持有访问令牌的客户端在它自己的界面里确认。']
-          : []),
-        '访问令牌只显示这一次。',
-      ].join('\n\n')
-      if (!(await confirm('创建 Agent 访问令牌？', detail, '创建'))) return null
+    async createToken(asked) {
+      const request = agentTokenRequest(ADMIN_CALLS['tokens.create'], asked)
+      if (!(await confirmAgentToken(window(), request))) return null
       // The principal stays here: the page lists tokens with `devices`, and needs only what it shows this once.
       const { token, mcp } = await admin('tokens.create', request)
       return { token, ...(mcp && { mcp: appImage ? { ...mcp, command: appImage, args: [] } : mcp }) }

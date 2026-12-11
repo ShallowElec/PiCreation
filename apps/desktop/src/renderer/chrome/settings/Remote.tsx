@@ -45,7 +45,13 @@ function roleOf({ scopes }: Principal): string {
 }
 
 /** When a device or token was last used and until when it holds, each under its name. */
-export function When({ principal: { lastUsedAt, expiresAt }, now }: { principal: Principal; now: number }) {
+export function When({
+  principal: { lastUsedAt, expiresAt },
+  now,
+}: {
+  principal: Pick<Principal, 'lastUsedAt' | 'expiresAt'>
+  now: number
+}) {
   return (
     <span className="library-facts">
       <Stat label="上次使用">{lastUsedAt === undefined ? '尚未使用' : dateTime(lastUsedAt)}</Stat>

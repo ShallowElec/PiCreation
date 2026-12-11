@@ -8,6 +8,7 @@
 import type { Preferences } from '@picreation/kernel/shared/api'
 import type { LanShareState, McpLaunch, RemoteSettings, RemoteState, TokenRequest } from '@picreation/kernel/shared/admin'
 import type { Scope } from '@picreation/kernel/shared/auth'
+import type { AgentMcp, AgentTokenInfo } from '@picreation/kernel/shared/gateway'
 
 /** Where updating stands. A build run from source (development) does not update. */
 export type UpdateState =
@@ -48,10 +49,13 @@ export interface LocalPort {
 }
 
 /** A token for an external agent, working for `ttlDays` days or, with null, for good. */
-type AgentTokenRequest = Omit<TokenRequest, 'kind' | 'ttlMs'> & { kind: 'agent'; ttlDays: number | null }
+export type AgentTokenRequest = Omit<TokenRequest, 'kind' | 'ttlMs'> & { kind: 'agent'; ttlDays: number | null }
 
 /** What the shell's API is at, which a page compares before it calls what a later shell added. */
-export const SHELL_VERSION = 1
+export const SHELL_VERSION = 2
+
+/** The shell version that added `ServerShell.createToken`: a server's page may be newer than the desktop app it opens in. */
+export const SERVER_TOKENS_VERSION = 2
 
 /**
  * Why the window is on 本机 although a server was chosen: its certificate changed, it could not be reached, it speaks
@@ -160,6 +164,13 @@ export interface ServerShell {
    * moves the window back to 本机. Kept in the list, the server would hold a token it has revoked, which signs in nowhere.
    */
   signOut(): Promise<void>
+  /**
+   * Makes an agent token of the person's at the server, for their own projects there, after the user confirms natively:
+   * the server takes the call from the desktop app's main process alone (`SHELL_HEADER`), so neither the server's page
+   * nor its owner's plugins can make one. Shown in this answer only, with where its MCP client reaches each of those
+   * projects; null when the user cancels.
+   */
+  createToken(request: AgentTokenRequest): Promise<{ token: string; info: AgentTokenInfo; mcp: AgentMcp } | null>
 }
 
 export interface Shell {
@@ -267,4 +278,5 @@ export const shellChannels = {
   dragOutFetched: 'server:drag-out',
   backToLocal: 'server:back-to-local',
   signOut: 'server:sign-out',
+  createServerToken: 'server:create-token',
 } as const
