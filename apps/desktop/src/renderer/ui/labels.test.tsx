@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it } from 'vitest'
-import { Chip, OnServer, Unavailable } from './labels'
+import { blockedTip, Chip, OnServer, Unavailable } from './labels'
 
 it.each([
   ['a filter that is on', true, 'aria-pressed="true"'],
@@ -38,3 +38,7 @@ it.each([
     expect(html).toContain(`<span class="unavailable-word">${tip.split('：')[0]}</span>`)
   },
 )
+
+it('a state’s tip has one colon, though the reason it gives has its own', () => {
+  expect(blockedTip('unsupported', '显存不足：2896×1440 超过 4 MP')).toBe('不支持：显存不足，2896×1440 超过 4 MP')
+})

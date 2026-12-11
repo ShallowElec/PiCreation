@@ -30,7 +30,7 @@ import { motionOff } from '../motion'
 import { useEditSteps } from '../registry'
 import { useStore, type RailTool, type Store } from '../store'
 import { Switch } from '../ui/inputs'
-import { BLOCKED, Chip as Badge, Stat } from '../ui/labels'
+import { BLOCKED, Chip as Badge, Stat, stateTip } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import type { Rect } from './camera'
 import { cancelLabel } from './CardControls'
@@ -434,6 +434,8 @@ function StepOf({ store, id, p, step }: { store: Store; id: string; p: ImagePara
       input={inputSize(links, checks, step)}
       runTo={runTo(links, checks, step, run)}
       running={runningStep(links, run) === step ? run : undefined}
+      queued={queuedSteps(links, run).has(step)}
+      unmade={!link.in && toolOf(kinds, link.step.kind) !== null}
       media={mediaOf(p)}
       check={checks.get(step)}
       problem={problem}
@@ -503,22 +505,24 @@ function AddStepItems({
 
 /**
  * What a step's state badge says of step `link`, its tone and its tip: how far `running`, the run on it, has got, why
- * it cannot run (`check`), that the run failed on it (`failed`), or else its state; null for a current one. What it
- * lacks reads neutral until a run was tried and stopped on it, as a new step lacks it before anyone did anything wrong;
- * a refusal or a fault reads as an error at once.
+ * it cannot run (`check`), that the run failed on it (`failed`), that the run under way comes to it later (`queued`),
+ * or else its state; null for a current one. What it lacks reads neutral until a run was tried and stopped on it, as a
+ * new step lacks it before anyone did anything wrong; a refusal or a fault reads as an error at once.
  */
 function stepBadge(
   link: Link,
   check: Pick<StepCheck, 'blocker' | 'cause'> | undefined,
   running?: RunState,
   failed?: string,
+  queued?: boolean,
 ): { text: string; tone: 'neutral' | 'warn' | 'danger'; tip?: string } | null {
   if (link.step.on && running) return { text: `${Math.round(running.state === 'running' ? running.progress * 100 : 0)}%`, tone: 'neutral' }
   if (!link.step.on) return { text: '已停用', tone: 'neutral' }
   if (link.fresh) return null
   const blocked = blockerWords(check)
   if (blocked) return { text: blocked.word, tone: check?.cause || failed !== undefined ? 'danger' : 'neutral', tip: blocked.tip }
-  if (failed !== undefined) return { text: '失败', tone: 'danger', tip: `失败：${failed}` }
+  if (failed !== undefined) return { text: '失败', tone: 'danger', tip: stateTip('失败', failed) }
+  if (queued) return { text: '排队中', tone: 'neutral' }
   return { text: stepWord(link), tone: link.output ? 'warn' : 'neutral' }
 }
 
@@ -529,7 +533,7 @@ const CAUSE_WORDS: Record<StepCause, string> = { refused: BLOCKED.unsupported, f
 function blockerWords(check: Pick<StepCheck, 'blocker' | 'cause'> | undefined): { word: string; tip: string } | undefined {
   if (!check?.blocker) return undefined
   const word = check.cause ? CAUSE_WORDS[check.cause] : '待设置'
-  return { word, tip: `${word}：${check.blocker}` }
+  return { word, tip: stateTip(word, check.blocker) }
 }
 
 /** Step `link`'s state in one word, the same on its card and in its panel: whether it is on, current, and ran before. */
@@ -553,6 +557,7 @@ function StepRows({ store, id, p, open }: { store: Store; id: string; p: ImagePa
   const { checks } = useStepChecks(store, id, p, kinds)
   const { links } = frames(p)
   const running = runningStep(links, run)
+  const queued = queuedSteps(links, run)
   const failed = failedStep(links, run)
   const { offered, unable } = addable(p, kinds, backend)
   const change = (steps: Step[] | null) => steps && setSteps(store, id, steps)
@@ -569,6 +574,7 @@ function StepRows({ store, id, p, open }: { store: Store; id: string; p: ImagePa
               checks.get(l.step.id),
               running === l.step.id ? run : undefined,
               failed?.step === l.step.id ? failed.message : undefined,
+              queued.has(l.step.id),
             )
             return (
               <li key={l.step.id} className={l.step.on ? undefined : 'off'} style={{ '--hue': kind?.data.hue ?? 0 } as CSSProperties}>
@@ -629,6 +635,20 @@ const runningStep = (links: Link[], run: RunState | undefined): string | undefin
   isBusy(run) ? staleSteps(links)[0]?.step.id : undefined
 
 /**
+ * The steps picture's run `run` comes to after the one it is on (`runningStep`), by id: the next out of date, as many
+ * as are left of those it counts (`RunState.step`). None while it has not said how many, as before it starts.
+ */
+function queuedSteps(links: Link[], run: RunState | undefined): ReadonlySet<string> {
+  if (run?.state !== 'running' || !run.step) return new Set()
+  const left = run.step.count - run.step.index - 1
+  return new Set(
+    staleSteps(links)
+      .slice(1, 1 + left)
+      .map((l) => l.step.id),
+  )
+}
+
+/**
  * The step picture's failed run `run` stopped at, and why: the first not current, as those before it were stored as
  * they were made. Undefined while the picture's last run did not fail on its steps, as when a generation failed, and
  * once that step reads another picture or has other settings than it failed with (`RunState.step`): it is then waiting
@@ -668,12 +688,18 @@ function blockedBy(links: readonly Link[], checks: ReadonlyMap<string, StepCheck
 
 /**
  * What the run button runs of the steps out of date, `stale`: a run goes through them in order and stops at the first
- * that cannot run (`checks`), so those before it. With none before it, it runs nothing, and `blocked` says why.
+ * that cannot run (`checks`), so those before it. `stop` is that step's kind and why it cannot run; with none before
+ * it, the run runs nothing, and `blocked` says why instead.
  */
-function runnableSteps(stale: readonly Link[], checks: ReadonlyMap<string, StepCheck>): { count: number; blocked?: string } {
+function runnableSteps(
+  stale: readonly Link[],
+  checks: ReadonlyMap<string, StepCheck>,
+): { count: number; blocked?: string; stop?: { kind: string; tip: string } } {
   const first = stale.findIndex((l) => checks.get(l.step.id)?.blocker)
   if (first < 0) return { count: stale.length }
-  return first > 0 ? { count: first } : { count: 0, blocked: blockedBy(stale, checks)! }
+  const stop = stale[first]!.step
+  const tip = blockerWords(checks.get(stop.id))!.tip
+  return first > 0 ? { count: first, stop: { kind: stop.kind, tip } } : { count: 0, blocked: tip }
 }
 
 /**
@@ -760,8 +786,12 @@ function Timeline({
   const stale = staleSteps(links)
   const busy = isBusy(run)
   const running = runningStep(links, run)
+  const queued = queuedSteps(links, run)
   const failed = failedStep(links, run)
   const runnable = runnableSteps(stale, checks)
+  const runLabel = `运行 ${runnable.count} 个步骤`
+  // A run that stops short of the steps that wait says where, so that what it makes is not taken for all of them.
+  const runTip = runnable.stop ? `${runLabel}；「${kinds.get(runnable.stop.kind)?.data.name ?? MISSING}」${runnable.stop.tip}` : runLabel
   const chosen = links.find((l) => l.step.id === step)
   const media = mediaOf(p)
   // A video's card shows its poster; a thumbnail is of a picture only.
@@ -889,6 +919,8 @@ function Timeline({
           input={inputSize(links, checks, chosen.step.id)}
           runTo={runTo(links, checks, chosen.step.id, run)}
           running={running === chosen.step.id ? run : undefined}
+          queued={queued.has(chosen.step.id)}
+          unmade={!chosen.in && toolOf(kinds, chosen.step.kind) !== null}
           media={media}
           check={checks.get(chosen.step.id)}
           problem={problem}
@@ -916,6 +948,7 @@ function Timeline({
               check={checks.get(l.step.id)}
               chosen={step === l.step.id}
               running={running === l.step.id ? run : undefined}
+              queued={queued.has(l.step.id)}
               failed={failed?.step === l.step.id ? failed.message : undefined}
               onChoose={() => {
                 if (dragged.current) dragged.current = false
@@ -945,7 +978,7 @@ function Timeline({
             <CancelButton onClick={() => void api.cancel(id)} />
           ) : (
             <RunButton
-              label={`运行 ${runnable.count} 个步骤`}
+              label={runTip}
               {...(runnable.blocked === undefined ? {} : { blocked: runnable.blocked })}
               onClick={() => void act.runSteps(id)}
             />
@@ -961,6 +994,7 @@ function StepCard({
   check,
   chosen,
   running,
+  queued,
   failed,
   first,
   last,
@@ -977,6 +1011,8 @@ function StepCard({
   check: StepCheck | undefined
   chosen: boolean
   running: RunState | undefined
+  /** The picture's run comes to this step after the one it is on (`queuedSteps`). */
+  queued: boolean
   /** Why the picture's run failed on this step, when it did. */
   failed: string | undefined
   first: boolean
@@ -994,7 +1030,7 @@ function StepCard({
   const { step, output, fresh } = link
   const still = output && stillOf(output)
   const name = kind?.data.name ?? MISSING
-  const state = stepBadge(link, check, running, failed)
+  const state = stepBadge(link, check, running, failed, queued)
   return (
     <div
       className={`step-card${chosen ? ' on' : ''}${step.on ? '' : ' off'}${lifted ? ' lifted' : ''}${kind ? '' : ' missing'}`}
@@ -1002,13 +1038,17 @@ function StepCard({
       style={{ '--hue': kind?.data.hue ?? 0, ...(shift === undefined ? {} : { transform: `translateX(${shift}px)` }) } as CSSProperties}
     >
       <span className="step-link" />
-      <button className="step-face" onClick={onChoose} onPointerDown={onDragStart} aria-label={name}>
+      {/* The badge's why is the whole face's tip: the badge alone is too small a mark to find by pointing at it. */}
+      <button
+        className="step-face"
+        onClick={onChoose}
+        onPointerDown={onDragStart}
+        aria-label={name}
+        data-tip={state?.tip}
+        aria-description={state?.tip}
+      >
         {still ? <img src={thumbUrl(still)} alt="" draggable={false} className={fresh ? '' : 'stale'} /> : <span className="step-empty" />}
-        {state && (
-          <span className={`step-state${state.tone === 'danger' ? ' bad' : ''}`} data-tip={state.tip}>
-            {state.text}
-          </span>
-        )}
+        {state && <span className={`step-state${state.tone === 'danger' ? ' bad' : ''}`}>{state.text}</span>}
       </button>
       <span className="step-name">{name}</span>
       <span className="step-tools">
@@ -1061,6 +1101,8 @@ function StepPanel({
   input,
   runTo,
   running,
+  queued,
+  unmade,
   media,
   check,
   problem,
@@ -1080,6 +1122,10 @@ function StepPanel({
   runTo: { blocked?: string } | undefined
   /** The picture's run, while it is on this step. */
   running: RunState | undefined
+  /** The picture's run comes to this step after the one it is on (`queuedSteps`). */
+  queued: boolean
+  /** The step's tool works on the picture it reads, which the step before it has not made yet. */
+  unmade: boolean
   /** What the picture is, and so what each of its steps reads. */
   media: 'image' | 'video'
   check: StepCheck | undefined
@@ -1130,6 +1176,8 @@ function StepPanel({
     >
       <h3>{kind?.data.name ?? MISSING}</h3>
       <div className="step-body">
+        {/* Else the tool has no picture to work on, and the one shown is not what the step will read. */}
+        {unmade && <p className="quiet">先运行上一步，才能在图上调整</p>}
         {variants.length > 1 && <VariantStrip variants={variants} shown={shownVariant} onChoose={choose} />}
         {kind ? (
           <StepSettings
@@ -1194,7 +1242,9 @@ function StepPanel({
             </IconButton>
           </>
         ) : (
-          <span className={`bar-status${bad ? ' bad' : ''}`}>{tool?.text ?? failed ?? blocker ?? stepWord(link)}</span>
+          <span className={`bar-status${bad ? ' bad' : ''}`}>
+            {tool?.text ?? failed ?? blocker ?? (queued ? '排队中' : stepWord(link))}
+          </span>
         )}
         {/*
          * The timeline's run button runs every step that waits; this one stops after this step, as a cloud step costs.
