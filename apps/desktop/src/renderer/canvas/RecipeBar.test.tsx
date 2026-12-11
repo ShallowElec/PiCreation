@@ -605,6 +605,13 @@ it.each([
   expect(statusOf({ node: 'n1', state: 'running', kind: 'generate', progress: 0.08, phase }, 'fresh')).toEqual(line)
 })
 
+it.each([
+  ['generate', '生成中'],
+  ['steps', '编辑中'],
+] as const)('a %s run under way whose backend reports no phase reads %s', (kind, text) => {
+  expect(statusOf({ node: 'n1', state: 'running', kind, progress: 0.5 }, 'fresh')?.text).toBe(text)
+})
+
 it('a new picture whose row has no room for 比例 keeps ⚙, its only menu, and sets 比例 there', async () => {
   const store = firstRun()
   const info = reported(true)

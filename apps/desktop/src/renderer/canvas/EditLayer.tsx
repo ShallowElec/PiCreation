@@ -28,6 +28,7 @@ import { Chip, MenuItem } from './controls'
 import { CropFrame, type Crop } from './CropTool'
 import { MissingStep } from './MissingNode'
 import { MaskTint, MaskTool, useMaskTool } from './MaskTool'
+import { phaseOf } from './RecipeBar'
 import { StepSettings, type Sides } from './StepForm'
 import { TrimBar, type Trim } from './TrimBar'
 
@@ -1131,7 +1132,7 @@ function StepPanel({
           <>
             <Meter
               progress
-              label={running.state === 'running' ? (running.phase ?? '生成中') : '排队中'}
+              label={running.state === 'running' ? phaseOf(running) : '排队中'}
               value={running.state === 'running' ? running.progress : 0}
               valueText={running.state === 'running' ? `${Math.round(running.progress * 100)}%` : undefined}
             />

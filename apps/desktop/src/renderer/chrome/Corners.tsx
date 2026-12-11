@@ -25,7 +25,7 @@ import { visibleAsks } from '../ask/asks'
 import { AskCard } from '../ask/AskCard'
 import { toWorld } from '../canvas/camera'
 import { Mount } from '../canvas/Mount'
-import { waiting } from '../canvas/RecipeBar'
+import { phaseOf, waiting } from '../canvas/RecipeBar'
 import { type Navigation } from '../canvas/navigation'
 import { useView, type View } from '../canvas/view'
 import { stayed } from '../modal'
@@ -549,7 +549,7 @@ function QueuePanel({ store, close }: { store: Store; close: () => void }) {
           r.state === 'failed'
             ? r.message
             : r.state === 'running' && !waiting(r)
-              ? `${r.phase ?? '生成中'} ${Math.round(r.progress * 100)}%`
+              ? `${phaseOf(r)} ${Math.round(r.progress * 100)}%`
               : '排队中'
         return (
           <div key={r.node} className="run">
@@ -560,6 +560,11 @@ function QueuePanel({ store, close }: { store: Store; close: () => void }) {
               {count > 1 && <Chip tip={`数量 ${count}`}>×{count}</Chip>}
               {r.state === 'failed' && <Status tone="danger">失败</Status>}
               {text}
+              {r.state === 'running' && r.step && r.step.count > 1 && (
+                <Chip tip={`第 ${r.step.index + 1} 步，共 ${r.step.count} 步`}>
+                  {r.step.index + 1}/{r.step.count}
+                </Chip>
+              )}
               {r.state !== 'failed' && r.cost && <Chip tone="warn">约 {money(r.cost)}</Chip>}
             </span>
             {/* Its action ends the row's first line, as every row's does, and the meter takes a line of its own under it. */}

@@ -674,12 +674,15 @@ export interface StatusLine {
 export const waiting = (run: RunState | undefined): boolean =>
   run?.state === 'queued' || (run?.state === 'running' && run.phase === '排队中')
 
+/** What a running run is doing, in words: the backend's phase, or when it reports none, making or editing the picture. */
+export const phaseOf = (run: RunState & { state: 'running' }): string => run.phase ?? (run.kind === 'steps' ? '编辑中' : '生成中')
+
 /** What a run's state, where it waits and the picture's freshness say, or null when there is nothing to say. */
 export function statusOf(run: RunState | undefined, fresh: Freshness, queue?: QueuePlace | null): StatusLine | null {
   if (run?.state === 'running' && waiting(run)) return { text: '排队中', bad: false, ...(run.cost && { cost: run.cost }) }
   if (run?.state === 'running') {
     const eta = run.etaSeconds !== undefined && run.etaSeconds >= 1 ? { eta: Math.ceil(run.etaSeconds) } : {}
-    return { text: run.phase ?? '生成中', bad: false, progress: run.progress, ...eta, ...(run.cost && { cost: run.cost }) }
+    return { text: phaseOf(run), bad: false, progress: run.progress, ...eta, ...(run.cost && { cost: run.cost }) }
   }
   if (run?.state === 'queued') return { text: '排队中', bad: false, ...(queue && { queue }), ...(run.cost && { cost: run.cost }) }
   if (run?.state === 'failed') return { text: run.message, bad: true, failed: true }
