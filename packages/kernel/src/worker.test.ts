@@ -86,7 +86,12 @@ beforeAll(async () => {
     fakeBackend: true,
     allowUnlistedPlugins: true,
   })
-  const ready = new Promise<BackendInfo>((resolve) => worker.on('backend', (b) => b.backends.some((x) => x.ready) && resolve(b)))
+  // The fake backend may have started before `createKernel` resolved, with nothing more to tell: look as well as listen.
+  const ready = new Promise<BackendInfo>((resolve, reject) => {
+    const check = (backend: BackendInfo) => backend.backends.some((x) => x.ready) && resolve(backend)
+    worker.on('backend', check)
+    worker.dispatch('workerState', [], {}).then((state) => check((state as WorkerState).backend), reject)
+  })
   server = await serve(worker, { host: '127.0.0.1', port: 0 })
   base = `http://127.0.0.1:${server.port}`
   const model = (await ready).models.find((m) => m.backend === 'fake')?.id ?? ''
