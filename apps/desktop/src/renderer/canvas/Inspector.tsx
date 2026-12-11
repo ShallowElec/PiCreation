@@ -6,7 +6,7 @@
  * ‹ or I folds it to a tab on the edge, and it stays folded for every selection until opened again. It reads the backend
  * and the project only while something is selected, and checks a run only while it holds the run button.
  */
-import { useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import { contributionId } from '@picreation/kernel/shared/appContributions'
 import { thumbUrl } from '@picreation/kernel/shared/api'
 import {
@@ -262,6 +262,18 @@ function Section({
   )
 }
 
+/**
+ * Opens picture `id`'s 参数网格 form in the inspector, as its card's 参数网格… and the command do: the panel unfolds if
+ * folded, and its 对比与网格 section with it, which a page starts with folded.
+ */
+export function openSweep(store: Store, id: string): void {
+  store.set({
+    inspectorFolded: false,
+    foldedSections: store.state.foldedSections.filter((n) => n !== '对比与网格'),
+    sweeping: id,
+  })
+}
+
 function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, deselect, editStep, focused }: Props & { id: string }) {
   const node = useStore(store, (s) => s.doc.nodes[id])
   const doc = useStore(store, (s) => s.doc)
@@ -278,7 +290,7 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
   // The foot's 缺 N 项 menu, which a run of the description's Enter opens while the recipe lacks something, and the run key
   // while the foot holds the picture's run button.
   const needing = useNeeding(store, [id], !(tier === 'full' || focused))
-  const [sweeping, setSweeping] = useState(false)
+  const sweeping = useStore(store, (s) => s.sweeping === id)
   const queue = useQueuePlace(store, id)
   const model = useStore(store, (s) => modelNameOf(s, id))
   const p = useMemo(() => readImage(node), [node])
@@ -348,7 +360,7 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
           others={others}
           setOthers={(also) => setPicks(id, also)}
           choosing={choosing}
-          sweeping={[sweeping, setSweeping]}
+          sweeping={[sweeping, (on) => store.set({ sweeping: on ? id : null })]}
           go={mayRun ? go : undefined}
           sweep={(cells, title) => sweep(id, cells, title)}
           locked={!mayEdit}
@@ -369,7 +381,7 @@ function PictureInspector({ store, id, tiers, actions, picks, setPicks, sweep, d
 }
 
 /**
- * The sections of a picture's recipe: 提示词, 模型, 输入, 采样, LoRA, 尺寸, 对比与网格, then the plugins' fields. `bodies`
+ * The sections of a picture's recipe: 提示词, 模型设置, 输入, 采样, LoRA, 输出, 对比与网格, then the plugins' fields. `bodies`
  * are its detail cards' settings by layer (useDetailBodies); `go` runs it, as Enter in its description does, on a page
  * that may run.
  */
@@ -421,6 +433,12 @@ function RecipeSections({
   const video = recipe.output === 'video'
   const unit = video ? '段' : '张'
   const field = (label: string, chip: ReactNode) => <Field label={label}>{chip}</Field>
+  // The form opened from the card's menu or the command is at the panel's foot, out of sight under the sections above it.
+  const grid = useRef<HTMLSpanElement>(null)
+  const swept = sweeping[0]
+  useEffect(() => {
+    if (swept) grid.current?.scrollIntoView({ block: 'start' })
+  }, [swept])
   return (
     <>
       <Section store={store} name="提示词" locked={locked}>
@@ -447,7 +465,7 @@ function RecipeSections({
           />,
         )}
       </Section>
-      <Section store={store} name="模型" locked={locked}>
+      <Section store={store} name="模型设置" locked={locked}>
         {outputs.length > 1 &&
           field(
             '类型',
@@ -492,7 +510,7 @@ function RecipeSections({
           {bodies[2]}
         </Section>
       )}
-      <Section store={store} name="尺寸" locked={locked}>
+      <Section store={store} name="输出" locked={locked}>
         {field(
           '比例',
           <Chip label={sizeLabel(model, recipe)} title={`尺寸 ${recipe.width} × ${recipe.height}`}>
@@ -541,7 +559,7 @@ function RecipeSections({
             )}
           </Chip>,
         )}
-        <span className="chip-wrap">
+        <span className="chip-wrap" ref={grid}>
           <button
             className="chip"
             aria-expanded={sweeping[0]}
@@ -831,7 +849,7 @@ function SharedFields({
   return (
     <>
       {same((r) => r.output) && (
-        <Section store={store} name="模型" locked={locked}>
+        <Section store={store} name="模型设置" locked={locked}>
           <Field label="模型">
             <Chip label={<Value icon={<Models />}>{shared ? modelTitle(backend, library, first) : MIXED}</Value>} title="模型" wide>
               {(close) => (
@@ -866,7 +884,7 @@ function SharedFields({
           )}
         </Section>
       )}
-      <Section store={store} name="尺寸" locked={locked}>
+      <Section store={store} name="输出" locked={locked}>
         <Field label="比例">
           <Chip label={sized ? sizeLabel(model, first) : MIXED} title="尺寸">
             {(close) => <SizeItems model={model} recipe={first} mixed={!sized} set={set} close={close} />}

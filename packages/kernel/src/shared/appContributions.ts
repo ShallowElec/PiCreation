@@ -41,6 +41,8 @@ export const APP_COMMANDS = [
   { id: 'editPicture', title: '编辑所选图片', category: '图片', effect: 'edit', when: 'scope.edit' },
   { id: 'run', title: '生成所选图片', category: '图片', effect: 'run', when: 'scope.run' },
   { id: 'variant', title: '生成变体', category: '图片', effect: 'run', when: 'scope.edit && scope.run' },
+  // Opens the selected picture's grid form in the inspector, whose cells it then makes and runs.
+  { id: 'sweep', title: '参数网格…', category: '图片', effect: 'run', when: 'scope.edit && scope.run' },
   { id: 'like', title: '喜欢所选图片', category: '图片', effect: 'edit', when: 'scope.edit' },
   // A step through the selected card's results.
   { id: 'previousResult', title: '上一个结果', category: '图片', effect: 'edit', when: 'scope.edit' },
@@ -137,6 +139,8 @@ export const APP_KEYBINDINGS = [
   bind('editPicture', ['E'], 'selection || depth'),
   bind('run', ['Mod+Enter'], 'canvas'),
   bind('variant', ['Mod+D'], 'canvas && !edit'),
+  // G for grid, as the review's grid is; the add panel lists only the app's commands that have a key.
+  bind('sweep', ['G'], 'selection && !edit'),
   bind('like', ['L'], 'selection'),
   bind('previousResult', ['ArrowLeft'], 'selection && !edit'),
   bind('nextResult', ['ArrowRight'], 'selection && !edit'),
