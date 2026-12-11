@@ -878,6 +878,28 @@ describe('share links and the disk', () => {
     expect([heard.headers['authorization'], heard.headers['x-picreation-principal']]).toEqual([undefined, undefined])
   })
 
+  it.each([
+    ["the share page's own origin", (url: string) => new URL(url).origin, 200],
+    // What a browser sends for a request of a `no-referrer` page in any mode but fetch's default `cors`.
+    ['the origin null', () => 'null', 403],
+    ['another site', () => 'https://example.com', 403],
+  ])('answers a like posted from %s with %i', async (_, origin, status) => {
+    const { url, cookie, ids } = await serverWith(1)
+    const [a] = ids as [string]
+    await opened(url, a, cookie)
+    await fetch(new URL(`/p/${a}/shares`, url), {
+      method: 'POST',
+      headers: { cookie, 'x-picreation-client': 'tab-1' },
+      body: JSON.stringify(['k3J9xQ2bLm0p']),
+    })
+    const like = await fetch(new URL('/s/k3J9xQ2bLm0p/like?k=key', url), {
+      method: 'POST',
+      headers: { origin: origin(url), 'content-type': 'application/json' },
+      body: JSON.stringify({ picture: 0, liked: true, viewer: 'viewer-one' }),
+    })
+    expect(like.status).toBe(status)
+  })
+
   it('starts no kernel for a link of no share', async () => {
     const { url } = await serverWith(1)
     expect((await fetch(new URL('/s/k3J9xQ2bLm0p/data?k=key', url))).status).toBe(404)

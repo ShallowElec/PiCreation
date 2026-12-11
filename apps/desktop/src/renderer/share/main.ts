@@ -93,6 +93,8 @@ async function like(index: number): Promise<void> {
   showLikes(index)
   const name = kept('picreation-viewer-name', '').trim()
   try {
+    // In fetch's default `cors` mode, so the like names the page's origin, which a server's gateway requires: under the
+    // page's `no-referrer`, a form, and by the Fetch standard a request in any other mode, is sent with `Origin: null`.
     const res = await fetch(route('/like'), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
