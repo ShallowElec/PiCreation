@@ -252,10 +252,14 @@ it('a gateway stopped while it waits for the jobs does not update', async () => 
  */
 async function fakeGateway(answer: 'gone' | 'error'): Promise<void> {
   const script = `
-    const { readFileSync, writeFileSync } = process.getBuiltinModule('node:fs')
+    const { readFileSync, renameSync, writeFileSync } = process.getBuiltinModule('node:fs')
     const [file, answer] = process.argv.slice(1)
     process.on('SIGUSR2', () => {
-      if (answer === 'error') writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), done: true, error: 'disk full' }))
+      // Whole, as the gateway's answerRequest writes it: update polls the file and would read it half written.
+      if (answer === 'error') {
+        writeFileSync(file + '.tmp', JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), done: true, error: 'disk full' }))
+        renameSync(file + '.tmp', file)
+      }
       process.exit(answer === 'error' ? 75 : 0)
     })
     setInterval(() => undefined, 60_000)
