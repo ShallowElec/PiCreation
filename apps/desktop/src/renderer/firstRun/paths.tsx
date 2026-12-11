@@ -678,7 +678,7 @@ function FolderRow({
   return (
     <>
       <span className="ui-stat-label">{label}</span>
-      <span className="ui-mono first-run-folder-path" data-tip={path}>
+      <span className="ui-mono first-run-folder-path" data-tip={path} aria-description={path}>
         {shortPath(path)}
       </span>
       <span className="first-run-folder-disk">

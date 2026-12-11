@@ -294,7 +294,7 @@ function RunsOn({
   if (state === 'uninstalled') {
     const label = at ? `安装 ${at.name}` : '安装引擎'
     return (
-      <button type="button" className="link" data-tip={label} onClick={() => onEngines(at?.plugin)}>
+      <button type="button" className="link" data-tip={label} aria-description={label} onClick={() => onEngines(at?.plugin)}>
         {label}
       </button>
     )
@@ -410,7 +410,7 @@ export function ModelTile({ model, names, selected, onSelect, onDragStart, onEng
         </div>
         <div className="model-body">
           <div className="model-title">
-            <span className="model-name" data-tip={model.name}>
+            <span className="model-name" data-tip={model.name} aria-description={model.name}>
               {model.name}
             </span>
             <span className="ui-mono model-size">{sizeOrPrice(model)}</span>
@@ -446,7 +446,7 @@ export function ModelLine({ model, names, selected, onSelect, onDragStart, onEng
     >
       <PickRing model={model} selected={selected} onSelect={onSelect} />
       {isBlocked(standing.state) ? <Standing model={model} standing={standing} /> : <StatusDot tone={tone} label={label} />}
-      <span className="model-name" data-tip={model.name}>
+      <span className="model-name" data-tip={model.name} aria-description={model.name}>
         {model.name}
       </span>
       <Chips model={model} families={names.families} />

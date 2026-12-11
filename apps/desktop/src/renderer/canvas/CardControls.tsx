@@ -405,7 +405,7 @@ export function PromptFrom({ store, from, unlink }: { store: Store; from: string
   return (
     <span className="prompt-from">
       <TextGlyph />
-      <span className="prompt-from-name" data-tip={text?.text}>
+      <span className="prompt-from-name" data-tip={text?.text} aria-description={text?.text}>
         提示词来自「{text?.name}」
       </span>
       {unlink && (
