@@ -41,6 +41,7 @@ const VIDEO: Capability[] = ['text-to-video', 'image-to-video']
 /** What a platform's model must do to be a base model: make a picture. One that only serves an edit step is another kind. */
 const PICTURES: Capability[] = ['text-to-image', 'image-to-image', 'inpaint', 'outpaint', 'instruct-edit']
 const unique = <T>(values: T[]) => [...new Set(values)]
+const sum = (values: number[]) => values.reduce((a, b) => a + b, 0)
 const inside = (path: string, dir: string) => path === dir || path.startsWith(dir + sep)
 
 /** The marks every model carries, from what the library keeps of it. */
@@ -78,7 +79,8 @@ export function libraryModels(h: Holdings): LibraryModel[] {
           .filter((i) => i.kind === part && i.state === 'available')
           .map((i) => ({ backend, item: i.id, name: i.name, ...(i.size === undefined ? {} : { size: i.size }) })),
       )
-  const downloading = new Map(h.incoming.map((d) => [d.path, d]))
+  // A file coming into a model folder is a download of that model, as the parts of a bundle come one by one.
+  const into = (locations: string[]) => h.incoming.filter((d) => locations.some((l) => inside(d.path, l)))
 
   const local = h.entries.map((entry): LibraryModel => {
     const about = h.about(entry.id)
@@ -87,20 +89,25 @@ export function libraryModels(h: Holdings): LibraryModel[] {
       ...(entry.path === undefined ? [] : [{ machine: null, present: true }]),
       ...Object.entries(entry.machines ?? {}).map(([machine, { present }]) => ({ machine, present })),
     ]
-    const download = locations.map((l) => downloading.get(l)).find((d) => d !== undefined)
+    const parts = into(locations)
+    const sizes = parts.flatMap((d) => (d.size === undefined ? [] : [d.size]))
+    const download = parts.length
+      ? { bytes: sum(parts.map((d) => d.bytes)), ...(sizes.length === parts.length ? { size: sum(sizes) } : {}) }
+      : undefined
     const offered = offering(entry.id)
     // What a file holds says nothing once the person called it a LoRA or a ControlNet.
     const lacks = entry.kind === 'model' || entry.kind === 'video' ? (about.lacks ?? []) : []
     const missing = lacks.filter((p) => !holds(p, entry.architecture)).map((kind) => ({ kind, offers: offers(kind, offered.runsOn) }))
     const update = h.updates[entry.id]
+    // A bundle that lost the part its family is told by is unrecognised only for what it lacks.
     const state: ModelState = download
       ? 'downloading'
       : about.identifying
         ? 'identifying'
-        : entry.kind === 'other' && !entry.architecture
-          ? 'unrecognised'
-          : about.incomplete
-            ? 'incomplete'
+        : about.incomplete
+          ? 'incomplete'
+          : entry.kind === 'other' && !entry.architecture
+            ? 'unrecognised'
             : missing.length
               ? 'partial'
               : update
@@ -118,16 +125,16 @@ export function libraryModels(h: Holdings): LibraryModel[] {
       size: entry.size,
       ...offered,
       ...(missing.length ? { missing } : {}),
-      ...(download ? { progress: { bytes: download.bytes, ...(download.size === undefined ? {} : { size: download.size }) } } : {}),
+      ...(download ? { progress: download } : {}),
       ...(update ? { update } : {}),
       ...marked(about),
       entry,
     }
   })
 
-  const listed = new Set(local.flatMap((m) => m.locations))
+  const listed = local.flatMap((m) => m.locations)
   const coming = h.incoming
-    .filter((d) => !listed.has(d.path))
+    .filter((d) => !listed.some((l) => inside(d.path, l)))
     .map((d): LibraryModel => ({
       id: `download:${d.path}`,
       name: d.name,

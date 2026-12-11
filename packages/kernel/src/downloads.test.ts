@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DownloadInfo, ModelKind } from '@picreation/plugin-api'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Downloads, requestSchema, within } from './downloads'
+import { Downloads, requestSchema, within, type QueueEvents } from './downloads'
 import { compile, type MirrorSettings } from './net/mirrors'
 import { Net, type Progress, type Served } from './net/service'
 
@@ -106,9 +106,9 @@ const mirrorRules = () =>
 /**
  * A queue kept in `dir`, through the mirrors `settings` choose (none by default), that keeps the folder `kept` however
  * empty, and a way to wait until its list says something; `served` collects who served each finished download,
- * `deleted` each done file a cancel deleted.
+ * `deleted` each done file a cancel deleted. `hashed` stands for the model library's hashes.
  */
-async function open(settings: MirrorSettings = { mirrors: 'off', picks: {} }, kept?: string) {
+async function open(settings: MirrorSettings = { mirrors: 'off', picks: {} }, kept?: string, hashed?: QueueEvents['hashed']) {
   const waits: { test(list: DownloadInfo[]): boolean; resolve(): void }[] = []
   const served: (Served | undefined)[] = []
   const deleted: string[] = []
@@ -132,6 +132,7 @@ async function open(settings: MirrorSettings = { mirrors: 'off', picks: {} }, ke
       },
       deleted: (file) => deleted.push(file),
       kept: (folder) => folder === kept,
+      ...(hashed ? { hashed } : {}),
       error: (message) => {
         throw new Error(message)
       },
@@ -273,6 +274,29 @@ describe('Downloads', () => {
     await Promise.all([queue.finished(mine), queue.finished(another), queue.finished(theirs)])
     expect(seen.some((s) => s.url === '/mine' && !s.auth)).toBe(true)
     expect(seen.filter((s) => s.url !== '/mine').every((s) => s.auth === 'Bearer secret')).toBe(true)
+  })
+
+  it.each<[string, Buffer, string, boolean, number]>([
+    ['takes a file of the hash the library holds as done, without reading it', Buffer.from(content).reverse(), sha256, false, 0],
+    [
+      'reads a file changed since the library hashed it, fetching it again when its bytes are others',
+      Buffer.from(content).reverse(),
+      sha256,
+      true,
+      content.length,
+    ],
+    ['fetches a file of another hash the library holds again, without reading it', content, 'f'.repeat(64), false, content.length],
+  ])('%s', async (_, bytes, held, changed, fetched) => {
+    // Bytes of the same size as those asked for: only reading them tells them from those asked for.
+    const file = join(dir, 'part.safetensors')
+    await writeFile(file, bytes)
+    const at = await stat(file)
+    if (changed) await utimes(file, at.atime, new Date(at.mtimeMs + 60_000))
+    const { queue } = await open(undefined, undefined, (path, { size, modified }) =>
+      path === file && size === at.size && modified === at.mtimeMs ? held : undefined,
+    )
+    await queue.finished(queue.add('test', request('part.safetensors', { sha256 })))
+    expect(sent).toBe(fetched)
   })
 
   it('cancels all of a model folder’s files when one is, deleting those it downloaded and leaving one it found', async () => {

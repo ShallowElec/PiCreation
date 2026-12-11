@@ -283,6 +283,9 @@ it('classifies models by the families an enabled plugin declares', async () => {
   await writeFile(join(dir, 'plugins/mochi/manifest.json'), JSON.stringify(manifest))
   await mkdir(join(dir, 'data/models/mochi-1'), { recursive: true })
   await writeFile(join(dir, 'data/models/mochi-1/model_index.json'), JSON.stringify({ _class_name: 'MochiPipeline' }))
+  // Weights make it a model; a folder of configs alone is a bundle that lends them, of no kind of its own.
+  await mkdir(join(dir, 'data/models/mochi-1/transformer'), { recursive: true })
+  await writeFile(join(dir, 'data/models/mochi-1/transformer/model.safetensors'), 'weights')
   const kernel = await createKernel({
     dataDir: join(dir, 'data'),
     projectsDir: join(dir, 'projects'),
