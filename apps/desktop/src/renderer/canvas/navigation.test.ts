@@ -107,7 +107,8 @@ it('a fit shows what it goes to right of a panel open at the left edge', () => {
 // The search panel reaches to x 444; a hit is shown with 200 px round it and the inspector opening, 336 px wide.
 it.each<[string, number, number, boolean]>([
   ['right of the panel with less padding in a 1280 px window', 1280, 0.78125, true],
-  ['over the panel rather than at under half its size in a 1100 px window', 1100, 1.19375, false],
+  ['right of the panel at half size, where it still reads, in a 1100 px window', 1100, 0.5, true],
+  ['over the panel rather than at under half size in a 900 px window', 900, 0.88125, false],
 ])('a fit by a left panel stays readable: %s', (_, w, z, clear) => {
   const { view, nav } = setup()
   view.viewport = { w, h: 800 }
