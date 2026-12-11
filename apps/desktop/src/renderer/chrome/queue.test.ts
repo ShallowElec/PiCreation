@@ -40,15 +40,19 @@ const yuan = { amount: 0.4, currency: 'CNY' }
 
 it.each<[string, RunState[], string]>([
   ['nothing going', [{ node: 'local', state: 'failed', kind: 'generate', message: '坏了' }], '无'],
-  ['only runs here', [{ node: 'local', state: 'queued' }], '免费'],
-  ['a priced run', [{ node: 'cloud', state: 'queued', cost: yuan }], '约 ¥0.40'],
-  ['an unpriced platform run', [{ node: 'cloud', state: 'queued' }], '未标价'],
-  ['a run on a machine paid for by the time', [{ node: 'rented', state: 'running', progress: 0.5, machine: 'm' }], '未标价'],
+  ['only runs here', [{ node: 'local', state: 'queued', kind: 'generate' }], '免费'],
+  ['a priced run', [{ node: 'cloud', state: 'queued', kind: 'generate', cost: yuan }], '约 ¥0.40'],
+  ['an unpriced platform run', [{ node: 'cloud', state: 'queued', kind: 'generate' }], '未标价'],
+  [
+    'a run on a machine paid for by the time',
+    [{ node: 'rented', state: 'running', kind: 'generate', progress: 0.5, machine: 'm' }],
+    '未标价',
+  ],
   [
     'a priced run and one on a machine paid for by the time',
     [
-      { node: 'cloud', state: 'queued', cost: yuan },
-      { node: 'rented', state: 'queued' },
+      { node: 'cloud', state: 'queued', kind: 'generate', cost: yuan },
+      { node: 'rented', state: 'queued', kind: 'generate' },
     ],
     '约 ¥0.40 + 未标价',
   ],

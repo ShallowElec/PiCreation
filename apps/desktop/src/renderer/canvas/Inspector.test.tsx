@@ -788,7 +788,7 @@ it('a selected picture’s inspector lists its edit steps under 编辑步骤, ea
 
 it.each([
   ['one that cannot run until it is set up says so', [{ id: 's', blocker: '尚未涂抹需要重绘的区域', costs: [] }], undefined, '待设置'],
-  ['the one a run is on says how far it has got', [], { node: 'n1', state: 'running', progress: 0.4 } as const, '40%'],
+  ['the one a run is on says how far it has got', [], { node: 'n1', state: 'running', kind: 'steps', progress: 0.4 } as const, '40%'],
 ])('a step in the inspector’s 编辑步骤 has the state its timeline card has: %s', async (_, checks, run, state) => {
   vi.spyOn(api, 'checkSteps').mockResolvedValue(checks)
   const step = { id: 's', on: true, kind: 'test.steps:inpaint', version: 1, settings: {} }

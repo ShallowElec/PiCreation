@@ -18,7 +18,7 @@ import { PluginMount } from '../plugins/PluginMount'
 import { useWhenContext, visible } from '../registry'
 import { holds, useStore, type Store } from '../store'
 import * as icon from '../icons'
-import { CountBadge } from '../ui/labels'
+import { CountBadge, Status } from '../ui/labels'
 import type { Rect } from './camera'
 import { CancelRun, choosePlace, RunGo, runOrFix, useNeeding, type CardActions } from './CardControls'
 import { DiffChips } from './DiffChips'
@@ -222,7 +222,7 @@ function FocusRun({
 function FocusFailed({ id, run, mayRun }: { id: string; run: Extract<RunState, { state: 'failed' }>; mayRun: boolean }) {
   return (
     <span className="focus-reason">
-      <icon.Alert />
+      <Status tone="danger">失败</Status>
       <span className="focus-reason-text" data-tip={run.message} aria-description={run.message}>
         {run.message}
       </span>
@@ -428,10 +428,13 @@ export const FocusScene = memo(function FocusScene({
             </span>
           )}
         </div>
-        <span className="focus-tab">
-          当前
-          {seed !== undefined && <span className="focus-value">种子 {seed}</span>}
-        </span>
+        {/* What is current is a result: before the first, as while a first run fails, there is none. */}
+        {result && (
+          <span className="focus-tab">
+            当前
+            {seed !== undefined && <span className="focus-value">种子 {seed}</span>}
+          </span>
+        )}
         <div className="focus-run">
           <FocusRun store={store} doc={doc} id={id} open={open} actions={actions} also={also} />
         </div>

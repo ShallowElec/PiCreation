@@ -402,7 +402,7 @@ it('a step’s panel keeps the room of what its check says before it says it, so
 
 it('a step’s panel shows a run on the step in its foot, how far it has got and a button that stops it', async () => {
   const cancel = vi.spyOn(api, 'cancel').mockResolvedValue(undefined)
-  const page = await timeline([{ id: 's', costs: [] }], [{ node: 'p', state: 'running', progress: 0.4 }], 's')
+  const page = await timeline([{ id: 's', costs: [] }], [{ node: 'p', state: 'running', kind: 'steps', progress: 0.4 }], 's')
   const bar = page.tagged('span').find((s) => s.role === 'progressbar')
   await page.click('停止生成')
   expect({ done: bar?.['aria-valuenow'], stopped: cancel.mock.calls }).toEqual({ done: 40, stopped: [['p']] })

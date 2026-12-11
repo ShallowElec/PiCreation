@@ -602,7 +602,7 @@ it.each([
   ['waits, as a platform that queues it says, shows no share done', '排队中', { text: '排队中', bad: false }],
   ['makes shows how far it has got', '采样', { text: '采样', bad: false, progress: 0.08 }],
 ])('a run under way that %s', (_, phase, line) => {
-  expect(statusOf({ node: 'n1', state: 'running', progress: 0.08, phase }, 'fresh')).toEqual(line)
+  expect(statusOf({ node: 'n1', state: 'running', kind: 'generate', progress: 0.08, phase }, 'fresh')).toEqual(line)
 })
 
 it('a new picture whose row has no room for 比例 keeps ⚙, its only menu, and sets 比例 there', async () => {

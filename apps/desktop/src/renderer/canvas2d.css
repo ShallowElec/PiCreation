@@ -2468,13 +2468,6 @@ body,
   line-height: 18px;
 }
 
-.focus-reason > svg {
-  flex: none;
-  width: 15px;
-  height: 15px;
-  color: var(--sr-err);
-}
-
 .focus-reason-text {
   min-width: 0;
   overflow: hidden;

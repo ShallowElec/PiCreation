@@ -285,7 +285,7 @@ export class EditSteps implements StepRuns {
       if (!plan.success) throw new Error(`插件出错：${explainIssues(plan.error)}`)
       const blocker = plan.data.blocker ?? sizeBlocker(plan.data.output)
       if (blocker) throw new Error(blocker)
-      const progress = stepProgress(`${prepared.contribution.name} · ${i + 1}/${steps.length}`, i, steps.length, hooks)
+      const progress = stepProgress(i, steps.length, hooks)
       const dir = await this.#d.requests.folder(prepared.plugin, 'step')
       const run = randomUUID()
       const ended = new AbortController()
@@ -683,18 +683,21 @@ function validMade(value: unknown, dir: string): StepMade {
 }
 
 /**
- * Progress of step `index` of `count`, as the run's share done and the step's name: what the plugin and the engine
- * calls it makes report, which come from a process that is not trusted to keep to the types.
+ * Progress of step `index` of `count`, as the run's share done, which step it is and what its engine is doing: what the
+ * plugin and the engine calls it makes report, which come from a process that is not trusted to keep to the types. The
+ * step's name is left to the page, which shows it as the step's own; the phase is the engine's alone.
  */
-function stepProgress(label: string, index: number, count: number, hooks: StepHooks): (p: Progress) => void {
+function stepProgress(index: number, count: number, hooks: StepHooks): (p: Progress) => void {
   let last = 0
-  hooks.progress({ phase: label, fraction: index / count })
+  const step = { index, count }
+  hooks.progress({ fraction: index / count, step })
   return (value) => {
     const p: Partial<Progress> = typeof value === 'object' && value !== null ? value : {}
     if (typeof p.fraction === 'number' && Number.isFinite(p.fraction)) last = Math.max(0, Math.min(1, p.fraction))
     hooks.progress({
-      phase: typeof p.phase === 'string' && p.phase ? `${label} · ${p.phase}` : label,
+      ...(typeof p.phase === 'string' && p.phase ? { phase: p.phase } : {}),
       fraction: (index + last) / count,
+      step,
       ...(typeof p.etaSeconds === 'number' ? { etaSeconds: p.etaSeconds } : {}),
     })
   }

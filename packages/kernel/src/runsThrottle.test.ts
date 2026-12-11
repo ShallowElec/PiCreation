@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { RunState } from './shared/api'
 import { throttleRuns } from './runsThrottle'
 
-const running = (progress: number): RunState[] => [{ node: 'a', state: 'running', progress }]
+const running = (progress: number): RunState[] => [{ node: 'a', state: 'running', kind: 'generate', progress }]
 
 let sent: RunState[][] = []
 let report: (runs: RunState[]) => void
@@ -30,8 +30,8 @@ it('passes on at most 4 lists a second while a run only makes progress, the newe
 it.each<[string, RunState[]]>([
   ['ends', []],
   ['fails', [{ node: 'a', state: 'failed', kind: 'generate', message: '显存不足' }]],
-  ['is joined by a queued run', [...running(0.5), { node: 'b', state: 'queued' }]],
-  ['gets a cost', [{ node: 'a', state: 'running', progress: 0.5, cost: { amount: 0.5, currency: 'CNY' } }]],
+  ['is joined by a queued run', [...running(0.5), { node: 'b', state: 'queued', kind: 'generate' }]],
+  ['gets a cost', [{ node: 'a', state: 'running', kind: 'generate', progress: 0.5, cost: { amount: 0.5, currency: 'CNY' } }]],
 ])('passes on at once, without waiting for held progress, a list in which a run %s', (_, next) => {
   report(running(0))
   report(running(0.4))

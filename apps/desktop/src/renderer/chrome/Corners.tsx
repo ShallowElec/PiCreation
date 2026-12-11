@@ -36,7 +36,7 @@ import { EditTools } from './EditTools'
 import { useKeyOf, useMenu } from '../registry'
 import { holds, useProjectSpent, useStore, type Store } from '../store'
 import { dismiss, hold, keep, useToasts } from '../toast'
-import { Chip, Stat } from '../ui/labels'
+import { Chip, Stat, Status } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { BillingPills } from './BillingPill'
 import { comingText, queueText } from './queue'
@@ -547,7 +547,7 @@ function QueuePanel({ store, close }: { store: Store; close: () => void }) {
         const count = p?.recipe?.count ?? 1
         const text =
           r.state === 'failed'
-            ? `失败：${r.message}`
+            ? r.message
             : r.state === 'running' && !waiting(r)
               ? `${r.phase ?? '生成中'} ${Math.round(r.progress * 100)}%`
               : '排队中'
@@ -558,6 +558,7 @@ function QueuePanel({ store, close }: { store: Store; close: () => void }) {
             </button>
             <span className={r.state === 'failed' ? 'run-state bad' : 'run-state quiet'}>
               {count > 1 && <Chip tip={`数量 ${count}`}>×{count}</Chip>}
+              {r.state === 'failed' && <Status tone="danger">失败</Status>}
               {text}
               {r.state !== 'failed' && r.cost && <Chip tone="warn">约 {money(r.cost)}</Chip>}
             </span>

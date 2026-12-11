@@ -15,6 +15,8 @@ import {
   currentResult,
   isPictureAsset,
   kindOf,
+  madeFrom,
+  madeNow,
   readImage,
   runBlocker,
   runRecipe,
@@ -190,6 +192,7 @@ export class Session {
         if (typeof run !== 'string') this.#startedBy(node, origin)
         return run
       },
+      madeFrom: (node) => madeNow(this.bus.document, node),
       changed: open((runs) => {
         // A kept run is done with once its node is neither queued nor running: made, failed or cancelled.
         const live = new Set(runs.flatMap((r) => (r.state === 'failed' ? [] : [r.node])))
@@ -211,6 +214,7 @@ export class Session {
     const settled = (state: SaveState) => --saving === 0 && saveState(state)
     this.#unsubscribe = this.bus.subscribe((broadcast) => {
       update({ broadcast, history: this.history() })
+      this.runs.recheck()
       // A node that is gone has nothing to run for.
       for (const change of broadcast.changes) if (change.table === 'nodes' && !change.after) this.runs.cancel(change.id)
       if (saving++ === 0) saveState({ state: 'saving' })
@@ -529,7 +533,7 @@ export class Session {
         kept.results.flatMap((r) => r.made?.cost ?? []),
       )
       const run = this.#generate(kept)
-      this.runs.add(kept.job.node, run, kept.origin)
+      this.runs.add(kept.job.node, run, kept.origin, madeFrom(kept.job.recipe, kept.job.inputs))
       this.#price(kept, run)
     }
   }

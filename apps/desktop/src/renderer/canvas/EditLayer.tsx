@@ -1135,6 +1135,12 @@ function StepPanel({
               value={running.state === 'running' ? running.progress : 0}
               valueText={running.state === 'running' ? `${Math.round(running.progress * 100)}%` : undefined}
             />
+            {/* The panel's title names the step; which of the run's steps it is counts only when there are several. */}
+            {running.state === 'running' && running.step && running.step.count > 1 && (
+              <Badge tip={`第 ${running.step.index + 1} 步，共 ${running.step.count} 步`}>
+                {running.step.index + 1}/{running.step.count}
+              </Badge>
+            )}
             <IconButton small label={cancelLabel(running)} onClick={() => void api.cancel(id)}>
               <Stop />
             </IconButton>

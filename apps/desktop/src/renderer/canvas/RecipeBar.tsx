@@ -654,11 +654,12 @@ export function ReadinessChip({
 /**
  * What a picture's status line shows: its words, whether they are bad news, and for a run, how far it is (0 to 1),
  * about how many seconds are left, and what it is about to cost, or for one waiting, where it is in the queue, each
- * shown as a control of its own.
+ * shown as a control of its own. For a run that failed, the words are why, beside a 失败 badge.
  */
 export interface StatusLine {
   text: string
   bad: boolean
+  failed?: boolean
   progress?: number
   eta?: number
   cost?: Cost
@@ -681,7 +682,7 @@ export function statusOf(run: RunState | undefined, fresh: Freshness, queue?: Qu
     return { text: run.phase ?? '生成中', bad: false, progress: run.progress, ...eta, ...(run.cost && { cost: run.cost }) }
   }
   if (run?.state === 'queued') return { text: '排队中', bad: false, ...(queue && { queue }), ...(run.cost && { cost: run.cost }) }
-  if (run?.state === 'failed') return { text: `失败：${run.message}`, bad: true }
+  if (run?.state === 'failed') return { text: run.message, bad: true, failed: true }
   if (fresh === 'empty') return { text: '未生成', bad: false }
   const why = staleWhy(fresh)
   return why ? { text: `已改动：${why}`, bad: false } : null

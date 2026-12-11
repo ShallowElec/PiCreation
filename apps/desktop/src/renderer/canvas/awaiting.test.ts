@@ -19,7 +19,7 @@ describe('pictures made with several models', () => {
   })
 
   it('wait while one still runs', () => {
-    const runs = new Map<string, RunState>([['b', { node: 'b', state: 'running', progress: 0.5 }]])
+    const runs = new Map<string, RunState>([['b', { node: 'b', state: 'running', kind: 'generate', progress: 0.5 }]])
     expect(settle(awaiting, { ...done, runs })).toEqual({ wait: awaiting })
   })
 
