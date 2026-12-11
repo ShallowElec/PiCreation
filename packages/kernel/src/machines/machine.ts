@@ -186,7 +186,8 @@ export interface MachineDeps {
   changed(): void
   /** What pages see of the machine changed (`info`): its state, name, backends, models or hardware. */
   shown(): void
-  log(message: string): void
+  /** A line for the kernel's log: a warning unless `level` says it is news that asks nothing of the person. */
+  log(message: string, level?: 'info'): void
   /**
    * How long to wait before trying to reconnect the `attempt`th time in a row, from 1; the longest wait for `Infinity`,
    * which a machine that shut itself down is tried again at.
@@ -886,8 +887,8 @@ export class Machine {
    * Writes `message` about the machine to the kernel's log, naming it by its name, never by its address or user, which
    * an ssh failure it quotes would give (`placeless`).
    */
-  #log(message: string): void {
-    this.#d.log(`machine ${this.#record.name} (${this.id}): ${placeless(message, this.#record.transport)}`)
+  #log(message: string, level?: 'info'): void {
+    this.#d.log(`machine ${this.#record.name} (${this.id}): ${placeless(message, this.#record.transport)}`, level)
   }
 
   /**
@@ -1004,7 +1005,9 @@ export class Machine {
       this.#triedBefore = this.#idle?.shutdown?.at
       connected = true
       this.#set({ state: 'connected' })
-      this.#log(again ? 'reconnected' : 'connected')
+      // News that asks nothing of the person: at info it does not raise the log's mark as a failure does, and the log
+      // panel leaves PiCreation's own info notes to the log's file, so it is in English like them.
+      this.#log(again ? 'reconnected' : 'connected', 'info')
       // The server's owner pays for it, not the people using it.
       if (!this.#d.kernelClient) this.#began()
       // The idle settings just sent undid a shutdown at the cap the worker was told of in this session.

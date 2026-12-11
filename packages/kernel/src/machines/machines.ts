@@ -59,7 +59,7 @@ export interface MachinesDeps {
   enabled(): boolean
   /** Tells pages the machines after any of them changed: none while the preference is off. */
   emit(state: MachinesState): void
-  log(message: string): void
+  log: MachineDeps['log']
   retryMs?: (attempt: number) => number
   /**
    * The worker of the server this kernel runs on, reached at `url` as a kernel client of it with `token`: the one
