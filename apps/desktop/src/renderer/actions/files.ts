@@ -138,7 +138,12 @@ export async function copyImage(store: Store, id: string, text: string): Promise
     toldNoPictureClipboard = true
     return
   }
-  const png = fetch(assetUrl(still)).then(async (res) => pngOf(await res.blob()))
+  // A PNG goes as it is stored. Drawing it again encodes it in the page's idle time, which an animating canvas leaves
+  // little of, so the image reached the clipboard up to about 7 s after the copy.
+  const png = fetch(assetUrl(still)).then(async (res) => {
+    const blob = await res.blob()
+    return blob.type === 'image/png' ? new Uint8Array(await blob.arrayBuffer()) : pngOf(blob)
+  })
   if (shell) return shell.copyImage(await png, text)
   // The picture is handed over as a promise, so the write starts while the copy still counts as the user's.
   const item = new ClipboardItem({

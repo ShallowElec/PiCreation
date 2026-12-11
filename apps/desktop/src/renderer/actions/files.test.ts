@@ -37,6 +37,40 @@ it('copying pictures where the browser keeps the clipboard to text says once per
   expect(fetch).not.toHaveBeenCalled()
 })
 
+it('copying a picture stored as PNG puts its own bytes on the clipboard, without drawing it again', async () => {
+  const params = {
+    name: '灯塔',
+    recipe: null,
+    results: [{ asset: `${'b'.repeat(64)}.png`, width: 64, height: 64 }],
+    current: 0,
+    size: 256,
+    steps: [],
+    outputs: {},
+  }
+  const session = { document: { nodes: { p: { id: 'p', type: IMAGE, position: { x: 0, y: 0 }, params } }, edges: {} }, rev: 0, runs: [] }
+  const stored = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response(stored, { headers: { 'content-type': 'image/png' } })),
+  )
+  const createImageBitmap = vi.fn()
+  vi.stubGlobal('createImageBitmap', createImageBitmap)
+  class Item {
+    items: Record<string, Promise<Blob> | Blob>
+    constructor(items: Record<string, Promise<Blob> | Blob>) {
+      this.items = items
+    }
+  }
+  vi.stubGlobal('ClipboardItem', Item)
+  const write = vi.fn<(items: Item[]) => Promise<void>>(async () => undefined)
+  vi.stubGlobal('navigator', { clipboard: { write } })
+
+  await copyImage(new Store(session as unknown as Session, { state: 'idle' }), 'p', '{}')
+  const image = await write.mock.calls[0]?.[0][0]?.items['image/png']
+  expect(new Uint8Array(await image!.arrayBuffer())).toEqual(stored)
+  expect(createImageBitmap).not.toHaveBeenCalled()
+})
+
 it('exporting a recipe file says nothing it has not seen: the save dialog may yet be cancelled', () => {
   const backend = { models: [], backends: [], runsOn: {} } as unknown as BackendInfo
   const recipe = defaultRecipe({ model: 'm', tier: '', width: 512, height: 512, count: 1 }, backend, '灯塔')
