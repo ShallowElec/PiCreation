@@ -726,12 +726,12 @@ describe('Backends', () => {
       expect(calls.checkKey).toHaveBeenCalledTimes(2)
     })
 
-    it('keeps a refusal of the key when a later check cannot reach the platform, until the key is replaced', async () => {
+    it('answers a check that cannot reach the platform as offline, and still shows a refusal of the key until it is replaced', async () => {
       let answer = () => Promise.reject(new Error(AUTH))
       const { backends, replaceKey } = setup(() => answer())
       await backends.checkKey('cloud', OWNER)
       answer = () => Promise.reject(new Error(OFFLINE))
-      expect(await backends.checkKey('cloud', OWNER)).toEqual({ state: 'invalid', reason: AUTH })
+      expect(await backends.checkKey('cloud', OWNER)).toEqual({ state: 'unknown', reason: OFFLINE, offline: true })
       expect(backends.info(OWNER).backends[0]?.key).toEqual({ state: 'invalid', reason: AUTH })
       replaceKey('sk-second-0123456789')
       expect(await backends.checkKey('cloud', OWNER)).toEqual({ state: 'unknown', reason: OFFLINE, offline: true })

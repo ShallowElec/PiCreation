@@ -149,3 +149,17 @@ it('a link in the words of a page that keeps the window, such as a token shown o
   await page.click('设置 › 通用')
   expect([store.state.place, refused.mock.calls.length]).toEqual([at, 1])
 })
+
+it('the 模型 tab counts a model two platforms offer once, as the library lists it', () => {
+  const platform = (id: string) => ({ id, name: id, plugin: id, ready: true, cloud: true })
+  const kontext = (backend: string) => ({ id: 'cloud:flux-kontext-pro', name: 'Kontext', backend, tiers: [], capabilities: [] })
+  const session = {
+    runs: [],
+    contributions: { entries: [] },
+    principal: { scopes: ['view', 'own', 'admin'] },
+    models: { models: [] },
+    backend: { backends: [platform('fal'), platform('bfl')], models: [kontext('fal'), kontext('bfl')], runsOn: {} },
+  }
+  const store = new Store(session as unknown as Session, { state: 'idle' })
+  expect(SECTIONS.find((s) => s.id === 'models')?.count?.(store.state)).toBe(1)
+})

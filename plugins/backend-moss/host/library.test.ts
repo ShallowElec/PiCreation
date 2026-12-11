@@ -159,7 +159,19 @@ describe('the moss library', () => {
     await vi.waitFor(() => expect(queued.map((r) => r.file)).toEqual(files))
   })
 
-  it('says on its card, not as a warning in the log, that it could not look for a newer list or engine', async () => {
+  it.each<[string, (dir: string) => Promise<unknown>, string]>([
+    [
+      'a fresh one, which shows the model list it ships with and no engine list',
+      (dir) => rm(join(dir, 'catalog.json')),
+      '模型列表更新失败，显示的是应用自带的；引擎版本列表更新失败',
+    ],
+    [
+      'one that saved both lists before',
+      (dir) => writeFile(join(dir, 'library.json'), JSON.stringify({ release: { tag: 'v1', assets: [] } })),
+      '模型列表更新失败，显示的是上次保存的；引擎版本列表更新失败，显示的是上次保存的',
+    ],
+  ])('says on its card, not as a warning in the log, that it could not look for a newer list or engine: %s', async (_, before, problem) => {
+    await before(dir)
     const levels: string[] = []
     const hooks = {
       downloads: { list: () => [], onProgress: () => () => {} },
@@ -171,7 +183,7 @@ describe('the moss library', () => {
     const library = new MossLibrary(dir, hooks)
     await library.start()
     await library.refresh()
-    expect(library.state().problem).toBe('模型列表更新失败，引擎版本列表更新失败，显示的是上次保存的')
+    expect(library.state().problem).toBe(problem)
     expect(levels.filter((l) => l !== 'info')).toEqual([])
   })
 

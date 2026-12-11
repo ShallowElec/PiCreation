@@ -352,18 +352,23 @@ describe('AgentService', () => {
       'a key refused, naming the provider and the settings where the key is changed',
       'OpenAI API error (401): {"message":"Incorrect API key provided: sk-test-*****0000.","type":"invalid_request_error"}',
       '「Faux」拒绝了 API 密钥：在「设置 › Agent」更换密钥',
+      'key',
     ],
     [
       'no connection, in the words of a platform’s',
       'Connection error.: connect ECONNREFUSED 127.0.0.1:9 (ECONNREFUSED)',
       '无法连接平台：检查网络或代理后重试',
+      'unreachable',
     ],
-  ])('a failed request ends the turn in words of what refused it, what the provider said kept for 明细: %s', async (_, said, message) => {
-    const models = fauxAgentModels([fauxAssistantMessage('', { stopReason: 'error', errorMessage: said })])
-    const { agent, receipt } = await setup({ models })
-    const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
-    expect(await receipt(turn)).toMatchObject({ outcome: 'error', message, detail: said })
-  })
+  ])(
+    'a failed request ends the turn in words of what refused it and of which kind, what the provider said kept for 明细: %s',
+    async (_, said, message, failure) => {
+      const models = fauxAgentModels([fauxAssistantMessage('', { stopReason: 'error', errorMessage: said })])
+      const { agent, receipt } = await setup({ models })
+      const { turn } = await agent.prompt(PROMPT, { client: 'tab' })
+      expect(await receipt(turn)).toMatchObject({ outcome: 'error', message, detail: said, failure })
+    },
+  )
 
   it('a key refused on a turn marks its provider 密钥无效 until the person logs in again', async () => {
     const refusal = fauxAssistantMessage('', { stopReason: 'error', errorMessage: 'OpenAI API error (401): {}' })

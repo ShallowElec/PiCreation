@@ -65,6 +65,12 @@ export const PROPOSE_PROVIDER_TITLE = '提议安装平台'
 /** How a turn ended: `capped` is stopped because what it spent reached its cap. */
 export type TurnOutcome = 'done' | 'aborted' | 'capped' | 'error'
 
+/**
+ * What refused a failed turn's model request, as `@picreation/agent` reads it: the login's key or token, the account's
+ * money, too many requests, or no connection.
+ */
+export type TurnFailure = 'key' | 'quota' | 'busy' | 'unreachable'
+
 /** How many nodes a turn put on the canvas and changed, and how many pictures the runs it started made. */
 export interface ReceiptCounts {
   /** Added by its steps and still there. */
@@ -89,6 +95,8 @@ export interface Receipt {
   message?: string
   /** What the model's provider said of a failed request, as it said it, for 明细. */
   detail?: string
+  /** What refused a failed request, when its error tells: a page offers no 重试 for a refused login, which fails again. */
+  failure?: TurnFailure
   entries: ReceiptEntry[]
   total: Cost[]
   counts: ReceiptCounts

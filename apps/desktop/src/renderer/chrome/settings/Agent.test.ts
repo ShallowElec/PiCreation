@@ -58,7 +58,8 @@ describe('loginState', () => {
 it.each<[AgentProvider['auth'], Partial<AgentProvider>, string[]]>([
   [['oauth'], {}, ['账号登录']],
   [['api_key', 'oauth'], {}, ['API 密钥登录', '账号登录']],
-  [['api_key', 'oauth'], { loggedIn: 'api_key', refused: true }, ['更换密钥', '重新登录']],
+  [['api_key', 'oauth'], { loggedIn: 'api_key', refused: true }, ['更换密钥', '账号登录']],
+  [['api_key', 'oauth'], { loggedIn: 'oauth', refused: true }, ['API 密钥登录', '重新登录']],
 ])('names each login button of a provider offering %j by its method, or as making again a login it refused (%j)', (auth, o, labels) => {
   expect(loginButtons(provider('p', { auth, ...o })).map((b) => b.label)).toEqual(labels)
 })
@@ -159,7 +160,8 @@ it('refuses a per-turn cap of 0 where it was typed, and keeps the cap in force',
   ])
 })
 
-it('asks a login’s question under the row of the provider it is for', async () => {
+/** The Agent page while the person logs in to OpenAI, whose login asks its question. */
+async function loggingIn() {
   const openai = provider('openai', { name: 'OpenAI', login: '等待登录' })
   vi.spyOn(api, 'agentState').mockResolvedValue({ providers: [provider('anthropic'), openai], running: [], receipts: [] })
   vi.spyOn(api, 'on').mockReturnValue(() => undefined)
@@ -174,5 +176,13 @@ it('asks a login’s question under the row of the provider it is for', async ()
   const session = { runs: [], asks: [login], app: { version: '1.0.0' }, preferences: { agent: prefs() } }
   const page = mount(createElement(Agent, { store: new Store(session as unknown as Session, { state: 'idle' }) }))
   await page.settle()
-  expect(page.text()).toMatch(/anthropic.*OpenAI等待登录登录 OpenAI.*继续/)
+  return page
+}
+
+it('asks a login’s question under the row of the provider it is for', async () => {
+  expect((await loggingIn()).text()).toMatch(/anthropic.*OpenAI等待登录登录 OpenAI.*继续/)
+})
+
+it('says once what a login’s question is about, as its caption and title are the same', async () => {
+  expect((await loggingIn()).text().split('登录 OpenAI')).toHaveLength(2)
 })

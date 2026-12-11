@@ -454,6 +454,7 @@ function PictureCardView(props: CardProps) {
                       store={store}
                       edit={act.pictureEdit(store, id)}
                       recipe={recipe}
+                      node={id}
                       w={rect.w}
                       choosing={choosing}
                       settings={panel}

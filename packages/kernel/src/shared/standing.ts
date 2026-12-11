@@ -73,6 +73,9 @@ export function keyReason(b: Pick<BackendSummary, 'name' | 'missing' | 'key'>): 
   return key === 'none' ? `「${b.name}」未填写密钥` : key === 'invalid' ? `「${b.name}」的密钥无效` : undefined
 }
 
+/** What gives platform `b` the key it wants, as the place that offers it says: 更换密钥 for one it refused, else 填写密钥. */
+export const keyAction = (b: Pick<BackendSummary, 'missing' | 'key'>): string => (platformState(b) === 'invalid' ? '更换密钥' : '填写密钥')
+
 /**
  * Why `model` cannot run on `backend` now, or null when it can; `envs` are the Python environments of this machine's
  * plugins. A key the platform lacks or refused blocks it, since a run there would fail. A platform the last check did
@@ -124,13 +127,20 @@ export function unreached(info: Pick<BackendInfo, 'backends'>, backend: string):
   return b && platformState(b) === 'offline' ? `上次检查连不上「${b.name}」` : undefined
 }
 
+/** Of backends `places`, those whose key is not missing or refused: a run on any other fails before it reaches anything. */
+export const keyed = (info: Pick<BackendInfo, 'backends'>, places: readonly string[]): string[] =>
+  places.filter((p) => {
+    const b = info.backends.find((x) => x.id === p)
+    return !b || !keyReason(b)
+  })
+
 /**
  * Why a run of `model` may not reach its platform: where it runs or, not settled yet, every backend that offers it
- * was not reached by the last check; undefined while one may answer.
+ * with a key it may take (`keyed`) was not reached by the last check; undefined while one may answer.
  */
 export function modelUnreached(info: BackendInfo, model: string): string | undefined {
   const at = placeOf(info, model)
-  const whys = (at === undefined ? placesOf(info, model) : [at]).map((p) => unreached(info, p))
+  const whys = keyed(info, at === undefined ? placesOf(info, model) : [at]).map((p) => unreached(info, p))
   return whys.length && whys.every(Boolean) ? whys[0] : undefined
 }
 
@@ -202,7 +212,7 @@ const runsListed = (b: BackendSummary, envs: Envs) => !!b.cloud || b.machine !==
  * plugin builds a Python environment is left out, as on the map: that plugin may recommend its release whatever the
  * machine.
  */
-const recommends = (b: BackendSummary, envs: Envs) => envsOf(b, envs).length === 0 && engineBuilds(b).some((i) => i.recommended)
+export const recommends = (b: BackendSummary, envs: Envs) => envsOf(b, envs).length === 0 && engineBuilds(b).some((i) => i.recommended)
 
 /** A platform's model: blocked only while no platform that offers it has a key that is good or not checked yet. */
 function platformStanding(m: LibraryModel, info: Pick<BackendInfo, 'backends'>): ModelStanding {

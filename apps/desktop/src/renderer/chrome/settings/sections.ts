@@ -72,8 +72,11 @@ export interface SectionDef {
   countTone?: Tab['countTone']
 }
 
-/** The models the 模型库 lists: the library's, and those of each platform the person has a key for. */
-const listedModels = ({ models, backend }: State) => models.models.length + listedCloudModels(backend).length
+/**
+ * The models the 模型库 lists: the library's, and those of each platform the person has a key for, each once, as the
+ * platforms that offer one model share its id.
+ */
+const listedModels = ({ models, backend }: State) => models.models.length + new Set(listedCloudModels(backend).map((m) => m.id)).size
 
 /** The downloads under way or waiting, a failed one too, as it waits for a retry. */
 const openDownloads = ({ downloads }: State) => downloads.downloads.filter((d) => d.state !== 'done' && d.state !== 'cancelled').length

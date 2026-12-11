@@ -7,6 +7,7 @@
  * server, which every page sees read-only from the channel `server` (`ServerCard`).
  */
 import { useEffect, useState, type KeyboardEvent } from 'react'
+import { flushSync } from 'react-dom'
 import type { GpuState, ServerInfo } from '@picreation/kernel/shared/api'
 import type { KeyProtection, MachineInfo, MachineState } from '@picreation/kernel/shared/calls/machines'
 import { gb } from '@picreation/kernel/shared/gpu'
@@ -103,14 +104,27 @@ export function GpuChips({ gpus, cuda }: { gpus: readonly { name: string; bytes:
 
 /**
  * An error in the kernel's words, which can hold a path or a loader's message with no place to break: it breaks anywhere
- * and shows a few lines, the whole of it in its tip and selectable to copy.
+ * and shows a few lines, selectable to copy. Only when those lines cut it does its tip hold the whole of it, so a short
+ * one is not said twice.
  */
-export const Problem = ({ text }: { text: string | null | undefined }) =>
-  text ? (
-    <p className="engine-problem bad machine-problem" data-tip={text} aria-description={text}>
+export function Problem({ text }: { text: string | null | undefined }) {
+  const [cut, setCut] = useState(false)
+  if (!text) return null
+  return (
+    <p
+      className="engine-problem bad machine-problem"
+      {...(cut ? { 'data-tip': text, 'aria-description': text } : {})}
+      // Measured as the pointer comes over it, at the width the tip is for. The window's tips find their control by its
+      // `data-tip` as this same event reaches the document (popover.tsx `Tips`), so the tip must be there by then.
+      onPointerOver={(e) => {
+        const over = e.currentTarget.scrollHeight > e.currentTarget.clientHeight
+        if (over !== cut) flushSync(() => setCut(over))
+      }}
+    >
       {text}
     </p>
-  ) : null
+  )
+}
 
 /** The time, again each second while `ticking`, so a countdown moves. */
 export function useNow(ticking: boolean): number {

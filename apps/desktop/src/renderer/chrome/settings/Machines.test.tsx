@@ -5,7 +5,7 @@ import { api } from '../../bridge'
 import { mount } from '../../fakeDom'
 import { Store } from '../../store'
 import { Engines } from './Engine'
-import { machineLook, NextTry } from './Machines'
+import { machineLook, NextTry, Problem } from './Machines'
 
 // The page in a browser on the kernel's machine: the page's modules read the window and location at import.
 // React checks the window for a focused iframe on each commit, and `act` warns unless told it runs in a test.
@@ -256,4 +256,14 @@ it('keeps a server’s billing as it was opened with, changing nothing on its ca
   expect(shown.said()).not.toContain('空闲关机')
   expect(shown.text()).toContain('空闲关机20 分钟')
   expect(settings).not.toHaveBeenCalled()
+})
+
+it.each<[string, number, string | undefined]>([
+  ['one that fits its lines has no tip, as it shows whole', 20, undefined],
+  ['one its lines cut has the whole of it as its tip', 120, '连不上 192.0.2.1:2222：检查地址和端口'],
+])('an error on a machine card: %s', async (_, scrollHeight, tip) => {
+  const text = '连不上 192.0.2.1:2222：检查地址和端口'
+  const shown = mount(<Problem text={text} />)
+  await shown.fire('pointerover', 'machine-problem', {}, { scrollHeight, clientHeight: 20 })
+  expect(shown.tagged('p')[0]?.['data-tip']).toBe(tip)
 })

@@ -78,7 +78,15 @@ const report: ImportReport = {
 it.each([
   ['a model’s name on its card', () => mount(<ModelTile {...picked} />), 'model-name'],
   ['a model’s name in the list', () => mount(<ModelLine {...picked} />), 'model-name'],
-  ['a machine’s error', () => mount(<Problem text="连接被拒绝" />), 'machine-problem'],
+  [
+    'a machine’s error its lines cut',
+    async () => {
+      const page = mount(<Problem text="连接被拒绝" />)
+      await page.fire('pointerover', 'machine-problem', {}, { scrollHeight: 120, clientHeight: 80 })
+      return page
+    },
+    'machine-problem',
+  ],
   ['the text a prompt comes from', () => mount(<PromptFrom store={store()} from="t" />), 'prompt-from-name'],
   ['whether the project is saved', () => mount(<ProjectCluster store={store()} back={null} />), 'save-dot'],
   [
@@ -91,8 +99,8 @@ it.each([
     () => mount(<Folders store={store()} lookup={undefined} movedModels={() => undefined} movedProjects={() => undefined} />),
     'first-run-folder-path',
   ],
-])('%s has its tip as its description, so it is read once', (_, shown, name) => {
-  const page = shown()
+])('%s has its tip as its description, so it is read once', async (_, shown, name) => {
+  const page = await shown()
   const tipped = ['span', 'p'].flatMap((tag) => page.tagged(tag)).find((a) => a.class?.split(' ').includes(name))
   expect(tipped?.['data-tip']).toBeTruthy()
   expect(tipped?.['aria-description']).toBe(tipped?.['data-tip'])
