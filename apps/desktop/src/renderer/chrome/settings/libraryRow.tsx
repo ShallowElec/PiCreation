@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import type { LibraryItem } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { IconMenu } from '../../canvas/controls'
-import { Chip, Stat, Status } from '../../ui/labels'
+import { Chip, Stat, Status, type Tone } from '../../ui/labels'
 import { Meter } from '../../ui/meters'
 import { bytes, timeLeft } from './primitives'
 
@@ -16,6 +16,13 @@ const LIBRARY_STATE: Record<LibraryItem['state'], string> = {
 }
 /** A node pack is code the engine loads: it is installed, and its install is one step that cannot be called off. */
 const PACK_STATE: Record<LibraryItem['state'], string> = { ...LIBRARY_STATE, downloading: '安装中', failed: '安装失败' }
+const STATE_TONE: Record<LibraryItem['state'], Tone> = {
+  available: 'neutral',
+  downloading: 'info',
+  installed: 'ok',
+  update: 'accent',
+  failed: 'danger',
+}
 
 /**
  * One engine build, model file or node pack backend `backend` can fetch: what it is, where
@@ -52,9 +59,14 @@ export function LibraryRow({
         {downloading && !pack ? (
           <Meter value={fraction} progress label={states.downloading} valueText={`${Math.round(fraction * 100)}%`} />
         ) : (
-          <small className="library-state">
-            {item.state === 'failed' ? [states.failed, item.problem].filter(Boolean).join('：') : states[item.state]}
-          </small>
+          <span className="library-state">
+            <Status
+              tone={STATE_TONE[item.state]}
+              tip={item.state === 'failed' && item.problem ? `${states.failed}：${item.problem}` : undefined}
+            >
+              {states[item.state]}
+            </Status>
+          </span>
         )}
         {item.note && (
           <small data-tip={item.tip} aria-description={item.tip}>

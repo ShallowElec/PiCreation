@@ -458,7 +458,11 @@ function RecipeSections({
         {field('模型', <ModelChip store={store} edit={act.pictureEdit(store, id)} recipe={recipe} shown={choosingModel} />)}
         {field(
           '运行于',
-          hasPlace(backend, recipe.model) ? <PlaceChip store={store} recipe={recipe} choosing={choosing} /> : <NoPlace store={store} />,
+          hasPlace(backend, recipe.model) ? (
+            <PlaceChip store={store} recipe={recipe} node={id} choosing={choosing} />
+          ) : (
+            <NoPlace store={store} />
+          ),
         )}
         {model &&
           model.tiers.length > 1 &&

@@ -19,7 +19,7 @@ import {
   type ModelsPage,
   sourceOf,
 } from '@picreation/kernel/shared/models'
-import { modelStanding, platformState, unreached, type ModelStanding, type Standing } from '@picreation/kernel/shared/standing'
+import { keyAction, modelStanding, unreached, type ModelStanding, type Standing } from '@picreation/kernel/shared/standing'
 import type { LibraryItem, ModelCard, ModelKind, Price } from '@picreation/plugin-api'
 import * as act from '../../actions'
 import { within } from '../../actions/library'
@@ -270,7 +270,7 @@ function PlatformFix({
   if (state !== 'key' || !at) return null
   return (
     <button type="button" className="link" onClick={() => onEngines(at.plugin)}>
-      {platformState(at) === 'invalid' ? '更换密钥' : '填写密钥'}
+      {keyAction(at)}
     </button>
   )
 }
@@ -1153,9 +1153,8 @@ export function DownloadTo({ models, machines, close }: { models: LibraryModel[]
 /**
  * Where a model file backend `backend` offers can be downloaded to: this machine, with what its library's disk keeps
  * free once the download is there, and each connected machine whose worker runs the backend too, which downloads it
- * itself, keeping its reserve. The size is what downloading it fetches (`LibraryItem.size`), what it needs with it.
- * Nothing starts until a place is picked, so one click never starts a download of gigabytes the person has not seen the
- * size of.
+ * itself, keeping its reserve (`takes`). The size is what downloading it fetches (`LibraryItem.size`), what it needs
+ * with it. Nothing starts until a place is picked.
  */
 function OfferedTo({
   item,
@@ -1189,7 +1188,7 @@ function OfferedTo({
   // Each machine's own library says what downloading there fetches, as it may hold some of what the model needs.
   const remote = machines.flatMap((m): Place[] => {
     const there = `${backend}@${m.id}`
-    if (m.state.state !== 'connected' || !m.engines.some((e) => e.id === there)) return []
+    if (!takes(m, backend)) return []
     const theirs = backends.find((b) => b.id === there)?.library?.items.find((i) => i.id === item.id)
     const state = theirs?.state
     const held = state === 'downloading' ? '下载中' : state === 'installed' || state === 'update' ? '已存在' : undefined
@@ -1206,6 +1205,9 @@ function OfferedTo({
   })
   return <PlaceMenu places={[here, ...remote]} close={close} />
 }
+
+/** Whether machine `m` can download a model file of backend `backend` now: it is connected and its worker runs that backend. */
+const takes = (m: MachineInfo, backend: string) => m.state.state === 'connected' && m.engines.some((e) => e.id === `${backend}@${m.id}`)
 
 /**
  * A place the 下载到 menu offers: its chips and the room left there once the download is in; `held` says it has it
@@ -1420,7 +1422,8 @@ function Folders({ store, disk, withFound }: { store: Store; disk: Record<string
 
 /**
  * The model files each backend offers to download into the library, whichever runs pictures: its engine builds and
- * node packs are on its card in 引擎与平台.
+ * node packs are on its card in 引擎与平台. 下载 asks where (OfferedTo) only while a machine can take it too; with this
+ * machine alone it starts at once, as its row already says the size.
  */
 export function Offered({ store }: { store: Store }) {
   const backends = useStore(store, (s) => s.backend.backends)
@@ -1446,7 +1449,11 @@ export function Offered({ store }: { store: Store }) {
             key={item.id}
             item={item}
             backend={b.id}
-            downloadTo={(close) => <OfferedTo item={item} backend={b.id} backends={backends} machines={remote} close={close} />}
+            {...(remote.some((m) => takes(m, b.id)) && {
+              downloadTo: (close: () => void) => (
+                <OfferedTo item={item} backend={b.id} backends={backends} machines={remote} close={close} />
+              ),
+            })}
           />
         ))}
       </ul>

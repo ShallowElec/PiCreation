@@ -19,3 +19,9 @@ it('says the time a download has left in hours and minutes, not seconds', () => 
   const text = renderToStaticMarkup(<LibraryRow item={item} backend="comfyui" />).replace(/<[^>]+>/g, '')
   expect(text).toContain('约 1 小时 30 分')
 })
+
+it('says a file not downloaded yet is 未安装 in a state badge, as every other state is told', () => {
+  const item = { id: 'sd15', kind: 'model' as const, name: 'SD 1.5', state: 'available' as const }
+  const html = renderToStaticMarkup(<LibraryRow item={item} backend="sdcpp" />)
+  expect(html).toMatch(/<span class="ui-chip ui-status[^"]*"[^>]*>.*?未安装<\/span>/)
+})

@@ -24,6 +24,8 @@ import {
 } from '@picreation/kernel/shared/image'
 import { entryOf, type LibraryEntry } from '@picreation/kernel/shared/models'
 import {
+  keyAction,
+  keyed,
   keyReason,
   modelUnreached,
   placeBlocker as standing,
@@ -37,6 +39,7 @@ import { awayReason, MachineChip, RateChip, useMachines } from '../chrome/settin
 import { Again, Download, Engine, IconButton, Key, Link, Models, Off, Spark } from '../icons'
 import { capabilityTags, familyName, modelTitle, priceText, runSeconds } from '../labels'
 import { useStore, type Store } from '../store'
+import { useCheck } from './hooks/useCheck'
 import { SearchField } from '../ui/inputs'
 import { BLOCKED, blockedTip, Chip, Stat, StateBadge } from '../ui/labels'
 import { Meter } from '../ui/meters'
@@ -160,9 +163,15 @@ export function taskRows(info: BackendInfo, task: string): Row[] {
 
 const VIDEO = '视频'
 
-/** The group a model is listed under: 视频 for one that makes videos, else its base-model family. */
-const groupOf = (m: BackendModel) =>
-  m.capabilities.some((c) => c === 'text-to-video' || c === 'image-to-video') ? VIDEO : m.family ? familyName(m.family) : '其他'
+/**
+ * The group a model is listed under: 视频 for one that makes videos, else its base-model family, else 云端 for a
+ * platform's, as a platform names none.
+ */
+function groupOf(info: BackendInfo, m: BackendModel): string {
+  if (m.capabilities.some((c) => c === 'text-to-video' || c === 'image-to-video')) return VIDEO
+  if (m.family) return familyName(m.family)
+  return placeName(info, m.backend).cloud ? '云端' : '其他'
+}
 
 /** The models the person marked as favourites in the 模型库, which go by the same ids as the backends' models. */
 function useFavourites(): Set<string> {
@@ -233,7 +242,10 @@ function ModelPicker({
       : [
           ['最近', recent] as [string, Row[]],
           ['收藏', favoured] as [string, Row[]],
-          ...[...new Set(rest.map((r) => groupOf(r.model)))].map((g): [string, Row[]] => [g, rest.filter((r) => groupOf(r.model) === g)]),
+          ...[...new Set(rest.map((r) => groupOf(info, r.model)))].map((g): [string, Row[]] => [
+            g,
+            rest.filter((r) => groupOf(info, r.model) === g),
+          ]),
         ]
   ).filter(([, list]) => list.length > 0)
   // A heading over the only group names nothing the list does not already show.
@@ -322,7 +334,9 @@ function ModelRow({
   const tip = blocker ? blockedTip(blocker.state, blocker.why) : undefined
   // A platform the last check did not reach may answer now, so its model stays a choice that says it may not.
   const away = blocker ? undefined : modelUnreached(info, model.id)
-  const where = places.length > 1 ? `${places.length} 个位置` : placeName(info, model.backend).cloud ? '云端' : '本机'
+  // A place whose key is missing or refused runs nothing, so it is no place to count.
+  const free = keyed(info, places)
+  const where = free.length > 1 ? `${free.length} 个位置` : placeName(info, free[0] ?? model.backend).cloud ? '云端' : '本机'
   // Greyed with aria-disabled, as a disabled row would keep its tip from the pointer and the keyboard.
   const greyed = !!blocker && !picked
   const button = (
@@ -370,11 +384,12 @@ function ModelRow({
   )
   const plugin = blocker?.plugin
   if (!blocker || plugin === undefined) return button
+  const platform = info.backends.find((b) => b.plugin === plugin && places.includes(b.id))
   return (
     <div className="picker-fix">
       {button}
       <button className="link" onClick={() => onKeys(plugin)}>
-        {blocker.state === 'key' ? '填写密钥' : '去引擎与平台'}
+        {blocker.state !== 'key' ? '去引擎与平台' : platform ? keyAction(platform) : '填写密钥'}
       </button>
     </div>
   )
@@ -384,8 +399,9 @@ function ModelRow({
  * Where `model` can run, each backend that offers it: what a run there costs and about how long it takes, and on this
  * machine or a remote one its file's size against that graphics card's memory. The quickest one is marked; one whose
  * platform has no key yet links to where it is filled in. A remote machine's shows its state and rate, and while it is
- * not connected cannot be chosen, saying why, with 连接 when connecting is what it waits for. `choose` makes one the
- * model's own.
+ * not connected cannot be chosen, saying why, with 连接 when connecting is what it waits for. The time is what the
+ * check of picture `node` says where it runs now, else what the place declares or the project's runs there took.
+ * `choose` makes one the model's own.
  */
 export function PlaceChooser({
   store,
@@ -394,6 +410,7 @@ export function PlaceChooser({
   library,
   gpu,
   model,
+  node = '',
   refs = [],
   tier,
   ask,
@@ -406,6 +423,8 @@ export function PlaceChooser({
   library: LibraryEntry[]
   gpu: GpuState
   model: string
+  /** The picture whose 运行于 this is, checked where it runs; none for a model chosen elsewhere, as an edit step's. */
+  node?: string
   /** The recipe's own record of its models, which names one no backend and no library entry here does. */
   refs?: Recipe['refs']
   tier: string
@@ -419,7 +438,10 @@ export function PlaceChooser({
   const at = placeOf(info, model)
   const entries = placesOf(info, model).flatMap((p) => info.models.find((m) => m.id === model && m.backend === p) ?? [])
   const name = modelTitle(info, library, { model, refs })
-  const seconds = new Map(entries.map((m) => [m.backend, runSeconds(m, results)]))
+  // The kernel checks a picture only where it runs now, so another place's time is what it declares or took before.
+  const check = useCheck(store, node, [])?.[0]?.result
+  const checked = at !== undefined && check?.ok ? check.seconds : undefined
+  const seconds = new Map(entries.map((m) => [m.backend, (m.backend === at ? checked : undefined) ?? runSeconds(m, results)]))
   const timed = entries.filter((m) => seconds.get(m.backend) !== undefined && !placeBlocker(info, envs, model, m.backend))
   const fastest =
     timed.length > 1 ? timed.reduce((a, b) => ((seconds.get(b.backend) ?? 0) < (seconds.get(a.backend) ?? 0) ? b : a)) : undefined
@@ -436,6 +458,7 @@ export function PlaceChooser({
         const machine = id === undefined ? undefined : machines?.machines.find((x) => x.id === id)
         const away = machine && machine.state.state !== 'connected' ? awayReason(machine) : undefined
         const blocker = placeBlocker(info, envs, model, m.backend)
+        const platform = info.backends.find((b) => b.id === m.backend)
         const why = away ?? (blocker && blocker.fix !== 'key' ? blocker.reason : unreachedTip(info, m.backend))
         const tip = away ?? blocker?.reason ?? unreachedTip(info, m.backend)
         const price = m.prices?.find((p) => p.tier === tier) ?? m.prices?.[0]
@@ -466,6 +489,9 @@ export function PlaceChooser({
                 )}
                 {machine && <RateChip m={machine} />}
                 {m === fastest && <Chip tone="accent">最快</Chip>}
+                <span className="menu-check" aria-hidden="true">
+                  {m.backend === at && '✓'}
+                </span>
               </span>
               <span className="place-stats">
                 {cost && <Stat label="花费">{cost}</Stat>}
@@ -493,9 +519,9 @@ export function PlaceChooser({
                 {machine.state.state === 'failed' ? <Again /> : <Link />}
               </IconButton>
             )}
-            {blocker?.fix === 'key' && blocker.plugin && (
+            {blocker?.fix === 'key' && blocker.plugin && platform && (
               <button className="link" onClick={() => onKeys(blocker.plugin ?? '')}>
-                填写密钥
+                {keyAction(platform)}
               </button>
             )}
           </div>

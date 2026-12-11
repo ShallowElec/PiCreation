@@ -441,16 +441,15 @@ const offering = (backends: unknown[], machines: MachineInfo[] = []) => {
   return store
 }
 
-it('offers the model files of every backend, and fetches each from its own', async () => {
-  const call = vi.spyOn(api, 'libraryCall').mockResolvedValue(undefined)
+it('offers the model files of every backend, and with no machine to take one, 下载 fetches it from its own at once', async () => {
+  const call = vi.spyOn(api, 'libraryCall').mockClear().mockResolvedValue(undefined)
   vi.spyOn(api, 'libraryDisk').mockResolvedValue({ free: 100e9, total: 500e9 })
   const shown = mount(<Offered store={offering([backend('comfyui', 'Wan 2.2'), backend('moss', 'MOSS-Image')])} />)
   expect(shown.text()).toContain('MOSS-Image')
   expect(shown.text()).toContain('Wan 2.2')
   expect(shown.text()).not.toContain('Wan 2.2 引擎')
   await shown.click('下载')
-  await shown.click('本机')
-  expect(call).toHaveBeenCalledWith('download', ['Wan 2.2'], 'comfyui')
+  expect(call).toHaveBeenCalledExactlyOnceWith('download', ['Wan 2.2'], 'comfyui')
 })
 
 it.each([
