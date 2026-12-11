@@ -693,6 +693,30 @@ it('a card 230 px wide that lacks its model moves 缺 1 项 to its first row, so
   })
 })
 
+it.each<[string, Partial<ComponentProps<typeof PictureCard>>, boolean, Scope[]]>([
+  ['hovered', {}, true, ['view', 'edit', 'run']],
+  ['not hovered', {}, false, ['view', 'edit', 'run']],
+  ['selected with another', { selected: true }, false, ['view', 'edit', 'run']],
+  ['selected with another and hovered', { selected: true }, true, ['view', 'edit', 'run']],
+  ['the one selected on a page that may only view', { selected: true, solo: true }, false, ['view']],
+])('a picture that lacks its model, %s, says 缺 1 项', async (_, props, hovered, scopes) => {
+  const page = mount(card(storeWith(picture({ recipe: { ...recipe, model: 'gone' } }), [], scopes), props))
+  await page.settle()
+  if (hovered) await page.fire('pointerover', 'card2d-stack')
+  expect(page.text()).toContain('缺 1 项')
+})
+
+it('at compact a card’s title row keeps its room: 已改动 is a dot and the edit steps lose their count, each saying it in its tip', async () => {
+  const page = mount(card(storeWith(picture({ steps: [step('s1')] })), { tier: 'compact', freshness: 'stale-recipe' }))
+  await page.settle()
+  const tags = page.tagged('span').filter((a) => a.class?.startsWith('card2d-tag'))
+  // Neither the word nor the count is drawn, only told in the tips.
+  expect({ drawn: page.text().match(/已改动|\d/g), tips: tags.map((a) => a['data-tip']) }).toEqual({
+    drawn: null,
+    tips: ['1 个编辑步骤', '已改动：提示词或参数已更改'],
+  })
+})
+
 it('the one picture selected lists its results under its picture, one to show on a click and all to review', async () => {
   actions.review.mockClear()
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
@@ -786,12 +810,39 @@ it('a picture runs on the words just written in the text it takes them from, bef
   expect({ ran: actions.run.mock.calls, asked: actions.askPrompt.mock.calls }).toEqual({ ran: [['n1']], asked: [] })
 })
 
-it.each(['compact', 'block'] as const)('a text’s card too far to read, at %s, shows what it is in place of its words', async (tier) => {
+it('a text’s card too far to read, at block, shows what it is in place of its words', async () => {
   const page = mount(
-    <TextCard store={fed()} id="t1" rect={{ x: -400, y: 0, w: 320, h: 160 }} tier={tier} selected={false} feeds dimmed={false} />,
+    <TextCard store={fed()} id="t1" rect={{ x: -400, y: 0, w: 320, h: 160 }} tier="block" selected={false} feeds dimmed={false} />,
   )
   await page.settle()
   expect(page.tagged('span').some((a) => a.role === 'img' && a['aria-label'] === '文本 1')).toBe(true)
+})
+
+it('a text’s card at compact shows its words, so texts tell apart zoomed out', async () => {
+  const page = mount(
+    <TextCard store={fed()} id="t1" rect={{ x: -400, y: 0, w: 320, h: 160 }} tier="compact" selected={false} feeds dimmed={false} />,
+  )
+  await page.settle()
+  expect(page.text()).toContain('雪中灯塔')
+})
+
+it.each(['full', 'compact'] as const)('a text just added at %s shows its field, which takes the keys as asked', async (tier) => {
+  const store = fed()
+  store.set({ writeText: 't1' })
+  const page = mount(<TextCard store={store} id="t1" rect={{ x: -400, y: 0, w: 320, h: 160 }} tier={tier} selected feeds dimmed={false} />)
+  await page.settle()
+  // The ask is let go of once a field has taken the keys; one left asking would focus a field selected later.
+  expect({ fields: page.tagged('textarea').length, asking: store.state.writeText }).toEqual({ fields: 1, asking: null })
+})
+
+it('a text’s card grows with the lines written in it before they are sent, and only the page knows of them', async () => {
+  const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, rev: 1 } as never)
+  execute.mockClear()
+  const store = fed()
+  const page = mount(<TextCard store={store} id="t1" rect={{ x: -400, y: 0, w: 320, h: 76 }} tier="full" selected feeds dimmed={false} />)
+  await page.settle()
+  await page.type('写一段提示词，连到图片的文本插口', '一\n二\n三\n四\n五')
+  expect({ growing: store.state.growing, sent: execute.mock.calls }).toEqual({ growing: { id: 't1', h: 36 + 5 * 20 }, sent: [] })
 })
 
 it.each([

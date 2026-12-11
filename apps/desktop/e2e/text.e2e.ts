@@ -152,6 +152,30 @@ test('a text’s card grows with its words, which past its 12 lines the wheel sc
   }
 })
 
+test('a text’s card grows with the lines being typed, before its field is left', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await window.keyboard.press('a')
+    await window.getByRole('dialog', { name: '添加' }).getByRole('option', { name: '新建文本', exact: true }).click()
+    const text = window.locator('.card2d.text')
+    await expect(text.locator('.card2d-field')).toBeFocused()
+    const height = async () => (await text.locator('.card2d-box').boundingBox())?.height ?? 0
+    const empty = await height()
+    for (const line of ['一', '二', '三', '四']) {
+      await window.keyboard.type(line)
+      await window.keyboard.press('Shift+Enter')
+    }
+    await window.keyboard.type('五')
+    await expect(text.locator('.card2d-field')).toBeFocused()
+    // Five lines are 100 px of words where the empty card holds two, 40 px.
+    await expect.poll(height).toBeGreaterThan(empty + 40)
+  } finally {
+    await app.close()
+  }
+})
+
 test('the toolbar’s 删除 takes the texts selected with the pictures, as Delete does, and one undo brings them all back', async () => {
   const app = await launch()
   try {

@@ -74,6 +74,9 @@ function layer(
       principal: { id: 'me', scopes: ['view', 'edit', 'run'] },
       contributions: { entries: [] },
       plugins: { plugins: [], problems: [] },
+      // What a card reads to tell what its recipe lacks to run here.
+      backend: { models: [], backends: [], runsOn: {} },
+      models: { models: [] },
     } as unknown as Session,
     { state: 'idle' },
   )
