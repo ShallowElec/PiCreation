@@ -541,6 +541,12 @@ it.each<[string, () => Store, string, { ran: string[]; menu: boolean; chosen: st
     '生成 1/2 张',
     { ran: ['a'], menu: false, chosen: null, selected: [] },
   ],
+  [
+    'the ones their model can make as they stand, counted on the button',
+    () => storeWith([picture('a'), picture('b', made({ tier: 'turbo' }))], [], offered),
+    '生成 1/2 张',
+    { ran: ['a'], menu: false, chosen: null, selected: [] },
+  ],
   ['none while each lacks a model, opening what they lack', lacking, '全部生成', { ran: [], menu: true, chosen: null, selected: [] }],
   [
     'none while none is told where it runs, selecting the first to choose where',
@@ -1182,6 +1188,33 @@ it.each([
   expect({ made: grid === undefined, says: page.text().includes('缺 1 项') }).toEqual(outcome)
 })
 
+it('a sweep’s time counts each cell at the picture’s 数量, and says it is only a floor when a cell tells none', async () => {
+  vi.spyOn(api, 'check').mockImplementation((_id: string, recipe?: { model: string }) =>
+    Promise.resolve(recipe?.model === 'n' ? { ok: true } : { ok: true, seconds: 5 }),
+  )
+  const recipe = made({ count: 2 })
+  const page = mount(
+    <SweepFields store={storeWith([picture('n1', recipe)], [], three)} id="n1" recipe={recipe} backend={three} roles={[]} create={none} />,
+  )
+  await page.settle()
+  await page.click('CFG')
+  await page.click('模型')
+  await page.click('1 个模型')
+  await page.click('Flux+')
+  await page.settle(() => vi.advanceTimersByTime(400))
+  expect(page.text()).toContain('至少 10 秒')
+})
+
+it('参数网格’s 纵轴 menu greys the kind the 横轴 has, and says why', async () => {
+  const recipe = made()
+  const page = mount(
+    <SweepFields store={storeWith([picture('n1', recipe)])} id="n1" recipe={recipe} backend={backend} roles={[]} create={none} />,
+  )
+  await page.settle()
+  await page.click('无')
+  expect(page.tagged('button').flatMap((b) => (b['aria-disabled'] ? [b['data-tip']] : []))).toEqual(['不支持：横轴已是 CFG'])
+})
+
 it('a sweep of a video counts its cells in 段', async () => {
   const recipe = made({ output: 'video' })
   const page = mount(
@@ -1262,12 +1295,13 @@ it('参数网格’s model menu greys only a model with none of the 质量 level
   })
 })
 
-it('a grid with a cell its model cannot make as named keeps the rest, names the pair and can still be made', async () => {
+it('a grid with a cell its model cannot make as named says 不支持, not 缺 N 项, names the pair and can still be made', async () => {
   const page = await modelByQuality()
   await page.click('Half+')
   await page.settle(() => vi.advanceTimersByTime(400))
-  expect({
-    facts: ['2 × 2 = 4 张', '缺 1 项', '「Half 最高」的 1 张无法生成'].filter((fact) => page.text().includes(fact)).length,
-    on: !('disabled' in (gridButton(page) ?? {})),
-  }).toEqual({ facts: 3, on: true })
+  const said = ['2 × 2 = 4 张', '不支持', '缺 1 项', '「Half 最高」的 1 张无法生成'].filter((fact) => page.text().includes(fact))
+  expect({ said, on: !('disabled' in (gridButton(page) ?? {})) }).toEqual({
+    said: ['2 × 2 = 4 张', '不支持', '「Half 最高」的 1 张无法生成'],
+    on: true,
+  })
 })

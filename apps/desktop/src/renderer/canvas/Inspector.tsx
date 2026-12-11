@@ -486,7 +486,7 @@ function RecipeSections({
           model.tiers.length > 1 &&
           field(
             '质量',
-            <Chip label={<Value>{tierName(recipe.tier)}</Value>} title="质量">
+            <Chip label={<Value>{tierName(recipe.tier, model)}</Value>} title="质量">
               {(close) => <TierItems model={model} recipe={recipe} set={set} close={close} />}
             </Chip>,
           )}
@@ -877,7 +877,7 @@ function SharedFields({
           )}
           {model && model.tiers.length > 1 && (
             <Field label="质量">
-              <Chip label={<Value>{tiered ? tierName(first.tier) : MIXED}</Value>} title="质量">
+              <Chip label={<Value>{tiered ? tierName(first.tier, model) : MIXED}</Value>} title="质量">
                 {(close) => <TierItems model={model} recipe={first} mixed={!tiered} set={set} close={close} />}
               </Chip>
             </Field>

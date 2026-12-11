@@ -7,6 +7,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./issues": "./src/issues.ts",
+    "./quality": "./src/quality.ts",
     "./template": "./src/template.ts"
   },
   "scripts": {

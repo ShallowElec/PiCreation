@@ -116,14 +116,14 @@ export function TierItems({ model, recipe, mixed, set, close }: ItemsProps) {
           close()
         }}
       >
-        {tierName(tier)}
+        {tierName(tier, model)}
         {cost && <span className="quiet-inline">{priceText(cost)}</span>}
       </MenuItem>
     )
   }
   return [
     ...QUALITY_LEVELS.map(({ name }) => {
-      const tier = model.tiers.find((t) => levelOf(t) === name)
+      const tier = model.tiers.find((t) => levelOf(t, model) === name)
       return tier !== undefined ? (
         item(tier)
       ) : (
@@ -132,7 +132,7 @@ export function TierItems({ model, recipe, mixed, set, close }: ItemsProps) {
         </MenuItem>
       )
     }),
-    ...model.tiers.filter((t) => levelOf(t) === undefined).map(item),
+    ...model.tiers.filter((t) => levelOf(t, model) === undefined).map(item),
   ]
 }
 

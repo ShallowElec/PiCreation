@@ -70,7 +70,7 @@ export function CompareView({ store, ids, from, viewport, onClose }: Props) {
             name: p.name,
             model: made && modelTitle(backend, library, made),
             // The tier only tells pictures apart where the model has more than one.
-            tier: made && model && model.tiers.length > 1 ? tierName(made.tier) : undefined,
+            tier: made && model && model.tiers.length > 1 ? tierName(made.tier, model) : undefined,
             by,
             asset: r.asset,
             video: kindOf(r) === 'video',

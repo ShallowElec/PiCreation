@@ -432,6 +432,22 @@ it.each<[string, RunState[], Partial<ComponentProps<typeof PictureCard>>, () => 
   expect({ menu: menu?.['data-tip'], ran: actions.run.mock.calls }).toEqual({ menu: '缺少的模型和插件', ran: [] })
 })
 
+it('a picture at a 质量 its model has none of says 不支持 on its run button, which opens the model chooser instead of running', async () => {
+  actions.run.mockClear()
+  vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
+  const store = storeWith(picture({ recipe: { ...recipe, tier: 'turbo' } }))
+  const page = mount(soloCard(store))
+  await page.settle()
+  const tip = page.tagged('button').find((b) => b.class === 'card2d-run')?.['data-tip']
+  await page.fire('click', 'card2d-run')
+  await page.settle()
+  expect({ tip, chosen: store.state.choosingModel, ran: actions.run.mock.calls }).toEqual({
+    tip: '不支持：SDXL 没有质量「极速」',
+    chosen: 'n1',
+    ran: [],
+  })
+})
+
 it.each<[string, () => (page: ReturnType<typeof mount>) => Promise<unknown>]>([
   ['its run button', () => (page) => page.fire('click', 'card2d-run')],
   ['Enter in its prompt', () => (page) => page.press('描述你想要的画面，回车生成', 'Enter')],
