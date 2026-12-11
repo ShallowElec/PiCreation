@@ -39,7 +39,8 @@ const RATIOS: { name: string; of(aspect: number): number | null }[] = [
 ]
 
 // The ratio chosen is the tool's, as the mask's brush size is: the panel chooses it, the frame on the picture holds it.
-let ratioName = '自由'
+// Null until one is chosen, when a crop's own ratio is the one it holds (`heldRatio`).
+let ratioName: string | null = null
 const listeners = new Set<() => void>()
 const subscribe = (listener: () => void) => {
   listeners.add(listener)
@@ -49,10 +50,26 @@ const setRatio = (name: string) => {
   ratioName = name
   for (const listener of listeners) listener()
 }
-const useRatio = (): string => useSyncExternalStore(subscribe, () => ratioName)
+const useRatio = (): string | null => useSyncExternalStore(subscribe, () => ratioName)
 
 /** The ratio named `name` for a picture of `aspect` (width over height), null for none. */
 const ratioOf = (name: string, aspect: number) => RATIOS.find((r) => r.name === name)?.of(aspect) ?? null
+
+/**
+ * The ratio, by name, that crop `crop` (the whole picture for none) of a picture `aspect` wide for each unit high is
+ * held to: `chosen`, the tool's, while the crop has it; else the first the crop has, for a crop; else 自由. The panel
+ * shows it and the frame holds it, so neither claims a ratio the stored crop does not have, as one chosen before the
+ * picture it crops existed, or on another picture.
+ */
+function heldRatio(chosen: string | null, crop: Crop | null, aspect: number): string {
+  const { w, h } = crop ?? WHOLE
+  const has = (name: string) => {
+    const ratio = ratioOf(name, aspect)
+    return ratio === null || Math.abs((w * aspect) / h / ratio - 1) < RATIO_TOLERANCE
+  }
+  if (chosen !== null && has(chosen)) return chosen
+  return (crop && RATIOS.find((r) => r.of(aspect) !== null && has(r.name))?.name) ?? '自由'
+}
 
 /**
  * Crop `c` of a picture `aspect` wide for each unit high, with `handle` dragged by `dx`, `dy` (shares of the picture's
@@ -166,7 +183,7 @@ export function CropFrame({
   const [dragging, setDragging] = useState(false)
   const frame = useRef<HTMLDivElement>(null)
   const aspect = width / height
-  const ratio = ratioOf(useRatio(), aspect)
+  const ratio = ratioOf(heldRatio(useRatio(), value, aspect), aspect)
   const kept = crop ?? WHOLE
 
   /** A press on `handle`, the frame inside (move) or the shade outside it (a new crop from the point pressed). */
@@ -223,7 +240,8 @@ export function CropFrame({
 
 /**
  * The ratios to hold a crop to, for a picture `input` pixels in size: choosing one other than 自由 makes the crop the
- * largest of it around the crop's middle, as one change.
+ * largest of it around the crop's middle, as one change. With no size known nothing can be cut to a ratio, so only
+ * 自由 shows chosen.
  */
 export function CropRatios({
   crop,
@@ -234,7 +252,7 @@ export function CropRatios({
   input: { width: number; height: number } | null
   onChange(crop: Crop | null): void
 }) {
-  const name = useRatio()
+  const name = heldRatio(useRatio(), crop, input ? input.width / input.height : NaN)
   return (
     <Choice
       value={name}

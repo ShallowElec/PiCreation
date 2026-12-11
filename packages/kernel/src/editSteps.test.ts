@@ -16,6 +16,7 @@ import type { LedgerEntry } from './ledger'
 import type { AskAnswer, AskRequest } from './shared/ask'
 import { defaultRecipe } from './shared/image'
 import { SpendGate, type Spending } from './spend'
+import type { StepCause } from './shared/steps'
 
 const PLUGIN = 'acme.steps'
 /** The project's assets: the picture edited, a mask and another picture, 8×6 each. */
@@ -204,6 +205,34 @@ describe('EditSteps.check', () => {
     ],
   ])('a step %s is blocked with the reason', async (_, s, handlers, backends, blocker) => {
     expect(await editSteps(handlers, backends).check(job([s]))).toMatchObject([{ id: 's', blocker }])
+  })
+
+  const planned: Handler = () => ({ output: { width: 1024, height: 768 }, calls: [{ task: 'image-to-image', width: 1024, height: 768 }] })
+  it.each<[string, ContributedStep, Handler, Partial<EditStepsDeps['backends']>, StepCause | undefined]>([
+    [
+      'the engine refuses',
+      step('s'),
+      planned,
+      { checkRedraw: async () => ({ ok: false, reason: '显存不足：2304×1792 超过 4 MP' }) },
+      'refused',
+    ],
+    ['it would make a picture past the size cap', step('s'), () => ({ output: { width: 20000, height: 768 }, calls: [] }), {}, 'refused'],
+    ['it edits videos, on a picture', step('s', {}, `${PLUGIN}:clip`), planned, {}, 'refused'],
+    ['its plugin is missing', step('s', {}, 'gone.plugin:cut'), planned, {}, 'fault'],
+    [
+      'its plugin throws in plan',
+      step('s'),
+      () => {
+        throw new Error('boom')
+      },
+      {},
+      'fault',
+    ],
+    ['its plan says what it lacks', step('s'), () => ({ blocker: '区域太小', output: { width: 1, height: 1 }, calls: [] }), {}, undefined],
+    ['a setting is not valid', step('s', { strength: 2 }), planned, {}, undefined],
+  ])('a step is blocked as a refusal or a fault only when %s', async (_, s, plan, backends, cause) => {
+    const [check] = await editSteps({ 'cut.plan': plan }, backends).check(job([s]))
+    expect({ blocked: !!check?.blocker, cause: check?.cause }).toEqual({ blocked: true, cause })
   })
 
   it('checks each step with the output the step before it plans', async () => {

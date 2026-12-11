@@ -5849,6 +5849,11 @@ input.frame-name {
   cursor: default;
 }
 
+/* A reason that wraps keeps its last words with the rest, never a lone unit such as 「MP」 on a line of its own. */
+.step-foot .bar-status {
+  text-wrap: balance;
+}
+
 /* A run on the step, in its status's place: how far it has got, before its stop button. */
 .step-foot .ui-meter {
   flex: 1;

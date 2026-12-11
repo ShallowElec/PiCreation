@@ -2915,8 +2915,9 @@ body,
   font-size: 13px;
 }
 
-.focus-groups button:disabled {
+.focus-groups button[aria-disabled='true'] {
   color: var(--sr-mute);
+  cursor: default;
 }
 
 .focus-groups button.on {
