@@ -9,7 +9,7 @@ import { cameraOf, launch, makePicture, node, stillCamera, test } from './app'
 const PLACES: [string, string[]][] = [
   ['模型库', ['模型', '下载', '发现']],
   ['引擎与平台', []],
-  ['设置', ['通用', '画布与输入', '外观与动画', '新图片默认值', '快捷键', '网络', 'Agent']],
+  ['设置', ['通用', '画布与输入', '外观与动画', '新图片默认值', '快捷键', '网络', 'Agent', '外部 Agent']],
 ]
 
 test('every place opens from its icon, and every section of it from its side list with its heading', async () => {
