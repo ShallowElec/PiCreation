@@ -842,7 +842,9 @@ export const TextCard = memo(function TextCard({
     if (writing && writable) store.set({ writeText: null })
   }, [writing, writable, store])
   // Written in, the card grows with its words before they are sent (`growing`); once the document has them, or the card
-  // is gone, it is as tall as the document's words again.
+  // is gone, it is as tall as the document's words again. A send refused, as when the person may no longer edit, leaves
+  // the words as they were, so the field's commit lets go of the height too once the page has caught up, whatever came of
+  // it: a draft's height around the old words would stay until they next changed.
   const words = text?.text
   useEffect(
     () => () => {
@@ -886,7 +888,16 @@ export const TextCard = memo(function TextCard({
                 value={text.text}
                 placeholder={hint}
                 autoFocus={writing}
-                onCommit={(next) => void act.setText(store, id, next)}
+                onCommit={(next) => {
+                  const draft = store.state.growing
+                  void act
+                    .setText(store, id, next)
+                    .then(() => store.caughtUp())
+                    .then(() => {
+                      // Written on since, the field's newer draft keeps its height.
+                      if (draft && store.state.growing === draft) store.set({ growing: null })
+                    })
+                }}
                 onDraft={grow}
                 onEscape={() => (document.activeElement as HTMLElement | null)?.blur()}
               />

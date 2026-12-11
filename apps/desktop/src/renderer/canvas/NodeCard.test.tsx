@@ -845,6 +845,21 @@ it('a text’s card grows with the lines written in it before they are sent, and
   expect({ growing: store.state.growing, sent: execute.mock.calls }).toEqual({ growing: { id: 't1', h: 36 + 5 * 20 }, sent: [] })
 })
 
+it('a text’s card whose words were refused as its field was left is as tall as its words again', async () => {
+  // The kernel answers a refusal at the revision it is at, which the page's copy already shows.
+  vi.spyOn(api, 'execute').mockResolvedValue({ ok: false, code: 'forbidden', message: '仅查看', rev: 9 } as never)
+  const store = fed()
+  store.set({ rev: 9 })
+  const text = (selected: boolean) => (
+    <TextCard store={store} id="t1" rect={{ x: -400, y: 0, w: 320, h: 76 }} tier="full" selected={selected} feeds dimmed={false} />
+  )
+  const page = mount(text(true))
+  await page.settle()
+  await page.type('写一段提示词，连到图片的文本插口', '一\n二\n三\n四\n五')
+  await page.settle(() => page.show(text(false)))
+  expect({ growing: store.state.growing, words: store.state.doc.nodes.t1?.params }).toEqual({ growing: null, words: words.params })
+})
+
 it.each([
   ['full', true],
   ['compact', true],
