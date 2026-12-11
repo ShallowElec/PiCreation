@@ -186,7 +186,8 @@ export interface MachineDeps {
   changed(): void
   /** What pages see of the machine changed (`info`): its state, name, backends, models or hardware. */
   shown(): void
-  log(message: string): void
+  /** A line for the kernel's log: a warning unless `level` says it is news that asks nothing of the person. */
+  log(message: string, level?: 'info'): void
   /**
    * How long to wait before trying to reconnect the `attempt`th time in a row, from 1; the longest wait for `Infinity`,
    * which a machine that shut itself down is tried again at.
@@ -1004,7 +1005,9 @@ export class Machine {
       this.#triedBefore = this.#idle?.shutdown?.at
       connected = true
       this.#set({ state: 'connected' })
-      this.#log(again ? 'reconnected' : 'connected')
+      // News that asks nothing of the person, so it does not raise the log's mark as a failure does; in Chinese, as the
+      // log panel shows it to them, and by name alone, as it says no more.
+      this.#d.log(again ? `已重新连接「${this.#record.name}」` : `已连接「${this.#record.name}」`, 'info')
       // The server's owner pays for it, not the people using it.
       if (!this.#d.kernelClient) this.#began()
       // The idle settings just sent undid a shutdown at the cap the worker was told of in this session.

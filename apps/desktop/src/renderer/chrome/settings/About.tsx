@@ -3,12 +3,22 @@ import type { Preferences } from '@picreation/kernel/shared/api'
 import * as act from '../../actions'
 import { Choice } from '../../canvas/controls'
 import type { Shell } from '../../../shared/shell'
-import { shell } from '../../shell'
+import { serverShell, shell } from '../../shell'
 import { useStore, type Store } from '../../store'
-import { BLOCKED, blockedTip, Unavailable, Stat, Status } from '../../ui/labels'
+import { BLOCKED, blockedTip, Unavailable, Stat, Status, type UnavailableReason } from '../../ui/labels'
 import { Switch } from '../../ui/inputs'
 import { Meter } from '../../ui/meters'
 import { Group, Row, Setting, usePreferences } from './primitives'
+
+/**
+ * Why a page without the desktop app's own shell checks for no update. A browser updates nothing: the desktop app updates
+ * itself, and a kernel run from the command line is updated with its source. A desktop window on a server shows the
+ * server's page, which the server updates; this computer's app checks once the window is back on 本机. The row stays
+ * either way, so that updating is seen to be the desktop app's.
+ */
+const UPDATES_MARKED: { reason: UnavailableReason; why: string } = serverShell
+  ? { reason: 'server', why: '连着服务器时不检查更新，回到本机再检查' }
+  : { reason: 'desktop', why: '网页版随 PiCreation 一起更新' }
 
 export function About({ store }: { store: Store }) {
   const app = useStore(store, (s) => s.app)
@@ -71,11 +81,9 @@ export function About({ store }: { store: Store }) {
           )}
         </Group>
       ) : (
-        // A browser updates nothing: the desktop app updates itself, and a kernel run from the command line is updated
-        // with its source. The row stays, so that updating is seen to be the desktop app's.
         <Group title="软件更新">
           <Row label="更新状态">
-            <Unavailable look="link" why="网页版随 PiCreation 一起更新">
+            <Unavailable look="link" {...UPDATES_MARKED}>
               检查更新
             </Unavailable>
           </Row>

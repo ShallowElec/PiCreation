@@ -838,7 +838,7 @@ export async function createKernel(options: KernelOptions): Promise<Kernel> {
     downloadsChanged: () => emit('downloads', downloads()),
     enabled: () => machinePreferences().remoteMachines,
     emit: (state) => emit('machines', state),
-    log: (message) => logs.add('kernel', 'warn', message),
+    log: (message, level) => logs.add('kernel', level ?? 'warn', message),
     project: () => session?.project.dir,
     charge: projectCharge({
       open: () => session?.project.dir,

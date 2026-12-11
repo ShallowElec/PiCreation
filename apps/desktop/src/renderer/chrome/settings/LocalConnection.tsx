@@ -1,7 +1,7 @@
 /**
  * 本机连接, in 通用: the loopback port the shell starts the kernel on, which the browser extension and agents' HTTP
  * configs keep. Only the shell has one; a kernel run from the command line listens where its `--port` says, so a page in
- * a browser shows the port's field marked as the desktop app's.
+ * a browser shows the port's field marked as the desktop app's. A server's page does not show it (`General`).
  */
 import { useEffect, useState } from 'react'
 import type { LocalPort } from '../../../shared/shell'
