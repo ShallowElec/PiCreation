@@ -170,6 +170,8 @@ describe('the gateway', () => {
 
   it.each([
     ['no origin', {}],
+    // What a browser sends for a page whose referrer policy is `no-referrer`: it names no page at all.
+    ['the origin null', { origin: 'null' }],
     ['another site', { origin: 'https://example.com' }],
   ])('refuses a POST with %s and no client header', async (_, headers: Record<string, string>) => {
     await start()
