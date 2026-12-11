@@ -359,3 +359,35 @@ test('in a 1024×640 window the chosen step’s status and 运行到这一步 st
     await app.close()
   }
 })
+
+type Steps = { nodes: Record<string, { params: { steps?: { settings: { factor?: number } }[] } }> }
+
+test('a step card chosen in a focus view has the step’s settings in the inspector, and a setting changed there is the picture’s', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await editedWith(window, ['放大'])
+    await window.keyboard.press('Escape')
+    await expect(window.getByRole('list', { name: '编辑步骤' })).toHaveCount(0)
+    await node(window, '海边').click()
+    await window.keyboard.press('Enter')
+    await atRest(window)
+    await window.keyboard.press('3')
+    await expect(window.locator('.focus-card.step.chosen')).toHaveCount(1)
+    const panel = inspectorOf(window)
+    await expect(panel.locator('.inspector-name')).toHaveText('放大')
+    const triple = panel.getByRole('radio', { name: '3×' })
+    await triple.click()
+    await expect(triple).toHaveAttribute('aria-checked', 'true')
+    await window.keyboard.press('Escape')
+    await expect(window.locator('.focus-scene.open')).toHaveCount(0)
+    const factors = await window.evaluate(async () => {
+      const res = await fetch('/rpc/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '[]' })
+      const { document } = (await res.json()) as { document: Steps }
+      return Object.values(document.nodes).flatMap((n) => (n.params.steps ?? []).map((s) => s.settings.factor))
+    })
+    expect(factors).toEqual([3])
+  } finally {
+    await app.close()
+  }
+})
