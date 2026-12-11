@@ -53,10 +53,11 @@ export class View {
   settledZoom = 1
   #settling: ReturnType<typeof setTimeout> | undefined
   /**
-   * The room, in screen px from the window's edges, that something fixed in a corner takes (the minimap), so what
-   * brings a bar into sight stops short of it. Read when needed, so setting it emits nothing.
+   * What stands over the canvas, read when needed, so setting it emits nothing. `bottomRight` is the room, in screen px
+   * from the window's edges, that something fixed in a corner takes (the minimap), so what brings a bar into sight
+   * stops short of it. `inspector` says the inspector is open where `inspectorRest` puts it, so a fit keeps clear of it.
    */
-  insets: { bottomRight: Viewport } = { bottomRight: { w: 0, h: 0 } }
+  insets: { bottomRight: Viewport; inspector: boolean } = { bottomRight: { w: 0, h: 0 }, inspector: false }
   #pulses = 0
   #pulseEnd: ReturnType<typeof setTimeout> | undefined
   readonly #listeners = new Set<() => void>()

@@ -99,6 +99,7 @@ it('the label of the wire selected shows the role it was changed to', async () =
       drawing: () => null,
       tierOf: () => 'full',
       flowing: new Set(),
+      springs: false,
     })
   lines('init')
   const page = mount(<WireLabels store={store} wires={wires} tiers={new CardTiers()} select={() => undefined} />)
@@ -134,6 +135,7 @@ it.each([
     drawing: () => null,
     tierOf: () => 'full',
     flowing: new Set(),
+    springs: false,
   })
   const page = mount(<WireLabels store={store} wires={wires} tiers={new CardTiers()} select={() => undefined} />)
   expect({ text: page.text(), buttons: page.tagged('button').map((b) => b['aria-description']) }).toEqual({ text: '构图', buttons })

@@ -91,7 +91,7 @@ export function AddPanel({
   const envs = useStore(store, (s) => s.envs)
   const { entries } = useStore(store, (s) => s.contributions)
   const mayEdit = useStore(store, (s) => holds(s, 'edit'))
-  const recent = useStore(store, (s) => s.recentAdds)
+  const recent = useStore(store, (s) => s.preferences.recentAdds)
   const context = useWhenContext(store)
   const keymap = useKeymap(store)
   const [query, setQuery] = useState('')
