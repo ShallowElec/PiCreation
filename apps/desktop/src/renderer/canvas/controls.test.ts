@@ -7,7 +7,7 @@ import { api } from '../bridge'
 import { mount } from '../fakeDom'
 import { Store } from '../store'
 import { Chip as Tag } from '../ui/labels'
-import { besideBar, Chip, Choice, MenuAction, MenuItem } from './controls'
+import { besideBar, Chip, Choice, MenuAction, MenuItem, offRun } from './controls'
 import { ModelMenu, recipeRows } from './ModelPicker'
 import { CompareMenu } from './RecipeBar'
 
@@ -57,12 +57,20 @@ it.each([
     { x: 928, top: 560, height: 324 },
   ],
   [
-    'beside its bar at the window’s top, scrolling, when it is taller than the window',
+    'beside its bar level with its chip, scrolling in the room under it, when it is taller than the window',
     box(500, 420, 560, 444),
     box(400, 300, 920, 600),
     { width: 380, height: 1200 },
     DESKTOP,
-    { x: 928, top: 16, height: 868 },
+    { x: 928, top: 420, height: 464 },
+  ],
+  [
+    'beside its bar level with its chip, scrolling in the room under it, when it fits the window only lifted',
+    box(500, 500, 560, 524),
+    box(400, 300, 920, 600),
+    { width: 380, height: 860 },
+    { width: 1600, height: 971 },
+    { x: 928, top: 500, height: 455 },
   ],
   [
     'below a bar with no room beside it',
@@ -98,6 +106,20 @@ it.each([
   ],
 ])('a menu that must leave its bar in sight opens %s', (_, chip, bar, menu, screen, at) => {
   expect(besideBar(chip, bar, menu, screen)).toEqual(at)
+})
+
+it('the menu of what a card lacks, opened by its run button near the inspector, covers neither', () => {
+  // The selected card's rows in a window 1600 wide whose inspector starts at x 1260: its model and 缺 1 项, then its run
+  // button; the menu is one row naming the model and its two ways.
+  const chip = box(1075, 836, 1120, 856)
+  const run = box(1020, 866, 1135, 886)
+  const inspector = box(1260, 60, 1580, 960)
+  const menu = { width: 500, height: 40 }
+  const at = offRun(chip, box(814, 510, 1134, 900), menu, { width: 1260, height: 971 })
+  const top = 'top' in at ? at.top : at.bottom - menu.height
+  const drawn = box(at.x, top, at.x + menu.width, top + menu.height)
+  const meets = (a: typeof drawn, b: typeof drawn) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+  expect({ run: meets(drawn, run), inspector: meets(drawn, inspector) }).toEqual({ run: false, inspector: false })
 })
 
 it('a row of choices is one stop for Tab, on the choice picked, and is read out by its name', () => {

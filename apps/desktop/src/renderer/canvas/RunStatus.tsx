@@ -11,7 +11,7 @@ import { machineCard } from '../chrome/settings/MachineBilling'
 import { MachineChip, useMachines, useNow } from '../chrome/settings/Machines'
 import { SettingsText } from '../chrome/settings/sections'
 import type { Store } from '../store'
-import { Chip, CountBadge, Stat, Status } from '../ui/labels'
+import { Chip, Stat, Status } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { startsInText, type StatusLine } from './RecipeBar'
 
@@ -67,9 +67,10 @@ export function RunStatus({
           约 {status.eta} 秒
         </Stat>
       )}
+      {/* Words, as the card's are (RunBadge): a round badge would read as a count, such as the ×N of a run. */}
       {status?.queue && (
         <Stat label="位置" mono>
-          <CountBadge count={status.queue.position} />
+          第 {status.queue.position} 位
         </Stat>
       )}
       {status?.queue?.startsIn !== undefined && (

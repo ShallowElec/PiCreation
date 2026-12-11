@@ -94,6 +94,16 @@ it('复制参数 in the toolbar’s ⋯ copies the picture’s recipe as a file 
   expect(names).toEqual(['灯塔'])
 })
 
+it('参数网格… in the toolbar’s ⋯ opens the folded inspector at 对比与网格, with the picture’s grid form open', async () => {
+  const store = page(['view', 'edit', 'run'], true)
+  store.set({ inspectorFolded: true, foldedSections: ['提示词', '对比与网格'] })
+  const toolbar = mount(<CardTools store={store} id="p" verbs={{ variant: none, draw: none }} />)
+  await toolbar.click('更多')
+  await toolbar.click(toolbar.said().find((name) => name.startsWith('参数网格…')) ?? '')
+  const { inspectorFolded, foldedSections, sweeping } = store.state
+  expect({ inspectorFolded, foldedSections, sweeping }).toEqual({ inspectorFolded: false, foldedSections: ['提示词'], sweeping: 'p' })
+})
+
 it.each([
   ['置于顶层', 'front'],
   ['置于底层', 'back'],

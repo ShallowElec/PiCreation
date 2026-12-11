@@ -388,7 +388,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
               }}
             >
               <icon.Tidy />
-              整理全部
+              整理画布
             </Item>
           )}
         </Flyout>

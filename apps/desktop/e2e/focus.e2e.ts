@@ -63,7 +63,7 @@ test('the focus view says how to leave it: 回到画布 in the top left takes th
   }
 })
 
-test('the rail in focus offers nothing that would act on the canvas hidden behind it: no ⋯ with 整理全部, 导入参数… or 导出喜欢的图片', async () => {
+test('the rail in focus offers nothing that would act on the canvas hidden behind it: no ⋯ with 整理画布, 导入参数… or 导出喜欢的图片', async () => {
   const app = await launch()
   try {
     const window = await app.firstWindow()

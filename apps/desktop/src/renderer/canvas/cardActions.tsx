@@ -17,6 +17,7 @@ import { holds, type Store } from '../store'
 import { toast } from '../toast'
 import { videoBlocked } from './addRows'
 import { copy } from './clipboard'
+import { openSweep } from './Inspector'
 
 /** How the hidden drag out is held: with ⌥ on a Mac, as the shortcuts page says, else with Alt. */
 const ALT = navigator.platform.startsWith('Mac') ? '⌥' : 'Alt'
@@ -79,7 +80,7 @@ function toClipboard(store: Store, copied: NonNullable<ReturnType<typeof copy>>)
 
 /**
  * The actions on the cards of `ids`, in order, as far as the page's token allows: those of the one picture, with
- * `verbs`, first and on the toolbar, then 以此新建图片 (or 视频); for several cards, with `several`, 对比 of their pictures
+ * `verbs`, first and on the toolbar, then 以此新建图片 (or 视频) and 参数网格…; for several cards, with `several`, 对比 of their pictures
  * and 编组 of them all; then 复制, 复制参数, what the selection bar's 导出 holds for the pictures among them (导出图片, 拼图,
  * 分享链接, 导出参数), 下载 (in a browser) or 拖出到其他应用 (in the desktop app), 置于顶层, 置于底层 and 删除, which
  * take every card, texts as much as pictures, as the keys do.
@@ -172,6 +173,18 @@ export function cardActions(
             run: one.verbs.draw,
           }
         : { id: 'draw', label: '以此新建图片', group: 'make', icon: <icon.Plus />, run: one.verbs.draw }),
+    one &&
+      mayEdit &&
+      holds(store.state, 'run') &&
+      !!one.p.recipe &&
+      first !== undefined && {
+        id: 'sweep',
+        label: '参数网格…',
+        group: 'make',
+        icon: <icon.Grid />,
+        hint: key('sweep'),
+        run: () => openSweep(store, first),
+      },
     {
       id: 'copy',
       label: '复制',
