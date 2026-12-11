@@ -89,9 +89,12 @@ export const OWNER = 'owner'
  */
 export const accountOf = (principal: Principal | undefined): string => principal?.account ?? OWNER
 
-/** The account `principal` acts for, with its name, as a server's worker is told whose a job or download is. */
+/**
+ * The account `principal` acts for, with its person's name, as a server's worker is told whose a job or download is
+ * and a picture says who started it: an agent's own name is its token's.
+ */
 export const namedAccount = (principal: Principal | undefined): Account =>
-  principal?.account === undefined ? OWNER_ACCOUNT : { id: principal.account, name: principal.name }
+  principal?.account === undefined ? OWNER_ACCOUNT : { id: principal.account, name: principal.accountName ?? principal.name }
 
 /** Whether `actor` is a person at a page, the owner (`user`) or anyone else (`user:<id>`), rather than an agent or the app. */
 export const isPerson = (actor: Actor): boolean => actor === 'user' || actor.startsWith('user:')
@@ -100,7 +103,7 @@ export const isPerson = (actor: Actor): boolean => actor === 'user' || actor.sta
 export const originOf = (principal: Principal | undefined): RunOrigin => ({
   actor: actorOf(principal),
   account: accountOf(principal),
-  ...(principal?.account === undefined ? {} : { accountName: principal.name }),
+  ...(principal?.account === undefined ? {} : { accountName: namedAccount(principal).name }),
 })
 
 /**
@@ -142,7 +145,7 @@ const gatewaySchema = z.union([personSchema, agentSchema])
  * would let one person's page reach another's keys. The account `owner` is the kernel's own, so it is refused too.
  *
  * An agent the header names is held as the token it acts with, so its allowance and questions are that token's, and as
- * its person's account, so what it spends is theirs.
+ * its person's account, so what it spends is theirs, put down to their name (`accountName`), not the token's.
  */
 export function principalFor(header: string, caller: Principal, people: string): Principal {
   if (!/^[\x20-\x7e]*$/.test(header)) throw new KernelError('invalid', `${PRINCIPAL_HEADER} is JSON in ASCII, with \\u escapes`)
@@ -171,6 +174,7 @@ export function principalFor(header: string, caller: Principal, people: string):
       scopes: held(named.scopes),
       ...(named.limits ? { limits: named.limits } : {}),
       account: account.id,
+      accountName: account.name,
       root,
       createdAt: Date.now(),
       expiresAt: named.expiresAt,
