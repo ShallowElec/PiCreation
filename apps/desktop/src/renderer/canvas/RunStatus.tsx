@@ -11,7 +11,7 @@ import { machineCard } from '../chrome/settings/MachineBilling'
 import { MachineChip, useMachines, useNow } from '../chrome/settings/Machines'
 import { SettingsText } from '../chrome/settings/sections'
 import type { Store } from '../store'
-import { Chip, CountBadge, Stat, Status } from '../ui/labels'
+import { Chip, Stat, Status } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { startsInText, type StatusLine } from './RecipeBar'
 
@@ -53,23 +53,28 @@ export function RunStatus({
       {away ? (
         <Away m={away} submitting={run?.state === 'running' && run.phase === AWAY_SUBMITTING} />
       ) : (
-        <span className={`${className}${status?.bad ? ' bad' : ''}`}>
-          {status &&
-            (status.progress === undefined ? (
-              <SettingsText store={store} text={status.text} model={model} />
-            ) : (
-              <Meter value={status.progress} label={status.text} valueText={`${Math.round(status.progress * 100)}%`} progress />
-            ))}
-        </span>
+        <>
+          {/* A badge, not a 「失败：」 before the words: a backend's own message has colons of its own. */}
+          {status?.failed && <Status tone="danger">失败</Status>}
+          <span className={`${className}${status?.bad ? ' bad' : ''}`}>
+            {status &&
+              (status.progress === undefined ? (
+                <SettingsText store={store} text={status.text} model={model} />
+              ) : (
+                <Meter value={status.progress} label={status.text} valueText={`${Math.round(status.progress * 100)}%`} progress />
+              ))}
+          </span>
+        </>
       )}
       {status?.eta !== undefined && (
         <Stat label="剩余" mono>
           约 {status.eta} 秒
         </Stat>
       )}
+      {/* Words, as the card's are (RunBadge): a round badge would read as a count, such as the ×N of a run. */}
       {status?.queue && (
         <Stat label="位置" mono>
-          <CountBadge count={status.queue.position} />
+          第 {status.queue.position} 位
         </Stat>
       )}
       {status?.queue?.startsIn !== undefined && (

@@ -16,6 +16,7 @@ import { copy } from './clipboard'
 import type { BringIn } from './hooks/useBringIn'
 import { NOTHING, type Scene } from './hooks/useScene'
 import { incoming } from './incoming'
+import { openSweep } from './Inspector'
 import { resizeBrush } from './MaskTool'
 import type { LibraryState } from './library/Library'
 import { HISTORY, INPUTS } from './focus'
@@ -270,6 +271,7 @@ export function keyHandlers(t: KeyTargets): Pick<CanvasKeys, KeyHandler> {
       nextResult: () => stepResult(1),
       export: () => openDelivery(store, 'export', [...selected]),
       variant: () => solo && t.variant(solo),
+      sweep: () => solo && byId.get(solo)?.p.recipe && openSweep(store, solo),
       group: () => t.group(),
       ungroup: () => {
         const ungroup = [...selected].filter((i) => frameById.has(i))

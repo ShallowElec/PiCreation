@@ -9,6 +9,7 @@
  * and the secrets; a backend only reads the input files it is given and writes into the folder it is told to.
  */
 import type { Library } from './library'
+import type { QualityLevel } from './quality'
 
 /** What a run makes. */
 export type MediaKind = 'image' | 'video' | 'audio'
@@ -102,7 +103,13 @@ export interface Limits {
 
 /** A model the user can pick, with the quality tiers it can run at, best first. */
 export interface ModelChoice extends Choice {
+  /**
+   * Its tier ids, sent in requests as they are. Each must be a quality level (`QUALITY_LEVEL_IDS`), a known alias of one
+   * (`low`, `medium`), or mapped to one in `levels`; a catalog with any other is refused, naming it.
+   */
   tiers: string[]
+  /** The level each of its own tier ids is, such as `{ fast: 'turbo' }`, for ids that are no level of their own. */
+  levels?: Record<string, QualityLevel>
   /** What it can do; left out, what the backend's catalog says. */
   capabilities?: Capability[]
   limits?: Limits

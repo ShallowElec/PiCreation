@@ -217,18 +217,18 @@ it('the inspector’s run button for a model not yet told where it runs says wha
   expect({ fixes: count('选择位置'), runs: count('生成') }).toEqual({ fixes: 2, runs: 0 })
 })
 
-it('its run button opens 运行于 even with 模型 folded, unfolding it', async () => {
+it('its run button opens 运行于 even with 模型设置 folded, unfolding it', async () => {
   const { page } = askingWhere()
   await page.settle()
-  await page.click('模型')
+  await page.click('模型设置')
   const folded = page.text().includes('运行于')
   await page.click('选择位置')
   expect([folded, page.text().includes('第一次用这个模型时问一次')]).toEqual([false, true])
 })
 
-it('换模型 on a port opens the selected picture’s model chooser, the panel and its 模型 section folded as they were', async () => {
+it('换模型 on a port opens the selected picture’s model chooser, the panel and its 模型设置 section folded as they were', async () => {
   const store = storeWith([picture('n1')], [], twoPlaces())
-  store.set({ inspectorFolded: true, foldedSections: ['模型'] })
+  store.set({ inspectorFolded: true, foldedSections: ['模型设置'] })
   const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
   await page.settle()
   await page.settle(() => chooseModel(store, 'n1'))
@@ -238,7 +238,7 @@ it('换模型 on a port opens the selected picture’s model chooser, the panel 
 
 it('the run button of a picture in its focus view opens 运行于 in the inspector, folded as it was', async () => {
   const store = storeWith([picture('n1')], [], twoPlaces())
-  store.set({ inspectorFolded: true, foldedSections: ['模型'] })
+  store.set({ inspectorFolded: true, foldedSections: ['模型设置'] })
   const view = new View()
   view.setViewport({ w: 1600, h: 1000 })
   function Focused() {
@@ -287,7 +287,7 @@ it('a failed picture in its focus view says why under it, beside 重试, in plac
       focus && (
         <>
           <FocusScene {...{ store, doc, focus, actions }} open leaving={false} kinds={new Map()} more={none} also={undefined} />
-          <FocusBar store={store} focus={focus} />
+          <FocusBar store={store} focus={focus} edit={undefined} />
         </>
       )
     )
@@ -541,6 +541,12 @@ it.each<[string, () => Store, string, { ran: string[]; menu: boolean; chosen: st
     '生成 1/2 张',
     { ran: ['a'], menu: false, chosen: null, selected: [] },
   ],
+  [
+    'the ones their model can make as they stand, counted on the button',
+    () => storeWith([picture('a'), picture('b', made({ tier: 'turbo' }))], [], offered),
+    '生成 1/2 张',
+    { ran: ['a'], menu: false, chosen: null, selected: [] },
+  ],
   ['none while each lacks a model, opening what they lack', lacking, '全部生成', { ran: [], menu: true, chosen: null, selected: [] }],
   [
     'none while none is told where it runs, selecting the first to choose where',
@@ -604,7 +610,7 @@ it.each<[string, BackendInfo, string, (store: Store) => unknown, unknown]>([
 ])('what keeps a run from starting is a button in the inspector’s foot: %s', async (_, info, label, after, outcome) => {
   vi.spyOn(api, 'check').mockResolvedValue({ ok: true })
   const store = storeWith([picture('n1')], [], info)
-  store.set({ foldedSections: ['模型'] })
+  store.set({ foldedSections: ['模型设置'] })
   const page = mount(
     <Inspector
       {...{ store, actions, picks: {}, setPicks: none, sweep: none, deselect: none }}
@@ -788,7 +794,7 @@ it('a selected picture’s inspector lists its edit steps under 编辑步骤, ea
 
 it.each([
   ['one that cannot run until it is set up says so', [{ id: 's', blocker: '尚未涂抹需要重绘的区域', costs: [] }], undefined, '待设置'],
-  ['the one a run is on says how far it has got', [], { node: 'n1', state: 'running', progress: 0.4 } as const, '40%'],
+  ['the one a run is on says how far it has got', [], { node: 'n1', state: 'running', kind: 'steps', progress: 0.4 } as const, '40%'],
 ])('a step in the inspector’s 编辑步骤 has the state its timeline card has: %s', async (_, checks, run, state) => {
   vi.spyOn(api, 'checkSteps').mockResolvedValue(checks)
   const step = { id: 's', on: true, kind: 'test.steps:inpaint', version: 1, settings: {} }
@@ -1043,6 +1049,48 @@ it.each([
   expect(page.said().includes('LoRA')).toBe(shown)
 })
 
+it('the 参数网格… command on the one picture selected unfolds 对比与网格 with its grid form open, brought into view', async () => {
+  const store = storeWith([picture('n1')])
+  const page = mount(inspector(store, { kind: 'picture', id: 'n1' }))
+  await page.settle()
+  const before = page.text().includes('横轴')
+  const { handlers } = keyHandlers({
+    store,
+    scene: { solo: 'n1', byId: new Map([['n1', { p: readImage(picture('n1')) }]]) },
+  } as unknown as Parameters<typeof keyHandlers>[0])
+  await page.settle(() => handlers.sweep({} as KeyboardEvent))
+  expect({ before, after: page.text().includes('横轴'), scrolled: page.scrolled().length }).toEqual({
+    before: false,
+    after: true,
+    scrolled: 1,
+  })
+})
+
+/** An element of the fake page, as a ref hands it over. */
+interface Drawn {
+  attrs: Record<string, string>
+  childNodes: Drawn[]
+  textContent: string
+}
+
+it('no section of a picture’s inspector is named as one of its own fields is', async () => {
+  const store = storeWith([picture('n1', made({ output: 'video' }))])
+  store.set({ foldedSections: [] })
+  let root: Drawn | null = null
+  const page = mount(<div ref={(el) => void (root = el as unknown as Drawn)}>{inspector(store, { kind: 'picture', id: 'n1' })}</div>)
+  await page.settle()
+  const all = (n: Drawn): Drawn[] => [n, ...n.childNodes.flatMap(all)]
+  const classed = (n: Drawn, name: string) => all(n).filter((c) => c.attrs.class?.split(' ').includes(name))
+  const sections = (root ? classed(root, 'inspector-section') : []).map((s) => ({
+    name: classed(s, 'inspector-section-name')[0]?.textContent ?? '',
+    fields: classed(s, 'label').map((l) => l.textContent),
+  }))
+  expect({
+    fields: sections.flatMap((s) => s.fields).length > 6,
+    repeated: sections.filter((s) => s.fields.includes(s.name)).map((s) => s.name),
+  }).toEqual({ fields: true, repeated: [] })
+})
+
 it('结果 shows how the current result was made, each a label over its value: its seed, its time and its cost', async () => {
   const result = (seed: number, ms: number, amount: number) => ({
     asset: `${String(seed % 10).repeat(64)}.png`,
@@ -1140,6 +1188,33 @@ it.each([
   expect({ made: grid === undefined, says: page.text().includes('缺 1 项') }).toEqual(outcome)
 })
 
+it('a sweep’s time counts each cell at the picture’s 数量, and says it is only a floor when a cell tells none', async () => {
+  vi.spyOn(api, 'check').mockImplementation((_id: string, recipe?: { model: string }) =>
+    Promise.resolve(recipe?.model === 'n' ? { ok: true } : { ok: true, seconds: 5 }),
+  )
+  const recipe = made({ count: 2 })
+  const page = mount(
+    <SweepFields store={storeWith([picture('n1', recipe)], [], three)} id="n1" recipe={recipe} backend={three} roles={[]} create={none} />,
+  )
+  await page.settle()
+  await page.click('CFG')
+  await page.click('模型')
+  await page.click('1 个模型')
+  await page.click('Flux+')
+  await page.settle(() => vi.advanceTimersByTime(400))
+  expect(page.text()).toContain('至少 10 秒')
+})
+
+it('参数网格’s 纵轴 menu greys the kind the 横轴 has, and says why', async () => {
+  const recipe = made()
+  const page = mount(
+    <SweepFields store={storeWith([picture('n1', recipe)])} id="n1" recipe={recipe} backend={backend} roles={[]} create={none} />,
+  )
+  await page.settle()
+  await page.click('无')
+  expect(page.tagged('button').flatMap((b) => (b['aria-disabled'] ? [b['data-tip']] : []))).toEqual(['不支持：横轴已是 CFG'])
+})
+
 it('a sweep of a video counts its cells in 段', async () => {
   const recipe = made({ output: 'video' })
   const page = mount(
@@ -1220,12 +1295,13 @@ it('参数网格’s model menu greys only a model with none of the 质量 level
   })
 })
 
-it('a grid with a cell its model cannot make as named keeps the rest, names the pair and can still be made', async () => {
+it('a grid with a cell its model cannot make as named says 不支持, not 缺 N 项, names the pair and can still be made', async () => {
   const page = await modelByQuality()
   await page.click('Half+')
   await page.settle(() => vi.advanceTimersByTime(400))
-  expect({
-    facts: ['2 × 2 = 4 张', '缺 1 项', '「Half 最高」的 1 张无法生成'].filter((fact) => page.text().includes(fact)).length,
-    on: !('disabled' in (gridButton(page) ?? {})),
-  }).toEqual({ facts: 3, on: true })
+  const said = ['2 × 2 = 4 张', '不支持', '缺 1 项', '「Half 最高」的 1 张无法生成'].filter((fact) => page.text().includes(fact))
+  expect({ said, on: !('disabled' in (gridButton(page) ?? {})) }).toEqual({
+    said: ['2 × 2 = 4 张', '不支持', '「Half 最高」的 1 张无法生成'],
+    on: true,
+  })
 })

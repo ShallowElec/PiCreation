@@ -25,7 +25,7 @@ import { visibleAsks } from '../ask/asks'
 import { AskCard } from '../ask/AskCard'
 import { toWorld } from '../canvas/camera'
 import { Mount } from '../canvas/Mount'
-import { waiting } from '../canvas/RecipeBar'
+import { phaseOf, waiting } from '../canvas/RecipeBar'
 import { type Navigation } from '../canvas/navigation'
 import { useView, type View } from '../canvas/view'
 import { stayed } from '../modal'
@@ -36,7 +36,7 @@ import { EditTools } from './EditTools'
 import { useKeyOf, useMenu } from '../registry'
 import { holds, useProjectSpent, useStore, type Store } from '../store'
 import { dismiss, hold, keep, useToasts } from '../toast'
-import { Chip, Stat } from '../ui/labels'
+import { Chip, Stat, Status } from '../ui/labels'
 import { Meter } from '../ui/meters'
 import { BillingPills } from './BillingPill'
 import { comingText, queueText } from './queue'
@@ -388,7 +388,7 @@ export function Corners({ store, view, navigation }: { store: Store; view: View;
               }}
             >
               <icon.Tidy />
-              整理全部
+              整理画布
             </Item>
           )}
         </Flyout>
@@ -547,9 +547,9 @@ function QueuePanel({ store, close }: { store: Store; close: () => void }) {
         const count = p?.recipe?.count ?? 1
         const text =
           r.state === 'failed'
-            ? `失败：${r.message}`
+            ? r.message
             : r.state === 'running' && !waiting(r)
-              ? `${r.phase ?? '生成中'} ${Math.round(r.progress * 100)}%`
+              ? `${phaseOf(r)} ${Math.round(r.progress * 100)}%`
               : '排队中'
         return (
           <div key={r.node} className="run">
@@ -558,7 +558,13 @@ function QueuePanel({ store, close }: { store: Store; close: () => void }) {
             </button>
             <span className={r.state === 'failed' ? 'run-state bad' : 'run-state quiet'}>
               {count > 1 && <Chip tip={`数量 ${count}`}>×{count}</Chip>}
+              {r.state === 'failed' && <Status tone="danger">失败</Status>}
               {text}
+              {r.state === 'running' && r.step && r.step.count > 1 && (
+                <Chip tip={`第 ${r.step.index + 1} 步，共 ${r.step.count} 步`}>
+                  {r.step.index + 1}/{r.step.count}
+                </Chip>
+              )}
               {r.state !== 'failed' && r.cost && <Chip tone="warn">约 {money(r.cost)}</Chip>}
             </span>
             {/* Its action ends the row's first line, as every row's does, and the meter takes a line of its own under it. */}

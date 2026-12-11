@@ -37,7 +37,7 @@ import type { InvokeOptions } from './pluginHost'
 import type { RequestFolders } from './requestFolders'
 import { originAccount, type RunOrigin } from './runs'
 import { readImage, sumCosts, type Recipe } from './shared/image'
-import { costSchema, invalidSettings, sizeBlocker, type ModelOnBackend, type StepCheck } from './shared/steps'
+import { costSchema, invalidSettings, sizeBlocker, type ModelOnBackend, type StepCause, type StepCheck } from './shared/steps'
 import { unpaid, type SpendGate } from './spend'
 
 /** A step as a picture keeps it: which plugin's step it is, and its settings, at the version they were saved at. */
@@ -195,6 +195,12 @@ interface Prepared {
   call: StepCall
 }
 
+/** Why a step is not ready to plan or run, and of what kind (`StepCheck.cause`). */
+interface Unready {
+  blocker: string
+  cause?: StepCause
+}
+
 /** A run under way: what its plugin may read, where it writes, and where its engine calls' progress and cancel go. */
 interface RunScope {
   plugin: string
@@ -279,13 +285,13 @@ export class EditSteps implements StepRuns {
       if (!path) throw new Error('要编辑的图在项目里找不到了')
       const media = { ...this.#media(input), path }
       const prepared = await this.#prepare(step, media, job)
-      if (typeof prepared === 'string') throw new Error(prepared)
+      if ('blocker' in prepared) throw new Error(prepared.blocker)
       // What its card says stops a run too, so no step starts work it cannot finish, such as a picture past the size cap.
       const plan = planSchema.safeParse(await this.#ask(prepared, 'plan', [prepared.call]))
       if (!plan.success) throw new Error(`插件出错：${explainIssues(plan.error)}`)
       const blocker = plan.data.blocker ?? sizeBlocker(plan.data.output)
       if (blocker) throw new Error(blocker)
-      const progress = stepProgress(`${prepared.contribution.name} · ${i + 1}/${steps.length}`, i, steps.length, hooks)
+      const progress = stepProgress(i, steps.length, hooks)
       const dir = await this.#d.requests.folder(prepared.plugin, 'step')
       const run = randomUUID()
       const ended = new AbortController()
@@ -463,19 +469,19 @@ export class EditSteps implements StepRuns {
   async #check(step: ContributedStep, input: StepMedia | string, job: StepJob): Promise<{ check: StepCheck; output: StepMedia | string }> {
     const waits = '要先解决前面步骤的问题'
     const prepared = await this.#prepare(step, input, job)
-    if (typeof prepared === 'string') return { check: { id: step.id, blocker: prepared, costs: [] }, output: waits }
+    if ('blocker' in prepared) return { check: { id: step.id, ...prepared, costs: [] }, output: waits }
     const shown = prepared.migrated ? { settings: prepared.settings } : {}
-    const blocked = (blocker: string): { check: StepCheck; output: string } => ({
-      check: { id: step.id, blocker, costs: [], ...shown },
+    const faulted = (blocker: string): { check: StepCheck; output: string } => ({
+      check: { id: step.id, blocker, cause: 'fault', costs: [], ...shown },
       output: waits,
     })
     let plan: z.infer<typeof planSchema>
     try {
       const answer = planSchema.safeParse(await this.#ask(prepared, 'plan', [prepared.call]))
-      if (!answer.success) return blocked(`插件出错：${explainIssues(answer.error)}`)
+      if (!answer.success) return faulted(`插件出错：${explainIssues(answer.error)}`)
       plan = answer.data
     } catch (error) {
-      return blocked(fault(error))
+      return faulted(fault(error))
     }
     const { kind, fps, duration } = prepared.call.input
     const out = plan.output.duration ?? duration
@@ -488,8 +494,10 @@ export class EditSteps implements StepRuns {
       ...(fps === undefined ? {} : { fps }),
     }
     const base = { id: step.id, output: plan.output, ...shown }
-    const blocker = plan.blocker ?? sizeBlocker(plan.output)
-    if (blocker) return { check: { ...base, blocker, costs: [] }, output }
+    // A plan's own blocker is the plugin's word on what the step lacks; past the size cap, the app refuses.
+    if (plan.blocker) return { check: { ...base, blocker: plan.blocker, costs: [] }, output }
+    const tooLarge = sizeBlocker(plan.output)
+    if (tooLarge) return { check: { ...base, blocker: tooLarge, cause: 'refused', costs: [] }, output }
     // What a plan's redraw may read, as a run may: its input, when it has run, and the files its settings name.
     const files = { paths: [prepared.call.input.path, ...Object.values(prepared.call.assets)].filter(Boolean) }
     try {
@@ -504,14 +512,14 @@ export class EditSteps implements StepRuns {
         check: {
           ...base,
           costs,
-          ...(refused ? { blocker: refused.reason ?? '当前模型不能运行这一步：换一个模型' } : {}),
+          ...(refused ? { blocker: refused.reason ?? '当前模型不能运行这一步：换一个模型', cause: 'refused' as const } : {}),
           ...(runs.length ? { runs } : {}),
           ...(note ? { note } : {}),
         },
         output,
       }
     } catch (error) {
-      return { check: { ...base, blocker: messageOf(error), costs: [] }, output }
+      return { check: { ...base, blocker: messageOf(error), cause: 'fault', costs: [] }, output }
     }
   }
 
@@ -552,37 +560,38 @@ export class EditSteps implements StepRuns {
   /**
    * The call `step`'s runner gets for `input`, its settings migrated and checked; or why it cannot run, which is the
    * first of: its plugin is missing or off, its media does not fit, its settings are not valid, a required field is
-   * empty, the input is not known, a file it uses is gone.
+   * empty, the input is not known, a file it uses is gone. Its plugin's state or fault is a `fault`, a media it cannot
+   * take a refusal; the rest are what the step lacks.
    */
-  async #prepare(step: ContributedStep, input: StepMedia | string, job: Pick<StepJob, 'description'>): Promise<Prepared | string> {
+  async #prepare(step: ContributedStep, input: StepMedia | string, job: Pick<StepJob, 'description'>): Promise<Prepared | Unready> {
     const [plugin, id] = splitKind(step.kind)
     const entry = this.#d.contributions.get('editSteps', plugin, id)
-    if (!entry) return `插件「${plugin}」未安装`
-    if (!entry.enabled) return `插件「${plugin}」已停用：启用后重试`
+    if (!entry) return { blocker: `插件「${plugin}」未安装`, cause: 'fault' }
+    if (!entry.enabled) return { blocker: `插件「${plugin}」已停用：启用后重试`, cause: 'fault' }
     const c = entry.data
-    if (step.version > c.version) return `这一步来自插件「${plugin}」的新版本：更新插件后重试`
+    if (step.version > c.version) return { blocker: `这一步来自插件「${plugin}」的新版本：更新插件后重试`, cause: 'fault' }
     if (typeof input !== 'string' && !c.media.includes(input.kind))
-      return input.kind === 'video' ? '这一步不能用于视频' : '这一步不能用于图片'
+      return { blocker: input.kind === 'video' ? '这一步不能用于视频' : '这一步不能用于图片', cause: 'refused' }
     let settings = step.settings
     const migrated = step.version < c.version
     if (migrated) {
       try {
         settings = (await this.#ask({ plugin, step: id }, 'migrate', [step.settings, step.version])) as Record<string, unknown>
       } catch (error) {
-        return fault(error)
+        return { blocker: fault(error), cause: 'fault' }
       }
     }
     const valid = settingsSchema(c).safeParse(settings)
-    if (!valid.success) return settingsMessage(c, valid.error)
+    if (!valid.success) return { blocker: settingsMessage(c, valid.error) }
     const required = fieldBlocker(c, valid.data)
-    if (required) return required
-    if (typeof input === 'string') return input
+    if (required) return { blocker: required }
+    if (typeof input === 'string') return { blocker: input }
     const assets: Record<string, string> = {}
     for (const key of assetFields(c)) {
       const asset = valid.data[key]
       if (typeof asset !== 'string') continue
       const file = this.#d.assetPath(asset)
-      if (!file) return '这一步用到的文件在项目里找不到了'
+      if (!file) return { blocker: '这一步用到的文件在项目里找不到了' }
       assets[key] = file
     }
     return {
@@ -683,18 +692,21 @@ function validMade(value: unknown, dir: string): StepMade {
 }
 
 /**
- * Progress of step `index` of `count`, as the run's share done and the step's name: what the plugin and the engine
- * calls it makes report, which come from a process that is not trusted to keep to the types.
+ * Progress of step `index` of `count`, as the run's share done, which step it is and what its engine is doing: what the
+ * plugin and the engine calls it makes report, which come from a process that is not trusted to keep to the types. The
+ * step's name is left to the page, which shows it as the step's own; the phase is the engine's alone.
  */
-function stepProgress(label: string, index: number, count: number, hooks: StepHooks): (p: Progress) => void {
+function stepProgress(index: number, count: number, hooks: StepHooks): (p: Progress) => void {
   let last = 0
-  hooks.progress({ phase: label, fraction: index / count })
+  const step = { index, count }
+  hooks.progress({ fraction: index / count, step })
   return (value) => {
     const p: Partial<Progress> = typeof value === 'object' && value !== null ? value : {}
     if (typeof p.fraction === 'number' && Number.isFinite(p.fraction)) last = Math.max(0, Math.min(1, p.fraction))
     hooks.progress({
-      phase: typeof p.phase === 'string' && p.phase ? `${label} · ${p.phase}` : label,
+      ...(typeof p.phase === 'string' && p.phase ? { phase: p.phase } : {}),
       fraction: (index + last) / count,
+      step,
       ...(typeof p.etaSeconds === 'number' ? { etaSeconds: p.etaSeconds } : {}),
     })
   }

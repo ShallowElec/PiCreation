@@ -982,11 +982,13 @@ a.link {
   text-decoration: underline;
 }
 
-/* Several ways side by side: the remote machines a model runs on, or a way greyed out beside the one that makes it work. */
+/* Several ways side by side: the remote machines a model runs on, or a way greyed out beside the one that makes it work.
+   Where they do not fit on one line, a way goes whole to the next: a way broken in two reads as two. */
 .need-ways {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 12px;
+  gap: 4px 12px;
 }
 
 input.rename {
@@ -5080,17 +5082,23 @@ input.island-name {
   list-style: none;
 }
 
-/* One row each: the name takes what the kind and the action leave, in two lines at most, its tip saying it whole. */
+/* One row each: the name beside its kind, in two lines at most, its tip saying it whole, and the ways forward on a
+   line of their own under them, so the notice's narrow width never squeezes the name to nothing. */
 .import-needs li {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   padding: 3px 0;
 }
 
+.import-needs li > :nth-child(3) {
+  grid-column: 1 / -1;
+  justify-self: start;
+  white-space: nowrap;
+}
+
 .import-need-name {
-  flex: 1;
-  min-width: 0;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -5315,14 +5323,18 @@ input.frame-name {
   position: relative;
   overflow: hidden;
   border-radius: 14px;
-  opacity: 0.7;
   cursor: pointer;
   touch-action: none;
+}
+
+/* At rest the tiles dim, not the map: through a see-through map the cards under it would read as its own. */
+.minimap-map > * {
+  opacity: 0.7;
   transition: opacity var(--sr-medium);
 }
 
-.minimap:hover .minimap-map,
-.minimap-map:focus-visible {
+.minimap:hover .minimap-map > *,
+.minimap-map:focus-visible > * {
   opacity: 1;
 }
 
@@ -5835,6 +5847,11 @@ input.frame-name {
 .step-foot .chip[aria-disabled='true'] {
   opacity: 0.45;
   cursor: default;
+}
+
+/* A reason that wraps keeps its last words with the rest, never a lone unit such as 「MP」 on a line of its own. */
+.step-foot .bar-status {
+  text-wrap: balance;
 }
 
 /* A run on the step, in its status's place: how far it has got, before its stop button. */
@@ -6838,6 +6855,17 @@ p.offline button {
   gap: 6px;
 }
 
+/*
+ * 当前 and 设为当前 take turns in one slot as wide as the button, four characters and its padding (.pill), so the
+ * centred row, the 网格 button at its end included, stays put from one result to the next.
+ */
+.review-pick {
+  display: inline-flex;
+  justify-content: center;
+  width: calc(4em + 36px);
+  font-size: 13.5px;
+}
+
 /* Sets the view switches apart from the actions on the shown result. */
 .review-actions hr {
   width: 1px;
@@ -7469,13 +7497,6 @@ button.first-run-row {
   width: 76px;
   background: oklch(0.975 0.014 85 / 0.06);
   text-align: right;
-}
-
-.deliver-link {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
 }
 
 .deliver-note {

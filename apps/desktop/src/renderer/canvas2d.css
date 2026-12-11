@@ -2502,13 +2502,6 @@ body,
   line-height: 18px;
 }
 
-.focus-reason > svg {
-  flex: none;
-  width: 15px;
-  height: 15px;
-  color: var(--sr-err);
-}
-
 .focus-reason-text {
   min-width: 0;
   overflow: hidden;
@@ -2922,8 +2915,9 @@ body,
   font-size: 13px;
 }
 
-.focus-groups button:disabled {
+.focus-groups button[aria-disabled='true'] {
   color: var(--sr-mute);
+  cursor: default;
 }
 
 .focus-groups button.on {

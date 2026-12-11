@@ -25,11 +25,15 @@ const GiB = 2 ** 30
 it.each<[string, RunState | undefined, string | null]>([
   [
     'a run with 80 % of the memory in use',
-    { node: 'n', state: 'running', progress: 0.5, vram: { usedBytes: 12.8 * GiB, totalBytes: 16 * GiB } },
+    { node: 'n', state: 'running', kind: 'generate', progress: 0.5, vram: { usedBytes: 12.8 * GiB, totalBytes: 16 * GiB } },
     '显存 12.8 / 16.0 GB',
   ],
-  ['a run with less in use', { node: 'n', state: 'running', progress: 0.5, vram: { usedBytes: 12.7 * GiB, totalBytes: 16 * GiB } }, null],
-  ['a run at a provider, which reports none', { node: 'n', state: 'running', progress: 0.5 }, null],
+  [
+    'a run with less in use',
+    { node: 'n', state: 'running', kind: 'generate', progress: 0.5, vram: { usedBytes: 12.7 * GiB, totalBytes: 16 * GiB } },
+    null,
+  ],
+  ['a run at a provider, which reports none', { node: 'n', state: 'running', kind: 'generate', progress: 0.5 }, null],
   ['a picture not running', undefined, null],
 ])('a picture says the GPU’s memory in use only once it is 80 % full on a local run: %s', (_, run, line) => {
   expect(vramLine(run)).toBe(line)
@@ -75,8 +79,8 @@ const actions = {
   askPrompt: none,
 }
 
-/** What each place says of the failure: the card's state badge says 失败 above the reason. */
-const SAID: Record<string, string> = { card: '显存不足', inspector: '失败：显存不足' }
+/** What each place says of the failure: the card's state badge says 失败 above the reason, the inspector's beside it. */
+const SAID: Record<string, string> = { card: '显存不足', inspector: '失败显存不足' }
 
 /** Where a picture shows its status. */
 const PLACES: Record<string, (store: Store) => ReactNode> = {
@@ -133,6 +137,13 @@ it.each(Object.keys(PLACES))('the %s offers no fixes to a page that may not run'
   expect(page.said()).not.toContain('改用 768×768')
 })
 
+it('says a failure whose reason has a colon of its own with that one colon, beside a 失败 badge', () => {
+  const run: RunState = { node: 'n', state: 'failed', kind: 'generate', message: '测试云：模拟的生成失败' }
+  const page = mount(<RunStatus store={storeWith(['view'])} status={statusOf(run, 'fresh')} run={run} className="bar-status" />)
+  const badge = page.tagged('span').some((s) => s.class?.split(' ').includes('ui-status'))
+  expect({ badge, text: page.text() }).toEqual({ badge: true, text: '失败测试云：模拟的生成失败' })
+})
+
 it('takes the page to the cap of a machine whose cap refused the run, instead of asking the kernel to fix it', async () => {
   const fix = vi.fn()
   const store = storeWith(['view', 'edit', 'run', 'own', 'admin'])
@@ -172,7 +183,7 @@ function shown(state: MachineState, billed: boolean, phase = AWAY) {
   const session = { runs: [], backend: { backends: [] }, contributions: { entries: [] }, principal: { scopes: ['view', 'own', 'admin'] } }
   const store = new Store(session as unknown as Session, { state: 'idle' })
   store.set({ machines: { keyProtection: 'keychain', machines: [machine] } })
-  const run: RunState = { node: 'n', state: 'running', progress: 0.4, phase, machine: machine.id }
+  const run: RunState = { node: 'n', state: 'running', kind: 'generate', progress: 0.4, phase, machine: machine.id }
   return mount(<RunStatus store={store} status={{ text: '生成中 40%', bad: false }} run={run} className="bar-status" />).text()
 }
 
@@ -213,6 +224,7 @@ it('a run under way shows its progress as a bar, with the time left and its cost
   const run: RunState = {
     node: 'n',
     state: 'running',
+    kind: 'generate',
     progress: 0.23,
     phase: '采样',
     etaSeconds: 13.2,
@@ -226,12 +238,13 @@ it('a run under way shows its progress as a bar, with the time left and its cost
   })
 })
 
-it('a run waiting in the queue shows its place and when it starts, each as a value of its own', () => {
+it('a run waiting in the queue shows its place in words and when it starts, each as a value of its own', () => {
   const session = { runs: [], backend: { backends: [] }, contributions: { entries: [] }, principal: { scopes: ['view'] } }
   const store = new Store(session as unknown as Session, { state: 'idle' })
-  const run: RunState = { node: 'n', state: 'queued' }
+  const run: RunState = { node: 'n', state: 'queued', kind: 'generate' }
   const page = mount(
     <RunStatus store={store} status={statusOf(run, 'fresh', { position: 2, startsIn: 39.4 })} run={run} className="bar-status" />,
   )
-  expect(page.text()).toBe('排队中位置2开始约 40 秒后')
+  const badges = page.tagged('span').filter((s) => s.class?.startsWith('ui-count'))
+  expect({ text: page.text(), badges }).toEqual({ text: '排队中位置第 2 位开始约 40 秒后', badges: [] })
 })

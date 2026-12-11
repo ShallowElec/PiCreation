@@ -116,14 +116,14 @@ export function TierItems({ model, recipe, mixed, set, close }: ItemsProps) {
           close()
         }}
       >
-        {tierName(tier)}
+        {tierName(tier, model)}
         {cost && <span className="quiet-inline">{priceText(cost)}</span>}
       </MenuItem>
     )
   }
   return [
     ...QUALITY_LEVELS.map(({ name }) => {
-      const tier = model.tiers.find((t) => levelOf(t) === name)
+      const tier = model.tiers.find((t) => levelOf(t, model) === name)
       return tier !== undefined ? (
         item(tier)
       ) : (
@@ -132,7 +132,7 @@ export function TierItems({ model, recipe, mixed, set, close }: ItemsProps) {
         </MenuItem>
       )
     }),
-    ...model.tiers.filter((t) => levelOf(t) === undefined).map(item),
+    ...model.tiers.filter((t) => levelOf(t, model) === undefined).map(item),
   ]
 }
 
@@ -640,7 +640,7 @@ export function ReadinessChip({
   }
   return (
     <span className="readiness">
-      <Chip label={`缺 ${state.needs.length} 项`} title="缺少的模型和插件" {...(shown ? { shown } : {})}>
+      <Chip label={`缺 ${state.needs.length} 项`} title="缺少的模型和插件" ofRun {...(shown ? { shown } : {})}>
         {(close) =>
           state.needs.map((need, i) => (
             <NeedRow key={needKey(need, i)} store={store} need={need} pictures={pictures(need)} onUse={onUse} close={close} />
@@ -654,11 +654,12 @@ export function ReadinessChip({
 /**
  * What a picture's status line shows: its words, whether they are bad news, and for a run, how far it is (0 to 1),
  * about how many seconds are left, and what it is about to cost, or for one waiting, where it is in the queue, each
- * shown as a control of its own.
+ * shown as a control of its own. For a run that failed, the words are why, beside a 失败 badge.
  */
 export interface StatusLine {
   text: string
   bad: boolean
+  failed?: boolean
   progress?: number
   eta?: number
   cost?: Cost
@@ -673,15 +674,18 @@ export interface StatusLine {
 export const waiting = (run: RunState | undefined): boolean =>
   run?.state === 'queued' || (run?.state === 'running' && run.phase === '排队中')
 
+/** What a running run is doing, in words: the backend's phase, or when it reports none, making or editing the picture. */
+export const phaseOf = (run: RunState & { state: 'running' }): string => run.phase ?? (run.kind === 'steps' ? '编辑中' : '生成中')
+
 /** What a run's state, where it waits and the picture's freshness say, or null when there is nothing to say. */
 export function statusOf(run: RunState | undefined, fresh: Freshness, queue?: QueuePlace | null): StatusLine | null {
   if (run?.state === 'running' && waiting(run)) return { text: '排队中', bad: false, ...(run.cost && { cost: run.cost }) }
   if (run?.state === 'running') {
     const eta = run.etaSeconds !== undefined && run.etaSeconds >= 1 ? { eta: Math.ceil(run.etaSeconds) } : {}
-    return { text: run.phase ?? '生成中', bad: false, progress: run.progress, ...eta, ...(run.cost && { cost: run.cost }) }
+    return { text: phaseOf(run), bad: false, progress: run.progress, ...eta, ...(run.cost && { cost: run.cost }) }
   }
   if (run?.state === 'queued') return { text: '排队中', bad: false, ...(queue && { queue }), ...(run.cost && { cost: run.cost }) }
-  if (run?.state === 'failed') return { text: `失败：${run.message}`, bad: true }
+  if (run?.state === 'failed') return { text: run.message, bad: true, failed: true }
   if (fresh === 'empty') return { text: '未生成', bad: false }
   const why = staleWhy(fresh)
   return why ? { text: `已改动：${why}`, bad: false } : null

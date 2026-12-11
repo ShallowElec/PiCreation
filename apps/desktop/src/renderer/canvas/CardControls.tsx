@@ -7,6 +7,7 @@
 import type { ProjectDocument } from '@picreation/core'
 import { thumbUrl, type BackendInfo, type RunState } from '@picreation/kernel/shared/api'
 import {
+  fitBlocker,
   fitChange,
   inputEdges,
   money,
@@ -178,20 +179,20 @@ function estimateTip(e: Estimated | null): string {
   return parts.length ? `，预计${parts.join('，')}` : ''
 }
 
-/** Opens picture `id`'s 运行于 chooser in the inspector: the panel unfolds if folded, and its 模型 section with it. */
+/** Opens picture `id`'s 运行于 chooser in the inspector: the panel unfolds if folded, and its 模型设置 section with it. */
 export function choosePlace(store: Store, id: string): void {
   store.set({
     inspectorFolded: false,
-    foldedSections: store.state.foldedSections.filter((n) => n !== '模型'),
+    foldedSections: store.state.foldedSections.filter((n) => n !== '模型设置'),
     choosingPlace: id,
   })
 }
 
-/** Opens the model chooser of picture `id` in the inspector, unfolding the panel and its 模型 section. */
+/** Opens the model chooser of picture `id` in the inspector, unfolding the panel and its 模型设置 section. */
 export function chooseModel(store: Store, id: string): void {
   store.set({
     inspectorFolded: false,
-    foldedSections: store.state.foldedSections.filter((n) => n !== '模型'),
+    foldedSections: store.state.foldedSections.filter((n) => n !== '模型设置'),
     choosingModel: id,
   })
 }
@@ -215,11 +216,20 @@ function lacksOf(state: State, id: string): number {
 }
 
 /**
- * What keeps `recipe`, whose current result `made` made, from running here: where it runs, or the files and plugins it
- * lacks; null when nothing does. A recipe not in the project yet, such as a cell of a grid about to be added, has none.
+ * Why the model `recipe` runs on cannot make it as it stands (`fitBlocker`), as a run button says it: 不支持, which another
+ * model or value fixes; null when it can, and while the backends are starting, as the kernel then waits to tell.
+ */
+function unsupported(info: BackendInfo, recipe: Recipe): PlaceBlocker | null {
+  const why = info.starting ? null : fitBlocker(info, recipe)
+  return why === null ? null : { reason: blockedTip('unsupported', why), label: BLOCKED.unsupported, fix: 'model' }
+}
+
+/**
+ * What keeps `recipe`, whose current result `made` made, from running here: where it runs, the files and plugins it
+ * lacks, or that its model cannot make it as it stands (`unsupported`), in the kernel's order; null when nothing does.
  */
 export function recipeStop(state: Reads, recipe: Recipe, made?: Provenance): PlaceBlocker | 'lacking' | null {
-  return runBlocker(state.backend, recipe.model) || (lacking(state, recipe, made) ? 'lacking' : null)
+  return runBlocker(state.backend, recipe.model) || (lacking(state, recipe, made) ? 'lacking' : null) || unsupported(state.backend, recipe)
 }
 
 /**
@@ -245,26 +255,35 @@ function stopOf(store: Store, id: string): Stop | null {
   return recipeStop(store.state, p.recipe, p.results[p.current]?.made?.provenance) ?? (wordless(store, id) ? 'prompt' : null)
 }
 
-/** How a stop is fixed where it shows: the 运行于 chooser opened, the 缺 N 项 menu opened, the words asked for. */
+/**
+ * How a stop is fixed where it shows: the 运行于 chooser opened, the model chooser opened, the 缺 N 项 menu opened, the
+ * words asked for.
+ */
 interface Fix {
   choose(): void
+  model(): void
   lacking(): void
   prompt(): void
 }
 
 /**
  * Goes to what fixes `stop`: where it runs to the 运行于 chooser, which `choose` opens, or the settings of the platform
- * or engine; what it lacks to its 缺 N 项 menu, which `lacking` opens; no words to where they are written (`prompt`).
+ * or engine; a recipe its model cannot make to the model chooser (`model`); what it lacks to its 缺 N 项 menu, which
+ * `lacking` opens; no words to where they are written (`prompt`).
  */
 function openFix(store: Store, stop: Stop, fix: Fix): void {
   if (stop === 'lacking') fix.lacking()
   else if (stop === 'prompt') fix.prompt()
-  else openPlaceFix(store, stop, fix.choose)
+  else openPlaceFix(store, stop, fix)
 }
 
-/** Goes to what fixes where a run goes: the 运行于 chooser, which `choose` opens, or the settings of the platform or engine. */
-function openPlaceFix(store: Store, stop: PlaceBlocker, choose: () => void): void {
-  if (stop.fix === 'choose') choose()
+/**
+ * Goes to what fixes `stop`: the 运行于 chooser, which `choose` opens, the model chooser, which `model` opens, or the
+ * settings of the platform or engine.
+ */
+function openPlaceFix(store: Store, stop: PlaceBlocker, open: Pick<Fix, 'choose' | 'model'>): void {
+  if (stop.fix === 'choose') open.choose()
+  else if (stop.fix === 'model') open.model()
   else store.set({ place: placeAt('engine', stop.plugin) })
 }
 
@@ -280,7 +299,7 @@ export function runOrFix(
   fix: { choose(): void; lacking(): void },
 ): void {
   const stop = stopOf(store, id)
-  if (stop) openFix(store, stop, { ...fix, prompt: () => actions.askPrompt(id) })
+  if (stop) openFix(store, stop, { ...fix, model: () => chooseModel(store, id), prompt: () => actions.askPrompt(id) })
   else actions.run(id)
 }
 
@@ -316,6 +335,10 @@ export function runAll(
     choose: () => {
       fix.select(first)
       choosePlace(store, first)
+    },
+    model: () => {
+      fix.select(first)
+      chooseModel(store, first)
     },
     lacking: () => fix.lacking(first),
     prompt: () => {
@@ -681,7 +704,7 @@ export function ControlRow({
       </button>
     </span>
   )
-  const tierWord = tierName(recipe.tier)
+  const tierWord = tierName(recipe.tier, model)
   const tier = (
     <Chip label={<Value>{tierWord}</Value>} title={`质量：${tierWord}`}>
       {(close) => <TierItems model={model} recipe={recipe} set={set} close={close} />}
@@ -838,10 +861,11 @@ export function SoloControls({
 function useRunCheck(store: Store, id: string, recipe: Recipe, made: Provenance | undefined, others: ModelPick[]) {
   const backend = useStore(store, (s) => s.backend)
   const check = useCheck(store, id, others)
-  const blocked = runBlocker(backend, recipe.model)
+  const placed = runBlocker(backend, recipe.model)
   const lacks = useLacks(store, recipe, made)
   const silent = useStore(store, () => wordless(store, id))
-  const needs = blocked ? null : lacks
+  const needs = placed ? null : lacks
+  const blocked = placed ?? (needs ? null : unsupported(backend, recipe))
   const why = silent ? undefined : check?.find((c) => !c.result.ok)?.result.reason
   const refusal = why === undefined ? undefined : `无法生成：${why}`
   // Until the backends answer there is no estimate at all: a part of one, the cost a place is known to charge without
@@ -922,7 +946,7 @@ export function RunSummary({
         <button
           className="card2d-warn"
           data-tip={blocked.reason}
-          onClick={() => openPlaceFix(store, blocked, () => choosePlace(store, id))}
+          onClick={() => openPlaceFix(store, blocked, { choose: () => choosePlace(store, id), model: () => chooseModel(store, id) })}
         >
           {blocked.label}
         </button>

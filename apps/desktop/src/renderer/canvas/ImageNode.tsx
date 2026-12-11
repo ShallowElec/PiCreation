@@ -64,6 +64,13 @@ interface Props {
   agent: boolean
 }
 
+/**
+ * While edit steps run, the picture they read stays in view, dimmed to this, under a veil thinned to `STEP_VEIL`: the
+ * person is editing that picture, where a picture being made has nothing to show until it comes.
+ */
+const STEP_DIM = 0.55
+const STEP_VEIL = 0.35
+
 /** Below this width on screen, in pixels, a video is too small for its scrubber and clock, and shows its poster still. */
 const CLIP_STILL_BELOW = 360
 
@@ -195,6 +202,8 @@ function ImageNodeView({ node, p, rect, run, selected, zoom, lod, show, quiet, p
   const still = clip ? undefined : result?.asset
   const stillSrc = useDecodedSrc(still, still && src(still))
   const busy = run?.state === 'running' || run?.state === 'queued'
+  // What the picture shows while its steps run is what the next step reads: those done so far are stored as they end.
+  const stepping = busy && run.kind === 'steps'
   const preview = run?.state === 'running' ? run.preview : undefined
   const [hovered, setHovered] = useState(false)
   const imgRef = useRef<HTMLImageElement>(null)
@@ -203,6 +212,8 @@ function ImageNodeView({ node, p, rect, run, selected, zoom, lod, show, quiet, p
   const [veiled, setVeiled] = useState(busy || !result)
   const quietRef = useRef(quiet)
   quietRef.current = quiet
+  const steppingRef = useRef(stepping)
+  steppingRef.current = stepping
 
   // A veil lives only while it is needed. Reusing one after hiding it left it blank under GPU compositing, so each
   // covering gets a fresh canvas.
@@ -213,6 +224,7 @@ function ImageNodeView({ node, p, rect, run, selected, zoom, lod, show, quiet, p
     veil.current = new NoiseVeil(canvas)
     if (quietRef.current) veil.current.freeze()
     veil.current.cover()
+    if (steppingRef.current) veil.current.thin(STEP_VEIL, 0)
   }, [])
 
   useEffect(() => {
@@ -267,12 +279,19 @@ function ImageNodeView({ node, p, rect, run, selected, zoom, lod, show, quiet, p
               name={p.name}
               small={rect.w * zoom < CLIP_STILL_BELOW}
               playing={(hovered || selected) && !busy}
-              hidden={busy}
+              hidden={busy && !stepping}
               src={src}
             />
           ) : (
             stillSrc && (
-              <img ref={imgRef} src={stillSrc} alt={p.name} draggable={false} style={busy ? { visibility: 'hidden' } : undefined} />
+              <img
+                ref={imgRef}
+                className={stepping ? 'step-input' : undefined}
+                src={stillSrc}
+                alt={p.name}
+                draggable={false}
+                style={stepping ? { opacity: STEP_DIM } : busy ? { visibility: 'hidden' } : undefined}
+              />
             )
           )}
           {preview && (

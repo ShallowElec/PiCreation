@@ -329,6 +329,15 @@ describe('a provider definition', () => {
     const broken = { ...definition, models: [{ id: 'x', name: 'X', uses: { 'text-to-image': { operation: 'nope' } } }] }
     expect(() => createProvider(broken)).toThrow(/uses operation nope/)
   })
+
+  it('refuses a tier that is no quality level, naming it, and offers it as the level its definition maps it to', () => {
+    const fast = (levels?: Record<string, string>) => ({
+      ...definition,
+      models: [{ id: 'x', name: 'X', tiers: ['fast'], ...(levels && { levels }), uses: { 'text-to-image': { operation: 'image' } } }],
+    })
+    expect(() => createProvider(fast())).toThrow(/tier fast/)
+    expect(createProvider(fast({ fast: 'turbo' })).catalog().models[0]?.levels).toEqual({ fast: 'turbo' })
+  })
 })
 
 const base = {

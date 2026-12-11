@@ -161,6 +161,27 @@ test('the first run opens the sample board as a project of its own, its pictures
   }
 })
 
+test('with nothing able to run, the sample’s notice names its model and keeps each way forward on one line, unscrolled', async () => {
+  const home = newHome()
+  mkdirSync(join(home, 'user-data'))
+  writeFileSync(join(home, 'user-data', 'prefs.json'), JSON.stringify({ disabledPlugins: PROBING }))
+  const app = await launch(home, { PICREATION_FAKE_BACKEND: '' })
+  try {
+    const window = await app.firstWindow()
+    await window.getByRole('region', { name: '开始使用' }).getByRole('button', { name: '打开示例项目' }).click()
+    const notice = window.locator('.import-notice')
+    const way = notice.getByRole('button', { name: '去引擎与平台' })
+    await expect(way).toBeVisible()
+    const name = await notice.locator('.import-need-name').boundingBox()
+    // One line of a button is under twice its font's size; a second line takes it past.
+    const lines = await way.evaluate((b) => b.getBoundingClientRect().height / parseFloat(getComputedStyle(b).fontSize))
+    const scrolls = await notice.evaluate((n) => n.scrollHeight > n.clientHeight || n.scrollWidth > n.clientWidth)
+    expect({ named: (name?.width ?? 0) >= 60, oneLine: lines < 2, scrolls }).toEqual({ named: true, oneLine: true, scrolls: false })
+  } finally {
+    await app.close()
+  }
+})
+
 /** A first run as the tests above have it, nothing able to make a picture, in the smallest window the app allows. */
 async function smallFirstRun() {
   const home = newHome()
@@ -1779,7 +1800,7 @@ test('Escape closes the tool rail’s ⋯ menu and leaves the picture selected',
   }
 })
 
-test('the minimap starts folded with one picture, M unfolds it, dragging its view pans by as much, and it stays as left after a restart', async () => {
+test('the minimap starts folded with one picture, M unfolds it opaque, dragging its view pans by as much, and it stays as left after a restart', async () => {
   const home = newHome()
   const first = await launch(home)
   try {
@@ -1794,6 +1815,8 @@ test('the minimap starts folded with one picture, M unfolds it, dragging its vie
     await expect(area).toBeVisible()
     // The map unfolds out of its button; until it has, a press on its far side lands on the canvas behind it.
     await window.locator('.minimap-map').evaluate((map) => Promise.all(map.getAnimations().map((a) => a.finished)))
+    // Opaque at rest, only its tiles dimmed, so the cards under it do not show through.
+    expect(await window.locator('.minimap-map').evaluate((map) => getComputedStyle(map).opacity)).toBe('1')
     const camera = () => cameraOf(window)
     const before = await camera()
     const box = await area.boundingBox()
@@ -1959,6 +1982,27 @@ test('R reviews the results of a picture, and → → Enter makes the third one 
     await window.keyboard.press('Enter')
     await expect(review).toHaveCount(0)
     await expect(inspectorOf(window).locator('.card2d-strip button.current')).toHaveAttribute('aria-label', '第 3 张')
+  } finally {
+    await app.close()
+  }
+})
+
+test('the review’s 网格 button stays put from the result the picture shows to another', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await makeFour(window, '雾中灯塔')
+    await window.keyboard.press('r')
+    const review = window.getByRole('dialog', { name: '浏览结果' })
+    const grid = review.getByRole('button', { name: /^网格/ })
+    const pick = review.getByRole('button', { name: /^设为当前/ })
+    await expect(review.locator('.review-label')).toContainText('1 / 4')
+    await expect(pick).toHaveCount(0)
+    const shown = await grid.boundingBox()
+    await window.keyboard.press('ArrowRight')
+    await expect(review.locator('.review-label')).toContainText('2 / 4')
+    await expect(pick).toBeVisible()
+    expect((await grid.boundingBox())?.x).toBeCloseTo(shown?.x ?? NaN, 0)
   } finally {
     await app.close()
   }

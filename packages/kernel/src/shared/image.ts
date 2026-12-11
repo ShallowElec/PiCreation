@@ -7,6 +7,7 @@
 import { equal, type EdgeRecord, type NodeRecord, type ProjectDocument } from '@picreation/core'
 import type { BackendCatalog, Capability, Choice, Cost, MediaKind, ModelChoice, ModelRef } from '@picreation/plugin-api'
 import type { FieldTitles } from '@picreation/plugin-api/issues'
+import { qualityLevel, type QualityLevel } from '@picreation/plugin-api/quality'
 import { z } from 'zod'
 import type { BackendInfo, BackendSummary, Offers } from './api'
 import { readFrame } from './frame'
@@ -183,18 +184,52 @@ export const RECIPE_TITLES = {
 } satisfies FieldTitles & Record<keyof Recipe, FieldTitles[string]>
 
 /**
- * The four 质量 levels, lowest first, each with the tier ids backends name it by. Backends name one level differently
- * (a platform's turbo is an engine's low), so a level, not a tier id, is what is the same across models.
+ * The four 质量 levels, lowest first, by their ids (`QUALITY_LEVEL_IDS`) and names. Backends name one level differently
+ * (a platform's turbo is an engine's low, or its own `fast`), so a level, not a tier id, is what is the same across models.
  */
-export const QUALITY_LEVELS: readonly { name: string; tiers: readonly string[] }[] = [
-  { name: '极速', tiers: ['low', 'turbo'] },
-  { name: '标准', tiers: ['medium', 'standard'] },
-  { name: '高', tiers: ['high'] },
-  { name: '最高', tiers: ['reference'] },
+export const QUALITY_LEVELS: readonly { id: QualityLevel; name: string }[] = [
+  { id: 'turbo', name: '极速' },
+  { id: 'standard', name: '标准' },
+  { id: 'high', name: '高' },
+  { id: 'reference', name: '最高' },
 ]
 
-/** The 质量 level tier `tier` is, by its name, or undefined for a tier id no level has. */
-export const levelOf = (tier: string): string | undefined => QUALITY_LEVELS.find((l) => l.tiers.includes(tier))?.name
+/**
+ * The 质量 level tier `tier` of `model` is, by its name (`qualityLevel`), or undefined for a tier id no level has. Without
+ * `model`, only the ids every model may use are known.
+ */
+export const levelOf = (tier: string, model?: Pick<ModelChoice, 'levels'>): string | undefined => {
+  const id = qualityLevel(tier, model)
+  return QUALITY_LEVELS.find((l) => l.id === id)?.name
+}
+
+/** Why model `model` cannot take a value of a recipe, in the words a grid's cell and a refused run of it share. */
+export const unfitWords = {
+  tier: (model: string, level: string) => `${model} 没有质量「${level}」`,
+  /** `end` is the end of the model's range that `steps` is past. */
+  steps: (model: string, steps: number, end: number) =>
+    steps > end ? `「${steps} 步」超出 ${model} 的上限 ${end}` : `「${steps} 步」低于 ${model} 的下限 ${end}`,
+  sampler: (model: string, sampler: string) => `${model} 没有采样器「${sampler}」`,
+  lora: (lora: string) => `${lora} 不适用于这个模型`,
+}
+
+/**
+ * Why `recipe`'s model cannot make it as it stands: fitting it to the model (`fitRecipe`) would change its 质量, steps,
+ * sampler or LoRAs, as in a grid's cell the model cannot make or an imported recipe. A run is refused then, never fitted,
+ * which would make another picture than its recipe says. Null when it can, and when `catalog` does not offer the model
+ * for the recipe's output, which where it runs explains.
+ */
+export function fitBlocker(catalog: Offering, recipe: Recipe): string | null {
+  const model = catalog.models.find((m) => m.id === recipe.model)
+  const fitted = fitRecipe(recipe, catalog)
+  if (!model || fitted.model !== recipe.model) return null
+  if (fitted.tier !== recipe.tier) return unfitWords.tier(model.name, levelOf(recipe.tier, model) ?? recipe.tier)
+  if (fitted.steps !== recipe.steps) return unfitWords.steps(model.name, recipe.steps, fitted.steps)
+  if (fitted.sampler !== recipe.sampler) return unfitWords.sampler(model.name, recipe.sampler)
+  const dropped = recipe.loras.find((l) => !fitted.loras.some((f) => f.id === l.id))
+  if (!dropped) return null
+  return unfitWords.lora(offersFor(catalog, model.id).loras.find((c) => c.id === dropped.id)?.name ?? dropped.id)
+}
 
 /**
  * A picture in the project's assets/ folder: the SHA-256 of its bytes and its format. Checked here too, so an id from a
@@ -390,11 +425,27 @@ export function freshness(doc: ProjectDocument, node: string): Freshness {
   const result = currentResult(p)
   if (!result) return 'empty'
   if (!result.made) return 'fresh'
-  // How many a run makes is no part of any one result: asking for more next time leaves this one as it was made.
-  const recipe = !equal({ ...result.made.recipe, count: 0 }, { ...runRecipe(doc, node, p.recipe), count: 0 })
-  const key = (i: { role: string; node: string; asset: string | null }) => `${i.role}|${i.node}|${i.asset ?? ''}`
-  const inputs = !equal(currentInputs(doc, node).map(key).sort(), result.made.inputs.map(key).sort())
+  const was = madeFrom(result.made.recipe, result.made.inputs)
+  const now = madeFrom(runRecipe(doc, node, p.recipe), currentInputs(doc, node))
+  const recipe = !equal(was.recipe, now.recipe)
+  const inputs = !equal(was.inputs, now.inputs)
   return recipe && inputs ? 'stale-both' : recipe ? 'stale-recipe' : inputs ? 'stale-inputs' : 'fresh'
+}
+
+/**
+ * What a picture is made from, to compare with what it was made from another time: its recipe as it runs (`runRecipe`)
+ * and its inputs. How many a run makes is no part of any one result, as asking for more next time leaves this one as
+ * it was made, and the inputs count in no order.
+ */
+export const madeFrom = (recipe: Recipe, inputs: readonly { role: string; node: string; asset: string | null }[]) => ({
+  recipe: { ...recipe, count: 0 },
+  inputs: inputs.map((i) => `${i.role}|${i.node}|${i.asset ?? ''}`).sort(),
+})
+
+/** What picture `node` is made from as it is now (`madeFrom`); undefined for one that is not made from a recipe. */
+export function madeNow(doc: ProjectDocument, node: string): ReturnType<typeof madeFrom> | undefined {
+  const p = readImage(doc.nodes[node])
+  return p?.recipe ? madeFrom(runRecipe(doc, node, p.recipe), currentInputs(doc, node)) : undefined
 }
 
 export const outputName: Record<MediaKind, string> = { image: '图片', video: '视频', audio: '声音' }

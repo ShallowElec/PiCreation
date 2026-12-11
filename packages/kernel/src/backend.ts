@@ -25,12 +25,13 @@ import type {
   Progress,
   RequestDescription,
 } from '@picreation/plugin-api'
+import { QUALITY_LEVEL_IDS, unmappedTier } from '@picreation/plugin-api/quality'
 import { outsideDefinition, refusedKey, unreachable } from '@picreation/provider-kit'
 import { capabilityVerb } from '@picreation/provider-kit/verbs'
 import { OWNER } from './auth'
 import type { BackendInfo, CredentialInfo, KeyCheck, LibraryMethod, PipelineInfo, UpdatePolicy } from './shared/api'
 import type { Account } from './shared/calls/worker'
-import { capabilitiesOf, resolvePlace, sumCosts, type Input, type Provenance, type Recipe } from './shared/image'
+import { capabilitiesOf, fitBlocker, resolvePlace, sumCosts, type Input, type Provenance, type Recipe } from './shared/image'
 import { autoV2, entryOf, familyOf, formerRefs, modelRef, modelTitle, renamedRecipe, type LibraryEntry } from './shared/models'
 import { NEED_KIND, readiness } from './shared/readiness'
 import { KernelError } from './shared/rpc'
@@ -92,9 +93,15 @@ export interface TaskCall {
 
 /**
  * A run's progress as the queue shows it: the share done is always known, estimated when the backend did not say. A run
- * on this machine's GPU also says how much of its memory is in use; one on a remote machine says which, by id.
+ * on this machine's GPU also says how much of its memory is in use; one on a remote machine says which, by id; one of
+ * edit steps, which step it is on (`RunState`).
  */
-export type RunProgress = Omit<Progress, 'fraction'> & { fraction: number; vram?: Vram; machine?: string }
+export type RunProgress = Omit<Progress, 'fraction'> & {
+  fraction: number
+  vram?: Vram
+  machine?: string
+  step?: { index: number; count: number }
+}
 
 /** The memory in use on the GPU a run uses, and all it has. */
 interface Vram {
@@ -206,6 +213,21 @@ export const nothing = (problem: string): BackendCatalog => ({
   schedulers: [],
   controls: [],
 })
+
+/**
+ * `catalog`, or, when one of its models has a tier that is no 质量 level (`unmappedTier`), one that offers nothing and
+ * names it: the app could neither name that tier nor compare it, so the plugin is told at once rather than its users later.
+ */
+function leveled(catalog: BackendCatalog): BackendCatalog {
+  for (const m of catalog.models) {
+    const tier = unmappedTier(m)
+    if (tier !== undefined) {
+      const to = `${QUALITY_LEVEL_IDS.slice(0, -1).join('、')} 或 ${QUALITY_LEVEL_IDS.at(-1)}`
+      return { ...catalog, ...nothing(`模型「${m.name}」的质量「${tier}」没有对应的级别：插件要在 levels 里把它对应到 ${to}`) }
+    }
+  }
+  return catalog
+}
 
 /** A recipe's model and sampling in a request's terms. */
 const sampling = (r: Recipe) => ({
@@ -635,7 +657,7 @@ export class Backends {
 
   /** A backend's catalog changed; `null` when it is gone. */
   catalog(backend: string, catalog: BackendCatalog | null): void {
-    if (catalog) this.#reportedCatalogs.set(backend, catalog)
+    if (catalog) this.#reportedCatalogs.set(backend, leveled(catalog))
     else this.#reportedCatalogs.delete(backend)
     // One whose plugin failed before it reported is not starting either, or the app would wait for it for ever.
     this.#reported.add(backend)
@@ -1093,6 +1115,8 @@ export class Backends {
   }
 
   async check(job: Job, assetPath: (asset: string) => string | null): Promise<CheckResult> {
+    const unfit = this.#unfit(job.recipe, job.account)
+    if (unfit) return { ok: false, reason: unfit }
     const { backend, catalog, calls, credentials } = this.#ready(job.recipe, job.account)
     return calls.check(backend, requestFor(job, 0, catalog, assetPath, join(this.#requests.root, 'check')), credentials)
   }
@@ -1449,6 +1473,14 @@ export class Backends {
     return ready
   }
 
+  /** Why the place `recipe`'s model runs on for `account` cannot make it as it stands (`fitBlocker`); null when it can. */
+  #unfit(recipe: Recipe, account: string | undefined): string | null {
+    const r = this.currentRecipe(recipe)
+    const place = this.#placeOf(r.model, account)
+    const catalog = place === undefined ? undefined : this.#catalogs.get(place)
+    return catalog ? fitBlocker(catalog, r) : null
+  }
+
   /** Why `place`, chosen for `recipe`'s model, cannot run it: it does not have it now. */
   #lacking(place: string, recipe: Named): Error {
     return new Error(`「${this.#declared.find((d) => d.id === place)?.name ?? place}」现在没有模型「${this.#nameOf(recipe)}」`)
@@ -1457,9 +1489,12 @@ export class Backends {
   /**
    * Why a run of `recipe` for `account` would not start, so it is refused before it is queued: no backend offers its
    * model, or several do and none was chosen, or only a machine billed by the time does and the person has not sent it
-   * there; or it names a file that is not in place (`readiness`), which the page shows as 缺 N 项, and a run that skips
-   * the page's run button, such as several at once or the agent's, must not start without it either. Null when it
-   * would start, and while the backends are still starting, as a run asked for then waits for them (`#started`).
+   * there; or it names a file that is not in place (`readiness`), which the page shows as 缺 N 项, and a run that
+   * skips the page's run button, such as several at once or the agent's, must not start without it either; or its
+   * model there cannot make it as it stands (`fitBlocker`), which the page shows as 不支持. A missing file comes first,
+   * as a LoRA not in place is one its backend does not offer too, and the page's way to it is to get or remove it. Null
+   * when it would start, and while the backends are still starting, as a run asked for then waits for them
+   * (`#started`), which refuses it then.
    */
   blocked(recipe: Recipe, account: string | undefined): string | null {
     if (this.#starting()) return null
@@ -1468,7 +1503,7 @@ export class Backends {
     const ready = readiness(this.currentRecipe(recipe), this.info(account), this.#files, [])
     const needs = ready && 'needs' in ready ? ready.needs.filter((n) => n.kind !== 'plugin') : []
     const first = needs[0]
-    if (!first) return null
+    if (!first) return this.#unfit(recipe, account)
     const kind = NEED_KIND[first.kind]
     const more = needs.length > 1 ? `等 ${needs.length} 项` : ''
     // A Latin name such as LoRA stands a space apart from the Chinese before it, as the app writes it elsewhere.
@@ -1549,6 +1584,10 @@ export class Backends {
     const handed = hooks.from?.state !== undefined
     const { backend, catalog, calls, credentials } = await this.#started(signal, asked.recipe, asked.account, handed)
     const job = { ...asked, recipe: this.currentRecipe(asked.recipe) }
+    // Here too, as a run asked for while the backends started, or kept over a restart, was never refused before it was
+    // queued (`blocked`). One handed over was sent already: what it made is fetched, whatever its recipe.
+    const unfit = handed ? null : fitBlocker(catalog, job.recipe)
+    if (unfit) throw new Error(unfit)
     const count = job.recipe.count
     const typical = catalog.models.find((m) => m.id === job.recipe.model)?.seconds
     for (let i = hooks.from?.index ?? 0; i < count; i++) {
