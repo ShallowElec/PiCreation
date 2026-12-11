@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect } from '@playwright/test'
@@ -265,29 +265,38 @@ test('浏览推荐模型 in an empty 下载 tab slides to the 模型 tab and bri
   }
 })
 
-test('a model site opens in its own window from the 模型库’s 发现 tab, four clicks from the folded ✦', async () => {
-  const app = await launch()
-  try {
-    // The site's window would load the real site: its session answers every https request itself instead.
-    await app.evaluate(({ session }) => {
-      session
-        .fromPartition('persist:site-huggingface')
-        .protocol.handle('https', () => new Response('<title>Hugging Face</title>', { headers: { 'content-type': 'text/html' } }))
-    })
-    const window = await app.firstWindow()
-    await window.locator('.canvas').waitFor()
-    const opened = app.waitForEvent('window')
-    // These four clicks and nothing between them: a fifth step needed anywhere leaves the window unopened.
-    await window.getByRole('button', { name: '页面' }).click()
-    await window.getByRole('button', { name: '模型库', exact: true }).click()
-    const place = window.getByRole('region', { name: '模型库' })
-    await place.getByRole('tab', { name: '发现' }).click()
-    await place.locator('.site-finder').getByRole('button', { name: 'Hugging Face' }).click()
-    await opened
-    await expect.poll(() => app.windows().some((w) => URL.parse(w.url())?.host === 'huggingface.co')).toBe(true)
-  } finally {
-    await app.close()
+test('a model site is four clicks from the folded ✦ at first, and three once the 模型库 was left at 发现, after a restart too', async () => {
+  const home = newHome()
+  /** Opens the app on `home` and its 模型库 in `clicks` clicks, the last on the site, which opens the site's window. */
+  const openSite = async (clicks: 3 | 4) => {
+    const app = await launch(home)
+    try {
+      // The site's window would load the real site: its session answers every https request itself instead.
+      await app.evaluate(({ session }) => {
+        session
+          .fromPartition('persist:site-huggingface')
+          .protocol.handle('https', () => new Response('<title>Hugging Face</title>', { headers: { 'content-type': 'text/html' } }))
+      })
+      const window = await app.firstWindow()
+      await window.locator('.canvas').waitFor()
+      const opened = app.waitForEvent('window')
+      // These clicks and nothing between them: a step more needed anywhere leaves the window unopened.
+      await window.getByRole('button', { name: '页面' }).click()
+      await window.getByRole('button', { name: '模型库', exact: true }).click()
+      const place = window.getByRole('region', { name: '模型库' })
+      if (clicks === 4) await place.getByRole('tab', { name: '发现' }).click()
+      await place.locator('.site-finder').getByRole('button', { name: 'Hugging Face' }).click()
+      await opened
+      await expect.poll(() => app.windows().some((w) => URL.parse(w.url())?.host === 'huggingface.co')).toBe(true)
+      // Saved before the app quits, so the next start reads it.
+      const saved = () => (JSON.parse(readFileSync(join(home, 'user-data', 'prefs.json'), 'utf8')) as { preferences?: object }).preferences
+      await expect.poll(saved).toMatchObject({ modelsTab: 'sites' })
+    } finally {
+      await app.close()
+    }
   }
+  await openSite(4)
+  await openSite(3)
 })
 
 test('a model site’s window goes back, forward, to a typed address and closes from its bar, and back and forward by Alt+←/→', async () => {
