@@ -82,22 +82,41 @@ interface Bundle {
 /**
  * The bundles among `lines`. A source feeding a grid feeds each cell alike, and a wire into each, routed one by one
  * through the grid's rows, ran over the other cells' ports and titles: at 3×2 they could not be told apart.
+ *
+ * A line counts by the end it is drawn to: one into a picture a folded frame hides ends at that frame, which is no
+ * cell, so it is never bundled into a grid whose outline is all that shows. A picture in open frames one inside another
+ * is a cell of each; its line runs into the one with the most cells fed whole, the innermost of equals, whatever order
+ * the document has the frames in.
  */
 function bundles(lines: readonly Line[], grids: Grids, rectOf: (id: string) => Rect | null): Bundle[] {
-  const frameOf = new Map([...grids].flatMap(([frame, cells]) => (cells.length > 1 ? cells.map((c) => [c, frame] as const) : [])))
+  const sets = [...grids].flatMap(([frame, cells]) => (cells.length > 1 ? [[frame, new Set(cells)] as const] : []))
   const groups = new Map<string, { frame: string; lines: Line[] }>()
   for (const line of lines) {
-    const frame = line.real ? frameOf.get(line.to) : undefined
-    if (!frame) continue
-    const key = `${line.ends[0]} ${line.role} ${frame}`
-    groups.set(key, { frame, lines: [...(groups.get(key)?.lines ?? []), line] })
+    if (!line.real) continue
+    for (const [frame, cells] of sets) {
+      if (!cells.has(line.ends[1])) continue
+      const key = `${line.ends[0]} ${line.role} ${frame}`
+      groups.set(key, { frame, lines: [...(groups.get(key)?.lines ?? []), line] })
+    }
   }
-  return [...groups].flatMap(([key, { frame, lines: group }]) => {
-    const fed = new Set(group.map((l) => l.to))
+  const area = (frame: string) => {
     const box = rectOf(frame)
-    const source = rectOf(group[0]!.ends[0])
-    const within = !!box && !!source && holds(box, { x: source.x + source.w / 2, y: source.y + source.h / 2 })
-    return !within && grids.get(frame)?.every((c) => fed.has(c)) ? [{ id: `grid ${key}`, frame, lines: group }] : []
+    return box ? box.w * box.h : Infinity
+  }
+  const whole = [...groups]
+    .flatMap(([key, { frame, lines: group }]) => {
+      const fed = new Set(group.map((l) => l.ends[1]))
+      const box = rectOf(frame)
+      const source = rectOf(group[0]!.ends[0])
+      const within = !!box && !!source && holds(box, { x: source.x + source.w / 2, y: source.y + source.h / 2 })
+      return !within && grids.get(frame)?.every((c) => fed.has(c)) ? [{ id: `grid ${key}`, frame, lines: group }] : []
+    })
+    .sort((p, q) => q.lines.length - p.lines.length || area(p.frame) - area(q.frame) || (p.frame < q.frame ? -1 : 1))
+  const taken = new Set<string>()
+  return whole.filter((bundle) => {
+    if (bundle.lines.some((l) => taken.has(l.id))) return false
+    for (const l of bundle.lines) taken.add(l.id)
+    return true
   })
 }
 

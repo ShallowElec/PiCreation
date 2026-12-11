@@ -1,6 +1,6 @@
 import type { Socket } from '@picreation/kernel/shared/image'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { Camera, Rect } from './camera'
+import { toScreen, type Camera, type Rect } from './camera'
 import { intersects } from './geometry'
 import type { Line } from './wires'
 import {
@@ -385,25 +385,30 @@ const cells: Record<string, Rect> = Object.fromEntries([0, 1].flatMap((row) => [
 const frame = { x: 934, y: -68, w: 1276, h: 896 }
 const frameName = { x: 934, y: -91, w: 80, h: 23 }
 const left = { x: 0, y: 220, w: 320, h: 240 }
+/** A frame round `g`'s, and the card of a folded frame. */
+const outer = { x: 900, y: -120, w: 1340, h: 1000 }
+const folded = { x: 1200, y: 1100, w: 240, h: 60 }
+
+/** The wire from picture `src` into cell `to` as a reference, drawn to `end`: the cell, or a folded frame hiding it. */
+const gridLine = (to: string, end = to): Line => ({
+  id: `e-${to}`,
+  from: 'src',
+  to,
+  a: left,
+  b: cells[to]!,
+  ends: ['src', end],
+  role: 'reference',
+  real: true,
+})
 
 /** The wires from picture `src`, on `source`, into the grid's cells `into` as references, painted round its cards and name. */
 function gridded(into: string[], state: Partial<WireState> = {}, source: Rect = left) {
-  const all: Record<string, Rect> = { src: source, g: frame, ...cells }
-  const wires = into.map((to): Line => ({
-    id: `e-${to}`,
-    from: 'src',
-    to,
-    a: source,
-    b: all[to]!,
-    ends: ['src', to],
-    role: 'reference',
-    real: true,
-  }))
+  const all: Record<string, Rect> = { src: source, g: frame, o: outer, h: folded, ...cells }
   return painted(
-    wires,
+    into.map((to) => ({ ...gridLine(to), a: source })),
     {
       rectOf: (id) => all[id] ?? null,
-      boxOf: (id) => (id === 'g' ? frame : drawnOf(all[id]!)),
+      boxOf: (id) => (id === 'g' || id === 'o' ? all[id]! : drawnOf(all[id]!)),
       cardsIn: () => ['src', ...Object.keys(cells)].map((id) => drawnOf(all[id]!)).concat(frameName),
       grids: new Map([['g', Object.keys(cells)]]),
       ...state,
@@ -424,12 +429,84 @@ it.each<[string, string[], Partial<WireState>, (w: Wires) => void, number]>([
   ['into a grid, their source selected', Object.keys(cells), { selected: new Set(['src']) }, () => undefined, 6],
   ['into a grid, one of them selected', Object.keys(cells), { wire: 'e-c01' }, () => undefined, 6],
   ['into all but one picture of a frame', Object.keys(cells).slice(1), {}, () => undefined, 5],
+  [
+    'into pictures a folded frame hides',
+    Object.keys(cells),
+    { lines: Object.keys(cells).map((c) => gridLine(c, 'h')) },
+    () => undefined,
+    6,
+  ],
 ])('draws each of the wires %s', (_, into, state, act, count) => {
   const { wires, paths, repaint } = gridded(into, state)
   act(wires)
   paths.length = 0
   repaint({ x: 0, y: 0, z: 0.4 })
   expect(paths.length).toBe(count)
+})
+
+it('keeps each of the wires into a grid drawn as the pointer leaves a cell for its wire', () => {
+  const { wires, paths, repaint } = gridded(Object.keys(cells))
+  wires.hoverCard('c11')
+  paths.length = 0
+  repaint({ x: 0, y: 0, z: 0.4 })
+  const port = inputPort(cells.c11!, 'reference')
+  const wire = paths.find((p) => p.at(-1)?.[3].x === port.x && p.at(-1)?.[3].y === port.y)!
+  wires.hover(toScreen({ x: 0, y: 0, z: 0.4 }, wireMiddle(wire)))
+  wires.hoverCard(null)
+  paths.length = 0
+  repaint({ x: 0, y: 0, z: 0.4 })
+  expect(paths.length).toBe(6)
+})
+
+it('draws the one wire into a grid flowing while a run is under way in any cell', () => {
+  expect(gridded(Object.keys(cells), { flowing: new Set(['c11']) }).strokes).toEqual([
+    { colour: 'oklch(R 265)', width: 1.5, dashed: false },
+    { colour: 'oklch(L 265)', width: 3, dashed: true },
+  ])
+})
+
+it('picks no wire on the one wire into a grid, which is no wire of the document’s', () => {
+  const { wires, paths } = gridded(Object.keys(cells))
+  expect(wires.at(toScreen({ x: 0, y: 0, z: 0.4 }, wireMiddle(paths[0]!)))).toBeNull()
+})
+
+const everyCell = Object.keys(cells)
+const row = ['c00', 'c10', 'c20']
+it.each<[string, [string, string[]][], Rect]>([
+  [
+    'the inner of two holding the same pictures, the inner listed first',
+    [
+      ['g', everyCell],
+      ['o', everyCell],
+    ],
+    frame,
+  ],
+  [
+    'the inner of two holding the same pictures, the outer listed first',
+    [
+      ['o', everyCell],
+      ['g', everyCell],
+    ],
+    frame,
+  ],
+  [
+    'the outer, holding more pictures fed whole, the inner listed first',
+    [
+      ['g', row],
+      ['o', everyCell],
+    ],
+    outer,
+  ],
+  [
+    'the outer, holding more pictures fed whole, the outer listed first',
+    [
+      ['o', everyCell],
+      ['g', row],
+    ],
+    outer,
+  ],
+])('runs the one wire into pictures in open frames one inside another to %s', (_, grids, to) => {
+  expect(gridded(everyCell, { grids: new Map(grids) }).ends).toEqual([{ x: to.x, y: to.y + to.h / 2 - 32 }])
 })
 
 it.each<[string, Rect]>([
