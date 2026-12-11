@@ -123,6 +123,7 @@ export const BLOCKED = {
   owner: '仅所有者',
   viewer: '仅查看',
   unsupported: '不支持',
+  room: '空间不足',
 } as const
 
 type Blocked = keyof typeof BLOCKED
@@ -151,10 +152,10 @@ export const StateBadge = ({ state, why, icon }: { state: Blocked; why: string; 
  * `viewer`, that project is shared to be looked at only; `off`, a setting it hangs on is turned off, which `why` names;
  * `unsupported`, this machine cannot run it, `uninstalled`, what it needs is not installed, `stopped`, that is not
  * running, `key`, a platform it needs has no key it takes, and `disconnected`, that platform was not reached, each
- * saying why in `why`.
+ * saying why in `why`, and `room`, the disk it would go on has too little room left, `why` saying how much is missing.
  */
 export type UnavailableReason =
-  'desktop' | 'admin' | 'server' | 'owner' | 'viewer' | 'off' | 'unsupported' | 'uninstalled' | 'stopped' | 'key' | 'disconnected'
+  'desktop' | 'admin' | 'server' | 'owner' | 'viewer' | 'off' | 'unsupported' | 'uninstalled' | 'stopped' | 'key' | 'disconnected' | 'room'
 
 /**
  * Whether the page is on a server (`session().server`), whose machine its administrator manages; elsewhere the machine
@@ -178,6 +179,7 @@ const UNAVAILABLE: Record<
   stopped: { marked: () => ({ state: 'stopped' }), Badge: Engine },
   key: { marked: () => ({ state: 'key' }), Badge: Key },
   disconnected: { marked: () => ({ state: 'disconnected' }), Badge: Unlink },
+  room: { marked: () => ({ state: 'room' }), Badge: Download },
 }
 
 /**

@@ -452,6 +452,18 @@ it('offers the model files of every backend, and with no machine to take one, �
   expect(call).toHaveBeenCalledExactlyOnceWith('download', ['Wan 2.2'], 'comfyui')
 })
 
+it('with no machine to take one, 下载 on a model larger than this disk’s free room is greyed and says how much is missing', async () => {
+  const call = vi.spyOn(api, 'libraryCall').mockClear().mockResolvedValue(undefined)
+  vi.spyOn(api, 'libraryDisk').mockResolvedValue({ free: 10e9, total: 500e9 })
+  const offered = backend('comfyui', 'Wan 2.2')
+  offered.library.items[1]!.size = 15.4e9
+  const shown = mount(<Offered store={offering([offered])} />)
+  await shown.settle()
+  await shown.click('下载')
+  expect(call).not.toHaveBeenCalled()
+  expect(shown.tagged('button').find((b) => b['aria-label'] === '下载')?.['data-tip']).toBe('空间不足：还差 5.4 GB')
+})
+
 it.each([
   ['installed', { state: 'installed' }, true],
   ['recommended for its GPU, as sd.cpp’s CPU build is on any machine', { state: 'available', recommended: true }, true],
