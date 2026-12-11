@@ -5,7 +5,7 @@
  */
 import type { NodeRecord, Position as Point } from '@picreation/core'
 import type { Box as Rect } from './frame'
-import { TEXT, TEXT_BOX } from './text'
+import { readText, TEXT, textBox } from './text'
 
 /** A new picture's width on the canvas, in world units. */
 export const NODE_SIZE = 320
@@ -14,7 +14,7 @@ export const NODE_SIZE = 320
 export const cardRect = (node: NodeRecord): Rect => ({
   x: node.position.x,
   y: node.position.y,
-  ...(node.type === TEXT ? TEXT_BOX : { w: 240, h: 160 }),
+  ...(node.type === TEXT ? textBox(readText(node)?.text ?? '') : { w: 240, h: 160 }),
 })
 
 export function bounds(rects: Rect[]): Rect | null {

@@ -118,6 +118,40 @@ async function addText(window: Page) {
   await window.keyboard.press('Escape')
 }
 
+test('a text’s card grows with its words, which past its 12 lines the wheel scrolls only while it is selected', async () => {
+  const app = await launch()
+  try {
+    const window = await app.firstWindow()
+    await window.locator('.canvas').waitFor()
+    await window.keyboard.press('a')
+    await window.getByRole('dialog', { name: '添加' }).getByRole('option', { name: '新建文本', exact: true }).click()
+    const text = window.locator('.card2d.text')
+    const field = text.locator('.card2d-field')
+    await expect(field).toBeFocused()
+    const height = async () => (await text.locator('.card2d-box').boundingBox())?.height ?? 0
+    const width = async () => (await text.boundingBox())?.width ?? 0
+    const empty = await height()
+    await field.fill(Array.from({ length: 30 }, (_, i) => `第 ${i + 1} 行`).join('\n'))
+    await window.keyboard.press('Escape')
+    // From 2 lines to the cap of 12.
+    await expect.poll(height).toBeGreaterThan(empty * 3)
+    const shown = await width()
+    // Writing left its words scrolled to the last line.
+    await field.evaluate((el) => (el.scrollTop = 0))
+    await field.hover()
+    await window.mouse.wheel(0, 120)
+    await expect.poll(() => field.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
+    expect(await width()).toBe(shown)
+    await window.keyboard.press('Escape')
+    await expect(window.locator('.card2d.text.selected')).toHaveCount(0)
+    await text.locator('.card2d-words p').hover()
+    await window.mouse.wheel(0, 120)
+    await expect.poll(width).toBeLessThan(shown)
+  } finally {
+    await app.close()
+  }
+})
+
 test('the toolbar’s 删除 takes the texts selected with the pictures, as Delete does, and one undo brings them all back', async () => {
   const app = await launch()
   try {

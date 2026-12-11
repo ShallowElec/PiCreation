@@ -948,7 +948,10 @@ body,
   height: 14px;
 }
 
-/* A text's card: its words fill it, up to as many lines as fit, and its field scrolls past them. */
+/*
+ * A text's card: as tall as its words, up to 12 lines (textBox in shared/text.ts, which counts on the padding, margins
+ * and line height here), past which the selected card's words scroll and the others end in an ellipsis.
+ */
 .card2d-words {
   box-sizing: border-box;
   height: 100%;
@@ -978,6 +981,13 @@ body,
   color: var(--sr-t4);
 }
 
+/* Its margins take their 12 px of the card's height, so it scrolls in what is left. */
+.card2d-words p.scroll {
+  display: block;
+  max-height: calc(100% - 12px);
+  overflow-y: auto;
+}
+
 /* Too far to read, a text's card shows the type's glyph instead, sized by the card's width to read at that zoom. */
 .card2d-kind {
   position: absolute;
@@ -994,8 +1004,8 @@ body,
 
 /* The field fills the card, its words where the plain ones were. */
 .card2d-words .card2d-field {
-  min-height: 136px;
-  max-height: 136px;
+  min-height: 100%;
+  max-height: 100%;
   overflow-y: auto;
 }
 

@@ -346,8 +346,8 @@ describe('inspect_item', () => {
     )
     const { text: seen } = await tools(VIEW)('canvas_view')
     expect(seen.split('\n').filter((line) => /^x\d/.test(line))).toEqual([
-      'x1 「文本 1」 · at 0,0 320×160 · prompt of p1 · in view · text: 雪中 灯塔',
-      'x2 「文本 2」 · at 9000,0 320×160 · feeds nothing · empty',
+      'x1 「文本 1」 · at 0,0 320×76 · prompt of p1 · in view · text: 雪中 灯塔',
+      'x2 「文本 2」 · at 9000,0 320×76 · feeds nothing · empty',
     ])
   })
 
@@ -361,7 +361,7 @@ describe('inspect_item', () => {
     const call = tools(VIEW)
     await call('canvas_view')
     const { text: full } = await call('inspect_item', { item: 'x1' })
-    expect(full.split('\n')).toEqual(['x1 「文本 1」 · at 0,0 320×160', 'The description of p1.', 'Text: "雪中\\n灯塔"'])
+    expect(full.split('\n')).toEqual(['x1 「文本 1」 · at 0,0 320×76', 'The description of p1.', 'Text: "雪中\\n灯塔"'])
   })
 })
 

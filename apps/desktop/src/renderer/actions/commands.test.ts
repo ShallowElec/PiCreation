@@ -4,7 +4,7 @@ import { defaultRecipe, IMAGE, type ImageParams } from '@picreation/kernel/share
 import { intersects } from '@picreation/kernel/shared/layout'
 import { invalidParams } from '@picreation/kernel/shared/nodeTypes'
 import { invalidSettings, type Step } from '@picreation/kernel/shared/steps'
-import { TEXT_BOX } from '@picreation/kernel/shared/text'
+import { textBox } from '@picreation/kernel/shared/text'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../bridge'
 import { Store } from '../store'
@@ -140,5 +140,5 @@ it('adds a text asked for over a picture clear of it, so its port does not land 
   const execute = vi.spyOn(api, 'execute').mockResolvedValue({ ok: true, result: { id: 't' }, rev: 2 })
   await createText(store, { x: 0, y: 128 })
   const { position } = (execute.mock.calls[0]?.[0] as { args: { position: { x: number; y: number } } }).args
-  expect(intersects({ ...position, ...TEXT_BOX }, { x: 0, y: 0, w: 256, h: 256 })).toBe(false)
+  expect(intersects({ ...position, ...textBox('') }, { x: 0, y: 0, w: 256, h: 256 })).toBe(false)
 })
