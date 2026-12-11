@@ -203,15 +203,32 @@ export const levelOf = (tier: string, model?: Pick<ModelChoice, 'levels'>): stri
   return QUALITY_LEVELS.find((l) => l.id === id)?.name
 }
 
+/** Why model `model` cannot take a value of a recipe, in the words a grid's cell and a refused run of it share. */
+export const unfitWords = {
+  tier: (model: string, level: string) => `${model} 没有质量「${level}」`,
+  /** `end` is the end of the model's range that `steps` is past. */
+  steps: (model: string, steps: number, end: number) =>
+    steps > end ? `「${steps} 步」超出 ${model} 的上限 ${end}` : `「${steps} 步」低于 ${model} 的下限 ${end}`,
+  sampler: (model: string, sampler: string) => `${model} 没有采样器「${sampler}」`,
+  lora: (lora: string) => `${lora} 不适用于这个模型`,
+}
+
 /**
- * Why `recipe`'s model cannot make it at its 质量: the model names its tiers and the recipe's is none of them, as in a
- * grid's cell of a level the model lacks or an imported recipe. A run is refused then, never fitted to another tier,
- * which would make a picture of another 质量 under this one. Null when it can, and for a model that names no tiers.
+ * Why `recipe`'s model cannot make it as it stands: fitting it to the model (`fitRecipe`) would change its 质量, steps,
+ * sampler or LoRAs, as in a grid's cell the model cannot make or an imported recipe. A run is refused then, never fitted,
+ * which would make another picture than its recipe says. Null when it can, and when `catalog` does not offer the model
+ * for the recipe's output, which where it runs explains.
  */
-export function tierBlocker(catalog: Offering, recipe: Pick<Recipe, 'model' | 'tier'>): string | null {
+export function fitBlocker(catalog: Offering, recipe: Recipe): string | null {
   const model = catalog.models.find((m) => m.id === recipe.model)
-  if (!model?.tiers.length || model.tiers.includes(recipe.tier)) return null
-  return `${model.name} 没有质量「${levelOf(recipe.tier, model) ?? recipe.tier}」`
+  const fitted = fitRecipe(recipe, catalog)
+  if (!model || fitted.model !== recipe.model) return null
+  if (fitted.tier !== recipe.tier) return unfitWords.tier(model.name, levelOf(recipe.tier, model) ?? recipe.tier)
+  if (fitted.steps !== recipe.steps) return unfitWords.steps(model.name, recipe.steps, fitted.steps)
+  if (fitted.sampler !== recipe.sampler) return unfitWords.sampler(model.name, recipe.sampler)
+  const dropped = recipe.loras.find((l) => !fitted.loras.some((f) => f.id === l.id))
+  if (!dropped) return null
+  return unfitWords.lora(offersFor(catalog, model.id).loras.find((c) => c.id === dropped.id)?.name ?? dropped.id)
 }
 
 /**

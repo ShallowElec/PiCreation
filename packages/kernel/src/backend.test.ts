@@ -827,7 +827,7 @@ describe('Backends', () => {
       capabilities: ['text-to-image' as const],
       vaes: [],
       loras: [],
-      samplers: [],
+      samplers: ['euler'],
       schedulers: [],
       controls: [],
     })
@@ -835,6 +835,7 @@ describe('Backends', () => {
     /** `b: null` is a backend that has not reported yet. */
     function places(offers: { a: string[]; b: string[] | null; bReady?: boolean }, choices: Record<string, string> = {}) {
       const check = vi.fn(async (_backend: string) => ({ ok: true }))
+      const generate = vi.fn()
       const backends = new Backends(
         () => ({ fields: [], values: {} }),
         () => undefined,
@@ -846,11 +847,11 @@ describe('Backends', () => {
           { id: 'a', name: 'A', plugin: 'pa', version: '1.0.0' },
           { id: 'b', name: 'B', plugin: 'pb', version: '1.0.0' },
         ],
-        { check } as unknown as BackendCalls,
+        { check, generate } as unknown as BackendCalls,
       )
       backends.catalog('a', catalogOf(offers.a))
       if (offers.b) backends.catalog('b', catalogOf(offers.b, offers.bReady ?? true))
-      return { backends, check }
+      return { backends, check, generate }
     }
 
     it.each<[string, Parameters<typeof places>, string]>([
@@ -899,14 +900,38 @@ describe('Backends', () => {
       expect(places({ a: ['m'], b: [] }).backends.blocked(job([], { model: 'm', refs }).recipe, OWNER)).toBe(said)
     })
 
-    it('refuses a run, and its check, at a 质量 its model has no tier of, rather than fitting it to another', async () => {
+    it.each<[string, Partial<Recipe>, string]>([
+      ['a 质量 its model has no tier of', { tier: 'turbo' }, 'M 没有质量「极速」'],
+      ['a sampler its backend does not offer', { sampler: 'dpmpp_2m' }, 'M 没有采样器「dpmpp_2m」'],
+    ])('refuses a run, and its check, at %s, rather than fitting it to what the model has', async (_, unfit, reason) => {
       const { backends, check } = places({ a: ['m'], b: [] })
-      const turbo = job([], { model: 'm', tier: 'turbo' })
+      const asked = job([], { model: 'm', ...unfit })
       expect({
-        run: backends.blocked(turbo.recipe, OWNER),
-        check: await backends.check(turbo, files),
+        run: backends.blocked(asked.recipe, OWNER),
+        check: await backends.check(asked, files),
         asked: check.mock.calls.length,
-      }).toEqual({ run: 'M 没有质量「极速」', check: { ok: false, reason: 'M 没有质量「极速」' }, asked: 0 })
+      }).toEqual({ run: reason, check: { ok: false, reason }, asked: 0 })
+    })
+
+    it('refuses a run asked for while the backends start, at a 质量 its model has no tier of, once it starts', async () => {
+      const { backends, generate } = places({ a: ['m'], b: null })
+      const turbo = job([], { model: 'm', tier: 'turbo' })
+      const hooks = {
+        signal: new AbortController().signal,
+        progress: () => {},
+        preview: () => {},
+        submitted: () => {},
+        made: async () => {},
+      }
+      const queued = backends.blocked(turbo.recipe, OWNER)
+      const ran = await backends
+        .runner(files)
+        .generate(turbo, hooks)
+        .then(
+          () => null,
+          (error: Error) => error.message,
+        )
+      expect({ queued, ran, asked: generate.mock.calls.length }).toEqual({ queued: null, ran: 'M 没有质量「极速」', asked: 0 })
     })
 
     it('lets a run be queued once its model has a place, and while the backends are still starting', () => {
@@ -1459,7 +1484,7 @@ describe('the errors of a provider an agent wrote', () => {
   const offering = {
     ready: true,
     cloud: true,
-    models: [{ id: 'm', name: 'M', tiers: ['standard'] }],
+    models: [{ id: 'm', name: 'M', tiers: ['high'] }],
     capabilities: ['text-to-image' as const],
     vaes: [],
     loras: [],

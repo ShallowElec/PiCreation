@@ -239,6 +239,19 @@ describe('sweep', () => {
       [{ kind: 'model', values: [{ model: 'flux', tier: 'high', name: 'Flux' }] }],
       '没有能用的模型：Flux：当前模型没有可用的 ControlNet',
     ],
+    [
+      'a model axis left with one model, saying why the other was left out',
+      [
+        {
+          kind: 'model',
+          values: [
+            { model: 'xl', tier: 'high', name: 'XL' },
+            { model: 'flux', tier: 'high', name: 'Flux' },
+          ],
+        },
+      ],
+      '至少要有两个值；跳过 Flux：当前模型没有可用的 ControlNet',
+    ],
   ])('refuses %s', (_, axes, reason, base = {}) => {
     expect(sweep({ ...recipe, ...base }, axes, catalog, ['control'])).toEqual({ refused: reason })
   })
@@ -298,6 +311,15 @@ describe('sweep', () => {
   it.each<[string, Axis[], Partial<Recipe>, Partial<Recipe>?]>([
     ['a 质量 its model does not have', [xlAndTurbo, { kind: 'quality', values: ['高', '最高'] }], { model: 'turbo', tier: 'reference' }],
     ['steps past what its model takes', [{ kind: 'steps', values: [20, 40] }], { model: 'turbo', steps: 40 }, { model: 'turbo' }],
+    [
+      'a word whose value holds the word itself, replaced once',
+      [
+        { kind: 'prompt', search: '灯塔', values: ['黑色灯塔', '灯塔'] },
+        { kind: 'quality', values: ['高', '最高'] },
+      ],
+      { prompt: '红色的黑色灯塔', tier: 'reference' },
+      { model: 'turbo' },
+    ],
   ])('a cell its model cannot make holds the values its name says, not those fitting gives it: %s', (_, axes, has, base = {}) => {
     const result = sweep({ ...recipe, ...base }, axes, catalog, [], () => 0.5)
     expect('cells' in result && result.cells.find((c) => c.blocked)?.recipe).toMatchObject(has)

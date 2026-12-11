@@ -12,6 +12,7 @@ import {
   QUALITY_LEVELS,
   recipeSchema,
   sumCosts,
+  unfitWords,
   type Offering,
   type Recipe,
   type Role,
@@ -53,7 +54,7 @@ export interface Cell {
   /**
    * Why the cell's model cannot make it as its name says, such as 「Turbo 没有质量「最高」」: fitting it would change a
    * value of its axes (`unfit`). Its recipe is then the one its name says all the same, never fitted to another cell's,
-   * so it is added without being started; at a 质量 its model has no tier of, a run of it is refused (`tierBlocker`).
+   * so it is added without being started; a run of it is refused as it stands (`fitBlocker`).
    */
   blocked?: string
 }
@@ -175,19 +176,16 @@ function unfit(fitted: Recipe, axis: Axis, i: number, catalog: Offering): string
     case 'steps': {
       // Clamped, the fitted steps are the end of the model's range the value is past.
       const value = axis.values[i] ?? fitted.steps
-      if (fitted.steps === value) return null
-      return value > fitted.steps
-        ? `「${value} 步」超出 ${name} 的上限 ${fitted.steps}`
-        : `「${value} 步」低于 ${name} 的下限 ${fitted.steps}`
+      return fitted.steps === value ? null : unfitWords.steps(name, value, fitted.steps)
     }
     case 'sampler':
-      return fitted.sampler === axis.values[i] ? null : `${name} 没有采样器「${axis.values[i]}」`
+      return fitted.sampler === axis.values[i] ? null : unfitWords.sampler(name, axis.values[i] ?? '')
     case 'lora':
-      return fitted.loras.some((l) => l.id === axis.id) ? null : `${axis.name} 不适用于这个模型`
+      return fitted.loras.some((l) => l.id === axis.id) ? null : unfitWords.lora(axis.name)
     case 'quality': {
       const model = catalog.models.find((m) => m.id === fitted.model)
       const has = model?.tiers.includes(fitted.tier) && levelOf(fitted.tier, model) === axis.values[i]
-      return has ? null : `${name} 没有质量「${axis.values[i]}」`
+      return has ? null : unfitWords.tier(name, axis.values[i] ?? '')
     }
     case 'seed':
     case 'cfg':
@@ -207,7 +205,9 @@ const rank = (name: string) => QUALITY_LEVELS.findIndex((l) => l.name === name)
  */
 export function sweep(recipe: Recipe, axes: Axis[], catalog: Offering, roles: readonly Role[], random: () => number = Math.random): Sweep {
   const made = cellsOf(recipe, axes, catalog, roles, random)
-  return 'cells' in made && made.cells.length < 2 ? { refused: '至少要有两个值' } : made
+  if (!('cells' in made) || made.cells.length >= 2) return made
+  // Two values picked with one left out are fewer than two cells too, and the one left out says why.
+  return { refused: ['至少要有两个值', ...(made.skipped.length ? [`跳过 ${made.skipped.join('；')}`] : [])].join('；') }
 }
 
 /**
@@ -264,10 +264,11 @@ export function cellsOf(
         order.reduce((r, { axis, i }) => apply(r, axis, i, catalog), base),
         catalog,
       )
+      const unfits = order.filter(({ axis, i }) => unfit(fitted, axis, i, catalog) !== null)
       const blocked = placed.map(({ axis, i }) => unfit(fitted, axis, i, catalog)).find((reason) => reason !== null)
       const name = placed.map(({ axis, i }) => valueName(axis, i)).join(' ')
-      // Its values put back over what fitting changed, so the cell holds what its name says and not another's recipe.
-      const meant = blocked ? order.reduce((r, { axis, i }) => apply(r, axis, i, catalog), fitted) : fitted
+      // The values fitting changed put back, and only those: a prompt's word set again would be replaced again.
+      const meant = unfits.reduce((r, { axis, i }) => apply(r, axis, i, catalog), fitted)
       cells.push({ recipe: meant, name, row, col, ...(blocked && { blocked }) })
     }
   }

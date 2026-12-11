@@ -541,6 +541,12 @@ it.each<[string, () => Store, string, { ran: string[]; menu: boolean; chosen: st
     '生成 1/2 张',
     { ran: ['a'], menu: false, chosen: null, selected: [] },
   ],
+  [
+    'the ones their model can make as they stand, counted on the button',
+    () => storeWith([picture('a'), picture('b', made({ tier: 'turbo' }))], [], offered),
+    '生成 1/2 张',
+    { ran: ['a'], menu: false, chosen: null, selected: [] },
+  ],
   ['none while each lacks a model, opening what they lack', lacking, '全部生成', { ran: [], menu: true, chosen: null, selected: [] }],
   [
     'none while none is told where it runs, selecting the first to choose where',
